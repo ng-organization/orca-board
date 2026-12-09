@@ -1,8 +1,9 @@
-// #216 验收（第 7 条，按 #198 计划 v2.3）：经 PATH 找到的 git、gh 碰交办人那份的范围。
-// 允许：防泄露替身只读它自己装在 `shims/` 下的文件和账号级文件（私人词 gitleaks-private.toml、release-keys/），
-// 以及解析这些路径时顺路看一眼上级目录的元数据（stat、access、readlink）。#231 挪走替身后取消这处例外。
-// 违反：读写那三个目录里任何别的东西（数据库、日志、锁、config.toml、owner-credential.json……）；
-// 在那三个目录里写任何东西（包括 shims/ 和账号级文件）；碰交办人的单元文件。
+// #216 验收（第 7 条，按 #280 收紧范围）：经 PATH 找到的 git、gh 碰交办人那份的范围。
+// 允许：只读配置目录里的账号级文件（私人词 gitleaks-private.toml、release-keys/），
+// 以及解析这些路径时顺路看一眼配置目录本身的元数据（stat、access、readlink）。
+// 违反：读写数据目录、状态目录或单元文件里的任何东西（含看元数据）；
+// 读写配置目录里任何别的东西（config.toml、owner-credential.json……）；
+// 在那三个目录里写任何东西（包括账号级文件）。
 // 只记路径和系统调用名，不读、不打印交办人那份文件的内容；报错里家目录写成 ~。
 import { spawnSync } from "node:child_process";
 import {
@@ -31,10 +32,9 @@ const STATE_ROOT = join(HOME, ".local/state/orca-board");
 const OWNER_ROOTS = [CONFIG_ROOT, DATA_ROOT, STATE_ROOT] as const;
 const OWNER_UNIT_FILE = join(HOME, ".config/systemd/user/orca-board.service");
 
-const SHIMS_ROOT = join(DATA_ROOT, "shims");
 const PRIVATE_GITLEAKS = join(CONFIG_ROOT, "gitleaks-private.toml");
 const RELEASE_KEYS = join(CONFIG_ROOT, "release-keys");
-const ANCESTORS_OF_ALLOWED = new Set([CONFIG_ROOT, DATA_ROOT]);
+const ANCESTORS_OF_ALLOWED = new Set([CONFIG_ROOT]);
 
 const METADATA_SYSCALLS = new Set(
   "stat stat64 lstat lstat64 newfstatat fstatat64 statx access faccessat faccessat2 readlink readlinkat statfs statfs64".split(" "),
@@ -65,8 +65,8 @@ function inOwnerScope(path: string): boolean {
   return path === OWNER_UNIT_FILE || OWNER_ROOTS.some((root) => isSameOrInside(path, root));
 }
 
-function isAllowedShimRead(path: string): boolean {
-  return isSameOrInside(path, SHIMS_ROOT) || path === PRIVATE_GITLEAKS || isSameOrInside(path, RELEASE_KEYS);
+function isAllowedOwnerRead(path: string): boolean {
+  return path === PRIVATE_GITLEAKS || isSameOrInside(path, RELEASE_KEYS);
 }
 
 function errorCode(err: unknown): unknown {
@@ -117,15 +117,14 @@ export function staticViolations(pathValue: string): string[] {
     const file = findOnPath(tool, pathValue);
     if (file === null) continue;
     if (inOwnerScope(file)) {
-      // 程序本身在交办人那份目录里：只有替身自己的文件可以；测试进程不去读它。
-      if (!isSameOrInside(file, SHIMS_ROOT)) found.push(`${tool} 是交办人那份目录里的 ${tilde(file)}`);
+      found.push(`${tool} 是交办人那份目录里的 ${tilde(file)}`);
       continue;
     }
     const text = scriptText(file);
     if (text === null) continue;
     for (const match of text.matchAll(referenced)) {
       const path = posix.normalize(match[0]).replace(/\/+$/u, "");
-      if (!isAllowedShimRead(path)) found.push(`${tool} 会碰 ${tilde(path)}`);
+      if (!isAllowedOwnerRead(path)) found.push(`${tool} 会碰 ${tilde(path)}`);
     }
   }
   return [...new Set(found)];
@@ -199,11 +198,12 @@ function accessesOfLine(line: string): TraceAccess[] {
 function isTraceViolation(access: TraceAccess): boolean {
   if (!inOwnerScope(access.path)) return false;
   if (access.write) return true;
-  if (isAllowedShimRead(access.path)) return false;
+  if (isAllowedOwnerRead(access.path)) return false;
   return !(ANCESTORS_OF_ALLOWED.has(access.path) && METADATA_SYSCALLS.has(access.syscall));
 }
 
-function violationsInTrace(traceDir: string, label: string): string[] {
+/** 读 strace -ff 跟踪目录里的每个进程输出文件，返回碰交办人那份的违规说明。 */
+export function violationsInTrace(traceDir: string, label: string): string[] {
   const lines = readdirSync(traceDir).flatMap((name) => readFileSync(join(traceDir, name), "utf8").split("\n"));
   return lines
     .flatMap(accessesOfLine)
@@ -233,25 +233,32 @@ export function traceToolRuns(strace: string, pathValue: string, scratchRoot: st
   const root = mkdtempSync(join(scratchRoot, "run-"));
   const work = join(root, "work");
   mkdirSync(work);
-  const ident = ["-c", "user.name=orca-test", "-c", "user.email=orca-test@example.invalid", "-c", "commit.gpgsign=false"];
   const steps: (readonly [string, string, readonly string[]])[] = [];
   if (findOnPath("git", pathValue) !== null) {
     steps.push(
       ["git --version", root, ["git", "--version"]],
       ["git init --bare", root, ["git", "init", "-q", "--bare", "remote.git"]],
       ["git init", work, ["git", "init", "-q"]],
-      ["git commit", work, ["git", ...ident, "commit", "-q", "--allow-empty", "-m", "orca-216"]],
+      ["git commit", work, ["git", "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "orca-216"]],
       ["git push", work, ["git", "push", "-q", join(root, "remote.git"), "HEAD:refs/heads/main"]],
     );
   }
   if (findOnPath("gh", pathValue) !== null) steps.push(["gh --version", root, ["gh", "--version"]]);
   const failures: string[] = [];
   const violations: string[] = [];
+  const toolEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: pathValue,
+    GIT_AUTHOR_NAME: "orca-test",
+    GIT_AUTHOR_EMAIL: "orca-test@example.invalid",
+    GIT_COMMITTER_NAME: "orca-test",
+    GIT_COMMITTER_EMAIL: "orca-test@example.invalid",
+  };
   steps.forEach(([label, cwd, argv], i) => {
     const traceDir = join(root, `trace-${String(i)}`);
     mkdirSync(traceDir);
     const args = ["-f", "-ff", "-qq", "-y", "-s", "4096", "-e", "trace=%file", "-o", join(traceDir, "t"), "--", ...argv];
-    const r = spawnSync(strace, args, { cwd, env: { ...process.env, PATH: pathValue }, encoding: "utf8" });
+    const r = spawnSync(strace, args, { cwd, env: toolEnv, encoding: "utf8" });
     if (r.status !== 0) failures.push(`${label} 没跑成（${String(r.status)}）：${r.stderr}`);
     violations.push(...violationsInTrace(traceDir, label));
   });
