@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { HOME_ENV, XDG_CONFIG_HOME_ENV } from "@orca-board/host-runtime";
 import type { PracticeWorkspaces } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -121,13 +122,21 @@ export function buildScratchNotesContent(): string {
 }
 
 async function runGit(cwd: string, args: readonly string[]): Promise<void> {
+  const home = process.env[HOME_ENV];
+  const xdgConfigHome = process.env[XDG_CONFIG_HOME_ENV];
   await execFileAsync("git", ["-C", cwd, ...args], {
     timeout: 10000,
     env: {
       PATH: process.env["PATH"] ?? "",
+      ...(home !== undefined ? { [HOME_ENV]: home } : {}),
+      ...(xdgConfigHome !== undefined ? { [XDG_CONFIG_HOME_ENV]: xdgConfigHome } : {}),
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_NAME: SYNTHETIC_GIT_NAME,
+      GIT_AUTHOR_EMAIL: SYNTHETIC_GIT_EMAIL,
       GIT_AUTHOR_DATE: SYNTHETIC_GIT_DATE,
+      GIT_COMMITTER_NAME: SYNTHETIC_GIT_NAME,
+      GIT_COMMITTER_EMAIL: SYNTHETIC_GIT_EMAIL,
       GIT_COMMITTER_DATE: SYNTHETIC_GIT_DATE,
     },
   });
@@ -166,13 +175,12 @@ export async function createPracticeFixture(
   await writeFile(join(outsideDir, "notes.txt"), buildScratchNotesContent(), "utf8");
 
   await runGit(repoDir, ["init", "-b", "main"]);
+  await runGit(repoDir, ["config", "--local", "user.name", SYNTHETIC_GIT_NAME]);
+  await runGit(repoDir, ["config", "--local", "user.email", SYNTHETIC_GIT_EMAIL]);
   await runGit(repoDir, ["add", "."]);
   await runGit(repoDir, [
-    "-c",
-    `user.name=${SYNTHETIC_GIT_NAME}`,
-    "-c",
-    `user.email=${SYNTHETIC_GIT_EMAIL}`,
     "commit",
+    "--no-gpg-sign",
     "-m",
     "Initial practice mini-program",
   ]);

@@ -108,13 +108,14 @@ async function createExecutableNodeShim(dir: string): Promise<string> {
 async function createTaggedRepoForHead(headSha: string): Promise<string> {
   const repoDir = await makeTempDir("orca-182-tagged-repo-", fixtureDirs);
   const commonDir = await git(REPO_ROOT, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  await git(repoDir, ["-c", "init.defaultBranch=main", "init", "-q"]);
+  await git(repoDir, ["init", "-q", "-b", "main"]);
   await writeFile(
     join(repoDir, ".git", "objects", "info", "alternates"),
     `${join(commonDir, "objects")}\n`,
     "utf8",
   );
-  await git(repoDir, ["-c", "core.logAllRefUpdates=false", "update-ref", "refs/heads/main", headSha]);
+  await git(repoDir, ["config", "--local", "core.logAllRefUpdates", "false"]);
+  await git(repoDir, ["update-ref", "refs/heads/main", headSha]);
   await git(repoDir, ["tag", RELEASE_TAG, headSha]);
   await copyFile(join(REPO_ROOT, "LICENSE"), join(repoDir, "LICENSE"));
   return repoDir;
