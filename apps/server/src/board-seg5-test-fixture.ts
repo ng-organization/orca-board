@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   CONTRACT_VERSION,
@@ -7,10 +7,14 @@ import {
   parseJson,
 } from "@orca-board/contract";
 import { z } from "zod";
+import { writeStaticFakeHcConnectBin } from "./adapters/herdr-hello-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 
 export const SEG5_XSS_COMMAND =
   `<img src=x onerror="window.__seg5Xss=1"><script>window.__seg5Xss=2</script>echo <b>safe</b>`;
+
+const SEG5_MANUAL_SCREEN_TEXT =
+  "\u001b[33mMANUAL_AGY_PROMPT\u001b[0m\n\u202eAllow?\u202c";
 
 export interface Seg5BrowserFixture {
   readonly orcaHome: string;
@@ -19,7 +23,7 @@ export interface Seg5BrowserFixture {
   readonly fakeHcBin: string;
 }
 
-function buildSeg5Terminals(alphaDir: string, betaDir: string) {
+function buildSeg5Terminals(alphaDir: string, betaDir: string): readonly Record<string, unknown>[] {
   return [
     {
       address: "t1",
@@ -73,25 +77,10 @@ function buildSeg5Terminals(alphaDir: string, betaDir: string) {
 }
 
 function writeSeg5FakeHcBin(dir: string, alphaDir: string, betaDir: string): string {
-  const binPath = join(dir, "fake-hc-board-seg5");
-  const script = [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    `const terminals = ${JSON.stringify(buildSeg5Terminals(alphaDir, betaDir))};`,
-    "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
-    "const rl = createInterface({ input: process.stdin });",
-    "rl.on('line', (line) => {",
-    "  if (!line.trim()) return;",
-    "  const { id, method } = JSON.parse(line);",
-    "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
-    "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
-    "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
-    "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: '\\u001b[33mMANUAL_AGY_PROMPT\\u001b[0m\\n\\u202eAllow?\\u202c', complete: true, how: 'screen', why: null } });",
-    "});",
-  ].join("\n");
-  writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+  return writeStaticFakeHcConnectBin(join(dir, "fake-hc-board-seg5"), {
+    terminals: buildSeg5Terminals(alphaDir, betaDir),
+    screenText: SEG5_MANUAL_SCREEN_TEXT,
+  });
 }
 
 export function createSeg5BrowserFixture(rootDir: string): Seg5BrowserFixture {
