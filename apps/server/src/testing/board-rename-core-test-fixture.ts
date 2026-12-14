@@ -5,18 +5,23 @@ import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { fakeHcExecWireResult } from "../adapters/herdr-exec-test-fixture.ts";
 
-// Fake herdr-core for the conversation-name tests (#459). It lives in the test process and talks newline
-// JSON-RPC over loopback TCP; the `hc` the backend spawns is a relay script piping stdin/stdout to it.
-// It keeps every terminal's labels, applies `terminal.label` the way `hc schema` (0.1.23) says (`key=`
+// Fake herdr-core for the conversation-name tests (#459) and the pin tests (#563). It lives in the test process
+// and talks newline JSON-RPC over loopback TCP; the `hc` the backend spawns is a relay script piping stdin/stdout
+// to it. It keeps every terminal's labels, applies `terminal.label` the way `hc schema` (0.1.23) says (`key=`
 // removes a key), pushes the whole label map as a `labels` event afterwards, and logs every label call.
-// `failLabels` makes label writes to some terminals answer a herdr-core error and change nothing.
+// `failLabels` makes label writes to some terminals answer a herdr-core error and change nothing;
+// `setMachineState` makes a remote machine unreachable, and label writes to its terminals then fail the same way.
 
-/** One Claude Code terminal. `address` may carry a machine prefix (`box2/t1`); `name` is herdr-core's own name. */
+/**
+ * One terminal. `address` may carry a machine prefix (`box2/t1`); `name` is herdr-core's own name. `program` is
+ * what runs in it: Claude Code (the default) or a bare interactive shell, which the board lists as a plain terminal.
+ */
 export interface NameTerminalSpec {
   readonly address: string;
   readonly name: string | null;
   readonly cwd: string;
   readonly labels?: Readonly<Record<string, string>>;
+  readonly program?: "claude" | "shell";
 }
 
 /** A `terminal.label` call as herdr-core received it (failed ones included). */
@@ -50,11 +55,13 @@ function coreError(code: number, kind: string): Reply {
 
 function asRecord(held: Held): Record<string, unknown> {
   const { spec } = held;
+  const shell = spec.program === "shell";
+  const command = shell ? "zsh" : "claude";
   return {
-    address: spec.address, name: spec.name, parent: null, labels: { ...held.labels }, cwd: spec.cwd, argv: ["claude"],
-    state: "live", created_ms: held.born, title: "", pid: 7_100 + (held.born - BORN_MS) / 1_000, turn: 1, reported: true,
-    status: { state: "idle", app: "claude-code" }, status_ms: held.born + 30_000,
-    foreground: { pid: 7_500 + (held.born - BORN_MS) / 1_000, name: "claude", argv: ["claude"], cwd: spec.cwd },
+    address: spec.address, name: spec.name, parent: null, labels: { ...held.labels }, cwd: spec.cwd, argv: [command],
+    state: "live", created_ms: held.born, title: "", pid: 7_100 + (held.born - BORN_MS) / 1_000, turn: shell ? 0 : 1, reported: !shell,
+    status: shell ? null : { state: "idle", app: "claude-code" }, status_ms: shell ? null : held.born + 30_000,
+    foreground: { pid: 7_500 + (held.born - BORN_MS) / 1_000, name: command, argv: [command], cwd: spec.cwd },
   };
 }
 
@@ -63,6 +70,7 @@ export class FakeNameCore {
   private readonly held = new Map<string, Held>();
   private readonly clients = new Set<Client>();
   private readonly failures = new Map<string, { readonly code: number; readonly kind: string }>();
+  private readonly unreachableMachines = new Set<string>();
   private readonly listener: Server;
   private readonly machines: readonly string[];
   private readonly handlers: Readonly<Record<string, Handler>>;
@@ -121,6 +129,15 @@ export class FakeNameCore {
     this.failures.set(address, { code, kind });
   }
 
+  /**
+   * From now on `machine.list` shows `machine` in `state`. While it is not `connected`, its terminals stay listed
+   * and every `terminal.label` aimed at one of them answers herdr-core's `unavailable` error and changes nothing.
+   */
+  setMachineState(machine: string, state: "connected" | "unreachable"): void {
+    if (state === "connected") this.unreachableMachines.delete(machine);
+    else this.unreachableMachines.add(machine);
+  }
+
   async close(): Promise<void> {
     for (const client of this.clients) client.socket.destroy();
     await new Promise<void>((done) => { this.listener.close(() => { done(); }); });
@@ -137,7 +154,10 @@ export class FakeNameCore {
   }
 
   private machineViews(): Record<string, unknown>[] {
-    return this.machines.map((name) => ({ name, target: "ssh", id: `${name}-id`, host: `${name}.invalid`, session: null, version: "0.1.23", state: "connected" }));
+    return this.machines.map((name) => ({
+      name, target: "ssh", id: `${name}-id`, host: `${name}.invalid`, session: null, version: "0.1.23",
+      state: this.unreachableMachines.has(name) ? "unreachable" : "connected",
+    }));
   }
 
   private getOne(target: unknown): Reply {
@@ -152,6 +172,8 @@ export class FakeNameCore {
     this.labelCalls.push({ terminal, labels: { ...labels } });
     const failure = this.failures.get(terminal);
     if (failure !== undefined) return coreError(failure.code, failure.kind);
+    const slash = terminal.indexOf("/");
+    if (slash > 0 && this.unreachableMachines.has(terminal.slice(0, slash))) return coreError(-32000, "unavailable");
     const held = this.held.get(terminal);
     if (held === undefined) return coreError(-32000, "not_found");
     for (const [key, value] of Object.entries(labels)) {
