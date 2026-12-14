@@ -1,4 +1,4 @@
-import type { Request } from "playwright-core";
+import type { Page, Request } from "playwright-core";
 import { expect, it } from "vitest";
 import { boxOf } from "./board-shell-test-fixture.ts";
 import { listErrorNotice, reloadWithQuestionList } from "./board-conversation-question-card-test-fixture.ts";
@@ -20,18 +20,69 @@ const EXPECTED: Readonly<Record<BoardLocale, { readonly message: string; readonl
   en: { message: "An unexpected internal error occurred.", refresh: "Refresh" },
 };
 
+interface QuestionListTracker {
+  readonly requests: readonly Request[];
+  readonly waitForSettled: () => Promise<void>;
+}
+
 function isListRequest(request: Request): boolean {
   return request.method() === "GET" && new URL(request.url()).pathname === "/api/questions";
+}
+
+async function flushPageTasks(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (): void => {
+          resolve();
+        };
+        channel.port2.postMessage(null);
+      }),
+  );
+  await page.evaluate(() => undefined);
+}
+
+function trackQuestionListRequests(page: Page): QuestionListTracker {
+  const requests: Request[] = [];
+  const inFlight = new Map<Request, Promise<void>>();
+  const resolvers = new Map<Request, () => void>();
+  const finish = (request: Request): void => {
+    const resolve = resolvers.get(request);
+    if (resolve === undefined) return;
+    resolvers.delete(request);
+    inFlight.delete(request);
+    resolve();
+  };
+  page.on("request", (request) => {
+    if (!isListRequest(request)) return;
+    requests.push(request);
+    inFlight.set(
+      request,
+      new Promise<void>((resolve) => {
+        resolvers.set(request, resolve);
+      }),
+    );
+  });
+  page.on("requestfinished", finish);
+  page.on("requestfailed", finish);
+  return {
+    requests,
+    waitForSettled: async (): Promise<void> => {
+      await flushPageTasks(page);
+      while (inFlight.size > 0) {
+        await Promise.all([...inFlight.values()]);
+        await flushPageTasks(page);
+      }
+    },
+  };
 }
 
 it.each(["zh-CN", "en"] as const)(
   "#432 验收标准 6（列表出错的提示）：列表拉不下来时，等你的 AI 的对话里问题区显示跟集中答页相同的出错提示，点「刷新」再拉一次列表（%s）",
   async (locale) => {
     await withQuestionsBoard(locale, () => Promise.resolve(), async ({ page }) => {
-      const listRequests: Request[] = [];
-      page.on("request", (request) => {
-        if (isListRequest(request)) listRequests.push(request);
-      });
+      const listTracker = trackQuestionListRequests(page);
       await reloadWithQuestionList(page, "fail_500");
       const view = await openConversation(page, MANUAL);
 
@@ -46,13 +97,18 @@ it.each(["zh-CN", "en"] as const)(
       const composerBox = await boxOf(page.getByTestId("message-composer"));
       expect(noticeBox.bottom, "出错提示在发话框上方（问题区的位置）").toBeLessThanOrEqual(composerBox.top + 1);
 
-      const before = listRequests.length;
-      const refetch = page.waitForRequest(isListRequest);
+      await listTracker.waitForSettled();
+      const before = listTracker.requests.length;
+      const refetchResponse = page.waitForResponse((response) => isListRequest(response.request()));
       await refreshButton.click();
-      await refetch;
-      expect(listRequests.length, "点「刷新」后又请求了一次题目列表").toBeGreaterThan(before);
+      const firstRefreshResponse = await refetchResponse;
+      expect(firstRefreshResponse.status(), "第一次点「刷新」仍由故障路由返回 500").toBe(500);
+      expect(await firstRefreshResponse.finished(), "第一次点「刷新」的 500 响应已完成接收").toBeNull();
+      await listTracker.waitForSettled();
+      expect(listTracker.requests.length, "点「刷新」后又请求了一次题目列表").toBeGreaterThan(before);
+      expect(await notice.isVisible(), "第一次点「刷新」收完 500 后出错提示仍在").toBe(true);
 
-      await page.unrouteAll();
+      await page.unrouteAll({ behavior: "wait" });
       await refreshButton.click();
       await view.getByTestId(`question-card-${MANUAL_QUESTION_ID}`).waitFor({ state: "visible" });
       await notice.waitFor({ state: "hidden" });
