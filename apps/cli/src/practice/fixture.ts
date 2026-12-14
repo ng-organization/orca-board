@@ -3,7 +3,6 @@ import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { HOME_ENV, XDG_CONFIG_HOME_ENV } from "@orca-board/host-runtime";
 import type { PracticeWorkspaces } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -122,14 +121,10 @@ export function buildScratchNotesContent(): string {
 }
 
 async function runGit(cwd: string, args: readonly string[]): Promise<void> {
-  const home = process.env[HOME_ENV];
-  const xdgConfigHome = process.env[XDG_CONFIG_HOME_ENV];
   await execFileAsync("git", ["-C", cwd, ...args], {
     timeout: 10000,
     env: {
       PATH: process.env["PATH"] ?? "",
-      ...(home !== undefined ? { [HOME_ENV]: home } : {}),
-      ...(xdgConfigHome !== undefined ? { [XDG_CONFIG_HOME_ENV]: xdgConfigHome } : {}),
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_AUTHOR_NAME: SYNTHETIC_GIT_NAME,
@@ -181,6 +176,7 @@ export async function createPracticeFixture(
   await runGit(repoDir, [
     "commit",
     "--no-gpg-sign",
+    "--no-verify",
     "-m",
     "Initial practice mini-program",
   ]);
