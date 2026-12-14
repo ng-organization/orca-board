@@ -1,15 +1,121 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import eslintReact from "@eslint-react/eslint-plugin";
-import { ESLint } from "eslint";
+import { ESLint, type Linter } from "eslint";
 import tseslint from "typescript-eslint";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
+const REPO_ESLINT_CONFIG_PATH = join(REPO_ROOT, "eslint.config.ts");
+const repoRequire = createRequire(import.meta.url);
+
+let cachedRepoBaseConfig: readonly Linter.Config[] | undefined;
+
+function isFlatConfigObject(value: unknown): value is Linter.Config {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFlatConfigList(value: unknown): value is readonly Linter.Config[] {
+  return Array.isArray(value) && value.every(isFlatConfigObject);
+}
+
+/**
+ * 通过 Node 26 原生模块加载器（内置 TypeScript 类型擦除 + require(esm)）单次加载仓库 eslint.config.ts，
+ * 并在同一进程内复用配置数组，避免 ESLint 默认走 jiti（moduleCache: false + $TMPDIR/jiti 冷缓存）
+ * 把 eslint.config.ts 传递依赖的 120+ 个 .ts 文件经 Babel 从头转译落盘。
+ */
+function getRepoEslintBaseConfig(): readonly Linter.Config[] {
+  if (cachedRepoBaseConfig !== undefined) {
+    return cachedRepoBaseConfig;
+  }
+  const loaded: unknown = repoRequire(REPO_ESLINT_CONFIG_PATH);
+  const candidate: unknown =
+    typeof loaded === "object" && loaded !== null && "default" in loaded
+      ? loaded.default
+      : loaded;
+  if (!isFlatConfigList(candidate) || candidate.length === 0) {
+    throw new Error(`加载 ${REPO_ESLINT_CONFIG_PATH} 失败：默认导出不是非空 Flat Config 数组`);
+  }
+  cachedRepoBaseConfig = candidate;
+  return candidate;
+}
+
+const SYNTAX_ONLY_OVERRIDE_CONFIG: Linter.Config[] = [
+  tseslint.configs.disableTypeChecked,
+  {
+    files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
+    rules: {
+      "orca/no-hardcoded-jsx-text": "off",
+    },
+  },
+  {
+    files: ["apps/board/**/*.{ts,tsx}"],
+    ...eslintReact.configs["disable-type-checked"],
+  },
+];
+
+/**
+ * 基于进程内已加载的仓库真实 eslint.config.ts 构造受控 ESLint 实例（overrideConfigFile: true + baseConfig），
+ * 与 ConfigLoader 文件查找生成的 FlatConfigArray 顺序完全一致，同时跳过 findUp 与 jiti 冷转译。
+ */
+export function createRepoEslint(options?: {
+  readonly cwd?: string;
+  readonly overrideConfig?: Linter.Config[];
+}): ESLint {
+  return new ESLint({
+    cwd: options?.cwd ?? REPO_ROOT,
+    overrideConfigFile: true,
+    baseConfig: [...getRepoEslintBaseConfig()],
+    ...(options?.overrideConfig !== undefined
+      ? { overrideConfig: options.overrideConfig }
+      : {}),
+  });
+}
+
+/**
+ * 加载仓库真实的 eslint.config.ts，但关闭 TypeScript 类型服务。
+ * 用于测纯 AST 规则、测试规则、体积/复杂度规则和 React hooks 规则，避免冷启动整仓 TypeScript Program。
+ */
+export function createSyntaxOnlyRepoEslint(): ESLint {
+  return createRepoEslint({
+    overrideConfig: SYNTAX_ONLY_OVERRIDE_CONFIG,
+  });
+}
+
+/**
+ * 在 beforeAll 中预先完成 FlatConfigArray 归一化与解析器热身，
+ * 避免首次配置归一化与解析器初始化耗时记入第一条测试用例的计时窗口。
+ */
+export async function warmRepoEslint(eslint: ESLint): Promise<void> {
+  await lintRepoSnippetSyntaxOnly(
+    eslint,
+    "export const warmed = 1;\n",
+    "tools/sample.test.ts",
+  );
+}
+
+export async function lintRepoSnippetSyntaxOnly(
+  eslint: ESLint,
+  code: string,
+  relativePath: string,
+): Promise<readonly string[]> {
+  const results = await eslint.lintText(code, {
+    filePath: resolve(REPO_ROOT, relativePath),
+  });
+  return results.flatMap((res) =>
+    res.messages.map((msg) => msg.ruleId ?? "fatal"),
+  );
+}
 
 export interface TypedJsxLintMessage {
   readonly ruleId: string;
   readonly message: string;
+}
+
+export interface TypedJsxSampleInput {
+  readonly code: string;
+  readonly relativePath?: string;
 }
 
 const MINIMAL_JSX_DECLARATIONS = [
@@ -29,47 +135,6 @@ const MINIMAL_JSX_DECLARATIONS = [
   "}",
   "",
 ].join("\n");
-
-/**
- * 加载仓库真实的 eslint.config.ts，但关闭 TypeScript 类型服务。
- * 用于测纯 AST 规则、测试规则、体积/复杂度规则和 React hooks 规则，避免冷启动整仓 TypeScript Program。
- */
-export function createSyntaxOnlyRepoEslint(): ESLint {
-  return new ESLint({
-    cwd: REPO_ROOT,
-    overrideConfig: [
-      tseslint.configs.disableTypeChecked,
-      {
-        files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
-        rules: {
-          "orca/no-hardcoded-jsx-text": "off",
-        },
-      },
-      {
-        files: ["apps/board/**/*.{ts,tsx}"],
-        ...eslintReact.configs["disable-type-checked"],
-      },
-    ],
-  });
-}
-
-export async function lintRepoSnippetSyntaxOnly(
-  eslint: ESLint,
-  code: string,
-  relativePath: string,
-): Promise<readonly string[]> {
-  const results = await eslint.lintText(code, {
-    filePath: resolve(REPO_ROOT, relativePath),
-  });
-  return results.flatMap((res) =>
-    res.messages.map((msg) => msg.ruleId ?? "fatal"),
-  );
-}
-
-export interface TypedJsxSampleInput {
-  readonly code: string;
-  readonly relativePath?: string;
-}
 
 async function runMinimalTypedLint(params: {
   readonly dir: string;
@@ -103,9 +168,8 @@ async function runMinimalTypedLint(params: {
     "utf8",
   );
 
-  const eslint = new ESLint({
+  const eslint = createRepoEslint({
     cwd: params.dir,
-    overrideConfigFile: join(REPO_ROOT, "eslint.config.ts"),
     overrideConfig: [
       {
         files: ["**/*.{ts,tsx}"],

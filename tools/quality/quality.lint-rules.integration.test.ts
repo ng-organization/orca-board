@@ -1,12 +1,17 @@
 import { ESLint } from "eslint";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import {
   createSyntaxOnlyRepoEslint,
   lintMinimalTypedSamples,
   lintRepoSnippetSyntaxOnly,
+  warmRepoEslint,
 } from "../testing/fixtures/eslint-runner.ts";
 
 const syntaxEslint = createSyntaxOnlyRepoEslint();
+
+beforeAll(async () => {
+  await warmRepoEslint(syntaxEslint);
+});
 
 it("复现调研坑 1：只写注释的空 catch 能过内置 no-empty，但会被本仓规则拦下", async () => {
   const jsCode = "export function f() { try { Math.random(); } catch { /* 忽略 */ } }\n";

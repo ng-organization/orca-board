@@ -1,16 +1,21 @@
 import { resolve } from "node:path";
 import eslintReact from "@eslint-react/eslint-plugin";
-import { ESLint } from "eslint";
 import tseslint from "typescript-eslint";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import {
   REPO_ROOT,
+  createRepoEslint,
   createSyntaxOnlyRepoEslint,
   lintMinimalTypedJsxSamples,
   lintRepoSnippetSyntaxOnly,
+  warmRepoEslint,
 } from "../testing/fixtures/eslint-runner.ts";
 
 const syntaxEslint = createSyntaxOnlyRepoEslint();
+
+beforeAll(async () => {
+  await warmRepoEslint(syntaxEslint);
+});
 
 const JSX_BYPASS_SAMPLE = [
   'import type { LocalizedText } from "../../../packages/i18n/src/types.ts";',
@@ -139,7 +144,7 @@ it("JSX 展开属性绕过、packages/i18n 内的 JSX 与缺失类型服务时�
   expect(spreadErrors).toHaveLength(4);
   expect((i18nJsxMsgs ?? []).map((m) => m.ruleId)).toContain("orca/no-hardcoded-jsx-text");
 
-  const untyped = new ESLint({
+  const untyped = createRepoEslint({
     overrideConfig: [
       tseslint.configs.disableTypeChecked,
       {
