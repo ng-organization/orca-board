@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { API_PREFIX, startServer, type RunningServer, type SessionLocatorPort } from "../index.ts";
+import { API_PREFIX, startServer, type RunningServer, type SessionLocatorPort, type StartServerOptions } from "../index.ts";
 import { FakeOtherGroupCore, type CoreMachineState, type CoreTerminalSpec } from "./project-other-group-core-test-fixture.ts";
 
 // Shared setup for the #434 tests: temporary folders and git repositories, a fake herdr-core, backends
@@ -68,6 +68,8 @@ export interface EnvOptions {
   /** Extra `config.toml` text (e.g. short poll intervals). */
   readonly configToml?: string;
   readonly boardDistDir?: string;
+  /** More startup options for every backend `boot` starts (e.g. a shorter gh timeout, #553). */
+  readonly startOptions?: Omit<StartServerOptions, "config" | "configOptions" | "sessionLocator" | "boardDistDir">;
 }
 
 const BASE_TOML = ["[herdr]", "reconnect_initial_ms = 50", "reconnect_max_ms = 200", "machine_poll_interval_ms = 200"].join("\n");
@@ -91,6 +93,7 @@ export async function withOtherGroupEnv(options: EnvOptions, body: (env: OtherGr
         configOptions: { env, homeDir: join(root, "home"), readFileText: () => toml },
         sessionLocator: EMPTY_SESSION_LOCATOR,
         ...(options.boardDistDir !== undefined ? { boardDistDir: options.boardDistDir } : {}),
+        ...options.startOptions,
       });
       running.add(server);
       return server;
