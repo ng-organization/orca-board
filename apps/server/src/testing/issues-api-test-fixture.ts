@@ -6,7 +6,7 @@ import type { RunningServer } from "../index.ts";
 import { findIssuesProcedure, rec, type ApiReply } from "./issues-api-answer-test-fixture.ts";
 import { writeFakeGhBin, type FakeGhBin, type FakeGhData } from "./issues-api-gh-test-fixture.ts";
 import type { CoreTerminalSpec } from "./project-other-group-core-test-fixture.ts";
-import { makeFolder, makeRepo, withOtherGroupEnv, type OtherGroupEnv } from "./project-other-group-test-fixture.ts";
+import { makeFolder, makeRepo, withOtherGroupEnv, type EnvOptions, type OtherGroupEnv } from "./project-other-group-test-fixture.ts";
 
 // Shared setup for the #533 tests (issues.list / issues.get, part of #426): a backend in this process on a fake
 // herdr-core (the #434 fixture) whose `gh` is the fake one (issues-api-gh-test-fixture.ts), and calls to the two
@@ -60,6 +60,8 @@ export interface IssuesEnvOptions {
   readonly data: FakeGhData;
   readonly ghInstalled?: boolean;
   readonly configToml?: string;
+  /** More startup options for the backend (e.g. the gh timeout the caller passes in, #553). */
+  readonly startOptions?: EnvOptions["startOptions"];
 }
 
 function specOf(dirs: Record<NonNullable<GroupMember["where"]>, string>, member: GroupMember): CoreTerminalSpec {
@@ -112,6 +114,7 @@ export async function withIssuesEnv(options: IssuesEnvOptions, body: (ctx: Issue
   await withOtherGroupEnv({
     machines,
     ...(options.configToml !== undefined ? { configToml: options.configToml } : {}),
+    ...(options.startOptions !== undefined ? { startOptions: options.startOptions } : {}),
     layout: (root) => {
       const dirs = {
         repo: makeRepo(join(root, "work", "widgets"), ORIGIN),

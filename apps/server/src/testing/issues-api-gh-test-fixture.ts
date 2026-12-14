@@ -40,6 +40,8 @@ export type FakeGhMode = "ok" | "not_logged_in" | "no_access" | "timeout";
 
 export interface FakeGhData {
   readonly mode: FakeGhMode;
+  /** Mode "ok" only: gh waits this long before it answers (a slow but working gh, #553). */
+  readonly delayMs?: number;
   readonly issues: readonly FakeIssue[];
   readonly prs: readonly FakePr[];
 }
@@ -79,6 +81,7 @@ const SLUG = data.slug;
 const out = (value) => { process.stdout.write(JSON.stringify(value)); process.exitCode = 0; };
 const fail = (code, stderr, stdout) => { if (stdout) process.stdout.write(stdout); process.stderr.write(stderr); process.exitCode = code; };
 if (data.mode === "timeout") { setTimeout(() => {}, 600000); return; }
+if (typeof data.delayMs === "number" && data.delayMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, data.delayMs);
 if (data.mode === "not_logged_in") {
   fail(4, "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n");
   return;
