@@ -3,16 +3,21 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runJscpd } from "jscpd";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it } from "vitest";
 import {
   REPO_ROOT,
   createSyntaxOnlyRepoEslint,
   lintRepoSnippetSyntaxOnly,
+  warmRepoEslint,
 } from "../testing/fixtures/eslint-runner.ts";
 
 const BIN_DIR = join(REPO_ROOT, "node_modules", ".bin");
 const syntaxEslint = createSyntaxOnlyRepoEslint();
 const tempDirs: string[] = [];
+
+beforeAll(async () => {
+  await warmRepoEslint(syntaxEslint);
+});
 
 interface ExecResult {
   readonly exitCode: number;

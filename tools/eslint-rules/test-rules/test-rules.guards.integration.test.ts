@@ -9,12 +9,13 @@ import {
 import {
   createSyntaxOnlyRepoEslint,
   lintRepoSnippetSyntaxOnly,
+  warmRepoEslint,
 } from "../../testing/fixtures/eslint-runner.ts";
 
 const syntaxEslint = createSyntaxOnlyRepoEslint();
 
 beforeAll(async () => {
-  await initBaseCruiseOptions();
+  await Promise.all([initBaseCruiseOptions(), warmRepoEslint(syntaxEslint)]);
 });
 
 it("复现 PR #53 慢测试写法：未关闭整仓 projectService 的 new ESLint 在单元测试与集成测试中均被静态拦下，改为受控配置后通过", async () => {
