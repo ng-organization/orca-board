@@ -41,45 +41,70 @@ function getRepoEslintBaseConfig(): readonly Linter.Config[] {
   return candidate;
 }
 
-const SYNTAX_ONLY_OVERRIDE_CONFIG: Linter.Config[] = [
-  tseslint.configs.disableTypeChecked,
-  {
-    files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
-    rules: {
-      "orca/no-hardcoded-jsx-text": "off",
+const SYNTAX_ONLY_DISABLE_HARDCODED_JSX_CONFIG: Linter.Config = {
+  files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
+  rules: {
+    "orca/no-hardcoded-jsx-text": "off",
+  },
+};
+
+const SYNTAX_ONLY_REACT_DISABLE_TYPE_CHECKED_CONFIG: Linter.Config = {
+  files: ["apps/board/**/*.{ts,tsx}"],
+  ...eslintReact.configs["disable-type-checked"],
+};
+
+const FORCE_DISABLE_TYPE_SERVICE_CONFIG: Linter.Config = {
+  languageOptions: {
+    parserOptions: {
+      program: null,
+      project: false,
+      projectService: false,
     },
   },
-  {
-    files: ["apps/board/**/*.{ts,tsx}"],
-    ...eslintReact.configs["disable-type-checked"],
-  },
-];
+};
 
 /**
- * 基于进程内已加载的仓库真实 eslint.config.ts 构造受控 ESLint 实例（overrideConfigFile: true + baseConfig），
- * 与 ConfigLoader 文件查找生成的 FlatConfigArray 顺序完全一致，同时跳过 findUp 与 jiti 冷转译。
+ * 模块私有底层构造器：基于进程内已加载的仓库真实 eslint.config.ts 构造受控 ESLint 实例
+ * （`overrideConfigFile: true` + `baseConfig`，跳过 `findUp` 与 `jiti` 冷转译）。
+ *
+ * 注意 `basePath` 语义：ESLint 的 `ConfigLoader` 在 `overrideConfigFile: true`（不查找磁盘配置文件）时，
+ * 会将 `FlatConfigArray` 的 `basePath` 直接绑定为传入的 `cwd`（而非 `dirname(configFilePath)`）。
+ * 因此针对仓库路径做检查必须传 `REPO_ROOT`，针对隔离临时工作区做最小类型检查（`runMinimalTypedLint`）必须传该临时目录根路径，
+ * 且调用方必须显式传入已关闭整仓 `projectService` 的 `overrideConfig`。本函数不对外导出，防止外部漏传类型服务关闭项而绕过
+ * `orca/no-unbounded-test-compile` 守卫，或传入子目录 `cwd` 导致 `eslint.config.ts` 中相对仓库根的 `files` / `ignores` 失效。
  */
-export function createRepoEslint(options?: {
-  readonly cwd?: string;
-  readonly overrideConfig?: Linter.Config[];
+function createRepoEslint(options: {
+  readonly cwd: string;
+  readonly overrideConfig: Linter.Config[];
 }): ESLint {
   return new ESLint({
-    cwd: options?.cwd ?? REPO_ROOT,
+    cwd: options.cwd,
     overrideConfigFile: true,
     baseConfig: [...getRepoEslintBaseConfig()],
-    ...(options?.overrideConfig !== undefined
-      ? { overrideConfig: options.overrideConfig }
-      : {}),
+    overrideConfig: options.overrideConfig,
   });
 }
 
 /**
- * 加载仓库真实的 eslint.config.ts，但关闭 TypeScript 类型服务。
- * 用于测纯 AST 规则、测试规则、体积/复杂度规则和 React hooks 规则，避免冷启动整仓 TypeScript Program。
+ * 加载仓库真实的 eslint.config.ts，锁定 `cwd: REPO_ROOT` 并强制关闭整仓 TypeScript 类型服务。
+ * 默认同时关闭依赖类型信息的 `orca/no-hardcoded-jsx-text`，用于测纯 AST 规则、测试规则、体积/复杂度规则和 React hooks 规则，
+ * 避免冷启动整仓 TypeScript Program；如需保留 `orca/no-hardcoded-jsx-text`（例如验证缺失类型服务时的拦截报错）或追加语法级覆盖配置，
+ * 可传 `disableHardcodedJsxText: false` 或 `extraOverrideConfig`（末尾仍强制锁死 `projectService: false` 与 `project: false`）。
  */
-export function createSyntaxOnlyRepoEslint(): ESLint {
+export function createSyntaxOnlyRepoEslint(options?: {
+  readonly disableHardcodedJsxText?: boolean;
+  readonly extraOverrideConfig?: readonly Linter.Config[];
+}): ESLint {
+  const disableHardcodedJsxText = options?.disableHardcodedJsxText ?? true;
   return createRepoEslint({
-    overrideConfig: SYNTAX_ONLY_OVERRIDE_CONFIG,
+    cwd: REPO_ROOT,
+    overrideConfig: [
+      tseslint.configs.disableTypeChecked,
+      ...(disableHardcodedJsxText ? [SYNTAX_ONLY_DISABLE_HARDCODED_JSX_CONFIG] : []),
+      SYNTAX_ONLY_REACT_DISABLE_TYPE_CHECKED_CONFIG,
+      ...(options?.extraOverrideConfig ?? []),
+      FORCE_DISABLE_TYPE_SERVICE_CONFIG,
+    ],
   });
 }
 

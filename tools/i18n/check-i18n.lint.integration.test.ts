@@ -1,10 +1,7 @@
 import { resolve } from "node:path";
-import eslintReact from "@eslint-react/eslint-plugin";
-import tseslint from "typescript-eslint";
 import { beforeAll, expect, it } from "vitest";
 import {
   REPO_ROOT,
-  createRepoEslint,
   createSyntaxOnlyRepoEslint,
   lintMinimalTypedJsxSamples,
   lintRepoSnippetSyntaxOnly,
@@ -144,14 +141,8 @@ it("JSX 展开属性绕过、packages/i18n 内的 JSX 与缺失类型服务时�
   expect(spreadErrors).toHaveLength(4);
   expect((i18nJsxMsgs ?? []).map((m) => m.ruleId)).toContain("orca/no-hardcoded-jsx-text");
 
-  const untyped = createRepoEslint({
-    overrideConfig: [
-      tseslint.configs.disableTypeChecked,
-      {
-        files: ["apps/board/**/*.{ts,tsx}"],
-        ...eslintReact.configs["disable-type-checked"],
-      },
-    ],
+  const untyped = createSyntaxOnlyRepoEslint({
+    disableHardcodedJsxText: false,
   });
   await expect(
     untyped.lintText("export function V(): unknown { return <button>{x}</button>; }\n", {
