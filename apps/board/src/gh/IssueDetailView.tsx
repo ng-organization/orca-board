@@ -4,9 +4,8 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useId, type ReactElement } from "react";
-import Markdown, { type Options as MarkdownOptions } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { formatAgentDisplayName, formatBoardApiError } from "../agents/labels.ts";
+import { SafeMarkdown } from "../shared/SafeMarkdown.tsx";
 import type { BoardApiClientBundle } from "../shared/api-client.ts";
 import { AgentStatusBadge } from "../terminals/TerminalTreeParts.tsx";
 import { formatCiTextValue, formatGithubErrorLabel } from "./ci-labels.ts";
@@ -17,34 +16,12 @@ import {
   useIssueDetail, type IssueDetailEntryState, type SelectedIssueTarget,
 } from "./use-issue-detail.ts";
 
-interface HastTreeNode {
-  readonly type?: string;
-  readonly tagName?: string;
-  properties?: Record<string, unknown>;
-  readonly children?: readonly HastTreeNode[];
-}
-
-function decorateExternalAnchors(node: HastTreeNode): void {
-  if (node.type === "element" && node.tagName === "a") {
-    node.properties = { ...(node.properties ?? {}), target: "_blank", rel: "noopener noreferrer" };
-  }
-  for (const child of node.children ?? []) decorateExternalAnchors(child);
-}
-
-function rehypeExternalLinks(): (tree: HastTreeNode) => void {
-  return (tree: HastTreeNode): void => { decorateExternalAnchors(tree); };
-}
-
-const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [remarkGfm];
-const REHYPE_PLUGINS: NonNullable<MarkdownOptions["rehypePlugins"]> = [rehypeExternalLinks];
-
 function IssueMarkdown(props: { readonly locale: Locale; readonly content: string }): ReactElement {
   return (
-    <div className="issue-markdown">
-      <Markdown skipHtml remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
-        {formatCiTextValue(props.locale, props.content)}
-      </Markdown>
-    </div>
+    <SafeMarkdown
+      className="issue-markdown"
+      content={formatCiTextValue(props.locale, props.content)}
+    />
   );
 }
 

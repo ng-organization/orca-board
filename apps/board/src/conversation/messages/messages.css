@@ -115,6 +115,7 @@
 
 .chat-assistant-body {
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   border: 0;
   background: transparent;
@@ -186,20 +187,12 @@
   word-break: break-word;
 }
 
-.message-paragraph + .message-paragraph,
-.message-code-block {
+.message-paragraph + .message-paragraph {
   margin-top: var(--space-md);
 }
 
-.message-code-block {
-  margin: var(--space-md) 0 0;
-  padding: var(--space-md) var(--space-lg);
+.safe-markdown pre.message-code-block {
   border-radius: var(--radius-lg);
-  background: var(--color-terminal-bg);
-  color: var(--color-terminal-fg);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  overflow-x: auto;
 }
 
 /* Thinking & Tool Call cards */
