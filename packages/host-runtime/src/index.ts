@@ -160,3 +160,8 @@ export {
   type TarGzExtractErrorCode,
   type TarGzExtractFailure,
 } from "./tar/tar-gz-fs.ts";
+export {
+  snapshotTarGzFile,
+  type SnapshotTarGzResult,
+  type TarSnapshotEntry,
+} from "./tar/tar-gz-snapshot.ts";

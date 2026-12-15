@@ -10,7 +10,6 @@ import {
   realpath,
   rm,
   stat,
-  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -22,6 +21,7 @@ import {
 import { DEFAULTS_TOML_REPO_PATH } from "@orca-board/host-runtime";
 import react from "@vitejs/plugin-react";
 import { build as viteBuild } from "vite";
+import { streamGitArchiveToDirectory } from "./git-ops.ts";
 import { resolveReleaseWorkspaceDirs } from "./workspace-closure.ts";
 
 const execFileAsync = promisify(execFile);
@@ -155,6 +155,19 @@ async function installProductionDependencies(stagingAppDir: string): Promise<voi
   ]);
 }
 
+async function installBoardBuildDependencies(cleanRepoDir: string): Promise<void> {
+  await installWorkspaceDepsWithOfflineFallback(cleanRepoDir, [
+    "install",
+    "--prod",
+    "--frozen-lockfile",
+    "--ignore-scripts",
+    "--filter",
+    ".",
+    "--filter",
+    "@orca-board/board...",
+  ]);
+}
+
 async function validateStagedEntry(
   rootReal: string,
   fullPath: string,
@@ -241,15 +254,7 @@ export async function exportCleanCommitAndStageApp(params: {
   const exportWorkDir = await mkdtemp(join(tmpdir(), "orca-clean-commit-"));
   try {
     const cleanRepoDir = join(exportWorkDir, "repo");
-    const archiveTar = join(exportWorkDir, "commit.tar");
-    await mkdir(cleanRepoDir, { recursive: true });
-    const { stdout } = await execFileAsync("git", ["archive", validSha], {
-      cwd: params.repoRoot,
-      encoding: "buffer",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    await writeFile(archiveTar, stdout);
-    await execFileAsync("tar", ["-xf", archiveTar, "-C", cleanRepoDir]);
+    await streamGitArchiveToDirectory(params.repoRoot, validSha, cleanRepoDir);
     await copyWorkspaceProductionFiles(cleanRepoDir, params.stagingAppDir);
     const pubDest = join(params.stagingAppDir, RELEASE_PUBLIC_KEY_REPO_PATH);
     await mkdir(dirname(pubDest), { recursive: true });
@@ -257,13 +262,7 @@ export async function exportCleanCommitAndStageApp(params: {
     await Promise.all([
       installProductionDependencies(params.stagingAppDir),
       (async () => {
-        await installWorkspaceDepsWithOfflineFallback(cleanRepoDir, [
-          "install",
-          "--frozen-lockfile",
-          "--ignore-scripts",
-          "--filter",
-          "@orca-board/board...",
-        ]);
+        await installBoardBuildDependencies(cleanRepoDir);
         await buildBoardStaticDist(
           cleanRepoDir,
           join(params.stagingAppDir, "apps/board/dist"),

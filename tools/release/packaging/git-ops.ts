@@ -1,8 +1,57 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { GitCommitShaSchema } from "@orca-board/contract";
 
 const execFileAsync = promisify(execFile);
+
+function waitForProcessSuccess(
+  proc: ChildProcess,
+  stderr: Readable,
+  label: string,
+): Promise<void> {
+  const chunks: Buffer[] = [];
+  stderr.on("data", (chunk: Buffer | string) => {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+  });
+  return new Promise<void>((resolvePromise, rejectPromise) => {
+    proc.once("error", rejectPromise);
+    proc.once("close", (code, signal) => {
+      if (code === 0) {
+        resolvePromise();
+        return;
+      }
+      const detail = Buffer.concat(chunks).toString("utf8").trim();
+      const status = code !== null ? `code=${String(code)}` : `signal=${String(signal)}`;
+      rejectPromise(
+        new Error(`${label} 执行失败（${status}）${detail.length > 0 ? `：${detail}` : ""}`),
+      );
+    });
+  });
+}
+
+export async function streamGitArchiveToDirectory(
+  repoRoot: string,
+  commitSha: string,
+  destDir: string,
+): Promise<void> {
+  const validSha = GitCommitShaSchema.parse(commitSha);
+  await mkdir(destDir, { recursive: true });
+  const gitProc = spawn("git", ["archive", "--format=tar", validSha], {
+    cwd: repoRoot,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const tarProc = spawn("tar", ["-xf", "-", "-C", destDir], {
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+  await Promise.all([
+    waitForProcessSuccess(gitProc, gitProc.stderr, `git archive ${validSha}`),
+    waitForProcessSuccess(tarProc, tarProc.stderr, "tar -xf"),
+    pipeline(gitProc.stdout, tarProc.stdin),
+  ]);
+}
 
 export async function resolveGitCommitSha(
   cwd: string,

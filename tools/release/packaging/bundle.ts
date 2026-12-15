@@ -222,24 +222,26 @@ export async function packageReleaseTargets(
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-build-"));
   try {
     const stagingAppDir = join(workDir, "app");
-    await exportCleanCommitAndStageApp({
-      repoRoot: options.repoRoot,
-      commitSha: options.commitSha,
-      stagingAppDir,
-      publicKeyPath: options.publicKeyPath,
-    });
-    const nodeBinaries = await resolveOfficialNodeBinaries({
-      nodeVersion: options.nodeVersion,
-      targets: RELEASE_TARGETS,
-      cacheDir: options.cacheDir ?? join(workDir, "node-cache"),
-      ...(options.localNodeBin !== undefined
-        ? {
-            localNodeBin: options.localNodeBin,
-            localLicensePath: join(options.repoRoot, "LICENSE"),
-          }
-        : {}),
-    });
-    await mkdir(options.outDir, { recursive: true });
+    const [, nodeBinaries] = await Promise.all([
+      exportCleanCommitAndStageApp({
+        repoRoot: options.repoRoot,
+        commitSha: options.commitSha,
+        stagingAppDir,
+        publicKeyPath: options.publicKeyPath,
+      }),
+      resolveOfficialNodeBinaries({
+        nodeVersion: options.nodeVersion,
+        targets: RELEASE_TARGETS,
+        cacheDir: options.cacheDir ?? join(workDir, "node-cache"),
+        ...(options.localNodeBin !== undefined
+          ? {
+              localNodeBin: options.localNodeBin,
+              localLicensePath: join(options.repoRoot, "LICENSE"),
+            }
+          : {}),
+      }),
+      mkdir(options.outDir, { recursive: true }),
+    ]);
     const { artifacts, archivePaths } = await packAllTargets({
       options,
       publishedAt,

@@ -56,7 +56,10 @@ export class TarGzExtractError extends Error {
   }
 }
 
-function toUint8Array(chunk: unknown, encoding: BufferEncoding): Uint8Array {
+export function toTarStreamBytes(
+  chunk: unknown,
+  encoding: BufferEncoding,
+): Uint8Array {
   if (chunk instanceof Uint8Array) return chunk;
   return Buffer.from(String(chunk), encoding);
 }
@@ -65,8 +68,17 @@ function isErrnoWithCode(err: unknown, code: string): boolean {
   return err instanceof Error && "code" in err && err.code === code;
 }
 
-function errorMessage(err: unknown): string {
+export function tarErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+export function buildUnsafeTarFailure(err: TarExtractError): TarGzExtractFailure {
+  return {
+    ok: false,
+    code: "ARCHIVE_UNSAFE_ENTRIES",
+    tarCode: err.failure.code,
+    message: `Refusing unsafe tar archive (${err.failure.code}): ${err.failure.message}`,
+  };
 }
 
 export async function inspectTarGzFile(
@@ -75,7 +87,7 @@ export async function inspectTarGzFile(
   const inspector = createTarEntryInspector();
   const sink = new Writable({
     write(chunk, encoding, callback) {
-      inspector.push(toUint8Array(chunk, encoding));
+      inspector.push(toTarStreamBytes(chunk, encoding));
       callback();
     },
   });
@@ -86,7 +98,7 @@ export async function inspectTarGzFile(
     return {
       ok: false,
       code: "TAR_MALFORMED",
-      message: `Failed to inspect tar.gz archive (${errorMessage(err)}).`,
+      message: `Failed to inspect tar.gz archive (${tarErrorMessage(err)}).`,
     };
   }
 }
@@ -175,7 +187,7 @@ async function prepareEmptyDestination(
     return {
       ok: false,
       code: "EXTRACT_FAILED",
-      message: `Unable to prepare extraction destination "${destDir}": ${errorMessage(err)}`,
+      message: `Unable to prepare extraction destination "${destDir}": ${tarErrorMessage(err)}`,
     };
   }
 }
@@ -199,24 +211,19 @@ function classifyExtractError(
   destDir: string,
 ): TarGzExtractFailure {
   if (err instanceof TarExtractError) {
-    return {
-      ok: false,
-      code: "ARCHIVE_UNSAFE_ENTRIES",
-      tarCode: err.failure.code,
-      message: `Refusing unsafe tar archive (${err.failure.code}): ${err.failure.message}`,
-    };
+    return buildUnsafeTarFailure(err);
   }
   if (isErrnoWithCode(err, "EEXIST")) {
     return {
       ok: false,
       code: "ARCHIVE_UNSAFE_ENTRIES",
-      message: `Refusing archive entry that attempted to overwrite an existing path (${errorMessage(err)}).`,
+      message: `Refusing archive entry that attempted to overwrite an existing path (${tarErrorMessage(err)}).`,
     };
   }
   return {
     ok: false,
     code: "EXTRACT_FAILED",
-    message: `Failed to extract tar.gz archive into "${destDir}": ${errorMessage(err)}`,
+    message: `Failed to extract tar.gz archive into "${destDir}": ${tarErrorMessage(err)}`,
   };
 }
 
@@ -228,7 +235,7 @@ async function streamTarGzToDisk(
   const writable = new Writable({
     write(chunk, encoding, callback) {
       extractSink
-        .writeChunk(toUint8Array(chunk, encoding))
+        .writeChunk(toTarStreamBytes(chunk, encoding))
         .then(() => {
           callback();
         })
