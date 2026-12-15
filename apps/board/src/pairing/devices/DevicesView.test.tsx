@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { createBoardApiClient } from "../../shared/api-client.ts";
+import { installBoardCss, removeBoardCss } from "../../testing/agents-tree/status-dot-test-fixture.ts";
 import { DevicesView } from "./DevicesView.tsx";
 
 const SAMPLE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
@@ -19,6 +20,7 @@ const EDGE_29_ID = "dev:0194b8c2a1f00003";
 const RECENT_ID = "dev:0194b8c2a1f00004";
 
 afterEach(() => {
+  removeBoardCss();
   cleanup();
 });
 
@@ -84,7 +86,12 @@ function renderDevicesView(locale: Locale) {
   );
 }
 
-describe("DevicesView list & add-device panel (#573)", () => {
+function readComputedFlexWrap(root: HTMLElement, selector: string): string | null {
+  const el = root.querySelector(selector);
+  return el !== null ? getComputedStyle(el).flexWrap : null;
+}
+
+describe("DevicesView list & stale indicators (#573)", () => {
   it("renders Chinese device rows, current-device mark, and strict >30d stale badge & revoke hint", async () => {
     renderDevicesView("zh-CN");
     await screen.findByText("Studio Mac");
@@ -122,7 +129,9 @@ describe("DevicesView list & add-device panel (#573)", () => {
     expect(readRowStaticText(edgeRow)).not.toMatch(/revoke|remove/iu);
     expect(HAN_RE.test(screen.getByTestId("devices-view").textContent)).toBe(false);
   });
+});
 
+describe("DevicesView add-device panel & header layout (#573)", () => {
   it("opens AddDevicePanel and completely removes short code and QR SVG when closed", async () => {
     const user = userEvent.setup();
     renderDevicesView("zh-CN");
@@ -137,5 +146,16 @@ describe("DevicesView list & add-device panel (#573)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText("W4HS-9K2M")).toBeNull();
     expect(screen.queryByRole("img", { name: "新设备配对二维码" })).toBeNull();
+  });
+
+  it("preserves flex-wrap: wrap on devices-header elements at >=768px without detail-view.css overriding", async () => {
+    installBoardCss();
+    renderDevicesView("zh-CN");
+    await screen.findByText("Studio Mac");
+
+    const root = screen.getByTestId("devices-view");
+    expect(readComputedFlexWrap(root, ".devices-header")).toBe("wrap");
+    expect(readComputedFlexWrap(root, ".devices-header-left")).toBe("wrap");
+    expect(readComputedFlexWrap(root, ".devices-header-right")).toBe("wrap");
   });
 });

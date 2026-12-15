@@ -249,30 +249,46 @@ export interface UseSessionAuthHandlersParams {
 }
 
 export interface SessionAuthHandlers {
-  readonly handleSelfRevokeStart: () => void;
-  readonly handleSelfRevokeFailed: () => void;
-  readonly handleSelfRevoked: () => void;
+  readonly handleSelfRevokeStart: (revokeToken?: string | null) => void;
+  readonly handleSelfRevokeFailed: (revokeToken?: string | null) => void;
+  readonly handleSelfRevoked: (revokeToken?: string | null) => void;
   readonly handleUnauthorized: () => void;
   readonly handleVersionMismatch: () => void;
 }
 
 export function useSessionAuthHandlers(params: UseSessionAuthHandlersParams): SessionAuthHandlers {
-  const selfRevokingRef = useRef<boolean>(false);
+  const pendingSelfRevokeTokenRef = useRef<string | null>(null);
   const wipeActiveSession = (bannerCode: BoardApiErrorCode | null): void => {
+    pendingSelfRevokeTokenRef.current = null;
     params.cancelTakeoverRef.current();
     wipeSessionOnUnauthorized(params.session, params.clearQuotes);
     params.onResetUiState();
     params.setErrorState(bannerCode, null);
   };
-  const handleSelfRevokeStart = (): void => { selfRevokingRef.current = true; };
-  const handleSelfRevokeFailed = (): void => { selfRevokingRef.current = false; };
-  const handleSelfRevoked = (): void => {
-    selfRevokingRef.current = false;
+  const handleSelfRevokeStart = (revokeToken: string | null = params.session.tokenHolder.get()): void => {
+    const active = params.session.tokenHolder.get();
+    if (active !== null && revokeToken === active) pendingSelfRevokeTokenRef.current = active;
+  };
+  const handleSelfRevokeFailed = (revokeToken?: string | null): void => {
+    const expected = revokeToken === undefined ? params.session.tokenHolder.get() : revokeToken;
+    if (expected !== null && pendingSelfRevokeTokenRef.current === expected) {
+      pendingSelfRevokeTokenRef.current = null;
+    }
+  };
+  const handleSelfRevoked = (revokeToken?: string | null): void => {
+    const pending = pendingSelfRevokeTokenRef.current;
+    const active = params.session.tokenHolder.get();
+    const expected = revokeToken === undefined ? pending : revokeToken;
+    if (pending === null || expected === null || pending !== expected || active !== expected) return;
     wipeActiveSession(null);
   };
   const handleUnauthorized = (): void => {
-    if (selfRevokingRef.current) { handleSelfRevoked(); return; }
-    if (params.session.tokenHolder.get() === null) return;
+    const active = params.session.tokenHolder.get();
+    if (active === null) return;
+    if (pendingSelfRevokeTokenRef.current !== null && pendingSelfRevokeTokenRef.current === active) {
+      wipeActiveSession(null);
+      return;
+    }
     wipeActiveSession("UNAUTHORIZED");
   };
   const handleVersionMismatch = (): void => {

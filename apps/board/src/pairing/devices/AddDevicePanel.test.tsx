@@ -145,3 +145,49 @@ it("renders English strings without Han characters and routes 401 to onUnauthori
   await waitFor(() => { expect(unauthorizedCount).toBe(1); });
   expect(/\p{Script=Han}/u.test(screen.getByRole("dialog").textContent)).toBe(false);
 });
+
+it("still dispatches global 401 and 426 callbacks if AddDevicePanel unmounts while pairing.create is in flight", async () => {
+  const statuses: readonly (401 | 426)[] = [401, 426];
+  let unauthorizedCount = 0;
+  let versionMismatchCount = 0;
+
+  for (const status of statuses) {
+    let fetchStarted = false;
+    let finishCreate: (res: Response) => void = () => undefined;
+    const apiBundle = createBoardApiClient({
+      baseUrl: SAMPLE_ORIGIN,
+      getToken: () => "tok-owner",
+      fetch: () =>
+        new Promise((resolve) => {
+          fetchStarted = true;
+          finishCreate = resolve;
+        }),
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false, networkMode: "always" } },
+    });
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <AddDevicePanel
+          locale="en" apiBundle={apiBundle} boardOrigin={SAMPLE_ORIGIN}
+          now={() => Date.parse("2026-12-15T10:00:00.000Z")}
+          onClose={() => undefined}
+          onUnauthorized={() => { unauthorizedCount += 1; }}
+          onVersionMismatch={() => { versionMismatchCount += 1; }}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => { expect(fetchStarted).toBe(true); });
+    view.unmount();
+    const code = status === 401 ? "UNAUTHORIZED" : "CONTRACT_VERSION_MISMATCH";
+    finishCreate(new Response(
+      JSON.stringify({ defined: true, code, status, message: code }),
+      { status, headers: { "content-type": "application/json" } },
+    ));
+  }
+
+  await waitFor(() => {
+    expect(unauthorizedCount).toBe(1);
+    expect(versionMismatchCount).toBe(1);
+  });
+});

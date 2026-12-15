@@ -1,7 +1,6 @@
 @import "./shared/tokens.css";
 @import "./shared/board-shell.css";
 @import "./pairing/exchange/pairing.css";
-@import "./pairing/devices/devices.css";
 @import "./terminals/terminal-tree-parts.css";
 @import "./agents/agents.css";
 @import "./shared/sidebar-rows.css";
@@ -12,6 +11,7 @@
 @import "./shared/disclosure-chevron.css";
 @import "./terminals/plain-terminals.css";
 @import "./shared/detail-view.css";
+@import "./pairing/devices/devices.css";
 @import "./conversation/session/session.css";
 @import "./conversation/messages/messages.css";
 @import "./terminals/terminal-screen.css";

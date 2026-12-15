@@ -1,12 +1,16 @@
 // @vitest-environment happy-dom
 import { ORPCError } from "@orpc/client";
 import type { Segment5BoardEvent } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { BoardApp } from "../../BoardApp.tsx";
 import type { EventStreamAdapter } from "../../agents/event-stream.ts";
-import { OWNER_TOKEN_STORAGE_KEY, createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
+import {
+  OWNER_TOKEN_STORAGE_KEY,
+  createBrowserCredentialStore,
+  type CredentialStore,
+} from "../../pairing/shell/auth.ts";
 import {
   readTokenFromIndexedDb,
   writeTokenToIndexedDb,
@@ -24,7 +28,10 @@ import {
 const SAMPLE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
 const SERVER_TIME = "2026-12-15T12:00:00.000Z";
 const VALID_TOKEN = `orca_${"e".repeat(43)}`;
+const FRESH_PAIRED_TOKEN = `orca_${"f".repeat(43)}`;
 const SELF_ID = "dev:0194b8c2a1f00099";
+const FRESH_DEVICE_ID = "dev:0194b8c2a1f00105";
+const LATE_DELETE_STATUSES: readonly (200 | 401)[] = [200, 401];
 
 afterEach(() => {
   cleanup();
@@ -118,94 +125,175 @@ class RevokableSseStream {
   }
 }
 
-function makeSelfRevokeFetch(sse: RevokableSseStream, onRevoke: () => void): typeof globalThis.fetch {
+function buildSelfRevokeDeleteResponse(status: 200 | 401): Response {
+  const payload = status === 200
+    ? { deviceId: SELF_ID, revokedAt: SERVER_TIME }
+    : { defined: true, code: "UNAUTHORIZED", status: 401, message: "UNAUTHORIZED" };
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function makeSelfRevokeFetch(params: {
+  readonly sse: RevokableSseStream;
+  readonly onRevokeInitialToken: () => void;
+  readonly deferDelete: boolean;
+  readonly setDeleteResolver: (fn: (status: 200 | 401) => void) => void;
+}): typeof globalThis.fetch {
   return (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
     const path = decodeURIComponent(new URL(req.url).pathname);
     if (path === "/api/questions") {
-      return Promise.resolve(
-        new Response(JSON.stringify({ serverTime: SERVER_TIME, totalCount: 0, questions: [], groups: [] }), {
-          status: 200, headers: { "content-type": "application/json" },
-        }),
-      );
+      return Promise.resolve(new Response(
+        JSON.stringify({ serverTime: SERVER_TIME, totalCount: 0, questions: [], groups: [] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ));
+    }
+    if (req.method === "POST" && path === "/api/pairing/exchange") {
+      return Promise.resolve(new Response(JSON.stringify({
+        token: FRESH_PAIRED_TOKEN, tokenType: "Bearer", identity: { kind: "owner" }, expiresAt: null,
+        device: { id: FRESH_DEVICE_ID, name: "Re-paired Mac", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
+      }), { status: 200, headers: { "content-type": "application/json" } }));
     }
     if (req.method === "GET" && path === "/api/devices") {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            serverTime: SERVER_TIME,
-            currentDeviceId: SELF_ID,
-            devices: [
-              { id: SELF_ID, name: "This MacBook", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
-              { id: "dev:0194b8c2a1f00088", name: "Keep Desktop", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
-            ],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      );
+      return Promise.resolve(new Response(JSON.stringify({
+        serverTime: SERVER_TIME, currentDeviceId: SELF_ID,
+        devices: [
+          { id: SELF_ID, name: "This MacBook", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
+          { id: "dev:0194b8c2a1f00088", name: "Keep Desktop", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
+        ],
+      }), { status: 200, headers: { "content-type": "application/json" } }));
     }
     if (req.method === "DELETE" && path === `/api/devices/${SELF_ID}`) {
-      onRevoke();
-      sse.triggerUnauthorized();
-      return Promise.resolve(
-        new Response(JSON.stringify({ deviceId: SELF_ID, revokedAt: SERVER_TIME }), {
-          status: 200, headers: { "content-type": "application/json" },
-        }),
-      );
+      params.onRevokeInitialToken();
+      params.sse.triggerUnauthorized();
+      if (!params.deferDelete) return Promise.resolve(buildSelfRevokeDeleteResponse(200));
+      return new Promise((resolve) => {
+        params.setDeleteResolver((status) => { resolve(buildSelfRevokeDeleteResponse(status)); });
+      });
     }
     return Promise.resolve(new Response("Not Found", { status: 404 }));
   };
 }
 
-describe("BoardApp devices integration (#573)", () => {
+async function mountDevicesAppHarness(deferDelete: boolean) {
+  const user = userEvent.setup();
+  const storage = createMemoryStorage();
+  const indexedDb = createMemoryIdb();
+  await writeTokenToIndexedDb(indexedDb, VALID_TOKEN);
+  const rawStore = createBrowserCredentialStore({ storage, indexedDb, storageManager: null });
+  let clearCount = 0;
+  const credentialStore: CredentialStore = {
+    read: () => rawStore.read(),
+    write: (token) => { rawStore.write(token); },
+    clear: () => { clearCount += 1; rawStore.clear(); },
+    hydrate: () => (rawStore.hydrate !== undefined ? rawStore.hydrate() : Promise.resolve(null)),
+  };
+  credentialStore.write(VALID_TOKEN);
+  storage.setItem(OWNER_TOKEN_STORAGE_KEY, VALID_TOKEN);
+
+  let initialRevoked = false;
+  let resolveDelete: (status: 200 | 401) => void = () => undefined;
+  const sse = new RevokableSseStream();
+  const apiBundle = createBoardApiClient({
+    baseUrl: SAMPLE_ORIGIN,
+    getToken: () => credentialStore.read(),
+    fetch: makeSelfRevokeFetch({
+      sse, deferDelete,
+      onRevokeInitialToken: () => { initialRevoked = true; },
+      setDeleteResolver: (fn) => { resolveDelete = fn; },
+    }),
+  });
+
+  render(
+    <BoardApp
+      baseUrl={SAMPLE_ORIGIN} apiBundle={apiBundle} serviceWorkerContainer={null}
+      eventStreamAdapter={sse.toAdapter(() => initialRevoked && credentialStore.read() === VALID_TOKEN)}
+      credentialStore={credentialStore} initialLocale="zh-CN" now={() => Date.parse(SERVER_TIME)}
+      locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
+    />,
+  );
+  return { user, storage, indexedDb, credentialStore, getClearCount: () => clearCount, settleDelete: (s: 200 | 401) => { resolveDelete(s); } };
+}
+
+describe("BoardApp devices navigation & self-revoke (#573)", () => {
   it("opens devices page, navigates back, and cleanly wipes credentials + memory on self-revoke", async () => {
-    const user = userEvent.setup();
-    const storage = createMemoryStorage();
-    const indexedDb = createMemoryIdb();
-    await writeTokenToIndexedDb(indexedDb, VALID_TOKEN);
-    const credentialStore = createBrowserCredentialStore({ storage, indexedDb, storageManager: null });
-    credentialStore.write(VALID_TOKEN);
-    storage.setItem(OWNER_TOKEN_STORAGE_KEY, VALID_TOKEN);
-
-    let revoked = false;
-    const sse = new RevokableSseStream();
-    const apiBundle = createBoardApiClient({
-      baseUrl: SAMPLE_ORIGIN,
-      getToken: () => credentialStore.read(),
-      fetch: makeSelfRevokeFetch(sse, () => { revoked = true; }),
-    });
-
-    render(
-      <BoardApp
-        baseUrl={SAMPLE_ORIGIN} apiBundle={apiBundle}
-        eventStreamAdapter={sse.toAdapter(() => revoked)} credentialStore={credentialStore}
-        initialLocale="zh-CN" now={() => Date.parse(SERVER_TIME)}
-        locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
-      />,
-    );
+    const harness = await mountDevicesAppHarness(false);
 
     await screen.findByTestId("project-list");
-    await user.click(screen.getByRole("button", { name: /^设备$/u }));
+    await harness.user.click(screen.getByRole("button", { name: /^设备$/u }));
     await screen.findByText("This MacBook");
 
-    await user.click(screen.getByRole("button", { name: /返回看板/u }));
+    await harness.user.click(screen.getByRole("button", { name: /返回看板/u }));
     expect(screen.queryByTestId("devices-view")).toBeNull();
     expect(screen.getByTestId("project-list")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: /^设备$/u }));
+    await harness.user.click(screen.getByRole("button", { name: /^设备$/u }));
     const selfRow = await screen.findByTestId(`device-row-${SELF_ID}`);
-    await user.click(within(selfRow).getByRole("button", { name: /撤/u }));
-    await user.click(within(selfRow).getByRole("button", { name: /确认/u }));
+    await harness.user.click(within(selfRow).getByRole("button", { name: /撤/u }));
+    await harness.user.click(within(selfRow).getByRole("button", { name: /确认/u }));
 
     await screen.findByRole("textbox", { name: /短码/u });
     expect(screen.queryByTestId("error-banner")).toBeNull();
     const mainText = screen.getByRole("main").textContent;
     expect(mainText).not.toContain("claude-coder");
     expect(mainText).not.toContain("Keep Desktop");
-    expect(credentialStore.read()).toBeNull();
-    expect(storage.getItem(OWNER_TOKEN_STORAGE_KEY)).toBeNull();
+    expect(harness.credentialStore.read()).toBeNull();
+    expect(harness.storage.getItem(OWNER_TOKEN_STORAGE_KEY)).toBeNull();
     await waitFor(async () => {
-      expect(await readTokenFromIndexedDb(indexedDb)).toEqual({ ok: true, token: null });
+      expect(await readTokenFromIndexedDb(harness.indexedDb)).toEqual({ ok: true, token: null });
     });
+  });
+});
+
+describe("BoardApp self-revoke SSE 401 race guards (#573)", () => {
+  it("invokes credentialStore.clear only once when SSE 401 arrives before self-revoke DELETE 200", async () => {
+    const harness = await mountDevicesAppHarness(true);
+    await screen.findByTestId("project-list");
+    await harness.user.click(screen.getByRole("button", { name: /^设备$/u }));
+    const selfRow = await screen.findByTestId(`device-row-${SELF_ID}`);
+    await harness.user.click(within(selfRow).getByRole("button", { name: /撤/u }));
+    await harness.user.click(within(selfRow).getByRole("button", { name: /确认/u }));
+
+    await screen.findByRole("textbox", { name: /短码/u });
+    expect(screen.queryByTestId("error-banner")).toBeNull();
+    expect(harness.getClearCount()).toBe(1);
+
+    await act(async () => {
+      harness.settleDelete(200);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(harness.getClearCount()).toBe(1);
+    expect(screen.queryByTestId("error-banner")).toBeNull();
+  });
+
+  it("never wipes a newly paired session when delayed self-revoke DELETE 200 or 401 arrives late", async () => {
+    for (const lateStatus of LATE_DELETE_STATUSES) {
+      cleanup();
+      const harness = await mountDevicesAppHarness(true);
+      await screen.findByTestId("project-list");
+      await harness.user.click(screen.getByRole("button", { name: /^设备$/u }));
+      const selfRow = await screen.findByTestId(`device-row-${SELF_ID}`);
+      await harness.user.click(within(selfRow).getByRole("button", { name: /撤/u }));
+      await harness.user.click(within(selfRow).getByRole("button", { name: /确认/u }));
+
+      const shortCodeInput = await screen.findByRole("textbox", { name: /短码/u });
+      expect(harness.getClearCount()).toBe(1);
+      await harness.user.type(shortCodeInput, "W4HS-9K2M{Enter}");
+      await screen.findByTestId("project-list");
+      expect(harness.credentialStore.read()).toBe(FRESH_PAIRED_TOKEN);
+
+      await act(async () => {
+        harness.settleDelete(lateStatus);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(harness.getClearCount()).toBe(1);
+      expect(harness.credentialStore.read()).toBe(FRESH_PAIRED_TOKEN);
+      expect(screen.getByTestId("project-list")).toBeTruthy();
+      expect(screen.queryByTestId("error-banner")).toBeNull();
+    }
   });
 });
