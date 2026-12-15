@@ -1,11 +1,7 @@
 import { CONTRACT_VERSION } from "@orca-board/contract";
 import {
-  SHELL_CACHE_PREFIX,
-  buildShellCacheName,
-  classifyShellRequest,
-  discoverHtmlShellAssets,
-  extractCssAssetUrls,
-  extractManifestIconUrls,
+  SHELL_CACHE_PREFIX, buildShellCacheName, classifyShellRequest,
+  discoverHtmlShellAssets, extractCssAssetUrls, extractManifestIconUrls,
 } from "./shell-assets.ts";
 
 export interface ServiceWorkerHost {
@@ -21,137 +17,133 @@ export interface BoardServiceWorkerController {
   readonly cacheName: string;
   handleInstall(): Promise<void>;
   handleActivate(): Promise<void>;
-  handleFetch(
-    request: Request,
-    scheduleBackground: (task: Promise<unknown>) => void,
-  ): Promise<Response> | null;
+  handleFetch(request: Request, scheduleBackground: (task: Promise<unknown>) => void): Promise<Response> | null;
 }
 
-async function fetchAndCacheTextAsset(
-  host: ServiceWorkerHost,
-  cache: Cache,
-  url: string,
-): Promise<string | null> {
-  try {
-    const res = await host.fetch(new Request(url, { cache: "no-cache" }));
-    if (!res.ok) return null;
-    const text = await res.clone().text();
-    await cache.put(url, res);
-    return text;
-  } catch (err: unknown) {
-    if (err instanceof Error) return null;
-    throw err;
+interface StagedShellEntry { readonly url: string; readonly response: Response }
+interface StagedShellBundle { readonly activeUrls: ReadonlySet<string>; readonly writes: readonly StagedShellEntry[] }
+
+function isImmutableAssetUrl(url: string, origin: string): boolean {
+  return classifyShellRequest(new URL(url), origin, "GET", "same-origin") === "immutable_asset";
+}
+
+async function fetchRequiredResponse(host: ServiceWorkerHost, url: string): Promise<Response> {
+  const res = await host.fetch(new Request(url, { cache: "no-cache" }));
+  if (!res.ok) throw new Error(`Shell asset fetch failed (${String(res.status)}): ${url}`);
+  return res;
+}
+
+async function stageManifestAssets(
+  host: ServiceWorkerHost, manifestUrls: readonly string[],
+  activeUrls: Set<string>, writes: StagedShellEntry[], stagedUrls: Set<string>,
+): Promise<void> {
+  for (const manifestUrl of manifestUrls) {
+    const response = await fetchRequiredResponse(host, manifestUrl);
+    const manifestText = await response.clone().text();
+    writes.push({ url: manifestUrl, response });
+    stagedUrls.add(manifestUrl);
+    for (const iconUrl of extractManifestIconUrls(manifestText, manifestUrl, host.origin)) activeUrls.add(iconUrl);
   }
 }
 
-async function ensureCachedAsset(
-  host: ServiceWorkerHost,
-  cache: Cache,
-  url: string,
+async function stageStylesheetAssets(
+  host: ServiceWorkerHost, existingCache: Cache | null, stylesheetUrls: readonly string[],
+  activeUrls: Set<string>, writes: StagedShellEntry[], stagedUrls: Set<string>,
 ): Promise<void> {
-  const existing = await cache.match(url);
-  if (existing !== undefined) return;
-  try {
-    const res = await host.fetch(new Request(url, { cache: "no-cache" }));
-    if (res.ok) await cache.put(url, res);
-  } catch (err: unknown) {
-    if (err instanceof Error) return;
-    throw err;
+  for (const cssUrl of stylesheetUrls) {
+    stagedUrls.add(cssUrl);
+    const cachedCss =
+      existingCache !== null && isImmutableAssetUrl(cssUrl, host.origin) ? await existingCache.match(cssUrl) : undefined;
+    let cssText: string;
+    if (cachedCss !== undefined) {
+      cssText = await cachedCss.text();
+    } else {
+      const response = await fetchRequiredResponse(host, cssUrl);
+      cssText = await response.clone().text();
+      writes.push({ url: cssUrl, response });
+    }
+    for (const fontUrl of extractCssAssetUrls(cssText, cssUrl, host.origin)) activeUrls.add(fontUrl);
   }
 }
 
-async function syncShellAssetsFromHtml(
-  host: ServiceWorkerHost,
-  cache: Cache,
-  htmlText: string,
-  rootUrl: string,
-): Promise<void> {
+async function stageRemainingAsset(
+  host: ServiceWorkerHost, existingCache: Cache | null, url: string,
+): Promise<StagedShellEntry | null> {
+  if (existingCache !== null && isImmutableAssetUrl(url, host.origin) && (await existingCache.match(url)) !== undefined) {
+    return null;
+  }
+  return { url, response: await fetchRequiredResponse(host, url) };
+}
+
+async function stageShellAssets(
+  host: ServiceWorkerHost, existingCache: Cache | null, htmlText: string, rootUrl: string,
+): Promise<StagedShellBundle> {
   const discovered = discoverHtmlShellAssets(htmlText, rootUrl, host.origin);
-  const activeUrls = new Set<string>([
-    rootUrl,
-    new URL(host.scriptPathname, host.origin).toString(),
-    ...discovered.assetUrls,
-  ]);
+  const activeUrls = new Set<string>([rootUrl, ...discovered.assetUrls]);
+  const writes: StagedShellEntry[] = [];
+  const stagedUrls = new Set<string>([rootUrl]);
 
-  for (const manifestUrl of discovered.manifestUrls) {
-    const manifestText = await fetchAndCacheTextAsset(host, cache, manifestUrl);
-    if (manifestText !== null) {
-      for (const iconUrl of extractManifestIconUrls(manifestText, manifestUrl, host.origin)) {
-        activeUrls.add(iconUrl);
-      }
-    }
-  }
+  await stageManifestAssets(host, discovered.manifestUrls, activeUrls, writes, stagedUrls);
+  await stageStylesheetAssets(host, existingCache, discovered.stylesheetUrls, activeUrls, writes, stagedUrls);
 
-  for (const cssUrl of discovered.stylesheetUrls) {
-    const cssText = await fetchAndCacheTextAsset(host, cache, cssUrl);
-    if (cssText !== null) {
-      for (const fontUrl of extractCssAssetUrls(cssText, cssUrl, host.origin)) {
-        activeUrls.add(fontUrl);
-      }
-    }
-  }
-
-  const fetchedAlready = new Set<string>([
-    rootUrl,
-    ...discovered.manifestUrls,
-    ...discovered.stylesheetUrls,
-  ]);
-  await Promise.all(
-    [...activeUrls]
-      .filter((url) => !fetchedAlready.has(url))
-      .map((url) => ensureCachedAsset(host, cache, url)),
+  const remaining = await Promise.all(
+    [...activeUrls].filter((url) => !stagedUrls.has(url)).map((url) => stageRemainingAsset(host, existingCache, url)),
   );
+  for (const item of remaining) {
+    if (item !== null) writes.push(item);
+  }
+  return { activeUrls, writes };
+}
 
+async function commitStagedShell(
+  cache: Cache, rootUrl: string, rootResponse: Response, staged: StagedShellBundle,
+): Promise<void> {
+  for (const entry of staged.writes) await cache.put(entry.url, entry.response);
+  await cache.put(rootUrl, rootResponse);
   for (const cachedReq of await cache.keys()) {
-    if (!activeUrls.has(cachedReq.url)) {
-      await cache.delete(cachedReq.url);
-    }
+    if (!staged.activeUrls.has(cachedReq.url)) await cache.delete(cachedReq.url);
   }
 }
 
-async function precacheShellOnInstall(
-  host: ServiceWorkerHost,
-  cacheName: string,
-  rootUrl: string,
-): Promise<void> {
-  await host.skipWaiting();
-  const cache = await host.caches.open(cacheName);
-  const indexRes = await host.fetch(new Request(rootUrl, { cache: "no-cache" }));
-  if (!indexRes.ok) return;
+async function precacheShellOnInstall(host: ServiceWorkerHost, cacheName: string, rootUrl: string): Promise<void> {
+  const indexRes = await fetchRequiredResponse(host, rootUrl);
   const htmlText = await indexRes.clone().text();
-  await cache.put(rootUrl, indexRes);
-  await syncShellAssetsFromHtml(host, cache, htmlText, rootUrl);
+  const staged = await stageShellAssets(host, null, htmlText, rootUrl);
+  const cache = await host.caches.open(cacheName);
+  await commitStagedShell(cache, rootUrl, indexRes, staged);
+  await host.skipWaiting();
 }
 
-async function evictSupersededCaches(
-  host: ServiceWorkerHost,
-  cacheName: string,
-): Promise<void> {
+async function evictSupersededCaches(host: ServiceWorkerHost, cacheName: string): Promise<void> {
   for (const key of await host.caches.keys()) {
-    if (key.startsWith(SHELL_CACHE_PREFIX) && key !== cacheName) {
-      await host.caches.delete(key);
-    }
+    if (key.startsWith(SHELL_CACHE_PREFIX) && key !== cacheName) await host.caches.delete(key);
   }
   await host.claimClients();
 }
 
+async function syncNavigationShellInBackground(
+  host: ServiceWorkerHost, cache: Cache, htmlResponse: Response, rootUrl: string,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+  try {
+    const htmlText = await htmlResponse.clone().text();
+    const staged = await stageShellAssets(host, cache, htmlText, rootUrl);
+    await commitStagedShell(cache, rootUrl, htmlResponse, staged);
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 async function respondShellNavigation(
-  host: ServiceWorkerHost,
-  cacheName: string,
-  rootUrl: string,
+  host: ServiceWorkerHost, cacheName: string, rootUrl: string,
   scheduleBackground: (task: Promise<unknown>) => void,
 ): Promise<Response> {
   const cache = await host.caches.open(cacheName);
   try {
     const fresh = await host.fetch(new Request(rootUrl, { cache: "no-cache" }));
     if (!fresh.ok) return (await cache.match(rootUrl)) ?? fresh;
-    const htmlClone = fresh.clone();
-    await cache.put(rootUrl, fresh.clone());
-    scheduleBackground(
-      htmlClone
-        .text()
-        .then((htmlText) => syncShellAssetsFromHtml(host, cache, htmlText, rootUrl)),
-    );
+    const htmlForSync = fresh.clone();
+    scheduleBackground(syncNavigationShellInBackground(host, cache, htmlForSync, rootUrl));
     return fresh;
   } catch (err: unknown) {
     const cached = await cache.match(rootUrl);
@@ -161,10 +153,7 @@ async function respondShellNavigation(
 }
 
 async function respondImmutableShellAsset(
-  host: ServiceWorkerHost,
-  cacheName: string,
-  request: Request,
-  canonicalUrl: string,
+  host: ServiceWorkerHost, cacheName: string, request: Request, canonicalUrl: string,
 ): Promise<Response> {
   const cache = await host.caches.open(cacheName);
   const cached = await cache.match(canonicalUrl);
@@ -175,10 +164,7 @@ async function respondImmutableShellAsset(
 }
 
 async function respondRevalidateShellAsset(
-  host: ServiceWorkerHost,
-  cacheName: string,
-  request: Request,
-  canonicalUrl: string,
+  host: ServiceWorkerHost, cacheName: string, request: Request, canonicalUrl: string,
 ): Promise<Response> {
   const cache = await host.caches.open(cacheName);
   try {
@@ -196,8 +182,7 @@ async function respondRevalidateShellAsset(
 }
 
 export function createBoardServiceWorkerController(
-  host: ServiceWorkerHost,
-  version: string = CONTRACT_VERSION,
+  host: ServiceWorkerHost, version: string = CONTRACT_VERSION,
 ): BoardServiceWorkerController {
   const cacheName = buildShellCacheName(version, host.scriptPathname);
   const rootUrl = new URL("/", host.origin).toString();
@@ -209,36 +194,25 @@ export function createBoardServiceWorkerController(
       const parsed = new URL(request.url);
       const kind = classifyShellRequest(parsed, host.origin, request.method, request.mode);
       switch (kind) {
-        case "bypass":
-          return null;
-        case "navigation":
-          return respondShellNavigation(host, cacheName, rootUrl, scheduleBackground);
-        case "immutable_asset": {
+        case "bypass": return null;
+        case "navigation": return respondShellNavigation(host, cacheName, rootUrl, scheduleBackground);
+        case "immutable_asset":
           parsed.hash = "";
           return respondImmutableShellAsset(host, cacheName, request, parsed.toString());
-        }
-        case "revalidate_asset": {
+        case "revalidate_asset":
           parsed.hash = "";
           return respondRevalidateShellAsset(host, cacheName, request, parsed.toString());
-        }
       }
     },
   };
 }
 
-interface ExtendableEventLike {
-  waitUntil(promise: Promise<unknown>): void;
-}
-
+interface ExtendableEventLike { waitUntil(promise: Promise<unknown>): void }
 interface FetchEventLike extends ExtendableEventLike {
   readonly request: Request;
   respondWith(response: Promise<Response>): void;
 }
-
-interface WorkerClientsLike {
-  claim(): Promise<void>;
-}
-
+interface WorkerClientsLike { claim(): Promise<void> }
 interface WorkerGlobalLike {
   readonly location: Location;
   readonly caches: CacheStorage;
@@ -254,11 +228,8 @@ function isExtendableEvent(event: Event): event is Event & ExtendableEventLike {
 
 function isFetchEvent(event: Event): event is Event & FetchEventLike {
   return (
-    isExtendableEvent(event) &&
-    "request" in event &&
-    event.request instanceof Request &&
-    "respondWith" in event &&
-    typeof event.respondWith === "function"
+    isExtendableEvent(event) && "request" in event && event.request instanceof Request &&
+    "respondWith" in event && typeof event.respondWith === "function"
   );
 }
 
@@ -268,11 +239,8 @@ function isWorkerClients(value: unknown): value is WorkerClientsLike {
 
 function isServiceWorkerGlobal(scope: object): scope is WorkerGlobalLike {
   return (
-    "ServiceWorkerGlobalScope" in scope &&
-    "skipWaiting" in scope &&
-    typeof scope.skipWaiting === "function" &&
-    "clients" in scope &&
-    isWorkerClients(scope.clients)
+    "ServiceWorkerGlobalScope" in scope && "skipWaiting" in scope && typeof scope.skipWaiting === "function" &&
+    "clients" in scope && isWorkerClients(scope.clients)
   );
 }
 
@@ -295,9 +263,7 @@ function attachGlobalServiceWorker(): void {
   });
   globalScope.addEventListener("fetch", (event: Event) => {
     if (!isFetchEvent(event)) return;
-    const responsePromise = controller.handleFetch(event.request, (task) => {
-      event.waitUntil(task);
-    });
+    const responsePromise = controller.handleFetch(event.request, (task) => { event.waitUntil(task); });
     if (responsePromise !== null) event.respondWith(responsePromise);
   });
 }

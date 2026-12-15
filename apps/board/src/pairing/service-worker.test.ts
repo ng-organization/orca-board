@@ -27,75 +27,42 @@ const TEST_ORIGIN = ["http:", "", "board.local"].join("/");
 
 class FakeCache implements Cache {
   private readonly map = new Map<string, Response>();
-
-  private keyOf(request: RequestInfo | URL): string {
-    if (typeof request === "string") return request;
-    if (request instanceof URL) return request.toString();
-    return request.url;
+  private keyOf(req: RequestInfo | URL): string {
+    return typeof req === "string" ? req : req instanceof URL ? req.toString() : req.url;
   }
-
-  match(request: RequestInfo | URL): Promise<Response | undefined> {
-    const found = this.map.get(this.keyOf(request));
-    return Promise.resolve(found?.clone());
+  match(req: RequestInfo | URL): Promise<Response | undefined> {
+    return Promise.resolve(this.map.get(this.keyOf(req))?.clone());
   }
-
   matchAll(): Promise<readonly Response[]> {
     return Promise.resolve([...this.map.values()].map((r) => r.clone()));
   }
-
-  async add(request: RequestInfo | URL): Promise<void> {
-    await this.put(this.keyOf(request), new Response("ok"));
-  }
-
-  async addAll(requests: Iterable<RequestInfo>): Promise<void> {
-    for (const req of requests) await this.add(req);
-  }
-
-  put(request: RequestInfo | URL, response: Response): Promise<void> {
-    this.map.set(this.keyOf(request), response.clone());
+  async add(req: RequestInfo | URL): Promise<void> { await this.put(this.keyOf(req), new Response("ok")); }
+  async addAll(reqs: Iterable<RequestInfo>): Promise<void> { for (const req of reqs) await this.add(req); }
+  put(req: RequestInfo | URL, res: Response): Promise<void> {
+    this.map.set(this.keyOf(req), res.clone());
     return Promise.resolve();
   }
-
-  delete(request: RequestInfo | URL): Promise<boolean> {
-    return Promise.resolve(this.map.delete(this.keyOf(request)));
-  }
-
-  keys(): Promise<readonly Request[]> {
-    return Promise.resolve([...this.map.keys()].map((url) => new Request(url)));
-  }
+  delete(req: RequestInfo | URL): Promise<boolean> { return Promise.resolve(this.map.delete(this.keyOf(req))); }
+  keys(): Promise<readonly Request[]> { return Promise.resolve([...this.map.keys()].map((u) => new Request(u))); }
 }
 
 class FakeCacheStorage implements CacheStorage {
   readonly buckets = new Map<string, FakeCache>();
-
-  async match(request: RequestInfo | URL): Promise<Response | undefined> {
+  async match(req: RequestInfo | URL): Promise<Response | undefined> {
     for (const cache of this.buckets.values()) {
-      const hit = await cache.match(request);
+      const hit = await cache.match(req);
       if (hit !== undefined) return hit;
     }
     return undefined;
   }
-
-  has(cacheName: string): Promise<boolean> {
-    return Promise.resolve(this.buckets.has(cacheName));
-  }
-
-  open(cacheName: string): Promise<Cache> {
-    let bucket = this.buckets.get(cacheName);
-    if (bucket === undefined) {
-      bucket = new FakeCache();
-      this.buckets.set(cacheName, bucket);
-    }
+  has(name: string): Promise<boolean> { return Promise.resolve(this.buckets.has(name)); }
+  open(name: string): Promise<Cache> {
+    const bucket = this.buckets.get(name) ?? new FakeCache();
+    this.buckets.set(name, bucket);
     return Promise.resolve(bucket);
   }
-
-  delete(cacheName: string): Promise<boolean> {
-    return Promise.resolve(this.buckets.delete(cacheName));
-  }
-
-  keys(): Promise<string[]> {
-    return Promise.resolve([...this.buckets.keys()]);
-  }
+  delete(name: string): Promise<boolean> { return Promise.resolve(this.buckets.delete(name)); }
+  keys(): Promise<string[]> { return Promise.resolve([...this.buckets.keys()]); }
 }
 
 interface RouteEntry {
@@ -284,4 +251,64 @@ it("registers service worker with root scope / and returns structured errors on 
     ok: false,
     reason: "SecurityError",
   });
+});
+
+it("aborts install, skips skipWaiting, and preserves old caches when index or sub-assets fail", async () => {
+  const baseRoutes = makeSampleShellRoutes();
+  const oldCacheName = `${SHELL_CACHE_PREFIX}old-v0:/assets/service-worker-v0.js`;
+  for (const brokenPatch of [
+    { "/": { status: 503, body: "restarting" } },
+    { "/assets/index-v1.js": { status: 503, body: "unavailable" } },
+  ] as const) {
+    const env = createFakeHost({ isOffline: () => false, routes: { ...baseRoutes, ...brokenPatch } });
+    await (await env.caches.open(oldCacheName)).put(`${TEST_ORIGIN}/`, new Response("<h1>old-shell</h1>"));
+    const ctrl = createBoardServiceWorkerController(env.host, "2026-12-15");
+    await expect(ctrl.handleInstall()).rejects.toThrow();
+    expect(env.skippedWaiting()).toBe(0);
+    expect(await env.caches.keys()).toEqual([oldCacheName]);
+  }
+});
+
+it("keeps cached rootUrl and old shell assets intact when online navigation sub-asset sync fails", async () => {
+  let offline = false;
+  const routes: Record<string, RouteEntry> = { ...makeSampleShellRoutes() };
+  const env = createFakeHost({ isOffline: () => offline, routes });
+  const controller = createBoardServiceWorkerController(env.host, "2026-12-15");
+  await controller.handleInstall();
+
+  routes["/"] = {
+    body: [
+      '<!doctype html><html><head><link rel="manifest" href="/manifest.webmanifest" />',
+      '<link rel="stylesheet" href="/assets/index-v2.css" /></head>',
+      '<body><h1>orca-board-v2</h1><script type="module" src="/assets/index-v2.js"></script></body></html>',
+    ].join(""),
+    contentType: "text/html",
+  };
+  routes["/assets/index-v2.css"] = { body: "body{margin:0}", contentType: "text/css" };
+  routes["/assets/index-v2.js"] = { status: 503, body: "deploying" };
+
+  const bgTasks: Array<Promise<unknown>> = [];
+  const onlineNav = await controller.handleFetch(new Request(`${TEST_ORIGIN}/`), (t) => { bgTasks.push(t); });
+  expect(await onlineNav?.text()).toContain("<h1>orca-board-v2</h1>");
+  await Promise.allSettled(bgTasks);
+
+  offline = true;
+  const offlineNav = await controller.handleFetch(new Request(`${TEST_ORIGIN}/`), () => undefined);
+  expect(await offlineNav?.text()).toContain("<h1>orca-board</h1>");
+  const offlineOldJs = await controller.handleFetch(new Request(`${TEST_ORIGIN}/assets/index-v1.js`), () => undefined);
+  expect(await offlineOldJs?.text()).toBe("console.log('boot')");
+
+  offline = false;
+  routes["/assets/index-v2.js"] = { body: "console.log('boot-v2')", contentType: "text/javascript" };
+  const retryTasks: Array<Promise<unknown>> = [];
+  await controller.handleFetch(new Request(`${TEST_ORIGIN}/`), (t) => { retryTasks.push(t); });
+  await Promise.all(retryTasks);
+
+  offline = true;
+  const upgradedNav = await controller.handleFetch(new Request(`${TEST_ORIGIN}/`), () => undefined);
+  expect(await upgradedNav?.text()).toContain("<h1>orca-board-v2</h1>");
+  const upgradedJs = await controller.handleFetch(new Request(`${TEST_ORIGIN}/assets/index-v2.js`), () => undefined);
+  expect(await upgradedJs?.text()).toBe("console.log('boot-v2')");
+  const activeCache = await env.caches.open(controller.cacheName);
+  expect(await activeCache.match(`${TEST_ORIGIN}/assets/index-v1.js`)).toBeUndefined();
 });

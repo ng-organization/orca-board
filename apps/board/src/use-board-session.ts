@@ -151,7 +151,7 @@ export function useExchangeCodeAction(params: UseBoardActionsParams): (code: str
             .hydrate()
             .then(restoreExisting)
             .catch((hydrateErr: unknown) => {
-              params.onError(classifyApiError(hydrateErr));
+              params.session.boardStore.setError(classifyApiError(hydrateErr));
             });
         }
         params.onError(code);
