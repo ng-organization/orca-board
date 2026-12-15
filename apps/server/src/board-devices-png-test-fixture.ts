@@ -143,12 +143,66 @@ function computeContrastThreshold(pixels: Uint8Array): number {
   return Math.floor((minLum + maxLum) / 2);
 }
 
-function findRowDarkRange(image: GrayImage, y: number, threshold: number): { readonly minX: number; readonly maxX: number } | null {
+const NEIGHBOR_OFFSETS = [
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+  [-1, 0],
+  [1, 0],
+  [-1, 1],
+  [0, 1],
+  [1, 1],
+] as const;
+
+function tryMarkExterior(
+  image: GrayImage,
+  threshold: number,
+  exterior: Uint8Array,
+  queue: number[],
+  x: number,
+  y: number,
+): void {
+  if (x < 0 || x >= image.width || y < 0 || y >= image.height) return;
+  const idx = y * image.width + x;
+  if (exterior[idx] === 1 || (image.pixels[idx] ?? 255) >= threshold) return;
+  exterior[idx] = 1;
+  queue.push(idx);
+}
+
+function markBorderDarkPixels(image: GrayImage, threshold: number): Uint8Array {
+  const exterior = new Uint8Array(image.width * image.height);
+  const queue: number[] = [];
+  for (let x = 0; x < image.width; x += 1) {
+    tryMarkExterior(image, threshold, exterior, queue, x, 0);
+    tryMarkExterior(image, threshold, exterior, queue, x, image.height - 1);
+  }
+  for (let y = 1; y < image.height - 1; y += 1) {
+    tryMarkExterior(image, threshold, exterior, queue, 0, y);
+    tryMarkExterior(image, threshold, exterior, queue, image.width - 1, y);
+  }
+  for (let head = 0; head < queue.length; head += 1) {
+    const idx = queue[head] ?? 0;
+    const x = idx % image.width;
+    const y = Math.floor(idx / image.width);
+    for (const [dx, dy] of NEIGHBOR_OFFSETS) {
+      tryMarkExterior(image, threshold, exterior, queue, x + dx, y + dy);
+    }
+  }
+  return exterior;
+}
+
+function findRowDarkRange(
+  image: GrayImage,
+  y: number,
+  threshold: number,
+  exterior: Uint8Array,
+): { readonly minX: number; readonly maxX: number } | null {
   const rowOffset = y * image.width;
   let minX = image.width;
   let maxX = -1;
   for (let x = 0; x < image.width; x += 1) {
-    if ((image.pixels[rowOffset + x] ?? 255) < threshold) {
+    const idx = rowOffset + x;
+    if (exterior[idx] === 0 && (image.pixels[idx] ?? 255) < threshold) {
       minX = Math.min(minX, x);
       maxX = Math.max(maxX, x);
     }
@@ -158,12 +212,13 @@ function findRowDarkRange(image: GrayImage, y: number, threshold: number): { rea
 
 function findDarkBounds(image: GrayImage): DarkBounds {
   const threshold = computeContrastThreshold(image.pixels);
+  const exterior = markBorderDarkPixels(image, threshold);
   let left = image.width;
   let top = image.height;
   let right = -1;
   let bottom = -1;
   for (let y = 0; y < image.height; y += 1) {
-    const range = findRowDarkRange(image, y, threshold);
+    const range = findRowDarkRange(image, y, threshold, exterior);
     if (range === null) continue;
     left = Math.min(left, range.minX);
     right = Math.max(right, range.maxX);
