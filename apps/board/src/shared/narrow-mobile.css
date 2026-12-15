@@ -14,8 +14,11 @@
     align-items: stretch;
   }
 
-  .question-text-input,
-  .question-textarea {
+  /* Prevent iOS Safari auto-zoom on focus by keeping all typable controls and native selects >= 16px */
+  :root:root input:not([type="button" i]):not([type="checkbox" i]):not([type="color" i]):not([type="file" i]):not([type="hidden" i]):not([type="image" i]):not([type="radio" i]):not([type="range" i]):not([type="reset" i]):not([type="submit" i]),
+  :root:root textarea,
+  :root:root select,
+  :root:root [contenteditable]:not([contenteditable="false" i]) {
     font-size: var(--font-size-xl);
   }
 
