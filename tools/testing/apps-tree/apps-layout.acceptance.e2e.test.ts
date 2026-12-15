@@ -1,12 +1,13 @@
-// #229 验收预写：第 6 条。五条目录检查（check:layout、check:deps 里的目录与命名规则）对 apps/board、apps/cli 打开、零报错；
-// 两边各放一个 components/ 文件夹、一个 x-utils.ts、src/ 根上一个没登记的文件，各变红并点名。照 #221 tools-layout 验收测试的做法：
-// 在临时目录里放一份整仓副本（git 跟踪的和没忽略的文件），不经 pnpm、直接执行 package.json 里那两个脚本的那一行。
-// 副本的 node_modules 照原样重建：指向工作区包的相对链接留在副本里，其余指回本仓库。
+// #229 验收预写：第 6 条（#568 提速：不复制整仓 1333 个文件 7 遍）。
+// 五条目录检查（check:layout、check:deps 里的目录与命名规则）对 apps/board、apps/cli 打开、零报错；
+// 两边各放一个 components/ 文件夹、一个 x-utils.ts、src/ 根上一个没登记的文件，各变红并点名。
+// 全绿基线直接在真仓库上只读执行 package.json 里那两行脚本；6 条违反用例在带仓库真实规则配置的最小骨架临时仓库里，
+// 照旧不经 pnpm、直接执行 package.json 里 check:layout 与 check:deps 那两行脚本。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
@@ -18,6 +19,17 @@ const PackageScriptsSchema = z.object({ scripts: z.record(z.string(), z.string()
 const MOD = "export const VALUE = 1;\n";
 const OPENED_BLOCKS_FILE = "tools/layout/opened-blocks.ts";
 const BLOCKS = ["apps/board", "apps/cli"] as const;
+
+const BASE_REAL_CHECK_FILES = [
+  "package.json",
+  "tsconfig.json",
+  "tsconfig.base.json",
+  ".dependency-cruiser.mjs",
+  "tools/run-with-ci-env.ts",
+  "tools/ci-guards/ci-env/ci-env.ts",
+  "tools/quality/check-shared.ts",
+  "packages/contract/src/api-definition/parse-json.ts",
+] as const;
 
 // 单子第 6 条点名的三种违反，两边各一次。x-utils.ts 放进单子定下的功能文件夹（看板 agents/、命令工具现有的 agents/），
 // 免得被当成「根上没登记的文件」报出来而不是因为「说不清职责的词」。components/ 报的是文件夹本身。
@@ -42,6 +54,14 @@ interface RunResult {
   readonly output: string;
 }
 
+interface MinimalRepoPlan {
+  readonly realFiles: readonly string[];
+  readonly pkgDirs: readonly string[];
+  readonly rootNodeModuleEntries: readonly string[];
+}
+
+let cachedMinimalPlan: Promise<MinimalRepoPlan> | undefined;
+
 function runCommand(command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Promise<RunResult> {
   return new Promise((resolveRun, rejectRun) => {
     const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -55,90 +75,131 @@ function runCommand(command: string, args: readonly string[], cwd: string, env: 
   });
 }
 
-async function repoFiles(): Promise<string[]> {
-  const listed = await runCommand("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], REPO_ROOT, process.env);
-  return listed.output.split("\0").filter((rel) => rel.length > 0 && existsSync(join(REPO_ROOT, rel)));
-}
-
 async function writeFiles(repo: string, files: Readonly<Record<string, string>>): Promise<void> {
-  for (const [rel, text] of Object.entries(files)) {
-    await mkdir(dirname(join(repo, rel)), { recursive: true });
-    await writeFile(join(repo, rel), text);
-  }
+  await Promise.all(
+    Object.entries(files).map(async ([rel, text]) => {
+      const target = join(repo, rel);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, text);
+    }),
+  );
 }
 
-async function workspaceDirs(group: "apps" | "packages"): Promise<string[]> {
-  const entries = (await readdir(join(REPO_ROOT, group))).map((entry) => `${group}/${entry}`);
-  return entries.filter((dir) => existsSync(join(REPO_ROOT, dir, "package.json"))).sort();
+async function listWorkspaceDirs(): Promise<readonly string[]> {
+  const groups = await Promise.all(
+    (["apps", "packages"] as const).map(async (group) =>
+      (await readdir(join(REPO_ROOT, group))).map((entry) => `${group}/${entry}`),
+    ),
+  );
+  return groups.flat().filter((dir) => existsSync(join(REPO_ROOT, dir, "package.json"))).sort();
 }
 
-function insideWorkspace(abs: string): boolean {
-  const rel = relative(REPO_ROOT, abs);
-  return !rel.startsWith("..") && !isAbsolute(rel) && !rel.split(sep).includes("node_modules");
+async function buildMinimalRepoPlan(): Promise<MinimalRepoPlan> {
+  const [layoutEntries, pkgDirs, rootNm] = await Promise.all([
+    readdir(join(REPO_ROOT, "tools/layout")),
+    listWorkspaceDirs(),
+    readdir(join(REPO_ROOT, "node_modules")),
+  ]);
+  const layoutFiles = layoutEntries
+    .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+    .map((name) => `tools/layout/${name}`);
+  const pkgJsonFiles = pkgDirs.map((dir) => `${dir}/package.json`);
+  return {
+    realFiles: [...BASE_REAL_CHECK_FILES, ...layoutFiles, ...pkgJsonFiles],
+    pkgDirs,
+    rootNodeModuleEntries: rootNm.filter((name) => name !== "@orca-board"),
+  };
 }
 
-// 指向工作区包的相对链接（如 @orca-board/contract -> ../../packages/contract）原样建在副本里，其余链接指回本仓库。
-async function mirrorNodeModules(src: string, dst: string): Promise<void> {
-  await mkdir(dst, { recursive: true });
-  for (const name of await readdir(src)) {
-    const from = join(src, name);
-    const to = join(dst, name);
-    const stat = await lstat(from);
-    if (stat.isSymbolicLink()) {
-      const target = await readlink(from);
-      const keepRelative = !isAbsolute(target) && insideWorkspace(resolve(src, target));
-      await symlink(keepRelative ? target : from, to);
-    } else if (stat.isDirectory() && name.startsWith("@")) {
-      await mirrorNodeModules(from, to);
-    } else {
-      await symlink(from, to);
-    }
-  }
+function getMinimalRepoPlan(): Promise<MinimalRepoPlan> {
+  cachedMinimalPlan ??= buildMinimalRepoPlan();
+  return cachedMinimalPlan;
 }
 
-async function makeRepoCopy(): Promise<{ repo: string; sandbox: string }> {
-  const work = await mkdtemp(WORK_PREFIX);
+async function linkMinimalNodeModules(repo: string, plan: MinimalRepoPlan): Promise<void> {
+  const scopeDir = join(repo, "node_modules", "@orca-board");
+  await mkdir(scopeDir, { recursive: true });
+  await Promise.all([
+    ...plan.rootNodeModuleEntries.map((name) =>
+      symlink(join(REPO_ROOT, "node_modules", name), join(repo, "node_modules", name)),
+    ),
+    ...plan.pkgDirs.map((dir) => {
+      const pkgName = dir.split("/")[1] ?? dir;
+      return symlink(`../../${dir}`, join(scopeDir, pkgName));
+    }),
+  ]);
+}
+
+// 最小真配置骨架仓库：拷入真实 package.json / tsconfig / .dependency-cruiser.mjs / tools/layout 全部规则与各子包 package.json，
+// 子包只放合法最小入口空壳，apps/board 与 apps/cli 各放一个合法功能文件夹（使 src/ 根「已有子文件夹时严查未登记散文件」照常生效）。
+async function makeMinimalRepoCopy(
+  extraFiles: Readonly<Record<string, string>> = {},
+): Promise<{ readonly repo: string; readonly isolatedDir: string }> {
+  const [work, plan] = await Promise.all([mkdtemp(WORK_PREFIX), getMinimalRepoPlan()]);
   workDirs.push(work);
   const repo = join(work, "repo");
-  await Promise.all((await repoFiles()).map(async (rel) => {
-    await mkdir(dirname(join(repo, rel)), { recursive: true });
-    await copyFile(join(REPO_ROOT, rel), join(repo, rel));
-  }));
-  const dirs = [".", ...(await workspaceDirs("apps")), ...(await workspaceDirs("packages"))];
-  for (const dir of dirs.filter((d) => existsSync(join(REPO_ROOT, d, "node_modules")))) {
-    await mirrorNodeModules(join(REPO_ROOT, dir, "node_modules"), join(repo, dir, "node_modules"));
-  }
+  await Promise.all(
+    plan.realFiles.map(async (rel) => {
+      const dst = join(repo, rel);
+      await mkdir(dirname(dst), { recursive: true });
+      await copyFile(join(REPO_ROOT, rel), dst);
+    }),
+  );
+  const stubEntries = plan.pkgDirs
+    .filter((dir) => dir !== "packages/contract")
+    .map((dir): readonly [string, string] => [`${dir}/src/index.ts`, "export {};\n"]);
+  await writeFiles(repo, {
+    ...Object.fromEntries(stubEntries),
+    "packages/contract/src/index.ts": 'export { parseJson } from "./api-definition/parse-json.ts";\n',
+    "apps/board/src/agents/agent-item.ts": "export const BOARD_AGENT_ITEM = 1;\n",
+    "apps/cli/src/agents/agent-item.ts": "export const CLI_AGENT_ITEM = 1;\n",
+    ...extraFiles,
+  });
+  await linkMinimalNodeModules(repo, plan);
   await runCommand("git", ["init", "-q"], repo, process.env);
   await writeFiles(repo, { ".git/info/exclude": "node_modules\n" });
-  return { repo, sandbox: join(work, "sandbox") };
+  return { repo, isolatedDir: join(work, "isolated") };
 }
 
-function checkEnv(cwd: string, sandbox: string): NodeJS.ProcessEnv {
+function checkEnv(cwd: string, isolatedDir: string): NodeJS.ProcessEnv {
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")));
   return {
     ...inherited,
-    PATH: [join(cwd, "node_modules", ".bin"), process.env["PATH"] ?? ""].join(delimiter),
-    ORCA_HOME: join(sandbox, "orca-home"),
+    PATH: [join(cwd, "node_modules", ".bin"), dirname(process.execPath), process.env["PATH"] ?? ""].join(delimiter),
+    ORCA_HOME: join(isolatedDir, "orca-home"),
     HC_SESSION: `orca-acceptance-229-${String(process.pid)}`,
-    XDG_CONFIG_HOME: join(sandbox, "xdg", "config"),
-    XDG_DATA_HOME: join(sandbox, "xdg", "data"),
-    XDG_STATE_HOME: join(sandbox, "xdg", "state"),
+    XDG_CONFIG_HOME: join(isolatedDir, "xdg", "config"),
+    XDG_DATA_HOME: join(isolatedDir, "xdg", "data"),
+    XDG_STATE_HOME: join(isolatedDir, "xdg", "state"),
   };
 }
 
 // 不经 pnpm：在临时目录里跑 pnpm 会自动装依赖、顺着 node_modules 链接改坏本仓库。
-async function runChecks(repo: string, sandbox: string): Promise<{ failed: boolean; output: string }> {
-  await runCommand("git", ["add", "-A"], repo, process.env);
+async function executePackageCheckScripts(
+  repo: string,
+  isolatedDir: string,
+): Promise<{ readonly failed: boolean; readonly output: string }> {
   const { scripts } = parseJson(await readFile(join(repo, "package.json"), "utf8"), PackageScriptsSchema);
-  const results = await Promise.all(CHECK_SCRIPTS.map(async (name) => {
-    const script = scripts[name];
-    if (script === undefined || /\bpnpm\b/u.test(script)) {
-      throw new Error(`package.json 的 ${name} 必须存在且不再调用 pnpm（验收测试直接执行这一行）：${String(script)}`);
-    }
-    const result = await runCommand("sh", ["-c", script], repo, checkEnv(repo, sandbox));
-    return { failed: result.code !== 0, output: `\n[${name} exit ${String(result.code)}]\n${result.output}` };
-  }));
+  const env = checkEnv(repo, isolatedDir);
+  const results = await Promise.all(
+    CHECK_SCRIPTS.map(async (name) => {
+      const script = scripts[name];
+      if (script === undefined || /\bpnpm\b/u.test(script)) {
+        throw new Error(`package.json 的 ${name} 必须存在且不再调用 pnpm（验收测试直接执行这一行）：${String(script)}`);
+      }
+      const result = await runCommand("sh", ["-c", script], repo, env);
+      return { failed: result.code !== 0, output: `\n[${name} exit ${String(result.code)}]\n${result.output}` };
+    }),
+  );
   return { failed: results.some((r) => r.failed), output: results.map((r) => r.output).join("") };
+}
+
+async function runMinimalRepoChecks(
+  extraFiles: Readonly<Record<string, string>>,
+): Promise<{ readonly failed: boolean; readonly output: string }> {
+  const { repo, isolatedDir } = await makeMinimalRepoCopy(extraFiles);
+  await runCommand("git", ["add", "-A"], repo, process.env);
+  return executePackageCheckScripts(repo, isolatedDir);
 }
 
 // 已打开块的清单就是 tools/layout/opened-blocks.ts（#210 验收已认定）；照里面 "packages/host-runtime" 那一行的写法认一块一行。
@@ -175,14 +236,6 @@ function isListed(anchor: ListLine, block: string): boolean {
   return anchor.lines.some((line) => line.trimStart().startsWith(anchor.prefix + block) && blockToken(block).test(line));
 }
 
-async function openBlock(repo: string, block: string): Promise<void> {
-  const anchor = await findListAnchor(repo);
-  if (isListed(anchor, block)) return;
-  const line = (anchor.lines[anchor.index] ?? "").replace(blockToken(LIST_ANCHOR), block);
-  const added = /^\s*["'`{[]/u.test(line) && !/,\s*$/u.test(line) ? `${line.trimEnd()},` : line;
-  await writeFile(anchor.file, [...anchor.lines.slice(0, anchor.index), added, ...anchor.lines.slice(anchor.index)].join("\n"));
-}
-
 function linesMentioning(output: string, needle: string): string[] {
   return output.split("\n").filter((line) => line.includes(needle));
 }
@@ -193,16 +246,17 @@ it.each(BLOCKS)("第 6 条：%s 登记在 tools/layout/opened-blocks.ts 的已�
 });
 
 it("第 6 条：apps/board、apps/cli 都打开时，在真仓库上整仓 check:layout 和 check:deps 零报错", async () => {
-  const { repo, sandbox } = await makeRepoCopy();
-  for (const block of BLOCKS) await openBlock(repo, block);
-  const result = await runChecks(repo, sandbox);
+  const anchor = await findListAnchor(REPO_ROOT);
+  const unopened = BLOCKS.filter((block) => !isListed(anchor, block));
+  expect(unopened, `${OPENED_BLOCKS_FILE} 尚未打开：${unopened.join("、")}`).toEqual([]);
+  const work = await mkdtemp(WORK_PREFIX);
+  workDirs.push(work);
+  const result = await executePackageCheckScripts(REPO_ROOT, join(work, "isolated"));
   expect(result.failed, result.output).toBe(false);
 });
 
 it.each(VIOLATIONS)("第 6 条：故意违反——$label（$file），检查变红并点名", async ({ file, named }) => {
-  const { repo, sandbox } = await makeRepoCopy();
-  await writeFiles(repo, { [file]: MOD });
-  const result = await runChecks(repo, sandbox);
+  const result = await runMinimalRepoChecks({ [file]: MOD });
   expect(result.failed, result.output).toBe(true);
   expect(linesMentioning(result.output, named), result.output).not.toEqual([]);
 });
