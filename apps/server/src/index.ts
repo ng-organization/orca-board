@@ -24,7 +24,7 @@ import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { createOwnerSlashCommandsRouteHandler } from "./api/owner-slash-commands-route.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
-import { createDefaultLoggerAndLock, createGithubCiRuntime, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveHerdrEnv, type GithubCliAdapterFactory } from "./server-bootstrap.ts";
+import { createDefaultLoggerAndLock, createGithubCiRuntime, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, type GithubCliAdapterFactory } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
@@ -58,7 +58,7 @@ export interface StartServerOptions {
   readonly herdrClient?: HerdrClientPort; readonly herdrDispatch?: HerdrDispatchPort;
   readonly projectResolver?: StartServerProjectResolverOption; readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort;
-  readonly createGithubCliAdapter?: GithubCliAdapterFactory;
+  readonly createGithubCliAdapter?: GithubCliAdapterFactory; readonly githubCliTimeoutMs?: number;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
 }
@@ -178,7 +178,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
   });
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
-    boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}), ...nowOpt,
+    boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}), ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
   return { herdrScope, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, agentLaunchService, boundPortRef };
 }
@@ -223,6 +223,7 @@ function createRunningServerHandle(params: {
 }
 
 export async function startServer(options?: StartServerOptions): Promise<RunningServer> {
+  resolveGithubCliTimeoutMs(options?.githubCliTimeoutMs);
   if (options?.config === undefined) assertServerStartupEnvNotOwnerCopy(options?.configOptions);
   const config = options?.config ?? loadServerConfig(options?.configOptions);
   assertServerRuntimeNotOwnerCopy(config.paths, config.server.port);
