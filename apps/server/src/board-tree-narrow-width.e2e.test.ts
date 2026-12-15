@@ -271,7 +271,7 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
   await expect.poll(() => convView.locator('[data-label-key="role"]').textContent()).toContain("debugger");
   await expect.poll(() => convView.locator('[data-label-key="group"]').textContent()).toContain("squad-alpha");
 
-  await page.locator('aside.board-sidebar [data-terminal-id="m1:t14"] button').click();
+  await page.locator('aside.board-sidebar [data-terminal-id="m1:t14"] button.plain-terminal-row').click();
   const termView = page.getByTestId("terminal-screen-view");
   await termView.waitFor({ state: "visible" });
   await expect.poll(() => termView.locator('[data-label-key="role"]').textContent()).toContain("runner");

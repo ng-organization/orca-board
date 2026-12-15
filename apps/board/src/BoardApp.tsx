@@ -24,12 +24,14 @@ import {
   initBoardSession,
   useExchangeCodeAction,
   useMarkReadAction,
+  usePinTerminalAction,
   useQuoteDrafts,
   useRenameAgentAction,
   type BoardSessionOptions,
   type BoardSessionSetup,
   type PendingCodeAttempt,
 } from "./use-board-session.ts";
+import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
 import { BoardHeader } from "./agents/BoardHeader.tsx";
 import {
@@ -123,17 +125,25 @@ function useBoardEffectsBundle(params: {
 function createSelectionHandlers(params: {
   readonly markRead: (agent: AgentSummary) => void;
   readonly setSelection: (next: BoardSelection | null) => void;
+  readonly onManualNavigate?: () => void;
 }) {
   return {
     selectAgent: (agent: AgentSummary): void => {
+      params.onManualNavigate?.();
       params.setSelection({ kind: "agent", agentId: agent.id });
       if (agent.status === "new_reply") params.markRead(agent);
     },
     selectAgentById: (agentId: AgentSummary["id"]): void => {
+      params.onManualNavigate?.();
       params.setSelection({ kind: "agent", agentId });
     },
     selectTerminal: (terminal: PlainTerminalSummary): void => {
+      params.onManualNavigate?.();
       params.setSelection({ kind: "terminal", terminalId: terminal.id });
+    },
+    clearSelection: (): void => {
+      params.onManualNavigate?.();
+      params.setSelection(null);
     },
   };
 }
@@ -170,6 +180,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const triggerExchange = useExchangeCodeAction(actionParams);
   const markRead = useMarkReadAction(actionParams);
   const renameAgent = useRenameAgentAction(actionParams);
+  const pinTerminal = usePinTerminalAction(actionParams);
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger,
     apiBundle: props.session.apiBundle, questionStore: props.session.questionStore,
@@ -179,12 +190,30 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     props, token, pendingAttempt, setPendingAttempt, setNowMs,
     triggerExchange, onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
-  const nav = createSelectionHandlers({ markRead, setSelection });
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,
-    nowMs, snapshot, selection, setSelection, markRead, renameAgent,
-    questionsController, quotesController, ...nav, handleUnauthorized, handleVersionMismatch,
+    nowMs, snapshot, selection, setSelection, markRead, renameAgent, pinTerminal,
+    questionsController, quotesController, handleUnauthorized, handleVersionMismatch,
   };
+}
+
+function usePinnedDefaultNavigation(state: ReturnType<typeof useBoardRuntimeState>) {
+  const autoOpenNav = createSelectionHandlers({ markRead: state.markRead, setSelection: state.setSelection });
+  const autoOpen = useAutoOpenFirstPinned({
+    isAuthenticated: state.token !== null,
+    hasSnapshot: state.snapshot.hasSnapshot,
+    projects: state.snapshot.projects,
+    hasSelection: state.selection !== null,
+    onSelectAgent: autoOpenNav.selectAgent,
+    onSelectTerminal: autoOpenNav.selectTerminal,
+  });
+  const nav = createSelectionHandlers({
+    markRead: state.markRead,
+    setSelection: state.setSelection,
+    onManualNavigate: autoOpen.markManualNavigation,
+  });
+  const handleUnauthorized = (): void => { autoOpen.resetAutoOpen(); state.handleUnauthorized(); };
+  return { nav, handleUnauthorized };
 }
 
 function formatBoardDocumentTitle(locale: Locale, waitingCount: number): string {
@@ -196,6 +225,7 @@ function formatBoardDocumentTitle(locale: Locale, waitingCount: number): string 
 
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
+  const { nav, handleUnauthorized } = usePinnedDefaultNavigation(state);
   const waitingTitleCount = state.token !== null ? state.snapshot.waitingAgentCount : 0;
   useLayoutEffect(() => {
     if (typeof document === "undefined") return;
@@ -232,20 +262,19 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           ownerSendClient={props.session.ownerSendClient}
           conversationStreamAdapter={props.session.conversationStreamAdapter}
           terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
-          questionsController={state.questionsController}
-          quotesController={state.quotesController}
+          questionsController={state.questionsController} quotesController={state.quotesController}
           isExchanging={state.token === null && state.pendingAttempt !== null}
           isAuthenticated={state.token !== null} versionMismatch={state.versionMismatch}
           isWideViewport={isWideViewport} sidebarHeader={isSidebarHeader ? headerNode : null}
           alertsNode={isSidebarHeader ? alertsNode : null}
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           selection={state.selection}
-          onSelectAgent={state.selectAgent} onSelectAgentId={state.selectAgentById}
+          onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById}
           onMarkReadAgent={state.markRead}
           onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)}
-          onSelectTerminal={state.selectTerminal}
-          onClearSelection={() => { state.setSelection(null); }}
-          onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
+          onTogglePin={state.pinTerminal}
+          onSelectTerminal={nav.selectTerminal} onClearSelection={nav.clearSelection}
+          onUnauthorized={handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
         />
       </main>
     </div>

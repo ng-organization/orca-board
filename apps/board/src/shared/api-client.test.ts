@@ -273,3 +273,40 @@ it("serializes issues.get and maps ISSUE_NOT_FOUND to its dedicated board i18n k
   expect(getErrorMessageKey("ISSUE_NOT_FOUND")).toBe("board.issues_not_found");
   expect(getErrorMessageKey("ISSUE_NOT_FOUND")).not.toBe("errors.message.agent_not_found");
 });
+
+it("serializes terminals.pin POST /api/terminals/{terminalId}/pin", async () => {
+  const seen: { readonly method: string; readonly path: string; readonly body: string }[] = [];
+  const bundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => "tok-owner",
+    fetch: async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      seen.push({
+        method: req.method,
+        path: decodeURIComponent(new URL(req.url).pathname),
+        body: await req.text(),
+      });
+      return new Response(
+        JSON.stringify({
+          terminalId: "m1:t1",
+          pinnedAt: "2026-12-10T10:00:00.000Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+
+  const terminalId = TerminalIdSchema.parse("m1:t1");
+  const out = await bundle.client.terminals.pin({ terminalId, pinned: true });
+  expect(out).toEqual({
+    terminalId: "m1:t1",
+    pinnedAt: "2026-12-10T10:00:00.000Z",
+  });
+  expect(seen).toEqual([
+    {
+      method: "POST",
+      path: "/api/terminals/m1:t1/pin",
+      body: JSON.stringify({ pinned: true }),
+    },
+  ]);
+});

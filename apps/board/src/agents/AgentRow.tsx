@@ -33,6 +33,7 @@ export interface AgentRowProps {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly isSidebar: boolean;
+  readonly pinnedSectionItem?: boolean;
   readonly depth?: number;
   readonly guides?: readonly TreeGuide[];
   readonly suppressGroupLabel?: boolean;
@@ -44,6 +45,7 @@ export interface AgentRowProps {
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
+  readonly onTogglePin?: (terminalId: AgentSummary["terminalId"], nextPinned: boolean) => void;
 }
 
 function getRowActivityText(locale: Locale, agent: AgentSummary): LocalizedText | null {
@@ -163,11 +165,15 @@ function AgentSidebarCells(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly displayName: string;
+  readonly pinnedSectionItem: boolean;
   readonly guides: readonly TreeGuide[];
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
   readonly dotKind: ReturnType<typeof resolveAgentDotKind>;
 }): ReactElement {
+  const waitingTestId = props.pinnedSectionItem
+    ? `pinned-agent-waiting-mark-${props.agent.id}`
+    : `agent-waiting-mark-${props.agent.id}`;
   return (
     <>
       <AgentNameCell
@@ -182,7 +188,7 @@ function AgentSidebarCells(props: {
       {props.agent.status === "waiting" ? (
         <span
           className="agent-waiting-mark agent-waiting-mark--badge"
-          data-testid={`agent-waiting-mark-${props.agent.id}`}
+          data-testid={waitingTestId}
           aria-hidden="true"
         >
           {t(props.locale, "board.agent_waiting_mark")}
@@ -209,6 +215,7 @@ function AgentRowCells(props: {
   readonly agent: AgentSummary;
   readonly displayName: string;
   readonly isSidebar: boolean;
+  readonly pinnedSectionItem: boolean;
   readonly guides: readonly TreeGuide[];
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
@@ -222,6 +229,7 @@ function AgentRowCells(props: {
         locale={locale}
         agent={agent}
         displayName={displayName}
+        pinnedSectionItem={props.pinnedSectionItem}
         guides={guides}
         roleLabel={roleLabel}
         groupLabel={groupLabel}
@@ -244,61 +252,58 @@ function AgentRowCells(props: {
 
 function AgentRowView(props: AgentRowProps): ReactElement {
   const {
-    locale, agent, isSidebar, depth = 0, guides = [], suppressGroupLabel = false, referenceNowMs,
-    isSelected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelectAgent, onMarkReadAgent, onRenameAgent,
+    locale, agent, isSidebar, pinnedSectionItem = false, depth = 0, guides = [],
+    suppressGroupLabel = false, referenceNowMs, isSelected, tabIndex = -1,
+    onFocusRow, onKeyDownRow, onSelectAgent, onMarkReadAgent, onRenameAgent, onTogglePin,
   } = props;
   const text = resolveAgentRowText(locale, agent, isSidebar, suppressGroupLabel);
-  const { displayName, rowLabels, rowTitle } = text;
   const dotKind = resolveAgentDotKind(agent.status);
   const rowRef = useRef<HTMLLIElement | null>(null);
   const rename = useAgentRowRename({
-    agent,
-    isSidebar,
-    restoreFocus: () => {
-      if (rowRef.current?.contains(document.activeElement) === true) rowRef.current.focus();
-    },
+    agent, isSidebar,
+    restoreFocus: () => { if (rowRef.current?.contains(document.activeElement) === true) rowRef.current.focus(); },
     ...(onRenameAgent !== undefined ? { onRenameAgent } : {}),
   });
+  const body = (
+    <RenamableAgentRowBody
+      locale={locale} agent={agent} displayName={text.displayName} isSidebar={isSidebar}
+      pinnedSectionItem={pinnedSectionItem} guides={guides} rowTitle={text.rowTitle}
+      openAriaLabel={text.openAriaLabel} dotKind={dotKind} canRename={onRenameAgent !== undefined}
+      rename={rename} onFocusRow={onFocusRow} onSelectAgent={onSelectAgent} onMarkReadAgent={onMarkReadAgent}
+      {...(onTogglePin !== undefined ? { onTogglePin } : {})}
+      cells={
+        <AgentRowCells
+          locale={locale} agent={agent} displayName={text.displayName} isSidebar={isSidebar}
+          pinnedSectionItem={pinnedSectionItem} guides={guides}
+          roleLabel={text.rowLabels.roleLabel} groupLabel={text.rowLabels.groupLabel}
+          referenceNowMs={referenceNowMs} dotKind={dotKind}
+        />
+      }
+    />
+  );
+  const className = formatAgentRowClassName(isSelected, agent.status === "waiting");
+  if (pinnedSectionItem) {
+    return (
+      <li
+        ref={rowRef} className={className} aria-label={text.rowAriaLabel}
+        data-terminal-id={agent.terminalId} data-testid={`pinned-agent-row-${agent.id}`}
+        data-agent-status={agent.status}
+      >
+        {body}
+      </li>
+    );
+  }
   return (
     <li
-      ref={rowRef}
-      className={formatAgentRowClassName(isSelected, agent.status === "waiting")}
-      role="treeitem" aria-level={depth + 1} aria-selected={isSelected}
-      aria-label={text.rowAriaLabel}
+      ref={rowRef} className={className} role="treeitem" aria-level={depth + 1}
+      aria-selected={isSelected} aria-label={text.rowAriaLabel}
       aria-keyshortcuts={isSidebar && dotKind === "unseen" ? "Space" : undefined}
       tabIndex={tabIndex} data-terminal-id={agent.terminalId}
       data-testid={`agent-row-${agent.id}`} data-agent-status={agent.status}
       onFocus={onFocusRow}
       onKeyDown={(e) => { rename.handleRowKeyDown(e, onKeyDownRow); }}
     >
-      <RenamableAgentRowBody
-        locale={locale}
-        agent={agent}
-        displayName={displayName}
-        isSidebar={isSidebar}
-        guides={guides}
-        rowTitle={rowTitle}
-        openAriaLabel={text.openAriaLabel}
-        dotKind={dotKind}
-        canRename={onRenameAgent !== undefined}
-        rename={rename}
-        onFocusRow={onFocusRow}
-        onSelectAgent={onSelectAgent}
-        onMarkReadAgent={onMarkReadAgent}
-        cells={
-          <AgentRowCells
-            locale={locale}
-            agent={agent}
-            displayName={displayName}
-            isSidebar={isSidebar}
-            guides={guides}
-            roleLabel={rowLabels.roleLabel}
-            groupLabel={rowLabels.groupLabel}
-            referenceNowMs={referenceNowMs}
-            dotKind={dotKind}
-          />
-        }
-      />
+      {body}
     </li>
   );
 }

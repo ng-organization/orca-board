@@ -284,7 +284,12 @@ async function openTerminalPage(user: ReturnType<typeof userEvent.setup>): Promi
   const sidebar = screen.getByTestId("sidebar-project-list");
   const toggle = within(sidebar).getByTestId(`plain-terminals-toggle-${REPO_ID}`);
   if (toggle.getAttribute("aria-expanded") !== "true") await user.click(toggle);
-  await user.click(within(within(sidebar).getByTestId(`plain-terminal-row-${TERMINAL.id}`)).getByRole("button"));
+  const plainRow = within(sidebar).getByTestId(`plain-terminal-row-${TERMINAL.id}`);
+  const openBtn = plainRow.querySelector("button.plain-terminal-row");
+  if (!(openBtn instanceof HTMLElement)) {
+    throw new Error("plain terminal open button missing");
+  }
+  await user.click(openBtn);
   await waitFor(() => {
     if (!screen.getByTestId("terminal-live-screen").textContent.includes("101 dev htop")) {
       throw new Error("terminal screen not shown yet");

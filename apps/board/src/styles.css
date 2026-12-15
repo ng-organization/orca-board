@@ -6,6 +6,7 @@
 @import "./gh/ci.css";
 @import "./gh/issues.css";
 @import "./conversation/rename/agent-rename.css";
+@import "./conversation/pin/terminal-pin.css";
 @import "./shared/disclosure-chevron.css";
 @import "./terminals/plain-terminals.css";
 @import "./shared/detail-view.css";
