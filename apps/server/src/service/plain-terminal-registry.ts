@@ -10,7 +10,11 @@ import {
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { plainTerminalSummaryEquals, projectSummaryEquals, type TerminalParentLabels } from "./board-helpers.ts";
 import type { PublishedEntry } from "./board-machine-registry.ts";
-import { projectLivePlainTerminal, type ResolvedMachineTarget } from "./board-reconciler.ts";
+import {
+  machineReachabilityField,
+  projectLivePlainTerminal,
+  type ResolvedMachineTarget,
+} from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 
 export interface PublishedPlainTerminal {
@@ -137,5 +141,38 @@ export class PlainTerminalRegistry {
       }
     }
     return removed;
+  }
+
+  syncMachineReachability(
+    resolveConnected: (machineCode: MachineCode) => boolean | undefined,
+    eventBus: BoardEventBus,
+    nowIso: string,
+  ): void {
+    for (const entry of [...this.items.values()]) {
+      const connected = resolveConnected(entry.summary.machineCode);
+      if (connected === undefined) continue;
+      const reachability = machineReachabilityField({
+        machineCode: entry.summary.machineCode,
+        machineConnected: connected,
+      });
+      if (entry.summary.machineReachable === reachability.machineReachable) {
+        continue;
+      }
+      const nextSummary: PlainTerminalSummary = {
+        id: entry.summary.id,
+        machineCode: entry.summary.machineCode,
+        machineLabel: entry.summary.machineLabel,
+        projectId: entry.summary.projectId,
+        name: entry.summary.name,
+        parentTerminalId: entry.summary.parentTerminalId,
+        roleLabel: entry.summary.roleLabel,
+        groupLabel: entry.summary.groupLabel,
+        title: entry.summary.title,
+        command: entry.summary.command,
+        startedAt: entry.summary.startedAt,
+        ...reachability,
+      };
+      this.publishIfChanged(nextSummary, entry.project, eventBus, nowIso);
+    }
   }
 }

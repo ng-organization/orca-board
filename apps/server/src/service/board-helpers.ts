@@ -207,7 +207,8 @@ export function durableSummaryEquals(
     a.status === b.status &&
     a.waitingKind === b.waitingKind &&
     a.statusSince === b.statusSince &&
-    a.turnSeq === b.turnSeq
+    a.turnSeq === b.turnSeq &&
+    a.machineReachable === b.machineReachable
   );
 }
 

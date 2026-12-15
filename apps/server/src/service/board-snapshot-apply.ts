@@ -1,4 +1,5 @@
 import {
+  LOCAL_MACHINE_CODE,
   TerminalIdSchema,
   type AgentId,
   type MachineCode,
@@ -13,6 +14,7 @@ import {
   type BoardRuntimeState,
 } from "./board-agent-publishing.ts";
 import { applyFactEventToTerminal, buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
+import { withAgentMachineReachability } from "./board-machine-registry.ts";
 import { reconcileOtherProjectTerminals } from "./board-project-grouping.ts";
 import {
   collectConnectedMachines,
@@ -26,6 +28,33 @@ import {
   type PreparedTerminal,
 } from "./board-terminal-reconcile.ts";
 import { projectAgentTerminal } from "./board-terminal-screen.ts";
+
+export function syncPublishedReachabilityOnBoard(
+  state: BoardRuntimeState,
+  skipMachineCodes?: ReadonlySet<MachineCode>,
+): void {
+  const resolveConnected = (code: MachineCode): boolean | undefined => {
+    if (skipMachineCodes?.has(code) === true) return undefined;
+    if (code === LOCAL_MACHINE_CODE) return true;
+    const info = state.machines.getByCode(code);
+    return info !== undefined ? info.state === "connected" : undefined;
+  };
+  for (const entry of [...state.publishedByAgentId.values()]) {
+    const connected = resolveConnected(entry.summary.machineCode);
+    if (connected === undefined) continue;
+    const activity =
+      state.activitiesByAgentId.get(entry.summary.id) ?? entry.summary.activity;
+    const next = withAgentMachineReachability(entry.summary, connected, activity);
+    if (next !== entry.summary) {
+      publishAgentOnBoard(state, next, entry.project, activity);
+    }
+  }
+  state.plainTerminals.syncMachineReachability(
+    resolveConnected,
+    state.eventBus,
+    state.now().toISOString(),
+  );
+}
 
 export function syncOtherProjectsOnBoard(
   state: BoardRuntimeState,
@@ -102,13 +131,22 @@ function applyPreparedOnBoard(state: BoardRuntimeState, prepared: PreparedTermin
   });
 }
 
-export async function syncMachinesFromHerdrOnBoard(state: BoardRuntimeState): Promise<boolean> {
+export async function syncMachinesFromHerdrOnBoard(
+  state: BoardRuntimeState,
+  deferReconnectRefresh = false,
+): Promise<boolean> {
   if (!state.options.herdrClient.isConnected()) return false;
   const rawMachines = await state.options.herdrClient.listMachines();
   const diff = state.machines.sync(rawMachines, state.now().toISOString(), true);
   state.options.logger.registerRemoteMachines(diff.sanitizerEntries);
   for (const code of diff.removedCodes) removeMachineFromBoard(state, code);
-  return diff.reconnectedCodes.length > 0 || diff.renamedCodes.length > 0;
+  const willRefresh = diff.reconnectedCodes.length > 0 || diff.renamedCodes.length > 0;
+  const skip =
+    deferReconnectRefresh && willRefresh
+      ? new Set(diff.reconnectedCodes)
+      : undefined;
+  syncPublishedReachabilityOnBoard(state, skip);
+  return willRefresh;
 }
 
 export async function reconcileSingleTerminalOnBoard(
@@ -205,6 +243,7 @@ export async function applySnapshotToBoard(
   }
   for (const prepared of preparedList) applyPreparedOnBoard(state, prepared);
   syncOtherProjectsOnBoard(state);
+  syncPublishedReachabilityOnBoard(state);
   emitBoardLifecycle(state, {
     kind: "snapshot_reconciled",
     liveAgentIds,
