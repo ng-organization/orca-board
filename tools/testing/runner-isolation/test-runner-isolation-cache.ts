@@ -104,6 +104,10 @@ function resolveDefaultPnpmStoreDir(
   homeDir: string,
   useSystemHome: boolean,
 ): string {
+  const configuredPnpmHome = readAbsoluteEnvPath(env, PNPM_HOME_ENV);
+  if (configuredPnpmHome !== undefined) {
+    return join(configuredPnpmHome, "store");
+  }
   return join(resolveDefaultPnpmHomeDir(env, homeDir, useSystemHome), "store");
 }
 
