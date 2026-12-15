@@ -1,4 +1,5 @@
 import { homedir, hostname } from "node:os";
+import { redactTailscaleDomains } from "@orca-board/contract";
 
 export interface RemoteMachineSanitizerEntry {
   readonly machineCode: string;
@@ -189,6 +190,7 @@ export function sanitizeLogString(
   context: SanitizerContext,
 ): string {
   let out = scrubSecrets(raw, context.extraSecrets);
+  out = redactTailscaleDomains(out);
   out = scrubHomeVariants(out, context.homeDir);
   out = scrubMachineNames(out, context);
   if (out.length > MAX_FIELD_STRING_LEN) {

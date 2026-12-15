@@ -90,4 +90,10 @@ it("validates Host headers against loopback and normalized allowed DNS names wit
   expect(redactTailscaleDomains(`error on ${sampleTsHost}. and M1.Tailnet.Example`, "m1.tailnet.example")).toBe(
     "error on <redacted-ts-domain> and <redacted-ts-domain>",
   );
+  expect(
+    redactTailscaleDomains(
+      "peer m2.tailnet.example:443 and box.internal. vs evil.example",
+      new Set(["m1.tailnet.example", "box.internal"]),
+    ),
+  ).toBe("peer <redacted-ts-domain>:443 and <redacted-ts-domain> vs evil.example");
 });
