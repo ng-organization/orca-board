@@ -2,13 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
+import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { expect } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -18,7 +18,6 @@ import { startServer, type RunningServer } from "./index.ts";
 // 已有连接全断，相当于手机断开 Tailscale。所有判断都从外面读：响应头和内容、页面上看得到的东西、
 // 浏览器里的 Cache Storage / IndexedDB / localStorage、请求里带的凭证。
 const BOARD_DIR = resolve(import.meta.dirname, "../../board");
-const EXCHANGE_SPACING_MS = 1_100;
 const SIGNED_IN_TIMEOUT_MS = 8_000;
 
 /** 旧版看板把凭证原文存在 localStorage 的这个键下；已经在用的浏览器里就是这样。 */
@@ -93,7 +92,7 @@ export async function startPwaServer(rootDir: string): Promise<RunningServer> {
   const fixture = createSeg3E2eFixture(rootDir);
   const distDir = join(rootDir, "board-dist");
   await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-  return startServer({
+  return bootWithBoardClock((now) => startServer({
     boardDistDir: distDir,
     configOptions: {
       env: {
@@ -102,7 +101,8 @@ export async function startPwaServer(rootDir: string): Promise<RunningServer> {
       },
     },
     sessionLocator: fixture.sessionLocator,
-  });
+    now,
+  }));
 }
 
 interface CuttableLink {
@@ -172,17 +172,7 @@ export interface PwaBoardEnv {
   cutNetwork(target: PwaPage): Promise<void>;
 }
 
-const CodeSchema = z.object({ code: z.string() });
 const TokenSchema = z.object({ token: z.string() });
-
-async function mintOneTimeCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${server.ownerToken}`, [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
-  });
-  if (res.status !== 200) throw new Error(`one-time code request failed: ${String(res.status)}`);
-  return parseJson(await res.text(), CodeSchema).code;
-}
 
 /** 等到 AI 列表出来（已配对、能进看板）。 */
 export async function waitForSignedIn(page: Page): Promise<void> {
@@ -212,22 +202,14 @@ async function openPwaPage(browser: Browser, origin: string, options: PwaPageOpt
 }
 
 function createEnv(server: RunningServer, link: CuttableLink, browser: Browser): PwaBoardEnv {
-  // 换码接口全局限速每秒 1 次：两次换码之间留够间隔。
-  let lastExchangeAt = 0;
-  const waitForExchangeSlot = async (): Promise<void> => {
-    const waitMs = lastExchangeAt + EXCHANGE_SPACING_MS - Date.now();
-    if (waitMs > 0) await new Promise((resolveWait) => setTimeout(resolveWait, waitMs));
-  };
   return {
     origin: link.baseUrl,
     ownerToken: server.ownerToken,
     openPage: (options: PwaPageOptions = {}) => openPwaPage(browser, link.baseUrl, options),
     async signIn(target: PwaPage): Promise<string> {
-      await waitForExchangeSlot();
-      const code = await mintOneTimeCode(server);
+      const code = await mintBoardPairingCode(server);
       await target.page.goto(`${link.baseUrl}/#code=${encodeURIComponent(code)}`);
       await waitForSignedIn(target.page);
-      lastExchangeAt = Date.now();
       const tokens = target.bearerTokens();
       if (tokens.length !== 1 || tokens[0] === undefined) {
         throw new Error(`expected the board to use exactly one credential after pairing, saw ${String(tokens.length)}`);
@@ -235,15 +217,13 @@ function createEnv(server: RunningServer, link: CuttableLink, browser: Browser):
       return tokens[0];
     },
     async issueBoardToken(): Promise<string> {
-      await waitForExchangeSlot();
-      const code = await mintOneTimeCode(server);
-      const res = await fetch(`${server.baseUrl}/api/auth/exchange`, {
+      const code = await mintBoardPairingCode(server);
+      const res = await fetch(`${server.baseUrl}${API_PREFIX}/pairing/exchange`, {
         method: "POST",
         headers: { "content-type": "application/json", [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ kind: "one_time_code", code }),
       });
-      lastExchangeAt = Date.now();
-      if (res.status !== 200) throw new Error(`code exchange failed: ${String(res.status)}`);
+      if (res.status !== 200) throw new Error(`pairing exchange failed: ${String(res.status)}`);
       return parseJson(await res.text(), TokenSchema).token;
     },
     async cutNetwork(target: PwaPage): Promise<void> {
