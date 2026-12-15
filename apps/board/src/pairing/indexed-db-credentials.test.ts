@@ -257,3 +257,68 @@ it("migrates legacy localStorage credential to IndexedDB and deletes the localSt
   expect(storage.getItem(OWNER_TOKEN_STORAGE_KEY)).toBeNull();
   expect(idb.stores.get(CREDENTIAL_STORE_NAME)?.get(CREDENTIAL_RECORD_KEY)).toBe("tok-legacy-browser");
 });
+
+it("invalidates cached hydration promise on clear() and write() so stale tokens never resurrect", async () => {
+  const storage = createMemoryStorage();
+  const idb = createFakeIndexedDb("works");
+  await writeTokenToIndexedDb(idb.factory, "tok-initial-revoked");
+  const store = createBrowserCredentialStore({ storage, indexedDb: idb.factory, storageManager: null });
+
+  expect(await store.hydrate?.()).toBe("tok-initial-revoked");
+
+  store.clear();
+  expect(store.read()).toBeNull();
+  expect(await store.hydrate?.()).toBeNull();
+  await idb.flush();
+  expect(idb.stores.get(CREDENTIAL_STORE_NAME)?.get(CREDENTIAL_RECORD_KEY)).toBeUndefined();
+
+  store.write("tok-repaired-v2");
+  expect(store.read()).toBe("tok-repaired-v2");
+  expect(await store.hydrate?.()).toBe("tok-repaired-v2");
+  await idb.flush();
+  expect(idb.stores.get(CREDENTIAL_STORE_NAME)?.get(CREDENTIAL_RECORD_KEY)).toBe("tok-repaired-v2");
+
+  const racingStore = createBrowserCredentialStore({ storage, indexedDb: idb.factory, storageManager: null });
+  const inFlightHydrate = racingStore.hydrate?.();
+  racingStore.clear();
+  expect(await inFlightHydrate).toBeNull();
+  expect(await racingStore.hydrate?.()).toBeNull();
+});
+
+it("prefers newer localStorage fallback token T2 over stale IndexedDB token T1 upon recovery", async () => {
+  const storage = createMemoryStorage();
+  const idb = createFakeIndexedDb("works");
+  await writeTokenToIndexedDb(idb.factory, "tok-stale-t1");
+  storage.setItem(OWNER_TOKEN_STORAGE_KEY, "tok-newer-fallback-t2");
+  const store = createBrowserCredentialStore({ storage, indexedDb: idb.factory, storageManager: null });
+
+  expect(store.read()).toBe("tok-newer-fallback-t2");
+  expect(await store.hydrate?.()).toBe("tok-newer-fallback-t2");
+  await idb.flush();
+
+  expect(store.read()).toBe("tok-newer-fallback-t2");
+  expect(idb.stores.get(CREDENTIAL_STORE_NAME)?.get(CREDENTIAL_RECORD_KEY)).toBe("tok-newer-fallback-t2");
+  expect(storage.getItem(OWNER_TOKEN_STORAGE_KEY)).toBeNull();
+});
+
+it("handles restricted StorageLike throwing on getItem/setItem/removeItem without hydrate rejecting", async () => {
+  const blocked = (): never => {
+    throw new Error("SecurityError: storage blocked");
+  };
+  const restrictedStorage: StorageLike = { getItem: blocked, setItem: blocked, removeItem: blocked };
+  const brokenIdb = createFakeIndexedDb("open-throws");
+  const store = createBrowserCredentialStore({
+    storage: restrictedStorage,
+    indexedDb: brokenIdb.factory,
+    storageManager: null,
+  });
+
+  expect(store.read()).toBeNull();
+  expect(await store.hydrate?.()).toBeNull();
+  store.write("tok-in-memory-only");
+  expect(store.read()).toBe("tok-in-memory-only");
+  expect(await store.hydrate?.()).toBe("tok-in-memory-only");
+  store.clear();
+  expect(store.read()).toBeNull();
+  expect(await store.hydrate?.()).toBeNull();
+});

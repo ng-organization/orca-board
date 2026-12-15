@@ -5,6 +5,7 @@ import {
 } from "./pairing/auth.ts";
 import { resolveDisconnectedState, type BoardStore } from "./agents/board-store.ts";
 import { startBoardEventStream } from "./agents/event-stream.ts";
+import { classifyApiError } from "./shared/api-client.ts";
 import { MS_PER_MINUTE } from "./shared/duration.ts";
 import type {
   BoardSessionSetup,
@@ -28,7 +29,7 @@ export function useCredentialHydrationEffect(params: {
   });
 
   useEffect(() => {
-    const { credentialStore, tokenHolder } = params.session;
+    const { boardStore, credentialStore, tokenHolder } = params.session;
     if (credentialStore.hydrate === undefined) {
       return;
     }
@@ -46,8 +47,8 @@ export function useCredentialHydrationEffect(params: {
         callbackRef.current(hydratedToken);
       })
       .catch((err: unknown) => {
-        if (!cancelled && err instanceof Error && tokenHolder.get() !== null) {
-          skipAutoSignInRef.current = true;
+        if (!cancelled && !skipAutoSignInRef.current && tokenHolder.get() === null) {
+          boardStore.setError(classifyApiError(err));
         }
       });
     return () => {
