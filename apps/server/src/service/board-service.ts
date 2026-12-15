@@ -23,6 +23,7 @@ import {
   reconcileSingleTerminalOnBoard,
   syncMachinesFromHerdrOnBoard,
   syncOtherProjectsOnBoard,
+  syncPublishedReachabilityOnBoard,
 } from "./board-snapshot-apply.ts";
 import {
   executeReadTerminalScreen,
@@ -196,17 +197,22 @@ class BoardServiceImpl implements BoardService {
 
   async pollMachinesOnce(): Promise<void> {
     await this.enqueueWork(async () => {
-      if (!(await syncMachinesFromHerdrOnBoard(this.state))) return;
-      const startedMs = Date.now();
-      const listed = await this.state.options.herdrClient.listTerminals(true);
-      for (const t of listed.terminals) this.state.seenLabelWriter.observe(t);
-      await applySnapshotToBoard(this.state, {
-        source: "reconnect",
-        seq: this.state.eventBus.getLatestSeq(),
-        terminals: listed.terminals,
-        machines: listed.machines,
-        listDurationMs: Date.now() - startedMs,
-      });
+      if (!(await syncMachinesFromHerdrOnBoard(this.state, true))) return;
+      try {
+        const startedMs = Date.now();
+        const listed = await this.state.options.herdrClient.listTerminals(true);
+        for (const t of listed.terminals) this.state.seenLabelWriter.observe(t);
+        await applySnapshotToBoard(this.state, {
+          source: "reconnect",
+          seq: this.state.eventBus.getLatestSeq(),
+          terminals: listed.terminals,
+          machines: listed.machines,
+          listDurationMs: Date.now() - startedMs,
+        });
+      } catch (err: unknown) {
+        syncPublishedReachabilityOnBoard(this.state);
+        throw err;
+      }
     });
   }
 

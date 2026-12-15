@@ -15,6 +15,7 @@ import { displayNameFields, restoredDisplayParts } from "./agent-display-name.ts
 import { parseHerdrAddress, type TerminalParentLabels } from "./board-helpers.ts";
 import {
   buildRestoredProject,
+  machineReachabilityField,
   type ResolvedMachineTarget,
 } from "./board-reconciler.ts";
 
@@ -254,4 +255,44 @@ export function loadActiveCrashEntries(
     restored.push({ agentId: record.agentId, entry: { summary, project } });
   }
   return restored;
+}
+
+export function withAgentMachineReachability(
+  summary: AgentSummary,
+  machineConnected: boolean,
+  activity: string | null,
+): AgentSummary {
+  const reachability = machineReachabilityField({
+    machineCode: summary.machineCode,
+    machineConnected,
+  });
+  if (summary.machineReachable === reachability.machineReachable) {
+    return summary;
+  }
+  const base = {
+    id: summary.id,
+    terminalId: summary.terminalId,
+    machineCode: summary.machineCode,
+    machineLabel: summary.machineLabel,
+    projectId: summary.projectId,
+    name: summary.name,
+    ...(summary.customName !== undefined ? { customName: summary.customName } : {}),
+    ...(summary.defaultFolderName !== undefined
+      ? { defaultFolderName: summary.defaultFolderName }
+      : {}),
+    parentTerminalId: summary.parentTerminalId,
+    roleLabel: summary.roleLabel,
+    groupLabel: summary.groupLabel,
+    provider: summary.provider,
+    statusSince: summary.statusSince,
+    activity,
+    turnSeq: summary.turnSeq,
+    ...(summary.conversationSeq !== undefined
+      ? { conversationSeq: summary.conversationSeq }
+      : {}),
+    ...reachability,
+  };
+  return summary.status === "waiting"
+    ? { ...base, status: "waiting", waitingKind: summary.waitingKind }
+    : { ...base, status: summary.status, waitingKind: null };
 }

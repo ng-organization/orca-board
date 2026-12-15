@@ -143,6 +143,15 @@ export function resolveTerminalOwnProject(params: {
   });
 }
 
+export function machineReachabilityField(
+  machineInfo: Pick<ResolvedMachineTarget, "machineCode" | "machineConnected">,
+): { readonly machineReachable?: false } {
+  return machineInfo.machineCode !== LOCAL_MACHINE_CODE &&
+    !machineInfo.machineConnected
+    ? { machineReachable: false }
+    : {};
+}
+
 export function projectFinishedTerminal(params: {
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
@@ -193,6 +202,7 @@ export function projectFinishedTerminal(params: {
     ...params.parentLabels,
     provider: params.provider, status: "error", waitingKind: null, statusSince: crashedAtIso,
     activity: null, turnSeq: params.terminal.turn,
+    ...machineReachabilityField(params.machineInfo),
   };
   return { action: "publish", summary, project, activity: null };
 }
@@ -222,6 +232,7 @@ function buildLiveSummary(params: {
     statusSince: params.statusSince,
     activity: params.activity,
     turnSeq: params.turnSeq,
+    ...machineReachabilityField(params.machineInfo),
   };
   return params.computed.status === "waiting"
     ? { ...base, status: "waiting", waitingKind: params.computed.waitingKind }
@@ -282,11 +293,6 @@ export function projectLivePlainTerminal(params: {
   const { project } = params;
   const rawCommand =
     params.terminal.foreground?.name ?? params.terminal.argv[0] ?? null;
-  const reachability =
-    params.machineInfo.machineCode !== LOCAL_MACHINE_CODE &&
-    !params.machineInfo.machineConnected
-      ? { machineReachable: false as const }
-      : {};
   const summary: PlainTerminalSummary = {
     id: params.terminalId,
     machineCode: params.machineInfo.machineCode,
@@ -297,7 +303,7 @@ export function projectLivePlainTerminal(params: {
     title: sanitizeTerminalTitle(params.terminal.title, params.homeDir),
     command: sanitizeExecutableName(rawCommand),
     startedAt: new Date(params.terminal.created_ms).toISOString(),
-    ...reachability,
+    ...machineReachabilityField(params.machineInfo),
   };
   return { summary, project };
 }
