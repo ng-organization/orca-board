@@ -13,6 +13,7 @@ import {
 import { z } from "zod";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
+import { SqliteDeviceRepo } from "./sqlite-devices.ts";
 import { runSqliteMigrations, type MigrationRunResult, type SqliteMigration } from "./sqlite-migrations.ts";
 import {
   AgentRecordRowSchema,
@@ -103,6 +104,7 @@ export class SqliteStorage implements StoragePort {
   private readonly db: DatabaseSync;
   private readonly isMemory: boolean;
   private readonly authEvents: SqliteAuthAndEventRepo;
+  private readonly devices: SqliteDeviceRepo;
   private readonly sessions: SqliteConversationSessionRepo;
   private readonly migrationResult: MigrationRunResult;
 
@@ -111,6 +113,7 @@ export class SqliteStorage implements StoragePort {
     this.isMemory = params.isMemory;
     this.migrationResult = params.migrationResult;
     this.authEvents = new SqliteAuthAndEventRepo(params.db);
+    this.devices = new SqliteDeviceRepo(params.db);
     this.sessions = new SqliteConversationSessionRepo(params.db);
   }
 
@@ -224,15 +227,9 @@ export class SqliteStorage implements StoragePort {
     );
   }
 
-  updateAgentReadUpToTurn(
-    agentId: AgentId,
-    readUpToTurn: number,
-    updatedAt: string,
-  ): void {
+  updateAgentReadUpToTurn(agentId: AgentId, readUpToTurn: number, updatedAt: string): void {
     this.db
-      .prepare(
-        "UPDATE agent_records SET read_up_to_turn = MAX(read_up_to_turn, ?), updated_at = ? WHERE agent_id = ?",
-      )
+      .prepare("UPDATE agent_records SET read_up_to_turn = MAX(read_up_to_turn, ?), updated_at = ? WHERE agent_id = ?")
       .run(readUpToTurn, updatedAt, agentId);
   }
 
@@ -241,67 +238,31 @@ export class SqliteStorage implements StoragePort {
     this.db.prepare("DELETE FROM agent_records WHERE agent_id = ?").run(agentId);
   }
 
-  listConversationSessions(agentId: AgentId): readonly StoredConversationSession[] {
-    return this.sessions.list(agentId);
-  }
-
-  getConversationSession(
-    agentId: AgentId,
-    sessionId: ConversationSessionId,
-  ): StoredConversationSession | null {
-    return this.sessions.get(agentId, sessionId);
-  }
-
-  upsertConversationSession(
-    input: UpsertConversationSessionInput,
-  ): StoredConversationSession {
-    return this.sessions.upsert(input);
-  }
-
-  deleteConversationSessions(agentId: AgentId): void {
-    this.sessions.deleteForAgent(agentId);
-  }
+  listConversationSessions(agentId: AgentId): readonly StoredConversationSession[] { return this.sessions.list(agentId); }
+  getConversationSession(agentId: AgentId, sessionId: ConversationSessionId): StoredConversationSession | null { return this.sessions.get(agentId, sessionId); }
+  upsertConversationSession(input: UpsertConversationSessionInput): StoredConversationSession { return this.sessions.upsert(input); }
+  deleteConversationSessions(agentId: AgentId): void { this.sessions.deleteForAgent(agentId); }
 
   saveCredential(params: SaveCredentialInput): void { this.authEvents.saveCredential(params); }
   findValidCredential(tokenHash: string, nowIso: string): Identity | null { return this.authEvents.findValidCredential(tokenHash, nowIso); }
   findValidCredentialWithMeta(tokenHash: string, nowIso: string): AuthenticatedCredential | null { return this.authEvents.findValidCredentialWithMeta(tokenHash, nowIso); }
   hasValidCredentialForAgent(agentId: AgentId, nowIso: string): boolean { return this.authEvents.hasValidCredentialForAgent(agentId, nowIso); }
   revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number { return this.authEvents.revokeCredentialsForAgent(agentId, nowIso); }
-  savePairedDevice(params: SavePairedDeviceInput): void { this.authEvents.savePairedDevice(params); }
-  getDevice(deviceId: DeviceId): StoredDevice | null { return this.authEvents.getDevice(deviceId); }
+  savePairedDevice(params: SavePairedDeviceInput): void { this.devices.savePairedDevice(params); }
+  getDevice(deviceId: DeviceId): StoredDevice | null { return this.devices.getDevice(deviceId); }
+  listActiveDevices(): readonly StoredDevice[] { return this.devices.listActiveDevices(); }
+  updateDeviceLastUsedAt(deviceId: DeviceId, lastUsedAt: string): boolean { return this.devices.updateDeviceLastUsedAt(deviceId, lastUsedAt); }
+  revokeDevice(deviceId: DeviceId, revokedAt: string): StoredDevice | null { return this.devices.revokeDevice(deviceId, revokedAt); }
   saveStagedHookAssets(record: StoredStagedHookAssets): void { this.authEvents.saveStagedHookAssets(record); }
   getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null { return this.authEvents.getStagedHookAssets(agentId); }
   listStagedHookAssets(): readonly StoredStagedHookAssets[] { return this.authEvents.listStagedHookAssets(); }
   deleteStagedHookAssets(agentId: AgentId): void { this.authEvents.deleteStagedHookAssets(agentId); }
 
-  appendBoardEvent(draft: DurableBoardEventDraft): DurableBoardEvent {
-    return this.authEvents.appendBoardEvent(draft);
-  }
-
-  getEventRetentionBounds(): EventRetentionBounds {
-    return this.authEvents.getEventRetentionBounds();
-  }
-
-  listBoardEventsAfter(
-    afterSeq: number,
-    upToSeq?: number,
-  ): readonly DurableBoardEvent[] {
-    return this.authEvents.listBoardEventsAfter(afterSeq, upToSeq);
-  }
-
-  replayBoardEventsAfter(
-    afterSeq: number,
-    upToSeq?: number,
-  ): BoardEventReplayResult {
-    return this.authEvents.replayBoardEventsAfter(afterSeq, upToSeq);
-  }
-
-  pruneBoardEvents(params: {
-    readonly maxEvents: number;
-    readonly minServerTimeIso: string;
-  }): number {
-    return this.authEvents.pruneBoardEvents(params);
-  }
+  appendBoardEvent(draft: DurableBoardEventDraft): DurableBoardEvent { return this.authEvents.appendBoardEvent(draft); }
+  getEventRetentionBounds(): EventRetentionBounds { return this.authEvents.getEventRetentionBounds(); }
+  listBoardEventsAfter(afterSeq: number, upToSeq?: number): readonly DurableBoardEvent[] { return this.authEvents.listBoardEventsAfter(afterSeq, upToSeq); }
+  replayBoardEventsAfter(afterSeq: number, upToSeq?: number): BoardEventReplayResult { return this.authEvents.replayBoardEventsAfter(afterSeq, upToSeq); }
+  pruneBoardEvents(params: { readonly maxEvents: number; readonly minServerTimeIso: string }): number { return this.authEvents.pruneBoardEvents(params); }
 
   close(): void {
     try {

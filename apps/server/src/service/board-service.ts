@@ -1,5 +1,6 @@
 import {
   type AgentId,
+  type DeviceId,
   type Identity,
   type ListAgentsOutput,
   type ProjectGroup,
@@ -193,6 +194,7 @@ class BoardServiceImpl implements BoardService {
   subscribeEvents(
     afterSeq: number | undefined,
     signal?: AbortSignal,
+    deviceId?: DeviceId | null,
   ): AsyncGenerator<Segment5BoardEvent, void, void> {
     return this.state.eventBus.subscribe(
       afterSeq,
@@ -201,7 +203,12 @@ class BoardServiceImpl implements BoardService {
         getLiveActivities: () => new Map(this.state.activitiesByAgentId),
       },
       signal,
+      deviceId,
     );
+  }
+
+  closeDeviceSubscribers(deviceId: DeviceId): number {
+    return this.state.eventBus.closeSubscribersForDevice(deviceId);
   }
 
   listMachineStates(): readonly MachineRuntimeInfo[] {

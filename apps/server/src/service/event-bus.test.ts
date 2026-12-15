@@ -1,5 +1,6 @@
 import {
   AgentIdSchema,
+  DeviceIdSchema,
   MachineCodeSchema,
   RemoteRepoProjectIdSchema,
   TerminalIdSchema,
@@ -138,5 +139,43 @@ it("flushes already-buffered durable events before ending stream on closeAllSubs
     "agent_upserted:1",
     "agent_upserted:2",
   ]);
+  store.close();
+});
+
+it("disconnects only subscribers registered to a revoked device without leaking buffered frames", async () => {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const bus = createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 });
+  const source = { getSnapshotProjects: () => [], getLiveActivities: () => new Map<AgentId, string | null>() };
+  const devA = DeviceIdSchema.parse("dev:0194b8c2a1f04e7a");
+  const devB = DeviceIdSchema.parse("dev:0194b8c2a1f04e7b");
+
+  const iterA1 = bus.subscribe(undefined, source, undefined, devA);
+  const iterA2 = bus.subscribe(undefined, source, undefined, devA);
+  const iterB = bus.subscribe(undefined, source, undefined, devB);
+  const iterOwner = bus.subscribe(undefined, source, undefined, null);
+
+  expect((await iterA1.next()).value).toMatchObject({ kind: "snapshot" });
+  expect((await iterA2.next()).value).toMatchObject({ kind: "snapshot" });
+  expect((await iterB.next()).value).toMatchObject({ kind: "snapshot" });
+  expect((await iterOwner.next()).value).toMatchObject({ kind: "snapshot" });
+
+  // Buffer an unread event on A1, keep A2 waiting on wake, then revoke devA.
+  bus.publishDurable(makeUpsertedDraft("m1:t12", "working"), "Buffered before revoke");
+  expect((await iterA2.next()).value).toMatchObject({ kind: "agent_upserted", seq: 1 });
+  const waitingAfterDrainA2 = iterA2.next();
+
+  expect(bus.closeSubscribersForDevice(devA)).toBe(2);
+  expect(bus.closeSubscribersForDevice(devA)).toBe(0);
+  expect((await iterA1.next()).done).toBe(true);
+  expect((await waitingAfterDrainA2).done).toBe(true);
+
+  // devB and host owner continue receiving both buffered and newly published events.
+  expect((await iterB.next()).value).toMatchObject({ kind: "agent_upserted", seq: 1 });
+  expect((await iterOwner.next()).value).toMatchObject({ kind: "agent_upserted", seq: 1 });
+  bus.publishDurable(makeUpsertedDraft("m1:t13", "idle"), null);
+  expect((await iterB.next()).value).toMatchObject({ kind: "agent_upserted", seq: 2 });
+  expect((await iterOwner.next()).value).toMatchObject({ kind: "agent_upserted", seq: 2 });
+
+  bus.closeAllSubscribers();
   store.close();
 });
