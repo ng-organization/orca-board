@@ -3,7 +3,7 @@ import { useMemo, type ReactElement } from "react";
 import Markdown, { type Options as MarkdownOptions, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-interface HastTreeNode {
+export interface HastTreeNode {
   type?: string;
   tagName?: string;
   value?: string;
@@ -205,7 +205,7 @@ function transformElementNode(node: HastTreeNode, context: SanitizeContext): rea
       isRoot: false,
       insideAnchor: context.insideAnchor || safeHref,
     });
-    if (!safeHref) {
+    if (!safeHref || context.insideAnchor) {
       return [{ type: "element", tagName: "span", properties: {}, children }];
     }
     return [
@@ -245,15 +245,18 @@ function sanitizeChildList(
       next.push(transformRawNode(child, context.isRoot));
     } else if (child.type === "element") {
       next.push(...transformElementNode(child, context));
-    } else {
-      next.push(child);
+    } else if (child.type === "text") {
+      next.push({ type: "text", value: child.value ?? "" });
+    } else if (child.children !== undefined) {
+      next.push(...sanitizeChildList(child.children, { ...context, isRoot: false }));
     }
   }
   return next;
 }
 
-function createRehypeSafeMarkdown(
-  codeBlockClassName: string | undefined,
+/** Creates the HAST sanitization plugin enforcing SafeMarkdown element, attribute, and node allowlists. */
+export function createRehypeSafeMarkdown(
+  codeBlockClassName?: string,
 ): () => (tree: HastTreeNode) => void {
   return () =>
     (tree: HastTreeNode): void => {

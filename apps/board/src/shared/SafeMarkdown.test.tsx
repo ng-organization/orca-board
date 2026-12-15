@@ -2,7 +2,13 @@
 import { t } from "@orca-board/i18n";
 import { cleanup, render, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { SafeMarkdown, isSafeMarkdownHref, safeUrlTransform } from "./SafeMarkdown.tsx";
+import {
+  SafeMarkdown,
+  createRehypeSafeMarkdown,
+  isSafeMarkdownHref,
+  safeUrlTransform,
+  type HastTreeNode,
+} from "./SafeMarkdown.tsx";
 
 const HTTPS = ["https", "://"].join("");
 const HTTP = ["http", "://"].join("");
@@ -101,4 +107,83 @@ it("applies optional codeBlockClassName to fenced code blocks without affecting 
   const inlineCodes = Array.from(root.querySelectorAll("code")).filter((el) => el.closest("pre") === null);
   expect(inlineCodes).toHaveLength(1);
   expect(inlineCodes[0]?.classList.contains("message-code-block")).toBe(false);
+});
+
+it("degrades inner links inside an outer anchor to plain spans so nested anchors never render", () => {
+  const outerUrl = `${HTTPS}outer.${HOST}`;
+  const innerUrl = `${HTTPS}inner.${HOST}`;
+
+  const autolinkRoot = renderSafeMarkdown(`[outer <${innerUrl}>](${outerUrl})`);
+  expect(autolinkRoot.querySelector("a a")).toBeNull();
+  const autolinkAnchors = Array.from(autolinkRoot.querySelectorAll("a"));
+  expect(autolinkAnchors).toHaveLength(1);
+  expect(autolinkAnchors[0]?.getAttribute("href")).toBe(outerUrl);
+  expect(autolinkRoot.textContent).toBe(`outer ${innerUrl}`);
+  const innerSpan = autolinkAnchors[0]?.querySelector("span");
+  expect(innerSpan?.textContent).toBe(innerUrl);
+  expect(innerSpan?.attributes.length).toBe(0);
+
+  const gfmBareRoot = renderSafeMarkdown(`[outer ${innerUrl} tail](${outerUrl})`);
+  expect(gfmBareRoot.querySelector("a a")).toBeNull();
+  expect(gfmBareRoot.querySelector("a")?.getAttribute("href")).toBe(outerUrl);
+  expect(gfmBareRoot.textContent).toBe(`outer ${innerUrl} tail`);
+
+  const bracketRoot = renderSafeMarkdown(`[outer [inner](${innerUrl})](${outerUrl})`);
+  expect(bracketRoot.querySelector("a a")).toBeNull();
+  expect(bracketRoot.querySelector("a")?.getAttribute("href")).toBe(innerUrl);
+  expect(bracketRoot.textContent).toBe(`[outer inner](${outerUrl})`);
+
+  const unsafeOuterRoot = renderSafeMarkdown(`[outer <${innerUrl}>](#section)`);
+  expect(unsafeOuterRoot.querySelector("a a")).toBeNull();
+  expect(unsafeOuterRoot.querySelector("a")?.getAttribute("href")).toBe(innerUrl);
+  expect(unsafeOuterRoot.textContent).toBe(`outer ${innerUrl}`);
+});
+
+it("allowlists text HAST nodes, unwraps unknown container children, and drops comment or unknown leaf nodes", () => {
+  const outerUrl = `${HTTPS}outer.${HOST}`;
+  const innerUrl = `${HTTPS}inner.${HOST}`;
+  const tree: HastTreeNode = {
+    type: "root",
+    children: [
+      { type: "comment", value: "secret comment" },
+      { type: "doctype" },
+      {
+        type: "element",
+        tagName: "a",
+        properties: { href: outerUrl },
+        children: [
+          { type: "text", value: "lead " },
+          {
+            type: "unknownContainer",
+            children: [
+              { type: "comment", value: "ignored" },
+              {
+                type: "element",
+                tagName: "a",
+                properties: { href: innerUrl },
+                children: [{ type: "text", value: "nested" }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  createRehypeSafeMarkdown()()(tree);
+  expect(tree.children).toEqual([
+    {
+      type: "element",
+      tagName: "a",
+      properties: { href: outerUrl, target: "_blank", rel: "noopener noreferrer" },
+      children: [
+        { type: "text", value: "lead " },
+        {
+          type: "element",
+          tagName: "span",
+          properties: {},
+          children: [{ type: "text", value: "nested" }],
+        },
+      ],
+    },
+  ]);
 });
