@@ -2,14 +2,13 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
-import react from "@vitejs/plugin-react";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
 import { z } from "zod";
-import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+import react from "@vitejs/plugin-react";
+import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
+import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import { CHROMIUM_LAUNCH_ARGS, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 
 // #352 browser fixture: a fake herdr-core whose terminal records carry `parent` and `labels`, so the
 // backend half (#351) and the board half (#352) are both exercised; the left column is read from the DOM.
@@ -132,15 +131,6 @@ async function startTreeServer(rootDir: string, terminals: readonly TreeTerminal
   });
 }
 
-async function mintOneTimeCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  if (res.status !== 200) throw new Error(`one-time code failed with status ${String(res.status)}`);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
-
 /** Opens the board, clicks `openByName` (an AI) so the left column appears, and hands over the page. */
 export async function withTreeBoard(
   terminals: readonly TreeTerminal[],
@@ -152,7 +142,7 @@ export async function withTreeBoard(
   let browser: Browser | null = null;
   try {
     server = await startTreeServer(rootDir, terminals);
-    const code = await mintOneTimeCode(server);
+    const code = await mintBoardPairingCode(server);
     const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" })).newPage();

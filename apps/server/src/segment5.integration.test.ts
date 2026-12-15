@@ -50,15 +50,20 @@ async function bootTempServer(port = 0): Promise<RunningServer> {
 }
 
 async function mintBoardDeviceToken(server: RunningServer): Promise<string> {
-  const cRes = await fetch(`${server.baseUrl}${API_PREFIX}/auth/one-time-code`, {
+  const cRes = await fetch(`${server.baseUrl}${API_PREFIX}/pairing`, {
     method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${server.ownerToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({}),
   });
   const { code } = parseJson(await cRes.text(), z.object({ code: z.string() }));
-  const eRes = await fetch(`${server.baseUrl}${API_PREFIX}/auth/exchange`, {
+  const eRes = await fetch(`${server.baseUrl}${API_PREFIX}/pairing/exchange`, {
     method: "POST",
     headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, "content-type": "application/json" },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ kind: "one_time_code", code }),
   });
   return parseJson(await eRes.text(), z.object({ token: z.string() })).token;
 }

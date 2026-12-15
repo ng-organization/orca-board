@@ -1,13 +1,16 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #432 验收标准 4（窄屏卡头）：原来在集中答页上测的 360px 窄屏卡头（board-question-card-narrow-head），
@@ -65,14 +68,6 @@ function writeFakeHc(rootDir: string): string {
   return bin;
 }
 
-async function mintOneTimeCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  if (res.status !== 200) throw new Error(`one-time code request failed: ${String(res.status)}`);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
 
 const NarrowHeadSchema = z.object({
   htmlOverflowPx: z.number(),
@@ -120,7 +115,7 @@ async function openCardInConversation(browser: Browser, server: RunningServer, l
   const context = await browser.newContext({ viewport: NARROW_VIEWPORT, locale });
   context.setDefaultTimeout(8_000);
   const page = await context.newPage();
-  await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintOneTimeCode(server))}`);
+  await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
   await page.getByTestId("project-list").waitFor({ state: "visible" });
   await page.locator('[data-testid^="agent-open-"]').filter({ visible: true }).first().click();
   const view = page.getByTestId("conversation-view");

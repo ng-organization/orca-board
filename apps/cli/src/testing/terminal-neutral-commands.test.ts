@@ -9,7 +9,6 @@ import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { implement } from "@orpc/server";
 import {
   contract,
-  segment2Contract,
   segment5Contract,
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
@@ -83,17 +82,9 @@ async function createOwnerWorkspace(): Promise<OwnerWorkspace> {
 
 function createOwnerProcedures() {
   const base = implement(contract);
-  const seg2 = implement(segment2Contract);
   return {
-    auth: {
-      createOneTimeCode: base.auth.createOneTimeCode.handler(() => ({
-        code: ONE_TIME_CODE,
-        expiresAt: "2026-12-08T12:02:00Z",
-        ttlSeconds: 60,
-      })),
-    },
     pairing: {
-      create: seg2.pairing.create.handler(() => ({
+      create: base.pairing.create.handler(() => ({
         code: ONE_TIME_CODE,
         shortCode: "AB23CD45",
         expiresAt: "2026-12-08T12:03:00Z",
@@ -101,14 +92,14 @@ function createOwnerProcedures() {
       })),
     },
     devices: {
-      list: seg2.devices.list.handler(() => ({
+      list: base.devices.list.handler(() => ({
         serverTime: "2026-12-08T12:01:00Z",
         currentDeviceId: null,
         devices: [
           { id: DEVICE_ID, name: "Work Phone", pairedAt: "2026-12-08T10:00:00Z", lastUsedAt: "2026-12-08T11:30:00Z" },
         ],
       })),
-      revoke: seg2.devices.revoke.handler(({ input }) => ({
+      revoke: base.devices.revoke.handler(({ input }) => ({
         deviceId: input.deviceId,
         revokedAt: "2026-12-08T12:02:00Z",
       })),

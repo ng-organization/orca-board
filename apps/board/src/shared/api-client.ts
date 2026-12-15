@@ -9,6 +9,8 @@ import {
   ErrorCodeSchema,
   GithubUnavailableErrorDataSchema,
   ISSUES_ERROR_CODES,
+  SEGMENT2_ERROR_CODES,
+  SEGMENT2_ERROR_MESSAGE_I18N_KEYS,
   SEGMENT3_ERROR_CODES,
   SEGMENT5_ERROR_CODES,
   SLASH_COMMANDS_ERROR_CODES,
@@ -78,7 +80,9 @@ export const boardClientContract = {
   events: {
     subscribe: boardEventsSubscribeProcedure,
   },
-  auth: contract.auth,
+  pairing: {
+    exchange: contract.pairing.exchange,
+  },
 } as const;
 
 export type BoardClientContract = typeof boardClientContract;
@@ -94,12 +98,16 @@ export type BoardContractClient = ContractRouterClient<
 
 export type BoardOrpcQueryUtils = RouterUtils<BoardContractClient>;
 
+const Segment2ErrorCodeSchema = z.enum(SEGMENT2_ERROR_CODES);
 const Segment3ErrorCodeSchema = z.enum(SEGMENT3_ERROR_CODES);
 const Segment5ErrorCodeSchema = z.enum(SEGMENT5_ERROR_CODES);
 const SlashCommandsErrorCodeSchema = z.enum(SLASH_COMMANDS_ERROR_CODES);
 const AgentFilesErrorCodeSchema = z.enum(AGENT_FILES_ERROR_CODES);
 const IssuesErrorCodeSchema = z.enum(ISSUES_ERROR_CODES);
 
+type Segment2ErrorCode = z.infer<typeof Segment2ErrorCodeSchema>;
+type Segment2ErrorMessageI18nKey =
+  (typeof SEGMENT2_ERROR_MESSAGE_I18N_KEYS)[Segment2ErrorCode];
 type IssuesErrorCode = z.infer<typeof IssuesErrorCodeSchema>;
 
 const AlreadyResolvedParamsSchema = z.object({
@@ -110,6 +118,7 @@ const AlreadyResolvedParamsSchema = z.object({
 
 export type BoardApiErrorCode =
   | ErrorCode
+  | Segment2ErrorCode
   | Segment3ErrorCode
   | Segment5ErrorCode
   | SlashCommandsErrorCode
@@ -172,6 +181,8 @@ function classifyOrpcCodeAndStatus(
 ): BoardApiErrorCode {
   const parsedCore = ErrorCodeSchema.safeParse(code);
   if (parsedCore.success) return parsedCore.data;
+  const parsedSeg2 = Segment2ErrorCodeSchema.safeParse(code);
+  if (parsedSeg2.success) return parsedSeg2.data;
   const parsedSeg3 = Segment3ErrorCodeSchema.safeParse(code);
   if (parsedSeg3.success) return parsedSeg3.data;
   const parsedSeg5 = Segment5ErrorCodeSchema.safeParse(code);
@@ -186,6 +197,7 @@ function classifyOrpcCodeAndStatus(
   if (status === 413) return "IMAGE_TOO_LARGE";
   if (status === 415) return "UNSUPPORTED_IMAGE_TYPE";
   if (status === 426) return "CONTRACT_VERSION_MISMATCH";
+  if (status === 429) return "RATE_LIMITED";
   if (status === 503) return "BACKEND_UNAVAILABLE";
   return "INTERNAL_ERROR";
 }
@@ -242,7 +254,7 @@ export function extractGithubUnavailableReason(
 
 export function getErrorMessageKey(
   code: BoardApiErrorCode,
-): ErrorMessageI18nKey | "board.issues_not_found" {
+): ErrorMessageI18nKey | Segment2ErrorMessageI18nKey | "board.issues_not_found" {
   switch (code) {
     case "NETWORK_ERROR":
     case "TERMINAL_NOT_READY":
@@ -275,6 +287,9 @@ export function getErrorMessageKey(
     case "QUESTION_NOT_ANSWERABLE_ON_BOARD":
     case "BOARD_DEVICE_CREDENTIAL_REQUIRED":
       return ERROR_MESSAGE_I18N_KEYS.FORBIDDEN;
+    case "DEVICE_NOT_FOUND":
+    case "RATE_LIMITED":
+      return SEGMENT2_ERROR_MESSAGE_I18N_KEYS[code];
     case "UNAUTHORIZED":
     case "FORBIDDEN":
     case "CONTRACT_VERSION_MISMATCH":

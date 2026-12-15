@@ -9,7 +9,11 @@ import { build as viteBuild } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #458（#422 第 3 步，照决定第 74 条）状态换叫法，在真浏览器里从外面看。
@@ -169,7 +173,7 @@ async function openBoard(locale: Locale): Promise<Page> {
   const context = await running().browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
   const page = await context.newPage();
   await page.route(MARK_READ_URL, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
-  const { code } = parseJson(await ownerCall("POST", "/api/auth/one-time-code"), z.object({ code: z.string() }));
+  const code = await mintBoardPairingCode(running().server);
   await page.goto(`${running().server.baseUrl}/#code=${encodeURIComponent(code)}`);
   await page.locator('[data-testid="project-list"], [role="tree"]').first().waitFor({ state: "attached", timeout: 8_000 });
   if (!(await hasLeftColumn(page))) {

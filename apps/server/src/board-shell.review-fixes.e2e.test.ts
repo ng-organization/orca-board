@@ -1,17 +1,16 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import {
-  CONTRACT_VERSION,
-  CONTRACT_VERSION_HEADER,
-  parseJson,
-} from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { HerdrCoreTap, type AgentLook } from "./board-live-terminal-tap-test-fixture.ts";
 import {
   boxOf,
@@ -89,13 +88,6 @@ function writeRelay(dir: string, port: number): string {
   return path;
 }
 
-async function mintCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
 
 it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目列表变空，草稿字不丢失", async () => {
   const dir = mkdtempSync(join(tmpdir(), "orca-shell-remount-"));
@@ -132,7 +124,7 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
     const page = await context.newPage();
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintCode(server))}`);
+    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
     await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
 
     await (await firstInMainArea(page, page.getByText(solo.name, { exact: true }))).click();

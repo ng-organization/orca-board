@@ -62,7 +62,6 @@ async function setupIsolationApp() {
     logger,
     credentialFileStore: null,
     ownerTokenOverride: null,
-    oneTimeCodeTtlSeconds: 60,
   });
   const herdrClient = buildIsolationHerdrClient([
     makeIsolationTerminal("t1", "/denied/dir", "denied-ai"),

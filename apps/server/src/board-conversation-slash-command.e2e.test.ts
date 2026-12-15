@@ -1,17 +1,19 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseJson } from "@orca-board/contract";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { inPage } from "./board-conversation-style-measure-test-fixture.ts";
 import {
   aiSays,
   builtinCommandRecord,
   metaRecord,
-  ownerPost,
   ownerSays,
   sendOwnerMessage,
   skillLoadRecord,
@@ -57,7 +59,7 @@ interface SlashBoard {
 }
 
 async function openConversation(browser: Browser, server: RunningServer, locale: BoardLocale): Promise<Page> {
-  const code = parseJson(await ownerPost(server, "/api/auth/one-time-code"), z.object({ code: z.string() })).code;
+  const code = await mintBoardPairingCode(server);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale });
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);

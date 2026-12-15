@@ -1,13 +1,17 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
+import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
 import {
   SEG5_XSS_COMMAND,
@@ -29,17 +33,6 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-async function mintOneTimeCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: {
-      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
-      authorization: `Bearer ${server.ownerToken}`,
-    },
-  });
-  expect(res.status).toBe(200);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
 
 async function readHtmlOverflow(page: Page): Promise<number> {
   return z.number().parse(
@@ -296,7 +289,7 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
     const hookToken = issueSeg5HookToken(server);
     const { approvalId, withdrawnId, askId } = await seedInitialQuestions(server, hookToken);
 
-    const code = await mintOneTimeCode(server);
+    const code = await mintBoardPairingCode(server);
     const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });

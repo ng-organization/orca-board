@@ -25,7 +25,6 @@ import {
   computeContractVersion,
   contract,
   listContractProcedures,
-  segment2Contract,
   segment3Contract,
   validateContractMetadata,
   type AnyContractRouter,
@@ -89,11 +88,10 @@ describe("Segment 3 sub-contract procedures and access rules", () => {
 describe("Segment 3 combined router, metadata validation, and JSON schema", () => {
   it("validates combined Segments 1+2+3 router, rejects bad allowedAgentStatuses, and emits file schema bounds", () => {
     const combinedTargetRouter: AnyContractRouter = {
+      ...contract,
       agents: { ...contract.agents, ...segment3Contract.agents },
       conversations: segment3Contract.conversations,
       terminals: segment3Contract.terminals,
-      events: contract.events,
-      ...segment2Contract,
     };
     expect(validateContractMetadata(combinedTargetRouter)).toEqual([]);
     expect(computeContractVersion(combinedTargetRouter)).toMatch(/^v1-[0-9a-f]{16}$/u);

@@ -7,11 +7,8 @@ import {
   AgentSummarySchema,
   ApiErrorSchema,
   COMMON_ERRORS,
-  CreateOneTimeCodeOutputSchema,
   ERROR_CODES,
   ERROR_MESSAGE_I18N_KEYS,
-  ExchangeCodeInputSchema,
-  ExchangeCodeOutputSchema,
   INVALID_ONE_TIME_CODE_ERROR,
   IdentitySchema,
   ListAgentsOutputSchema,
@@ -24,7 +21,6 @@ import {
 } from "../index.ts";
 
 const TS = "2026-12-06T12:00:00Z";
-const VALID_TOKEN = "orca_tok_abcdefghijklmnopqrstuvwxyz0123456789";
 const REMOTE_PROJECT_ID =
   deriveRemoteProjectId("https://github.com/ng-technology-llc/orca-board.git") ??
   "";
@@ -218,24 +214,8 @@ const INVALID_IDENTITIES: readonly unknown[] = [
   },
 ];
 
-describe("auth, markRead, and Identity schemas", () => {
-  it("accepts createOneTimeCode, owner-only exchangeCode, markRead, liaison, and cross-machine work groups", () => {
-    expect(
-      CreateOneTimeCodeOutputSchema.safeParse({
-        code: "abcDEF0123456789_-",
-        expiresAt: TS,
-        ttlSeconds: 60,
-      }).success,
-    ).toBe(true);
-    expect(ExchangeCodeInputSchema.safeParse({ code: "abcDEF0123456789_-" }).success).toBe(true);
-    expect(
-      ExchangeCodeOutputSchema.safeParse({
-        token: VALID_TOKEN,
-        tokenType: "Bearer",
-        identity: { kind: "owner" },
-        expiresAt: null,
-      }).success,
-    ).toBe(true);
+describe("markRead and Identity schemas", () => {
+  it("accepts markRead, liaison, and cross-machine work groups", () => {
     expect(MarkAgentReadInputSchema.safeParse({ agentId: "m2:t3", upToTurn: 4 }).success).toBe(true);
     expect(
       MarkAgentReadOutputSchema.safeParse({
@@ -250,15 +230,7 @@ describe("auth, markRead, and Identity schemas", () => {
     }
   });
 
-  it("rejects non-owner exchangeCode identity, invalid liaison/worker fields, and local cross-machine work groups", () => {
-    expect(
-      ExchangeCodeOutputSchema.safeParse({
-        token: VALID_TOKEN,
-        tokenType: "Bearer",
-        identity: { kind: "standalone_agent", machineCode: "m1", agentId: "m1:t1" },
-        expiresAt: null,
-      }).success,
-    ).toBe(false);
+  it("rejects invalid liaison/worker fields and local cross-machine work groups", () => {
     for (const id of INVALID_IDENTITIES) {
       expect(IdentitySchema.safeParse(id).success).toBe(false);
     }

@@ -132,7 +132,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
   const authService = createAuthService({
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
-    ownerTokenOverride: config.ownerTokenOverride, oneTimeCodeTtlSeconds: config.server.one_time_code_ttl_seconds, ...nowOpt,
+    ownerTokenOverride: config.ownerTokenOverride, ...nowOpt,
   });
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
   const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);

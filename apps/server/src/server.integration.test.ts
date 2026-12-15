@@ -103,17 +103,22 @@ function writeFakeHcWithAgents(dir: string, mainRepo: string, worktreeDir: strin
 }
 
 async function exchangeBrowserToken(server: RunningServer): Promise<string> {
-  const codeRes = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
+  const codeRes = await fetch(`${server.baseUrl}/api/pairing`, {
     method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${server.ownerToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({}),
   });
   expect(codeRes.status).toBe(200);
   const { code } = parseJson(await codeRes.text(), z.object({ code: z.string() }));
 
-  const exRes = await fetch(`${server.baseUrl}/api/auth/exchange`, {
+  const exRes = await fetch(`${server.baseUrl}/api/pairing/exchange`, {
     method: "POST",
     headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, "content-type": "application/json" },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ kind: "one_time_code", code }),
   });
   expect(exRes.status).toBe(200);
   return parseJson(await exRes.text(), z.object({ token: z.string() })).token;

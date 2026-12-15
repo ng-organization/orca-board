@@ -15,7 +15,6 @@ import {
 } from "../api-definition/arg-router.ts";
 import {
   callParsedContractProcedure,
-  resolveSegment2Router,
   type CliFetchFn,
 } from "../shared/client.ts";
 import {
@@ -174,19 +173,11 @@ function requestPairingSession(
   | { readonly ok: true; readonly data: CreatePairingOutput }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
+  const payload = options.deviceName !== undefined ? { deviceName: options.deviceName } : {};
   return callParsedContractProcedure(
-    {
-      router: resolveSegment2Router(options.router, "pairing"),
-      apiBaseUrl: options.apiBaseUrl,
-      token: options.token,
-      ...(options.contractVersion !== undefined
-        ? { contractVersion: options.contractVersion }
-        : {}),
-      ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
-      ...(options.translator !== undefined ? { translator: options.translator } : {}),
-    },
+    options,
     ["pairing", "create"],
-    options.deviceName !== undefined ? { deviceName: options.deviceName } : {},
+    payload,
     CreatePairingOutputSchema,
   );
 }

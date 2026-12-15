@@ -9,7 +9,11 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #532 验收标准第 6 条（真浏览器 + 假 herdr-core，手机宽 390×844）：能切到工单页、能用项目筛选控件，整页不出现横向滚动。
@@ -162,7 +166,7 @@ it("#532 第 6 条：手机宽度 390px 下能切到工单页、能用项目筛�
     expect(remote.length, `假看板里应有两个 remote_repo 项目，实际：${JSON.stringify(projects)}`).toBe(2);
     const target = remote[1] ?? "";
 
-    const code = parseJson(await asOwner(server, "POST", "/api/auth/one-time-code"), z.object({ code: z.string() })).code;
+    const code = await mintBoardPairingCode(server);
     const browser = await chromium.launch({
       args: [...CHROMIUM_LAUNCH_ARGS], headless: true,
       executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),

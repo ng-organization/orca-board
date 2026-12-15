@@ -1,14 +1,17 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #352 acceptance criterion 3 (updated for #472: sidebar rows are single-line
@@ -150,14 +153,6 @@ async function startNarrowBoard(): Promise<RunningServer> {
   });
 }
 
-async function mintOneTimeCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  if (res.status !== 200) throw new Error(`one-time code failed: ${String(res.status)}`);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
 
 async function setSidebarWidth(page: Page, widthPx: number): Promise<void> {
   await page.evaluate(`(() => {
@@ -294,7 +289,7 @@ it("#352 300px/360px 中英文左栏按让位顺序显示状态、名字、标�
 
     const verifiedLocales: string[] = [];
     for (const locale of ["zh-CN", "en"] as const) {
-      const code = await mintOneTimeCode(server);
+      const code = await mintBoardPairingCode(server);
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
       const page = await context.newPage();
       await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);

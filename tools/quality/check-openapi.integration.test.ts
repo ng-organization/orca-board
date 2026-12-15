@@ -16,7 +16,7 @@ describe("checkOpenApi git repository integration", () => {
   it("verifies real git repo tracking, writeOpenApiSpec, and drift end-to-end", async () => {
     const realRepoCheck = await checkOpenApi(createDefaultSource(process.cwd()));
     expect(realRepoCheck.ok).toBe(true);
-    expect(realRepoCheck.procedureCount).toBe(5);
+    expect(realRepoCheck.procedureCount).toBe(7);
 
     const brokenRouter = {
       leaky: baseProcedure

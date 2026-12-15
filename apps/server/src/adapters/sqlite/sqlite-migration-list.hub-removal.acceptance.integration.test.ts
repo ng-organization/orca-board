@@ -62,12 +62,23 @@ const V14_NON_HUB_TABLES = [
   "one_time_codes",
   "staged_hook_assets",
 ];
-// 升到最新后仍留下的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表）。
-const KEPT_TABLES = [
+// v14 旧库升到最新后仍保留并应原样保留数据的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表）。
+const V14_KEPT_TABLES = [
   "agent_records",
   "board_events",
   "conversation_sessions",
   "credentials",
+  "machines",
+  "one_time_codes",
+  "staged_hook_assets",
+];
+// 最新迁移跑完后的全部用户表（含 #575 v17 新增的 devices 表）。
+const LATEST_TABLES = [
+  "agent_records",
+  "board_events",
+  "conversation_sessions",
+  "credentials",
+  "devices",
   "machines",
   "one_time_codes",
   "staged_hook_assets",
@@ -182,7 +193,7 @@ describe("criterion 4: new database and old database upgrade", () => {
     const tables = listUserTables(db);
     expect(tables.filter(isHubTable)).toEqual([]);
     expect(tables.filter((table) => TASK_ACCOUNTING_TABLES.includes(table))).toEqual([]);
-    expect(tables).toEqual(KEPT_TABLES);
+    expect(tables).toEqual(LATEST_TABLES);
     db.close();
   });
 
@@ -192,7 +203,7 @@ describe("criterion 4: new database and old database upgrade", () => {
     writeOldDb(dbFile);
 
     const before = new DatabaseSync(dbFile);
-    const keptRowsBefore = Object.fromEntries(KEPT_TABLES.map((table) => [table, readRows(before, table)]));
+    const keptRowsBefore = Object.fromEntries(V14_KEPT_TABLES.map((table) => [table, readRows(before, table)]));
     before.close();
     expect(Object.values(keptRowsBefore).every((rows) => rows.length > 0)).toBe(true);
 
@@ -205,8 +216,9 @@ describe("criterion 4: new database and old database upgrade", () => {
     const tables = listUserTables(db);
     expect(tables.filter(isHubTable), "中枢的表应已删掉").toEqual([]);
     expect(tables.filter((table) => TASK_ACCOUNTING_TABLES.includes(table)), "每件活记账的表应已删掉").toEqual([]);
-    expect(tables).toEqual(KEPT_TABLES);
-    const keptRowsAfter = Object.fromEntries(KEPT_TABLES.map((table) => [table, readRows(db, table)]));
+    expect(tables).toEqual(LATEST_TABLES);
+    expect(countRows(db, "devices")).toBe(0);
+    const keptRowsAfter = Object.fromEntries(V14_KEPT_TABLES.map((table) => [table, readRows(db, table)]));
     expect(keptRowsAfter, "别的表的数据应原样").toEqual(keptRowsBefore);
     db.close();
   });

@@ -23,7 +23,6 @@ import {
   computeContractVersion,
   contract,
   listContractProcedures,
-  segment2Contract,
   segment3Contract,
   segment5Contract,
   shouldApplySegment5BoardEvent,
@@ -70,6 +69,7 @@ it("exports all 6 Segment 5 procedures with explicit caller access, scopes, and 
 
 it("validates combined Segments 1+2+3+5 router metadata", () => {
   const combinedRouter: AnyContractRouter = {
+    ...contract,
     agents: {
       ...contract.agents,
       ...segment3Contract.agents,
@@ -78,8 +78,6 @@ it("validates combined Segments 1+2+3+5 router metadata", () => {
     conversations: segment3Contract.conversations,
     terminals: segment3Contract.terminals,
     questions: segment5Contract.questions,
-    events: contract.events,
-    ...segment2Contract,
   };
   expect(validateContractMetadata(combinedRouter)).toEqual([]);
   expect(computeContractVersion(combinedRouter)).toMatch(/^v1-[0-9a-f]{16}$/u);

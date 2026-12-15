@@ -24,7 +24,6 @@ import {
 } from "../api-definition/arg-router.ts";
 import {
   callParsedContractProcedure,
-  resolveSegment2Router,
   type CliFetchFn,
 } from "../shared/client.ts";
 
@@ -236,16 +235,7 @@ async function callDeviceProcedure<T>(
   | { readonly ok: false; readonly failure: CliFailure }
 > {
   const rpcResult = await callParsedContractProcedure(
-    {
-      router: resolveSegment2Router(options.router, "devices"),
-      apiBaseUrl: options.apiBaseUrl,
-      token: options.token,
-      ...(options.contractVersion !== undefined
-        ? { contractVersion: options.contractVersion }
-        : {}),
-      ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
-      ...(options.translator !== undefined ? { translator: options.translator } : {}),
-    },
+    options,
     ["devices", action],
     input,
     outputSchema,

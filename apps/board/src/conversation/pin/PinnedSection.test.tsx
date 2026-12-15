@@ -87,8 +87,19 @@ function createPinBoardFetch(
   return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
     const pathname = new URL(req.url).pathname;
-    if (pathname === "/api/auth/exchange" && req.method.toUpperCase() === "POST") {
-      return jsonResponse({ token: RELOGIN_TOKEN, tokenType: "Bearer", identity: { kind: "owner" }, expiresAt: null });
+    if (pathname === "/api/pairing/exchange" && req.method.toUpperCase() === "POST") {
+      return jsonResponse({
+        token: RELOGIN_TOKEN,
+        tokenType: "Bearer",
+        identity: { kind: "owner" },
+        device: {
+          id: "dev:0194b8c2a1f04e7b",
+          name: "Board",
+          pairedAt: SERVER_TIME,
+          lastUsedAt: SERVER_TIME,
+        },
+        expiresAt: null,
+      });
     }
     const match = /\/api\/terminals\/([^/?]+)\/pin$/u.exec(pathname);
     if (match?.[1] !== undefined && req.method.toUpperCase() === "POST") {

@@ -9,7 +9,11 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #546 验收标准第 13 条（真浏览器 + 假 herdr-core，手机宽 360×800）：左栏 CI 页整页没有横向滚动，运行行能点（点了在新标签页
@@ -163,7 +167,7 @@ it("#546 第 13 条：手机宽度 360px 下 CI 页整页没有横向滚动，�
     const ciProjects = remote.map((p, i) => ciProject(p.id, p.name, (i + 1) * 1_000));
     const target = runUrl(remote[0]?.name ?? "", 1_002);
 
-    const code = parseJson(await asOwner(server, "POST", "/api/auth/one-time-code"), z.object({ code: z.string() })).code;
+    const code = await mintBoardPairingCode(server);
     const browser = await chromium.launch({
       args: [...CHROMIUM_LAUNCH_ARGS], headless: true,
       executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),

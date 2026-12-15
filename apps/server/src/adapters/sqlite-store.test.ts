@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import {
   AgentIdSchema,
   ConversationSessionIdSchema,
+  DeviceIdSchema,
+  DeviceNameSchema,
   MachineCodeSchema,
   RemoteRepoProjectIdSchema,
   TerminalIdSchema,
@@ -130,14 +132,33 @@ it("strips agent activity before persisting board_events and keeps machine codes
   });
   expect(appended).toMatchObject({ kind: "agent_upserted", agent: { activity: null } });
   expect(JSON.stringify(store.listBoardEventsAfter(0))).not.toContain("secret_command_never_persist");
+  store.close();
+});
 
-  store.saveOneTimeCode({
-    codeHash: "hash1",
-    createdAt: "2026-12-06T10:00:00.000Z",
-    expiresAt: "2026-12-06T10:01:00.000Z",
+it("persists paired devices atomically with board_device credentials", () => {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const deviceId = DeviceIdSchema.parse("dev:0194b8c2a1f04e7b");
+  store.savePairedDevice({
+    deviceId,
+    tokenHash: "dev_token_hash_1",
+    name: DeviceNameSchema.parse("Work Phone"),
+    pairedAt: "2026-12-06T10:00:00.000Z",
   });
-  expect(store.consumeOneTimeCode("hash1", "2026-12-06T10:00:30.000Z")).toBe(true);
-  expect(store.consumeOneTimeCode("hash1", "2026-12-06T10:00:31.000Z")).toBe(false);
+  expect(store.getDevice(deviceId)).toEqual({
+    deviceId,
+    tokenHash: "dev_token_hash_1",
+    name: "Work Phone",
+    pairedAt: "2026-12-06T10:00:00.000Z",
+    lastUsedAt: "2026-12-06T10:00:00.000Z",
+    revokedAt: null,
+  });
+  expect(
+    store.findValidCredentialWithMeta("dev_token_hash_1", "2026-12-06T10:01:00.000Z"),
+  ).toMatchObject({
+    identity: { kind: "owner" },
+    origin: "board_device",
+    deviceId,
+  });
   store.close();
 });
 

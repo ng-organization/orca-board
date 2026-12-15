@@ -9,7 +9,6 @@ const VALID_BASE = {
   server: {
     host: "127.0.0.1",
     port: 0,
-    one_time_code_ttl_seconds: 60,
     activity_throttle_ms: 400,
     sse_heartbeat_seconds: 20,
     sse_retention_max_events: 5000,

@@ -2,8 +2,6 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  CONTRACT_VERSION,
-  CONTRACT_VERSION_HEADER,
   ConversationSessionIdSchema,
   LOCAL_MACHINE_CODE,
   parseJson,
@@ -14,7 +12,11 @@ import { z } from "zod";
 import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 
 // #430 browser fixture: one board with five AIs on the local machine (m1), read from outside by test ids.
 // - alpha, beta, quiet: Claude Code AIs, each with a short conversation file whose last AI reply carries a mark.
@@ -171,15 +173,6 @@ export async function openConversation(page: Page, ai: FixtureAi): Promise<Locat
   return view;
 }
 
-async function mintLoginCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  const text = await res.text();
-  if (res.status !== 200) throw new Error(`one-time code failed with status ${String(res.status)}: ${text}`);
-  return parseJson(text, z.object({ code: z.string() })).code;
-}
 
 async function startBoardServer(rootDir: string): Promise<RunningServer> {
   const workDir = join(rootDir, "demo-repo");
@@ -227,7 +220,7 @@ export async function withQuestionsBoard(
     context.setDefaultTimeout(8_000);
     await context.addInitScript({ content: INBOX_WATCH_SCRIPT });
     const page = await context.newPage();
-    await page.goto(`${running.baseUrl}/#code=${encodeURIComponent(await mintLoginCode(running))}`);
+    await page.goto(`${running.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(running))}`);
     await page.getByTestId("project-list").waitFor({ state: "visible" });
     await run({ page, server: running });
   } finally {

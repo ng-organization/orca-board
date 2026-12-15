@@ -309,4 +309,7 @@ it("serializes terminals.pin POST /api/terminals/{terminalId}/pin", async () => 
       body: JSON.stringify({ pinned: true }),
     },
   ]);
+
+  expect(classifyApiError(new ORPCError("RATE_LIMITED", { status: 429 }))).toBe("RATE_LIMITED");
+  expect(getErrorMessageKey("RATE_LIMITED")).toBe("errors.message.rate_limited");
 });

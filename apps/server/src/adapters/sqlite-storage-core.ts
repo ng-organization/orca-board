@@ -6,6 +6,7 @@ import {
   MachineCodeSchema,
   type AgentId,
   type ConversationSessionId,
+  type DeviceId,
   type Identity,
   type MachineCode,
 } from "@orca-board/contract";
@@ -23,9 +24,11 @@ import {
   type DurableBoardEventDraft,
   type EventRetentionBounds,
   type SaveCredentialInput,
+  type SavePairedDeviceInput,
   type StoragePort,
   type StoredAgentRecord,
   type StoredConversationSession,
+  type StoredDevice,
   type StoredMachine,
   type StoredStagedHookAssets,
   type UpsertAgentRecordInput,
@@ -264,26 +267,12 @@ export class SqliteStorage implements StoragePort {
   findValidCredentialWithMeta(tokenHash: string, nowIso: string): AuthenticatedCredential | null { return this.authEvents.findValidCredentialWithMeta(tokenHash, nowIso); }
   hasValidCredentialForAgent(agentId: AgentId, nowIso: string): boolean { return this.authEvents.hasValidCredentialForAgent(agentId, nowIso); }
   revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number { return this.authEvents.revokeCredentialsForAgent(agentId, nowIso); }
+  savePairedDevice(params: SavePairedDeviceInput): void { this.authEvents.savePairedDevice(params); }
+  getDevice(deviceId: DeviceId): StoredDevice | null { return this.authEvents.getDevice(deviceId); }
   saveStagedHookAssets(record: StoredStagedHookAssets): void { this.authEvents.saveStagedHookAssets(record); }
   getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null { return this.authEvents.getStagedHookAssets(agentId); }
   listStagedHookAssets(): readonly StoredStagedHookAssets[] { return this.authEvents.listStagedHookAssets(); }
   deleteStagedHookAssets(agentId: AgentId): void { this.authEvents.deleteStagedHookAssets(agentId); }
-
-  saveOneTimeCode(params: {
-    readonly codeHash: string;
-    readonly createdAt: string;
-    readonly expiresAt: string;
-  }): void {
-    this.authEvents.saveOneTimeCode(params);
-  }
-
-  consumeOneTimeCode(codeHash: string, nowIso: string): boolean {
-    return this.authEvents.consumeOneTimeCode(codeHash, nowIso);
-  }
-
-  pruneExpiredOneTimeCodes(nowIso: string): number {
-    return this.authEvents.pruneExpiredOneTimeCodes(nowIso);
-  }
 
   appendBoardEvent(draft: DurableBoardEventDraft): DurableBoardEvent {
     return this.authEvents.appendBoardEvent(draft);

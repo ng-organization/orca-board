@@ -23,7 +23,6 @@ export interface ContractMetadataViolation {
  * is rejected by `validateContractMetadata`.
  */
 const REGISTERED_ONE_TIME_CODE_PROCEDURES: ReadonlySet<string> = new Set([
-  "auth.exchangeCode",
   "pairing.exchange",
 ]);
 
@@ -261,7 +260,7 @@ function validateSingleProcedure(
     if (!REGISTERED_ONE_TIME_CODE_PROCEDURES.has(entry.keyPath)) {
       violations.push({
         procedure: entry.keyPath,
-        message: `Procedure "${entry.keyPath}" uses unregistered auth="one_time_code"; ADR 0014 only allows registered exchange procedures (auth.exchangeCode, pairing.exchange)`,
+        message: `Procedure "${entry.keyPath}" uses unregistered auth="one_time_code"; ADR 0014 only allows pairing.exchange`,
       });
     }
   }

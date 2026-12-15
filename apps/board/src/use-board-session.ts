@@ -122,7 +122,7 @@ export interface UseBoardActionsParams {
 
 export function useExchangeCodeAction(params: UseBoardActionsParams): (code: string) => void {
   const { mutate } = useMutation(
-    params.session.apiBundle.orpc.auth.exchangeCode.mutationOptions({
+    params.session.apiBundle.orpc.pairing.exchange.mutationOptions({
       onSuccess: (data) => {
         params.session.tokenHolder.set(data.token);
         params.session.credentialStore.write(data.token);
@@ -147,7 +147,7 @@ export function useExchangeCodeAction(params: UseBoardActionsParams): (code: str
     }),
   );
 
-  return (code: string): void => { mutate({ code }); };
+  return (code: string): void => { mutate({ kind: "one_time_code", code }); };
 }
 
 function handleBoardActionError(params: UseBoardActionsParams, err: unknown): void {

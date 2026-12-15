@@ -1,16 +1,7 @@
 import {
-  Segment5BoardEventSchema,
-  SubscribeEventsInputSchema,
-  ciContract,
-  contract,
-  defineProcedure,
-  issuesContract,
-  pinTerminalProcedure,
-  renameAgentProcedure,
-  segment3Contract,
-  segment5Contract,
-  type Identity,
-  type Segment5BoardEvent,
+  Segment5BoardEventSchema, SubscribeEventsInputSchema, ciContract, contract,
+  defineProcedure, issuesContract, pinTerminalProcedure, renameAgentProcedure,
+  segment3Contract, segment5Contract, type Identity, type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { ORPCError, eventIterator, implement, withEventMeta } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
@@ -77,7 +68,7 @@ const serverContract = {
   ci: ciContract.ci,
   issues: issuesContract.issues,
   events: { subscribe: serverEventsSubscribeProcedure },
-  auth: contract.auth,
+  pairing: contract.pairing,
 } as const;
 
 function parseOptionalAfterSeq(
@@ -285,18 +276,27 @@ function buildRouter(options: CreateOrpcRouterOptions) {
         }
       }),
     },
-    auth: {
-      createOneTimeCode: guarded.auth.createOneTimeCode.handler(() =>
-        options.authService.createOneTimeCode(),
+    pairing: {
+      create: guarded.pairing.create.handler(({ input }) =>
+        options.authService.createPairing(input),
       ),
-      exchangeCode: guarded.auth.exchangeCode.handler(({ input, errors }) => {
-        const exchanged = options.authService.exchangeOneTimeCode(input.code);
-        if (exchanged === null) {
+      exchange: guarded.pairing.exchange.handler(({ input, errors }) => {
+        const exchanged = options.authService.exchangePairing(input);
+        if (!exchanged.ok) {
+          if (exchanged.code === "RATE_LIMITED") {
+            throw errors.RATE_LIMITED({
+              data: {
+                params: { retryAfterMs: exchanged.retryAfterMs },
+                retryable: true,
+                aiHint: "retry_with_backoff",
+              },
+            });
+          }
           throw errors.INVALID_ONE_TIME_CODE({
             data: { params: {}, retryable: false, aiHint: "refresh_one_time_code" },
           });
         }
-        return exchanged;
+        return exchanged.output;
       }),
     },
   });

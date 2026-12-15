@@ -2,10 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  CONTRACT_VERSION,
-  CONTRACT_VERSION_HEADER,
   ConversationSessionIdSchema,
-  parseJson,
   type ListAgentSlashCommandsOutput,
   type SlashCommand,
 } from "@orca-board/contract";
@@ -14,7 +11,11 @@ import { chromium, type Browser, type BrowserContext, type Page, type Route } fr
 import { build as viteBuild } from "vite";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #450 验收夹具：发话框打「/」弹出的命令列表。
@@ -203,10 +204,7 @@ function fulfillSlash(route: Route, answer: SlashAnswer): Promise<void> {
 const SendBodySchema = z.object({ text: z.string() });
 
 export async function freshLoginUrl(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST", headers: { authorization: `Bearer ${server.ownerToken}`, [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
-  });
-  const { code } = parseJson(await res.text(), z.object({ code: z.string() }));
+  const code = await mintBoardPairingCode(server);
   return `${server.baseUrl}/#code=${encodeURIComponent(code)}`;
 }
 

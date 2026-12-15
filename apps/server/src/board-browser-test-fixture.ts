@@ -1,6 +1,13 @@
 import { existsSync as nodeExistsSync, readdirSync as nodeReaddirSync } from "node:fs";
 import { homedir as nodeHomedir } from "node:os";
 import { join } from "node:path";
+import {
+  API_PREFIX,
+  CONTRACT_VERSION,
+  CONTRACT_VERSION_HEADER,
+  parseJson,
+} from "@orca-board/contract";
+import { z } from "zod";
 
 export const CHROMIUM_LAUNCH_ARGS: readonly string[] = [
   "--no-sandbox",
@@ -196,4 +203,33 @@ export function resolveBoardBrowserExecutable(options: ResolveBrowserOptions): s
     if (exists(candidate)) return candidate;
   }
   throw new Error(formatMissingBrowserError(pinnedDir, false));
+}
+
+const mintedPairingServers = new WeakSet<object>();
+
+export async function mintBoardPairingCode(server: {
+  readonly baseUrl: string;
+  readonly ownerToken: string;
+}): Promise<string> {
+  if (mintedPairingServers.has(server)) {
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 1_050);
+    });
+  } else {
+    mintedPairingServers.add(server);
+  }
+  const res = await fetch(`${server.baseUrl}${API_PREFIX}/pairing`, {
+    method: "POST",
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${server.ownerToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({}),
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`mintBoardPairingCode failed (${String(res.status)}): ${text}`);
+  }
+  return parseJson(text, z.object({ code: z.string() })).code;
 }

@@ -169,7 +169,7 @@ it("executes orca open with #code fragment and rejects role token on owner-only 
   const parsed = parseJson(okRes.stdout, OpenOutputSchema);
   expect(parsed.url).toBe(expectedUrl);
   expect(parsed.opened).toBe(true);
-  expect(parsed.ttlSeconds).toBe(60);
+  expect(parsed.ttlSeconds).toBe(180);
 
   const forbidden = await invokeCliCaptured(
     ["open"],

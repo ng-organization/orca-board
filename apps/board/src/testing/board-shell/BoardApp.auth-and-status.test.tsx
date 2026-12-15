@@ -151,6 +151,12 @@ it("consumes #code= on same-page hashchange and exchanges credential (review #4a
             token: "tok-from-hashchange",
             tokenType: "Bearer",
             identity: { kind: "owner" },
+            device: {
+              id: "dev:0194b8c2a1f04e7b",
+              name: "Board",
+              pairedAt: "2026-12-06T12:15:00.000Z",
+              lastUsedAt: "2026-12-06T12:15:00.000Z",
+            },
             expiresAt: null,
           }),
           { status: 200, headers: { "content-type": "application/json" } },
