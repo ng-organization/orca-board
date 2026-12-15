@@ -201,3 +201,25 @@ it("degrades silently and counts drops when disk writes fail (ENOSPC)", () => {
   }).not.toThrow();
   expect(logger.getDroppedCount()).toBe(3);
 });
+
+it("redacts Tailscale MagicDNS domains in diagnostic logs", () => {
+  const logDir = join(makeTempDir("orca-redact-ts-"), "logs");
+  const logger = createFileLogger({
+    logDir,
+    maxDiagnosticFileBytes: 16384,
+    maxDiagnosticFiles: 2,
+    maxOperationFileBytes: 16384,
+    maxOperationFiles: 2,
+    maxUsageFileBytes: 16384,
+    maxUsageFiles: 2,
+    ringBufferSize: 5,
+    sanitizerContext: { homeDir: "/home/alice", hostName: "local-box" },
+  });
+  const tsHost = ["dev-mac", "tail-42ef", "ts", "net"].join(".");
+  logger.warn("http_rejected_host", { host: `${tsHost}:8443` });
+
+  const content = readFileSync(join(logDir, "diagnostic.jsonl"), "utf8");
+  expect(content).not.toContain(tsHost);
+  expect(content).not.toContain("tail-42ef");
+  expect(content).toContain("<redacted-ts-domain>:8443");
+});

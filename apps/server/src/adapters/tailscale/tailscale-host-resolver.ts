@@ -57,6 +57,12 @@ function isResolverStopped(state: ResolverState): boolean {
   return state.stopped;
 }
 
+function formatProbeErrorDetail(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  return "tailscale probe failed";
+}
+
 function createSubprocessStatusProbeRunner(
   bin: string,
   timeoutMs: number,
@@ -64,23 +70,47 @@ function createSubprocessStatusProbeRunner(
 ): TailscaleStatusProbeRunner {
   return ({ args, signal }) =>
     new Promise<TailscaleCommandOutcome>((resolvePromise) => {
-      execFile(
-        bin,
-        [...args],
-        {
-          timeout: timeoutMs,
-          maxBuffer: TAILSCALE_MAX_BUFFER_BYTES,
-          signal,
-          ...(env !== undefined ? { env } : {}),
-        },
-        (err, stdout, stderr) => {
-          resolvePromise(classifyTailscaleExecResult(err, stdout, stderr));
-        },
-      );
+      try {
+        execFile(
+          bin,
+          [...args],
+          {
+            timeout: timeoutMs,
+            maxBuffer: TAILSCALE_MAX_BUFFER_BYTES,
+            signal,
+            ...(env !== undefined ? { env } : {}),
+          },
+          (err, stdout, stderr) => {
+            resolvePromise(classifyTailscaleExecResult(err, stdout, stderr));
+          },
+        );
+      } catch (err: unknown) {
+        resolvePromise({
+          ok: false,
+          kind: "exec_error",
+          detail: formatProbeErrorDetail(err),
+        });
+      }
     });
 }
 
-function buildFailureReport(parsed: ParsedTailscaleRunningStatus): FailureReport {
+function buildExecErrorReport(
+  detail: string,
+  knownDnsName: string | null,
+): FailureReport {
+  return {
+    key: "exec_error",
+    fields: {
+      reason: "exec_error",
+      detail: redactTailscaleDomains(detail, knownDnsName),
+    },
+  };
+}
+
+function buildFailureReport(
+  parsed: ParsedTailscaleRunningStatus,
+  knownDnsName: string | null,
+): FailureReport {
   if (parsed.ok) {
     return {
       key: "missing_dns_name",
@@ -98,13 +128,37 @@ function buildFailureReport(parsed: ParsedTailscaleRunningStatus): FailureReport
     case "command_failed":
       return {
         key: "command_failed",
-        fields: { reason: "command_failed", detail: redactTailscaleDomains(parsed.detail) },
+        fields: {
+          reason: "command_failed",
+          detail: redactTailscaleDomains(parsed.detail, knownDnsName),
+        },
       };
     case "invalid_json":
       return {
         key: "invalid_json",
-        fields: { reason: "invalid_json", detail: redactTailscaleDomains(parsed.detail) },
+        fields: {
+          reason: "invalid_json",
+          detail: redactTailscaleDomains(parsed.detail, knownDnsName),
+        },
       };
+  }
+}
+
+function recordProbeFailure(
+  state: ResolverState,
+  failure: FailureReport,
+  logger: Pick<ServerLogger, "info" | "warn">,
+): void {
+  const shouldWarn =
+    !state.hasCompletedFirstProbe ||
+    state.currentDnsName !== null ||
+    state.lastFailureKey !== failure.key;
+  state.currentDnsName = null;
+  state.activeHosts = EMPTY_ALLOWED_HOSTS;
+  state.lastFailureKey = failure.key;
+  state.hasCompletedFirstProbe = true;
+  if (shouldWarn) {
+    logger.warn("tailscale_host_unavailable", failure.fields);
   }
 }
 
@@ -113,6 +167,14 @@ function applyProbeOutcome(
   outcome: TailscaleCommandOutcome,
   logger: Pick<ServerLogger, "info" | "warn">,
 ): void {
+  if (!outcome.ok && outcome.kind === "exec_error") {
+    recordProbeFailure(
+      state,
+      buildExecErrorReport(outcome.detail, state.currentDnsName),
+      logger,
+    );
+    return;
+  }
   const parsed = parseTailscaleRunningStatus(outcome);
   if (parsed.ok && parsed.dnsName !== null) {
     const changed = state.currentDnsName !== parsed.dnsName;
@@ -126,19 +188,7 @@ function applyProbeOutcome(
     }
     return;
   }
-
-  const failure = buildFailureReport(parsed);
-  const shouldWarn =
-    !state.hasCompletedFirstProbe ||
-    state.currentDnsName !== null ||
-    state.lastFailureKey !== failure.key;
-  state.currentDnsName = null;
-  state.activeHosts = EMPTY_ALLOWED_HOSTS;
-  state.lastFailureKey = failure.key;
-  state.hasCompletedFirstProbe = true;
-  if (shouldWarn) {
-    logger.warn("tailscale_host_unavailable", failure.fields);
-  }
+  recordProbeFailure(state, buildFailureReport(parsed, state.currentDnsName), logger);
 }
 
 function waitWithGrace(promise: Promise<void>, graceMs: number): Promise<void> {
@@ -171,6 +221,14 @@ async function executeProbeCycle(params: {
     const outcome = await runProbe({ args: STATUS_JSON_ARGS, signal: ac.signal });
     if (!isResolverStopped(state) && !ac.signal.aborted) {
       applyProbeOutcome(state, outcome, logger);
+    }
+  } catch (err: unknown) {
+    if (!isResolverStopped(state) && !ac.signal.aborted) {
+      recordProbeFailure(
+        state,
+        buildExecErrorReport(formatProbeErrorDetail(err), state.currentDnsName),
+        logger,
+      );
     }
   } finally {
     if (state.inFlightAbort === ac) {

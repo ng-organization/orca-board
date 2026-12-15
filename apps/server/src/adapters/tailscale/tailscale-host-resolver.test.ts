@@ -154,3 +154,109 @@ it("does not block startup when probe hangs, logs once probe times out, and abor
   expect(state.signal?.aborted).toBe(true);
   expect(logger.entries).toHaveLength(1);
 });
+
+it("redacts previously resolved custom tailnet domain suffix when a subsequent probe fails", async () => {
+  vi.useFakeTimers();
+  const logger = createRecordingLogger();
+  let nextOutcome: TailscaleCommandOutcome = runningStatus("M1.Tailnet.Example.");
+
+  const resolver = createTailscaleHostResolver({
+    refreshSeconds: 1,
+    initialSettleGraceMs: 0,
+    logger,
+    runStatusProbe: () => Promise.resolve(nextOutcome),
+  });
+
+  await resolver.start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect([...resolver.getAllowedHosts()]).toEqual(["m1.tailnet.example"]);
+
+  nextOutcome = {
+    ok: false,
+    kind: "failed",
+    detail: "daemon socket lost for M1.Tailnet.Example. (peer m2.tailnet.example)",
+  };
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect([...resolver.getAllowedHosts()]).toEqual([]);
+  expect(logger.entries.at(-1)).toEqual({
+    level: "warn",
+    event: "tailscale_host_unavailable",
+    fields: {
+      reason: "command_failed",
+      detail: "daemon socket lost for <redacted-ts-domain> (peer <redacted-ts-domain>)",
+    },
+  });
+  expect(JSON.stringify(logger.entries)).not.toContain("tailnet.example");
+
+  await resolver.stop();
+});
+
+it("catches synchronous probe throws, rejected promises, and invalid execFile args without unhandled rejections", async () => {
+  vi.useFakeTimers();
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+
+  try {
+    const logger = createRecordingLogger();
+    const tsDomain = ["crash-node", "tail-55aa", "ts", "net"].join(".");
+    let step = 0;
+
+    const resolver = createTailscaleHostResolver({
+      refreshSeconds: 1,
+      initialSettleGraceMs: 0,
+      logger,
+      runStatusProbe: () => {
+        step += 1;
+        if (step === 1) {
+          throw new Error(`sync throw hitting ${tsDomain}`);
+        }
+        if (step === 2) {
+          return Promise.reject(new Error(`async reject hitting ${tsDomain}`));
+        }
+        return Promise.resolve(runningStatus("m1.tailnet.example."));
+      },
+    });
+
+    await resolver.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...resolver.getAllowedHosts()]).toEqual([]);
+    expect(logger.entries).toEqual([
+      {
+        level: "warn",
+        event: "tailscale_host_unavailable",
+        fields: { reason: "exec_error", detail: "sync throw hitting <redacted-ts-domain>" },
+      },
+    ]);
+
+    // Second cycle rejects asynchronously -> still keeps refresh loop alive and zero unhandled rejections.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([...resolver.getAllowedHosts()]).toEqual([]);
+
+    // Third cycle recovers cleanly!
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([...resolver.getAllowedHosts()]).toEqual(["m1.tailnet.example"]);
+    await resolver.stop();
+
+    // Default subprocess runner with NUL byte in bin throws synchronously inside execFile -> caught cleanly.
+    const badBinLogger = createRecordingLogger();
+    const badBinResolver = createTailscaleHostResolver({
+      bin: "tailscale\0invalid",
+      refreshSeconds: 1,
+      initialSettleGraceMs: 0,
+      logger: badBinLogger,
+    });
+    await badBinResolver.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...badBinResolver.getAllowedHosts()]).toEqual([]);
+    expect(badBinLogger.entries[0]?.event).toBe("tailscale_host_unavailable");
+    expect(badBinLogger.entries[0]?.fields?.["reason"]).toBe("exec_error");
+    await badBinResolver.stop();
+
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});

@@ -5,6 +5,7 @@ import {
   CONTRACT_VERSION_HEADER,
   isAllowedRequestHostHeader,
   normalizeTailscaleDnsName,
+  redactTailscaleDomains,
 } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -85,8 +86,11 @@ function createHostGuardMiddleware(
 ): MiddlewareHandler {
   return async (c, next) => {
     const hostHeader = c.req.header("host");
-    if (!isAllowedRequestHostHeader(hostHeader, resolveExtraAllowedHosts())) {
-      logger.warn("http_rejected_host", { host: hostHeader ?? "" });
+    const extraAllowedHosts = resolveExtraAllowedHosts();
+    if (!isAllowedRequestHostHeader(hostHeader, extraAllowedHosts)) {
+      logger.warn("http_rejected_host", {
+        host: redactTailscaleDomains(hostHeader ?? "", extraAllowedHosts),
+      });
       return c.json(
         {
           code: "FORBIDDEN",

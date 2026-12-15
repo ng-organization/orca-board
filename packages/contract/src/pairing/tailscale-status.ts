@@ -17,7 +17,8 @@ export type TailscaleReadOnlyArgs =
 export type TailscaleCommandOutcome =
   | { readonly ok: true; readonly stdout: string }
   | { readonly ok: false; readonly kind: "not_installed" }
-  | { readonly ok: false; readonly kind: "failed"; readonly detail: string };
+  | { readonly ok: false; readonly kind: "failed"; readonly detail: string }
+  | { readonly ok: false; readonly kind: "exec_error"; readonly detail: string };
 
 export type TailscaleCommandRunner = (
   args: TailscaleReadOnlyArgs,
@@ -138,20 +139,42 @@ export function parseTailscaleRunningStatus(
   return { ok: true, status: parsed.data, dnsName };
 }
 
+const REDACTED_TS_DOMAIN = "<redacted-ts-domain>";
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+function redactSingleKnownDomain(text: string, rawDomain: string): string {
+  const clean = rawDomain.trim().replace(/\.+$/u, "");
+  if (clean.length < 2) return text;
+  let out = text;
+  const firstDot = clean.indexOf(".");
+  const suffix = firstDot > 0 ? clean.slice(firstDot + 1) : "";
+  if (suffix.includes(".") && suffix.length >= 3) {
+    const suffixPattern = new RegExp(
+      `[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.${escapeRegExp(suffix)}\\.?`,
+      "giu",
+    );
+    out = out.replace(suffixPattern, REDACTED_TS_DOMAIN);
+  }
+  return out.replace(
+    new RegExp(`${escapeRegExp(clean)}\\.?`, "giu"),
+    REDACTED_TS_DOMAIN,
+  );
+}
+
 export function redactTailscaleDomains(
   raw: string,
-  dnsName?: string | null,
+  dnsName?: string | Iterable<string> | null,
 ): string {
-  let text = raw.replace(TS_DOMAIN_PATTERN, "<redacted-ts-domain>");
-  if (dnsName !== undefined && dnsName !== null && dnsName.length >= 2) {
-    text = text.replace(
-      new RegExp(escapeRegExp(dnsName), "giu"),
-      "<redacted-ts-domain>",
-    );
+  let text = raw.replace(TS_DOMAIN_PATTERN, REDACTED_TS_DOMAIN);
+  if (dnsName === undefined || dnsName === null) {
+    return text;
+  }
+  const candidates = typeof dnsName === "string" ? [dnsName] : dnsName;
+  for (const candidate of candidates) {
+    text = redactSingleKnownDomain(text, candidate);
   }
   return text;
 }

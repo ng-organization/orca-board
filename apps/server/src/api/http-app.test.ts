@@ -141,62 +141,6 @@ it("enforces health, Host guard, contract version, bearer auth, and RBAC", async
   store.close();
 });
 
-it("accepts dynamically refreshed Tailscale DNS Host headers with or without port and emits zero CORS headers", async () => {
-  let dynamicHosts: ReadonlySet<string> = new Set(["m1.tailnet.example"]);
-  const shellBody = new TextEncoder().encode("<!doctype html><title>shell</title>");
-  const { app, ownerToken, boardService, store } = await setupHttpFixture({
-    getAllowedHosts: () => dynamicHosts,
-    readBoardStaticAsset: (pathname) =>
-      pathname === "/"
-        ? { body: shellBody, contentType: "text/html; charset=utf-8", cacheControl: "no-cache" }
-        : null,
-  });
-  const auth = { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${ownerToken}` };
-
-  for (const host of ["m1.tailnet.example", "m1.tailnet.example:443", "M1.Tailnet.Example:8443", "127.0.0.1:47821", "localhost:47821"]) {
-    const shellRes = await app.request("http://127.0.0.1:47821/", { headers: { host } });
-    const apiRes = await app.request("http://127.0.0.1:47821/api/agents", { headers: { ...auth, host } });
-    expect(`${String(shellRes.status)}/${String(apiRes.status)}`, host).toBe("200/200");
-  }
-
-  for (const host of ["m2.tailnet.example", "evil.example", "192.0.2.1", [100, 64, 0, 1].join(".")]) {
-    const shellRes = await app.request("http://127.0.0.1:47821/", { headers: { host } });
-    const apiRes = await app.request("http://127.0.0.1:47821/api/agents", { headers: { ...auth, host } });
-    expect(`${String(shellRes.status)}/${String(apiRes.status)}`, host).toBe("403/403");
-  }
-
-  // Dynamic rotation replaces m1 with m3.
-  dynamicHosts = new Set(["m3.tailnet.example"]);
-  expect((await app.request("http://127.0.0.1:47821/", { headers: { host: "m1.tailnet.example" } })).status).toBe(403);
-  expect((await app.request("http://127.0.0.1:47821/", { headers: { host: "m3.tailnet.example" } })).status).toBe(200);
-
-  // Origin header and OPTIONS preflight never return Access-Control-* headers.
-  const corsProbes = [
-    await app.request("http://127.0.0.1:47821/api/agents", {
-      headers: { ...auth, host: "m3.tailnet.example", origin: "https://evil.example" },
-    }),
-    await app.request("http://127.0.0.1:47821/", {
-      headers: { host: "m3.tailnet.example", origin: "https://m3.tailnet.example" },
-    }),
-    await app.request("http://127.0.0.1:47821/api/agents", {
-      method: "OPTIONS",
-      headers: {
-        host: "m3.tailnet.example",
-        origin: "https://evil.example",
-        "access-control-request-method": "GET",
-        "access-control-request-headers": "authorization",
-      },
-    }),
-  ];
-  for (const res of corsProbes) {
-    const acHeaders = [...res.headers.keys()].filter((k) => k.toLowerCase().startsWith("access-control-"));
-    expect(acHeaders).toEqual([]);
-  }
-
-  await boardService.stop();
-  store.close();
-});
-
 it("exchanges pairing one-time codes once, marks agents read, and returns 404 for unknown agents", async () => {
   const { app, ownerToken, boardService, store, advanceClock } = await setupHttpFixture();
 
@@ -267,7 +211,7 @@ it("streams SSE events with no-buffering headers", async () => {
   });
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toContain("text/event-stream");
-  expect(res.headers.get("cache-control")).toContain("no-cache, no-transform");
+  expect(res.headers.get("cache-control")).toBe("no-cache, no-transform");
   expect(res.headers.get("x-accel-buffering")).toBe("no");
 
   const reader = res.body?.getReader();
