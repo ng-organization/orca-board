@@ -56,7 +56,38 @@ export interface CreateHttpAppOptions {
 }
 
 const BOARD_SHELL_CSP =
-  "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'";
+  "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+const API_RESPONSE_CSP =
+  "default-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+function isApiPath(pathname: string): boolean {
+  return pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`);
+}
+
+function applyDefaultSecurityHeaders(response: Response, csp: string): Response {
+  const hasCsp = response.headers.has("content-security-policy");
+  const hasNosniff = response.headers.has("x-content-type-options");
+  const hasReferrer = response.headers.has("referrer-policy");
+  if (hasCsp && hasNosniff && hasReferrer) return response;
+  const headers = new Headers(response.headers);
+  if (!hasCsp) headers.set("content-security-policy", csp);
+  if (!hasNosniff) headers.set("x-content-type-options", "nosniff");
+  if (!hasReferrer) headers.set("referrer-policy", "no-referrer");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function createSecurityHeadersMiddleware(): MiddlewareHandler {
+  return async (c, next) => {
+    await next();
+    const csp = isApiPath(c.req.path) ? API_RESPONSE_CSP : BOARD_SHELL_CSP;
+    c.res = applyDefaultSecurityHeaders(c.res, csp);
+  };
+}
 
 function buildAllowedHostsResolver(
   staticHosts: readonly string[] | undefined,
@@ -133,6 +164,9 @@ function mountBoardStaticRoutes(
     if (asset === null) {
       return c.json({ code: "NOT_FOUND", message: "NOT_FOUND" }, 404);
     }
+    const isJavaScript = asset.contentType
+      .toLowerCase()
+      .startsWith("text/javascript");
     return new Response(new Uint8Array(asset.body), {
       status: 200,
       headers: {
@@ -141,6 +175,7 @@ function mountBoardStaticRoutes(
         "content-security-policy": BOARD_SHELL_CSP,
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
+        ...(isJavaScript ? { "service-worker-allowed": "/" } : {}),
       },
     });
   });
@@ -206,6 +241,7 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const pid = options.pid ?? process.pid;
   const startedAt = options.startedAt ?? new Date().toISOString();
+  app.use("*", createSecurityHeadersMiddleware());
   app.use("*", createHostGuardMiddleware(resolveExtraAllowedHosts, options.logger));
   app.get("/health", (c) => {
     const shuttingDown = isShuttingDown();

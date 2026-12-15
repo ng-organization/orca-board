@@ -267,6 +267,9 @@ it("reports pid/startedAt on /health and rejects /health and /api with 503 while
   });
   expect(drainApi.status).toBe(503);
   expect(drainApi.headers.get("retry-after")).toBe("1");
+  expect(drainApi.headers.get("content-security-policy")).toBe(
+    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  );
 
   await boardService.stop();
   store.close();

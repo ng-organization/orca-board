@@ -137,10 +137,22 @@ export function useExchangeCodeAction(params: UseBoardActionsParams): (code: str
           params.onVersionMismatch();
           return;
         }
+        const restoreExisting = (existingToken: string | null): void => {
+          if (existingToken !== null && params.session.tokenHolder.get() === null) {
+            params.session.tokenHolder.set(existingToken);
+            params.onTokenIssued(existingToken);
+          }
+        };
         const existingToken = params.session.credentialStore.read();
         if (existingToken !== null) {
-          params.session.tokenHolder.set(existingToken);
-          params.onTokenIssued(existingToken);
+          restoreExisting(existingToken);
+        } else if (params.session.credentialStore.hydrate !== undefined) {
+          params.session.credentialStore
+            .hydrate()
+            .then(restoreExisting)
+            .catch((hydrateErr: unknown) => {
+              params.onError(classifyApiError(hydrateErr));
+            });
         }
         params.onError(code);
       },

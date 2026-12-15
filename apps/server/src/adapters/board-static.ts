@@ -13,6 +13,7 @@ export type BoardStaticAssetReader = (
 
 const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -21,6 +22,9 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
   ".txt": "text/plain; charset=utf-8",
 };
 
