@@ -130,6 +130,15 @@ export function initBoardSession(
   };
 }
 
+export function wipeSessionOnUnauthorized(session: BoardSessionSetup, clearQuotes: () => void): void {
+  session.tokenHolder.set(null);
+  session.credentialStore.clear();
+  session.boardStore.clearAll();
+  session.questionStore.clearAll();
+  session.queryClient.clear();
+  clearQuotes();
+}
+
 export interface UseBoardActionsParams {
   readonly session: BoardSessionSetup;
   readonly onTokenIssued: (token: string) => void;

@@ -16,7 +16,7 @@ import {
 } from "./use-board-effects.ts";
 import {
   initBoardSession, useMarkReadAction, usePinTerminalAction, useQuoteDrafts, useRenameAgentAction,
-  type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt,
+  wipeSessionOnUnauthorized, type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt,
 } from "./use-board-session.ts";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
@@ -48,15 +48,11 @@ function subscribeWideViewport(onStoreChange: () => void): () => void {
   }
   const mql = window.matchMedia(WIDE_VIEWPORT_QUERY);
   mql.addEventListener("change", onStoreChange);
-  return () => {
-    window.removeEventListener("resize", onStoreChange);
-    mql.removeEventListener("change", onStoreChange);
-  };
+  return () => { window.removeEventListener("resize", onStoreChange); mql.removeEventListener("change", onStoreChange); };
 }
 
 function defaultReloadPage(): void {
-  if (typeof window === "undefined") return;
-  if (window.sessionStorage.getItem(RELOAD_GUARD_KEY) === "1") return;
+  if (typeof window === "undefined" || window.sessionStorage.getItem(RELOAD_GUARD_KEY) === "1") return;
   window.sessionStorage.setItem(RELOAD_GUARD_KEY, "1");
   window.location.reload();
 }
@@ -68,7 +64,8 @@ interface BoardRuntimeProps {
 
 function useBoardEffectsBundle(params: {
   readonly props: BoardRuntimeProps; readonly token: string | null; readonly setToken: (next: string | null) => void;
-  readonly disconnectedSinceMs: number | null;
+  readonly disconnectedSinceMs: number | null; readonly hasPendingPairing: boolean;
+  readonly isPairingActive: () => boolean; readonly onPairingStarted: () => void;
   readonly pendingAttempt: PendingCodeAttempt | null; readonly setPendingAttempt: (next: PendingCodeAttempt | null) => void;
   readonly getDeviceName: () => DeviceName;
   readonly setNowMs: (ms: number) => void; readonly triggerExchange: (input: ExchangePairingInput) => void;
@@ -76,8 +73,8 @@ function useBoardEffectsBundle(params: {
 }): void {
   const { props } = params;
   useCredentialHydrationEffect({
-    session: props.session, hasToken: params.token !== null,
-    hasPendingCode: params.pendingAttempt !== null, onTokenHydrated: params.setToken,
+    session: props.session, hasToken: params.token !== null, hasPendingPairing: params.hasPendingPairing,
+    isPairingActive: params.isPairingActive, onTokenHydrated: params.setToken,
   });
   const nextAttemptIdRef = useRef<number>(props.session.initialAttempt !== null ? 2 : 1);
   useHashCodeListener({
@@ -85,6 +82,7 @@ function useBoardEffectsBundle(params: {
     enabled: !props.session.deviceEnvironment.requiresHomeScreenGuide,
     getDeviceName: params.getDeviceName,
     onNewCode: (nextCode, deviceName) => {
+      params.onPairingStarted();
       const attemptId = nextAttemptIdRef.current;
       nextAttemptIdRef.current += 1;
       params.setPendingAttempt({ code: nextCode, deviceName, attemptId });
@@ -111,22 +109,16 @@ function createSelectionHandlers(params: {
 }) {
   return {
     selectAgent: (agent: AgentSummary): void => {
-      params.onManualNavigate?.();
-      params.setSelection({ kind: "agent", agentId: agent.id });
+      params.onManualNavigate?.(); params.setSelection({ kind: "agent", agentId: agent.id });
       if (agent.status === "new_reply") params.markRead(agent);
     },
     selectAgentById: (agentId: AgentSummary["id"]): void => {
-      params.onManualNavigate?.();
-      params.setSelection({ kind: "agent", agentId });
+      params.onManualNavigate?.(); params.setSelection({ kind: "agent", agentId });
     },
     selectTerminal: (terminal: PlainTerminalSummary): void => {
-      params.onManualNavigate?.();
-      params.setSelection({ kind: "terminal", terminalId: terminal.id });
+      params.onManualNavigate?.(); params.setSelection({ kind: "terminal", terminalId: terminal.id });
     },
-    clearSelection: (): void => {
-      params.onManualNavigate?.();
-      params.setSelection(null);
-    },
+    clearSelection: (): void => { params.onManualNavigate?.(); params.setSelection(null); },
   };
 }
 
@@ -134,19 +126,9 @@ function useAlertErrorState() {
   const [bannerError, setBannerError] = useState<BoardApiErrorCode | null>(null);
   const [rateLimitRetrySeconds, setRateLimitRetrySeconds] = useState<number | null>(null);
   const setErrorState = (code: BoardApiErrorCode | null, retrySeconds?: number | null): void => {
-    setBannerError(code);
-    setRateLimitRetrySeconds(code === "RATE_LIMITED" ? (retrySeconds ?? null) : null);
+    setBannerError(code); setRateLimitRetrySeconds(code === "RATE_LIMITED" ? (retrySeconds ?? null) : null);
   };
   return { bannerError, rateLimitRetrySeconds, setErrorState };
-}
-
-function wipeSessionOnUnauthorized(session: BoardSessionSetup, clearQuotes: () => void): void {
-  session.tokenHolder.set(null);
-  session.credentialStore.clear();
-  session.boardStore.clearAll();
-  session.questionStore.clearAll();
-  session.queryClient.clear();
-  clearQuotes();
 }
 
 function useBoardRuntimeState(props: BoardRuntimeProps) {
@@ -156,17 +138,19 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const [versionMismatch, setVersionMismatch] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => props.now());
   const [selection, setSelection] = useState<BoardSelection | null>(null);
+  const skipAutoSignInRef = useRef<boolean>(props.session.initialToken !== null || props.session.initialAttempt !== null);
+  const markPairingStarted = (): void => { skipAutoSignInRef.current = true; };
   const alerts = useAlertErrorState();
   const quotesController = useQuoteDrafts();
   const snapshot = useSyncExternalStore(
-    (listener) => props.session.boardStore.subscribe(listener),
-    () => props.session.boardStore.getSnapshot(),
+    (listener) => props.session.boardStore.subscribe(listener), () => props.session.boardStore.getSnapshot(),
   );
   const cancelTakeoverRef = useRef<() => void>(() => undefined);
   const handleUnauthorized = (): void => {
+    if (props.session.tokenHolder.get() === null) return;
     cancelTakeoverRef.current();
     wipeSessionOnUnauthorized(props.session, quotesController.clearAll);
-    setSelection(null); setToken(null); alerts.setErrorState("UNAUTHORIZED", null);
+    setPendingAttempt(null); setSelection(null); setToken(null); alerts.setErrorState("UNAUTHORIZED", null);
   };
   const handleVersionMismatch = (): void => {
     setVersionMismatch(true); alerts.setErrorState("CONTRACT_VERSION_MISMATCH", null); props.onReload();
@@ -178,32 +162,31 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const exchange = useExchangePairingAction({
     apiBundle: props.session.apiBundle, credentialStore: props.session.credentialStore,
     boardStore: props.session.boardStore, tokenHolder: props.session.tokenHolder,
-    serviceWorkerContainer: props.session.serviceWorkerContainer,
+    serviceWorkerContainer: props.session.serviceWorkerContainer, onPairingStarted: markPairingStarted,
     onTokenIssued: setToken, onCodeSettled: actionParams.onCodeSettled,
     onVersionMismatch: handleVersionMismatch, onError: alerts.setErrorState,
   });
   useEffect(() => { cancelTakeoverRef.current = exchange.cancelPendingTakeover; }, [exchange.cancelPendingTakeover]);
-  const markRead = useMarkReadAction(actionParams);
-  const renameAgent = useRenameAgentAction(actionParams);
-  const pinTerminal = usePinTerminalAction(actionParams);
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger, apiBundle: props.session.apiBundle,
     questionStore: props.session.questionStore, onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   const isDisconnected = snapshot.connectionState === "reconnecting" || snapshot.connectionState === "offline";
   const disconnectedSinceMs = token !== null && !versionMismatch && isDisconnected ? snapshot.disconnectedSinceMs : null;
-  const getDeviceName = (): DeviceName => {
-    const fallback = deriveDefaultDeviceName(props.locale, props.session.deviceEnvironment);
-    return resolveSubmittedDeviceName(customDeviceName ?? fallback, fallback);
-  };
+  const getDeviceName = (): DeviceName =>
+    resolveSubmittedDeviceName(customDeviceName ?? deriveDefaultDeviceName(props.locale, props.session.deviceEnvironment), deriveDefaultDeviceName(props.locale, props.session.deviceEnvironment));
+  const hasPendingPairing = pendingAttempt !== null || exchange.isSubmittingShortCode || exchange.isAwaitingTakeover;
   useBoardEffectsBundle({
-    props, token, setToken, disconnectedSinceMs, pendingAttempt, setPendingAttempt, getDeviceName, setNowMs,
+    props, token, setToken, disconnectedSinceMs, hasPendingPairing, isPairingActive: () => skipAutoSignInRef.current,
+    onPairingStarted: markPairingStarted, pendingAttempt, setPendingAttempt, getDeviceName, setNowMs,
     triggerExchange: exchange.exchangeInput, onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   return {
-    token, pendingAttempt, customDeviceName, setCustomDeviceName, ...alerts, versionMismatch,
+    token, pendingAttempt, customDeviceName, setCustomDeviceName, markPairingStarted, ...alerts, versionMismatch,
     nowMs, snapshot, isDisconnected, disconnectedSinceMs, selection, setSelection, exchange,
-    markRead, renameAgent, pinTerminal, questionsController, quotesController, handleUnauthorized, handleVersionMismatch,
+    markRead: useMarkReadAction(actionParams), renameAgent: useRenameAgentAction(actionParams),
+    pinTerminal: usePinTerminalAction(actionParams), questionsController, quotesController,
+    handleUnauthorized, handleVersionMismatch,
   };
 }
 
@@ -231,6 +214,7 @@ function buildPairingView(props: BoardRuntimeProps, state: ReturnType<typeof use
       customDeviceName={state.customDeviceName} onChangeDeviceName={state.setCustomDeviceName}
       isSubmitting={state.exchange.isSubmittingShortCode || state.exchange.isAwaitingTakeover}
       onSubmitShortCode={(shortCode, deviceName) => {
+        state.markPairingStarted();
         state.setErrorState(null, null); props.session.boardStore.setError(null);
         state.exchange.exchangeInput({ kind: "short_code", shortCode, deviceName });
       }}

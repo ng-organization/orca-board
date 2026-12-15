@@ -16,16 +16,21 @@ import type {
 export function useCredentialHydrationEffect(params: {
   readonly session: BoardSessionSetup;
   readonly hasToken: boolean;
-  readonly hasPendingCode: boolean;
+  readonly hasPendingPairing: boolean;
+  readonly isPairingActive?: () => boolean;
   readonly onTokenHydrated: (token: string) => void;
 }): void {
-  const callbackRef = useRef(params.onTokenHydrated);
-  const skipAutoSignInRef = useRef(params.hasToken || params.hasPendingCode);
+  const stateRef = useRef({
+    onTokenHydrated: params.onTokenHydrated,
+    isPairingActive: params.isPairingActive,
+    skipAutoSignIn: params.hasToken || params.hasPendingPairing,
+  });
 
   useEffect(() => {
-    callbackRef.current = params.onTokenHydrated;
-    if (params.hasToken || params.hasPendingCode) {
-      skipAutoSignInRef.current = true;
+    stateRef.current.onTokenHydrated = params.onTokenHydrated;
+    stateRef.current.isPairingActive = params.isPairingActive;
+    if (params.hasToken || params.hasPendingPairing) {
+      stateRef.current.skipAutoSignIn = true;
     }
   });
 
@@ -39,20 +44,23 @@ export function useCredentialHydrationEffect(params: {
       return;
     }
     let cancelled = false;
+    const isSkipped = (): boolean =>
+      stateRef.current.skipAutoSignIn ||
+      stateRef.current.isPairingActive?.() === true;
     credentialStore
       .hydrate()
       .then((hydratedToken) => {
-        if (cancelled || skipAutoSignInRef.current || hydratedToken === null) {
+        if (cancelled || isSkipped() || hydratedToken === null) {
           return;
         }
         if (tokenHolder.get() !== null) {
           return;
         }
         tokenHolder.set(hydratedToken);
-        callbackRef.current(hydratedToken);
+        stateRef.current.onTokenHydrated(hydratedToken);
       })
       .catch((err: unknown) => {
-        if (!cancelled && !skipAutoSignInRef.current && tokenHolder.get() === null) {
+        if (!cancelled && !isSkipped() && tokenHolder.get() === null) {
           boardStore.setError(classifyApiError(err));
         }
       });
