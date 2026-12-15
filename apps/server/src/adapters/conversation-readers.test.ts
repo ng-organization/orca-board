@@ -149,6 +149,18 @@ it("claude-reader drops meta, sidechain, accounting, local-command records and r
   expect(
     reader.parseLine(JSON.stringify({ type: "ai-title", title: "Fix /home/dev/repo bug" }), ctx),
   ).toEqual([{ kind: "title", title: "Fix ~/repo bug" }]);
+  expect(
+    reader.parseLine(JSON.stringify({ type: "ai-title", aiTitle: "Review /home/dev/repo PR" }), ctx),
+  ).toEqual([{ kind: "title", title: "Review ~/repo PR" }]);
+  expect(
+    reader.parseLine(JSON.stringify({ type: "ai-title", aiTitle: "   " }), ctx),
+  ).toEqual([{ kind: "ignore" }]);
+  expect(
+    reader.parseLine(
+      JSON.stringify({ type: "future-meta", summary: { count: 1 }, title: null, message: {} }),
+      ctx,
+    ),
+  ).toEqual([{ kind: "ignore" }]);
 });
 
 it("claude-reader parses tool_use, Edit diff, tool_result, compact_boundary with home scrubbing", () => {
