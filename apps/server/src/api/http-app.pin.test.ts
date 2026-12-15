@@ -77,7 +77,7 @@ async function createPinHttpHarness(herdr: MemoryPinCoreClient) {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
   const authService = createAuthService({
-    store, logger, credentialFileStore: null, ownerTokenOverride: null, oneTimeCodeTtlSeconds: 60,
+    store, logger, credentialFileStore: null, ownerTokenOverride: null,
   });
   const ownerToken = authService.ensureOwnerToken();
   const boardService = createBoardService({

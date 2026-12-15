@@ -175,14 +175,16 @@ function createFakeApiFetch(
     const req = input instanceof Request ? input : new Request(input, init);
     const url = new URL(req.url);
     seenHeaders.push(req.headers.get(CONTRACT_VERSION_HEADER) ?? "");
-    if (url.pathname === "/api/auth/exchange" && req.method === "POST") {
+    if (url.pathname === "/api/pairing/exchange" && req.method === "POST") {
       onToken("tok-exchanged-owner");
+      const now = "2026-12-06T12:15:00.000Z";
       return Promise.resolve(
         new Response(
           JSON.stringify({
             token: "tok-exchanged-owner",
             tokenType: "Bearer",
             identity: { kind: "owner" },
+            device: { id: "dev:0194b8c2a1f04e7b", name: "Board", pairedAt: now, lastUsedAt: now },
             expiresAt: null,
           }),
           { status: 200, headers: { "content-type": "application/json" } },

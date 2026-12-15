@@ -1,20 +1,16 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  BearerTokenSchema,
-  OneTimeCodeSchema,
-  sha256Hex,
-  type AgentId,
-  type CreateOneTimeCodeOutput,
-  type ExchangeCodeOutput,
-  type Identity,
-  type OwnerIdentity,
+  BearerTokenSchema, DeviceIdSchema, DeviceNameSchema, OneTimeCodeSchema,
+  PAIRING_EXCHANGE_RATE_LIMIT, PAIRING_SHORT_CODE_ALPHABET, PAIRING_SHORT_CODE_LENGTH,
+  PAIRING_TTL_SECONDS, PairingShortCodeSchema, normalizePairingShortCode, sha256Hex,
+  type AgentId, type CreatePairingInput, type CreatePairingOutput, type DeviceId,
+  type DeviceName, type ExchangePairingInput, type ExchangePairingOutput,
+  type Identity, type OwnerIdentity, type PairingShortCode,
 } from "@orca-board/contract";
 import type { OwnerCredentialFilePort } from "../adapters/credential-file.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type {
-  AuthenticatedCredential,
-  CredentialOrigin,
-  StoragePort,
+  AuthenticatedCredential, CredentialOrigin, StoragePort,
 } from "../adapters/sqlite-store.ts";
 
 export type { AuthenticatedCredential };
@@ -24,7 +20,6 @@ export interface AuthServiceOptions {
   readonly logger: ServerLogger;
   readonly credentialFileStore: OwnerCredentialFilePort | null;
   readonly ownerTokenOverride: string | null;
-  readonly oneTimeCodeTtlSeconds: number;
   readonly now?: () => Date;
 }
 
@@ -49,24 +44,31 @@ interface RegisterPreparedCredentialInput {
   readonly isWorkerRole?: boolean;
 }
 
+type ExchangePairingResult =
+  | { readonly ok: true; readonly output: ExchangePairingOutput }
+  | { readonly ok: false; readonly code: "INVALID_ONE_TIME_CODE" }
+  | { readonly ok: false; readonly code: "RATE_LIMITED"; readonly retryAfterMs: number };
+
 export interface AuthService {
   ensureOwnerToken(): string;
   generateSecretToken(): string;
-  issueCredential(
-    identity: Identity,
-    ttlSeconds?: number,
-    options?: IssueCredentialOptions,
-  ): IssuedCredential;
-  registerPreparedCredential(
-    input: RegisterPreparedCredentialInput,
-  ): IssuedCredential;
+  issueCredential(identity: Identity, ttlSeconds?: number, options?: IssueCredentialOptions): IssuedCredential;
+  registerPreparedCredential(input: RegisterPreparedCredentialInput): IssuedCredential;
   authenticateBearerHeader(authorizationHeader: string | undefined): Identity | null;
-  authenticateBearerHeaderWithMeta(
-    authorizationHeader: string | undefined,
-  ): AuthenticatedCredential | null;
+  authenticateBearerHeaderWithMeta(authorizationHeader: string | undefined): AuthenticatedCredential | null;
   revokeCredentialsForAgent(agentId: AgentId): number;
-  createOneTimeCode(): CreateOneTimeCodeOutput;
-  exchangeOneTimeCode(code: string): ExchangeCodeOutput | null;
+  createPairing(input?: CreatePairingInput): CreatePairingOutput;
+  exchangePairing(input: ExchangePairingInput): ExchangePairingResult;
+}
+
+const PAIRING_EXCHANGE_WINDOW_MS = PAIRING_EXCHANGE_RATE_LIMIT.windowSeconds * 1000;
+const DEFAULT_PAIRED_DEVICE_NAME: DeviceName = DeviceNameSchema.parse("Paired device");
+
+interface ActivePairingSession {
+  readonly codeHash: string;
+  readonly shortCodeHash: string;
+  readonly deviceName: DeviceName | undefined;
+  readonly expiresAtMs: number;
 }
 
 function generateSecretToken(): string {
@@ -77,18 +79,45 @@ function generateOneTimeCode(): string {
   return randomBytes(24).toString("base64url");
 }
 
+function generatePairingShortCode(): PairingShortCode {
+  const bytes = randomBytes(PAIRING_SHORT_CODE_LENGTH);
+  let chars = "";
+  for (const byte of bytes) chars += PAIRING_SHORT_CODE_ALPHABET[byte & 0x1f] ?? "";
+  return PairingShortCodeSchema.parse(chars);
+}
+
+function generateDeviceId(): DeviceId {
+  return DeviceIdSchema.parse(`dev:${randomBytes(12).toString("hex")}`);
+}
+
+function hashesMatch(leftHex: string, rightHex: string): boolean {
+  const left = Buffer.from(leftHex, "hex");
+  const right = Buffer.from(rightHex, "hex");
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
 function parseBearerHeader(header: string | undefined): string | null {
   if (header === undefined) return null;
-  const match = /^Bearer\s+([^\s]+)$/iu.exec(header.trim());
-  const rawToken = match?.[1];
+  const rawToken = /^Bearer\s+([^\s]+)$/iu.exec(header.trim())?.[1];
   if (rawToken === undefined) return null;
   const parsed = BearerTokenSchema.safeParse(rawToken);
   return parsed.success ? parsed.data : null;
 }
 
+function matchesActivePairing(session: ActivePairingSession, input: ExchangePairingInput): boolean {
+  if (input.kind === "one_time_code") {
+    const parsedCode = OneTimeCodeSchema.safeParse(input.code);
+    return parsedCode.success && hashesMatch(sha256Hex(parsedCode.data), session.codeHash);
+  }
+  const normalized = normalizePairingShortCode(input.shortCode);
+  return normalized !== null && hashesMatch(sha256Hex(normalized), session.shortCodeHash);
+}
+
 class AuthServiceImpl implements AuthService {
   private readonly options: AuthServiceOptions;
   private readonly now: () => Date;
+  private activePairing: ActivePairingSession | null = null;
+  private lastExchangeAttemptMs: number | null = null;
 
   constructor(options: AuthServiceOptions) {
     this.options = options;
@@ -96,12 +125,8 @@ class AuthServiceImpl implements AuthService {
   }
 
   private persistIdentityToken(
-    token: string,
-    identity: Identity,
-    expiresAt: string | null,
-    origin: CredentialOrigin,
-    boundAgentId?: AgentId | null,
-    isWorkerRole?: boolean,
+    token: string, identity: Identity, expiresAt: string | null,
+    origin: CredentialOrigin, boundAgentId?: AgentId | null, isWorkerRole?: boolean,
   ): void {
     this.options.store.saveCredential({
       tokenHash: sha256Hex(token),
@@ -125,7 +150,6 @@ class AuthServiceImpl implements AuthService {
       this.persistIdentityToken(token, ownerIdentity, null, "owner_env", null);
       return token;
     }
-
     if (this.options.credentialFileStore !== null) {
       const existing = this.options.credentialFileStore.readToken();
       if (existing.ok) {
@@ -138,26 +162,16 @@ class AuthServiceImpl implements AuthService {
       this.options.logger.operation("owner_credential_initialized");
       return token;
     }
-
     const token = generateSecretToken();
     this.persistIdentityToken(token, ownerIdentity, null, "owner_cli_file", null);
     return token;
   }
 
-  issueCredential(
-    identity: Identity,
-    ttlSeconds?: number,
-    options?: IssueCredentialOptions,
-  ): IssuedCredential {
-    const token = generateSecretToken();
+  issueCredential(identity: Identity, ttlSeconds?: number, options?: IssueCredentialOptions): IssuedCredential {
     const defaultOrigin: CredentialOrigin =
-      identity.kind === "owner"
-        ? "owner_env"
-        : identity.kind === "role"
-          ? "restricted_role"
-          : "restricted_hook";
+      identity.kind === "owner" ? "owner_env" : identity.kind === "role" ? "restricted_role" : "restricted_hook";
     return this.registerPreparedCredential({
-      token,
+      token: generateSecretToken(),
       identity,
       ...(ttlSeconds !== undefined ? { ttlSeconds } : {}),
       origin: options?.origin ?? defaultOrigin,
@@ -166,94 +180,85 @@ class AuthServiceImpl implements AuthService {
     });
   }
 
-  registerPreparedCredential(
-    input: RegisterPreparedCredentialInput,
-  ): IssuedCredential {
+  registerPreparedCredential(input: RegisterPreparedCredentialInput): IssuedCredential {
     const token = BearerTokenSchema.parse(input.token);
-    const expiresAt =
-      input.ttlSeconds !== undefined
-        ? new Date(this.now().getTime() + input.ttlSeconds * 1000).toISOString()
-        : null;
-    this.persistIdentityToken(
-      token,
-      input.identity,
-      expiresAt,
-      input.origin,
-      input.boundAgentId,
-      input.isWorkerRole,
-    );
+    const expiresAt = input.ttlSeconds !== undefined
+      ? new Date(this.now().getTime() + input.ttlSeconds * 1000).toISOString()
+      : null;
+    this.persistIdentityToken(token, input.identity, expiresAt, input.origin, input.boundAgentId, input.isWorkerRole);
     this.options.logger.operation("credential_issued", {
-      identityKind: input.identity.kind,
-      origin: input.origin,
-      hasExpiry: expiresAt !== null,
+      identityKind: input.identity.kind, origin: input.origin, hasExpiry: expiresAt !== null,
     });
     return { token, identity: input.identity, expiresAt };
   }
 
-  authenticateBearerHeaderWithMeta(
-    authorizationHeader: string | undefined,
-  ): AuthenticatedCredential | null {
+  authenticateBearerHeaderWithMeta(authorizationHeader: string | undefined): AuthenticatedCredential | null {
     const token = parseBearerHeader(authorizationHeader);
-    if (token === null) return null;
-    return this.options.store.findValidCredentialWithMeta(
-      sha256Hex(token),
-      this.now().toISOString(),
-    );
+    return token === null
+      ? null
+      : this.options.store.findValidCredentialWithMeta(sha256Hex(token), this.now().toISOString());
   }
 
-  authenticateBearerHeader(
-    authorizationHeader: string | undefined,
-  ): Identity | null {
+  authenticateBearerHeader(authorizationHeader: string | undefined): Identity | null {
     return this.authenticateBearerHeaderWithMeta(authorizationHeader)?.identity ?? null;
   }
 
   revokeCredentialsForAgent(agentId: AgentId): number {
-    const revoked = this.options.store.revokeCredentialsForAgent(
-      agentId,
-      this.now().toISOString(),
-    );
-    if (revoked > 0) {
-      this.options.logger.operation("agent_credentials_revoked", {
-        agentId,
-        revoked,
-      });
-    }
+    const revoked = this.options.store.revokeCredentialsForAgent(agentId, this.now().toISOString());
+    if (revoked > 0) this.options.logger.operation("agent_credentials_revoked", { agentId, revoked });
     return revoked;
   }
 
-  createOneTimeCode(): CreateOneTimeCodeOutput {
+  createPairing(input?: CreatePairingInput): CreatePairingOutput {
     const nowDate = this.now();
-    const ttlSeconds = this.options.oneTimeCodeTtlSeconds;
-    const expiresAt = new Date(nowDate.getTime() + ttlSeconds * 1000).toISOString();
+    const ttlSeconds = PAIRING_TTL_SECONDS;
+    const expiresAtMs = nowDate.getTime() + ttlSeconds * 1000;
     const code = OneTimeCodeSchema.parse(generateOneTimeCode());
-
-    this.options.store.pruneExpiredOneTimeCodes(nowDate.toISOString());
-    this.options.store.saveOneTimeCode({
+    const shortCode = generatePairingShortCode();
+    this.activePairing = {
       codeHash: sha256Hex(code),
-      createdAt: nowDate.toISOString(),
-      expiresAt,
-    });
-    this.options.logger.operation("one_time_code_created", { ttlSeconds });
-    return { code, expiresAt, ttlSeconds };
+      shortCodeHash: sha256Hex(shortCode),
+      deviceName: input?.deviceName,
+      expiresAtMs,
+    };
+    this.options.logger.operation("pairing_created", { ttlSeconds });
+    return { code, shortCode, expiresAt: new Date(expiresAtMs).toISOString(), ttlSeconds };
   }
 
-  exchangeOneTimeCode(code: string): ExchangeCodeOutput | null {
-    const parsedCode = OneTimeCodeSchema.safeParse(code);
-    if (!parsedCode.success) return null;
-    const nowIso = this.now().toISOString();
-    const consumed = this.options.store.consumeOneTimeCode(
-      sha256Hex(parsedCode.data),
-      nowIso,
-    );
-    if (!consumed) {
-      this.options.logger.operation("one_time_code_rejected");
-      return null;
+  exchangePairing(input: ExchangePairingInput): ExchangePairingResult {
+    const nowDate = this.now();
+    const nowMs = nowDate.getTime();
+    if (this.lastExchangeAttemptMs !== null && nowMs - this.lastExchangeAttemptMs < PAIRING_EXCHANGE_WINDOW_MS) {
+      const retryAfterMs = Math.max(1, PAIRING_EXCHANGE_WINDOW_MS - Math.max(0, nowMs - this.lastExchangeAttemptMs));
+      this.options.logger.operation("pairing_exchange_rate_limited", { retryAfterMs });
+      return { ok: false, code: "RATE_LIMITED", retryAfterMs };
     }
-    const ownerIdentity: OwnerIdentity = { kind: "owner" };
+    this.lastExchangeAttemptMs = nowMs;
+
+    const session = this.activePairing;
+    if (session === null || nowMs >= session.expiresAtMs || !matchesActivePairing(session, input)) {
+      if (session !== null && nowMs >= session.expiresAtMs) this.activePairing = null;
+      this.options.logger.operation("pairing_exchange_rejected");
+      return { ok: false, code: "INVALID_ONE_TIME_CODE" };
+    }
+
+    this.activePairing = null;
+    const nowIso = nowDate.toISOString();
+    const deviceId = generateDeviceId();
+    const deviceName = input.deviceName ?? session.deviceName ?? DEFAULT_PAIRED_DEVICE_NAME;
     const token = generateSecretToken();
-    this.persistIdentityToken(token, ownerIdentity, null, "board_device", null);
-    this.options.logger.operation("one_time_code_exchanged");
-    return { token, tokenType: "Bearer", identity: ownerIdentity, expiresAt: null };
+    this.options.store.savePairedDevice({ deviceId, tokenHash: sha256Hex(token), name: deviceName, pairedAt: nowIso });
+    this.options.logger.operation("pairing_exchanged", { deviceId });
+    return {
+      ok: true,
+      output: {
+        token,
+        tokenType: "Bearer",
+        identity: { kind: "owner" },
+        device: { id: deviceId, name: deviceName, pairedAt: nowIso, lastUsedAt: nowIso },
+        expiresAt: null,
+      },
+    };
   }
 }
 

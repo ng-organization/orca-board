@@ -32,9 +32,6 @@ import { IdentitySchema, OwnerIdentitySchema } from "../shared/identity.ts";
 import { defineProcedure } from "../api-definition/procedure.ts";
 import {
   AgentSummarySchema,
-  CreateOneTimeCodeOutputSchema,
-  ExchangeCodeInputSchema,
-  ExchangeCodeOutputSchema,
   ListAgentsOutputSchema,
   MarkAgentReadInputSchema,
   MarkAgentReadOutputSchema,
@@ -91,46 +88,12 @@ export const subscribeEventsProcedure = defineProcedure({
   .input(SubscribeEventsInputSchema)
   .output(eventIterator(BoardEventSchema));
 
-export const createOneTimeCodeProcedure = defineProcedure({
-  method: "POST",
-  path: "/auth/one-time-code",
-  summary: "Issue a short-lived one-time code for opening the board",
-  description:
-    "Owner-only endpoint called by orca open to mint a short-lived one-time code (e.g. 60s TTL) that the browser exchanges for an owner bearer credential via POST /auth/exchange.",
-  tags: ["auth"],
-  access: {
-    auth: "bearer",
-    allowedIdentities: ["owner"],
-  },
-  cli: { exposeToAiCli: false },
-}).output(CreateOneTimeCodeOutputSchema);
-
-export const exchangeCodeProcedure = defineProcedure({
-  method: "POST",
-  path: "/auth/exchange",
-  summary: "Exchange a one-time code for an owner bearer credential",
-  description:
-    "Segment 1 unauthenticated exchange endpoint (replaced by POST /pairing/exchange when #68 merges segment2Contract into contract so only one exchange endpoint exists). Globally rate-limited to 1 request per second (429 RATE_LIMITED) without invalidating the active code on wrong guesses. Consumes a short-lived one-time code issued by POST /auth/one-time-code and returns a bearer token bound strictly to the owner identity.",
-  tags: ["auth"],
-  access: {
-    auth: "one_time_code",
-  },
-  cli: { exposeToAiCli: false },
-  rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
-})
-  .errors({
-    ...INVALID_ONE_TIME_CODE_ERROR,
-    ...RATE_LIMITED_ERROR,
-  })
-  .input(ExchangeCodeInputSchema)
-  .output(ExchangeCodeOutputSchema);
-
 export const createPairingProcedure = defineProcedure({
   method: "POST",
   path: "/pairing",
   summary: "Start a device pairing session",
   description:
-    "Owner-only endpoint requiring a bearer credential (called from a paired board or host orca pair outside herdr-core terminals). Creates a single active pairing session (180s default TTL, replacing any prior pending session) returning both a URL-safe one-time code for #code= QR links and an 8-character Crockford Base32 short code (~40 bits entropy) for iPhone/iPad Home Screen pairing. Returns 401 UNAUTHORIZED when the bearer credential is invalid or the calling device was revoked (board clients must clear local credentials and in-memory state and return to pairing).",
+    "Owner-only endpoint requiring a bearer credential (called from a paired board, host orca pair, or host orca open). Creates a single active pairing session (180s TTL, replacing any prior pending session) returning both a URL-safe one-time code for #code= QR/browser links and an 8-character Crockford Base32 short code (~40 bits entropy) for iPhone/iPad Home Screen pairing. Returns 401 UNAUTHORIZED when the bearer credential is invalid or the calling device was revoked (board clients must clear local credentials and in-memory state and return to pairing).",
   tags: ["pairing"],
   access: {
     auth: "bearer",
@@ -147,7 +110,7 @@ export const exchangePairingProcedure = defineProcedure({
   summary:
     "Exchange a pairing code or short code for a device bearer credential",
   description:
-    "The sole unauthenticated API endpoint in Segment 2 (replaces Segment 1 POST /auth/exchange when #68 merges segment2Contract into contract; shared by orca pair, orca open, and the board). Alongside static board shell assets (index_html/manifest/icons/service_worker/scripts/styles/fonts carrying no business data), no other route may bypass bearer auth; loopback source addresses and proxy identity headers are never trusted. Globally rate-limited to 1 request per second (429 RATE_LIMITED) without invalidating the active pairing session on wrong guesses. Consumes either one_time_code or canonical 8-character Crockford Base32 short_code and returns a non-expiring 256-bit owner device bearer token (expiresAt: null) and device summary.",
+    "The sole unauthenticated API endpoint (shared by orca pair, orca open, and the board). Alongside static board shell assets (index_html/manifest/icons/service_worker/scripts/styles/fonts carrying no business data), no other route may bypass bearer auth; loopback source addresses and proxy identity headers are never trusted. Globally rate-limited to 1 request per second (429 RATE_LIMITED) without invalidating the active pairing session on wrong guesses. Consumes either one_time_code or 8-character Crockford Base32 short_code (case-insensitive, optional hyphens) and returns a non-expiring 256-bit owner device bearer token (expiresAt: null) and device summary.",
   tags: ["pairing"],
   access: {
     auth: "one_time_code",
@@ -194,10 +157,8 @@ export const revokeDeviceProcedure = defineProcedure({
   .output(RevokeDeviceOutputSchema);
 
 /**
- * Active Segment 1 contract router implemented by #55 (`apps/server`) and
- * #56 (`apps/cli`). Segment 2 pairing and device procedures are exported
- * separately via `segment2Contract` and will be merged into `contract` by #68
- * (replacing `auth.createOneTimeCode` and `auth.exchangeCode`).
+ * Primary contract router shared by the backend, CLI, board, and OpenAPI spec.
+ * `pairing.exchange` is the sole unauthenticated API procedure (ADR 0014).
  */
 export const contract = {
   agents: {
@@ -207,24 +168,6 @@ export const contract = {
   events: {
     subscribe: subscribeEventsProcedure,
   },
-  auth: {
-    createOneTimeCode: createOneTimeCodeProcedure,
-    exchangeCode: exchangeCodeProcedure,
-  },
-} as const;
-
-export type Contract = typeof contract;
-export type ContractInputs = InferContractRouterInputs<Contract>;
-export type ContractOutputs = InferContractRouterOutputs<Contract>;
-
-export const CONTRACT_VERSION = computeContractVersion(contract);
-
-/**
- * Segment 2 pairing and device management sub-contract (ADR 0014).
- * Merged into `contract` by #68 while retiring Segment 1 `auth.*` so
- * `pairing.exchange` remains the sole unauthenticated exchange endpoint.
- */
-export const segment2Contract = {
   pairing: {
     create: createPairingProcedure,
     exchange: exchangePairingProcedure,
@@ -235,11 +178,11 @@ export const segment2Contract = {
   },
 } as const;
 
-export type Segment2Contract = typeof segment2Contract;
-export type Segment2ContractInputs = InferContractRouterInputs<Segment2Contract>;
-export type Segment2ContractOutputs = InferContractRouterOutputs<Segment2Contract>;
+export type Contract = typeof contract;
+export type ContractInputs = InferContractRouterInputs<Contract>;
+export type ContractOutputs = InferContractRouterOutputs<Contract>;
 
-export const SEGMENT2_CONTRACT_VERSION = computeContractVersion(segment2Contract);
+export const CONTRACT_VERSION = computeContractVersion(contract);
 
 export const CONTRACT_COMMON_SCHEMAS = {
   OwnerIdentity: { schema: OwnerIdentitySchema },
@@ -257,12 +200,6 @@ export const CONTRACT_COMMON_SCHEMAS = {
   BoardEvent: { schema: BoardEventSchema },
   MarkAgentReadInput: { schema: MarkAgentReadInputSchema },
   MarkAgentReadOutput: { schema: MarkAgentReadOutputSchema },
-  CreateOneTimeCodeOutput: { schema: CreateOneTimeCodeOutputSchema },
-  ExchangeCodeInput: { schema: ExchangeCodeInputSchema },
-  ExchangeCodeOutput: { schema: ExchangeCodeOutputSchema },
-} as const;
-
-export const SEGMENT2_COMMON_SCHEMAS = {
   DeviceSummary: { schema: DeviceSummarySchema },
   CreatePairingInput: { schema: CreatePairingInputSchema },
   CreatePairingOutput: { schema: CreatePairingOutputSchema },

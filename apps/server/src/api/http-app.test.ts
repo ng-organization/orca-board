@@ -49,14 +49,12 @@ async function setupHttpFixture(overrides?: {
   readonly pid?: number;
   readonly startedAt?: string;
 }) {
+  let nowMs = Date.parse("2026-12-06T10:00:00.000Z");
+  const advanceClock = (ms: number): void => { nowMs += ms; };
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
   const authService = createAuthService({
-    store,
-    logger,
-    credentialFileStore: null,
-    ownerTokenOverride: null,
-    oneTimeCodeTtlSeconds: 60,
+    store, logger, credentialFileStore: null, ownerTokenOverride: null, now: () => new Date(nowMs),
   });
   const ownerToken = authService.ensureOwnerToken();
   const terminal: HerdrTerminal = {
@@ -100,7 +98,7 @@ async function setupHttpFixture(overrides?: {
     sseHeartbeatSeconds: 20,
     ...(overrides ?? {}),
   });
-  return { app, ownerToken, authService, boardService, store };
+  return { app, ownerToken, authService, boardService, store, advanceClock };
 }
 
 it("enforces health, Host guard, contract version, bearer auth, and RBAC", async () => {
@@ -147,28 +145,34 @@ it("enforces health, Host guard, contract version, bearer auth, and RBAC", async
   store.close();
 });
 
-it("exchanges one-time codes once, marks agents read, and returns 404 for unknown agents", async () => {
-  const { app, ownerToken, boardService, store } = await setupHttpFixture();
+it("exchanges pairing one-time codes once, marks agents read, and returns 404 for unknown agents", async () => {
+  const { app, ownerToken, boardService, store, advanceClock } = await setupHttpFixture();
 
-  const codeRes = await app.request("http://127.0.0.1:47821/api/auth/one-time-code", {
+  const codeRes = await app.request("/api/pairing", {
     method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${ownerToken}` },
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${ownerToken}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({}),
   });
   expect(codeRes.status).toBe(200);
-  const minted = parseJson(await codeRes.text(), z.object({ code: z.string() }));
+  const minted = parseJson(await codeRes.text(), z.object({ code: z.string(), shortCode: z.string() }));
 
-  const exchangeRes = await app.request("http://127.0.0.1:47821/api/auth/exchange", {
+  const exchangeRes = await app.request("/api/pairing/exchange", {
     method: "POST",
     headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, "content-type": "application/json" },
-    body: JSON.stringify({ code: minted.code }),
+    body: JSON.stringify({ kind: "one_time_code", code: minted.code }),
   });
   expect(exchangeRes.status).toBe(200);
   const exchanged = parseJson(await exchangeRes.text(), z.object({ token: z.string(), tokenType: z.literal("Bearer") }));
 
-  const replayRes = await app.request("http://127.0.0.1:47821/api/auth/exchange", {
+  advanceClock(1_000);
+  const replayRes = await app.request("/api/pairing/exchange", {
     method: "POST",
     headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, "content-type": "application/json" },
-    body: JSON.stringify({ code: minted.code }),
+    body: JSON.stringify({ kind: "one_time_code", code: minted.code }),
   });
   expect(replayRes.status).toBe(401);
 

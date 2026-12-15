@@ -257,6 +257,20 @@ export function normalizePairingShortCode(
 }
 
 /**
+ * Human-entered pairing short code accepted at the API boundary (e.g.
+ * `abcd-efgh` or `W4HS9K2M`); must normalize via `normalizePairingShortCode`.
+ */
+export const PairingShortCodeInputSchema = z
+  .string()
+  .min(1)
+  .max(32)
+  .refine(
+    (raw) => normalizePairingShortCode(raw) !== null,
+    "shortCode must normalize to 8 Crockford Base32 characters",
+  );
+export type PairingShortCodeInput = z.infer<typeof PairingShortCodeInputSchema>;
+
+/**
  * Formats a canonical 8-character Crockford Base32 short code as `XXXX-XXXX`
  * for readable display in the board UI and `orca pair` terminal screen.
  */

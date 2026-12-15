@@ -150,7 +150,7 @@ class BoardEventStream {
 async function startBoard(records: readonly Record<string, unknown>[], machines: readonly HerdrMachineView[] = []) {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
-  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null, oneTimeCodeTtlSeconds: 60 });
+  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
   const headers = { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${authService.ensureOwnerToken()}` };
   const herdr = new FakeHerdrCore(records.map((record) => HerdrTerminalSchema.parse(record)), machines);
   const boardService = createBoardService({

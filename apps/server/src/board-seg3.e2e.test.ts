@@ -1,15 +1,18 @@
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
-import { startServer, type RunningServer } from "./index.ts";
+import { startServer } from "./index.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
@@ -21,17 +24,6 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-async function mintOneTimeCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: {
-      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
-      authorization: `Bearer ${server.ownerToken}`,
-    },
-  });
-  expect(res.status).toBe(200);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
 
 async function readHtmlOverflow(page: Page): Promise<number> {
   return z.number().parse(
@@ -299,7 +291,7 @@ it("verifies Segment 3 chat, SSE reconnect, upload retry, diff, scroll anchoring
 
   let browser: Browser | null = null;
   try {
-    const code = await mintOneTimeCode(server);
+    const code = await mintBoardPairingCode(server);
     const executablePath = resolveBoardBrowserExecutable({
       bundledExecutablePath: chromium.executablePath(),
     });

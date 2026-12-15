@@ -6,31 +6,25 @@ import {
   AUTHORIZATION_HEADER,
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
+  PAIRING_TTL_SECONDS,
   contract,
   type AgentSummary,
+  type DeviceSummary,
   type ListAgentsOutput,
 } from "@orca-board/contract";
 
 export const TEST_OWNER_TOKEN = "owner_token_0123456789abcdef0123456789abcdef";
 export const TEST_ROLE_TOKEN = "role_token_abcdef0123456789abcdef0123456789";
 export const TEST_ONE_TIME_CODE = "one_time_code_0123456789abcdef";
+export const TEST_PAIRING_SHORT_CODE = "AB23CD45";
+export const TEST_DEVICE_ID_1 = "dev:0194b8c2a1f04e7b";
+export const TEST_DEVICE_ID_2 = "dev:0194b8c2a1f04e7c";
 
 const OWNER_AGENT: AgentSummary = {
-  id: "m1:t1",
-  terminalId: "m1:t1",
-  machineCode: "m1",
-  machineLabel: "workstation",
-  projectId: "repo:0123456789abcdef",
-  name: "worker-1",
-  parentTerminalId: null,
-  roleLabel: null,
-  groupLabel: null,
-  provider: "claude_code",
-  status: "working",
-  waitingKind: null,
-  statusSince: "2026-12-06T12:00:00Z",
-  activity: "Running tests",
-  turnSeq: 2,
+  id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: "workstation",
+  projectId: "repo:0123456789abcdef", name: "worker-1", parentTerminalId: null,
+  roleLabel: null, groupLabel: null, provider: "claude_code", status: "working",
+  waitingKind: null, statusSince: "2026-12-06T12:00:00Z", activity: "Running tests", turnSeq: 2,
 };
 
 const ROLE_AGENT: AgentSummary = { ...OWNER_AGENT, machineLabel: null };
@@ -52,17 +46,16 @@ export interface FakeBackendHandle {
   readonly apiBaseUrl: string;
   readonly port: number;
   readonly requests: FakeBackendRequestRecord[];
+  readonly createdPairingDeviceNames: Array<string | undefined>;
   readonly close: () => Promise<void>;
 }
 
 export interface FakeBackendOptions {
   readonly serverContractVersion?: string;
+  readonly pairingTtlSeconds?: number;
 }
 
-function readSingleHeader(
-  req: IncomingMessage,
-  name: string,
-): string | undefined {
+function readSingleHeader(req: IncomingMessage, name: string): string | undefined {
   const raw = req.headers[name];
   return typeof raw === "string" ? raw : undefined;
 }
@@ -83,17 +76,21 @@ function buildListOutput(agent: AgentSummary): ListAgentsOutput {
   };
 }
 
+function createInitialDevices(): Map<string, DeviceSummary> {
+  return new Map<string, DeviceSummary>([
+    [TEST_DEVICE_ID_1, { id: TEST_DEVICE_ID_1, name: "Work Phone", pairedAt: "2026-12-06T10:00:00Z", lastUsedAt: "2026-12-06T11:30:00Z" }],
+    [TEST_DEVICE_ID_2, { id: TEST_DEVICE_ID_2, name: "Tablet", pairedAt: "2026-12-05T08:00:00Z", lastUsedAt: "2026-12-05T09:00:00Z" }],
+  ]);
+}
+
 const os = implement(contract).$context<FakeBackendContext>();
 
-export function assertMatchingVersion(
+function assertMatchingVersion(
   versionHeader: string | undefined,
   serverVersion: string,
   mismatchFactory: (input: {
     readonly data: {
-      readonly params: {
-        readonly clientVersion: string;
-        readonly serverVersion: string;
-      };
+      readonly params: { readonly clientVersion: string; readonly serverVersion: string };
       readonly retryable: false;
       readonly aiHint: "restart_cli";
     };
@@ -102,10 +99,7 @@ export function assertMatchingVersion(
   if (versionHeader !== serverVersion) {
     throw mismatchFactory({
       data: {
-        params: {
-          clientVersion: versionHeader ?? "missing",
-          serverVersion,
-        },
+        params: { clientVersion: versionHeader ?? "missing", serverVersion },
         retryable: false,
         aiHint: "restart_cli",
       },
@@ -113,7 +107,7 @@ export function assertMatchingVersion(
   }
 }
 
-export function assertOwnerAuth(
+function assertOwnerAuth(
   authHeader: string | undefined,
   procedure: string,
   errors: {
@@ -135,11 +129,7 @@ export function assertOwnerAuth(
 ): void {
   if (authHeader === `Bearer ${TEST_ROLE_TOKEN}`) {
     throw errors.FORBIDDEN({
-      data: {
-        params: { identity: "role", procedure },
-        retryable: false,
-        aiHint: "request_owner_action",
-      },
+      data: { params: { identity: "role", procedure }, retryable: false, aiHint: "request_owner_action" },
     });
   }
   if (authHeader !== `Bearer ${TEST_OWNER_TOKEN}`) {
@@ -152,17 +142,9 @@ export function assertOwnerAuth(
 function createFakeAgentsHandlers(serverVersion: string) {
   return {
     list: os.agents.list.handler(({ context, errors }) => {
-      assertMatchingVersion(
-        context.versionHeader,
-        serverVersion,
-        errors.CONTRACT_VERSION_MISMATCH,
-      );
-      if (context.authHeader === `Bearer ${TEST_OWNER_TOKEN}`) {
-        return buildListOutput(OWNER_AGENT);
-      }
-      if (context.authHeader === `Bearer ${TEST_ROLE_TOKEN}`) {
-        return buildListOutput(ROLE_AGENT);
-      }
+      assertMatchingVersion(context.versionHeader, serverVersion, errors.CONTRACT_VERSION_MISMATCH);
+      if (context.authHeader === `Bearer ${TEST_OWNER_TOKEN}`) return buildListOutput(OWNER_AGENT);
+      if (context.authHeader === `Bearer ${TEST_ROLE_TOKEN}`) return buildListOutput(ROLE_AGENT);
       throw errors.UNAUTHORIZED({
         data: { params: {}, retryable: false, aiHint: "check_credentials" },
       });
@@ -176,51 +158,66 @@ function createFakeAgentsHandlers(serverVersion: string) {
   };
 }
 
-function createFakeAuthHandlers(serverVersion: string) {
+function createFakePairingHandlers(
+  serverVersion: string,
+  pairingTtlSeconds: number,
+  createdPairingDeviceNames: Array<string | undefined>,
+) {
   return {
-    createOneTimeCode: os.auth.createOneTimeCode.handler(({ context, errors }) => {
-      assertMatchingVersion(
-        context.versionHeader,
-        serverVersion,
-        errors.CONTRACT_VERSION_MISMATCH,
-      );
-      assertOwnerAuth(context.authHeader, "auth.createOneTimeCode", errors);
+    create: os.pairing.create.handler(({ context, input, errors }) => {
+      assertMatchingVersion(context.versionHeader, serverVersion, errors.CONTRACT_VERSION_MISMATCH);
+      assertOwnerAuth(context.authHeader, "pairing.create", errors);
+      createdPairingDeviceNames.push(input.deviceName);
       return {
         code: TEST_ONE_TIME_CODE,
-        expiresAt: "2026-12-06T12:02:00Z",
-        ttlSeconds: 60,
+        shortCode: TEST_PAIRING_SHORT_CODE,
+        expiresAt: "2026-12-06T12:03:00Z",
+        ttlSeconds: pairingTtlSeconds,
       };
     }),
-    exchangeCode: os.auth.exchangeCode.handler(() => ({
+    exchange: os.pairing.exchange.handler(() => ({
       token: TEST_OWNER_TOKEN,
       tokenType: "Bearer" as const,
       identity: { kind: "owner" as const },
+      device: {
+        id: TEST_DEVICE_ID_1,
+        name: "Work Phone",
+        pairedAt: "2026-12-06T10:00:00Z",
+        lastUsedAt: "2026-12-06T11:30:00Z",
+      },
       expiresAt: null,
     })),
   };
 }
 
-function createFakeRouter(serverVersion: string) {
-  return os.router({
-    agents: createFakeAgentsHandlers(serverVersion),
-    events: {
-      subscribe: os.events.subscribe.handler(async function* () {
-        await Promise.resolve();
-        yield {
-          kind: "snapshot" as const,
-          seq: 0,
-          serverTime: "2026-12-06T12:01:00Z",
-          reason: "initial" as const,
-          projects: [],
-        };
-      }),
-    },
-    auth: createFakeAuthHandlers(serverVersion),
-  });
+function createFakeDeviceHandlers(serverVersion: string, devices: Map<string, DeviceSummary>) {
+  return {
+    list: os.devices.list.handler(({ context, errors }) => {
+      assertMatchingVersion(context.versionHeader, serverVersion, errors.CONTRACT_VERSION_MISMATCH);
+      assertOwnerAuth(context.authHeader, "devices.list", errors);
+      return {
+        serverTime: "2026-12-06T12:01:00Z",
+        currentDeviceId: null,
+        devices: [...devices.values()],
+      };
+    }),
+    revoke: os.devices.revoke.handler(({ context, input, errors }) => {
+      assertMatchingVersion(context.versionHeader, serverVersion, errors.CONTRACT_VERSION_MISMATCH);
+      assertOwnerAuth(context.authHeader, "devices.revoke", errors);
+      if (!devices.has(input.deviceId)) {
+        throw errors.DEVICE_NOT_FOUND({
+          data: { params: { deviceId: input.deviceId }, retryable: false, aiHint: "verify_device_id" },
+        });
+      }
+      devices.delete(input.deviceId);
+      return { deviceId: input.deviceId, revokedAt: "2026-12-06T12:02:00Z" };
+    }),
+  };
 }
 
 export async function startOpenApiHttpServer(
   handler: OpenAPIHandler<FakeBackendContext>,
+  createdPairingDeviceNames: Array<string | undefined> = [],
 ): Promise<FakeBackendHandle> {
   const requests: FakeBackendRequestRecord[] = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -233,10 +230,7 @@ export async function startOpenApiHttpServer(
       contractVersion: versionHeader,
     });
     handler
-      .handle(req, res, {
-        prefix: "/api",
-        context: { authHeader, versionHeader },
-      })
+      .handle(req, res, { prefix: "/api", context: { authHeader, versionHeader } })
       .then((result) => {
         if (!result.matched) {
           res.statusCode = 404;
@@ -251,9 +245,7 @@ export async function startOpenApiHttpServer(
 
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once("error", rejectListen);
-    server.listen(0, "127.0.0.1", () => {
-      resolveListen();
-    });
+    server.listen(0, "127.0.0.1", () => { resolveListen(); });
   });
 
   const addr = server.address();
@@ -267,14 +259,12 @@ export async function startOpenApiHttpServer(
     apiBaseUrl: `${baseUrl}/api`,
     port: tcpAddr.port,
     requests,
+    createdPairingDeviceNames,
     close: () =>
       new Promise<void>((resolveClose, rejectClose) => {
         server.close((err) => {
-          if (err !== undefined) {
-            rejectClose(err);
-          } else {
-            resolveClose();
-          }
+          if (err !== undefined) rejectClose(err);
+          else resolveClose();
         });
       }),
   };
@@ -284,7 +274,25 @@ export async function startFakeContractBackend(
   options?: FakeBackendOptions,
 ): Promise<FakeBackendHandle> {
   const serverVersion = options?.serverContractVersion ?? CONTRACT_VERSION;
-  return startOpenApiHttpServer(
-    new OpenAPIHandler(createFakeRouter(serverVersion)),
-  );
+  const pairingTtlSeconds = options?.pairingTtlSeconds ?? PAIRING_TTL_SECONDS;
+  const devices = createInitialDevices();
+  const createdPairingDeviceNames: Array<string | undefined> = [];
+  const router = os.router({
+    agents: createFakeAgentsHandlers(serverVersion),
+    events: {
+      subscribe: os.events.subscribe.handler(async function* () {
+        await Promise.resolve();
+        yield {
+          kind: "snapshot" as const,
+          seq: 0,
+          serverTime: "2026-12-06T12:01:00Z",
+          reason: "initial" as const,
+          projects: [],
+        };
+      }),
+    },
+    pairing: createFakePairingHandlers(serverVersion, pairingTtlSeconds, createdPairingDeviceNames),
+    devices: createFakeDeviceHandlers(serverVersion, devices),
+  });
+  return startOpenApiHttpServer(new OpenAPIHandler(router), createdPairingDeviceNames);
 }

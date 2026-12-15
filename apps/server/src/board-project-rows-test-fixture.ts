@@ -8,7 +8,11 @@ import { build as viteBuild } from "vite";
 import { z } from "zod";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #457 browser fixture: a fake herdr-core lays out three projects, the board opens in a real browser at
@@ -214,7 +218,7 @@ export async function withRowsBoard(options: RowsBoardOptions, run: (board: Rows
     const server = await startRowsServer(rootDir);
     cleanups.unshift(() => server.stop());
     const projectId = await projectIds(server);
-    const code = parseJson(await asOwner(server, "POST", "/api/auth/one-time-code"), z.object({ code: z.string() })).code;
+    const code = await mintBoardPairingCode(server);
     const browser = await chromium.launch({
       args: [...CHROMIUM_LAUNCH_ARGS], headless: true,
       executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),

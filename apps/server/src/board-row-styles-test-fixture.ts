@@ -10,7 +10,11 @@ import { expect } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { fakeHcExecWireResult } from "./adapters/herdr-exec-test-fixture.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { expandAllCollapsed } from "./board-terminal-tree-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -152,9 +156,6 @@ async function listedNames(server: RunningServer): Promise<readonly string[]> {
   return listed.projects.flatMap((p) => [...p.agents, ...(p.terminals ?? [])].map((item) => item.name)).sort();
 }
 
-async function oneTimeCode(server: RunningServer): Promise<string> {
-  return parseJson(await ownerCall(server, "POST", "/api/auth/one-time-code"), z.object({ code: z.string() })).code;
-}
 
 const OUTSIDE_SIDEBAR_ROWS = 'xpath=//*[@role="treeitem"][not(ancestor::aside[contains(concat(" ", normalize-space(@class), " "), " board-sidebar ")])]';
 
@@ -184,7 +185,7 @@ async function openOverview(browser: Browser, server: RunningServer, locale: Boa
   if (options.blockMarkRead === true) {
     await page.route(MARK_READ_URL, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
   }
-  await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await oneTimeCode(server))}`);
+  await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
   await page.getByTestId("project-list").first().waitFor({ state: "visible", timeout: 8_000 });
   await page.getByText("remote-ai", { exact: true }).first().waitFor({ state: "visible", timeout: 8_000 });
   await expandAllCollapsed(page.locator("body"));

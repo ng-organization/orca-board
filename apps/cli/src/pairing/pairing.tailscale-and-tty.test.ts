@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { ORPCError } from "@orpc/client";
-import { parseJson, segment2Contract } from "@orca-board/contract";
+import { contract, parseJson } from "@orca-board/contract";
 import { encode } from "uqr";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -146,10 +146,10 @@ it("repro #2: omits dnsName/boardUrl from orca tailscale check stdout and redact
   expect(errStdout).not.toContain("/tmp/home-secret-user");
 });
 
-it("repro #3: orca open uses pairing.create when contract router has merged segment2Contract without auth.*", async () => {
+it("repro #3: orca open uses pairing.create on unified contract router", async () => {
   const calls: string[] = [];
   const result = await executeOpenCommand({
-    router: segment2Contract,
+    router: contract,
     baseUrl: "http://127.0.0.1:47821",
     apiBaseUrl: "http://127.0.0.1:47821/api",
     token: "owner_token_0123456789abcdef0123456789abcdef",

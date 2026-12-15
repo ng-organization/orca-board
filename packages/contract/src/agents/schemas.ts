@@ -1,14 +1,12 @@
 import { z } from "zod";
 import {
   AgentIdSchema,
-  BearerTokenSchema,
   EventSeqSchema,
   IsoTimestampSchema,
   LOCAL_MACHINE_CODE,
   LocalProjectIdSchema,
   MAX_AGENT_NAME_LENGTH,
   MachineCodeSchema,
-  OneTimeCodeSchema,
   OTHER_PROJECT_ID,
   OtherProjectIdSchema,
   RemoteRepoProjectIdSchema,
@@ -18,7 +16,6 @@ import {
   isProjectCompatibleWithMachine,
   isScopedToMachine,
 } from "../shared/identifiers.ts";
-import { OwnerIdentitySchema } from "../shared/identity.ts";
 import {
   checkConsistentMachineReachability,
   checkUniqueProjects,
@@ -300,25 +297,3 @@ export const MarkAgentReadOutputSchema = z.strictObject({
   changed: z.boolean(),
 });
 export type MarkAgentReadOutput = z.infer<typeof MarkAgentReadOutputSchema>;
-
-export const CreateOneTimeCodeOutputSchema = z.strictObject({
-  code: OneTimeCodeSchema,
-  expiresAt: IsoTimestampSchema,
-  ttlSeconds: z.number().int().min(1).max(300),
-});
-export type CreateOneTimeCodeOutput = z.infer<
-  typeof CreateOneTimeCodeOutputSchema
->;
-
-export const ExchangeCodeInputSchema = z.strictObject({
-  code: OneTimeCodeSchema,
-});
-export type ExchangeCodeInput = z.infer<typeof ExchangeCodeInputSchema>;
-
-export const ExchangeCodeOutputSchema = z.strictObject({
-  token: BearerTokenSchema,
-  tokenType: z.literal("Bearer"),
-  identity: OwnerIdentitySchema,
-  expiresAt: IsoTimestampSchema.nullable(),
-});
-export type ExchangeCodeOutput = z.infer<typeof ExchangeCodeOutputSchema>;

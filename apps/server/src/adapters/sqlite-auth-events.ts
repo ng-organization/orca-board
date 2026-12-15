@@ -3,24 +3,16 @@ import {
   IdentitySchema,
   parseJson,
   type AgentId,
+  type DeviceId,
   type Identity,
 } from "@orca-board/contract";
 import { z } from "zod";
 import {
-  BoardEventRowSchema,
-  CredentialRowSchema,
-  DurableBoardEventSchema,
-  SeqBoundsRowSchema,
-  SqliteSequenceRowSchema,
-  StagedHookAssetsRowSchema,
-  type AuthenticatedCredential,
-  type BoardEventReplayResult,
-  type CredentialOrigin,
-  type DurableBoardEvent,
-  type DurableBoardEventDraft,
-  type EventRetentionBounds,
-  type SaveCredentialInput,
-  type StoredStagedHookAssets,
+  BoardEventRowSchema, CredentialRowSchema, DeviceRowSchema, DurableBoardEventSchema,
+  SeqBoundsRowSchema, SqliteSequenceRowSchema, StagedHookAssetsRowSchema,
+  type AuthenticatedCredential, type BoardEventReplayResult, type CredentialOrigin,
+  type DurableBoardEvent, type DurableBoardEventDraft, type EventRetentionBounds,
+  type SaveCredentialInput, type SavePairedDeviceInput, type StoredDevice, type StoredStagedHookAssets,
 } from "./sqlite-types.ts";
 
 const StoredPayloadObjectSchema = z.record(z.string(), z.unknown());
@@ -114,7 +106,7 @@ export class SqliteAuthAndEventRepo {
   ): AuthenticatedCredential | null {
     const row = this.db
       .prepare(
-        "SELECT identity_json, origin, bound_agent_id, is_worker_role FROM credentials WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+        "SELECT c.identity_json, c.origin, c.bound_agent_id, c.is_worker_role, d.device_id FROM credentials c LEFT JOIN devices d ON d.token_hash = c.token_hash WHERE c.token_hash = ? AND c.revoked_at IS NULL AND d.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > ?)",
       )
       .get(tokenHash, nowIso);
     if (row === undefined) {
@@ -130,6 +122,7 @@ export class SqliteAuthAndEventRepo {
         parsed.is_worker_role === 1 ||
         (identity.kind === "role" && identity.role === "worker"),
       tokenHash,
+      deviceId: parsed.device_id ?? null,
     };
   }
 
@@ -190,34 +183,52 @@ export class SqliteAuthAndEventRepo {
     this.db.prepare("DELETE FROM staged_hook_assets WHERE agent_id = ?").run(agentId);
   }
 
-  saveOneTimeCode(params: {
-    readonly codeHash: string;
-    readonly createdAt: string;
-    readonly expiresAt: string;
-  }): void {
-    this.db
-      .prepare(
-        "INSERT INTO one_time_codes (code_hash, created_at, expires_at, consumed_at) VALUES (?, ?, ?, NULL)",
-      )
-      .run(params.codeHash, params.createdAt, params.expiresAt);
+  savePairedDevice(params: SavePairedDeviceInput): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.saveCredential({
+        tokenHash: params.tokenHash,
+        identity: { kind: "owner" },
+        origin: "board_device",
+        boundAgentId: null,
+        isWorkerRole: false,
+        createdAt: params.pairedAt,
+        expiresAt: null,
+      });
+      this.db
+        .prepare(
+          "INSERT INTO devices (device_id, token_hash, name, paired_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)",
+        )
+        .run(
+          params.deviceId,
+          params.tokenHash,
+          params.name,
+          params.pairedAt,
+          params.pairedAt,
+        );
+      this.db.exec("COMMIT");
+    } catch (err: unknown) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
-  consumeOneTimeCode(codeHash: string, nowIso: string): boolean {
-    const res = this.db
+  getDevice(deviceId: DeviceId): StoredDevice | null {
+    const row = this.db
       .prepare(
-        "UPDATE one_time_codes SET consumed_at = ? WHERE code_hash = ? AND consumed_at IS NULL AND expires_at > ?",
+        "SELECT device_id, token_hash, name, paired_at, last_used_at, revoked_at FROM devices WHERE device_id = ?",
       )
-      .run(nowIso, codeHash, nowIso);
-    return Number(res.changes) === 1;
-  }
-
-  pruneExpiredOneTimeCodes(nowIso: string): number {
-    const res = this.db
-      .prepare(
-        "DELETE FROM one_time_codes WHERE expires_at <= ? OR consumed_at IS NOT NULL",
-      )
-      .run(nowIso);
-    return Number(res.changes);
+      .get(deviceId);
+    if (row === undefined) return null;
+    const parsed = DeviceRowSchema.parse(row);
+    return {
+      deviceId: parsed.device_id,
+      tokenHash: parsed.token_hash,
+      name: parsed.name,
+      pairedAt: parsed.paired_at,
+      lastUsedAt: parsed.last_used_at,
+      revokedAt: parsed.revoked_at,
+    };
   }
 
   appendBoardEvent(draft: DurableBoardEventDraft): DurableBoardEvent {

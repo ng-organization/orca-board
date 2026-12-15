@@ -67,7 +67,8 @@ const BAD_RAW_SHORT_CODES = [
 const BAD_EXCHANGE_INPUTS: readonly unknown[] = [
   { kind: "one_time_code", shortCode: "W4HS9K2M" },
   { kind: "short_code", code: VALID_ONE_TIME_CODE },
-  { kind: "short_code", shortCode: "W4HS-9K2M" },
+  { kind: "short_code", shortCode: "U4HS-9K2M" },
+  { kind: "short_code", shortCode: "W4HS-9K2" },
   { kind: "one_time_code", code: "short" },
   { kind: "one_time_code", code: VALID_ONE_TIME_CODE, extra: true },
 ];
@@ -110,6 +111,8 @@ describe("pairing create and exchange schemas", () => {
       kind: "one_time_code", code: VALID_ONE_TIME_CODE, deviceName: "Phone 16",
     }).success).toBe(true);
     expect(ExchangePairingInputSchema.safeParse({ kind: "short_code", shortCode: "W4HS9K2M" }).success).toBe(true);
+    expect(ExchangePairingInputSchema.safeParse({ kind: "short_code", shortCode: "w4hs-9k2m" }).success).toBe(true);
+    expect(ExchangePairingInputSchema.safeParse({ kind: "short_code", shortCode: "iLoO-1234" }).success).toBe(true);
     expect(ExchangePairingOutputSchema.safeParse({
       token: VALID_TOKEN, tokenType: "Bearer", identity: { kind: "owner" }, device: DEVICE_A, expiresAt: null,
     }).success).toBe(true);

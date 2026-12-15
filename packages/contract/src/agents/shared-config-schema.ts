@@ -23,7 +23,6 @@ export type KnownCommandRule = z.infer<typeof KnownCommandRuleSchema>;
 export const ServerSectionSchema = z.strictObject({
   host: z.literal("127.0.0.1"),
   port: z.number().int().min(0).max(65535),
-  one_time_code_ttl_seconds: z.number().int().min(1).max(300),
   activity_throttle_ms: z.number().int().min(0).max(10000),
   sse_heartbeat_seconds: z.number().int().min(1).max(120),
   sse_retention_max_events: z.number().int().min(10).max(100000),

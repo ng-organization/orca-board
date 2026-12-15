@@ -109,7 +109,7 @@ function fakeCiService(): CiService {
 async function setup(withService: boolean) {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
-  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null, oneTimeCodeTtlSeconds: 60 });
+  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
   const ownerToken = authService.ensureOwnerToken();
   const boardService = createBoardService({
     herdrClient: new EmptyHerdrClient(),

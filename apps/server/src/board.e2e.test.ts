@@ -2,14 +2,16 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
-import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
-import { startServer, type RunningServer } from "./index.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
+import { startServer } from "./index.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
@@ -107,17 +109,7 @@ function writeFakeHcScript(params: {
   return binPath;
 }
 
-async function mintOneTimeCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: {
-      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
-      authorization: `Bearer ${server.ownerToken}`,
-    },
-  });
-  expect(res.status).toBe(200);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
+
 
 interface StepTimer {
   readonly mark: (step: string, detail?: string) => void;
@@ -173,7 +165,7 @@ async function setupE2eServer(timer: StepTimer) {
 function attachNetworkTimingListeners(page: Page, timer: StepTimer): void {
   page.on("response", (response) => {
     const pathname = new URL(response.url()).pathname;
-    if (pathname.endsWith("/api/auth/exchange")) {
+    if (pathname.endsWith("/api/pairing/exchange")) {
       timer.mark("exchange_code", `status=${String(response.status())}`);
     } else if (pathname.endsWith("/api/events")) {
       timer.mark("sse_response", `status=${String(response.status())}`);
@@ -257,7 +249,7 @@ it("completes one-time-code login, renders sorted projects, marks read, switches
   let browser: Browser | null = null;
   try {
     expect(readFileSync(sessionDumpFile, "utf8")).toBe("isolated-board-e2e-57");
-    const code = await mintOneTimeCode(server);
+    const code = await mintBoardPairingCode(server);
     timer.mark("mint_code");
     const executablePath = resolveChromiumExecutable();
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });

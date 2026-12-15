@@ -88,7 +88,7 @@ function makeFakeBoardHarness(opts?: {
 it("Review #1: preserves live local hook assets across server close/restart and cleans up remote assets after restart", async () => {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
-  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null, oneTimeCodeTtlSeconds: 60 });
+  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
   const runCalls: HerdrRunParams[] = [];
   const execCalls: RemoteExecParams[] = [];
   const herdr: HerdrClientPort = {
@@ -132,7 +132,7 @@ it("Review #2: allowlists subprocess env and explicitly clears secret/key vars i
 
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
-  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null, oneTimeCodeTtlSeconds: 60 });
+  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
   const runCalls: HerdrRunParams[] = [];
   const herdr: HerdrClientPort = {
     start: () => Promise.resolve(), listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
@@ -207,7 +207,7 @@ it("Review #3: blocks role hook spoofing, cross-worker access, worker bypass, an
 it("Review #4: immediately revokes hook credential, cleans hook dir, and cancels hook question when terminal crashes with exit(1)", async () => {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
-  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null, oneTimeCodeTtlSeconds: 60 });
+  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
   const eventBus = createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 });
   const eventRef: { fn: ((ev: HerdrFactEvent) => Promise<void>) | null } = { fn: null };
   const runCalls: HerdrRunParams[] = [];

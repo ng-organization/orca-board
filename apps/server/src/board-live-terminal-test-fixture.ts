@@ -1,14 +1,16 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
-import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { HerdrCoreTap, NetworkCut, type AgentLook } from "./board-live-terminal-tap-test-fixture.ts";
-import { startServer, type RunningServer, type StartServerOptions } from "./index.ts";
+import { startServer, type StartServerOptions } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
 
 // One isolated board for the live-terminal browser tests: a freshly built board, a real backend with its own
@@ -49,12 +51,6 @@ function writeRelay(dir: string, port: number): string {
   return path;
 }
 
-async function mintOneTimeCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST", headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
 
 function serverOptions(dir: string, relay: string, dist: string): StartServerOptions {
   return {
@@ -96,7 +92,7 @@ export async function withLiveBoard(locale: BoardLocale, run: (board: LiveBoard)
   try {
     browser = await chromium.launch({ executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const { page, requests, pageErrors } = await openPage(browser, locale);
-    await page.goto(`http://127.0.0.1:${String(net.port)}/#code=${encodeURIComponent(await mintOneTimeCode(server))}`);
+    await page.goto(`http://127.0.0.1:${String(net.port)}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
     await page.getByTestId("project-list").waitFor({ state: "visible" });
     const restartBackend = async (whileDown: () => void): Promise<void> => {
       await server.stop();

@@ -16,7 +16,7 @@ function makeOneTimeCodeProcedure(options?: {
     path: "/one-time-exchange",
     summary: "Exchange one-time code",
     description: "Fixture one_time_code procedure for ADR 0014 metadata checks",
-    tags: ["auth"],
+    tags: ["pairing"],
     access: { auth: "one_time_code" },
     cli: {
       exposeToAiCli: options?.exposeToAiCli ?? false,
@@ -42,7 +42,6 @@ it("validates every exported contract router in @orca-board/contract", () => {
   expect(exportedRouters.map((entry) => entry.name)).toEqual(
     expect.arrayContaining([
       "contract",
-      "segment2Contract",
       "segment3Contract",
       "segment5Contract",
     ]),
@@ -64,15 +63,15 @@ it("validates every exported contract router in @orca-board/contract", () => {
   );
 });
 
-it("allows only registered one_time_code exchange procedures when alone and hidden from CLIs", () => {
-  const authOnlyRouter: AnyContractRouter = {
-    auth: { exchangeCode: makeOneTimeCodeProcedure() },
-  };
+it("allows only pairing.exchange as one_time_code procedure when alone and hidden from CLIs", () => {
   const pairingOnlyRouter: AnyContractRouter = {
     pairing: { exchange: makeOneTimeCodeProcedure() },
   };
-  expect(validateContractMetadata(authOnlyRouter)).toEqual([]);
+  const retiredAuthRouter: AnyContractRouter = {
+    auth: { exchangeCode: makeOneTimeCodeProcedure() },
+  };
   expect(validateContractMetadata(pairingOnlyRouter)).toEqual([]);
+  expect(validateContractMetadata(retiredAuthRouter)).toHaveLength(1);
 });
 
 it("rejects any new unregistered one_time_code procedure added to a contract router", () => {
@@ -87,16 +86,8 @@ it("rejects any new unregistered one_time_code procedure added to a contract rou
   expect(violations[0]?.message).toContain('unregistered auth="one_time_code"');
 });
 
-it("rejects exposing registered one_time_code procedures to AI CLI or owner CLI", () => {
+it("rejects exposing pairing.exchange to AI CLI or owner CLI", () => {
   const cases: readonly { readonly router: AnyContractRouter; readonly expected: string }[] = [
-    {
-      router: { auth: { exchangeCode: makeOneTimeCodeProcedure({ exposeToAiCli: true }) } },
-      expected: "cli.exposeToAiCli=true",
-    },
-    {
-      router: { auth: { exchangeCode: makeOneTimeCodeProcedure({ exposeToOwnerCli: true }) } },
-      expected: "cli.exposeToOwnerCli=true",
-    },
     {
       router: { pairing: { exchange: makeOneTimeCodeProcedure({ exposeToAiCli: true }) } },
       expected: "cli.exposeToAiCli=true",
@@ -116,7 +107,7 @@ it("rejects exposing registered one_time_code procedures to AI CLI or owner CLI"
 
 it("rejects multiple one_time_code procedures in the same contract router", () => {
   const duplicateRouter: AnyContractRouter = {
-    auth: { exchangeCode: makeOneTimeCodeProcedure() },
+    extra: { exchange: makeOneTimeCodeProcedure() },
     pairing: { exchange: makeOneTimeCodeProcedure() },
   };
   const violations = validateContractMetadata(duplicateRouter);

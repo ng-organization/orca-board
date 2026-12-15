@@ -209,7 +209,7 @@ function ownerHeaders(server: RunningServer, json: boolean): Record<string, stri
   };
 }
 
-export async function ownerPost(server: RunningServer, path: string, body?: unknown): Promise<string> {
+async function ownerPost(server: RunningServer, path: string, body?: unknown): Promise<string> {
   const res = await fetch(`${server.baseUrl}${path}`, {
     method: "POST", headers: ownerHeaders(server, body !== undefined), ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });

@@ -282,8 +282,9 @@ it("Review #1/#6/#7: enforces HTTP auth matrix, default HOME scrubbing, and bloc
     expect((await fetch(`${server.baseUrl}/api/agents/m1%3At1/conversation`, { headers: headersFor() })).status).toBe(401);
 
     // 2. Paired device token -> 200 and default HOME scrubbed without explicit homeDir option
-    const code = server.authService.createOneTimeCode().code;
-    const deviceToken = server.authService.exchangeOneTimeCode(code)?.token ?? "";
+    const code = server.authService.createPairing().code;
+    const exchanged = server.authService.exchangePairing({ kind: "one_time_code", code });
+    const deviceToken = exchanged.ok ? exchanged.output.token : "";
     const devConv = await fetch(`${server.baseUrl}/api/agents/m1%3At1/conversation`, { headers: headersFor(deviceToken) });
     expect(devConv.status).toBe(200);
     expect(await devConv.text()).toContain("~/secret.txt");

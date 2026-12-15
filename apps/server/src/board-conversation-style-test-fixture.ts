@@ -2,12 +2,15 @@ import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
-import { z } from "zod";
+import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 
 // #400 browser fixture: one Claude Code AI (`claude-style`, local machine m1) whose conversation file holds every
@@ -185,7 +188,7 @@ export interface ConversationBoard {
 }
 
 async function openConversation(browser: Browser, server: RunningServer, size: WindowSize, locale: BoardLocale): Promise<Page> {
-  const code = parseJson(await ownerPost(server, "/api/auth/one-time-code"), z.object({ code: z.string() })).code;
+  const code = await mintBoardPairingCode(server);
   const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 1, locale });
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);

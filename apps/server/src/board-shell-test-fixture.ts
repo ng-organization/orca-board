@@ -3,12 +3,15 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync } from "node:f
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { CONTRACT_VERSION_HEADER, CONTRACT_VERSION, parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { build as viteBuild } from "vite";
 import react from "@vitejs/plugin-react";
 import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
-import { resolveBoardBrowserExecutable, CHROMIUM_LAUNCH_ARGS } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -125,22 +128,13 @@ async function startShellServer(rootDir: string, terminals: readonly ShellTermin
   return startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSION });
 }
 
-async function mintCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${server.ownerToken}`, [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
-  });
-  if (res.status !== 200) throw new Error(`one-time code request failed: ${String(res.status)}`);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
-
 async function openShellPage(browser: Browser, server: RunningServer, proxy: SseDropProxy, options: OpenBoardOptions): Promise<Page> {
   const context = await browser.newContext({ viewport: { ...options.viewport }, locale: options.locale });
   const page = await context.newPage();
   if (options.signIn === false) {
     await page.goto(`${proxy.baseUrl}/`);
   } else {
-    await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(await mintCode(server))}`);
+    await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
   }
   if (options.signIn !== false && options.waitForList !== false) {
     await page.locator('[data-testid="project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });

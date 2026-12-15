@@ -1,8 +1,11 @@
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { expandAllCollapsed } from "./board-terminal-tree-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import react from "@vitejs/plugin-react";
@@ -124,11 +127,7 @@ async function startLookServer(rootDir: string): Promise<RunningServer> {
 }
 
 async function openLookPage(browser: Browser, server: RunningServer): Promise<{ readonly page: Page; readonly sidebar: Locator }> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST", headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  if (res.status !== 200) throw new Error(`one-time code failed with status ${String(res.status)}`);
-  const { code } = parseJson(await res.text(), z.object({ code: z.string() }));
+  const code = await mintBoardPairingCode(server);
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN", colorScheme: "dark" });
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);

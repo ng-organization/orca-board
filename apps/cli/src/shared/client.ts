@@ -7,7 +7,6 @@ import {
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
   ErrorParamsSchema,
-  segment2Contract,
   segment5Contract,
   type AnyContractRouter,
   type BearerToken,
@@ -204,13 +203,6 @@ export function createOrcaOpenApiLink(
     }),
     fetch: (request, init) => fetchFn(request, init),
   });
-}
-
-export function resolveSegment2Router(
-  router: AnyContractRouter,
-  groupKey: "pairing" | "devices",
-): AnyContractRouter {
-  return groupKey in router ? router : segment2Contract;
 }
 
 export function resolveSegment5Router(

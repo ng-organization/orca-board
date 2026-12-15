@@ -67,7 +67,6 @@ async function setupQueryApp() {
     logger,
     credentialFileStore: null,
     ownerTokenOverride: null,
-    oneTimeCodeTtlSeconds: 60,
   });
   const ownerToken = authService.ensureOwnerToken();
   const boardService = createBoardService({

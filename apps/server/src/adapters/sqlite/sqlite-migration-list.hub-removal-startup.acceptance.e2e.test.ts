@@ -16,12 +16,13 @@ import { loadServerConfig } from "../config.ts";
 const SERVER_ENTRY = join(import.meta.dirname, "../../index.ts");
 const OLD_DB_SQL = readFileSync(join(import.meta.dirname, "sqlite-migration-list.hub-removal.acceptance.old-db-v14.test.sql"), "utf8");
 const OWNER_TOKEN = "orca_acceptance_342_owner_token_0123456789abcdef";
-// 升到最新后仍留下的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表）。
+// 升到最新后仍留下的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表，含 #575 新增的 devices 表）。
 const KEPT_TABLES = [
   "agent_records",
   "board_events",
   "conversation_sessions",
   "credentials",
+  "devices",
   "machines",
   "one_time_codes",
   "staged_hook_assets",

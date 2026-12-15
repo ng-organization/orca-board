@@ -1,9 +1,9 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
+import { ConversationSessionIdSchema } from "@orca-board/contract";
 import type { Page } from "playwright-core";
-import { expect } from "vitest";
 import { z } from "zod";
+import { mintBoardPairingCode } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import type { RunningServer } from "./index.ts";
@@ -113,12 +113,7 @@ export interface SweepFailure {
 }
 
 export async function mintBoardLoginCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  expect(res.status).toBe(200);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
+  return mintBoardPairingCode(server);
 }
 
 const BeforeStopSchema = z.object({

@@ -108,4 +108,20 @@ export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
       db.exec(MIGRATION_V16_DROP_ISOLATION_AND_FRONT_GATE_SQL);
     },
   },
+  {
+    version: 17,
+    name: "segment_2_devices",
+    up(db: DatabaseSync): void {
+      db.exec(`
+        CREATE TABLE devices (
+          device_id TEXT PRIMARY KEY,
+          token_hash TEXT NOT NULL UNIQUE REFERENCES credentials(token_hash),
+          name TEXT NOT NULL,
+          paired_at TEXT NOT NULL,
+          last_used_at TEXT NOT NULL,
+          revoked_at TEXT
+        ) STRICT;
+      `);
+    },
+  },
 ];

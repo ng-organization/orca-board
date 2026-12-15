@@ -7,7 +7,11 @@ import { chromium, type Browser, type Locator, type Page } from "playwright-core
 import { build as viteBuild } from "vite";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { expandAllCollapsed } from "./board-terminal-tree-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -147,7 +151,7 @@ interface OpenedBoard {
 }
 
 async function openBoard(browser: Browser, server: RunningServer, locale: BoardLocale, openByName: string): Promise<OpenedBoard> {
-  const code = parseJson(await ownerRequest(server, "POST", "/api/auth/one-time-code"), z.object({ code: z.string() })).code;
+  const code = await mintBoardPairingCode(server);
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
   const page = await context.newPage();
   const markReadCalls = recordMarkReads(page);

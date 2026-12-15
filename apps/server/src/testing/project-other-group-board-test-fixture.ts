@@ -2,14 +2,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "../board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "../board-browser-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
-import { ownerHeaders } from "./project-other-group-test-fixture.ts";
 
 // Browser helpers for the #434 board tests: build the board once into a temporary folder, open it signed in,
 // and read the left column (`aside.board-sidebar`) as "which project header each terminal row sits under".
@@ -50,7 +52,7 @@ export async function withBoardTools(body: (tools: BoardTools) => Promise<void>)
         const hasTouch = options?.hasTouch ?? false;
         const context = await liveBrowser.newContext({ viewport, hasTouch, locale });
         const page = await context.newPage();
-        await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintOneTimeCode(server))}`);
+        await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
         if (options?.waitForProjectList !== false) {
           await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
         } else {
@@ -63,12 +65,6 @@ export async function withBoardTools(body: (tools: BoardTools) => Promise<void>)
     if (browser !== null) await browser.close();
     rmSync(dir, { recursive: true, force: true });
   }
-}
-
-async function mintOneTimeCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, { method: "POST", headers: ownerHeaders(server) });
-  if (res.status !== 200) throw new Error(`one-time code failed with status ${String(res.status)}`);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
 }
 
 /** A TCP port that was free a moment ago (for a backend that must come back on the same address). */

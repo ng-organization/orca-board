@@ -2,18 +2,17 @@ import { oc } from "@orpc/contract";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  CONTRACT_VERSION,
   ERROR_CODES,
   PAIRING_EXCHANGE_RATE_LIMIT,
   ProcedureAccessSchema,
   ProcedureCliSchema,
   RATE_LIMITED_ERROR,
-  SEGMENT2_CONTRACT_VERSION,
   UNAUTHENTICATED_SURFACE_POLICY,
   baseProcedure,
   contract,
   defineProcedure,
   listContractProcedures,
-  segment2Contract,
   validateContractMetadata,
   type AnyContractRouter,
 } from "../index.ts";
@@ -37,7 +36,7 @@ const INVALID_CONTRACT_CASES: readonly {
         path: "/bad-cli",
         summary: "Bad",
         description: "Owner only exposed to AI CLI",
-        tags: ["auth"],
+        tags: ["pairing"],
         access: { auth: "bearer", allowedIdentities: ["owner"] },
         cli: { exposeToAiCli: true },
       }).output(z.strictObject({})),
@@ -118,7 +117,7 @@ const INVALID_CONTRACT_CASES: readonly {
         path: "/unthrottled-exchange",
         summary: "Unthrottled exchange",
         description: "Missing rateLimit on one_time_code endpoint",
-        tags: ["auth"],
+        tags: ["pairing"],
         access: { auth: "one_time_code" },
         cli: { exposeToAiCli: false },
       }).output(z.strictObject({})),
@@ -132,7 +131,7 @@ const INVALID_CONTRACT_CASES: readonly {
         path: "/exchange-one",
         summary: "Exchange one",
         description: "First exchange endpoint",
-        tags: ["auth"],
+        tags: ["pairing"],
         access: { auth: "one_time_code" },
         cli: { exposeToAiCli: false },
         rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
@@ -156,75 +155,51 @@ const INVALID_CONTRACT_CASES: readonly {
   },
 ];
 
-describe("Segment 1 contract structure and compatibility", () => {
-  it("keeps Segment 1 main contract at 5 procedures with rate-limited exchangeCode for #55/#56 compatibility", () => {
+describe("merged primary contract structure and metadata validation", () => {
+  it("merges pairing.* and devices.* into contract with pairing.exchange as the sole unauthenticated procedure", () => {
     const entries = listContractProcedures(contract);
     expect(entries.map((e) => e.keyPath)).toEqual([
       "agents.list",
       "agents.markRead",
-      "auth.createOneTimeCode",
-      "auth.exchangeCode",
-      "events.subscribe",
-    ]);
-    expect(validateContractMetadata(contract)).toEqual([]);
-    expect(contract.agents.list["~orpc"].meta.cli).toEqual({ exposeToAiCli: true });
-    expect(contract.agents.markRead["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
-    expect(contract.auth.createOneTimeCode["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
-    expect(contract.auth.exchangeCode["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
-    expect(contract.auth.exchangeCode["~orpc"].meta.rateLimit).toEqual(PAIRING_EXCHANGE_RATE_LIMIT);
-    expect(contract.events.subscribe["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
-    expect(ERROR_CODES).toHaveLength(8);
-  });
-});
-
-describe("Segment 2 sub-contract and metadata validation", () => {
-  it("exports Segment 2 sub-contract separately and validates full replacement of auth.* with pairing.*", () => {
-    expect(listContractProcedures(segment2Contract).map((e) => e.keyPath)).toEqual([
       "devices.list",
       "devices.revoke",
+      "events.subscribe",
       "pairing.create",
       "pairing.exchange",
     ]);
-    expect(SEGMENT2_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
-    expect(validateContractMetadata(segment2Contract)).toEqual([]);
-    expect(segment2Contract.pairing.create["~orpc"].meta).toEqual({
+    expect(CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
+    expect(validateContractMetadata(contract)).toEqual([]);
+    expect(contract.agents.list["~orpc"].meta.cli).toEqual({ exposeToAiCli: true });
+    expect(contract.agents.markRead["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.events.subscribe["~orpc"].meta.cli).toEqual({ exposeToAiCli: false });
+    expect(contract.pairing.create["~orpc"].meta).toEqual({
       access: { auth: "bearer", allowedIdentities: ["owner"] },
       cli: { exposeToAiCli: false },
     });
-    expect(segment2Contract.pairing.exchange["~orpc"].meta).toEqual({
+    expect(contract.pairing.exchange["~orpc"].meta).toEqual({
       access: { auth: "one_time_code" },
       cli: { exposeToAiCli: false },
       rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
     });
-    expect(segment2Contract.devices.list["~orpc"].meta).toEqual({
+    expect(contract.devices.list["~orpc"].meta).toEqual({
       access: { auth: "bearer", allowedIdentities: ["owner"] },
       cli: { exposeToAiCli: false },
     });
-    expect(segment2Contract.devices.revoke["~orpc"].meta).toEqual({
+    expect(contract.devices.revoke["~orpc"].meta).toEqual({
       access: { auth: "bearer", allowedIdentities: ["owner"] },
       cli: { exposeToAiCli: false },
     });
-
-    const targetSegment2Router = {
-      agents: contract.agents,
-      events: contract.events,
-      ...segment2Contract,
-    };
-    expect(validateContractMetadata(targetSegment2Router)).toEqual([]);
-    const unauthenticatedPaths = listContractProcedures(targetSegment2Router)
+    const unauthenticatedPaths = entries
       .filter((entry) => {
         const meta = z.object({ access: ProcedureAccessSchema }).parse(entry.procedure["~orpc"].meta);
         return meta.access.auth !== "bearer";
       })
       .map((entry) => entry.keyPath);
     expect(unauthenticatedPaths).toEqual([...UNAUTHENTICATED_SURFACE_POLICY.exchangeProcedures]);
+    expect(ERROR_CODES).toHaveLength(8);
   });
 
   it("blocks duplicate unauthenticated exchange endpoints, unthrottled one_time_code, and invalid metadata", () => {
-    const naiveMergedRouter = { ...contract, ...segment2Contract };
-    expect(
-      validateContractMetadata(naiveMergedRouter).some((v) => v.message.includes("at most one")),
-    ).toBe(true);
     for (const entry of INVALID_CONTRACT_CASES) {
       const violations = validateContractMetadata(entry.router);
       expect(violations.some((v) => v.message.includes(entry.expected))).toBe(true);
@@ -244,18 +219,20 @@ describe("cli metadata exposeToOwnerCli validation", () => {
 
   it("rejects exposeToOwnerCli on one_time_code, standalone_agent, and owner-only with exposeToAiCli", () => {
     const oneTimeOwnerCli = {
-      exchange: defineProcedure({
-        method: "POST",
-        path: "/exchange",
-        summary: "Exchange",
-        description: "One-time code mistakenly exposed to owner CLI",
-        tags: ["pairing"],
-        access: { auth: "one_time_code" },
-        cli: { exposeToAiCli: false, exposeToOwnerCli: true },
-        rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
-      })
-        .errors(RATE_LIMITED_ERROR)
-        .output(z.strictObject({})),
+      pairing: {
+        exchange: defineProcedure({
+          method: "POST",
+          path: "/pairing/exchange",
+          summary: "Exchange",
+          description: "One-time code mistakenly exposed to owner CLI",
+          tags: ["pairing"],
+          access: { auth: "one_time_code" },
+          cli: { exposeToAiCli: false, exposeToOwnerCli: true },
+          rateLimit: PAIRING_EXCHANGE_RATE_LIMIT,
+        })
+          .errors(RATE_LIMITED_ERROR)
+          .output(z.strictObject({})),
+      },
     };
     const standaloneWithOwnerCli = {
       action: defineProcedure({

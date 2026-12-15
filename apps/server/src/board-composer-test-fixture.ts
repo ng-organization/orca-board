@@ -1,13 +1,17 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
+import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { colorDistance, decodePng } from "./board-live-terminal-pixels-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -121,20 +125,11 @@ function readCallLog(callLog: string): readonly z.infer<typeof HcCallSchema>[] {
   return readFileSync(callLog, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => parseJson(line, HcCallSchema));
 }
 
-async function loginCode(server: RunningServer): Promise<string> {
-  const res = await fetch(`${server.baseUrl}/api/auth/one-time-code`, {
-    method: "POST",
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
-  });
-  if (res.status !== 200) throw new Error(`one-time code request failed with ${String(res.status)}`);
-  return parseJson(await res.text(), z.object({ code: z.string() })).code;
-}
-
 async function openConversation(browser: Browser, server: RunningServer, options: ComposerBoardOptions, locale: ComposerLocale): Promise<Page> {
   const context = await browser.newContext({ viewport: { ...options.viewport }, locale });
   const page = await context.newPage();
   page.setDefaultTimeout(5_000);
-  await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await loginCode(server))}`);
+  await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
   await page.getByTestId("project-list").getByTestId(`agent-open-${COMPOSER_TERMINAL_ID}`).click();
   await page.getByText("COMPOSER_401_AI_LINE").waitFor({ state: "visible" });
   await page.getByTestId("composer-textarea").waitFor({ state: "visible" });

@@ -32,9 +32,11 @@ describe("OpenAPI generation from contract", () => {
     expect(Object.keys(paths).sort()).toEqual([
       "/agents",
       "/agents/{agentId}/read",
-      "/auth/exchange",
-      "/auth/one-time-code",
+      "/devices",
+      "/devices/{deviceId}",
       "/events",
+      "/pairing",
+      "/pairing/exchange",
     ]);
   });
 
@@ -58,13 +60,19 @@ describe("OpenAPI generation from contract", () => {
     expect(paths["/agents"]?.["get"]?.["x-orca-cli"]).toEqual({
       exposeToAiCli: true,
     });
-    expect(paths["/auth/one-time-code"]?.["post"]?.security).toEqual([
+    expect(paths["/pairing"]?.["post"]?.security).toEqual([
       { bearerAuth: [] },
     ]);
-    expect(paths["/auth/one-time-code"]?.["post"]?.["x-orca-cli"]).toEqual({
+    expect(paths["/pairing"]?.["post"]?.["x-orca-cli"]).toEqual({
       exposeToAiCli: false,
     });
-    expect(paths["/auth/exchange"]?.["post"]?.security).toEqual([]);
+    expect(paths["/pairing/exchange"]?.["post"]?.security).toEqual([]);
+    expect(paths["/devices"]?.["get"]?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
+    expect(paths["/devices/{deviceId}"]?.["delete"]?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
     expect(paths["/events"]?.["get"]?.["x-orca-cli"]).toEqual({
       exposeToAiCli: false,
     });
@@ -114,7 +122,7 @@ describe("checkOpenApi unit enforcement", () => {
       readSpecText: () => Promise.resolve(expected),
     });
     expect(ok.ok).toBe(true);
-    expect(ok.procedureCount).toBe(5);
+    expect(ok.procedureCount).toBe(7);
     expect(ok.contractVersion).toBe(CONTRACT_VERSION);
   });
 });

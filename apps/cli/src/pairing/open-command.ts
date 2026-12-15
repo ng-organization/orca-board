@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import {
-  CreateOneTimeCodeOutputSchema,
   CreatePairingOutputSchema,
   type AnyContractRouter,
   type BearerToken,
@@ -142,20 +141,12 @@ export async function executeOpenCommand(
     ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
     ...(options.translator !== undefined ? { translator: options.translator } : {}),
   };
-  const rpcResult =
-    "pairing" in options.router
-      ? await callParsedContractProcedure(
-          rpcOptions,
-          ["pairing", "create"],
-          {},
-          CreatePairingOutputSchema,
-        )
-      : await callParsedContractProcedure(
-          rpcOptions,
-          ["auth", "createOneTimeCode"],
-          undefined,
-          CreateOneTimeCodeOutputSchema,
-        );
+  const rpcResult = await callParsedContractProcedure(
+    rpcOptions,
+    ["pairing", "create"],
+    {},
+    CreatePairingOutputSchema,
+  );
   if (!rpcResult.ok) {
     return rpcResult;
   }

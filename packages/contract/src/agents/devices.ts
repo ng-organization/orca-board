@@ -5,6 +5,7 @@ import {
   DeviceNameSchema,
   IsoTimestampSchema,
   OneTimeCodeSchema,
+  PairingShortCodeInputSchema,
   PairingShortCodeSchema,
 } from "../shared/identifiers.ts";
 import { OwnerIdentitySchema } from "../shared/identity.ts";
@@ -48,10 +49,9 @@ export const PublicBoardShellAssetSchema = z.enum(PUBLIC_BOARD_SHELL_ASSETS);
 export type PublicBoardShellAsset = z.infer<typeof PublicBoardShellAssetSchema>;
 
 /**
- * Exhaustive list of Segment 2 API procedures that do not require a bearer
- * credential (ADR 0014): `pairing.exchange` is the sole unauthenticated API
- * endpoint (shared by `orca pair`, `orca open`, and the board once #68 merges
- * `segment2Contract` into `contract` and retires Segment 1 `auth.*`).
+ * Exhaustive list of API procedures that do not require a bearer credential
+ * (ADR 0014): `pairing.exchange` is the sole unauthenticated API endpoint
+ * (shared by `orca pair`, `orca open`, and the board).
  */
 export const UNAUTHENTICATED_API_PROCEDURES = ["pairing.exchange"] as const;
 
@@ -110,7 +110,7 @@ export type ExchangePairingByCodeInput = z.infer<
 
 export const ExchangePairingByShortCodeInputSchema = z.strictObject({
   kind: z.literal("short_code"),
-  shortCode: PairingShortCodeSchema,
+  shortCode: PairingShortCodeInputSchema,
   deviceName: DeviceNameSchema.optional(),
 });
 export type ExchangePairingByShortCodeInput = z.infer<
