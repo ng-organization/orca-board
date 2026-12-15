@@ -207,13 +207,11 @@ function usePinnedDefaultNavigation(state: ReturnType<typeof useBoardRuntimeStat
     onSelectAgent: autoOpenNav.selectAgent,
     onSelectTerminal: autoOpenNav.selectTerminal,
   });
-  const nav = createSelectionHandlers({
+  return createSelectionHandlers({
     markRead: state.markRead,
     setSelection: state.setSelection,
     onManualNavigate: autoOpen.markManualNavigation,
   });
-  const handleUnauthorized = (): void => { autoOpen.resetAutoOpen(); state.handleUnauthorized(); };
-  return { nav, handleUnauthorized };
 }
 
 function formatBoardDocumentTitle(locale: Locale, waitingCount: number): string {
@@ -225,7 +223,7 @@ function formatBoardDocumentTitle(locale: Locale, waitingCount: number): string 
 
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
-  const { nav, handleUnauthorized } = usePinnedDefaultNavigation(state);
+  const nav = usePinnedDefaultNavigation(state);
   const waitingTitleCount = state.token !== null ? state.snapshot.waitingAgentCount : 0;
   useLayoutEffect(() => {
     if (typeof document === "undefined") return;
@@ -274,7 +272,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)}
           onTogglePin={state.pinTerminal}
           onSelectTerminal={nav.selectTerminal} onClearSelection={nav.clearSelection}
-          onUnauthorized={handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
+          onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
         />
       </main>
     </div>

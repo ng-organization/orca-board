@@ -135,7 +135,7 @@
   z-index: 2;
 }
 
-.board-sidebar .agent-row-container:has(.agent-rename-button) .terminal-pin-button {
+.board-sidebar .agent-row-container:is(:hover, :focus-within):has(.agent-rename-button) .terminal-pin-button {
   right: calc(
     var(--space-md) + var(--size-status-dot-slot) + var(--space-xs) +
       var(--size-status-dot-slot) + var(--space-xs)
@@ -143,20 +143,32 @@
 }
 
 .board-sidebar .agent-row-container:hover .terminal-pin-button,
+.board-sidebar li:focus-within > .agent-row-container .terminal-pin-button,
 .board-sidebar .agent-row-container:focus-within .terminal-pin-button,
 .board-sidebar .terminal-pin-button--pinned {
   opacity: 1;
   pointer-events: auto;
 }
 
-.board-sidebar .agent-row-container--pinned .agent-name-content,
-.board-sidebar .agent-row-container--pinned .plain-terminal-content {
-  padding-right: var(--space-xl);
+.board-sidebar .agent-row-container--pinned .agent-cell--status {
+  margin-left: calc(var(--space-xl) + var(--space-xs));
+}
+
+.board-sidebar .agent-row-container--pinned .agent-row--editing .agent-cell--status {
+  margin-left: 0;
 }
 
 @media (hover: none), (pointer: coarse) {
   .board-sidebar .terminal-pin-button {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  .board-sidebar .agent-cell--status {
+    margin-left: calc(var(--space-xl) + var(--space-xs));
+  }
+
+  .board-sidebar .agent-row--editing .agent-cell--status {
+    margin-left: 0;
   }
 }
