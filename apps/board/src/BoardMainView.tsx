@@ -3,11 +3,10 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import type { BoardApiClientBundle, BoardApiErrorCode } from "./shared/api-client.ts";
+import type { BoardApiClientBundle } from "./shared/api-client.ts";
 import type { BoardStoreSnapshot } from "./agents/board-store.ts";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
 import type { TerminalScreenStreamAdapter } from "./terminals/terminal-screen-stream.ts";
-import { formatBoardApiError } from "./agents/labels.ts";
 import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
 import type { QuestionsController } from "./questions/use-questions.ts";
@@ -26,30 +25,6 @@ import { PlainTerminalDetailView } from "./terminals/TerminalScreenView.tsx";
 export type BoardSelection =
   | { readonly kind: "agent"; readonly agentId: AgentId }
   | { readonly kind: "terminal"; readonly terminalId: TerminalId };
-
-export interface BoardAlertsProps {
-  readonly locale: Locale; readonly versionMismatch: boolean;
-  readonly activeError: BoardApiErrorCode | null; readonly onDismissError: () => void;
-}
-
-export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
-  if (props.versionMismatch) {
-    return (
-      <div className="alert-banner alert-banner--warning" role="alert">
-        <span className="alert-banner-message">{t(props.locale, "board.version_mismatch_banner")}</span>
-      </div>
-    );
-  }
-  if (props.activeError === null) return null;
-  return (
-    <div className="alert-banner alert-banner--error" role="alert" data-testid="error-banner">
-      <span className="alert-banner-message">{formatBoardApiError(props.locale, props.activeError)}</span>
-      <button type="button" className="alert-dismiss-button" onClick={props.onDismissError}>
-        {t(props.locale, "board.error_banner_dismiss")}
-      </button>
-    </div>
-  );
-}
 
 function StateCard(props: {
   readonly testId: string; readonly title?: LocalizedText; readonly body: LocalizedText;

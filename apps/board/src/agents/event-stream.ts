@@ -13,7 +13,7 @@ import {
   createAbortableStreamHandle,
   waitForReconnectDelay,
 } from "../shared/reconnect-stream.ts";
-import type { BoardStore } from "./board-store.ts";
+import { resolveDisconnectedState, type BoardStore } from "./board-store.ts";
 
 export interface EventStreamAdapter {
   subscribeEvents(
@@ -159,6 +159,11 @@ async function runSingleAttempt(
   }
 }
 
+function markDisconnectedState(store: BoardStore, currentNow: number): void {
+  const sinceMs = store.getSnapshot().disconnectedSinceMs ?? currentNow;
+  store.setConnectionState(resolveDisconnectedState(sinceMs, currentNow), currentNow);
+}
+
 export function startBoardEventStream(options: BoardEventStreamOptions): {
   readonly stop: () => void;
   readonly done: Promise<void>;
@@ -173,15 +178,16 @@ export function startBoardEventStream(options: BoardEventStreamOptions): {
     let attempt = 0;
     let consecutiveResyncs = 0;
     while (!isSignalAborted(controller.signal)) {
-      options.store.setConnectionState(
-        attempt === 0 ? "connecting" : "reconnecting",
-        now(),
-      );
+      if (attempt === 0) {
+        options.store.setConnectionState("connecting", now());
+      } else {
+        markDisconnectedState(options.store, now());
+      }
       const outcome = await runSingleAttempt(options, controller.signal, now);
       if (outcome.action === "stop") {
         return;
       }
-      options.store.setConnectionState("reconnecting", now());
+      markDisconnectedState(options.store, now());
       if (outcome.immediate) {
         consecutiveResyncs += 1;
         attempt = consecutiveResyncs;

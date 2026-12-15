@@ -11,6 +11,7 @@ import {
   type TerminalId,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode } from "../shared/api-client.ts";
+import { MS_PER_MINUTE } from "../shared/duration.ts";
 import {
   computeServerOffset,
   durableEventAffectsQuestions,
@@ -26,6 +27,23 @@ export type BoardConnectionState =
   | "connected"
   | "reconnecting"
   | "offline";
+
+export const OFFLINE_STATE_THRESHOLD_MS = MS_PER_MINUTE;
+
+export function resolveDisconnectedState(
+  disconnectedSinceMs: number | null,
+  localNowMs: number,
+  browserOnline: boolean = typeof navigator === "undefined" || navigator.onLine,
+): "reconnecting" | "offline" {
+  if (!browserOnline) return "offline";
+  if (
+    disconnectedSinceMs !== null &&
+    localNowMs - disconnectedSinceMs >= OFFLINE_STATE_THRESHOLD_MS
+  ) {
+    return "offline";
+  }
+  return "reconnecting";
+}
 
 export type BoardEventApplyStatus = "applied" | "ignored" | "resync_required";
 
@@ -229,8 +247,11 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
 
   setConnectionState(state: BoardConnectionState, localNowMs: number = Date.now()): void {
     const becameConnected = state === "connected" && this.snapshot.connectionState !== "connected";
+    const isInitialConnecting = state === "connecting" && this.snapshot.disconnectedSinceMs === null;
     const disconnectedSinceMs =
-      state === "connected" || state === "idle" ? null : (this.snapshot.disconnectedSinceMs ?? localNowMs);
+      state === "connected" || state === "idle" || isInitialConnecting
+        ? null
+        : (this.snapshot.disconnectedSinceMs ?? localNowMs);
     if (
       this.snapshot.connectionState === state &&
       this.snapshot.disconnectedSinceMs === disconnectedSinceMs &&

@@ -1,48 +1,22 @@
 import {
-  AgentSummarySchema,
-  BoardEventSchema,
-  ProjectGroupSchema,
-  Segment3BoardEventSchema,
-  type AgentSummary,
-  type BoardEvent,
-  type ProjectGroup,
+  AgentSummarySchema, BoardEventSchema, ProjectGroupSchema, Segment3BoardEventSchema,
+  type AgentSummary, type BoardEvent, type ProjectGroup,
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
-import { createBoardStore } from "./board-store.ts";
+import { OFFLINE_STATE_THRESHOLD_MS, createBoardStore, resolveDisconnectedState } from "./board-store.ts";
 
 function makeAgent(overrides: Record<string, unknown>): AgentSummary {
   return AgentSummarySchema.parse({
-    id: "m1:t1",
-    terminalId: "m1:t1",
-    machineCode: "m1",
-    machineLabel: null,
-    projectId: "repo:1111111111111111",
-    name: "agent-1",
-    parentTerminalId: null,
-    roleLabel: null,
-    groupLabel: null,
-    provider: "claude_code",
-    status: "working",
-    waitingKind: null,
-    statusSince: "2026-12-06T10:00:00.000Z",
-    activity: "Running tests",
-    turnSeq: 1,
+    id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+    projectId: "repo:1111111111111111", name: "agent-1", parentTerminalId: null,
+    roleLabel: null, groupLabel: null, provider: "claude_code", status: "working",
+    waitingKind: null, statusSince: "2026-12-06T10:00:00.000Z", activity: "Running tests", turnSeq: 1,
     ...overrides,
   });
 }
 
-function makeProjectGroup(
-  id: `repo:${string}`,
-  name: string,
-  agents: AgentSummary[],
-): ProjectGroup {
-  return ProjectGroupSchema.parse({
-    kind: "remote_repo",
-    id,
-    machineCode: null,
-    name,
-    agents,
-  });
+function makeProjectGroup(id: `repo:${string}`, name: string, agents: AgentSummary[]): ProjectGroup {
+  return ProjectGroupSchema.parse({ kind: "remote_repo", id, machineCode: null, name, agents });
 }
 
 function createMixedSnapshot(): BoardEvent {
@@ -300,4 +274,28 @@ it("handles plain terminal upserts/removals and ephemeral conversation_updated h
     ),
   ).toBe("applied");
   expect(store.getSnapshot().totalTerminalCount).toBe(1);
+});
+
+it("tracks disconnectedSinceMs across reconnecting/offline transitions and clears on connected or clearAll", () => {
+  const store = createBoardStore();
+  store.setConnectionState("connecting", 1_000);
+  expect(store.getSnapshot().disconnectedSinceMs).toBeNull();
+
+  store.setConnectionState("connected", 1_050);
+  expect(store.getSnapshot().disconnectedSinceMs).toBeNull();
+
+  store.setConnectionState("reconnecting", 5_000);
+  expect(store.getSnapshot().connectionState).toBe("reconnecting");
+  expect(store.getSnapshot().disconnectedSinceMs).toBe(5_000);
+  expect(resolveDisconnectedState(5_000, 5_500, true)).toBe("reconnecting");
+  expect(resolveDisconnectedState(5_000, 5_500, false)).toBe("offline");
+  expect(resolveDisconnectedState(5_000, 5_000 + OFFLINE_STATE_THRESHOLD_MS, true)).toBe("offline");
+
+  store.setConnectionState("offline", 5_000 + OFFLINE_STATE_THRESHOLD_MS);
+  expect(store.getSnapshot().connectionState).toBe("offline");
+  expect(store.getSnapshot().disconnectedSinceMs).toBe(5_000);
+
+  store.setConnectionState("connected", 90_000);
+  expect(store.getSnapshot().connectionState).toBe("connected");
+  expect(store.getSnapshot().disconnectedSinceMs).toBeNull();
 });
