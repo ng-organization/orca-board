@@ -12,6 +12,8 @@ import type { OwnerSendClient } from "./conversation/composer/owner-send-client.
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
 import type { QuestionsController } from "./questions/use-questions.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
+import { PinnedSection } from "./conversation/pin/PinnedSection.tsx";
+import { collectPinnedItems, type PinnedBoardItem } from "./conversation/pin/pinned-items.ts";
 import { ProjectSection } from "./agents/ProjectSection.tsx";
 import {
   SidebarTabsPanel, isIssueTargetInScope, resolveEffectiveProjectId, type SidebarTabId,
@@ -26,10 +28,8 @@ export type BoardSelection =
   | { readonly kind: "terminal"; readonly terminalId: TerminalId };
 
 export interface BoardAlertsProps {
-  readonly locale: Locale;
-  readonly versionMismatch: boolean;
-  readonly activeError: BoardApiErrorCode | null;
-  readonly onDismissError: () => void;
+  readonly locale: Locale; readonly versionMismatch: boolean;
+  readonly activeError: BoardApiErrorCode | null; readonly onDismissError: () => void;
 }
 
 export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
@@ -75,22 +75,19 @@ function findTerminalInProjects(projects: readonly ProjectGroup[], terminalId: T
 }
 
 export interface BoardMainViewProps {
-  readonly locale: Locale; readonly apiBundle: BoardApiClientBundle;
-  readonly ownerSendClient: OwnerSendClient;
+  readonly locale: Locale; readonly apiBundle: BoardApiClientBundle; readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
   readonly isExchanging: boolean; readonly isAuthenticated: boolean;
   readonly versionMismatch: boolean; readonly isWideViewport: boolean;
   readonly sidebarHeader: ReactElement | null; readonly alertsNode?: ReactElement | null;
-  readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number;
-  readonly selection: BoardSelection | null;
-  readonly onSelectAgent: (agent: AgentSummary) => void;
-  readonly onSelectAgentId?: (agentId: AgentId) => void;
+  readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number; readonly selection: BoardSelection | null;
+  readonly onSelectAgent: (agent: AgentSummary) => void; readonly onSelectAgentId?: (agentId: AgentId) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
-  readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
-  readonly onClearSelection: () => void;
+  readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
+  readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void; readonly onClearSelection: () => void;
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
@@ -102,8 +99,7 @@ function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet
 
 function addIdToSet(prev: ReadonlySet<string>, id: string): ReadonlySet<string> {
   if (prev.has(id)) return prev;
-  const next = new Set(prev); next.add(id);
-  return next;
+  const next = new Set(prev); next.add(id); return next;
 }
 
 function selectionKeyOf(selection: BoardSelection | null): string | null {
@@ -112,7 +108,8 @@ function selectionKeyOf(selection: BoardSelection | null): string | null {
 }
 
 interface BoardProjectListProps extends BoardMainViewProps {
-  readonly isSidebar: boolean; readonly sections: readonly ProjectTreeSection[];
+  readonly isSidebar: boolean; readonly pinnedItems: readonly PinnedBoardItem[];
+  readonly sections: readonly ProjectTreeSection[];
   readonly expandedProjectIds: ReadonlySet<string>; readonly expandedToggleIds: ReadonlySet<string>;
   readonly onToggleProject: (projectId: ProjectId) => void; readonly onTogglePlainGroup: (toggleId: string) => void;
 }
@@ -120,8 +117,16 @@ interface BoardProjectListProps extends BoardMainViewProps {
 function BoardProjectList(props: BoardProjectListProps): ReactElement {
   const selectedAgentId = props.selection?.kind === "agent" ? props.selection.agentId : null;
   const selectedTerminalId = props.selection?.kind === "terminal" ? props.selection.terminalId : null;
+  const pinOpts = props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {};
+  const renameOpts = props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {};
   return (
     <div className="project-grid" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
+      <PinnedSection
+        locale={props.locale} items={props.pinnedItems} isSidebar={props.isSidebar}
+        referenceNowMs={props.referenceNowMs} selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
+        onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
+        onSelectTerminal={props.onSelectTerminal} {...pinOpts}
+      />
       {props.sections.map((section) => (
         <ProjectSection
           key={section.project.id} locale={props.locale} section={section} isSidebar={props.isSidebar}
@@ -130,8 +135,7 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
           selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
           onToggleProject={props.onToggleProject} onTogglePlainGroup={props.onTogglePlainGroup}
           onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
-          {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
-          onSelectTerminal={props.onSelectTerminal}
+          onSelectTerminal={props.onSelectTerminal} {...renameOpts} {...pinOpts}
         />
       ))}
     </div>
@@ -256,6 +260,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const sidebarRef = useRef<HTMLElement>(null);
   const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef);
   const sections = useMemo(() => buildTerminalTree(props.snapshot.projects), [props.snapshot.projects]);
+  const pinnedItems = useMemo(() => collectPinnedItems(props.snapshot.projects), [props.snapshot.projects]);
   const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection);
   const togglePlainGroup = useCallback((id: string): void => { setExpandedToggleIds((p) => toggleIdInSet(p, id)); }, []);
 
@@ -274,7 +279,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     if (agent !== null) handleSelectAgent(agent); else props.onSelectAgentId?.(agentId);
   };
   const listProps = {
-    ...props, sections, expandedProjectIds, expandedToggleIds,
+    ...props, pinnedItems, sections, expandedProjectIds, expandedToggleIds,
     onToggleProject: toggleProject, onTogglePlainGroup: togglePlainGroup,
     onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
   };

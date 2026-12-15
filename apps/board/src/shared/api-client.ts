@@ -20,6 +20,7 @@ import {
   contract,
   defineProcedure,
   issuesContract,
+  pinTerminalProcedure,
   renameAgentProcedure,
   segment3Contract,
   segment5Contract,
@@ -64,7 +65,10 @@ export const boardClientContract = {
     listFiles: agentFilesContract.agents.listFiles,
   },
   conversations: segment3Contract.conversations,
-  terminals: segment3Contract.terminals,
+  terminals: {
+    ...segment3Contract.terminals,
+    pin: pinTerminalProcedure,
+  },
   questions: {
     list: segment5Contract.questions.list,
     answer: segment5Contract.questions.answer,

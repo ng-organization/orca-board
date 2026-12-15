@@ -1,4 +1,4 @@
-import type { AgentId, AgentSummary } from "@orca-board/contract";
+import type { AgentId, AgentSummary, TerminalId } from "@orca-board/contract";
 import { QueryClient, useMutation } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
@@ -253,6 +253,21 @@ export function useRenameAgentAction(
       .catch((err: unknown) => {
         handleBoardActionError(params, err);
       });
+  };
+}
+
+export function usePinTerminalAction(
+  params: UseBoardActionsParams,
+): (terminalId: TerminalId, pinned: boolean) => void {
+  const { mutateAsync } = useMutation(
+    params.session.apiBundle.orpc.terminals.pin.mutationOptions(),
+  );
+
+  return (terminalId: TerminalId, pinned: boolean): void => {
+    params.onError(null);
+    void mutateAsync({ terminalId, pinned }).catch((err: unknown) => {
+      handleBoardActionError(params, err);
+    });
   };
 }
 

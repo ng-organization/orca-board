@@ -120,6 +120,7 @@ function ConversationTreeRow(props: {
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
+  readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
 }): ReactElement {
   const { agent, row } = props;
   return (
@@ -138,6 +139,7 @@ function ConversationTreeRow(props: {
       onSelectAgent={props.onSelectAgent}
       onMarkReadAgent={props.onMarkReadAgent}
       {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
+      {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
     />
   );
 }
@@ -155,6 +157,7 @@ export function TreeRowItem(props: {
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
+  readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
   readonly onTogglePlainGroup: (toggleId: string) => void;
 }): ReactElement {
@@ -190,6 +193,7 @@ export function TreeRowItem(props: {
       selected={props.selectedTerminalId === row.node.item.terminal.id}
       tabIndex={props.tabIndex} onFocusRow={props.onFocusRow}
       onKeyDownRow={props.onKeyDownRow} onSelect={props.onSelectTerminal}
+      {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
     />
   );
 }

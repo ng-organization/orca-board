@@ -15,6 +15,7 @@ import {
   resolveAgentDotKind,
   type TreeGuide,
 } from "../../terminals/TerminalTreeParts.tsx";
+import { PinToggleButton } from "../pin/PinToggleButton.tsx";
 
 export interface AgentRowRenameState {
   readonly editing: boolean;
@@ -174,39 +175,68 @@ function AgentRenameEditor(props: {
   );
 }
 
-/** The inside of a conversation row: its cells as a button, or the name editor in their place. */
-export function RenamableAgentRowBody(props: {
+function AgentRowTrailingActions(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly displayName: string;
   readonly isSidebar: boolean;
-  readonly guides: readonly TreeGuide[];
-  readonly rowTitle: LocalizedText | undefined;
-  readonly openAriaLabel: LocalizedText;
+  readonly isEditing: boolean;
+  readonly isPinned: boolean;
+  readonly pinnedSectionItem: boolean;
   readonly dotKind: ReturnType<typeof resolveAgentDotKind>;
-  readonly canRename: boolean;
-  readonly rename: AgentRowRenameState;
-  readonly onFocusRow: (() => void) | undefined;
-  readonly onSelectAgent: (agent: AgentSummary) => void;
-  readonly onMarkReadAgent: (agent: AgentSummary) => void;
-  readonly cells: ReactElement;
+  readonly onMarkRead: (element: HTMLElement) => void;
+  readonly onTogglePin: ((terminalId: AgentSummary["terminalId"], nextPinned: boolean) => void) | undefined;
 }): ReactElement {
-  const { locale, agent, displayName, isSidebar, dotKind, rename } = props;
-  const showWaitingStripe = !isSidebar && agent.status === "waiting";
+  return (
+    <>
+      {!props.isEditing && props.onTogglePin !== undefined ? (
+        <PinToggleButton
+          locale={props.locale} terminalId={props.agent.terminalId} displayName={props.displayName}
+          isPinned={props.isPinned} focusable={props.pinnedSectionItem}
+          testIdPrefix={props.pinnedSectionItem ? "pinned-terminal-pin" : "terminal-pin"}
+          onTogglePin={props.onTogglePin}
+        />
+      ) : null}
+      {props.isSidebar && props.dotKind === "unseen" ? (
+        <SidebarStatusDot
+          locale={props.locale} kind="unseen" name={props.displayName}
+          onMarkRead={(e) => { e.stopPropagation(); props.onMarkRead(e.currentTarget); }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+interface RenamableAgentRowBodyProps {
+  readonly locale: Locale; readonly agent: AgentSummary; readonly displayName: string;
+  readonly isSidebar: boolean; readonly pinnedSectionItem?: boolean; readonly guides: readonly TreeGuide[];
+  readonly rowTitle: LocalizedText | undefined; readonly openAriaLabel: LocalizedText;
+  readonly dotKind: ReturnType<typeof resolveAgentDotKind>; readonly canRename: boolean;
+  readonly rename: AgentRowRenameState; readonly onFocusRow: (() => void) | undefined;
+  readonly onSelectAgent: (agent: AgentSummary) => void; readonly onMarkReadAgent: (agent: AgentSummary) => void;
+  readonly onTogglePin?: (terminalId: AgentSummary["terminalId"], nextPinned: boolean) => void;
+  readonly cells: ReactElement;
+}
+
+/** The inside of a conversation row: its cells as a button, or the name editor in their place. */
+export function RenamableAgentRowBody(props: RenamableAgentRowBodyProps): ReactElement {
+  const { locale, agent, displayName, isSidebar, pinnedSectionItem = false, dotKind, rename } = props;
+  const isPinned = agent.pinnedAt !== undefined;
+  const isEditing = isSidebar && rename.editing;
+  const openTestId = pinnedSectionItem ? `pinned-agent-open-${agent.id}` : `agent-open-${agent.id}`;
+  const stripeTestId = pinnedSectionItem ? `pinned-agent-waiting-mark-${agent.id}` : `agent-waiting-mark-${agent.id}`;
   const focusAndRun = (element: HTMLElement, action: () => void): void => {
-    props.onFocusRow?.();
-    focusEnclosingTreeItem(element);
-    action();
+    props.onFocusRow?.(); if (!pinnedSectionItem) focusEnclosingTreeItem(element); action();
   };
   return (
-    <div className="agent-row-container" title={isSidebar ? props.rowTitle : undefined}>
-      {showWaitingStripe ? (
-        <span className="agent-waiting-mark agent-waiting-mark--stripe" data-testid={`agent-waiting-mark-${agent.id}`} aria-hidden="true" />
+    <div className={`agent-row-container${isPinned ? " agent-row-container--pinned" : ""}`} title={isSidebar ? props.rowTitle : undefined}>
+      {!isSidebar && agent.status === "waiting" ? (
+        <span className="agent-waiting-mark agent-waiting-mark--stripe" data-testid={stripeTestId} aria-hidden="true" />
       ) : null}
-      {isSidebar && !rename.editing && props.canRename ? (
+      {isSidebar && !isEditing && props.canRename ? (
         <AgentRenameButton locale={locale} agent={agent} displayName={displayName} onStartRename={rename.start} />
       ) : null}
-      {isSidebar && rename.editing ? (
+      {isEditing ? (
         <AgentRenameEditor
           locale={locale} agent={agent} displayName={displayName} guides={props.guides} dotKind={dotKind}
           draft={rename.draft} saving={rename.saving}
@@ -214,20 +244,19 @@ export function RenamableAgentRowBody(props: {
         />
       ) : (
         <button
-          type="button" tabIndex={-1} className="agent-row agent-row--actionable"
-          data-testid={`agent-open-${agent.id}`} title={props.rowTitle}
-          aria-label={props.openAriaLabel}
+          type="button" tabIndex={pinnedSectionItem ? 0 : -1} className="agent-row agent-row--actionable"
+          data-testid={openTestId} title={props.rowTitle} aria-label={props.openAriaLabel}
           onClick={(e) => { focusAndRun(e.currentTarget, () => { props.onSelectAgent(agent); }); }}
         >
           {props.cells}
         </button>
       )}
-      {isSidebar && dotKind === "unseen" ? (
-        <SidebarStatusDot
-          locale={locale} kind="unseen" name={displayName}
-          onMarkRead={(e) => { e.stopPropagation(); focusAndRun(e.currentTarget, () => { props.onMarkReadAgent(agent); }); }}
-        />
-      ) : null}
+      <AgentRowTrailingActions
+        locale={locale} agent={agent} displayName={displayName} isSidebar={isSidebar}
+        isEditing={isEditing} isPinned={isPinned} pinnedSectionItem={pinnedSectionItem}
+        dotKind={dotKind} onTogglePin={props.onTogglePin}
+        onMarkRead={(el) => { focusAndRun(el, () => { props.onMarkReadAgent(agent); }); }}
+      />
     </div>
   );
 }

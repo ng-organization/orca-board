@@ -35,6 +35,8 @@
 .plain-terminal-row {
   appearance: none;
   width: 100%;
+  flex: 1 1 0;
+  min-width: 0;
   border: 0;
   background: transparent;
   padding: 0 var(--space-lg);
