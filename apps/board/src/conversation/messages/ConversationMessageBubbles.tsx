@@ -1,18 +1,24 @@
 import type {
   AgentId,
   AssistantReplyBlock,
+  ConversationCursor,
   ConversationSessionId,
   MessageDeliveryState,
   OutputRefId,
   OwnerMessageBlock,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import type { ReactElement } from "react";
-import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import { useMutation } from "@tanstack/react-query";
+import { useState, type ReactElement } from "react";
+import { formatBoardApiError, formatDeliveryStateLabel } from "../../agents/labels.ts";
+import { SafeMarkdown } from "../../shared/SafeMarkdown.tsx";
+import {
+  classifyApiError,
+  type BoardApiClientBundle,
+  type BoardApiErrorCode,
+} from "../../shared/api-client.ts";
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { TrackedOutboundMessage } from "../session/conversation-store.ts";
-import { formatDeliveryStateLabel } from "../../agents/labels.ts";
-import { TruncatedOutputLoader } from "./TruncatedOutputLoader.tsx";
 
 export interface BlockLoaderContext {
   readonly locale: Locale;
@@ -20,6 +26,84 @@ export interface BlockLoaderContext {
   readonly agentId: AgentId;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+}
+
+interface TruncatedOutputLoaderProps {
+  readonly locale: Locale;
+  readonly apiBundle: BoardApiClientBundle;
+  readonly agentId: AgentId;
+  readonly sessionId: ConversationSessionId;
+  readonly outputId: OutputRefId;
+  readonly testId?: string;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}
+
+interface LoadedOutputState {
+  readonly chunks: readonly string[];
+  readonly hasMore: boolean;
+  readonly nextCursor: ConversationCursor | null;
+  readonly errorCode: BoardApiErrorCode | null;
+}
+
+function useTruncatedOutputLoader(props: TruncatedOutputLoaderProps) {
+  const [state, setState] = useState<LoadedOutputState>({
+    chunks: [], hasMore: true, nextCursor: null, errorCode: null,
+  });
+  const loadMutation = useMutation({
+    mutationFn: (cursor: ConversationCursor | null) =>
+      props.apiBundle.client.conversations.getOutput({
+        agentId: props.agentId, outputId: props.outputId, sessionId: props.sessionId,
+        ...(cursor !== null ? { cursor } : {}),
+      }),
+    onSuccess: (res) => {
+      setState((prev) => ({
+        chunks: [...prev.chunks, res.content], hasMore: res.hasMore,
+        nextCursor: res.nextCursor, errorCode: null,
+      }));
+    },
+    onError: (err: unknown) => {
+      const code = classifyApiError(err);
+      if (code === "UNAUTHORIZED") props.onUnauthorized();
+      else if (code === "CONTRACT_VERSION_MISMATCH") props.onVersionMismatch();
+      else setState((prev) => ({ ...prev, errorCode: code }));
+    },
+  });
+  return { state, loadMutation };
+}
+
+export function TruncatedOutputLoader(props: TruncatedOutputLoaderProps): ReactElement {
+  const { state, loadMutation } = useTruncatedOutputLoader(props);
+  const loadedAny = state.chunks.length > 0;
+  const buttonLabel = loadMutation.isPending
+    ? t(props.locale, "conversation.loading_full_content")
+    : loadedAny
+      ? t(props.locale, "conversation.load_more_content")
+      : t(props.locale, "conversation.load_full_content");
+
+  return (
+    <div className="truncated-loader" data-testid={props.testId}>
+      {loadedAny ? (
+        <pre className="truncated-full-pre" data-testid="loaded-full-output">
+          {t(props.locale, "conversation.raw_text", { text: state.chunks.join("") })}
+        </pre>
+      ) : null}
+      {state.errorCode !== null ? (
+        <p className="inline-error-text" role="alert">
+          {formatBoardApiError(props.locale, state.errorCode)}
+        </p>
+      ) : null}
+      {state.hasMore ? (
+        <button
+          type="button" className="link-action-button" data-testid="load-full-output-button"
+          disabled={loadMutation.isPending}
+          onClick={() => { loadMutation.mutate(state.nextCursor); }}
+        >
+          {buttonLabel}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 export function OptionalTruncatedLoader(props: {
@@ -39,51 +123,6 @@ export function OptionalTruncatedLoader(props: {
       onUnauthorized={props.ctx.onUnauthorized}
       onVersionMismatch={props.ctx.onVersionMismatch}
     />
-  );
-}
-
-interface FormattedSegment {
-  readonly kind: "text" | "code";
-  readonly content: string;
-}
-
-function splitCodeFences(text: string): readonly FormattedSegment[] {
-  const segments: FormattedSegment[] = [];
-  const fenceRegex = /```[^\n]*\n([\s\S]*?)```/gu;
-  let lastIndex = 0;
-  for (const match of text.matchAll(fenceRegex)) {
-    const start = match.index;
-    if (start > lastIndex) {
-      segments.push({ kind: "text", content: text.slice(lastIndex, start) });
-    }
-    segments.push({ kind: "code", content: match[1] ?? "" });
-    lastIndex = start + match[0].length;
-  }
-  if (lastIndex < text.length || segments.length === 0) {
-    segments.push({ kind: "text", content: text.slice(lastIndex) });
-  }
-  return segments;
-}
-
-function RichMessageText(props: {
-  readonly locale: Locale;
-  readonly text: string;
-}): ReactElement {
-  const segments = splitCodeFences(props.text);
-  return (
-    <div className="message-text-content">
-      {segments.map((seg, idx) =>
-        seg.kind === "code" ? (
-          <pre key={`${String(idx)}-code`} className="message-code-block">
-            <code>{t(props.locale, "conversation.raw_text", { text: seg.content })}</code>
-          </pre>
-        ) : (
-          <p key={`${String(idx)}-text`} className="message-paragraph">
-            {t(props.locale, "conversation.raw_text", { text: seg.content })}
-          </p>
-        ),
-      )}
-    </div>
   );
 }
 
@@ -197,7 +236,11 @@ export function AssistantReplyView(
             <span className="truncated-pill">{t(locale, "conversation.truncated_badge")}</span>
           </div>
         ) : null}
-        <RichMessageText locale={locale} text={block.text} />
+        <SafeMarkdown
+          className="message-text-content"
+          codeBlockClassName="message-code-block"
+          content={t(locale, "conversation.raw_text", { text: block.text })}
+        />
         <OptionalTruncatedLoader ctx={props} sessionId={block.sessionId} truncated={block.truncated} outputId={block.outputId} />
       </div>
     </article>

@@ -7,7 +7,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useMemo, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import { computeLineDiff, type DiffLine } from "./line-diff.ts";
-import { TruncatedOutputLoader } from "./TruncatedOutputLoader.tsx";
+import { TruncatedOutputLoader } from "./ConversationMessageBubbles.tsx";
 
 export interface FileDiffViewProps {
   readonly locale: Locale;

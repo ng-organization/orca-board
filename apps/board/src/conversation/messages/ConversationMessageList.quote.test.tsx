@@ -36,7 +36,7 @@ it("标准1：AI 回复正文里选中文字出「引用」按钮，点了 onQuo
   expect(queryQuoteButton()).toBeNull();
 
   const node = findTextNode(reply, "line here.");
-  selectSubstring(node, "   line here.\n");
+  selectSubstring(node, "   line here.");
   fireMouseSelection(reply);
 
   pressQuoteButton(getQuoteButton());

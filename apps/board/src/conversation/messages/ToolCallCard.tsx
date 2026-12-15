@@ -5,7 +5,7 @@ import type { BoardApiClientBundle } from "../../shared/api-client.ts";
 import { formatByteSizeText, formatToolStatusLabel } from "../../agents/labels.ts";
 import { computeLineDiff } from "./line-diff.ts";
 import { FileDiffView } from "./FileDiffView.tsx";
-import { TruncatedOutputLoader } from "./TruncatedOutputLoader.tsx";
+import { TruncatedOutputLoader } from "./ConversationMessageBubbles.tsx";
 
 export interface ToolCallCardProps {
   readonly locale: Locale;
