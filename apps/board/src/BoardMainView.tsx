@@ -54,7 +54,8 @@ export interface BoardMainViewProps {
   readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
   readonly isExchanging: boolean; readonly isAuthenticated: boolean;
-  readonly pairingView: ReactElement;
+  readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
+  readonly onCloseDevices?: () => void;
   readonly versionMismatch: boolean; readonly isWideViewport: boolean;
   readonly sidebarHeader: ReactElement | null; readonly alertsNode?: ReactElement | null;
   readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number; readonly selection: BoardSelection | null;
@@ -149,10 +150,14 @@ function renderNonWorkspaceView(props: BoardMainViewProps): ReactElement | null 
   if (!props.isAuthenticated) {
     return props.pairingView;
   }
-  if (!props.snapshot.hasSnapshot && !props.versionMismatch) {
-    return <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />;
+  const activeDevicesView = props.devicesView ?? null;
+  if (activeDevicesView !== null && !props.isWideViewport) {
+    return <div className="board-narrow-home">{activeDevicesView}</div>;
   }
-  if (props.snapshot.projects.length === 0 && props.selection === null) {
+  if (!props.snapshot.hasSnapshot && !props.versionMismatch) {
+    return activeDevicesView ?? <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />;
+  }
+  if (props.snapshot.projects.length === 0 && props.selection === null && activeDevicesView === null) {
     return <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />;
   }
   return null;
@@ -187,7 +192,7 @@ function useSidebarTabsState(props: BoardMainViewProps) {
     rawSelectedIssue !== null && isIssueTargetInScope(props.snapshot.projects, selectedProjectId, rawSelectedIssue)
       ? rawSelectedIssue : null;
   if (rawSelectedIssue !== null && selectedIssue === null) setRawSelectedIssue(null);
-  const { isWideViewport, selection, onClearSelection, onUnauthorized } = props;
+  const { isWideViewport, selection, onClearSelection, onCloseDevices, onUnauthorized } = props;
   useEffect(() => {
     if (!isWideViewport && selectedIssue !== null && selection !== null) onClearSelection();
   }, [isWideViewport, onClearSelection, selectedIssue, selection]);
@@ -197,9 +202,10 @@ function useSidebarTabsState(props: BoardMainViewProps) {
     setRawSelectedIssue((prev) => (prev !== null && nextProjectId !== null && prev.projectId !== nextProjectId ? null : prev));
   }, []);
   const handleSelectIssue = useCallback((target: SelectedIssueTarget): void => {
+    onCloseDevices?.();
     setRawSelectedIssue(target);
     if (!isWideViewport && selection !== null) onClearSelection();
-  }, [isWideViewport, onClearSelection, selection]);
+  }, [isWideViewport, onClearSelection, onCloseDevices, selection]);
   const closeIssueDetail = useCallback((): void => {
     setRawSelectedIssue(null);
     if (!isWideViewport && selection !== null) onClearSelection();
@@ -243,13 +249,13 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   if (nonWorkspace !== null) return nonWorkspace;
 
   const handleSelectAgent = (agent: AgentSummary): void => {
-    sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectAgent(agent);
+    props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectAgent(agent);
   };
   const handleSelectTerminal = (terminal: PlainTerminalSummary): void => {
-    sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectTerminal(terminal);
+    props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectTerminal(terminal);
   };
   const handleOpenIssueAgent = (agentId: AgentId): void => {
-    sidebarTabs.setSelectedIssue(null); sidebarTabs.onSelectTab("conversations");
+    props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); sidebarTabs.onSelectTab("conversations");
     const agent = findAgentInProjects(props.snapshot.projects, agentId);
     if (agent !== null) handleSelectAgent(agent); else props.onSelectAgentId?.(agentId);
   };
@@ -285,7 +291,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
       </aside>
       <div className="board-detail-stage">
         {props.alertsNode ?? null}
-        {issueDetailNode ?? (props.selection === null
+        {props.devicesView ?? issueDetailNode ?? (props.selection === null
           ? <BoardProjectList {...listProps} isSidebar={false} />
           : <BoardDetailStage main={props} selection={props.selection} />)}
       </div>

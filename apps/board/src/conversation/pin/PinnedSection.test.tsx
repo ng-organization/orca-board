@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { EventStreamAdapter } from "../../agents/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
-import { createBrowserCredentialStore, type LocationHistoryLike } from "../../pairing/auth.ts";
+import { createBrowserCredentialStore, type LocationHistoryLike } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
 import {

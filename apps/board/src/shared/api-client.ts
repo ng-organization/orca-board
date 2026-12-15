@@ -42,8 +42,9 @@ export const boardClientContract = {
   questions: { list: segment5Contract.questions.list, answer: segment5Contract.questions.answer },
   ci: ciContract.ci,
   issues: issuesContract.issues,
+  devices: contract.devices,
   events: { subscribe: boardEventsSubscribeProcedure },
-  pairing: { exchange: contract.pairing.exchange },
+  pairing: { create: contract.pairing.create, exchange: contract.pairing.exchange },
 } as const;
 
 export type BoardClientContract = typeof boardClientContract;

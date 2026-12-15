@@ -14,7 +14,7 @@ import { userEvent } from "@testing-library/user-event";
 import { useState, useSyncExternalStore } from "react";
 import { afterEach, expect, it } from "vitest";
 import { createBoardApiClient } from "../../shared/api-client.ts";
-import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createConversationStore, type ConversationStore } from "../../conversation/session/conversation-store.ts";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import type { EventStreamAdapter } from "../../agents/event-stream.ts";

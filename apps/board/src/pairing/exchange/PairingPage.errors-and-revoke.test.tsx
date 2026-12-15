@@ -3,17 +3,17 @@ import type { ConversationEvent, Segment5BoardEvent } from "@orca-board/contract
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import type { EventStreamAdapter } from "../agents/event-stream.ts";
-import { BoardApp } from "../BoardApp.tsx";
-import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
-import { createBoardApiClient } from "../shared/api-client.ts";
+import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import { BoardApp } from "../../BoardApp.tsx";
+import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
+import { createBoardApiClient } from "../../shared/api-client.ts";
 import {
   QueueStream,
   createFakeSeg3Fetch,
   createMemoryStorage,
   makeSeg3BoardSnapshot,
-} from "../testing/conversation/board-conversation-test-fixture.ts";
-import { OWNER_TOKEN_STORAGE_KEY, createBrowserCredentialStore } from "./auth.ts";
+} from "../../testing/conversation/board-conversation-test-fixture.ts";
+import { OWNER_TOKEN_STORAGE_KEY, createBrowserCredentialStore } from "../shell/auth.ts";
 import {
   readTokenFromIndexedDb,
   type IndexedDbDatabaseLike,
@@ -22,7 +22,7 @@ import {
   type IndexedDbOpenRequestLike,
   type IndexedDbRequestLike,
   type IndexedDbTransactionLike,
-} from "./indexed-db-credentials.ts";
+} from "../shell/indexed-db-credentials.ts";
 
 const HAN_RE = /\p{Script=Han}/u;
 const SHORT_CODE_INPUT_NAME = /短码|配对码|short code|pairing code/iu;

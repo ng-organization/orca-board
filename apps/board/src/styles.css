@@ -1,6 +1,7 @@
 @import "./shared/tokens.css";
 @import "./shared/board-shell.css";
-@import "./pairing/pairing.css";
+@import "./pairing/exchange/pairing.css";
+@import "./pairing/devices/devices.css";
 @import "./terminals/terminal-tree-parts.css";
 @import "./agents/agents.css";
 @import "./shared/sidebar-rows.css";

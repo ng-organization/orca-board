@@ -11,7 +11,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { BoardApp } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
-import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api-client.ts";
 import { QueueStream, createMemoryStorage } from "./board-conversation-test-fixture.ts";
 import {

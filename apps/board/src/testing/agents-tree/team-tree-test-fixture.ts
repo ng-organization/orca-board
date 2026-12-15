@@ -19,7 +19,7 @@ import { expect } from "vitest";
 import type { EventStreamAdapter } from "../../agents/event-stream.ts";
 import type { BoardAppProps } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
-import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api-client.ts";
 import { QueueStream, createFakeSeg3Fetch, createMemoryStorage } from "../conversation/board-conversation-test-fixture.ts";
 

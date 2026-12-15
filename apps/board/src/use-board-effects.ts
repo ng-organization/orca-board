@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import {
   consumeOneTimeCodeFromLocation,
   type LocationHistoryLike,
-} from "./pairing/auth.ts";
+} from "./pairing/shell/auth.ts";
 import { resolveDisconnectedState, type BoardStore } from "./agents/board-store.ts";
 import { startBoardEventStream } from "./agents/event-stream.ts";
 import { classifyApiError } from "./shared/api-client.ts";
