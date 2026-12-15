@@ -4,7 +4,7 @@ import type {
   ProjectGroup,
   TerminalId,
 } from "@orca-board/contract";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 export type PinnedBoardItem =
   | {
@@ -22,10 +22,11 @@ export type PinnedBoardItem =
 
 function comparePinnedItems(a: PinnedBoardItem, b: PinnedBoardItem): number {
   const timeDiff = Date.parse(a.pinnedAt) - Date.parse(b.pinnedAt);
-  if (Number.isFinite(timeDiff) && timeDiff !== 0) {
-    return timeDiff;
-  }
-  if (a.pinnedAt !== b.pinnedAt) {
+  if (Number.isFinite(timeDiff)) {
+    if (timeDiff !== 0) {
+      return timeDiff;
+    }
+  } else if (a.pinnedAt !== b.pinnedAt) {
     return a.pinnedAt < b.pinnedAt ? -1 : 1;
   }
   return a.terminalId < b.terminalId ? -1 : a.terminalId > b.terminalId ? 1 : 0;
@@ -72,7 +73,6 @@ interface AutoOpenFirstPinnedParams {
 
 interface AutoOpenFirstPinnedControls {
   readonly markManualNavigation: () => void;
-  readonly resetAutoOpen: () => void;
 }
 
 export function useAutoOpenFirstPinned(
@@ -84,7 +84,7 @@ export function useAutoOpenFirstPinned(
     onSelectTerminal: params.onSelectTerminal,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     callbacksRef.current = {
       onSelectAgent: params.onSelectAgent,
       onSelectTerminal: params.onSelectTerminal,
@@ -123,9 +123,5 @@ export function useAutoOpenFirstPinned(
     consumedRef.current = true;
   }, []);
 
-  const resetAutoOpen = useCallback((): void => {
-    consumedRef.current = false;
-  }, []);
-
-  return { markManualNavigation, resetAutoOpen };
+  return { markManualNavigation };
 }
