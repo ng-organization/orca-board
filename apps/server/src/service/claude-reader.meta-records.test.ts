@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
 import { expect, it } from "vitest";
-import { ConversationOutputStore } from "../service/conversation-output-store.ts";
+import { ConversationOutputStore } from "./conversation-output-store.ts";
 import {
   applyJsonlLinesToState,
   createBlockStreamState,
   type BlockStreamState,
-} from "../service/conversation-parser.ts";
-import { createClaudeConversationReader } from "./claude-reader.ts";
+} from "./conversation-parser.ts";
+import { createClaudeConversationReader } from "../adapters/claude-reader.ts";
 
 // #346 验收测试：现版 Claude Code 每轮都写的元数据记录，不应在对话页里冒出「有 1 段看不懂」。
 // 样本照本机现版 Claude Code（2.1.326）写出的真实对话记录的字段结构脱敏而成：只留字段结构，
