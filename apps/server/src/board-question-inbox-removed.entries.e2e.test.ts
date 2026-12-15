@@ -89,6 +89,18 @@ async function backToList(page: Page): Promise<void> {
   await page.getByTestId("project-list").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
 }
 
+/** Returns to the agent list if clicking header buttons navigated into another view (e.g. Devices). */
+async function returnToAgentListIfNeeded(page: Page): Promise<void> {
+  const waitingAgent = page.getByTestId(`agent-open-${WAITING_AGENT_ID}`).filter({ visible: true }).first();
+  if (await waitingAgent.isVisible()) return;
+  const backButton = page
+    .locator('[data-testid="devices-back-button"], [data-testid="detail-back-button"]')
+    .filter({ visible: true })
+    .first();
+  if (await backButton.isVisible()) await backButton.click();
+  await waitingAgent.waitFor({ state: "visible", timeout: 8_000 });
+}
+
 /** Clicks, one by one, every shown and enabled button inside `area` except the language switch. */
 async function clickEveryButton(area: Locator): Promise<void> {
   const total = await area.locator("button").count();
@@ -133,6 +145,7 @@ it.each([{ size: "宽屏 1280×800", viewport: WIDE }, { size: "手机 390×844"
       await watchForInboxPage(page);
       await clickEveryButton(boardHeader(page));
       expect(await inboxPageWasShown(page), "在 AI 列表页点顶栏 / 左栏头的按钮后，集中答页（question-inbox-view）出现过").toBe(false);
+      await returnToAgentListIfNeeded(page);
       await openWaitingConversation(page);
       await clickEveryButton(page.getByTestId("composer-lock-banner"));
       expect(await inboxPageWasShown(page), "在等你的 AI 的对话里点锁定提示的按钮后，集中答页出现过").toBe(false);
