@@ -5,6 +5,7 @@ import {
   mkdir,
   readdir,
   readlink,
+  realpath,
   rm,
   symlink,
   unlink,
@@ -31,17 +32,27 @@ const SKIPPED_NM_ENTRIES: ReadonlySet<string> = new Set([
 const DIRECT_DIR_LINK_ENTRIES: ReadonlySet<string> = new Set([".pnpm", ".bin"]);
 const DIR_SYMLINK_TYPE = process.platform === "win32" ? "junction" : "dir";
 
+async function tryResolveRealpath(targetPath: string): Promise<string> {
+  const resolvedPath = resolve(targetPath);
+  try {
+    return await realpath(resolvedPath);
+  } catch (err: unknown) {
+    if (isMissingPathError(err)) {
+      return resolvedPath;
+    }
+    throw err;
+  }
+}
+
 function resolveWorktreeSymlinkTarget(params: {
   readonly donorRoot: string;
   readonly worktreeDir: string;
-  readonly srcEntryPath: string;
   readonly dstEntryPath: string;
   readonly rawLinkTarget: string;
+  readonly resolvedInDonor: string;
 }): string {
-  const resolvedInDonor = resolve(dirname(params.srcEntryPath), params.rawLinkTarget);
-  const relFromDonor = relative(params.donorRoot, resolvedInDonor);
+  const relFromDonor = relative(params.donorRoot, params.resolvedInDonor);
   const isInsideDonorWorkspace =
-    relFromDonor.length > 0 &&
     !relFromDonor.startsWith("..") &&
     !isAbsolute(relFromDonor) &&
     !relFromDonor.split(/[/\\]/u).includes("node_modules");
@@ -49,7 +60,7 @@ function resolveWorktreeSymlinkTarget(params: {
   if (isInsideDonorWorkspace) {
     return relative(dirname(params.dstEntryPath), join(params.worktreeDir, relFromDonor));
   }
-  return isAbsolute(params.rawLinkTarget) ? resolvedInDonor : params.rawLinkTarget;
+  return isAbsolute(params.rawLinkTarget) ? params.resolvedInDonor : params.rawLinkTarget;
 }
 
 async function linkPackageEntry(params: {
@@ -61,12 +72,16 @@ async function linkPackageEntry(params: {
 }): Promise<void> {
   if (params.entry.isSymbolicLink()) {
     const rawLinkTarget = await readlink(params.srcEntryPath);
+    const lexicalTarget = resolve(dirname(params.srcEntryPath), rawLinkTarget);
+    const resolvedInDonor = isAbsolute(rawLinkTarget)
+      ? await tryResolveRealpath(lexicalTarget)
+      : lexicalTarget;
     const nextTarget = resolveWorktreeSymlinkTarget({
       donorRoot: params.donorRoot,
       worktreeDir: params.worktreeDir,
-      srcEntryPath: params.srcEntryPath,
       dstEntryPath: params.dstEntryPath,
       rawLinkTarget,
+      resolvedInDonor,
     });
     await symlink(nextTarget, params.dstEntryPath);
     return;
@@ -219,15 +234,17 @@ async function tryLinkFromDonor(
   worktreeDir: string,
   importerDirs: readonly string[],
 ): Promise<{ readonly linked: true } | { readonly linked: false; readonly reason: string }> {
-  try {
-    await Promise.all(
-      importerDirs.map((dir) => linkImporterNodeModules(donorRoot, worktreeDir, dir)),
-    );
-    return { linked: true };
-  } catch (err: unknown) {
+  const results = await Promise.allSettled(
+    importerDirs.map((dir) => linkImporterNodeModules(donorRoot, worktreeDir, dir)),
+  );
+  const firstFailure = results.find(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  );
+  if (firstFailure !== undefined) {
     await unlinkReusableWorktreeNodeModules(worktreeDir);
-    return { linked: false, reason: formatUnknownError(err) };
+    return { linked: false, reason: formatUnknownError(firstFailure.reason) };
   }
+  return { linked: true };
 }
 
 /**
@@ -238,13 +255,21 @@ export async function tryPrepareReusableWorktreeDeps(params: {
   readonly worktreeDir: string;
   readonly candidateDonorRoots: readonly string[];
 }): Promise<boolean> {
-  const uniqueDonors = [...new Set(params.candidateDonorRoots.map((dir) => resolve(dir)))];
+  const resolvedWorktreeDir = await tryResolveRealpath(params.worktreeDir);
+  const resolvedDonors = await Promise.all(
+    params.candidateDonorRoots.map((dir) => tryResolveRealpath(dir)),
+  );
+  const uniqueDonors = [...new Set(resolvedDonors)];
   for (const donorRoot of uniqueDonors) {
-    const inspection = await inspectDonorEligibility(donorRoot, params.worktreeDir);
+    const inspection = await inspectDonorEligibility(donorRoot, resolvedWorktreeDir);
     if (!inspection.ok) {
       continue;
     }
-    const outcome = await tryLinkFromDonor(donorRoot, params.worktreeDir, inspection.importerDirs);
+    const outcome = await tryLinkFromDonor(
+      donorRoot,
+      resolvedWorktreeDir,
+      inspection.importerDirs,
+    );
     if (outcome.linked) {
       return true;
     }

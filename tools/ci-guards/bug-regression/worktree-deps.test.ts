@@ -175,12 +175,20 @@ it("依赖完全一致时复用宿主 .pnpm，同时将仓内子包重定向到�
   ).toContain("export const z = 1;");
 });
 
+async function createWorktreeWithOverride(relPath: string, content: string): Promise<string> {
+  const wtDir = await makeTempDir("orca-wt-diff-");
+  await writeWorkspaceManifests(wtDir);
+  await writeText(wtDir, relPath, content);
+  return wtDir;
+}
+
 it("当 pnpm-lock.yaml、已安装 .pnpm/lock.yaml、pnpm-workspace.yaml、.npmrc 或任意 package.json 不一致时拒绝复用以回退完整安装", async () => {
   const donorDir = await createInstalledDonorWorkspace();
 
-  const lockChangedWt = await makeTempDir("orca-wt-lock-diff-");
-  await writeWorkspaceManifests(lockChangedWt);
-  await writeText(lockChangedWt, "pnpm-lock.yaml", `${SAMPLE_MULTI_DOC_LOCK}# lock-changed\n`);
+  const lockChangedWt = await createWorktreeWithOverride(
+    "pnpm-lock.yaml",
+    `${SAMPLE_MULTI_DOC_LOCK}# lock-changed\n`,
+  );
   expect(
     await tryPrepareReusableWorktreeDeps({
       worktreeDir: lockChangedWt,
@@ -188,10 +196,18 @@ it("当 pnpm-lock.yaml、已安装 .pnpm/lock.yaml、pnpm-workspace.yaml、.npmr
     }),
   ).toBe(false);
 
-  const subPkgChangedWt = await makeTempDir("orca-wt-pkg-diff-");
-  await writeWorkspaceManifests(subPkgChangedWt);
-  await writeText(
-    subPkgChangedWt,
+  const wsChangedWt = await createWorktreeWithOverride(
+    "pnpm-workspace.yaml",
+    `${SAMPLE_WORKSPACE_YAML}  - "tools/*"\n`,
+  );
+  expect(
+    await tryPrepareReusableWorktreeDeps({
+      worktreeDir: wsChangedWt,
+      candidateDonorRoots: [donorDir],
+    }),
+  ).toBe(false);
+
+  const subPkgChangedWt = await createWorktreeWithOverride(
     "apps/server/package.json",
     '{"name":"@orca-board/server","dependencies":{"zod":"catalog:"}}\n',
   );
@@ -202,9 +218,7 @@ it("当 pnpm-lock.yaml、已安装 .pnpm/lock.yaml、pnpm-workspace.yaml、.npmr
     }),
   ).toBe(false);
 
-  const npmrcChangedWt = await makeTempDir("orca-wt-npmrc-diff-");
-  await writeWorkspaceManifests(npmrcChangedWt);
-  await writeText(npmrcChangedWt, ".npmrc", "shamefully-hoist=true\n");
+  const npmrcChangedWt = await createWorktreeWithOverride(".npmrc", "shamefully-hoist=true\n");
   expect(
     await tryPrepareReusableWorktreeDeps({
       worktreeDir: npmrcChangedWt,
@@ -222,4 +236,78 @@ it("当 pnpm-lock.yaml、已安装 .pnpm/lock.yaml、pnpm-workspace.yaml、.npmr
       candidateDonorRoots: [donorDir],
     }),
   ).toBe(false);
+});
+
+it("某子包链接半路失败时等待并发任务落定并完整回滚，不残留 .pnpm 符号链接且宿主 .pnpm 完好无损", async () => {
+  const donorDir = await createInstalledDonorWorkspace();
+  for (let i = 0; i < 12; i += 1) {
+    await symlink(
+      ".pnpm/zod@4.6.7/node_modules/zod",
+      join(donorDir, `node_modules/extra-dep-${String(i)}`),
+    );
+  }
+  await mkdir(join(donorDir, "packages/contract/node_modules"), { recursive: true });
+  await symlink(
+    "../../../node_modules/.pnpm/zod@4.6.7/node_modules/zod",
+    join(donorDir, "packages/contract/node_modules/zod"),
+  );
+
+  const worktreeDir = await makeTempDir("orca-wt-mid-fail-");
+  await writeWorkspaceManifests(worktreeDir);
+  // 预置冲突文件使 packages/contract 子包符号链接半路抛 EEXIST，验证其他并发子包落定后统一干净回滚
+  await writeText(worktreeDir, "packages/contract/node_modules/zod", "conflict\n");
+
+  const reused = await tryPrepareReusableWorktreeDeps({
+    worktreeDir,
+    candidateDonorRoots: [donorDir],
+  });
+  expect(reused).toBe(false);
+
+  await expect(lstat(join(worktreeDir, "node_modules/.pnpm"))).rejects.toThrow();
+  await expect(lstat(join(worktreeDir, "node_modules"))).rejects.toThrow();
+  await expect(lstat(join(worktreeDir, "apps/server/node_modules"))).rejects.toThrow();
+  await expect(lstat(join(worktreeDir, "packages/contract/node_modules"))).rejects.toThrow();
+  expect(
+    await readFile(
+      join(donorDir, "node_modules/.pnpm/zod@4.6.7/node_modules/zod/index.js"),
+      "utf8",
+    ),
+  ).toContain("export const z = 1;");
+});
+
+it("宿主经符号链接路径传入且含 realpath 绝对链接或指向仓根自身链接时仍重定向到旧代码工作树", async () => {
+  const donorDir = await createInstalledDonorWorkspace();
+  const donorReal = await realpath(donorDir);
+  await writeText(donorDir, "root-marker.txt", "NEW_DONOR_ROOT\n");
+  await symlink(
+    join(donorReal, "packages/contract"),
+    join(donorDir, "apps/server/node_modules/@orca-board/contract-real"),
+  );
+  await symlink(donorReal, join(donorDir, "apps/server/node_modules/demo-root"));
+
+  const aliasHolder = await makeTempDir("orca-wt-alias-");
+  const donorAlias = join(aliasHolder, "donor-symlink");
+  await symlink(donorDir, donorAlias);
+
+  const worktreeDir = await makeTempDir("orca-wt-realpath-");
+  await writeWorkspaceManifests(worktreeDir);
+  await writeText(worktreeDir, "packages/contract/src/index.ts", "export const v = 'OLD_BASE';\n");
+  await writeText(worktreeDir, "root-marker.txt", "OLD_WT_ROOT\n");
+
+  const reused = await tryPrepareReusableWorktreeDeps({
+    worktreeDir,
+    candidateDonorRoots: [donorAlias],
+  });
+  expect(reused).toBe(true);
+
+  const worktreeReal = await realpath(worktreeDir);
+  expect(
+    await realpath(join(worktreeDir, "apps/server/node_modules/@orca-board/contract-real")),
+  ).toBe(join(worktreeReal, "packages/contract"));
+  expect(await realpath(join(worktreeDir, "apps/server/node_modules/demo-root"))).toBe(
+    worktreeReal,
+  );
+  expect(
+    await readFile(join(worktreeDir, "apps/server/node_modules/demo-root/root-marker.txt"), "utf8"),
+  ).toContain("OLD_WT_ROOT");
 });
