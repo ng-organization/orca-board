@@ -90,10 +90,44 @@ it("extractStrictTarGz and snapshotStrictTarGz reject case-colliding entries and
       ]),
     ),
   );
-  await expect(snapshotStrictTarGz(twoHopArchive)).rejects.toThrow(
-    "TAR_SYMLINK_TRAVERSAL",
-  );
+  await expect(snapshotStrictTarGz(twoHopArchive)).rejects.toThrow("TAR_SYMLINK_TRAVERSAL");
   await expect(extractStrictTarGz(twoHopArchive, join(dir, "out-twohop"))).rejects.toThrow(
     "TAR_SYMLINK_TRAVERSAL",
   );
+});
+
+it("snapshotStrictTarGz rejects non-existent intermediate symlink segments, trailing slashes on files, and case-mismatched targets", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orca-tar-fs-posix-"));
+  tempDirs.push(dir);
+
+  const ghostParentArchive = join(dir, "ghost-parent.tar.gz");
+  await writeFile(
+    ghostParentArchive,
+    gzipSync(
+      encodeTarArchiveBuffer([
+        { path: "LICENSE", kind: "file", content: Buffer.from("agpl", "utf8") },
+        { path: "bin", kind: "directory" },
+        { path: "bin/bad", kind: "symlink", linkTarget: "../ghost/../LICENSE" },
+      ]),
+    ),
+  );
+  await expect(snapshotStrictTarGz(ghostParentArchive)).rejects.toThrow("TAR_SYMLINK_ESCAPE");
+  await expect(extractStrictTarGz(ghostParentArchive, join(dir, "out-ghost"))).rejects.toThrow(
+    "TAR_SYMLINK_ESCAPE",
+  );
+
+  for (const [idx, badTarget] of ["../LICENSE/", "../LICENSE/.", "../license"].entries()) {
+    const badArchive = join(dir, `posix-sym-${String(idx)}.tar.gz`);
+    await writeFile(
+      badArchive,
+      gzipSync(
+        encodeTarArchiveBuffer([
+          { path: "LICENSE", kind: "file", content: Buffer.from("agpl", "utf8") },
+          { path: "bin", kind: "directory" },
+          { path: "bin/bad", kind: "symlink", linkTarget: badTarget },
+        ]),
+      ),
+    );
+    await expect(snapshotStrictTarGz(badArchive)).rejects.toThrow("TAR_SYMLINK_ESCAPE");
+  }
 });
