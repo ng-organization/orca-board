@@ -184,17 +184,19 @@ export class SqliteAuthAndEventRepo {
   }
 
   savePairedDevice(params: SavePairedDeviceInput): void {
+    const ownerIdentity: Identity = { kind: "owner" };
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.saveCredential({
-        tokenHash: params.tokenHash,
-        identity: { kind: "owner" },
-        origin: "board_device",
-        boundAgentId: null,
-        isWorkerRole: false,
-        createdAt: params.pairedAt,
-        expiresAt: null,
-      });
+      this.db
+        .prepare(
+          "INSERT INTO credentials (token_hash, identity_kind, identity_json, origin, bound_agent_id, is_worker_role, created_at, expires_at, revoked_at) VALUES (?, ?, ?, 'board_device', NULL, 0, ?, NULL, NULL)",
+        )
+        .run(
+          params.tokenHash,
+          ownerIdentity.kind,
+          JSON.stringify(ownerIdentity),
+          params.pairedAt,
+        );
       this.db
         .prepare(
           "INSERT INTO devices (device_id, token_hash, name, paired_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)",

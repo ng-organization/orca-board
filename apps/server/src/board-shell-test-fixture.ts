@@ -9,6 +9,7 @@ import react from "@vitejs/plugin-react";
 import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -125,7 +126,7 @@ async function startShellServer(rootDir: string, terminals: readonly ShellTermin
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeShellFakeHc(rootDir, records),
     HC_SESSION: "isolated-board-shell-e2e-398", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  return startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSION });
+  return bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSION, now }));
 }
 
 async function openShellPage(browser: Browser, server: RunningServer, proxy: SseDropProxy, options: OpenBoardOptions): Promise<Page> {

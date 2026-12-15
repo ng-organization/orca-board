@@ -110,7 +110,7 @@ export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
   },
   {
     version: 17,
-    name: "segment_2_devices",
+    name: "create_devices",
     up(db: DatabaseSync): void {
       db.exec(`
         CREATE TABLE devices (

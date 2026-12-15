@@ -228,10 +228,13 @@ class AuthServiceImpl implements AuthService {
   exchangePairing(input: ExchangePairingInput): ExchangePairingResult {
     const nowDate = this.now();
     const nowMs = nowDate.getTime();
-    if (this.lastExchangeAttemptMs !== null && nowMs - this.lastExchangeAttemptMs < PAIRING_EXCHANGE_WINDOW_MS) {
-      const retryAfterMs = Math.max(1, PAIRING_EXCHANGE_WINDOW_MS - Math.max(0, nowMs - this.lastExchangeAttemptMs));
-      this.options.logger.operation("pairing_exchange_rate_limited", { retryAfterMs });
-      return { ok: false, code: "RATE_LIMITED", retryAfterMs };
+    if (this.lastExchangeAttemptMs !== null) {
+      const elapsedMs = nowMs - this.lastExchangeAttemptMs;
+      if (elapsedMs >= 0 && elapsedMs < PAIRING_EXCHANGE_WINDOW_MS) {
+        const retryAfterMs = Math.max(1, PAIRING_EXCHANGE_WINDOW_MS - elapsedMs);
+        this.options.logger.operation("pairing_exchange_rate_limited", { retryAfterMs });
+        return { ok: false, code: "RATE_LIMITED", retryAfterMs };
+      }
     }
     this.lastExchangeAttemptMs = nowMs;
 

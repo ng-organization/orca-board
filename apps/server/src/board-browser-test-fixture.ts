@@ -205,20 +205,54 @@ export function resolveBoardBrowserExecutable(options: ResolveBrowserOptions): s
   throw new Error(formatMissingBrowserError(pinnedDir, false));
 }
 
+interface BoardTestClock {
+  readonly now: () => Date;
+  readonly advanceMs: (deltaMs: number) => void;
+}
+
+const PAIRING_CLOCK_STEP_MS = 1_100;
+const boardServerClocks = new WeakMap<object, BoardTestClock>();
 const mintedPairingServers = new WeakSet<object>();
 
-export async function mintBoardPairingCode(server: {
-  readonly baseUrl: string;
-  readonly ownerToken: string;
-}): Promise<string> {
+function createBoardTestClock(baseNow: () => Date = () => new Date()): BoardTestClock {
+  let offsetMs = 0;
+  return {
+    now: (): Date => new Date(baseNow().getTime() + offsetMs),
+    advanceMs: (deltaMs: number): void => {
+      offsetMs += deltaMs;
+    },
+  };
+}
+
+export async function bootWithBoardClock<T extends object>(
+  boot: (now: () => Date) => Promise<T>,
+  baseNow?: () => Date,
+): Promise<T> {
+  const clock = createBoardTestClock(baseNow);
+  const server = await boot(clock.now);
+  boardServerClocks.set(server, clock);
+  return server;
+}
+
+export async function mintBoardPairingCode(
+  server: {
+    readonly baseUrl: string;
+    readonly ownerToken: string;
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
   if (mintedPairingServers.has(server)) {
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 1_050);
-    });
+    const clock = boardServerClocks.get(server);
+    if (clock === undefined) {
+      throw new Error(
+        "mintBoardPairingCode called multiple times on the same server without bootWithBoardClock; inject the controllable clock via startServer({ now }).",
+      );
+    }
+    clock.advanceMs(PAIRING_CLOCK_STEP_MS);
   } else {
     mintedPairingServers.add(server);
   }
-  const res = await fetch(`${server.baseUrl}${API_PREFIX}/pairing`, {
+  const res = await fetchImpl(`${server.baseUrl}${API_PREFIX}/pairing`, {
     method: "POST",
     headers: {
       [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,

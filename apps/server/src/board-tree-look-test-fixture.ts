@@ -1,8 +1,4 @@
-import {
-  CHROMIUM_LAUNCH_ARGS,
-  mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
-} from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { expandAllCollapsed } from "./board-terminal-tree-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
@@ -123,7 +119,7 @@ async function startLookServer(rootDir: string): Promise<RunningServer> {
     ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-tree-look-e2e-472",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),
   };
-  return startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: NO_SESSIONS });
+  return bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: NO_SESSIONS, now }));
 }
 
 async function openLookPage(browser: Browser, server: RunningServer): Promise<{ readonly page: Page; readonly sidebar: Locator }> {

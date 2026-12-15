@@ -6,11 +6,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import {
-  CHROMIUM_LAUNCH_ARGS,
-  mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
-} from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
 import { startServer } from "./index.ts";
 
@@ -274,8 +270,8 @@ it("verifies Segment 3 chat, SSE reconnect, upload retry, diff, scroll anchoring
     build: { outDir: distDir, emptyOutDir: true },
   });
 
-  const server = await startServer({
-    boardDistDir: distDir,
+  const server = await bootWithBoardClock((now) => startServer({
+    boardDistDir: distDir, now,
     configOptions: {
       env: {
         ORCA_HOME: fixture.orcaHome,
@@ -287,7 +283,7 @@ it("verifies Segment 3 chat, SSE reconnect, upload retry, diff, scroll anchoring
       },
     },
     sessionLocator: fixture.sessionLocator,
-  });
+  }));
 
   let browser: Browser | null = null;
   try {

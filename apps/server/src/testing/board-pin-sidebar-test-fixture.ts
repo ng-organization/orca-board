@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { expect, vi } from "vitest";
 import { z } from "zod";
+import { bootWithBoardClock } from "../board-browser-test-fixture.ts";
 import { startServer, type RunningServer, type SessionLocatorPort } from "../index.ts";
 import { FakeNameCore, type NameTerminalSpec } from "./board-rename-core-test-fixture.ts";
 import { folderIn } from "./board-rename-test-fixture.ts";
@@ -73,10 +74,8 @@ export async function withPinBoard(
         ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "orca-pin-564-test",
         XDG_RUNTIME_DIR: join(root, "xdg-run"), XDG_DATA_HOME: join(root, "xdg-data"), XDG_CONFIG_HOME: join(root, "xdg-config"),
       };
-      server = await startServer({
-        boardDistDir: tools.distDir, sessionLocator: NO_SESSION,
-        configOptions: { env, homeDir: folderIn(root, "home"), readFileText: () => FAST_TOML },
-      });
+      server = await bootWithBoardClock((now) =>
+        startServer({ boardDistDir: tools.distDir, sessionLocator: NO_SESSION, now, configOptions: { env, homeDir: folderIn(root, "home"), readFileText: () => FAST_TOML } }));
       const liveServer = server;
       await body({
         core, server: liveServer,

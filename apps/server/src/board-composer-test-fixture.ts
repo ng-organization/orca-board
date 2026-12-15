@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -108,8 +109,8 @@ async function startComposerServer(rootDir: string, callLog: string): Promise<Ru
   };
   const boardDist = join(rootDir, "board-dist");
   await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: boardDist, emptyOutDir: true } });
-  return startServer({
-    boardDistDir: boardDist,
+  return bootWithBoardClock((now) => startServer({
+    boardDistDir: boardDist, now,
     sessionLocator,
     configOptions: {
       env: {
@@ -117,7 +118,7 @@ async function startComposerServer(rootDir: string, callLog: string): Promise<Ru
         HC_SESSION: "isolated-board-composer-e2e-401", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
-  });
+  }));
 }
 
 function readCallLog(callLog: string): readonly z.infer<typeof HcCallSchema>[] {

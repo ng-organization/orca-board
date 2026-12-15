@@ -7,11 +7,7 @@ import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import {
-  CHROMIUM_LAUNCH_ARGS,
-  mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
-} from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #352 acceptance criterion 3 (updated for #472: sidebar rows are single-line
@@ -137,8 +133,8 @@ async function startNarrowBoard(): Promise<RunningServer> {
   const fakeHcBin = writeFakeHc(rootDir, workDir);
   const distDir = join(rootDir, "board-dist");
   await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-  return startServer({
-    boardDistDir: distDir,
+  return bootWithBoardClock((now) => startServer({
+    boardDistDir: distDir, now,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"),
@@ -150,7 +146,7 @@ async function startNarrowBoard(): Promise<RunningServer> {
       },
     },
     sessionLocator: EMPTY_SESSION_LOCATOR,
-  });
+  }));
 }
 
 

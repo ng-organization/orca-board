@@ -8,6 +8,7 @@ import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -153,11 +154,12 @@ async function setupE2eServer(timer: StepTimer) {
   });
   timer.mark("vite_build");
   // Intentionally omit boardDistDir and ORCA_BOARD_DIST_DIR to verify default fallback (review #3)
-  const server = await startServer({
+  const server = await bootWithBoardClock((now) => startServer({
+    now,
     configOptions: {
       env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fakeHc, HC_SESSION: "isolated-board-e2e-57" },
     },
-  });
+  }));
   timer.mark("start_server");
   return { server, sessionDumpFile, pidFile };
 }

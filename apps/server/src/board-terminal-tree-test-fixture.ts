@@ -8,7 +8,7 @@ import react from "@vitejs/plugin-react";
 import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 
 // #352 browser fixture: a fake herdr-core whose terminal records carry `parent` and `labels`, so the
 // backend half (#351) and the board half (#352) are both exercised; the left column is read from the DOM.
@@ -115,8 +115,8 @@ async function startTreeServer(rootDir: string, terminals: readonly TreeTerminal
   const fakeHcBin = writeFakeHc(rootDir, terminals.map((spec, index) => buildHcRecord(rootDir, spec, index)));
   const distDir = join(rootDir, "board-dist");
   await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-  return startServer({
-    boardDistDir: distDir,
+  return bootWithBoardClock((now) => startServer({
+    boardDistDir: distDir, now,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"),
@@ -128,7 +128,7 @@ async function startTreeServer(rootDir: string, terminals: readonly TreeTerminal
       },
     },
     sessionLocator: EMPTY_SESSION_LOCATOR,
-  });
+  }));
 }
 
 /** Opens the board, clicks `openByName` (an AI) so the left column appears, and hands over the page. */

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import { z } from "zod";
+import { bootWithBoardClock } from "../board-browser-test-fixture.ts";
 import { API_PREFIX, startServer, type RunningServer, type SessionLocatorPort, type StartServerOptions } from "../index.ts";
 import { FakeOtherGroupCore, type CoreMachineState, type CoreTerminalSpec } from "./project-other-group-core-test-fixture.ts";
 
@@ -89,12 +90,13 @@ export async function withOtherGroupEnv(options: EnvOptions, body: (env: OtherGr
         ORCA_HOME: join(root, "orca-home"), ORCA_PORT: String(port ?? 0), ORCA_HC_BIN: relay, HC_SESSION: "orca-other-group-test",
         XDG_RUNTIME_DIR: join(root, "xdg-runtime"), XDG_DATA_HOME: join(root, "xdg-data"), XDG_CONFIG_HOME: join(root, "xdg-config"),
       };
-      const server = await startServer({
+      const server = await bootWithBoardClock((now) => startServer({
         configOptions: { env, homeDir: join(root, "home"), readFileText: () => toml },
         sessionLocator: EMPTY_SESSION_LOCATOR,
         ...(options.boardDistDir !== undefined ? { boardDistDir: options.boardDistDir } : {}),
         ...options.startOptions,
-      });
+        now,
+      }), options.startOptions?.now);
       running.add(server);
       return server;
     };

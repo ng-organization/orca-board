@@ -162,6 +162,84 @@ it("persists paired devices atomically with board_device credentials", () => {
   store.close();
 });
 
+it("rolls back savePairedDevice on failure without leaving orphaned credentials or attaching to existing ones", () => {
+  const dir = makeTempDir("orca-sqlite-device-tx-");
+  const dbFile = join(dir, "orca-board.sqlite");
+  const store = createSqliteStore({ dbFile, backupsDir: join(dir, "backups") });
+  const existingDeviceId = DeviceIdSchema.parse("dev:0194b8c2a1f04e7b");
+
+  store.savePairedDevice({
+    deviceId: existingDeviceId,
+    tokenHash: "dev_token_hash_primary",
+    name: DeviceNameSchema.parse("Primary Phone"),
+    pairedAt: "2026-12-06T10:00:00.000Z",
+  });
+
+  expect(() => {
+    store.savePairedDevice({
+      deviceId: existingDeviceId,
+      tokenHash: "dev_token_hash_orphan_candidate",
+      name: DeviceNameSchema.parse("Duplicate Id Phone"),
+      pairedAt: "2026-12-06T10:01:00.000Z",
+    });
+  }).toThrow();
+  expect(
+    store.findValidCredentialWithMeta("dev_token_hash_orphan_candidate", "2026-12-06T10:02:00.000Z"),
+  ).toBeNull();
+
+  store.saveCredential({
+    tokenHash: "existing_cli_owner_hash",
+    identity: { kind: "owner" },
+    origin: "owner_cli_file",
+    createdAt: "2026-12-06T10:00:00.000Z",
+    expiresAt: null,
+  });
+  const secondDeviceId = DeviceIdSchema.parse("dev:0194b8c2a1f04e7c");
+  expect(() => {
+    store.savePairedDevice({
+      deviceId: secondDeviceId,
+      tokenHash: "existing_cli_owner_hash",
+      name: DeviceNameSchema.parse("Colliding Token Phone"),
+      pairedAt: "2026-12-06T10:01:00.000Z",
+    });
+  }).toThrow();
+  expect(store.getDevice(secondDeviceId)).toBeNull();
+  store.close();
+
+  const rawDb = new DatabaseSync(dbFile);
+  expect(
+    rawDb.prepare("SELECT token_hash FROM credentials WHERE token_hash = ?").get("dev_token_hash_orphan_candidate"),
+  ).toBeUndefined();
+  rawDb.close();
+});
+
+it("rejects paired device credentials in findValidCredentialWithMeta once devices.revoked_at is non-null", () => {
+  const dir = makeTempDir("orca-sqlite-device-revoked-");
+  const dbFile = join(dir, "orca-board.sqlite");
+  const store1 = createSqliteStore({ dbFile, backupsDir: join(dir, "backups") });
+  const deviceId = DeviceIdSchema.parse("dev:0194b8c2a1f04e7d");
+  store1.savePairedDevice({
+    deviceId,
+    tokenHash: "revokable_dev_hash",
+    name: DeviceNameSchema.parse("Revokable Tablet"),
+    pairedAt: "2026-12-06T10:00:00.000Z",
+  });
+  expect(store1.findValidCredentialWithMeta("revokable_dev_hash", "2026-12-06T10:01:00.000Z")).not.toBeNull();
+  store1.close();
+
+  const rawDb = new DatabaseSync(dbFile);
+  rawDb
+    .prepare("UPDATE devices SET revoked_at = ? WHERE device_id = ?")
+    .run("2026-12-06T10:05:00.000Z", deviceId);
+  rawDb.close();
+
+  const store2 = createSqliteStore({ dbFile, backupsDir: join(dir, "backups") });
+  expect(store2.getDevice(deviceId)?.revokedAt).toBe("2026-12-06T10:05:00.000Z");
+  expect(store2.findValidCredentialWithMeta("revokable_dev_hash", "2026-12-06T10:06:00.000Z")).toBeNull();
+  expect(store2.findValidCredential("revokable_dev_hash", "2026-12-06T10:06:00.000Z")).toBeNull();
+  store2.close();
+});
+
 it("persists conversation_sessions per agent and deletes them when agent record is removed", () => {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const agentId = AgentIdSchema.parse("m1:t1");

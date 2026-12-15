@@ -246,3 +246,21 @@ it("enforces single-use, session replacement, 180s expiry, 1 req/s rate limit, a
     code: "INVALID_ONE_TIME_CODE",
   });
 });
+
+it("does not falsely rate-limit pairing.exchange after wall-clock rollback and resets the rate-limit anchor", async () => {
+  const h = await createPairingTestHarness();
+
+  const initial = parseJson((await h.api("POST", "/pairing", { token: h.ownerToken })).text, CreatePairingOutputSchema);
+  expect((await h.api("POST", "/pairing/exchange", { body: { kind: "one_time_code", code: initial.code } })).status).toBe(200);
+
+  // Simulate NTP / wall-clock rollback by 5 seconds.
+  h.clock.advance(-5_000);
+  const afterRollback = parseJson((await h.api("POST", "/pairing", { token: h.ownerToken })).text, CreatePairingOutputSchema);
+  const exchanged = await h.api("POST", "/pairing/exchange", { body: { kind: "one_time_code", code: afterRollback.code } });
+  expect(exchanged.status).toBe(200);
+
+  // Within 400ms of the new anchor, rate limiting still takes effect normally.
+  h.clock.advance(400);
+  const limited = await h.api("POST", "/pairing/exchange", { body: { kind: "short_code", shortCode: "23456789" } });
+  expect(readCode(limited)).toEqual({ status: 429, code: "RATE_LIMITED" });
+});
