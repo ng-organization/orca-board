@@ -1,6 +1,8 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import {
+  DEFAULT_GITHUB_CLI_TIMEOUT_MS,
+  MAX_GITHUB_CLI_TIMEOUT_MS,
   buildGhEnv,
   buildReadApiArgv,
   buildReadJsonArgv,
@@ -8,10 +10,13 @@ import {
   isGhResourceNotFound,
   parseGhJsonOutput,
   parseGithubRemote,
+  resolveGithubCliTimeoutMs,
   type GithubReadResult,
 } from "./github-cli-rules.ts";
 
 export {
+  DEFAULT_GITHUB_CLI_TIMEOUT_MS,
+  MAX_GITHUB_CLI_TIMEOUT_MS,
   buildGhEnv,
   buildReadApiArgv,
   buildReadJsonArgv,
@@ -19,6 +24,7 @@ export {
   isGhResourceNotFound,
   parseGhJsonOutput,
   parseGithubRemote,
+  resolveGithubCliTimeoutMs,
 };
 
 const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
@@ -185,7 +191,7 @@ class GithubCliAdapterImpl implements GithubCliAdapter {
 
   constructor(options: GithubCliAdapterOptions) {
     this.ghCommand = options.ghCommand ?? "gh";
-    this.timeoutMs = options.timeoutMs;
+    this.timeoutMs = resolveGithubCliTimeoutMs(options.timeoutMs);
     this.cacheTtlMs = options.cacheTtlMs;
     this.now = options.now ?? (() => Date.now());
   }

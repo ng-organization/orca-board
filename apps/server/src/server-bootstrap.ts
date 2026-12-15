@@ -7,6 +7,7 @@ import {
 import type { LoadConfigOptions, ServerConfig } from "./adapters/config.ts";
 import {
   createGithubCliAdapter,
+  resolveGithubCliTimeoutMs,
   type GithubCliAdapter,
   type GithubCliAdapterOptions,
 } from "./adapters/github-cli.ts";
@@ -20,8 +21,9 @@ import { createWiredCiService } from "./service/ci-wiring.ts";
 import { createIssuesService, type IssuesService } from "./service/issues-service.ts";
 
 const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
-const DEFAULT_GITHUB_CLI_TIMEOUT_MS = 15_000;
 const DEFAULT_GITHUB_CLI_CACHE_TTL_MS = 30_000;
+
+export { resolveGithubCliTimeoutMs };
 
 export type GithubCliAdapterFactory = (
   options: GithubCliAdapterOptions,
@@ -104,6 +106,7 @@ export function createGithubCiRuntime(params: {
   readonly boardService: BoardService;
   readonly projectResolver: ProjectResolverPort;
   readonly createGithubCliAdapter?: GithubCliAdapterFactory;
+  readonly githubCliTimeoutMs?: number;
   readonly now?: () => Date;
 }): {
   readonly githubCliAdapter: GithubCliAdapter;
@@ -111,9 +114,10 @@ export function createGithubCiRuntime(params: {
   readonly issuesService: IssuesService;
 } {
   const factory = params.createGithubCliAdapter ?? createGithubCliAdapter;
+  const timeoutMs = resolveGithubCliTimeoutMs(params.githubCliTimeoutMs);
   const nowFn = params.now;
   const githubCliAdapter = factory({
-    timeoutMs: DEFAULT_GITHUB_CLI_TIMEOUT_MS,
+    timeoutMs,
     cacheTtlMs: DEFAULT_GITHUB_CLI_CACHE_TTL_MS,
     ...(nowFn !== undefined ? { now: () => nowFn().getTime() } : {}),
   });

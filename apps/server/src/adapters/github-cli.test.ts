@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_GITHUB_CLI_TIMEOUT_MS,
+  MAX_GITHUB_CLI_TIMEOUT_MS,
   buildGhEnv,
   buildReadApiArgv,
   buildReadJsonArgv,
   classifyGhFailure,
+  createGithubCliAdapter,
   isGhResourceNotFound,
   parseGhJsonOutput,
   parseGithubRemote,
+  resolveGithubCliTimeoutMs,
 } from "./github-cli.ts";
 
 describe("parseGithubRemote", () => {
@@ -247,5 +251,33 @@ describe("parseGhJsonOutput", () => {
     });
     expect(parseGhJsonOutput("not-json {")).toEqual({ ok: false, reason: "failed" });
     expect(parseGhJsonOutput("")).toEqual({ ok: false, reason: "failed" });
+  });
+});
+
+describe("resolveGithubCliTimeoutMs", () => {
+  it("falls back to 15_000 ms when omitted or undefined and preserves valid positive finite timeouts", () => {
+    expect(DEFAULT_GITHUB_CLI_TIMEOUT_MS).toBe(15_000);
+    expect(resolveGithubCliTimeoutMs()).toBe(15_000);
+    expect(resolveGithubCliTimeoutMs(undefined)).toBe(15_000);
+    expect(resolveGithubCliTimeoutMs(300)).toBe(300);
+    expect(resolveGithubCliTimeoutMs(0.5)).toBe(1);
+    expect(resolveGithubCliTimeoutMs(MAX_GITHUB_CLI_TIMEOUT_MS)).toBe(MAX_GITHUB_CLI_TIMEOUT_MS);
+  });
+
+  it("rejects non-positive, non-finite, or 32-bit timer overflow timeout values", () => {
+    for (const invalid of [
+      0,
+      -1,
+      -15_000,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      MAX_GITHUB_CLI_TIMEOUT_MS + 1,
+    ]) {
+      expect(() => resolveGithubCliTimeoutMs(invalid)).toThrow(RangeError);
+      expect(() => createGithubCliAdapter({ timeoutMs: invalid, cacheTtlMs: 0 })).toThrow(
+        RangeError,
+      );
+    }
   });
 });

@@ -1,6 +1,9 @@
 import { parseJson, type GithubUnavailableReason } from "@orca-board/contract";
 import { z } from "zod";
 
+export const DEFAULT_GITHUB_CLI_TIMEOUT_MS = 15_000;
+export const MAX_GITHUB_CLI_TIMEOUT_MS = 2_147_483_647;
+
 const GITHUB_HOST = "github.com";
 const REPO_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/u;
 const ENCODED_TRAVERSAL_PATTERN = /%(?:2e|2f|5c|00|25)/iu;
@@ -213,4 +216,19 @@ export function buildGhEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.Pro
     CLICOLOR: "0",
     LC_ALL: "C",
   };
+}
+
+export function resolveGithubCliTimeoutMs(timeoutMs?: number): number {
+  if (timeoutMs === undefined) return DEFAULT_GITHUB_CLI_TIMEOUT_MS;
+  if (
+    typeof timeoutMs !== "number" ||
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs <= 0 ||
+    timeoutMs > MAX_GITHUB_CLI_TIMEOUT_MS
+  ) {
+    throw new RangeError(
+      `githubCliTimeoutMs must be a finite number in (0, ${String(MAX_GITHUB_CLI_TIMEOUT_MS)}], got ${String(timeoutMs)}`,
+    );
+  }
+  return Math.max(1, Math.trunc(timeoutMs));
 }
