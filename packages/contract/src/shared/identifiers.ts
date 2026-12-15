@@ -105,6 +105,9 @@ export type WorkGroupId = z.infer<typeof WorkGroupIdSchema>;
 export const MAX_AGENT_NAME_LENGTH = 120;
 const SummaryDisplayTextSchema = z.string().min(1).max(MAX_AGENT_NAME_LENGTH);
 
+export const IsoTimestampSchema = z.iso.datetime({ offset: true });
+export type IsoTimestamp = z.infer<typeof IsoTimestampSchema>;
+
 export const SharedTerminalSummaryFields = {
   machineCode: MachineCodeSchema,
   /**
@@ -114,6 +117,11 @@ export const SharedTerminalSummaryFields = {
   machineLabel: SummaryDisplayTextSchema.nullable(),
   projectId: ProjectIdSchema,
   name: SummaryDisplayTextSchema,
+  /**
+   * Optional ISO timestamp derived from the terminal's `orca.pinned` millisecond
+   * label (#563); omitted when the terminal is not pinned.
+   */
+  pinnedAt: IsoTimestampSchema.optional(),
   parentTerminalId: TerminalIdSchema.nullable(),
   roleLabel: SummaryDisplayTextSchema.nullable(),
   groupLabel: SummaryDisplayTextSchema.nullable(),
@@ -155,9 +163,6 @@ export function isProjectCompatibleWithMachine(
   const localMachine = extractLocalProjectMachineCode(projectId);
   return localMachine === null || localMachine === machineCode;
 }
-
-export const IsoTimestampSchema = z.iso.datetime({ offset: true });
-export type IsoTimestamp = z.infer<typeof IsoTimestampSchema>;
 
 export const EventSeqSchema = z.number().int().nonnegative();
 export type EventSeq = z.infer<typeof EventSeqSchema>;

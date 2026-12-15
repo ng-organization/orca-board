@@ -5,6 +5,7 @@ import {
   contract,
   defineProcedure,
   issuesContract,
+  pinTerminalProcedure,
   renameAgentProcedure,
   segment3Contract,
   segment5Contract,
@@ -30,6 +31,7 @@ import {
   requireService,
   throwAgentActionError,
   throwConversationError,
+  throwPinTerminalError,
   throwReadTerminalError,
   throwRenameAgentError,
   wrapConversationEventStream,
@@ -67,7 +69,10 @@ const serverContract = {
     interrupt: segment3Contract.agents.interrupt,
   },
   conversations: segment3Contract.conversations,
-  terminals: segment3Contract.terminals,
+  terminals: {
+    ...segment3Contract.terminals,
+    pin: pinTerminalProcedure,
+  },
   questions: segment5Contract.questions,
   ci: ciContract.ci,
   issues: issuesContract.issues,
@@ -236,6 +241,29 @@ function buildIssuesHandlers(guarded: GuardedImplementer, options: CreateOrpcRou
   };
 }
 
+function buildTerminalHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+  return {
+    readScreen: guarded.terminals.readScreen.handler(async ({ input }) => {
+      const res = await options.boardService.readTerminalScreen(input.terminalId, input.lines);
+      if (!res.ok) throwReadTerminalError(res);
+      return res.output;
+    }),
+    watchScreen: guarded.terminals.watchScreen.handler(async ({ input, context, signal }) => {
+      const res = await options.boardService.watchTerminalScreen(input.terminalId, signal ?? context.signal);
+      if (!res.ok) throwReadTerminalError(res);
+      return res.stream;
+    }),
+    pin: guarded.terminals.pin.handler(async ({ input }) => {
+      if (options.boardService.pinTerminal === undefined) {
+        throwPinTerminalError({ ok: false, code: "BACKEND_UNAVAILABLE" });
+      }
+      const res = await options.boardService.pinTerminal(input.terminalId, input.pinned);
+      if (!res.ok) throwPinTerminalError(res);
+      return res.output;
+    }),
+  };
+}
+
 function buildRouter(options: CreateOrpcRouterOptions) {
   const guarded = createGuardedImplementer(options);
   return guarded.router({
@@ -244,18 +272,7 @@ function buildRouter(options: CreateOrpcRouterOptions) {
     questions: buildQuestionHandlers(guarded, options),
     ci: buildCiHandlers(guarded, options),
     issues: buildIssuesHandlers(guarded, options),
-    terminals: {
-      readScreen: guarded.terminals.readScreen.handler(async ({ input }) => {
-        const res = await options.boardService.readTerminalScreen(input.terminalId, input.lines);
-        if (!res.ok) throwReadTerminalError(res);
-        return res.output;
-      }),
-      watchScreen: guarded.terminals.watchScreen.handler(async ({ input, context, signal }) => {
-        const res = await options.boardService.watchTerminalScreen(input.terminalId, signal ?? context.signal);
-        if (!res.ok) throwReadTerminalError(res);
-        return res.stream;
-      }),
-    },
+    terminals: buildTerminalHandlers(guarded, options),
     events: {
       subscribe: guarded.events.subscribe.handler(async function* ({
         input,

@@ -2,7 +2,7 @@ import {
   AgentIdSchema, LOCAL_MACHINE_CODE,
   type AgentId, type AgentProvider, type AgentSummary,
   type Identity, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
-  type ProjectSummary, type QuestionId,
+  type PinTerminalOutput, type ProjectSummary, type QuestionId,
   type QuestionsChangedEvent, type ReadTerminalScreenOutput, type RenameAgentOutput,
   type Segment5BoardEvent, type TerminalId, type TerminalScreenIncompleteReason,
 } from "@orca-board/contract";
@@ -50,12 +50,19 @@ export type RenameAgentResult =
   | { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field: string }
   | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE" };
 
+export type PinTerminalResult =
+  | { readonly ok: true; readonly output: PinTerminalOutput }
+  | { readonly ok: false; readonly code: "TERMINAL_NOT_FOUND"; readonly terminalId: TerminalId }
+  | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode }
+  | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE" };
+
 export interface BoardService {
   start(): Promise<void>;
   stop(): Promise<void>;
   listAgents(identity: Identity): ListAgentsOutput;
   markAgentRead(agentId: AgentId, upToTurn?: number): MarkReadResult;
   renameAgent?(agentId: AgentId, name: string): Promise<RenameAgentResult>;
+  pinTerminal?(terminalId: TerminalId, pinned: boolean): Promise<PinTerminalResult>;
   subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment5BoardEvent, void, void>;
   listMachineStates(): readonly MachineRuntimeInfo[];
   pollMachinesOnce(): Promise<void>;

@@ -35,11 +35,13 @@ import {
   type BoardService,
   type BoardServiceOptions,
   type MarkReadResult,
+  type PinTerminalResult,
   type ReadTerminalScreenResult,
   type RenameAgentResult,
   type TerminalRuntimeTarget,
 } from "./board-terminal-screen.ts";
 import { executeRenameAgent } from "./board-agent-rename.ts";
+import { executePinTerminal } from "./board-terminal-pin.ts";
 import { buildDecoratedOwnerProjects } from "./plain-terminal-registry.ts";
 import {
   executeWatchTerminalScreen,
@@ -51,6 +53,7 @@ export type {
   AgentLifecycleListener,
   AgentRuntimeTarget,
   BoardService,
+  PinTerminalResult,
   ReadTerminalScreenResult,
   RenameAgentResult,
 };
@@ -173,6 +176,16 @@ class BoardServiceImpl implements BoardService {
       runtime: this.getAgentRuntime(agentId),
       agentId,
       rawName,
+      enqueueWork: (work) => this.enqueueWork(work),
+    });
+  }
+
+  pinTerminal(terminalId: TerminalId, pinned: boolean): Promise<PinTerminalResult> {
+    return executePinTerminal({
+      state: this.state,
+      target: this.getTerminalRuntime(terminalId),
+      terminalId,
+      pinned,
       enqueueWork: (work) => this.enqueueWork(work),
     });
   }

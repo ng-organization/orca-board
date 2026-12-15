@@ -280,6 +280,7 @@ export function withAgentMachineReachability(
     ...(summary.defaultFolderName !== undefined
       ? { defaultFolderName: summary.defaultFolderName }
       : {}),
+    ...(summary.pinnedAt !== undefined ? { pinnedAt: summary.pinnedAt } : {}),
     parentTerminalId: summary.parentTerminalId,
     roleLabel: summary.roleLabel,
     groupLabel: summary.groupLabel,

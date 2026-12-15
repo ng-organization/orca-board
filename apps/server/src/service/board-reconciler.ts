@@ -16,6 +16,7 @@ import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort, StoredAgentRecord } from "../adapters/sqlite-store.ts";
 import { displayNameFields, persistedDisplayName } from "./agent-display-name.ts";
 import { parseHerdrSeenLabel, type TerminalParentLabels } from "./board-helpers.ts";
+import { pinnedAtField } from "./pin-label.ts";
 import {
   classifyTerminalExit,
   computeLiveAgentStatus,
@@ -182,24 +183,16 @@ export function projectFinishedTerminal(params: {
   const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   params.store.upsertAgentRecord({
-    agentId: params.agentId,
-    terminalId: params.terminalId,
-    machineCode: params.machineInfo.machineCode,
-    provider: params.provider,
-    crashedAt: crashedAtIso,
-    crashExpiresAt: expiresAtIso,
-    lastProjectId: project.id,
-    lastProjectKind: project.kind,
-    lastProjectName: project.name,
-    lastName: persistedDisplayName(displayParts),
-    updatedAt: nowIso,
+    agentId: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
+    provider: params.provider, crashedAt: crashedAtIso, crashExpiresAt: expiresAtIso,
+    lastProjectId: project.id, lastProjectKind: project.kind, lastProjectName: project.name,
+    lastName: persistedDisplayName(displayParts), updatedAt: nowIso,
     ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: params.machineInfo.hcMachineName, projectId: project.id,
-    ...displayNameFields(displayParts),
-    ...params.parentLabels,
+    ...displayNameFields(displayParts), ...pinnedAtField(params.terminal.labels), ...params.parentLabels,
     provider: params.provider, status: "error", waitingKind: null, statusSince: crashedAtIso,
     activity: null, turnSeq: params.terminal.turn,
     ...machineReachabilityField(params.machineInfo),
@@ -208,31 +201,19 @@ export function projectFinishedTerminal(params: {
 }
 
 function buildLiveSummary(params: {
-  readonly agentId: AgentId;
-  readonly terminalId: TerminalId;
-  readonly parentLabels: TerminalParentLabels;
-  readonly machineInfo: ResolvedMachineTarget;
-  readonly project: ProjectSummary;
-  readonly displayParts: AgentDisplayParts;
-  readonly provider: AgentProvider;
+  readonly agentId: AgentId; readonly terminalId: TerminalId;
+  readonly labels: Readonly<Record<string, string>>; readonly parentLabels: TerminalParentLabels;
+  readonly machineInfo: ResolvedMachineTarget; readonly project: ProjectSummary;
+  readonly displayParts: AgentDisplayParts; readonly provider: AgentProvider;
   readonly computed: ReturnType<typeof computeLiveAgentStatus>;
-  readonly statusSince: string;
-  readonly activity: string | null;
-  readonly turnSeq: number;
+  readonly statusSince: string; readonly activity: string | null; readonly turnSeq: number;
 }): AgentSummary {
   const base = {
-    id: params.agentId,
-    terminalId: params.terminalId,
-    machineCode: params.machineInfo.machineCode,
-    machineLabel: params.machineInfo.hcMachineName,
-    projectId: params.project.id,
-    ...displayNameFields(params.displayParts),
-    ...params.parentLabels,
-    provider: params.provider,
-    statusSince: params.statusSince,
-    activity: params.activity,
-    turnSeq: params.turnSeq,
-    ...machineReachabilityField(params.machineInfo),
+    id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
+    machineLabel: params.machineInfo.hcMachineName, projectId: params.project.id,
+    ...displayNameFields(params.displayParts), ...pinnedAtField(params.labels), ...params.parentLabels,
+    provider: params.provider, statusSince: params.statusSince, activity: params.activity,
+    turnSeq: params.turnSeq, ...machineReachabilityField(params.machineInfo),
   };
   return params.computed.status === "waiting"
     ? { ...base, status: "waiting", waitingKind: params.computed.waitingKind }
@@ -272,7 +253,8 @@ export function projectLiveTerminal(params: {
   });
   const activity = extractAgentActivity(params.terminal);
   const summary = buildLiveSummary({
-    agentId: params.agentId, terminalId: params.terminalId, parentLabels: params.parentLabels, machineInfo: params.machineInfo,
+    agentId: params.agentId, terminalId: params.terminalId, labels: params.terminal.labels,
+    parentLabels: params.parentLabels, machineInfo: params.machineInfo,
     project, displayParts, provider: params.provider, computed, statusSince, activity,
     turnSeq: params.terminal.turn,
   });
@@ -286,20 +268,14 @@ export function projectLivePlainTerminal(params: {
   readonly parentLabels: TerminalParentLabels;
   readonly project: ProjectSummary;
   readonly homeDir?: string;
-}): {
-  readonly summary: PlainTerminalSummary;
-  readonly project: ProjectSummary;
-} {
+}): { readonly summary: PlainTerminalSummary; readonly project: ProjectSummary } {
   const { project } = params;
-  const rawCommand =
-    params.terminal.foreground?.name ?? params.terminal.argv[0] ?? null;
+  const rawCommand = params.terminal.foreground?.name ?? params.terminal.argv[0] ?? null;
   const summary: PlainTerminalSummary = {
-    id: params.terminalId,
-    machineCode: params.machineInfo.machineCode,
-    machineLabel: params.machineInfo.hcMachineName,
-    projectId: project.id,
+    id: params.terminalId, machineCode: params.machineInfo.machineCode,
+    machineLabel: params.machineInfo.hcMachineName, projectId: project.id,
     name: extractPlainTerminalDisplayName(params.terminal),
-    ...params.parentLabels,
+    ...pinnedAtField(params.terminal.labels), ...params.parentLabels,
     title: sanitizeTerminalTitle(params.terminal.title, params.homeDir),
     command: sanitizeExecutableName(rawCommand),
     startedAt: new Date(params.terminal.created_ms).toISOString(),

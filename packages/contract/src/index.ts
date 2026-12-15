@@ -274,6 +274,7 @@ export { computeContractVersion } from "./api-definition/version.ts";
 export * from "./shared/vocabulary.ts";
 export * from "./shared/session-identifiers.ts";
 export * from "./conversation/conversation-errors.ts";
+export * from "./terminals/pin.ts";
 export * from "./terminals/terminals.ts";
 export * from "./terminals/terminal-events.ts";
 export * from "./terminals/terminal-screen-stream.ts";
