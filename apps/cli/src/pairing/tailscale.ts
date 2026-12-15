@@ -8,13 +8,13 @@ import { LOOPBACK_HOST } from "../shared/paths.ts";
 import {
   TAILSCALE_ADMIN_DNS_URL,
   TailscaleServeStatusSchema,
-  TailscaleStatusSchema,
   buildServeCommand,
   createDefaultTailscaleRunner,
   findFunnelExposures,
   findMatchingHttpsServe,
   normalizeDnsName,
   parseTailscaleJson,
+  parseTailscaleRunningStatus,
   redactSensitiveDetail,
   type TailscaleCommandOutcome,
   type TailscaleCommandRunner,
@@ -260,25 +260,28 @@ async function loadRunningStatus(
   | { readonly ok: true; readonly status: TailscaleStatus; readonly dnsName: string | null }
   | { readonly ok: false; readonly report: TailscaleCheckReport }
 > {
-  const statusOut = await runCommand(["status", "--json"]);
-  if (!statusOut.ok) {
-    const isMissing = statusOut.kind === "not_installed";
-    const issue = isMissing
-      ? makeIssue("not_installed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_NOT_INSTALLED, translate, { command: "tailscale up" }, "tailscale up")
-      : makeIssue("status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_STATUS_FAILED, translate, { detail: redactSensitiveDetail(statusOut.detail, { extraHomeDirs }) }, "tailscale up");
-    return { ok: false, report: earlyFailedReport(backendTarget, !isMissing, null, issue) };
+  const statusResult = parseTailscaleRunningStatus(
+    await runCommand(["status", "--json"]),
+  );
+  if (statusResult.ok) {
+    return statusResult;
   }
-  const parsed = parseTailscaleJson(statusOut.stdout, TailscaleStatusSchema);
-  if (!parsed.ok) {
-    const detail = redactSensitiveDetail(parsed.detail, { extraHomeDirs });
-    return { ok: false, report: earlyFailedReport(backendTarget, true, null, makeIssue("status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_STATUS_FAILED, translate, { detail })) };
+  if (statusResult.kind === "not_installed") {
+    const issue = makeIssue("not_installed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_NOT_INSTALLED, translate, { command: "tailscale up" }, "tailscale up");
+    return { ok: false, report: earlyFailedReport(backendTarget, false, null, issue) };
   }
-  const state = parsed.data.BackendState ?? "Unknown";
-  const dnsName = normalizeDnsName(parsed.data.Self?.DNSName);
-  if (state !== "Running") {
-    return { ok: false, report: earlyFailedReport(backendTarget, true, dnsName, makeIssue("not_running", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_NOT_RUNNING, translate, { state, command: "tailscale up" }, "tailscale up")) };
+  if (statusResult.kind === "command_failed") {
+    const detail = redactSensitiveDetail(statusResult.detail, { extraHomeDirs });
+    const issue = makeIssue("status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_STATUS_FAILED, translate, { detail }, "tailscale up");
+    return { ok: false, report: earlyFailedReport(backendTarget, true, null, issue) };
   }
-  return { ok: true, status: parsed.data, dnsName };
+  if (statusResult.kind === "invalid_json") {
+    const detail = redactSensitiveDetail(statusResult.detail, { extraHomeDirs });
+    const issue = makeIssue("status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_STATUS_FAILED, translate, { detail });
+    return { ok: false, report: earlyFailedReport(backendTarget, true, null, issue) };
+  }
+  const issue = makeIssue("not_running", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_NOT_RUNNING, translate, { state: statusResult.state, command: "tailscale up" }, "tailscale up");
+  return { ok: false, report: earlyFailedReport(backendTarget, true, statusResult.dnsName, issue) };
 }
 
 export async function checkTailscaleSetup(

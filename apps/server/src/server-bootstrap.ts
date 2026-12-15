@@ -14,6 +14,10 @@ import {
 import { acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
+import {
+  createTailscaleHostResolver,
+  type TailscaleHostResolver,
+} from "./adapters/tailscale/tailscale-host-resolver.ts";
 import { buildServerSanitizerContext } from "./server-lifecycle.ts";
 import type { BoardService } from "./service/board-service.ts";
 import type { CiService } from "./service/ci-service.ts";
@@ -23,7 +27,7 @@ import { createIssuesService, type IssuesService } from "./service/issues-servic
 const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
 const DEFAULT_GITHUB_CLI_CACHE_TTL_MS = 30_000;
 
-export { resolveGithubCliTimeoutMs };
+export { resolveGithubCliTimeoutMs, type TailscaleHostResolver };
 
 export type GithubCliAdapterFactory = (
   options: GithubCliAdapterOptions,
@@ -50,6 +54,20 @@ export function resolveHerdrEnv(
   return !("PATH" in raw) && process.env["PATH"] !== undefined
     ? { PATH: process.env["PATH"], ...raw }
     : raw;
+}
+
+export function createServerTailscaleHostResolver(
+  config: ServerConfig,
+  logger: ServerLogger,
+  options?: StartupHelperOptions,
+): TailscaleHostResolver {
+  const subprocessEnv = resolveHerdrEnv(options?.configOptions?.env);
+  return createTailscaleHostResolver({
+    bin: config.tailscale.bin,
+    refreshSeconds: config.tailscale.refresh_seconds,
+    ...(subprocessEnv !== undefined ? { env: subprocessEnv } : {}),
+    logger,
+  });
 }
 
 function createDefaultLogger(

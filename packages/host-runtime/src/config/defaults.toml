@@ -31,3 +31,8 @@ ring_buffer_size = 200
 
 [agents]
 slash_commands_probe_timeout_seconds = 15
+
+[tailscale]
+bin = "tailscale"
+refresh_seconds = 30
+

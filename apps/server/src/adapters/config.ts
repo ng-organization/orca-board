@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import {
   DEFAULTS_TOML_PATH,
+  ORCA_HC_BIN_ENV,
   ORCA_PORT_ENV,
+  ORCA_TAILSCALE_BIN_ENV,
   resolveRuntimePort,
 } from "@orca-board/host-runtime";
 import { parse as parseToml, TomlError } from "smol-toml";
@@ -51,6 +53,7 @@ export interface ServerConfig {
   readonly paths: ResolvedServerPaths;
   readonly server: RawConfig["server"];
   readonly herdr: RawConfig["herdr"];
+  readonly tailscale: RawConfig["tailscale"];
   readonly logging: RawConfig["logging"];
   readonly models: NonNullable<RawConfig["models"]>;
   readonly providers: NonNullable<RawConfig["providers"]>;
@@ -179,9 +182,11 @@ function applyEnvironmentOverrides(
   }
 
   const serverOverride: Record<string, unknown> = { port: portRes.port };
-  const envHcBin = readOptionalEnv(env, "ORCA_HC_BIN");
+  const envHcBin = readOptionalEnv(env, ORCA_HC_BIN_ENV);
+  const envTailscaleBin = readOptionalEnv(env, ORCA_TAILSCALE_BIN_ENV);
   const envLayer: Record<string, unknown> = { server: serverOverride };
   if (envHcBin !== null) envLayer["herdr"] = { bin: envHcBin };
+  if (envTailscaleBin !== null) envLayer["tailscale"] = { bin: envTailscaleBin };
 
   return {
     nextConfig: mergeRawConfigObjects(merged, envLayer),
@@ -234,6 +239,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     paths,
     server: validated.data.server,
     herdr: validated.data.herdr,
+    tailscale: validated.data.tailscale,
     logging: validated.data.logging,
     models: validated.data.models ?? [],
     providers: validated.data.providers ?? {},

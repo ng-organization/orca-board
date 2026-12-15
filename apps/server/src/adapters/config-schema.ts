@@ -5,6 +5,7 @@ import {
   ModelAssignmentSchema,
   REMOVED_CONFIG_SECTION_SCHEMAS,
   ServerSectionSchema,
+  TailscaleSectionSchema,
   refineSharedHerdrSection,
   type KnownCommandRule,
 } from "@orca-board/contract";
@@ -40,6 +41,7 @@ export const RawConfigSchema = z
   .strictObject({
     server: ServerSectionSchema,
     herdr: HerdrSectionSchema,
+    tailscale: TailscaleSectionSchema,
     logging: LoggingSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
     providers: ProvidersSectionSchema.optional(),
@@ -53,6 +55,7 @@ export type RawConfig = z.infer<typeof RawConfigSchema>;
 export const PartialOverrideConfigSchema = z.strictObject({
   server: ServerSectionSchema.partial().optional(),
   herdr: HerdrSectionSchema.partial().optional(),
+  tailscale: TailscaleSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   providers: ProvidersSectionSchema.partial().optional(),

@@ -1,5 +1,9 @@
 import { contract, type AnyContractRouter } from "@orca-board/contract";
-import { resolveEffectiveHomeDir } from "@orca-board/host-runtime";
+import {
+  ORCA_TAILSCALE_BIN_ENV,
+  readNonEmptyEnv,
+  resolveEffectiveHomeDir,
+} from "@orca-board/host-runtime";
 import type { CliFetchFn } from "./shared/client.ts";
 import {
   defaultFileExists,
@@ -73,7 +77,8 @@ export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRu
         ...(overrides?.fetchImpl !== undefined ? { fetchImpl: overrides.fetchImpl } : {}),
       }),
     runTailscaleCommand:
-      overrides?.runTailscaleCommand ?? createDefaultTailscaleRunner(),
+      overrides?.runTailscaleCommand ??
+      createDefaultTailscaleRunner(readNonEmptyEnv(env, ORCA_TAILSCALE_BIN_ENV)),
     pairingScreen:
       overrides?.pairingScreen ?? createDefaultPairingScreenSession(),
     translator: overrides?.translator ?? createI18nCliTranslator(resolveCliLocale(env)),
