@@ -18,6 +18,7 @@ it("loads defaults and resolves XDG paths when ORCA_HOME is unset", () => {
   expect(config.paths.lockFile).toBe("/virtual/state/orca-board/server.lock");
   expect(config.server.host).toBe("127.0.0.1");
   expect(config.server.port).toBe(DEFAULT_SERVER_PORT);
+  expect(config.tailscale).toEqual({ bin: "tailscale", refresh_seconds: 30 });
 });
 
 it("isolates all paths and derives a distinct port when ORCA_HOME is set", () => {
@@ -36,6 +37,9 @@ it("merges file overrides and gives env variables highest precedence", () => {
     "[server]",
     "port = 49001",
     "activity_throttle_ms = 250",
+    "[tailscale]",
+    'bin = "/cfg/bin/tailscale"',
+    "refresh_seconds = 10",
     "[[models]]",
     'role = "worker"',
     'provider = "anthropic"',
@@ -47,6 +51,7 @@ it("merges file overrides and gives env variables highest precedence", () => {
       ORCA_HOME: "/tmp/orca-merge",
       ORCA_PORT: "49123",
       ORCA_HC_BIN: "/custom/bin/hc",
+      ORCA_TAILSCALE_BIN: "/env/bin/tailscale",
       ORCA_OWNER_TOKEN: "orca_test_owner_token_12345678901234567890",
     },
     readFileText: () => toml,
@@ -54,10 +59,17 @@ it("merges file overrides and gives env variables highest precedence", () => {
   expect(config.server.port).toBe(49123);
   expect(config.server.activity_throttle_ms).toBe(250);
   expect(config.herdr.bin).toBe("/custom/bin/hc");
+  expect(config.tailscale).toEqual({ bin: "/env/bin/tailscale", refresh_seconds: 10 });
   expect(config.ownerTokenOverride).toBe("orca_test_owner_token_12345678901234567890");
   expect(config.models).toEqual([
     { role: "worker", provider: "anthropic", model: "claude-sonnet", max_concurrent: 4 },
   ]);
+
+  const fileOnly = loadServerConfig({
+    env: { ORCA_HOME: "/tmp/orca-merge" },
+    readFileText: () => toml,
+  });
+  expect(fileOnly.tailscale).toEqual({ bin: "/cfg/bin/tailscale", refresh_seconds: 10 });
 });
 
 it("reports exact line and column for TOML syntax errors", () => {

@@ -56,7 +56,7 @@ const NETWORK_ERROR_CODES = new Set([
   "UND_ERR_SOCKET",
 ]);
 
-export function extractErrorCode(err: unknown): string | null {
+function extractErrorCode(err: unknown): string | null {
   if (typeof err !== "object" || err === null) {
     return null;
   }

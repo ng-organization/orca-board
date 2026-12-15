@@ -24,7 +24,7 @@ import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { createOwnerSlashCommandsRouteHandler } from "./api/owner-slash-commands-route.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
-import { createDefaultLoggerAndLock, createGithubCiRuntime, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, type GithubCliAdapterFactory } from "./server-bootstrap.ts";
+import { createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, type GithubCliAdapterFactory, type TailscaleHostResolver } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
@@ -76,7 +76,8 @@ export interface RunningServer {
 }
 
 interface AssembledRuntime {
-  readonly herdrScope: HerdrProcessScope; readonly githubCliAdapter: GithubCliAdapter;
+  readonly herdrScope: HerdrProcessScope; readonly tailscaleHostResolver: TailscaleHostResolver;
+  readonly githubCliAdapter: GithubCliAdapter;
   readonly store: StoragePort; readonly authService: AuthService;
   readonly ownerToken: string; readonly boardService: BoardService; readonly ciService: CiService; readonly issuesService: IssuesService;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
@@ -127,14 +128,14 @@ function resolveProjectResolver(
 
 function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
-  const homeDir = resolveEffectiveHomeDir(options);
-  const homeOpt = { homeDir };
+  const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
   const authService = createAuthService({
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride, ...nowOpt,
   });
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
+  const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
   const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
   const eventBus = createBoardEventBus({
     store, retentionMaxEvents: config.server.sse_retention_max_events, retentionMaxHours: config.server.sse_retention_max_hours, ...nowOpt,
@@ -180,16 +181,17 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
     boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}), ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
-  return { herdrScope, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, agentLaunchService, boundPortRef };
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, agentLaunchService, boundPortRef };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
+  const tailscaleStopPromise = runtime.tailscaleHostResolver.stop();
   const herdrClosePromise = runtime.herdrScope.close();
   runtime.githubCliAdapter.dispose();
   runtime.agentLaunchService.close();
   runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
   await runtime.boardService.stop();
-  await herdrClosePromise;
+  await Promise.all([herdrClosePromise, tailscaleStopPromise]);
 }
 
 function createRunningServerHandle(params: {
@@ -234,28 +236,30 @@ export async function startServer(options?: StartServerOptions): Promise<Running
   let httpServer: ServerType | null = null;
   try {
     runtime = assembleRuntime(config, logger, options);
-    await runtime.boardService.start();
+    const activeRuntime = runtime;
+    await Promise.all([activeRuntime.boardService.start(), activeRuntime.tailscaleHostResolver.start()]);
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
-      authService: runtime.authService, boardService: runtime.boardService,
-      ciService: runtime.ciService, issuesService: runtime.issuesService,
-      conversationService: runtime.conversationService, agentActionService: runtime.agentActionService,
-      questionService: runtime.questionService,
+      authService: activeRuntime.authService, boardService: activeRuntime.boardService,
+      ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService,
+      conversationService: activeRuntime.conversationService, agentActionService: activeRuntime.agentActionService,
+      questionService: activeRuntime.questionService,
       extraHandlers: [
-        createOwnerSendRouteHandler({ authService: runtime.authService, ownerSendService: runtime.ownerSendService, logger }),
-        createOwnerLaunchRouteHandler({ authService: runtime.authService, agentLaunchService: runtime.agentLaunchService, logger }),
-        createOwnerSlashCommandsRouteHandler({ authService: runtime.authService, agentSlashCommandsService: runtime.agentSlashCommandsService, logger }),
-        createOwnerAgentFilesRouteHandler({ authService: runtime.authService, agentFilesService: runtime.agentFilesService, logger }),
+        createOwnerSendRouteHandler({ authService: activeRuntime.authService, ownerSendService: activeRuntime.ownerSendService, logger }),
+        createOwnerLaunchRouteHandler({ authService: activeRuntime.authService, agentLaunchService: activeRuntime.agentLaunchService, logger }),
+        createOwnerSlashCommandsRouteHandler({ authService: activeRuntime.authService, agentSlashCommandsService: activeRuntime.agentSlashCommandsService, logger }),
+        createOwnerAgentFilesRouteHandler({ authService: activeRuntime.authService, agentFilesService: activeRuntime.agentFilesService, logger }),
       ],
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
+      getAllowedHosts: () => activeRuntime.tailscaleHostResolver.getAllowedHosts(),
       ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
       isShuttingDown: () => shutdownState.shuttingDown, pid: process.pid, startedAt,
     });
     const listened = await listenHttpServer((req) => app.fetch(req), config.server.host, config.server.port, () => shutdownState.shuttingDown);
-    runtime.boundPortRef.port = listened.boundPort;
+    activeRuntime.boundPortRef.port = listened.boundPort;
     httpServer = listened.server;
     logger.operation("server_started", { host: config.server.host, port: listened.boundPort, isolated: config.paths.isolated });
-    return createRunningServerHandle({ config, boundPort: listened.boundPort, startedAt, runtime, httpServer, lock, logger, shutdownState });
+    return createRunningServerHandle({ config, boundPort: listened.boundPort, startedAt, runtime: activeRuntime, httpServer, lock, logger, shutdownState });
   } catch (err: unknown) {
     shutdownState.shuttingDown = true;
     if (httpServer !== null) await closeHttpServerGracefully(httpServer, config.server.shutdown_grace_ms);

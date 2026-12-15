@@ -18,6 +18,7 @@ export const HC_SESSION_ENV = "HC_SESSION";
 export const HC_SOCKET_ENV = "HC_SOCKET";
 export const HC_TERMINAL_SOCKET_ENV = "HC_TERMINAL_SOCKET";
 export const ORCA_HC_BIN_ENV = "ORCA_HC_BIN";
+export const ORCA_TAILSCALE_BIN_ENV = "ORCA_TAILSCALE_BIN";
 export const REAL_VERIFY_HC_STATE_SUBDIR = "hc-state";
 export const REAL_VERIFY_RUNTIME_DIR_ROOT = "/tmp";
 export const REAL_VERIFY_RUNTIME_DIR_PREFIX = "ov-";

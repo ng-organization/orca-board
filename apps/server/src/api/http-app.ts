@@ -3,6 +3,8 @@ import {
   AUTHORIZATION_HEADER,
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
+  isAllowedRequestHostHeader,
+  normalizeTailscaleDnsName,
 } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -45,6 +47,7 @@ export interface CreateHttpAppOptions {
   readonly logger: ApiLogger;
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
+  readonly getAllowedHosts?: () => ReadonlySet<string>;
   readonly readBoardStaticAsset?: ReadBoardStaticAsset;
   readonly isShuttingDown?: () => boolean;
   readonly pid?: number;
@@ -54,28 +57,35 @@ export interface CreateHttpAppOptions {
 const BOARD_SHELL_CSP =
   "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
-const LOOPBACK_HOST_PATTERN = /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/iu;
-
-function isAllowedHostHeader(
-  hostHeader: string | undefined,
-  extraAllowedHosts: ReadonlySet<string>,
-): boolean {
-  if (hostHeader === undefined || hostHeader.trim().length === 0) {
-    return true;
-  }
-  const normalized = hostHeader.trim().toLowerCase();
-  return (
-    LOOPBACK_HOST_PATTERN.test(normalized) || extraAllowedHosts.has(normalized)
+function buildAllowedHostsResolver(
+  staticHosts: readonly string[] | undefined,
+  getDynamicHosts: (() => ReadonlySet<string>) | undefined,
+): () => ReadonlySet<string> {
+  const normalizedStatic = new Set<string>(
+    (staticHosts ?? [])
+      .map((host) => normalizeTailscaleDnsName(host))
+      .filter((host): host is string => host !== null),
   );
+  if (getDynamicHosts === undefined) {
+    return () => normalizedStatic;
+  }
+  if (normalizedStatic.size === 0) {
+    return getDynamicHosts;
+  }
+  return () => {
+    const dynamic = getDynamicHosts();
+    if (dynamic.size === 0) return normalizedStatic;
+    return new Set<string>([...normalizedStatic, ...dynamic]);
+  };
 }
 
 function createHostGuardMiddleware(
-  extraAllowedHosts: ReadonlySet<string>,
+  resolveExtraAllowedHosts: () => ReadonlySet<string>,
   logger: ApiLogger,
 ): MiddlewareHandler {
   return async (c, next) => {
     const hostHeader = c.req.header("host");
-    if (!isAllowedHostHeader(hostHeader, extraAllowedHosts)) {
+    if (!isAllowedRequestHostHeader(hostHeader, resolveExtraAllowedHosts())) {
       logger.warn("http_rejected_host", { host: hostHeader ?? "" });
       return c.json(
         {
@@ -180,8 +190,9 @@ async function dispatchApiHandlers(
 }
 
 export function createHttpApp(options: CreateHttpAppOptions): Hono {
-  const extraAllowedHosts = new Set<string>(
-    (options.allowedHosts ?? []).map((host) => host.trim().toLowerCase()),
+  const resolveExtraAllowedHosts = buildAllowedHostsResolver(
+    options.allowedHosts,
+    options.getAllowedHosts,
   );
   const apiHandlers: readonly ApiRouteHandler[] = [
     createPrimaryOpenApiHandler(options),
@@ -191,7 +202,7 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const pid = options.pid ?? process.pid;
   const startedAt = options.startedAt ?? new Date().toISOString();
-  app.use("*", createHostGuardMiddleware(extraAllowedHosts, options.logger));
+  app.use("*", createHostGuardMiddleware(resolveExtraAllowedHosts, options.logger));
   app.get("/health", (c) => {
     const shuttingDown = isShuttingDown();
     return c.json(

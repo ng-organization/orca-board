@@ -283,3 +283,5 @@ export * from "./release/collaboration-identifiers.ts";
 export * from "./release/release.ts";
 export * from "./gh/ci.ts";
 export * from "./gh/issues.ts";
+export * from "./pairing/tailscale-status.ts";
+

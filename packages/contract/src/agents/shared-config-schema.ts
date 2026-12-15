@@ -41,6 +41,11 @@ export const HerdrSectionSchema = z.strictObject({
   project_cache_ttl_ms: z.number().int().min(1000).max(3600000),
 });
 
+export const TailscaleSectionSchema = z.strictObject({
+  bin: z.string().min(1).max(512),
+  refresh_seconds: z.number().int().min(1).max(3600),
+});
+
 export const LoggingSectionSchema = z.strictObject({
   max_diagnostic_file_bytes: z.number().int().min(4096).max(104857600),
   max_diagnostic_files: z.number().int().min(1).max(50),
@@ -94,6 +99,7 @@ export const SharedMergedConfigSchema = z
   .looseObject({
     server: ServerSectionSchema,
     herdr: HerdrSectionSchema,
+    tailscale: TailscaleSectionSchema,
     logging: LoggingSectionSchema,
     models: z.array(ModelAssignmentSchema).optional(),
     agents: AgentsSectionSchema.optional(),
@@ -106,6 +112,7 @@ export type SharedMergedConfig = z.infer<typeof SharedMergedConfigSchema>;
 export const SharedOverrideConfigSchema = z.looseObject({
   server: ServerSectionSchema.partial().optional(),
   herdr: HerdrSectionSchema.partial().optional(),
+  tailscale: TailscaleSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   agents: AgentsSectionSchema.partial().optional(),

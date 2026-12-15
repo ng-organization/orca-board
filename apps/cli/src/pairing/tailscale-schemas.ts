@@ -1,38 +1,34 @@
 import { execFile } from "node:child_process";
 import { homedir, hostname } from "node:os";
-import { parseJson } from "@orca-board/contract";
+import {
+  TAILSCALE_MAX_BUFFER_BYTES,
+  TAILSCALE_TIMEOUT_MS,
+  classifyTailscaleExecResult,
+  normalizeTailscaleDnsName,
+  parseTailscaleJson,
+  parseTailscaleRunningStatus,
+  redactTailscaleDomains,
+  type TailscaleCommandOutcome,
+  type TailscaleCommandRunner,
+  type TailscaleReadOnlyArgs,
+  type TailscaleStatus,
+} from "@orca-board/contract";
 import { z } from "zod";
-import { extractErrorCode } from "../shared/client.ts";
 import { LOOPBACK_HOST } from "../shared/paths.ts";
 
+export {
+  normalizeTailscaleDnsName as normalizeDnsName,
+  parseTailscaleJson,
+  parseTailscaleRunningStatus,
+  type TailscaleCommandOutcome,
+  type TailscaleCommandRunner,
+  type TailscaleReadOnlyArgs,
+  type TailscaleStatus,
+};
+
 export const TAILSCALE_ADMIN_DNS_URL = "https://login.tailscale.com/admin/dns";
-const TAILSCALE_TIMEOUT_MS = 5000;
 const CANDIDATE_ALT_HTTPS_PORTS = [8443, 8444, 8445, 8446, 8447, 8448, 8449, 8450];
-const TS_DOMAIN_PATTERN = /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.ts\.net\.?/giu;
 const UNIX_HOME_PATTERN = /\/(?:home|Users)\/[^/\s:'"`]+/gu;
-
-export type TailscaleReadOnlyArgs =
-  | readonly ["status", "--json"]
-  | readonly ["serve", "status", "--json"];
-
-export type TailscaleCommandOutcome =
-  | { readonly ok: true; readonly stdout: string }
-  | { readonly ok: false; readonly kind: "not_installed" }
-  | { readonly ok: false; readonly kind: "failed"; readonly detail: string };
-
-export type TailscaleCommandRunner = (
-  args: TailscaleReadOnlyArgs,
-) => Promise<TailscaleCommandOutcome>;
-
-export const TailscaleStatusSchema = z.looseObject({
-  BackendState: z.string().optional(),
-  MagicDNSSuffix: z.string().optional(),
-  CurrentTailnet: z.looseObject({ MagicDNSEnabled: z.boolean().optional(), MagicDNSSuffix: z.string().optional() }).nullable().optional(),
-  CertDomains: z.array(z.string()).nullable().optional(),
-  Self: z.looseObject({ DNSName: z.string().optional() }).nullable().optional(),
-});
-
-export type TailscaleStatus = z.infer<typeof TailscaleStatusSchema>;
 
 export const TailscaleServeStatusSchema = z.looseObject({
   TCP: z.record(z.string(), z.looseObject({ HTTPS: z.boolean().optional(), HTTP: z.boolean().optional(), TCPForward: z.string().optional(), TerminateTLS: z.string().optional() })).nullable().optional(),
@@ -50,44 +46,12 @@ export function createDefaultTailscaleRunner(
       execFile(
         bin,
         [...args],
-        { timeout: TAILSCALE_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024 },
+        { timeout: TAILSCALE_TIMEOUT_MS, maxBuffer: TAILSCALE_MAX_BUFFER_BYTES },
         (err, stdout, stderr) => {
-          if (err === null) {
-            resolvePromise({ ok: true, stdout });
-            return;
-          }
-          if (extractErrorCode(err) === "ENOENT") {
-            resolvePromise({ ok: false, kind: "not_installed" });
-            return;
-          }
-          const stderrText = stderr.trim();
-          const detail = stderrText.length > 0 ? stderrText : err.message;
-          resolvePromise({ ok: false, kind: "failed", detail });
+          resolvePromise(classifyTailscaleExecResult(err, stdout, stderr));
         },
       );
     });
-}
-
-export function parseTailscaleJson<T>(
-  raw: string,
-  schema: z.ZodType<T>,
-):
-  | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly detail: string } {
-  try {
-    return { ok: true, data: parseJson(raw, schema) };
-  } catch (err: unknown) {
-    return {
-      ok: false,
-      detail: err instanceof Error ? err.message : String(err),
-    };
-  }
-}
-
-export function normalizeDnsName(raw: string | undefined): string | null {
-  if (raw === undefined) return null;
-  const trimmed = raw.trim().replace(/\.+$/u, "").toLowerCase();
-  return trimmed.length > 0 ? trimmed : null;
 }
 
 function escapeRegExp(text: string): string {
@@ -110,10 +74,7 @@ export function redactSensitiveDetail(
     readonly extraHomeDirs?: readonly string[];
   },
 ): string {
-  let text = raw.replace(TS_DOMAIN_PATTERN, "<redacted-ts-domain>");
-  if (options?.dnsName !== undefined && options.dnsName !== null) {
-    text = replaceLiteralCaseInsensitive(text, options.dnsName, "<redacted-ts-domain>");
-  }
+  let text = redactTailscaleDomains(raw, options?.dnsName);
   const homeCandidates = [homedir(), ...(options?.extraHomeDirs ?? [])]
     .map((dir) => dir.trim().replace(/\/+$/u, ""))
     .filter((dir) => dir.length > 1)

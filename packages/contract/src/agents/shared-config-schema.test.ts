@@ -25,6 +25,10 @@ const VALID_BASE = {
     remote_exec_timeout_seconds: 5,
     project_cache_ttl_ms: 300000,
   },
+  tailscale: {
+    bin: "tailscale",
+    refresh_seconds: 30,
+  },
   logging: {
     max_diagnostic_file_bytes: 2097152,
     max_diagnostic_files: 5,
@@ -44,7 +48,11 @@ it("allows unknown backend-only top-level sections while rejecting removed confi
   };
   expect(SharedMergedConfigSchema.safeParse(withExtras).success).toBe(true);
   expect(
-    SharedOverrideConfigSchema.safeParse({ providers: { agy: { enabled: false } }, server: { port: 0 } }).success,
+    SharedOverrideConfigSchema.safeParse({
+      providers: { agy: { enabled: false } },
+      server: { port: 0 },
+      tailscale: { refresh_seconds: 1 },
+    }).success,
   ).toBe(true);
 
   for (const section of Object.keys(REMOVED_CONFIG_SECTION_SCHEMAS)) {
@@ -75,6 +83,18 @@ it("rejects invalid shared sections and reconnect_max_ms < reconnect_initial_ms"
   expect(
     SharedOverrideConfigSchema.safeParse({
       server: { host: "0.0.0.0" },
+    }).success,
+  ).toBe(false);
+
+  expect(
+    SharedOverrideConfigSchema.safeParse({
+      tailscale: { refresh_seconds: 0 },
+    }).success,
+  ).toBe(false);
+
+  expect(
+    SharedOverrideConfigSchema.safeParse({
+      tailscale: { bin: "" },
     }).success,
   ).toBe(false);
 
