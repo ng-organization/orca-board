@@ -1,0 +1,132 @@
+import { Window } from "happy-dom";
+import { describe, expect, it } from "vitest";
+import { readTextFile } from "../testing/style-checks/board-files-test-fixture.ts";
+import { parseCss } from "../testing/style-checks/css-declarations-test-fixture.ts";
+
+const NARROW_MOBILE_CSS = readTextFile(new URL("./narrow-mobile.css", import.meta.url));
+const STYLES_CSS = readTextFile(new URL("../styles.css", import.meta.url));
+const INDEX_HTML = readTextFile(new URL("../../index.html", import.meta.url));
+
+const NON_TEXT_INPUT_TYPES = [
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+] as const;
+
+function findMobileTypableRuleSelector(): string {
+  const parsed = parseCss(NARROW_MOBILE_CSS);
+  const matches = parsed.declarations.filter(
+    (d) =>
+      d.property === "font-size" &&
+      d.value === "var(--font-size-xl)" &&
+      d.atRules.includes("@media (max-width: 767px)"),
+  );
+  expect(matches).toHaveLength(1);
+  return matches[0]?.selector ?? "";
+}
+
+type DomDoc = Window["document"];
+type DomElement = ReturnType<DomDoc["createElement"]>;
+
+function createProbe(doc: DomDoc, tag: string, attrs: Readonly<Record<string, string>>): DomElement {
+  const el = doc.createElement(tag);
+  for (const [key, val] of Object.entries(attrs)) {
+    el.setAttribute(key, val);
+  }
+  return el;
+}
+
+function buildTypableProbes(doc: DomDoc): readonly [string, DomElement][] {
+  return [
+    ["input(default)", createProbe(doc, "input", {})],
+    ["input[type=text]", createProbe(doc, "input", { type: "text" })],
+    ["input[type=search]", createProbe(doc, "input", { type: "search" })],
+    ["input[type=email]", createProbe(doc, "input", { type: "email" })],
+    ["input[type=password]", createProbe(doc, "input", { type: "password" })],
+    ["input[type=tel]", createProbe(doc, "input", { type: "tel" })],
+    ["input[type=url]", createProbe(doc, "input", { type: "url" })],
+    ["input[type=number]", createProbe(doc, "input", { type: "number" })],
+    ["input.agent-rename-input", createProbe(doc, "input", { type: "text", class: "agent-rename-input" })],
+    ["textarea", createProbe(doc, "textarea", {})],
+    ["textarea.composer-textarea", createProbe(doc, "textarea", { class: "composer-textarea" })],
+    ["textarea.composer-textarea--measure", createProbe(doc, "textarea", { class: "composer-textarea composer-textarea--measure" })],
+    ["select", createProbe(doc, "select", {})],
+    ["select.sidebar-project-filter-select", createProbe(doc, "select", { class: "sidebar-project-filter-select" })],
+    ["div[contenteditable=true]", createProbe(doc, "div", { contenteditable: "true" })],
+    ["div[contenteditable='']", createProbe(doc, "div", { contenteditable: "" })],
+    ["div[contenteditable=plaintext-only]", createProbe(doc, "div", { contenteditable: "plaintext-only" })],
+  ];
+}
+
+function buildExcludedProbes(doc: DomDoc): readonly [string, DomElement][] {
+  return [
+    ...NON_TEXT_INPUT_TYPES.map((type): [string, DomElement] => [
+      `input[type=${type}]`,
+      createProbe(doc, "input", { type }),
+    ]),
+    ["div[contenteditable=false]", createProbe(doc, "div", { contenteditable: "false" })],
+    ["button", createProbe(doc, "button", { type: "button" })],
+  ];
+}
+
+describe("#603 narrow-mobile typable control font-size guard", () => {
+  it("loads narrow-mobile.css last in styles.css and removes redundant question input overrides", () => {
+    const imports = parseCss(STYLES_CSS)
+      .atRules.filter((rule) => rule.prelude.startsWith("@import"))
+      .map((rule) => rule.prelude);
+    expect(imports.at(-1)).toBe('@import "./shared/narrow-mobile.css"');
+    expect(NARROW_MOBILE_CSS).not.toContain(".question-text-input");
+    expect(NARROW_MOBILE_CSS).not.toContain(".question-textarea");
+  });
+
+  it("matches all typable inputs, textareas, selects, and contenteditable elements while excluding non-text inputs", async () => {
+    const selector = findMobileTypableRuleSelector();
+    for (const nonTextType of NON_TEXT_INPUT_TYPES) {
+      expect(selector).toContain(`[type="${nonTextType}" i]`);
+    }
+    expect(selector).toContain('[contenteditable="false" i]');
+
+    const win = new Window();
+    try {
+      const doc = win.document;
+      const host = doc.createElement("div");
+      doc.body.appendChild(host);
+      const typableProbes = buildTypableProbes(doc);
+      const excludedProbes = buildExcludedProbes(doc);
+      for (const [, el] of [...typableProbes, ...excludedProbes]) {
+        host.appendChild(el);
+      }
+
+      const unmatchedTypable = typableProbes.filter(([, el]) => !el.matches(selector)).map(([label]) => label);
+      const matchedExcluded = excludedProbes.filter(([, el]) => el.matches(selector)).map(([label]) => label);
+      expect(unmatchedTypable).toEqual([]);
+      expect(matchedExcluded).toEqual([]);
+    } finally {
+      await win.happyDOM.abort();
+    }
+  });
+
+  it("keeps apps/board/index.html viewport meta free of maximum-scale and user-scalable=no", async () => {
+    const win = new Window();
+    try {
+      const doc = new win.DOMParser().parseFromString(INDEX_HTML, "text/html");
+      const metas = Array.from(doc.querySelectorAll('meta[name="viewport"]'));
+      expect(metas.length).toBeGreaterThanOrEqual(1);
+      for (const meta of metas) {
+        const content = meta.getAttribute("content") ?? "";
+        expect(content.trim().length).toBeGreaterThan(0);
+        expect(content).not.toMatch(/maximum-scale/iu);
+        expect(content).not.toMatch(/user-scalable\s*=\s*(?:no|0)\b/iu);
+      }
+    } finally {
+      await win.happyDOM.abort();
+    }
+  });
+});
