@@ -99,11 +99,9 @@ function useDevicesListEffect(params: {
         }
       })
       .catch((err: unknown) => {
-        if (isActive()) {
-          const info = toApiErrorInfo(err);
-          if (!dispatchGlobalAuthOrVersionError(info, paramsRef.current)) {
-            setListState({ status: "error", error: info });
-          }
+        const info = toApiErrorInfo(err);
+        if (!dispatchGlobalAuthOrVersionError(info, paramsRef.current) && isActive()) {
+          setListState({ status: "error", error: info });
         }
       });
     return () => {
@@ -128,9 +126,10 @@ function handleRevokeFailure(params: {
   if (params.isSelf) {
     params.currentParams.onSelfRevokeFailed?.();
   }
+  const handledGlobally = dispatchGlobalAuthOrVersionError(info, params.currentParams);
   if (params.isMounted) {
     params.setRevokingDeviceId(null);
-    if (!dispatchGlobalAuthOrVersionError(info, params.currentParams)) {
+    if (!handledGlobally) {
       params.setActionError(info);
     }
   }

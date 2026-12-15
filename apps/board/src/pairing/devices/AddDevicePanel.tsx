@@ -37,21 +37,26 @@ function computeRemainingSeconds(deadlineClientMs: number, currentClientMs: numb
   return Math.max(0, Math.ceil((deadlineClientMs - currentClientMs) / COUNTDOWN_TICK_MS));
 }
 
-function handleCreatePairingFailure(
-  err: unknown,
-  currentProps: AddDevicePanelProps,
-  setState: (next: AddDeviceState) => void,
-): void {
-  const code = classifyApiError(err);
+function handleCreatePairingFailure(params: {
+  readonly err: unknown;
+  readonly canUpdateLocalState: boolean;
+  readonly currentProps: AddDevicePanelProps;
+  readonly setState: (next: AddDeviceState) => void;
+}): void {
+  const code = classifyApiError(params.err);
   if (code === "UNAUTHORIZED") {
-    currentProps.onUnauthorized();
-  } else if (code === "CONTRACT_VERSION_MISMATCH") {
-    currentProps.onVersionMismatch();
-  } else {
-    setState({
+    params.currentProps.onUnauthorized();
+    return;
+  }
+  if (code === "CONTRACT_VERSION_MISMATCH") {
+    params.currentProps.onVersionMismatch();
+    return;
+  }
+  if (params.canUpdateLocalState) {
+    params.setState({
       kind: "error",
       code,
-      retryAfterSeconds: extractRateLimitRetrySeconds(err),
+      retryAfterSeconds: extractRateLimitRetrySeconds(params.err),
     });
   }
 }
@@ -108,9 +113,12 @@ function useAddDeviceSession(props: AddDevicePanelProps) {
         }
       })
       .catch((err: unknown) => {
-        if (mountedRef.current && requestGenRef.current === gen) {
-          handleCreatePairingFailure(err, callbacksRef.current, setState);
-        }
+        handleCreatePairingFailure({
+          err,
+          canUpdateLocalState: mountedRef.current && requestGenRef.current === gen,
+          currentProps: callbacksRef.current,
+          setState,
+        });
       });
   }, []);
 

@@ -33,6 +33,7 @@ interface DeviceRowProps {
   readonly referenceServerNowMs: number;
   readonly isConfirming: boolean;
   readonly isRevoking: boolean;
+  readonly isAnyRevoking: boolean;
   readonly onRequestRevoke: () => void;
   readonly onCancelRevoke: () => void;
   readonly onConfirmRevoke: () => void;
@@ -109,7 +110,7 @@ function DeviceRow(props: DeviceRowProps): ReactElement {
         {!isConfirming ? (
           <div className="devices-row-actions">
             <button
-              type="button" className="danger-outline-button" disabled={isRevoking}
+              type="button" className="danger-outline-button" disabled={props.isAnyRevoking}
               aria-label={t(locale, "board.devices_revoke_button_aria", { name: device.name })}
               onClick={props.onRequestRevoke}
             >
@@ -161,6 +162,7 @@ function DevicesListSection(props: {
   const referenceServerNowMs = computeCalibratedServerNowMs(
     listState.data.serverTime, listState.fetchedAtClientMs, nowMs,
   );
+  const isAnyRevoking = controller.revokingDeviceId !== null;
   return (
     <ul className="devices-list" data-testid="devices-list">
       {listState.data.devices.map((device) => (
@@ -170,6 +172,7 @@ function DevicesListSection(props: {
           referenceServerNowMs={referenceServerNowMs}
           isConfirming={controller.confirmingDeviceId === device.id}
           isRevoking={controller.revokingDeviceId === device.id}
+          isAnyRevoking={isAnyRevoking}
           onRequestRevoke={() => { controller.requestRevoke(device.id); }}
           onCancelRevoke={controller.cancelRevoke}
           onConfirmRevoke={() => { controller.confirmRevoke(device, currentDeviceId); }}

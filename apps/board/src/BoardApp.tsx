@@ -12,12 +12,10 @@ import { PairingPage } from "./pairing/exchange/PairingPage.tsx";
 import { useExchangePairingAction } from "./pairing/exchange/use-pairing-exchange.ts";
 import { detectInitialLocale, persistLocale, toggleLocale } from "./pairing/shell/locale.ts";
 import {
-  useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect,
-  useEventStreamEffect, useHashCodeListener, useOfflineClockEffect,
+  useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect,
 } from "./use-board-effects.ts";
 import {
-  initBoardSession, useMarkReadAction, usePinTerminalAction, useQuoteDrafts,
-  useRenameAgentAction, useSessionAuthHandlers,
+  initBoardSession, useMarkReadAction, usePinTerminalAction, useQuoteDrafts, useRenameAgentAction, useSessionAuthHandlers,
   type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt,
 } from "./use-board-session.ts";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
@@ -26,10 +24,7 @@ import { BoardAlerts, BoardHeader } from "./agents/BoardHeader.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 
 export interface BoardAppProps extends BoardSessionOptions {
-  readonly initialLocale?: Locale;
-  readonly now?: () => number;
-  readonly tickIntervalMs?: number;
-  readonly onReload?: () => void;
+  readonly initialLocale?: Locale; readonly now?: () => number; readonly tickIntervalMs?: number; readonly onReload?: () => void;
 }
 
 const DEFAULT_TICK_INTERVAL_MS = 15_000;
@@ -227,14 +222,16 @@ function buildPairingView(props: BoardRuntimeProps, state: ReturnType<typeof use
 }
 
 function buildDevicesView(props: BoardRuntimeProps, state: ReturnType<typeof useBoardRuntimeState>): ReactElement | null {
-  if (!state.isDevicesOpen || state.token === null) return null;
+  const activeToken = state.token;
+  if (!state.isDevicesOpen || activeToken === null) return null;
   return (
     <DevicesView
       locale={props.locale} apiBundle={props.session.apiBundle} boardOrigin={props.session.apiBaseUrl}
       now={props.now} nowMs={state.nowMs} onBack={() => { state.setIsDevicesOpen(false); }}
-      onSelfRevokeStart={state.handleSelfRevokeStart} onSelfRevokeFailed={state.handleSelfRevokeFailed}
-      onSelfRevoked={state.handleSelfRevoked} onUnauthorized={state.handleUnauthorized}
-      onVersionMismatch={state.handleVersionMismatch}
+      onSelfRevokeStart={() => { state.handleSelfRevokeStart(activeToken); }}
+      onSelfRevokeFailed={() => { state.handleSelfRevokeFailed(activeToken); }}
+      onSelfRevoked={() => { state.handleSelfRevoked(activeToken); }}
+      onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
     />
   );
 }
