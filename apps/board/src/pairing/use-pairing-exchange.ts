@@ -25,6 +25,7 @@ export interface UsePairingExchangeParams {
   readonly boardStore: BoardStore;
   readonly tokenHolder: PairingTokenHolder;
   readonly serviceWorkerContainer: ServiceWorkerContainerLike | null | undefined;
+  readonly onPairingStarted?: () => void;
   readonly onTokenIssued: (token: string) => void;
   readonly onCodeSettled: () => void;
   readonly onVersionMismatch: () => void;
@@ -85,30 +86,86 @@ function handleExchangeError(
 
 function awaitTakeoverAndActivate(params: {
   readonly token: string;
+  readonly signal: AbortSignal;
   readonly isCurrent: () => boolean;
   readonly getCallbacks: () => UsePairingExchangeParams;
-  readonly onClearAwaiting: () => void;
+  readonly onSettledController: () => void;
 }): void {
   const current = params.getCallbacks();
   const swOptions =
     current.serviceWorkerContainer !== undefined
-      ? { container: current.serviceWorkerContainer }
-      : undefined;
-  waitForServiceWorkerTakeover(swOptions)
+      ? { container: current.serviceWorkerContainer, signal: params.signal }
+      : { signal: params.signal };
+  Promise.resolve()
+    .then(() => waitForServiceWorkerTakeover(swOptions))
     .then(() => {
-      if (!params.isCurrent()) return;
+      params.onSettledController();
+      if (!params.isCurrent() || params.signal.aborted) return;
       const latest = params.getCallbacks();
-      params.onClearAwaiting();
       latest.tokenHolder.set(params.token);
       latest.onTokenIssued(params.token);
       latest.onCodeSettled();
       latest.onError(null, null);
     })
     .catch((swErr: unknown) => {
-      if (params.isCurrent()) {
-        params.getCallbacks().boardStore.setError(classifyApiError(swErr));
+      params.onSettledController();
+      if (params.isCurrent() && !params.signal.aborted) {
+        const latest = params.getCallbacks();
+        const errCode = classifyApiError(swErr);
+        latest.tokenHolder.set(params.token);
+        latest.onTokenIssued(params.token);
+        latest.onCodeSettled();
+        latest.boardStore.setError(errCode);
+        latest.onError(errCode, null);
       }
     });
+}
+
+function useTakeoverLifecycle() {
+  const mountedRef = useRef<boolean>(true);
+  const activeGenRef = useRef<number>(0);
+  const takeoverAbortRef = useRef<AbortController | null>(null);
+
+  const abortActiveTakeover = useCallback((): void => {
+    if (takeoverAbortRef.current !== null) {
+      takeoverAbortRef.current.abort();
+      takeoverAbortRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortActiveTakeover();
+    };
+  }, [abortActiveTakeover]);
+
+  const nextGeneration = useCallback((): (() => boolean) => {
+    activeGenRef.current += 1;
+    const gen = activeGenRef.current;
+    abortActiveTakeover();
+    return () => mountedRef.current && activeGenRef.current === gen;
+  }, [abortActiveTakeover]);
+
+  const beginTakeoverSignal = useCallback((): {
+    readonly controller: AbortController;
+    readonly releaseIfCurrent: () => void;
+  } => {
+    abortActiveTakeover();
+    const controller = new AbortController();
+    takeoverAbortRef.current = controller;
+    return {
+      controller,
+      releaseIfCurrent: () => {
+        if (takeoverAbortRef.current === controller) {
+          takeoverAbortRef.current = null;
+        }
+      },
+    };
+  }, [abortActiveTakeover]);
+
+  return { nextGeneration, beginTakeoverSignal };
 }
 
 export function useExchangePairingAction(
@@ -116,14 +173,9 @@ export function useExchangePairingAction(
 ): ExchangePairingController {
   const [isSubmittingShortCode, setIsSubmittingShortCode] = useState(false);
   const [isAwaitingTakeover, setIsAwaitingTakeover] = useState(false);
-  const mountedRef = useRef<boolean>(true);
-  const activeGenRef = useRef<number>(0);
   const callbacksRef = useRef<UsePairingExchangeParams>(params);
   useEffect(() => { callbacksRef.current = params; });
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
+  const lifecycle = useTakeoverLifecycle();
 
   const { mutate } = useMutation({
     ...params.apiBundle.orpc.pairing.exchange.mutationOptions(),
@@ -131,28 +183,33 @@ export function useExchangePairingAction(
   });
 
   const cancelPendingTakeover = useCallback((): void => {
-    activeGenRef.current += 1;
+    lifecycle.nextGeneration();
     setIsSubmittingShortCode(false);
     setIsAwaitingTakeover(false);
-  }, []);
+  }, [lifecycle]);
 
   const exchangeInput = useCallback(
     (input: ExchangePairingInput): void => {
-      activeGenRef.current += 1;
-      const gen = activeGenRef.current;
-      const isCurrent = (): boolean => mountedRef.current && activeGenRef.current === gen;
-      if (input.kind === "short_code") setIsSubmittingShortCode(true);
+      const isCurrent = lifecycle.nextGeneration();
+      setIsAwaitingTakeover(false);
+      setIsSubmittingShortCode(input.kind === "short_code");
+      callbacksRef.current.onPairingStarted?.();
       mutate(input, {
         onSuccess: (data: ExchangePairingOutput) => {
           if (!isCurrent()) return;
           callbacksRef.current.credentialStore.write(data.token);
           setIsSubmittingShortCode(false);
           setIsAwaitingTakeover(true);
+          const { controller, releaseIfCurrent } = lifecycle.beginTakeoverSignal();
           awaitTakeoverAndActivate({
             token: data.token,
+            signal: controller.signal,
             isCurrent,
             getCallbacks: () => callbacksRef.current,
-            onClearAwaiting: () => { setIsAwaitingTakeover(false); },
+            onSettledController: () => {
+              releaseIfCurrent();
+              if (isCurrent() && !controller.signal.aborted) setIsAwaitingTakeover(false);
+            },
           });
         },
         onError: (err: unknown) => {
@@ -163,7 +220,7 @@ export function useExchangePairingAction(
         },
       });
     },
-    [mutate],
+    [lifecycle, mutate],
   );
 
   return { exchangeInput, isSubmittingShortCode, isAwaitingTakeover, cancelPendingTakeover };

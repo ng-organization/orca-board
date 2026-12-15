@@ -380,17 +380,6 @@ body {
   color: var(--color-text-secondary);
 }
 
-.command-snippet {
-  display: inline-block;
-  margin-top: var(--space-lg);
-  padding: var(--space-md) var(--space-xl);
-  border-radius: var(--radius-lg);
-  background: var(--color-terminal-bg);
-  color: var(--color-terminal-fg);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-body);
-}
-
 /* Overview & master-detail workspace */
 .board-workspace {
   flex: 1;
