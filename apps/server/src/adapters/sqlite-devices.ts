@@ -76,11 +76,16 @@ export class SqliteDeviceRepo {
   }
 
   updateDeviceLastUsedAt(deviceId: DeviceId, lastUsedAt: string): boolean {
+    const nextMs = Date.parse(lastUsedAt);
+    if (!Number.isFinite(nextMs)) {
+      return false;
+    }
     const existing = this.getDevice(deviceId);
     if (existing === null || existing.revokedAt !== null) {
       return false;
     }
-    if (Date.parse(lastUsedAt) <= Date.parse(existing.lastUsedAt)) {
+    const prevMs = Date.parse(existing.lastUsedAt);
+    if (Number.isFinite(prevMs) && nextMs <= prevMs) {
       return false;
     }
     const res = this.db

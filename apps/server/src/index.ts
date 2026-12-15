@@ -22,7 +22,7 @@ import { createOwnerAgentFilesRouteHandler } from "./api/owner-agent-files-route
 import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
 import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { createOwnerSlashCommandsRouteHandler } from "./api/owner-slash-commands-route.ts";
-import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, isServiceModeEnv, listenHttpServer, recordStartupFailure } from "./server-lifecycle.ts";
+import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, executeServerTeardown, isServiceModeEnv, listenHttpServer, recordStartupFailure, type ServerTeardownSteps } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
 import { createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, type GithubCliAdapterFactory, type TailscaleHostResolver } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
@@ -41,12 +41,9 @@ import { StagedImageStore } from "./service/staged-image-store.ts";
 
 export {
   API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig,
-  type AgentActionService, type AgentFilesService, type AgentLaunchService, type AgentSlashCommandsService, type AuthService, type BoardEventBus,
-  type BoardService, type ConversationService,
-  type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort,
-  type IssuesService, type LoadConfigOptions,
-  type OwnerSendService, type ProjectResolverPort, type QuestionService, type ServerConfig,
-  type ServerLogger, type SessionLocatorPort, type StoragePort,
+  type AgentActionService, type AgentFilesService, type AgentLaunchService, type AgentSlashCommandsService, type AuthService, type BoardEventBus, type BoardService, type ConversationService,
+  type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort, type IssuesService, type LoadConfigOptions, type OwnerSendService, type ProjectResolverPort,
+  type QuestionService, type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
 
 type StartServerProjectResolverOption =
@@ -192,8 +189,11 @@ async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
   runtime.agentLaunchService.close();
   runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
   await runtime.boardService.stop();
-  runtime.authService.flushDeviceUsage();
   await Promise.all([herdrClosePromise, tailscaleStopPromise]);
+}
+
+function buildRuntimeTeardown(runtime: AssembledRuntime): NonNullable<ServerTeardownSteps["runtime"]> {
+  return { stopServices: () => stopRuntimeServices(runtime), flushDeviceUsage: () => { runtime.authService.flushDeviceUsage(); }, closeStore: () => { runtime.store.close(); } };
 }
 
 function createRunningServerHandle(params: {
@@ -203,12 +203,11 @@ function createRunningServerHandle(params: {
 }): RunningServer {
   let stopPromise: Promise<void> | null = null;
   const performStop = async (): Promise<void> => {
-    params.shutdownState.shuttingDown = true;
-    const httpClosePromise = closeHttpServerGracefully(params.httpServer, params.config.server.shutdown_grace_ms);
-    await stopRuntimeServices(params.runtime);
-    const closeOutcome = await httpClosePromise;
-    params.runtime.store.close();
-    params.lock.release();
+    const closeOutcome = await executeServerTeardown({
+      shutdownState: params.shutdownState, runtime: buildRuntimeTeardown(params.runtime), logger: params.logger,
+      closeHttp: () => closeHttpServerGracefully(params.httpServer, params.config.server.shutdown_grace_ms),
+      releaseLock: () => { params.lock.release(); },
+    });
     params.logger.operation("server_stopped", { forcedHttpClose: closeOutcome.forced });
   };
   return {
@@ -263,10 +262,12 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     logger.operation("server_started", { host: config.server.host, port: listened.boundPort, isolated: config.paths.isolated });
     return createRunningServerHandle({ config, boundPort: listened.boundPort, startedAt, runtime: activeRuntime, httpServer, lock, logger, shutdownState });
   } catch (err: unknown) {
-    shutdownState.shuttingDown = true;
-    if (httpServer !== null) await closeHttpServerGracefully(httpServer, config.server.shutdown_grace_ms);
-    if (runtime !== null) { await stopRuntimeServices(runtime); runtime.store.close(); }
-    lock.release();
+    const boundHttp = httpServer;
+    await executeServerTeardown({
+      shutdownState, logger, runtime: runtime !== null ? buildRuntimeTeardown(runtime) : null,
+      closeHttp: boundHttp !== null ? () => closeHttpServerGracefully(boundHttp, config.server.shutdown_grace_ms) : null,
+      releaseLock: () => { lock.release(); },
+    });
     throw err;
   }
 }

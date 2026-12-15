@@ -120,6 +120,7 @@ class AuthServiceImpl implements AuthService {
     this.now = options.now ?? (() => new Date());
     this.deviceTracker = new DeviceSessionTracker({
       store: options.store,
+      logger: options.logger,
       ...(options.lastUsedFlushIntervalMs !== undefined ? { flushIntervalMs: options.lastUsedFlushIntervalMs } : {}),
     });
   }

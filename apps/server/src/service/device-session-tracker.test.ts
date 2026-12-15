@@ -1,7 +1,9 @@
-import { DeviceIdSchema, DeviceNameSchema, type DeviceId } from "@orca-board/contract";
+import { DeviceIdSchema, DeviceNameSchema, sha256Hex, type DeviceId } from "@orca-board/contract";
 import { expect, it } from "vitest";
+import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts";
 import type { StoredDevice } from "../adapters/sqlite-types.ts";
+import { createAuthService } from "./auth-service.ts";
 import { DeviceSessionTracker } from "./device-session-tracker.ts";
 
 const DEV_A = DeviceIdSchema.parse("dev:0194b8c2a1f04e7a");
@@ -102,4 +104,56 @@ it("tracks stream leases per device, aborts only the revoked device streams, and
   expect(postRevokeLease.signal?.aborted).toBe(true);
   expect(tracker.getActiveStreamCount()).toBe(0);
   store.close();
+});
+
+it("isolates per-device SQLite errors during flush, logs warn, and continues flushing remaining dirty devices", () => {
+  const baseStore = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const tokA = `orca_${"a".repeat(43)}`;
+  const tokB = `orca_${"b".repeat(43)}`;
+  baseStore.savePairedDevice({ deviceId: DEV_A, tokenHash: sha256Hex(tokA), name: DeviceNameSchema.parse("Phone A"), pairedAt: T0_ISO });
+  baseStore.savePairedDevice({ deviceId: DEV_B, tokenHash: sha256Hex(tokB), name: DeviceNameSchema.parse("Laptop B"), pairedAt: T0_ISO });
+
+  let failDevA = true;
+  const faultyStore = new Proxy(baseStore, {
+    get(target, prop): unknown {
+      if (prop === "updateDeviceLastUsedAt") {
+        return (deviceId: DeviceId, lastUsedAt: string): boolean => {
+          if (failDevA && deviceId === DEV_A) throw new Error("SQLITE_BUSY: database is locked");
+          return target.updateDeviceLastUsedAt(deviceId, lastUsedAt);
+        };
+      }
+      const val: unknown = Reflect.get(target, prop, target);
+      return typeof val === "function" ? val.bind(target) : val;
+    },
+  });
+  const warnings: Array<{ readonly event: string; readonly fields?: Readonly<Record<string, unknown>> }> = [];
+  const logger = {
+    ...createNoopLogger(),
+    warn(event: string, fields?: Readonly<Record<string, unknown>>): void {
+      warnings.push(fields !== undefined ? { event, fields } : { event });
+    },
+  };
+
+  let nowMs = T0_MS + 10_000;
+  const auth = createAuthService({
+    store: faultyStore, logger, credentialFileStore: null, ownerTokenOverride: null,
+    lastUsedFlushIntervalMs: 30_000, now: () => new Date(nowMs),
+  });
+  const t10Iso = new Date(nowMs).toISOString();
+  expect(auth.authenticateBearerHeader(`Bearer ${tokA}`)).toEqual({ kind: "owner" });
+  nowMs = T0_MS + 15_000;
+  const t15Iso = new Date(nowMs).toISOString();
+  expect(auth.authenticateBearerHeader(`Bearer ${tokB}`)).toEqual({ kind: "owner" });
+
+  expect(auth.flushDeviceUsage()).toBe(1);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]?.event).toBe("device_last_used_flush_failed");
+  expect(warnings[0]?.fields?.["deviceId"]).toBe(DEV_A);
+  expect(mustGetDevice(baseStore, DEV_A).lastUsedAt).toBe(T0_ISO);
+  expect(mustGetDevice(baseStore, DEV_B).lastUsedAt).toBe(t15Iso);
+
+  failDevA = false;
+  expect(auth.flushDeviceUsage()).toBe(1);
+  expect(mustGetDevice(baseStore, DEV_A).lastUsedAt).toBe(t10Iso);
+  baseStore.close();
 });
