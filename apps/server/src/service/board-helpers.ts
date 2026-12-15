@@ -200,6 +200,7 @@ export function durableSummaryEquals(
     a.name === b.name &&
     (a.customName ?? null) === (b.customName ?? null) &&
     (a.defaultFolderName ?? null) === (b.defaultFolderName ?? null) &&
+    (a.pinnedAt ?? null) === (b.pinnedAt ?? null) &&
     a.parentTerminalId === b.parentTerminalId &&
     a.roleLabel === b.roleLabel &&
     a.groupLabel === b.groupLabel &&
@@ -234,6 +235,7 @@ export function plainTerminalSummaryEquals(
     a.machineLabel === b.machineLabel &&
     a.projectId === b.projectId &&
     a.name === b.name &&
+    (a.pinnedAt ?? null) === (b.pinnedAt ?? null) &&
     a.parentTerminalId === b.parentTerminalId &&
     a.roleLabel === b.roleLabel &&
     a.groupLabel === b.groupLabel &&

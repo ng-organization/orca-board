@@ -34,6 +34,7 @@ const EXPECTED_GLOSSARY_PAIRS: Readonly<Record<string, string>> = {
   验收: GLOSSARY_TERMS.verifier,
   看板: GLOSSARY_TERMS.board,
   终端: GLOSSARY_TERMS.terminal,
+  钉住: GLOSSARY_TERMS.pin,
   练习项目: GLOSSARY_TERMS.practiceProject,
 };
 

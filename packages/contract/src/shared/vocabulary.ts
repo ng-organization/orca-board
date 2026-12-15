@@ -21,6 +21,7 @@ export const GLOSSARY_TERMS = {
   verifier: "verifier",
   board: "board",
   terminal: "terminal",
+  pin: "pin",
   practiceProject: "practice_project",
 } as const;
 

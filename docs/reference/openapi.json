@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-2ac653a0f21ddcc9",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-2ac653a0f21ddcc9. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-20fd9974634683a1",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-20fd9974634683a1. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -249,6 +249,10 @@
                 "minLength": 1,
                 "maxLength": 120
               },
+              "pinnedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
               "parentTerminalId": {
                 "anyOf": [
                   {
@@ -436,6 +440,10 @@
                 "minLength": 1,
                 "maxLength": 120
               },
+              "pinnedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
               "parentTerminalId": {
                 "anyOf": [
                   {
@@ -620,6 +628,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 120
+          },
+          "pinnedAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "parentTerminalId": {
             "anyOf": [

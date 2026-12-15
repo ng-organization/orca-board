@@ -164,6 +164,9 @@ export class PlainTerminalRegistry {
         machineLabel: entry.summary.machineLabel,
         projectId: entry.summary.projectId,
         name: entry.summary.name,
+        ...(entry.summary.pinnedAt !== undefined
+          ? { pinnedAt: entry.summary.pinnedAt }
+          : {}),
         parentTerminalId: entry.summary.parentTerminalId,
         roleLabel: entry.summary.roleLabel,
         groupLabel: entry.summary.groupLabel,
