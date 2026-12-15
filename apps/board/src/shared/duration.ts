@@ -1,19 +1,14 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 
-const MS_PER_MINUTE = 60_000;
+export const MS_PER_MINUTE = 60_000;
 const MINUTES_PER_HOUR = 60;
 const HOURS_PER_DAY = 24;
 
-export function formatStatusDuration(
+function formatElapsedDuration(
   locale: Locale,
-  statusSinceIso: string,
-  referenceNowMs: number,
+  rawElapsedMs: number,
 ): LocalizedText {
-  const sinceMs = Date.parse(statusSinceIso);
-  if (!Number.isFinite(sinceMs)) {
-    return t(locale, "board.duration_under_minute");
-  }
-  const elapsedMs = Math.max(0, referenceNowMs - sinceMs);
+  const elapsedMs = Math.max(0, rawElapsedMs);
   const totalMinutes = Math.floor(elapsedMs / MS_PER_MINUTE);
   if (totalMinutes < 1) {
     return t(locale, "board.duration_under_minute");
@@ -41,4 +36,24 @@ export function formatStatusDuration(
     days,
     hours: remainingHours,
   });
+}
+
+export function formatOfflineDuration(
+  locale: Locale,
+  disconnectedSinceMs: number,
+  nowMs: number,
+): LocalizedText {
+  return formatElapsedDuration(locale, nowMs - disconnectedSinceMs);
+}
+
+export function formatStatusDuration(
+  locale: Locale,
+  statusSinceIso: string,
+  referenceNowMs: number,
+): LocalizedText {
+  const sinceMs = Date.parse(statusSinceIso);
+  if (!Number.isFinite(sinceMs)) {
+    return t(locale, "board.duration_under_minute");
+  }
+  return formatElapsedDuration(locale, referenceNowMs - sinceMs);
 }

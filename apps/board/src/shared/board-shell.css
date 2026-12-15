@@ -312,6 +312,38 @@ body {
   cursor: pointer;
 }
 
+.offline-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--space-sm) var(--space-lg);
+  margin-bottom: var(--space-md);
+  border-radius: var(--radius-md);
+  border: var(--size-border-width) solid var(--color-warning-border);
+  background: var(--color-status-waiting-bg);
+  color: var(--color-status-waiting-fg);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  flex-shrink: 0;
+}
+
+.offline-notice-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-status-waiting-fg);
+  flex-shrink: 0;
+}
+
+.offline-notice-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .state-card {
   width: 100%;
   max-width: var(--size-note-max-width);

@@ -160,6 +160,8 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.unreported_hint":
     "Missed startup status handshake; restart this AI to report status",
   "board.error_banner_dismiss": "Dismiss",
+  "board.offline_notice":
+    "Offline ({duration}). Check that Tailscale is on and the host computer is not asleep.",
   "board.duration_under_minute": "< 1m",
   "board.duration_minutes": { other: "{count}m" },
   "board.duration_hours": { other: "{count}h" },

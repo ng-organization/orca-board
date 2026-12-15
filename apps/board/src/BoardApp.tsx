@@ -1,44 +1,24 @@
-import type {
-  AgentSummary,
-  PlainTerminalSummary,
-} from "@orca-board/contract";
+import type { AgentSummary, PlainTerminalSummary } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactElement,
+  useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement,
 } from "react";
 import type { BoardApiErrorCode } from "./shared/api-client.ts";
+import { formatOfflineDuration } from "./shared/duration.ts";
 import { detectInitialLocale, persistLocale, toggleLocale } from "./pairing/locale.ts";
 import {
-  useClockTickEffect,
-  useCodeExchangeEffect,
-  useEventStreamEffect,
-  useHashCodeListener,
+  useClockTickEffect, useCodeExchangeEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect,
 } from "./use-board-effects.ts";
 import {
-  initBoardSession,
-  useExchangeCodeAction,
-  useMarkReadAction,
-  usePinTerminalAction,
-  useQuoteDrafts,
-  useRenameAgentAction,
-  type BoardSessionOptions,
-  type BoardSessionSetup,
-  type PendingCodeAttempt,
+  initBoardSession, useExchangeCodeAction, useMarkReadAction, usePinTerminalAction,
+  useQuoteDrafts, useRenameAgentAction,
+  type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt,
 } from "./use-board-session.ts";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
-import { BoardHeader } from "./agents/BoardHeader.tsx";
-import {
-  BoardAlerts,
-  BoardMainView,
-  type BoardSelection,
-} from "./BoardMainView.tsx";
+import { BoardAlerts, BoardHeader } from "./agents/BoardHeader.tsx";
+import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 
 export interface BoardAppProps extends BoardSessionOptions {
   readonly initialLocale?: Locale;
@@ -53,9 +33,7 @@ const RELOAD_GUARD_KEY = "orca-board.version-reload-attempted";
 
 function readIsWideViewport(): boolean {
   if (typeof window === "undefined") return false;
-  if (typeof window.matchMedia === "function") {
-    return window.matchMedia(WIDE_VIEWPORT_QUERY).matches;
-  }
+  if (typeof window.matchMedia === "function") return window.matchMedia(WIDE_VIEWPORT_QUERY).matches;
   return window.innerWidth >= 1024;
 }
 
@@ -81,23 +59,15 @@ function defaultReloadPage(): void {
 }
 
 interface BoardRuntimeProps {
-  readonly locale: Locale;
-  readonly onToggleLocale: () => void;
-  readonly session: BoardSessionSetup;
-  readonly now: () => number;
-  readonly tickIntervalMs: number;
-  readonly onReload: () => void;
+  readonly locale: Locale; readonly onToggleLocale: () => void; readonly session: BoardSessionSetup;
+  readonly now: () => number; readonly tickIntervalMs: number; readonly onReload: () => void;
 }
 
 function useBoardEffectsBundle(params: {
-  readonly props: BoardRuntimeProps;
-  readonly token: string | null;
-  readonly pendingAttempt: PendingCodeAttempt | null;
-  readonly setPendingAttempt: (next: PendingCodeAttempt | null) => void;
-  readonly setNowMs: (ms: number) => void;
-  readonly triggerExchange: (code: string) => void;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
+  readonly props: BoardRuntimeProps; readonly token: string | null; readonly disconnectedSinceMs: number | null;
+  readonly pendingAttempt: PendingCodeAttempt | null; readonly setPendingAttempt: (next: PendingCodeAttempt | null) => void;
+  readonly setNowMs: (ms: number) => void; readonly triggerExchange: (code: string) => void;
+  readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }): void {
   const { props } = params;
   const nextAttemptIdRef = useRef<number>(props.session.initialAttempt !== null ? 2 : 1);
@@ -108,17 +78,15 @@ function useBoardEffectsBundle(params: {
   });
   useCodeExchangeEffect(params.pendingAttempt, params.triggerExchange);
   useEventStreamEffect({
-    token: params.token,
-    session: props.session,
-    now: props.now,
-    onUnauthorized: params.onUnauthorized,
-    onVersionMismatch: params.onVersionMismatch,
+    token: params.token, session: props.session, now: props.now,
+    onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch,
   });
   useClockTickEffect({
-    active: params.token !== null,
-    now: props.now,
-    tickIntervalMs: props.tickIntervalMs,
-    onTick: params.setNowMs,
+    active: params.token !== null, now: props.now, tickIntervalMs: props.tickIntervalMs, onTick: params.setNowMs,
+  });
+  useOfflineClockEffect({
+    disconnectedSinceMs: params.disconnectedSinceMs, boardStore: props.session.boardStore,
+    now: props.now, onTick: params.setNowMs,
   });
 }
 
@@ -186,13 +154,17 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     apiBundle: props.session.apiBundle, questionStore: props.session.questionStore,
     onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
+  const isDisconnected = snapshot.connectionState === "reconnecting" || snapshot.connectionState === "offline";
+  const disconnectedSinceMs =
+    token !== null && !versionMismatch && isDisconnected ? snapshot.disconnectedSinceMs : null;
   useBoardEffectsBundle({
-    props, token, pendingAttempt, setPendingAttempt, setNowMs,
+    props, token, disconnectedSinceMs, pendingAttempt, setPendingAttempt, setNowMs,
     triggerExchange, onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   return {
     token, pendingAttempt, bannerError, setBannerError, versionMismatch,
-    nowMs, snapshot, selection, setSelection, markRead, renameAgent, pinTerminal,
+    nowMs, snapshot, isDisconnected, disconnectedSinceMs, selection, setSelection,
+    markRead, renameAgent, pinTerminal,
     questionsController, quotesController, handleUnauthorized, handleVersionMismatch,
   };
 }
@@ -233,7 +205,10 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const hasDetailOpen = state.token !== null && state.selection !== null;
   const hasSidebar = state.token !== null && state.snapshot.hasSnapshot && (state.snapshot.projects.length > 0 || state.selection !== null);
   const isSidebarHeader = isWideViewport && hasSidebar;
-  const isDisconnected = state.snapshot.connectionState === "reconnecting" || state.snapshot.connectionState === "offline";
+  const offlineDuration =
+    state.disconnectedSinceMs !== null
+      ? formatOfflineDuration(props.locale, state.disconnectedSinceMs, state.nowMs)
+      : null;
   const headerNode = (
     <BoardHeader
       locale={props.locale} variant={isSidebarHeader ? "sidebar" : "topbar"} isAuthenticated={state.token !== null}
@@ -244,14 +219,14 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   );
   const alertsNode = (
     <BoardAlerts
-      locale={props.locale} versionMismatch={state.versionMismatch}
-      activeError={state.bannerError ?? state.snapshot.errorCode}
+      locale={props.locale} versionMismatch={state.versionMismatch} offlineDuration={offlineDuration}
+      activeError={state.bannerError ?? (offlineDuration !== null ? null : state.snapshot.errorCode)}
       onDismissError={() => { state.setBannerError(null); props.session.boardStore.setError(null); }}
     />
   );
 
   return (
-    <div className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}${isDisconnected ? " board-shell--offline" : ""}`}>
+    <div className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}${state.isDisconnected ? " board-shell--offline" : ""}`}>
       {!isSidebarHeader ? headerNode : null}
       {!isSidebarHeader ? alertsNode : null}
       <main className="board-main">

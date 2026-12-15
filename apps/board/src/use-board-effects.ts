@@ -3,7 +3,9 @@ import {
   consumeOneTimeCodeFromLocation,
   type LocationHistoryLike,
 } from "./pairing/auth.ts";
+import { resolveDisconnectedState, type BoardStore } from "./agents/board-store.ts";
 import { startBoardEventStream } from "./agents/event-stream.ts";
+import { MS_PER_MINUTE } from "./shared/duration.ts";
 import type {
   BoardSessionSetup,
   PendingCodeAttempt,
@@ -127,4 +129,64 @@ export function useClockTickEffect(params: {
       globalThis.clearInterval(timer);
     };
   }, [params.active, params.tickIntervalMs]);
+}
+
+export function useOfflineClockEffect(params: {
+  readonly disconnectedSinceMs: number | null;
+  readonly boardStore: BoardStore;
+  readonly now: () => number;
+  readonly onTick: (ms: number) => void;
+}): void {
+  const callbacksRef = useRef({
+    boardStore: params.boardStore,
+    now: params.now,
+    onTick: params.onTick,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      boardStore: params.boardStore,
+      now: params.now,
+      onTick: params.onTick,
+    };
+  });
+
+  useEffect(() => {
+    const sinceMs = params.disconnectedSinceMs;
+    if (sinceMs === null) {
+      return;
+    }
+    let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
+    const syncAndSchedule = (): void => {
+      const currentNow = callbacksRef.current.now();
+      callbacksRef.current.onTick(currentNow);
+      const snap = callbacksRef.current.boardStore.getSnapshot();
+      if (snap.connectionState === "reconnecting" || snap.connectionState === "offline") {
+        callbacksRef.current.boardStore.setConnectionState(
+          resolveDisconnectedState(sinceMs, currentNow),
+          currentNow,
+        );
+      }
+      const elapsedMs = Math.max(0, currentNow - sinceMs);
+      const msUntilNextMinute = MS_PER_MINUTE - (elapsedMs % MS_PER_MINUTE);
+      if (timer !== null) {
+        globalThis.clearTimeout(timer);
+      }
+      timer = globalThis.setTimeout(syncAndSchedule, msUntilNextMinute);
+    };
+    syncAndSchedule();
+    if (typeof window !== "undefined") {
+      window.addEventListener("offline", syncAndSchedule);
+      window.addEventListener("online", syncAndSchedule);
+    }
+    return () => {
+      if (timer !== null) {
+        globalThis.clearTimeout(timer);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("offline", syncAndSchedule);
+        window.removeEventListener("online", syncAndSchedule);
+      }
+    };
+  }, [params.disconnectedSinceMs]);
 }

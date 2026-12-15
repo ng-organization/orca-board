@@ -83,6 +83,12 @@
     padding: var(--space-xs) var(--space-sm);
   }
 
+  .offline-notice {
+    padding: var(--space-sm) var(--space-md);
+    margin-bottom: var(--space-sm);
+    font-size: var(--font-size-sm);
+  }
+
   .agent-list-head {
     display: none;
   }
