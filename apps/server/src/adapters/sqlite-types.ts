@@ -28,6 +28,7 @@ export interface AuthenticatedCredential {
   readonly isWorkerRole?: boolean;
   readonly tokenHash?: string;
   readonly deviceId?: DeviceId | null;
+  readonly deviceLastUsedAt?: string | null;
 }
 
 export interface SaveCredentialInput {
@@ -162,49 +163,31 @@ export interface StoragePort {
   getAgentRecord(agentId: AgentId): StoredAgentRecord | null;
   listAgentRecords(): readonly StoredAgentRecord[];
   upsertAgentRecord(input: UpsertAgentRecordInput): StoredAgentRecord;
-  updateAgentReadUpToTurn(
-    agentId: AgentId,
-    readUpToTurn: number,
-    updatedAt: string,
-  ): void;
+  updateAgentReadUpToTurn(agentId: AgentId, readUpToTurn: number, updatedAt: string): void;
   deleteAgentRecord(agentId: AgentId): void;
   listConversationSessions(agentId: AgentId): readonly StoredConversationSession[];
-  getConversationSession(
-    agentId: AgentId,
-    sessionId: ConversationSessionId,
-  ): StoredConversationSession | null;
-  upsertConversationSession(
-    input: UpsertConversationSessionInput,
-  ): StoredConversationSession;
+  getConversationSession(agentId: AgentId, sessionId: ConversationSessionId): StoredConversationSession | null;
+  upsertConversationSession(input: UpsertConversationSessionInput): StoredConversationSession;
   deleteConversationSessions(agentId: AgentId): void;
   saveCredential(params: SaveCredentialInput): void;
   findValidCredential(tokenHash: string, nowIso: string): Identity | null;
-  findValidCredentialWithMeta(
-    tokenHash: string,
-    nowIso: string,
-  ): AuthenticatedCredential | null;
+  findValidCredentialWithMeta(tokenHash: string, nowIso: string): AuthenticatedCredential | null;
   hasValidCredentialForAgent(agentId: AgentId, nowIso: string): boolean;
   revokeCredentialsForAgent(agentId: AgentId, nowIso: string): number;
   savePairedDevice(params: SavePairedDeviceInput): void;
   getDevice(deviceId: DeviceId): StoredDevice | null;
+  listActiveDevices(): readonly StoredDevice[];
+  updateDeviceLastUsedAt(deviceId: DeviceId, lastUsedAt: string): boolean;
+  revokeDevice(deviceId: DeviceId, revokedAt: string): StoredDevice | null;
   saveStagedHookAssets(record: StoredStagedHookAssets): void;
   getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null;
   listStagedHookAssets(): readonly StoredStagedHookAssets[];
   deleteStagedHookAssets(agentId: AgentId): void;
   appendBoardEvent(draft: DurableBoardEventDraft): DurableBoardEvent;
   getEventRetentionBounds(): EventRetentionBounds;
-  listBoardEventsAfter(
-    afterSeq: number,
-    upToSeq?: number,
-  ): readonly DurableBoardEvent[];
-  replayBoardEventsAfter(
-    afterSeq: number,
-    upToSeq?: number,
-  ): BoardEventReplayResult;
-  pruneBoardEvents(params: {
-    readonly maxEvents: number;
-    readonly minServerTimeIso: string;
-  }): number;
+  listBoardEventsAfter(afterSeq: number, upToSeq?: number): readonly DurableBoardEvent[];
+  replayBoardEventsAfter(afterSeq: number, upToSeq?: number): BoardEventReplayResult;
+  pruneBoardEvents(params: { readonly maxEvents: number; readonly minServerTimeIso: string }): number;
   close(): void;
 }
 
@@ -236,6 +219,7 @@ export const CredentialRowSchema = z.object({
   bound_agent_id: AgentIdSchema.nullable(),
   is_worker_role: z.number().int().min(0).max(1),
   device_id: DeviceIdSchema.nullable().optional(),
+  device_last_used_at: z.string().nullable().optional(),
 });
 
 export const DeviceRowSchema = z.object({

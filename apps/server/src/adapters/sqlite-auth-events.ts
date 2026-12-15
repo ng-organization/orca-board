@@ -3,16 +3,15 @@ import {
   IdentitySchema,
   parseJson,
   type AgentId,
-  type DeviceId,
   type Identity,
 } from "@orca-board/contract";
 import { z } from "zod";
 import {
-  BoardEventRowSchema, CredentialRowSchema, DeviceRowSchema, DurableBoardEventSchema,
+  BoardEventRowSchema, CredentialRowSchema, DurableBoardEventSchema,
   SeqBoundsRowSchema, SqliteSequenceRowSchema, StagedHookAssetsRowSchema,
   type AuthenticatedCredential, type BoardEventReplayResult, type CredentialOrigin,
   type DurableBoardEvent, type DurableBoardEventDraft, type EventRetentionBounds,
-  type SaveCredentialInput, type SavePairedDeviceInput, type StoredDevice, type StoredStagedHookAssets,
+  type SaveCredentialInput, type StoredStagedHookAssets,
 } from "./sqlite-types.ts";
 
 const StoredPayloadObjectSchema = z.record(z.string(), z.unknown());
@@ -106,7 +105,7 @@ export class SqliteAuthAndEventRepo {
   ): AuthenticatedCredential | null {
     const row = this.db
       .prepare(
-        "SELECT c.identity_json, c.origin, c.bound_agent_id, c.is_worker_role, d.device_id FROM credentials c LEFT JOIN devices d ON d.token_hash = c.token_hash WHERE c.token_hash = ? AND c.revoked_at IS NULL AND d.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > ?)",
+        "SELECT c.identity_json, c.origin, c.bound_agent_id, c.is_worker_role, d.device_id, d.last_used_at AS device_last_used_at FROM credentials c LEFT JOIN devices d ON d.token_hash = c.token_hash WHERE c.token_hash = ? AND c.revoked_at IS NULL AND d.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > ?)",
       )
       .get(tokenHash, nowIso);
     if (row === undefined) {
@@ -123,6 +122,7 @@ export class SqliteAuthAndEventRepo {
         (identity.kind === "role" && identity.role === "worker"),
       tokenHash,
       deviceId: parsed.device_id ?? null,
+      deviceLastUsedAt: parsed.device_last_used_at ?? null,
     };
   }
 
@@ -181,56 +181,6 @@ export class SqliteAuthAndEventRepo {
 
   deleteStagedHookAssets(agentId: AgentId): void {
     this.db.prepare("DELETE FROM staged_hook_assets WHERE agent_id = ?").run(agentId);
-  }
-
-  savePairedDevice(params: SavePairedDeviceInput): void {
-    const ownerIdentity: Identity = { kind: "owner" };
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      this.db
-        .prepare(
-          "INSERT INTO credentials (token_hash, identity_kind, identity_json, origin, bound_agent_id, is_worker_role, created_at, expires_at, revoked_at) VALUES (?, ?, ?, 'board_device', NULL, 0, ?, NULL, NULL)",
-        )
-        .run(
-          params.tokenHash,
-          ownerIdentity.kind,
-          JSON.stringify(ownerIdentity),
-          params.pairedAt,
-        );
-      this.db
-        .prepare(
-          "INSERT INTO devices (device_id, token_hash, name, paired_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)",
-        )
-        .run(
-          params.deviceId,
-          params.tokenHash,
-          params.name,
-          params.pairedAt,
-          params.pairedAt,
-        );
-      this.db.exec("COMMIT");
-    } catch (err: unknown) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
-  }
-
-  getDevice(deviceId: DeviceId): StoredDevice | null {
-    const row = this.db
-      .prepare(
-        "SELECT device_id, token_hash, name, paired_at, last_used_at, revoked_at FROM devices WHERE device_id = ?",
-      )
-      .get(deviceId);
-    if (row === undefined) return null;
-    const parsed = DeviceRowSchema.parse(row);
-    return {
-      deviceId: parsed.device_id,
-      tokenHash: parsed.token_hash,
-      name: parsed.name,
-      pairedAt: parsed.paired_at,
-      lastUsedAt: parsed.last_used_at,
-      revokedAt: parsed.revoked_at,
-    };
   }
 
   appendBoardEvent(draft: DurableBoardEventDraft): DurableBoardEvent {

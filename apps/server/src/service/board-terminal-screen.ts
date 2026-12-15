@@ -1,6 +1,6 @@
 import {
   AgentIdSchema, LOCAL_MACHINE_CODE,
-  type AgentId, type AgentProvider, type AgentSummary,
+  type AgentId, type AgentProvider, type AgentSummary, type DeviceId,
   type Identity, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
   type PinTerminalOutput, type ProjectSummary, type QuestionId,
   type QuestionsChangedEvent, type ReadTerminalScreenOutput, type RenameAgentOutput,
@@ -63,7 +63,8 @@ export interface BoardService {
   markAgentRead(agentId: AgentId, upToTurn?: number): MarkReadResult;
   renameAgent?(agentId: AgentId, name: string): Promise<RenameAgentResult>;
   pinTerminal?(terminalId: TerminalId, pinned: boolean): Promise<PinTerminalResult>;
-  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<Segment5BoardEvent, void, void>;
+  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void>;
+  closeDeviceSubscribers?(deviceId: DeviceId): number;
   listMachineStates(): readonly MachineRuntimeInfo[];
   pollMachinesOnce(): Promise<void>;
   pruneExpiredCrashesOnce(): void;

@@ -280,7 +280,10 @@ export class ActiveConversationTail {
     signal: AbortSignal | undefined,
   ): AsyncGenerator<ConversationEvent, void, void> {
     try {
-      for (const frame of replay) yield frame;
+      for (const frame of replay) {
+        if (signal?.aborted === true) return;
+        yield frame;
+      }
       while (signal?.aborted !== true && (!sub.closed || sub.buffer.length > 0)) {
         if (sub.buffer.length === 0) { await waitForTailWake(sub, signal); continue; }
         const next = sub.buffer.shift();

@@ -12,20 +12,10 @@ import type { ConversationService } from "../service/conversation-service.ts";
 import type { IssuesService } from "../service/issues-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
 import { throwIssuesServiceError } from "./issues-handlers.ts";
+import { createContractAuthMiddleware, type ApiLogger, type RequestContext } from "./orpc-shared.ts";
 import {
-  createContractAuthMiddleware,
-  type ApiLogger,
-  type RequestContext,
-} from "./orpc-shared.ts";
-import {
-  buildOrpcError,
-  requireService,
-  throwAgentActionError,
-  throwConversationError,
-  throwPinTerminalError,
-  throwReadTerminalError,
-  throwRenameAgentError,
-  wrapConversationEventStream,
+  buildOrpcError, requireService, throwAgentActionError, throwConversationError,
+  throwPinTerminalError, throwReadTerminalError, throwRenameAgentError, wrapConversationEventStream,
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
 
@@ -60,21 +50,16 @@ const serverContract = {
     interrupt: segment3Contract.agents.interrupt,
   },
   conversations: segment3Contract.conversations,
-  terminals: {
-    ...segment3Contract.terminals,
-    pin: pinTerminalProcedure,
-  },
+  terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
   questions: segment5Contract.questions,
   ci: ciContract.ci,
   issues: issuesContract.issues,
   events: { subscribe: serverEventsSubscribeProcedure },
   pairing: contract.pairing,
+  devices: contract.devices,
 } as const;
 
-function parseOptionalAfterSeq(
-  explicitAfterSeq: number | undefined,
-  lastEventIdHeader: string | undefined,
-): number | undefined {
+function parseOptionalAfterSeq(explicitAfterSeq: number | undefined, lastEventIdHeader: string | undefined): number | undefined {
   if (explicitAfterSeq !== undefined) return explicitAfterSeq;
   if (lastEventIdHeader === undefined) return undefined;
   const trimmed = lastEventIdHeader.trim();
@@ -97,32 +82,26 @@ function requireAuth(auth: AuthenticatedCredential | null): AuthenticatedCredent
   return auth;
 }
 
+async function* attachLeaseToStream<T>(stream: AsyncGenerator<T, void, void>, release: () => void): AsyncGenerator<T, void, void> {
+  try { yield* stream; } finally { release(); }
+}
+
 function createGuardedImplementer(options: CreateOrpcRouterOptions) {
-  return implement(serverContract)
-    .$context<RequestContext>()
-    .use(createContractAuthMiddleware(options.authService, options.logger));
+  return implement(serverContract).$context<RequestContext>().use(createContractAuthMiddleware(options.authService, options.logger));
 }
 
 type GuardedImplementer = ReturnType<typeof createGuardedImplementer>;
 
 function buildAgentHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
   return {
-    list: guarded.agents.list.handler(({ context }) =>
-      options.boardService.listAgents(requireIdentity(context.identity)),
-    ),
+    list: guarded.agents.list.handler(({ context }) => options.boardService.listAgents(requireIdentity(context.identity))),
     markRead: guarded.agents.markRead.handler(({ input, errors }) => {
       const result = options.boardService.markAgentRead(input.agentId, input.upToTurn);
-      if (!result.ok) {
-        throw errors.AGENT_NOT_FOUND({
-          data: { params: { agentId: input.agentId }, retryable: false, aiHint: "verify_agent_id" },
-        });
-      }
+      if (!result.ok) throw errors.AGENT_NOT_FOUND({ data: { params: { agentId: input.agentId }, retryable: false, aiHint: "verify_agent_id" } });
       return result.output;
     }),
     rename: guarded.agents.rename.handler(async ({ input }) => {
-      if (options.boardService.renameAgent === undefined) {
-        throwRenameAgentError({ ok: false, code: "BACKEND_UNAVAILABLE" });
-      }
+      if (options.boardService.renameAgent === undefined) throwRenameAgentError({ ok: false, code: "BACKEND_UNAVAILABLE" });
       const res = await options.boardService.renameAgent(input.agentId, input.name);
       if (!res.ok) throwRenameAgentError(res);
       return res.output;
@@ -184,51 +163,45 @@ function buildConversationHandlers(guarded: GuardedImplementer, options: CreateO
       return res.output;
     }),
     subscribe: guarded.conversations.subscribe.handler(async function* ({ input, context, signal }) {
-      const res = requireService(options.conversationService).subscribeConversation(
-        input.agentId, parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader), signal ?? context.signal,
-      );
-      if (!res.ok) throwConversationError(res);
-      yield* wrapConversationEventStream(res.stream);
-    }),
-  };
-}
-
-function buildCiHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
-  return {
-    list: guarded.ci.list.handler(async ({ input }) => {
-      if (options.ciService === undefined) {
-        throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
-      }
+      const lease = options.authService.acquireDeviceStreamLease(context.auth?.deviceId ?? null, signal ?? context.signal);
       try {
-        return await options.ciService.list(input);
-      } catch (err: unknown) {
-        if (err instanceof CiProjectNotFoundError) {
-          throw buildOrpcError("INVALID_INPUT", 400, { field: "projectId" }, false, "fix_input");
-        }
-        throw err;
+        const res = requireService(options.conversationService).subscribeConversation(
+          input.agentId, parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader), lease.signal,
+        );
+        if (!res.ok) throwConversationError(res);
+        yield* wrapConversationEventStream(res.stream);
+      } finally {
+        lease.release();
       }
     }),
   };
 }
 
-function buildIssuesHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+function buildCiAndIssuesHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
   return {
-    list: guarded.issues.list.handler(async ({ input }) => {
-      if (options.issuesService === undefined) {
-        throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
-      }
-      const res = await options.issuesService.listIssues(input);
-      if (!res.ok) throwIssuesServiceError(res);
-      return res.output;
-    }),
-    get: guarded.issues.get.handler(async ({ input }) => {
-      if (options.issuesService === undefined) {
-        throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
-      }
-      const res = await options.issuesService.getIssue(input);
-      if (!res.ok) throwIssuesServiceError(res);
-      return res.output;
-    }),
+    ci: {
+      list: guarded.ci.list.handler(async ({ input }) => {
+        if (options.ciService === undefined) throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+        try { return await options.ciService.list(input); } catch (err: unknown) {
+          if (err instanceof CiProjectNotFoundError) throw buildOrpcError("INVALID_INPUT", 400, { field: "projectId" }, false, "fix_input");
+          throw err;
+        }
+      }),
+    },
+    issues: {
+      list: guarded.issues.list.handler(async ({ input }) => {
+        if (options.issuesService === undefined) throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+        const res = await options.issuesService.listIssues(input);
+        if (!res.ok) throwIssuesServiceError(res);
+        return res.output;
+      }),
+      get: guarded.issues.get.handler(async ({ input }) => {
+        if (options.issuesService === undefined) throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+        const res = await options.issuesService.getIssue(input);
+        if (!res.ok) throwIssuesServiceError(res);
+        return res.output;
+      }),
+    },
   };
 }
 
@@ -240,18 +213,49 @@ function buildTerminalHandlers(guarded: GuardedImplementer, options: CreateOrpcR
       return res.output;
     }),
     watchScreen: guarded.terminals.watchScreen.handler(async ({ input, context, signal }) => {
-      const res = await options.boardService.watchTerminalScreen(input.terminalId, signal ?? context.signal);
-      if (!res.ok) throwReadTerminalError(res);
-      return res.stream;
+      const lease = options.authService.acquireDeviceStreamLease(context.auth?.deviceId ?? null, signal ?? context.signal);
+      try {
+        const res = await options.boardService.watchTerminalScreen(input.terminalId, lease.signal);
+        if (!res.ok) { lease.release(); throwReadTerminalError(res); }
+        return attachLeaseToStream(res.stream, () => { lease.release(); });
+      } catch (err: unknown) {
+        lease.release();
+        throw err;
+      }
     }),
     pin: guarded.terminals.pin.handler(async ({ input }) => {
-      if (options.boardService.pinTerminal === undefined) {
-        throwPinTerminalError({ ok: false, code: "BACKEND_UNAVAILABLE" });
-      }
+      if (options.boardService.pinTerminal === undefined) throwPinTerminalError({ ok: false, code: "BACKEND_UNAVAILABLE" });
       const res = await options.boardService.pinTerminal(input.terminalId, input.pinned);
       if (!res.ok) throwPinTerminalError(res);
       return res.output;
     }),
+  };
+}
+
+function buildPairingAndDeviceHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+  return {
+    pairing: {
+      create: guarded.pairing.create.handler(({ input }) => options.authService.createPairing(input)),
+      exchange: guarded.pairing.exchange.handler(({ input, errors }) => {
+        const exchanged = options.authService.exchangePairing(input);
+        if (!exchanged.ok) {
+          if (exchanged.code === "RATE_LIMITED") {
+            throw errors.RATE_LIMITED({ data: { params: { retryAfterMs: exchanged.retryAfterMs }, retryable: true, aiHint: "retry_with_backoff" } });
+          }
+          throw errors.INVALID_ONE_TIME_CODE({ data: { params: {}, retryable: false, aiHint: "refresh_one_time_code" } });
+        }
+        return exchanged.output;
+      }),
+    },
+    devices: {
+      list: guarded.devices.list.handler(({ context }) => options.authService.listDevices(context.auth?.deviceId ?? null)),
+      revoke: guarded.devices.revoke.handler(({ input, errors }) => {
+        const revoked = options.authService.revokeDevice(input.deviceId);
+        if (!revoked.ok) throw errors.DEVICE_NOT_FOUND({ data: { params: { deviceId: input.deviceId }, retryable: false, aiHint: "verify_device_id" } });
+        options.boardService.closeDeviceSubscribers?.(input.deviceId);
+        return revoked.output;
+      }),
+    },
   };
 }
 
@@ -261,44 +265,23 @@ function buildRouter(options: CreateOrpcRouterOptions) {
     agents: buildAgentHandlers(guarded, options),
     conversations: buildConversationHandlers(guarded, options),
     questions: buildQuestionHandlers(guarded, options),
-    ci: buildCiHandlers(guarded, options),
-    issues: buildIssuesHandlers(guarded, options),
+    ...buildCiAndIssuesHandlers(guarded, options),
     terminals: buildTerminalHandlers(guarded, options),
     events: {
-      subscribe: guarded.events.subscribe.handler(async function* ({
-        input,
-        context,
-        signal,
-      }): AsyncGenerator<Segment5BoardEvent, void, void> {
-        const afterSeq = parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader);
-        for await (const event of options.boardService.subscribeEvents(afterSeq, signal ?? context.signal)) {
-          yield withEventMeta(event, { id: String(event.seq) });
-        }
-      }),
-    },
-    pairing: {
-      create: guarded.pairing.create.handler(({ input }) =>
-        options.authService.createPairing(input),
-      ),
-      exchange: guarded.pairing.exchange.handler(({ input, errors }) => {
-        const exchanged = options.authService.exchangePairing(input);
-        if (!exchanged.ok) {
-          if (exchanged.code === "RATE_LIMITED") {
-            throw errors.RATE_LIMITED({
-              data: {
-                params: { retryAfterMs: exchanged.retryAfterMs },
-                retryable: true,
-                aiHint: "retry_with_backoff",
-              },
-            });
+      subscribe: guarded.events.subscribe.handler(async function* ({ input, context, signal }): AsyncGenerator<Segment5BoardEvent, void, void> {
+        const deviceId = context.auth?.deviceId ?? null;
+        const lease = options.authService.acquireDeviceStreamLease(deviceId, signal ?? context.signal);
+        try {
+          const afterSeq = parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader);
+          for await (const event of options.boardService.subscribeEvents(afterSeq, lease.signal, deviceId)) {
+            yield withEventMeta(event, { id: String(event.seq) });
           }
-          throw errors.INVALID_ONE_TIME_CODE({
-            data: { params: {}, retryable: false, aiHint: "refresh_one_time_code" },
-          });
+        } finally {
+          lease.release();
         }
-        return exchanged.output;
       }),
     },
+    ...buildPairingAndDeviceHandlers(guarded, options),
   });
 }
 

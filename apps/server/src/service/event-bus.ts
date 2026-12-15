@@ -1,19 +1,10 @@
 import {
   decideSseResumeAction,
-  type AgentActivityEvent,
-  type AgentId,
-  type ConversationUpdatedEvent,
-  type ProjectGroup,
-  type QuestionId,
-  type QuestionsChangedEvent,
-  type Segment5BoardEvent,
-  type SnapshotEvent,
+  type AgentActivityEvent, type AgentId, type ConversationUpdatedEvent,
+  type DeviceId, type ProjectGroup, type QuestionId,
+  type QuestionsChangedEvent, type Segment5BoardEvent, type SnapshotEvent,
 } from "@orca-board/contract";
-import type {
-  DurableBoardEvent,
-  DurableBoardEventDraft,
-  StoragePort,
-} from "../adapters/sqlite-store.ts";
+import type { DurableBoardEvent, DurableBoardEventDraft, StoragePort } from "../adapters/sqlite-store.ts";
 
 export interface EventBusOptions {
   readonly store: StoragePort;
@@ -31,60 +22,30 @@ interface SubscriberQueue {
   readonly buffer: Segment5BoardEvent[];
   notify: (() => void) | null;
   closed: boolean;
+  revoked: boolean;
 }
 
 export interface BoardEventBus {
-  publishDurable(
-    draft: DurableBoardEventDraft,
-    liveActivity?: string | null,
-  ): DurableBoardEvent;
+  publishDurable(draft: DurableBoardEventDraft, liveActivity?: string | null): DurableBoardEvent;
   publishActivity(agentId: AgentId, activity: string | null): AgentActivityEvent;
-  publishConversationUpdated(
-    agentId: AgentId,
-    conversationSeq: number,
-  ): ConversationUpdatedEvent;
-  publishQuestionsChanged(
-    changeKind: QuestionsChangedEvent["changeKind"],
-    questionId: QuestionId | null,
-    pendingCount: number,
-  ): QuestionsChangedEvent;
+  publishConversationUpdated(agentId: AgentId, conversationSeq: number): ConversationUpdatedEvent;
+  publishQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): QuestionsChangedEvent;
   getLatestSeq(): number;
-  subscribe(
-    afterSeq: number | undefined,
-    source: SnapshotSource,
-    signal?: AbortSignal,
-  ): AsyncGenerator<Segment5BoardEvent, void, void>;
+  subscribe(afterSeq: number | undefined, source: SnapshotSource, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void>;
+  closeSubscribersForDevice(deviceId: DeviceId): number;
   closeAllSubscribers(): void;
 }
 
-function hydrateLiveActivity(
-  persisted: DurableBoardEvent,
-  liveActivity: string | null | undefined,
-): Segment5BoardEvent {
+function hydrateLiveActivity(persisted: DurableBoardEvent, liveActivity: string | null | undefined): Segment5BoardEvent {
   if (persisted.kind === "agent_upserted" && liveActivity !== undefined) {
-    return {
-      ...persisted,
-      agent: {
-        ...persisted.agent,
-        activity: liveActivity,
-      },
-    };
+    return { ...persisted, agent: { ...persisted.agent, activity: liveActivity } };
   }
   return persisted;
 }
 
-function shouldEmitQueuedEvent(
-  event: Segment5BoardEvent,
-  watermarkSeq: number,
-): boolean {
-  if (event.kind === "snapshot") {
-    return true;
-  }
-  if (
-    event.kind === "agent_activity" ||
-    event.kind === "conversation_updated" ||
-    event.kind === "questions_changed"
-  ) {
+function shouldEmitQueuedEvent(event: Segment5BoardEvent, watermarkSeq: number): boolean {
+  if (event.kind === "snapshot") return true;
+  if (event.kind === "agent_activity" || event.kind === "conversation_updated" || event.kind === "questions_changed") {
     return event.seq >= watermarkSeq;
   }
   return event.seq > watermarkSeq;
@@ -100,23 +61,11 @@ function isDurableSequenceEvent(event: Segment5BoardEvent): boolean {
   );
 }
 
-function waitForQueueWake(
-  queue: SubscriberQueue,
-  signal: AbortSignal | undefined,
-): Promise<void> {
-  if (queue.buffer.length > 0 || queue.closed || signal?.aborted === true) {
-    return Promise.resolve();
-  }
+function waitForQueueWake(queue: SubscriberQueue, signal: AbortSignal | undefined): Promise<void> {
+  if (queue.buffer.length > 0 || queue.closed || signal?.aborted === true) return Promise.resolve();
   return new Promise<void>((resolve) => {
-    const onAbort = (): void => {
-      queue.notify = null;
-      resolve();
-    };
-    queue.notify = (): void => {
-      signal?.removeEventListener("abort", onAbort);
-      queue.notify = null;
-      resolve();
-    };
+    const onAbort = (): void => { queue.notify = null; resolve(); };
+    queue.notify = (): void => { signal?.removeEventListener("abort", onAbort); queue.notify = null; resolve(); };
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
@@ -125,6 +74,7 @@ class BoardEventBusImpl implements BoardEventBus {
   private readonly options: EventBusOptions;
   private readonly now: () => Date;
   private readonly subscribers = new Set<SubscriberQueue>();
+  private readonly subscribersByDevice = new Map<DeviceId, Set<SubscriberQueue>>();
 
   constructor(options: EventBusOptions) {
     this.options = options;
@@ -133,41 +83,31 @@ class BoardEventBusImpl implements BoardEventBus {
 
   private pushToAll(event: Segment5BoardEvent): void {
     for (const sub of this.subscribers) {
-      if (sub.closed) {
-        continue;
-      }
+      if (sub.closed) continue;
       sub.buffer.push(event);
-      if (sub.notify !== null) {
-        sub.notify();
-      }
+      if (sub.notify !== null) sub.notify();
     }
   }
 
   private pruneRetentionWindow(): void {
-    const cutoffMs =
-      this.now().getTime() - this.options.retentionMaxHours * 3600 * 1000;
+    const cutoffMs = this.now().getTime() - this.options.retentionMaxHours * 3600 * 1000;
     this.options.store.pruneBoardEvents({
       maxEvents: this.options.retentionMaxEvents,
       minServerTimeIso: new Date(cutoffMs).toISOString(),
     });
   }
 
-  publishDurable(
-    draft: DurableBoardEventDraft,
-    liveActivity?: string | null,
-  ): DurableBoardEvent {
+  publishDurable(draft: DurableBoardEventDraft, liveActivity?: string | null): DurableBoardEvent {
     const persisted = this.options.store.appendBoardEvent(draft);
     this.pruneRetentionWindow();
-    const broadcastEvent = hydrateLiveActivity(persisted, liveActivity);
-    this.pushToAll(broadcastEvent);
+    this.pushToAll(hydrateLiveActivity(persisted, liveActivity));
     return persisted;
   }
 
   publishActivity(agentId: AgentId, activity: string | null): AgentActivityEvent {
-    const latestSeq = this.options.store.getEventRetentionBounds().latestSeq;
     const event: AgentActivityEvent = {
       kind: "agent_activity",
-      seq: latestSeq,
+      seq: this.options.store.getEventRetentionBounds().latestSeq,
       serverTime: this.now().toISOString(),
       agentId,
       activity,
@@ -176,14 +116,10 @@ class BoardEventBusImpl implements BoardEventBus {
     return event;
   }
 
-  publishConversationUpdated(
-    agentId: AgentId,
-    conversationSeq: number,
-  ): ConversationUpdatedEvent {
-    const latestSeq = this.options.store.getEventRetentionBounds().latestSeq;
+  publishConversationUpdated(agentId: AgentId, conversationSeq: number): ConversationUpdatedEvent {
     const event: ConversationUpdatedEvent = {
       kind: "conversation_updated",
-      seq: latestSeq,
+      seq: this.options.store.getEventRetentionBounds().latestSeq,
       serverTime: this.now().toISOString(),
       agentId,
       conversationSeq,
@@ -193,7 +129,14 @@ class BoardEventBusImpl implements BoardEventBus {
   }
 
   publishQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): QuestionsChangedEvent {
-    const event: QuestionsChangedEvent = { kind: "questions_changed", seq: this.options.store.getEventRetentionBounds().latestSeq, serverTime: this.now().toISOString(), pendingCount, changeKind, questionId };
+    const event: QuestionsChangedEvent = {
+      kind: "questions_changed",
+      seq: this.options.store.getEventRetentionBounds().latestSeq,
+      serverTime: this.now().toISOString(),
+      pendingCount,
+      changeKind,
+      questionId,
+    };
     this.pushToAll(event);
     return event;
   }
@@ -203,111 +146,93 @@ class BoardEventBusImpl implements BoardEventBus {
   }
 
   private buildSnapshotFrames(
-    reason: SnapshotEvent["reason"],
-    latestSeq: number,
-    serverTime: string,
-    source: SnapshotSource,
-  ): {
-    readonly frames: readonly Segment5BoardEvent[];
-    readonly watermarkSeq: number;
-  } {
-    const snapshot: SnapshotEvent = {
-      kind: "snapshot",
-      seq: latestSeq,
-      serverTime,
-      reason,
-      projects: [...source.getSnapshotProjects()],
-    };
+    reason: SnapshotEvent["reason"], latestSeq: number, serverTime: string, source: SnapshotSource,
+  ): { readonly frames: readonly Segment5BoardEvent[]; readonly watermarkSeq: number } {
+    const snapshot: SnapshotEvent = { kind: "snapshot", seq: latestSeq, serverTime, reason, projects: [...source.getSnapshotProjects()] };
     return { frames: [snapshot], watermarkSeq: latestSeq };
   }
 
   private buildInitialFrames(
-    afterSeq: number | undefined,
-    source: SnapshotSource,
-  ): {
-    readonly frames: readonly Segment5BoardEvent[];
-    readonly watermarkSeq: number;
-  } {
+    afterSeq: number | undefined, source: SnapshotSource,
+  ): { readonly frames: readonly Segment5BoardEvent[]; readonly watermarkSeq: number } {
     const bounds = this.options.store.getEventRetentionBounds();
-    const action = decideSseResumeAction({
-      afterSeq,
-      oldestRetainedSeq: bounds.oldestRetainedSeq,
-      latestSeq: bounds.latestSeq,
-    });
+    const action = decideSseResumeAction({ afterSeq, oldestRetainedSeq: bounds.oldestRetainedSeq, latestSeq: bounds.latestSeq });
     const serverTime = this.now().toISOString();
-
     if (action === "initial_snapshot" || action === "resync_snapshot") {
-      return this.buildSnapshotFrames(
-        action === "initial_snapshot" ? "initial" : "resync",
-        bounds.latestSeq,
-        serverTime,
-        source,
-      );
+      return this.buildSnapshotFrames(action === "initial_snapshot" ? "initial" : "resync", bounds.latestSeq, serverTime, source);
     }
-
-    const replayAfter = afterSeq ?? 0;
-    const replay = this.options.store.replayBoardEventsAfter(
-      replayAfter,
-      bounds.latestSeq,
-    );
-    if (!replay.ok) {
-      return this.buildSnapshotFrames("resync", bounds.latestSeq, serverTime, source);
-    }
+    const replay = this.options.store.replayBoardEventsAfter(afterSeq ?? 0, bounds.latestSeq);
+    if (!replay.ok) return this.buildSnapshotFrames("resync", bounds.latestSeq, serverTime, source);
     const frames: Segment5BoardEvent[] = [...replay.events];
-    const activities = source.getLiveActivities();
-    for (const [agentId, activity] of activities.entries()) {
-      frames.push({
-        kind: "agent_activity",
-        seq: bounds.latestSeq,
-        serverTime,
-        agentId,
-        activity,
-      });
+    for (const [agentId, activity] of source.getLiveActivities().entries()) {
+      frames.push({ kind: "agent_activity", seq: bounds.latestSeq, serverTime, agentId, activity });
     }
     return { frames, watermarkSeq: bounds.latestSeq };
   }
 
+  private registerDeviceSubscriber(deviceId: DeviceId | null | undefined, queue: SubscriberQueue): void {
+    if (deviceId === undefined || deviceId === null) return;
+    let set = this.subscribersByDevice.get(deviceId);
+    if (set === undefined) { set = new Set<SubscriberQueue>(); this.subscribersByDevice.set(deviceId, set); }
+    set.add(queue);
+  }
+
+  private unregisterDeviceSubscriber(deviceId: DeviceId | null | undefined, queue: SubscriberQueue): void {
+    if (deviceId === undefined || deviceId === null) return;
+    const set = this.subscribersByDevice.get(deviceId);
+    if (set === undefined) return;
+    set.delete(queue);
+    if (set.size === 0) this.subscribersByDevice.delete(deviceId);
+  }
+
   async *subscribe(
-    afterSeq: number | undefined,
-    source: SnapshotSource,
-    signal?: AbortSignal,
+    afterSeq: number | undefined, source: SnapshotSource, signal?: AbortSignal, deviceId?: DeviceId | null,
   ): AsyncGenerator<Segment5BoardEvent, void, void> {
-    const queue: SubscriberQueue = { buffer: [], notify: null, closed: false };
+    const queue: SubscriberQueue = { buffer: [], notify: null, closed: false, revoked: false };
     this.subscribers.add(queue);
+    this.registerDeviceSubscriber(deviceId, queue);
     try {
       const initial = this.buildInitialFrames(afterSeq, source);
       let watermarkSeq = initial.watermarkSeq;
       for (const frame of initial.frames) {
-        if (signal?.aborted === true) return;
+        if (signal?.aborted === true || queue.revoked) return;
         yield frame;
       }
-
-      while (signal?.aborted !== true && (!queue.closed || queue.buffer.length > 0)) {
-        if (queue.buffer.length === 0) {
-          await waitForQueueWake(queue, signal);
-          continue;
-        }
+      while (signal?.aborted !== true && !queue.revoked && (!queue.closed || queue.buffer.length > 0)) {
+        if (queue.buffer.length === 0) { await waitForQueueWake(queue, signal); continue; }
         const next = queue.buffer.shift();
-        if (next === undefined || !shouldEmitQueuedEvent(next, watermarkSeq)) {
-          continue;
-        }
-        if (isDurableSequenceEvent(next)) {
-          watermarkSeq = next.seq;
-        }
+        if (next === undefined || !shouldEmitQueuedEvent(next, watermarkSeq)) continue;
+        if (isDurableSequenceEvent(next)) watermarkSeq = next.seq;
         yield next;
       }
     } finally {
       queue.closed = true;
       this.subscribers.delete(queue);
+      this.unregisterDeviceSubscriber(deviceId, queue);
     }
   }
 
+  closeSubscribersForDevice(deviceId: DeviceId): number {
+    const set = this.subscribersByDevice.get(deviceId);
+    if (set === undefined) return 0;
+    this.subscribersByDevice.delete(deviceId);
+    let closedCount = 0;
+    for (const sub of set) {
+      sub.revoked = true;
+      sub.closed = true;
+      sub.buffer.length = 0;
+      this.subscribers.delete(sub);
+      if (sub.notify !== null) sub.notify();
+      closedCount += 1;
+    }
+    return closedCount;
+  }
+
   closeAllSubscribers(): void {
+    this.subscribersByDevice.clear();
     for (const sub of this.subscribers) {
       sub.closed = true;
-      if (sub.notify !== null) {
-        sub.notify();
-      }
+      if (sub.notify !== null) sub.notify();
     }
     this.subscribers.clear();
   }

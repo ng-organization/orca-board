@@ -140,6 +140,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const eventBus = createBoardEventBus({
     store, retentionMaxEvents: config.server.sse_retention_max_events, retentionMaxHours: config.server.sse_retention_max_hours, ...nowOpt,
   });
+  authService.onDeviceRevoked((deviceId) => { eventBus.closeSubscribersForDevice(deviceId); });
   const boardService = createBoardService({
     herdrClient, projectResolver, store, eventBus, logger, activityThrottleMs: config.server.activity_throttle_ms,
     crashedAgentRetentionHours: config.server.crashed_agent_retention_hours, machinePollIntervalMs: config.herdr.machine_poll_interval_ms,
@@ -191,6 +192,7 @@ async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
   runtime.agentLaunchService.close();
   runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
   await runtime.boardService.stop();
+  runtime.authService.flushDeviceUsage();
   await Promise.all([herdrClosePromise, tailscaleStopPromise]);
 }
 

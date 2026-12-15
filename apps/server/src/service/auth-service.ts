@@ -1,17 +1,18 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  BearerTokenSchema, DeviceIdSchema, DeviceNameSchema, OneTimeCodeSchema,
-  PAIRING_EXCHANGE_RATE_LIMIT, PAIRING_SHORT_CODE_ALPHABET, PAIRING_SHORT_CODE_LENGTH,
-  PAIRING_TTL_SECONDS, PairingShortCodeSchema, normalizePairingShortCode, sha256Hex,
+  BearerTokenSchema, DeviceIdSchema, DeviceNameSchema, ListDevicesOutputSchema,
+  OneTimeCodeSchema, PAIRING_EXCHANGE_RATE_LIMIT, PAIRING_SHORT_CODE_ALPHABET,
+  PAIRING_SHORT_CODE_LENGTH, PAIRING_TTL_SECONDS, PairingShortCodeSchema,
+  normalizePairingShortCode, sha256Hex,
   type AgentId, type CreatePairingInput, type CreatePairingOutput, type DeviceId,
   type DeviceName, type ExchangePairingInput, type ExchangePairingOutput,
-  type Identity, type OwnerIdentity, type PairingShortCode,
+  type Identity, type ListDevicesOutput, type OwnerIdentity, type PairingShortCode,
+  type RevokeDeviceOutput,
 } from "@orca-board/contract";
 import type { OwnerCredentialFilePort } from "../adapters/credential-file.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
-import type {
-  AuthenticatedCredential, CredentialOrigin, StoragePort,
-} from "../adapters/sqlite-store.ts";
+import type { AuthenticatedCredential, CredentialOrigin, StoragePort } from "../adapters/sqlite-store.ts";
+import { DeviceSessionTracker, type DeviceStreamLease } from "./device-session-tracker.ts";
 
 export type { AuthenticatedCredential };
 
@@ -20,20 +21,12 @@ export interface AuthServiceOptions {
   readonly logger: ServerLogger;
   readonly credentialFileStore: OwnerCredentialFilePort | null;
   readonly ownerTokenOverride: string | null;
+  readonly lastUsedFlushIntervalMs?: number;
   readonly now?: () => Date;
 }
 
-interface IssuedCredential {
-  readonly token: string;
-  readonly identity: Identity;
-  readonly expiresAt: string | null;
-}
-
-interface IssueCredentialOptions {
-  readonly origin?: CredentialOrigin;
-  readonly boundAgentId?: AgentId | null;
-  readonly isWorkerRole?: boolean;
-}
+interface IssuedCredential { readonly token: string; readonly identity: Identity; readonly expiresAt: string | null }
+interface IssueCredentialOptions { readonly origin?: CredentialOrigin; readonly boundAgentId?: AgentId | null; readonly isWorkerRole?: boolean }
 
 interface RegisterPreparedCredentialInput {
   readonly token: string;
@@ -49,6 +42,10 @@ type ExchangePairingResult =
   | { readonly ok: false; readonly code: "INVALID_ONE_TIME_CODE" }
   | { readonly ok: false; readonly code: "RATE_LIMITED"; readonly retryAfterMs: number };
 
+type RevokeDeviceResult =
+  | { readonly ok: true; readonly output: RevokeDeviceOutput }
+  | { readonly ok: false; readonly code: "DEVICE_NOT_FOUND" };
+
 export interface AuthService {
   ensureOwnerToken(): string;
   generateSecretToken(): string;
@@ -59,6 +56,11 @@ export interface AuthService {
   revokeCredentialsForAgent(agentId: AgentId): number;
   createPairing(input?: CreatePairingInput): CreatePairingOutput;
   exchangePairing(input: ExchangePairingInput): ExchangePairingResult;
+  listDevices(currentDeviceId?: DeviceId | null): ListDevicesOutput;
+  revokeDevice(deviceId: DeviceId): RevokeDeviceResult;
+  acquireDeviceStreamLease(deviceId: DeviceId | null | undefined, upstreamSignal?: AbortSignal): DeviceStreamLease;
+  onDeviceRevoked(listener: (deviceId: DeviceId) => void): () => void;
+  flushDeviceUsage(): number;
 }
 
 const PAIRING_EXCHANGE_WINDOW_MS = PAIRING_EXCHANGE_RATE_LIMIT.windowSeconds * 1000;
@@ -71,23 +73,15 @@ interface ActivePairingSession {
   readonly expiresAtMs: number;
 }
 
-function generateSecretToken(): string {
-  return `orca_${randomBytes(32).toString("base64url")}`;
-}
-
-function generateOneTimeCode(): string {
-  return randomBytes(24).toString("base64url");
-}
+function generateSecretToken(): string { return `orca_${randomBytes(32).toString("base64url")}`; }
+function generateOneTimeCode(): string { return randomBytes(24).toString("base64url"); }
+function generateDeviceId(): DeviceId { return DeviceIdSchema.parse(`dev:${randomBytes(12).toString("hex")}`); }
 
 function generatePairingShortCode(): PairingShortCode {
   const bytes = randomBytes(PAIRING_SHORT_CODE_LENGTH);
   let chars = "";
   for (const byte of bytes) chars += PAIRING_SHORT_CODE_ALPHABET[byte & 0x1f] ?? "";
   return PairingShortCodeSchema.parse(chars);
-}
-
-function generateDeviceId(): DeviceId {
-  return DeviceIdSchema.parse(`dev:${randomBytes(12).toString("hex")}`);
 }
 
 function hashesMatch(leftHex: string, rightHex: string): boolean {
@@ -116,12 +110,18 @@ function matchesActivePairing(session: ActivePairingSession, input: ExchangePair
 class AuthServiceImpl implements AuthService {
   private readonly options: AuthServiceOptions;
   private readonly now: () => Date;
+  private readonly deviceTracker: DeviceSessionTracker;
+  private readonly revokeListeners = new Set<(deviceId: DeviceId) => void>();
   private activePairing: ActivePairingSession | null = null;
   private lastExchangeAttemptMs: number | null = null;
 
   constructor(options: AuthServiceOptions) {
     this.options = options;
     this.now = options.now ?? (() => new Date());
+    this.deviceTracker = new DeviceSessionTracker({
+      store: options.store,
+      ...(options.lastUsedFlushIntervalMs !== undefined ? { flushIntervalMs: options.lastUsedFlushIntervalMs } : {}),
+    });
   }
 
   private persistIdentityToken(
@@ -129,19 +129,14 @@ class AuthServiceImpl implements AuthService {
     origin: CredentialOrigin, boundAgentId?: AgentId | null, isWorkerRole?: boolean,
   ): void {
     this.options.store.saveCredential({
-      tokenHash: sha256Hex(token),
-      identity,
-      origin,
+      tokenHash: sha256Hex(token), identity, origin,
       ...(boundAgentId !== undefined ? { boundAgentId } : {}),
       ...(isWorkerRole !== undefined ? { isWorkerRole } : {}),
-      createdAt: this.now().toISOString(),
-      expiresAt,
+      createdAt: this.now().toISOString(), expiresAt,
     });
   }
 
-  generateSecretToken(): string {
-    return generateSecretToken();
-  }
+  generateSecretToken(): string { return generateSecretToken(); }
 
   ensureOwnerToken(): string {
     const ownerIdentity: OwnerIdentity = { kind: "owner" };
@@ -171,8 +166,7 @@ class AuthServiceImpl implements AuthService {
     const defaultOrigin: CredentialOrigin =
       identity.kind === "owner" ? "owner_env" : identity.kind === "role" ? "restricted_role" : "restricted_hook";
     return this.registerPreparedCredential({
-      token: generateSecretToken(),
-      identity,
+      token: generateSecretToken(), identity,
       ...(ttlSeconds !== undefined ? { ttlSeconds } : {}),
       origin: options?.origin ?? defaultOrigin,
       ...(options?.boundAgentId !== undefined ? { boundAgentId: options.boundAgentId } : {}),
@@ -186,17 +180,19 @@ class AuthServiceImpl implements AuthService {
       ? new Date(this.now().getTime() + input.ttlSeconds * 1000).toISOString()
       : null;
     this.persistIdentityToken(token, input.identity, expiresAt, input.origin, input.boundAgentId, input.isWorkerRole);
-    this.options.logger.operation("credential_issued", {
-      identityKind: input.identity.kind, origin: input.origin, hasExpiry: expiresAt !== null,
-    });
+    this.options.logger.operation("credential_issued", { identityKind: input.identity.kind, origin: input.origin, hasExpiry: expiresAt !== null });
     return { token, identity: input.identity, expiresAt };
   }
 
   authenticateBearerHeaderWithMeta(authorizationHeader: string | undefined): AuthenticatedCredential | null {
     const token = parseBearerHeader(authorizationHeader);
-    return token === null
-      ? null
-      : this.options.store.findValidCredentialWithMeta(sha256Hex(token), this.now().toISOString());
+    if (token === null) return null;
+    const nowDate = this.now();
+    const cred = this.options.store.findValidCredentialWithMeta(sha256Hex(token), nowDate.toISOString());
+    if (cred !== null && cred.deviceId !== undefined && cred.deviceId !== null) {
+      this.deviceTracker.recordDeviceActivity(cred.deviceId, cred.deviceLastUsedAt, nowDate);
+    }
+    return cred;
   }
 
   authenticateBearerHeader(authorizationHeader: string | undefined): Identity | null {
@@ -215,12 +211,7 @@ class AuthServiceImpl implements AuthService {
     const expiresAtMs = nowDate.getTime() + ttlSeconds * 1000;
     const code = OneTimeCodeSchema.parse(generateOneTimeCode());
     const shortCode = generatePairingShortCode();
-    this.activePairing = {
-      codeHash: sha256Hex(code),
-      shortCodeHash: sha256Hex(shortCode),
-      deviceName: input?.deviceName,
-      expiresAtMs,
-    };
+    this.activePairing = { codeHash: sha256Hex(code), shortCodeHash: sha256Hex(shortCode), deviceName: input?.deviceName, expiresAtMs };
     this.options.logger.operation("pairing_created", { ttlSeconds });
     return { code, shortCode, expiresAt: new Date(expiresAtMs).toISOString(), ttlSeconds };
   }
@@ -255,14 +246,40 @@ class AuthServiceImpl implements AuthService {
     return {
       ok: true,
       output: {
-        token,
-        tokenType: "Bearer",
-        identity: { kind: "owner" },
-        device: { id: deviceId, name: deviceName, pairedAt: nowIso, lastUsedAt: nowIso },
-        expiresAt: null,
+        token, tokenType: "Bearer", identity: { kind: "owner" },
+        device: { id: deviceId, name: deviceName, pairedAt: nowIso, lastUsedAt: nowIso }, expiresAt: null,
       },
     };
   }
+
+  listDevices(currentDeviceId: DeviceId | null = null): ListDevicesOutput {
+    const serverTime = this.now().toISOString();
+    const devices = this.options.store.listActiveDevices().map((d) => ({
+      id: d.deviceId, name: d.name, pairedAt: d.pairedAt, lastUsedAt: this.deviceTracker.resolveMergedLastUsedAt(d),
+    }));
+    const activeCurrentId = currentDeviceId !== null && devices.some((d) => d.id === currentDeviceId) ? currentDeviceId : null;
+    return ListDevicesOutputSchema.parse({ serverTime, currentDeviceId: activeCurrentId, devices });
+  }
+
+  revokeDevice(deviceId: DeviceId): RevokeDeviceResult {
+    const nowIso = this.now().toISOString();
+    if (this.options.store.revokeDevice(deviceId, nowIso) === null) return { ok: false, code: "DEVICE_NOT_FOUND" };
+    const abortedStreams = this.deviceTracker.revokeAndDisconnect(deviceId);
+    for (const listener of this.revokeListeners) listener(deviceId);
+    this.options.logger.operation("device_revoked", { deviceId, abortedStreams });
+    return { ok: true, output: { deviceId, revokedAt: nowIso } };
+  }
+
+  acquireDeviceStreamLease(deviceId: DeviceId | null | undefined, upstreamSignal?: AbortSignal): DeviceStreamLease {
+    return this.deviceTracker.acquireStreamLease(deviceId, upstreamSignal);
+  }
+
+  onDeviceRevoked(listener: (deviceId: DeviceId) => void): () => void {
+    this.revokeListeners.add(listener);
+    return () => { this.revokeListeners.delete(listener); };
+  }
+
+  flushDeviceUsage(): number { return this.deviceTracker.flushPendingUsage(); }
 }
 
 export function createAuthService(options: AuthServiceOptions): AuthService {
