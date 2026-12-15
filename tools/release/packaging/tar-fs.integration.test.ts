@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import {
   extractStrictTarGz,
   inspectStrictTarGzOrThrow,
   packDirectoryToStrictTarGz,
+  snapshotStrictTarGz,
 } from "./tar-fs.ts";
 
 const tempDirs: string[] = [];
@@ -21,7 +23,7 @@ afterEach(async () => {
   }
 });
 
-it("packDirectoryToStrictTarGz and extractStrictTarGz round-trip files, executable bits, long paths, and relative symlinks", async () => {
+it("packDirectoryToStrictTarGz, snapshotStrictTarGz, and extractStrictTarGz round-trip files, executable bits, long paths, and relative symlinks", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orca-tar-fs-rt-"));
   tempDirs.push(dir);
   const src = join(dir, "src");
@@ -40,15 +42,26 @@ it("packDirectoryToStrictTarGz and extractStrictTarGz round-trip files, executab
 
   await packDirectoryToStrictTarGz(src, archive);
   await inspectStrictTarGzOrThrow(archive);
+  const snap = await snapshotStrictTarGz(archive);
   await extractStrictTarGz(archive, out);
 
+  expect(snap.get("bin/orca")).toEqual({
+    kind: "file",
+    executable: true,
+    size: Buffer.byteLength("#!/bin/sh\necho ok\n", "utf8"),
+    sha256: createHash("sha256").update("#!/bin/sh\necho ok\n", "utf8").digest("hex"),
+  });
+  expect(snap.get("bin/data-link")).toEqual({
+    kind: "symlink",
+    linkTarget: join("..", longSub, "data.txt"),
+  });
   expect((await stat(join(out, "bin", "orca"))).mode & 0o111).toBe(0o111);
   expect(await readFile(join(out, longSub, "data.txt"), "utf8")).toBe("hello-canonical");
   expect(await readlink(join(out, "bin", "data-link"))).toBe(join("..", longSub, "data.txt"));
   expect(await readFile(join(out, "bin", "data-link"), "utf8")).toBe("hello-canonical");
 });
 
-it("extractStrictTarGz rejects case-colliding entries and two-hop symlink escapes", async () => {
+it("extractStrictTarGz and snapshotStrictTarGz reject case-colliding entries and two-hop symlink escapes", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orca-tar-fs-bad-"));
   tempDirs.push(dir);
 
@@ -62,6 +75,7 @@ it("extractStrictTarGz rejects case-colliding entries and two-hop symlink escape
       ]),
     ),
   );
+  await expect(snapshotStrictTarGz(caseArchive)).rejects.toThrow("TAR_DUPLICATE_ENTRY");
   await expect(extractStrictTarGz(caseArchive, join(dir, "out-case"))).rejects.toThrow(
     "TAR_DUPLICATE_ENTRY",
   );
@@ -75,6 +89,9 @@ it("extractStrictTarGz rejects case-colliding entries and two-hop symlink escape
         { path: "x", kind: "symlink", linkTarget: "a/b/c/s1/../../outside" },
       ]),
     ),
+  );
+  await expect(snapshotStrictTarGz(twoHopArchive)).rejects.toThrow(
+    "TAR_SYMLINK_TRAVERSAL",
   );
   await expect(extractStrictTarGz(twoHopArchive, join(dir, "out-twohop"))).rejects.toThrow(
     "TAR_SYMLINK_TRAVERSAL",

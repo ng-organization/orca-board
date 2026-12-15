@@ -1,68 +1,123 @@
 import { createHash, verify } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   RELEASE_CHECKSUMS_FILENAME,
   RELEASE_MANIFEST_FILENAME,
   RELEASE_TARGETS,
+  ReleaseManifestSchema,
   buildReleaseSigningPayload,
   formatReleaseArchiveFilename,
   formatReleaseChecksums,
   parseJson,
-  ReleaseManifestSchema,
   resolveReleaseTarget,
   serializeReleaseManifest,
 } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
-import { packageReleaseTargets, readRepoNodeVersion } from "./bundle.ts";
+import {
+  encodeTarEndOfArchive,
+  encodeTarEntryHeader,
+  encodeTarPadding,
+} from "@orca-board/host-runtime";
+import { afterAll, afterEach, expect, it } from "vitest";
 import { parseEd25519SpkiPublicKey } from "../signing/crypto.ts";
-import { resolveGitCommitSha } from "./git-ops.ts";
-import { runReleaseKeygen, runReleaseSignDirectory } from "../signing/sign-ops.ts";
-import { extractStrictTarGz, packDirectoryToStrictTarGz } from "./tar-fs.ts";
+import { runReleaseSignDirectory } from "../signing/sign-ops.ts";
+import {
+  buildPackedReleaseFixture,
+  clonePackedReleaseDir,
+  type BuildPackedReleaseFixtureOptions,
+  type PackedReleaseFixture,
+} from "./release-fixture.e2e-helper.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const tempDirs: string[] = [];
+const E2E_PASSPHRASE = "ephemeral-e2e-passphrase-2026";
+const perTestDirs: string[] = [];
+const fixtureDirs: string[] = [];
 
-afterEach(async () => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
+async function removeDirs(dirs: string[]): Promise<void> {
+  while (dirs.length > 0) {
+    const dir = dirs.pop();
     if (dir !== undefined) {
       await rm(dir, { recursive: true, force: true });
     }
   }
+}
+
+afterEach(async () => {
+  await removeDirs(perTestDirs);
 });
 
-async function createExecutableNodeShim(workDir: string): Promise<string> {
-  const nodeShimPath = join(workDir, "node-shim");
-  await writeFile(
-    nodeShimPath,
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
-    { encoding: "utf8", mode: 0o755 },
-  );
-  await chmod(nodeShimPath, 0o755);
-  return nodeShimPath;
+afterAll(async () => {
+  await removeDirs(fixtureDirs);
+});
+
+let sharedFixturePromise: Promise<PackedReleaseFixture> | undefined;
+
+function getSharedPackedFixture(): Promise<PackedReleaseFixture> {
+  const options: BuildPackedReleaseFixtureOptions = {
+    repoRoot: REPO_ROOT,
+    passphrase: E2E_PASSPHRASE,
+    tempDirs: fixtureDirs,
+  };
+  sharedFixturePromise ??= buildPackedReleaseFixture(options);
+  return sharedFixturePromise;
+}
+
+function appendFileToCanonicalTarGz(
+  compressedBytes: Uint8Array,
+  normalizedPath: string,
+  content: Uint8Array,
+): Buffer {
+  const tarBytes = gunzipSync(compressedBytes);
+  const endMarker = encodeTarEndOfArchive();
+  if (tarBytes.length < endMarker.length) {
+    throw new Error("Unexpected truncated tar archive in test fixture.");
+  }
+  const tailSlice = tarBytes.subarray(tarBytes.length - endMarker.length);
+  if (tailSlice.some((byte) => byte !== 0)) {
+    throw new Error("Expected canonical zero end-of-archive blocks in test fixture.");
+  }
+  const bodyWithoutTail = tarBytes.subarray(0, tarBytes.length - endMarker.length);
+  const entryHeader = encodeTarEntryHeader({
+    normalizedPath,
+    kind: "file",
+    size: content.length,
+    mode: 0o644,
+  });
+  const tamperedTar = Buffer.concat([
+    bodyWithoutTail,
+    entryHeader,
+    content,
+    encodeTarPadding(content.length),
+    endMarker,
+  ]);
+  return gzipSync(tamperedTar);
 }
 
 async function injectBackdoorIntoArchive(params: {
   readonly outDir: string;
   readonly filename: string;
-  readonly workDir: string;
 }): Promise<void> {
-  const extractDir = join(params.workDir, "tamper");
-  await mkdir(extractDir, { recursive: true });
   const archivePath = join(params.outDir, params.filename);
-  await extractStrictTarGz(archivePath, extractDir);
-  await writeFile(join(extractDir, "app", "BACKDOOR.js"), "evil();\n", "utf8");
-  await packDirectoryToStrictTarGz(extractDir, archivePath);
-  const bytes = await readFile(archivePath);
+  const tamperedBytes = appendFileToCanonicalTarGz(
+    await readFile(archivePath),
+    "app/BACKDOOR.js",
+    Buffer.from("evil();\n", "utf8"),
+  );
+  await writeFile(archivePath, tamperedBytes);
+
   const manifestPath = join(params.outDir, RELEASE_MANIFEST_FILENAME);
   const manifest = parseJson(await readFile(manifestPath, "utf8"), ReleaseManifestSchema);
   const updated = {
     ...manifest,
     artifacts: manifest.artifacts.map((a) =>
       a.filename === params.filename
-        ? { ...a, sha256: createHash("sha256").update(bytes).digest("hex"), sizeBytes: bytes.length }
+        ? {
+            ...a,
+            sha256: createHash("sha256").update(tamperedBytes).digest("hex"),
+            sizeBytes: tamperedBytes.length,
+          }
         : a,
     ),
   };
@@ -74,59 +129,25 @@ async function injectBackdoorIntoArchive(params: {
   );
 }
 
-async function packTestRelease(
-  workDir: string,
-  pass: string,
-  skipSmokeTest = false,
-) {
-  const privPath = join(workDir, "owner-keys", "release-signing.key.pem");
-  const pubPath = join(workDir, "release-signing.pub.pem");
-  const outDir = join(workDir, "dist-release");
-  await runReleaseKeygen({
-    repoRoot: REPO_ROOT,
-    privateKeyPath: privPath,
-    publicKeyPath: pubPath,
-    env: {},
-    promptPassphrase: () => Promise.resolve(pass),
-  });
-  const nodeShim = await createExecutableNodeShim(workDir);
-  const headSha = await resolveGitCommitSha(REPO_ROOT, "HEAD");
-  const packed = await packageReleaseTargets({
-    repoRoot: REPO_ROOT,
-    version: "0.1.0",
-    releaseSeq: 1,
-    tag: "v0.1.0",
-    commitSha: headSha,
-    nodeVersion: await readRepoNodeVersion(REPO_ROOT),
-    outDir,
-    publicKeyPath: pubPath,
-    localNodeBin: nodeShim,
-    skipSmokeTest,
-  });
-  return { privPath, pubPath, outDir, nodeShim, packed };
-}
-
 it("packages 4 reproducible archives from clean git commit and verifies 1-to-1 rebuild before signing", async () => {
+  const fx = await getSharedPackedFixture();
+  expect(fx.packed.archivePaths).toHaveLength(RELEASE_TARGETS.length);
+
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-e2e-ok-"));
-  tempDirs.push(workDir);
-  const pass = "ephemeral-e2e-passphrase-2026";
-  const { privPath, pubPath, outDir, nodeShim, packed } = await packTestRelease(
-    workDir,
-    pass,
-  );
-  expect(packed.archivePaths).toHaveLength(RELEASE_TARGETS.length);
+  perTestDirs.push(workDir);
+  const outDir = await clonePackedReleaseDir(fx, join(workDir, "dist-release"));
 
   const signed = await runReleaseSignDirectory({
     repoRoot: REPO_ROOT,
     artifactsDir: outDir,
-    privateKeyPath: privPath,
-    publicKeyPath: pubPath,
+    privateKeyPath: fx.privPath,
+    publicKeyPath: fx.pubPath,
     minPreviousSeq: 0,
-    localNodeBin: nodeShim,
+    localNodeBin: fx.nodeShim,
     env: {},
-    promptPassphrase: () => Promise.resolve(pass),
+    promptPassphrase: () => Promise.resolve(E2E_PASSPHRASE),
   });
-  const pubKey = parseEd25519SpkiPublicKey(await readFile(pubPath, "utf8"));
+  const pubKey = parseEd25519SpkiPublicKey(await readFile(fx.pubPath, "utf8"));
   const manifestText = await readFile(signed.manifestPath, "utf8");
   expect(
     verify(
@@ -139,30 +160,28 @@ it("packages 4 reproducible archives from clean git commit and verifies 1-to-1 r
 });
 
 it("rejects backdoored archives whose manifest/checksums were forged, before prompting passphrase", async () => {
+  const fx = await getSharedPackedFixture();
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-e2e-tamper-"));
-  tempDirs.push(workDir);
-  const pass = "ephemeral-e2e-passphrase-2026";
-  const { privPath, pubPath, outDir, nodeShim } = await packTestRelease(
-    workDir,
-    pass,
-    true,
-  );
+  perTestDirs.push(workDir);
+  const outDir = await clonePackedReleaseDir(fx, join(workDir, "dist-release"));
+
   const hostTarget = resolveReleaseTarget(process.platform, process.arch) ?? "linux-x64";
   const hostFilename = formatReleaseArchiveFilename("0.1.0", hostTarget);
-  await injectBackdoorIntoArchive({ outDir, filename: hostFilename, workDir });
+  await injectBackdoorIntoArchive({ outDir, filename: hostFilename });
+
   let promptedAfterTamper = false;
   await expect(
     runReleaseSignDirectory({
       repoRoot: REPO_ROOT,
       artifactsDir: outDir,
-      privateKeyPath: privPath,
-      publicKeyPath: pubPath,
+      privateKeyPath: fx.privPath,
+      publicKeyPath: fx.pubPath,
       minPreviousSeq: 0,
-      localNodeBin: nodeShim,
+      localNodeBin: fx.nodeShim,
       env: {},
       promptPassphrase: () => {
         promptedAfterTamper = true;
-        return Promise.resolve(pass);
+        return Promise.resolve(E2E_PASSPHRASE);
       },
     }),
   ).rejects.toThrow("BACKDOOR.js");

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, readdir, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
@@ -11,13 +11,16 @@ import {
   type ReleaseManifest,
   type ReleaseTarget,
 } from "@orca-board/contract";
-import { computeFileSha256AndSize } from "@orca-board/host-runtime";
+import {
+  computeFileSha256AndSize,
+  type TarSnapshotEntry,
+} from "@orca-board/host-runtime";
 import { renderOrcaLauncherScript } from "../packaging/bundle.ts";
 import { parseEd25519SpkiPublicKey, type ParsedEd25519PublicKey } from "./crypto.ts";
 import { readGitFileAtCommit } from "../packaging/git-ops.ts";
 import { resolveOfficialNodeBinaries, type ResolvedNodeBinary } from "../packaging/node-dist.ts";
 import { exportCleanCommitAndStageApp } from "../packaging/staging.ts";
-import { extractStrictTarGz } from "../packaging/tar-fs.ts";
+import { snapshotStrictTarGz } from "../packaging/tar-fs.ts";
 
 const MAX_REPORTED_DIFFS = 10;
 const SMALL_HASH_LIMIT = 256 * 1024;
@@ -43,6 +46,12 @@ async function describeFsEntry(fullPath: string, rel: string): Promise<string> {
     return `F:${execBit}:${sha256}`;
   }
   throw new Error(`目录树包含非法文件类型：${rel}`);
+}
+
+function describeTarSnapshotEntry(entry: TarSnapshotEntry): string {
+  if (entry.kind === "directory") return "D";
+  if (entry.kind === "symlink") return `L:${entry.linkTarget}`;
+  return `F:${entry.executable ? "x" : "-"}:${entry.sha256}`;
 }
 
 async function snapshotDirectoryTree(
@@ -98,11 +107,17 @@ async function verifyCommitFilesMatchManifest(params: {
   readonly pinnedPublicKey: ParsedEd25519PublicKey;
   readonly hasExplicitPublicKeyOverride: boolean;
 }): Promise<{ readonly licenseText: string }> {
-  const commitNodeVersion = await readGitFileAtCommit(
-    params.repoRoot,
-    params.manifest.commitSha,
-    ".node-version",
-  );
+  const [commitNodeVersion, licenseText, commitPubPem] = await Promise.all([
+    readGitFileAtCommit(params.repoRoot, params.manifest.commitSha, ".node-version"),
+    readGitFileAtCommit(params.repoRoot, params.manifest.commitSha, "LICENSE"),
+    params.hasExplicitPublicKeyOverride
+      ? Promise.resolve(null)
+      : readGitFileAtCommit(
+          params.repoRoot,
+          params.manifest.commitSha,
+          RELEASE_PUBLIC_KEY_REPO_PATH,
+        ),
+  ]);
   if (
     commitNodeVersion === null ||
     commitNodeVersion.trim() !== params.manifest.nodeVersion
@@ -111,20 +126,10 @@ async function verifyCommitFilesMatchManifest(params: {
       `目标提交 ${params.manifest.commitSha} 的 .node-version（${commitNodeVersion?.trim() ?? "缺失"}）与清单 nodeVersion（${params.manifest.nodeVersion}）不一致。`,
     );
   }
-  const licenseText = await readGitFileAtCommit(
-    params.repoRoot,
-    params.manifest.commitSha,
-    "LICENSE",
-  );
   if (licenseText === null) {
     throw new Error(`目标提交 ${params.manifest.commitSha} 缺少 LICENSE 文件。`);
   }
   if (!params.hasExplicitPublicKeyOverride) {
-    const commitPubPem = await readGitFileAtCommit(
-      params.repoRoot,
-      params.manifest.commitSha,
-      RELEASE_PUBLIC_KEY_REPO_PATH,
-    );
     if (commitPubPem === null) {
       throw new Error(
         `目标提交 ${params.manifest.commitSha} 缺少 ${RELEASE_PUBLIC_KEY_REPO_PATH}，已拒绝盖章。`,
@@ -204,18 +209,21 @@ async function verifySingleTargetArchiveTree(params: {
   }
 }
 
-async function extractAndSnapshotCandidateArchives(
-  workDir: string,
+async function snapshotCandidateArchives(
   artifactsDir: string,
   artifacts: readonly ReleaseArtifactEntry[],
 ): Promise<ReadonlyMap<ReleaseTarget, ReadonlyMap<string, string>>> {
   const snapshots = new Map<ReleaseTarget, ReadonlyMap<string, string>>();
   await Promise.all(
     artifacts.map(async (artifact) => {
-      const extractedDir = join(workDir, "extracted", artifact.target);
-      await mkdir(extractedDir, { recursive: true });
-      await extractStrictTarGz(join(artifactsDir, artifact.filename), extractedDir);
-      snapshots.set(artifact.target, await snapshotDirectoryTree(extractedDir));
+      const rawEntries = await snapshotStrictTarGz(
+        join(artifactsDir, artifact.filename),
+      );
+      const described = new Map<string, string>();
+      for (const [rel, entry] of rawEntries) {
+        described.set(rel, describeTarSnapshotEntry(entry));
+      }
+      snapshots.set(artifact.target, described);
     }),
   );
   return snapshots;
@@ -259,29 +267,26 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
   readonly localNodeBin?: string;
   readonly cacheDir?: string;
 }): Promise<void> {
-  const { licenseText } = await verifyCommitFilesMatchManifest({
-    repoRoot: params.repoRoot,
-    manifest: params.manifest,
-    pinnedPublicKey: params.pinnedPublicKey,
-    hasExplicitPublicKeyOverride: params.hasExplicitPublicKeyOverride,
-  });
+  const [{ licenseText }, candidateSnapshots] = await Promise.all([
+    verifyCommitFilesMatchManifest({
+      repoRoot: params.repoRoot,
+      manifest: params.manifest,
+      pinnedPublicKey: params.pinnedPublicKey,
+      hasExplicitPublicKeyOverride: params.hasExplicitPublicKeyOverride,
+    }),
+    snapshotCandidateArchives(params.artifactsDir, params.manifest.artifacts),
+  ]);
 
   const workDir = await mkdtemp(join(tmpdir(), "orca-sign-repro-"));
   try {
-    const extractedSnapshots = await extractAndSnapshotCandidateArchives(
-      workDir,
-      params.artifactsDir,
-      params.manifest.artifacts,
-    );
     const stagingAppDir = join(workDir, "ref-app");
-    await exportCleanCommitAndStageApp({
-      repoRoot: params.repoRoot,
-      commitSha: params.manifest.commitSha,
-      stagingAppDir,
-      publicKeyPath: params.pinnedPublicKey.filePath,
-    });
-    const [appSnapshot, nodeBinaries] = await Promise.all([
-      snapshotDirectoryTree(stagingAppDir),
+    const [, nodeBinaries] = await Promise.all([
+      exportCleanCommitAndStageApp({
+        repoRoot: params.repoRoot,
+        commitSha: params.manifest.commitSha,
+        stagingAppDir,
+        publicKeyPath: params.pinnedPublicKey.filePath,
+      }),
       resolveOfficialNodeBinaries({
         nodeVersion: params.manifest.nodeVersion,
         targets: RELEASE_TARGETS,
@@ -291,9 +296,10 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
           : {}),
       }),
     ]);
+    const appSnapshot = await snapshotDirectoryTree(stagingAppDir);
     await verifyAllTargetSnapshots({
       manifest: params.manifest,
-      extractedSnapshots,
+      extractedSnapshots: candidateSnapshots,
       nodeBinaries,
       appSnapshot,
       licenseText,

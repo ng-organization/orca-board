@@ -11,7 +11,9 @@ import {
   encodeTarPadding,
   extractTarGzToEmptyDir,
   inspectTarGzFile,
+  snapshotTarGzFile,
   type TarGzExtractFailure,
+  type TarSnapshotEntry,
 } from "@orca-board/host-runtime";
 
 const SMALL_FILE_READ_LIMIT = 256 * 1024;
@@ -214,6 +216,18 @@ export async function inspectStrictTarGzOrThrow(archivePath: string): Promise<vo
   }
 }
 
+function formatUnsafeEntriesErrorZh(
+  archivePath: string,
+  actionLabel: string,
+  failure: TarGzExtractFailure,
+): string {
+  const codeLabel =
+    failure.tarCode !== undefined
+      ? `${failure.code}/${failure.tarCode}`
+      : failure.code;
+  return `归档 ${archivePath} ${actionLabel}被严格解析器拒绝（${codeLabel}）：${failure.message}`;
+}
+
 function formatReleaseExtractErrorZh(
   archivePath: string,
   destDir: string,
@@ -222,16 +236,21 @@ function formatReleaseExtractErrorZh(
   switch (failure.code) {
     case "EXTRACT_DEST_NOT_EMPTY":
       return `解压目标目录 ${destDir} 必须不存在或为空（${failure.code}）：${failure.message}`;
-    case "ARCHIVE_UNSAFE_ENTRIES": {
-      const codeLabel =
-        failure.tarCode !== undefined
-          ? `${failure.code}/${failure.tarCode}`
-          : failure.code;
-      return `归档 ${archivePath} 解压被严格解析器拒绝（${codeLabel}）：${failure.message}`;
-    }
+    case "ARCHIVE_UNSAFE_ENTRIES":
+      return formatUnsafeEntriesErrorZh(archivePath, "解压", failure);
     case "EXTRACT_FAILED":
       return `归档 ${archivePath} 解压到 ${destDir} 失败（${failure.code}）：${failure.message}`;
   }
+}
+
+function formatReleaseSnapshotErrorZh(
+  archivePath: string,
+  failure: TarGzExtractFailure,
+): string {
+  if (failure.code === "ARCHIVE_UNSAFE_ENTRIES") {
+    return formatUnsafeEntriesErrorZh(archivePath, "校验", failure);
+  }
+  return `归档 ${archivePath} 流式校验失败（${failure.code}）：${failure.message}`;
 }
 
 export async function extractStrictTarGz(
@@ -243,4 +262,15 @@ export async function extractStrictTarGz(
     const cause = new TarGzExtractError(result.code, result.message, result.tarCode);
     throw new Error(formatReleaseExtractErrorZh(archivePath, destDir, result), { cause });
   }
+}
+
+export async function snapshotStrictTarGz(
+  archivePath: string,
+): Promise<ReadonlyMap<string, TarSnapshotEntry>> {
+  const result = await snapshotTarGzFile(archivePath);
+  if (!result.ok) {
+    const cause = new TarGzExtractError(result.code, result.message, result.tarCode);
+    throw new Error(formatReleaseSnapshotErrorZh(archivePath, result), { cause });
+  }
+  return result.entries;
 }
