@@ -8,7 +8,8 @@ import type { BoardApiErrorCode } from "./shared/api-client.ts";
 import { formatOfflineDuration } from "./shared/duration.ts";
 import { detectInitialLocale, persistLocale, toggleLocale } from "./pairing/locale.ts";
 import {
-  useClockTickEffect, useCodeExchangeEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect,
+  useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect,
+  useEventStreamEffect, useHashCodeListener, useOfflineClockEffect,
 } from "./use-board-effects.ts";
 import {
   initBoardSession, useExchangeCodeAction, useMarkReadAction, usePinTerminalAction,
@@ -64,12 +65,19 @@ interface BoardRuntimeProps {
 }
 
 function useBoardEffectsBundle(params: {
-  readonly props: BoardRuntimeProps; readonly token: string | null; readonly disconnectedSinceMs: number | null;
+  readonly props: BoardRuntimeProps; readonly token: string | null; readonly setToken: (next: string | null) => void;
+  readonly disconnectedSinceMs: number | null;
   readonly pendingAttempt: PendingCodeAttempt | null; readonly setPendingAttempt: (next: PendingCodeAttempt | null) => void;
   readonly setNowMs: (ms: number) => void; readonly triggerExchange: (code: string) => void;
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }): void {
   const { props } = params;
+  useCredentialHydrationEffect({
+    session: props.session,
+    hasToken: params.token !== null,
+    hasPendingCode: params.pendingAttempt !== null,
+    onTokenHydrated: params.setToken,
+  });
   const nextAttemptIdRef = useRef<number>(props.session.initialAttempt !== null ? 2 : 1);
   useHashCodeListener(props.session.locationTarget, (nextCode) => {
     const attemptId = nextAttemptIdRef.current;
@@ -158,7 +166,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const disconnectedSinceMs =
     token !== null && !versionMismatch && isDisconnected ? snapshot.disconnectedSinceMs : null;
   useBoardEffectsBundle({
-    props, token, disconnectedSinceMs, pendingAttempt, setPendingAttempt, setNowMs,
+    props, token, setToken, disconnectedSinceMs, pendingAttempt, setPendingAttempt, setNowMs,
     triggerExchange, onUnauthorized: handleUnauthorized, onVersionMismatch: handleVersionMismatch,
   });
   return {

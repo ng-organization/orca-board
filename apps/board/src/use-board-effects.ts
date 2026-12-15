@@ -11,6 +11,51 @@ import type {
   PendingCodeAttempt,
 } from "./use-board-session.ts";
 
+export function useCredentialHydrationEffect(params: {
+  readonly session: BoardSessionSetup;
+  readonly hasToken: boolean;
+  readonly hasPendingCode: boolean;
+  readonly onTokenHydrated: (token: string) => void;
+}): void {
+  const callbackRef = useRef(params.onTokenHydrated);
+  const skipAutoSignInRef = useRef(params.hasToken || params.hasPendingCode);
+
+  useEffect(() => {
+    callbackRef.current = params.onTokenHydrated;
+    if (params.hasToken || params.hasPendingCode) {
+      skipAutoSignInRef.current = true;
+    }
+  });
+
+  useEffect(() => {
+    const { credentialStore, tokenHolder } = params.session;
+    if (credentialStore.hydrate === undefined) {
+      return;
+    }
+    let cancelled = false;
+    credentialStore
+      .hydrate()
+      .then((hydratedToken) => {
+        if (cancelled || skipAutoSignInRef.current || hydratedToken === null) {
+          return;
+        }
+        if (tokenHolder.get() !== null) {
+          return;
+        }
+        tokenHolder.set(hydratedToken);
+        callbackRef.current(hydratedToken);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled && err instanceof Error && tokenHolder.get() !== null) {
+          skipAutoSignInRef.current = true;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [params.session]);
+}
+
 export function useHashCodeListener(
   locationTarget: LocationHistoryLike | undefined,
   onNewCode: (code: string) => void,

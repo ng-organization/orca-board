@@ -26,6 +26,7 @@ describe("board static asset reader", () => {
     const root = makeTempDir();
     mkdirSync(join(root, "assets"), { recursive: true });
     writeFileSync(join(root, "index.html"), "<html>ok</html>", "utf8");
+    writeFileSync(join(root, "manifest.webmanifest"), '{"name":"orca-board"}', "utf8");
     writeFileSync(join(root, "assets", "app.js"), "console.log(1);", "utf8");
     writeFileSync(join(root, "..", "outside.txt"), "secret", "utf8");
 
@@ -36,6 +37,10 @@ describe("board static asset reader", () => {
     const index = reader("/");
     expect(index?.contentType).toContain("text/html");
     expect(index?.cacheControl).toBe("no-store");
+
+    const manifest = reader("/manifest.webmanifest");
+    expect(manifest?.contentType).toBe("application/manifest+json; charset=utf-8");
+    expect(manifest?.cacheControl).toBe("no-cache");
 
     const spa = reader("/projects/alpha");
     expect(spa?.contentType).toContain("text/html");
