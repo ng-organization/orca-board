@@ -204,15 +204,25 @@ export async function findVisibleDeviceRow(page: Page, deviceName: string): Prom
   return best;
 }
 
+interface BrowserRemovableNode {
+  readonly remove: () => void;
+}
+
+interface BrowserRowElement {
+  readonly cloneNode: (deep: boolean) => BrowserRowElement;
+  readonly querySelectorAll: (selector: string) => Iterable<BrowserRemovableNode>;
+  readonly textContent: string | null;
+}
+
 export async function readRowTextWithoutButtons(row: Locator): Promise<string> {
   return z.string().parse(
-    await row.evaluate(`(el) => {
+    await row.evaluate((el: BrowserRowElement) => {
       const clone = el.cloneNode(true);
       for (const btn of clone.querySelectorAll('button, [role="button"]')) {
         btn.remove();
       }
-      return (clone.textContent ?? "").replace(/\\s+/gu, " ").trim();
-    }`),
+      return (clone.textContent ?? "").replace(/\s+/gu, " ").trim();
+    }),
   );
 }
 
