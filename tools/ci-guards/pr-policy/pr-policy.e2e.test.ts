@@ -1,6 +1,6 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
@@ -56,78 +56,6 @@ function runNodeScript(
   });
 }
 
-async function writeRepoFile(
-  repoDir: string,
-  relPath: string,
-  content: string,
-): Promise<void> {
-  const fullPath = join(repoDir, relPath);
-  await mkdir(dirname(fullPath), { recursive: true });
-  await writeFile(fullPath, content, "utf8");
-}
-
-async function commitAll(repoDir: string, message: string): Promise<void> {
-  await runGit(repoDir, ["add", "-A"]);
-  await runGit(repoDir, ["commit", "-m", message]);
-}
-
-async function createPolicyDemoRepo(): Promise<string> {
-  const repoDir = await makeTempDir("orca-ci-guard-demo-");
-  await runGit(repoDir, ["init", "-b", "main"]);
-  await writeRepoFile(
-    repoDir,
-    "package.json",
-    `${JSON.stringify({ name: "demo", scripts: { lint: "eslint .", test: "vitest run" } }, null, 2)}\n`,
-  );
-  await writeRepoFile(
-    repoDir,
-    "apps/server/package.json",
-    `${JSON.stringify({ name: "@orca-board/server", private: true }, null, 2)}\n`,
-  );
-  await writeRepoFile(
-    repoDir,
-    "apps/cli/package.json",
-    `${JSON.stringify({ name: "@orca-board/cli", private: true }, null, 2)}\n`,
-  );
-  await writeRepoFile(repoDir, "apps/server/src/index.ts", "export const v = 1;\n");
-  await writeRepoFile(repoDir, "eslint.config.ts", "export default [{ strict: true }];\n");
-  await writeRepoFile(repoDir, "tools/check-layout.ts", "export const ok = true;\n");
-  await commitAll(repoDir, "init main");
-  return repoDir;
-}
-
-async function setupServerFeatureAndMainAdvance(repoDir: string): Promise<void> {
-  await runGit(repoDir, ["checkout", "-b", "feat/55-server"]);
-  await writeRepoFile(repoDir, "apps/server/src/index.ts", "export const v = 2;\n");
-  await writeRepoFile(
-    repoDir,
-    "apps/server/package.json",
-    `${JSON.stringify({ name: "@orca-board/server", private: true, dependencies: { "@orca-board/contract": "workspace:*", hono: "catalog:" } }, null, 2)}\n`,
-  );
-  await writeRepoFile(
-    repoDir,
-    "apps/cli/package.json",
-    `${JSON.stringify({ name: "@orca-board/cli", private: true, dependencies: { zod: "catalog:" } }, null, 2)}\n`,
-  );
-  await commitAll(repoDir, "server and cli deps");
-
-  await runGit(repoDir, ["checkout", "main"]);
-  await writeRepoFile(repoDir, "eslint.config.ts", "export default [{ strict: true, v: 2 }];\n");
-  await writeRepoFile(repoDir, "tools/check-layout.ts", "export const ok = 'v2';\n");
-  await commitAll(repoDir, "main advances guards");
-}
-
-async function setupWeakenBranch(repoDir: string): Promise<void> {
-  await runGit(repoDir, ["checkout", "-b", "feat/55-weaken", "feat/55-server"]);
-  await writeRepoFile(repoDir, "eslint.config.ts", "export default [];\n");
-  await writeRepoFile(
-    repoDir,
-    "apps/server/package.json",
-    `${JSON.stringify({ name: "@orca-board/server", private: true, scripts: { preinstall: "echo hack" }, dependencies: { hono: "catalog:" } }, null, 2)}\n`,
-  );
-  await commitAll(repoDir, "weaken lint and add script");
-}
-
 function evaluateLocalArgs(
   repoDir: string,
   head: string,
@@ -152,10 +80,66 @@ function evaluateLocalArgs(
 interface FastImportCommitSpec {
   readonly branch: string;
   readonly mark: number;
-  readonly from: string;
+  readonly from?: string;
   readonly message: string;
   readonly files: readonly (readonly [string, string])[];
 }
+
+const POLICY_DEMO_COMMIT_SPECS: readonly FastImportCommitSpec[] = [
+  {
+    branch: "main",
+    mark: 1,
+    message: "init main",
+    files: [
+      ["package.json", `${JSON.stringify({ name: "demo", scripts: { lint: "eslint .", test: "vitest run" } }, null, 2)}\n`],
+      ["apps/server/package.json", `${JSON.stringify({ name: "@orca-board/server", private: true }, null, 2)}\n`],
+      ["apps/cli/package.json", `${JSON.stringify({ name: "@orca-board/cli", private: true }, null, 2)}\n`],
+      ["apps/server/src/index.ts", "export const v = 1;\n"],
+      ["eslint.config.ts", "export default [{ strict: true }];\n"],
+      ["tools/check-layout.ts", "export const ok = true;\n"],
+    ],
+  },
+  {
+    branch: "feat/55-server",
+    mark: 2,
+    from: ":1",
+    message: "server and cli deps",
+    files: [
+      ["apps/server/src/index.ts", "export const v = 2;\n"],
+      [
+        "apps/server/package.json",
+        `${JSON.stringify({ name: "@orca-board/server", private: true, dependencies: { "@orca-board/contract": "workspace:*", hono: "catalog:" } }, null, 2)}\n`,
+      ],
+      [
+        "apps/cli/package.json",
+        `${JSON.stringify({ name: "@orca-board/cli", private: true, dependencies: { zod: "catalog:" } }, null, 2)}\n`,
+      ],
+    ],
+  },
+  {
+    branch: "main",
+    mark: 3,
+    from: ":1",
+    message: "main advances guards",
+    files: [
+      ["eslint.config.ts", "export default [{ strict: true, v: 2 }];\n"],
+      ["tools/check-layout.ts", "export const ok = 'v2';\n"],
+    ],
+  },
+  {
+    branch: "feat/55-weaken",
+    mark: 4,
+    from: ":2",
+    message: "weaken lint and add script",
+    files: [
+      ["eslint.config.ts", "export default [];\n"],
+      [
+        "apps/server/package.json",
+        `${JSON.stringify({ name: "@orca-board/server", private: true, scripts: { preinstall: "echo hack" }, dependencies: { hono: "catalog:" } }, null, 2)}\n`,
+      ],
+    ],
+  },
+];
 
 const BUG_DEMO_COMMIT_SPECS: readonly FastImportCommitSpec[] = [
   {
@@ -205,12 +189,26 @@ function formatFastImportCommit(spec: FastImportCommitSpec): string {
     "committer Test Bot <test@example.com> 1700000000 +0000",
     `data ${String(Buffer.byteLength(spec.message, "utf8"))}`,
     spec.message,
-    `from ${spec.from}`,
   ];
+  if (spec.from !== undefined) {
+    lines.push(`from ${spec.from}`);
+  }
   for (const [path, content] of spec.files) {
     lines.push(`M 100644 inline ${path}`, `data ${String(Buffer.byteLength(content, "utf8"))}`, content);
   }
   return `${lines.join("\n")}\n`;
+}
+
+async function setupPolicyDemoRepo(): Promise<string> {
+  const repoDir = await makeTempDir("orca-ci-guard-demo-");
+  await runGit(repoDir, ["init", "-q", "-b", "main"]);
+  await runGit(
+    repoDir,
+    ["fast-import"],
+    POLICY_DEMO_COMMIT_SPECS.map(formatFastImportCommit).join(""),
+  );
+  await runGit(repoDir, ["checkout", "-q", "feat/55-weaken"]);
+  return repoDir;
 }
 
 /**
@@ -241,37 +239,37 @@ afterEach(async () => {
 });
 
 it("端到端演示：正常后台/命令工具 PR 改代码与子包依赖不被误拦，改松检查被拦，主干配置同步保留合法依赖", async () => {
-  const repoDir = await createPolicyDemoRepo();
-  await setupServerFeatureAndMainAdvance(repoDir);
+  const repoDir = await setupPolicyDemoRepo();
 
-  const normalRes = await runNodeScript(
-    PR_GUARD_SCRIPT,
-    evaluateLocalArgs(repoDir, "feat/55-server", "Closes #55", [
-      { number: 55, labels: ["ready-for-agent"] },
-    ]),
-  );
+  const [normalRes, blockedRes, allowedAdjust] = await Promise.all([
+    runNodeScript(
+      PR_GUARD_SCRIPT,
+      evaluateLocalArgs(repoDir, "feat/55-server", "Closes #55", [
+        { number: 55, labels: ["ready-for-agent"] },
+      ]),
+    ),
+    runNodeScript(
+      PR_GUARD_SCRIPT,
+      evaluateLocalArgs(repoDir, "feat/55-weaken", "Closes #55", [
+        { number: 55, labels: ["ready-for-agent"] },
+      ]),
+    ),
+    runNodeScript(
+      PR_GUARD_SCRIPT,
+      evaluateLocalArgs(repoDir, "feat/55-weaken", "Closes #48", [
+        { number: 48, labels: ["check-adjustment"] },
+      ]),
+    ),
+  ]);
+
   expect(normalRes.code, normalRes.stderr).toBe(0);
   expect(normalRes.stdout).toContain("mode=normal");
 
-  await setupWeakenBranch(repoDir);
-
-  const blockedRes = await runNodeScript(
-    PR_GUARD_SCRIPT,
-    evaluateLocalArgs(repoDir, "feat/55-weaken", "Closes #55", [
-      { number: 55, labels: ["ready-for-agent"] },
-    ]),
-  );
   expect(blockedRes.code).toBe(1);
   expect(blockedRes.stderr).toContain("eslint.config.ts");
   expect(blockedRes.stderr).toContain("apps/server/package.json");
   expect(blockedRes.stderr).toContain("check-adjustment");
 
-  const allowedAdjust = await runNodeScript(
-    PR_GUARD_SCRIPT,
-    evaluateLocalArgs(repoDir, "feat/55-weaken", "Closes #48", [
-      { number: 48, labels: ["check-adjustment"] },
-    ]),
-  );
   expect(allowedAdjust.code, allowedAdjust.stderr).toBe(0);
   expect(allowedAdjust.stdout).toContain("mode=check-adjustment");
 
