@@ -25,7 +25,13 @@ export interface ExecutePinTerminalParams {
 
 type ExclusivePinStep =
   | { readonly kind: "not_found" }
+  | { readonly kind: "machine_unreachable"; readonly machineCode: MachineCode }
   | { readonly kind: "ok"; readonly pinnedAt: string | null; readonly unchanged: boolean };
+
+type QueuedPinTargetState =
+  | { readonly kind: "not_found" }
+  | { readonly kind: "machine_unreachable"; readonly machineCode: MachineCode }
+  | { readonly kind: "ready"; readonly terminal: HerdrTerminal };
 
 function mapPinWriteError(
   terminalId: TerminalId,
@@ -43,6 +49,52 @@ function mapPinWriteError(
   }
 }
 
+function isListedOnBoard(
+  state: BoardRuntimeState,
+  terminalId: TerminalId,
+  hcAddress: string,
+): boolean {
+  const agentId = AgentIdSchema.parse(terminalId);
+  if (state.addressByAgentId.get(agentId) !== hcAddress) {
+    return false;
+  }
+  return (
+    state.publishedByAgentId.has(agentId) || state.plainTerminals.get(terminalId) !== undefined
+  );
+}
+
+function isRemoteMachineConnected(
+  state: BoardRuntimeState,
+  machineCode: MachineCode,
+  hcAddress: string,
+): boolean {
+  const resolved = state.machines.resolveForAddress(hcAddress);
+  if (resolved !== null) {
+    return resolved.machineConnected;
+  }
+  return state.machines.getByCode(machineCode)?.state === "connected";
+}
+
+function inspectQueuedPinTarget(params: {
+  readonly state: BoardRuntimeState;
+  readonly terminalId: TerminalId;
+  readonly machineCode: MachineCode;
+  readonly hcAddress: string;
+}): QueuedPinTargetState {
+  const { state, terminalId, machineCode, hcAddress } = params;
+  const current = state.terminalsByAddress.get(hcAddress);
+  if (!isListedOnBoard(state, terminalId, hcAddress) || current === undefined) {
+    return { kind: "not_found" };
+  }
+  if (
+    machineCode !== LOCAL_MACHINE_CODE &&
+    !isRemoteMachineConnected(state, machineCode, hcAddress)
+  ) {
+    return { kind: "machine_unreachable", machineCode };
+  }
+  return { kind: "ready", terminal: current };
+}
+
 async function reconcileWrittenPin(
   state: BoardRuntimeState,
   terminalId: TerminalId,
@@ -55,11 +107,7 @@ async function reconcileWrittenPin(
     ORCA_PINNED_LABEL,
     written,
   );
-  if (!merged) return null;
-  const agentId = AgentIdSchema.parse(terminalId);
-  const stillListed =
-    state.publishedByAgentId.has(agentId) || state.plainTerminals.get(terminalId) !== undefined;
-  if (!stillListed) return null;
+  if (!merged || !isListedOnBoard(state, terminalId, hcAddress)) return null;
   const latestLabels = state.terminalsByAddress.get(hcAddress)?.labels ?? {};
   return { pinnedAt: parseOrcaPinnedLabel(latestLabels) };
 }
@@ -67,19 +115,20 @@ async function reconcileWrittenPin(
 async function performExclusivePinStep(params: {
   readonly state: BoardRuntimeState;
   readonly terminalId: TerminalId;
+  readonly machineCode: MachineCode;
   readonly hcAddress: string;
   readonly pinned: boolean;
   readonly writeLabel: LabelWriteFn;
   readonly enqueueWork: <T>(work: () => Promise<T>) => Promise<T>;
 }): Promise<ExclusivePinStep> {
-  const { state, terminalId, hcAddress, pinned, writeLabel, enqueueWork } = params;
-  const current = await enqueueWork(() =>
-    Promise.resolve(state.terminalsByAddress.get(hcAddress)),
+  const { state, terminalId, machineCode, hcAddress, pinned, writeLabel, enqueueWork } = params;
+  const targetState = await enqueueWork(() =>
+    Promise.resolve(inspectQueuedPinTarget({ state, terminalId, machineCode, hcAddress })),
   );
-  if (current === undefined) {
-    return { kind: "not_found" };
+  if (targetState.kind !== "ready") {
+    return targetState;
   }
-  const existingPinnedAt = parseOrcaPinnedLabel(current.labels);
+  const existingPinnedAt = parseOrcaPinnedLabel(targetState.terminal.labels);
   if (pinned && existingPinnedAt !== null) {
     if (
       !state.options.herdrClient.isConnected() ||
@@ -127,6 +176,7 @@ export async function executePinTerminal(
       performExclusivePinStep({
         state,
         terminalId,
+        machineCode,
         hcAddress,
         pinned,
         writeLabel,
@@ -136,13 +186,17 @@ export async function executePinTerminal(
   } catch (err: unknown) {
     return mapPinWriteError(terminalId, machineCode, err);
   }
-  if (step.kind === "not_found") {
-    return { ok: false, code: "TERMINAL_NOT_FOUND", terminalId };
+  switch (step.kind) {
+    case "not_found":
+      return { ok: false, code: "TERMINAL_NOT_FOUND", terminalId };
+    case "machine_unreachable":
+      return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: step.machineCode };
+    case "ok":
+      state.options.logger.operation("terminal_pinned", {
+        terminalId,
+        pinned,
+        unchanged: step.unchanged,
+      });
+      return { ok: true, output: { terminalId, pinnedAt: step.pinnedAt } };
   }
-  state.options.logger.operation("terminal_pinned", {
-    terminalId,
-    pinned,
-    unchanged: step.unchanged,
-  });
-  return { ok: true, output: { terminalId, pinnedAt: step.pinnedAt } };
 }

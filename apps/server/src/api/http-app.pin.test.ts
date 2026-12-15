@@ -97,7 +97,13 @@ async function createPinHttpHarness(herdr: MemoryPinCoreClient) {
   const app: HonoApp = createHttpApp({ authService, boardService, logger, sseHeartbeatSeconds: 20 });
   return {
     app, ownerToken, authService,
-    close: async () => { await boardService.stop(); store.close(); },
+    close: async () => {
+      try {
+        await boardService.stop();
+      } finally {
+        store.close();
+      }
+    },
   };
 }
 
@@ -117,59 +123,74 @@ function sendPin(app: HonoApp, terminalId: string, pinned: boolean, token: strin
 
 const PinReplySchema = z.strictObject({ terminalId: z.string(), pinnedAt: z.string().nullable() });
 
+async function pinInitialTerminals(
+  sharedHerdr: MemoryPinCoreClient,
+): Promise<{ readonly aiPinnedAt: string | null; readonly shellPinnedAt: string | null }> {
+  const first = await createPinHttpHarness(sharedHerdr);
+  try {
+    const pinAiRes = await sendPin(first.app, "m1:t1", true, first.ownerToken);
+    expect(pinAiRes.status).toBe(200);
+    const aiPinnedAt = parseJson(await pinAiRes.text(), PinReplySchema).pinnedAt;
+
+    const pinShellRes = await sendPin(first.app, "m1:t2", true, first.ownerToken);
+    expect(pinShellRes.status).toBe(200);
+    const shellPinnedAt = parseJson(await pinShellRes.text(), PinReplySchema).pinnedAt;
+    return { aiPinnedAt, shellPinnedAt };
+  } finally {
+    await first.close();
+  }
+}
+
 it("rejects non-owner credentials with 403 and returns 404 TERMINAL_NOT_FOUND for unknown terminals", async () => {
   const harness = await createPinHttpHarness(new MemoryPinCoreClient(seedTerminals()));
-  const roleToken = harness.authService.issueCredential({
-    kind: "role", role: "liaison", machineCode: LOCAL_MACHINE_CODE,
-    projectId: RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567"), workGroupId: null, issueNumber: null,
-  }).token;
-  const standaloneToken = harness.authService.issueCredential({
-    kind: "standalone_agent", machineCode: LOCAL_MACHINE_CODE, agentId: AgentIdSchema.parse("m1:t1"),
-  }).token;
+  try {
+    const roleToken = harness.authService.issueCredential({
+      kind: "role", role: "liaison", machineCode: LOCAL_MACHINE_CODE,
+      projectId: RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567"), workGroupId: null, issueNumber: null,
+    }).token;
+    const standaloneToken = harness.authService.issueCredential({
+      kind: "standalone_agent", machineCode: LOCAL_MACHINE_CODE, agentId: AgentIdSchema.parse("m1:t1"),
+    }).token;
 
-  for (const token of [roleToken, standaloneToken]) {
-    const denied = await sendPin(harness.app, "m1:t1", true, token);
-    expect(denied.status).toBe(403);
+    for (const token of [roleToken, standaloneToken]) {
+      const denied = await sendPin(harness.app, "m1:t1", true, token);
+      expect(denied.status).toBe(403);
+    }
+
+    const missing = await sendPin(harness.app, "m1:t99", true, harness.ownerToken);
+    expect(missing.status).toBe(404);
+    expect(parseJson(await missing.text(), z.object({ code: z.string() })).code).toBe("TERMINAL_NOT_FOUND");
+  } finally {
+    await harness.close();
   }
-
-  const missing = await sendPin(harness.app, "m1:t99", true, harness.ownerToken);
-  expect(missing.status).toBe(404);
-  expect(parseJson(await missing.text(), z.object({ code: z.string() })).code).toBe("TERMINAL_NOT_FOUND");
-  await harness.close();
 });
 
 it("pins and unpins AI and plain terminals over HTTP and restores pinnedAt across a fresh-DB restart", async () => {
   const sharedHerdr = new MemoryPinCoreClient(seedTerminals());
-  const first = await createPinHttpHarness(sharedHerdr);
-
-  const pinAiRes = await sendPin(first.app, "m1:t1", true, first.ownerToken);
-  expect(pinAiRes.status).toBe(200);
-  const aiPinned = parseJson(await pinAiRes.text(), PinReplySchema);
-
-  const pinShellRes = await sendPin(first.app, "m1:t2", true, first.ownerToken);
-  expect(pinShellRes.status).toBe(200);
-  const shellPinned = parseJson(await pinShellRes.text(), PinReplySchema);
-  await first.close();
+  const { aiPinnedAt, shellPinnedAt } = await pinInitialTerminals(sharedHerdr);
 
   const restarted = await createPinHttpHarness(sharedHerdr);
-  const listRes = await restarted.app.request("/api/agents", {
-    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${restarted.ownerToken}` },
-  });
-  expect(listRes.status).toBe(200);
-  const listed = parseJson(
-    await listRes.text(),
-    z.object({
-      projects: z.array(z.object({
-        agents: z.array(z.looseObject({ id: z.string(), pinnedAt: z.string().optional() })),
-        terminals: z.array(z.looseObject({ id: z.string(), pinnedAt: z.string().optional() })).optional(),
-      })),
-    }),
-  );
-  expect(listed.projects[0]?.agents[0]?.pinnedAt).toBe(aiPinned.pinnedAt);
-  expect(listed.projects[0]?.terminals?.[0]?.pinnedAt).toBe(shellPinned.pinnedAt);
+  try {
+    const listRes = await restarted.app.request("/api/agents", {
+      headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${restarted.ownerToken}` },
+    });
+    expect(listRes.status).toBe(200);
+    const listed = parseJson(
+      await listRes.text(),
+      z.object({
+        projects: z.array(z.object({
+          agents: z.array(z.looseObject({ id: z.string(), pinnedAt: z.string().optional() })),
+          terminals: z.array(z.looseObject({ id: z.string(), pinnedAt: z.string().optional() })).optional(),
+        })),
+      }),
+    );
+    expect(listed.projects[0]?.agents[0]?.pinnedAt).toBe(aiPinnedAt);
+    expect(listed.projects[0]?.terminals?.[0]?.pinnedAt).toBe(shellPinnedAt);
 
-  const unpinAiRes = await sendPin(restarted.app, "m1:t1", false, restarted.ownerToken);
-  expect(unpinAiRes.status).toBe(200);
-  expect(parseJson(await unpinAiRes.text(), PinReplySchema)).toEqual({ terminalId: "m1:t1", pinnedAt: null });
-  await restarted.close();
+    const unpinAiRes = await sendPin(restarted.app, "m1:t1", false, restarted.ownerToken);
+    expect(unpinAiRes.status).toBe(200);
+    expect(parseJson(await unpinAiRes.text(), PinReplySchema)).toEqual({ terminalId: "m1:t1", pinnedAt: null });
+  } finally {
+    await restarted.close();
+  }
 });
