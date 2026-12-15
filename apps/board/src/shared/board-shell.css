@@ -284,6 +284,12 @@ body {
   flex-shrink: 0;
 }
 
+.alert-banner-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .alert-banner-message::before {
   content: "▲" / "";
   margin-right: var(--space-sm);
@@ -310,6 +316,8 @@ body {
   padding: var(--space-2xs) var(--space-md);
   font-size: var(--font-size-sm);
   cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .offline-notice {

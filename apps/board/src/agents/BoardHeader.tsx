@@ -9,6 +9,7 @@ export interface BoardAlertsProps {
   readonly versionMismatch: boolean;
   readonly offlineDuration?: LocalizedText | null;
   readonly activeError: BoardApiErrorCode | null;
+  readonly rateLimitRetrySeconds?: number | null | undefined;
   readonly onDismissError: () => void;
 }
 
@@ -34,7 +35,11 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
       ) : null}
       {props.activeError !== null ? (
         <div className="alert-banner alert-banner--error" role="alert" data-testid="error-banner">
-          <span className="alert-banner-message">{formatBoardApiError(props.locale, props.activeError)}</span>
+          <span className="alert-banner-message">
+            {formatBoardApiError(props.locale, props.activeError, {
+              retryAfterSeconds: props.rateLimitRetrySeconds,
+            })}
+          </span>
           <button type="button" className="alert-dismiss-button" onClick={props.onDismissError}>
             {t(props.locale, "board.error_banner_dismiss")}
           </button>

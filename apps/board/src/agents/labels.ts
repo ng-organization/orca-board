@@ -212,7 +212,20 @@ function formatConversationOrQuestionError(
 export function formatBoardApiError(
   locale: Locale,
   code: BoardApiErrorCode,
+  options?: { readonly retryAfterSeconds?: number | null | undefined },
 ): LocalizedText {
+  if (code === "NETWORK_ERROR") {
+    return t(locale, "board.error_backend_unreachable");
+  }
+  if (
+    code === "RATE_LIMITED" &&
+    options?.retryAfterSeconds !== undefined &&
+    options.retryAfterSeconds !== null
+  ) {
+    return t(locale, "board.pairing_rate_limited_seconds", {
+      count: options.retryAfterSeconds,
+    });
+  }
   const domainMsg = formatConversationOrQuestionError(locale, code);
   if (domainMsg !== null) return domainMsg;
   return t(locale, getErrorMessageKey(code));

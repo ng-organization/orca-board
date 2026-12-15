@@ -289,7 +289,7 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
   expect(seenHeaders.every((v) => v === CONTRACT_VERSION)).toBe(true);
 });
 
-it("shows CLI guidance when unauthenticated and no hash code is present", () => {
+it("shows pairing page with short code and device name inputs when unauthenticated and no hash code is present", () => {
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   render(
     <BoardApp
@@ -302,5 +302,7 @@ it("shows CLI guidance when unauthenticated and no hash code is present", () => 
     />,
   );
   expect(screen.getByTestId("auth-required")).toBeTruthy();
-  expect(screen.getByText("orca open")).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: /短码/u })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: /设备名/u })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /配对/u })).toBeTruthy();
 });
