@@ -1,48 +1,19 @@
 import {
-  AGENT_FILES_ERROR_CODES,
-  API_PREFIX,
-  AUTHORIZATION_HEADER,
-  AgentFilesUnavailableErrorDataSchema,
-  CONTRACT_VERSION,
-  CONTRACT_VERSION_HEADER,
-  ERROR_MESSAGE_I18N_KEYS,
-  ErrorCodeSchema,
-  GithubUnavailableErrorDataSchema,
-  ISSUES_ERROR_CODES,
-  SEGMENT2_ERROR_CODES,
-  SEGMENT2_ERROR_MESSAGE_I18N_KEYS,
-  SEGMENT3_ERROR_CODES,
-  SEGMENT5_ERROR_CODES,
-  SLASH_COMMANDS_ERROR_CODES,
-  SlashCommandsUnavailableErrorDataSchema,
-  Segment5BoardEventSchema,
-  SubscribeEventsInputSchema,
-  agentFilesContract,
-  ciContract,
-  contract,
-  defineProcedure,
-  issuesContract,
-  pinTerminalProcedure,
-  renameAgentProcedure,
-  segment3Contract,
-  segment5Contract,
-  slashCommandsContract,
-  type AgentFilesErrorCode,
-  type AgentFilesUnavailableReason,
-  type ErrorCode,
-  type ErrorMessageI18nKey,
-  type GithubUnavailableReason,
-  type Segment3ErrorCode,
-  type Segment5ErrorCode,
-  type SlashCommandsErrorCode,
+  AGENT_FILES_ERROR_CODES, API_PREFIX, AUTHORIZATION_HEADER, AgentFilesUnavailableErrorDataSchema,
+  CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ERROR_MESSAGE_I18N_KEYS, ErrorCodeSchema,
+  GithubUnavailableErrorDataSchema, ISSUES_ERROR_CODES, SEGMENT2_ERROR_CODES,
+  SEGMENT2_ERROR_MESSAGE_I18N_KEYS, SEGMENT3_ERROR_CODES, SEGMENT5_ERROR_CODES,
+  SLASH_COMMANDS_ERROR_CODES, SlashCommandsUnavailableErrorDataSchema, Segment5BoardEventSchema,
+  SubscribeEventsInputSchema, agentFilesContract, ciContract, contract, defineProcedure,
+  issuesContract, pinTerminalProcedure, renameAgentProcedure, segment3Contract, segment5Contract,
+  slashCommandsContract, type AgentFilesErrorCode, type AgentFilesUnavailableReason, type ErrorCode,
+  type ErrorMessageI18nKey, type GithubUnavailableReason, type Segment3ErrorCode,
+  type Segment5ErrorCode, type SlashCommandsErrorCode,
 } from "@orca-board/contract";
 import { ORPCError, createORPCClient } from "@orpc/client";
 import { eventIterator, type ContractRouterClient } from "@orpc/contract";
 import { OpenAPILink } from "@orpc/openapi-client/fetch";
-import {
-  createTanstackQueryUtils,
-  type RouterUtils,
-} from "@orpc/tanstack-query";
+import { createTanstackQueryUtils, type RouterUtils } from "@orpc/tanstack-query";
 import { z } from "zod";
 
 const boardEventsSubscribeProcedure = defineProcedure({
@@ -67,22 +38,12 @@ export const boardClientContract = {
     listFiles: agentFilesContract.agents.listFiles,
   },
   conversations: segment3Contract.conversations,
-  terminals: {
-    ...segment3Contract.terminals,
-    pin: pinTerminalProcedure,
-  },
-  questions: {
-    list: segment5Contract.questions.list,
-    answer: segment5Contract.questions.answer,
-  },
+  terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
+  questions: { list: segment5Contract.questions.list, answer: segment5Contract.questions.answer },
   ci: ciContract.ci,
   issues: issuesContract.issues,
-  events: {
-    subscribe: boardEventsSubscribeProcedure,
-  },
-  pairing: {
-    exchange: contract.pairing.exchange,
-  },
+  events: { subscribe: boardEventsSubscribeProcedure },
+  pairing: { exchange: contract.pairing.exchange },
 } as const;
 
 export type BoardClientContract = typeof boardClientContract;
@@ -91,11 +52,7 @@ export interface BoardClientContext {
   readonly lastEventId?: string;
 }
 
-export type BoardContractClient = ContractRouterClient<
-  BoardClientContract,
-  BoardClientContext
->;
-
+export type BoardContractClient = ContractRouterClient<BoardClientContract, BoardClientContext>;
 export type BoardOrpcQueryUtils = RouterUtils<BoardContractClient>;
 
 const Segment2ErrorCodeSchema = z.enum(SEGMENT2_ERROR_CODES);
@@ -106,14 +63,14 @@ const AgentFilesErrorCodeSchema = z.enum(AGENT_FILES_ERROR_CODES);
 const IssuesErrorCodeSchema = z.enum(ISSUES_ERROR_CODES);
 
 type Segment2ErrorCode = z.infer<typeof Segment2ErrorCodeSchema>;
-type Segment2ErrorMessageI18nKey =
-  (typeof SEGMENT2_ERROR_MESSAGE_I18N_KEYS)[Segment2ErrorCode];
+type Segment2ErrorMessageI18nKey = (typeof SEGMENT2_ERROR_MESSAGE_I18N_KEYS)[Segment2ErrorCode];
 type IssuesErrorCode = z.infer<typeof IssuesErrorCodeSchema>;
 
 const AlreadyResolvedParamsSchema = z.object({
-  params: z.object({
-    status: z.enum(["answered", "cancelled"]),
-  }),
+  params: z.object({ status: z.enum(["answered", "cancelled"]) }),
+});
+const RateLimitedParamsSchema = z.object({
+  params: z.object({ retryAfterMs: z.number().positive() }),
 });
 
 export type BoardApiErrorCode =
@@ -147,38 +104,26 @@ export function buildBoardApiHeaders(
   getToken: () => string | null,
   lastEventId?: string,
 ): Record<string, string> {
-  const headers: Record<string, string> = {
-    [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
-  };
+  const headers: Record<string, string> = { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION };
   const token = getToken();
-  if (token !== null && token.length > 0) {
-    headers[AUTHORIZATION_HEADER] = `Bearer ${token}`;
-  }
-  if (lastEventId !== undefined && lastEventId.length > 0) {
-    headers["last-event-id"] = lastEventId;
-  }
+  if (token !== null && token.length > 0) headers[AUTHORIZATION_HEADER] = `Bearer ${token}`;
+  if (lastEventId !== undefined && lastEventId.length > 0) headers["last-event-id"] = lastEventId;
   return headers;
 }
 
-export function createBoardApiClient(
-  options: CreateBoardApiClientOptions,
-): BoardApiClientBundle {
+export function createBoardApiClient(options: CreateBoardApiClientOptions): BoardApiClientBundle {
   const link = new OpenAPILink<BoardClientContext>(boardClientContract, {
     url: normalizeBoardApiUrl(options.baseUrl),
     ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
     headers: ({ context }): Record<string, string> =>
       buildBoardApiHeaders(options.getToken, context.lastEventId),
   });
-
   const client: BoardContractClient = createORPCClient(link);
   const orpc: BoardOrpcQueryUtils = createTanstackQueryUtils(client);
   return { client, orpc };
 }
 
-function classifyOrpcCodeAndStatus(
-  code: unknown,
-  status: unknown,
-): BoardApiErrorCode {
+function classifyOrpcCodeAndStatus(code: unknown, status: unknown): BoardApiErrorCode {
   const parsedCore = ErrorCodeSchema.safeParse(code);
   if (parsedCore.success) return parsedCore.data;
   const parsedSeg2 = Segment2ErrorCodeSchema.safeParse(code);
@@ -202,52 +147,48 @@ function classifyOrpcCodeAndStatus(
   return "INTERNAL_ERROR";
 }
 
+function isNetworkFailureError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (typeof error === "object" && error !== null && "name" in error) {
+    return error.name === "TypeError" || error.name === "NetworkError";
+  }
+  return false;
+}
+
 export function classifyApiError(error: unknown): BoardApiErrorCode {
-  if (error instanceof ORPCError) {
-    return classifyOrpcCodeAndStatus(error.code, error.status);
-  }
-  if (error instanceof TypeError) {
-    return "NETWORK_ERROR";
-  }
+  if (error instanceof ORPCError) return classifyOrpcCodeAndStatus(error.code, error.status);
+  if (isNetworkFailureError(error)) return "NETWORK_ERROR";
   return "UNKNOWN_ERROR";
 }
 
-export function extractAlreadyResolvedStatus(
-  error: unknown,
-): "answered" | "cancelled" | null {
-  if (!(error instanceof ORPCError) || error.code !== "QUESTION_ALREADY_RESOLVED") {
+export function extractRateLimitRetrySeconds(error: unknown): number | null {
+  if (!(error instanceof ORPCError) || classifyOrpcCodeAndStatus(error.code, error.status) !== "RATE_LIMITED") {
     return null;
   }
+  const parsed = RateLimitedParamsSchema.safeParse(error.data);
+  return parsed.success ? Math.max(1, Math.ceil(parsed.data.params.retryAfterMs / 1000)) : null;
+}
+
+export function extractAlreadyResolvedStatus(error: unknown): "answered" | "cancelled" | null {
+  if (!(error instanceof ORPCError) || error.code !== "QUESTION_ALREADY_RESOLVED") return null;
   const parsed = AlreadyResolvedParamsSchema.safeParse(error.data);
   return parsed.success ? parsed.data.params.status : null;
 }
 
-export function extractSlashCommandsUnavailableReason(
-  error: unknown,
-): string | null {
-  if (!(error instanceof ORPCError) || error.code !== "SLASH_COMMANDS_UNAVAILABLE") {
-    return null;
-  }
+export function extractSlashCommandsUnavailableReason(error: unknown): string | null {
+  if (!(error instanceof ORPCError) || error.code !== "SLASH_COMMANDS_UNAVAILABLE") return null;
   const parsed = SlashCommandsUnavailableErrorDataSchema.safeParse(error.data);
   return parsed.success ? parsed.data.params.reason : null;
 }
 
-export function extractAgentFilesUnavailableReason(
-  error: unknown,
-): AgentFilesUnavailableReason | null {
-  if (!(error instanceof ORPCError) || error.code !== "AGENT_FILES_UNAVAILABLE") {
-    return null;
-  }
+export function extractAgentFilesUnavailableReason(error: unknown): AgentFilesUnavailableReason | null {
+  if (!(error instanceof ORPCError) || error.code !== "AGENT_FILES_UNAVAILABLE") return null;
   const parsed = AgentFilesUnavailableErrorDataSchema.safeParse(error.data);
   return parsed.success ? parsed.data.params.reason : null;
 }
 
-export function extractGithubUnavailableReason(
-  error: unknown,
-): GithubUnavailableReason | null {
-  if (!(error instanceof ORPCError) || error.code !== "GITHUB_UNAVAILABLE") {
-    return null;
-  }
+export function extractGithubUnavailableReason(error: unknown): GithubUnavailableReason | null {
+  if (!(error instanceof ORPCError) || error.code !== "GITHUB_UNAVAILABLE") return null;
   const parsed = GithubUnavailableErrorDataSchema.safeParse(error.data);
   return parsed.success ? parsed.data.params.reason : null;
 }

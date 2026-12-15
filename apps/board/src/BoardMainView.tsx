@@ -28,13 +28,12 @@ export type BoardSelection =
 
 function StateCard(props: {
   readonly testId: string; readonly title?: LocalizedText; readonly body: LocalizedText;
-  readonly commandHint?: LocalizedText; readonly quiet?: boolean;
+  readonly quiet?: boolean;
 }): ReactElement {
   return (
     <section className={`state-card${props.quiet === true ? " state-card--quiet" : ""}`} data-testid={props.testId}>
       {props.title !== undefined ? <h2 className="state-card-title">{props.title}</h2> : null}
       <p className="state-card-body">{props.body}</p>
-      {props.commandHint !== undefined ? <code className="command-snippet">{props.commandHint}</code> : null}
     </section>
   );
 }
@@ -55,6 +54,7 @@ export interface BoardMainViewProps {
   readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
   readonly isExchanging: boolean; readonly isAuthenticated: boolean;
+  readonly pairingView: ReactElement;
   readonly versionMismatch: boolean; readonly isWideViewport: boolean;
   readonly sidebarHeader: ReactElement | null; readonly alertsNode?: ReactElement | null;
   readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number; readonly selection: BoardSelection | null;
@@ -147,7 +147,7 @@ function renderNonWorkspaceView(props: BoardMainViewProps): ReactElement | null 
     return <StateCard testId="auth-exchanging" title={t(props.locale, "board.auth_exchanging_title")} body={t(props.locale, "board.auth_exchanging_body")} />;
   }
   if (!props.isAuthenticated) {
-    return <StateCard testId="auth-required" title={t(props.locale, "board.auth_required_title")} body={t(props.locale, "board.auth_required_body")} commandHint={t(props.locale, "board.auth_command_hint")} />;
+    return props.pairingView;
   }
   if (!props.snapshot.hasSnapshot && !props.versionMismatch) {
     return <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />;

@@ -1,12 +1,20 @@
-import type { AgentId, AgentSummary, TerminalId } from "@orca-board/contract";
+import type { AgentId, AgentSummary, DeviceName, TerminalId } from "@orca-board/contract";
+import type { Locale } from "@orca-board/i18n";
 import { QueryClient, useMutation } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  classifyApiError, createBoardApiClient, type BoardApiClientBundle, type BoardApiErrorCode,
+  classifyApiError, createBoardApiClient, extractRateLimitRetrySeconds,
+  type BoardApiClientBundle, type BoardApiErrorCode,
 } from "./shared/api-client.ts";
 import {
   consumeOneTimeCodeFromLocation, createBrowserCredentialStore, type CredentialStore, type LocationHistoryLike,
 } from "./pairing/auth.ts";
+import {
+  deriveDefaultDeviceName, detectPairingDeviceEnvironment,
+  type PairingDeviceEnvironment, type PairingEnvironmentInput,
+} from "./pairing/device-environment.ts";
+import type { ServiceWorkerContainerLike } from "./pairing/register-service-worker.ts";
+import type { PairingTokenHolder } from "./pairing/use-pairing-exchange.ts";
 import { createBoardStore, type BoardStore } from "./agents/board-store.ts";
 import { createQuestionStore, type QuestionStore } from "./questions/question-store.ts";
 import {
@@ -34,15 +42,13 @@ export interface BoardSessionOptions {
   readonly questionStore?: QuestionStore;
   readonly queryClient?: QueryClient;
   readonly locationHistory?: LocationHistoryLike;
-}
-
-interface TokenHolder {
-  get(): string | null;
-  set(next: string | null): void;
+  readonly deviceEnvironment?: PairingEnvironmentInput;
+  readonly serviceWorkerContainer?: ServiceWorkerContainerLike | null;
 }
 
 export interface PendingCodeAttempt {
   readonly code: string;
+  readonly deviceName: DeviceName;
   readonly attemptId: number;
 }
 
@@ -56,13 +62,15 @@ export interface BoardSessionSetup {
   readonly eventStreamAdapter: EventStreamAdapter;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
-  readonly tokenHolder: TokenHolder;
+  readonly tokenHolder: PairingTokenHolder;
   readonly locationTarget: LocationHistoryLike | undefined;
+  readonly deviceEnvironment: PairingDeviceEnvironment;
+  readonly serviceWorkerContainer: ServiceWorkerContainerLike | null | undefined;
   readonly initialAttempt: PendingCodeAttempt | null;
   readonly initialToken: string | null;
 }
 
-function createTokenHolder(initial: string | null): TokenHolder {
+function createTokenHolder(initial: string | null): PairingTokenHolder {
   let current = initial;
   return {
     get: (): string | null => current,
@@ -76,11 +84,14 @@ function getDefaultBaseUrl(): string {
 
 function createDefaultQueryClient(): QueryClient {
   return new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false, networkMode: "always" },
+    },
   });
 }
 
-function createSessionClients(options: BoardSessionOptions, tokenHolder: TokenHolder) {
+function createSessionClients(options: BoardSessionOptions, tokenHolder: PairingTokenHolder) {
   const apiBaseUrl = options.baseUrl ?? getDefaultBaseUrl();
   const clientOpts = { baseUrl: apiBaseUrl, getToken: () => tokenHolder.get() };
   const apiBundle = options.apiBundle ?? createBoardApiClient(clientOpts);
@@ -93,20 +104,28 @@ function createSessionClients(options: BoardSessionOptions, tokenHolder: TokenHo
   return { apiBundle, ownerSendClient, eventStreamAdapter, conversationStreamAdapter, terminalScreenStreamAdapter };
 }
 
-export function initBoardSession(options: BoardSessionOptions): BoardSessionSetup {
+export function initBoardSession(
+  options: BoardSessionOptions,
+  initialLocale: Locale = "zh-CN",
+): BoardSessionSetup {
   const credentialStore = options.credentialStore ?? createBrowserCredentialStore();
   const boardStore = options.boardStore ?? createBoardStore();
   const questionStore = options.questionStore ?? createQuestionStore();
   const queryClient = options.queryClient ?? createDefaultQueryClient();
   const locationTarget = options.locationHistory ?? (typeof window !== "undefined" ? window : undefined);
-  const initialCode = locationTarget !== undefined ? consumeOneTimeCodeFromLocation(locationTarget) : null;
-  const initialToken = initialCode === null ? credentialStore.read() : null;
+  const deviceEnvironment = detectPairingDeviceEnvironment(options.deviceEnvironment);
+  const defaultDeviceName = deriveDefaultDeviceName(initialLocale, deviceEnvironment);
+  const canDirectPair = !deviceEnvironment.requiresHomeScreenGuide;
+  const initialCode =
+    canDirectPair && locationTarget !== undefined ? consumeOneTimeCodeFromLocation(locationTarget) : null;
+  const initialToken = canDirectPair && initialCode === null ? credentialStore.read() : null;
   const tokenHolder = createTokenHolder(initialToken);
   const clients = createSessionClients(options, tokenHolder);
 
   return {
     credentialStore, boardStore, questionStore, queryClient, ...clients, tokenHolder, locationTarget,
-    initialAttempt: initialCode !== null ? { code: initialCode, attemptId: 1 } : null,
+    deviceEnvironment, serviceWorkerContainer: options.serviceWorkerContainer,
+    initialAttempt: initialCode !== null ? { code: initialCode, deviceName: defaultDeviceName, attemptId: 1 } : null,
     initialToken,
   };
 }
@@ -117,56 +136,14 @@ export interface UseBoardActionsParams {
   readonly onCodeSettled: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
-  readonly onError: (code: BoardApiErrorCode | null) => void;
-}
-
-export function useExchangeCodeAction(params: UseBoardActionsParams): (code: string) => void {
-  const { mutate } = useMutation(
-    params.session.apiBundle.orpc.pairing.exchange.mutationOptions({
-      onSuccess: (data) => {
-        params.session.tokenHolder.set(data.token);
-        params.session.credentialStore.write(data.token);
-        params.onTokenIssued(data.token);
-        params.onCodeSettled();
-        params.onError(null);
-      },
-      onError: (err: unknown) => {
-        const code = classifyApiError(err);
-        params.onCodeSettled();
-        if (code === "CONTRACT_VERSION_MISMATCH") {
-          params.onVersionMismatch();
-          return;
-        }
-        const restoreExisting = (existingToken: string | null): void => {
-          if (existingToken !== null && params.session.tokenHolder.get() === null) {
-            params.session.tokenHolder.set(existingToken);
-            params.onTokenIssued(existingToken);
-          }
-        };
-        const existingToken = params.session.credentialStore.read();
-        if (existingToken !== null) {
-          restoreExisting(existingToken);
-        } else if (params.session.credentialStore.hydrate !== undefined) {
-          params.session.credentialStore
-            .hydrate()
-            .then(restoreExisting)
-            .catch((hydrateErr: unknown) => {
-              params.session.boardStore.setError(classifyApiError(hydrateErr));
-            });
-        }
-        params.onError(code);
-      },
-    }),
-  );
-
-  return (code: string): void => { mutate({ kind: "one_time_code", code }); };
+  readonly onError: (code: BoardApiErrorCode | null, retryAfterSeconds?: number | null) => void;
 }
 
 function handleBoardActionError(params: UseBoardActionsParams, err: unknown): void {
   const code = classifyApiError(err);
   if (code === "UNAUTHORIZED") params.onUnauthorized();
   else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
-  else params.onError(code);
+  else params.onError(code, extractRateLimitRetrySeconds(err));
 }
 
 function runInFlightByKey<K>(
@@ -177,7 +154,7 @@ function runInFlightByKey<K>(
 ): void {
   if (inFlightSet.has(key)) return;
   inFlightSet.add(key);
-  void task()
+  task()
     .catch((err: unknown) => { handleBoardActionError(params, err); })
     .finally(() => { inFlightSet.delete(key); });
 }
@@ -202,8 +179,7 @@ export function useRenameAgentAction(
   const { mutateAsync } = useMutation(params.session.apiBundle.orpc.agents.rename.mutationOptions());
 
   return (agentId: AgentId, name: string): Promise<void> => {
-    params.onError(null);
-    // The new name arrives through the board's own `agent_upserted` event, not this response.
+    params.onError(null, null);
     return mutateAsync({ agentId, name })
       .then(() => undefined)
       .catch((err: unknown) => { handleBoardActionError(params, err); });
@@ -218,7 +194,7 @@ export function usePinTerminalAction(
 
   return (terminalId: TerminalId, pinned: boolean): void => {
     if (inFlightIdsRef.current.has(terminalId)) return;
-    params.onError(null);
+    params.onError(null, null);
     runInFlightByKey(inFlightIdsRef.current, terminalId, () => mutateAsync({ terminalId, pinned }), params);
   };
 }

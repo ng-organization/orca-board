@@ -1,3 +1,4 @@
+import type { DeviceName, ExchangePairingInput } from "@orca-board/contract";
 import { useEffect, useRef } from "react";
 import {
   consumeOneTimeCodeFromLocation,
@@ -29,8 +30,12 @@ export function useCredentialHydrationEffect(params: {
   });
 
   useEffect(() => {
-    const { boardStore, credentialStore, tokenHolder } = params.session;
-    if (credentialStore.hydrate === undefined) {
+    const { boardStore, credentialStore, deviceEnvironment, tokenHolder } =
+      params.session;
+    if (
+      deviceEnvironment.requiresHomeScreenGuide ||
+      credentialStore.hydrate === undefined
+    ) {
       return;
     }
     let cancelled = false;
@@ -57,17 +62,28 @@ export function useCredentialHydrationEffect(params: {
   }, [params.session]);
 }
 
-export function useHashCodeListener(
-  locationTarget: LocationHistoryLike | undefined,
-  onNewCode: (code: string) => void,
-): void {
-  const callbackRef = useRef(onNewCode);
-  useEffect(() => {
-    callbackRef.current = onNewCode;
+export function useHashCodeListener(params: {
+  readonly locationTarget: LocationHistoryLike | undefined;
+  readonly enabled: boolean;
+  readonly getDeviceName: () => DeviceName;
+  readonly onNewCode: (code: string, deviceName: DeviceName) => void;
+}): void {
+  const callbacksRef = useRef({
+    getDeviceName: params.getDeviceName,
+    onNewCode: params.onNewCode,
   });
+  useEffect(() => {
+    callbacksRef.current = {
+      getDeviceName: params.getDeviceName,
+      onNewCode: params.onNewCode,
+    };
+  });
+
+  const { locationTarget, enabled } = params;
 
   useEffect(() => {
     if (
+      !enabled ||
       locationTarget === undefined ||
       locationTarget.addEventListener === undefined ||
       locationTarget.removeEventListener === undefined
@@ -77,19 +93,22 @@ export function useHashCodeListener(
     const handleHashChange = (): void => {
       const nextCode = consumeOneTimeCodeFromLocation(locationTarget);
       if (nextCode !== null) {
-        callbackRef.current(nextCode);
+        callbacksRef.current.onNewCode(
+          nextCode,
+          callbacksRef.current.getDeviceName(),
+        );
       }
     };
     locationTarget.addEventListener("hashchange", handleHashChange);
     return () => {
       locationTarget.removeEventListener?.("hashchange", handleHashChange);
     };
-  }, [locationTarget]);
+  }, [enabled, locationTarget]);
 }
 
 export function useCodeExchangeEffect(
   pendingAttempt: PendingCodeAttempt | null,
-  triggerExchange: (code: string) => void,
+  triggerExchange: (input: ExchangePairingInput) => void,
 ): void {
   const exchangedIdRef = useRef<number | null>(null);
   const triggerRef = useRef(triggerExchange);
@@ -106,7 +125,11 @@ export function useCodeExchangeEffect(
       return;
     }
     exchangedIdRef.current = pendingAttempt.attemptId;
-    triggerRef.current(pendingAttempt.code);
+    triggerRef.current({
+      kind: "one_time_code",
+      code: pendingAttempt.code,
+      deviceName: pendingAttempt.deviceName,
+    });
   }, [pendingAttempt]);
 }
 

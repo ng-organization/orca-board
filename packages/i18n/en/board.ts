@@ -14,13 +14,39 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.connection_offline": "Disconnected",
   "board.summary_waiting": { one: "{count} waiting", other: "{count} waiting" },
   "board.summary_total": { one: "{count} AI", other: "{count} AIs" },
-  "board.auth_exchanging_title": "Verifying one-time code",
+  "board.auth_exchanging_title": "Completing device pairing",
   "board.auth_exchanging_body":
-    "Exchanging the one-time code for a board credential.",
-  "board.auth_required_title": "Open the board from the CLI",
-  "board.auth_required_body":
-    "Run the command below on your machine to open this board with a one-time code.",
-  "board.auth_command_hint": "orca open",
+    "Exchanging the pairing code for a device credential and preparing offline access.",
+  "board.pairing_title": "Pair this device",
+  "board.pairing_body":
+    "Start pairing from an already paired board or run orca pair on the host computer, then enter the 8-character short code.",
+  "board.pairing_short_code_label": "8-character short code",
+  "board.pairing_short_code_placeholder": "XXXX-XXXX",
+  "board.pairing_device_name_label": "Device name",
+  "board.pairing_device_name_placeholder": "Enter a name for this device",
+  "board.pairing_submit": "Pair",
+  "board.pairing_submitting": "Pairing...",
+  "board.pairing_a2hs_title": "Add to Home Screen before pairing",
+  "board.pairing_a2hs_body":
+    "On iPhone and iPad, Home Screen apps do not share storage with Safari, so credentials paired here will not carry over.",
+  "board.pairing_a2hs_step_share": "Tap the Share button in the Safari toolbar.",
+  "board.pairing_a2hs_step_add": "Tap Add to Home Screen and confirm.",
+  "board.pairing_a2hs_step_open":
+    "Open the icon from your Home Screen, then enter the 8-character short code to pair.",
+  "board.pairing_device_iphone": "iPhone",
+  "board.pairing_device_ipad": "iPad",
+  "board.pairing_device_android": "Android",
+  "board.pairing_device_android_browser": "Android ({browser})",
+  "board.pairing_device_on_os": "{browser} on {os}",
+  "board.pairing_device_os_desktop": "{os} desktop",
+  "board.pairing_device_browser_desktop": "{browser} desktop",
+  "board.pairing_device_fallback": "Desktop browser",
+  "board.pairing_rate_limited_seconds": {
+    one: "Too fast; please wait {count} second before trying again.",
+    other: "Too fast; please wait {count} seconds before trying again.",
+  },
+  "board.error_backend_unreachable":
+    "Cannot connect to the backend. Check your network and Tailscale.",
   "board.version_mismatch_banner":
     "The server was updated. Reloading the board to match versions.",
   "board.loading_agents": "Loading AIs...",
