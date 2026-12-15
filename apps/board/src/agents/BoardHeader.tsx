@@ -53,9 +53,11 @@ export interface BoardHeaderProps {
   readonly locale: Locale;
   readonly variant?: "topbar" | "sidebar";
   readonly isAuthenticated: boolean;
+  readonly isDevicesOpen?: boolean;
   readonly connectionState: BoardConnectionState;
   readonly totalAgentCount: number;
   readonly waitingAgentCount: number;
+  readonly onOpenDevices?: () => void;
   readonly onToggleLocale: () => void;
 }
 
@@ -84,6 +86,7 @@ export function BoardHeader(props: BoardHeaderProps): ReactElement {
       ? t(props.locale, "board.locale_switch_to_en")
       : t(props.locale, "board.locale_switch_to_zh");
   const isSidebar = props.variant === "sidebar";
+  const showDevicesEntry = props.isAuthenticated && props.onOpenDevices !== undefined;
 
   return (
     <header className={`board-header${isSidebar ? " board-header--sidebar" : ""}`}>
@@ -102,7 +105,19 @@ export function BoardHeader(props: BoardHeaderProps): ReactElement {
           ) : null}
         </div>
         <div className="board-header-actions">
-          <div className="board-header-slot" data-slot="future-header-actions" />
+          <div className="board-header-slot" data-slot="future-header-actions">
+            {showDevicesEntry ? (
+              <button
+                type="button"
+                className={`locale-button${props.isDevicesOpen === true ? " locale-button--active" : ""}`}
+                data-testid="devices-open-button"
+                aria-pressed={props.isDevicesOpen === true}
+                onClick={props.onOpenDevices}
+              >
+                {t(props.locale, "board.devices_entry")}
+              </button>
+            ) : null}
+          </div>
           <button
             type="button"
             className="locale-button"

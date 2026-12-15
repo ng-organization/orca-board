@@ -19,7 +19,8 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-markdown": "catalog:",
-    "remark-gfm": "catalog:"
+    "remark-gfm": "catalog:",
+    "uqr": "catalog:"
   },
   "devDependencies": {
     "@testing-library/dom": "catalog:",

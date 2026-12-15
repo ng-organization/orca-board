@@ -8,13 +8,13 @@ import {
 } from "./shared/api-client.ts";
 import {
   consumeOneTimeCodeFromLocation, createBrowserCredentialStore, type CredentialStore, type LocationHistoryLike,
-} from "./pairing/auth.ts";
+} from "./pairing/shell/auth.ts";
 import {
   deriveDefaultDeviceName, detectPairingDeviceEnvironment,
   type PairingDeviceEnvironment, type PairingEnvironmentInput,
-} from "./pairing/device-environment.ts";
-import type { ServiceWorkerContainerLike } from "./pairing/register-service-worker.ts";
-import type { PairingTokenHolder } from "./pairing/use-pairing-exchange.ts";
+} from "./pairing/exchange/device-environment.ts";
+import type { ServiceWorkerContainerLike } from "./pairing/shell/register-service-worker.ts";
+import type { PairingTokenHolder } from "./pairing/exchange/use-pairing-exchange.ts";
 import { createBoardStore, type BoardStore } from "./agents/board-store.ts";
 import { createQuestionStore, type QuestionStore } from "./questions/question-store.ts";
 import {
@@ -53,6 +53,7 @@ export interface PendingCodeAttempt {
 }
 
 export interface BoardSessionSetup {
+  readonly apiBaseUrl: string;
   readonly credentialStore: CredentialStore;
   readonly boardStore: BoardStore;
   readonly questionStore: QuestionStore;
@@ -101,7 +102,10 @@ function createSessionClients(options: BoardSessionOptions, tokenHolder: Pairing
     options.conversationStreamAdapter ?? createOrpcConversationStreamAdapter(apiBundle.client);
   const terminalScreenStreamAdapter =
     options.terminalScreenStreamAdapter ?? createOrpcTerminalScreenStreamAdapter(apiBundle.client);
-  return { apiBundle, ownerSendClient, eventStreamAdapter, conversationStreamAdapter, terminalScreenStreamAdapter };
+  return {
+    apiBaseUrl, apiBundle, ownerSendClient, eventStreamAdapter,
+    conversationStreamAdapter, terminalScreenStreamAdapter,
+  };
 }
 
 export function initBoardSession(
@@ -130,7 +134,7 @@ export function initBoardSession(
   };
 }
 
-export function wipeSessionOnUnauthorized(session: BoardSessionSetup, clearQuotes: () => void): void {
+function wipeSessionOnUnauthorized(session: BoardSessionSetup, clearQuotes: () => void): void {
   session.tokenHolder.set(null);
   session.credentialStore.clear();
   session.boardStore.clearAll();
@@ -232,4 +236,52 @@ export function useQuoteDrafts(): QuoteDraftsController {
     () => ({ getQuotes, addQuote, removeQuote, markQuotesSent, clearAll }),
     [getQuotes, addQuote, removeQuote, markQuotesSent, clearAll],
   );
+}
+
+export interface UseSessionAuthHandlersParams {
+  readonly session: BoardSessionSetup;
+  readonly cancelTakeoverRef: React.RefObject<() => void>;
+  readonly clearQuotes: () => void;
+  readonly onResetUiState: () => void;
+  readonly setVersionMismatch: (next: boolean) => void;
+  readonly setErrorState: (code: BoardApiErrorCode | null, retrySeconds?: number | null) => void;
+  readonly onReload: () => void;
+}
+
+export interface SessionAuthHandlers {
+  readonly handleSelfRevokeStart: () => void;
+  readonly handleSelfRevokeFailed: () => void;
+  readonly handleSelfRevoked: () => void;
+  readonly handleUnauthorized: () => void;
+  readonly handleVersionMismatch: () => void;
+}
+
+export function useSessionAuthHandlers(params: UseSessionAuthHandlersParams): SessionAuthHandlers {
+  const selfRevokingRef = useRef<boolean>(false);
+  const wipeActiveSession = (bannerCode: BoardApiErrorCode | null): void => {
+    params.cancelTakeoverRef.current();
+    wipeSessionOnUnauthorized(params.session, params.clearQuotes);
+    params.onResetUiState();
+    params.setErrorState(bannerCode, null);
+  };
+  const handleSelfRevokeStart = (): void => { selfRevokingRef.current = true; };
+  const handleSelfRevokeFailed = (): void => { selfRevokingRef.current = false; };
+  const handleSelfRevoked = (): void => {
+    selfRevokingRef.current = false;
+    wipeActiveSession(null);
+  };
+  const handleUnauthorized = (): void => {
+    if (selfRevokingRef.current) { handleSelfRevoked(); return; }
+    if (params.session.tokenHolder.get() === null) return;
+    wipeActiveSession("UNAUTHORIZED");
+  };
+  const handleVersionMismatch = (): void => {
+    params.setVersionMismatch(true);
+    params.setErrorState("CONTRACT_VERSION_MISMATCH", null);
+    params.onReload();
+  };
+  return {
+    handleSelfRevokeStart, handleSelfRevokeFailed, handleSelfRevoked,
+    handleUnauthorized, handleVersionMismatch,
+  };
 }

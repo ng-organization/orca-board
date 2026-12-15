@@ -6,13 +6,13 @@ import {
   extractRateLimitRetrySeconds,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
-} from "../shared/api-client.ts";
-import type { BoardStore } from "../agents/board-store.ts";
-import type { CredentialStore } from "./auth.ts";
+} from "../../shared/api-client.ts";
+import type { BoardStore } from "../../agents/board-store.ts";
+import type { CredentialStore } from "../shell/auth.ts";
 import {
   waitForServiceWorkerTakeover,
   type ServiceWorkerContainerLike,
-} from "./register-service-worker.ts";
+} from "../shell/register-service-worker.ts";
 
 export interface PairingTokenHolder {
   get(): string | null;

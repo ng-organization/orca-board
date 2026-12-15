@@ -3,17 +3,17 @@ import type { Segment5BoardEvent } from "@orca-board/contract";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import type { EventStreamAdapter } from "../agents/event-stream.ts";
-import { BoardApp } from "../BoardApp.tsx";
-import { createBoardApiClient } from "../shared/api-client.ts";
+import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import { BoardApp } from "../../BoardApp.tsx";
+import { createBoardApiClient } from "../../shared/api-client.ts";
 import {
   QueueStream, createMemoryStorage, makeSeg3BoardSnapshot,
-} from "../testing/conversation/board-conversation-test-fixture.ts";
-import { createBrowserCredentialStore, type LocationHistoryLike } from "./auth.ts";
+} from "../../testing/conversation/board-conversation-test-fixture.ts";
+import { createBrowserCredentialStore, type LocationHistoryLike } from "../shell/auth.ts";
 import type {
   IndexedDbDatabaseLike, IndexedDbFactoryLike, IndexedDbOpenRequestLike, IndexedDbRequestLike,
-} from "./indexed-db-credentials.ts";
-import type { ServiceWorkerContainerLike } from "./register-service-worker.ts";
+} from "../shell/indexed-db-credentials.ts";
+import type { ServiceWorkerContainerLike } from "../shell/register-service-worker.ts";
 
 const SHORT_CODE_INPUT_NAME = /短码|配对码|short code|pairing code/iu;
 const SUBMIT_BUTTON_NAME = /配对|连接|提交|pair|connect|submit/iu;

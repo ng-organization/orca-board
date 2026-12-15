@@ -8,18 +8,18 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import type { EventStreamAdapter } from "../agents/event-stream.ts";
-import { BoardApp } from "../BoardApp.tsx";
-import { createBoardApiClient } from "../shared/api-client.ts";
+import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import { BoardApp } from "../../BoardApp.tsx";
+import { createBoardApiClient } from "../../shared/api-client.ts";
 import {
   QueueStream,
   createMemoryStorage,
-} from "../testing/conversation/board-conversation-test-fixture.ts";
+} from "../../testing/conversation/board-conversation-test-fixture.ts";
 import {
   createBrowserCredentialStore,
   type LocationHistoryLike,
-} from "./auth.ts";
-import type { ServiceWorkerContainerLike } from "./register-service-worker.ts";
+} from "../shell/auth.ts";
+import type { ServiceWorkerContainerLike } from "../shell/register-service-worker.ts";
 
 const HAN_RE = /\p{Script=Han}/u;
 const SHORT_CODE_INPUT_NAME = /短码|配对码|short code|pairing code/iu;

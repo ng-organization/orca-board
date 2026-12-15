@@ -8,7 +8,7 @@ import { ORPCError } from "@orpc/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createBoardApiClient } from "../../shared/api-client.ts";
-import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import type { EventStreamAdapter } from "../../agents/event-stream.ts";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";

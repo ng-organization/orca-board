@@ -149,4 +149,9 @@
   --size-note-max-width: 480px;
   --size-composer-btn: 32px;
   --size-composer-max-height: 180px;
+
+  /* QR code surface & sizing (#573: high-contrast light quiet zone & dark modules) */
+  --color-qr-bg: #ffffff;
+  --color-qr-fg: #0e1014;
+  --size-qr-code: 200px;
 }

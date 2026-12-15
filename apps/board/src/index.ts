@@ -23,7 +23,7 @@ export {
   type CredentialStore,
   type LocationHistoryLike,
   type StorageLike,
-} from "./pairing/auth.ts";
+} from "./pairing/shell/auth.ts";
 export {
   createBoardStore,
   type BoardConnectionState,
@@ -64,7 +64,7 @@ export {
   detectInitialLocale,
   persistLocale,
   toggleLocale,
-} from "./pairing/locale.ts";
+} from "./pairing/shell/locale.ts";
 export {
   createOwnerSendClient,
   type OwnerSendClient,

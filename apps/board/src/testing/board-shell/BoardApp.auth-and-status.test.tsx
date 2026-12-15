@@ -3,7 +3,7 @@ import { BoardEventSchema, type BoardEvent } from "@orca-board/contract";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createBoardApiClient } from "../../shared/api-client.ts";
-import { createBrowserCredentialStore, type StorageLike } from "../../pairing/auth.ts";
+import { createBrowserCredentialStore, type StorageLike } from "../../pairing/shell/auth.ts";
 import type { EventStreamAdapter } from "../../agents/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 

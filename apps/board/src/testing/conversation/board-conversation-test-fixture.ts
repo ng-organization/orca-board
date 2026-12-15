@@ -6,7 +6,7 @@ import {
   type Segment3BoardEvent,
 } from "@orca-board/contract";
 import { z } from "zod";
-import type { StorageLike } from "../../pairing/auth.ts";
+import type { StorageLike } from "../../pairing/shell/auth.ts";
 
 export function encodeUtf8Base64(text: string): string {
   const bytes = new TextEncoder().encode(text);

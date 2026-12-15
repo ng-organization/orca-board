@@ -12,7 +12,7 @@ import { buildTerminalTree } from "../../agents/terminal-tree.ts";
 import { flattenProjectTreeRows, resolveTreeKeyAction } from "../../agents/terminal-tree-rows.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
-import { createBrowserCredentialStore } from "../../pairing/auth.ts";
+import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api-client.ts";
 import { resolveAgentDotKind } from "../../terminals/TerminalTreeParts.tsx";
 import {
