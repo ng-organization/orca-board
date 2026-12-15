@@ -83,7 +83,7 @@ it("#386 标准 3 别的状态的彩点不是按钮：等人、出错、干活�
     const values = async (): Promise<Record<string, string[]>> =>
       Object.fromEntries(await Promise.all(OTHER_STATUS_ROWS.map(async (address) => [address, await dotsOf(board, address)] as const)));
     await expect.poll(values, { message: "这几行各有一个彩点", timeout: 5_000 })
-      .toEqual({ t1: ["waiting"], t2: ["waiting"], t3: ["working"], t5: ["seen"], t6: ["seen"], t7: ["seen"] });
+      .toEqual({ t1: ["waiting"], t2: ["error"], t3: ["working"], t5: ["seen"], t6: ["unreported"], t7: ["seen"] });
     const buttonish: Record<string, string[]> = {};
     for (const address of OTHER_STATUS_ROWS) {
       buttonish[address] = z.array(z.string()).parse(await board.page.evaluate(`(${BUTTONISH_INSIDE})(${dotsIn(address)})`));

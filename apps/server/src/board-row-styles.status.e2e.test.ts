@@ -7,11 +7,18 @@ import { overviewRow, withRowStylesBoard, type BoardLocale, type RowStylesBoard 
 // #399 验收标准 6：总览每行的状态、对话页头的状态改成「12px 图标 + 语义色文字」。在真浏览器里打开看板（1280×800），
 // 状态按词典里的完整状态文字找（总览在这一行里找；对话页头在对话区里、离二级标题上下 32px 内找）。
 // 「图标」是状态文字前面（左边、最多隔 12px、同一行）一个没有文字、12px 见方的元素；图标的种类按截图的形状认：
-// 跟左栏四种彩点（等人、干活、干完没看、看过）各取一个当样子，最像哪种就是哪种（不比颜色）；
+// 跟左栏六种彩点（等你、出错、处理中、待查看、完成、未知）各取一个当样子，最像哪种就是哪种（不比颜色）；
 // 左栏同一个 AI 的彩点种类读它的 data-status-dot。
 // 造的快照见 board-row-styles-test-fixture.ts 开头；打开 reply-ai（干完没看）时拦掉「标看过」请求，让它保持没看。
-type DotKind = "waiting" | "working" | "unseen" | "seen";
-const KIND_SAMPLES: Readonly<Record<DotKind, string>> = { waiting: "deep-ai", working: "busy-ai", unseen: "reply-ai", seen: "silent-ai" };
+type DotKind = "waiting" | "error" | "working" | "unseen" | "seen" | "unreported";
+const KIND_SAMPLES: Readonly<Record<DotKind, string>> = {
+  waiting: "deep-ai",
+  error: "broken-ai",
+  working: "busy-ai",
+  unseen: "reply-ai",
+  seen: "lead-ai",
+  unreported: "silent-ai",
+};
 
 const STATUS_TEXT: Readonly<Record<BoardLocale, Readonly<Record<string, string>>>> = {
   "zh-CN": {
@@ -24,7 +31,7 @@ const STATUS_TEXT: Readonly<Record<BoardLocale, Readonly<Record<string, string>>
   },
 };
 const OVERVIEW_AIS = Object.keys(STATUS_TEXT["zh-CN"]);
-// 对话页头：四种各至少一个（等人两种：要批准、出错；看过两种：空着、不报状态）。
+// 对话页头：六种各一个（等你、出错、处理中、待查看、完成、未知）。
 const HEADER_AIS = ["deep-ai", "broken-ai", "busy-ai", "reply-ai", "quiet-ai", "silent-ai"];
 const BOTH: readonly BoardLocale[] = ["zh-CN", "en"];
 const textOf = (locale: BoardLocale, name: string): string => STATUS_TEXT[locale][name] ?? `missing text for ${name}`;
@@ -59,7 +66,7 @@ async function pictureOrNull(page: Page, icon: Box | null): Promise<IconPicture 
   return icon === null ? null : pictureOf(page, icon);
 }
 
-/** For each AI: the kind its picture looks most like among the left column's four dots, next to its own dot's kind. */
+/** For each AI: the kind its picture looks most like among the left column's six dots, next to its own dot's kind. */
 async function kindReport(board: RowStylesBoard, pictures: Readonly<Record<string, IconPicture | null>>): Promise<{ got: Record<string, unknown>; want: Record<string, unknown>; dotKinds: Set<string> }> {
   const { kinds, references } = await sidebarDots(board);
   const got: Record<string, unknown> = {};
@@ -83,7 +90,7 @@ it("#399 标准 6 总览状态：中、英文下总览每个 AI 行的状态文�
   });
 });
 
-it("#399 标准 6 总览状态：每个 AI 行状态前的图标，种类跟同一个 AI 在左栏的彩点一致（四种都对得上，按截图形状认）", async () => {
+it("#399 标准 6 总览状态：每个 AI 行状态前的图标，种类跟同一个 AI 在左栏的彩点一致（六种都对得上，按截图形状认）", async () => {
   await withRowStylesBoard({ locales: ["zh-CN"] }, async (board) => {
     const pictures: Record<string, IconPicture | null> = {};
     for (const name of OVERVIEW_AIS) {
@@ -91,7 +98,7 @@ it("#399 标准 6 总览状态：每个 AI 行状态前的图标，种类跟同�
     }
     await board.open("quiet-ai");
     const { got, want, dotKinds } = await kindReport(board, pictures);
-    expect(dotKinds, "这些 AI 在左栏的彩点四种都有").toEqual(new Set(["waiting", "working", "unseen", "seen"]));
+    expect(dotKinds, "这些 AI 在左栏的彩点六种都有").toEqual(new Set(["waiting", "error", "working", "unseen", "seen", "unreported"]));
     expect(got, "总览状态图标的种类 = 左栏彩点的种类").toMatchObject(want);
   });
 });
@@ -128,7 +135,7 @@ it("#399 标准 6 对话页头状态：中、英文下对话页头的状态文�
   });
 });
 
-it("#399 标准 6 对话页头状态：页头状态前的图标，种类跟同一个 AI 在左栏的彩点一致（四种都对得上，按截图形状认）", async () => {
+it("#399 标准 6 对话页头状态：页头状态前的图标，种类跟同一个 AI 在左栏的彩点一致（六种都对得上，按截图形状认）", async () => {
   await withRowStylesBoard({ locales: ["zh-CN"], blockMarkRead: true }, async (board) => {
     const pictures: Record<string, IconPicture | null> = {};
     for (const name of HEADER_AIS) {
@@ -136,7 +143,7 @@ it("#399 标准 6 对话页头状态：页头状态前的图标，种类跟同�
       pictures[name] = await pictureOrNull(board.page, (await lookAt(board.page, { kind: "conversation-header" }, textOf("zh-CN", name))).icon);
     }
     const { got, want, dotKinds } = await kindReport(board, pictures);
-    expect(dotKinds, "打开过的 AI 在左栏的彩点四种都有（reply-ai 保持没看）").toEqual(new Set(["waiting", "working", "unseen", "seen"]));
+    expect(dotKinds, "打开过的 AI 在左栏的彩点六种都有（reply-ai 保持没看）").toEqual(new Set(["waiting", "error", "working", "unseen", "seen", "unreported"]));
     expect(got, "对话页头状态图标的种类 = 左栏彩点的种类").toMatchObject(want);
   });
 });
