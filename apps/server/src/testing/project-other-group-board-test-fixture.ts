@@ -17,10 +17,20 @@ import { ownerHeaders } from "./project-other-group-test-fixture.ts";
 
 const BOARD_DIR = resolve(import.meta.dirname, "../../../board");
 
+interface OpenBoardOptions {
+  readonly viewport?: { readonly width: number; readonly height: number };
+  readonly hasTouch?: boolean;
+  readonly waitForProjectList?: boolean;
+}
+
 export interface BoardTools {
   readonly distDir: string;
-  /** Opens the board signed in (one-time code) with the browser language `locale`; waits for the project list. */
-  readonly openBoard: (server: RunningServer, locale: string) => Promise<Page>;
+  /** Opens the board signed in (one-time code) with the browser language `locale`. */
+  readonly openBoard: (
+    server: RunningServer,
+    locale: string,
+    options?: OpenBoardOptions,
+  ) => Promise<Page>;
 }
 
 /** Builds the board, starts one headless browser, runs `body`, then cleans both up. */
@@ -35,10 +45,17 @@ export async function withBoardTools(body: (tools: BoardTools) => Promise<void>)
     browser = liveBrowser;
     await body({
       distDir,
-      openBoard: async (server, locale) => {
-        const page = await (await liveBrowser.newContext({ viewport: { width: 1280, height: 800 }, locale })).newPage();
+      openBoard: async (server, locale, options) => {
+        const viewport = options?.viewport ?? { width: 1280, height: 800 };
+        const hasTouch = options?.hasTouch ?? false;
+        const context = await liveBrowser.newContext({ viewport, hasTouch, locale });
+        const page = await context.newPage();
         await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintOneTimeCode(server))}`);
-        await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+        if (options?.waitForProjectList !== false) {
+          await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+        } else {
+          await page.locator('[data-testid="board-workspace"], .board-narrow-home').first().waitFor({ state: "visible", timeout: 8_000 });
+        }
         return page;
       },
     });

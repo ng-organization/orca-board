@@ -124,6 +124,13 @@ export class FakeNameCore {
     this.push("labels", address, { labels: { ...held.labels } });
   }
 
+  /** Simulates a terminal closing and disappearing from herdr-core: subscribers get a `removed` event. */
+  removeTerminal(address: string): void {
+    this.mustFind(address);
+    this.held.delete(address);
+    this.push("removed", address, {});
+  }
+
   /** From now on every `terminal.label` aimed at `address` answers this herdr-core error and changes nothing. */
   failLabels(address: string, code: number, kind: string): void {
     this.failures.set(address, { code, kind });
