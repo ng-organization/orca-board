@@ -1,17 +1,25 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_SERVER_PORT, ORCA_ISOLATED_RUN_ENV, OwnerCopyCollisionError } from "@orca-board/host-runtime";
+import { DeviceIdSchema, DeviceNameSchema, sha256Hex } from "@orca-board/contract";
+import {
+  DEFAULT_SERVER_PORT,
+  ORCA_ISOLATED_RUN_ENV,
+  OwnerCopyCollisionError,
+} from "@orca-board/host-runtime";
 import { afterEach, expect, it, vi } from "vitest";
 import { createNoopLogger } from "./adapters/logger.ts";
+import { createSqliteStore } from "./adapters/sqlite-store.ts";
 import {
   attachProcessLifecycleHandlers,
+  executeServerTeardown,
   isServiceModeEnv,
   listenHttpServer,
   recordStartupFailure,
   sanitizeCliErrorMessage,
 } from "./server-lifecycle.ts";
 import { acquireNonOwnerEphemeralHandle } from "./server-owner-copy-guard.ts";
+import { createAuthService } from "./service/auth-service.ts";
 
 const tempDirs: string[] = [];
 
@@ -149,4 +157,68 @@ it("refuses explicit owner port in listenHttpServer during isolated runs before 
   await expect(
     listenHttpServer(() => new Response("ok"), "127.0.0.1", DEFAULT_SERVER_PORT),
   ).rejects.toBeInstanceOf(OwnerCopyCollisionError);
+});
+
+it("flushes in-flight dirty device usage only after HTTP drain completes and before store.close, isolating flush failures", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orca-teardown-order-"));
+  tempDirs.push(dir);
+  const dbFile = join(dir, "orca.sqlite");
+  const store = createSqliteStore({ dbFile, backupsDir: "" });
+  const devId = DeviceIdSchema.parse("dev:0194b8c2a1f04e7a");
+  const tok = `orca_${"c".repeat(43)}`;
+  const t0 = "2026-12-15T12:00:00.000Z";
+  const tLate = "2026-12-15T12:00:12.000Z";
+  store.savePairedDevice({ deviceId: devId, tokenHash: sha256Hex(tok), name: DeviceNameSchema.parse("Phone"), pairedAt: t0 });
+
+  let nowMs = Date.parse(tLate);
+  const warnings: string[] = [];
+  const logger = { ...createNoopLogger(), warn: (ev: string) => { warnings.push(ev); } };
+  const auth = createAuthService({
+    store, logger, credentialFileStore: null, ownerTokenOverride: null,
+    lastUsedFlushIntervalMs: 30_000, now: () => new Date(nowMs),
+  });
+
+  const events: string[] = [];
+  const httpDrain = Promise.withResolvers<{ readonly forced: boolean }>();
+  const shutdownState = { shuttingDown: false };
+  const teardownPromise = executeServerTeardown({
+    shutdownState,
+    closeHttp: () => { events.push("http_close_start"); return httpDrain.promise; },
+    runtime: {
+      stopServices: () => { events.push("services_stopped"); return Promise.resolve(); },
+      flushDeviceUsage: () => { events.push("flush_usage"); auth.flushDeviceUsage(); },
+      closeStore: () => { events.push("store_closed"); store.close(); },
+    },
+    releaseLock: () => { events.push("lock_released"); },
+    logger,
+  });
+
+  // Simulate an in-flight HTTP request authenticating AFTER stopServices() finishes, right before HTTP drain settles.
+  await Promise.resolve();
+  expect(events).toEqual(["http_close_start", "services_stopped"]);
+  nowMs = Date.parse(tLate);
+  expect(auth.authenticateBearerHeader(`Bearer ${tok}`)).toEqual({ kind: "owner" });
+  httpDrain.resolve({ forced: false });
+  expect(await teardownPromise).toEqual({ forced: false });
+  expect(events).toEqual(["http_close_start", "services_stopped", "flush_usage", "store_closed", "lock_released"]);
+
+  const reopened = createSqliteStore({ dbFile, backupsDir: "" });
+  expect(reopened.getDevice(devId)?.lastUsedAt).toBe(tLate);
+  reopened.close();
+
+  // Startup rollback / fatal flush failure must warn without blocking store.close() or lock.release().
+  const rollbackEvents: string[] = [];
+  await executeServerTeardown({
+    shutdownState: { shuttingDown: false },
+    closeHttp: null,
+    runtime: {
+      stopServices: () => { rollbackEvents.push("rollback_services"); return Promise.resolve(); },
+      flushDeviceUsage: () => { throw new Error("SQLITE_READONLY"); },
+      closeStore: () => { rollbackEvents.push("rollback_store_closed"); },
+    },
+    releaseLock: () => { rollbackEvents.push("rollback_lock_released"); },
+    logger,
+  });
+  expect(warnings).toContain("device_usage_shutdown_flush_failed");
+  expect(rollbackEvents).toEqual(["rollback_services", "rollback_store_closed", "rollback_lock_released"]);
 });

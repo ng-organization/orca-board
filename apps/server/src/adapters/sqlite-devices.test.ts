@@ -42,9 +42,11 @@ it("lists only active devices ordered by pairedAt then deviceId and updates last
   expect(store.getDevice(DEV_A)?.lastUsedAt).toBe("2026-12-15T10:02:00.000Z");
   expect(store.getDevice(DEV_B)?.lastUsedAt).toBe("2026-12-15T10:05:00.000Z");
 
-  // Same or rolled-back timestamps are ignored so lastUsedAt never regresses below pairedAt.
+  // Same, rolled-back, or invalid (NaN) timestamps are rejected so lastUsedAt never regresses or corrupts.
   expect(store.updateDeviceLastUsedAt(DEV_A, "2026-12-15T10:02:00.000Z")).toBe(false);
   expect(store.updateDeviceLastUsedAt(DEV_A, "2026-12-15T09:59:00.000Z")).toBe(false);
+  expect(store.updateDeviceLastUsedAt(DEV_A, "not-a-valid-timestamp")).toBe(false);
+  expect(store.updateDeviceLastUsedAt(DEV_A, "")).toBe(false);
   expect(store.getDevice(DEV_A)?.lastUsedAt).toBe("2026-12-15T10:02:00.000Z");
   expect(store.updateDeviceLastUsedAt(DEV_MISSING, "2026-12-15T10:10:00.000Z")).toBe(false);
 

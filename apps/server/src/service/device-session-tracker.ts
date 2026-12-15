@@ -1,4 +1,5 @@
 import type { DeviceId } from "@orca-board/contract";
+import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { StoredDevice } from "../adapters/sqlite-types.ts";
 
@@ -16,6 +17,7 @@ export interface DeviceStreamLease {
 
 export interface DeviceSessionTrackerOptions {
   readonly store: StoragePort;
+  readonly logger?: Pick<ServerLogger, "warn">;
   readonly flushIntervalMs?: number;
 }
 
@@ -28,12 +30,14 @@ interface DeviceUsageRecord {
 
 export class DeviceSessionTracker {
   private readonly store: StoragePort;
+  private readonly logger: Pick<ServerLogger, "warn">;
   private readonly flushIntervalMs: number;
   private readonly usageByDevice = new Map<DeviceId, DeviceUsageRecord>();
   private readonly streamsByDevice = new Map<DeviceId, Set<AbortController>>();
 
   constructor(options: DeviceSessionTrackerOptions) {
     this.store = options.store;
+    this.logger = options.logger ?? createNoopLogger();
     this.flushIntervalMs =
       options.flushIntervalMs ?? DEVICE_LAST_USED_FLUSH_INTERVAL_MS;
   }
@@ -101,14 +105,22 @@ export class DeviceSessionTracker {
       if (!entry.dirty) {
         continue;
       }
-      if (this.store.updateDeviceLastUsedAt(deviceId, entry.lastUsedIso)) {
-        flushed += 1;
+      try {
+        if (this.store.updateDeviceLastUsedAt(deviceId, entry.lastUsedIso)) {
+          flushed += 1;
+        }
+        this.usageByDevice.set(deviceId, {
+          ...entry,
+          persistedMs: entry.lastUsedMs,
+          dirty: false,
+        });
+      } catch (err: unknown) {
+        this.logger.warn("device_last_used_flush_failed", {
+          deviceId,
+          lastUsedAt: entry.lastUsedIso,
+          error: err,
+        });
       }
-      this.usageByDevice.set(deviceId, {
-        ...entry,
-        persistedMs: entry.lastUsedMs,
-        dirty: false,
-      });
     }
     return flushed;
   }

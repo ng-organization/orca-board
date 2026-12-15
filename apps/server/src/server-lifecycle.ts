@@ -114,6 +114,59 @@ export function closeHttpServerGracefully(
   });
 }
 
+export interface ServerTeardownSteps {
+  readonly shutdownState: { shuttingDown: boolean };
+  readonly closeHttp: (() => Promise<CloseHttpOutcome>) | null;
+  readonly runtime: {
+    readonly stopServices: () => Promise<void>;
+    readonly flushDeviceUsage: () => void;
+    readonly closeStore: () => void;
+  } | null;
+  readonly releaseLock: () => void;
+  readonly logger: Pick<ServerLogger, "warn">;
+}
+
+function flushDeviceUsageSafely(
+  flushDeviceUsage: () => void,
+  logger: Pick<ServerLogger, "warn">,
+): void {
+  try {
+    flushDeviceUsage();
+  } catch (err: unknown) {
+    logger.warn("device_usage_shutdown_flush_failed", { error: err });
+  }
+}
+
+export async function executeServerTeardown(
+  steps: ServerTeardownSteps,
+): Promise<CloseHttpOutcome> {
+  steps.shutdownState.shuttingDown = true;
+  const httpClosePromise =
+    steps.closeHttp !== null ? steps.closeHttp() : Promise.resolve({ forced: false });
+  let httpSettled = false;
+  try {
+    if (steps.runtime !== null) {
+      await steps.runtime.stopServices();
+    }
+    const closeOutcome = await httpClosePromise;
+    httpSettled = true;
+    if (steps.runtime !== null) {
+      flushDeviceUsageSafely(steps.runtime.flushDeviceUsage, steps.logger);
+    }
+    return closeOutcome;
+  } finally {
+    if (!httpSettled) {
+      await httpClosePromise.catch((httpErr: unknown) => {
+        steps.logger.warn("http_close_during_teardown_failed", { error: httpErr });
+      });
+    }
+    if (steps.runtime !== null) {
+      steps.runtime.closeStore();
+    }
+    steps.releaseLock();
+  }
+}
+
 export function isServiceModeEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {

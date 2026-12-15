@@ -31,32 +31,17 @@ export interface CreateOrpcRouterOptions {
 }
 
 const serverEventsSubscribeProcedure = defineProcedure({
-  method: "GET",
-  path: "/events",
-  summary: "Subscribe to board events over SSE",
-  description: "Streams sequenced board events via Server-Sent Events.",
-  tags: ["events"],
-  access: { auth: "bearer", allowedIdentities: ["owner"] },
-  cli: { exposeToAiCli: false },
-})
-  .input(SubscribeEventsInputSchema)
-  .output(eventIterator(Segment5BoardEventSchema));
+  method: "GET", path: "/events", summary: "Subscribe to board events over SSE",
+  description: "Streams sequenced board events via Server-Sent Events.", tags: ["events"],
+  access: { auth: "bearer", allowedIdentities: ["owner"] }, cli: { exposeToAiCli: false },
+}).input(SubscribeEventsInputSchema).output(eventIterator(Segment5BoardEventSchema));
 
 const serverContract = {
-  agents: {
-    ...contract.agents,
-    rename: renameAgentProcedure,
-    uploadImage: segment3Contract.agents.uploadImage,
-    interrupt: segment3Contract.agents.interrupt,
-  },
+  agents: { ...contract.agents, rename: renameAgentProcedure, uploadImage: segment3Contract.agents.uploadImage, interrupt: segment3Contract.agents.interrupt },
   conversations: segment3Contract.conversations,
   terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
-  questions: segment5Contract.questions,
-  ci: ciContract.ci,
-  issues: issuesContract.issues,
-  events: { subscribe: serverEventsSubscribeProcedure },
-  pairing: contract.pairing,
-  devices: contract.devices,
+  questions: segment5Contract.questions, ci: ciContract.ci, issues: issuesContract.issues,
+  events: { subscribe: serverEventsSubscribeProcedure }, pairing: contract.pairing, devices: contract.devices,
 } as const;
 
 function parseOptionalAfterSeq(explicitAfterSeq: number | undefined, lastEventIdHeader: string | undefined): number | undefined {
@@ -69,21 +54,32 @@ function parseOptionalAfterSeq(explicitAfterSeq: number | undefined, lastEventId
 }
 
 function requireIdentity(identity: Identity | null): Identity {
-  if (identity === null) {
-    throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
-  }
+  if (identity === null) throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
   return identity;
 }
 
 function requireAuth(auth: AuthenticatedCredential | null): AuthenticatedCredential {
-  if (auth === null) {
-    throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
-  }
+  if (auth === null) throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
   return auth;
 }
 
-async function* attachLeaseToStream<T>(stream: AsyncGenerator<T, void, void>, release: () => void): AsyncGenerator<T, void, void> {
-  try { yield* stream; } finally { release(); }
+export function attachLeaseToStream<T>(stream: AsyncGenerator<T, void, void>, release: () => void): AsyncGenerator<T, void, void> {
+  let released = false;
+  const releaseOnce = (): void => { if (!released) { released = true; release(); } };
+  const proxy: AsyncGenerator<T, void, void> = {
+    [Symbol.asyncIterator]: () => proxy,
+    [Symbol.asyncDispose]: async () => { try { await stream[Symbol.asyncDispose](); } finally { releaseOnce(); } },
+    next: async (...args) => {
+      try {
+        const res = await stream.next(...args);
+        if (res.done === true) releaseOnce();
+        return res;
+      } catch (err: unknown) { releaseOnce(); throw err; }
+    },
+    return: async (value) => { try { return await stream.return(value); } finally { releaseOnce(); } },
+    throw: async (err?: unknown) => { try { return await stream.throw(err); } finally { releaseOnce(); } },
+  };
+  return proxy;
 }
 
 function createGuardedImplementer(options: CreateOrpcRouterOptions) {
