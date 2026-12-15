@@ -111,12 +111,12 @@ it.each([
   { width: 390, height: 844 },
   { width: 360, height: 740 },
 ])("第 7 条：$width px 宽度下中英文设备页（列表、很久没用、二次确认）和加新设备（二维码、短码）可用且无横向滚动", async (viewport) => {
-  await withPairingBoard(async (env) => {
-    await seedNamedDevice(env, { name: "Old Phone", pairedAgoDays: 50, lastUsedAgoDays: 35 });
-    await seedNamedDevice(env, { name: "Desk Pad", pairedAgoDays: 8, lastUsedAgoDays: 2 });
-    for (const locale of ["zh-CN", "en"] as const) {
+  for (const locale of ["zh-CN", "en"] as const) {
+    await withPairingBoard(async (env) => {
+      await seedNamedDevice(env, { name: "Old Phone", pairedAgoDays: 50, lastUsedAgoDays: 35 });
+      await seedNamedDevice(env, { name: "Desk Pad", pairedAgoDays: 8, lastUsedAgoDays: 2 });
       const overflow = await checkNarrowAddDevice(env, viewport, locale);
       expect(overflow, `${String(viewport.width)}px ${locale} 加新设备界面无横向滚动`).toBeLessThanOrEqual(1);
-    }
-  });
+    });
+  }
 });
