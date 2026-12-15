@@ -84,7 +84,7 @@ afterEach(() => {
   cleanup();
 });
 
-it("resolves Space to mark_read only on new_reply rows and maps agent statuses to four dot kinds", () => {
+it("resolves Space to mark_read only on new_reply rows and maps agent statuses to six dot kinds", () => {
   const reply = makeAgent("m1:t1", "reply-a", "new_reply");
   const idle = makeAgent("m1:t2", "idle-b", "idle");
   const [section] = buildTerminalTree([
@@ -101,11 +101,11 @@ it("resolves Space to mark_read only on new_reply rows and maps agent statuses t
   });
 
   expect(resolveAgentDotKind("waiting")).toBe("waiting");
-  expect(resolveAgentDotKind("error")).toBe("waiting");
+  expect(resolveAgentDotKind("error")).toBe("error");
   expect(resolveAgentDotKind("working")).toBe("working");
   expect(resolveAgentDotKind("new_reply")).toBe("unseen");
   expect(resolveAgentDotKind("idle")).toBe("seen");
-  expect(resolveAgentDotKind("unreported")).toBe("seen");
+  expect(resolveAgentDotKind("unreported")).toBe("unreported");
 });
 
 it("marks a new_reply sidebar row as seen via dot click without opening it and keeps focus on the row", async () => {

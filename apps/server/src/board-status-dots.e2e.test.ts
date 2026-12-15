@@ -8,7 +8,7 @@ import { terminalId, withDotBoard, type BoardLocale, type DotBoard, type DotTerm
 //
 // 造的快照（本机 m1、一个项目 demo-repo，全是树根）：
 //   t1 approve-ai  AI  blocked（要批准）→ waiting      t5 quiet-ai    AI  idle       → seen（打开左栏时点的就是它）
-//   t2 broken-ai   AI  error            → waiting      t6 silent-ai   AI  不报状态    → seen
+//   t2 broken-ai   AI  error            → error        t6 silent-ai   AI  不报状态    → unreported
 //   t3 busy-ai     AI  working          → working      t7 plain-shell 普通终端       → seen
 //   t4 reply-ai    AI  done、没看过      → unseen
 const STATUS_TERMINALS: readonly DotTerminal[] = [
@@ -24,11 +24,11 @@ const OPEN_BY = "quiet-ai";
 
 const EXPECTED_DOTS: Readonly<Record<string, readonly string[]>> = {
   [terminalId("t1")]: ["waiting"],
-  [terminalId("t2")]: ["waiting"],
+  [terminalId("t2")]: ["error"],
   [terminalId("t3")]: ["working"],
   [terminalId("t4")]: ["unseen"],
   [terminalId("t5")]: ["seen"],
-  [terminalId("t6")]: ["seen"],
+  [terminalId("t6")]: ["unreported"],
   [terminalId("t7")]: ["seen"],
 };
 
@@ -52,12 +52,12 @@ async function dotsByRow(board: DotBoard): Promise<Record<string, readonly strin
 
 async function waitForExpectedDots(board: DotBoard, locale: BoardLocale): Promise<void> {
   await expect.poll(() => dotsByRow(board), {
-    message: `${locale}：左栏每一行有且只有一个 data-status-dot，waiting/error 是 waiting，working 是 working，new_reply 是 unseen，idle/不报状态/普通终端是 seen`,
+    message: `${locale}：左栏每一行有且只有一个 data-status-dot，waiting 是 waiting，error 是 error，working 是 working，new_reply 是 unseen，idle/普通终端是 seen，不报状态是 unreported`,
     timeout: 5_000,
   }).toEqual(EXPECTED_DOTS);
 }
 
-it("#386 标准 1 四种彩点：中、英文下左栏每一行有且只有一个 data-status-dot、取值按状态分对；左栏行里看不到状态文字和「只读」字样", async () => {
+it("#386 标准 1 六种彩点：中、英文下左栏每一行有且只有一个 data-status-dot、取值按状态分对；左栏行里看不到状态文字和「只读」字样", async () => {
   await withDotBoard(STATUS_TERMINALS, { locales: BOTH_LOCALES, openByName: OPEN_BY }, async (board, locale) => {
     await waitForExpectedDots(board, locale);
     const rows = await readSidebarRows(board.page);
@@ -70,17 +70,29 @@ it("#386 标准 1 四种彩点：中、英文下左栏每一行有且只有一�
   });
 });
 
-type DotKind = "waiting" | "working" | "unseen" | "seen";
-const KINDS: readonly DotKind[] = ["waiting", "working", "unseen", "seen"];
-// 每种取一个没被选中、没被悬停的行来截图（t5 是选中的那行，不用）。
-const SAMPLE_ROW: Readonly<Record<DotKind, string>> = { waiting: "t1", working: "t3", unseen: "t4", seen: "t6" };
+type DotKind = "waiting" | "error" | "working" | "unseen" | "seen" | "unreported";
+const KINDS: readonly DotKind[] = ["waiting", "error", "working", "unseen", "seen", "unreported"];
+// 每种取一个没被选中、没被悬停的行来截图（t5 是选中的那行，不用；t7 普通终端也是 seen）。
+const SAMPLE_ROW: Readonly<Record<DotKind, string>> = {
+  waiting: "t1",
+  error: "t2",
+  working: "t3",
+  unseen: "t4",
+  seen: "t7",
+  unreported: "t6",
+};
 
-it("#386 标准 1 四种彩点的样子两两不同；unseen 和 seen 除颜色外，填充或边框也不同（按截图比）", async () => {
+it("#386 标准 1 六种彩点的样子两两不同；unseen 和 seen 除颜色外，填充或边框也不同（按截图比）", async () => {
   await withDotBoard(STATUS_TERMINALS, { locales: ["zh-CN"], openByName: OPEN_BY }, async (board, locale) => {
     await waitForExpectedDots(board, locale);
     const shoot = (kind: DotKind): Promise<DotPicture> => pictureOfDot(board.page, board.dot(SAMPLE_ROW[kind]));
     const pictures: Record<DotKind, DotPicture> = {
-      waiting: await shoot("waiting"), working: await shoot("working"), unseen: await shoot("unseen"), seen: await shoot("seen"),
+      waiting: await shoot("waiting"),
+      error: await shoot("error"),
+      working: await shoot("working"),
+      unseen: await shoot("unseen"),
+      seen: await shoot("seen"),
+      unreported: await shoot("unreported"),
     };
     const sizes = Object.fromEntries(KINDS.map((kind) => [kind, `${String(pictures[kind].width)}x${String(pictures[kind].height)}`]));
     expect(KINDS.filter((kind) => pictures[kind].width === 0), `每种彩点都画出来了（${JSON.stringify(sizes)}）`).toEqual([]);
@@ -92,7 +104,7 @@ it("#386 标准 1 四种彩点的样子两两不同；unseen 和 seen 除颜色�
         if (!diff.color && !diff.fill && !diff.outline && !diff.size) sameLooking.push(`${a} 和 ${b}`);
       }
     });
-    expect(sameLooking, "四种彩点两两看得出不同（颜色、填充、形状或大小）").toEqual([]);
+    expect(sameLooking, "六种彩点两两看得出不同（颜色、填充、形状或大小）").toEqual([]);
 
     const unseenVsSeen = compareDots(pictures.unseen, pictures.seen);
     expect(

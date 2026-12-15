@@ -329,6 +329,10 @@
   color: var(--color-status-waiting-fg);
 }
 
+.status-dot--error {
+  color: var(--color-status-error-fg);
+}
+
 .status-dot--working {
   color: var(--color-status-working-fg);
 }
@@ -358,6 +362,10 @@
 
 .status-dot--seen {
   color: var(--color-status-idle-fg);
+}
+
+.status-dot--unreported {
+  color: var(--color-status-unreported-fg);
 }
 
 .status-dot--button {

@@ -4,7 +4,13 @@ import type { MouseEvent, ReactElement } from "react";
 
 export type TreeGuide = "pipe" | "tee" | "elbow" | "blank";
 export type TerminalFamily = AgentProvider | "plain";
-export type SidebarStatusDotKind = "waiting" | "working" | "unseen" | "seen";
+export type SidebarStatusDotKind =
+  | "waiting"
+  | "error"
+  | "working"
+  | "unseen"
+  | "seen"
+  | "unreported";
 export type KnownTeamRoleKey =
   | "liaison"
   | "dispatcher"
@@ -153,15 +159,17 @@ export function TerminalLabelTags(
 export function resolveAgentDotKind(status: AgentStatus): SidebarStatusDotKind {
   switch (status) {
     case "waiting":
-    case "error":
       return "waiting";
+    case "error":
+      return "error";
     case "working":
       return "working";
     case "new_reply":
       return "unseen";
     case "idle":
-    case "unreported":
       return "seen";
+    case "unreported":
+      return "unreported";
   }
 }
 
@@ -227,30 +235,29 @@ export function formatSidebarRowTitle(
   return t(locale, "board.sidebar_title", { family: familyText, status: statusText });
 }
 
+function renderStatusDotGlyph(kind: SidebarStatusDotKind): ReactElement {
+  switch (kind) {
+    case "waiting":
+      return <path d="M6 1.2L11.2 10.4H0.8L6 1.2ZM5.25 4.2V7.3H6.75V4.2H5.25ZM5.25 8.1V9.5H6.75V8.1H5.25Z" fill="currentColor" fillRule="evenodd" />;
+    case "error":
+      return <><circle cx="6" cy="6" r="4.4" fill="none" stroke="currentColor" strokeWidth={1.35} /><path d="M4.2 4.2L7.8 7.8M7.8 4.2L4.2 7.8" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" /></>;
+    case "working":
+      return <path d="M6 1.75A4.25 4.25 0 1 1 1.75 6" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" />;
+    case "unseen":
+      return <circle cx="6" cy="6" r="4.25" fill="currentColor" />;
+    case "seen":
+      return <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth={1.5} />;
+    case "unreported":
+      return <><path d="M4.15 4.15A1.85 1.85 0 1 1 6.925 5.75Q6 6.25 6 7.25" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" /><circle cx="6" cy="9.8" r="0.9" fill="currentColor" /></>;
+  }
+}
+
 function SidebarStatusDotIcon(props: {
   readonly kind: SidebarStatusDotKind;
 }): ReactElement {
   return (
     <svg className="status-dot-icon" viewBox="0 0 12 12" aria-hidden="true">
-      {props.kind === "waiting" ? (
-        <path
-          d="M6 1.2L11.2 10.4H0.8L6 1.2ZM5.25 4.2V7.3H6.75V4.2H5.25ZM5.25 8.1V9.5H6.75V8.1H5.25Z"
-          fill="currentColor"
-          fillRule="evenodd"
-        />
-      ) : props.kind === "working" ? (
-        <path
-          d="M6 1.75A4.25 4.25 0 1 1 1.75 6"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.75}
-          strokeLinecap="round"
-        />
-      ) : props.kind === "unseen" ? (
-        <circle cx="6" cy="6" r="4.25" fill="currentColor" />
-      ) : (
-        <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth={1.5} />
-      )}
+      {renderStatusDotGlyph(props.kind)}
     </svg>
   );
 }
