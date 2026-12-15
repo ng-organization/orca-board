@@ -13,6 +13,7 @@ import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -174,8 +175,8 @@ export async function startBoardServer(rootDir: string, spec: BoardServerSpec): 
   };
   const boardDistDir = join(rootDir, "board-dist");
   await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: boardDistDir, emptyOutDir: true } });
-  return startServer({
-    boardDistDir,
+  return bootWithBoardClock((now) => startServer({
+    boardDistDir, now,
     sessionLocator,
     configOptions: {
       env: {
@@ -183,7 +184,7 @@ export async function startBoardServer(rootDir: string, spec: BoardServerSpec): 
         XDG_RUNTIME_DIR: join(rootDir, "xdg-runtime"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
-  });
+  }));
 }
 
 function fulfillSlash(route: Route, answer: SlashAnswer): Promise<void> {

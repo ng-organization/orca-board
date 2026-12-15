@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -94,8 +95,8 @@ async function startDenseBoard(): Promise<RunningServer> {
   const distDir = join(rootDir, "board-dist");
   const fakeHcBin = writeFakeHc(rootDir, workDir);
   await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-  return startServer({
-    boardDistDir: distDir,
+  return bootWithBoardClock((now) => startServer({
+    boardDistDir: distDir, now,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"),
@@ -107,7 +108,7 @@ async function startDenseBoard(): Promise<RunningServer> {
       },
     },
     sessionLocator: EMPTY_SESSION_LOCATOR,
-  });
+  }));
 }
 
 

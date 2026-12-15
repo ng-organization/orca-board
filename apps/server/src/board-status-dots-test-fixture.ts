@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -117,7 +118,7 @@ async function startDotServer(rootDir: string, terminals: readonly DotTerminal[]
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: fakeHcBin, HC_SESSION: "isolated-board-dots-e2e-386",
     XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  return startServer({ boardDistDir: outDir, configOptions: { env }, sessionLocator: NO_SESSION });
+  return bootWithBoardClock((now) => startServer({ boardDistDir: outDir, configOptions: { env }, sessionLocator: NO_SESSION, now }));
 }
 
 async function ownerRequest(server: RunningServer, method: "GET" | "POST", path: string): Promise<string> {

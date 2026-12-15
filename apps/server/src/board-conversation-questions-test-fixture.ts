@@ -14,6 +14,7 @@ import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -184,7 +185,7 @@ async function startBoardServer(rootDir: string): Promise<RunningServer> {
     HC_SESSION: "isolated-board-conversation-questions-e2e-430",
     XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  return startServer({ boardDistDir: outDir, configOptions: { env }, sessionLocator: writeConversationFiles(rootDir) });
+  return bootWithBoardClock((now) => startServer({ boardDistDir: outDir, configOptions: { env }, sessionLocator: writeConversationFiles(rootDir), now }));
 }
 
 export type BoardLocale = "zh-CN" | "en";

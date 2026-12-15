@@ -8,6 +8,7 @@ import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -208,7 +209,7 @@ async function startStyleServer(rootDir: string, convFile: string): Promise<Runn
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, workDir, convFile),
     HC_SESSION: "isolated-board-conversation-style-e2e-400", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  return startServer({ boardDistDir: outDir, configOptions: { env }, sessionLocator: locatorFor(convFile) });
+  return bootWithBoardClock((now) => startServer({ boardDistDir: outDir, configOptions: { env }, sessionLocator: locatorFor(convFile), now }));
 }
 
 /**

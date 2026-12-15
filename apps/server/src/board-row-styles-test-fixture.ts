@@ -12,6 +12,7 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { fakeHcExecWireResult } from "./adapters/herdr-exec-test-fixture.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -135,7 +136,7 @@ async function startRowsServer(rootDir: string): Promise<RunningServer> {
     ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-rows-e2e-399",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),
   };
-  return startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSIONS });
+  return bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSIONS, now }));
 }
 
 async function ownerCall(server: RunningServer, method: "GET" | "POST", path: string): Promise<string> {

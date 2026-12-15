@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { createNoopLogger } from "./adapters/logger.ts";
+import { createSqliteStore } from "./adapters/sqlite-store.ts";
+import {
+  bootWithBoardClock,
+  mintBoardPairingCode,
+  resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
+import { createAuthService } from "./service/auth-service.ts";
 
 function makeMemoryFs(files: readonly string[], dirs: Readonly<Record<string, readonly string[]>> = {}) {
   const fileSet = new Set(files);
@@ -162,4 +169,41 @@ it("resolves Linux arm64 with XDG_CACHE_HOME and gives actionable remediation wh
       ...makeMemoryFs([]),
     }),
   ).toThrow(/ORCA_PLAYWRIGHT_EXECUTABLE_PATH/u);
+});
+
+it("advances bound server clock across sequential mintBoardPairingCode calls without sleeping or hitting rate limits", async () => {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const frozenBase = (): Date => new Date("2026-12-15T12:00:00.000Z");
+  const server = await bootWithBoardClock((now) => {
+    const authService = createAuthService({
+      store,
+      logger: createNoopLogger(),
+      credentialFileStore: null,
+      ownerTokenOverride: null,
+      now,
+    });
+    return Promise.resolve({
+      baseUrl: "",
+      ownerToken: authService.ensureOwnerToken(),
+      authService,
+    });
+  }, frozenBase);
+
+  const fakeFetch: typeof fetch = () => {
+    const out = server.authService.createPairing();
+    return Promise.resolve(new Response(JSON.stringify(out), { status: 200 }));
+  };
+
+  for (let i = 0; i < 3; i += 1) {
+    const code = await mintBoardPairingCode(server, fakeFetch);
+    const exchanged = server.authService.exchangePairing({ kind: "one_time_code", code });
+    expect(exchanged.ok).toBe(true);
+  }
+
+  const unboundServer = { baseUrl: "", ownerToken: server.ownerToken };
+  const noopFetch: typeof fetch = () =>
+    Promise.resolve(new Response(JSON.stringify({ code: "otc_unbound_1234567890" }), { status: 200 }));
+  await expect(mintBoardPairingCode(unboundServer, noopFetch)).resolves.toBe("otc_unbound_1234567890");
+  await expect(mintBoardPairingCode(unboundServer, noopFetch)).rejects.toThrow(/bootWithBoardClock/u);
+  store.close();
 });

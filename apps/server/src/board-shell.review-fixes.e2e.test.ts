@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -105,21 +106,22 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
     core = await FakeHerdrCore.start(workDir, [solo]);
     const looks = new Map<string, AgentLook>([[solo.address, { pid: 4102, app: "claude-code", command: "claude" }]]);
     tap = await HerdrCoreTap.start(core.port, looks);
-    server = await startServer({
-      boardDistDir: distDir,
+    const relayBin = writeRelay(dir, tap.port);
+    server = await bootWithBoardClock((now) => startServer({
+      boardDistDir: distDir, now,
       sessionLocator: EMPTY_SESSION,
       configOptions: {
         env: {
           ORCA_HOME: join(dir, "orca-home"),
           ORCA_PORT: "0",
-          ORCA_HC_BIN: writeRelay(dir, tap.port),
+          ORCA_HC_BIN: relayBin,
           HC_SESSION: "isolated-board-shell-remount-398",
           XDG_RUNTIME_DIR: join(dir, "xdg-rt"),
           XDG_DATA_HOME: join(dir, "xdg-data"),
         },
         homeDir: "/home/dev",
       },
-    });
+    }));
     const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });

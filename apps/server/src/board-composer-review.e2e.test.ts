@@ -6,7 +6,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import {
   collectStopSweepFailures,
   createSweepSessionLocator,
@@ -156,8 +156,8 @@ async function runAgentWidthSweep(
   if (sharedBrowser === null) throw new Error("browser not initialized");
   const rootDir = makeTempDir(`orca-board-sweep-${locale}-${agentAddress}-`);
   const convFile = join(rootDir, "sess-sweep.jsonl");
-  const server = await startServer({
-    boardDistDir: sharedDistDir,
+  const server = await bootWithBoardClock((now) => startServer({
+    boardDistDir: sharedDistDir, now,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeReviewSweepFakeHc(rootDir, join(rootDir, "repo")),
@@ -165,7 +165,7 @@ async function runAgentWidthSweep(
       },
     },
     sessionLocator: createSweepSessionLocator(convFile),
-  });
+  }));
   const context = await sharedBrowser.newContext({ viewport: { width: 1440, height: 900 }, locale });
   const page = await context.newPage();
   try {
@@ -211,8 +211,8 @@ async function runWithSeg3Server(
   if (sharedBrowser === null) throw new Error("browser not initialized");
   const rootDir = makeTempDir(prefix);
   const fixture = createSeg3E2eFixture(rootDir);
-  const server = await startServer({
-    boardDistDir: sharedDistDir,
+  const server = await bootWithBoardClock((now) => startServer({
+    boardDistDir: sharedDistDir, now,
     configOptions: {
       env: {
         ORCA_HOME: fixture.orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fixture.fakeHcBin,
@@ -220,7 +220,7 @@ async function runWithSeg3Server(
       },
     },
     sessionLocator: fixture.sessionLocator,
-  });
+  }));
   const context = await sharedBrowser.newContext({ viewport, locale: "zh-CN" });
   const page = await context.newPage();
   try {

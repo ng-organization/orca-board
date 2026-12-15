@@ -11,6 +11,7 @@ import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-boar
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -90,7 +91,7 @@ async function startIssuesTabServer(rootDir: string): Promise<RunningServer> {
     HC_SESSION: "isolated-board-issues-tab-e2e-532",
     XDG_DATA_HOME: join(rootDir, "xdg-data"), XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
   };
-  return startServer({ sessionLocator: NO_SESSION, boardDistDir: boardDist, configOptions: { env } });
+  return bootWithBoardClock((now) => startServer({ sessionLocator: NO_SESSION, boardDistDir: boardDist, configOptions: { env }, now }));
 }
 
 async function asOwner(server: RunningServer, method: "GET" | "POST", path: string): Promise<string> {

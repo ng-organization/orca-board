@@ -6,6 +6,7 @@ import { chromium, type Browser, type Locator, type Page } from "playwright-core
 import { build as viteBuild } from "vite";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -86,7 +87,7 @@ export async function withLiveBoard(locale: BoardLocale, run: (board: LiveBoard)
   const core = await FakeHerdrCore.start(workDir, [SHELL, CLAUDE, FALLBACK]);
   const tap = await HerdrCoreTap.start(core.port, LOOKS);
   const options = serverOptions(dir, writeRelay(dir, tap.port), dist);
-  let server = await startServer(options);
+  let server = await bootWithBoardClock((now) => startServer({ ...options, now }), options.now);
   const net = await NetworkCut.start(server.port);
   let browser: Browser | null = null;
   try {
@@ -97,7 +98,7 @@ export async function withLiveBoard(locale: BoardLocale, run: (board: LiveBoard)
     const restartBackend = async (whileDown: () => void): Promise<void> => {
       await server.stop();
       whileDown();
-      server = await startServer(options);
+      server = await bootWithBoardClock((now) => startServer({ ...options, now }), options.now);
       net.retarget(server.port);
     };
     await run({ core, tap, net, page, requests, pageErrors, restartBackend });

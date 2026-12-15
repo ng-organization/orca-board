@@ -7,11 +7,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import {
-  CHROMIUM_LAUNCH_ARGS,
-  mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
-} from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
 import {
   SEG5_XSS_COMMAND,
@@ -269,8 +265,8 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
     build: { outDir: distDir, emptyOutDir: true },
   });
 
-  const server = await startServer({
-    boardDistDir: distDir,
+  const server = await bootWithBoardClock((now) => startServer({
+    boardDistDir: distDir, now,
     configOptions: {
       env: {
         ORCA_HOME: fixture.orcaHome,
@@ -281,7 +277,7 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
         XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
-  });
+  }));
 
   const proxy = await startSseDropProxy(server.baseUrl);
   let browser: Browser | null = null;

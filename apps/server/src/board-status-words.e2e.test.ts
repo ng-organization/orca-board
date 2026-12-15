@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -114,7 +115,7 @@ beforeAll(async () => {
     ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-status-words-e2e-458",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),
   };
-  server = await startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSIONS });
+  server = await bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSIONS, now }));
   browser = await chromium.launch({
     executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
     headless: true, args: [...CHROMIUM_LAUNCH_ARGS],

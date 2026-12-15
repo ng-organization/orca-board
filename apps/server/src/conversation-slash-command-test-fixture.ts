@@ -5,6 +5,7 @@ import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema,
 import { build as viteBuild } from "vite";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import { bootWithBoardClock } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #448 fixture: Claude Code conversation files holding slash-command records, written the way Claude Code 2.1.332
@@ -196,9 +197,9 @@ export async function startSlashCommandServer(
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, placed),
     HC_SESSION: "isolated-slash-command-448", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  const server = await startServer({
-    configOptions: { env }, sessionLocator: locatorFor(placed), ...(boardDistDir !== undefined ? { boardDistDir } : {}),
-  });
+  const server = await bootWithBoardClock((now) => startServer({
+    configOptions: { env }, sessionLocator: locatorFor(placed), now, ...(boardDistDir !== undefined ? { boardDistDir } : {}),
+  }));
   return { server };
 }
 

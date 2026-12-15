@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  bootWithBoardClock,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -135,7 +136,7 @@ async function withNarrowBoard(run: (browser: Browser, server: RunningServer) =>
       ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir), HC_SESSION: "isolated-board-narrow-head-432",
       XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
     };
-    server = await startServer({ boardDistDir: distDir, configOptions: { env } });
+    server = await bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, now }));
     browser = await chromium.launch({
       executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
       headless: true, args: [...CHROMIUM_LAUNCH_ARGS],
