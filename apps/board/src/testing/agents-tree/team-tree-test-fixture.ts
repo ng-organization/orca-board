@@ -44,6 +44,7 @@ export interface TermSpec {
   readonly role: string | null;
   readonly group: string | null;
   readonly status?: AgentStatus;
+  readonly pinnedAt?: string;
 }
 
 // S 用 m1:t1：假后台只给 m1:t1 回带内容的对话（"All done!"）。
@@ -64,6 +65,7 @@ export function spec(
     projectId: fields.projectId ?? PROJECT_A, ai: fields.ai ?? true,
     parent: fields.parent ?? null, role: fields.role ?? null, group: fields.group ?? null,
     ...(fields.status !== undefined ? { status: fields.status } : {}),
+    ...(fields.pinnedAt !== undefined ? { pinnedAt: fields.pinnedAt } : {}),
   };
 }
 
@@ -108,6 +110,7 @@ function agentJson(s: TermSpec) {
     name: s.name, provider: "claude_code", status, waitingKind: status === "waiting" ? "answer" : null,
     statusSince: "2026-12-10T10:00:00.000Z", activity: "Ready", turnSeq: 2, conversationSeq: 2,
     parentTerminalId: s.parent, roleLabel: s.role, groupLabel: s.group,
+    ...(s.pinnedAt !== undefined ? { pinnedAt: s.pinnedAt } : {}),
   };
 }
 
@@ -116,6 +119,7 @@ function plainJson(s: TermSpec) {
     id: s.id, machineCode: "m1", machineLabel: null, projectId: s.projectId, name: s.name,
     command: "bash", title: null, startedAt: "2026-12-10T09:50:00.000Z",
     parentTerminalId: s.parent, roleLabel: s.role, groupLabel: s.group,
+    ...(s.pinnedAt !== undefined ? { pinnedAt: s.pinnedAt } : {}),
   };
 }
 
