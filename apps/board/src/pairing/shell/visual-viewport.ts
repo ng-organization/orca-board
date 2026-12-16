@@ -49,6 +49,15 @@ function roundSubpixel(px: number): number {
   return Math.round(px * 100) / 100;
 }
 
+function isPinchZoomScale(scale: number | undefined): boolean {
+  return scale !== undefined && Number.isFinite(scale) && scale > PINCH_ZOOM_SCALE_THRESHOLD;
+}
+
+export function isPinchZoomed(win: ViewportWindowLike): boolean {
+  const vv = win.visualViewport ?? null;
+  return vv !== null && isPinchZoomScale(vv.scale);
+}
+
 export function computeDetailViewportMetrics(
   input: DetailViewportInput,
 ): DetailViewportStyleState {
@@ -57,11 +66,9 @@ export function computeDetailViewportMetrics(
     !Number.isFinite(layoutHeight) ||
     !Number.isFinite(visualHeight) ||
     layoutHeight <= 0 ||
-    visualHeight <= 0
+    visualHeight <= 0 ||
+    isPinchZoomScale(scale)
   ) {
-    return INACTIVE_VIEWPORT_STATE;
-  }
-  if (Number.isFinite(scale) && scale > PINCH_ZOOM_SCALE_THRESHOLD) {
     return INACTIVE_VIEWPORT_STATE;
   }
 
@@ -76,10 +83,9 @@ export function computeDetailViewportMetrics(
   }
 
   const offsetTopPx = hasOffset ? clampedOffset : 0;
-  const bottomOccluded = layoutHeight - (offsetTopPx + clampedHeight);
   return {
     active: true,
-    keyboardOpen: bottomOccluded >= KEYBOARD_OCCLUSION_THRESHOLD_PX,
+    keyboardOpen: heightShrink >= KEYBOARD_OCCLUSION_THRESHOLD_PX,
     heightPx: clampedHeight,
     offsetTopPx,
   };
@@ -104,6 +110,10 @@ export function syncDetailShellViewport(
   shellEl: HTMLElement,
   win: ViewportWindowLike,
 ): DetailViewportStyleState {
+  if (isPinchZoomed(win)) {
+    clearDetailShellViewportStyle(shellEl);
+    return INACTIVE_VIEWPORT_STATE;
+  }
   resetWindowScrollIfNeeded(win);
   const vv = win.visualViewport ?? null;
   if (vv === null) {
@@ -146,7 +156,7 @@ export function bindDetailVisualViewport(
     }
   };
   const onWindowScroll = (): void => {
-    if (resettingScroll) return;
+    if (resettingScroll || isPinchZoomed(win)) return;
     resettingScroll = true;
     try {
       resetWindowScrollIfNeeded(win);
@@ -175,11 +185,12 @@ export function bindDetailVisualViewport(
 
 export function isViewportLockedDetailOpen(params: {
   readonly isAuthenticated: boolean;
+  readonly isWorkspaceReady: boolean;
   readonly isWideViewport: boolean;
   readonly hasSelection: boolean;
   readonly isDevicesOpen: boolean;
 }): boolean {
-  if (!params.isAuthenticated) return false;
+  if (!params.isAuthenticated || !params.isWorkspaceReady) return false;
   return params.isWideViewport
     ? params.hasSelection || params.isDevicesOpen
     : params.hasSelection && !params.isDevicesOpen;

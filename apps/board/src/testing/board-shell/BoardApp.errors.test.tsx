@@ -220,3 +220,54 @@ it("preserves INVALID_ONE_TIME_CODE banner when hydrate() unexpectedly rejects, 
     expect(screen.getByTestId("error-banner").textContent).toContain("内部发生未预期错误。");
   });
 });
+
+it("keeps wide-viewport devices page unlocked before snapshot arrives and locks once versionMismatch mounts workspace", async () => {
+  const originalMatchMedia: unknown = Reflect.get(window, "matchMedia");
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (query: string) => ({
+      matches: query === "(min-width: 1024px)", media: query, onchange: null,
+      addListener: () => undefined, removeListener: () => undefined,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    }),
+  });
+  let rejectSse: (err: unknown) => void = () => undefined;
+  const credentialStore = createBrowserCredentialStore(createMemoryStorage());
+  credentialStore.write("tok-valid");
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => credentialStore.read(),
+    fetch: (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (new URL(req.url).pathname === "/api/devices") {
+        return Promise.resolve(new Response(JSON.stringify({
+          serverTime: "2026-12-15T12:00:00.000Z", currentDeviceId: "dev:0194b8c2a1f00099",
+          devices: [{ id: "dev:0194b8c2a1f00099", name: "Wide Mac", pairedAt: "2026-12-15T12:00:00.000Z", lastUsedAt: "2026-12-15T12:00:00.000Z" }],
+        }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ serverTime: "2026-12-15T12:00:00.000Z", totalCount: 0, questions: [], groups: [] }), { status: 200, headers: { "content-type": "application/json" } }));
+    },
+  });
+
+  try {
+    const view = render(
+      <BoardApp
+        apiBundle={apiBundle} credentialStore={credentialStore} initialLocale="zh-CN" onReload={() => undefined}
+        locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
+        eventStreamAdapter={{ subscribeEvents: () => new Promise((...args) => { rejectSse = args[1]; }) }}
+      />,
+    );
+    screen.getByRole("button", { name: /^设备$/u }).click();
+    const devicesBefore = await screen.findByTestId("devices-view");
+    const shell = view.container.querySelector(".board-shell");
+    expect(shell?.classList.contains("board-shell--detail-open")).toBe(false);
+    expect(devicesBefore.closest(".board-detail-stage")).toBeNull();
+
+    rejectSse(new ORPCError("CONTRACT_VERSION_MISMATCH", { status: 426, message: "CONTRACT_VERSION_MISMATCH" }));
+    await waitFor(() => { expect(shell?.classList.contains("board-shell--detail-open")).toBe(true); });
+    expect(screen.getByTestId("devices-view").closest(".board-detail-stage")).not.toBeNull();
+  } finally {
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
+  }
+});
