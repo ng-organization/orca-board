@@ -177,15 +177,15 @@ it("#448 第 2 条 技能加载看得到（看板，英文）：/grilling 旁显
   });
 });
 
-it("#448 第 3 条 送达走完（看板）：从看板发出 /grilling 后，对话页里这条显示「它读到了」", async () => {
+it("#448 第 3 条 送达走完（看板）：从看板发出 /grilling 后，对话页里这条显示「已读」", async () => {
   await withSlashBoard("zh-CN", async ({ page, server }) => {
-    expect(await visibleConversationText(page), "发之前没有「它读到了」").not.toContain("它读到了");
+    expect(await visibleConversationText(page), "发之前没有「已读」").not.toContain("已读");
     await sendOwnerMessage(server, "m1:t1", "/grilling");
     await expect.poll(async () => {
       const text = await visibleConversationText(page);
       const after = text.slice(text.indexOf(LAST_REPLY) + LAST_REPLY.length);
-      return after.includes("/grilling") && after.includes("它读到了");
-    }, { message: "新发的 /grilling 显示在最后一条 AI 回复之后，并显示「它读到了」", timeout: 5_000 }).toBe(true);
+      return after.includes("/grilling") && after.includes("已读");
+    }, { message: "新发的 /grilling 显示在最后一条 AI 回复之后，并显示「已读」", timeout: 5_000 }).toBe(true);
   });
 });
 

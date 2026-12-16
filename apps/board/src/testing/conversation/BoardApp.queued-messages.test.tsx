@@ -230,7 +230,7 @@ it("[AC-2] clears queued message from above composer and places it at its true c
   expect(findLeafMatches(screen.getByTestId("conversation-view"), "Check edge case B")).toHaveLength(1);
   expect(isBeforeInDom(screen.getByTestId("block-assistant-b-a2"), screen.getByTestId("block-owner-b-u1"))).toBe(true);
   expect(isBeforeInDom(screen.getByTestId("block-owner-b-u1"), screen.getByTestId("block-assistant-b-a3"))).toBe(true);
-  expect(screen.getByTestId("delivery-badge-b-u1").textContent).toBe("它读到了");
+  expect(screen.getByTestId("delivery-badge-b-u1").textContent).toBe("已读");
 });
 
 it("[AC-3] shows initial queuedMessages from conversations.get on a fresh browser and settles them in order", async () => {

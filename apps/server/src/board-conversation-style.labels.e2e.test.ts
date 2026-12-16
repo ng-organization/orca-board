@@ -42,8 +42,8 @@ it("#400 第 5 条 元信息：送达状态在气泡外正下方、背景透明�
     await sendOwnerMessage(FIRST_SENT);
     await expect.poll(async () => badges.count(), { message: "第一条发出的话显示送达状态", timeout: 5_000 }).toBe(1);
     await sendOwnerMessage(LAST_SENT);
-    const readShown = async (): Promise<boolean[]> => (await badges.allTextContents()).map((text) => text.includes("它读到了"));
-    await expect.poll(readShown, { message: "两条发出的话都显示「它读到了」", timeout: 5_000 }).toEqual([true, true]);
+    const readShown = async (): Promise<boolean[]> => (await badges.allTextContents()).map((text) => text.includes("已读"));
+    await expect.poll(readShown, { message: "两条发出的话都显示「已读」", timeout: 5_000 }).toEqual([true, true]);
     const tokens = await readTokens(page, ["--color-accent", "--color-accent-strong", "--color-text-muted"], []);
     const states = await readDeliveryStates(page);
     expect(states.length, "送达状态条数").toBe(2);
