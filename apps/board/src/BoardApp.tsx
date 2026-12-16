@@ -11,6 +11,7 @@ import { deriveDefaultDeviceName, resolveSubmittedDeviceName } from "./pairing/e
 import { PairingPage } from "./pairing/exchange/PairingPage.tsx";
 import { useExchangePairingAction } from "./pairing/exchange/use-pairing-exchange.ts";
 import { detectInitialLocale, persistLocale, toggleLocale } from "./pairing/shell/locale.ts";
+import { isViewportLockedDetailOpen, useDetailVisualViewport } from "./pairing/shell/visual-viewport.ts";
 import {
   useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect,
 } from "./use-board-effects.ts";
@@ -241,12 +242,11 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const nav = usePinnedDefaultNavigation(state);
   const isAuthenticated = state.token !== null;
   useLayoutEffect(() => {
-    if (typeof document !== "undefined") {
-      document.title = formatBoardDocumentTitle(props.locale, isAuthenticated ? state.snapshot.waitingAgentCount : 0);
-    }
+    if (typeof document !== "undefined") document.title = formatBoardDocumentTitle(props.locale, isAuthenticated ? state.snapshot.waitingAgentCount : 0);
   }, [isAuthenticated, props.locale, state.snapshot.waitingAgentCount]);
   const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
-  const hasDetailOpen = isAuthenticated && (state.selection !== null || state.isDevicesOpen);
+  const hasDetailOpen = isViewportLockedDetailOpen({ isAuthenticated, isWideViewport, hasSelection: state.selection !== null, isDevicesOpen: state.isDevicesOpen });
+  const shellRef = useDetailVisualViewport(hasDetailOpen);
   const isSidebarHeader =
     isWideViewport && isAuthenticated && state.snapshot.hasSnapshot
     && (state.snapshot.projects.length > 0 || state.selection !== null || state.isDevicesOpen);
@@ -269,7 +269,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     />
   );
   return (
-    <div className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}${state.isDisconnected ? " board-shell--offline" : ""}`}>
+    <div ref={shellRef} className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}${state.isDisconnected ? " board-shell--offline" : ""}`}>
       {!isSidebarHeader ? headerNode : null}
       {!isSidebarHeader ? alertsNode : null}
       <main className="board-main">

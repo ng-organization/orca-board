@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import { readTextFile } from "../testing/style-checks/board-files-test-fixture.ts";
 import { parseCss } from "../testing/style-checks/css-declarations-test-fixture.ts";
 
+const BOARD_SHELL_CSS = readTextFile(new URL("./board-shell.css", import.meta.url));
 const NARROW_MOBILE_CSS = readTextFile(new URL("./narrow-mobile.css", import.meta.url));
 const STYLES_CSS = readTextFile(new URL("../styles.css", import.meta.url));
 const INDEX_HTML = readTextFile(new URL("../../index.html", import.meta.url));
+const STANDALONE_MEDIA = "@media (display-mode: standalone), (display-mode: fullscreen)";
 
 const NON_TEXT_INPUT_TYPES = [
   "button",
@@ -128,5 +130,24 @@ describe("#603 narrow-mobile typable control font-size guard", () => {
     } finally {
       await win.happyDOM.abort();
     }
+  });
+});
+
+describe("#613 board-shell detail-open min-height reset", () => {
+  it("resets .board-shell--detail-open min-height to 0 after .board-shell in default and standalone rules", () => {
+    const minHeights = parseCss(BOARD_SHELL_CSS).declarations.filter((d) => d.property === "min-height");
+    const baseShell = minHeights.find((d) => d.selector === ".board-shell" && d.atRules.length === 0);
+    const baseDetail = minHeights.find((d) => d.selector === ".board-shell--detail-open" && d.atRules.length === 0);
+    const pwaShell = minHeights.find((d) => d.selector === ".board-shell" && d.atRules.includes(STANDALONE_MEDIA));
+    const pwaDetail = minHeights.find(
+      (d) => d.selector === ".board-shell--detail-open" && d.atRules.includes(STANDALONE_MEDIA),
+    );
+
+    expect(baseShell?.value).toBe("100dvh");
+    expect(baseDetail?.value).toBe("0");
+    expect((baseDetail?.line ?? 0) > (baseShell?.line ?? Infinity)).toBe(true);
+    expect(pwaShell?.value).toBe("100vh");
+    expect(pwaDetail?.value).toBe("0");
+    expect((pwaDetail?.line ?? 0) > (pwaShell?.line ?? Infinity)).toBe(true);
   });
 });

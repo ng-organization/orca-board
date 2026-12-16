@@ -19,6 +19,10 @@
   color: var(--color-terminal-fg);
 }
 
+.terminal-screen-view:not(.terminal-screen-view--embedded) .terminal-screen-body {
+  padding-bottom: calc(var(--space-lg) + var(--space-safe-bottom));
+}
+
 .terminal-live-screen {
   display: inline-block;
   min-width: 100%;

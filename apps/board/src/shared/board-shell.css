@@ -2,8 +2,20 @@
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
+  padding: 0;
+}
+
+html:has(.board-shell--detail-open),
+body:has(.board-shell--detail-open) {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
   background: var(--color-bg-page);
   color: var(--color-text-primary);
   font-family: var(--font-sans);
@@ -14,14 +26,35 @@ body {
 
 .board-shell {
   min-height: 100dvh;
-  padding: var(--space-lg) var(--space-lg) var(--space-2xl);
+  padding: calc(var(--space-lg) + var(--space-safe-top)) var(--space-lg) calc(var(--space-2xl) + var(--space-safe-bottom));
   display: flex;
   flex-direction: column;
 }
 
 .board-shell--detail-open {
+  min-height: 0;
   height: 100dvh;
-  padding-bottom: var(--space-lg);
+  max-height: 100dvh;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  .board-shell {
+    min-height: 100vh;
+  }
+
+  html:has(.board-shell--detail-open),
+  body:has(.board-shell--detail-open) {
+    height: 100vh;
+    max-height: 100vh;
+  }
+
+  .board-shell--detail-open {
+    min-height: 0;
+    height: 100vh;
+    max-height: 100vh;
+  }
 }
 
 .board-main {
@@ -396,8 +429,8 @@ body {
 
 .board-sidebar {
   position: sticky;
-  top: var(--space-lg);
-  max-height: calc(100dvh - 2 * var(--space-lg));
+  top: calc(var(--space-lg) + var(--space-safe-top));
+  max-height: calc(100dvh - 2 * var(--space-lg) - var(--space-safe-top) - var(--space-safe-bottom));
   min-height: 0;
   overflow-y: auto;
   padding-right: var(--space-2xs);
@@ -407,6 +440,7 @@ body {
   position: static;
   max-height: none;
   height: 100%;
+  padding-bottom: calc(var(--space-lg) + var(--space-safe-bottom));
 }
 
 .board-detail-stage {

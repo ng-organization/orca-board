@@ -17,13 +17,15 @@
 }
 
 .detail-header {
+  position: relative;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
   flex-wrap: nowrap;
   padding: var(--space-sm) var(--space-lg);
-  background: transparent;
+  background: var(--color-bg-page);
   border-bottom: var(--size-border-width) solid var(--color-border-subtle);
   flex-shrink: 0;
 }
