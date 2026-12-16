@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
-  LOCAL_MACHINE_CODE, type MachineCode, type TerminalId, type TerminalScreenStreamEvent,
+  LOCAL_MACHINE_CODE,
+  type DeviceId,
+  type MachineCode,
+  type TerminalId,
+  type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type {
@@ -260,6 +264,7 @@ export async function executeWatchTerminalScreen(params: {
   readonly terminalId: TerminalId;
   readonly cols?: number;
   readonly rows?: number;
+  readonly deviceId?: DeviceId | null;
   readonly registry?: TerminalScreenStreamRegistry;
   readonly herdrClient: HerdrClientPort;
   readonly signal: AbortSignal | undefined;
@@ -296,7 +301,7 @@ export async function executeWatchTerminalScreen(params: {
   });
   if (streamId !== undefined) {
     params.registry?.register({
-      streamId, terminalId, hcAddress: target.hcAddress, session,
+      streamId, terminalId, hcAddress: target.hcAddress, deviceId: params.deviceId ?? null, session,
       notifyResize: (cols, rows) => { liveStream.notifyResize(cols, rows); },
       close: () => { liveStream.close(); },
       isClosed: () => liveStream.isClosed(),

@@ -77,14 +77,18 @@ function buildWatchHerdrFixture(createdMs: number) {
   };
 }
 
+function issuePairedDeviceToken(authService: AuthService, advance: (ms: number) => void, deviceName: string): string {
+  const pairing = CreatePairingOutputSchema.parse(authService.createPairing({ deviceName }));
+  advance(1_100);
+  const exchanged = authService.exchangePairing({ kind: "one_time_code", code: pairing.code });
+  if (!exchanged.ok) throw new Error("Expected pairing exchange to succeed");
+  return ExchangePairingOutputSchema.parse(exchanged.output).token;
+}
+
 function createSpiedAuthFixture(store: StoragePort, logger: ServerLogger, clock: { now: () => Date; advance: (ms: number) => void }) {
   const baseAuth = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null, now: clock.now });
   baseAuth.ensureOwnerToken();
-  const pairing = CreatePairingOutputSchema.parse(baseAuth.createPairing({ deviceName: "Watch Device" }));
-  clock.advance(1_100);
-  const exchanged = baseAuth.exchangePairing({ kind: "one_time_code", code: pairing.code });
-  if (!exchanged.ok) throw new Error("Expected pairing exchange to succeed");
-  const deviceToken = ExchangePairingOutputSchema.parse(exchanged.output).token;
+  const deviceToken = issuePairedDeviceToken(baseAuth, clock.advance, "Watch Device");
 
   const counters = { acquires: 0, releases: 0 };
   const authService = new Proxy(baseAuth, {
@@ -157,6 +161,10 @@ async function createWatchScreenRouterHarness() {
   return {
     router, context, attaches, emitSizeEvent,
     authService: authFx.authService, boardService: boardFx.boardService, logger,
+    pairAnotherDeviceContext: (name: string): RequestContext => ({
+      ...context,
+      authorizationHeader: `Bearer ${issuePairedDeviceToken(authFx.authService, clock.advance, name)}`,
+    }),
     counts: () => ({
       openAttaches: attaches.size,
       leaseAcquires: authFx.counters.acquires,
@@ -266,7 +274,7 @@ it("forwards return() and throw() after next() and releases lease once when watc
   }
 });
 
-it("routes sized watchScreen, resizeScreen, herdr size events, and HTTP single-dimension 400 validation in memory", async () => {
+it("routes sized watchScreen, resizeScreen, cross-device streamId isolation, herdr size events, and HTTP single-dimension 400 validation", async () => {
   const h = await createWatchScreenRouterHarness();
   try {
     const app = createHttpApp({ authService: h.authService, boardService: h.boardService, logger: h.logger, sseHeartbeatSeconds: 15 });
@@ -281,6 +289,11 @@ it("routes sized watchScreen, resizeScreen, herdr size events, and HTTP single-d
     expect(first.value).toMatchObject({ kind: "init", cols: 42, rows: 30 });
     const streamId = typeof first.value === "object" && first.value !== null && "streamId" in first.value && typeof first.value.streamId === "string" ? first.value.streamId : "";
     expect(streamId.length).toBeGreaterThan(0);
+
+    const otherDeviceCtx = h.pairAnotherDeviceContext("Second Device");
+    const localOwnerCtx: RequestContext = { ...h.context, authorizationHeader: `Bearer ${h.authService.ensureOwnerToken()}` };
+    await expect(call(h.router.terminals.resizeScreen, { terminalId: TERM_ID, streamId, cols: 70, rows: 24 }, { context: otherDeviceCtx })).rejects.toThrow("TERMINAL_NOT_FOUND");
+    await expect(call(h.router.terminals.resizeScreen, { terminalId: TERM_ID, streamId, cols: 70, rows: 24 }, { context: localOwnerCtx })).rejects.toThrow("TERMINAL_NOT_FOUND");
 
     const out = await call(h.router.terminals.resizeScreen, { terminalId: TERM_ID, streamId, cols: 64, rows: 28 }, { context: h.context });
     expect(out).toEqual({ cols: 64, rows: 28 });

@@ -52,7 +52,8 @@ export const FramedAttachResultSchema = z.object({
 });
 
 export const FramedTerminalPingSchema = z.object({
-  address: z.string().min(1).optional(),
+  address: z.string().min(1),
+  state: z.enum(["live", "finished"]).optional(),
   cols: z.number().int().min(1).max(65535).optional(),
   rows: z.number().int().min(1).max(65535).optional(),
 });

@@ -21,6 +21,7 @@ import type {
   HerdrAttachObserveParams,
   HerdrAttachParams,
   HerdrAttachSession,
+  HerdrFramedTerminalSyncResult,
 } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 
@@ -212,15 +213,15 @@ export class HerdrFramedClient {
   }
 
   private sendResize(channel: number, cols: number, rows: number): void {
-    if (!this.closed) {
-      this.sendFrame(channel, HERDR_FRAME_RESIZE, encodeHerdrResizePayload(cols, rows));
-    }
+    if (this.closed) throw new Error("herdr framed client is closed");
+    this.sendFrame(channel, HERDR_FRAME_RESIZE, encodeHerdrResizePayload(cols, rows));
   }
 
   private async call<T>(
     method: string,
     params: Record<string, unknown>,
     schema: z.ZodType<T>,
+    disconnectOnFailure = true,
   ): Promise<T> {
     this.options.assertMethodAllowed(method);
     await this.helloPromise;
@@ -235,19 +236,15 @@ export class HerdrFramedClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`herdr framed RPC timeout: ${method}`));
-        this.handleDisconnect(`rpc_timeout:${method}`);
+        if (disconnectOnFailure) this.handleDisconnect(`rpc_timeout:${method}`);
       }, RPC_CALL_TIMEOUT_MS);
       this.pending.set(id, {
         timer,
         resolve: (raw: unknown): void => {
           const parsed = schema.safeParse(raw);
           if (!parsed.success) {
-            reject(
-              new Error(
-                `Invalid herdr framed RPC result for ${method}: ${parsed.error.message}`,
-              ),
-            );
-            this.handleDisconnect(`rpc_invalid_result:${method}`);
+            reject(new Error(`Invalid herdr framed RPC result for ${method}: ${parsed.error.message}`));
+            if (disconnectOnFailure) this.handleDisconnect(`rpc_invalid_result:${method}`);
             return;
           }
           resolve(parsed.data);
@@ -298,8 +295,9 @@ export class HerdrFramedClient {
     return this.attach(params);
   }
 
-  async pingTerminal(terminal: string): Promise<void> {
-    await this.call("terminal.get", { terminal }, FramedTerminalPingSchema);
+  async pingTerminal(terminal: string): Promise<HerdrFramedTerminalSyncResult> {
+    const res = await this.call("terminal.get", { terminal }, FramedTerminalPingSchema, false);
+    return { cols: res.cols, rows: res.rows, state: res.state };
   }
 
   isClosed(): boolean {
