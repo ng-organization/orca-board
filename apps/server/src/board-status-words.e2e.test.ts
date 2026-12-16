@@ -3,7 +3,6 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -110,7 +109,7 @@ beforeAll(async () => {
   execFileSync("git", ["init", "-q", projectDir], { stdio: "ignore" });
   const hcBin = writeFakeHc(rootDir, AIS.map((ai, index) => hcRecord(projectDir, ai, index)));
   const distDir = join(rootDir, "dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-status-words-e2e-458",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),

@@ -19,7 +19,6 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "catalog:",
     "playwright-core": "catalog:",
     "vite": "catalog:"
   }

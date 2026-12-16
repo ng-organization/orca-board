@@ -7,7 +7,6 @@ import {
   parseJson,
 } from "@orca-board/contract";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import react from "@vitejs/plugin-react";
 import { z } from "zod";
 import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
@@ -179,7 +178,7 @@ async function startBoardServer(rootDir: string): Promise<RunningServer> {
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
   const outDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, workDir),
     HC_SESSION: "isolated-board-conversation-questions-e2e-430",

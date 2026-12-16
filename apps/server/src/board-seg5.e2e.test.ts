@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
@@ -260,7 +259,6 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
   const fixture = createSeg5BrowserFixture(rootDir);
   await viteBuild({
     root: BOARD_DIR,
-    plugins: [react()],
     logLevel: "silent",
     build: { outDir: distDir, emptyOutDir: true },
   });

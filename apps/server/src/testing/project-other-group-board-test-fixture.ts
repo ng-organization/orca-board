@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { z } from "zod";
@@ -41,7 +40,7 @@ export async function withBoardTools(body: (tools: BoardTools) => Promise<void>)
   let browser: Browser | null = null;
   try {
     const distDir = join(dir, "board-dist");
-    await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
     const liveBrowser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     browser = liveBrowser;

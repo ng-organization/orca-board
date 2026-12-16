@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import react from "@vitejs/plugin-react";
 import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
@@ -114,7 +113,7 @@ async function startTreeServer(rootDir: string, terminals: readonly TreeTerminal
   }
   const fakeHcBin = writeFakeHc(rootDir, terminals.map((spec, index) => buildHcRecord(rootDir, spec, index)));
   const distDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   return bootWithBoardClock((now) => startServer({
     boardDistDir: distDir, now,
     configOptions: {

@@ -2,7 +2,6 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { z } from "zod";
@@ -108,7 +107,7 @@ async function startComposerServer(rootDir: string, callLog: string): Promise<Ru
     }),
   };
   const boardDist = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: boardDist, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: boardDist, emptyOutDir: true } });
   return bootWithBoardClock((now) => startServer({
     boardDistDir: boardDist, now,
     sessionLocator,

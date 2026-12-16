@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import { z } from "zod";
 import { build as viteBuild } from "vite";
-import react from "@vitejs/plugin-react";
 import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
@@ -121,7 +120,7 @@ async function startShellServer(rootDir: string, terminals: readonly ShellTermin
   }
   const records = terminals.map((spec, index) => toHcRecord(rootDir, spec, index));
   const distDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeShellFakeHc(rootDir, records),
     HC_SESSION: "isolated-board-shell-e2e-398", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),

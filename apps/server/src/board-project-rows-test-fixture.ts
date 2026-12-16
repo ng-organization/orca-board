@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import react from "@vitejs/plugin-react";
 import { chromium, type Locator, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { z } from "zod";
@@ -165,7 +164,7 @@ async function startRowsServer(rootDir: string): Promise<RunningServer> {
   }
   const fakeCore = await writeFakeCore(rootDir);
   const boardDist = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_ROOT, logLevel: "silent", plugins: [react()], build: { emptyOutDir: true, outDir: boardDist } });
+  await viteBuild({ root: BOARD_ROOT, logLevel: "silent", build: { emptyOutDir: true, outDir: boardDist } });
   const env = {
     ORCA_HC_BIN: fakeCore, ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0",
     HC_SESSION: "isolated-board-project-rows-e2e-457",

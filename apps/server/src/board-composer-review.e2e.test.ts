@@ -1,7 +1,6 @@
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
@@ -182,7 +181,7 @@ async function runAgentWidthSweep(
 beforeAll(async () => {
   const buildDir = mkdtempSync(join(tmpdir(), "orca-board-review-dist-"));
   sharedDistDir = buildDir;
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: buildDir, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: buildDir, emptyOutDir: true } });
   sharedBrowser = await chromium.launch({
     executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
     headless: true,

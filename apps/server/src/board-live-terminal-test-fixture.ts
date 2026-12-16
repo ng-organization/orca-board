@@ -1,7 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import {
@@ -83,7 +82,7 @@ export async function withLiveBoard(locale: BoardLocale, run: (board: LiveBoard)
   const workDir = join(dir, "work");
   mkdirSync(workDir, { recursive: true });
   const dist = join(dir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: dist, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: dist, emptyOutDir: true } });
   const core = await FakeHerdrCore.start(workDir, [SHELL, CLAUDE, FALLBACK]);
   const tap = await HerdrCoreTap.start(core.port, LOOKS);
   const options = serverOptions(dir, writeRelay(dir, tap.port), dist);

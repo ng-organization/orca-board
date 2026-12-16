@@ -2,7 +2,6 @@ import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
@@ -132,7 +131,7 @@ async function startMobileQueueServer(rootDir: string): Promise<{
     }),
   };
   const boardDist = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: boardDist, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: boardDist, emptyOutDir: true } });
   const server = await bootWithBoardClock((now) => startServer({
     boardDistDir: boardDist,
     now,

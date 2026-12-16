@@ -4,6 +4,7 @@
     "types": ["node"]
   },
   "include": [
+    "apps/board/vite.config.ts",
     "apps/server/**/*.ts",
     "apps/cli/**/*.ts",
     "packages/**/*.ts",

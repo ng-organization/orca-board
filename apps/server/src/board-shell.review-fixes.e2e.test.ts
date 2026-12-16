@@ -1,7 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { expect, it } from "vitest";
@@ -101,7 +100,7 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
   let tap: HerdrCoreTap | null = null;
 
   try {
-    await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const solo = { address: "t1", name: "solo-claude", cols: 100, rows: 30 } as const;
     core = await FakeHerdrCore.start(workDir, [solo]);
     const looks = new Map<string, AgentLook>([[solo.address, { pid: 4102, app: "claude-code", command: "claude" }]]);
