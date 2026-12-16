@@ -70,7 +70,6 @@ export type TailscaleHostStatus =
   | {
       readonly status: "unavailable";
       readonly reason: TailscaleHostUnavailableReason;
-      readonly backendState?: string;
     };
 
 function isEnoentError(err: unknown): boolean {

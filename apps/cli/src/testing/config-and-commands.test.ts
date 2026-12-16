@@ -158,7 +158,13 @@ it("removes --host and launches server on 127.0.0.1 with or without HC_TERMINAL_
 
   const launches: ServerLaunchSpec[] = [];
   const inTerminal = await executeServeCommand({
-    env: { HC_TERMINAL_ID: "t9", ORCA_HOME: "/tmp/orca-serve-test", ORCA_SERVER_ENTRY: "/tmp/fake-server.js" },
+    env: {
+      HC_TERMINAL_ID: "t9",
+      ORCA_HOME: "/tmp/orca-serve-test",
+      ORCA_SERVER_ENTRY: "/tmp/fake-server.js",
+      ORCA_TAILSCALE_BIN: "/custom/bin/tailscale",
+      ORCA_TAILSCALE_APP_BIN: "/custom/app/tailscale",
+    },
     config: cfg.config,
     fileExists: () => Promise.resolve(true),
     launchServer: (spec) => {
@@ -169,6 +175,8 @@ it("removes --host and launches server on 127.0.0.1 with or without HC_TERMINAL_
   expect(inTerminal).toEqual({ ok: true, exitCode: CLI_EXIT_CODES.OK });
   expect(launches).toHaveLength(1);
   expect(launches[0]?.env["HC_TERMINAL_ID"]).toBeUndefined();
+  expect(launches[0]?.env["ORCA_TAILSCALE_BIN"]).toBe("/custom/bin/tailscale");
+  expect(launches[0]?.env["ORCA_TAILSCALE_APP_BIN"]).toBe("/custom/app/tailscale");
 
   const outsideTerminal = await executeServeCommand({
     env: { ORCA_HOME: "/tmp/orca-serve-test", ORCA_SERVER_ENTRY: "/tmp/fake-server.js" },
@@ -182,6 +190,34 @@ it("removes --host and launches server on 127.0.0.1 with or without HC_TERMINAL_
   expect(outsideTerminal).toEqual({ ok: true, exitCode: CLI_EXIT_CODES.OK });
   expect(launches[1]?.host).toBe("127.0.0.1");
   expect(launches[1]?.env["ORCA_PORT"]).toBe(String(cfg.config.port));
+  expect(launches[1]?.env["ORCA_TAILSCALE_APP_BIN"]).toBeUndefined();
+});
+
+it("resolves tailscaleBin with ORCA_TAILSCALE_BIN overriding config.toml [tailscale].bin", async () => {
+  const tomlWithTailscaleBin = '[tailscale]\nbin = "/opt/toml/bin/tailscale"\n';
+  const fromToml = await resolveCliConfig({
+    env: { ORCA_HOME: "/tmp/orca-ts-bin-cfg" },
+    homeDir: "/tmp/home",
+    readFileOutcome: () => Promise.resolve({ ok: true, text: tomlWithTailscaleBin }),
+  });
+  expect(fromToml.ok).toBe(true);
+  expect(fromToml.ok ? fromToml.config.tailscaleBin : "").toBe("/opt/toml/bin/tailscale");
+
+  const blankEnv = await resolveCliConfig({
+    env: { ORCA_HOME: "/tmp/orca-ts-bin-cfg", ORCA_TAILSCALE_BIN: "   " },
+    homeDir: "/tmp/home",
+    readFileOutcome: () => Promise.resolve({ ok: true, text: tomlWithTailscaleBin }),
+  });
+  expect(blankEnv.ok).toBe(true);
+  expect(blankEnv.ok ? blankEnv.config.tailscaleBin : "").toBe("/opt/toml/bin/tailscale");
+
+  const fromEnv = await resolveCliConfig({
+    env: { ORCA_HOME: "/tmp/orca-ts-bin-cfg", ORCA_TAILSCALE_BIN: "/opt/env/bin/tailscale" },
+    homeDir: "/tmp/home",
+    readFileOutcome: () => Promise.resolve({ ok: true, text: tomlWithTailscaleBin }),
+  });
+  expect(fromEnv.ok).toBe(true);
+  expect(fromEnv.ok ? fromEnv.config.tailscaleBin : "").toBe("/opt/env/bin/tailscale");
 });
 
 it("renders real zh-CN and en help and error copy from @orca-board/i18n by default", async () => {

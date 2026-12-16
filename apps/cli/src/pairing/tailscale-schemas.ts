@@ -52,11 +52,11 @@ export function createDefaultTailscaleRunner(
     typeof options === "string" ? { bin: options } : (options ?? {});
   return (args: TailscaleReadOnlyArgs) =>
     new Promise<TailscaleCommandOutcome>((resolvePromise) => {
-      const resolved = resolveTailscaleCommand({
-        bin: normalized.bin,
-        env: normalized.env,
-      });
       try {
+        const resolved = resolveTailscaleCommand({
+          bin: normalized.bin,
+          env: normalized.env,
+        });
         execFile(
           resolved.bin,
           [...args],

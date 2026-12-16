@@ -110,7 +110,7 @@ it("queries status --json (and serve status --json when running), replaces renam
   nextStatusOutcome = { ok: true, stdout: JSON.stringify({ BackendState: "NeedsLogin", Self: { DNSName: "m3.tailnet.example." } }) };
   await vi.advanceTimersByTimeAsync(1_000);
   expect([...resolver.getAllowedHosts()]).toEqual([]);
-  expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "not_running", backendState: "NeedsLogin" });
+  expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "not_running" });
   expect(resolver.getPairingBoardUrl(48120)).toBeNull();
   expect(logger.entries.at(-1)).toEqual({ level: "warn", event: "tailscale_host_unavailable", fields: { reason: "not_running", backendState: "NeedsLogin" } });
   expect(calls).toEqual([
@@ -227,6 +227,12 @@ it("tracks getHostStatus across invalid_json, missing_dns_name, and exec_error w
   expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "invalid_json" });
   expect(JSON.stringify(resolver.getHostStatus())).not.toContain(secretDomain);
   expect(JSON.stringify(resolver.getHostStatus())).not.toContain("/Users/secret");
+
+  nextStatus = { ok: true, stdout: JSON.stringify({ BackendState: `Stopped (${secretDomain} /Users/secret/path)` }) };
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "not_running" });
+  expect(JSON.stringify(resolver.getHostStatus())).not.toContain("backendState");
+  expect(JSON.stringify(logger.entries)).not.toContain(secretDomain);
 
   nextStatus = { ok: true, stdout: JSON.stringify({ BackendState: "Running", Self: {} }) };
   await vi.advanceTimersByTimeAsync(1_000);

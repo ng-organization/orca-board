@@ -39,7 +39,6 @@ export interface ServicePlatformAdapter {
 export interface HealthTailscaleHostSnapshot {
   readonly status: "pending" | "ready" | "unavailable";
   readonly reason?: string;
-  readonly backendState?: string;
 }
 
 export interface HealthProbeResult {
@@ -70,7 +69,6 @@ export interface ServiceReadyOutcome {
 const HealthTailscaleHostSchema = z.looseObject({
   status: z.enum(["pending", "ready", "unavailable"]),
   reason: z.string().optional(),
-  backendState: z.string().optional(),
 });
 
 const HealthPayloadSchema = z.looseObject({
@@ -89,7 +87,6 @@ function toTailscaleHostSnapshot(
   return {
     status: raw.status,
     ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
-    ...(raw.backendState !== undefined ? { backendState: raw.backendState } : {}),
   };
 }
 
