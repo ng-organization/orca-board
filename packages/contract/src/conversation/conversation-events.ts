@@ -4,6 +4,7 @@ import {
   DividerBlockSchema,
   MessageDeliveryStateSchema,
   QueuedConversationMessageSchema,
+  validateQueuedMessagesUnique,
 } from "./conversation-blocks.ts";
 import {
   AgentIdSchema,
@@ -155,14 +156,18 @@ export type ConversationSessionSwitchedEvent = z.infer<
   typeof ConversationSessionSwitchedEventSchema
 >;
 
-export const ConversationQueueUpdatedEventSchema = z.strictObject({
-  kind: z.literal("conversation_queue_updated"),
-  seq: PositiveEventSeqSchema,
-  serverTime: IsoTimestampSchema,
-  agentId: AgentIdSchema,
-  sessionId: ConversationSessionIdSchema,
-  queuedMessages: z.array(QueuedConversationMessageSchema),
-});
+export const ConversationQueueUpdatedEventSchema = z
+  .strictObject({
+    kind: z.literal("conversation_queue_updated"),
+    seq: PositiveEventSeqSchema,
+    serverTime: IsoTimestampSchema,
+    agentId: AgentIdSchema,
+    sessionId: ConversationSessionIdSchema,
+    queuedMessages: z.array(QueuedConversationMessageSchema),
+  })
+  .superRefine((event, ctx) => {
+    validateQueuedMessagesUnique(event.queuedMessages, ctx);
+  });
 export type ConversationQueueUpdatedEvent = z.infer<
   typeof ConversationQueueUpdatedEventSchema
 >;

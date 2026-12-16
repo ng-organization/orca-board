@@ -145,6 +145,7 @@ class ConversationServiceImpl implements ConversationService {
     const tail = new ActiveConversationTail({
       agentId, logger: this.options.logger, outputStore: this.outputStore, deliveryMatcher: this.deliveryMatcher,
       ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}), now: this.now,
+      warnedUnrecognizedKeys: this.getAgentWarnSet(agentId),
       getRuntime: () => this.options.boardService.getAgentRuntime(agentId),
       locateSession: (runtime) => this.locateForRuntime(runtime),
       getFileReader: (runtime) => this.getFileReader(runtime),

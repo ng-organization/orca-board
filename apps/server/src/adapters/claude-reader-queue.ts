@@ -7,11 +7,12 @@ import {
   sanitizeRecordTypeToken,
 } from "./block-sanitizer.ts";
 import {
+  extractTextFromClaudeContent,
   parseClaudeUserArray,
   parseClaudeUserString,
 } from "./claude-reader-blocks.ts";
 import type { ParseLineContext, ParsedLineEffect } from "./conversation-types.ts";
-import { scrubHomePaths } from "./path-scrubber.ts";
+import { scrubHomePaths, truncateUtf16Safe } from "./path-scrubber.ts";
 
 const KNOWN_IGNORED_CLAUDE_ATTACHMENT_TYPES: ReadonlySet<string> = new Set([
   "environment",
@@ -95,18 +96,29 @@ function parseQueueEnqueueContent(
   timestamp: string | null,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
+  const id = makeBlockId("cl_q", ctx.byteOffset, 0);
   const humanText = extractClaudeQueuedHumanText(content);
-  if (humanText === null) return [{ kind: "ignore" }];
-  const scrubbed = scrubHomePaths(humanText, ctx.homeDir).slice(
-    0,
-    CONVERSATION_TEXT_PREVIEW_MAX_CHARS,
-  );
-  if (scrubbed.length === 0) return [{ kind: "ignore" }];
+  if (humanText !== null) {
+    const scrubbed = truncateUtf16Safe(
+      scrubHomePaths(humanText, ctx.homeDir),
+      CONVERSATION_TEXT_PREVIEW_MAX_CHARS,
+    );
+    if (scrubbed.length > 0) {
+      return [{
+        kind: "queue_enqueue",
+        id,
+        isHuman: true,
+        text: scrubbed,
+        rawOwnerText: humanText,
+        timestamp,
+      }];
+    }
+  }
   return [{
     kind: "queue_enqueue",
-    id: makeBlockId("cl_q", ctx.byteOffset, 0),
-    text: scrubbed,
-    rawOwnerText: humanText,
+    id,
+    isHuman: false,
+    rawMatchText: extractTextFromClaudeContent(content).trim(),
     timestamp,
   }];
 }
@@ -115,14 +127,18 @@ function parseQueueRemovalContent(
   effectKind: "queue_remove" | "queue_dequeue",
   content: unknown,
 ): readonly ParsedLineEffect[] {
-  if (content === undefined) {
+  if (content === undefined || content === null) {
     return [{ kind: effectKind }];
   }
   const targetText = extractClaudeQueuedHumanText(content);
-  if (targetText === null) {
-    return [{ kind: "ignore" }];
+  if (targetText !== null) {
+    return [{ kind: effectKind, rawMatchText: targetText, isHumanMatch: true }];
   }
-  return [{ kind: effectKind, rawOwnerText: targetText }];
+  return [{
+    kind: effectKind,
+    rawMatchText: extractTextFromClaudeContent(content).trim(),
+    isHumanMatch: false,
+  }];
 }
 
 export function parseClaudeQueueOperationRecord(

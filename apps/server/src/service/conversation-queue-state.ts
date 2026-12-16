@@ -20,10 +20,21 @@ export interface DeliveryMatchHit {
   readonly matchedBlockId: ConversationBlockId;
 }
 
-export interface ActiveQueuedEntry {
-  readonly item: QueuedConversationMessage;
-  readonly normalizedRawText: string;
-}
+export type ActiveQueuedEntry =
+  | {
+      readonly id: ConversationBlockId;
+      readonly isHuman: true;
+      readonly item: QueuedConversationMessage;
+      readonly rawOwnerText: string;
+      readonly normalizedRawText: string;
+      readonly lineStartOffset: number;
+    }
+  | {
+      readonly id: ConversationBlockId;
+      readonly isHuman: false;
+      readonly normalizedRawText: string;
+      readonly lineStartOffset: number;
+    };
 
 export interface ParsedStreamSegment {
   readonly queueSnapshot: readonly QueuedConversationMessage[] | null;
@@ -43,10 +54,16 @@ function normalizeQueueMatchText(rawText: string): string {
   return rawText.replace(/\r\n/gu, "\n").trim();
 }
 
+function isHumanQueuedEntry(
+  entry: ActiveQueuedEntry,
+): entry is Extract<ActiveQueuedEntry, { readonly isHuman: true }> {
+  return entry.isHuman;
+}
+
 function getQueuedMessagesSnapshot(
   entries: readonly ActiveQueuedEntry[],
 ): readonly QueuedConversationMessage[] {
-  return entries.map((entry) => entry.item);
+  return entries.filter(isHumanQueuedEntry).map((entry) => entry.item);
 }
 
 export function flushSegmentIfNonEmpty(
@@ -102,24 +119,65 @@ export function logUnrecognizedRecordOnce(params: {
   });
 }
 
-export function removeMatchingQueuedEntry(
-  entries: ActiveQueuedEntry[],
-  rawOwnerText: string | undefined,
-  allowHeadFallback: boolean,
-): boolean {
+export function applyQueueRemovalOperation(params: {
+  readonly entries: ActiveQueuedEntry[];
+  readonly recentlyDequeuedHumanTexts: string[];
+  readonly rawMatchText: string | undefined;
+  readonly isHumanMatch: boolean | undefined;
+  readonly allowHeadFallback: boolean;
+}): boolean {
+  const { entries, recentlyDequeuedHumanTexts, rawMatchText } = params;
   if (entries.length === 0) return false;
-  if (rawOwnerText !== undefined) {
-    const target = normalizeQueueMatchText(rawOwnerText);
-    const idx = entries.findIndex((entry) => entry.normalizedRawText === target);
-    if (idx >= 0) {
-      entries.splice(idx, 1);
+  if (rawMatchText !== undefined) {
+    const target = normalizeQueueMatchText(rawMatchText);
+    const expectHuman = params.isHumanMatch !== false;
+    const idx = entries.findIndex(
+      (entry) => entry.isHuman === expectHuman && entry.normalizedRawText === target,
+    );
+    if (idx < 0) return false;
+    const [removed] = entries.splice(idx, 1);
+    if (removed !== undefined && removed.isHuman) {
+      recentlyDequeuedHumanTexts.push(removed.normalizedRawText);
       return true;
     }
     return false;
   }
-  if (!allowHeadFallback) return false;
-  entries.shift();
+  if (!params.allowHeadFallback) return false;
+  const removed = entries.shift();
+  if (removed !== undefined && removed.isHuman) {
+    recentlyDequeuedHumanTexts.push(removed.normalizedRawText);
+    return true;
+  }
+  return false;
+}
+
+export function reconcileOwnerMessageWithQueue(
+  entries: ActiveQueuedEntry[],
+  recentlyDequeuedHumanTexts: string[],
+  rawOwnerText: string,
+): boolean {
+  const target = normalizeQueueMatchText(rawOwnerText);
+  const consumedIdx = recentlyDequeuedHumanTexts.indexOf(target);
+  if (consumedIdx >= 0) {
+    recentlyDequeuedHumanTexts.splice(consumedIdx, 1);
+    return false;
+  }
+  const activeIdx = entries.findIndex(
+    (entry) => entry.isHuman && entry.normalizedRawText === target,
+  );
+  if (activeIdx < 0) return false;
+  entries.splice(activeIdx, 1);
   return true;
+}
+
+export function clearActiveQueuedEntries(
+  entries: ActiveQueuedEntry[],
+  recentlyDequeuedHumanTexts: string[],
+): boolean {
+  const hadHumanEntries = entries.some(isHumanQueuedEntry);
+  entries.length = 0;
+  recentlyDequeuedHumanTexts.length = 0;
+  return hadHumanEntries;
 }
 
 export function enqueueActiveQueuedEntry(params: {
@@ -131,9 +189,21 @@ export function enqueueActiveQueuedEntry(params: {
   readonly deliveryMatcher: DeliveryMatcher | null;
   readonly nowMs: number;
 }): boolean {
+  if (params.entries.some((entry) => entry.id === params.eff.id)) {
+    return false;
+  }
+  if (!params.eff.isHuman) {
+    params.entries.push({
+      id: params.eff.id,
+      isHuman: false,
+      normalizedRawText: normalizeQueueMatchText(params.eff.rawMatchText),
+      lineStartOffset: params.lineStartOffset,
+    });
+    return false;
+  }
   const excludedIds = new Set<OutboundMessageId>();
   for (const entry of params.entries) {
-    if (entry.item.outboundMessageId !== undefined) {
+    if (entry.isHuman && entry.item.outboundMessageId !== undefined) {
       excludedIds.add(entry.item.outboundMessageId);
     }
   }
@@ -153,8 +223,12 @@ export function enqueueActiveQueuedEntry(params: {
     ...(matchedId !== null ? { outboundMessageId: matchedId } : {}),
   });
   params.entries.push({
+    id: params.eff.id,
+    isHuman: true,
     item,
+    rawOwnerText: params.eff.rawOwnerText,
     normalizedRawText: normalizeQueueMatchText(params.eff.rawOwnerText),
+    lineStartOffset: params.lineStartOffset,
   });
   return true;
 }
@@ -166,18 +240,29 @@ export function enrichQueuedMessagesWithOutboundIds(params: {
   readonly sessionId: ConversationSessionId;
   readonly nowMs: number;
 }): readonly QueuedConversationMessage[] {
-  const snapshot = getQueuedMessagesSnapshot(params.entries);
-  if (params.deliveryMatcher === null || snapshot.length === 0) return snapshot;
+  const humanEntries = params.entries.filter(isHumanQueuedEntry);
+  if (params.deliveryMatcher === null || humanEntries.length === 0) {
+    return humanEntries.map((entry) => entry.item);
+  }
   const excluded = new Set<OutboundMessageId>();
-  return params.entries.map((entry) => {
-    const matchedId = params.deliveryMatcher?.peekMatchingMessageId({
-      agentId: params.agentId,
-      sessionId: params.sessionId,
-      lineStartOffset: Number.MAX_SAFE_INTEGER,
-      rawOwnerText: entry.normalizedRawText,
-      excludedMessageIds: excluded,
-      nowMs: params.nowMs,
-    }) ?? null;
+  for (const entry of humanEntries) {
+    if (entry.item.outboundMessageId !== undefined) {
+      excluded.add(entry.item.outboundMessageId);
+    }
+  }
+  return humanEntries.map((entry) => {
+    if (entry.item.outboundMessageId !== undefined) {
+      return entry.item;
+    }
+    const matchedId =
+      params.deliveryMatcher?.peekMatchingMessageId({
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        lineStartOffset: entry.lineStartOffset,
+        rawOwnerText: entry.rawOwnerText,
+        excludedMessageIds: excluded,
+        nowMs: params.nowMs,
+      }) ?? null;
     if (matchedId === null) return entry.item;
     excluded.add(matchedId);
     return { ...entry.item, outboundMessageId: matchedId };

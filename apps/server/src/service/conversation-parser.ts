@@ -16,10 +16,12 @@ import {
 import type { JsonlLineSlice } from "../adapters/jsonl-cursor-reader.ts";
 import type { ConversationOutputStore } from "./conversation-output-store.ts";
 import {
+  applyQueueRemovalOperation,
+  clearActiveQueuedEntries,
   enqueueActiveQueuedEntry,
   flushSegmentIfNonEmpty,
   formatUnrecognizedDescriptor,
-  removeMatchingQueuedEntry,
+  reconcileOwnerMessageWithQueue,
   type ActiveQueuedEntry,
   type DeliveryMatchHit,
   type ParsedStreamSegment,
@@ -33,6 +35,7 @@ export interface BlockStreamState {
   readonly toolIndexById: Map<string, number>;
   readonly pendingToolIndices: number[];
   readonly queuedEntries: ActiveQueuedEntry[];
+  readonly recentlyDequeuedHumanTexts: string[];
   lastSlashCommandBlockId: ConversationBlockId | null;
   consecutiveUnreadable: number;
   maxConsecutiveUnreadable: number;
@@ -44,8 +47,9 @@ export interface BlockStreamState {
 export function createBlockStreamState(): BlockStreamState {
   return {
     blocks: [], blockStartOffsets: [], toolIndexById: new Map(), pendingToolIndices: [],
-    queuedEntries: [], lastSlashCommandBlockId: null, consecutiveUnreadable: 0,
-    maxConsecutiveUnreadable: 0, unreadableTotal: 0, validBlockCount: 0, latestTitle: null,
+    queuedEntries: [], recentlyDequeuedHumanTexts: [], lastSlashCommandBlockId: null,
+    consecutiveUnreadable: 0, maxConsecutiveUnreadable: 0, unreadableTotal: 0,
+    validBlockCount: 0, latestTitle: null,
   };
 }
 
@@ -113,6 +117,10 @@ function applyAttachLoadedSkill(
 interface EffectOutcome { readonly queueChanged: boolean; readonly appendedOwner: boolean; }
 const NO_QUEUE_OUTCOME: EffectOutcome = { queueChanged: false, appendedOwner: false };
 
+function isAssistantTurnBlock(block: ConversationBlock): boolean {
+  return block.kind === "assistant_reply" || block.kind === "thinking" || block.kind === "tool_call";
+}
+
 function applyAppendEffect(params: {
   readonly eff: Extract<ParsedLineEffect, { readonly kind: "append" }>;
   readonly state: BlockStreamState; readonly agentId: AgentId; readonly sessionId: ConversationSessionId;
@@ -125,7 +133,9 @@ function applyAppendEffect(params: {
   let block = eff.block;
   let queueChanged = false;
   if (block.kind === "owner_message" && eff.rawOwnerText !== undefined) {
-    queueChanged = removeMatchingQueuedEntry(state.queuedEntries, eff.rawOwnerText, false);
+    queueChanged = reconcileOwnerMessageWithQueue(
+      state.queuedEntries, state.recentlyDequeuedHumanTexts, eff.rawOwnerText,
+    );
     if (params.deliveryMatcher !== null) {
       const matchedId = params.deliveryMatcher.matchOwnerText({
         agentId: params.agentId, sessionId: params.sessionId, lineStartOffset: params.lineStartOffset,
@@ -136,6 +146,8 @@ function applyAppendEffect(params: {
         params.matchedDeliveries.push({ messageId: matchedId, matchedBlockId: block.id });
       }
     }
+  } else if (isAssistantTurnBlock(block)) {
+    state.recentlyDequeuedHumanTexts.length = 0;
   }
   const idx = state.blocks.length;
   state.blocks.push(block);
@@ -168,13 +180,22 @@ function applySingleEffect(params: {
     case "queue_remove":
     case "queue_dequeue":
       state.consecutiveUnreadable = 0;
-      return { queueChanged: removeMatchingQueuedEntry(state.queuedEntries, eff.rawOwnerText, true), appendedOwner: false };
-    case "queue_clear": {
+      return {
+        queueChanged: applyQueueRemovalOperation({
+          entries: state.queuedEntries,
+          recentlyDequeuedHumanTexts: state.recentlyDequeuedHumanTexts,
+          rawMatchText: eff.rawMatchText,
+          isHumanMatch: eff.isHumanMatch,
+          allowHeadFallback: true,
+        }),
+        appendedOwner: false,
+      };
+    case "queue_clear":
       state.consecutiveUnreadable = 0;
-      const hadEntries = state.queuedEntries.length > 0;
-      state.queuedEntries.length = 0;
-      return { queueChanged: hadEntries, appendedOwner: false };
-    }
+      return {
+        queueChanged: clearActiveQueuedEntries(state.queuedEntries, state.recentlyDequeuedHumanTexts),
+        appendedOwner: false,
+      };
     case "update_tool": {
       state.lastSlashCommandBlockId = null; state.consecutiveUnreadable = 0;
       const targetIdx = state.toolIndexById.get(eff.toolCallId);

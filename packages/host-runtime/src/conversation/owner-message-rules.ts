@@ -1,3 +1,5 @@
+import { unwrapOutermostClaudePastedContent } from "./claude-pasted-content.ts";
+
 const CLAUDE_LOCAL_COMMAND_BLOCK_RE =
   /^\s*<(local-command-[a-z0-9-]+|command-name|command-message|command-args)\b[^>]*>[\s\S]*<\/\1>\s*$/iu;
 const CLAUDE_LOCAL_COMMAND_MULTI_BLOCK_RE =
@@ -12,8 +14,6 @@ const CLAUDE_SKILL_BASE_DIR_RE =
   /^\s*Base directory for this skill:[ \t]*([^\r\n]+)/u;
 const CLAUDE_SYSTEM_REMINDER_RE =
   /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/giu;
-const CLAUDE_PASTED_CONTENT_RE =
-  /<pasted_content(?:\s[^>]*)?>([\s\S]*?)<\/pasted_content(?:\s[^>]*)?>/giu;
 const CLAUDE_TASK_NOTIFICATION_PREFIX_RE = /^\s*<task-notification\b/iu;
 
 const AGY_USER_REQUEST_TAG_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/iu;
@@ -62,7 +62,7 @@ function isClaudeNonHumanWrapper(text: string): boolean {
 
 function cleanClaudeOwnerBodyText(text: string): string {
   const withoutReminders = text.replace(CLAUDE_SYSTEM_REMINDER_RE, "");
-  return withoutReminders.replace(CLAUDE_PASTED_CONTENT_RE, "$1").trim();
+  return unwrapOutermostClaudePastedContent(withoutReminders).trim();
 }
 
 function extractClaudeSlashCommandText(rawText: string): string | null {
