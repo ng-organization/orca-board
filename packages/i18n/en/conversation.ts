@@ -73,6 +73,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.composer_add_image": "Add image",
   "conversation.composer_add_image_aria": "Choose images to attach",
   "conversation.composer_remove_image_aria": "Remove image {name}",
+  "conversation.composer_queued_aria": "Queued messages",
   "conversation.composer_quotes_aria": "Quoted messages",
   "conversation.composer_remove_quote_aria": "Remove quote",
   "conversation.composer_image_uploading": "Uploading...",

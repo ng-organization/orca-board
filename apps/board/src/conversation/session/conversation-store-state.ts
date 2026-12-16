@@ -8,6 +8,7 @@ import type {
   MessageDeliveryState,
   OutboundMessageId,
   OwnerMessageBlock,
+  QueuedConversationMessage,
   TerminalId,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode } from "../../shared/api-client.ts";
@@ -19,6 +20,7 @@ export interface TrackedOutboundMessage {
   readonly sentAt: string;
   readonly deliveryState: MessageDeliveryState;
   readonly matchedBlockId: ConversationBlockId | null;
+  readonly matchedQueueId: ConversationBlockId | null;
   readonly baselineOwnerBlockIds: readonly string[];
 }
 
@@ -40,6 +42,7 @@ export interface ConversationStoreSnapshot {
   readonly hasPreviousSessions: boolean;
   readonly conversationSeq: number | null;
   readonly blocks: readonly ConversationBlock[];
+  readonly queuedMessages: readonly QueuedConversationMessage[];
   readonly olderCursor: ConversationCursor | null;
   readonly hasMoreOlder: boolean;
   readonly fallbackReason: ConversationFallbackReason | null;
@@ -54,7 +57,7 @@ export interface ConversationStoreSnapshot {
 
 const CLOCK_SKEW_TOLERANCE_MS = 1000;
 
-function normalizeCompareText(raw: string): string {
+export function normalizeCompareText(raw: string): string {
   return raw.replace(/\r\n/gu, "\n").replace(/\s+/gu, " ").trim();
 }
 
@@ -136,8 +139,7 @@ function findFallbackMatchedBlockId(
 ): ConversationBlockId | null {
   const excluded = new Set(item.baselineOwnerBlockIds);
   for (const block of blocks) {
-    if (block.kind !== "owner_message") continue;
-    if (block.outboundMessageId !== undefined) continue;
+    if (block.kind !== "owner_message" || block.outboundMessageId !== undefined) continue;
     if (!eligibleBlockIds.has(block.id)) continue;
     if (excluded.has(block.id) || claimedBlockIds.has(block.id)) continue;
     if (matchesOwnerBlockContent(item, block)) return block.id;
@@ -145,11 +147,41 @@ function findFallbackMatchedBlockId(
   return null;
 }
 
+function reconcileFallbackTracked(
+  items: readonly TrackedOutboundMessage[],
+  blocks: readonly ConversationBlock[],
+  claimedBlockIds: Set<string>,
+  deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>,
+  fallbackEligibleBlockIds: ReadonlySet<string>,
+  activeQueuedIds: ReadonlySet<string> | undefined,
+): {
+  readonly tracked: readonly TrackedOutboundMessage[];
+  readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
+} {
+  let nextDelivery = deliveryByBlockId;
+  const remaining: TrackedOutboundMessage[] = [];
+  for (const item of items) {
+    const isStillQueued =
+      item.matchedQueueId !== null && activeQueuedIds?.has(item.matchedQueueId) === true;
+    const fallbackId = isStillQueued
+      ? null
+      : findFallbackMatchedBlockId(item, blocks, claimedBlockIds, fallbackEligibleBlockIds);
+    if (fallbackId !== null) {
+      nextDelivery = { ...nextDelivery, [fallbackId]: "read" };
+      claimedBlockIds.add(fallbackId);
+    } else {
+      remaining.push(item);
+    }
+  }
+  return { tracked: remaining, deliveryByBlockId: nextDelivery };
+}
+
 export function reconcileTrackedWithBlocks(
   tracked: readonly TrackedOutboundMessage[],
   blocks: readonly ConversationBlock[],
   deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>,
   fallbackEligibleBlockIds?: ReadonlySet<string>,
+  activeQueuedIds?: ReadonlySet<string>,
 ): {
   readonly tracked: readonly TrackedOutboundMessage[];
   readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
@@ -169,9 +201,9 @@ export function reconcileTrackedWithBlocks(
     if (matchedId !== null && blockIds.has(matchedId)) {
       nextDelivery = { ...nextDelivery, [matchedId]: "read" };
       claimedBlockIds.add(matchedId);
-      continue;
+    } else {
+      afterExact.push(matchedId !== null ? { ...item, matchedBlockId: matchedId } : item);
     }
-    afterExact.push(matchedId !== null ? { ...item, matchedBlockId: matchedId } : item);
   }
   if (
     fallbackEligibleBlockIds === undefined ||
@@ -180,22 +212,21 @@ export function reconcileTrackedWithBlocks(
   ) {
     return { tracked: afterExact, deliveryByBlockId: nextDelivery };
   }
-  const remaining: TrackedOutboundMessage[] = [];
-  for (const item of afterExact) {
-    const fallbackId = findFallbackMatchedBlockId(
-      item,
-      blocks,
-      claimedBlockIds,
-      fallbackEligibleBlockIds,
-    );
-    if (fallbackId !== null) {
-      nextDelivery = { ...nextDelivery, [fallbackId]: "read" };
-      claimedBlockIds.add(fallbackId);
-      continue;
-    }
-    remaining.push(item);
-  }
-  return { tracked: remaining, deliveryByBlockId: nextDelivery };
+  return reconcileFallbackTracked(
+    afterExact, blocks, claimedBlockIds, nextDelivery, fallbackEligibleBlockIds, activeQueuedIds,
+  );
+}
+
+export function updateTrackedListForDelivery(
+  items: readonly TrackedOutboundMessage[],
+  event: ConversationDeliveryUpdatedEvent,
+  blockAlreadyPresent: boolean,
+): readonly TrackedOutboundMessage[] {
+  return items.flatMap((item) => {
+    if (item.messageId !== event.messageId) return [item];
+    if (event.deliveryState === "read" && blockAlreadyPresent) return [];
+    return [{ ...item, deliveryState: event.deliveryState, matchedBlockId: event.matchedBlockId }];
+  });
 }
 
 export function applyDeliveryUpdatedEvent(
@@ -208,23 +239,13 @@ export function applyDeliveryUpdatedEvent(
       ? { ...snapshot.deliveryByBlockId, [event.matchedBlockId]: event.deliveryState }
       : snapshot.deliveryByBlockId;
   const blockAlreadyPresent =
-    event.matchedBlockId !== null &&
-    snapshot.blocks.some((b) => b.id === event.matchedBlockId);
-  const nextTracked = snapshot.trackedMessages.flatMap((item) => {
-    if (item.messageId !== event.messageId) return [item];
-    if (event.deliveryState === "read" && blockAlreadyPresent) return [];
-    return [
-      {
-        ...item,
-        deliveryState: event.deliveryState,
-        matchedBlockId: event.matchedBlockId,
-      },
-    ];
-  });
+    event.matchedBlockId !== null && snapshot.blocks.some((b) => b.id === event.matchedBlockId);
   return {
     ...snapshot,
     conversationSeq: nextSeq,
-    trackedMessages: nextTracked,
+    trackedMessages: updateTrackedListForDelivery(
+      snapshot.trackedMessages, event, blockAlreadyPresent,
+    ),
     deliveryByBlockId: nextDelivery,
     errorCode: null,
   };

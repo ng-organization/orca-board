@@ -6,7 +6,6 @@ import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
 import { ConversationBlockItem } from "./ConversationBlocks.tsx";
-import { TrackedOutboundBubble } from "./ConversationMessageBubbles.tsx";
 import { ReplyQuoteButton } from "./ReplyQuoteButton.tsx";
 
 export interface ConversationMessageListProps {
@@ -71,7 +70,7 @@ function computePrependHeightDelta(
 }
 
 function findLastOwnerBlockId(snapshot: ConversationStoreSnapshot): string | null {
-  if (snapshot.trackedMessages.length > 0) return null;
+  if (snapshot.trackedMessages.length > 0 || snapshot.queuedMessages.length > 0) return null;
   for (let i = snapshot.blocks.length - 1; i >= 0; i -= 1) {
     const block = snapshot.blocks[i];
     if (block !== undefined && block.kind === "owner_message") return block.id;
@@ -98,7 +97,7 @@ function ConversationMessageContent(props: {
       </p>
     );
   }
-  if (snapshot.mode === "empty" && snapshot.trackedMessages.length === 0) {
+  if (snapshot.mode === "empty") {
     return (
       <div className="conversation-empty-state" data-testid="conversation-empty">
         <h3 className="state-card-title">{t(locale, "conversation.empty_title")}</h3>
@@ -125,14 +124,6 @@ function ConversationMessageContent(props: {
             {...(props.onQuote !== undefined ? { onQuote: props.onQuote } : {})}
           />
         </div>
-      ))}
-      {snapshot.trackedMessages.map((msg, idx) => (
-        <TrackedOutboundBubble
-          key={msg.messageId}
-          locale={locale}
-          message={msg}
-          isLastOwnerMessage={idx === snapshot.trackedMessages.length - 1}
-        />
       ))}
     </div>
   );

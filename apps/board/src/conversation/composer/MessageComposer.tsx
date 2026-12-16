@@ -12,6 +12,7 @@ import { extractClipboardImageFiles } from "./image-attachments.ts";
 import { formatAgentDisplayName, formatBoardApiError } from "../../agents/labels.ts";
 import type { OwnerSendClient } from "./owner-send-client.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
+import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
 import {
   useComposerController,
   type ComposerController,
@@ -22,6 +23,7 @@ import {
   getComposerLockInfo,
 } from "./ComposerLockBanner.tsx";
 import { ComposerInputBar } from "./ComposerInputBar.tsx";
+import { ComposerQueuedTray } from "./ComposerQueuedTray.tsx";
 
 export interface MessageComposerProps {
   readonly locale: Locale;
@@ -29,6 +31,7 @@ export interface MessageComposerProps {
   readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly viewingPreviousSession: boolean;
+  readonly queuedItems?: readonly QueuedTrayItem[];
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
@@ -172,6 +175,7 @@ function handleComposerDrop(
 function ComposerAboveBar(props: {
   readonly locale: Locale;
   readonly lockInfo: ReturnType<typeof getComposerLockInfo>;
+  readonly queuedItems: readonly QueuedTrayItem[];
   readonly quotes: readonly ComposerQuote[];
   readonly ctrl: ComposerController;
   readonly onRemoveQuote: (index: number) => void;
@@ -181,6 +185,7 @@ function ComposerAboveBar(props: {
   const isLocked = props.lockInfo !== null;
   return (
     <>
+      <ComposerQueuedTray locale={props.locale} items={props.queuedItems} />
       {props.lockInfo !== null ? (
         <ComposerLockBanner
           locale={props.locale}
@@ -240,6 +245,7 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
         <ComposerAboveBar
           locale={locale}
           lockInfo={lockInfo}
+          queuedItems={props.queuedItems ?? []}
           quotes={props.quotes}
           ctrl={ctrl}
           onRemoveQuote={props.onRemoveQuote}
