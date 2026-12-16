@@ -1,0 +1,2702 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>看板界面重做 · 第 2 版样子图</title>
+  <style>
+    :root {
+      color-scheme: dark;
+
+      /* Page stage */
+      --stage-bg: #090a0d;
+      --stage-text: #eef0f4;
+      --stage-muted: #9198a8;
+
+      /* App surfaces */
+      --bg-app: #131417;
+      --bg-sidebar: #16181d;
+      --bg-card-soft: #1e222a;
+      --bg-panel: #1c1f27;
+      --bg-popover: #222630;
+      --bg-bubble-user: #262a34;
+      --bg-composer: #1d2027;
+      --bg-code: #0e1014;
+      --bg-selected: rgba(255, 255, 255, 0.075);
+
+      /* Borders & hairlines */
+      --border-hairline: rgba(255, 255, 255, 0.065);
+      --border-subtle: rgba(255, 255, 255, 0.10);
+
+      /* Text hierarchy: 17px bold project / 15px AI / 13px gray note / 16px body */
+      --text-primary: #f2f4f8;
+      --text-secondary: #e1e5ee;
+      --text-muted: #8e95a5;
+      --text-faint: #687082;
+
+      /* Six status accents: 处理中、等你、待查看、完成、出错、未知 */
+      --st-working: #60a5fa;
+      --st-working-bg: rgba(96, 165, 250, 0.14);
+      --st-waiting: #f5b041;
+      --st-waiting-text: #f3b64f;
+      --st-waiting-tint: rgba(245, 176, 65, 0.085);
+      --st-reply: #34d399;
+      --st-done: #6b7280;
+      --st-error: #f87171;
+      --st-error-text: #f98080;
+      --st-error-tint: rgba(248, 113, 113, 0.09);
+      --st-unknown: #6b7280;
+
+      /* System font stacks */
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      max-width: 100%;
+      background: var(--stage-bg);
+      color: var(--stage-text);
+      font-family: var(--font-sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    /* ============================================================
+       Showcase layout (strictly zero horizontal scroll at 390px)
+       ============================================================ */
+    .showcase {
+      width: 100%;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 0 60px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 42px;
+    }
+
+    .page-intro {
+      width: 100%;
+      max-width: 390px;
+      padding: 0 16px;
+    }
+
+    .page-intro h1 {
+      margin: 0 0 4px;
+      font-size: 19px;
+      font-weight: 700;
+      line-height: 1.35;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+
+    .page-intro p {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--stage-muted);
+    }
+
+    .scene-block {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .scene-caption {
+      width: 100%;
+      max-width: 390px;
+      padding: 0 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .scene-caption--desktop {
+      max-width: 1280px;
+    }
+
+    .scene-title-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .scene-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1.4;
+      color: var(--text-primary);
+    }
+
+    .scene-dim {
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--text-faint);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    .scene-desc {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--stage-muted);
+    }
+
+    /* ============================================================
+       Phone Frame: 390 x 844
+       ============================================================ */
+    .phone-frame {
+      position: relative;
+      width: 390px;
+      max-width: 100%;
+      height: 844px;
+      background: var(--bg-app);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: 38px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow:
+        0 22px 56px rgba(0, 0, 0, 0.65),
+        0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+    }
+
+    @media (max-width: 394px) {
+      .showcase {
+        padding: 18px 0 48px;
+        gap: 36px;
+      }
+      .phone-frame {
+        border-radius: 26px;
+      }
+      .page-intro,
+      .scene-caption {
+        padding: 0 14px;
+      }
+    }
+
+    /* ============================================================
+       Desktop Frame: 1280 x 800 (scales down proportionally on mobile)
+       ============================================================ */
+    .desktop-outer {
+      width: 100%;
+      max-width: 1280px;
+      padding: 0 12px;
+    }
+
+    @media (min-width: 1304px) {
+      .desktop-outer {
+        padding: 0;
+      }
+    }
+
+    .desktop-scale-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1280 / 800;
+      overflow: hidden;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 22px 56px rgba(0, 0, 0, 0.65);
+      background: var(--bg-app);
+    }
+
+    .desktop-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1280px;
+      height: 800px;
+      transform-origin: 0 0;
+      background: var(--bg-app);
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* ============================================================
+       iOS Top Status Bar & Bottom Home Bar
+       ============================================================ */
+    .ios-status-bar {
+      height: 48px;
+      padding: 14px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 30;
+      user-select: none;
+      pointer-events: none;
+    }
+
+    .ios-status-bar--overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+    }
+
+    .ios-time {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1;
+      color: var(--text-primary);
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      width: 54px;
+    }
+
+    .ios-island {
+      width: 106px;
+      height: 28px;
+      border-radius: 999px;
+      background: #000000;
+      position: absolute;
+      left: 50%;
+      top: 10px;
+      transform: translateX(-50%);
+    }
+
+    .ios-indicators {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-primary);
+    }
+
+    .ios-home-bar {
+      height: 22px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 8px;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 30;
+      pointer-events: none;
+    }
+
+    .ios-home-bar--overlay {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+    }
+
+    .ios-home-pill {
+      width: 134px;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.28);
+    }
+
+    /* ============================================================
+       Chat Header
+       ============================================================ */
+    .chat-header {
+      height: 58px;
+      padding: 4px 12px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-hairline);
+      flex-shrink: 0;
+      background: rgba(19, 20, 23, 0.94);
+    }
+
+    .chat-header--desktop {
+      height: 62px;
+      padding: 0 24px;
+    }
+
+    .icon-btn {
+      position: relative;
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      border: none;
+      background: transparent;
+      color: #cfd4df;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      padding: 0;
+    }
+
+    .icon-btn--active {
+      background: rgba(255, 255, 255, 0.09);
+      color: var(--text-primary);
+    }
+
+    .icon-btn-dot {
+      position: absolute;
+      top: 8px;
+      right: 7px;
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--st-waiting);
+      box-shadow: 0 0 0 2px var(--bg-app);
+    }
+
+    .header-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+    }
+
+    .header-meta--left {
+      align-items: flex-start;
+    }
+
+    .header-name {
+      font-size: 17px;
+      font-weight: 600;
+      line-height: 1.25;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .header-sub {
+      font-size: 13px;
+      line-height: 1.3;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .header-sub-sep {
+      color: var(--text-faint);
+    }
+
+    .status-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .status-inline--waiting {
+      color: var(--st-waiting-text);
+      font-weight: 500;
+    }
+
+    .header-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .header-dot--working {
+      background: var(--st-working);
+    }
+
+    .header-dot--waiting {
+      background: var(--st-waiting);
+    }
+
+    .header-dot--done {
+      background: var(--st-done);
+    }
+
+    /* ============================================================
+       Chat Stream (16px body, 1.6 line-height)
+       ============================================================ */
+    .chat-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      padding: 18px 18px 10px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .chat-scroll--desktop {
+      padding: 26px 32px 14px;
+      align-items: center;
+    }
+
+    .chat-col {
+      width: 100%;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .chat-col--tight {
+      gap: 12px;
+    }
+
+    .chat-col--desktop {
+      max-width: 760px;
+      gap: 18px;
+    }
+
+    .msg-user-row {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .msg-user-bubble {
+      max-width: 82%;
+      background: var(--bg-bubble-user);
+      color: var(--text-primary);
+      font-size: 16px;
+      line-height: 1.6;
+      padding: 10px 15px;
+      border-radius: 20px 20px 6px 20px;
+      word-break: break-word;
+    }
+
+    .msg-ai {
+      width: 100%;
+      min-width: 0;
+      color: var(--text-secondary);
+      font-size: 16px;
+      line-height: 1.6;
+      word-break: break-word;
+    }
+
+    .msg-ai p {
+      margin: 0;
+    }
+
+    .msg-ai p + p {
+      margin-top: 10px;
+    }
+
+    .inline-code {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      background: rgba(255, 255, 255, 0.07);
+      color: #e6eaf2;
+      padding: 1px 6px;
+      border-radius: 6px;
+    }
+
+    /* Collapsed command / file operation summary row */
+    .tool-summary-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      align-self: flex-start;
+      max-width: 100%;
+      padding: 7px 12px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.045);
+      color: var(--text-muted);
+      font-size: 13px;
+      line-height: 1.3;
+    }
+
+    .tool-summary-row svg {
+      color: #7d8596;
+      flex-shrink: 0;
+    }
+
+    .tool-summary-label {
+      color: #c2c8d6;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tool-summary-chevron {
+      color: var(--text-faint);
+      margin-left: 2px;
+    }
+
+    /* Expanded command list (Screen 8 - no box-in-box) */
+    .tool-expanded {
+      width: 100%;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.038);
+      padding: 6px 0 7px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .tool-expanded-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 12px 6px;
+      font-size: 13px;
+      line-height: 1.3;
+      color: #c2c8d6;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .tool-expanded-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 500;
+    }
+
+    .tool-expanded-title svg {
+      color: #7d8596;
+      flex-shrink: 0;
+    }
+
+    .tool-collapse-hint {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 12px;
+      color: var(--text-faint);
+    }
+
+    .cmd-list {
+      display: flex;
+      flex-direction: column;
+      padding: 4px 6px 0;
+      gap: 1px;
+    }
+
+    .cmd-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3.5px 8px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      line-height: 1.4;
+      min-width: 0;
+    }
+
+    .cmd-item--failed {
+      background: var(--st-error-tint);
+    }
+
+    .cmd-mark {
+      width: 14px;
+      height: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .cmd-mark--ok {
+      color: #6f788a;
+    }
+
+    .cmd-mark--fail {
+      color: var(--st-error);
+    }
+
+    .cmd-name {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: #d6dce8;
+      flex-shrink: 0;
+    }
+
+    .cmd-item--failed .cmd-name {
+      color: var(--st-error-text);
+    }
+
+    .cmd-args {
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .cmd-item--failed .cmd-args {
+      color: #f4a4a4;
+    }
+
+    .cmd-status-note {
+      font-size: 11.5px;
+      color: var(--st-error-text);
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+
+    /* Gray inline decision record (已批准 / 已拒绝) */
+    .decision-record {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      max-width: 100%;
+      padding: 2px 2px;
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--text-faint);
+    }
+
+    .decision-record svg {
+      color: var(--text-faint);
+      flex-shrink: 0;
+    }
+
+    .decision-record-text {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .decision-record-cmd {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+
+    /* Live activity indicator at bottom of chat stream */
+    .activity-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--text-muted);
+      padding-top: 2px;
+    }
+
+    .activity-pulse {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--st-working);
+      box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.18);
+      flex-shrink: 0;
+    }
+
+    /* ============================================================
+       Bottom Composer Dock & Queued Card (no hint line below)
+       ============================================================ */
+    .composer-dock {
+      padding: 6px 14px 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+      min-width: 0;
+    }
+
+    .composer-dock--desktop {
+      padding: 8px 32px 20px;
+      align-items: center;
+    }
+
+    .composer-dock-inner {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .composer-dock-inner--desktop {
+      max-width: 760px;
+    }
+
+    .queued-card {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 12px;
+      border-radius: 14px;
+      background: #1a1d24;
+    }
+
+    .queued-pill {
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.3;
+      color: var(--st-working);
+      background: var(--st-working-bg);
+      padding: 2px 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .queued-text {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      line-height: 1.4;
+      color: #cfd4df;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .queued-close {
+      color: var(--text-faint);
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+
+    .composer-pill {
+      min-height: 52px;
+      padding: 8px 8px 8px 10px;
+      border-radius: 26px;
+      background: var(--bg-composer);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+    }
+
+    .composer-pill--focused {
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+
+    .composer-plus {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      color: #cfd4df;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .composer-field {
+      flex: 1;
+      min-width: 0;
+      font-size: 16px;
+      line-height: 1.4;
+      padding: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .composer-placeholder {
+      color: #707789;
+    }
+
+    .composer-typed {
+      color: var(--text-primary);
+    }
+
+    .caret {
+      display: inline-block;
+      width: 1.5px;
+      height: 17px;
+      background: var(--st-working);
+      vertical-align: -3px;
+      margin-left: 1px;
+      border-radius: 1px;
+    }
+
+    .composer-action {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .composer-action--stop,
+    .composer-action--send {
+      background: #f2f4f8;
+      color: #111317;
+    }
+
+    .composer-action--disabled {
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-faint);
+    }
+
+    /* ============================================================
+       Conversation List (Variant B + New Pin Rule + Bottom Nav)
+       ============================================================ */
+    .bg-chat {
+      position: absolute;
+      inset: 0;
+      padding-top: 48px;
+      padding-bottom: 22px;
+      display: flex;
+      flex-direction: column;
+      z-index: 1;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .drawer-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.56);
+      z-index: 10;
+      display: flex;
+    }
+
+    .drawer-panel {
+      width: 336px;
+      max-width: calc(100% - 44px);
+      height: 100%;
+      padding-top: 48px;
+      padding-bottom: 22px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid rgba(255, 255, 255, 0.07);
+      display: flex;
+      flex-direction: column;
+      box-shadow: 16px 0 44px rgba(0, 0, 0, 0.55);
+    }
+
+    .desktop-sidebar {
+      width: 328px;
+      height: 100%;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+
+    .desktop-main {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-app);
+    }
+
+    .sidebar-top-bar {
+      padding: 8px 16px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .sidebar-top-bar--desktop {
+      padding: 15px 16px 11px;
+    }
+
+    .sidebar-heading {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      line-height: 1.3;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .waiting-summary-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.3;
+      color: var(--st-waiting-text);
+      background: rgba(245, 176, 65, 0.12);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .waiting-summary-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--st-waiting);
+      flex-shrink: 0;
+    }
+
+    .list-b {
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      padding: 2px 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Borderless soft project card */
+    .soft-card {
+      background: var(--bg-card-soft);
+      border-radius: 15px;
+      padding: 9px 6px 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      flex-shrink: 0;
+    }
+
+    .soft-card-head {
+      padding: 0 10px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .project-title-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .project-title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.28;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pin-icon {
+      color: #969fb2;
+      flex-shrink: 0;
+    }
+
+    .soft-card-count {
+      font-size: 12px;
+      line-height: 1.3;
+      color: var(--text-faint);
+      flex-shrink: 0;
+    }
+
+    .agent-row {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 6.5px 10px;
+      border-radius: 10px;
+    }
+
+    .agent-row--selected {
+      background: var(--bg-selected);
+    }
+
+    .agent-row--waiting-tint {
+      background: var(--st-waiting-tint);
+    }
+
+    .agent-row--child {
+      padding-left: 26px;
+    }
+
+    .tree-branch {
+      position: absolute;
+      left: 14px;
+      top: 0;
+      bottom: 0;
+      width: 8px;
+      pointer-events: none;
+    }
+
+    .tree-branch::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: rgba(255, 255, 255, 0.11);
+    }
+
+    .tree-branch--last::before {
+      bottom: auto;
+      height: 18px;
+    }
+
+    .tree-branch::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 17px;
+      width: 7px;
+      height: 1px;
+      background: rgba(255, 255, 255, 0.11);
+    }
+
+    .status-dot {
+      width: 8.5px;
+      height: 8.5px;
+      border-radius: 999px;
+      margin-top: 6px;
+      flex-shrink: 0;
+    }
+
+    .status-dot--working {
+      background: var(--st-working);
+      box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.16);
+    }
+
+    .status-dot--waiting {
+      background: var(--st-waiting);
+      box-shadow: 0 0 0 3px rgba(245, 176, 65, 0.20);
+    }
+
+    .status-dot--reply {
+      background: var(--st-reply);
+    }
+
+    .status-dot--done {
+      background: var(--st-done);
+    }
+
+    .status-dot--error {
+      background: var(--st-error);
+    }
+
+    .status-dot--unknown {
+      background: transparent;
+      border: 1.5px solid var(--st-unknown);
+    }
+
+    .agent-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .agent-top-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .agent-name-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .agent-name {
+      font-size: 15px;
+      font-weight: 500;
+      line-height: 1.36;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .agent-row--selected .agent-name {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .agent-time {
+      font-size: 12px;
+      line-height: 1.35;
+      color: var(--text-faint);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .agent-desc {
+      font-size: 13px;
+      line-height: 1.42;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .agent-desc--waiting {
+      color: var(--st-waiting-text);
+    }
+
+    .agent-desc--error {
+      color: var(--st-error-text);
+    }
+
+    .plain-terminals-row {
+      margin-top: 2px;
+      padding: 6.5px 10px 4px;
+      border-top: 1px solid rgba(255, 255, 255, 0.045);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--text-muted);
+      font-size: 13px;
+      line-height: 1.35;
+    }
+
+    .plain-terminals-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .plain-terminals-left svg,
+    .chevron-icon {
+      color: var(--text-faint);
+      flex-shrink: 0;
+    }
+
+    /* Bottom entry row: 设备、工单、CI、中/EN */
+    .sidebar-bottom-entries {
+      padding: 8px 10px 4px;
+      border-top: 1px solid var(--border-hairline);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .sidebar-bottom-entries--desktop {
+      padding: 10px 10px 12px;
+    }
+
+    .sidebar-entry {
+      height: 34px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4.5px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .sidebar-entry svg {
+      color: var(--text-faint);
+      flex-shrink: 0;
+    }
+
+    /* ============================================================
+       Overflow Menu Popover (Screen 4)
+       ============================================================ */
+    .menu-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.24);
+      z-index: 15;
+    }
+
+    .menu-popover {
+      position: absolute;
+      top: 108px;
+      right: 12px;
+      width: 196px;
+      background: var(--bg-popover);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: 16px;
+      padding: 6px;
+      box-shadow:
+        0 18px 44px rgba(0, 0, 0, 0.62),
+        0 2px 8px rgba(0, 0, 0, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .menu-item {
+      height: 42px;
+      padding: 0 12px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      font-size: 15px;
+      color: var(--text-primary);
+    }
+
+    .menu-item svg {
+      color: #aeb5c4;
+      flex-shrink: 0;
+    }
+
+    .menu-divider {
+      height: 1px;
+      background: var(--border-hairline);
+      margin: 3px 8px;
+    }
+
+    /* ============================================================
+       Bottom Approval Panel - Variant A (Screen 5, no yellow border)
+       ============================================================ */
+    .approve-panel-a {
+      width: 100%;
+      min-width: 0;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+    }
+
+    .panel-a-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .amber-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--st-waiting);
+      box-shadow: 0 0 0 3px rgba(245, 176, 65, 0.18);
+      margin-top: 6px;
+      flex-shrink: 0;
+    }
+
+    .panel-a-desc {
+      margin: 0;
+      flex: 1;
+      min-width: 0;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text-primary);
+      word-break: break-word;
+    }
+
+    .cmd-scroll {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      margin: 0;
+      padding: 9px 12px;
+      border-radius: 11px;
+      background: var(--bg-code);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: #eef1f7;
+      overflow-x: auto;
+      overflow-y: hidden;
+      white-space: nowrap;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+    }
+
+    .approve-btn-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .btn-allow-once {
+      width: 100%;
+      min-height: 40px;
+      border-radius: 11px;
+      border: none;
+      background: #f2f4f8;
+      color: #111317;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 12px;
+      text-align: center;
+    }
+
+    .btn-allow-session {
+      width: 100%;
+      min-height: 40px;
+      border-radius: 11px;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.35;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 10px;
+      text-align: center;
+    }
+
+    .btn-reject-quiet {
+      width: 100%;
+      min-height: 36px;
+      border-radius: 11px;
+      border: none;
+      background: rgba(255, 255, 255, 0.028);
+      color: var(--text-muted);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px 12px;
+    }
+
+    /* ============================================================
+       Bottom Stop Confirmation Bar (Screen 7)
+       ============================================================ */
+    .sheet-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.5);
+      z-index: 18;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+
+    .stop-confirm-bar {
+      width: 100%;
+      background: #1c2028;
+      border-top: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 24px 24px 0 0;
+      padding: 18px 16px 30px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 -14px 40px rgba(0, 0, 0, 0.58);
+    }
+
+    .stop-confirm-text {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.55;
+      color: var(--text-primary);
+    }
+
+    .stop-confirm-actions {
+      display: flex;
+      gap: 9px;
+    }
+
+    .btn-stop-confirm {
+      flex: 1.15;
+      height: 40px;
+      border-radius: 11px;
+      border: none;
+      background: rgba(248, 113, 113, 0.18);
+      color: #fca5a5;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .btn-stop-cancel {
+      flex: 1;
+      height: 40px;
+      border-radius: 11px;
+      border: none;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+  <main class="showcase">
+    <header class="page-intro">
+      <h1>看板界面重做 · 第 2 版样子图</h1>
+      <p>深色、不密排、少边框。合并列表减重卡片（改法 B，钉住置顶所属项目）与底部无黄框批准面板（改法 A），共 8 块手机屏与 1 块电脑屏。</p>
+    </header>
+
+    <!-- ==========================================================
+         1. 对话页，AI 正在干活（对接助手）
+         ========================================================== -->
+    <section class="scene-block" aria-label="1. 对话页，AI 正在干活">
+      <div class="scene-caption">
+        <div class="scene-title-row">
+          <h2 class="scene-title">1. 对话页 · AI 正在干活</h2>
+          <span class="scene-dim">390 × 844</span>
+        </div>
+        <p class="scene-desc">对接助手正在干活，包含收起的「跑了 8 条命令」、底部「正在跑命令…」、「排队中」小卡与右侧停止键。</p>
+      </div>
+
+      <div class="phone-frame">
+        <div class="ios-status-bar" aria-hidden="true">
+          <span class="ios-time">9:41</span>
+          <div class="ios-island"></div>
+          <div class="ios-indicators">
+            <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.5" y="5" width="3" height="7" rx="1"/><rect x="9" y="2.5" width="3" height="9.5" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 7a5.4 5.4 0 0 1 7.6 0"/><circle cx="8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+            <svg width="25" height="12" viewBox="0 0 25 12" fill="none"><rect x="0.75" y="0.75" width="20.5" height="10.5" rx="2.8" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.2"/><rect x="2.5" y="2.5" width="16" height="7" rx="1.4" fill="currentColor"/><path d="M23 4v4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+
+        <header class="chat-header">
+          <div class="icon-btn" aria-label="打开对话列表">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+            <span class="icon-btn-dot" aria-hidden="true"></span>
+          </div>
+          <div class="header-meta">
+            <div class="header-name">对接助手</div>
+            <div class="header-sub">
+              <span>对接</span>
+              <span class="header-sub-sep">·</span>
+              <span>Claude Code</span>
+              <span class="header-sub-sep">·</span>
+              <span class="status-inline">
+                <span class="header-dot header-dot--working" aria-hidden="true"></span>
+                处理中
+              </span>
+            </div>
+          </div>
+          <div class="icon-btn" aria-label="更多操作">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="18.5" cy="12" r="1.75"/></svg>
+          </div>
+        </header>
+
+        <div class="chat-scroll">
+          <div class="chat-col">
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">状态词别再混旧叫法，全按新的一套来。</div>
+            </div>
+
+            <div class="msg-ai">
+              <p>已统一成六个：处理中、等你、待查看、完成、出错、未知。</p>
+            </div>
+
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">把手机端对话页底部的多余空白收掉，再把项目列表的字号层级拉开。</div>
+            </div>
+
+            <div class="msg-ai">
+              <p>好的，我先排查输入区底部的安全区边距叠加，顺便核对列表里项目名、AI 名和说明文字的字号和留白。</p>
+            </div>
+
+            <div class="tool-summary-row">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              <span class="tool-summary-label">跑了 8 条命令</span>
+              <svg class="tool-summary-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+            </div>
+
+            <div class="msg-ai">
+              <p>找到原因了：<span class="inline-code">composer.css</span> 外层和底部提示行重复算了一次安全区高度，加上顶部状态栏没有单独让开，导致主屏幕打开时上下都偏位。</p>
+              <p>我已经把底部空白收紧，现在正在跑手机宽度下的渲染核对。</p>
+            </div>
+
+            <div class="activity-line">
+              <span class="activity-pulse" aria-hidden="true"></span>
+              <span>正在跑命令…</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="queued-card">
+            <span class="queued-pill">排队中</span>
+            <span class="queued-text">顺便核对一下电脑端左栏常开时的正文宽度</span>
+            <span class="queued-close" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </span>
+          </div>
+
+          <div class="composer-pill">
+            <div class="composer-plus" aria-label="加图片、选技能">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </div>
+            <div class="composer-field">
+              <span class="composer-placeholder">给 对接助手 发话…</span>
+            </div>
+            <div class="composer-action composer-action--stop" aria-label="叫停">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="ios-home-bar" aria-hidden="true"><div class="ios-home-pill"></div></div>
+      </div>
+    </section>
+
+    <!-- ==========================================================
+         2. 同一页，输入框里打了字
+         ========================================================== -->
+    <section class="scene-block" aria-label="2. 同一页，输入框里打了字">
+      <div class="scene-caption">
+        <div class="scene-title-row">
+          <h2 class="scene-title">2. 同一页 · 输入框里打了字</h2>
+          <span class="scene-dim">390 × 844</span>
+        </div>
+        <p class="scene-desc">AI 仍在干活，但输入框里打了字后，右侧按钮从停止键切换成向上箭头的发送键。</p>
+      </div>
+
+      <div class="phone-frame">
+        <div class="ios-status-bar" aria-hidden="true">
+          <span class="ios-time">9:41</span>
+          <div class="ios-island"></div>
+          <div class="ios-indicators">
+            <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.5" y="5" width="3" height="7" rx="1"/><rect x="9" y="2.5" width="3" height="9.5" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 7a5.4 5.4 0 0 1 7.6 0"/><circle cx="8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+            <svg width="25" height="12" viewBox="0 0 25 12" fill="none"><rect x="0.75" y="0.75" width="20.5" height="10.5" rx="2.8" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.2"/><rect x="2.5" y="2.5" width="16" height="7" rx="1.4" fill="currentColor"/><path d="M23 4v4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+
+        <header class="chat-header">
+          <div class="icon-btn" aria-label="打开对话列表">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+            <span class="icon-btn-dot" aria-hidden="true"></span>
+          </div>
+          <div class="header-meta">
+            <div class="header-name">对接助手</div>
+            <div class="header-sub">
+              <span>对接</span>
+              <span class="header-sub-sep">·</span>
+              <span>Claude Code</span>
+              <span class="header-sub-sep">·</span>
+              <span class="status-inline">
+                <span class="header-dot header-dot--working" aria-hidden="true"></span>
+                处理中
+              </span>
+            </div>
+          </div>
+          <div class="icon-btn" aria-label="更多操作">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="18.5" cy="12" r="1.75"/></svg>
+          </div>
+        </header>
+
+        <div class="chat-scroll">
+          <div class="chat-col">
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">状态词别再混旧叫法，全按新的一套来。</div>
+            </div>
+
+            <div class="msg-ai">
+              <p>已统一成六个：处理中、等你、待查看、完成、出错、未知。</p>
+            </div>
+
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">把手机端对话页底部的多余空白收掉，再把项目列表的字号层级拉开。</div>
+            </div>
+
+            <div class="msg-ai">
+              <p>好的，我先排查输入区底部的安全区边距叠加，顺便核对列表里项目名、AI 名和说明文字的字号和留白。</p>
+            </div>
+
+            <div class="tool-summary-row">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              <span class="tool-summary-label">跑了 8 条命令</span>
+              <svg class="tool-summary-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+            </div>
+
+            <div class="msg-ai">
+              <p>找到原因了：<span class="inline-code">composer.css</span> 外层和底部提示行重复算了一次安全区高度，加上顶部状态栏没有单独让开，导致主屏幕打开时上下都偏位。</p>
+              <p>我已经把底部空白收紧，现在正在跑手机宽度下的渲染核对。</p>
+            </div>
+
+            <div class="activity-line">
+              <span class="activity-pulse" aria-hidden="true"></span>
+              <span>正在跑命令…</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="queued-card">
+            <span class="queued-pill">排队中</span>
+            <span class="queued-text">顺便核对一下电脑端左栏常开时的正文宽度</span>
+            <span class="queued-close" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </span>
+          </div>
+
+          <div class="composer-pill composer-pill--focused">
+            <div class="composer-plus" aria-label="加图片、选技能">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </div>
+            <div class="composer-field">
+              <span class="composer-typed">改完先截一张 390 宽的图给我看<span class="caret" aria-hidden="true"></span></span>
+            </div>
+            <div class="composer-action composer-action--send" aria-label="发送">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="6 11 12 5 18 11"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="ios-home-bar" aria-hidden="true"><div class="ios-home-pill"></div></div>
+      </div>
+    </section>
+
+    <!-- ==========================================================
+         3. 三条杠拉出的对话列表
+         ========================================================== -->
+    <section class="scene-block" aria-label="3. 三条杠拉出的对话列表">
+      <div class="scene-caption">
+        <div class="scene-title-row">
+          <h2 class="scene-title">3. 三条杠拉出的对话列表</h2>
+          <span class="scene-dim">390 × 844</span>
+        </div>
+        <p class="scene-desc">无描边浅底色项目卡，钉住对话使所属项目与该对话一并置顶并标小图钉，底部设设备、工单、CI、中/EN 一行入口。</p>
+      </div>
+
+      <div class="phone-frame">
+        <div class="ios-status-bar ios-status-bar--overlay" aria-hidden="true">
+          <span class="ios-time">9:41</span>
+          <div class="ios-island"></div>
+          <div class="ios-indicators">
+            <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.5" y="5" width="3" height="7" rx="1"/><rect x="9" y="2.5" width="3" height="9.5" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 7a5.4 5.4 0 0 1 7.6 0"/><circle cx="8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+            <svg width="25" height="12" viewBox="0 0 25 12" fill="none"><rect x="0.75" y="0.75" width="20.5" height="10.5" rx="2.8" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.2"/><rect x="2.5" y="2.5" width="16" height="7" rx="1.4" fill="currentColor"/><path d="M23 4v4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+
+        <!-- Underlying dimmed chat screen -->
+        <div class="bg-chat" aria-hidden="true">
+          <div class="chat-header">
+            <div class="icon-btn"></div>
+            <div class="header-meta">
+              <div class="header-name">对接助手</div>
+              <div class="header-sub">对接 · Claude Code · 处理中</div>
+            </div>
+            <div class="icon-btn">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="18.5" cy="12" r="1.75"/></svg>
+            </div>
+          </div>
+          <div class="chat-scroll">
+            <div class="chat-col">
+              <div class="msg-user-row"><div class="msg-user-bubble">状态词别再混旧叫法，全按新的一套来。</div></div>
+              <div class="msg-ai"><p>已统一成六个：处理中、等你、待查看、完成、出错、未知。</p></div>
+              <div class="msg-user-row"><div class="msg-user-bubble">把手机端对话页底部的多余空白收掉，再把项目列表的字号层级拉开。</div></div>
+              <div class="msg-ai"><p>好的，我先排查输入区底部的安全区边距叠加，顺便核对列表里项目名、AI 名和说明文字的字号和留白。</p></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Slide-out Left Drawer -->
+        <div class="drawer-backdrop">
+          <aside class="drawer-panel">
+            <div class="sidebar-top-bar">
+              <h3 class="sidebar-heading">对话</h3>
+              <span class="waiting-summary-badge">
+                <span class="waiting-summary-dot" aria-hidden="true"></span>
+                1 个等你
+              </span>
+            </div>
+
+            <div class="list-b">
+              <!-- 项目 1：orca-board（因含钉住对话整块排第一，项目名旁与钉住对话名旁均带小图钉） -->
+              <div class="soft-card">
+                <div class="soft-card-head">
+                  <span class="project-title-wrap">
+                    <h4 class="project-title">orca-board</h4>
+                    <svg class="pin-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="含钉住对话">
+                      <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+                    </svg>
+                  </span>
+                  <span class="soft-card-count">4 个 AI</span>
+                </div>
+
+                <div class="agent-row agent-row--selected">
+                  <span class="status-dot status-dot--working" title="处理中"></span>
+                  <div class="agent-body">
+                    <div class="agent-top-line">
+                      <span class="agent-name-wrap">
+                        <span class="agent-name">对接助手</span>
+                        <svg class="pin-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="已钉住">
+                          <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+                        </svg>
+                      </span>
+                      <span class="agent-time">2 分钟</span>
+                    </div>
+                    <div class="agent-desc">正在跑命令…</div>
+                  </div>
+                </div>
+
+                <div class="agent-row">
+                  <span class="status-dot status-dot--reply" title="待查看"></span>
+                  <div class="agent-body">
+                    <div class="agent-top-line">
+                      <span class="agent-name-wrap"><span class="agent-name">前端负责人</span></span>
+                      <span class="agent-time">5 分钟</span>
+                    </div>
+                    <div class="agent-desc">已整理界面改版方案</div>
+                  </div>
+                </div>
+
+                <div class="agent-row agent-row--child agent-row--waiting-tint">
+                  <span class="tree-branch" aria-hidden="true"></span>
+                  <span class="status-dot status-dot--waiting" title="等你"></span>
+                  <div class="agent-body">
+                    <div class="agent-top-line">
+                      <span class="agent-name-wrap"><span class="agent-name">样式工人</span></span>
+                      <span class="agent-time">刚刚</span>
+                    </div>
+                    <div class="agent-desc agent-desc--waiting">等你批准：运行 pnpm test</div>
+                  </div>
+                </div>
+
+                <div class="agent-row agent-row--child">
+                  <span class="tree-branch tree-branch--last" aria-hidden="true"></span>
+                  <span class="status-dot status-dot--done" title="完成"></span>
+                  <div class="agent-body">
+                    <div class="agent-top-line">
+                      <span class="agent-name-wrap"><span class="agent-name">审查助手</span></span>
+                      <span class="agent-time">14 分钟</span>
+                    </div>
+                    <div class="agent-desc">已核对消息排序逻辑</div>
+                  </div>
+                </div>
+
+                <div class="plain-terminals-row">
+                  <span class="plain-terminals-left">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                    普通终端 2 个
+                  </span>
+                  <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+                </div>
+              </div>
+
+              <!-- 项目 2：agent-skills -->
+              <div class="soft-card">
+                <div class="soft-card-head">
+                  <span class="project-title-wrap"><h4 class="project-title">agent-skills</h4></span>
+                  <span class="soft-card-count">2 个 AI</span>
+                </div>
+
+                <div class="agent-row">
+                  <span class="status-dot status-dot--error" title="出错"></span>
+                  <div class="agent-body">
+                    <div class="agent-top-line">
+                      <span class="agent-name-wrap"><span class="agent-name">技能整理</span></span>
+                      <span class="agent-time">26 分钟</span>
+                    </div>
+                    <div class="agent-desc agent-desc--error">同步脚本校验未通过</div>
+                  </div>
+                </div>
+
+                <div class="agent-row">
+                  <span class="status-dot status-dot--unknown" title="未知"></span>
+                  <div class="agent-body">
+                    <div class="agent-top-line">
+                      <span class="agent-name-wrap"><span class="agent-name">文档助手</span></span>
+                      <span class="agent-time">2 小时</span>
+                    </div>
+                    <div class="agent-desc">未收到状态上报</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 项目 3：website -->
+              <div class="soft-card">
+                <div class="soft-card-head">
+                  <span class="project-title-wrap"><h4 class="project-title">website</h4></span>
+                  <span class="soft-card-count">1 个 AI</span>
+                </div>
+
+                <div class="agent-row">
+                  <span class="status-dot status-dot--done" title="完成"></span>
+                  <div class="agent-body">
+                    <div class="agent-top-line">
+                      <span class="agent-name-wrap"><span class="agent-name">首页改版</span></span>
+                      <span class="agent-time">3 小时</span>
+                    </div>
+                    <div class="agent-desc">构建已通过</div>
+                  </div>
+                </div>
+
+                <div class="plain-terminals-row">
+                  <span class="plain-terminals-left">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                    普通终端 1 个
+                  </span>
+                  <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+                </div>
+              </div>
+            </div>
+
+            <!-- 最底下一行入口：设备、工单、CI、中/EN -->
+            <nav class="sidebar-bottom-entries" aria-label="看板底部入口">
+              <div class="sidebar-entry">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/></svg>
+                <span>设备</span>
+              </div>
+              <div class="sidebar-entry">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="12" y2="16"/></svg>
+                <span>工单</span>
+              </div>
+              <div class="sidebar-entry">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="8.5 12.5 11 15 15.5 9.5"/></svg>
+                <span>CI</span>
+              </div>
+              <div class="sidebar-entry">
+                <span>中/EN</span>
+              </div>
+            </nav>
+          </aside>
+        </div>
+
+        <div class="ios-home-bar ios-home-bar--overlay" aria-hidden="true"><div class="ios-home-pill"></div></div>
+      </div>
+    </section>
+
+    <!-- ==========================================================
+         4. 「⋯」菜单打开
+         ========================================================== -->
+    <section class="scene-block" aria-label="4. 右上更多菜单打开">
+      <div class="scene-caption">
+        <div class="scene-title-row">
+          <h2 class="scene-title">4. 「⋯」菜单打开</h2>
+          <span class="scene-dim">390 × 844</span>
+        </div>
+        <p class="scene-desc">点开页头右上「⋯」，弹出终端画面、之前的对话、钉住、改名四项操作。</p>
+      </div>
+
+      <div class="phone-frame">
+        <div class="ios-status-bar" aria-hidden="true">
+          <span class="ios-time">9:41</span>
+          <div class="ios-island"></div>
+          <div class="ios-indicators">
+            <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.5" y="5" width="3" height="7" rx="1"/><rect x="9" y="2.5" width="3" height="9.5" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 7a5.4 5.4 0 0 1 7.6 0"/><circle cx="8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+            <svg width="25" height="12" viewBox="0 0 25 12" fill="none"><rect x="0.75" y="0.75" width="20.5" height="10.5" rx="2.8" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.2"/><rect x="2.5" y="2.5" width="16" height="7" rx="1.4" fill="currentColor"/><path d="M23 4v4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+
+        <header class="chat-header" style="position:relative;z-index:16;">
+          <div class="icon-btn" aria-label="打开对话列表">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+            <span class="icon-btn-dot" aria-hidden="true"></span>
+          </div>
+          <div class="header-meta">
+            <div class="header-name">对接助手</div>
+            <div class="header-sub">
+              <span>对接</span>
+              <span class="header-sub-sep">·</span>
+              <span>Claude Code</span>
+              <span class="header-sub-sep">·</span>
+              <span class="status-inline">
+                <span class="header-dot header-dot--working" aria-hidden="true"></span>
+                处理中
+              </span>
+            </div>
+          </div>
+          <div class="icon-btn icon-btn--active" aria-label="更多操作">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="18.5" cy="12" r="1.75"/></svg>
+          </div>
+        </header>
+
+        <div class="chat-scroll">
+          <div class="chat-col">
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">状态词别再混旧叫法，全按新的一套来。</div>
+            </div>
+            <div class="msg-ai"><p>已统一成六个：处理中、等你、待查看、完成、出错、未知。</p></div>
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">把手机端对话页底部的多余空白收掉，再把项目列表的字号层级拉开。</div>
+            </div>
+            <div class="msg-ai"><p>好的，我先排查输入区底部的安全区边距叠加，顺便核对列表里项目名、AI 名和说明文字的字号和留白。</p></div>
+            <div class="tool-summary-row">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              <span class="tool-summary-label">跑了 8 条命令</span>
+              <svg class="tool-summary-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+            </div>
+            <div class="msg-ai">
+              <p>找到原因了：<span class="inline-code">composer.css</span> 外层和底部提示行重复算了一次安全区高度，加上顶部状态栏没有单独让开，导致主屏幕打开时上下都偏位。</p>
+              <p>我已经把底部空白收紧，现在正在跑手机宽度下的渲染核对。</p>
+            </div>
+            <div class="activity-line">
+              <span class="activity-pulse" aria-hidden="true"></span>
+              <span>正在跑命令…</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="queued-card">
+            <span class="queued-pill">排队中</span>
+            <span class="queued-text">顺便核对一下电脑端左栏常开时的正文宽度</span>
+            <span class="queued-close" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </span>
+          </div>
+          <div class="composer-pill">
+            <div class="composer-plus"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div>
+            <div class="composer-field"><span class="composer-placeholder">给 对接助手 发话…</span></div>
+            <div class="composer-action composer-action--stop"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/></svg></div>
+          </div>
+        </div>
+
+        <div class="ios-home-bar" aria-hidden="true"><div class="ios-home-pill"></div></div>
+
+        <!-- Menu Popover -->
+        <div class="menu-overlay">
+          <div class="menu-popover" role="menu">
+            <div class="menu-item">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><polyline points="6 10 10 13 6 16"/><line x1="12" y1="16" x2="17" y2="16"/></svg>
+              <span>终端画面</span>
+            </div>
+            <div class="menu-item">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+              <span>之前的对话</span>
+            </div>
+            <div class="menu-divider"></div>
+            <div class="menu-item">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+              <span>钉住</span>
+            </div>
+            <div class="menu-item">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              <span>改名</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==========================================================
+         5. AI 在等你批准（样式工人，运行 pnpm test）
+         ========================================================== -->
+    <section class="scene-block" aria-label="5. AI 在等你批准">
+      <div class="scene-caption">
+        <div class="scene-title-row">
+          <h2 class="scene-title">5. AI 在等你批准</h2>
+          <span class="scene-dim">390 × 844</span>
+        </div>
+        <p class="scene-desc">对话里不放卡片，输入框位置整块换成无黄框批准面板，含一句说明、等宽命令及单次允许、会话内允许、拒绝三个按钮。</p>
+      </div>
+
+      <div class="phone-frame">
+        <div class="ios-status-bar" aria-hidden="true">
+          <span class="ios-time">9:41</span>
+          <div class="ios-island"></div>
+          <div class="ios-indicators">
+            <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.5" y="5" width="3" height="7" rx="1"/><rect x="9" y="2.5" width="3" height="9.5" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 7a5.4 5.4 0 0 1 7.6 0"/><circle cx="8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+            <svg width="25" height="12" viewBox="0 0 25 12" fill="none"><rect x="0.75" y="0.75" width="20.5" height="10.5" rx="2.8" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.2"/><rect x="2.5" y="2.5" width="16" height="7" rx="1.4" fill="currentColor"/><path d="M23 4v4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+
+        <header class="chat-header">
+          <div class="icon-btn" aria-label="打开对话列表">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+          </div>
+          <div class="header-meta">
+            <div class="header-name">样式工人</div>
+            <div class="header-sub">
+              <span>工人</span>
+              <span class="header-sub-sep">·</span>
+              <span>Claude Code</span>
+              <span class="header-sub-sep">·</span>
+              <span class="status-inline status-inline--waiting">
+                <span class="header-dot header-dot--waiting" aria-hidden="true"></span>
+                等你
+              </span>
+            </div>
+          </div>
+          <div class="icon-btn" aria-label="更多操作">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="18.5" cy="12" r="1.75"/></svg>
+          </div>
+        </header>
+
+        <div class="chat-scroll">
+          <div class="chat-col">
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">把卡片字号和输入栏边距调完后，跑一遍测试确认没破。</div>
+            </div>
+
+            <div class="msg-ai">
+              <p>已经改好项目卡片的三级字号和底部输入栏的安全区边距，接下来准备跑测试套件验证布局和交互。</p>
+            </div>
+
+            <div class="tool-summary-row">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span class="tool-summary-label">修改了 3 个文件</span>
+              <svg class="tool-summary-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="approve-panel-a" role="region" aria-label="待批准操作">
+            <div class="panel-a-head">
+              <span class="amber-dot" aria-hidden="true"></span>
+              <p class="panel-a-desc">准备在 <span class="inline-code">orca-board</span> 目录运行测试套件，确认样式调整没有影响已有用例。</p>
+            </div>
+            <pre class="cmd-scroll">pnpm test</pre>
+            <div class="approve-btn-stack">
+              <div class="btn-allow-once">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                允许这一次
+              </div>
+              <div class="btn-allow-session">允许并应用：以后这条命令都允许（仅本次会话）</div>
+              <div class="btn-reject-quiet">拒绝</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ios-home-bar" aria-hidden="true"><div class="ios-home-pill"></div></div>
+      </div>
+    </section>
+
+    <!-- ==========================================================
+         6. 点了「拒绝」以后
+         ========================================================== -->
+    <section class="scene-block" aria-label="6. 点了拒绝以后">
+      <div class="scene-caption">
+        <div class="scene-title-row">
+          <h2 class="scene-title">6. 点了「拒绝」以后</h2>
+          <span class="scene-dim">390 × 844</span>
+        </div>
+        <p class="scene-desc">批准面板收起，对话里留一行灰字「已拒绝：pnpm test」，底部输入框立即放开并提示「告诉它该怎么做…」。</p>
+      </div>
+
+      <div class="phone-frame">
+        <div class="ios-status-bar" aria-hidden="true">
+          <span class="ios-time">9:41</span>
+          <div class="ios-island"></div>
+          <div class="ios-indicators">
+            <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.5" y="5" width="3" height="7" rx="1"/><rect x="9" y="2.5" width="3" height="9.5" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 7a5.4 5.4 0 0 1 7.6 0"/><circle cx="8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+            <svg width="25" height="12" viewBox="0 0 25 12" fill="none"><rect x="0.75" y="0.75" width="20.5" height="10.5" rx="2.8" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.2"/><rect x="2.5" y="2.5" width="16" height="7" rx="1.4" fill="currentColor"/><path d="M23 4v4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+
+        <header class="chat-header">
+          <div class="icon-btn" aria-label="打开对话列表">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+          </div>
+          <div class="header-meta">
+            <div class="header-name">样式工人</div>
+            <div class="header-sub">
+              <span>工人</span>
+              <span class="header-sub-sep">·</span>
+              <span>Claude Code</span>
+              <span class="header-sub-sep">·</span>
+              <span class="status-inline">
+                <span class="header-dot header-dot--done" aria-hidden="true"></span>
+                完成
+              </span>
+            </div>
+          </div>
+          <div class="icon-btn" aria-label="更多操作">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="18.5" cy="12" r="1.75"/></svg>
+          </div>
+        </header>
+
+        <div class="chat-scroll">
+          <div class="chat-col">
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">把卡片字号和输入栏边距调完后，跑一遍测试确认没破。</div>
+            </div>
+
+            <div class="msg-ai">
+              <p>已经改好项目卡片的三级字号和底部输入栏的安全区边距，接下来准备跑测试套件验证布局和交互。</p>
+            </div>
+
+            <div class="tool-summary-row">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span class="tool-summary-label">修改了 3 个文件</span>
+              <svg class="tool-summary-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+            </div>
+
+            <div class="decision-record">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              <span class="decision-record-text">已拒绝：<span class="decision-record-cmd">pnpm test</span></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="composer-pill composer-pill--focused">
+            <div class="composer-plus" aria-label="加图片、选技能">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </div>
+            <div class="composer-field">
+              <span class="composer-placeholder">告诉它该怎么做…</span>
+            </div>
+            <div class="composer-action composer-action--disabled" aria-label="发送">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="6 11 12 5 18 11"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="ios-home-bar" aria-hidden="true"><div class="ios-home-pill"></div></div>
+      </div>
+    </section>
+
+    <!-- ==========================================================
+         7. 点了停止键
+         ========================================================== -->
+    <section class="scene-block" aria-label="7. 点了停止键">
+      <div class="scene-caption">
+        <div class="scene-title-row">
+          <h2 class="scene-title">7. 点了停止键</h2>
+          <span class="scene-dim">390 × 844</span>
+        </div>
+        <p class="scene-desc">点击右侧停止键后，底部弹出叫停确认条，说明只会发送停止按键而不会杀掉进程。</p>
+      </div>
+
+      <div class="phone-frame">
+        <div class="ios-status-bar" aria-hidden="true">
+          <span class="ios-time">9:41</span>
+          <div class="ios-island"></div>
+          <div class="ios-indicators">
+            <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.5" y="5" width="3" height="7" rx="1"/><rect x="9" y="2.5" width="3" height="9.5" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 7a5.4 5.4 0 0 1 7.6 0"/><circle cx="8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+            <svg width="25" height="12" viewBox="0 0 25 12" fill="none"><rect x="0.75" y="0.75" width="20.5" height="10.5" rx="2.8" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.2"/><rect x="2.5" y="2.5" width="16" height="7" rx="1.4" fill="currentColor"/><path d="M23 4v4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+
+        <header class="chat-header">
+          <div class="icon-btn" aria-label="打开对话列表">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+          </div>
+          <div class="header-meta">
+            <div class="header-name">样式工人</div>
+            <div class="header-sub">
+              <span>工人</span>
+              <span class="header-sub-sep">·</span>
+              <span>Claude Code</span>
+              <span class="header-sub-sep">·</span>
+              <span class="status-inline">
+                <span class="header-dot header-dot--working" aria-hidden="true"></span>
+                处理中
+              </span>
+            </div>
+          </div>
+          <div class="icon-btn" aria-label="更多操作">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="18.5" cy="12" r="1.75"/></svg>
+          </div>
+        </header>
+
+        <div class="chat-scroll">
+          <div class="chat-col">
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">把卡片字号和输入栏边距调完后，跑一遍测试确认没破。</div>
+            </div>
+
+            <div class="msg-ai">
+              <p>已经改好项目卡片的三级字号和底部输入栏的安全区边距，接下来准备跑测试套件验证布局和交互。</p>
+            </div>
+
+            <div class="tool-summary-row">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span class="tool-summary-label">修改了 3 个文件</span>
+              <svg class="tool-summary-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+            </div>
+
+            <div class="decision-record">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <span class="decision-record-text">已批准：<span class="decision-record-cmd">pnpm test</span></span>
+            </div>
+
+            <div class="activity-line">
+              <span class="activity-pulse" aria-hidden="true"></span>
+              <span>正在跑命令…</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="composer-pill">
+            <div class="composer-plus"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div>
+            <div class="composer-field"><span class="composer-placeholder">给 样式工人 发话…</span></div>
+            <div class="composer-action composer-action--stop"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/></svg></div>
+          </div>
+        </div>
+
+        <!-- Bottom Stop Confirmation Bar -->
+        <div class="sheet-backdrop">
+          <div class="stop-confirm-bar" role="alertdialog" aria-label="叫停确认">
+            <p class="stop-confirm-text">确认叫停 样式工人？这会发送停止按键，不会杀掉进程。</p>
+            <div class="stop-confirm-actions">
+              <div class="btn-stop-confirm">确认叫停</div>
+              <div class="btn-stop-cancel">取消</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ios-home-bar ios-home-bar--overlay" aria-hidden="true"><div class="ios-home-pill"></div></div>
+      </div>
+    </section>
+
+    <!-- ==========================================================
+         8. 「跑了 8 条命令」点开以后
+         ========================================================== -->
+    <section class="scene-block" aria-label="8. 跑了 8 条命令点开以后">
+      <div class="scene-caption">
+        <div class="scene-title-row">
+          <h2 class="scene-title">8. 「跑了 8 条命令」点开以后</h2>
+          <span class="scene-dim">390 × 844</span>
+        </div>
+        <p class="scene-desc">展开后每条命令占一行，列出完成或失败小标记、命令名与简短参数，失败项醒目区分，再点顶栏可收起。</p>
+      </div>
+
+      <div class="phone-frame">
+        <div class="ios-status-bar" aria-hidden="true">
+          <span class="ios-time">9:41</span>
+          <div class="ios-island"></div>
+          <div class="ios-indicators">
+            <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.5" y="5" width="3" height="7" rx="1"/><rect x="9" y="2.5" width="3" height="9.5" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.2a9.2 9.2 0 0 1 13 0"/><path d="M4.2 7a5.4 5.4 0 0 1 7.6 0"/><circle cx="8" cy="10.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+            <svg width="25" height="12" viewBox="0 0 25 12" fill="none"><rect x="0.75" y="0.75" width="20.5" height="10.5" rx="2.8" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.2"/><rect x="2.5" y="2.5" width="16" height="7" rx="1.4" fill="currentColor"/><path d="M23 4v4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+
+        <header class="chat-header">
+          <div class="icon-btn" aria-label="打开对话列表">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+            <span class="icon-btn-dot" aria-hidden="true"></span>
+          </div>
+          <div class="header-meta">
+            <div class="header-name">对接助手</div>
+            <div class="header-sub">
+              <span>对接</span>
+              <span class="header-sub-sep">·</span>
+              <span>Claude Code</span>
+              <span class="header-sub-sep">·</span>
+              <span class="status-inline">
+                <span class="header-dot header-dot--working" aria-hidden="true"></span>
+                处理中
+              </span>
+            </div>
+          </div>
+          <div class="icon-btn" aria-label="更多操作">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="18.5" cy="12" r="1.75"/></svg>
+          </div>
+        </header>
+
+        <div class="chat-scroll">
+          <div class="chat-col chat-col--tight">
+            <div class="msg-user-row">
+              <div class="msg-user-bubble">把手机端对话页底部的多余空白收掉，再把项目列表的字号层级拉开。</div>
+            </div>
+
+            <div class="msg-ai">
+              <p>好的，我先排查输入区底部的安全区边距叠加，顺便核对列表里项目名、AI 名和说明文字的字号和留白。</p>
+            </div>
+
+            <!-- Expanded 8 commands list -->
+            <div class="tool-expanded" role="region" aria-label="跑了 8 条命令明细">
+              <div class="tool-expanded-head">
+                <span class="tool-expanded-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                  跑了 8 条命令
+                </span>
+                <span class="tool-collapse-hint">
+                  收起
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+                </span>
+              </div>
+
+              <div class="cmd-list">
+                <div class="cmd-item">
+                  <span class="cmd-mark cmd-mark--ok" title="完成"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                  <span class="cmd-name">rg</span>
+                  <span class="cmd-args">"safe-area-inset" src/styles/</span>
+                </div>
+                <div class="cmd-item">
+                  <span class="cmd-mark cmd-mark--ok" title="完成"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                  <span class="cmd-name">sed</span>
+                  <span class="cmd-args">-n '1,80p' src/styles/composer.css</span>
+                </div>
+                <div class="cmd-item">
+                  <span class="cmd-mark cmd-mark--ok" title="完成"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                  <span class="cmd-name">sed</span>
+                  <span class="cmd-args">-n '1,95p' src/styles/project-list.css</span>
+                </div>
+                <div class="cmd-item cmd-item--failed">
+                  <span class="cmd-mark cmd-mark--fail" title="失败"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></span>
+                  <span class="cmd-name">pnpm</span>
+                  <span class="cmd-args">test:layout --width 390</span>
+                  <span class="cmd-status-note">失败</span>
+                </div>
+                <div class="cmd-item">
+                  <span class="cmd-mark cmd-mark--ok" title="完成"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                  <span class="cmd-name">node</span>
+                  <span class="cmd-args">scripts/fix-safe-area.mjs</span>
+                </div>
+                <div class="cmd-item">
+                  <span class="cmd-mark cmd-mark--ok" title="完成"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                  <span class="cmd-name">pnpm</span>
+                  <span class="cmd-args">test:layout --width 390</span>
+                </div>
+                <div class="cmd-item">
+                  <span class="cmd-mark cmd-mark--ok" title="完成"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                  <span class="cmd-name">pnpm</span>
+                  <span class="cmd-args">typecheck</span>
+                </div>
+                <div class="cmd-item">
+                  <span class="cmd-mark cmd-mark--ok" title="完成"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                  <span class="cmd-name">pnpm</span>
+                  <span class="cmd-args">lint --quiet</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="msg-ai">
+              <p>找到原因了：<span class="inline-code">composer.css</span> 外层和底部提示行重复算了一次安全区高度，我已经把底部空白收紧，现在正在跑手机宽度下的渲染核对。</p>
+            </div>
+
+            <div class="activity-line">
+              <span class="activity-pulse" aria-hidden="true"></span>
+              <span>正在跑命令…</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-dock">
+          <div class="queued-card">
+            <span class="queued-pill">排队中</span>
+            <span class="queued-text">顺便核对一下电脑端左栏常开时的正文宽度</span>
+            <span class="queued-close" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </span>
+          </div>
+
+          <div class="composer-pill">
+            <div class="composer-plus" aria-label="加图片、选技能">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </div>
+            <div class="composer-field">
+              <span class="composer-placeholder">给 对接助手 发话…</span>
+            </div>
+            <div class="composer-action composer-action--stop" aria-label="叫停">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="ios-home-bar" aria-hidden="true"><div class="ios-home-pill"></div></div>
+      </div>
+    </section>
+
+    <!-- ==========================================================
+         9. 电脑屏（1280 × 800）
+         ========================================================== -->
+    <section class="scene-block" aria-label="9. 电脑屏，左栏常开加右侧对话页">
+      <div class="scene-caption scene-caption--desktop">
+        <div class="scene-title-row">
+          <h2 class="scene-title">9. 电脑屏 · 左栏常开 + 右侧对话页</h2>
+          <span class="scene-dim">1280 × 800</span>
+        </div>
+        <p class="scene-desc">左栏对话列表按改法 B 常驻打开，右侧展示第 1 块的对接助手对话页，正文与输入栏最宽 760px 居中。</p>
+      </div>
+
+      <div class="desktop-outer">
+        <div class="desktop-scale-box" id="desktopScaleBox">
+          <div class="desktop-canvas" id="desktopCanvas">
+            <!-- Persistent Left Sidebar -->
+            <aside class="desktop-sidebar">
+              <div class="sidebar-top-bar sidebar-top-bar--desktop">
+                <h3 class="sidebar-heading">对话</h3>
+                <span class="waiting-summary-badge">
+                  <span class="waiting-summary-dot" aria-hidden="true"></span>
+                  1 个等你
+                </span>
+              </div>
+
+              <div class="list-b">
+                <!-- 项目 1：orca-board（钉住置顶） -->
+                <div class="soft-card">
+                  <div class="soft-card-head">
+                    <span class="project-title-wrap">
+                      <h4 class="project-title">orca-board</h4>
+                      <svg class="pin-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="含钉住对话">
+                        <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+                      </svg>
+                    </span>
+                    <span class="soft-card-count">4 个 AI</span>
+                  </div>
+
+                  <div class="agent-row agent-row--selected">
+                    <span class="status-dot status-dot--working" title="处理中"></span>
+                    <div class="agent-body">
+                      <div class="agent-top-line">
+                        <span class="agent-name-wrap">
+                          <span class="agent-name">对接助手</span>
+                          <svg class="pin-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="已钉住">
+                            <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+                          </svg>
+                        </span>
+                        <span class="agent-time">2 分钟</span>
+                      </div>
+                      <div class="agent-desc">正在跑命令…</div>
+                    </div>
+                  </div>
+
+                  <div class="agent-row">
+                    <span class="status-dot status-dot--reply" title="待查看"></span>
+                    <div class="agent-body">
+                      <div class="agent-top-line">
+                        <span class="agent-name-wrap"><span class="agent-name">前端负责人</span></span>
+                        <span class="agent-time">5 分钟</span>
+                      </div>
+                      <div class="agent-desc">已整理界面改版方案</div>
+                    </div>
+                  </div>
+
+                  <div class="agent-row agent-row--child agent-row--waiting-tint">
+                    <span class="tree-branch" aria-hidden="true"></span>
+                    <span class="status-dot status-dot--waiting" title="等你"></span>
+                    <div class="agent-body">
+                      <div class="agent-top-line">
+                        <span class="agent-name-wrap"><span class="agent-name">样式工人</span></span>
+                        <span class="agent-time">刚刚</span>
+                      </div>
+                      <div class="agent-desc agent-desc--waiting">等你批准：运行 pnpm test</div>
+                    </div>
+                  </div>
+
+                  <div class="agent-row agent-row--child">
+                    <span class="tree-branch tree-branch--last" aria-hidden="true"></span>
+                    <span class="status-dot status-dot--done" title="完成"></span>
+                    <div class="agent-body">
+                      <div class="agent-top-line">
+                        <span class="agent-name-wrap"><span class="agent-name">审查助手</span></span>
+                        <span class="agent-time">14 分钟</span>
+                      </div>
+                      <div class="agent-desc">已核对消息排序逻辑</div>
+                    </div>
+                  </div>
+
+                  <div class="plain-terminals-row">
+                    <span class="plain-terminals-left">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                      普通终端 2 个
+                    </span>
+                    <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+                  </div>
+                </div>
+
+                <!-- 项目 2：agent-skills -->
+                <div class="soft-card">
+                  <div class="soft-card-head">
+                    <span class="project-title-wrap"><h4 class="project-title">agent-skills</h4></span>
+                    <span class="soft-card-count">2 个 AI</span>
+                  </div>
+
+                  <div class="agent-row">
+                    <span class="status-dot status-dot--error" title="出错"></span>
+                    <div class="agent-body">
+                      <div class="agent-top-line">
+                        <span class="agent-name-wrap"><span class="agent-name">技能整理</span></span>
+                        <span class="agent-time">26 分钟</span>
+                      </div>
+                      <div class="agent-desc agent-desc--error">同步脚本校验未通过</div>
+                    </div>
+                  </div>
+
+                  <div class="agent-row">
+                    <span class="status-dot status-dot--unknown" title="未知"></span>
+                    <div class="agent-body">
+                      <div class="agent-top-line">
+                        <span class="agent-name-wrap"><span class="agent-name">文档助手</span></span>
+                        <span class="agent-time">2 小时</span>
+                      </div>
+                      <div class="agent-desc">未收到状态上报</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 项目 3：website -->
+                <div class="soft-card">
+                  <div class="soft-card-head">
+                    <span class="project-title-wrap"><h4 class="project-title">website</h4></span>
+                    <span class="soft-card-count">1 个 AI</span>
+                  </div>
+
+                  <div class="agent-row">
+                    <span class="status-dot status-dot--done" title="完成"></span>
+                    <div class="agent-body">
+                      <div class="agent-top-line">
+                        <span class="agent-name-wrap"><span class="agent-name">首页改版</span></span>
+                        <span class="agent-time">3 小时</span>
+                      </div>
+                      <div class="agent-desc">构建已通过</div>
+                    </div>
+                  </div>
+
+                  <div class="plain-terminals-row">
+                    <span class="plain-terminals-left">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                      普通终端 1 个
+                    </span>
+                    <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 最底下一行入口：设备、工单、CI、中/EN -->
+              <nav class="sidebar-bottom-entries sidebar-bottom-entries--desktop" aria-label="看板底部入口">
+                <div class="sidebar-entry">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/></svg>
+                  <span>设备</span>
+                </div>
+                <div class="sidebar-entry">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="12" y2="16"/></svg>
+                  <span>工单</span>
+                </div>
+                <div class="sidebar-entry">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="8.5 12.5 11 15 15.5 9.5"/></svg>
+                  <span>CI</span>
+                </div>
+                <div class="sidebar-entry">
+                  <span>中/EN</span>
+                </div>
+              </nav>
+            </aside>
+
+            <!-- Right Main Chat Area (Screen 1 content, 760px centered column) -->
+            <div class="desktop-main">
+              <header class="chat-header chat-header--desktop">
+                <div class="header-meta header-meta--left">
+                  <div class="header-name">对接助手</div>
+                  <div class="header-sub">
+                    <span>对接</span>
+                    <span class="header-sub-sep">·</span>
+                    <span>Claude Code</span>
+                    <span class="header-sub-sep">·</span>
+                    <span class="status-inline">
+                      <span class="header-dot header-dot--working" aria-hidden="true"></span>
+                      处理中
+                    </span>
+                  </div>
+                </div>
+                <div class="icon-btn" aria-label="更多操作">
+                  <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="18.5" cy="12" r="1.75"/></svg>
+                </div>
+              </header>
+
+              <div class="chat-scroll chat-scroll--desktop">
+                <div class="chat-col chat-col--desktop">
+                  <div class="msg-user-row">
+                    <div class="msg-user-bubble">状态词别再混旧叫法，全按新的一套来。</div>
+                  </div>
+
+                  <div class="msg-ai">
+                    <p>已统一成六个：处理中、等你、待查看、完成、出错、未知。</p>
+                  </div>
+
+                  <div class="msg-user-row">
+                    <div class="msg-user-bubble">把手机端对话页底部的多余空白收掉，再把项目列表的字号层级拉开。</div>
+                  </div>
+
+                  <div class="msg-ai">
+                    <p>好的，我先排查输入区底部的安全区边距叠加，顺便核对列表里项目名、AI 名和说明文字的字号和留白。</p>
+                  </div>
+
+                  <div class="tool-summary-row">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                    <span class="tool-summary-label">跑了 8 条命令</span>
+                    <svg class="tool-summary-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+                  </div>
+
+                  <div class="msg-ai">
+                    <p>找到原因了：<span class="inline-code">composer.css</span> 外层和底部提示行重复算了一次安全区高度，加上顶部状态栏没有单独让开，导致主屏幕打开时上下都偏位。</p>
+                    <p>我已经把底部空白收紧，现在正在跑手机宽度下的渲染核对。</p>
+                  </div>
+
+                  <div class="activity-line">
+                    <span class="activity-pulse" aria-hidden="true"></span>
+                    <span>正在跑命令…</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="composer-dock composer-dock--desktop">
+                <div class="composer-dock-inner composer-dock-inner--desktop">
+                  <div class="queued-card">
+                    <span class="queued-pill">排队中</span>
+                    <span class="queued-text">顺便核对一下电脑端左栏常开时的正文宽度</span>
+                    <span class="queued-close" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                    </span>
+                  </div>
+
+                  <div class="composer-pill">
+                    <div class="composer-plus" aria-label="加图片、选技能">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                    </div>
+                    <div class="composer-field">
+                      <span class="composer-placeholder">给 对接助手 发话…</span>
+                    </div>
+                    <div class="composer-action composer-action--stop" aria-label="叫停">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/></svg>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function fitDesktopPreview() {
+      var box = document.getElementById("desktopScaleBox");
+      var canvas = document.getElementById("desktopCanvas");
+      if (!box || !canvas) return;
+      function update() {
+        var avail = box.clientWidth;
+        if (!avail) return;
+        var scale = avail / 1280;
+        canvas.style.transform = "scale(" + scale + ")";
+        box.style.height = Math.round(800 * scale) + "px";
+      }
+      update();
+      window.addEventListener("resize", update);
+      if (typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(update).observe(box);
+      }
+    })();
+  </script>
+</body>
+</html>
