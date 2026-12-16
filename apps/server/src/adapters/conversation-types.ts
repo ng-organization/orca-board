@@ -120,17 +120,27 @@ export type ParsedLineEffect =
   | {
       readonly kind: "queue_enqueue";
       readonly id: ConversationBlockId;
+      readonly isHuman: true;
       readonly text: string;
       readonly rawOwnerText: string;
       readonly timestamp: string | null;
     }
   | {
+      readonly kind: "queue_enqueue";
+      readonly id: ConversationBlockId;
+      readonly isHuman: false;
+      readonly rawMatchText: string;
+      readonly timestamp: string | null;
+    }
+  | {
       readonly kind: "queue_remove";
-      readonly rawOwnerText?: string;
+      readonly rawMatchText?: string;
+      readonly isHumanMatch?: boolean;
     }
   | {
       readonly kind: "queue_dequeue";
-      readonly rawOwnerText?: string;
+      readonly rawMatchText?: string;
+      readonly isHumanMatch?: boolean;
     }
   | { readonly kind: "queue_clear" }
   | { readonly kind: "title"; readonly title: string }

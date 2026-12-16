@@ -10,7 +10,11 @@ import {
   type OutputRefId,
 } from "@orca-board/contract";
 import type { ParseLineContext } from "./conversation-types.ts";
-import { sanitizeFilePath, scrubHomePaths } from "./path-scrubber.ts";
+import {
+  sanitizeFilePath,
+  scrubHomePaths,
+  truncateUtf16Safe,
+} from "./path-scrubber.ts";
 
 export function makeBlockId(
   prefix: string,
@@ -32,7 +36,7 @@ export function sanitizeRecordTypeToken(
   const singleLine = scrubHomePaths(raw, homeDir)
     .replace(/[\r\n\t]+/gu, " ")
     .trim();
-  return singleLine.length > 0 ? singleLine.slice(0, 80) : "<empty>";
+  return singleLine.length > 0 ? truncateUtf16Safe(singleLine, 80) : "<empty>";
 }
 
 export function normalizeIsoTimestamp(raw: unknown): string | null {
@@ -74,7 +78,7 @@ function truncateTextField(params: {
   const exceeds = scrubbed.length > params.maxChars;
   if (params.forceTruncatedOutputId !== undefined && params.forceTruncatedOutputId !== null) {
     return {
-      preview: exceeds ? scrubbed.slice(0, params.maxChars) : scrubbed,
+      preview: exceeds ? truncateUtf16Safe(scrubbed, params.maxChars) : scrubbed,
       truncated: true,
       totalBytes,
       outputId: params.forceTruncatedOutputId,
@@ -94,7 +98,7 @@ function truncateTextField(params: {
     content: scrubbed,
   });
   return {
-    preview: scrubbed.slice(0, params.maxChars),
+    preview: truncateUtf16Safe(scrubbed, params.maxChars),
     truncated: true,
     totalBytes,
     outputId,
@@ -244,8 +248,8 @@ export function extractFileEditDiff(
     : null;
   return {
     path: safePath,
-    before: before.slice(0, CONVERSATION_DIFF_SIDE_MAX_CHARS),
-    after: after.slice(0, CONVERSATION_DIFF_SIDE_MAX_CHARS),
+    before: truncateUtf16Safe(before, CONVERSATION_DIFF_SIDE_MAX_CHARS),
+    after: truncateUtf16Safe(after, CONVERSATION_DIFF_SIDE_MAX_CHARS),
     truncated,
     outputId,
   };
@@ -277,5 +281,5 @@ export function extractToolSummary(
   if (singleLine.length === 0) {
     return null;
   }
-  return singleLine.slice(0, 500);
+  return truncateUtf16Safe(singleLine, 500);
 }

@@ -212,6 +212,26 @@ export type QueuedConversationMessage = z.infer<
   typeof QueuedConversationMessageSchema
 >;
 
+export function validateQueuedMessagesUnique(
+  queuedMessages: readonly QueuedConversationMessage[] | undefined,
+  ctx: z.RefinementCtx,
+): void {
+  if (queuedMessages === undefined) return;
+  const seenIds = new Set<string>();
+  for (let i = 0; i < queuedMessages.length; i += 1) {
+    const item = queuedMessages[i];
+    if (item === undefined) continue;
+    if (seenIds.has(item.id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["queuedMessages", i, "id"],
+        message: "duplicate queued message id",
+      });
+    }
+    seenIds.add(item.id);
+  }
+}
+
 /**
  * Whitelisted normalized conversation block (ADR 0015). Strict object schemas
  * guarantee that raw provider records, env vars, account metadata, and system

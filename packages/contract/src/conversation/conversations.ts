@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   ConversationBlockSchema,
   QueuedConversationMessageSchema,
+  validateQueuedMessagesUnique,
 } from "./conversation-blocks.ts";
 import {
   AgentIdSchema,
@@ -140,25 +141,6 @@ function validateConversationPageBlocks(
   }
 }
 
-function validateQueuedMessagesUnique(
-  queuedMessages: readonly z.infer<typeof QueuedConversationMessageSchema>[] | undefined,
-  ctx: z.RefinementCtx,
-): void {
-  if (queuedMessages === undefined) return;
-  const seenIds = new Set<string>();
-  for (let i = 0; i < queuedMessages.length; i += 1) {
-    const item = queuedMessages[i];
-    if (item === undefined) continue;
-    if (seenIds.has(item.id)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["queuedMessages", i, "id"],
-        message: "duplicate queued message id in conversation page",
-      });
-    }
-    seenIds.add(item.id);
-  }
-}
 
 const ActiveConversationOutputSchema = z
   .strictObject({
