@@ -18,25 +18,21 @@ interface DeferredResize {
 }
 
 function createDeferredResize(): DeferredResize {
-  let resolveFn: (value: ResizeTerminalScreenOutput) => void = () => undefined;
-  let rejectFn: (reason?: unknown) => void = () => undefined;
-  const promise = new Promise<ResizeTerminalScreenOutput>((resolve, reject) => {
-    resolveFn = resolve;
-    rejectFn = reject;
-  });
-  return { promise, resolve: resolveFn, reject: rejectFn };
+  let resolve: (value: ResizeTerminalScreenOutput) => void = () => undefined;
+  let reject: (reason?: unknown) => void = () => undefined;
+  const promise = new Promise<ResizeTerminalScreenOutput>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
 }
 
 function makeEventsIterable(events: readonly TerminalScreenStreamEvent[]): AsyncIterable<TerminalScreenStreamEvent> {
   return {
-    [Symbol.asyncIterator](): AsyncIterator<TerminalScreenStreamEvent> {
+    [Symbol.asyncIterator]: () => {
       let index = 0;
       return {
-        next(): Promise<IteratorResult<TerminalScreenStreamEvent>> {
+        next: (): Promise<IteratorResult<TerminalScreenStreamEvent>> => {
           const item = events[index];
-          if (item === undefined) return Promise.resolve({ done: true, value: undefined });
           index += 1;
-          return Promise.resolve({ done: false, value: item });
+          return Promise.resolve(item === undefined ? { done: true, value: undefined } : { done: false, value: item });
         },
       };
     },
@@ -47,7 +43,7 @@ function makeControllableStream(): {
   readonly push: (event: TerminalScreenStreamEvent) => void;
   readonly iterable: AsyncIterable<TerminalScreenStreamEvent>;
 } {
-  const queue: Array<TerminalScreenStreamEvent | null> = [];
+  const queue: TerminalScreenStreamEvent[] = [];
   const waiters: Array<(item: IteratorResult<TerminalScreenStreamEvent>) => void> = [];
   return {
     push(event: TerminalScreenStreamEvent): void {
@@ -56,33 +52,21 @@ function makeControllableStream(): {
       else queue.push(event);
     },
     iterable: {
-      [Symbol.asyncIterator](): AsyncIterator<TerminalScreenStreamEvent> {
-        return {
-          next(): Promise<IteratorResult<TerminalScreenStreamEvent>> {
-            if (queue.length > 0) {
-              const head = queue.shift() ?? null;
-              return head === null
-                ? Promise.resolve({ done: true, value: undefined })
-                : Promise.resolve({ done: false, value: head });
-            }
-            return new Promise((resolve) => { waiters.push(resolve); });
-          },
-        };
-      },
+      [Symbol.asyncIterator]: () => ({
+        next: (): Promise<IteratorResult<TerminalScreenStreamEvent>> => {
+          const head = queue.shift();
+          return head !== undefined ? Promise.resolve({ done: false, value: head }) : new Promise((resolve) => { waiters.push(resolve); });
+        },
+      }),
     },
   };
 }
 
-function baseStreamOptions(
-  adapter: TerminalScreenStreamAdapter,
-  overrides: Partial<TerminalScreenStreamOptions> = {},
-): TerminalScreenStreamOptions {
+function baseStreamOptions(adapter: TerminalScreenStreamAdapter, overrides: Partial<TerminalScreenStreamOptions> = {}): TerminalScreenStreamOptions {
   return {
-    terminalId: TEST_TERMINAL_ID, adapter,
-    onInit: vi.fn(), onOutput: vi.fn(), onResize: vi.fn(), onEnded: vi.fn(),
-    onReconnecting: vi.fn(), onUnauthorized: vi.fn(), onVersionMismatch: vi.fn(),
-    waitForReconnect: () => Promise.resolve(),
-    ...overrides,
+    terminalId: TEST_TERMINAL_ID, adapter, onInit: vi.fn(), onOutput: vi.fn(), onResize: vi.fn(),
+    onEnded: vi.fn(), onReconnecting: vi.fn(), onUnauthorized: vi.fn(), onVersionMismatch: vi.fn(),
+    waitForReconnect: () => Promise.resolve(), ...overrides,
   };
 }
 
@@ -92,15 +76,9 @@ it("reconnects on end(reason=disconnected) and stops with onEnded on real termin
   const adapter: TerminalScreenStreamAdapter = {
     watchScreen: () => {
       attempt += 1;
-      if (attempt === 1) {
-        return Promise.resolve(makeEventsIterable([
-          { kind: "init", cols: 80, rows: 24 }, { kind: "output", data: "YQ==" }, { kind: "end", reason: "disconnected" },
-        ]));
-      }
-      return Promise.resolve(makeEventsIterable([
-        { kind: "init", cols: 100, rows: 30 }, { kind: "resize", cols: 120, rows: 40 },
-        { kind: "output", data: "Yg==" }, { kind: "end", reason: "exited" },
-      ]));
+      return Promise.resolve(makeEventsIterable(attempt === 1
+        ? [{ kind: "init", cols: 80, rows: 24 }, { kind: "output", data: "YQ==" }, { kind: "end", reason: "disconnected" }]
+        : [{ kind: "init", cols: 100, rows: 30 }, { kind: "resize", cols: 120, rows: 40 }, { kind: "output", data: "Yg==" }, { kind: "end", reason: "exited" }]));
     },
   };
   const handle = startTerminalScreenStream(baseStreamOptions(adapter, {
@@ -164,11 +142,7 @@ it("passes live getDimensions on initial open and reconnect, including null fall
     },
   }, { getDimensions: () => currentDims }));
   await handle.done;
-  expect(watchInputs).toEqual([
-    { terminalId: "m1:t1", cols: 48, rows: 32 },
-    { terminalId: "m1:t1", cols: 132, rows: 44 },
-    { terminalId: "m1:t1" },
-  ]);
+  expect(watchInputs).toEqual([{ terminalId: "m1:t1", cols: 48, rows: 32 }, { terminalId: "m1:t1", cols: 132, rows: 44 }, { terminalId: "m1:t1" }]);
 });
 
 it("flushes pre-init resize after init, coalesces concurrent resizes, and ignores duplicates", async () => {
@@ -185,9 +159,7 @@ it("flushes pre-init resize after init, coalesces concurrent resizes, and ignore
 
   handle.requestResize(60, 30);
   stream.push({ kind: "init", cols: 48, rows: 32, streamId: "stream-1" });
-  await vi.waitFor(() => {
-    expect(resizeCalls).toEqual([{ terminalId: "m1:t1", streamId: "stream-1", cols: 60, rows: 30 }]);
-  });
+  await vi.waitFor(() => { expect(resizeCalls).toEqual([{ terminalId: "m1:t1", streamId: "stream-1", cols: 60, rows: 30 }]); });
 
   handle.requestResize(90, 35);
   handle.requestResize(108, 22);
@@ -207,10 +179,7 @@ it("still sends resizeScreen when local target matches a prior remote resize pus
   const stream = makeControllableStream();
   const handle = startTerminalScreenStream(baseStreamOptions({
     watchScreen: () => Promise.resolve(stream.iterable),
-    resizeScreen: (input) => {
-      resizeCalls.push(input);
-      return Promise.resolve({ cols: input.cols, rows: input.rows });
-    },
+    resizeScreen: (input) => { resizeCalls.push(input); return Promise.resolve({ cols: input.cols, rows: input.rows }); },
   }, { onResize }));
 
   stream.push({ kind: "init", cols: 80, rows: 24, streamId: "stream-1" });
@@ -218,9 +187,7 @@ it("still sends resizeScreen when local target matches a prior remote resize pus
   await vi.waitFor(() => { expect(onResize).toHaveBeenCalledWith(50, 30); });
 
   handle.requestResize(50, 30);
-  await vi.waitFor(() => {
-    expect(resizeCalls).toEqual([{ terminalId: "m1:t1", streamId: "stream-1", cols: 50, rows: 30 }]);
-  });
+  await vi.waitFor(() => { expect(resizeCalls).toEqual([{ terminalId: "m1:t1", streamId: "stream-1", cols: 50, rows: 30 }]); });
   stream.push({ kind: "end", reason: "exited" });
   await handle.done;
 });
@@ -234,10 +201,7 @@ it("isolates a reconnected stream from a late-rejecting resizeScreen of the prev
   let watchCount = 0;
 
   const handle = startTerminalScreenStream(baseStreamOptions({
-    watchScreen: () => {
-      watchCount += 1;
-      return Promise.resolve(watchCount === 1 ? stream1.iterable : stream2.iterable);
-    },
+    watchScreen: () => { watchCount += 1; return Promise.resolve(watchCount === 1 ? stream1.iterable : stream2.iterable); },
     resizeScreen: (input) => {
       resizeCalls.push(input);
       if (input.streamId === "stream-1") return oldDeferred.promise;
@@ -260,13 +224,9 @@ it("isolates a reconnected stream from a late-rejecting resizeScreen of the prev
   handle.requestResize(60, 30);
   handle.requestResize(64, 32);
   oldDeferred.reject(new DOMException("Aborted", "AbortError"));
-  await vi.waitFor(() => {
-    expect(resizeCalls).toContainEqual({ terminalId: "m1:t1", streamId: "stream-2", cols: 60, rows: 30 });
-  });
+  await vi.waitFor(() => { expect(resizeCalls).toContainEqual({ terminalId: "m1:t1", streamId: "stream-2", cols: 60, rows: 30 }); });
   newDeferreds[0]?.deferred.resolve({ cols: 60, rows: 30 });
-  await vi.waitFor(() => {
-    expect(resizeCalls).toContainEqual({ terminalId: "m1:t1", streamId: "stream-2", cols: 64, rows: 32 });
-  });
+  await vi.waitFor(() => { expect(resizeCalls).toContainEqual({ terminalId: "m1:t1", streamId: "stream-2", cols: 64, rows: 32 }); });
   newDeferreds[1]?.deferred.resolve({ cols: 64, rows: 32 });
 
   stream2.push({ kind: "end", reason: "exited" });
@@ -301,4 +261,62 @@ it("dispatches newer queued resize target when an in-flight resizeScreen fails t
 
   stream.push({ kind: "end", reason: "exited" });
   await handle.done;
+});
+
+it("discards stale backoff pendingDims when getDimensions returns live size, while flushing when dims is null", async () => {
+  const resizeCalls: ResizeTerminalScreenInput[] = [];
+  const backoffGates: Array<() => void> = [];
+  const streams = [makeControllableStream(), makeControllableStream()] as const;
+  const onOutput = vi.fn();
+  let currentDims: TerminalScreenStreamDimensions | null = { cols: 40, rows: 15 };
+  let watchCount = 0;
+  const handle = startTerminalScreenStream(baseStreamOptions({
+    watchScreen: () => {
+      const next = streams[watchCount] ?? streams[1];
+      watchCount += 1;
+      return Promise.resolve(next.iterable);
+    },
+    resizeScreen: (input) => { resizeCalls.push(input); return Promise.resolve({ cols: input.cols, rows: input.rows }); },
+  }, {
+    getDimensions: () => currentDims, onOutput,
+    waitForReconnect: () => new Promise<void>((resolve) => { backoffGates.push(resolve); }),
+  }));
+
+  streams[0].push({ kind: "init", cols: 40, rows: 15, streamId: "stream-1" });
+  streams[0].push({ kind: "end", reason: "disconnected" });
+  await vi.waitFor(() => { expect(backoffGates).toHaveLength(1); });
+  handle.requestResize(50, 20);
+  currentDims = { cols: 70, rows: 30 };
+  backoffGates[0]?.();
+  await vi.waitFor(() => { expect(watchCount).toBe(2); });
+
+  streams[1].push({ kind: "init", cols: 70, rows: 30, streamId: "stream-2" });
+  streams[1].push({ kind: "output", data: "YQ==" });
+  await vi.waitFor(() => { expect(onOutput).toHaveBeenCalledWith("YQ=="); });
+  expect(resizeCalls).toEqual([]);
+  handle.requestResize(76, 34);
+  await vi.waitFor(() => { expect(resizeCalls).toEqual([{ terminalId: "m1:t1", streamId: "stream-2", cols: 76, rows: 34 }]); });
+  streams[1].push({ kind: "end", reason: "exited" });
+  await handle.done;
+
+  const fallbackCalls: ResizeTerminalScreenInput[] = [];
+  const fallbackGates: Array<() => void> = [];
+  const fallbackStream = makeControllableStream();
+  let fallbackAttempt = 0;
+  const fallbackHandle = startTerminalScreenStream(baseStreamOptions({
+    watchScreen: () => {
+      fallbackAttempt += 1;
+      return Promise.resolve(fallbackAttempt === 1
+        ? makeEventsIterable([{ kind: "init", cols: 80, rows: 24, streamId: "s-1" }, { kind: "end", reason: "disconnected" }])
+        : fallbackStream.iterable);
+    },
+    resizeScreen: (input) => { fallbackCalls.push(input); return Promise.resolve({ cols: input.cols, rows: input.rows }); },
+  }, { waitForReconnect: () => new Promise<void>((resolve) => { fallbackGates.push(resolve); }) }));
+  await vi.waitFor(() => { expect(fallbackGates).toHaveLength(1); });
+  fallbackHandle.requestResize(62, 26);
+  fallbackGates[0]?.();
+  fallbackStream.push({ kind: "init", cols: 80, rows: 24, streamId: "s-2" });
+  await vi.waitFor(() => { expect(fallbackCalls).toEqual([{ terminalId: "m1:t1", streamId: "s-2", cols: 62, rows: 26 }]); });
+  fallbackStream.push({ kind: "end", reason: "exited" });
+  await fallbackHandle.done;
 });
