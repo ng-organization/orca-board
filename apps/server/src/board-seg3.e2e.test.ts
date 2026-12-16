@@ -201,7 +201,7 @@ async function verifySendImageRetryDeliveryAndInterrupt(page: Page): Promise<voi
   await page.unroute(matchImage);
 
   await page.getByTestId("composer-send-button").click();
-  await page.getByText("它读到了").waitFor({ state: "visible" });
+  await page.getByText("已读").waitFor({ state: "visible" });
 
   await page.getByTestId("composer-textarea").fill("Queued follow-up");
   await page.getByTestId("composer-send-button").click();

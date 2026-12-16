@@ -200,7 +200,7 @@ it("uploads image, retries 503 send, updates delivery state to read, and enforce
     agentId: "m1:t1", messageId: "msg:001122334455", deliveryState: "read", matchedBlockId: "b-sent",
   }));
   await waitFor(() => {
-    expect(screen.getByTestId("delivery-badge-b-sent").textContent).toBe("它读到了");
+    expect(screen.getByTestId("delivery-badge-b-sent").textContent).toBe("已读");
   });
 
   await user.click(screen.getByTestId("stop-agent-button"));

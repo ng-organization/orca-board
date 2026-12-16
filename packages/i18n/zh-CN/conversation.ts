@@ -35,7 +35,7 @@ export const zhCnConversation = {
   "conversation.owner_image_count": { other: "附 {count} 张图片" },
   "conversation.loaded_skill": "已加载技能 {skill}",
   "conversation.delivery_delivered": "已送达",
-  "conversation.delivery_read": "它读到了",
+  "conversation.delivery_read": "已读",
   "conversation.delivery_queued": "排队中",
   "conversation.thinking_toggle": "思考",
   "conversation.tool_status_running": "运行中",

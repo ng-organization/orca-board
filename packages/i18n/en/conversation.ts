@@ -38,7 +38,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   },
   "conversation.loaded_skill": "Loaded skill {skill}",
   "conversation.delivery_delivered": "Delivered",
-  "conversation.delivery_read": "Read by AI",
+  "conversation.delivery_read": "Read",
   "conversation.delivery_queued": "Queued",
   "conversation.thinking_toggle": "Thinking",
   "conversation.tool_status_running": "Running",
