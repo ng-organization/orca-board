@@ -49,6 +49,7 @@ export interface CreateHttpAppOptions {
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
   readonly getAllowedHosts?: () => ReadonlySet<string>;
+  readonly getPairingBoardUrl?: () => string | null;
   readonly readBoardStaticAsset?: ReadBoardStaticAsset;
   readonly isShuttingDown?: () => boolean;
   readonly pid?: number;
@@ -197,6 +198,9 @@ function createPrimaryOpenApiHandler(
       : {}),
     ...(options.questionService !== undefined
       ? { questionService: options.questionService }
+      : {}),
+    ...(options.getPairingBoardUrl !== undefined
+      ? { getPairingBoardUrl: options.getPairingBoardUrl }
       : {}),
     logger: options.logger,
   });

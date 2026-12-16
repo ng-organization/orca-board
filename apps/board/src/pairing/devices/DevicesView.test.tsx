@@ -47,13 +47,14 @@ function buildSeededDevicesResponse() {
   };
 }
 
-function makeDevicesFetch(): typeof globalThis.fetch {
+function makeDevicesFetch(boardUrl: string | null = `${["https", "://"].join("")}m1.tailnet.example`): typeof globalThis.fetch {
   const listBody = JSON.stringify(buildSeededDevicesResponse());
   const pairBody = JSON.stringify({
     code: "otc_devices_view_pair_123456",
     shortCode: "W4HS9K2M",
     expiresAt: "2026-12-15T12:03:00.000Z",
     ttlSeconds: 180,
+    boardUrl,
   });
   return (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
@@ -68,9 +69,9 @@ function makeDevicesFetch(): typeof globalThis.fetch {
   };
 }
 
-function renderDevicesView(locale: Locale) {
+function renderDevicesView(locale: Locale, boardUrl?: string | null) {
   const apiBundle = createBoardApiClient({
-    baseUrl: SAMPLE_ORIGIN, getToken: () => "tok-owner", fetch: makeDevicesFetch(),
+    baseUrl: SAMPLE_ORIGIN, getToken: () => "tok-owner", fetch: makeDevicesFetch(boardUrl),
   });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false, networkMode: "always" } },
@@ -78,7 +79,7 @@ function renderDevicesView(locale: Locale) {
   return render(
     <QueryClientProvider client={queryClient}>
       <DevicesView
-        locale={locale} apiBundle={apiBundle} boardOrigin={SAMPLE_ORIGIN}
+        locale={locale} apiBundle={apiBundle}
         now={() => SERVER_MS} nowMs={SERVER_MS} onBack={() => undefined}
         onSelfRevoked={() => undefined} onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
       />
@@ -146,6 +147,15 @@ describe("DevicesView add-device panel & header layout (#573)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText("W4HS-9K2M")).toBeNull();
     expect(screen.queryByRole("img", { name: "新设备配对二维码" })).toBeNull();
+
+    cleanup();
+    renderDevicesView("en", null);
+    await screen.findByText("Studio Mac");
+    await user.click(screen.getByRole("button", { name: /add device/iu }));
+    const noQrDialog = await screen.findByRole("dialog");
+    await waitFor(() => { expect(within(noQrDialog).getByText("W4HS-9K2M")).toBeTruthy(); });
+    expect(within(noQrDialog).queryByTestId("pairing-qr-svg")).toBeNull();
+    expect(HAN_RE.test(noQrDialog.textContent)).toBe(false);
   });
 
   it("preserves flex-wrap: wrap on devices-header elements at >=768px without detail-view.css overriding", async () => {

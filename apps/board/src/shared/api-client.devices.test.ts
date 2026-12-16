@@ -1,7 +1,16 @@
 import { expect, it } from "vitest";
 import { createBoardApiClient, getErrorMessageKey } from "./api-client.ts";
 
-it("serializes devices.list, devices.revoke, and pairing.create for #573", async () => {
+function jsonRes(payload: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+}
+
+it("serializes devices.list, devices.revoke, and pairing.create for #573 and #640", async () => {
   const seen: { readonly method: string; readonly path: string }[] = [];
   const devId = "dev:0194b8c2a1f04e7b";
   const now = "2026-12-15T10:00:00.000Z";
@@ -14,36 +23,22 @@ it("serializes devices.list, devices.revoke, and pairing.create for #573", async
       const path = decodeURIComponent(new URL(req.url).pathname);
       seen.push({ method: req.method, path });
       if (req.method === "GET" && path === "/api/devices") {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              serverTime: now,
-              currentDeviceId: devId,
-              devices: [{ id: devId, name: "Desk Mac", pairedAt: now, lastUsedAt: now }],
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          ),
-        );
+        return jsonRes({
+          serverTime: now,
+          currentDeviceId: devId,
+          devices: [{ id: devId, name: "Desk Mac", pairedAt: now, lastUsedAt: now }],
+        });
       }
       if (req.method === "POST" && path === "/api/pairing") {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              code: "otc_board_new_device_12345",
-              shortCode: "W4HS9K2M",
-              expiresAt: "2026-12-15T10:03:00.000Z",
-              ttlSeconds: 180,
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          ),
-        );
+        return jsonRes({
+          code: "otc_board_new_device_12345",
+          shortCode: "W4HS9K2M",
+          expiresAt: "2026-12-15T10:03:00.000Z",
+          ttlSeconds: 180,
+          boardUrl: null,
+        });
       }
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({ deviceId: devId, revokedAt: now }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      );
+      return jsonRes({ deviceId: devId, revokedAt: now });
     },
   });
 
@@ -54,6 +49,7 @@ it("serializes devices.list, devices.revoke, and pairing.create for #573", async
   const created = await bundle.client.pairing.create({});
   expect(created.shortCode).toBe("W4HS9K2M");
   expect(created.ttlSeconds).toBe(180);
+  expect(created.boardUrl).toBeNull();
 
   const revoked = await bundle.client.devices.revoke({ deviceId: devId });
   expect(revoked.deviceId).toBe(devId);

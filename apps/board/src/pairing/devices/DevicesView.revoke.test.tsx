@@ -85,7 +85,7 @@ function renderWithBackend(
   return render(
     <QueryClientProvider client={queryClient}>
       <DevicesView
-        locale="zh-CN" apiBundle={apiBundle} boardOrigin={SAMPLE_ORIGIN}
+        locale="zh-CN" apiBundle={apiBundle}
         now={() => SERVER_MS} nowMs={SERVER_MS} onBack={() => undefined}
         {...(callbacks?.onSelfRevokeStart !== undefined ? { onSelfRevokeStart: callbacks.onSelfRevokeStart } : {})}
         onSelfRevoked={callbacks?.onSelfRevoked ?? (() => undefined)}

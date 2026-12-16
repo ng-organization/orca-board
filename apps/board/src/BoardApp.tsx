@@ -227,7 +227,7 @@ function buildDevicesView(props: BoardRuntimeProps, state: ReturnType<typeof use
   if (!state.isDevicesOpen || activeToken === null) return null;
   return (
     <DevicesView
-      locale={props.locale} apiBundle={props.session.apiBundle} boardOrigin={props.session.apiBaseUrl}
+      locale={props.locale} apiBundle={props.session.apiBundle}
       now={props.now} nowMs={state.nowMs} onBack={() => { state.setIsDevicesOpen(false); }}
       onSelfRevokeStart={() => { state.handleSelfRevokeStart(activeToken); }}
       onSelfRevokeFailed={() => { state.handleSelfRevokeFailed(activeToken); }}

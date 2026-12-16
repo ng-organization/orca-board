@@ -278,8 +278,16 @@ it("标准4：带 Origin 的请求和 OPTIONS 预检都不回任何 Access-Contr
   }
 });
 
-it("标准5：后台调假 tailscale 时只用到 status（假脚本记下每次的参数）", async () => {
+it("标准5：后台调假 tailscale 时只用到只读查询 status --json 或 serve status --json，且定期刷新至少查过 2 次 status --json（假脚本记下每次的参数）", async () => {
+  const isStatusCall = (argv: readonly string[]): boolean =>
+    argv.length === 2 && argv[0] === "status" && argv[1] === "--json";
+  const isServeStatusCall = (argv: readonly string[]): boolean =>
+    argv.length === 3 && argv[0] === "serve" && argv[1] === "status" && argv[2] === "--json";
   const env = await startWithFakeTailscale(NAME_M1, { installed: true });
-  await expect.poll(() => env.calls().length, { message: "至少再查过一次", timeout: 4_000 }).toBeGreaterThanOrEqual(2);
-  for (const argv of env.calls()) expect(argv[0], JSON.stringify(argv)).toBe("status");
+  await expect.poll(() => env.calls().filter(isStatusCall).length, { message: "至少触发过 2 次 status --json", timeout: 4_000 }).toBeGreaterThanOrEqual(2);
+  const calls = env.calls();
+  expect(calls.filter(isStatusCall).length).toBeGreaterThanOrEqual(2);
+  for (const argv of calls) {
+    expect(isStatusCall(argv) || isServeStatusCall(argv), JSON.stringify(argv)).toBe(true);
+  }
 });

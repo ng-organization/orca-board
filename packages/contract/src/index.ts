@@ -40,6 +40,7 @@ export {
   PAIRING_EXCHANGE_RATE_LIMIT,
   PAIRING_TTL_SECONDS,
   PUBLIC_BOARD_SHELL_ASSETS,
+  PairingBoardUrlSchema,
   PublicBoardShellAssetSchema,
   RevokeDeviceInputSchema,
   RevokeDeviceOutputSchema,
@@ -53,6 +54,7 @@ export {
   type ExchangePairingInput,
   type ExchangePairingOutput,
   type ListDevicesOutput,
+  type PairingBoardUrl,
   type PublicBoardShellAsset,
   type RevokeDeviceInput,
   type RevokeDeviceOutput,
@@ -284,4 +286,5 @@ export * from "./release/release.ts";
 export * from "./gh/ci.ts";
 export * from "./gh/issues.ts";
 export * from "./pairing/tailscale-status.ts";
+export * from "./pairing/tailscale-serve.ts";
 

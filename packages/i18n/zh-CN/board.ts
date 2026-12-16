@@ -208,6 +208,8 @@ export const zhCnBoard = {
   "board.devices_add_button": "加新设备",
   "board.devices_add_title": "加新设备",
   "board.devices_add_hint": "用新设备扫码，或在主屏幕应用里输入下面的 8 位短码。",
+  "board.devices_add_qr_unavailable":
+    "后台尚未识别到可用的 Tailscale HTTPS 地址，手机扫本机地址打不开，暂不显示二维码。请在电脑上检查 Tailscale 并运行 orca tailscale check 或 orca pair；若新设备已打开看板，可直接输入下面的 8 位短码配对。",
   "board.devices_add_loading": "正在生成配对码...",
   "board.devices_add_qr_aria": "新设备配对二维码",
   "board.devices_add_short_code_label": "8 位短码",

@@ -173,6 +173,7 @@ function createFakePairingHandlers(
         shortCode: TEST_PAIRING_SHORT_CODE,
         expiresAt: "2026-12-06T12:03:00Z",
         ttlSeconds: pairingTtlSeconds,
+        boardUrl: null,
       };
     }),
     exchange: os.pairing.exchange.handler(() => ({

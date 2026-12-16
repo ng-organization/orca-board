@@ -86,6 +86,32 @@ export const DeviceSummarySchema = z
   });
 export type DeviceSummary = z.infer<typeof DeviceSummarySchema>;
 
+const PAIRING_BOARD_URL_PATTERN = /^https:\/\/[^\s/?#@]+$/u;
+
+function isValidHttpsOrigin(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" && parsed.origin === raw;
+  } catch (err: unknown) {
+    if (err instanceof TypeError) return false;
+    throw err;
+  }
+}
+
+export const PairingBoardUrlSchema = z
+  .string()
+  .min(9)
+  .max(512)
+  .regex(
+    PAIRING_BOARD_URL_PATTERN,
+    "boardUrl must be an https:// origin without path, query, hash, or trailing slash",
+  )
+  .refine(
+    isValidHttpsOrigin,
+    "boardUrl must be a canonical https:// origin (omitting :443, with no path, query, hash, or trailing slash)",
+  );
+export type PairingBoardUrl = z.infer<typeof PairingBoardUrlSchema>;
+
 export const CreatePairingInputSchema = z.strictObject({
   deviceName: DeviceNameSchema.optional(),
 });
@@ -96,6 +122,7 @@ export const CreatePairingOutputSchema = z.strictObject({
   shortCode: PairingShortCodeSchema,
   expiresAt: IsoTimestampSchema,
   ttlSeconds: z.number().int().min(1).max(300),
+  boardUrl: PairingBoardUrlSchema.nullable(),
 });
 export type CreatePairingOutput = z.infer<typeof CreatePairingOutputSchema>;
 

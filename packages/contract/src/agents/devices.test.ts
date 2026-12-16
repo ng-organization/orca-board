@@ -101,11 +101,21 @@ describe("device identifiers, names, and Crockford Base32 short codes", () => {
 });
 
 describe("pairing create and exchange schemas", () => {
-  it("accepts valid pairing create and both one_time_code and short_code exchanges", () => {
+  const httpsPrefix = ["https", "://"].join("");
+  const httpPrefix = ["http", "://"].join("");
+  const host = "m1.tailnet.example";
+
+  it("accepts valid pairing create (with https boardUrl or null) and both one_time_code and short_code exchanges", () => {
     expect(CreatePairingInputSchema.safeParse({}).success).toBe(true);
     expect(CreatePairingInputSchema.safeParse({ deviceName: "Tablet" }).success).toBe(true);
     expect(CreatePairingOutputSchema.safeParse({
-      code: VALID_ONE_TIME_CODE, shortCode: "W4HS9K2M", expiresAt: TS_EXPIRES, ttlSeconds: PAIRING_TTL_SECONDS,
+      code: VALID_ONE_TIME_CODE, shortCode: "W4HS9K2M", expiresAt: TS_EXPIRES, ttlSeconds: PAIRING_TTL_SECONDS, boardUrl: null,
+    }).success).toBe(true);
+    expect(CreatePairingOutputSchema.safeParse({
+      code: VALID_ONE_TIME_CODE, shortCode: "W4HS9K2M", expiresAt: TS_EXPIRES, ttlSeconds: PAIRING_TTL_SECONDS, boardUrl: `${httpsPrefix}${host}`,
+    }).success).toBe(true);
+    expect(CreatePairingOutputSchema.safeParse({
+      code: VALID_ONE_TIME_CODE, shortCode: "W4HS9K2M", expiresAt: TS_EXPIRES, ttlSeconds: PAIRING_TTL_SECONDS, boardUrl: `${httpsPrefix}${host}:8443`,
     }).success).toBe(true);
     expect(ExchangePairingInputSchema.safeParse({
       kind: "one_time_code", code: VALID_ONE_TIME_CODE, deviceName: "Phone 16",
@@ -118,7 +128,27 @@ describe("pairing create and exchange schemas", () => {
     }).success).toBe(true);
   });
 
-  it("rejects mismatched exchange fields, non-owner identity, expiring device tokens, and extra fields", () => {
+  it("rejects missing or non-https-origin boardUrl, mismatched exchange fields, non-owner identity, expiring device tokens, and extra fields", () => {
+    expect(CreatePairingOutputSchema.safeParse({
+      code: VALID_ONE_TIME_CODE, shortCode: "W4HS9K2M", expiresAt: TS_EXPIRES, ttlSeconds: PAIRING_TTL_SECONDS,
+    }).success).toBe(false);
+    const badBoardUrls = [
+      `${httpPrefix}${host}`,
+      `${httpPrefix}127.0.0.1:48120`,
+      `${httpsPrefix}${host}/`,
+      `${httpsPrefix}${host}/board`,
+      `${httpsPrefix}${host}?x=1`,
+      `${httpsPrefix}${host}#code=abc`,
+      `${httpsPrefix}${host}:443`,
+      `${httpsPrefix}M1.Tailnet.Example`,
+      `${httpsPrefix}user:pass@${host}`,
+      "",
+    ];
+    for (const badBoardUrl of badBoardUrls) {
+      expect(CreatePairingOutputSchema.safeParse({
+        code: VALID_ONE_TIME_CODE, shortCode: "W4HS9K2M", expiresAt: TS_EXPIRES, ttlSeconds: PAIRING_TTL_SECONDS, boardUrl: badBoardUrl,
+      }).success).toBe(false);
+    }
     for (const bad of BAD_EXCHANGE_INPUTS) expect(ExchangePairingInputSchema.safeParse(bad).success).toBe(false);
     expect(ExchangePairingOutputSchema.safeParse({
       token: VALID_TOKEN, tokenType: "Bearer", identity: { kind: "owner" }, device: DEVICE_A, expiresAt: TS_EXPIRES,

@@ -163,6 +163,7 @@ it("repro #3: orca open uses pairing.create on unified contract router", async (
             shortCode: "AB23CD45",
             expiresAt: "2026-12-06T12:03:00Z",
             ttlSeconds: 180,
+            boardUrl: null,
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         ),

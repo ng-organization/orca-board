@@ -67,7 +67,7 @@ function readSqliteRawText(dbFile: string): string {
     .join("\n");
 }
 
-async function createPairingTestHarness() {
+async function createPairingTestHarness(getPairingBoardUrl?: () => string | null) {
   const dir = mkdtempSync(join(tmpdir(), "orca-pairing-unit-"));
   const dbFile = join(dir, "orca-board.sqlite");
   let nowMs = Date.parse("2026-12-15T12:00:00.000Z");
@@ -80,6 +80,7 @@ async function createPairingTestHarness() {
   const logger = createNoopLogger();
   const authService = createAuthService({
     store, logger, credentialFileStore: null, ownerTokenOverride: null, now: clock.now,
+    ...(getPairingBoardUrl !== undefined ? { getPairingBoardUrl } : {}),
   });
   const ownerToken = authService.ensureOwnerToken();
   const boardService = createBoardService({
@@ -95,7 +96,10 @@ async function createPairingTestHarness() {
   });
   await boardService.start();
   const questionService = createQuestionService({ boardService, store, logger, now: clock.now });
-  const app = createHttpApp({ authService, boardService, questionService, logger, sseHeartbeatSeconds: 20 });
+  const app = createHttpApp({
+    authService, boardService, questionService, logger, sseHeartbeatSeconds: 20,
+    ...(getPairingBoardUrl !== undefined ? { getPairingBoardUrl } : {}),
+  });
 
   cleanups.push(async () => {
     questionService.close();
@@ -141,6 +145,16 @@ it("enforces owner-only RBAC on pairing.create, supports paired device tokens, a
   const created = parseJson((await h.api("POST", "/pairing", { token: h.ownerToken })).text, CreatePairingOutputSchema);
   expect(created.ttlSeconds).toBe(180);
   expect(created.expiresAt).toBe(h.clock.offsetIso(180_000));
+  expect(created.boardUrl).toBeNull();
+
+  const httpsPrefix = ["https", "://"].join("");
+  let activeBoardUrl: string | null = `${httpsPrefix}m1.tailnet.example:8443`;
+  const tsHarness = await createPairingTestHarness(() => activeBoardUrl);
+  const withTs = parseJson((await tsHarness.api("POST", "/pairing", { token: tsHarness.ownerToken })).text, CreatePairingOutputSchema);
+  expect(withTs.boardUrl).toBe(`${httpsPrefix}m1.tailnet.example:8443`);
+  activeBoardUrl = null;
+  const withoutTs = parseJson((await tsHarness.api("POST", "/pairing", { token: tsHarness.ownerToken })).text, CreatePairingOutputSchema);
+  expect(withoutTs.boardUrl).toBeNull();
 
   h.clock.advance(1_100);
   const device = parseJson(

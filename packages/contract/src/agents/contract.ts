@@ -93,7 +93,7 @@ export const createPairingProcedure = defineProcedure({
   path: "/pairing",
   summary: "Start a device pairing session",
   description:
-    "Owner-only endpoint requiring a bearer credential (called from a paired board, host orca pair, or host orca open). Creates a single active pairing session (180s TTL, replacing any prior pending session) returning both a URL-safe one-time code for #code= QR/browser links and an 8-character Crockford Base32 short code (~40 bits entropy) for iPhone/iPad Home Screen pairing. Returns 401 UNAUTHORIZED when the bearer credential is invalid or the calling device was revoked (board clients must clear local credentials and in-memory state and return to pairing).",
+    "Owner-only endpoint requiring a bearer credential (called from a paired board, host orca pair, or host orca open). Creates a single active pairing session (180s TTL, replacing any prior pending session) returning a URL-safe one-time code for #code= QR/browser links, an 8-character Crockford Base32 short code (~40 bits entropy) for iPhone/iPad Home Screen pairing, and boardUrl set to the verified Tailscale Serve HTTPS origin (omitting :443, preserving non-443 ports, and null when Tailscale, MagicDNS, HTTPS certificates, or tailscale serve forwarding to the backend port is not ready or Funnel is enabled). Returns 401 UNAUTHORIZED when the bearer credential is invalid or the calling device was revoked (board clients must clear local credentials and in-memory state and return to pairing).",
   tags: ["pairing"],
   access: {
     auth: "bearer",

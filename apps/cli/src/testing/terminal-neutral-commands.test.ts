@@ -89,6 +89,7 @@ function createOwnerProcedures() {
         shortCode: "AB23CD45",
         expiresAt: "2026-12-08T12:03:00Z",
         ttlSeconds: 180,
+        boardUrl: null,
       })),
     },
     devices: {
