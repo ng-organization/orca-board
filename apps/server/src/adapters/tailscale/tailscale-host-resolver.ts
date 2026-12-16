@@ -82,8 +82,8 @@ function createSubprocessStatusProbeRunner(
 ): TailscaleStatusProbeRunner {
   return ({ args, signal }) =>
     new Promise<TailscaleCommandOutcome>((resolvePromise) => {
-      const resolved = resolveTailscaleCommand({ bin, env });
       try {
+        const resolved = resolveTailscaleCommand({ bin, env });
         execFile(
           resolved.bin,
           [...args],
@@ -98,12 +98,10 @@ function createSubprocessStatusProbeRunner(
 
 function buildUnavailableStatus(
   reason: TailscaleHostUnavailableReason,
-  backendState?: string,
 ): Extract<TailscaleHostStatus, { readonly status: "unavailable" }> {
   return {
     status: "unavailable",
     reason,
-    ...(backendState !== undefined ? { backendState } : {}),
   };
 }
 
@@ -126,12 +124,14 @@ function buildFailureReport(parsed: ParsedTailscaleRunningStatus, knownDnsName: 
   switch (parsed.kind) {
     case "not_installed":
       return { key: "not_installed", hostStatus: buildUnavailableStatus("not_installed"), fields: { reason: "not_installed" } };
-    case "not_running":
+    case "not_running": {
+      const sanitizedState = redactTailscaleDomains(parsed.state, knownDnsName);
       return {
-        key: `not_running:${parsed.state}`,
-        hostStatus: buildUnavailableStatus("not_running", parsed.state),
-        fields: { reason: "not_running", backendState: parsed.state },
+        key: `not_running:${sanitizedState}`,
+        hostStatus: buildUnavailableStatus("not_running"),
+        fields: { reason: "not_running", backendState: sanitizedState },
       };
+    }
     case "command_failed":
       return {
         key: "command_failed",

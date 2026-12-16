@@ -2,15 +2,32 @@ import { parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { CLI_EXIT_CODES } from "../shared/exit-codes.ts";
+import { CLI_DETAIL_I18N_KEYS, createI18nCliTranslator } from "../shared/messages.ts";
 import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
 import { parseServiceCommandArgs } from "./service-command.ts";
-import type { CommandExecResult, ServicePlatformAdapter } from "./service-platform.ts";
+import type {
+  CommandExecResult,
+  HealthProbeResult,
+  HealthTailscaleHostSnapshot,
+  ServicePlatformAdapter,
+} from "./service-platform.ts";
+import { appendInstallTailscaleHint, settleInstalledTailscaleHost } from "./service-types.ts";
+
+interface FakeHealthPayload {
+  readonly ok: boolean;
+  readonly shuttingDown?: boolean;
+  readonly pid?: number;
+  readonly startedAt?: string;
+  readonly tailscaleHost?: HealthTailscaleHostSnapshot;
+}
+
+type FakeHealthSource = FakeHealthPayload | (() => FakeHealthPayload | null) | null;
 
 interface FakeServiceHarness {
   readonly files: Map<string, { readonly content: string; readonly mode: number }>;
   readonly commands: string[];
   readonly adapter: ServicePlatformAdapter;
-  setHealth(payload: { ok: boolean; shuttingDown?: boolean; pid?: number; startedAt?: string } | null): void;
+  setHealth(payload: FakeHealthSource): void;
 }
 
 function createFakeServiceHarness(params: {
@@ -23,7 +40,7 @@ function createFakeServiceHarness(params: {
     files.set(params.entryPath, { content: "", mode: 0o644 });
   }
   const commands: string[] = [];
-  let healthState: { ok: boolean; shuttingDown?: boolean; pid?: number; startedAt?: string } | null = null;
+  let healthSource: FakeHealthSource = null;
   let fakeNow = 1_700_000_000_000;
 
   const adapter: ServicePlatformAdapter = {
@@ -48,10 +65,11 @@ function createFakeServiceHarness(params: {
       return Promise.resolve(files.has(filePath));
     },
     fetchImpl() {
-      if (healthState === null) return Promise.reject(new Error("ECONNREFUSED"));
+      const current = typeof healthSource === "function" ? healthSource() : healthSource;
+      if (current === null) return Promise.reject(new Error("ECONNREFUSED"));
       return Promise.resolve(
-        new Response(JSON.stringify({ contractVersion: "test-v1", ...healthState }), {
-          status: healthState.ok ? 200 : 503,
+        new Response(JSON.stringify({ contractVersion: "test-v1", ...current }), {
+          status: current.ok ? 200 : 503,
           headers: { "content-type": "application/json" },
         }),
       );
@@ -67,7 +85,7 @@ function createFakeServiceHarness(params: {
     commands,
     adapter,
     setHealth(next) {
-      healthState = next;
+      healthSource = next;
     },
   };
 }
@@ -217,4 +235,71 @@ it("manages macOS launchd service lifecycle with user-domain fallback and kickst
   const uninstallRun = createMemoryCliDeps({ env, homeDir: "/Users/alice", adapter: harness.adapter });
   expect(await runOrcaCli(["service", "uninstall", "--name", "orca-mac-tmp"], uninstallRun.deps)).toBe(CLI_EXIT_CODES.OK);
   expect(harness.files.has(installed.serviceFile)).toBe(false);
+});
+
+async function runFakeLinuxInstallWithTailscale(
+  tailscaleHost: HealthTailscaleHostSnapshot,
+  lang: "zh-CN" | "en",
+): Promise<{ readonly exitCode: number; readonly elapsedMs: number; readonly hints: readonly string[] }> {
+  let active = false;
+  const entry = "/opt/orca/server/index.js";
+  const harness = createFakeServiceHarness({
+    platform: "linux", entryPath: entry,
+    onCommand(bin, args) {
+      if (bin === "loginctl") return { exitCode: 0, stdout: "Linger=no\n", stderr: "", timedOut: false, spawnErrorCode: null };
+      if (args[1] === "start" || args[1] === "restart") {
+        active = true;
+        harness.setHealth({ ok: true, shuttingDown: false, pid: 1501, startedAt: "2026-12-16T00:00:00.000Z", tailscaleHost });
+      }
+      if (args[1] === "show") {
+        const state = active ? "ActiveState=active\nSubState=running\nMainPID=1501" : "ActiveState=inactive\nSubState=dead\nMainPID=0";
+        return { exitCode: 0, stdout: `LoadState=loaded\n${state}\nUnitFileState=enabled\nExecMainStatus=0\n`, stderr: "", timedOut: false, spawnErrorCode: null };
+      }
+      return { exitCode: 0, stdout: "", stderr: "", timedOut: false, spawnErrorCode: null };
+    },
+  });
+  const startMs = harness.adapter.nowMs();
+  const run = createMemoryCliDeps({ env: { ORCA_LANG: lang, ORCA_SERVER_ENTRY: entry, ORCA_HOME: "/tmp/orca-linux-ts" }, homeDir: "/home/alice", adapter: harness.adapter });
+  const exitCode = await runOrcaCli(["service", "install", "--name", "orca-ts-lnx", "--timeout-ms", "500"], run.deps);
+  return { exitCode, elapsedMs: harness.adapter.nowMs() - startMs, hints: parseJson(run.getStdout(), z.object({ hints: z.array(z.string()) })).hints };
+}
+
+it("settles pending timeout and appends bilingual tailscale hints alongside linger on Linux service install", async () => {
+  const [zh, en] = [createI18nCliTranslator("zh-CN"), createI18nCliTranslator("en")];
+  const [zhPending, enPending] = await Promise.all([runFakeLinuxInstallWithTailscale({ status: "pending" }, "zh-CN"), runFakeLinuxInstallWithTailscale({ status: "pending" }, "en")]);
+  expect([zhPending.exitCode, enPending.exitCode, zhPending.elapsedMs, enPending.elapsedMs]).toEqual([CLI_EXIT_CODES.OK, CLI_EXIT_CODES.OK, 500, 500]);
+  expect(zhPending.hints).toEqual(["loginctl enable-linger", zh(CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_UNAVAILABLE)]);
+  expect(enPending.hints).toEqual(["loginctl enable-linger", en(CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_UNAVAILABLE)]);
+
+  for (const reason of ["command_failed", "exec_error"] as const) {
+    const [zhErr, enErr] = await Promise.all([runFakeLinuxInstallWithTailscale({ status: "unavailable", reason }, "zh-CN"), runFakeLinuxInstallWithTailscale({ status: "unavailable", reason }, "en")]);
+    expect(zhErr.hints).toEqual(["loginctl enable-linger", zh(CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_UNAVAILABLE)]);
+    expect(enErr.hints).toEqual(["loginctl enable-linger", en(CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_UNAVAILABLE)]);
+  }
+  const [zhMissing, enMissing, readyRes] = await Promise.all([
+    runFakeLinuxInstallWithTailscale({ status: "unavailable", reason: "not_installed" }, "zh-CN"),
+    runFakeLinuxInstallWithTailscale({ status: "unavailable", reason: "not_installed" }, "en"),
+    runFakeLinuxInstallWithTailscale({ status: "ready" }, "en"),
+  ]);
+  expect(zhMissing.hints).toEqual(["loginctl enable-linger", zh(CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_NOT_INSTALLED)]);
+  expect(enMissing.hints).toEqual(["loginctl enable-linger", en(CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_NOT_INSTALLED)]);
+  expect(readyRes.hints).toEqual(["loginctl enable-linger"]);
+});
+
+it("exits settleInstalledTailscaleHost early without misreporting ready when health turns unhealthy or pid changes", async () => {
+  const en = createI18nCliTranslator("en");
+  const baseUrl = `${["http", "://"].join("")}127.0.0.1:49821`;
+  const initialHealth: HealthProbeResult = {
+    reachable: true, ok: true, shuttingDown: false, pid: 1501,
+    startedAt: "2026-12-16T00:00:00.000Z", contractVersion: "test-v1", tailscaleHost: { status: "pending" }, error: null,
+  };
+  for (const nextPayload of [{ ok: false, pid: 1501, tailscaleHost: { status: "ready" } }, { ok: true, shuttingDown: true, pid: 1501, tailscaleHost: { status: "ready" } }, { ok: true, pid: 9999, tailscaleHost: { status: "ready" } }, null] as const) {
+    const harness = createFakeServiceHarness({ platform: "linux", onCommand: () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false, spawnErrorCode: null }) });
+    harness.setHealth(nextPayload);
+    const t0 = harness.adapter.nowMs();
+    const settled = await settleInstalledTailscaleHost({ baseUrl, adapter: harness.adapter, initialHealth, deadlineMs: t0 + 2_500 });
+    expect([harness.adapter.nowMs() - t0, settled.pid]).toEqual([100, 1501]);
+    expect(settled.tailscaleHost).toEqual({ status: "pending" });
+    expect(appendInstallTailscaleHint([], settled.tailscaleHost, en)).toEqual([en(CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_UNAVAILABLE)]);
+  }
 });

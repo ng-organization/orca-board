@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { createI18nCliTranslator } from "../shared/messages.ts";
+import { createDefaultTailscaleRunner } from "./tailscale-schemas.ts";
 import {
   TAILSCALE_ADMIN_DNS_URL,
   checkTailscaleSetup,
@@ -250,4 +251,11 @@ it("surfaces malformed tailscale JSON and command errors cleanly without throwin
   expect(serveDenied.suggestedCommands).toEqual([
     "tailscale serve --bg http://127.0.0.1:47821",
   ]);
+});
+
+it("converts synchronous exec/resolution errors in createDefaultTailscaleRunner into exec_error outcomes", async () => {
+  const invalidBinRunner = createDefaultTailscaleRunner({ bin: "tailscale\0invalid" });
+  const execErrOutcome = await invalidBinRunner(["status", "--json"]);
+  expect(execErrOutcome.ok).toBe(false);
+  expect(!execErrOutcome.ok ? execErrOutcome.kind : "").toBe("exec_error");
 });
