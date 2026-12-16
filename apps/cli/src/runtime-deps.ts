@@ -47,6 +47,7 @@ export interface CliRuntimeDeps {
   readonly launchServer: ServerLauncher;
   readonly serviceAdapter: ServicePlatformAdapter;
   readonly runTailscaleCommand: TailscaleCommandRunner;
+  readonly usesDefaultTailscaleRunner?: boolean;
   readonly pairingScreen: PairingScreenSession;
   readonly translator: CliTranslator;
   readonly cwd?: string;
@@ -55,6 +56,9 @@ export interface CliRuntimeDeps {
 export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRuntimeDeps {
   const env = overrides?.env ?? process.env;
   const realHome = overrides?.realHomeDir ?? overrides?.homeDir ?? resolveSystemHomeDir();
+  const usesDefaultTailscaleRunner =
+    overrides?.usesDefaultTailscaleRunner ??
+    (overrides?.runTailscaleCommand === undefined);
   return {
     env,
     homeDir: overrides?.homeDir ?? resolveEffectiveHomeDir(env, realHome),
@@ -78,7 +82,11 @@ export function createDefaultCliDeps(overrides?: Partial<CliRuntimeDeps>): CliRu
       }),
     runTailscaleCommand:
       overrides?.runTailscaleCommand ??
-      createDefaultTailscaleRunner(readNonEmptyEnv(env, ORCA_TAILSCALE_BIN_ENV)),
+      createDefaultTailscaleRunner({
+        bin: readNonEmptyEnv(env, ORCA_TAILSCALE_BIN_ENV),
+        env,
+      }),
+    usesDefaultTailscaleRunner,
     pairingScreen:
       overrides?.pairingScreen ?? createDefaultPairingScreenSession(),
     translator: overrides?.translator ?? createI18nCliTranslator(resolveCliLocale(env)),

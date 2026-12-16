@@ -6,6 +6,7 @@ import {
   isAllowedRequestHostHeader,
   normalizeTailscaleDnsName,
   redactTailscaleDomains,
+  type TailscaleHostStatus,
 } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -49,6 +50,7 @@ export interface CreateHttpAppOptions {
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
   readonly getAllowedHosts?: () => ReadonlySet<string>;
+  readonly getTailscaleHostStatus?: () => TailscaleHostStatus;
   readonly getPairingBoardUrl?: () => string | null;
   readonly readBoardStaticAsset?: ReadBoardStaticAsset;
   readonly isShuttingDown?: () => boolean;
@@ -232,6 +234,24 @@ async function dispatchApiHandlers(
   return null;
 }
 
+function buildHealthPayload(params: {
+  readonly shuttingDown: boolean;
+  readonly pid: number;
+  readonly startedAt: string;
+  readonly getTailscaleHostStatus: (() => TailscaleHostStatus) | undefined;
+}): Record<string, unknown> {
+  return {
+    ok: !params.shuttingDown,
+    shuttingDown: params.shuttingDown,
+    contractVersion: CONTRACT_VERSION,
+    pid: params.pid,
+    startedAt: params.startedAt,
+    ...(params.getTailscaleHostStatus !== undefined
+      ? { tailscaleHost: params.getTailscaleHostStatus() }
+      : {}),
+  };
+}
+
 export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const resolveExtraAllowedHosts = buildAllowedHostsResolver(
     options.allowedHosts,
@@ -250,7 +270,7 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
   app.get("/health", (c) => {
     const shuttingDown = isShuttingDown();
     return c.json(
-      { ok: !shuttingDown, shuttingDown, contractVersion: CONTRACT_VERSION, pid, startedAt },
+      buildHealthPayload({ shuttingDown, pid, startedAt, getTailscaleHostStatus: options.getTailscaleHostStatus }),
       shuttingDown ? 503 : 200,
     );
   });

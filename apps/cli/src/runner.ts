@@ -134,6 +134,9 @@ function buildBuiltinContext(deps: CliRuntimeDeps): BuiltinHandlerContext {
     launchServer: deps.launchServer,
     serviceAdapter: deps.serviceAdapter,
     runTailscaleCommand: deps.runTailscaleCommand,
+    ...(deps.usesDefaultTailscaleRunner !== undefined
+      ? { usesDefaultTailscaleRunner: deps.usesDefaultTailscaleRunner }
+      : {}),
     pairingScreen: deps.pairingScreen,
     translator: deps.translator,
     emitJsonStdout: (value: unknown) => {

@@ -102,13 +102,20 @@ export const CLI_DETAIL_I18N_KEYS = {
   PAIR_EXPIRES_LABEL: "cli.pair.expires_label",
   PAIR_EXIT_HINT: "cli.pair.exit_hint",
   TAILSCALE_ISSUE_NOT_INSTALLED: "cli.tailscale.issue.not_installed",
+  TAILSCALE_ISSUE_INVALID_STATUS_JSON: "cli.tailscale.issue.invalid_status_json",
   TAILSCALE_ISSUE_STATUS_FAILED: "cli.tailscale.issue.status_failed",
   TAILSCALE_ISSUE_NOT_RUNNING: "cli.tailscale.issue.not_running",
+  TAILSCALE_ISSUE_MISSING_DNS_NAME: "cli.tailscale.issue.missing_dns_name",
   TAILSCALE_ISSUE_MAGIC_DNS_DISABLED: "cli.tailscale.issue.magic_dns_disabled",
   TAILSCALE_ISSUE_HTTPS_DISABLED: "cli.tailscale.issue.https_disabled",
   TAILSCALE_ISSUE_SERVE_STATUS_FAILED: "cli.tailscale.issue.serve_status_failed",
   TAILSCALE_ISSUE_SERVE_NOT_CONFIGURED: "cli.tailscale.issue.serve_not_configured",
   TAILSCALE_ISSUE_FUNNEL_ENABLED: "cli.tailscale.issue.funnel_enabled",
+  SERVICE_HINT_TAILSCALE_NOT_INSTALLED: "cli.service.hint.tailscale_not_installed",
+  SERVICE_HINT_TAILSCALE_NOT_RUNNING: "cli.service.hint.tailscale_not_running",
+  SERVICE_HINT_TAILSCALE_INVALID_JSON: "cli.service.hint.tailscale_invalid_json",
+  SERVICE_HINT_TAILSCALE_MISSING_DNS_NAME: "cli.service.hint.tailscale_missing_dns_name",
+  SERVICE_HINT_TAILSCALE_UNAVAILABLE: "cli.service.hint.tailscale_unavailable",
 } as const satisfies Readonly<Record<string, MessageKey>>;
 
 export type CliDetailKey =

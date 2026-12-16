@@ -26,12 +26,7 @@ export interface ServicePlatformAdapter {
   readonly platform: NodeJS.Platform;
   readonly execPath: string;
   getUid(): number | null;
-  runCommand(
-    bin: string,
-    args: readonly string[],
-    timeoutMs: number,
-    options?: CommandExecOptions,
-  ): Promise<CommandExecResult>;
+  runCommand(bin: string, args: readonly string[], timeoutMs: number, options?: CommandExecOptions): Promise<CommandExecResult>;
   writeFileAtomic(filePath: string, content: string, mode: number): Promise<void>;
   readFileIfExists(filePath: string): Promise<string | null>;
   removeFileIfExists(filePath: string): Promise<boolean>;
@@ -41,6 +36,12 @@ export interface ServicePlatformAdapter {
   nowMs(): number;
 }
 
+export interface HealthTailscaleHostSnapshot {
+  readonly status: "pending" | "ready" | "unavailable";
+  readonly reason?: string;
+  readonly backendState?: string;
+}
+
 export interface HealthProbeResult {
   readonly reachable: boolean;
   readonly ok: boolean;
@@ -48,6 +49,7 @@ export interface HealthProbeResult {
   readonly pid: number | null;
   readonly startedAt: string | null;
   readonly contractVersion: string | null;
+  readonly tailscaleHost?: HealthTailscaleHostSnapshot;
   readonly error: string | null;
 }
 
@@ -65,13 +67,31 @@ export interface ServiceReadyOutcome {
   readonly reason: string | null;
 }
 
-const HealthPayloadSchema = z.object({
+const HealthTailscaleHostSchema = z.looseObject({
+  status: z.enum(["pending", "ready", "unavailable"]),
+  reason: z.string().optional(),
+  backendState: z.string().optional(),
+});
+
+const HealthPayloadSchema = z.looseObject({
   ok: z.boolean(),
   shuttingDown: z.boolean().optional(),
   contractVersion: z.string().optional(),
   pid: z.number().int().positive().optional(),
   startedAt: z.string().optional(),
+  tailscaleHost: HealthTailscaleHostSchema.optional(),
 });
+
+function toTailscaleHostSnapshot(
+  raw: z.infer<typeof HealthTailscaleHostSchema> | undefined,
+): HealthTailscaleHostSnapshot | undefined {
+  if (raw === undefined) return undefined;
+  return {
+    status: raw.status,
+    ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
+    ...(raw.backendState !== undefined ? { backendState: raw.backendState } : {}),
+  };
+}
 
 function defaultRunCommand(
   bin: string,
@@ -89,10 +109,7 @@ function defaultRunCommand(
     let stderr = "";
     let timedOut = false;
     let settled = false;
-    const timer =
-      timeoutMs > 0
-        ? setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs)
-        : null;
+    const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs) : null;
     const finish = (res: CommandExecResult): void => {
       if (settled) return;
       settled = true;
@@ -102,13 +119,7 @@ function defaultRunCommand(
     child.stdout?.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
     child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
     child.once("error", (err: NodeJS.ErrnoException) => {
-      finish({
-        exitCode: null,
-        stdout,
-        stderr: err.message,
-        timedOut,
-        spawnErrorCode: typeof err.code === "string" ? err.code : "SPAWN_ERROR",
-      });
+      finish({ exitCode: null, stdout, stderr: err.message, timedOut, spawnErrorCode: typeof err.code === "string" ? err.code : "SPAWN_ERROR" });
     });
     child.once("close", (code: number | null) => {
       finish({ exitCode: code, stdout, stderr, timedOut, spawnErrorCode: null });
@@ -116,11 +127,7 @@ function defaultRunCommand(
   });
 }
 
-async function defaultWriteFileAtomic(
-  filePath: string,
-  content: string,
-  mode: number,
-): Promise<void> {
+async function defaultWriteFileAtomic(filePath: string, content: string, mode: number): Promise<void> {
   assertOwnerCopyAllowed({ files: [filePath], serviceFiles: [filePath] });
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
@@ -132,9 +139,7 @@ async function defaultWriteFileAtomic(
     try {
       await unlink(tmpPath);
     } catch (cleanupErr: unknown) {
-      if (!(cleanupErr instanceof Error && "code" in cleanupErr && cleanupErr.code === "ENOENT")) {
-        throw cleanupErr;
-      }
+      if (!(cleanupErr instanceof Error && "code" in cleanupErr && cleanupErr.code === "ENOENT")) throw cleanupErr;
     }
     throw err;
   }
@@ -169,49 +174,34 @@ export function usesRealServicePlatformIo(adapter: ServicePlatformAdapter): bool
   );
 }
 
-export function createDefaultServicePlatformAdapter(
-  overrides?: Partial<ServicePlatformAdapter>,
-): ServicePlatformAdapter {
+export function createDefaultServicePlatformAdapter(overrides?: Partial<ServicePlatformAdapter>): ServicePlatformAdapter {
   return {
     platform: overrides?.platform ?? process.platform,
     execPath: overrides?.execPath ?? process.execPath,
-    getUid:
-      overrides?.getUid ??
-      (() => (typeof process.getuid === "function" ? process.getuid() : null)),
+    getUid: overrides?.getUid ?? (() => (typeof process.getuid === "function" ? process.getuid() : null)),
     runCommand: overrides?.runCommand ?? defaultRunCommand,
     writeFileAtomic: overrides?.writeFileAtomic ?? defaultWriteFileAtomic,
     readFileIfExists: overrides?.readFileIfExists ?? defaultReadFileIfExists,
     removeFileIfExists: overrides?.removeFileIfExists ?? defaultRemoveFileIfExists,
     fileExists: overrides?.fileExists ?? defaultFileExists,
     fetchImpl: overrides?.fetchImpl ?? defaultCliFetch,
-    sleep:
-      overrides?.sleep ??
-      ((ms: number) =>
-        new Promise<void>((resolveSleep) => {
-          setTimeout(resolveSleep, ms);
-        })),
+    sleep: overrides?.sleep ?? ((ms: number) => new Promise<void>((resolveSleep) => { setTimeout(resolveSleep, ms); })),
     nowMs: overrides?.nowMs ?? (() => Date.now()),
   };
 }
 
-export async function probeServerHealth(
-  baseUrl: string,
-  fetchImpl: CliFetchFn,
-): Promise<HealthProbeResult> {
+export async function probeServerHealth(baseUrl: string, fetchImpl: CliFetchFn): Promise<HealthProbeResult> {
   try {
-    const res = await fetchImpl(
-      new Request(`${baseUrl}/health`, { method: "GET", signal: AbortSignal.timeout(1500) }),
-    );
+    const res = await fetchImpl(new Request(`${baseUrl}/health`, { method: "GET", signal: AbortSignal.timeout(1500) }));
     try {
       const parsed = parseJson(await res.text(), HealthPayloadSchema);
       const ok = res.status === 200 && parsed.ok;
+      const tailscaleHost = toTailscaleHostSnapshot(parsed.tailscaleHost);
       return {
-        reachable: true,
-        ok,
-        shuttingDown: parsed.shuttingDown ?? false,
-        pid: parsed.pid ?? null,
-        startedAt: parsed.startedAt ?? null,
+        reachable: true, ok, shuttingDown: parsed.shuttingDown ?? false,
+        pid: parsed.pid ?? null, startedAt: parsed.startedAt ?? null,
         contractVersion: parsed.contractVersion ?? null,
+        ...(tailscaleHost !== undefined ? { tailscaleHost } : {}),
         error: ok ? null : `HTTP ${String(res.status)}`,
       };
     } catch (err: unknown) {
@@ -240,10 +230,7 @@ function describeNotReadyReason(params: {
 }): string {
   const { manager, probe, previousPid, timeoutMs } = params;
   if (!manager.running || manager.pid === null) {
-    const squatter =
-      probe.reachable && probe.pid !== null
-        ? `; /health answered by different pid ${String(probe.pid)}`
-        : "";
+    const squatter = probe.reachable && probe.pid !== null ? `; /health answered by different pid ${String(probe.pid)}` : "";
     return `service is not running (state=${manager.state}, pid=${String(manager.pid)})${squatter} after ${String(timeoutMs)}ms`;
   }
   if (!probe.ok || probe.shuttingDown) {
@@ -268,38 +255,16 @@ export async function waitForServiceReady(params: {
 }): Promise<ServiceReadyOutcome> {
   const deadline = params.adapter.nowMs() + params.timeoutMs;
   for (;;) {
-    const [manager, probe] = await Promise.all([
-      params.readManagerState(),
-      probeServerHealth(params.baseUrl, params.adapter.fetchImpl),
-    ]);
-    const pidMatchesManager =
-      manager.running &&
-      manager.pid !== null &&
-      probe.pid !== null &&
-      probe.pid === manager.pid;
-    const pidAdvanced =
-      params.previousPid === null || (probe.pid !== null && probe.pid !== params.previousPid);
+    const [manager, probe] = await Promise.all([params.readManagerState(), probeServerHealth(params.baseUrl, params.adapter.fetchImpl)]);
+    const pidMatchesManager = manager.running && manager.pid !== null && probe.pid !== null && probe.pid === manager.pid;
+    const pidAdvanced = params.previousPid === null || (probe.pid !== null && probe.pid !== params.previousPid);
     if (probe.ok && !probe.shuttingDown && pidMatchesManager && pidAdvanced) {
-      return {
-        ready: true,
-        health: probe,
-        managerPid: manager.pid,
-        managerState: manager.state,
-        reason: null,
-      };
+      return { ready: true, health: probe, managerPid: manager.pid, managerState: manager.state, reason: null };
     }
     if (params.adapter.nowMs() >= deadline) {
       return {
-        ready: false,
-        health: probe,
-        managerPid: manager.pid,
-        managerState: manager.state,
-        reason: describeNotReadyReason({
-          manager,
-          probe,
-          previousPid: params.previousPid,
-          timeoutMs: params.timeoutMs,
-        }),
+        ready: false, health: probe, managerPid: manager.pid, managerState: manager.state,
+        reason: describeNotReadyReason({ manager, probe, previousPid: params.previousPid, timeoutMs: params.timeoutMs }),
       };
     }
     await params.adapter.sleep(100);

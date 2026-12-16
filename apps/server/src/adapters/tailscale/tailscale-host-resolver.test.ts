@@ -80,9 +80,11 @@ it("queries status --json (and serve status --json when running), replaces renam
     },
   });
 
+  expect(resolver.getHostStatus()).toEqual({ status: "pending" });
   await resolver.start();
   await vi.advanceTimersByTimeAsync(0);
   expect([...resolver.getAllowedHosts()]).toEqual([]);
+  expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "not_installed" });
   expect(resolver.getPairingBoardUrl(48120)).toBeNull();
   expect(logger.entries).toEqual([{ level: "warn", event: "tailscale_host_unavailable", fields: { reason: "not_installed" } }]);
 
@@ -94,6 +96,7 @@ it("queries status --json (and serve status --json when running), replaces renam
   nextServeOutcome = httpsServeOutcome("m1.tailnet.example", 443, 48120);
   await vi.advanceTimersByTimeAsync(1_000);
   expect([...resolver.getAllowedHosts()]).toEqual(["m1.tailnet.example"]);
+  expect(resolver.getHostStatus()).toEqual({ status: "ready" });
   expect(resolver.getPairingBoardUrl(48120)).toBe(`${httpsPrefix}m1.tailnet.example`);
   expect(resolver.getPairingBoardUrl(48121)).toBeNull();
 
@@ -101,11 +104,13 @@ it("queries status --json (and serve status --json when running), replaces renam
   nextServeOutcome = httpsServeOutcome("m3.tailnet.example", 8443, 48120);
   await vi.advanceTimersByTimeAsync(1_000);
   expect([...resolver.getAllowedHosts()]).toEqual(["m3.tailnet.example"]);
+  expect(resolver.getHostStatus()).toEqual({ status: "ready" });
   expect(resolver.getPairingBoardUrl(48120)).toBe(`${httpsPrefix}m3.tailnet.example:8443`);
 
   nextStatusOutcome = { ok: true, stdout: JSON.stringify({ BackendState: "NeedsLogin", Self: { DNSName: "m3.tailnet.example." } }) };
   await vi.advanceTimersByTimeAsync(1_000);
   expect([...resolver.getAllowedHosts()]).toEqual([]);
+  expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "not_running", backendState: "NeedsLogin" });
   expect(resolver.getPairingBoardUrl(48120)).toBeNull();
   expect(logger.entries.at(-1)).toEqual({ level: "warn", event: "tailscale_host_unavailable", fields: { reason: "not_running", backendState: "NeedsLogin" } });
   expect(calls).toEqual([
@@ -163,10 +168,12 @@ it("does not block startup when probe hangs, logs once probe times out, and abor
   await vi.advanceTimersByTimeAsync(50);
   await startPromise;
   expect([...resolver.getAllowedHosts()]).toEqual([]);
+  expect(resolver.getHostStatus()).toEqual({ status: "pending" });
   expect(logger.entries).toHaveLength(0);
 
   state.resolve?.({ ok: false, kind: "failed", detail: `timed out on ${["secret", "tail-net", "ts", "net"].join(".")}` });
   await vi.advanceTimersByTimeAsync(0);
+  expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "command_failed" });
   expect(logger.entries).toEqual([{
     level: "warn", event: "tailscale_host_unavailable",
     fields: { reason: "command_failed", detail: "timed out on <redacted-ts-domain>" },
@@ -202,6 +209,36 @@ it("redacts previously resolved custom tailnet domain suffix when a subsequent p
   await resolver.stop();
 });
 
+it("tracks getHostStatus across invalid_json, missing_dns_name, and exec_error without leaking sensitive details", async () => {
+  vi.useFakeTimers();
+  const logger = createRecordingLogger();
+  const secretDomain = ["node-a", "tail-priv", "ts", "net"].join(".");
+  let nextStatus: TailscaleCommandOutcome = {
+    ok: true,
+    stdout: `The Tailscale GUI failed to start (${secretDomain} /Users/secret/path)`,
+  };
+  const resolver = createTailscaleHostResolver({
+    refreshSeconds: 1, initialSettleGraceMs: 0, logger,
+    runStatusProbe: ({ args }) => Promise.resolve(args[0] === "serve" ? { ok: true, stdout: "{}" } : nextStatus),
+  });
+
+  await resolver.start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "invalid_json" });
+  expect(JSON.stringify(resolver.getHostStatus())).not.toContain(secretDomain);
+  expect(JSON.stringify(resolver.getHostStatus())).not.toContain("/Users/secret");
+
+  nextStatus = { ok: true, stdout: JSON.stringify({ BackendState: "Running", Self: {} }) };
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "missing_dns_name" });
+
+  nextStatus = runningStatus("m1.tailnet.example.");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(resolver.getHostStatus()).toEqual({ status: "ready" });
+  expect(JSON.stringify(resolver.getHostStatus())).not.toContain("m1.tailnet.example");
+  await resolver.stop();
+});
+
 it("catches synchronous probe throws, rejected promises, and invalid execFile args without unhandled rejections", async () => {
   vi.useFakeTimers();
   const unhandled: unknown[] = [];
@@ -225,6 +262,7 @@ it("catches synchronous probe throws, rejected promises, and invalid execFile ar
     await resolver.start();
     await vi.advanceTimersByTimeAsync(0);
     expect([...resolver.getAllowedHosts()]).toEqual([]);
+    expect(resolver.getHostStatus()).toEqual({ status: "unavailable", reason: "exec_error" });
     expect(logger.entries).toEqual([{
       level: "warn", event: "tailscale_host_unavailable",
       fields: { reason: "exec_error", detail: "sync throw hitting <redacted-ts-domain>" },
@@ -235,6 +273,7 @@ it("catches synchronous probe throws, rejected promises, and invalid execFile ar
 
     await vi.advanceTimersByTimeAsync(1_000);
     expect([...resolver.getAllowedHosts()]).toEqual(["m1.tailnet.example"]);
+    expect(resolver.getHostStatus()).toEqual({ status: "ready" });
     expect(resolver.getPairingBoardUrl(48120)).toBeNull();
     await resolver.stop();
 
@@ -243,6 +282,7 @@ it("catches synchronous probe throws, rejected promises, and invalid execFile ar
     await badBinResolver.start();
     await vi.advanceTimersByTimeAsync(0);
     expect([...badBinResolver.getAllowedHosts()]).toEqual([]);
+    expect(badBinResolver.getHostStatus()).toEqual({ status: "unavailable", reason: "exec_error" });
     expect(badBinLogger.entries[0]?.fields?.["reason"]).toBe("exec_error");
     await badBinResolver.stop();
     expect(unhandled).toEqual([]);

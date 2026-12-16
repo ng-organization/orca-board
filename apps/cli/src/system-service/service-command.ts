@@ -262,6 +262,7 @@ export async function executeServiceCommand(
     explicitPortOverride: options.portOverride !== undefined,
     timeoutMs: options.timeoutMs,
     adapter: options.adapter,
+    ...(options.translator !== undefined ? { translator: options.translator } : {}),
   });
   if (!result.ok) {
     return {

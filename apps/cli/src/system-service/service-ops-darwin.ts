@@ -12,10 +12,12 @@ import {
 } from "./service-platform.ts";
 import { renderLaunchdPlist } from "./service-spec.ts";
 import {
+  appendInstallTailscaleHint,
   buildMutationOutput,
   buildNotReadyError,
   evaluateServiceHealthOwnership,
   formatManagerCommandError,
+  settleInstalledTailscaleHost,
   type ServiceMutationOutput,
   type ServiceOpContext,
   type ServiceOpError,
@@ -124,6 +126,39 @@ async function bootoutIfLoaded(
   return { ok: true, previousPid: state.snapshot.pid };
 }
 
+async function finalizeDarwinInstall(params: {
+  readonly ctx: ServiceOpContext;
+  readonly domain: string;
+  readonly fallbackToUserDomain: boolean;
+  readonly target: string;
+  readonly previousPid: number | null;
+  readonly installDeadline: number;
+}): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  const { ctx, domain, fallbackToUserDomain, target, previousPid, installDeadline } = params;
+  const ready = await waitForServiceReady({
+    baseUrl: ctx.baseUrl, adapter: ctx.adapter, timeoutMs: ctx.timeoutMs, previousPid,
+    readManagerState: async () => (await queryDarwinJobState(ctx, target)).snapshot,
+  });
+  if (!ready.ready) {
+    return buildNotReadyError(
+      `launchctl bootstrap ${domain} ${ctx.spec.paths.serviceFile}`,
+      ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
+      ctx.logDir,
+    );
+  }
+  const settledHealth = await settleInstalledTailscaleHost({
+    baseUrl: ctx.baseUrl, adapter: ctx.adapter, initialHealth: ready.health, deadlineMs: installDeadline,
+  });
+  return {
+    ok: true,
+    data: buildMutationOutput({
+      action: "install", ctx, manager: "launchd", domain, installed: true,
+      previousPid, health: settledHealth, lingerEnabled: null,
+      hints: appendInstallTailscaleHint(buildDarwinHints(fallbackToUserDomain), settledHealth.tailscaleHost, ctx.translator),
+    }),
+  };
+}
+
 export async function installDarwinService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
@@ -138,52 +173,17 @@ export async function installDarwinService(
 
   await ctx.adapter.writeFileAtomic(
     ctx.spec.paths.serviceFile,
-    renderLaunchdPlist({
-      ...ctx.spec,
-      environment: withIsolatedRunServiceEnv(ctx.spec.environment),
-    }),
+    renderLaunchdPlist({ ...ctx.spec, environment: withIsolatedRunServiceEnv(ctx.spec.environment) }),
     0o600,
   );
-  const bootstrap = await ctx.adapter.runCommand(
-    "launchctl",
-    ["bootstrap", domain, ctx.spec.paths.serviceFile],
-    LAUNCHCTL_TIMEOUT_MS,
-  );
+  const bootstrap = await ctx.adapter.runCommand("launchctl", ["bootstrap", domain, ctx.spec.paths.serviceFile], LAUNCHCTL_TIMEOUT_MS);
   if (bootstrap.exitCode !== 0) {
-    return formatManagerCommandError(
-      `launchctl bootstrap ${domain} ${ctx.spec.paths.serviceFile}`,
-      bootstrap,
-      "launchctl not found",
-    );
+    return formatManagerCommandError(`launchctl bootstrap ${domain} ${ctx.spec.paths.serviceFile}`, bootstrap, "launchctl not found");
   }
-  const ready = await waitForServiceReady({
-    baseUrl: ctx.baseUrl,
-    adapter: ctx.adapter,
-    timeoutMs: ctx.timeoutMs,
-    previousPid: unloaded.previousPid,
-    readManagerState: async () => (await queryDarwinJobState(ctx, target)).snapshot,
+  return finalizeDarwinInstall({
+    ctx, domain, fallbackToUserDomain, target,
+    previousPid: unloaded.previousPid, installDeadline: ctx.adapter.nowMs() + ctx.timeoutMs,
   });
-  if (!ready.ready) {
-    return buildNotReadyError(
-      `launchctl bootstrap ${domain} ${ctx.spec.paths.serviceFile}`,
-      ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
-      ctx.logDir,
-    );
-  }
-  return {
-    ok: true,
-    data: buildMutationOutput({
-      action: "install",
-      ctx,
-      manager: "launchd",
-      domain,
-      installed: true,
-      previousPid: unloaded.previousPid,
-      health: ready.health,
-      lingerEnabled: null,
-      hints: buildDarwinHints(fallbackToUserDomain),
-    }),
-  };
 }
 
 export async function uninstallDarwinService(

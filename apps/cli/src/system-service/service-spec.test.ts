@@ -59,6 +59,7 @@ it("builds sanitized service environment and merges PATH without leaking secrets
       HC_SESSION: "isolated-hc-sess",
       ORCA_HC_BIN: "/Users/example/.local/bin/hc",
       ORCA_TAILSCALE_BIN: "/opt/homebrew/bin/tailscale",
+      ORCA_TAILSCALE_APP_BIN: "/tmp/fake-app/tailscale",
       ORCA_OWNER_TOKEN: "orca_secret_owner_token_12345",
       ORCA_TOKEN: "orca_secret_role_token_12345",
       ORCA_TOKEN_FILE: "/tmp/secret-token.json",
@@ -74,6 +75,7 @@ it("builds sanitized service environment and merges PATH without leaking secrets
   expect(env["HC_SESSION"]).toBe("isolated-hc-sess");
   expect(env["ORCA_HC_BIN"]).toBe("/Users/example/.local/bin/hc");
   expect(env["ORCA_TAILSCALE_BIN"]).toBe("/opt/homebrew/bin/tailscale");
+  expect(env["ORCA_TAILSCALE_APP_BIN"]).toBe("/tmp/fake-app/tailscale");
   expect(env["PATH"]).toContain("/opt/custom-node/bin");
   expect(env["PATH"]).toContain("/Users/example/.local/bin");
   expect(env["PATH"]).toContain("/opt/homebrew/bin");

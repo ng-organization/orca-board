@@ -216,6 +216,27 @@ it("surfaces malformed tailscale JSON and command errors cleanly without throwin
   });
   expect(badStatus.ready).toBe(false);
   expect(badStatus.issues.map((i) => i.code)).toEqual(["status_failed"]);
+  expect(badStatus.issues[0]?.messageKey).toBe("cli.tailscale.issue.invalid_status_json");
+
+  const missingDnsStatus = JSON.stringify({
+    BackendState: "Running",
+    MagicDNSSuffix: "tailnet.example",
+    CurrentTailnet: { MagicDNSEnabled: true },
+    CertDomains: ["m1.tailnet.example"],
+    Self: {},
+  });
+  const missingDns = await checkTailscaleSetup({
+    backendPort: 47821,
+    runCommand: createRunner(
+      { ok: true, stdout: missingDnsStatus },
+      { ok: true, stdout: "{}" },
+    ),
+    translator: createI18nCliTranslator("en"),
+  });
+  expect(missingDns.ready).toBe(false);
+  expect(missingDns.issues[0]?.code).toBe("missing_dns_name");
+  expect(missingDns.issues[0]?.messageKey).toBe("cli.tailscale.issue.missing_dns_name");
+  expect(missingDns.issues[0]?.message).toContain("Self.DNSName");
 
   const serveDenied = await checkTailscaleSetup({
     backendPort: 47821,

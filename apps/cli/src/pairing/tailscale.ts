@@ -6,8 +6,8 @@ import {
   TAILSCALE_ADMIN_DNS_URL, TailscaleServeStatusSchema, buildServeCommand, createDefaultTailscaleRunner,
   evaluateTailscaleDnsAndHttps, findFunnelExposures, findMatchingHttpsServe, parseTailscaleJson,
   parseTailscaleRunningStatus, redactSensitiveDetail, resolveTailscalePairingBoardUrl,
-  type TailscaleCommandOutcome, type TailscaleCommandRunner, type TailscaleReadOnlyArgs,
-  type TailscaleServeStatus, type TailscaleStatus,
+  type TailscaleCommandOutcome, type TailscaleCommandRunner,
+  type TailscaleReadOnlyArgs, type TailscaleServeStatus, type TailscaleStatus,
 } from "./tailscale-schemas.ts";
 
 export {
@@ -19,6 +19,7 @@ export type TailscaleIssueCode =
   | "not_installed"
   | "status_failed"
   | "not_running"
+  | "missing_dns_name"
   | "magic_dns_disabled"
   | "https_disabled"
   | "serve_status_failed"
@@ -131,6 +132,15 @@ function earlyFailedReport(
   });
 }
 
+function isTailnetMagicDnsConfigured(status: TailscaleStatus): boolean {
+  const suffix = (
+    status.MagicDNSSuffix ??
+    status.CurrentTailnet?.MagicDNSSuffix ??
+    ""
+  ).trim();
+  return status.CurrentTailnet?.MagicDNSEnabled !== false && suffix.length > 0;
+}
+
 function evaluateDnsAndHttps(
   status: TailscaleStatus,
   dnsName: string | null,
@@ -139,11 +149,19 @@ function evaluateDnsAndHttps(
 ): { readonly magicDns: boolean; readonly https: boolean; readonly allowedDomains: ReadonlySet<string> } {
   const evaluated = evaluateTailscaleDnsAndHttps(status, dnsName);
   if (!evaluated.magicDns) {
-    issues.push(
-      makeIssue("magic_dns_disabled", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_MAGIC_DNS_DISABLED, translate, {
-        adminUrl: TAILSCALE_ADMIN_DNS_URL,
-      }),
-    );
+    if (dnsName === null && isTailnetMagicDnsConfigured(status)) {
+      issues.push(
+        makeIssue("missing_dns_name", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_MISSING_DNS_NAME, translate, {
+          adminUrl: TAILSCALE_ADMIN_DNS_URL,
+        }),
+      );
+    } else {
+      issues.push(
+        makeIssue("magic_dns_disabled", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_MAGIC_DNS_DISABLED, translate, {
+          adminUrl: TAILSCALE_ADMIN_DNS_URL,
+        }),
+      );
+    }
   }
   if (!evaluated.https) {
     issues.push(
@@ -244,7 +262,14 @@ async function loadRunningStatus(
   }
   if (statusResult.kind === "invalid_json") {
     const detail = redactSensitiveDetail(statusResult.detail, { extraHomeDirs });
-    const issue = makeIssue("status_failed", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_STATUS_FAILED, translate, { detail });
+    const command = "tailscale status --json";
+    const issue = makeIssue(
+      "status_failed",
+      CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_INVALID_STATUS_JSON,
+      translate,
+      { detail, command },
+      command,
+    );
     return { ok: false, report: earlyFailedReport(backendTarget, true, null, issue) };
   }
   const issue = makeIssue("not_running", CLI_DETAIL_I18N_KEYS.TAILSCALE_ISSUE_NOT_RUNNING, translate, { state: statusResult.state, command: "tailscale up" }, "tailscale up");

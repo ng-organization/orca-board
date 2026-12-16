@@ -254,6 +254,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
       ],
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       getAllowedHosts: () => activeRuntime.tailscaleHostResolver.getAllowedHosts(),
+      getTailscaleHostStatus: () => activeRuntime.tailscaleHostResolver.getHostStatus(),
       getPairingBoardUrl: () => activeRuntime.tailscaleHostResolver.getPairingBoardUrl(activeRuntime.boundPortRef.port),
       ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
       isShuttingDown: () => shutdownState.shuttingDown, pid: process.pid, startedAt,

@@ -129,6 +129,16 @@ export {
   type IsolatedServiceIdentity,
 } from "./paths/service-identity.ts";
 export {
+  DEFAULT_TAILSCALE_BIN,
+  MACOS_TAILSCALE_APP_BIN,
+  ORCA_TAILSCALE_APP_BIN_ENV,
+  TAILSCALE_BE_CLI_ENV,
+  resolveTailscaleCommand,
+  type ResolveTailscaleCommandOptions,
+  type ResolvedTailscaleCommand,
+  type TailscaleCommandSource,
+} from "./paths/tailscale-bin.ts";
+export {
   computeFileSha256AndSize,
   type FileSha256AndSize,
 } from "./files/file-hash.ts";
