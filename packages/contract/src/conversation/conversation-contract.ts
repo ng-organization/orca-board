@@ -11,7 +11,10 @@ import {
   UploadAgentImageInputSchema,
   UploadAgentImageOutputSchema,
 } from "../agents/agent-actions.ts";
-import { ConversationBlockSchema } from "./conversation-blocks.ts";
+import {
+  ConversationBlockSchema,
+  QueuedConversationMessageSchema,
+} from "./conversation-blocks.ts";
 import {
   ConversationEventSchema,
   SubscribeConversationInputSchema,
@@ -281,6 +284,7 @@ export const SEGMENT3_CONTRACT_VERSION = computeContractVersion(segment3Contract
 export const SEGMENT3_COMMON_SCHEMAS = {
   PlainTerminalSummary: { schema: PlainTerminalSummarySchema },
   ConversationBlock: { schema: ConversationBlockSchema },
+  QueuedConversationMessage: { schema: QueuedConversationMessageSchema },
   ConversationSessionSummary: { schema: ConversationSessionSummarySchema },
   GetConversationInput: { schema: GetConversationInputSchema },
   GetConversationOutput: { schema: GetConversationOutputSchema },

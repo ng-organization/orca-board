@@ -3,6 +3,7 @@ import {
   ConversationBlockSchema,
   DividerBlockSchema,
   MessageDeliveryStateSchema,
+  QueuedConversationMessageSchema,
 } from "./conversation-blocks.ts";
 import {
   AgentIdSchema,
@@ -32,6 +33,7 @@ export const CONVERSATION_EVENT_KINDS = [
   "conversation_blocks_appended",
   "conversation_block_updated",
   "conversation_delivery_updated",
+  "conversation_queue_updated",
   "conversation_session_switched",
   "conversation_reset",
 ] as const;
@@ -153,6 +155,18 @@ export type ConversationSessionSwitchedEvent = z.infer<
   typeof ConversationSessionSwitchedEventSchema
 >;
 
+export const ConversationQueueUpdatedEventSchema = z.strictObject({
+  kind: z.literal("conversation_queue_updated"),
+  seq: PositiveEventSeqSchema,
+  serverTime: IsoTimestampSchema,
+  agentId: AgentIdSchema,
+  sessionId: ConversationSessionIdSchema,
+  queuedMessages: z.array(QueuedConversationMessageSchema),
+});
+export type ConversationQueueUpdatedEvent = z.infer<
+  typeof ConversationQueueUpdatedEventSchema
+>;
+
 export const ConversationResetEventSchema = z.strictObject({
   kind: z.literal("conversation_reset"),
   seq: EventSeqSchema,
@@ -169,6 +183,7 @@ export const ConversationEventSchema = z.discriminatedUnion("kind", [
   ConversationBlocksAppendedEventSchema,
   ConversationBlockUpdatedEventSchema,
   ConversationDeliveryUpdatedEventSchema,
+  ConversationQueueUpdatedEventSchema,
   ConversationSessionSwitchedEventSchema,
   ConversationResetEventSchema,
 ]);

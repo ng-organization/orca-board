@@ -12,6 +12,9 @@ const CLAUDE_SKILL_BASE_DIR_RE =
   /^\s*Base directory for this skill:[ \t]*([^\r\n]+)/u;
 const CLAUDE_SYSTEM_REMINDER_RE =
   /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/giu;
+const CLAUDE_PASTED_CONTENT_RE =
+  /<pasted_content(?:\s[^>]*)?>([\s\S]*?)<\/pasted_content(?:\s[^>]*)?>/giu;
+const CLAUDE_TASK_NOTIFICATION_PREFIX_RE = /^\s*<task-notification\b/iu;
 
 const AGY_USER_REQUEST_TAG_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/iu;
 const AGY_STRIPPED_SYSTEM_TAGS_RE =
@@ -49,15 +52,17 @@ interface AgyOwnerStepLike {
   readonly content?: string | undefined;
 }
 
-function isClaudeLocalCommandWrapper(text: string): boolean {
+function isClaudeNonHumanWrapper(text: string): boolean {
   return (
     CLAUDE_LOCAL_COMMAND_BLOCK_RE.test(text) ||
-    CLAUDE_LOCAL_COMMAND_MULTI_BLOCK_RE.test(text)
+    CLAUDE_LOCAL_COMMAND_MULTI_BLOCK_RE.test(text) ||
+    CLAUDE_TASK_NOTIFICATION_PREFIX_RE.test(text)
   );
 }
 
-function stripClaudeSystemReminders(text: string): string {
-  return text.replace(CLAUDE_SYSTEM_REMINDER_RE, "").trim();
+function cleanClaudeOwnerBodyText(text: string): string {
+  const withoutReminders = text.replace(CLAUDE_SYSTEM_REMINDER_RE, "");
+  return withoutReminders.replace(CLAUDE_PASTED_CONTENT_RE, "$1").trim();
 }
 
 function extractClaudeSlashCommandText(rawText: string): string | null {
@@ -83,10 +88,10 @@ function cleanClaudeTextItem(
       return { text: slashCommand, isSlashCommand: true };
     }
   }
-  if (isClaudeLocalCommandWrapper(rawText)) {
+  if (isClaudeNonHumanWrapper(rawText)) {
     return null;
   }
-  const cleaned = stripClaudeSystemReminders(rawText);
+  const cleaned = cleanClaudeOwnerBodyText(rawText);
   return cleaned.length > 0 ? { text: cleaned, isSlashCommand: false } : null;
 }
 
@@ -198,6 +203,15 @@ export function extractClaudeConversationOwnerFromContent(
   content: unknown,
 ): ClaudeConversationOwnerText | null {
   return extractClaudeOwnerDetails(content, true);
+}
+
+/**
+ * Extracts human-authored text from a Claude Code `queue-operation` payload,
+ * unwrapping `<pasted_content>` and slash commands while filtering out
+ * `<task-notification>` background notices and local-command wrappers.
+ */
+export function extractClaudeQueuedHumanText(content: unknown): string | null {
+  return extractClaudeConversationOwnerFromContent(content)?.text ?? null;
 }
 
 /**

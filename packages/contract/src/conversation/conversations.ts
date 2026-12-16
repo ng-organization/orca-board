@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { ConversationBlockSchema } from "./conversation-blocks.ts";
+import {
+  ConversationBlockSchema,
+  QueuedConversationMessageSchema,
+} from "./conversation-blocks.ts";
 import {
   AgentIdSchema,
   EventSeqSchema,
@@ -110,6 +113,53 @@ function checkCursorConsistency(
   }
 }
 
+function validateConversationPageBlocks(
+  blocks: readonly z.infer<typeof ConversationBlockSchema>[],
+  sessionId: string,
+  ctx: z.RefinementCtx,
+): void {
+  const seenIds = new Set<string>();
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    if (block === undefined) continue;
+    if (block.sessionId !== sessionId) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["blocks", i, "sessionId"],
+        message: "block sessionId must match conversation sessionId",
+      });
+    }
+    if (seenIds.has(block.id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["blocks", i, "id"],
+        message: "duplicate block id in conversation page",
+      });
+    }
+    seenIds.add(block.id);
+  }
+}
+
+function validateQueuedMessagesUnique(
+  queuedMessages: readonly z.infer<typeof QueuedConversationMessageSchema>[] | undefined,
+  ctx: z.RefinementCtx,
+): void {
+  if (queuedMessages === undefined) return;
+  const seenIds = new Set<string>();
+  for (let i = 0; i < queuedMessages.length; i += 1) {
+    const item = queuedMessages[i];
+    if (item === undefined) continue;
+    if (seenIds.has(item.id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["queuedMessages", i, "id"],
+        message: "duplicate queued message id in conversation page",
+      });
+    }
+    seenIds.add(item.id);
+  }
+}
+
 const ActiveConversationOutputSchema = z
   .strictObject({
     ...ConversationOutputBaseFields,
@@ -117,36 +167,14 @@ const ActiveConversationOutputSchema = z
     sessionId: ConversationSessionIdSchema,
     isCurrentSession: z.boolean(),
     blocks: z.array(ConversationBlockSchema),
+    queuedMessages: z.array(QueuedConversationMessageSchema).optional(),
     olderCursor: ConversationCursorSchema.nullable(),
     hasMoreOlder: z.boolean(),
   })
   .superRefine((output, ctx) => {
-    checkCursorConsistency(
-      output.hasMoreOlder,
-      output.olderCursor,
-      "olderCursor",
-      ctx,
-    );
-    const seenIds = new Set<string>();
-    for (let i = 0; i < output.blocks.length; i += 1) {
-      const block = output.blocks[i];
-      if (block === undefined) continue;
-      if (block.sessionId !== output.sessionId) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["blocks", i, "sessionId"],
-          message: "block sessionId must match conversation sessionId",
-        });
-      }
-      if (seenIds.has(block.id)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["blocks", i, "id"],
-          message: "duplicate block id in conversation page",
-        });
-      }
-      seenIds.add(block.id);
-    }
+    checkCursorConsistency(output.hasMoreOlder, output.olderCursor, "olderCursor", ctx);
+    validateConversationPageBlocks(output.blocks, output.sessionId, ctx);
+    validateQueuedMessagesUnique(output.queuedMessages, ctx);
   });
 
 const TerminalFallbackConversationOutputSchema = z

@@ -19,6 +19,7 @@ import {
   extractToolSummary,
   makeBlockId,
   normalizeIsoTimestamp,
+  sanitizeRecordTypeToken,
   truncateConversationText,
   truncateToolInput,
   truncateToolOutput,
@@ -250,6 +251,10 @@ function parseAgyStep(step: AgyStep, ctx: ParseLineContext): readonly ParsedLine
     case "SYSTEM_MESSAGE":
       return [{ kind: "ignore" }];
     default:
+      ctx.onUnrecognizedRecord?.({
+        category: "agy_step_type",
+        recordType: sanitizeRecordTypeToken(step.type, ctx.homeDir),
+      });
       return [{ kind: "unreadable" }];
   }
 }

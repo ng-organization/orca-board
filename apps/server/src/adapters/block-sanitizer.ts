@@ -22,6 +22,19 @@ export function makeBlockId(
   );
 }
 
+export function sanitizeRecordTypeToken(
+  raw: unknown,
+  homeDir?: string,
+): string {
+  if (typeof raw !== "string") {
+    return "<non-string>";
+  }
+  const singleLine = scrubHomePaths(raw, homeDir)
+    .replace(/[\r\n\t]+/gu, " ")
+    .trim();
+  return singleLine.length > 0 ? singleLine.slice(0, 80) : "<empty>";
+}
+
 export function normalizeIsoTimestamp(raw: unknown): string | null {
   if (typeof raw !== "string") {
     return null;

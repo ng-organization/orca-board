@@ -18,6 +18,7 @@ export {
   extractClaudeConversationOwnerFromContent,
   extractClaudeOwnerMessageFromRecord,
   extractClaudeOwnerTextFromContent,
+  extractClaudeQueuedHumanText,
   extractClaudeSkillLoadNameFromContent,
   getClaudeRecordContent,
   isAgyOwnerStep,
