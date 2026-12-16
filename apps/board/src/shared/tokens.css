@@ -108,6 +108,7 @@
   --space-xl: 16px;
   --space-2xl: 24px;
   --space-3xl: 32px;
+  --space-safe-top: env(safe-area-inset-top, 0px);
   --space-safe-bottom: env(safe-area-inset-bottom, 0px);
 
   /* Radius scale (from herdr-app gpui-base RadiusTokens) */

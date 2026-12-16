@@ -21,6 +21,13 @@
   gap: var(--space-lg);
 }
 
+.board-detail-stage > .devices-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: calc(var(--space-lg) + var(--space-safe-bottom));
+}
+
 .devices-header {
   display: flex;
   align-items: center;

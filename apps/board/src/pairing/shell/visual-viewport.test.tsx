@@ -1,0 +1,300 @@
+// @vitest-environment happy-dom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  KEYBOARD_OPEN_CLASS,
+  bindDetailVisualViewport,
+  clearDetailShellViewportStyle,
+  computeDetailViewportMetrics,
+  isViewportLockedDetailOpen,
+  syncDetailShellViewport,
+  useDetailVisualViewport,
+  type ViewportWindowLike,
+  type VisualViewportLike,
+} from "./visual-viewport.ts";
+
+afterEach(() => {
+  cleanup();
+});
+
+class MockEventHub {
+  private readonly map = new Map<string, Set<() => void>>();
+
+  add(type: string, listener: () => void): void {
+    let bucket = this.map.get(type);
+    if (bucket === undefined) {
+      bucket = new Set();
+      this.map.set(type, bucket);
+    }
+    bucket.add(listener);
+  }
+
+  remove(type: string, listener: () => void): void {
+    this.map.get(type)?.delete(listener);
+  }
+
+  emit(type: string): void {
+    for (const fn of [...(this.map.get(type) ?? [])]) fn();
+  }
+
+  totalListeners(): number {
+    let count = 0;
+    for (const bucket of this.map.values()) count += bucket.size;
+    return count;
+  }
+}
+
+interface MockVisualViewport extends VisualViewportLike {
+  height: number;
+  offsetTop: number;
+  scale: number;
+  readonly hub: MockEventHub;
+}
+
+interface MockViewportWindow extends ViewportWindowLike {
+  innerHeight: number;
+  scrollX: number;
+  scrollY: number;
+  visualViewport: MockVisualViewport | null;
+  readonly hub: MockEventHub;
+  readonly scrollCalls: [number, number][];
+}
+
+function createMockVisualViewport(height: number, offsetTop = 0, scale = 1): MockVisualViewport {
+  const hub = new MockEventHub();
+  return {
+    height,
+    offsetTop,
+    scale,
+    hub,
+    addEventListener: (type, listener) => { hub.add(type, listener); },
+    removeEventListener: (type, listener) => { hub.remove(type, listener); },
+  };
+}
+
+function createMockWindow(options: {
+  readonly innerHeight?: number;
+  readonly scrollY?: number;
+  readonly visualViewport?: MockVisualViewport | null;
+  readonly emitScrollOnScrollTo?: boolean;
+}): MockViewportWindow {
+  const hub = new MockEventHub();
+  const scrollCalls: [number, number][] = [];
+  const win: MockViewportWindow = {
+    innerHeight: options.innerHeight ?? 844,
+    scrollX: 0,
+    scrollY: options.scrollY ?? 0,
+    visualViewport: options.visualViewport === undefined ? createMockVisualViewport(options.innerHeight ?? 844) : options.visualViewport,
+    hub,
+    scrollCalls,
+    scrollTo: (x, y) => {
+      scrollCalls.push([x, y]);
+      win.scrollX = x;
+      win.scrollY = y;
+      if (options.emitScrollOnScrollTo === true) hub.emit("scroll");
+    },
+    addEventListener: (type, listener) => { hub.add(type, listener); },
+    removeEventListener: (type, listener) => { hub.remove(type, listener); },
+  };
+  return win;
+}
+
+function ShellProbe(props: { readonly active: boolean }): ReactElement {
+  const ref = useDetailVisualViewport(props.active);
+  return <div ref={ref} data-testid="shell-probe" className="board-shell" />;
+}
+
+describe("computeDetailViewportMetrics", () => {
+  it("keeps shell inactive when visualViewport matches full layout viewport", () => {
+    expect(
+      computeDetailViewportMetrics({ layoutHeight: 844, visualHeight: 844, offsetTop: 0, scale: 1 }),
+    ).toEqual({ active: false, keyboardOpen: false, heightPx: null, offsetTopPx: 0 });
+  });
+
+  it("detects keyboard open when visualViewport height shrinks below layout height", () => {
+    expect(
+      computeDetailViewportMetrics({ layoutHeight: 844, visualHeight: 520, offsetTop: 0, scale: 1 }),
+    ).toEqual({ active: true, keyboardOpen: true, heightPx: 520, offsetTopPx: 0 });
+  });
+
+  it("tracks positive offsetTop and clamps offsetTop + height within layoutHeight", () => {
+    expect(
+      computeDetailViewportMetrics({ layoutHeight: 844, visualHeight: 520, offsetTop: 64, scale: 1 }),
+    ).toEqual({ active: true, keyboardOpen: true, heightPx: 520, offsetTopPx: 64 });
+
+    expect(
+      computeDetailViewportMetrics({ layoutHeight: 844, visualHeight: 520, offsetTop: 500, scale: 1 }),
+    ).toEqual({ active: true, keyboardOpen: false, heightPx: 520, offsetTopPx: 324 });
+  });
+
+  it("stands down when pinch-zoom scale exceeds 1.01 or inputs are non-positive", () => {
+    expect(
+      computeDetailViewportMetrics({ layoutHeight: 844, visualHeight: 422, offsetTop: 80, scale: 2 }),
+    ).toEqual({ active: false, keyboardOpen: false, heightPx: null, offsetTopPx: 0 });
+    expect(
+      computeDetailViewportMetrics({ layoutHeight: 0, visualHeight: 520, offsetTop: 0, scale: 1 }),
+    ).toEqual({ active: false, keyboardOpen: false, heightPx: null, offsetTopPx: 0 });
+  });
+});
+
+describe("bindDetailVisualViewport", () => {
+  it("follows keyboard open, offsetTop shift, and keyboard close while resetting minHeight and scrollY", () => {
+    const vv = createMockVisualViewport(844, 0);
+    const win = createMockWindow({ innerHeight: 844, scrollY: 120, visualViewport: vv });
+    const shell = document.createElement("div");
+
+    const detach = bindDetailVisualViewport(shell, win);
+    expect(win.scrollY).toBe(0);
+    expect(shell.style.minHeight).toBe("");
+    expect(shell.style.height).toBe("");
+    expect(shell.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(false);
+
+    vv.height = 520;
+    vv.offsetTop = 48;
+    vv.hub.emit("resize");
+    vv.hub.emit("scroll");
+    expect(shell.style.minHeight).toBe("0");
+    expect(shell.style.height).toBe("520px");
+    expect(shell.style.maxHeight).toBe("520px");
+    expect(shell.style.position).toBe("relative");
+    expect(shell.style.top).toBe("48px");
+    expect(shell.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(true);
+
+    win.scrollY = 95;
+    vv.height = 844;
+    vv.offsetTop = 0;
+    vv.hub.emit("resize");
+    expect(win.scrollY).toBe(0);
+    expect(shell.style.minHeight).toBe("");
+    expect(shell.style.height).toBe("");
+    expect(shell.style.maxHeight).toBe("");
+    expect(shell.style.position).toBe("");
+    expect(shell.style.top).toBe("");
+    expect(shell.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(false);
+
+    detach();
+    expect(vv.hub.totalListeners()).toBe(0);
+    expect(win.hub.totalListeners()).toBe(0);
+  });
+});
+
+describe("syncDetailShellViewport fallback & computed minHeight override", () => {
+  it("degrades safely when visualViewport is unavailable and avoids scroll re-entrancy loops", () => {
+    const win = createMockWindow({
+      innerHeight: 844,
+      scrollY: 75,
+      visualViewport: null,
+      emitScrollOnScrollTo: true,
+    });
+    const shell = document.createElement("div");
+    shell.style.minHeight = "0";
+    shell.style.height = "500px";
+    shell.classList.add(KEYBOARD_OPEN_CLASS);
+
+    const state = syncDetailShellViewport(shell, win);
+    expect(state.active).toBe(false);
+    expect(win.scrollY).toBe(0);
+    expect(shell.style.minHeight).toBe("");
+    expect(shell.style.height).toBe("");
+    expect(shell.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(false);
+
+    const detach = bindDetailVisualViewport(shell, win);
+    win.scrollY = 40;
+    win.hub.emit("scroll");
+    expect(win.scrollY).toBe(0);
+    detach();
+    expect(win.hub.totalListeners()).toBe(0);
+
+    shell.style.minHeight = "0";
+    shell.style.height = "480px";
+    clearDetailShellViewportStyle(shell);
+    expect(shell.style.minHeight).toBe("");
+    expect(shell.style.height).toBe("");
+  });
+
+  it("overrides stylesheet .board-shell min-height during keyboard shrink and restores on close", () => {
+    const styleEl = document.createElement("style");
+    styleEl.textContent = ".board-shell { min-height: 100dvh; }";
+    document.head.appendChild(styleEl);
+    const shell = document.createElement("div");
+    shell.className = "board-shell";
+    document.body.appendChild(shell);
+    const vv = createMockVisualViewport(520, 0);
+    const win = createMockWindow({ innerHeight: 844, visualViewport: vv });
+
+    try {
+      syncDetailShellViewport(shell, win);
+      expect(["0", "0px"]).toContain(window.getComputedStyle(shell).minHeight);
+      expect(window.getComputedStyle(shell).height).toBe("520px");
+
+      vv.height = 844;
+      syncDetailShellViewport(shell, win);
+      expect(shell.style.minHeight).toBe("");
+      expect(window.getComputedStyle(shell).minHeight).toBe("100dvh");
+    } finally {
+      shell.remove();
+      styleEl.remove();
+    }
+  });
+});
+
+describe("useDetailVisualViewport", () => {
+  it("syncs with window.visualViewport while active and cleans up styles and listeners on deactivation or unmount", () => {
+    const originalVv = Reflect.get(window, "visualViewport");
+    const originalInnerHeight = window.innerHeight;
+    const vv = createMockVisualViewport(844, 0);
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+
+    try {
+      const view = render(<ShellProbe active />);
+      const probe = screen.getByTestId("shell-probe");
+
+      act(() => {
+        vv.height = 520;
+        vv.offsetTop = 20;
+        vv.hub.emit("resize");
+      });
+      expect(probe.style.minHeight).toBe("0");
+      expect(probe.style.height).toBe("520px");
+      expect(probe.style.top).toBe("20px");
+      expect(probe.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(true);
+
+      view.rerender(<ShellProbe active={false} />);
+      expect(probe.style.minHeight).toBe("");
+      expect(probe.style.height).toBe("");
+      expect(probe.style.top).toBe("");
+      expect(probe.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(false);
+      expect(vv.hub.totalListeners()).toBe(0);
+
+      view.rerender(<ShellProbe active />);
+      expect(probe.style.minHeight).toBe("0");
+      expect(probe.style.height).toBe("520px");
+      expect(vv.hub.totalListeners()).toBe(2);
+
+      view.unmount();
+      expect(vv.hub.totalListeners()).toBe(0);
+    } finally {
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight });
+      Object.defineProperty(window, "visualViewport", { configurable: true, value: originalVv });
+    }
+  });
+});
+
+describe("isViewportLockedDetailOpen", () => {
+  it("locks detail viewport only when detail stage is active and not covered by narrow devices page", () => {
+    expect(
+      isViewportLockedDetailOpen({ isAuthenticated: false, isWideViewport: false, hasSelection: true, isDevicesOpen: false }),
+    ).toBe(false);
+    expect(
+      isViewportLockedDetailOpen({ isAuthenticated: true, isWideViewport: false, hasSelection: true, isDevicesOpen: false }),
+    ).toBe(true);
+    expect(
+      isViewportLockedDetailOpen({ isAuthenticated: true, isWideViewport: false, hasSelection: true, isDevicesOpen: true }),
+    ).toBe(false);
+    expect(
+      isViewportLockedDetailOpen({ isAuthenticated: true, isWideViewport: true, hasSelection: false, isDevicesOpen: true }),
+    ).toBe(true);
+  });
+});
