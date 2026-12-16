@@ -9,7 +9,6 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it, vi } from "vitest";
@@ -31,7 +30,7 @@ afterEach(async () => {
 
 async function startBoardServer(root: string): Promise<RunningServer> {
   const distDir = join(root, "board-dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const orcaHome = join(root, "server-home");
   mkdirSync(orcaHome, { recursive: true, mode: 0o700 });
   const server = await startServer({

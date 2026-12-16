@@ -19,7 +19,6 @@ import {
   RELEASE_PUBLIC_KEY_REPO_PATH,
 } from "@orca-board/contract";
 import { DEFAULTS_TOML_REPO_PATH } from "@orca-board/host-runtime";
-import react from "@vitejs/plugin-react";
 import { build as viteBuild } from "vite";
 import { streamGitArchiveToDirectory } from "./git-ops.ts";
 import { resolveReleaseWorkspaceDirs } from "./workspace-closure.ts";
@@ -56,7 +55,6 @@ async function buildBoardStaticDist(
     await viteBuild({
       root: resolve(repoRoot, "apps/board"),
       mode: "production",
-      plugins: [react()],
       build: {
         outDir,
         emptyOutDir: true,

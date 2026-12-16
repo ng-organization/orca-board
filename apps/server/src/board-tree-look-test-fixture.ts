@@ -4,7 +4,6 @@ import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { z } from "zod";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import react from "@vitejs/plugin-react";
 import { build as viteBuild } from "vite";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -114,7 +113,7 @@ async function startLookServer(rootDir: string): Promise<RunningServer> {
   writeFileSync(hcBin, fakeHcSource(LOOK_TERMINALS.map((spec, index) => hcRecord(rootDir, spec, index))), "utf8");
   chmodSync(hcBin, 0o755);
   const distDir = join(rootDir, "dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-tree-look-e2e-472",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),

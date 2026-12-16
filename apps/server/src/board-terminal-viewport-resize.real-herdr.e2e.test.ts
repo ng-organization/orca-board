@@ -7,7 +7,6 @@ import { join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { parseJson } from "@orca-board/contract";
 import { ORCA_HC_BIN_ENV, readNonEmptyEnv } from "@orca-board/host-runtime";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { expect, it } from "vitest";
@@ -234,7 +233,7 @@ async function runRealHerdrBrowserFlow(hcBin: string): Promise<"real_herdr_core"
   let browser: Browser | null = null;
 
   try {
-    await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const runRes = spawnSync(
       hcBin,
       ["run", "--bg", "--name", TERMINAL_NAME, "--cwd", workDir, "--", "sh", "-c", "printf 'vt625-real-ready\\n'; sleep 60"],

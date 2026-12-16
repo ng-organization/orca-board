@@ -6,7 +6,6 @@ import {
   type ListAgentSlashCommandsOutput,
   type SlashCommand,
 } from "@orca-board/contract";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { z } from "zod";
@@ -174,7 +173,7 @@ export async function startBoardServer(rootDir: string, spec: BoardServerSpec): 
       : { kind: "empty" as const }),
   };
   const boardDistDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: boardDistDir, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: boardDistDir, emptyOutDir: true } });
   return bootWithBoardClock((now) => startServer({
     boardDistDir, now,
     sessionLocator,

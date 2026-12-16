@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { API_PREFIX, type CreatePairingOutput } from "@orca-board/contract";
 import { CONFIG_FILE_NAME } from "@orca-board/host-runtime";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { expect } from "vitest";
@@ -281,7 +280,7 @@ export async function withPairingBoard(
   try {
     const fixture = createSeg3E2eFixture(rootDir);
     const distDir = join(rootDir, "board-dist");
-    await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const { tsBin, portFile } = prepareTailscaleFixture(rootDir, fixture.orcaHome, options);
     const runningServer = await bootWithBoardClock(
       (now) =>

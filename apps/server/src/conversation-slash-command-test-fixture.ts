@@ -1,6 +1,5 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import react from "@vitejs/plugin-react";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
 import { build as viteBuild } from "vite";
 import { z } from "zod";
@@ -191,7 +190,7 @@ export async function startSlashCommandServer(
   let boardDistDir: string | undefined;
   if (options?.withBoard === true) {
     boardDistDir = join(rootDir, "board-dist");
-    await viteBuild({ root: resolve(import.meta.dirname, "../../board"), plugins: [react()], logLevel: "silent", build: { outDir: boardDistDir, emptyOutDir: true } });
+    await viteBuild({ root: resolve(import.meta.dirname, "../../board"), logLevel: "silent", build: { outDir: boardDistDir, emptyOutDir: true } });
   }
   const env = {
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, placed),

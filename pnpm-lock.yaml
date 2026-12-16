@@ -362,9 +362,6 @@ importers:
       '@typescript-eslint/utils':
         specifier: 'catalog:'
         version: 8.73.0(eslint@10.15.0(jiti@2.7.0)(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)
-      '@vitejs/plugin-react':
-        specifier: 'catalog:'
-        version: 6.3.0(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0)(yaml@2.9.1))
       '@vitest/coverage-v8':
         specifier: 'catalog:'
         version: 5.1.1(vitest@5.1.1)
@@ -437,6 +434,9 @@ importers:
       '@tanstack/react-query':
         specifier: 'catalog:'
         version: 5.108.3(@types/react@19.3.0)(react@19.3.1)
+      '@vitejs/plugin-react':
+        specifier: 'catalog:'
+        version: 6.3.0(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0)(yaml@2.9.1))
       '@xterm/addon-unicode11':
         specifier: 'catalog:'
         version: 0.9.0
@@ -458,6 +458,9 @@ importers:
       uqr:
         specifier: 'catalog:'
         version: 0.1.3
+      vite:
+        specifier: 'catalog:'
+        version: 8.3.8(@types/node@26.6.6)(jiti@2.7.0)(yaml@2.9.1)
     devDependencies:
       '@testing-library/dom':
         specifier: 'catalog:'
@@ -545,9 +548,6 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
-      '@vitejs/plugin-react':
-        specifier: 'catalog:'
-        version: 6.3.0(vite@8.3.8(@types/node@26.6.6)(jiti@2.7.0)(yaml@2.9.1))
       playwright-core:
         specifier: 'catalog:'
         version: 1.65.1

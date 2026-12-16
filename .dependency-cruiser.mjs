@@ -126,6 +126,18 @@ export default {
       },
     },
     {
+      name: "board-vite-plugins-single-entry",
+      severity: "error",
+      comment:
+        "看板构建插件只准在单一配置入口 apps/board/vite.config.ts 中引用（@vitejs/plugin-react、@tailwindcss/vite）；发版打包、后台测试与测试夹具调用 viteBuild 时请勿传行内 plugins，让 Vite 按 root 自动读取 apps/board/vite.config.ts（见 docs/adr/0025-board-tailwind-base-ui.md 约束 5）。",
+      from: {
+        pathNot: "^apps/board/vite\\.config\\.ts$",
+      },
+      to: {
+        path: "(?:^|/)(?:@vitejs/plugin-react|@tailwindcss/vite)(?:/|$)",
+      },
+    },
+    {
       name: "contract-no-node-core",
       severity: "error",
       comment:

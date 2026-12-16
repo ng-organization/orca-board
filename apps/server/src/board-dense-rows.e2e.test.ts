@@ -1,7 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
@@ -94,7 +93,7 @@ async function startDenseBoard(): Promise<RunningServer> {
   mkdirSync(workDir, { recursive: true });
   const distDir = join(rootDir, "board-dist");
   const fakeHcBin = writeFakeHc(rootDir, workDir);
-  await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   return bootWithBoardClock((now) => startServer({
     boardDistDir: distDir, now,
     configOptions: {
