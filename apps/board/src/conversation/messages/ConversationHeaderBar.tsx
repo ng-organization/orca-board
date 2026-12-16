@@ -7,7 +7,7 @@ import {
   formatProviderLabel,
 } from "../../agents/labels.ts";
 import type { BoardApiClientBundle } from "../../shared/api-client.ts";
-import { AgentStatusBadge, TerminalLabelTags } from "../../terminals/TerminalTreeParts.tsx";
+import { AgentStatusBadge, TerminalLabelTags } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { InterruptControl } from "../session/InterruptControl.tsx";
 
 function ConversationTitleMeta(props: {

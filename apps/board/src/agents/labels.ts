@@ -15,7 +15,7 @@ import {
   formatTerminalFamilyLabel,
   formatTerminalLabelSummary,
   resolveTreeRowLabels,
-} from "../terminals/TerminalTreeParts.tsx";
+} from "../terminals/tree/TerminalTreeParts.tsx";
 import type { BoardConnectionState } from "./board-store.ts";
 
 /** The parts any place that shows a conversation's name needs; the dictionary joins them. */

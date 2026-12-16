@@ -23,7 +23,7 @@ import {
 import { createOrpcEventStreamAdapter, type EventStreamAdapter } from "./agents/event-stream.ts";
 import {
   createOrpcTerminalScreenStreamAdapter, type TerminalScreenStreamAdapter,
-} from "./terminals/terminal-screen-stream.ts";
+} from "./terminals/screen/terminal-screen-stream.ts";
 import { createOwnerSendClient, type OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
 import {
   appendComposerQuote, removeComposerQuoteAt, removeSentComposerQuotes, updateQuoteListForKey,

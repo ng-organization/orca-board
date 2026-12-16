@@ -9,7 +9,7 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatStatusDuration } from "../shared/duration.ts";
 import { formatAgentNameParts, formatProviderLabel } from "../agents/labels.ts";
-import { sanitizeTerminalScreenText } from "../terminals/terminal-sanitizer.ts";
+import { sanitizeTerminalScreenText } from "../terminals/screen/terminal-sanitizer.ts";
 import { ApprovalQuestionBody } from "./ApprovalQuestionBody.tsx";
 import { AskUserQuestionBody } from "./AskUserQuestionBody.tsx";
 

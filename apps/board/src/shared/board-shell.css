@@ -25,7 +25,11 @@ body {
 }
 
 .board-shell {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 100dvh;
+  overflow-x: hidden;
   padding: calc(var(--space-lg) + var(--space-safe-top)) var(--space-lg) calc(var(--space-2xl) + var(--space-safe-bottom));
   display: flex;
   flex-direction: column;
@@ -59,6 +63,9 @@ body {
 
 .board-main {
   flex: 1;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -70,6 +77,8 @@ body {
   justify-content: space-between;
   gap: var(--space-md);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   padding: var(--space-xs) 0 var(--space-sm);
   background: transparent;
   border-bottom: var(--size-border-width) solid var(--color-border-subtle);
@@ -416,6 +425,9 @@ body {
 /* Overview & master-detail workspace */
 .board-workspace {
   flex: 1;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
@@ -444,8 +456,11 @@ body {
 }
 
 .board-detail-stage {
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
   min-height: 0;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
 }

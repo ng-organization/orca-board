@@ -1,14 +1,16 @@
 import type { PlainTerminalSummary, TerminalId } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import type { BoardApiClientBundle } from "../shared/api-client.ts";
-import { TerminalLabelTags } from "./TerminalTreeParts.tsx";
+import { useMemo, useRef, type ReactElement } from "react";
+import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import { TerminalLabelTags } from "../tree/TerminalTreeParts.tsx";
 import {
   createOrpcTerminalScreenStreamAdapter,
-  startTerminalScreenStream,
   type TerminalScreenStreamAdapter,
 } from "./terminal-screen-stream.ts";
-import { createXtermDomRenderer } from "./xterm-dom-renderer.ts";
+import {
+  useLiveTerminalStream,
+  type ScreenDimensions,
+} from "./use-live-terminal-stream.ts";
 
 export interface TerminalScreenViewProps {
   readonly locale: Locale;
@@ -27,25 +29,6 @@ export interface TerminalScreenViewProps {
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
-
-interface ScreenDimensions {
-  readonly cols: number;
-  readonly rows: number;
-}
-
-interface LiveTerminalState {
-  readonly initialized: boolean;
-  readonly dimensions: ScreenDimensions | null;
-  readonly reconnecting: boolean;
-  readonly ended: boolean;
-}
-
-const INITIAL_LIVE_STATE: LiveTerminalState = {
-  initialized: false,
-  dimensions: null,
-  reconnecting: false,
-  ended: false,
-};
 
 function TerminalDimensionsLabel(props: {
   readonly locale: Locale;
@@ -141,67 +124,11 @@ function TerminalNotices(props: {
   );
 }
 
-function useLiveTerminalStream(params: {
-  readonly containerRef: React.RefObject<HTMLDivElement | null>;
-  readonly terminalId: TerminalId;
-  readonly adapter: TerminalScreenStreamAdapter;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
-}): LiveTerminalState {
-  const [state, setState] = useState<LiveTerminalState>(INITIAL_LIVE_STATE);
-  const { containerRef, terminalId, adapter, onUnauthorized, onVersionMismatch } = params;
-  const callbacksRef = useRef({ onUnauthorized, onVersionMismatch });
-
-  useEffect(() => {
-    callbacksRef.current = { onUnauthorized, onVersionMismatch };
-  }, [onUnauthorized, onVersionMismatch]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (container === null) return undefined;
-    setState(INITIAL_LIVE_STATE);
-    const renderer = createXtermDomRenderer(container);
-    const handle = startTerminalScreenStream({
-      terminalId,
-      adapter,
-      onInit: (cols, rows) => {
-        renderer.resetAndResize(cols, rows);
-        setState({
-          initialized: true,
-          dimensions: { cols, rows },
-          reconnecting: false,
-          ended: false,
-        });
-      },
-      onOutput: (base64Data) => {
-        renderer.writeBase64(base64Data);
-      },
-      onResize: (cols, rows) => {
-        renderer.resize(cols, rows);
-        setState((prev) => ({ ...prev, dimensions: { cols, rows } }));
-      },
-      onEnded: () => {
-        setState((prev) => ({ ...prev, reconnecting: false, ended: true }));
-      },
-      onReconnecting: () => {
-        setState((prev) => ({ ...prev, reconnecting: true }));
-      },
-      onUnauthorized: () => { callbacksRef.current.onUnauthorized(); },
-      onVersionMismatch: () => { callbacksRef.current.onVersionMismatch(); },
-    });
-    return (): void => {
-      handle.stop();
-      renderer.dispose();
-    };
-  }, [containerRef, terminalId, adapter]);
-
-  return state;
-}
-
 export function TerminalScreenView(
   props: TerminalScreenViewProps,
 ): ReactElement {
   const embedded = props.embedded === true;
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const defaultAdapter = useMemo(
     () => createOrpcTerminalScreenStreamAdapter(props.apiBundle.client),
@@ -209,6 +136,7 @@ export function TerminalScreenView(
   );
   const adapter = props.terminalScreenStreamAdapter ?? defaultAdapter;
   const streamState = useLiveTerminalStream({
+    bodyRef,
     containerRef,
     terminalId: props.terminalId,
     adapter,
@@ -239,7 +167,7 @@ export function TerminalScreenView(
         ended={isEnded}
         reconnecting={streamState.reconnecting}
       />
-      <div className="terminal-screen-body">
+      <div ref={bodyRef} className="terminal-screen-body">
         {!streamState.initialized && !isEnded ? (
           <p className="detail-loading-text">
             {t(props.locale, "conversation.terminal_loading")}

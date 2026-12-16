@@ -7,7 +7,7 @@ import type {
 import { t, type Locale } from "@orca-board/i18n";
 import { memo, type ReactElement } from "react";
 import { AgentRow } from "../../agents/AgentRow.tsx";
-import { PlainTerminalRow } from "../../terminals/PlainTerminalsSection.tsx";
+import { PlainTerminalRow } from "../../terminals/tree/PlainTerminalsSection.tsx";
 import type { PinnedBoardItem } from "./pinned-items.ts";
 
 interface PinnedSectionProps {

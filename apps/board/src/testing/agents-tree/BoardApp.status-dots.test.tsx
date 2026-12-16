@@ -14,7 +14,7 @@ import { BoardApp } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api-client.ts";
-import { resolveAgentDotKind } from "../../terminals/TerminalTreeParts.tsx";
+import { resolveAgentDotKind } from "../../terminals/tree/TerminalTreeParts.tsx";
 import {
   QueueStream,
   createFakeSeg3Fetch,

@@ -19,7 +19,7 @@ import { createOwnerSendClient } from "../../conversation/composer/owner-send-cl
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api-client.ts";
-import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
+import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import { QueueStream, createMemoryStorage } from "./board-conversation-test-fixture.ts";
 
 const SESSION_ID = "sess-610-queue";
