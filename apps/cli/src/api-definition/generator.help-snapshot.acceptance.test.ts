@@ -36,18 +36,18 @@ it("#258 C③ 现有命令帮助不变：orca --help", async () => {
     "orca (<contract-version>)
     用法: orca <command> [options]
 
-    清单生成的命令:
+    接口命令:
       agents list （别名：ls）  按项目列出所有 AI 及其状态
       questions cancel  撤回自己登记的待答问题
       questions register （别名：ask）  登记一个需要交办人回答的问题
-      questions wait  短窗口等待交办人对该问题的回答
+      questions wait  短窗口等待交办人对这个问题的回答
 
     内置命令:
       open       签发一次性码并在浏览器打开看板
       serve      在 127.0.0.1 启动后台服务
       service    安装、卸载、查看状态或平滑重启常驻后台服务
       pair       在备用屏幕显示二维码与 8 位短码以配对新设备
-      device     查看或撤销已配对的设备（ls、revoke）
+      device     查看或撤掉已配对的设备（ls、revoke）
       tailscale  检查 Tailscale 配置（check）
       run        在 herdr-core 中启动带单次钩子的 claude 或 agy
 
@@ -157,7 +157,7 @@ it("#258 C③ 现有命令帮助不变：orca ask --help", async () => {
 it("#258 C③ 现有命令帮助不变：orca questions wait --help", async () => {
   expect(await captureHelp(["questions", "wait", "--help"])).toMatchInlineSnapshot(`
     "orca questions wait (<contract-version>)
-    短窗口等待交办人对该问题的回答
+    短窗口等待交办人对这个问题的回答
     接口：POST /questions/{questionId}/wait
     允许的身份：role, standalone_agent
 

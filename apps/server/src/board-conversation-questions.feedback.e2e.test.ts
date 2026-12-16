@@ -25,7 +25,7 @@ const FAILURES: readonly FailureCase[] = [
   {
     label: "题已被答掉",
     texts: {
-      "zh-CN": "该问题已在别处回答，已为你刷新列表。",
+      "zh-CN": "这个问题已在别处回答，已为你刷新列表。",
       en: "This question was already answered elsewhere. The list has been refreshed.",
     },
     beforeAnswerArrives: async (route) => {
@@ -36,7 +36,7 @@ const FAILURES: readonly FailureCase[] = [
   {
     label: "题已撤回",
     texts: {
-      "zh-CN": "该问题已被撤回或已在终端处理，已为你刷新列表。",
+      "zh-CN": "这个问题已被撤回或已在终端处理，已为你刷新列表。",
       en: "This question was withdrawn or handled in the terminal. The list has been refreshed.",
     },
     beforeAnswerArrives: async (route, server, questionId) => {

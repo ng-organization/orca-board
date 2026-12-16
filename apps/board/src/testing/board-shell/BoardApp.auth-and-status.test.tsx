@@ -268,7 +268,7 @@ it("shows unreported restart hint even when terminal title is present, and shows
     within(overview).getByText("启动时错过上报，重开这个 AI 即可恢复报状态"),
   ).toBeTruthy();
   expect(within(overview).getByText("box-2")).toBeTruthy();
-  expect(within(overview).getByText("那台电脑连不上")).toBeTruthy();
+  expect(within(overview).getByText("对应电脑连不上")).toBeTruthy();
 
   const tickDelays = setIntervalSpy.mock.calls.map((call) => Number(call[1]));
   expect(tickDelays).toContain(15_000);

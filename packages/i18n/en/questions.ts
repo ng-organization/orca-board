@@ -22,16 +22,16 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.approval_worker_scope_note":
     "For worker roles, standing approvals apply to this session only and are never saved to settings files.",
   "questions.approval_deny_reason_placeholder":
-    "Optional: reason or guidance for denying...",
+    "Optional: reason or guidance for denying…",
   "questions.approval_deny_reason_aria": "Reason for denying",
   "questions.approval_deny_button": "Deny",
-  "questions.submitting": "Submitting...",
+  "questions.submitting": "Submitting…",
   "questions.ask_item_index": "Question #{index}",
   "questions.ask_multi_hint": "Select one or more",
   "questions.ask_single_hint": "Select one",
   "questions.ask_recommended_badge": "Recommended",
   "questions.ask_freetext_label": "Custom answer",
-  "questions.ask_freetext_placeholder": "Type your answer...",
+  "questions.ask_freetext_placeholder": "Type your answer…",
   "questions.ask_submit_button": "Submit answer",
   "questions.ask_batch_incomplete": {
     one: "{count} question left to answer before submitting.",

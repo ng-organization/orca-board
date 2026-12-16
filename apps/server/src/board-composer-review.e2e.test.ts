@@ -136,7 +136,7 @@ async function verifySendingVisualState(page: Page): Promise<void> {
 
   await textarea.fill("Sending visual check");
   await page.getByTestId("composer-send-button").click();
-  await expect.poll(() => page.getByTestId("composer-send-button").getAttribute("aria-label"), { timeout: 2_000 }).toBe("发送中...");
+  await expect.poll(() => page.getByTestId("composer-send-button").getAttribute("aria-label"), { timeout: 2_000 }).toBe("发送中…");
 
   const sendingVisual = await readSendVisual(page);
   expect(sendingVisual.svgHtml).not.toBe(idleVisual.svgHtml);

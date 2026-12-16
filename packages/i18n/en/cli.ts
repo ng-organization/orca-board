@@ -3,7 +3,7 @@ import type { zhCnCli } from "../zh-CN/cli.ts";
 
 export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.help.usage_header": "Usage",
-  "cli.help.commands_heading": "Generated commands",
+  "cli.help.commands_heading": "API commands",
   "cli.help.builtin_commands_heading": "Built-in commands",
   "cli.help.subcommands_heading": "Subcommands",
   "cli.help.global_options_heading": "Global options",
