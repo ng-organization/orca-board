@@ -159,7 +159,7 @@ const COLOR_TOKEN_BEFORE = {
 // 每行跟状态有关的说明文字（读屏、悬停）改之前的样子：
 // - 读屏：行的 aria-label，行里读屏读得到、带状态词的 aria-label；
 // - 悬停：行里带状态词的 title（同样的字出现几处只记一次）；
-// - 彩点自己的 aria-hidden、aria-label、title（「待查看」的彩点是「标为看过」按钮）。
+// - 彩点自己的 aria-hidden、aria-label、title（「待查看」的彩点是「标为已查看」按钮）。
 // 不带状态词的（打开对话、重命名）跟彩点无关，不在这里比。
 const STATUS_WORD_BEFORE: Readonly<Record<"zh-CN" | "en", Readonly<Record<RowKey, string>>>> = {
   "zh-CN": {
@@ -180,8 +180,8 @@ function rowTextsBefore(locale: "zh-CN" | "en", key: RowKey): string[] {
     `悬停:Claude Code · ${word}`,
   ];
   if (key === "new_reply") {
-    texts.push(locale === "zh-CN" ? `彩点 aria-label:将 ${name} 标为看过` : `彩点 aria-label:Mark ${name} as seen`);
-    texts.push(locale === "zh-CN" ? "彩点 title:标为看过（空格）" : "彩点 title:Mark as seen (Space)");
+    texts.push(locale === "zh-CN" ? `彩点 aria-label:将 ${name} 标为已查看` : `彩点 aria-label:Mark ${name} as seen`);
+    texts.push(locale === "zh-CN" ? "彩点 title:标为已查看（空格）" : "彩点 title:Mark as seen (Space)");
   } else {
     texts.push("彩点 aria-hidden:true");
   }

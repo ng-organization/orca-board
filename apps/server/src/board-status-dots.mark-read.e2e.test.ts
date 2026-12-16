@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { terminalId, withDotBoard, type DotBoard, type DotTerminal } from "./board-status-dots-test-fixture.ts";
 
-// #386 验收标准 3、4：「干完没看」的那一行可以只标为看过、不打开（鼠标点彩点，键盘按空格）。
+// #386 验收标准 3、4：「干完没看」的那一行可以只标为已查看、不打开（鼠标点彩点，键盘按空格）。
 // 在真浏览器里打开看板：先点「空着」的 quiet-ai 打开左栏（它的对话开着、它是选中项，不会顺手标看过），
 // `agents.markRead` 按看板发出的 `POST …/agents/<agentId>/read` 请求记，对话开着谁按对话区的标题看。
 //
