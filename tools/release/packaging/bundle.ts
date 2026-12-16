@@ -33,6 +33,10 @@ import {
 } from "@orca-board/host-runtime";
 import { z } from "zod";
 import {
+  RELEASE_THIRD_PARTY_NOTICES_FILENAME,
+  THIRD_PARTY_NOTICES_REPO_PATH,
+} from "../notices/third-party-notices.ts";
+import {
   resolveOfficialNodeBinaries,
   type ResolvedNodeBinary,
 } from "./node-dist.ts";
@@ -112,6 +116,7 @@ async function assembleTargetHeaderDir(params: {
   readonly nodeBinPath: string;
   readonly nodeLicensePath: string;
   readonly repoLicensePath: string;
+  readonly thirdPartyNoticesPath: string;
   readonly metadata: InstalledReleaseMetadata;
 }): Promise<InstalledReleaseMetadata> {
   const validMeta = InstalledReleaseMetadataSchema.parse(params.metadata);
@@ -123,6 +128,10 @@ async function assembleTargetHeaderDir(params: {
   await chmod(join(binDir, "orca"), 0o755);
   await copyFile(params.repoLicensePath, join(params.targetDir, "LICENSE"));
   await copyFile(params.nodeLicensePath, join(params.targetDir, "NODE_LICENSE"));
+  await copyFile(
+    params.thirdPartyNoticesPath,
+    join(params.targetDir, RELEASE_THIRD_PARTY_NOTICES_FILENAME),
+  );
   await writeFile(
     join(params.targetDir, RELEASE_METADATA_FILENAME),
     `${JSON.stringify(validMeta, null, 2)}\n`,
@@ -136,6 +145,7 @@ async function packSingleTargetArchive(params: {
   readonly nodeBinPath: string;
   readonly nodeLicensePath: string;
   readonly repoLicensePath: string;
+  readonly thirdPartyNoticesPath: string;
   readonly appEntries: readonly CollectedTarTreeEntry[];
   readonly bundleBaseDir: string;
   readonly outDir: string;
@@ -147,6 +157,7 @@ async function packSingleTargetArchive(params: {
     nodeBinPath: params.nodeBinPath,
     nodeLicensePath: params.nodeLicensePath,
     repoLicensePath: params.repoLicensePath,
+    thirdPartyNoticesPath: params.thirdPartyNoticesPath,
     metadata: params.metadata,
   });
   const topEntries = await collectDirectoryTarEntries(targetDir);
@@ -189,6 +200,10 @@ async function packAllTargets(params: {
         nodeBinPath: nodeBin.nodeBinPath,
         nodeLicensePath: nodeBin.licensePath,
         repoLicensePath: join(params.options.repoRoot, "LICENSE"),
+        thirdPartyNoticesPath: join(
+          params.options.repoRoot,
+          THIRD_PARTY_NOTICES_REPO_PATH,
+        ),
         appEntries,
         bundleBaseDir: params.bundleBaseDir,
         outDir: params.options.outDir,

@@ -11,19 +11,26 @@ import {
   type ReleaseManifest,
   type ReleaseTarget,
 } from "@orca-board/contract";
+import { computeFileSha256AndSize, type TarSnapshotEntry } from "@orca-board/host-runtime";
 import {
-  computeFileSha256AndSize,
-  type TarSnapshotEntry,
-} from "@orca-board/host-runtime";
+  RELEASE_THIRD_PARTY_NOTICES_FILENAME,
+  THIRD_PARTY_NOTICES_REPO_PATH,
+} from "../notices/third-party-notices.ts";
 import { renderOrcaLauncherScript } from "../packaging/bundle.ts";
-import { parseEd25519SpkiPublicKey, type ParsedEd25519PublicKey } from "./crypto.ts";
 import { readGitFileAtCommit } from "../packaging/git-ops.ts";
 import { resolveOfficialNodeBinaries, type ResolvedNodeBinary } from "../packaging/node-dist.ts";
 import { exportCleanCommitAndStageApp } from "../packaging/staging.ts";
 import { snapshotStrictTarGz } from "../packaging/tar-fs.ts";
+import { parseEd25519SpkiPublicKey, type ParsedEd25519PublicKey } from "./crypto.ts";
 
 const MAX_REPORTED_DIFFS = 10;
 const SMALL_HASH_LIMIT = 256 * 1024;
+
+interface RootTextHashes {
+  readonly licenseSha256: string;
+  readonly thirdPartyNoticesSha256: string;
+  readonly launcherSha256: string;
+}
 
 function sha256Text(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -42,8 +49,7 @@ async function describeFsEntry(fullPath: string, rel: string): Promise<string> {
   if (st.isDirectory()) return "D";
   if (st.isFile()) {
     const execBit = (st.mode & 0o111) !== 0 ? "x" : "-";
-    const sha256 = await hashFileFast(fullPath, st.size);
-    return `F:${execBit}:${sha256}`;
+    return `F:${execBit}:${await hashFileFast(fullPath, st.size)}`;
   }
   throw new Error(`目录树包含非法文件类型：${rel}`);
 }
@@ -54,9 +60,7 @@ function describeTarSnapshotEntry(entry: TarSnapshotEntry): string {
   return `F:${entry.executable ? "x" : "-"}:${entry.sha256}`;
 }
 
-async function snapshotDirectoryTree(
-  rootDir: string,
-): Promise<ReadonlyMap<string, string>> {
+async function snapshotDirectoryTree(rootDir: string): Promise<ReadonlyMap<string, string>> {
   const snapshot = new Map<string, string>();
   const stack: string[] = [rootDir];
   while (stack.length > 0) {
@@ -86,17 +90,14 @@ function collectTreeDiffs(
   for (const [rel, expectedVal] of expected) {
     if (diffs.length >= MAX_REPORTED_DIFFS) return diffs;
     const actualVal = actual.get(rel);
-    if (actualVal === undefined) {
-      diffs.push(`缺少条目 ${rel}`);
-    } else if (actualVal !== expectedVal) {
+    if (actualVal === undefined) diffs.push(`缺少条目 ${rel}`);
+    else if (actualVal !== expectedVal) {
       diffs.push(`条目不一致 ${rel}（期望 ${expectedVal}，实际 ${actualVal}）`);
     }
   }
   for (const rel of actual.keys()) {
     if (diffs.length >= MAX_REPORTED_DIFFS) return diffs;
-    if (!expected.has(rel)) {
-      diffs.push(`多出未知条目 ${rel}`);
-    }
+    if (!expected.has(rel)) diffs.push(`多出未知条目 ${rel}`);
   }
   return diffs;
 }
@@ -106,43 +107,37 @@ async function verifyCommitFilesMatchManifest(params: {
   readonly manifest: ReleaseManifest;
   readonly pinnedPublicKey: ParsedEd25519PublicKey;
   readonly hasExplicitPublicKeyOverride: boolean;
-}): Promise<{ readonly licenseText: string }> {
-  const [commitNodeVersion, licenseText, commitPubPem] = await Promise.all([
-    readGitFileAtCommit(params.repoRoot, params.manifest.commitSha, ".node-version"),
-    readGitFileAtCommit(params.repoRoot, params.manifest.commitSha, "LICENSE"),
-    params.hasExplicitPublicKeyOverride
-      ? Promise.resolve(null)
-      : readGitFileAtCommit(
-          params.repoRoot,
-          params.manifest.commitSha,
-          RELEASE_PUBLIC_KEY_REPO_PATH,
-        ),
-  ]);
-  if (
-    commitNodeVersion === null ||
-    commitNodeVersion.trim() !== params.manifest.nodeVersion
-  ) {
+}): Promise<{ readonly licenseText: string; readonly thirdPartyNoticesText: string }> {
+  const { repoRoot, manifest } = params;
+  const [commitNodeVersion, licenseText, thirdPartyNoticesText, commitPubPem] =
+    await Promise.all([
+      readGitFileAtCommit(repoRoot, manifest.commitSha, ".node-version"),
+      readGitFileAtCommit(repoRoot, manifest.commitSha, "LICENSE"),
+      readGitFileAtCommit(repoRoot, manifest.commitSha, THIRD_PARTY_NOTICES_REPO_PATH),
+      params.hasExplicitPublicKeyOverride
+        ? Promise.resolve(null)
+        : readGitFileAtCommit(repoRoot, manifest.commitSha, RELEASE_PUBLIC_KEY_REPO_PATH),
+    ]);
+  if (commitNodeVersion === null || commitNodeVersion.trim() !== manifest.nodeVersion) {
     throw new Error(
-      `目标提交 ${params.manifest.commitSha} 的 .node-version（${commitNodeVersion?.trim() ?? "缺失"}）与清单 nodeVersion（${params.manifest.nodeVersion}）不一致。`,
+      `目标提交 ${manifest.commitSha} 的 .node-version（${commitNodeVersion?.trim() ?? "缺失"}）与清单 nodeVersion（${manifest.nodeVersion}）不一致。`,
     );
   }
   if (licenseText === null) {
-    throw new Error(`目标提交 ${params.manifest.commitSha} 缺少 LICENSE 文件。`);
+    throw new Error(`目标提交 ${manifest.commitSha} 缺少 LICENSE 文件。`);
+  }
+  if (thirdPartyNoticesText === null) {
+    throw new Error(`目标提交 ${manifest.commitSha} 缺少 ${THIRD_PARTY_NOTICES_REPO_PATH}，已拒绝盖章。`);
   }
   if (!params.hasExplicitPublicKeyOverride) {
     if (commitPubPem === null) {
-      throw new Error(
-        `目标提交 ${params.manifest.commitSha} 缺少 ${RELEASE_PUBLIC_KEY_REPO_PATH}，已拒绝盖章。`,
-      );
+      throw new Error(`目标提交 ${manifest.commitSha} 缺少 ${RELEASE_PUBLIC_KEY_REPO_PATH}，已拒绝盖章。`);
     }
-    const commitPub = parseEd25519SpkiPublicKey(commitPubPem);
-    if (commitPub.fingerprintHex !== params.pinnedPublicKey.fingerprintHex) {
-      throw new Error(
-        `目标提交 ${params.manifest.commitSha} 中的公钥指纹与当前主干固定公钥不一致，已拒绝盖章。`,
-      );
+    if (parseEd25519SpkiPublicKey(commitPubPem).fingerprintHex !== params.pinnedPublicKey.fingerprintHex) {
+      throw new Error(`目标提交 ${manifest.commitSha} 中的公钥指纹与当前主干固定公钥不一致，已拒绝盖章。`);
     }
   }
-  return { licenseText };
+  return { licenseText, thirdPartyNoticesText };
 }
 
 async function buildExpectedTargetSnapshot(params: {
@@ -150,14 +145,10 @@ async function buildExpectedTargetSnapshot(params: {
   readonly manifest: ReleaseManifest;
   readonly target: ReleaseTarget;
   readonly nodeBin: ResolvedNodeBinary;
-  readonly licenseSha256: string;
-  readonly launcherSha256: string;
+  readonly rootTextHashes: RootTextHashes;
 }): Promise<ReadonlyMap<string, string>> {
-  const expected = new Map<string, string>();
-  expected.set("app", "D");
-  for (const [rel, descriptor] of params.appSnapshot) {
-    expected.set(`app/${rel}`, descriptor);
-  }
+  const expected = new Map<string, string>([["app", "D"]]);
+  for (const [rel, descriptor] of params.appSnapshot) expected.set(`app/${rel}`, descriptor);
   const [nodeHash, nodeLicenseHash] = await Promise.all([
     computeFileSha256AndSize(params.nodeBin.nodeBinPath),
     computeFileSha256AndSize(params.nodeBin.licensePath),
@@ -174,9 +165,13 @@ async function buildExpectedTargetSnapshot(params: {
   });
   expected.set("bin", "D");
   expected.set("bin/node", `F:x:${nodeHash.sha256}`);
-  expected.set("bin/orca", `F:x:${params.launcherSha256}`);
-  expected.set("LICENSE", `F:-:${params.licenseSha256}`);
+  expected.set("bin/orca", `F:x:${params.rootTextHashes.launcherSha256}`);
+  expected.set("LICENSE", `F:-:${params.rootTextHashes.licenseSha256}`);
   expected.set("NODE_LICENSE", `F:-:${nodeLicenseHash.sha256}`);
+  expected.set(
+    RELEASE_THIRD_PARTY_NOTICES_FILENAME,
+    `F:-:${params.rootTextHashes.thirdPartyNoticesSha256}`,
+  );
   expected.set(
     RELEASE_METADATA_FILENAME,
     `F:-:${sha256Text(`${JSON.stringify(validMeta, null, 2)}\n`)}`,
@@ -190,16 +185,14 @@ async function verifySingleTargetArchiveTree(params: {
   readonly artifact: ReleaseArtifactEntry;
   readonly nodeBin: ResolvedNodeBinary;
   readonly appSnapshot: ReadonlyMap<string, string>;
-  readonly licenseSha256: string;
-  readonly launcherSha256: string;
+  readonly rootTextHashes: RootTextHashes;
 }): Promise<void> {
   const expected = await buildExpectedTargetSnapshot({
     appSnapshot: params.appSnapshot,
     manifest: params.manifest,
     target: params.artifact.target,
     nodeBin: params.nodeBin,
-    licenseSha256: params.licenseSha256,
-    launcherSha256: params.launcherSha256,
+    rootTextHashes: params.rootTextHashes,
   });
   const diffs = collectTreeDiffs(expected, params.extractedSnapshot);
   if (diffs.length > 0) {
@@ -216,9 +209,7 @@ async function snapshotCandidateArchives(
   const snapshots = new Map<ReleaseTarget, ReadonlyMap<string, string>>();
   await Promise.all(
     artifacts.map(async (artifact) => {
-      const rawEntries = await snapshotStrictTarGz(
-        join(artifactsDir, artifact.filename),
-      );
+      const rawEntries = await snapshotStrictTarGz(join(artifactsDir, artifact.filename));
       const described = new Map<string, string>();
       for (const [rel, entry] of rawEntries) {
         described.set(rel, describeTarSnapshotEntry(entry));
@@ -235,9 +226,13 @@ async function verifyAllTargetSnapshots(params: {
   readonly nodeBinaries: ReadonlyMap<ReleaseTarget, ResolvedNodeBinary>;
   readonly appSnapshot: ReadonlyMap<string, string>;
   readonly licenseText: string;
+  readonly thirdPartyNoticesText: string;
 }): Promise<void> {
-  const licenseSha256 = sha256Text(params.licenseText);
-  const launcherSha256 = sha256Text(renderOrcaLauncherScript());
+  const rootTextHashes: RootTextHashes = {
+    licenseSha256: sha256Text(params.licenseText),
+    thirdPartyNoticesSha256: sha256Text(params.thirdPartyNoticesText),
+    launcherSha256: sha256Text(renderOrcaLauncherScript()),
+  };
   await Promise.all(
     params.manifest.artifacts.map(async (artifact) => {
       const nodeBin = params.nodeBinaries.get(artifact.target);
@@ -251,8 +246,7 @@ async function verifyAllTargetSnapshots(params: {
         artifact,
         nodeBin,
         appSnapshot: params.appSnapshot,
-        licenseSha256,
-        launcherSha256,
+        rootTextHashes,
       });
     }),
   );
@@ -267,7 +261,7 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
   readonly localNodeBin?: string;
   readonly cacheDir?: string;
 }): Promise<void> {
-  const [{ licenseText }, candidateSnapshots] = await Promise.all([
+  const [{ licenseText, thirdPartyNoticesText }, candidateSnapshots] = await Promise.all([
     verifyCommitFilesMatchManifest({
       repoRoot: params.repoRoot,
       manifest: params.manifest,
@@ -303,6 +297,7 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
       nodeBinaries,
       appSnapshot,
       licenseText,
+      thirdPartyNoticesText,
     });
   } finally {
     await rm(workDir, { recursive: true, force: true });
