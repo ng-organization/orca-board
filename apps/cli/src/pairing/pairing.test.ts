@@ -1,11 +1,13 @@
 import { ORPCError } from "@orpc/client";
-import { ALL_ERROR_CODES, parseJson } from "@orca-board/contract";
+import { ALL_ERROR_CODES, contract, parseJson } from "@orca-board/contract";
+import { enMessages, zhCnMessages } from "@orca-board/i18n";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { normalizeTransportError } from "../shared/client.ts";
 import { parseDeviceCommandArgs } from "./device-command.ts";
 import { CLI_EXIT_CODES, mapErrorCodeToExitCode } from "../shared/exit-codes.ts";
 import { CLI_DETAIL_I18N_KEYS, createI18nCliTranslator } from "../shared/messages.ts";
+import { executeOpenCommand } from "./open-command.ts";
 import { formatPairingScreenContent, parsePairCommandArgs } from "./pair-command.ts";
 import { renderTerminalQrCode } from "./qr.ts";
 import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
@@ -227,4 +229,59 @@ it("prints localized help for pair, device, and tailscale and runs orca tailscal
   const parsedFail = parseJson(tsFailCtx.getStdout(), TailscaleReportSchema);
   expect(parsedFail.ready).toBe(false);
   expect(parsedFail.suggestedCommands).toEqual(["tailscale up"]);
+});
+
+it("executeOpenCommand prefers boardUrl by default, emits localized notice on fallback, and respects explicitUrl/ORCA_URL", async () => {
+  const tsOrigin = ["https", "://m1.tailnet.example"].join("");
+  const localOrigin = ["http", "://127.0.0.1:48210"].join("");
+  const makeFetch = (boardUrl: string | null) => () =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          code: "one_time_code_0123456789abcdef",
+          shortCode: "AB23CD45",
+          expiresAt: "2026-12-06T12:03:00Z",
+          ttlSeconds: 180,
+          boardUrl,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+  const baseOpts = {
+    router: contract,
+    baseUrl: localOrigin,
+    apiBaseUrl: `${localOrigin}/api`,
+    token: "owner_token_0123456789abcdef0123456789abcdef",
+    openBrowser: () => Promise.resolve({ opened: true }),
+  };
+
+  const tsRes = await executeOpenCommand({ ...baseOpts, fetchImpl: makeFetch(tsOrigin) });
+  expect(tsRes.ok && tsRes.output.url).toBe(`${tsOrigin}/#code=one_time_code_0123456789abcdef`);
+  expect(tsRes.ok ? tsRes.output.noticeKey : "err").toBeUndefined();
+
+  const fallbackEn = await executeOpenCommand({
+    ...baseOpts,
+    translator: createI18nCliTranslator("en"),
+    fetchImpl: makeFetch(null),
+  });
+  expect(fallbackEn.ok && fallbackEn.output.noticeKey).toBe(CLI_DETAIL_I18N_KEYS.OPEN_TAILSCALE_FALLBACK_NOTICE);
+  expect(fallbackEn.ok && fallbackEn.output.notice).toBe(enMessages[CLI_DETAIL_I18N_KEYS.OPEN_TAILSCALE_FALLBACK_NOTICE]);
+
+  const fallbackZh = await executeOpenCommand({ ...baseOpts, fetchImpl: makeFetch(null) });
+  expect(fallbackZh.ok && fallbackZh.output.notice).toBe(zhCnMessages[CLI_DETAIL_I18N_KEYS.OPEN_TAILSCALE_FALLBACK_NOTICE]);
+
+  const explicitFlag = await executeOpenCommand({
+    ...baseOpts,
+    explicitUrl: true,
+    fetchImpl: makeFetch(tsOrigin),
+  });
+  expect(explicitFlag.ok && explicitFlag.output.url).toBe(`${localOrigin}/#code=one_time_code_0123456789abcdef`);
+  expect(explicitFlag.ok ? explicitFlag.output.noticeKey : "err").toBeUndefined();
+
+  const explicitEnv = await executeOpenCommand({
+    ...baseOpts,
+    env: { ORCA_URL: localOrigin },
+    fetchImpl: makeFetch(null),
+  });
+  expect(explicitEnv.ok ? explicitEnv.output.noticeKey : "err").toBeUndefined();
 });
