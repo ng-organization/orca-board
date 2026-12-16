@@ -1,12 +1,22 @@
-import type {
-  CommandExecResult,
-  HealthProbeResult,
-  ServicePlatformAdapter,
+import {
+  CLI_DETAIL_I18N_KEYS,
+  defaultCliTranslator,
+  type CliTranslator,
+} from "../shared/messages.ts";
+import {
+  probeServerHealth,
+  type CommandExecResult,
+  type HealthProbeResult,
+  type HealthTailscaleHostSnapshot,
+  type ServicePlatformAdapter,
 } from "./service-platform.ts";
 import type { ServiceDefinitionSpec, ServicePlatform } from "./service-spec.ts";
 
 export type ServiceAction = "install" | "uninstall" | "status" | "restart";
 export type ServiceManagerKind = "systemd-user" | "launchd";
+
+const MAX_TAILSCALE_SETTLE_MS = 3_000;
+const TAILSCALE_SETTLE_POLL_MS = 100;
 
 export interface ServiceStatusOutput {
   readonly platform: ServicePlatform;
@@ -78,6 +88,7 @@ export interface ServiceOpContext {
   readonly explicitPortOverride: boolean;
   readonly timeoutMs: number;
   readonly adapter: ServicePlatformAdapter;
+  readonly translator?: CliTranslator;
 }
 
 export function formatManagerCommandError(
@@ -144,6 +155,64 @@ export function evaluateServiceHealthOwnership(params: {
       ? params.health.pid
       : null;
   return { healthy: matches, portConflictPid };
+}
+
+export async function settleInstalledTailscaleHost(params: {
+  readonly baseUrl: string;
+  readonly adapter: ServicePlatformAdapter;
+  readonly initialHealth: HealthProbeResult;
+  readonly deadlineMs: number;
+}): Promise<HealthProbeResult> {
+  let current = params.initialHealth;
+  if (current.tailscaleHost?.status !== "pending") {
+    return current;
+  }
+  const remainingMs = Math.max(0, params.deadlineMs - params.adapter.nowMs());
+  const settleDeadline =
+    params.adapter.nowMs() + Math.min(MAX_TAILSCALE_SETTLE_MS, remainingMs);
+  while (
+    current.tailscaleHost?.status === "pending" &&
+    params.adapter.nowMs() < settleDeadline
+  ) {
+    await params.adapter.sleep(TAILSCALE_SETTLE_POLL_MS);
+    const next = await probeServerHealth(params.baseUrl, params.adapter.fetchImpl);
+    if (next.ok && !next.shuttingDown && next.pid === current.pid) {
+      current = next;
+    } else {
+      break;
+    }
+  }
+  return current;
+}
+
+const TAILSCALE_REASON_HINT_KEYS: Readonly<Record<string, (typeof CLI_DETAIL_I18N_KEYS)[keyof typeof CLI_DETAIL_I18N_KEYS]>> = {
+  not_installed: CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_NOT_INSTALLED,
+  not_running: CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_NOT_RUNNING,
+  invalid_json: CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_INVALID_JSON,
+  missing_dns_name: CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_MISSING_DNS_NAME,
+};
+
+function formatServiceTailscaleHostHint(
+  tailscaleHost: HealthTailscaleHostSnapshot | undefined,
+  translator: CliTranslator = defaultCliTranslator,
+): string | null {
+  if (tailscaleHost === undefined || tailscaleHost.status === "ready") {
+    return null;
+  }
+  const key =
+    tailscaleHost.status === "unavailable" && tailscaleHost.reason !== undefined
+      ? (TAILSCALE_REASON_HINT_KEYS[tailscaleHost.reason] ?? CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_UNAVAILABLE)
+      : CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_UNAVAILABLE;
+  return translator(key);
+}
+
+export function appendInstallTailscaleHint(
+  baseHints: readonly string[],
+  tailscaleHost: HealthTailscaleHostSnapshot | undefined,
+  translator?: CliTranslator,
+): readonly string[] {
+  const hint = formatServiceTailscaleHostHint(tailscaleHost, translator);
+  return hint !== null ? [...baseHints, hint] : baseHints;
 }
 
 export function buildMutationOutput(params: {

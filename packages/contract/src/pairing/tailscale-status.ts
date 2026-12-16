@@ -56,6 +56,23 @@ export type ParsedTailscaleRunningStatus =
       readonly dnsName: string | null;
     };
 
+export type TailscaleHostUnavailableReason =
+  | "not_installed"
+  | "not_running"
+  | "command_failed"
+  | "invalid_json"
+  | "missing_dns_name"
+  | "exec_error";
+
+export type TailscaleHostStatus =
+  | { readonly status: "pending" }
+  | { readonly status: "ready" }
+  | {
+      readonly status: "unavailable";
+      readonly reason: TailscaleHostUnavailableReason;
+      readonly backendState?: string;
+    };
+
 function isEnoentError(err: unknown): boolean {
   return (
     typeof err === "object" &&

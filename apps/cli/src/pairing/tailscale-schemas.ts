@@ -19,6 +19,7 @@ import {
   type TailscaleServeStatus,
   type TailscaleStatus,
 } from "@orca-board/contract";
+import { resolveTailscaleCommand } from "@orca-board/host-runtime";
 
 export {
   TailscaleServeStatusSchema,
@@ -39,19 +40,39 @@ export const TAILSCALE_ADMIN_DNS_URL = "https://login.tailscale.com/admin/dns";
 const CANDIDATE_ALT_HTTPS_PORTS = [8443, 8444, 8445, 8446, 8447, 8448, 8449, 8450];
 const UNIX_HOME_PATTERN = /\/(?:home|Users)\/[^/\s:'"`]+/gu;
 
+interface DefaultTailscaleRunnerOptions {
+  readonly bin?: string | undefined;
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+}
+
 export function createDefaultTailscaleRunner(
-  bin = "tailscale",
+  options?: string | DefaultTailscaleRunnerOptions,
 ): TailscaleCommandRunner {
+  const normalized: DefaultTailscaleRunnerOptions =
+    typeof options === "string" ? { bin: options } : (options ?? {});
   return (args: TailscaleReadOnlyArgs) =>
     new Promise<TailscaleCommandOutcome>((resolvePromise) => {
-      execFile(
-        bin,
-        [...args],
-        { timeout: TAILSCALE_TIMEOUT_MS, maxBuffer: TAILSCALE_MAX_BUFFER_BYTES },
-        (err, stdout, stderr) => {
-          resolvePromise(classifyTailscaleExecResult(err, stdout, stderr));
-        },
-      );
+      const resolved = resolveTailscaleCommand({
+        bin: normalized.bin,
+        env: normalized.env,
+      });
+      try {
+        execFile(
+          resolved.bin,
+          [...args],
+          {
+            timeout: TAILSCALE_TIMEOUT_MS,
+            maxBuffer: TAILSCALE_MAX_BUFFER_BYTES,
+            env: resolved.env,
+          },
+          (err, stdout, stderr) => {
+            resolvePromise(classifyTailscaleExecResult(err, stdout, stderr));
+          },
+        );
+      } catch (err: unknown) {
+        const detail = err instanceof Error ? err.message : String(err);
+        resolvePromise({ ok: false, kind: "exec_error", detail });
+      }
     });
 }
 

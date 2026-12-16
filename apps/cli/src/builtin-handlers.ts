@@ -44,6 +44,7 @@ import {
 import type { ServicePlatformAdapter } from "./system-service/service-platform.ts";
 import {
   checkTailscaleSetup,
+  createDefaultTailscaleRunner,
   toPublicTailscaleReport,
   type TailscaleCommandRunner,
 } from "./pairing/tailscale.ts";
@@ -72,6 +73,7 @@ export interface BuiltinHandlerContext {
   readonly launchServer: ServerLauncher;
   readonly serviceAdapter: ServicePlatformAdapter;
   readonly runTailscaleCommand: TailscaleCommandRunner;
+  readonly usesDefaultTailscaleRunner?: boolean;
   readonly pairingScreen: PairingScreenSession;
   readonly translator: CliTranslator;
   readonly emitJsonStdout: (value: unknown) => void;
@@ -94,6 +96,29 @@ export interface BuiltinHandlerContext {
       | { readonly ok: false; readonly failure: CliFailure }
     >,
   ) => Promise<CliExitCode>;
+}
+
+function resolveTailscaleRunner(
+  ctx: BuiltinHandlerContext,
+  config: ResolvedCliConfig,
+): TailscaleCommandRunner {
+  if (ctx.usesDefaultTailscaleRunner !== true) {
+    return ctx.runTailscaleCommand;
+  }
+  return createDefaultTailscaleRunner({
+    bin: config.tailscaleBin,
+    env: ctx.env,
+  });
+}
+
+function buildExtraHomeDirs(
+  ctx: BuiltinHandlerContext,
+  config: ResolvedCliConfig,
+): readonly string[] {
+  const orcaHome = config.paths.orcaHomeRoot;
+  return orcaHome !== null
+    ? [ctx.homeDir, ctx.realHomeDir, orcaHome]
+    : [ctx.homeDir, ctx.realHomeDir];
 }
 
 export async function handleOpenCommand(
@@ -203,9 +228,9 @@ export async function handlePairCommand(
       ...opts,
       env: ctx.env,
       backendPort: cfg.port,
-      extraHomeDirs: [ctx.homeDir, ctx.realHomeDir],
+      extraHomeDirs: buildExtraHomeDirs(ctx, cfg),
       ...(parsed.deviceName !== undefined ? { deviceName: parsed.deviceName } : {}),
-      runTailscaleCommand: ctx.runTailscaleCommand,
+      runTailscaleCommand: resolveTailscaleRunner(ctx, cfg),
       pairingScreen: ctx.pairingScreen,
     });
     return out.ok ? { ok: true, data: out.outcome, emitStdout: false } : out;
@@ -276,8 +301,8 @@ export async function handleTailscaleCommand(
   if (!resolved.ok) return ctx.emitFailure(resolved.failure);
   const report = await checkTailscaleSetup({
     backendPort: resolved.config.port,
-    runCommand: ctx.runTailscaleCommand,
-    extraHomeDirs: [ctx.homeDir, ctx.realHomeDir],
+    runCommand: resolveTailscaleRunner(ctx, resolved.config),
+    extraHomeDirs: buildExtraHomeDirs(ctx, resolved.config),
     translator: ctx.translator,
   });
   ctx.emitJsonStdout(toPublicTailscaleReport(report));

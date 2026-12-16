@@ -3,15 +3,19 @@ import {
   TAILSCALE_MAX_BUFFER_BYTES, TAILSCALE_TIMEOUT_MS, TailscaleServeStatusSchema,
   classifyTailscaleExecResult, parseTailscaleJson, parseTailscaleRunningStatus,
   redactTailscaleDomains, resolveTailscalePairingBoardUrl,
-  type ParsedTailscaleRunningStatus, type TailscaleCommandOutcome, type TailscaleReadOnlyArgs,
-  type TailscaleServeStatus, type TailscaleStatus,
+  type ParsedTailscaleRunningStatus, type TailscaleCommandOutcome,
+  type TailscaleHostStatus, type TailscaleHostUnavailableReason,
+  type TailscaleReadOnlyArgs, type TailscaleServeStatus, type TailscaleStatus,
 } from "@orca-board/contract";
+import { DEFAULT_TAILSCALE_BIN, resolveTailscaleCommand } from "@orca-board/host-runtime";
 import type { ServerLogger } from "../logger.ts";
 
 const EMPTY_ALLOWED_HOSTS: ReadonlySet<string> = new Set();
 const STATUS_JSON_ARGS: TailscaleReadOnlyArgs = ["status", "--json"];
 const SERVE_STATUS_JSON_ARGS: TailscaleReadOnlyArgs = ["serve", "status", "--json"];
 const DEFAULT_INITIAL_SETTLE_GRACE_MS = 150;
+const PENDING_HOST_STATUS: TailscaleHostStatus = { status: "pending" };
+const READY_HOST_STATUS: TailscaleHostStatus = { status: "ready" };
 
 type TailscaleStatusProbeRunner = (options: {
   readonly args: TailscaleReadOnlyArgs;
@@ -31,12 +35,14 @@ export interface TailscaleHostResolverOptions {
 export interface TailscaleHostResolver {
   start(): Promise<void>;
   getAllowedHosts(): ReadonlySet<string>;
+  getHostStatus(): TailscaleHostStatus;
   getPairingBoardUrl(backendPort: number): string | null;
   stop(): Promise<void>;
 }
 
 interface FailureReport {
   readonly key: string;
+  readonly hostStatus: Extract<TailscaleHostStatus, { readonly status: "unavailable" }>;
   readonly fields: Readonly<Record<string, unknown>>;
 }
 
@@ -44,6 +50,7 @@ interface ResolverState {
   currentStatus: TailscaleStatus | null;
   currentDnsName: string | null;
   currentServeStatus: TailscaleServeStatus | null;
+  currentHostStatus: TailscaleHostStatus;
   activeHosts: ReadonlySet<string>;
   lastFailureKey: string | null;
   hasCompletedFirstProbe: boolean;
@@ -75,11 +82,12 @@ function createSubprocessStatusProbeRunner(
 ): TailscaleStatusProbeRunner {
   return ({ args, signal }) =>
     new Promise<TailscaleCommandOutcome>((resolvePromise) => {
+      const resolved = resolveTailscaleCommand({ bin, env });
       try {
         execFile(
-          bin,
+          resolved.bin,
           [...args],
-          { timeout: timeoutMs, maxBuffer: TAILSCALE_MAX_BUFFER_BYTES, signal, ...(env !== undefined ? { env } : {}) },
+          { timeout: timeoutMs, maxBuffer: TAILSCALE_MAX_BUFFER_BYTES, signal, env: resolved.env },
           (err, stdout, stderr) => { resolvePromise(classifyTailscaleExecResult(err, stdout, stderr)); },
         );
       } catch (err: unknown) {
@@ -88,24 +96,54 @@ function createSubprocessStatusProbeRunner(
     });
 }
 
+function buildUnavailableStatus(
+  reason: TailscaleHostUnavailableReason,
+  backendState?: string,
+): Extract<TailscaleHostStatus, { readonly status: "unavailable" }> {
+  return {
+    status: "unavailable",
+    reason,
+    ...(backendState !== undefined ? { backendState } : {}),
+  };
+}
+
 function buildExecErrorReport(detail: string, knownDnsName: string | null): FailureReport {
   return {
     key: "exec_error",
+    hostStatus: buildUnavailableStatus("exec_error"),
     fields: { reason: "exec_error", detail: redactTailscaleDomains(detail, knownDnsName) },
   };
 }
 
 function buildFailureReport(parsed: ParsedTailscaleRunningStatus, knownDnsName: string | null): FailureReport {
-  if (parsed.ok) return { key: "missing_dns_name", fields: { reason: "missing_dns_name" } };
+  if (parsed.ok) {
+    return {
+      key: "missing_dns_name",
+      hostStatus: buildUnavailableStatus("missing_dns_name"),
+      fields: { reason: "missing_dns_name" },
+    };
+  }
   switch (parsed.kind) {
     case "not_installed":
-      return { key: "not_installed", fields: { reason: "not_installed" } };
+      return { key: "not_installed", hostStatus: buildUnavailableStatus("not_installed"), fields: { reason: "not_installed" } };
     case "not_running":
-      return { key: `not_running:${parsed.state}`, fields: { reason: "not_running", backendState: parsed.state } };
+      return {
+        key: `not_running:${parsed.state}`,
+        hostStatus: buildUnavailableStatus("not_running", parsed.state),
+        fields: { reason: "not_running", backendState: parsed.state },
+      };
     case "command_failed":
-      return { key: "command_failed", fields: { reason: "command_failed", detail: redactTailscaleDomains(parsed.detail, knownDnsName) } };
+      return {
+        key: "command_failed",
+        hostStatus: buildUnavailableStatus("command_failed"),
+        fields: { reason: "command_failed", detail: redactTailscaleDomains(parsed.detail, knownDnsName) },
+      };
     case "invalid_json":
-      return { key: "invalid_json", fields: { reason: "invalid_json", detail: redactTailscaleDomains(parsed.detail, knownDnsName) } };
+      return {
+        key: "invalid_json",
+        hostStatus: buildUnavailableStatus("invalid_json"),
+        fields: { reason: "invalid_json", detail: redactTailscaleDomains(parsed.detail, knownDnsName) },
+      };
   }
 }
 
@@ -119,6 +157,7 @@ function recordProbeFailure(
   state.currentStatus = null;
   state.currentDnsName = null;
   state.currentServeStatus = null;
+  state.currentHostStatus = failure.hostStatus;
   state.activeHosts = EMPTY_ALLOWED_HOSTS;
   state.lastFailureKey = failure.key;
   state.hasCompletedFirstProbe = true;
@@ -136,6 +175,7 @@ function applyRunningHostStatus(
   state.currentStatus = status;
   state.currentDnsName = dnsName;
   if (changed) state.currentServeStatus = null;
+  state.currentHostStatus = READY_HOST_STATUS;
   state.activeHosts = new Set([dnsName]);
   state.lastFailureKey = null;
   state.hasCompletedFirstProbe = true;
@@ -254,13 +294,14 @@ async function stopResolver(state: ResolverState): Promise<void> {
 }
 
 export function createTailscaleHostResolver(options: TailscaleHostResolverOptions): TailscaleHostResolver {
-  const bin = options.bin ?? "tailscale";
+  const bin = options.bin ?? DEFAULT_TAILSCALE_BIN;
   const timeoutMs = options.timeoutMs ?? TAILSCALE_TIMEOUT_MS;
   const refreshMs = Math.max(100, Math.round(options.refreshSeconds * 1000));
   const initialGraceMs = options.initialSettleGraceMs ?? DEFAULT_INITIAL_SETTLE_GRACE_MS;
   const runProbe = options.runStatusProbe ?? createSubprocessStatusProbeRunner(bin, timeoutMs, options.env);
   const state: ResolverState = {
-    currentStatus: null, currentDnsName: null, currentServeStatus: null, activeHosts: EMPTY_ALLOWED_HOSTS,
+    currentStatus: null, currentDnsName: null, currentServeStatus: null,
+    currentHostStatus: PENDING_HOST_STATUS, activeHosts: EMPTY_ALLOWED_HOSTS,
     lastFailureKey: null, hasCompletedFirstProbe: false, started: false, stopped: false,
     timer: null, inFlightAbort: null, inFlightPromise: null,
   };
@@ -275,6 +316,7 @@ export function createTailscaleHostResolver(options: TailscaleHostResolverOption
       await waitWithGrace(first, initialGraceMs);
     },
     getAllowedHosts: () => state.activeHosts,
+    getHostStatus: () => state.currentHostStatus,
     getPairingBoardUrl: (backendPort) => readPairingBoardUrl(state, backendPort),
     stop: () => stopResolver(state),
   };

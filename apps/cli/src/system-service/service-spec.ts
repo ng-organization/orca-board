@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import {
   DEFAULT_DARWIN_LABEL, DEFAULT_SERVICE_NAME,
-  ORCA_DATA_DIR_ENV, ORCA_HC_BIN_ENV, ORCA_HOME_ENV, ORCA_LOG_DIR_ENV, ORCA_PORT_ENV, ORCA_STATE_DIR_ENV, ORCA_TAILSCALE_BIN_ENV,
+  ORCA_DATA_DIR_ENV, ORCA_HC_BIN_ENV, ORCA_HOME_ENV, ORCA_LOG_DIR_ENV, ORCA_PORT_ENV, ORCA_STATE_DIR_ENV, ORCA_TAILSCALE_APP_BIN_ENV, ORCA_TAILSCALE_BIN_ENV,
   XDG_CONFIG_HOME_ENV, XDG_DATA_HOME_ENV, XDG_STATE_HOME_ENV,
   deriveIsolatedServiceIdentity, normalizeOrcaHome, readAbsoluteEnvPath, readNonEmptyEnv, resolveEffectiveHomeDir, resolveXdgConfigHome,
 } from "@orca-board/host-runtime";
@@ -14,7 +14,7 @@ const SERVICE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}$/u;
 
 const ABSOLUTE_PATH_ENV_KEYS: readonly string[] = [ORCA_DATA_DIR_ENV, ORCA_STATE_DIR_ENV, ORCA_LOG_DIR_ENV];
 const ABSOLUTE_ONLY_XDG_ENV_KEYS: readonly string[] = [XDG_CONFIG_HOME_ENV, XDG_DATA_HOME_ENV, XDG_STATE_HOME_ENV, "XDG_RUNTIME_DIR"];
-const RAW_PASSTHROUGH_ENV_KEYS: readonly string[] = [ORCA_HC_BIN_ENV, ORCA_TAILSCALE_BIN_ENV, "HC_SESSION"];
+const RAW_PASSTHROUGH_ENV_KEYS: readonly string[] = [ORCA_HC_BIN_ENV, ORCA_TAILSCALE_BIN_ENV, ORCA_TAILSCALE_APP_BIN_ENV, "HC_SESSION"];
 
 export interface ServiceIdentity {
   readonly serviceName: string;

@@ -14,10 +14,12 @@ import {
 } from "./service-platform.ts";
 import { renderSystemdEnvFile, renderSystemdUnit } from "./service-spec.ts";
 import {
+  appendInstallTailscaleHint,
   buildMutationOutput,
   buildNotReadyError,
   evaluateServiceHealthOwnership,
   formatManagerCommandError,
+  settleInstalledTailscaleHost,
   type ServiceMutationOutput,
   type ServiceOpContext,
   type ServiceOpResult,
@@ -116,6 +118,41 @@ async function writeLinuxUnitFiles(ctx: ServiceOpContext): Promise<void> {
   );
 }
 
+async function finalizeLinuxInstall(params: {
+  readonly ctx: ServiceOpContext;
+  readonly unit: string;
+  readonly startVerb: "start" | "restart";
+  readonly previousPid: number | null;
+  readonly installDeadline: number;
+}): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  const { ctx, unit, startVerb, previousPid, installDeadline } = params;
+  const ready = await waitForServiceReady({
+    baseUrl: ctx.baseUrl, adapter: ctx.adapter, timeoutMs: ctx.timeoutMs, previousPid,
+    readManagerState: async () => (await queryLinuxUnitState(ctx)).snapshot,
+  });
+  if (!ready.ready) {
+    return buildNotReadyError(
+      `systemctl --user ${startVerb} ${unit}`,
+      ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
+      ctx.logDir,
+    );
+  }
+  const [settledHealth, lingerEnabled] = await Promise.all([
+    settleInstalledTailscaleHost({
+      baseUrl: ctx.baseUrl, adapter: ctx.adapter, initialHealth: ready.health, deadlineMs: installDeadline,
+    }),
+    checkLinuxLinger(ctx),
+  ]);
+  return {
+    ok: true,
+    data: buildMutationOutput({
+      action: "install", ctx, manager: "systemd-user", domain: null, installed: true,
+      previousPid, health: settledHealth, lingerEnabled,
+      hints: appendInstallTailscaleHint(buildLinuxHints(lingerEnabled), settledHealth.tailscaleHost, ctx.translator),
+    }),
+  };
+}
+
 export async function installLinuxService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
@@ -143,36 +180,9 @@ export async function installLinuxService(
   if (started.exitCode !== 0) {
     return formatManagerCommandError(`systemctl --user ${startVerb} ${unit}`, started, "systemctl not found");
   }
-
-  const ready = await waitForServiceReady({
-    baseUrl: ctx.baseUrl,
-    adapter: ctx.adapter,
-    timeoutMs: ctx.timeoutMs,
-    previousPid,
-    readManagerState: async () => (await queryLinuxUnitState(ctx)).snapshot,
+  return finalizeLinuxInstall({
+    ctx, unit, startVerb, previousPid, installDeadline: ctx.adapter.nowMs() + ctx.timeoutMs,
   });
-  if (!ready.ready) {
-    return buildNotReadyError(
-      `systemctl --user ${startVerb} ${unit}`,
-      ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
-      ctx.logDir,
-    );
-  }
-  const lingerEnabled = await checkLinuxLinger(ctx);
-  return {
-    ok: true,
-    data: buildMutationOutput({
-      action: "install",
-      ctx,
-      manager: "systemd-user",
-      domain: null,
-      installed: true,
-      previousPid,
-      health: ready.health,
-      lingerEnabled,
-      hints: buildLinuxHints(lingerEnabled),
-    }),
-  };
 }
 
 export async function uninstallLinuxService(
