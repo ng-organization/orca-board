@@ -1,5 +1,4 @@
-const CLAUDE_PASTED_TAG_TOKEN_RE =
-  /<(\/?)pasted_content(?:\s+([^>]*?))?\s*>/giu;
+const CLAUDE_PASTED_TAG_TOKEN_RE = /<(\/?)pasted_content(?:\s([^>]*))?>/giu;
 const CLAUDE_PASTED_ID_ATTR_RE =
   /\bid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/iu;
 
@@ -16,8 +15,8 @@ function scanPastedTagTokens(text: string): readonly PastedTagToken[] {
   let match = CLAUDE_PASTED_TAG_TOKEN_RE.exec(text);
   while (match !== null) {
     const isClose = match[1] === "/";
-    const rawAttrs = match[2] ?? "";
-    if (isClose || !rawAttrs.trimEnd().endsWith("/")) {
+    const rawAttrs = (match[2] ?? "").trim();
+    if (isClose || !rawAttrs.endsWith("/")) {
       const idMatch = CLAUDE_PASTED_ID_ATTR_RE.exec(rawAttrs);
       const id =
         idMatch !== null
