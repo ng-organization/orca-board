@@ -14,9 +14,9 @@ const SOURCE_FIELD_BULLET_RE =
 const MARKDOWN_LINK_RE = /^\[([^\]]+)\]\(([^)\s]+)\)$/u;
 
 const SOURCE_HEADER_LINE_RE =
-  /^(?:Source|Adapted[ \t]+from|Ported[ \t]+from|Copied[ \t]+from|Derived[ \t]+from)[ \t]*:[ \t]*(.+)$/iu;
+  /^(?:Source[ \t]*:[ \t]*|(?:Adapted|Ported|Copied|Derived)[ \t]+from(?:[ \t]*:[ \t]*|[ \t]+))(.+)$/iu;
 const TRAILING_MODIFIED_TAG_RE =
-  /[ \t]*(?:\([ \t]*modified(?:[ \t]+[^)]*)?\)|\[[ \t]*modified(?:[ \t]+[^\]]*)?\]|[-–—,][ \t]*modified)[ \t]*$/iu;
+  /(?:[ \t]*\([^()\r\n]*\bmodified\b[^()\r\n]*\)|[ \t]*\[[^[\]\r\n]*\bmodified\b[^[\]\r\n]*\]|(?:[ \t]+-[ \t]+|[ \t]*[–—][ \t]*|[ \t]*[,;][ \t]+)modified\b[^\r\n]*)[ \t]*$/iu;
 
 const STRUCTURAL_SECTION_TITLES: ReadonlySet<string> = new Set([
   "third-party notices",
@@ -30,9 +30,13 @@ interface ActiveCodeFence {
 }
 
 function detectCodeFenceOpen(line: string): ActiveCodeFence | null {
-  const run = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+  const run = match?.[1];
+  const info = match?.[2] ?? "";
   if (run === undefined) return null;
-  return { char: run[0] === "~" ? "~" : "`", length: run.length };
+  const char = run[0] === "~" ? "~" : "`";
+  if (char === "`" && info.includes("`")) return null;
+  return { char, length: run.length };
 }
 
 function isCodeFenceClose(line: string, fence: ActiveCodeFence): boolean {

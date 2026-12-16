@@ -1,13 +1,5 @@
 import { execFile } from "node:child_process";
-import {
-  chmod,
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -27,23 +19,15 @@ import {
   type ReleaseManifest,
   type ReleaseTarget,
 } from "@orca-board/contract";
-import {
-  ORCA_HOME_ENV,
-  computeFileSha256AndSize,
-} from "@orca-board/host-runtime";
+import { ORCA_HOME_ENV, computeFileSha256AndSize } from "@orca-board/host-runtime";
 import { z } from "zod";
 import {
   RELEASE_THIRD_PARTY_NOTICES_FILENAME,
   THIRD_PARTY_NOTICES_REPO_PATH,
 } from "../notices/third-party-notices.ts";
-import {
-  resolveOfficialNodeBinaries,
-  type ResolvedNodeBinary,
-} from "./node-dist.ts";
-import {
-  exportCleanCommitAndStageApp,
-  isExcludedFromReleaseCopy,
-} from "./staging.ts";
+import { readGitFileAtCommit } from "./git-ops.ts";
+import { resolveOfficialNodeBinaries, type ResolvedNodeBinary } from "./node-dist.ts";
+import { exportCleanCommitAndStageApp, isExcludedFromReleaseCopy } from "./staging.ts";
 import {
   collectDirectoryTarEntries,
   extractStrictTarGz,
@@ -75,11 +59,7 @@ async function smokeTestPackedArchive(archivePath: string): Promise<void> {
     await extractStrictTarGz(archivePath, smokeDir);
     const orcaBin = join(smokeDir, "bin", "orca");
     const { stdout } = await execFileAsync(orcaBin, ["--version"], {
-      env: {
-        PATH: "/usr/bin:/bin",
-        HOME: smokeDir,
-        [ORCA_HOME_ENV]: join(smokeDir, "orca-home"),
-      },
+      env: { PATH: "/usr/bin:/bin", HOME: smokeDir, [ORCA_HOME_ENV]: join(smokeDir, "orca-home") },
       timeout: 10_000,
     });
     parseJson(stdout, SmokeVersionSchema);
@@ -101,6 +81,7 @@ export interface PackageReleaseOptions {
   readonly cacheDir?: string;
   readonly localNodeBin?: string;
   readonly skipSmokeTest?: boolean;
+  readonly stageApp?: typeof exportCleanCommitAndStageApp;
 }
 
 export interface PackageReleaseResult {
@@ -111,12 +92,41 @@ export interface PackageReleaseResult {
   readonly archivePaths: readonly string[];
 }
 
+interface CommitRootTexts {
+  readonly repoLicenseText: string;
+  readonly thirdPartyNoticesText: string;
+}
+
+async function readRequiredCommitText(
+  repoRoot: string,
+  commitSha: string,
+  repoRelPath: string,
+): Promise<string> {
+  const content = await readGitFileAtCommit(repoRoot, commitSha, repoRelPath);
+  if (content === null) {
+    throw new Error(`目标提交 ${commitSha} 缺少 ${repoRelPath} 文件。`);
+  }
+  return content;
+}
+
+async function readCommitRootTexts(repoRoot: string, commitSha: string): Promise<CommitRootTexts> {
+  const [repoLicenseText, thirdPartyNoticesText] = await Promise.all([
+    readRequiredCommitText(repoRoot, commitSha, "LICENSE"),
+    readRequiredCommitText(repoRoot, commitSha, THIRD_PARTY_NOTICES_REPO_PATH),
+  ]);
+  return { repoLicenseText, thirdPartyNoticesText };
+}
+
+async function writeNonExecutableTextFile(filePath: string, content: string): Promise<void> {
+  await writeFile(filePath, content, "utf8");
+  await chmod(filePath, 0o644);
+}
+
 async function assembleTargetHeaderDir(params: {
   readonly targetDir: string;
   readonly nodeBinPath: string;
   readonly nodeLicensePath: string;
-  readonly repoLicensePath: string;
-  readonly thirdPartyNoticesPath: string;
+  readonly commitTexts: CommitRootTexts;
   readonly metadata: InstalledReleaseMetadata;
 }): Promise<InstalledReleaseMetadata> {
   const validMeta = InstalledReleaseMetadataSchema.parse(params.metadata);
@@ -126,16 +136,16 @@ async function assembleTargetHeaderDir(params: {
   await chmod(join(binDir, "node"), 0o755);
   await writeFile(join(binDir, "orca"), renderOrcaLauncherScript(), "utf8");
   await chmod(join(binDir, "orca"), 0o755);
-  await copyFile(params.repoLicensePath, join(params.targetDir, "LICENSE"));
+  await writeNonExecutableTextFile(join(params.targetDir, "LICENSE"), params.commitTexts.repoLicenseText);
   await copyFile(params.nodeLicensePath, join(params.targetDir, "NODE_LICENSE"));
-  await copyFile(
-    params.thirdPartyNoticesPath,
+  await chmod(join(params.targetDir, "NODE_LICENSE"), 0o644);
+  await writeNonExecutableTextFile(
     join(params.targetDir, RELEASE_THIRD_PARTY_NOTICES_FILENAME),
+    params.commitTexts.thirdPartyNoticesText,
   );
-  await writeFile(
+  await writeNonExecutableTextFile(
     join(params.targetDir, RELEASE_METADATA_FILENAME),
     `${JSON.stringify(validMeta, null, 2)}\n`,
-    "utf8",
   );
   return validMeta;
 }
@@ -144,8 +154,7 @@ async function packSingleTargetArchive(params: {
   readonly target: ReleaseTarget;
   readonly nodeBinPath: string;
   readonly nodeLicensePath: string;
-  readonly repoLicensePath: string;
-  readonly thirdPartyNoticesPath: string;
+  readonly commitTexts: CommitRootTexts;
   readonly appEntries: readonly CollectedTarTreeEntry[];
   readonly bundleBaseDir: string;
   readonly outDir: string;
@@ -156,8 +165,7 @@ async function packSingleTargetArchive(params: {
     targetDir,
     nodeBinPath: params.nodeBinPath,
     nodeLicensePath: params.nodeLicensePath,
-    repoLicensePath: params.repoLicensePath,
-    thirdPartyNoticesPath: params.thirdPartyNoticesPath,
+    commitTexts: params.commitTexts,
     metadata: params.metadata,
   });
   const topEntries = await collectDirectoryTarEntries(targetDir);
@@ -167,13 +175,7 @@ async function packSingleTargetArchive(params: {
   const { sha256, sizeBytes } = await computeFileSha256AndSize(archivePath);
   return {
     archivePath,
-    entry: {
-      target: params.target,
-      filename,
-      sha256,
-      sizeBytes,
-      nodeVersion: validMeta.nodeVersion,
-    },
+    entry: { target: params.target, filename, sha256, sizeBytes, nodeVersion: validMeta.nodeVersion },
   };
 }
 
@@ -182,6 +184,7 @@ async function packAllTargets(params: {
   readonly publishedAt: string;
   readonly stagingAppDir: string;
   readonly bundleBaseDir: string;
+  readonly commitTexts: CommitRootTexts;
   readonly nodeBinaries: ReadonlyMap<ReleaseTarget, ResolvedNodeBinary>;
 }): Promise<{
   readonly artifacts: readonly ReleaseArtifactEntry[];
@@ -192,18 +195,12 @@ async function packAllTargets(params: {
   const packedList = await Promise.all(
     RELEASE_TARGETS.map(async (target) => {
       const nodeBin = params.nodeBinaries.get(target);
-      if (nodeBin === undefined) {
-        throw new Error(`缺少目标 ${target} 的 Node 可执行文件。`);
-      }
+      if (nodeBin === undefined) throw new Error(`缺少目标 ${target} 的 Node 可执行文件。`);
       const packed = await packSingleTargetArchive({
         target,
         nodeBinPath: nodeBin.nodeBinPath,
         nodeLicensePath: nodeBin.licensePath,
-        repoLicensePath: join(params.options.repoRoot, "LICENSE"),
-        thirdPartyNoticesPath: join(
-          params.options.repoRoot,
-          THIRD_PARTY_NOTICES_REPO_PATH,
-        ),
+        commitTexts: params.commitTexts,
         appEntries,
         bundleBaseDir: params.bundleBaseDir,
         outDir: params.options.outDir,
@@ -234,11 +231,13 @@ export async function packageReleaseTargets(
   options: PackageReleaseOptions,
 ): Promise<PackageReleaseResult> {
   const publishedAt = options.publishedAt ?? new Date().toISOString();
+  const stageApp = options.stageApp ?? exportCleanCommitAndStageApp;
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-build-"));
   try {
     const stagingAppDir = join(workDir, "app");
-    const [, nodeBinaries] = await Promise.all([
-      exportCleanCommitAndStageApp({
+    const [commitTexts, , nodeBinaries] = await Promise.all([
+      readCommitRootTexts(options.repoRoot, options.commitSha),
+      stageApp({
         repoRoot: options.repoRoot,
         commitSha: options.commitSha,
         stagingAppDir,
@@ -249,10 +248,7 @@ export async function packageReleaseTargets(
         targets: RELEASE_TARGETS,
         cacheDir: options.cacheDir ?? join(workDir, "node-cache"),
         ...(options.localNodeBin !== undefined
-          ? {
-              localNodeBin: options.localNodeBin,
-              localLicensePath: join(options.repoRoot, "LICENSE"),
-            }
+          ? { localNodeBin: options.localNodeBin, localLicensePath: join(options.repoRoot, "LICENSE") }
           : {}),
       }),
       mkdir(options.outDir, { recursive: true }),
@@ -262,6 +258,7 @@ export async function packageReleaseTargets(
       publishedAt,
       stagingAppDir,
       bundleBaseDir: join(workDir, "bundles"),
+      commitTexts,
       nodeBinaries,
     });
     const manifest: ReleaseManifest = {
