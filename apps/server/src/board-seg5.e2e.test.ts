@@ -193,7 +193,7 @@ async function verifyReconnectSyncAndPrivacy(
   expect(afterId.length).toBeGreaterThan(0);
 
   dropGate.release();
-  await page.getByTestId("connection-status").filter({ hasText: "已实时连接" }).waitFor({ state: "visible" });
+  await page.getByTestId("connection-status").filter({ hasText: "已连接" }).waitFor({ state: "visible" });
   await page.getByText("echo AFTER_RECONNECT").waitFor({ state: "visible" });
   await page.getByTestId(`question-card-${beforeId}`).waitFor({ state: "detached" });
 
