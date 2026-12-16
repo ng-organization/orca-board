@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import type { BoardApiClientBundle } from "./shared/api-client.ts";
 import type { BoardStoreSnapshot } from "./agents/board-store.ts";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
-import type { TerminalScreenStreamAdapter } from "./terminals/terminal-screen-stream.ts";
+import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-screen-stream.ts";
 import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
 import type { QuestionsController } from "./questions/use-questions.ts";
@@ -20,7 +20,7 @@ import {
 import { buildTerminalTree, findProjectIdForSelection, type ProjectTreeSection } from "./agents/terminal-tree.ts";
 import { IssueDetailView } from "./gh/IssueDetailView.tsx";
 import type { SelectedIssueTarget } from "./gh/use-issue-detail.ts";
-import { PlainTerminalDetailView } from "./terminals/TerminalScreenView.tsx";
+import { PlainTerminalDetailView } from "./terminals/screen/TerminalScreenView.tsx";
 
 export type BoardSelection =
   | { readonly kind: "agent"; readonly agentId: AgentId }

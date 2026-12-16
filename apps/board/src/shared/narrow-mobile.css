@@ -164,4 +164,11 @@
   .conversation-question-feedback {
     padding: var(--space-xs) var(--space-md) 0;
   }
+
+  .message-composer,
+  .terminal-embedded-bar,
+  .terminal-screen-body {
+    min-width: 0;
+    max-width: 100%;
+  }
 }

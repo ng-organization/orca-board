@@ -20,7 +20,7 @@ import { BoardApp } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api-client.ts";
-import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
+import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import {
   QueueStream,
   createFakeSeg3Fetch,

@@ -7,7 +7,7 @@ import { useEffect, useId, type ReactElement } from "react";
 import { formatAgentDisplayName, formatBoardApiError } from "../agents/labels.ts";
 import { SafeMarkdown } from "../shared/SafeMarkdown.tsx";
 import type { BoardApiClientBundle } from "../shared/api-client.ts";
-import { AgentStatusBadge } from "../terminals/TerminalTreeParts.tsx";
+import { AgentStatusBadge } from "../terminals/tree/TerminalTreeParts.tsx";
 import { formatCiTextValue, formatGithubErrorLabel } from "./ci-labels.ts";
 import {
   formatIssueNumber, formatIssuePrNumber, formatIssueTimestamp, formatWorkGroupAgentStatus,

@@ -1,7 +1,7 @@
 import { Terminal } from "@xterm/headless";
 import postcss from "postcss";
 import { expect, it } from "vitest";
-import { readTextFile } from "../testing/style-checks/board-files-test-fixture.ts";
+import { readTextFile } from "../../testing/style-checks/board-files-test-fixture.ts";
 import { palette256ToHex, resolveCellStyle } from "./terminal-colors.ts";
 
 const TERMINAL_SCREEN_CSS = readTextFile(new URL("./terminal-screen.css", import.meta.url));

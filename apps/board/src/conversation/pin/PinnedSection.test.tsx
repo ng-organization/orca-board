@@ -12,7 +12,7 @@ import { BoardApp } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { createBrowserCredentialStore, type LocationHistoryLike } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api-client.ts";
-import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
+import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import {
   IDS, PROJECT_A, spec, waitForSidebar, type TermSpec,
 } from "../../testing/agents-tree/team-tree-test-fixture.ts";

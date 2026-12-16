@@ -16,8 +16,8 @@ import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
 import { SessionSelector } from "../session/SessionSelector.tsx";
-import { TerminalScreenView } from "../../terminals/TerminalScreenView.tsx";
-import type { TerminalScreenStreamAdapter } from "../../terminals/terminal-screen-stream.ts";
+import { TerminalScreenView } from "../../terminals/screen/TerminalScreenView.tsx";
+import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
 import type { QuestionsController } from "../../questions/use-questions.ts";
 

@@ -6,7 +6,7 @@ import {
   type GroupEntry,
   type TerminalEntry,
   type TreeEntry,
-} from "../terminals/team-tree-roles.ts";
+} from "../terminals/tree/team-tree-roles.ts";
 
 interface BaseTreeNode<TItem> {
   readonly item: TItem;

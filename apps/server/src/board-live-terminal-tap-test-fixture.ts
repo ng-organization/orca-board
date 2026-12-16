@@ -1,6 +1,10 @@
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
+import {
+  HERDR_FRAME_AUTOMATIC_INPUT,
+  HERDR_FRAME_DATA,
+} from "./adapters/herdr-framed-protocol.ts";
 
 // Two loopback TCP proxies for the board live-terminal browser tests.
 // HerdrCoreTap sits between the backend's `hc connect` relays and the fake herdr-core: it records every
@@ -9,9 +13,7 @@ import { z } from "zod";
 // NetworkCut sits between the browser and the backend: it can drop every connection and refuse new ones
 // (network down), then accept again, and can be pointed at a restarted backend.
 const HEADER_BYTES = 9;
-const FRAME_DATA = 0;
-const FRAME_RESIZE = 3;
-const INPUT_METHOD_RE = /(send|input|paste|key|write|type|put|interrupt|signal|kill|resize)/iu;
+const INPUT_METHOD_RE = /(send|input|paste|key|write|type|put|interrupt|signal|kill)/iu;
 
 const RpcSchema = z.object({ method: z.string(), params: z.record(z.string(), z.unknown()).optional() }).loose();
 const ReplySchema = z.object({ result: z.record(z.string(), z.unknown()) }).loose();
@@ -107,11 +109,12 @@ export class HerdrCoreTap {
     return { calls: this.calls.length, frames: this.frames.length };
   }
 
-  /** Anything after `from` that would type into, paste into or resize a terminal. */
+  /** Anything after `from` that would type into, paste into or signal a terminal. */
   inputSince(from: { readonly calls: number; readonly frames: number }): string[] {
     const calls = this.calls.slice(from.calls).filter((c) => INPUT_METHOD_RE.test(c.method.replace(/^terminal\./u, "")))
       .map((c) => `rpc ${c.method}`);
-    const frames = this.frames.slice(from.frames).filter((f) => f.channel !== 0 && (f.kind === FRAME_DATA || f.kind === FRAME_RESIZE))
+    const frames = this.frames.slice(from.frames)
+      .filter((f) => f.channel !== 0 && (f.kind === HERDR_FRAME_DATA || f.kind === HERDR_FRAME_AUTOMATIC_INPUT))
       .map((f) => `frame kind=${String(f.kind)} channel=${String(f.channel)}`);
     return [...calls, ...frames];
   }
@@ -157,7 +160,7 @@ export class HerdrCoreTap {
   }
 
   private onClientFrame(channel: number, kind: number, payload: Buffer): void {
-    const rpc = channel === 0 && kind === FRAME_DATA ? tryParse(payload.toString("utf8"), RpcSchema) : null;
+    const rpc = channel === 0 && kind === HERDR_FRAME_DATA ? tryParse(payload.toString("utf8"), RpcSchema) : null;
     if (rpc !== null) this.calls.push({ method: rpc.method, params: rpc.params ?? {} });
     else this.frames.push({ channel, kind });
   }
@@ -169,7 +172,7 @@ export class HerdrCoreTap {
   }
 
   private rewriteFrame(channel: number, kind: number, payload: Buffer, subscriptionChannels: Set<number>): Buffer {
-    if (kind !== FRAME_DATA || (channel !== 0 && !subscriptionChannels.has(channel))) return payload;
+    if (kind !== HERDR_FRAME_DATA || (channel !== 0 && !subscriptionChannels.has(channel))) return payload;
     const text = payload.toString("utf8");
     return Buffer.from(text.split("\n").map((part) => this.rewriteJsonText(part, subscriptionChannels)).join("\n"), "utf8");
   }

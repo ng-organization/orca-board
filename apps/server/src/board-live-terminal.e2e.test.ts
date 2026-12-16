@@ -87,24 +87,30 @@ it("第 1、7 条：AI 终端切到终端画面、对话读不到时的兜底画
   });
 });
 
-it("第 3 条：打开画面、把浏览器窗口改大改小、关掉画面，前后 herdr-core 查到的尺寸一直是 113×37，后台没发过改尺寸的帧；画面始终按 113×37 画", async () => {
+it("第 3 条：打开画面后终端按浏览器视口自动改尺寸并按新尺寸画，浏览器从 1200×700 拉宽到 1900×1150 时列数跟着增大，关掉画面恢复无观看方默认尺寸 200×120", async () => {
   await withLiveBoard("zh-CN", async (board) => {
     const { page, core, tap } = board;
     const original = { cols: SHELL.cols, rows: SHELL.rows };
-    const sizeUnchanged = (): boolean => core.size(SHELL.address).cols === original.cols && core.size(SHELL.address).rows === original.rows;
     expect(core.size(SHELL.address)).toEqual(original);
     const mark = tap.mark();
     await openShellLive(board, "vt328-size-ready");
-    expect(core.size(SHELL.address)).toEqual(original);
-    expect(await screenHasGeometry(board, SHELL.address, 113, 37, 3000)).toBe("ok");
-    for (const viewport of [{ width: 1200, height: 700 }, { width: 1900, height: 1150 }]) {
-      await page.setViewportSize(viewport);
-      expect(await holdsFor(sizeUnchanged, 400)).toBe(true);
-      expect(await screenHasGeometry(board, SHELL.address, 113, 37, 3000)).toBe("ok");
-    }
+    expect(await eventually(() => core.size(SHELL.address).cols !== original.cols || core.size(SHELL.address).rows !== original.rows, 2000)).toBe(true);
+    const opened = core.size(SHELL.address);
+    expect(await screenHasGeometry(board, SHELL.address, opened.cols, opened.rows, 3000)).toBe("ok");
+
+    await page.setViewportSize({ width: 1200, height: 700 });
+    expect(await eventually(() => core.size(SHELL.address).cols < opened.cols, 2000)).toBe(true);
+    const narrow = core.size(SHELL.address);
+    expect(await screenHasGeometry(board, SHELL.address, narrow.cols, narrow.rows, 3000)).toBe("ok");
+
+    await page.setViewportSize({ width: 1900, height: 1150 });
+    expect(await eventually(() => core.size(SHELL.address).cols > narrow.cols, 2000)).toBe(true);
+    const wide = core.size(SHELL.address);
+    expect(await screenHasGeometry(board, SHELL.address, wide.cols, wide.rows, 3000)).toBe("ok");
+
     await page.getByTestId("detail-back-button").click();
-    await eventually(() => attachesClosed(board, SHELL.address), 1500);
-    expect(core.size(SHELL.address)).toEqual(original);
+    expect(await eventually(() => attachesClosed(board, SHELL.address), 1500)).toBe(true);
+    expect(core.size(SHELL.address)).toEqual({ cols: 200, rows: 120 });
     expect(tap.inputSince(mark)).toEqual([]);
   });
 });
@@ -119,7 +125,7 @@ it("第 3 条：herdr-core 那边把尺寸改成 140×45、再改成 90×30，�
   });
 });
 
-it("第 4 条：在画面里点一下再打字、回车、Ctrl+C、方向键、输入法上屏、粘贴，终端收不到任何输入（后台发给 herdr-core 的没有发话、按键、粘贴类请求，也没有往终端写数据或改尺寸的帧）", async () => {
+it("第 4 条：在画面里点一下再打字、回车、Ctrl+C、方向键、输入法上屏、粘贴，终端收不到任何输入（后台发给 herdr-core 的没有发话、按键、粘贴类请求，也没有往终端写数据或自动输入的帧）", async () => {
   await withLiveBoard("zh-CN", async (board) => {
     const { page, tap } = board;
     await openShellLive(board, "vt328-input-ready");
@@ -146,7 +152,7 @@ function frame(channel: number, kind: number, payload: Buffer): Buffer {
   return Buffer.concat([header, payload]);
 }
 
-it("第 4 条（夹具自检）：假 herdr-core 前的记录器认得出发话请求、往终端写数据的帧和改尺寸的帧", async () => {
+it("第 4 条（夹具自检）：假 herdr-core 前的记录器认得出发话请求、往终端写数据（kind=0）和自动输入（kind=6）的帧，同时放行合法改尺寸（kind=3）的帧", async () => {
   const core = await FakeHerdrCore.start(tmpdir(), [SHELL]);
   const tap = await HerdrCoreTap.start(core.port, new Map());
   try {
@@ -155,9 +161,10 @@ it("第 4 条（夹具自检）：假 herdr-core 前的记录器认得出发话�
     socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { framed: true } })}\n`);
     socket.write(frame(0, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "terminal.send", params: { terminal: "t1", text: "x" } }))));
     socket.write(frame(5, 0, Buffer.from("typed")));
+    socket.write(frame(5, 6, Buffer.from("auto")));
     socket.write(frame(5, 3, Buffer.from([90, 0, 30, 0])));
-    await eventually(() => tap.inputSince(mark).length >= 3, 2000);
-    expect(tap.inputSince(mark)).toEqual(["rpc terminal.send", "frame kind=0 channel=5", "frame kind=3 channel=5"]);
+    expect(await eventually(() => tap.inputSince(mark).length >= 3, 2000)).toBe(true);
+    expect(tap.inputSince(mark)).toEqual(["rpc terminal.send", "frame kind=0 channel=5", "frame kind=6 channel=5"]);
     socket.destroy();
   } finally {
     await tap.close();

@@ -18,7 +18,7 @@ import {
   TerminalLabelTags,
   TreeGuides,
   type TreeGuide,
-} from "../terminals/TerminalTreeParts.tsx";
+} from "../terminals/tree/TerminalTreeParts.tsx";
 import {
   RenamableAgentRowBody,
   useAgentRowRename,

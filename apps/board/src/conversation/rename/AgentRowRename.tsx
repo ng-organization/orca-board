@@ -14,7 +14,7 @@ import {
   focusEnclosingTreeItem,
   resolveAgentDotKind,
   type TreeGuide,
-} from "../../terminals/TerminalTreeParts.tsx";
+} from "../../terminals/tree/TerminalTreeParts.tsx";
 import { PinToggleButton } from "../pin/PinToggleButton.tsx";
 
 export interface AgentRowRenameState {

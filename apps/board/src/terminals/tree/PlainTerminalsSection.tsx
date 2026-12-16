@@ -14,7 +14,7 @@ import {
   TreeGuides,
   type TreeGuide,
 } from "./TerminalTreeParts.tsx";
-import { PinToggleButton } from "../conversation/pin/PinToggleButton.tsx";
+import { PinToggleButton } from "../../conversation/pin/PinToggleButton.tsx";
 
 export interface PlainTerminalRowProps {
   readonly locale: Locale;
