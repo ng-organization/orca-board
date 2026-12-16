@@ -13,9 +13,10 @@ import {
   HerdrListResultSchema, HerdrMachineListResultSchema, HerdrSubscribeResultSchema,
   type HerdrAttachObserveParams, type HerdrAttachParams, type HerdrAttachSession,
   type HerdrClientHandlers, type HerdrClientPort, type HerdrExecResult,
-  type HerdrInterruptParams, type HerdrInterruptResult, type HerdrListResult,
-  type HerdrMachineView, type HerdrPutParams, type HerdrPutResult, type HerdrReadParams,
-  type HerdrReadResult, type HerdrSetTerminalLabelsParams, type HerdrTerminal, type RemoteExecParams,
+  type HerdrFramedTerminalSyncResult, type HerdrInterruptParams, type HerdrInterruptResult,
+  type HerdrListResult, type HerdrMachineView, type HerdrPutParams, type HerdrPutResult,
+  type HerdrReadParams, type HerdrReadResult, type HerdrSetTerminalLabelsParams,
+  type HerdrTerminal, type RemoteExecParams,
 } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 
@@ -39,6 +40,7 @@ class HerdrClientImpl implements HerdrClientPort {
   private readonly dispatcher: HerdrEventDispatcher;
   private readonly watchdog: HerdrReconnectWatchdog;
   private readonly remoteExecPool: HerdrRemoteExecPool;
+  private readonly framedClientBySession = new WeakMap<HerdrAttachSession, HerdrFramedClient>();
   private handlers: HerdrClientHandlers | null = null;
   private eventsConn: HerdrConnection | null = null;
   private rpcConn: HerdrConnection | null = null;
@@ -231,21 +233,29 @@ class HerdrClientImpl implements HerdrClientPort {
     return callInterruptTerminal((l) => this.openLabeledConnection(l, {}), params);
   }
 
-  attachTerminal(params: HerdrAttachParams): Promise<HerdrAttachSession> {
-    if (this.scope.isClosed()) return Promise.reject(new Error("herdr client is stopped"));
-    return this.ensureFramedClient().attach(params);
+  async attachTerminal(params: HerdrAttachParams): Promise<HerdrAttachSession> {
+    if (this.scope.isClosed()) throw new Error("herdr client is stopped");
+    const client = this.ensureFramedClient();
+    const session = await client.attach(params);
+    this.framedClientBySession.set(session, client);
+    return session;
   }
 
   attachTerminalObserve(params: HerdrAttachObserveParams): Promise<HerdrAttachSession> {
     return this.attachTerminal(params);
   }
 
-  syncFramedTerminal(terminal: string): Promise<void> {
+  syncFramedTerminal(
+    terminal: string,
+    session?: HerdrAttachSession,
+  ): Promise<HerdrFramedTerminalSyncResult> {
     if (this.scope.isClosed()) return Promise.reject(new Error("herdr client is stopped"));
-    if (this.framedClient === null || this.framedClient.isClosed()) {
+    const client =
+      session !== undefined ? (this.framedClientBySession.get(session) ?? null) : this.framedClient;
+    if (client === null || client.isClosed()) {
       return Promise.reject(new Error("herdr framed client is closed"));
     }
-    return this.framedClient.pingTerminal(terminal);
+    return client.pingTerminal(terminal);
   }
 
   setTerminalLabels(params: HerdrSetTerminalLabelsParams): Promise<HerdrTerminal> {

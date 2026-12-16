@@ -130,7 +130,10 @@ export class HerdrFramedChannelRouter {
       ...(sendResize !== undefined
         ? {
             sendResize: (cols: number, rows: number): void => {
-              if (!sessionClosed && !remoteClosed) sendResize(params.channel, cols, rows);
+              if (sessionClosed || remoteClosed || params.isConnectionClosed()) {
+                throw new Error("herdr attach session is closed");
+              }
+              sendResize(params.channel, cols, rows);
             },
           }
         : {}),

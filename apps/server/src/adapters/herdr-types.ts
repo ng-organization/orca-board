@@ -276,6 +276,12 @@ export interface HerdrAttachSession {
   close(): void;
 }
 
+export interface HerdrFramedTerminalSyncResult {
+  readonly cols?: number | undefined;
+  readonly rows?: number | undefined;
+  readonly state?: "live" | "finished" | undefined;
+}
+
 export interface HerdrClientPort {
   start(handlers: HerdrClientHandlers): Promise<void>;
   listTerminals(all?: boolean): Promise<HerdrListResult>;
@@ -286,7 +292,7 @@ export interface HerdrClientPort {
   interruptTerminal?(params: HerdrInterruptParams): Promise<HerdrInterruptResult>;
   attachTerminal?(params: HerdrAttachParams): Promise<HerdrAttachSession>;
   attachTerminalObserve?(params: HerdrAttachObserveParams): Promise<HerdrAttachSession>;
-  syncFramedTerminal?(terminal: string): Promise<void>;
+  syncFramedTerminal?(terminal: string, session?: HerdrAttachSession): Promise<HerdrFramedTerminalSyncResult>;
   setTerminalLabels?(params: HerdrSetTerminalLabelsParams): Promise<HerdrTerminal>;
   isConnected(): boolean;
   close(): Promise<void>;

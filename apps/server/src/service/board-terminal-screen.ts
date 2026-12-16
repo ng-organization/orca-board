@@ -81,12 +81,14 @@ export interface BoardService {
     terminalId: TerminalId,
     signal?: AbortSignal,
     dims?: { readonly cols: number; readonly rows: number },
+    deviceId?: DeviceId | null,
   ): Promise<WatchTerminalScreenResult>;
   resizeTerminalScreen?(
     terminalId: TerminalId,
     streamId: string,
     cols: number,
     rows: number,
+    deviceId?: DeviceId | null,
   ): Promise<ResizeTerminalScreenResult>;
 }
 

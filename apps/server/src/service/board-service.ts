@@ -233,18 +233,25 @@ class BoardServiceImpl implements BoardService {
   }
 
   watchTerminalScreen(
-    terminalId: TerminalId, signal?: AbortSignal, dims?: { readonly cols: number; readonly rows: number },
+    terminalId: TerminalId,
+    signal?: AbortSignal,
+    dims?: { readonly cols: number; readonly rows: number },
+    deviceId?: DeviceId | null,
   ): Promise<WatchTerminalScreenResult> {
     return executeWatchTerminalScreen({
       target: this.getTerminalRuntime(terminalId), terminalId,
       ...(dims !== undefined ? { cols: dims.cols, rows: dims.rows } : {}),
+      deviceId: deviceId ?? null,
       registry: this.screenStreams, herdrClient: this.state.options.herdrClient, signal,
     });
   }
 
-  resizeTerminalScreen(terminalId: TerminalId, streamId: string, cols: number, rows: number): Promise<ResizeTerminalScreenResult> {
+  resizeTerminalScreen(
+    terminalId: TerminalId, streamId: string, cols: number, rows: number, deviceId?: DeviceId | null,
+  ): Promise<ResizeTerminalScreenResult> {
     return executeResizeTerminalScreen({
       target: this.getTerminalRuntime(terminalId), terminalId, streamId, cols, rows,
+      deviceId: deviceId ?? null,
       registry: this.screenStreams, herdrClient: this.state.options.herdrClient,
     });
   }
