@@ -5,6 +5,7 @@ export const HERDR_FRAME_DATA = 0;
 export const HERDR_FRAME_CREDIT = 1;
 export const HERDR_FRAME_CLOSE = 2;
 export const HERDR_FRAME_RESIZE = 3;
+export const HERDR_FRAME_AUTOMATIC_INPUT = 6;
 const HERDR_FRAME_HEADER_BYTES = 9;
 export const MAX_HERDR_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -50,6 +51,12 @@ export const FramedAttachResultSchema = z.object({
   }),
 });
 
+export const FramedTerminalPingSchema = z.object({
+  address: z.string().min(1).optional(),
+  cols: z.number().int().min(1).max(65535).optional(),
+  rows: z.number().int().min(1).max(65535).optional(),
+});
+
 export function encodeHerdrFrame(
   channel: number,
   kind: number,
@@ -66,6 +73,25 @@ export function encodeHerdrFrame(
 export function encodeHerdrCreditPayload(bytes: number): Buffer {
   const buf = Buffer.allocUnsafe(4);
   buf.writeUInt32LE(bytes >>> 0, 0);
+  return buf;
+}
+
+export function encodeHerdrResizePayload(cols: number, rows: number): Buffer {
+  if (
+    !Number.isInteger(cols) ||
+    !Number.isInteger(rows) ||
+    cols < 1 ||
+    cols > 65535 ||
+    rows < 1 ||
+    rows > 65535
+  ) {
+    throw new RangeError(
+      `Invalid herdr resize dimensions: ${String(cols)}x${String(rows)}`,
+    );
+  }
+  const buf = Buffer.allocUnsafe(4);
+  buf.writeUInt16LE(cols, 0);
+  buf.writeUInt16LE(rows, 2);
   return buf;
 }
 

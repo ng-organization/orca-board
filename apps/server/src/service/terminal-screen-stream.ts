@@ -1,11 +1,12 @@
+import { randomUUID } from "node:crypto";
 import {
-  LOCAL_MACHINE_CODE,
-  type MachineCode,
-  type TerminalId,
-  type TerminalScreenStreamEvent,
+  LOCAL_MACHINE_CODE, type MachineCode, type TerminalId, type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
-import type { HerdrAttachSession, HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type {
+  HerdrAttachParams, HerdrAttachSession, HerdrClientPort, HerdrTerminal,
+} from "../adapters/herdr-types.ts";
+import type { TerminalScreenStreamRegistry } from "./terminal-screen-stream-registry.ts";
 
 const DEFAULT_STREAM_COLS = 80;
 const DEFAULT_STREAM_ROWS = 24;
@@ -61,12 +62,14 @@ function createStaticEventIterator(
 class LiveTerminalScreenStream {
   private readonly session: HerdrAttachSession;
   private readonly signal: AbortSignal | undefined;
+  private readonly onDispose: (() => void) | undefined;
   private readonly queue: QueuedScreenEvent[];
   private lastCols: number;
   private lastRows: number;
   private pendingCreditBytes = 0;
   private remoteClosed = false;
   private aborted = false;
+  private disposed = false;
   private waiter: (() => void) | null = null;
   private readonly onAbortListener: () => void;
 
@@ -74,15 +77,22 @@ class LiveTerminalScreenStream {
     readonly session: HerdrAttachSession;
     readonly initCols: number;
     readonly initRows: number;
+    readonly streamId?: string;
     readonly signal: AbortSignal | undefined;
+    readonly onDispose?: () => void;
   }) {
     this.session = params.session;
     this.signal = params.signal;
+    this.onDispose = params.onDispose;
     this.lastCols = params.initCols;
     this.lastRows = params.initRows;
-    // Queue `init` BEFORE binding so early frames (initial resize + first paint)
-    // always arrive strictly after `init`.
-    this.queue = [{ event: { kind: "init", cols: params.initCols, rows: params.initRows }, creditBytes: 0 }];
+    const initEvent: TerminalScreenStreamEvent = {
+      kind: "init",
+      cols: params.initCols,
+      rows: params.initRows,
+      ...(params.streamId !== undefined ? { streamId: params.streamId } : {}),
+    };
+    this.queue = [{ event: initEvent, creditBytes: 0 }];
     this.onAbortListener = (): void => { this.abortNow(); };
     this.signal?.addEventListener("abort", this.onAbortListener, { once: true });
     this.session.bind({
@@ -90,6 +100,13 @@ class LiveTerminalScreenStream {
       onResize: (cols, rows) => { this.handleResize(cols, rows); },
       onClose: (reason) => { this.handleClose(reason); },
     });
+    if (isSignalAborted(this.signal)) this.abortNow();
+  }
+
+  private notifyDisposed(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.onDispose?.();
   }
 
   private wake(): void {
@@ -116,6 +133,7 @@ class LiveTerminalScreenStream {
   private handleClose(reason: string): void {
     if (this.aborted || this.remoteClosed) return;
     this.remoteClosed = true;
+    this.notifyDisposed();
     this.queue.push({ event: { kind: "end", reason: reason.length > 0 ? reason : "closed" }, creditBytes: 0 });
     this.wake();
   }
@@ -133,12 +151,14 @@ class LiveTerminalScreenStream {
     this.queue.length = 0;
     this.pendingCreditBytes = 0;
     this.signal?.removeEventListener("abort", this.onAbortListener);
+    this.notifyDisposed();
     this.session.close();
     this.wake();
   }
 
   private finishCleanly(): void {
     this.signal?.removeEventListener("abort", this.onAbortListener);
+    this.notifyDisposed();
     this.session.close();
   }
 
@@ -146,6 +166,10 @@ class LiveTerminalScreenStream {
     if (this.queue.length > 0 || this.aborted || this.remoteClosed) return Promise.resolve();
     return new Promise<void>((resolve) => { this.waiter = resolve; });
   }
+
+  notifyResize(cols: number, rows: number): void { this.handleResize(cols, rows); }
+  close(): void { this.abortNow(); }
+  isClosed(): boolean { return this.aborted || this.remoteClosed; }
 
   async next(): Promise<IteratorResult<TerminalScreenStreamEvent, void>> {
     this.flushPendingCredit();
@@ -217,32 +241,45 @@ async function mapAttachError(params: {
 }): Promise<WatchTerminalScreenResult> {
   const kind = extractHerdrRpcErrorKind(params.err);
   if (kind === "not_found") return { ok: false, code: "TERMINAL_NOT_FOUND", terminalId: params.terminalId };
-  if (kind === "finished") {
-    return { ok: true, stream: await buildFinishedTerminalStream(params) };
-  }
+  if (kind === "finished") return { ok: true, stream: await buildFinishedTerminalStream(params) };
   return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: params.target.machineInfo.machineCode };
+}
+
+function canAttachTerminal(herdrClient: HerdrClientPort): boolean {
+  return "attachTerminal" in herdrClient || "attachTerminalObserve" in herdrClient;
+}
+
+function callHerdrAttach(herdrClient: HerdrClientPort, attachParams: HerdrAttachParams): Promise<HerdrAttachSession> {
+  if (herdrClient.attachTerminal !== undefined) return herdrClient.attachTerminal(attachParams);
+  if (herdrClient.attachTerminalObserve !== undefined) return herdrClient.attachTerminalObserve(attachParams);
+  return Promise.reject(new Error("attach not supported"));
 }
 
 export async function executeWatchTerminalScreen(params: {
   readonly target: WatchTerminalTarget | null;
   readonly terminalId: TerminalId;
+  readonly cols?: number;
+  readonly rows?: number;
+  readonly registry?: TerminalScreenStreamRegistry;
   readonly herdrClient: HerdrClientPort;
   readonly signal: AbortSignal | undefined;
 }): Promise<WatchTerminalScreenResult> {
   const { target, terminalId } = params;
-  if (target === null || target.hcAddress === null) {
-    return { ok: false, code: "TERMINAL_NOT_FOUND", terminalId };
-  }
+  if (target === null || target.hcAddress === null) return { ok: false, code: "TERMINAL_NOT_FOUND", terminalId };
   if (
     (target.machineInfo.machineCode !== LOCAL_MACHINE_CODE && !target.machineInfo.machineConnected) ||
-    params.herdrClient.attachTerminalObserve === undefined
+    !canAttachTerminal(params.herdrClient)
   ) {
     return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: target.machineInfo.machineCode };
   }
   if (isSignalAborted(params.signal)) return { ok: true, stream: createStaticEventIterator([]) };
+  const interactive = params.cols !== undefined && params.rows !== undefined;
   let session: HerdrAttachSession;
   try {
-    session = await params.herdrClient.attachTerminalObserve({ terminal: target.hcAddress });
+    session = await callHerdrAttach(params.herdrClient, {
+      terminal: target.hcAddress,
+      ...(interactive ? { cols: params.cols, rows: params.rows } : {}),
+    });
   } catch (err: unknown) {
     return mapAttachError({ err, target, hcAddress: target.hcAddress, terminalId, herdrClient: params.herdrClient });
   }
@@ -250,10 +287,20 @@ export async function executeWatchTerminalScreen(params: {
     session.close();
     return { ok: true, stream: createStaticEventIterator([]) };
   }
-  const initCols = clampStreamDimension(session.cols ?? target.terminal?.cols, DEFAULT_STREAM_COLS);
-  const initRows = clampStreamDimension(session.rows ?? target.terminal?.rows, DEFAULT_STREAM_ROWS);
-  return {
-    ok: true,
-    stream: new LiveTerminalScreenStream({ session, initCols, initRows, signal: params.signal }).toAsyncIterator(),
-  };
+  const initCols = clampStreamDimension(session.cols ?? (interactive ? params.cols : target.terminal?.cols), DEFAULT_STREAM_COLS);
+  const initRows = clampStreamDimension(session.rows ?? (interactive ? params.rows : target.terminal?.rows), DEFAULT_STREAM_ROWS);
+  const streamId = interactive ? randomUUID() : undefined;
+  const liveStream = new LiveTerminalScreenStream({
+    session, initCols, initRows, signal: params.signal,
+    ...(streamId !== undefined ? { streamId, onDispose: () => { params.registry?.unregister(streamId); } } : {}),
+  });
+  if (streamId !== undefined) {
+    params.registry?.register({
+      streamId, terminalId, hcAddress: target.hcAddress, session,
+      notifyResize: (cols, rows) => { liveStream.notifyResize(cols, rows); },
+      close: () => { liveStream.close(); },
+      isClosed: () => liveStream.isClosed(),
+    });
+  }
+  return { ok: true, stream: liveStream.toAsyncIterator() };
 }

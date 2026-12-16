@@ -155,3 +155,33 @@ it("review #3: tears down framed transport on attach timeout or invalid reply, b
   expect(notFound.client.isClosed()).toBe(false);
   expect(notFound.closeTransport).toHaveBeenCalledTimes(0);
 });
+
+it("keeps observe sessions without sendResize, rejects unpaired attach dims, and pings terminals on channel 0", async () => {
+  const h = createHarness();
+  h.sendHelloOk();
+
+  await expect(h.client.attach({ terminal: "t1", cols: 80 })).rejects.toThrow(/together/u);
+
+  const observePending = h.client.attachObserve({ terminal: "t1" });
+  await Promise.resolve();
+  h.emitStdout(
+    encodeHerdrFrame(
+      0,
+      HERDR_FRAME_DATA,
+      Buffer.from('{"jsonrpc":"2.0","id":1,"result":{"channel":2,"terminal":{"address":"t1","cols":113,"rows":37,"state":"live"}}}', "utf8"),
+    ),
+  );
+  const observeSession = await observePending;
+  expect("sendResize" in observeSession).toBe(false);
+
+  const pingPending = h.client.pingTerminal("t1");
+  await Promise.resolve();
+  h.emitStdout(
+    encodeHerdrFrame(
+      0,
+      HERDR_FRAME_DATA,
+      Buffer.from('{"jsonrpc":"2.0","id":2,"result":{"address":"t1","cols":113,"rows":37}}', "utf8"),
+    ),
+  );
+  await expect(pingPending).resolves.toBeUndefined();
+});

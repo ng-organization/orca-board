@@ -1,5 +1,6 @@
 import {
   CONTRACT_VERSION,
+  CONTRACT_VERSION_HEADER,
   CreatePairingOutputSchema,
   ExchangePairingOutputSchema,
   LOCAL_MACHINE_CODE,
@@ -14,6 +15,7 @@ import type {
   HerdrAttachSession,
   HerdrAttachStreamHandlers,
   HerdrClientPort,
+  HerdrFactEvent,
   HerdrTerminal,
 } from "../adapters/herdr-types.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
@@ -21,6 +23,7 @@ import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts
 import { createAuthService, type AuthService } from "../service/auth-service.ts";
 import { createBoardService, type BoardService } from "../service/board-service.ts";
 import { createBoardEventBus } from "../service/event-bus.ts";
+import { createHttpApp } from "./http-app.ts";
 import { attachLeaseToStream, createOrpcRouter } from "./orpc-router.ts";
 import type { RequestContext } from "./orpc-shared.ts";
 
@@ -28,11 +31,13 @@ const TERM_ID = TerminalIdSchema.parse("m1:t3");
 
 interface AttachProbe {
   handlers: HerdrAttachStreamHandlers | null;
+  resizes: Array<{ readonly cols: number; readonly rows: number }>;
   closed: boolean;
 }
 
 function buildWatchHerdrFixture(createdMs: number) {
   const attaches = new Set<AttachProbe>();
+  const eventSink: { onEvent: ((ev: HerdrFactEvent) => void | Promise<void>) | null } = { onEvent: null };
   const terminals: readonly HerdrTerminal[] = [
     {
       address: "t3", name: "shell", parent: null, labels: {}, argv: ["zsh"], cwd: "/tmp", state: "live",
@@ -41,17 +46,22 @@ function buildWatchHerdrFixture(createdMs: number) {
     },
   ];
   const herdrClient: HerdrClientPort = {
-    start: async (h) => { await h.onSnapshot({ source: "initial", seq: 1, terminals, machines: [] }); },
+    start: async (h) => {
+      eventSink.onEvent = h.onEvent;
+      await h.onSnapshot({ source: "initial", seq: 1, terminals, machines: [] });
+    },
     listTerminals: () => Promise.resolve({ terminals: [...terminals], hidden_finished: 0, machines: [] }),
     listMachines: () => Promise.resolve([]),
     execOnMachine: () => Promise.resolve(fakeHcExecResult()),
-    attachTerminalObserve: () => {
-      const entry: AttachProbe = { handlers: null, closed: false };
+    attachTerminalObserve: (params) => {
+      const interactive = params.cols !== undefined && params.rows !== undefined;
+      const entry: AttachProbe = { handlers: null, resizes: [], closed: false };
       attaches.add(entry);
       const sess: HerdrAttachSession = {
-        cols: 120, rows: 40, state: "live",
+        cols: interactive ? params.cols : 120, rows: interactive ? params.rows : 40, state: "live",
         bind: (h) => { entry.handlers = h; },
         sendCredit: () => undefined,
+        ...(interactive ? { sendResize: (cols: number, rows: number) => { entry.resizes.push({ cols, rows }); } } : {}),
         close: () => { entry.closed = true; attaches.delete(entry); },
       };
       return Promise.resolve(sess);
@@ -59,7 +69,12 @@ function buildWatchHerdrFixture(createdMs: number) {
     isConnected: () => true,
     close: () => Promise.resolve(),
   };
-  return { herdrClient, attaches };
+  return {
+    herdrClient,
+    attaches,
+    emitSizeEvent: (cols: number, rows: number) =>
+      eventSink.onEvent?.({ seq: 2, type: "size", terminal: "t3", data: { cols, rows } }),
+  };
 }
 
 function createSpiedAuthFixture(store: StoragePort, logger: ServerLogger, clock: { now: () => Date; advance: (ms: number) => void }) {
@@ -127,7 +142,7 @@ async function createSpiedBoardFixture(herdrClient: HerdrClientPort, store: Stor
 async function createWatchScreenRouterHarness() {
   let nowMs = Date.parse("2026-12-15T12:00:00.000Z");
   const clock = { now: () => new Date(nowMs), advance: (ms: number) => { nowMs += ms; } };
-  const { herdrClient, attaches } = buildWatchHerdrFixture(nowMs);
+  const { herdrClient, attaches, emitSizeEvent } = buildWatchHerdrFixture(nowMs);
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const logger = createNoopLogger();
   const authFx = createSpiedAuthFixture(store, logger, clock);
@@ -140,7 +155,8 @@ async function createWatchScreenRouterHarness() {
     signal: undefined,
   };
   return {
-    router, context, attaches,
+    router, context, attaches, emitSizeEvent,
+    authService: authFx.authService, boardService: boardFx.boardService, logger,
     counts: () => ({
       openAttaches: attaches.size,
       leaseAcquires: authFx.counters.acquires,
@@ -245,6 +261,36 @@ it("forwards return() and throw() after next() and releases lease once when watc
     expect((await stream3.next()).done).toBe(false);
     await expect(stream3.throw(new Error("mid_stream_abort"))).rejects.toThrow("mid_stream_abort");
     expect(h.counts()).toMatchObject({ openAttaches: 0, leaseAcquires: 3, leaseReleases: 3 });
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it("routes sized watchScreen, resizeScreen, herdr size events, and HTTP single-dimension 400 validation in memory", async () => {
+  const h = await createWatchScreenRouterHarness();
+  try {
+    const app = createHttpApp({ authService: h.authService, boardService: h.boardService, logger: h.logger, sseHeartbeatSeconds: 15 });
+    const headers = { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: h.context.authorizationHeader ?? "" };
+    const badCols = await app.request("/api/terminals/m1%3At3/screen/stream?cols=42", { headers });
+    expect(badCols.status).toBe(400);
+    const badRows = await app.request("/api/terminals/m1%3At3/screen/stream?rows=30", { headers });
+    expect(badRows.status).toBe(400);
+
+    const stream = await call(h.router.terminals.watchScreen, { terminalId: TERM_ID, cols: 42, rows: 30 }, { context: h.context });
+    const first = await stream.next();
+    expect(first.value).toMatchObject({ kind: "init", cols: 42, rows: 30 });
+    const streamId = typeof first.value === "object" && first.value !== null && "streamId" in first.value && typeof first.value.streamId === "string" ? first.value.streamId : "";
+    expect(streamId.length).toBeGreaterThan(0);
+
+    const out = await call(h.router.terminals.resizeScreen, { terminalId: TERM_ID, streamId, cols: 64, rows: 28 }, { context: h.context });
+    expect(out).toEqual({ cols: 64, rows: 28 });
+    expect(await stream.next()).toEqual({ value: { kind: "resize", cols: 64, rows: 28 }, done: false });
+
+    await h.emitSizeEvent(88, 32);
+    expect(await stream.next()).toEqual({ value: { kind: "resize", cols: 88, rows: 32 }, done: false });
+
+    await stream.return(undefined);
+    await expect(call(h.router.terminals.resizeScreen, { terminalId: TERM_ID, streamId, cols: 70, rows: 24 }, { context: h.context })).rejects.toThrow("TERMINAL_NOT_FOUND");
   } finally {
     await h.cleanup();
   }

@@ -22,7 +22,10 @@ import {
 } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import type { WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
+import type { ResizeTerminalScreenResult } from "./terminal-screen-stream-registry.ts";
 import type { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
+
+export type { ResizeTerminalScreenResult };
 
 export interface BoardServiceOptions {
   readonly herdrClient: HerdrClientPort;
@@ -74,7 +77,17 @@ export interface BoardService {
   notifyQuestionsChanged?(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult>;
-  watchTerminalScreen(terminalId: TerminalId, signal?: AbortSignal): Promise<WatchTerminalScreenResult>;
+  watchTerminalScreen(
+    terminalId: TerminalId,
+    signal?: AbortSignal,
+    dims?: { readonly cols: number; readonly rows: number },
+  ): Promise<WatchTerminalScreenResult>;
+  resizeTerminalScreen?(
+    terminalId: TerminalId,
+    streamId: string,
+    cols: number,
+    rows: number,
+  ): Promise<ResizeTerminalScreenResult>;
 }
 
 export interface AgentRuntimeTarget {

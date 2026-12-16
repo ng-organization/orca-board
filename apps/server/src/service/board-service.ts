@@ -1,66 +1,38 @@
 import {
-  type AgentId,
-  type DeviceId,
-  type Identity,
-  type ListAgentsOutput,
-  type ProjectGroup,
-  type QuestionId,
-  type QuestionsChangedEvent,
-  type Segment5BoardEvent,
-  type TerminalId,
+  type AgentId, type DeviceId, type Identity, type ListAgentsOutput, type ProjectGroup,
+  type QuestionId, type QuestionsChangedEvent, type Segment5BoardEvent, type TerminalId,
 } from "@orca-board/contract";
-import type { HerdrFactEvent, HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
+import { HerdrSizeEventDataSchema, type HerdrFactEvent, type HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
 import {
-  createBoardRuntimeState,
-  markAgentReadOnBoard,
-  removeAgentFromBoard,
-  type BoardRuntimeState,
+  createBoardRuntimeState, markAgentReadOnBoard, removeAgentFromBoard, type BoardRuntimeState,
 } from "./board-agent-publishing.ts";
 import { filterProjectGroupsForIdentity } from "./board-helpers.ts";
 import type { MachineRuntimeInfo } from "./board-machine-registry.ts";
 import {
-  applyFactEventToBoard,
-  applySnapshotToBoard,
-  reconcileSingleTerminalOnBoard,
-  syncMachinesFromHerdrOnBoard,
-  syncOtherProjectsOnBoard,
-  syncPublishedReachabilityOnBoard,
+  applyFactEventToBoard, applySnapshotToBoard, reconcileSingleTerminalOnBoard,
+  syncMachinesFromHerdrOnBoard, syncOtherProjectsOnBoard, syncPublishedReachabilityOnBoard,
 } from "./board-snapshot-apply.ts";
 import {
-  executeReadTerminalScreen,
-  lookupAgentRuntime,
-  lookupTerminalRuntime,
-  type AgentLifecycleEvent,
-  type AgentLifecycleListener,
-  type AgentRuntimeTarget,
-  type BoardService,
-  type BoardServiceOptions,
-  type MarkReadResult,
-  type PinTerminalResult,
-  type ReadTerminalScreenResult,
-  type RenameAgentResult,
+  executeReadTerminalScreen, lookupAgentRuntime, lookupTerminalRuntime,
+  type AgentLifecycleEvent, type AgentLifecycleListener, type AgentRuntimeTarget,
+  type BoardService, type BoardServiceOptions, type MarkReadResult, type PinTerminalResult,
+  type ReadTerminalScreenResult, type RenameAgentResult, type ResizeTerminalScreenResult,
   type TerminalRuntimeTarget,
 } from "./board-terminal-screen.ts";
 import { executeRenameAgent } from "./board-agent-rename.ts";
 import { executePinTerminal } from "./board-terminal-pin.ts";
 import { buildDecoratedOwnerProjects } from "./plain-terminal-registry.ts";
-import {
-  executeWatchTerminalScreen,
-  type WatchTerminalScreenResult,
-} from "./terminal-screen-stream.ts";
+import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
+import { TerminalScreenStreamRegistry, executeResizeTerminalScreen } from "./terminal-screen-stream-registry.ts";
 
 export type {
-  AgentLifecycleEvent,
-  AgentLifecycleListener,
-  AgentRuntimeTarget,
-  BoardService,
-  PinTerminalResult,
-  ReadTerminalScreenResult,
-  RenameAgentResult,
+  AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, BoardService,
+  PinTerminalResult, ReadTerminalScreenResult, RenameAgentResult,
 };
 
 class BoardServiceImpl implements BoardService {
   private readonly state: BoardRuntimeState;
+  private readonly screenStreams = new TerminalScreenStreamRegistry();
   private workQueue: Promise<void> = Promise.resolve();
   private machinePollTimer: NodeJS.Timeout | null = null;
   private crashPruneTimer: NodeJS.Timeout | null = null;
@@ -80,12 +52,8 @@ class BoardServiceImpl implements BoardService {
         await syncMachinesFromHerdrOnBoard(this.state);
         return this.state.machines.resolveForAddress(address);
       },
-      syncOtherProjects: (excludeId) => {
-        syncOtherProjectsOnBoard(this.state, excludeId);
-      },
-      pruneExpiredCrashes: () => {
-        this.pruneExpiredCrashesOnce();
-      },
+      syncOtherProjects: (excludeId) => { syncOtherProjectsOnBoard(this.state, excludeId); },
+      pruneExpiredCrashes: () => { this.pruneExpiredCrashesOnce(); },
     });
   }
 
@@ -93,9 +61,7 @@ class BoardServiceImpl implements BoardService {
     const run = this.workQueue.then(work, work);
     this.workQueue = run.then(
       () => undefined,
-      (err: unknown) => {
-        this.state.options.logger.error("board_work_queue_failed", { error: err });
-      },
+      (err: unknown) => { this.state.options.logger.error("board_work_queue_failed", { error: err }); },
     );
     return run;
   }
@@ -113,32 +79,29 @@ class BoardServiceImpl implements BoardService {
         return this.enqueueWork(() => applySnapshotToBoard(this.state, snapshot));
       },
       onEvent: (event: HerdrFactEvent) => {
+        if (event.type === "size" && event.terminal !== null) {
+          const parsed = HerdrSizeEventDataSchema.safeParse(event.data);
+          if (parsed.success) this.screenStreams.notifyTerminalSize(event.terminal, parsed.data.cols, parsed.data.rows);
+        }
         this.state.seenLabelWriter.observeEvent(event, this.state.terminalsByAddress);
         return this.enqueueWork(() => applyFactEventToBoard(this.state, event));
       },
     });
     this.machinePollTimer = setInterval(() => {
-      void this.pollMachinesOnce().catch((err: unknown) => {
+      this.pollMachinesOnce().catch((err: unknown) => {
         this.state.options.logger.debug("machine_poll_failed", { error: err });
       });
     }, this.state.options.machinePollIntervalMs);
-    this.crashPruneTimer = setInterval(() => {
-      this.pruneExpiredCrashesOnce();
-    }, 60_000);
+    this.crashPruneTimer = setInterval(() => { this.pruneExpiredCrashesOnce(); }, 60_000);
   }
 
   async stop(): Promise<void> {
-    if (this.machinePollTimer !== null) {
-      clearInterval(this.machinePollTimer);
-      this.machinePollTimer = null;
-    }
-    if (this.crashPruneTimer !== null) {
-      clearInterval(this.crashPruneTimer);
-      this.crashPruneTimer = null;
-    }
+    if (this.machinePollTimer !== null) { clearInterval(this.machinePollTimer); this.machinePollTimer = null; }
+    if (this.crashPruneTimer !== null) { clearInterval(this.crashPruneTimer); this.crashPruneTimer = null; }
     this.state.nameLabelWriter.markStopping();
     this.state.seenLabelWriter.markStopping();
     this.state.statusClearTracker.close();
+    this.screenStreams.closeAll();
     await this.state.options.herdrClient.close();
     // A finished label write queues its merge, so wait for writes before the queue.
     await this.state.nameLabelWriter.waitIdle();
@@ -173,37 +136,23 @@ class BoardServiceImpl implements BoardService {
 
   renameAgent(agentId: AgentId, rawName: string): Promise<RenameAgentResult> {
     return executeRenameAgent({
-      state: this.state,
-      runtime: this.getAgentRuntime(agentId),
-      agentId,
-      rawName,
+      state: this.state, runtime: this.getAgentRuntime(agentId), agentId, rawName,
       enqueueWork: (work) => this.enqueueWork(work),
     });
   }
 
   pinTerminal(terminalId: TerminalId, pinned: boolean): Promise<PinTerminalResult> {
     return executePinTerminal({
-      state: this.state,
-      target: this.getTerminalRuntime(terminalId),
-      terminalId,
-      pinned,
+      state: this.state, target: this.getTerminalRuntime(terminalId), terminalId, pinned,
       enqueueWork: (work) => this.enqueueWork(work),
     });
   }
 
-  subscribeEvents(
-    afterSeq: number | undefined,
-    signal?: AbortSignal,
-    deviceId?: DeviceId | null,
-  ): AsyncGenerator<Segment5BoardEvent, void, void> {
+  subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void> {
     return this.state.eventBus.subscribe(
       afterSeq,
-      {
-        getSnapshotProjects: () => this.buildOwnerProjectGroups(),
-        getLiveActivities: () => new Map(this.state.activitiesByAgentId),
-      },
-      signal,
-      deviceId,
+      { getSnapshotProjects: () => this.buildOwnerProjectGroups(), getLiveActivities: () => new Map(this.state.activitiesByAgentId) },
+      signal, deviceId,
     );
   }
 
@@ -223,11 +172,8 @@ class BoardServiceImpl implements BoardService {
         const listed = await this.state.options.herdrClient.listTerminals(true);
         for (const t of listed.terminals) this.state.seenLabelWriter.observe(t);
         await applySnapshotToBoard(this.state, {
-          source: "reconnect",
-          seq: this.state.eventBus.getLatestSeq(),
-          terminals: listed.terminals,
-          machines: listed.machines,
-          listDurationMs: Date.now() - startedMs,
+          source: "reconnect", seq: this.state.eventBus.getLatestSeq(),
+          terminals: listed.terminals, machines: listed.machines, listDurationMs: Date.now() - startedMs,
         });
       } catch (err: unknown) {
         syncPublishedReachabilityOnBoard(this.state);
@@ -251,22 +197,15 @@ class BoardServiceImpl implements BoardService {
 
   getAgentRuntime(agentId: AgentId): AgentRuntimeTarget | null {
     return lookupAgentRuntime({
-      agentId,
-      publishedByAgentId: this.state.publishedByAgentId,
-      addressByAgentId: this.state.addressByAgentId,
-      terminalsByAddress: this.state.terminalsByAddress,
-      machines: this.state.machines,
+      agentId, publishedByAgentId: this.state.publishedByAgentId, addressByAgentId: this.state.addressByAgentId,
+      terminalsByAddress: this.state.terminalsByAddress, machines: this.state.machines,
     });
   }
 
   getTerminalRuntime(terminalId: TerminalId): TerminalRuntimeTarget | null {
     return lookupTerminalRuntime({
-      terminalId,
-      plainTerminals: this.state.plainTerminals,
-      publishedByAgentId: this.state.publishedByAgentId,
-      addressByAgentId: this.state.addressByAgentId,
-      terminalsByAddress: this.state.terminalsByAddress,
-      machines: this.state.machines,
+      terminalId, plainTerminals: this.state.plainTerminals, publishedByAgentId: this.state.publishedByAgentId,
+      addressByAgentId: this.state.addressByAgentId, terminalsByAddress: this.state.terminalsByAddress, machines: this.state.machines,
     });
   }
 
@@ -277,40 +216,36 @@ class BoardServiceImpl implements BoardService {
     this.state.eventBus.publishConversationUpdated(agentId, conversationSeq);
   }
 
-  notifyQuestionsChanged(
-    changeKind: QuestionsChangedEvent["changeKind"],
-    questionId: QuestionId | null,
-    pendingCount: number,
-  ): void {
+  notifyQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void {
     this.state.eventBus.publishQuestionsChanged(changeKind, questionId, pendingCount);
   }
 
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void {
     this.state.lifecycleListeners.add(listener);
-    return () => {
-      this.state.lifecycleListeners.delete(listener);
-    };
+    return () => { this.state.lifecycleListeners.delete(listener); };
   }
 
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult> {
     return executeReadTerminalScreen({
-      target: this.getTerminalRuntime(terminalId),
-      terminalId,
-      lines,
-      herdrClient: this.state.options.herdrClient,
-      now: this.state.now,
+      target: this.getTerminalRuntime(terminalId), terminalId, lines,
+      herdrClient: this.state.options.herdrClient, now: this.state.now,
     });
   }
 
   watchTerminalScreen(
-    terminalId: TerminalId,
-    signal?: AbortSignal,
+    terminalId: TerminalId, signal?: AbortSignal, dims?: { readonly cols: number; readonly rows: number },
   ): Promise<WatchTerminalScreenResult> {
     return executeWatchTerminalScreen({
-      target: this.getTerminalRuntime(terminalId),
-      terminalId,
-      herdrClient: this.state.options.herdrClient,
-      signal,
+      target: this.getTerminalRuntime(terminalId), terminalId,
+      ...(dims !== undefined ? { cols: dims.cols, rows: dims.rows } : {}),
+      registry: this.screenStreams, herdrClient: this.state.options.herdrClient, signal,
+    });
+  }
+
+  resizeTerminalScreen(terminalId: TerminalId, streamId: string, cols: number, rows: number): Promise<ResizeTerminalScreenResult> {
+    return executeResizeTerminalScreen({
+      target: this.getTerminalRuntime(terminalId), terminalId, streamId, cols, rows,
+      registry: this.screenStreams, herdrClient: this.state.options.herdrClient,
     });
   }
 }
