@@ -154,7 +154,7 @@ describe("DevicesView in-flight guards & unmount error dispatch (#573)", () => {
     await user.click(within(spareRow).getByRole("button", { name: /撤/u }));
     await user.click(within(spareRow).getByRole("button", { name: /确认/u }));
 
-    expect(within(spareRow).getByRole("button", { name: /正在撤掉/u }).hasAttribute("disabled")).toBe(true);
+    expect(within(spareRow).getByRole("button", { name: /撤掉中…/u }).hasAttribute("disabled")).toBe(true);
     expect(within(selfRow).getByRole("button", { name: /撤/u }).hasAttribute("disabled")).toBe(true);
 
     backend.releaseDelete();

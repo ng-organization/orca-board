@@ -8,11 +8,11 @@ import {
 
 // #415 验收第 4 条：真浏览器打开看板（后台 + 假的 herdr-core），读左栏（选中一个 AI 后出现的 aside.board-sidebar）。
 // 终端行按 #352 定下的约定找：`[role="treeitem"][data-terminal-id="<终端号>"]`。「连不上」标记 = 行里看得到的文字含
-// 中文词典的「那台电脑连不上」，就是普通终端行现在显示的那个标记。
+// 中文词典的「对应电脑连不上」，就是普通终端行现在显示的那个标记。
 // 摆的终端和「断开」的做法同 agent-machine-reachable.api.integration.test.ts：box2（m2）上一个活着的 AI（m2:t1）、
 // 一个崩掉的 AI、一个普通终端（m2:t3），本机 m1 一个 AI（点它打开左栏）。
 
-const ZH_UNREACHABLE = "那台电脑连不上";
+const ZH_UNREACHABLE = "对应电脑连不上";
 const ROW = (id: string): string => `aside.board-sidebar [role="treeitem"][data-terminal-id="${id}"]`;
 
 /** 点总览里的本机 AI 让左栏出现，再展开左栏里收起的项目行和普通终端。 */

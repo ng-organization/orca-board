@@ -119,7 +119,7 @@ it("calls pairing.create once under StrictMode, encodes verified boardUrl (443 a
   expect(screen.queryByText("W4HS-9K2M")).toBeNull();
   expect(screen.queryByTestId("pairing-qr-svg")).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: /再来一个/u }));
+  fireEvent.click(screen.getByRole("button", { name: /重新生成配对码/u }));
   await flushMicrotasks();
 
   expect(harness.getCreateCalls()).toBe(2);

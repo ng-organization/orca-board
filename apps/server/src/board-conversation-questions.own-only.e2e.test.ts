@@ -62,7 +62,7 @@ it("#430 验收标准 5（网页答不了的）：没装钩子的 AI 对话里�
     const manualView = await openConversation(page, MANUAL);
     const manualCard = manualView.getByTestId("conversation-questions").getByTestId(`question-card-${MANUAL_QUESTION_ID}`);
     await manualCard.waitFor({ state: "visible" });
-    expect(await manualCard.getByText("该 AI 未挂载单次钩子，请回到对应终端直接批准或回答。").isVisible(), "显示回终端答的提示").toBe(true);
+    expect(await manualCard.getByText("这个 AI 未挂载单次钩子，请回到对应终端直接批准或回答。").isVisible(), "显示回终端答的提示").toBe(true);
     expect(await manualCard.getByText(MANUAL_SCREEN_MARK).isVisible(), "显示终端画面").toBe(true);
     expect(await manualCard.locator(ANSWER_CONTROLS).count(), "没有允许、拒绝或选项可以点").toBe(0);
 
@@ -70,7 +70,7 @@ it("#430 验收标准 5（网页答不了的）：没装钩子的 AI 对话里�
     const loginCard = loginView.getByTestId("conversation-questions").getByTestId(`question-card-${LOGIN_QUESTION_ID}`);
     await loginCard.waitFor({ state: "visible" });
     expect(
-      await loginCard.getByText("该 AI 正在等登录，请回到电脑 m1 的终端完成登录。看板不会代输密码，也不转发登录链接。").isVisible(),
+      await loginCard.getByText("这个 AI 正在等登录，请回到电脑 m1 的终端完成登录。看板不会代输密码，也不转发登录链接。").isVisible(),
       "显示回电脑终端登录的提示（照集中答页现在的）",
     ).toBe(true);
     expect(await loginCard.locator(ANSWER_CONTROLS).count(), "没有允许、拒绝或选项可以点").toBe(0);

@@ -187,7 +187,7 @@ it("ignores stale responses when an earlier query resolves after a newer query",
   const textarea = screen.getByTestId("composer-textarea");
 
   await user.type(textarea, "@");
-  await waitFor(() => { expect(screen.getByText("读取中...")).toBeTruthy(); });
+  await waitFor(() => { expect(screen.getByText("读取中…")).toBeTruthy(); });
   await user.type(textarea, "comp");
   await waitFor(() => { expect(screen.getByRole("option").textContent).toContain("ComposerBox.tsx"); });
 
@@ -214,7 +214,7 @@ it("switches to loading and blocks selecting stale results during debounce when 
   // Immediately after typing "mp", query mismatches the cached "@co" result:
   // picker must show loading, expose no clickable options, and let Enter send "@comp" as-is.
   await user.type(textarea, "mp");
-  expect(screen.getByText("读取中...")).toBeTruthy();
+  expect(screen.getByText("读取中…")).toBeTruthy();
   expect(screen.queryAllByRole("option")).toEqual([]);
   expect(textarea.getAttribute("aria-activedescendant")).toBeNull();
 
