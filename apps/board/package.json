@@ -13,6 +13,7 @@
     "@orpc/contract": "catalog:",
     "@orpc/openapi-client": "catalog:",
     "@orpc/tanstack-query": "catalog:",
+    "@tailwindcss/vite": "catalog:",
     "@tanstack/react-query": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "@xterm/addon-unicode11": "catalog:",
@@ -21,6 +22,7 @@
     "react-dom": "catalog:",
     "react-markdown": "catalog:",
     "remark-gfm": "catalog:",
+    "tailwindcss": "catalog:",
     "uqr": "catalog:",
     "vite": "catalog:"
   },

@@ -17,6 +17,12 @@ function resolveFileHref(relative: string, baseHref: string): string {
 }
 
 const IMPORT_RE = /@import\s+(?:url\()?["']([^"']+)["']\)?\s*;/gu;
+const THEME_BLOCK_HEAD_RE = /@theme(?:\s+static)?\s*\{/gu;
+const THEME_WILDCARD_RESET_RE = /--[\w-]+-\*\s*:\s*initial\s*;/gu;
+
+function lowerTailwindThemeForDom(css: string): string {
+  return css.replace(THEME_BLOCK_HEAD_RE, ":root {").replace(THEME_WILDCARD_RESET_RE, "");
+}
 
 function inlineImports(href: string, seen: Set<string>): string {
   if (seen.has(href)) return "";
@@ -25,11 +31,14 @@ function inlineImports(href: string, seen: Set<string>): string {
   let out = "";
   let last = 0;
   for (const match of text.matchAll(IMPORT_RE)) {
+    const spec = match[1] ?? "";
     out += text.slice(last, match.index);
-    out += inlineImports(resolveFileHref(match[1] ?? "", href), seen);
+    if (spec.startsWith("./") || spec.startsWith("../")) {
+      out += inlineImports(resolveFileHref(spec, href), seen);
+    }
     last = match.index + match[0].length;
   }
-  return out + text.slice(last);
+  return lowerTailwindThemeForDom(out + text.slice(last));
 }
 
 const BOARD_CSS = inlineImports(resolveFileHref("../../styles.css", import.meta.url), new Set());

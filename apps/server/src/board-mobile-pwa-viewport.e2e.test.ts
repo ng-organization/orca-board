@@ -56,12 +56,12 @@ const ViewportMetaSchema = z.array(z.string());
 function parseRootCustomProperties(css: string): ReadonlyMap<string, string> {
   const clean = css.replace(/\/\*[\s\S]*?\*\//gu, "");
   const tokens = new Map<string, string>();
-  for (const match of clean.matchAll(/:root\s*\{([^}]*)\}/gu)) {
+  for (const match of clean.matchAll(/(?::root|@theme(?:\s+static)?)\s*\{([^}]*)\}/gu)) {
     for (const decl of (match[1] ?? "").split(";")) {
       const colon = decl.indexOf(":");
       if (colon <= 0) continue;
       const name = decl.slice(0, colon).trim();
-      if (name.startsWith("--")) tokens.set(name, decl.slice(colon + 1).trim());
+      if (name.startsWith("--") && !name.includes("*")) tokens.set(name, decl.slice(colon + 1).trim());
     }
   }
   return tokens;
