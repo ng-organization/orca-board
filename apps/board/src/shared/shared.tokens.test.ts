@@ -29,11 +29,22 @@ interface TokenTable {
   readonly colorScheme: readonly string[];
 }
 
+function isTopLevelTokenBlock(selector: string, atRules: readonly string[]): boolean {
+  if (atRules.length === 0) return selector === ":root";
+  return selector === "" && atRules.length === 1 && /^@theme(?:\s+static)?$/u.test(atRules[0] ?? "");
+}
+
 function readTokens(): TokenTable {
   if (TOKENS_SOURCE === undefined) throw new Error("apps/board/src/shared/tokens.css 不在");
-  const unconditional = parseCss(TOKENS_SOURCE).declarations.filter((d) => d.atRules.length === 0);
+  const unconditional = parseCss(TOKENS_SOURCE).declarations.filter((d) =>
+    isTopLevelTokenBlock(d.selector, d.atRules),
+  );
   return {
-    custom: new Map(unconditional.filter((d) => d.property.startsWith("--")).map((d) => [d.property, d.value])),
+    custom: new Map(
+      unconditional
+        .filter((d) => d.property.startsWith("--") && !d.property.includes("*"))
+        .map((d) => [d.property, d.value]),
+    ),
     colorScheme: unconditional.filter((d) => d.property === "color-scheme").map((d) => d.value),
   };
 }

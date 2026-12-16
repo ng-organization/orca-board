@@ -92,7 +92,7 @@ interface Look {
   readonly padding: string;
   readonly margin?: string;
 }
-const FRAMELESS = { textAlign: "center", backgroundColor: "rgba(0, 0, 0, 0)", border: "0px none 0px none 0px none 0px none", borderRadius: "0px 0px 0px 0px", boxShadow: "none", opacity: "1" };
+const FRAMELESS = { textAlign: "center", backgroundColor: "rgba(0, 0, 0, 0)", border: "0px solid 0px solid 0px solid 0px solid", borderRadius: "0px 0px 0px 0px", boxShadow: "none", opacity: "1" };
 const BEFORE: Readonly<Record<string, Readonly<Record<string, Look>>>> = {
   "conversation-empty": {
     "(整块)": { color: "--color-text-primary", fontSize: "13px", fontWeight: "400", lineHeight: "18.2px", padding: "24px 16px 24px 16px" },

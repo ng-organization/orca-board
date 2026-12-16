@@ -126,9 +126,13 @@ it("#322 2：apps/board/src/ 下每份 .css 不超过 600 行", () => {
   expect(tooLong).toEqual([]);
 });
 
-it("#322 4：shared/tokens.css 里只有一块 :root", () => {
+it("#322 4：shared/tokens.css 顶层只有 :root 与可选 @theme（或 @theme static）块，无嵌套与杂项", () => {
   const scan = scanTopLevelBlocks(readStyle(TOKENS));
-  expect(scan.blocks.map((block) => block.prelude)).toEqual([":root"]);
-  expect(scan.trailing, ":root 块后面还有别的").toBe("");
-  expect(scan.blocks[0]?.body.includes("{"), ":root 里不该再套规则").toBe(false);
+  const preludes = scan.blocks.map((block) => block.prelude);
+  const allowed = new Set([":root", "@theme", "@theme static"]);
+  expect(preludes.filter((p) => !allowed.has(p)), "tokens.css 顶层存在不允许的块或杂项语句").toEqual([]);
+  expect(preludes.filter((p) => p === ":root"), "tokens.css 应恰好有一块 :root").toHaveLength(1);
+  expect(preludes.filter((p) => p.startsWith("@theme")).length, "tokens.css 至多一块 @theme").toBeLessThanOrEqual(1);
+  expect(scan.trailing, "顶层块后面还有别的").toBe("");
+  expect(scan.blocks.filter((block) => block.body.includes("{")), "顶层块里不该再套规则").toEqual([]);
 });

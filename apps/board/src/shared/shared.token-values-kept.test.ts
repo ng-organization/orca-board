@@ -101,11 +101,21 @@ const ORIGINAL_VALUES: Readonly<Record<string, string>> = {
   "--size-status-dot": "12px",
 };
 
+function isTopLevelTokenDecl(selector: string, atRules: readonly string[]): boolean {
+  if (atRules.length === 0) return selector === ":root";
+  return selector === "" && atRules.length === 1 && /^@theme(?:\s+static)?$/u.test(atRules[0] ?? "");
+}
+
 it("#397 验收 2：tokens.css 原有的 95 个取值，名字一个不少、值一个没变", () => {
   const css = readTextFile(new URL("./tokens.css", import.meta.url));
   const now = new Map(
     parseCss(css)
-      .declarations.filter((d) => d.atRules.length === 0 && d.property.startsWith("--"))
+      .declarations.filter(
+        (d) =>
+          isTopLevelTokenDecl(d.selector, d.atRules) &&
+          d.property.startsWith("--") &&
+          !d.property.includes("*"),
+      )
       .map((d) => [d.property, d.value]),
   );
   const kept = Object.fromEntries(Object.keys(ORIGINAL_VALUES).map((name) => [name, now.get(name)]));
