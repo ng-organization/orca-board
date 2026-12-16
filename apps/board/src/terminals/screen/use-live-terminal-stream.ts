@@ -125,6 +125,7 @@ function openSessionStream(params: {
       setState((prev) => ({ ...prev, dimensions: { cols, rows } }));
     },
     onEnded: () => {
+      clearSessionResizeTimer(ctrl);
       ctrl.ended = true;
       ctrl.activeHandle = null;
       setState((prev) => ({ ...prev, reconnecting: false, ended: true }));

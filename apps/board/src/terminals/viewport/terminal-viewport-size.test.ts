@@ -111,10 +111,18 @@ it("gracefully returns null in zero-layout DOM and measures padding-adjusted gri
     Object.defineProperty(bodyEl, "clientWidth", { configurable: true, get: () => 374 });
     Object.defineProperty(bodyEl, "clientHeight", { configurable: true, get: () => 700 });
 
+    let seenProbeAttr: string | null = null;
+    let seenProbeClass = "";
+    let seenProbeFont = "";
+    let seenProbeLineHeight = "";
     const originalAppendChild = screenEl.appendChild.bind(screenEl);
     screenEl.appendChild = <T extends Node>(node: T): T => {
       const appended = originalAppendChild(node);
       if (node instanceof HTMLElement) {
+        seenProbeAttr = node.getAttribute("data-terminal-measure-probe");
+        seenProbeClass = node.className;
+        seenProbeFont = node.style.font;
+        seenProbeLineHeight = node.style.lineHeight;
         node.getBoundingClientRect = (): DOMRect => new DOMRect(0, 0, 720, 16.8);
       }
       return appended;
@@ -122,6 +130,10 @@ it("gracefully returns null in zero-layout DOM and measures padding-adjusted gri
 
     const measured = measureTerminalContainerGrid(bodyEl, screenEl);
     expect(measured).toEqual({ cols: 47, rows: 40 });
+    expect(seenProbeAttr).toBe("true");
+    expect(seenProbeClass).toBe("");
+    expect(seenProbeFont).toBe("inherit");
+    expect(seenProbeLineHeight).toBe("inherit");
     expect(screenEl.children).toHaveLength(0);
   } finally {
     bodyEl.remove();

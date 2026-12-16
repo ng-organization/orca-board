@@ -150,4 +150,21 @@ describe("#613 board-shell detail-open min-height reset", () => {
     expect(pwaDetail?.value).toBe("0");
     expect((pwaDetail?.line ?? 0) > (pwaShell?.line ?? Infinity)).toBe(true);
   });
+
+  it("uses overflow-x: clip on .board-shell and .board-detail-stage so sticky overview elements are not trapped in an implicit scroll container", () => {
+    const declarations = parseCss(BOARD_SHELL_CSS).declarations;
+    const shellOverflowX = declarations.find(
+      (d) => d.selector === ".board-shell" && d.atRules.length === 0 && d.property === "overflow-x",
+    );
+    const stageOverflowX = declarations.find(
+      (d) => d.selector === ".board-detail-stage" && d.atRules.length === 0 && d.property === "overflow-x",
+    );
+    const detailOpenOverflow = declarations.find(
+      (d) => d.selector === ".board-shell--detail-open" && d.atRules.length === 0 && d.property === "overflow",
+    );
+
+    expect(shellOverflowX?.value).toBe("clip");
+    expect(stageOverflowX?.value).toBe("clip");
+    expect(detailOpenOverflow?.value).toBe("hidden");
+  });
 });
