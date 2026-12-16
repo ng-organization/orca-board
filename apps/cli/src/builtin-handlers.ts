@@ -2,27 +2,14 @@ import type { AnyContractRouter, BearerToken } from "@orca-board/contract";
 import type { PortPurpose } from "@orca-board/host-runtime";
 import type { GlobalCliFlags } from "./api-definition/arg-router.ts";
 import type { CliFetchFn } from "./shared/client.ts";
+import { DEFAULT_PORT, readNonEmptyEnv, type ResolveCliConfigResult, type ResolvedCliConfig } from "./config/config.ts";
 import {
-  DEFAULT_PORT,
-  type ResolveCliConfigResult,
-  type ResolvedCliConfig,
-} from "./config/config.ts";
-import {
-  executeDeviceListCommand,
-  executeDeviceRevokeCommand,
-  formatDeviceHelp,
-  formatDeviceLsHelp,
-  formatDeviceRevokeHelp,
-  parseDeviceCommandArgs,
+  executeDeviceListCommand, executeDeviceRevokeCommand, formatDeviceHelp,
+  formatDeviceLsHelp, formatDeviceRevokeHelp, parseDeviceCommandArgs,
 } from "./pairing/device-command.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./shared/exit-codes.ts";
 import type { CliFailure, CliTranslator } from "./shared/messages.ts";
-import {
-  executeOpenCommand,
-  formatOpenHelp,
-  parseOpenCommandArgs,
-  type BrowserOpener,
-} from "./pairing/open-command.ts";
+import { executeOpenCommand, formatOpenHelp, parseOpenCommandArgs, type BrowserOpener } from "./pairing/open-command.ts";
 import {
   checkPairTtyGuard,
   executePairCommand,
@@ -133,11 +120,16 @@ export async function handleOpenCommand(
     ctx.writeStdout(formatOpenHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
+  const explicitUrl =
+    parsed.urlOverride !== undefined ||
+    globals.url !== undefined ||
+    readNonEmptyEnv(ctx.env, "ORCA_URL") !== undefined;
   return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts, cfg) => {
     const out = await executeOpenCommand({
       ...opts,
       env: ctx.env,
       baseUrl: cfg.baseUrl,
+      explicitUrl,
       openBrowser: ctx.openBrowser,
     });
     return out.ok ? { ok: true, data: out.output } : out;

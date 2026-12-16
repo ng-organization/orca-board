@@ -103,4 +103,5 @@ export const zhCnCli = {
   "cli.service.hint.tailscale_invalid_json": "后台服务已启动，但调用 tailscale status --json 未返回有效 JSON（如配置的可执行文件未走 CLI 模式），无法识别本机 ts.net 域名。请检查配置文件的 [tailscale].bin 或 ORCA_TAILSCALE_BIN 配置，并运行 orca tailscale check 排查。",
   "cli.service.hint.tailscale_missing_dns_name": "后台服务已启动，但 Tailscale 未返回本机 Self.DNSName，暂无法识别本机 ts.net 域名（经 Tailscale 访问将返回 403）。请检查 MagicDNS 与 Tailscale 登录状态，并运行 orca tailscale check 排查。",
   "cli.service.hint.tailscale_unavailable": "后台服务已启动，但暂未能从 Tailscale 识别本机 ts.net 域名（经 Tailscale 访问可能返回 403）。请运行 orca tailscale check 检查 Tailscale 状态及 [tailscale].bin / ORCA_TAILSCALE_BIN 配置。",
+  "cli.open.tailscale_fallback_notice": "后台尚未识别到可用的 Tailscale HTTPS 地址（ts.net 或 tailscale serve 未配好），已回退打开本机 127.0.0.1 地址；可运行 orca tailscale check 查看配置详情。",
 } as const;

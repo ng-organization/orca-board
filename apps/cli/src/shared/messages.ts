@@ -116,6 +116,7 @@ export const CLI_DETAIL_I18N_KEYS = {
   SERVICE_HINT_TAILSCALE_INVALID_JSON: "cli.service.hint.tailscale_invalid_json",
   SERVICE_HINT_TAILSCALE_MISSING_DNS_NAME: "cli.service.hint.tailscale_missing_dns_name",
   SERVICE_HINT_TAILSCALE_UNAVAILABLE: "cli.service.hint.tailscale_unavailable",
+  OPEN_TAILSCALE_FALLBACK_NOTICE: "cli.open.tailscale_fallback_notice",
 } as const satisfies Readonly<Record<string, MessageKey>>;
 
 export type CliDetailKey =

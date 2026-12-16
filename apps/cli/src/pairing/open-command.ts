@@ -15,6 +15,7 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "../shared/messages.ts";
+import { readNonEmptyEnv } from "../shared/paths.ts";
 
 export interface BrowserOpenOutcome {
   readonly opened: boolean;
@@ -29,6 +30,8 @@ export interface OpenCommandOutput {
   readonly ttlSeconds: number;
   readonly opened: boolean;
   readonly warningKey?: typeof CLI_DETAIL_I18N_KEYS.BROWSER_OPEN_FAILED;
+  readonly noticeKey?: typeof CLI_DETAIL_I18N_KEYS.OPEN_TAILSCALE_FALLBACK_NOTICE;
+  readonly notice?: string;
 }
 
 export type OpenCommandArgsResult =
@@ -117,12 +120,37 @@ export interface ExecuteOpenCommandOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly router: AnyContractRouter;
   readonly baseUrl: string;
+  readonly explicitUrl?: boolean;
   readonly apiBaseUrl: string;
   readonly token: BearerToken;
   readonly contractVersion?: string;
   readonly fetchImpl?: CliFetchFn;
   readonly openBrowser: BrowserOpener;
   readonly translator?: CliTranslator;
+}
+
+function resolveOpenTargetBase(
+  options: ExecuteOpenCommandOptions,
+  boardUrl: string | null,
+): {
+  readonly targetBaseUrl: string;
+  readonly noticeFields: Pick<OpenCommandOutput, "noticeKey" | "notice">;
+} {
+  const hasExplicitUrl =
+    options.explicitUrl ??
+    (options.env !== undefined && readNonEmptyEnv(options.env, "ORCA_URL") !== undefined);
+  if (hasExplicitUrl) {
+    return { targetBaseUrl: options.baseUrl, noticeFields: {} };
+  }
+  if (boardUrl !== null) {
+    return { targetBaseUrl: boardUrl, noticeFields: {} };
+  }
+  const translate = options.translator ?? defaultCliTranslator;
+  const noticeKey = CLI_DETAIL_I18N_KEYS.OPEN_TAILSCALE_FALLBACK_NOTICE;
+  return {
+    targetBaseUrl: options.baseUrl,
+    noticeFields: { noticeKey, notice: translate(noticeKey) },
+  };
 }
 
 export async function executeOpenCommand(
@@ -151,7 +179,8 @@ export async function executeOpenCommand(
     return rpcResult;
   }
 
-  const url = buildBoardOpenUrl(options.baseUrl, rpcResult.data.code);
+  const { targetBaseUrl, noticeFields } = resolveOpenTargetBase(options, rpcResult.data.boardUrl);
+  const url = buildBoardOpenUrl(targetBaseUrl, rpcResult.data.code);
   const browserOutcome = await options.openBrowser(url);
   return {
     ok: true,
@@ -163,6 +192,7 @@ export async function executeOpenCommand(
       ...(!browserOutcome.opened
         ? { warningKey: CLI_DETAIL_I18N_KEYS.BROWSER_OPEN_FAILED }
         : {}),
+      ...noticeFields,
     },
   };
 }
