@@ -126,13 +126,15 @@ function resolveProjectResolver(
 function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
+  const boundPortRef = { port: config.server.port };
+  const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
   const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
   const authService = createAuthService({
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
-    ownerTokenOverride: config.ownerTokenOverride, ...nowOpt,
+    ownerTokenOverride: config.ownerTokenOverride,
+    getPairingBoardUrl: () => tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port), ...nowOpt,
   });
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
-  const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
   const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
   const eventBus = createBoardEventBus({
     store, retentionMaxEvents: config.server.sse_retention_max_events, retentionMaxHours: config.server.sse_retention_max_hours, ...nowOpt,
@@ -167,7 +169,6 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const questionService = createQuestionService({
     boardService, conversationService, store, logger, ...homeOpt, ...nowOpt,
   });
-  const boundPortRef = { port: config.server.port };
   const agentLaunchService = createAgentLaunchService({
     authService, boardService, herdrClient, herdrDispatch, store, logger,
     hookBaseDir: join(config.paths.stateDir, "hooks"),
@@ -253,6 +254,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
       ],
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       getAllowedHosts: () => activeRuntime.tailscaleHostResolver.getAllowedHosts(),
+      getPairingBoardUrl: () => activeRuntime.tailscaleHostResolver.getPairingBoardUrl(activeRuntime.boundPortRef.port),
       ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
       isShuttingDown: () => shutdownState.shuttingDown, pid: process.pid, startedAt,
     });

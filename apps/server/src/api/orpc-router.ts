@@ -27,6 +27,7 @@ export interface CreateOrpcRouterOptions {
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
   readonly questionService?: QuestionService;
+  readonly getPairingBoardUrl?: () => string | null;
   readonly logger: ApiLogger;
 }
 
@@ -243,7 +244,12 @@ function buildTerminalHandlers(guarded: GuardedImplementer, options: CreateOrpcR
 function buildPairingAndDeviceHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
   return {
     pairing: {
-      create: guarded.pairing.create.handler(({ input }) => options.authService.createPairing(input)),
+      create: guarded.pairing.create.handler(({ input }) =>
+        options.authService.createPairing(
+          input,
+          options.getPairingBoardUrl !== undefined ? { boardUrl: options.getPairingBoardUrl() } : undefined,
+        ),
+      ),
       exchange: guarded.pairing.exchange.handler(({ input, errors }) => {
         const exchanged = options.authService.exchangePairing(input);
         if (!exchanged.ok) {

@@ -233,6 +233,8 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.devices_add_title": "Add device",
   "board.devices_add_hint":
     "Scan the QR code on the new device, or enter the 8-character short code in the Home Screen app.",
+  "board.devices_add_qr_unavailable":
+    "No Tailscale HTTPS address is detected on the backend yet, so a local address QR code cannot be opened on another device. Check Tailscale on the host computer and run orca tailscale check or orca pair, or enter the 8-character short code below if the board is already open on that device.",
   "board.devices_add_loading": "Generating pairing code...",
   "board.devices_add_qr_aria": "New device pairing QR code",
   "board.devices_add_short_code_label": "8-character short code",

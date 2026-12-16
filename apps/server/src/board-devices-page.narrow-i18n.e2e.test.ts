@@ -12,11 +12,14 @@ import { decodeRenderedQr } from "./board-devices-qr-decode-test-fixture.ts";
 import { horizontalOverflow } from "./board-offline-notice-test-fixture.ts";
 import { withPairingBoard, type PairingBoardEnv } from "./board-pairing-page-test-fixture.ts";
 
-// #573 验收标准第 7 条：
+// #573 / #640 验收标准第 7 条：
 // 390px、360px 宽度下中英文设备页（含列表、本机标记、很久没用标记、撤设备二次确认）
 // 和加新设备界面（含二维码、短码、倒计时）都能用且无横向滚动，文案按语言走词典。
 
 const HAN_RE = /\p{Script=Han}/u;
+const FAKE_TS_DNS_HOST = "m1.tailnet.example";
+const FAKE_TS_DNS_NAME = `${FAKE_TS_DNS_HOST}.`;
+const EXPECTED_TS_BOARD_URL = `${["https", "://"].join("")}${FAKE_TS_DNS_HOST}`;
 const DEVICES_ENTRY_NAME = /设备|devices/iu;
 const ADD_DEVICE_BUTTON_NAME = /加新设备|添加设备|配对新设备|新增设备|add device|pair.*device|new device/iu;
 const REVOKE_BUTTON_NAME = /撤|移除|revoke|remove/iu;
@@ -96,7 +99,7 @@ async function checkNarrowAddDevice(
     }).toBe(true);
 
     const qr = await decodeRenderedQr(target.page);
-    expect(qr.decoded, `${tag}：二维码真解码正确`).toBe(`${env.origin}/#code=${created.code}`);
+    expect(qr.decoded, `${tag}：二维码真解码正确`).toBe(`${EXPECTED_TS_BOARD_URL}/#code=${created.code}`);
     await expectFitsWidth(qr.locator, viewport.width, `${tag}二维码`);
 
     const mainText = await target.page.locator("main").innerText();
@@ -112,11 +115,14 @@ it.each([
   { width: 360, height: 740 },
 ])("第 7 条：$width px 宽度下中英文设备页（列表、很久没用、二次确认）和加新设备（二维码、短码）可用且无横向滚动", async (viewport) => {
   for (const locale of ["zh-CN", "en"] as const) {
-    await withPairingBoard(async (env) => {
-      await seedNamedDevice(env, { name: "Old Phone", pairedAgoDays: 50, lastUsedAgoDays: 35 });
-      await seedNamedDevice(env, { name: "Desk Pad", pairedAgoDays: 8, lastUsedAgoDays: 2 });
-      const overflow = await checkNarrowAddDevice(env, viewport, locale);
-      expect(overflow, `${String(viewport.width)}px ${locale} 加新设备界面无横向滚动`).toBeLessThanOrEqual(1);
-    });
+    await withPairingBoard(
+      async (env) => {
+        await seedNamedDevice(env, { name: "Old Phone", pairedAgoDays: 50, lastUsedAgoDays: 35 });
+        await seedNamedDevice(env, { name: "Desk Pad", pairedAgoDays: 8, lastUsedAgoDays: 2 });
+        const overflow = await checkNarrowAddDevice(env, viewport, locale);
+        expect(overflow, `${String(viewport.width)}px ${locale} 加新设备界面无横向滚动`).toBeLessThanOrEqual(1);
+      },
+      { tailscaleDnsName: FAKE_TS_DNS_NAME, tailscaleServeHttpsPort: 443, useLoopbackOrigin: true },
+    );
   }
 });

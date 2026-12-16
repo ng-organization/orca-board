@@ -2,13 +2,12 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import {
-  API_PREFIX,
-  type CreatePairingOutput,
-} from "@orca-board/contract";
+import { API_PREFIX, type CreatePairingOutput } from "@orca-board/contract";
+import { CONFIG_FILE_NAME } from "@orca-board/host-runtime";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
+import { expect } from "vitest";
 import { z } from "zod";
 import {
   CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable,
@@ -143,20 +142,37 @@ export async function openDevicePage(
   };
 }
 
-function writeFakeTailscaleBin(rootDir: string, dnsName: string): string {
+function writeFakeTailscaleBin(
+  rootDir: string,
+  dnsName: string,
+  serveConfig?: { readonly portFile: string; readonly httpsPort: 443 | 8443 },
+): string {
   const binDir = join(rootDir, "fake-ts-bin");
   mkdirSync(binDir, { recursive: true });
   const binPath = join(binDir, "tailscale");
-  const payload = JSON.stringify({
-    BackendState: "Running",
-    MagicDNSSuffix: "tailnet.example",
-    CurrentTailnet: { MagicDNSEnabled: true },
-    CertDomains: [dnsName.replace(/\.$/u, "")],
-    Self: { DNSName: dnsName },
+  const host = dnsName.replace(/\.$/u, "");
+  const statusPayload = JSON.stringify({
+    BackendState: "Running", MagicDNSSuffix: "tailnet.example",
+    CurrentTailnet: { MagicDNSEnabled: true }, CertDomains: [host], Self: { DNSName: dnsName },
   });
-  writeFileSync(binPath, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(`${payload}\n`)});\n`, {
-    encoding: "utf8", mode: 0o755,
-  });
+  const script = `#!/usr/bin/env node
+import { existsSync, readFileSync } from "node:fs";
+const argv = process.argv.slice(2);
+if (argv[0] === "status" && argv[1] === "--json") {
+  process.stdout.write(${JSON.stringify(`${statusPayload}\n`)}); process.exit(0);
+}
+if (argv[0] === "serve" && argv[1] === "status" && argv[2] === "--json") {
+  const cfg = ${JSON.stringify(serveConfig ?? null)};
+  const port = cfg !== null && existsSync(cfg.portFile) ? Number.parseInt(readFileSync(cfg.portFile, "utf8").trim(), 10) : NaN;
+  if (cfg === null || !Number.isInteger(port)) { process.stdout.write("{}\\n"); process.exit(0); }
+  const hp = String(cfg.httpsPort), key = ${JSON.stringify(host)} + ":" + hp;
+  const proxy = ["http", "://"].join("") + "127.0.0.1:" + String(port);
+  process.stdout.write(JSON.stringify({ TCP: { [hp]: { HTTPS: true } }, Web: { [key]: { Handlers: { "/": { Proxy: proxy } } } } }) + "\\n");
+  process.exit(0);
+}
+process.exit(99);
+`;
+  writeFileSync(binPath, script, { encoding: "utf8", mode: 0o755 });
   chmodSync(binPath, 0o755);
   return binPath;
 }
@@ -166,10 +182,7 @@ const DeviceNameRowSchema = z.object({ name: z.string() });
 function queryPairedDeviceNames(dbFile: string): readonly string[] {
   const db = new DatabaseSync(dbFile, { readOnly: true });
   try {
-    return db
-      .prepare("SELECT name FROM devices ORDER BY paired_at ASC")
-      .all()
-      .map((row) => DeviceNameRowSchema.parse(row).name);
+    return db.prepare("SELECT name FROM devices ORDER BY paired_at ASC").all().map((row) => DeviceNameRowSchema.parse(row).name);
   } finally {
     db.close();
   }
@@ -199,6 +212,8 @@ export interface PairingBoardEnv {
 
 export interface WithPairingBoardOptions {
   readonly tailscaleDnsName?: string;
+  readonly tailscaleServeHttpsPort?: 443 | 8443;
+  readonly useLoopbackOrigin?: boolean;
 }
 
 function createPairingBoardHelpers(
@@ -227,6 +242,34 @@ function createPairingBoardHelpers(
   };
 }
 
+function prepareTailscaleFixture(rootDir: string, orcaHome: string, options: WithPairingBoardOptions) {
+  if (options.tailscaleDnsName === undefined) return { tsBin: join(rootDir, "isolated-missing-tailscale"), portFile: null };
+  const portFile = options.tailscaleServeHttpsPort !== undefined ? join(rootDir, "server-port.txt") : null;
+  if (portFile !== null) {
+    mkdirSync(join(orcaHome, "config"), { recursive: true });
+    writeFileSync(join(orcaHome, "config", CONFIG_FILE_NAME), "[tailscale]\nrefresh_seconds = 1\n", "utf8");
+  }
+  const tsBin = writeFakeTailscaleBin(
+    rootDir,
+    options.tailscaleDnsName,
+    portFile !== null && options.tailscaleServeHttpsPort !== undefined
+      ? { portFile, httpsPort: options.tailscaleServeHttpsPort }
+      : undefined,
+  );
+  return { tsBin, portFile };
+}
+
+function resolvePairingOriginAndArgs(
+  server: RunningServer,
+  options: WithPairingBoardOptions,
+): { readonly origin: string; readonly extraArgs: readonly string[] } {
+  const host = options.tailscaleDnsName?.replace(/\.$/u, "");
+  if (host === undefined || options.useLoopbackOrigin === true) return { origin: server.baseUrl, extraArgs: [] };
+  const origin = `${["http", "://"].join("")}${host}:${String(server.port)}`;
+  const extraArgs = [`--host-resolver-rules=MAP ${host} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${origin}`];
+  return { origin, extraArgs };
+}
+
 export async function withPairingBoard(
   run: (env: PairingBoardEnv) => Promise<void>,
   options: WithPairingBoardOptions = {},
@@ -239,8 +282,8 @@ export async function withPairingBoard(
     const fixture = createSeg3E2eFixture(rootDir);
     const distDir = join(rootDir, "board-dist");
     await viteBuild({ root: BOARD_DIR, plugins: [react()], logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-    const tsBin = options.tailscaleDnsName !== undefined ? writeFakeTailscaleBin(rootDir, options.tailscaleDnsName) : undefined;
-    server = await bootWithBoardClock(
+    const { tsBin, portFile } = prepareTailscaleFixture(rootDir, fixture.orcaHome, options);
+    const runningServer = await bootWithBoardClock(
       (now) =>
         startServer({
           boardDistDir: distDir, sessionLocator: fixture.sessionLocator, now,
@@ -249,20 +292,21 @@ export async function withPairingBoard(
               PATH: process.env["PATH"], ORCA_HOME: fixture.orcaHome, ORCA_PORT: "0",
               ORCA_HC_BIN: fixture.fakeHcBin, HC_SESSION: "isolated-board-pairing-577",
               XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
-              ...(tsBin !== undefined ? { ORCA_TAILSCALE_BIN: tsBin } : {}),
+              ORCA_TAILSCALE_BIN: tsBin,
             },
           },
         }),
       () => new Date(baseMs),
     );
-    const host = options.tailscaleDnsName?.replace(/\.$/u, "");
-    const origin = host !== undefined ? `http://${host}:${String(server.port)}` : server.baseUrl;
-    const extraArgs = host !== undefined
-      ? [`--host-resolver-rules=MAP ${host} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${origin}`]
-      : [];
+    server = runningServer;
+    if (portFile !== null) {
+      writeFileSync(portFile, `${String(runningServer.port)}\n`, "utf8");
+      await expect.poll(async () => (await createPairingOk(runningServer)).boardUrl !== null, { timeout: 5_000, interval: 100 }).toBe(true);
+    }
+    const { origin, extraArgs } = resolvePairingOriginAndArgs(runningServer, options);
     const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS, ...extraArgs] });
-    await run(createPairingBoardHelpers(server, browser, origin, { getMs: () => baseMs, advanceMs: (d) => { baseMs += d; } }));
+    await run(createPairingBoardHelpers(runningServer, browser, origin, { getMs: () => baseMs, advanceMs: (d) => { baseMs += d; } }));
   } finally {
     if (browser !== null) await browser.close();
     if (server !== null) await server.stop();

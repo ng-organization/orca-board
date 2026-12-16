@@ -1,12 +1,17 @@
 // @vitest-environment happy-dom
+import type { OneTimeCode } from "@orca-board/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createBoardApiClient } from "../../shared/api-client.ts";
 import { AddDevicePanel } from "./AddDevicePanel.tsx";
+import { buildPairingQrUrl, buildQrSvgModel } from "./QrCodeSvg.tsx";
 
 const SAMPLE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
+const HTTPS_PREFIX = ["https", "://"].join("");
+const TS_BOARD_URL_443 = `${HTTPS_PREFIX}m1.tailnet.example`;
+const TS_BOARD_URL_8443 = `${HTTPS_PREFIX}m1.tailnet.example:8443`;
 
 afterEach(() => {
   cleanup();
@@ -15,10 +20,11 @@ afterEach(() => {
 });
 
 interface PairingPayload {
-  readonly code: string;
+  readonly code: OneTimeCode;
   readonly shortCode: string;
   readonly expiresAt: string;
   readonly ttlSeconds: number;
+  readonly boardUrl: string | null;
 }
 
 const FIRST_PAIRING: PairingPayload = {
@@ -26,6 +32,7 @@ const FIRST_PAIRING: PairingPayload = {
   shortCode: "W4HS9K2M",
   expiresAt: "2026-12-15T10:03:00.000Z",
   ttlSeconds: 180,
+  boardUrl: TS_BOARD_URL_443,
 };
 
 const SECOND_PAIRING: PairingPayload = {
@@ -33,6 +40,15 @@ const SECOND_PAIRING: PairingPayload = {
   shortCode: "8P3Q7R5T",
   expiresAt: "2026-12-15T10:06:00.000Z",
   ttlSeconds: 180,
+  boardUrl: TS_BOARD_URL_8443,
+};
+
+const UNAVAILABLE_PAIRING: PairingPayload = {
+  code: "otc_no_tailscale_code_33333",
+  shortCode: "4K9M2N7P",
+  expiresAt: "2026-12-15T10:03:00.000Z",
+  ttlSeconds: 180,
+  boardUrl: null,
 };
 
 function createPairingTestBundle(payloads: readonly PairingPayload[]) {
@@ -66,7 +82,7 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
-it("calls pairing.create once under StrictMode, tracks countdown to expiry, regenerates, and cleans timers", async () => {
+it("calls pairing.create once under StrictMode, encodes verified boardUrl (443 and 8443) in QR SVG, tracks countdown, regenerates, and cleans timers", async () => {
   vi.useFakeTimers();
   let clockMs = Date.parse("2026-12-15T10:00:00.000Z");
   vi.setSystemTime(clockMs);
@@ -78,7 +94,7 @@ it("calls pairing.create once under StrictMode, tracks countdown to expiry, rege
     <StrictMode>
       <QueryClientProvider client={harness.queryClient}>
         <AddDevicePanel
-          locale="zh-CN" apiBundle={harness.apiBundle} boardOrigin={SAMPLE_ORIGIN}
+          locale="zh-CN" apiBundle={harness.apiBundle}
           now={() => clockMs} onClose={() => { closedCount += 1; }}
           onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
         />
@@ -89,7 +105,10 @@ it("calls pairing.create once under StrictMode, tracks countdown to expiry, rege
 
   expect(harness.getCreateCalls()).toBe(1);
   expect(screen.getByText("W4HS-9K2M")).toBeTruthy();
-  expect(screen.getByRole("img", { name: "新设备配对二维码" })).toBeTruthy();
+  const firstSvg = screen.getByTestId("pairing-qr-svg");
+  expect(firstSvg.querySelector("path")?.getAttribute("d")).toBe(
+    buildQrSvgModel(buildPairingQrUrl(TS_BOARD_URL_443, FIRST_PAIRING.code)).pathData,
+  );
   expect(screen.getByRole("dialog").textContent).toContain("03:00");
 
   act(() => { clockMs += 65_000; vi.advanceTimersByTime(65_000); });
@@ -98,19 +117,50 @@ it("calls pairing.create once under StrictMode, tracks countdown to expiry, rege
   act(() => { clockMs += 115_000; vi.advanceTimersByTime(115_000); });
   expect(screen.getByRole("dialog").textContent).toMatch(/已过期|过期/u);
   expect(screen.queryByText("W4HS-9K2M")).toBeNull();
-  expect(screen.queryByRole("img", { name: "新设备配对二维码" })).toBeNull();
+  expect(screen.queryByTestId("pairing-qr-svg")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: /再来一个/u }));
   await flushMicrotasks();
 
   expect(harness.getCreateCalls()).toBe(2);
   expect(screen.getByText("8P3Q-7R5T")).toBeTruthy();
+  const secondSvg = screen.getByTestId("pairing-qr-svg");
+  expect(secondSvg.querySelector("path")?.getAttribute("d")).toBe(
+    buildQrSvgModel(buildPairingQrUrl(TS_BOARD_URL_8443, SECOND_PAIRING.code)).pathData,
+  );
   expect(screen.getByRole("dialog").textContent).toContain("03:00");
 
   fireEvent.click(screen.getByRole("button", { name: /关闭/u }));
   expect(closedCount).toBe(1);
   view.unmount();
   expect(clearIntervalSpy).toHaveBeenCalled();
+});
+
+it.each([
+  { locale: "zh-CN" as const, reasonRe: /打不开|暂不显示/u, expectHan: true },
+  { locale: "en" as const, reasonRe: /cannot|not detected/iu, expectHan: false },
+])("omits QR SVG and renders localized Tailscale guidance while keeping 8-char short code and countdown when boardUrl is null ($locale)", async ({ locale, reasonRe, expectHan }) => {
+  const clockMs = Date.parse("2026-12-15T10:00:00.000Z");
+  const harness = createPairingTestBundle([UNAVAILABLE_PAIRING]);
+
+  render(
+    <QueryClientProvider client={harness.queryClient}>
+      <AddDevicePanel
+        locale={locale} apiBundle={harness.apiBundle}
+        now={() => clockMs} onClose={() => undefined}
+        onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => { expect(screen.getByText("4K9M-2N7P")).toBeTruthy(); });
+
+  expect(screen.queryByTestId("pairing-qr-svg")).toBeNull();
+  expect(screen.queryByRole("img")).toBeNull();
+  const dialogText = screen.getByRole("dialog").textContent;
+  expect(dialogText).toContain("03:00");
+  expect(dialogText).toMatch(/tailscale|orca\s+(?:tailscale|pair)/iu);
+  expect(dialogText).toMatch(reasonRe);
+  expect(/\p{Script=Han}/u.test(dialogText)).toBe(expectHan);
 });
 
 it("renders English strings without Han characters and routes 401 to onUnauthorized", async () => {
@@ -133,7 +183,7 @@ it("renders English strings without Han characters and routes 401 to onUnauthori
   render(
     <QueryClientProvider client={queryClient}>
       <AddDevicePanel
-        locale="en" apiBundle={apiBundle} boardOrigin={SAMPLE_ORIGIN}
+        locale="en" apiBundle={apiBundle}
         now={() => Date.parse("2026-12-15T10:00:00.000Z")}
         onClose={() => undefined}
         onUnauthorized={() => { unauthorizedCount += 1; }}
@@ -169,7 +219,7 @@ it("still dispatches global 401 and 426 callbacks if AddDevicePanel unmounts whi
     const view = render(
       <QueryClientProvider client={queryClient}>
         <AddDevicePanel
-          locale="en" apiBundle={apiBundle} boardOrigin={SAMPLE_ORIGIN}
+          locale="en" apiBundle={apiBundle}
           now={() => Date.parse("2026-12-15T10:00:00.000Z")}
           onClose={() => undefined}
           onUnauthorized={() => { unauthorizedCount += 1; }}

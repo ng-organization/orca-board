@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   BearerTokenSchema, DeviceIdSchema, DeviceNameSchema, ListDevicesOutputSchema,
   OneTimeCodeSchema, PAIRING_EXCHANGE_RATE_LIMIT, PAIRING_SHORT_CODE_ALPHABET,
-  PAIRING_SHORT_CODE_LENGTH, PAIRING_TTL_SECONDS, PairingShortCodeSchema,
+  PAIRING_SHORT_CODE_LENGTH, PAIRING_TTL_SECONDS, PairingBoardUrlSchema, PairingShortCodeSchema,
   normalizePairingShortCode, sha256Hex,
   type AgentId, type CreatePairingInput, type CreatePairingOutput, type DeviceId,
   type DeviceName, type ExchangePairingInput, type ExchangePairingOutput,
@@ -21,6 +21,7 @@ export interface AuthServiceOptions {
   readonly logger: ServerLogger;
   readonly credentialFileStore: OwnerCredentialFilePort | null;
   readonly ownerTokenOverride: string | null;
+  readonly getPairingBoardUrl?: () => string | null;
   readonly lastUsedFlushIntervalMs?: number;
   readonly now?: () => Date;
 }
@@ -54,7 +55,7 @@ export interface AuthService {
   authenticateBearerHeader(authorizationHeader: string | undefined): Identity | null;
   authenticateBearerHeaderWithMeta(authorizationHeader: string | undefined): AuthenticatedCredential | null;
   revokeCredentialsForAgent(agentId: AgentId): number;
-  createPairing(input?: CreatePairingInput): CreatePairingOutput;
+  createPairing(input?: CreatePairingInput, options?: { readonly boardUrl?: string | null }): CreatePairingOutput;
   exchangePairing(input: ExchangePairingInput): ExchangePairingResult;
   listDevices(currentDeviceId?: DeviceId | null): ListDevicesOutput;
   revokeDevice(deviceId: DeviceId): RevokeDeviceResult;
@@ -206,15 +207,18 @@ class AuthServiceImpl implements AuthService {
     return revoked;
   }
 
-  createPairing(input?: CreatePairingInput): CreatePairingOutput {
+  createPairing(input?: CreatePairingInput, options?: { readonly boardUrl?: string | null }): CreatePairingOutput {
     const nowDate = this.now();
     const ttlSeconds = PAIRING_TTL_SECONDS;
     const expiresAtMs = nowDate.getTime() + ttlSeconds * 1000;
     const code = OneTimeCodeSchema.parse(generateOneTimeCode());
     const shortCode = generatePairingShortCode();
+    const rawBoardUrl = options?.boardUrl !== undefined ? options.boardUrl : (this.options.getPairingBoardUrl?.() ?? null);
+    const parsedBoardUrl = rawBoardUrl !== null ? PairingBoardUrlSchema.safeParse(rawBoardUrl) : null;
+    const boardUrl = parsedBoardUrl !== null && parsedBoardUrl.success ? parsedBoardUrl.data : null;
     this.activePairing = { codeHash: sha256Hex(code), shortCodeHash: sha256Hex(shortCode), deviceName: input?.deviceName, expiresAtMs };
-    this.options.logger.operation("pairing_created", { ttlSeconds });
-    return { code, shortCode, expiresAt: new Date(expiresAtMs).toISOString(), ttlSeconds };
+    this.options.logger.operation("pairing_created", { ttlSeconds, hasBoardUrl: boardUrl !== null });
+    return { code, shortCode, expiresAt: new Date(expiresAtMs).toISOString(), ttlSeconds, boardUrl };
   }
 
   exchangePairing(input: ExchangePairingInput): ExchangePairingResult {

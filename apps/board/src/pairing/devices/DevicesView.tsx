@@ -15,7 +15,6 @@ import { useDevicesController, type DevicesController } from "./use-devices-cont
 export interface DevicesViewProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
-  readonly boardOrigin: string;
   readonly now: () => number;
   readonly nowMs: number;
   readonly onBack: () => void;
@@ -231,7 +230,7 @@ export function DevicesView(props: DevicesViewProps): ReactElement {
         ) : null}
         {isAddingDevice ? (
           <AddDevicePanel
-            locale={props.locale} apiBundle={props.apiBundle} boardOrigin={props.boardOrigin} now={props.now}
+            locale={props.locale} apiBundle={props.apiBundle} now={props.now}
             onClose={() => { setIsAddingDevice(false); }}
             onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
           />

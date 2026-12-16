@@ -26,7 +26,6 @@ type AddDeviceState =
 export interface AddDevicePanelProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
-  readonly boardOrigin: string;
   readonly now: () => number;
   readonly onClose: () => void;
   readonly onUnauthorized: () => void;
@@ -142,12 +141,11 @@ function useAddDeviceSession(props: AddDevicePanelProps) {
 
 function AddDeviceReadyBody(props: {
   readonly locale: Locale;
-  readonly boardOrigin: string;
   readonly session: ActivePairingSession;
   readonly remainingSeconds: number;
   readonly onRegenerate: () => void;
 }): ReactElement {
-  const { locale, boardOrigin, session, remainingSeconds, onRegenerate } = props;
+  const { locale, session, remainingSeconds, onRegenerate } = props;
   if (remainingSeconds <= 0) {
     return (
       <div className="devices-add-expired" data-testid="pairing-expired">
@@ -158,14 +156,23 @@ function AddDeviceReadyBody(props: {
       </div>
     );
   }
-  const qrUrl = buildPairingQrUrl(boardOrigin, session.payload.code);
-  const formattedShortCode = formatPairingShortCode(session.payload.shortCode);
+  const { boardUrl, code, shortCode } = session.payload;
+  const qrUrl = boardUrl !== null ? buildPairingQrUrl(boardUrl, code) : null;
+  const formattedShortCode = formatPairingShortCode(shortCode);
   return (
     <div className="devices-add-body">
-      <p className="devices-add-hint">{t(locale, "board.devices_add_hint")}</p>
-      <div className="devices-add-qr-wrap">
-        <QrCodeSvg content={qrUrl} ariaLabel={t(locale, "board.devices_add_qr_aria")} />
-      </div>
+      {qrUrl !== null ? (
+        <>
+          <p className="devices-add-hint">{t(locale, "board.devices_add_hint")}</p>
+          <div className="devices-add-qr-wrap">
+            <QrCodeSvg content={qrUrl} ariaLabel={t(locale, "board.devices_add_qr_aria")} />
+          </div>
+        </>
+      ) : (
+        <p className="devices-add-hint" data-testid="pairing-qr-unavailable">
+          {t(locale, "board.devices_add_qr_unavailable")}
+        </p>
+      )}
       <div className="devices-add-code-box">
         <span className="devices-add-code-label">{t(locale, "board.devices_add_short_code_label")}</span>
         <code className="devices-add-short-code" data-testid="pairing-short-code">
@@ -208,7 +215,6 @@ export function AddDevicePanel(props: AddDevicePanelProps): ReactElement {
       {state.kind === "ready" ? (
         <AddDeviceReadyBody
           locale={locale}
-          boardOrigin={props.boardOrigin}
           session={state.session}
           remainingSeconds={state.remainingSeconds}
           onRegenerate={regenerate}
