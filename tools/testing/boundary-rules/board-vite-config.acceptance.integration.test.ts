@@ -1,13 +1,10 @@
-// #633 验收预写（C1：看板只留一份构建配置，ADR 0025 约束 5）。
+// #633 验收预写（C1：看板只留一份构建配置，ADR 0025 约束 5；#670 拆出整仓 cruise 至 e2e 档）。
 // 1. 对 apps/board 调用 Vite resolveConfig（build/production 与 serve/development，不传行内 plugins）：
 //    configFile 指向 apps/board/vite.config.ts，且 @vitejs/plugin-react 注册的插件恰好只有一份。
-// 2. .dependency-cruiser.mjs 新增规则：@vitejs/plugin-react 与 @tailwindcss/vite 只准 apps/board/vite.config.ts 引用；
+// 2. .dependency-cruiser.mjs 规则：@vitejs/plugin-react 与 @tailwindcss/vite 只准 apps/board/vite.config.ts 引用；
 //    其它位置（后台源码、后台测试、tools/ 脚本、看板源码）引用必须报 error 违规，apps/board/vite.config.ts 引用不报错。
-// 3. 真实仓库核对：apps/、packages/、tools/ 下除 apps/board/vite.config.ts 外没有任何文件引用这两个包，且 check:deps 零违规。
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { cruise, type ICruiseOptions } from "dependency-cruiser";
-import extractDepcruiseOptions from "dependency-cruiser/config-utl/extract-depcruise-options";
 import { resolveConfig } from "vite";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -41,13 +38,8 @@ const NODE_MODULES_STUBS: Readonly<Record<string, string>> = {
     "export default function tailwindcss() { return []; }\n",
 };
 
-let baseDepcruiseOptions: ICruiseOptions | undefined;
-
 beforeAll(async () => {
   await initBaseCruiseOptions();
-  baseDepcruiseOptions = await extractDepcruiseOptions(
-    join(REPO_ROOT, ".dependency-cruiser.mjs"),
-  );
 });
 
 async function resolveBoardViteConfig(
@@ -158,52 +150,5 @@ describe("dependency-cruiser rule for board vite plugins", () => {
     expect(unresolved.result.summary.violations).toEqual([]);
     expect(resolved.exitCode).toBe(0);
     expect(resolved.result.summary.violations).toEqual([]);
-  });
-});
-
-describe("real repository board vite plugin usage", () => {
-  it("only apps/board/vite.config.ts imports @vitejs/plugin-react or @tailwindcss/vite and check:deps has zero errors", async () => {
-    if (baseDepcruiseOptions === undefined) {
-      throw new Error("未初始化 dependency-cruiser 配置");
-    }
-    const cruised = await cruise(["apps", "packages", "tools"], {
-      ...baseDepcruiseOptions,
-      baseDir: REPO_ROOT,
-      tsConfig: { fileName: join(REPO_ROOT, "tsconfig.json") },
-      validate: true,
-    });
-    if (typeof cruised.output === "string") {
-      throw new Error("预期 cruise 返回结构化结果对象，实际返回了字符串");
-    }
-
-    const offenders = cruised.output.modules
-      .filter(
-        (mod) =>
-          mod.source !== BOARD_VITE_CONFIG_REL &&
-          mod.dependencies.some((dep) =>
-            RESTRICTED_PACKAGES.some(
-              (pkg) =>
-                isRestrictedPackage(pkg, dep.module) ||
-                isRestrictedPackage(pkg, dep.resolved),
-            ),
-          ),
-      )
-      .map((mod) => mod.source)
-      .sort();
-
-    const boardConfig = cruised.output.modules.find(
-      (mod) => mod.source === BOARD_VITE_CONFIG_REL,
-    );
-    const boardConfigImportsReact =
-      boardConfig?.dependencies.some(
-        (dep) => dep.module === "@vitejs/plugin-react",
-      ) ?? false;
-    const errorViolations = cruised.output.summary.violations.filter(
-      (violation) => violation.rule.severity === "error",
-    );
-
-    expect(offenders).toEqual([]);
-    expect(boardConfigImportsReact).toBe(true);
-    expect(errorViolations).toEqual([]);
   });
 });
