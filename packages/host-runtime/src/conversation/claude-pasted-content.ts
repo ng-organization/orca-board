@@ -1,4 +1,4 @@
-const CLAUDE_PASTED_TAG_TOKEN_RE = /<(\/?)pasted_content(?:\s([^>]*))?>/giu;
+const CLAUDE_PASTED_TAG_TOKEN_RE = /<(\/?)pasted_content(?:\s([^<>]*))?>/giu;
 const CLAUDE_PASTED_ID_ATTR_RE =
   /\bid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/iu;
 

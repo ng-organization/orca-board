@@ -91,3 +91,47 @@ it("handles unclosed <pasted_content followed by long whitespace in linear time 
     ),
   ).toBe("<pasted_content_extra>Keep custom tag</pasted_content_extra>");
 });
+
+it("preserves prose after an unclosed <pasted_content prefix without crossing subsequent < boundaries", () => {
+  const unclosedBeforeValid =
+    'Draft <pasted_content missing bracket\n<pasted_content id="ok1">Real paste</pasted_content id="ok1">';
+  const expectedBeforeValid = "Draft <pasted_content missing bracket\nReal paste";
+
+  expect(unwrapOutermostClaudePastedContent(unclosedBeforeValid)).toBe(
+    expectedBeforeValid,
+  );
+  expect(extractClaudeOwnerTextFromContent(unclosedBeforeValid)).toBe(
+    expectedBeforeValid,
+  );
+  expect(extractClaudeQueuedHumanText(unclosedBeforeValid)).toBe(
+    expectedBeforeValid,
+  );
+
+  const unclosedWithHtmlAndValid =
+    'Head <pasted_content attr="open <div>note</div> middle <pasted_content id="ok1">Real paste</pasted_content id="ok1">';
+  expect(extractClaudeOwnerTextFromContent(unclosedWithHtmlAndValid)).toBe(
+    'Head <pasted_content attr="open <div>note</div> middle Real paste',
+  );
+
+  const unclosedBeforeHtmlAndStrayClose =
+    "Head <pasted_content unclosed <div>note</div> tail </pasted_content>";
+  expect(
+    extractClaudeOwnerTextFromContent(unclosedBeforeHtmlAndStrayClose),
+  ).toBe(unclosedBeforeHtmlAndStrayClose);
+});
+
+it("scans repeated unclosed <pasted_content prefixes in linear time without quadratic rescanning", () => {
+  const repeatedUnclosed = "<pasted_content ".repeat(5_000);
+  const startMs = performance.now();
+  const result = unwrapOutermostClaudePastedContent(repeatedUnclosed);
+  const elapsedMs = performance.now() - startMs;
+
+  expect(result).toBe(repeatedUnclosed);
+  expect(elapsedMs).toBeLessThan(200);
+  expect(extractClaudeOwnerTextFromContent(repeatedUnclosed)).toBe(
+    repeatedUnclosed.trim(),
+  );
+  expect(extractClaudeQueuedHumanText(repeatedUnclosed)).toBe(
+    repeatedUnclosed.trim(),
+  );
+});
