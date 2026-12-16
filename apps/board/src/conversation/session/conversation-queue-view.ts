@@ -74,9 +74,50 @@ function pairTrackedWithQueuedMessages(
   );
   pairByPredicate(
     queuedMessages, tracked, qToT, tToQ,
-    (q, t) => t.matchedQueueId === null && matchesQueuedItemContent(t, q),
+    (q, t) =>
+      q.outboundMessageId === undefined &&
+      t.matchedQueueId === null &&
+      matchesQueuedItemContent(t, q),
   );
   return { queueToTrackedIndex: qToT, trackedToQueueIndex: tToQ };
+}
+
+export function dropQueueBoundTracked(
+  tracked: readonly TrackedOutboundMessage[],
+): readonly TrackedOutboundMessage[] {
+  return tracked.filter((item) => item.matchedQueueId === null);
+}
+
+export function pruneDequeuedForNewOutbound(
+  dequeuedTracked: readonly TrackedOutboundMessage[],
+  candidate: Pick<TrackedOutboundMessage, "text" | "imageCount">,
+): readonly TrackedOutboundMessage[] {
+  if (dequeuedTracked.length === 0) return dequeuedTracked;
+  const target = normalizeCompareText(candidate.text);
+  return dequeuedTracked.filter((item) => {
+    if (item.matchedBlockId !== null) return true;
+    const itemText = normalizeCompareText(item.text);
+    if (target.length === 0) {
+      return !(candidate.imageCount > 0 && itemText.length === 0 && item.imageCount > 0);
+    }
+    return itemText !== target;
+  });
+}
+
+export function pruneStaleDequeuedAfterAppend(params: {
+  readonly beforeCount: number;
+  readonly afterDequeued: readonly TrackedOutboundMessage[];
+  readonly appendedBlocks: readonly ConversationBlock[];
+}): readonly TrackedOutboundMessage[] {
+  if (params.afterDequeued.length === 0) return params.afterDequeued;
+  const hasPostPromptTurn = params.appendedBlocks.some(
+    (b) => b.kind === "assistant_reply" || b.kind === "divider",
+  );
+  const hadUnmatchedOwnerAppend =
+    params.afterDequeued.length === params.beforeCount &&
+    params.appendedBlocks.some((b) => b.kind === "owner_message");
+  if (!hasPostPromptTurn && !hadUnmatchedOwnerAppend) return params.afterDequeued;
+  return params.afterDequeued.filter((item) => item.matchedBlockId !== null);
 }
 
 export function syncTrackedWithQueuedMessages(
@@ -127,23 +168,23 @@ export function reconcileQueuedAndTrackedWithBlocks(params: {
   readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
 } {
   const activeQueuedIds = new Set(params.queuedMessages.map((q) => q.id));
-  const recDequeued = reconcileTrackedWithBlocks(
-    params.dequeuedTracked,
-    params.blocks,
-    params.deliveryByBlockId,
-    params.fallbackEligibleBlockIds,
-  );
   const recTracked = reconcileTrackedWithBlocks(
     params.tracked,
     params.blocks,
-    recDequeued.deliveryByBlockId,
+    params.deliveryByBlockId,
     params.fallbackEligibleBlockIds,
     activeQueuedIds,
+  );
+  const recDequeued = reconcileTrackedWithBlocks(
+    params.dequeuedTracked,
+    params.blocks,
+    recTracked.deliveryByBlockId,
+    params.fallbackEligibleBlockIds,
   );
   return {
     tracked: recTracked.tracked,
     dequeuedTracked: recDequeued.tracked,
-    deliveryByBlockId: recTracked.deliveryByBlockId,
+    deliveryByBlockId: recDequeued.deliveryByBlockId,
   };
 }
 
