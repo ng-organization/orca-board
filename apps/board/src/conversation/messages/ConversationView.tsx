@@ -10,6 +10,7 @@ import {
 } from "../../agents/labels.ts";
 import type { OwnerSendClient } from "../composer/owner-send-client.ts";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
+import { selectQueuedTrayItems } from "../session/conversation-queue-view.ts";
 import { useConversation } from "../session/use-conversation.ts";
 import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
@@ -232,6 +233,8 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const quoteHandlers = useAgentQuoteHandlers(agentId, props.quotesController);
   const openTerminal = (): void => { setManualTerminalMode(true); };
   const backToCurrent = (): void => { selectSession(null); };
+  const viewingPrevious = conv.viewingSessionId !== null;
+  const queuedItems = viewingPrevious ? [] : selectQueuedTrayItems(conv.snapshot);
 
   return (
     <section className="conversation-view" data-testid="conversation-view">
@@ -251,7 +254,8 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
       />
       <MessageComposer
         locale={locale} apiBundle={apiBundle} ownerSendClient={props.ownerSendClient}
-        agent={agent} viewingPreviousSession={conv.viewingSessionId !== null}
+        agent={agent} viewingPreviousSession={viewingPrevious}
+        queuedItems={queuedItems}
         quotes={quoteHandlers.quotes} onRemoveQuote={quoteHandlers.onRemoveQuote}
         onQuotesSent={quoteHandlers.onQuotesSent}
         onBackToCurrentSession={backToCurrent} onOpenTerminalFallback={openTerminal}

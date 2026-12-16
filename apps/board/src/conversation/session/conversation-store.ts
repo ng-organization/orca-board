@@ -1,21 +1,28 @@
 import {
   shouldApplyConversationEvent,
+  type ConversationBlock,
   type ConversationEvent,
   type GetConversationOutput,
+  type MessageDeliveryState,
+  type QueuedConversationMessage,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode } from "../../shared/api-client.ts";
+import { ObservableState } from "../../shared/observable-store.ts";
+import {
+  reconcileQueuedAndTrackedWithBlocks,
+  syncTrackedWithQueuedMessages,
+} from "./conversation-queue-view.ts";
 import {
   applyDeliveryUpdatedEvent,
   collectBaselineOwnerBlockIds,
   mergeAppendedBlocks,
   mergePrependedBlocks,
-  reconcileTrackedWithBlocks,
+  updateTrackedListForDelivery,
   type ConversationStoreSnapshot,
   type ConversationViewMode,
   type RecordedDeliveryEvent,
   type TrackedOutboundMessage,
 } from "./conversation-store-state.ts";
-import { ObservableState } from "../../shared/observable-store.ts";
 
 export type {
   ConversationStoreSnapshot,
@@ -23,14 +30,11 @@ export type {
   TrackedOutboundMessage,
 };
 
-export type ConversationEventApplyStatus =
-  | "applied"
-  | "ignored"
-  | "reload_required";
+export type ConversationEventApplyStatus = "applied" | "ignored" | "reload_required";
 
 type RecordOutboundMessageInput = Omit<
   TrackedOutboundMessage,
-  "matchedBlockId" | "baselineOwnerBlockIds"
+  "matchedBlockId" | "matchedQueueId" | "baselineOwnerBlockIds"
 > & {
   readonly baselineOwnerBlockIds?: readonly string[];
 };
@@ -55,6 +59,7 @@ const INITIAL_SNAPSHOT: ConversationStoreSnapshot = {
   hasPreviousSessions: false,
   conversationSeq: null,
   blocks: [],
+  queuedMessages: [],
   olderCursor: null,
   hasMoreOlder: false,
   fallbackReason: null,
@@ -67,10 +72,7 @@ const INITIAL_SNAPSHOT: ConversationStoreSnapshot = {
   prependVersion: 0,
 };
 
-type LiveConversationEvent = Exclude<
-  ConversationEvent,
-  { readonly kind: "conversation_reset" }
->;
+type LiveConversationEvent = Exclude<ConversationEvent, { readonly kind: "conversation_reset" }>;
 
 class ConversationStoreImpl
   extends ObservableState<ConversationStoreSnapshot>
@@ -78,12 +80,33 @@ class ConversationStoreImpl
 {
   private readonly deliveryByMessageId = new Map<string, RecordedDeliveryEvent>();
   private readonly reloadedBlockIds = new Set<string>();
+  private dequeuedTracked: readonly TrackedOutboundMessage[] = [];
 
   constructor() {
     super(INITIAL_SNAPSHOT);
   }
 
+  private reconcileWithDequeued(
+    tracked: readonly TrackedOutboundMessage[],
+    blocks: readonly ConversationBlock[],
+    deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>,
+    queuedMessages: readonly QueuedConversationMessage[],
+    fallbackEligibleBlockIds?: ReadonlySet<string>,
+  ): {
+    readonly tracked: readonly TrackedOutboundMessage[];
+    readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
+  } {
+    const res = reconcileQueuedAndTrackedWithBlocks({
+      tracked, dequeuedTracked: this.dequeuedTracked, blocks, deliveryByBlockId,
+      queuedMessages,
+      ...(fallbackEligibleBlockIds !== undefined ? { fallbackEligibleBlockIds } : {}),
+    });
+    this.dequeuedTracked = res.dequeuedTracked;
+    return { tracked: res.tracked, deliveryByBlockId: res.deliveryByBlockId };
+  }
+
   applyInitialPage(page: GetConversationOutput): void {
+    if (!page.isCurrentSession) this.dequeuedTracked = [];
     const keepTracked = page.isCurrentSession ? this.snapshot.trackedMessages : [];
     const baseDelivery = page.isCurrentSession ? this.snapshot.deliveryByBlockId : {};
     const baseVersions = {
@@ -99,6 +122,7 @@ class ConversationStoreImpl
       return;
     }
     if (page.mode === "terminal_fallback") {
+      this.dequeuedTracked = [];
       this.setSnapshot({
         ...INITIAL_SNAPSHOT, ...baseVersions, mode: "terminal_fallback",
         sessionId: page.sessionId, isCurrentSession: page.isCurrentSession,
@@ -109,12 +133,18 @@ class ConversationStoreImpl
       return;
     }
     for (const block of page.blocks) this.reloadedBlockIds.add(block.id);
-    const rec = reconcileTrackedWithBlocks(keepTracked, page.blocks, baseDelivery, this.reloadedBlockIds);
+    const nextQueued = page.isCurrentSession ? (page.queuedMessages ?? []) : [];
+    const synced = syncTrackedWithQueuedMessages(keepTracked, this.dequeuedTracked, nextQueued);
+    this.dequeuedTracked = synced.dequeuedTracked;
+    const rec = this.reconcileWithDequeued(
+      synced.tracked, page.blocks, baseDelivery, nextQueued, this.reloadedBlockIds,
+    );
     this.setSnapshot({
       ...INITIAL_SNAPSHOT, ...baseVersions, mode: "conversation",
       sessionId: page.sessionId, isCurrentSession: page.isCurrentSession,
       hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
-      blocks: page.blocks, olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder,
+      blocks: page.blocks, queuedMessages: nextQueued,
+      olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder,
       trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
     });
   }
@@ -133,11 +163,17 @@ class ConversationStoreImpl
     const existingIds = new Set(cur.blocks.map((b) => b.id));
     const addedNewBlock = page.blocks.some((b) => !existingIds.has(b.id));
     for (const block of page.blocks) this.reloadedBlockIds.add(block.id);
+    const nextQueued = page.queuedMessages ?? [];
+    const synced = syncTrackedWithQueuedMessages(cur.trackedMessages, this.dequeuedTracked, nextQueued);
+    this.dequeuedTracked = synced.dequeuedTracked;
     const mergedBlocks = mergeAppendedBlocks(cur.blocks, page.blocks);
-    const rec = reconcileTrackedWithBlocks(cur.trackedMessages, mergedBlocks, cur.deliveryByBlockId, this.reloadedBlockIds);
+    const rec = this.reconcileWithDequeued(
+      synced.tracked, mergedBlocks, cur.deliveryByBlockId, nextQueued, this.reloadedBlockIds,
+    );
     this.setSnapshot({
       ...cur, hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
-      blocks: mergedBlocks, trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
+      blocks: mergedBlocks, queuedMessages: nextQueued,
+      trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: addedNewBlock ? cur.liveAppendVersion + 1 : cur.liveAppendVersion,
       errorCode: null,
     });
@@ -152,52 +188,64 @@ class ConversationStoreImpl
     this.setSnapshot({
       ...this.snapshot,
       blocks: mergePrependedBlocks(page.blocks, this.snapshot.blocks),
-      olderCursor: page.olderCursor,
-      hasMoreOlder: page.hasMoreOlder,
-      loadingOlder: false,
-      prependVersion: this.snapshot.prependVersion + 1,
-      errorCode: null,
+      olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder, loadingOlder: false,
+      prependVersion: this.snapshot.prependVersion + 1, errorCode: null,
     });
   }
 
-  private computeLiveUpdate(
-    event: LiveConversationEvent,
+  private applyLiveBlocksAppended(
+    event: Extract<LiveConversationEvent, { readonly kind: "conversation_blocks_appended" }>,
     nextSeq: number | null,
   ): ConversationStoreSnapshot {
+    const existingIds = new Set(this.snapshot.blocks.map((b) => b.id));
+    const appendedIds = new Set(event.blocks.filter((b) => !existingIds.has(b.id)).map((b) => b.id));
+    const nextBlocks = mergeAppendedBlocks(this.snapshot.blocks, event.blocks);
+    const rec = this.reconcileWithDequeued(
+      this.snapshot.trackedMessages, nextBlocks, this.snapshot.deliveryByBlockId,
+      this.snapshot.queuedMessages, appendedIds,
+    );
+    return {
+      ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
+      conversationSeq: nextSeq, blocks: nextBlocks, trackedMessages: rec.tracked,
+      deliveryByBlockId: rec.deliveryByBlockId,
+      liveAppendVersion: this.snapshot.liveAppendVersion + 1, errorCode: null,
+    };
+  }
+
+  private computeLiveUpdate(event: LiveConversationEvent, nextSeq: number | null): ConversationStoreSnapshot {
     switch (event.kind) {
-      case "conversation_blocks_appended": {
-        const nextBlocks = mergeAppendedBlocks(this.snapshot.blocks, event.blocks);
-        const rec = reconcileTrackedWithBlocks(this.snapshot.trackedMessages, nextBlocks, this.snapshot.deliveryByBlockId);
-        return {
-          ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
-          conversationSeq: nextSeq, blocks: nextBlocks, trackedMessages: rec.tracked,
-          deliveryByBlockId: rec.deliveryByBlockId,
-          liveAppendVersion: this.snapshot.liveAppendVersion + 1, errorCode: null,
-        };
-      }
+      case "conversation_blocks_appended":
+        return this.applyLiveBlocksAppended(event, nextSeq);
       case "conversation_block_updated":
         return {
           ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
           conversationSeq: nextSeq, blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.block]),
           errorCode: null,
         };
-      case "conversation_delivery_updated":
+      case "conversation_delivery_updated": {
         this.deliveryByMessageId.set(event.messageId, {
           deliveryState: event.deliveryState, matchedBlockId: event.matchedBlockId,
         });
+        const blockPresent = event.matchedBlockId !== null && this.snapshot.blocks.some((b) => b.id === event.matchedBlockId);
+        this.dequeuedTracked = updateTrackedListForDelivery(this.dequeuedTracked, event, blockPresent);
         return applyDeliveryUpdatedEvent(this.snapshot, event, nextSeq);
-      case "conversation_queue_updated":
+      }
+      case "conversation_queue_updated": {
+        const synced = syncTrackedWithQueuedMessages(this.snapshot.trackedMessages, this.dequeuedTracked, event.queuedMessages);
+        this.dequeuedTracked = synced.dequeuedTracked;
         return {
-          ...this.snapshot,
-          conversationSeq: nextSeq,
-          errorCode: null,
+          ...this.snapshot, sessionId: this.snapshot.sessionId ?? event.sessionId,
+          conversationSeq: nextSeq, queuedMessages: event.queuedMessages,
+          trackedMessages: synced.tracked, errorCode: null,
         };
+      }
       case "conversation_session_switched":
+        this.dequeuedTracked = [];
         return {
           ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
           isCurrentSession: true, hasPreviousSessions: true, conversationSeq: nextSeq,
           blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.divider]),
-          liveAppendVersion: this.snapshot.liveAppendVersion + 1, errorCode: null,
+          queuedMessages: [], liveAppendVersion: this.snapshot.liveAppendVersion + 1, errorCode: null,
         };
     }
   }
@@ -224,19 +272,17 @@ class ConversationStoreImpl
     const candidate: TrackedOutboundMessage = {
       messageId: msg.messageId, text: msg.text, imageCount: msg.imageCount,
       sentAt: msg.sentAt, deliveryState: effectiveState,
-      matchedBlockId: effectiveMatchedId, baselineOwnerBlockIds,
+      matchedBlockId: effectiveMatchedId, matchedQueueId: null, baselineOwnerBlockIds,
     };
-    const rec = reconcileTrackedWithBlocks(
-      [...this.snapshot.trackedMessages, candidate],
-      this.snapshot.blocks,
-      this.snapshot.deliveryByBlockId,
-      this.reloadedBlockIds,
+    const synced = syncTrackedWithQueuedMessages(
+      [...this.snapshot.trackedMessages, candidate], this.dequeuedTracked, this.snapshot.queuedMessages,
     );
-    const addedPending = rec.tracked.length > this.snapshot.trackedMessages.length;
-    this.setSnapshot({
-      ...this.snapshot, trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
-      liveAppendVersion: addedPending ? this.snapshot.liveAppendVersion + 1 : this.snapshot.liveAppendVersion,
-    });
+    this.dequeuedTracked = synced.dequeuedTracked;
+    const rec = this.reconcileWithDequeued(
+      synced.tracked, this.snapshot.blocks, this.snapshot.deliveryByBlockId,
+      this.snapshot.queuedMessages, this.reloadedBlockIds,
+    );
+    this.setSnapshot({ ...this.snapshot, trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId });
   }
 
   setLoadingOlder(loading: boolean): void {
@@ -252,6 +298,7 @@ class ConversationStoreImpl
   reset(): void {
     this.deliveryByMessageId.clear();
     this.reloadedBlockIds.clear();
+    this.dequeuedTracked = [];
     this.setSnapshot(INITIAL_SNAPSHOT);
   }
 }

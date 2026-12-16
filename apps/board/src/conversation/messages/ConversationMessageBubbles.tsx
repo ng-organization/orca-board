@@ -18,7 +18,6 @@ import {
   type BoardApiErrorCode,
 } from "../../shared/api-client.ts";
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
-import type { TrackedOutboundMessage } from "../session/conversation-store.ts";
 
 export interface BlockLoaderContext {
   readonly locale: Locale;
@@ -184,32 +183,6 @@ export function OwnerMessageView(
         loadedSkill={block.loadedSkill}
         imageCount={block.imageCount}
         delivery={delivery}
-        isLastOwnerMessage={isLastOwnerMessage}
-      />
-    </article>
-  );
-}
-
-export function TrackedOutboundBubble(props: {
-  readonly locale: Locale;
-  readonly message: TrackedOutboundMessage;
-  readonly isLastOwnerMessage: boolean;
-}): ReactElement {
-  const { locale, message, isLastOwnerMessage } = props;
-  return (
-    <article className="chat-message chat-message--owner" data-testid={`outbound-msg-${message.messageId}`}>
-      <span className="chat-role-label sr-only">{t(locale, "conversation.role_owner")}</span>
-      <div className="chat-owner-bubble">
-        {message.text.length > 0 ? (
-          <p className="message-paragraph">{t(locale, "conversation.raw_text", { text: message.text })}</p>
-        ) : null}
-      </div>
-      <OwnerMessageFooter
-        locale={locale}
-        id={message.messageId}
-        loadedSkill={undefined}
-        imageCount={message.imageCount}
-        delivery={message.deliveryState}
         isLastOwnerMessage={isLastOwnerMessage}
       />
     </article>
