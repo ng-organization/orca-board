@@ -252,7 +252,7 @@ async function consumeScreenStreamOnce(
   ctrl.pendingDims = null;
   const attempt: AttemptResizeState = {
     signal: attemptController.signal, activeStreamId: null, lastSentDims: dims,
-    desiredDims: sameDims(queued, dims) ? null : queued, draining: false, closed: false,
+    desiredDims: dims !== null ? null : queued, draining: false, closed: false,
   };
   ctrl.currentAttempt = attempt;
   try {
