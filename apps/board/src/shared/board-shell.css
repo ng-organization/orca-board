@@ -29,7 +29,7 @@ body {
   min-width: 0;
   max-width: 100%;
   min-height: 100dvh;
-  overflow-x: hidden;
+  overflow-x: clip;
   padding: calc(var(--space-lg) + var(--space-safe-top)) var(--space-lg) calc(var(--space-2xl) + var(--space-safe-bottom));
   display: flex;
   flex-direction: column;
@@ -460,7 +460,7 @@ body {
   min-width: 0;
   max-width: 100%;
   min-height: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
 }

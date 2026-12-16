@@ -84,7 +84,7 @@ function resolveFallbackLineHeightPx(screenEl: HTMLElement): number {
 
 function createMeasurementProbe(doc: Document): HTMLSpanElement {
   const probe = doc.createElement("span");
-  probe.className = "terminal-live-row";
+  probe.setAttribute("data-terminal-measure-probe", "true");
   probe.setAttribute("aria-hidden", "true");
   probe.style.position = "absolute";
   probe.style.top = "0";
@@ -93,6 +93,8 @@ function createMeasurementProbe(doc: Document): HTMLSpanElement {
   probe.style.visibility = "hidden";
   probe.style.whiteSpace = "pre";
   probe.style.pointerEvents = "none";
+  probe.style.font = "inherit";
+  probe.style.lineHeight = "inherit";
   probe.style.padding = "0";
   probe.style.margin = "0";
   probe.style.border = "0";

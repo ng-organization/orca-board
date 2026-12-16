@@ -132,7 +132,7 @@ function installPrototypeTerminalLayout(box: MockBodyBox): () => void {
   Object.defineProperty(HTMLElement.prototype, "getBoundingClientRect", {
     configurable: true,
     value: function mockRect(this: HTMLElement): DOMRect {
-      if (this.classList.contains("terminal-live-row")) return new DOMRect(0, 0, 720, 16.8);
+      if (this.getAttribute("data-terminal-measure-probe") === "true") return new DOMRect(0, 0, 720, 16.8);
       return new DOMRect(0, 0, 0, 0);
     },
   });
@@ -293,5 +293,41 @@ it("refreshes outer box and grid baseline when reopening from visibilitychange=h
     restoreLayout();
     ro.restore();
     vi.useRealTimers();
+  }
+});
+
+it("aborts active stream on pagehide and re-attaches with measured cols/rows on pageshow", async () => {
+  const box: MockBodyBox = { offsetWidth: 1008, offsetHeight: 600, clientWidth: 1008, clientHeight: 600 };
+  const restoreLayout = installPrototypeTerminalLayout(box);
+  const watchSignals: AbortSignal[] = [];
+  const watchInputs: WatchTerminalScreenInput[] = [];
+  const adapter: TerminalScreenStreamAdapter = {
+    watchScreen: (input, options) => {
+      watchInputs.push(input);
+      watchSignals.push(options.signal);
+      return Promise.resolve(createPendingStream(options.signal).iterable);
+    },
+  };
+
+  try {
+    renderShellScreenView(adapter);
+    await waitFor(() => { expect(watchInputs).toHaveLength(1); });
+    expect(watchInputs[0]).toEqual({ terminalId: "m1:t1", cols: 139, rows: 35 });
+    expect(watchSignals[0]?.aborted).toBe(false);
+
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(watchSignals[0]?.aborted).toBe(true);
+
+    box.offsetWidth = 864;
+    box.clientWidth = 864;
+    box.offsetHeight = 520;
+    box.clientHeight = 520;
+    act(() => { window.dispatchEvent(new Event("pageshow")); });
+
+    await waitFor(() => { expect(watchInputs).toHaveLength(2); });
+    expect(watchInputs[1]).toEqual({ terminalId: "m1:t1", cols: 119, rows: 30 });
+    expect(watchSignals[1]?.aborted).toBe(false);
+  } finally {
+    restoreLayout();
   }
 });
