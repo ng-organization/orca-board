@@ -166,6 +166,11 @@ export const HerdrLabelsEventDataSchema = z.object({
   record: HerdrTerminalSchema.optional(),
 });
 
+export const HerdrSizeEventDataSchema = z.object({
+  cols: z.number().int().min(1).max(65535),
+  rows: z.number().int().min(1).max(65535),
+});
+
 export const HerdrFinishedEventDataSchema = z.object({
   reason: z.string().nullable().optional(),
   exit_code: z.number().int().nullable().optional(),
@@ -245,7 +250,10 @@ export interface HerdrInterruptParams {
 export interface HerdrAttachObserveParams {
   readonly terminal: string;
   readonly history?: number;
+  readonly cols?: number;
+  readonly rows?: number;
 }
+export type HerdrAttachParams = HerdrAttachObserveParams;
 
 export interface HerdrSetTerminalLabelsParams {
   readonly terminal: string;
@@ -264,6 +272,7 @@ export interface HerdrAttachSession {
   readonly state: "live" | "finished" | undefined;
   bind(handlers: HerdrAttachStreamHandlers): void;
   sendCredit(bytes: number): void;
+  sendResize?(cols: number, rows: number): void;
   close(): void;
 }
 
@@ -275,7 +284,9 @@ export interface HerdrClientPort {
   readTerminalScreen?(params: HerdrReadParams): Promise<HerdrReadResult>;
   putTerminalFile?(params: HerdrPutParams): Promise<HerdrPutResult>;
   interruptTerminal?(params: HerdrInterruptParams): Promise<HerdrInterruptResult>;
+  attachTerminal?(params: HerdrAttachParams): Promise<HerdrAttachSession>;
   attachTerminalObserve?(params: HerdrAttachObserveParams): Promise<HerdrAttachSession>;
+  syncFramedTerminal?(terminal: string): Promise<void>;
   setTerminalLabels?(params: HerdrSetTerminalLabelsParams): Promise<HerdrTerminal>;
   isConnected(): boolean;
   close(): Promise<void>;

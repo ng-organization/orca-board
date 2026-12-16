@@ -11,6 +11,10 @@ import {
   executeWatchTerminalScreen,
   type WatchTerminalTarget,
 } from "./terminal-screen-stream.ts";
+import {
+  TerminalScreenStreamRegistry,
+  executeResizeTerminalScreen,
+} from "./terminal-screen-stream-registry.ts";
 
 function makeTarget(overrides?: {
   readonly machineCode?: MachineCode;
@@ -130,4 +134,72 @@ it("returns TERMINAL_NOT_FOUND, MACHINE_UNREACHABLE, and finished-terminal fallb
     { kind: "output", data: Buffer.from("line1\r\nline2\r\nline3\r\n", "utf8").toString("base64") },
     { kind: "end", reason: "exited" },
   ]);
+});
+
+it("registers interactive streams with streamId, resizes and deduplicates size events, and rejects invalid/closed/unreachable resize calls", async () => {
+  const registry = new TerminalScreenStreamRegistry();
+  const resizes: Array<{ readonly cols: number; readonly rows: number }> = [];
+  const synced: string[] = [];
+  const holder: { bound: HerdrAttachStreamHandlers | null } = { bound: null };
+  let closed = false;
+  const session: HerdrAttachSession = {
+    cols: 42, rows: 30, state: "live",
+    bind(handlers) { holder.bound = handlers; },
+    sendCredit() { /* noop */ },
+    sendResize(cols, rows) { resizes.push({ cols, rows }); },
+    close() { closed = true; },
+  };
+  const herdrClient = makeFakeHerdrClient({
+    attachTerminal: () => Promise.resolve(session),
+    syncFramedTerminal: (term) => { synced.push(term); return Promise.resolve(); },
+  });
+  const tid = TerminalIdSchema.parse("m1:t3");
+  const otherTid = TerminalIdSchema.parse("m1:t4");
+  const target = makeTarget({ cols: 113, rows: 37 });
+
+  const watched = await executeWatchTerminalScreen({
+    target, terminalId: tid, cols: 42, rows: 30, registry, herdrClient, signal: undefined,
+  });
+  expect(watched.ok).toBe(true);
+  if (!watched.ok) return;
+
+  const initStep = await watched.stream.next();
+  expect(initStep.done).toBe(false);
+  const initEvent = initStep.value;
+  expect(initEvent).toMatchObject({ kind: "init", cols: 42, rows: 30 });
+  const streamId = initEvent !== undefined && initEvent.kind === "init" ? (initEvent.streamId ?? "") : "";
+  expect(streamId.length).toBeGreaterThan(0);
+
+  const resized = await executeResizeTerminalScreen({
+    target, terminalId: tid, streamId, cols: 64, rows: 28, registry, herdrClient,
+  });
+  expect(resized).toEqual({ ok: true, output: { cols: 64, rows: 28 } });
+  expect(resizes).toEqual([{ cols: 64, rows: 28 }]);
+  expect(synced).toEqual(["t3"]);
+
+  holder.bound?.onResize(64, 28);
+  registry.notifyTerminalSize("t3", 64, 28);
+  expect(await watched.stream.next()).toEqual({ done: false, value: { kind: "resize", cols: 64, rows: 28 } });
+
+  registry.notifyTerminalSize("t3", 55, 25);
+  expect(await watched.stream.next()).toEqual({ done: false, value: { kind: "resize", cols: 55, rows: 25 } });
+
+  expect(await executeResizeTerminalScreen({
+    target: makeTarget(), terminalId: otherTid, streamId, cols: 70, rows: 24, registry, herdrClient,
+  })).toEqual({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId: otherTid });
+
+  expect(await executeResizeTerminalScreen({
+    target, terminalId: tid, streamId: "unknown", cols: 70, rows: 24, registry, herdrClient,
+  })).toEqual({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId: tid });
+
+  expect(await executeResizeTerminalScreen({
+    target: makeTarget({ machineCode: "m2", machineConnected: false }),
+    terminalId: tid, streamId, cols: 70, rows: 24, registry, herdrClient,
+  })).toEqual({ ok: false, code: "MACHINE_UNREACHABLE", machineCode: "m2" });
+
+  await watched.stream.return(undefined);
+  expect(closed).toBe(true);
+  expect(await executeResizeTerminalScreen({
+    target, terminalId: tid, streamId, cols: 70, rows: 24, registry, herdrClient,
+  })).toEqual({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId: tid });
 });

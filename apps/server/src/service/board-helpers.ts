@@ -15,6 +15,7 @@ import {
   HerdrFinishedEventDataSchema,
   HerdrForegroundSchema,
   HerdrLabelsEventDataSchema,
+  HerdrSizeEventDataSchema,
   HerdrStatusEventDataSchema,
   HerdrTerminalSchema,
   HerdrTitleEventDataSchema,
@@ -173,6 +174,12 @@ export function applyFactEventToTerminal(
     case "title": {
       const parsed = HerdrTitleEventDataSchema.safeParse(event.data);
       return parsed.success ? { ...existing, title: parsed.data.title } : existing;
+    }
+    case "size": {
+      const parsed = HerdrSizeEventDataSchema.safeParse(event.data);
+      return parsed.success
+        ? { ...existing, cols: parsed.data.cols, rows: parsed.data.rows }
+        : existing;
     }
     case "labels":
       return applyLabelsPatch(existing, event.data);

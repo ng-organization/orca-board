@@ -96,11 +96,13 @@ export class HerdrFramedChannelRouter {
     readonly state: "live" | "finished" | undefined;
     readonly isConnectionClosed: () => boolean;
     readonly sendCredit: (channel: number, bytes: number) => void;
+    readonly sendResize?: (channel: number, cols: number, rows: number) => void;
     readonly sendClose: (channel: number) => void;
   }): HerdrAttachSession {
     let bound = false;
     let sessionClosed = false;
     let remoteClosed = false;
+    const { sendResize } = params;
     return {
       cols: params.cols,
       rows: params.rows,
@@ -125,6 +127,13 @@ export class HerdrFramedChannelRouter {
       sendCredit: (bytes: number): void => {
         if (!sessionClosed && !remoteClosed) params.sendCredit(params.channel, bytes);
       },
+      ...(sendResize !== undefined
+        ? {
+            sendResize: (cols: number, rows: number): void => {
+              if (!sessionClosed && !remoteClosed) sendResize(params.channel, cols, rows);
+            },
+          }
+        : {}),
       close: (): void => {
         if (sessionClosed) return;
         sessionClosed = true;

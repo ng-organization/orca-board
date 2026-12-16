@@ -5,16 +5,21 @@ import {
   FramedAttachResultSchema,
   FramedHelloResultSchema,
   FramedRpcMessageSchema,
+  FramedTerminalPingSchema,
+  HERDR_FRAME_AUTOMATIC_INPUT,
   HERDR_FRAME_CLOSE,
   HERDR_FRAME_CREDIT,
   HERDR_FRAME_DATA,
+  HERDR_FRAME_RESIZE,
   HerdrFramedParser,
   encodeHerdrCreditPayload,
   encodeHerdrFrame,
+  encodeHerdrResizePayload,
   type HerdrDecodedFrame,
 } from "./herdr-framed-protocol.ts";
 import type {
   HerdrAttachObserveParams,
+  HerdrAttachParams,
   HerdrAttachSession,
 } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
@@ -186,6 +191,15 @@ export class HerdrFramedClient {
   }
 
   private sendFrame(channel: number, kind: number, payload: Buffer): void {
+    if (
+      channel !== 0 &&
+      kind !== HERDR_FRAME_CREDIT &&
+      kind !== HERDR_FRAME_CLOSE &&
+      kind !== HERDR_FRAME_RESIZE
+    ) {
+      const label = kind === HERDR_FRAME_DATA ? "DATA" : kind === HERDR_FRAME_AUTOMATIC_INPUT ? "AUTOMATIC_INPUT" : String(kind);
+      throw new Error(`Read-only guard: forbidden outbound frame kind ${label} on attach channel ${String(channel)}`);
+    }
     if (!this.closed) {
       this.transport.write(encodeHerdrFrame(channel, kind, payload));
     }
@@ -194,6 +208,12 @@ export class HerdrFramedClient {
   private sendCredit(channel: number, bytes: number): void {
     if (bytes > 0 && !this.closed) {
       this.sendFrame(channel, HERDR_FRAME_CREDIT, encodeHerdrCreditPayload(bytes));
+    }
+  }
+
+  private sendResize(channel: number, cols: number, rows: number): void {
+    if (!this.closed) {
+      this.sendFrame(channel, HERDR_FRAME_RESIZE, encodeHerdrResizePayload(cols, rows));
     }
   }
 
@@ -238,7 +258,11 @@ export class HerdrFramedClient {
     });
   }
 
-  async attachObserve(params: HerdrAttachObserveParams): Promise<HerdrAttachSession> {
+  async attach(params: HerdrAttachParams): Promise<HerdrAttachSession> {
+    if ((params.cols === undefined) !== (params.rows === undefined)) {
+      throw new Error("cols and rows must be provided together");
+    }
+    const interactive = params.cols !== undefined && params.rows !== undefined;
     this.channels.beginPendingAttach();
     let attached: z.infer<typeof FramedAttachResultSchema>;
     try {
@@ -246,10 +270,10 @@ export class HerdrFramedClient {
         "terminal.attach",
         {
           terminal: params.terminal,
-          cols: DEFAULT_OBSERVE_COLS,
-          rows: DEFAULT_OBSERVE_ROWS,
+          cols: interactive ? params.cols : DEFAULT_OBSERVE_COLS,
+          rows: interactive ? params.rows : DEFAULT_OBSERVE_ROWS,
           history: params.history ?? DEFAULT_OBSERVE_HISTORY,
-          observe: true,
+          observe: !interactive,
           resize_notifications: true,
         },
         FramedAttachResultSchema,
@@ -265,8 +289,17 @@ export class HerdrFramedClient {
       state: attached.terminal.state,
       isConnectionClosed: () => this.closed,
       sendCredit: (ch, bytes) => { this.sendCredit(ch, bytes); },
+      ...(interactive ? { sendResize: (ch: number, cols: number, rows: number) => { this.sendResize(ch, cols, rows); } } : {}),
       sendClose: (ch) => { this.sendFrame(ch, HERDR_FRAME_CLOSE, Buffer.alloc(0)); },
     });
+  }
+
+  attachObserve(params: HerdrAttachObserveParams): Promise<HerdrAttachSession> {
+    return this.attach(params);
+  }
+
+  async pingTerminal(terminal: string): Promise<void> {
+    await this.call("terminal.get", { terminal }, FramedTerminalPingSchema);
   }
 
   isClosed(): boolean {

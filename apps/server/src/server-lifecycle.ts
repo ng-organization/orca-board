@@ -50,10 +50,15 @@ function listenHttpServerOnce(
 ): Promise<{ readonly server: ServerType; readonly boundPort: number; readonly port: number }> {
   return new Promise((resolveListen, rejectListen) => {
     const server = serve({ fetch: fetchHandler, hostname: host, port });
-    if (isShuttingDown !== undefined && server instanceof HttpServer) {
-      server.on("request", (...args) => {
-        args[1].once("finish", () => { if (isShuttingDown()) tryCloseIdleConnections(server); });
+    if (server instanceof HttpServer) {
+      server.on("connection", (socket) => {
+        socket.setKeepAlive(true, 10_000);
       });
+      if (isShuttingDown !== undefined) {
+        server.on("request", (...args) => {
+          args[1].once("finish", () => { if (isShuttingDown()) tryCloseIdleConnections(server); });
+        });
+      }
     }
     const onError = (err: Error): void => { rejectListen(err); };
     server.once("error", onError);

@@ -210,14 +210,25 @@ function buildTerminalHandlers(guarded: GuardedImplementer, options: CreateOrpcR
     }),
     watchScreen: guarded.terminals.watchScreen.handler(async ({ input, context, signal }) => {
       const lease = options.authService.acquireDeviceStreamLease(context.auth?.deviceId ?? null, signal ?? context.signal);
+      const dims = input.cols !== undefined && input.rows !== undefined ? { cols: input.cols, rows: input.rows } : undefined;
       try {
-        const res = await options.boardService.watchTerminalScreen(input.terminalId, lease.signal);
+        const res = await options.boardService.watchTerminalScreen(input.terminalId, lease.signal, dims);
         if (!res.ok) { lease.release(); throwReadTerminalError(res); }
         return attachLeaseToStream(res.stream, () => { lease.release(); });
       } catch (err: unknown) {
         lease.release();
         throw err;
       }
+    }),
+    resizeScreen: guarded.terminals.resizeScreen.handler(async ({ input }) => {
+      if (options.boardService.resizeTerminalScreen === undefined) {
+        throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+      }
+      const res = await options.boardService.resizeTerminalScreen(
+        input.terminalId, input.streamId, input.cols, input.rows,
+      );
+      if (!res.ok) throwReadTerminalError(res);
+      return res.output;
     }),
     pin: guarded.terminals.pin.handler(async ({ input }) => {
       if (options.boardService.pinTerminal === undefined) throwPinTerminalError({ ok: false, code: "BACKEND_UNAVAILABLE" });

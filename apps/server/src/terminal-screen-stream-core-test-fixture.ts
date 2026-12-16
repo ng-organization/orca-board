@@ -6,7 +6,7 @@ import { z } from "zod";
 // newline JSON-RPC until `hello {framed: true}`, then 9-byte frames (u32le channel, u8 kind, u32le length).
 // Attach channels follow the real flow control: 256 KiB initial credit, CREDIT adds bytes, a backlog over
 // 4 MiB is dropped and replaced by a full-screen redraw. Observers (`observe: true`) never change the size;
-// an interactive attach resizes the terminal and puts it back to the headless size when it leaves.
+// interactive attaches resize the terminal and restore the most recently active attach (or headless size) on close.
 const FRAME_DATA = 0;
 const FRAME_CREDIT = 1;
 const FRAME_CLOSE = 2;
@@ -17,42 +17,17 @@ const DROP_BACKLOG_BYTES = 4 * 1024 * 1024;
 const MAX_DATA_FRAME_BYTES = 64 * 1024;
 const HEADLESS_SIZE = { cols: 200, rows: 120 } as const;
 
-const RpcRequestSchema = z.object({
-  id: z.union([z.number(), z.string()]).optional(),
-  method: z.string(),
-  params: z.record(z.string(), z.unknown()).optional(),
-});
+const RpcRequestSchema = z.object({ id: z.union([z.number(), z.string()]).optional(), method: z.string(), params: z.record(z.string(), z.unknown()).optional() });
 
 export interface FakeTerminalSpec { readonly address: string; readonly name: string; readonly cols: number; readonly rows: number }
 
 type CloseCause = "client" | "connection" | "core";
 
-export interface FakeAttach {
-  readonly terminal: string;
-  readonly params: Readonly<Record<string, unknown>>;
-  dataSent: number;
-  closedBy: CloseCause | null;
-}
+export interface FakeAttach { readonly terminal: string; readonly params: Readonly<Record<string, unknown>>; dataSent: number; closedBy: CloseCause | null }
 
-interface AttachState extends FakeAttach {
-  readonly conn: FakeConnection;
-  readonly channel: number;
-  credit: number;
-  queue: Buffer[];
-  queued: number;
-}
+interface AttachState extends FakeAttach { readonly conn: FakeConnection; readonly channel: number; cols: number; rows: number; activeOrder: number; credit: number; queue: Buffer[]; queued: number }
 
-interface TerminalState {
-  readonly spec: FakeTerminalSpec;
-  readonly createdMs: number;
-  readonly pid: number;
-  cols: number;
-  rows: number;
-  finished: boolean;
-  lines: string[];
-  partial: string;
-  frozen: boolean;
-}
+interface TerminalState { readonly spec: FakeTerminalSpec; readonly createdMs: number; readonly pid: number; cols: number; rows: number; finished: boolean; lines: string[]; partial: string; frozen: boolean }
 
 interface FakeConnection { readonly socket: Socket; framed: boolean; buf: Buffer; subscription: { readonly channel: number | null; readonly terminal: string | null } | null; nextChannel: number; readonly attaches: Map<number, AttachState> }
 
@@ -80,6 +55,7 @@ export class FakeHerdrCore {
   private readonly listeners = new Set<() => void>();
   private readonly workDir: string;
   private seq = 0;
+  private nextActiveOrder = 1;
   port = 0;
 
   private constructor(workDir: string, specs: readonly FakeTerminalSpec[]) {
@@ -242,7 +218,11 @@ export class FakeHerdrCore {
       this.finishAttach(attach, "client");
       this.sendFrame(conn, channel, FRAME_CLOSE, Buffer.alloc(0));
     } else if (kind === FRAME_RESIZE && payload.length >= 4 && attach.params["observe"] !== true) {
-      this.resize(attach.terminal, payload.readUInt16LE(0), payload.readUInt16LE(2));
+      const [nextCols, nextRows] = [payload.readUInt16LE(0), payload.readUInt16LE(2)];
+      if (nextCols >= 1 && nextRows >= 1) {
+        Object.assign(attach, { cols: nextCols, rows: nextRows, activeOrder: this.nextActiveOrder++ });
+        this.resize(attach.terminal, nextCols, nextRows);
+      }
     }
     this.notify();
   }
@@ -284,11 +264,14 @@ export class FakeHerdrCore {
     if (!conn.framed) return rpcError("usage", "terminal.attach needs a framed connection");
     if (t === undefined) return rpcError("not_found", "no terminal");
     if (t.finished) return rpcError("finished", `${t.spec.address} has finished`);
-    const attach: AttachState = { terminal: t.spec.address, params: { ...params }, conn, channel: conn.nextChannel++, credit: INITIAL_CREDIT_BYTES, queue: [], queued: 0, dataSent: 0, closedBy: null };
+    const [cols, rows, interactive] = [params["cols"], params["rows"], params["observe"] !== true];
+    const attach: AttachState = {
+      terminal: t.spec.address, params: { ...params }, conn, channel: conn.nextChannel++,
+      cols: interactive && typeof cols === "number" ? cols : t.cols, rows: interactive && typeof rows === "number" ? rows : t.rows,
+      activeOrder: interactive ? this.nextActiveOrder++ : 0, credit: INITIAL_CREDIT_BYTES, queue: [], queued: 0, dataSent: 0, closedBy: null,
+    };
     conn.attaches.set(attach.channel, attach);
-    const cols = params["cols"];
-    const rows = params["rows"];
-    if (params["observe"] !== true && typeof cols === "number" && typeof rows === "number") this.resize(t.spec.address, cols, rows);
+    if (interactive && typeof cols === "number" && typeof rows === "number") this.resize(t.spec.address, cols, rows);
     const result = { channel: attach.channel, resize_notifications: params["resize_notifications"] === true, automatic_input: true, terminal: this.record(t) };
     return {
       result,
@@ -300,11 +283,14 @@ export class FakeHerdrCore {
   }
 
   private finishAttach(attach: AttachState, cause: CloseCause): void {
-    attach.closedBy = cause;
-    attach.queue = [];
-    attach.queued = 0;
-    const stillInteractive = this.openAttaches(attach.terminal).some((a) => a.params["observe"] !== true);
-    if (attach.params["observe"] !== true && !stillInteractive) this.resize(attach.terminal, HEADLESS_SIZE.cols, HEADLESS_SIZE.rows);
+    Object.assign(attach, { closedBy: cause, queue: [], queued: 0 });
+    if (attach.params["observe"] === true) return;
+    let latest: AttachState | undefined;
+    for (const candidate of this.openAttaches(attach.terminal)) {
+      if (candidate.params["observe"] !== true && (latest === undefined || candidate.activeOrder > latest.activeOrder)) latest = candidate;
+    }
+    const next = latest ?? HEADLESS_SIZE;
+    this.resize(attach.terminal, next.cols, next.rows);
   }
 
   private enqueue(attach: AttachState, bytes: Buffer): void {

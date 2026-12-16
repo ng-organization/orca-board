@@ -31,7 +31,7 @@ import {
 } from "../index.ts";
 
 describe("Segment 3 sub-contract procedures and access rules", () => {
-  it("exports all 9 Segment 3 procedures with explicit caller access, CLI flags, and sendable status policy", () => {
+  it("exports all 10 Segment 3 procedures with explicit caller access, CLI flags, and sendable status policy", () => {
     expect(listContractProcedures(segment3Contract).map((e) => e.keyPath)).toEqual([
       "agents.interrupt",
       "agents.sendMessage",
@@ -41,11 +41,12 @@ describe("Segment 3 sub-contract procedures and access rules", () => {
       "conversations.listSessions",
       "conversations.subscribe",
       "terminals.readScreen",
+      "terminals.resizeScreen",
       "terminals.watchScreen",
     ]);
     expect(SEGMENT3_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
     expect(validateContractMetadata(segment3Contract)).toEqual([]);
-    expect(Object.keys(SEGMENT3_COMMON_SCHEMAS).length).toBeGreaterThanOrEqual(15);
+    expect(Object.keys(SEGMENT3_COMMON_SCHEMAS).length).toBeGreaterThanOrEqual(17);
 
     expect(segment3Contract.agents.sendMessage["~orpc"].meta).toEqual({
       access: { auth: "bearer", allowedIdentities: ["owner"] },
@@ -61,6 +62,7 @@ describe("Segment 3 sub-contract procedures and access rules", () => {
       segment3Contract.agents.interrupt,
       segment3Contract.conversations.subscribe,
       segment3Contract.terminals.readScreen,
+      segment3Contract.terminals.resizeScreen,
       segment3Contract.terminals.watchScreen,
     ]) {
       expect(ownerOnlyProc["~orpc"].meta).toEqual({

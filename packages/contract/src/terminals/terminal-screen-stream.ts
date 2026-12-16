@@ -17,17 +17,48 @@ export type TerminalScreenStreamEventKind = z.infer<
 
 export const TerminalDimensionSchema = z.number().int().min(1).max(65535);
 
-export const WatchTerminalScreenInputSchema = z.strictObject({
-  terminalId: TerminalIdSchema,
-});
+export const WatchTerminalScreenInputSchema = z
+  .strictObject({
+    terminalId: TerminalIdSchema,
+    cols: TerminalDimensionSchema.optional(),
+    rows: TerminalDimensionSchema.optional(),
+  })
+  .superRefine((input, ctx) => {
+    if ((input.cols === undefined) !== (input.rows === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [input.cols === undefined ? "cols" : "rows"],
+        message: "cols and rows must be provided together",
+      });
+    }
+  });
 export type WatchTerminalScreenInput = z.infer<
   typeof WatchTerminalScreenInputSchema
+>;
+
+export const ResizeTerminalScreenInputSchema = z.strictObject({
+  terminalId: TerminalIdSchema,
+  streamId: z.string().min(1),
+  cols: TerminalDimensionSchema,
+  rows: TerminalDimensionSchema,
+});
+export type ResizeTerminalScreenInput = z.infer<
+  typeof ResizeTerminalScreenInputSchema
+>;
+
+export const ResizeTerminalScreenOutputSchema = z.strictObject({
+  cols: TerminalDimensionSchema,
+  rows: TerminalDimensionSchema,
+});
+export type ResizeTerminalScreenOutput = z.infer<
+  typeof ResizeTerminalScreenOutputSchema
 >;
 
 export const TerminalScreenInitEventSchema = z.strictObject({
   kind: z.literal("init"),
   cols: TerminalDimensionSchema,
   rows: TerminalDimensionSchema,
+  streamId: z.string().min(1).optional(),
 });
 export type TerminalScreenInitEvent = z.infer<
   typeof TerminalScreenInitEventSchema
