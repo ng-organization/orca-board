@@ -10,11 +10,12 @@ import {
   type ReleaseArtifactEntry,
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
-import { packageReleaseTargets } from "../packaging/bundle.ts";
 import {
-  packDirectoryToStrictTarGz,
-  snapshotStrictTarGz,
-} from "../packaging/tar-fs.ts";
+  packageReleaseTargets,
+  type PackageReleaseOptions,
+  type PackageReleaseResult,
+} from "../packaging/bundle.ts";
+import { packDirectoryToStrictTarGz, snapshotStrictTarGz } from "../packaging/tar-fs.ts";
 import { parseEd25519SpkiPublicKey } from "../signing/crypto.ts";
 import { runReleaseKeygen } from "../signing/sign-ops.ts";
 import { verifyArtifactsMatchCleanCommitBuild } from "../signing/verify-tree.ts";
@@ -41,9 +42,7 @@ function sha256Utf8(text: string): string {
 afterEach(async () => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
-    if (dir !== undefined) {
-      await rm(dir, { recursive: true, force: true });
-    }
+    if (dir !== undefined) await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -55,11 +54,10 @@ async function makeTempDir(prefix: string): Promise<string> {
 
 async function createNodeShim(workDir: string): Promise<string> {
   const shimPath = join(workDir, "node-shim");
-  await writeFile(
-    shimPath,
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
-    { encoding: "utf8", mode: 0o755 },
-  );
+  await writeFile(shimPath, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`, {
+    encoding: "utf8",
+    mode: 0o755,
+  });
   await chmod(shimPath, 0o755);
   return shimPath;
 }
@@ -80,25 +78,17 @@ async function initCommitWithoutNotices(fakeRepo: string): Promise<{
   });
   await writeFile(join(fakeRepo, ".node-version"), "26.13.1\n", "utf8");
   await writeFile(join(fakeRepo, "LICENSE"), "AGPL-3.0-only\n", "utf8");
-  await execFileAsync("git", ["init", "-b", "main"], {
+  await execFileAsync("git", ["init", "-b", "main"], { cwd: fakeRepo, env: GIT_TEST_ENV });
+  await execFileAsync("git", ["add", "."], { cwd: fakeRepo, env: GIT_TEST_ENV });
+  await execFileAsync("git", ["commit", "--no-gpg-sign", "-m", "commit without notices"], {
     cwd: fakeRepo,
     env: GIT_TEST_ENV,
   });
-  await execFileAsync("git", ["add", "."], { cwd: fakeRepo, env: GIT_TEST_ENV });
-  await execFileAsync(
-    "git",
-    ["commit", "--no-gpg-sign", "-m", "commit without notices"],
-    { cwd: fakeRepo, env: GIT_TEST_ENV },
-  );
-  const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], {
-    cwd: fakeRepo,
-  });
+  const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: fakeRepo });
   return { commitSha: stdout.trim(), pubPath };
 }
 
-async function createMinimalArchives(
-  distDir: string,
-): Promise<readonly ReleaseArtifactEntry[]> {
+async function createMinimalArchives(distDir: string): Promise<readonly ReleaseArtifactEntry[]> {
   const tarSourceDir = await makeTempDir("orca-notices-tar-");
   await writeFile(join(tarSourceDir, "LICENSE"), "AGPL-3.0-only\n", "utf8");
   return Promise.all(
@@ -126,10 +116,7 @@ it("refuses pre-signing tree verification when target commit omits docs/referenc
     createMinimalArchives(distDir),
   ]);
   const pubPem = await readFile(pubPath, "utf8");
-  const pinnedPublicKey = {
-    ...parseEd25519SpkiPublicKey(pubPem),
-    filePath: pubPath,
-  };
+  const pinnedPublicKey = { ...parseEd25519SpkiPublicKey(pubPem), filePath: pubPath };
 
   await expect(
     verifyArtifactsMatchCleanCommitBuild({
@@ -157,7 +144,8 @@ async function packWithMinimalStage(params: {
   readonly outDir: string;
   readonly pubPath: string;
   readonly nodeShim: string;
-}) {
+  readonly stageApp?: PackageReleaseOptions["stageApp"];
+}): Promise<PackageReleaseResult> {
   return packageReleaseTargets({
     repoRoot: params.repoRoot,
     version: "0.1.0",
@@ -169,9 +157,11 @@ async function packWithMinimalStage(params: {
     publicKeyPath: params.pubPath,
     localNodeBin: params.nodeShim,
     skipSmokeTest: true,
-    stageApp: async ({ stagingAppDir }) => {
-      await mkdir(stagingAppDir, { recursive: true });
-    },
+    stageApp:
+      params.stageApp ??
+      (async ({ stagingAppDir }) => {
+        await mkdir(stagingAppDir, { recursive: true });
+      }),
   });
 }
 
@@ -185,11 +175,10 @@ async function commitCleanLicenseAndNotices(
   await writeFile(join(fakeRepo, "LICENSE"), licenseText, "utf8");
   await writeFile(noticesPath, noticesText, "utf8");
   await execFileAsync("git", ["add", "."], { cwd: fakeRepo, env: GIT_TEST_ENV });
-  await execFileAsync(
-    "git",
-    ["commit", "--no-gpg-sign", "-m", "commit clean license and notices"],
-    { cwd: fakeRepo, env: GIT_TEST_ENV },
-  );
+  await execFileAsync("git", ["commit", "--no-gpg-sign", "-m", "commit clean license and notices"], {
+    cwd: fakeRepo,
+    env: GIT_TEST_ENV,
+  });
   const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: fakeRepo });
   return stdout.trim();
 }
@@ -205,11 +194,7 @@ it("packages LICENSE and THIRD_PARTY_NOTICES.md from target commitSha with non-e
 
   const committedLicense = "Committed AGPL-3.0-only license at target commit\n";
   const committedNotices = "# Third-Party Notices\n\nCommitted notices snapshot\n";
-  const cleanSha = await commitCleanLicenseAndNotices(
-    fakeRepo,
-    committedLicense,
-    committedNotices,
-  );
+  const cleanSha = await commitCleanLicenseAndNotices(fakeRepo, committedLicense, committedNotices);
 
   const dirtyLicense = "DIRTY working-tree license content\n";
   await writeFile(join(fakeRepo, "LICENSE"), dirtyLicense, "utf8");
@@ -274,18 +259,12 @@ it("refuses packaging when target commitSha omits THIRD_PARTY_NOTICES or LICENSE
   await mkdir(dirname(noticesPath), { recursive: true });
   await writeFile(noticesPath, "# Notices\n", "utf8");
   await execFileAsync("git", ["add", "."], { cwd: fakeRepo, env: GIT_TEST_ENV });
-  await execFileAsync("git", ["rm", "-f", "LICENSE"], {
+  await execFileAsync("git", ["rm", "-f", "LICENSE"], { cwd: fakeRepo, env: GIT_TEST_ENV });
+  await execFileAsync("git", ["commit", "--no-gpg-sign", "-m", "commit without LICENSE"], {
     cwd: fakeRepo,
     env: GIT_TEST_ENV,
   });
-  await execFileAsync(
-    "git",
-    ["commit", "--no-gpg-sign", "-m", "commit without LICENSE"],
-    { cwd: fakeRepo, env: GIT_TEST_ENV },
-  );
-  const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], {
-    cwd: fakeRepo,
-  });
+  const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: fakeRepo });
   await writeFile(join(fakeRepo, "LICENSE"), "working-tree-only\n", "utf8");
 
   await expect(
@@ -297,4 +276,34 @@ it("refuses packaging when target commitSha omits THIRD_PARTY_NOTICES or LICENSE
       nodeShim,
     }),
   ).rejects.toThrow("LICENSE");
+});
+
+it("waits for concurrent stageApp writes inside workDir to settle before cleanup when a sibling step fails", async () => {
+  const fakeRepo = await makeTempDir("orca-bundle-settle-repo-");
+  const distDir = await makeTempDir("orca-bundle-settle-dist-");
+  const { pubPath } = await initCommitWithoutNotices(fakeRepo);
+  const cleanSha = await commitCleanLicenseAndNotices(fakeRepo, "AGPL-3.0-only\n", "# Notices\n");
+  const missingNodeBin = join(distDir, "nonexistent-node-binary");
+  let stageSettledWithIntactWorkDir = false;
+
+  await expect(
+    packWithMinimalStage({
+      repoRoot: fakeRepo,
+      commitSha: cleanSha,
+      outDir: join(distDir, "out"),
+      pubPath,
+      nodeShim: missingNodeBin,
+      stageApp: async ({ stagingAppDir }) => {
+        const nestedDir = join(stagingAppDir, "apps", "board", "dist");
+        await mkdir(nestedDir, { recursive: true });
+        for (let idx = 0; idx < 8; idx += 1) {
+          await writeFile(join(nestedDir, `chunk-${String(idx)}.js`), "export {};\n", "utf8");
+        }
+        const checkContent = await readFile(join(nestedDir, "chunk-7.js"), "utf8");
+        stageSettledWithIntactWorkDir = checkContent.includes("export");
+      },
+    }),
+  ).rejects.toThrow(missingNodeBin);
+
+  expect(stageSettledWithIntactWorkDir).toBe(true);
 });
