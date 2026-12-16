@@ -1,6 +1,7 @@
 import type {
   AgentProvider,
   ConversationBlock,
+  ConversationBlockId,
   ConversationSessionId,
   MachineCode,
   OutputRefId,
@@ -9,6 +10,18 @@ import type {
 import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
 
 export const CONSECUTIVE_UNREADABLE_FALLBACK_THRESHOLD = 5;
+
+type UnrecognizedRecordCategory =
+  | "top_level_type"
+  | "attachment_type"
+  | "queue_operation"
+  | "agy_step_type";
+
+export interface UnrecognizedRecordSignal {
+  readonly category: UnrecognizedRecordCategory;
+  readonly recordType: string;
+  readonly subType?: string;
+}
 
 export interface LocatedSession {
   readonly provider: AgentProvider;
@@ -73,6 +86,7 @@ export interface ParseLineContext {
   readonly fullFilePath: string | null;
   readonly homeDir?: string;
   readonly registerOutput: (ref: OutputSourceRef) => OutputRefId;
+  readonly onUnrecognizedRecord?: (signal: UnrecognizedRecordSignal) => void;
 }
 
 export type ParsedLineEffect =
@@ -103,6 +117,22 @@ export type ParsedLineEffect =
       readonly outputTotalBytes: number | null;
       readonly outputId: OutputRefId | null;
     }
+  | {
+      readonly kind: "queue_enqueue";
+      readonly id: ConversationBlockId;
+      readonly text: string;
+      readonly rawOwnerText: string;
+      readonly timestamp: string | null;
+    }
+  | {
+      readonly kind: "queue_remove";
+      readonly rawOwnerText?: string;
+    }
+  | {
+      readonly kind: "queue_dequeue";
+      readonly rawOwnerText?: string;
+    }
+  | { readonly kind: "queue_clear" }
   | { readonly kind: "title"; readonly title: string }
   | { readonly kind: "unreadable" }
   | { readonly kind: "ignore" };

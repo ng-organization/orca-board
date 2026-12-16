@@ -186,6 +186,12 @@ class ConversationStoreImpl
           deliveryState: event.deliveryState, matchedBlockId: event.matchedBlockId,
         });
         return applyDeliveryUpdatedEvent(this.snapshot, event, nextSeq);
+      case "conversation_queue_updated":
+        return {
+          ...this.snapshot,
+          conversationSeq: nextSeq,
+          errorCode: null,
+        };
       case "conversation_session_switched":
         return {
           ...this.snapshot, mode: "conversation", sessionId: event.sessionId,

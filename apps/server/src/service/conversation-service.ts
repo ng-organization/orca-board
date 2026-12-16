@@ -17,6 +17,7 @@ import {
   buildEmptyConversationOutput, buildFallbackConversationOutput, loadSessionConversationPage, toStoredSessionsSummary,
   type ConversationErrorResult, type GetConversationResult, type GetOutputResult, type ListSessionsResult, type SubscribeConversationResult,
 } from "./conversation-paging.ts";
+import { logUnrecognizedRecordOnce } from "./conversation-queue-state.ts";
 import { ActiveConversationTail } from "./conversation-tail.ts";
 import { createCursorSigner, type CursorSigner } from "./cursor-signer.ts";
 import { DeliveryMatcher } from "./delivery-matcher.ts";
@@ -24,24 +25,15 @@ import { DeliveryMatcher } from "./delivery-matcher.ts";
 export type { ConversationErrorResult };
 
 export interface ConversationServiceOptions {
-  readonly boardService: BoardService;
-  readonly herdrClient: HerdrClientPort;
-  readonly store: StoragePort;
-  readonly sessionLocator: SessionLocatorPort;
-  readonly logger: ServerLogger;
-  readonly remoteQueue: PerMachineSerialQueue;
-  readonly remoteExecTimeoutSeconds: number;
-  readonly localFileReader?: FileSliceReaderPort;
-  readonly cursorSigner?: CursorSigner;
-  readonly homeDir?: string;
-  readonly now?: () => Date;
+  readonly boardService: BoardService; readonly herdrClient: HerdrClientPort; readonly store: StoragePort;
+  readonly sessionLocator: SessionLocatorPort; readonly logger: ServerLogger; readonly remoteQueue: PerMachineSerialQueue;
+  readonly remoteExecTimeoutSeconds: number; readonly localFileReader?: FileSliceReaderPort;
+  readonly cursorSigner?: CursorSigner; readonly homeDir?: string; readonly now?: () => Date;
 }
 
 export interface PreSendWatermark {
-  readonly sessionId: ConversationSessionId | null;
-  readonly byteOffset: number | null;
-  readonly liveSessionVanished: boolean;
-  readonly remoteForegroundDead: boolean;
+  readonly sessionId: ConversationSessionId | null; readonly byteOffset: number | null;
+  readonly liveSessionVanished: boolean; readonly remoteForegroundDead: boolean;
 }
 
 interface OutboundMessageTrackParams {
@@ -71,6 +63,7 @@ class ConversationServiceImpl implements ConversationService {
   private readonly deliveryMatcher: DeliveryMatcher;
   private readonly readers: ReadonlyMap<AgentProvider, ProviderConversationReader>;
   private readonly activeTails = new Map<AgentId, ActiveConversationTail>();
+  private readonly warnedUnrecognizedByAgent = new Map<AgentId, Set<string>>();
   private readonly unsubscribeLifecycle: () => void;
 
   constructor(options: ConversationServiceOptions) {
@@ -78,10 +71,16 @@ class ConversationServiceImpl implements ConversationService {
     this.now = options.now ?? (() => new Date());
     this.localFileReader = options.localFileReader ?? createLocalFileSliceReader();
     this.cursorSigner = options.cursorSigner ?? createCursorSigner();
-    this.deliveryMatcher = new DeliveryMatcher(options.homeDir);
+    this.deliveryMatcher = new DeliveryMatcher(options.homeDir, (expired) => {
+      const provider = options.boardService.getAgentRuntime(expired.agentId)?.summary.provider ?? null;
+      options.logger.warn("conversation_outbound_unmatched", {
+        agentId: expired.agentId, messageId: expired.messageId,
+        ...(provider !== null ? { provider } : {}), ageMs: expired.ageMs,
+        observedUnrecognizedTypes: expired.observedUnrecognizedTypes,
+      });
+    });
     this.readers = new Map<AgentProvider, ProviderConversationReader>([
-      ["claude_code", createClaudeConversationReader()],
-      ["agy", createAgyConversationReader()],
+      ["claude_code", createClaudeConversationReader()], ["agy", createAgyConversationReader()],
     ]);
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
       if (ev.kind === "removed") { this.disposeAgentState(ev.agentId); return; }
@@ -94,17 +93,21 @@ class ConversationServiceImpl implements ConversationService {
     if (tail !== undefined) { tail.dispose(); this.activeTails.delete(agentId); }
     this.outputStore.deleteForAgent(agentId);
     this.deliveryMatcher.deleteForAgent(agentId);
+    this.warnedUnrecognizedByAgent.delete(agentId);
+  }
+
+  private getAgentWarnSet(agentId: AgentId): Set<string> {
+    let seen = this.warnedUnrecognizedByAgent.get(agentId);
+    if (seen === undefined) { seen = new Set<string>(); this.warnedUnrecognizedByAgent.set(agentId, seen); }
+    return seen;
   }
 
   private getFileReader(runtime: AgentRuntimeTarget): FileSliceReaderPort | null {
     if (runtime.summary.machineCode === LOCAL_MACHINE_CODE) return this.localFileReader;
     if (!runtime.machineInfo.machineConnected || runtime.machineInfo.hcMachineName === null) return null;
     return createRemoteFileSliceReader({
-      herdrClient: this.options.herdrClient,
-      machineName: runtime.machineInfo.hcMachineName,
-      machineCode: runtime.summary.machineCode,
-      timeoutSeconds: this.options.remoteExecTimeoutSeconds,
-      queue: this.options.remoteQueue,
+      herdrClient: this.options.herdrClient, machineName: runtime.machineInfo.hcMachineName,
+      machineCode: runtime.summary.machineCode, timeoutSeconds: this.options.remoteExecTimeoutSeconds, queue: this.options.remoteQueue,
     });
   }
 
@@ -121,12 +124,9 @@ class ConversationServiceImpl implements ConversationService {
       return Promise.resolve(runtime.summary.provider === "claude_code" || runtime.summary.provider === "agy" ? { kind: "empty" } : { kind: "unsupported" });
     }
     return this.options.sessionLocator.locate({
-      provider: runtime.summary.provider,
-      machineCode: runtime.summary.machineCode,
-      hcMachineName: runtime.machineInfo.hcMachineName,
-      machineConnected: runtime.machineInfo.machineConnected,
-      rootPid: runtime.terminal.pid ?? null,
-      foregroundPid: runtime.terminal.foreground?.pid ?? null,
+      provider: runtime.summary.provider, machineCode: runtime.summary.machineCode,
+      hcMachineName: runtime.machineInfo.hcMachineName, machineConnected: runtime.machineInfo.machineConnected,
+      rootPid: runtime.terminal.pid ?? null, foregroundPid: runtime.terminal.foreground?.pid ?? null,
       cwd: runtime.terminal.foreground?.cwd ?? runtime.terminal.cwd,
     });
   }
@@ -144,8 +144,7 @@ class ConversationServiceImpl implements ConversationService {
     if (existing !== undefined) return existing;
     const tail = new ActiveConversationTail({
       agentId, logger: this.options.logger, outputStore: this.outputStore, deliveryMatcher: this.deliveryMatcher,
-      ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
-      now: this.now,
+      ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}), now: this.now,
       getRuntime: () => this.options.boardService.getAgentRuntime(agentId),
       locateSession: (runtime) => this.locateForRuntime(runtime),
       getFileReader: (runtime) => this.getFileReader(runtime),
@@ -184,16 +183,12 @@ class ConversationServiceImpl implements ConversationService {
     const targetRes = await this.resolveTargetSessionForGet(runtime, input.sessionId);
     const hasPreviousSessions = this.options.store.listConversationSessions(input.agentId).length > 1;
     if (targetRes.kind === "error") return targetRes.error;
-    if (targetRes.kind === "empty") {
+    if (targetRes.kind === "empty" || (targetRes.kind === "session" && !targetRes.session.fileExists && targetRes.isCurrent)) {
       if (input.beforeCursor !== undefined) return { ok: false, code: "INVALID_CURSOR", field: "beforeCursor" };
       return { ok: true, output: buildEmptyConversationOutput({ agentId: input.agentId, serverTime: nowIso, conversationSeq, hasPreviousSessions }) };
     }
     if (targetRes.kind === "fallback") {
       return { ok: true, output: buildFallbackConversationOutput({ agentId: input.agentId, terminalId: runtime.summary.terminalId, serverTime: nowIso, conversationSeq, hasPreviousSessions, sessionId: targetRes.sessionId, isCurrentSession: targetRes.isCurrent, fallbackReason: targetRes.reason }) };
-    }
-    if (!targetRes.session.fileExists && targetRes.isCurrent) {
-      if (input.beforeCursor !== undefined) return { ok: false, code: "INVALID_CURSOR", field: "beforeCursor" };
-      return { ok: true, output: buildEmptyConversationOutput({ agentId: input.agentId, serverTime: nowIso, conversationSeq, hasPreviousSessions }) };
     }
     const fileReader = this.getFileReader(runtime);
     const providerReader = this.readers.get(targetRes.session.provider);
@@ -203,10 +198,13 @@ class ConversationServiceImpl implements ConversationService {
     }
     return loadSessionConversationPage({
       input, runtime, session: targetRes.session, isCurrent: targetRes.isCurrent, fileReader, providerReader,
-      outputStore: this.outputStore, cursorSigner: this.cursorSigner, conversationSeq, hasPreviousSessions,
-      nowIso, nowMs: nowDate.getTime(),
+      outputStore: this.outputStore, deliveryMatcher: this.deliveryMatcher, cursorSigner: this.cursorSigner,
+      conversationSeq, hasPreviousSessions, nowIso, nowMs: nowDate.getTime(),
       ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
       onTitle: (title) => { this.persistLocatedSession(input.agentId, targetRes.session, title); },
+      onUnrecognizedRecord: (signal) => {
+        logUnrecognizedRecordOnce({ seenKeys: this.getAgentWarnSet(input.agentId), logger: this.options.logger, agentId: input.agentId, session: targetRes.session, signal });
+      },
     });
   }
 
@@ -222,8 +220,7 @@ class ConversationServiceImpl implements ConversationService {
   }
 
   private async resolveOutputText(
-    runtime: AgentRuntimeTarget,
-    ref: OutputSourceRef,
+    runtime: AgentRuntimeTarget, ref: OutputSourceRef,
   ): Promise<{ readonly ok: true; readonly text: string | null } | { readonly ok: false; readonly error: ConversationErrorResult }> {
     if (ref.kind === "inline") return { ok: true, text: ref.content };
     const fileReader = this.getFileReader(runtime);
@@ -281,19 +278,13 @@ class ConversationServiceImpl implements ConversationService {
     const tail = this.activeTails.get(agentId);
     const tailOffset = tail !== undefined && tail.getCurrentSessionId() === located.session.sessionId ? tail.getCurrentByteOffset() : null;
     const fileReader = this.getFileReader(runtime);
-    if (!located.session.fileExists) {
-      return { sessionId: located.session.sessionId, byteOffset: 0, liveSessionVanished: false, remoteForegroundDead };
-    }
-    if (fileReader === null) {
-      return { sessionId: located.session.sessionId, byteOffset: tailOffset, liveSessionVanished: false, remoteForegroundDead };
-    }
+    if (!located.session.fileExists) return { sessionId: located.session.sessionId, byteOffset: 0, liveSessionVanished: false, remoteForegroundDead };
+    if (fileReader === null) return { sessionId: located.session.sessionId, byteOffset: tailOffset, liveSessionVanished: false, remoteForegroundDead };
     try {
       const st = await fileReader.statFile(located.session.filePath);
       return { sessionId: located.session.sessionId, byteOffset: st.exists ? st.sizeBytes : 0, liveSessionVanished: false, remoteForegroundDead };
     } catch (err: unknown) {
-      if (err instanceof RemoteMachineExecError) {
-        return { sessionId: located.session.sessionId, byteOffset: tailOffset, liveSessionVanished: false, remoteForegroundDead };
-      }
+      if (err instanceof RemoteMachineExecError) return { sessionId: located.session.sessionId, byteOffset: tailOffset, liveSessionVanished: false, remoteForegroundDead };
       throw err;
     }
   }

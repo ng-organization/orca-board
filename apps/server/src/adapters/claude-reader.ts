@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   makeBlockId,
   normalizeIsoTimestamp,
+  sanitizeRecordTypeToken,
   truncateConversationText,
 } from "./block-sanitizer.ts";
 import {
@@ -16,6 +17,10 @@ import {
   parseClaudeUserArray,
   parseClaudeUserString,
 } from "./claude-reader-blocks.ts";
+import {
+  parseClaudeAttachmentRecord,
+  parseClaudeQueueOperationRecord,
+} from "./claude-reader-queue.ts";
 import type {
   OutputSourceRef,
   ParseLineContext,
@@ -26,16 +31,15 @@ import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
 import { scrubHomePaths } from "./path-scrubber.ts";
 
 const KNOWN_META_CLAUDE_TYPES: ReadonlySet<string> = new Set([
-  "attachment",
   "mode",
   "permission-mode",
   "session-owner",
+  "atis-latch",
   "last-prompt",
   "agent-name",
   "pr-link",
   "tools-used",
   "cost-state",
-  "queue-operation",
   "file-history-snapshot",
   "file-history-delta",
   "derived-from",
@@ -52,6 +56,7 @@ const KNOWN_META_CLAUDE_TYPES: ReadonlySet<string> = new Set([
 const LooseRecordSchema = z.object({
   type: z.string().min(1),
   subtype: z.unknown().optional(),
+  operation: z.unknown().optional(),
   timestamp: z.unknown().optional(),
   isMeta: z.boolean().optional().catch(undefined),
   isSidechain: z.boolean().optional().catch(undefined),
@@ -61,15 +66,14 @@ const LooseRecordSchema = z.object({
   aiTitle: z.unknown().optional(),
   content: z.unknown().optional(),
   summary: z.unknown().optional(),
+  attachment: z.record(z.string(), z.unknown()).optional().catch(undefined),
   message: z.record(z.string(), z.unknown()).optional().catch(undefined),
 });
 
 type ClaudeLooseRecord = z.infer<typeof LooseRecordSchema>;
 
 function extractNonEmptyTitle(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
+  if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
 }
@@ -79,30 +83,20 @@ function parseClaudeAiTitleRecord(
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
   const rawTitle = extractNonEmptyTitle(rec.aiTitle) ?? extractNonEmptyTitle(rec.title);
-  if (rawTitle === null) {
-    return [{ kind: "ignore" }];
-  }
-  return [{
-    kind: "title",
-    title: scrubHomePaths(rawTitle, ctx.homeDir).slice(0, 200),
-  }];
+  if (rawTitle === null) return [{ kind: "ignore" }];
+  return [{ kind: "title", title: scrubHomePaths(rawTitle, ctx.homeDir).slice(0, 200) }];
 }
 
 function parseClaudeMetaRecord(rec: ClaudeLooseRecord): readonly ParsedLineEffect[] {
   if (rec.type === "user" && rec.isCompactSummary !== true) {
     const skillName = extractClaudeSkillLoadNameFromContent(getClaudeRecordContent(rec));
-    if (skillName !== null) {
-      return [{ kind: "attach_loaded_skill", skillName }];
-    }
+    if (skillName !== null) return [{ kind: "attach_loaded_skill", skillName }];
   }
   return [{ kind: "ignore" }];
 }
 
 function hasConversationMessageContent(rec: ClaudeLooseRecord): boolean {
-  if (rec.message === undefined) {
-    return false;
-  }
-  return Object.hasOwn(rec.message, "content") && rec.message["content"] !== undefined;
+  return rec.message !== undefined && Object.hasOwn(rec.message, "content") && rec.message["content"] !== undefined;
 }
 
 function parseClaudeSystemRecord(
@@ -110,29 +104,19 @@ function parseClaudeSystemRecord(
   timestamp: string | null,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  if (rec.subtype !== "compact_boundary") {
-    return [{ kind: "ignore" }];
-  }
+  if (rec.subtype !== "compact_boundary") return [{ kind: "ignore" }];
   const summaryRaw =
     typeof rec.content === "string"
       ? rec.content
       : typeof rec.summary === "string"
         ? rec.summary
         : null;
-  const summary =
-    summaryRaw !== null
-      ? scrubHomePaths(summaryRaw, ctx.homeDir).slice(0, 4000)
-      : null;
+  const summary = summaryRaw !== null ? scrubHomePaths(summaryRaw, ctx.homeDir).slice(0, 4000) : null;
   return [{
     kind: "append",
     block: ConversationBlockSchema.parse({
-      kind: "divider",
-      id: makeBlockId("cl_div", ctx.byteOffset, 0),
-      sessionId: ctx.sessionId,
-      timestamp,
-      reason: "compacted",
-      summary,
-      previousSessionId: null,
+      kind: "divider", id: makeBlockId("cl_div", ctx.byteOffset, 0), sessionId: ctx.sessionId,
+      timestamp, reason: "compacted", summary, previousSessionId: null,
     }),
   }];
 }
@@ -148,25 +132,16 @@ function parseClaudeUserRecord(
     return [{
       kind: "append",
       block: ConversationBlockSchema.parse({
-        kind: "divider",
-        id: makeBlockId("cl_cmp", ctx.byteOffset, 0),
-        sessionId: ctx.sessionId,
-        timestamp,
-        reason: "compacted",
+        kind: "divider", id: makeBlockId("cl_cmp", ctx.byteOffset, 0), sessionId: ctx.sessionId,
+        timestamp, reason: "compacted",
         summary: text.length > 0 ? scrubHomePaths(text, ctx.homeDir).slice(0, 4000) : null,
         previousSessionId: null,
       }),
     }];
   }
-  if (!isClaudeOwnerRecord(rec)) {
-    return [{ kind: "ignore" }];
-  }
-  if (typeof content === "string") {
-    return parseClaudeUserString(content, timestamp, ctx);
-  }
-  if (Array.isArray(content)) {
-    return parseClaudeUserArray(content, timestamp, ctx);
-  }
+  if (!isClaudeOwnerRecord(rec)) return [{ kind: "ignore" }];
+  if (typeof content === "string") return parseClaudeUserString(content, timestamp, ctx);
+  if (Array.isArray(content)) return parseClaudeUserArray(content, timestamp, ctx);
   return [{ kind: "unreadable" }];
 }
 
@@ -184,40 +159,51 @@ function parseClaudeAssistantRecord(
     return [{
       kind: "append",
       block: ConversationBlockSchema.parse({
-        kind: "assistant_reply",
-        id: makeBlockId("cl_a", ctx.byteOffset, 0),
-        sessionId: ctx.sessionId,
-        timestamp,
-        text: truncated.preview,
-        isError: rec.isApiErrorMessage === true,
-        truncated: truncated.truncated,
-        outputId: truncated.outputId,
+        kind: "assistant_reply", id: makeBlockId("cl_a", ctx.byteOffset, 0), sessionId: ctx.sessionId,
+        timestamp, text: truncated.preview, isError: rec.isApiErrorMessage === true,
+        truncated: truncated.truncated, outputId: truncated.outputId,
       }),
     }];
   }
   return [{ kind: "unreadable" }];
 }
 
+function parseClaudeTypedRecord(
+  rec: ClaudeLooseRecord,
+  timestamp: string | null,
+  ctx: ParseLineContext,
+): readonly ParsedLineEffect[] | null {
+  switch (rec.type) {
+    case "attachment":
+      return parseClaudeAttachmentRecord(rec.attachment, timestamp, ctx);
+    case "queue-operation":
+      return parseClaudeQueueOperationRecord(rec.operation, rec.content, timestamp, ctx);
+    case "system":
+      return parseClaudeSystemRecord(rec, timestamp, ctx);
+    case "user":
+      return parseClaudeUserRecord(rec, timestamp, ctx);
+    case "assistant":
+      return parseClaudeAssistantRecord(rec, timestamp, ctx);
+    default:
+      return null;
+  }
+}
+
 function parseClaudeRecord(
   rec: ClaudeLooseRecord,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
-  if (rec.isSidechain === true || KNOWN_META_CLAUDE_TYPES.has(rec.type)) {
-    return [{ kind: "ignore" }];
-  }
-  if (rec.isMeta === true) {
-    return parseClaudeMetaRecord(rec);
-  }
-  if (rec.type === "ai-title") {
-    return parseClaudeAiTitleRecord(rec, ctx);
-  }
+  if (rec.isSidechain === true || KNOWN_META_CLAUDE_TYPES.has(rec.type)) return [{ kind: "ignore" }];
+  if (rec.isMeta === true) return parseClaudeMetaRecord(rec);
+  if (rec.type === "ai-title") return parseClaudeAiTitleRecord(rec, ctx);
   const timestamp = normalizeIsoTimestamp(rec.timestamp);
-  if (rec.type === "system") return parseClaudeSystemRecord(rec, timestamp, ctx);
-  if (rec.type === "user") return parseClaudeUserRecord(rec, timestamp, ctx);
-  if (rec.type === "assistant") return parseClaudeAssistantRecord(rec, timestamp, ctx);
-  return hasConversationMessageContent(rec)
-    ? [{ kind: "unreadable" }]
-    : [{ kind: "ignore" }];
+  const typed = parseClaudeTypedRecord(rec, timestamp, ctx);
+  if (typed !== null) return typed;
+  ctx.onUnrecognizedRecord?.({
+    category: "top_level_type",
+    recordType: sanitizeRecordTypeToken(rec.type, ctx.homeDir),
+  });
+  return hasConversationMessageContent(rec) ? [{ kind: "unreadable" }] : [{ kind: "ignore" }];
 }
 
 async function resolveClaudeToolResultFile(
@@ -225,14 +211,8 @@ async function resolveClaudeToolResultFile(
   reader: FileSliceReaderPort,
   homeDir?: string,
 ): Promise<string | null> {
-  if (reader.readSafeContainedFile === undefined) {
-    return null;
-  }
-  const bytes = await reader.readSafeContainedFile(
-    ref.filePath,
-    ref.allowedRootDir,
-    2 * 1024 * 1024,
-  );
+  if (reader.readSafeContainedFile === undefined) return null;
+  const bytes = await reader.readSafeContainedFile(ref.filePath, ref.allowedRootDir, 2 * 1024 * 1024);
   return bytes !== null ? scrubHomePaths(bytes.toString("utf8"), homeDir) : null;
 }
 

@@ -1,6 +1,6 @@
 import {
   CONVERSATION_STREAM_MIN_INTERVAL_MS, ConversationBlockSchema, LOCAL_MACHINE_CODE,
-  type AgentId, type ConversationBlock, type ConversationEvent, type ConversationResetReason, type ConversationSessionId,
+  type AgentId, type ConversationEvent, type ConversationResetReason, type ConversationSessionId,
 } from "@orca-board/contract";
 import { makeBlockId } from "../adapters/block-sanitizer.ts";
 import type { LocatedSession, ProviderConversationReader, SessionLocateResult } from "../adapters/conversation-types.ts";
@@ -9,7 +9,11 @@ import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { AgentRuntimeTarget } from "./board-service.ts";
 import type { ConversationOutputStore } from "./conversation-output-store.ts";
-import { applyJsonlLinesToState, createBlockStreamState, shouldFallbackToTerminal, type BlockStreamState, type DeliveryMatchHit } from "./conversation-parser.ts";
+import {
+  applyJsonlLinesToState, createBlockStreamState, shouldFallbackToTerminal,
+  type BlockStreamState,
+} from "./conversation-parser.ts";
+import { logUnrecognizedRecordOnce, type ParsedStreamSegment } from "./conversation-queue-state.ts";
 import type { DeliveryMatcher } from "./delivery-matcher.ts";
 
 const REMOTE_WORKING_POLL_MS = 1000;
@@ -55,6 +59,7 @@ function buildInitialReplayFrames(params: {
 export class ActiveConversationTail {
   private readonly deps: ConversationTailDeps;
   private readonly knownSessionIds: Set<ConversationSessionId>;
+  private readonly warnedUnrecognizedKeys = new Set<string>();
   private readonly subscribers = new Set<TailSubscriber>();
   private readonly recentEvents: ConversationEvent[] = [];
   private seq = 0;
@@ -108,24 +113,25 @@ export class ActiveConversationTail {
     this.pushEvent({ kind: "conversation_session_switched", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, previousSessionId: previous, sessionId: next.sessionId, divider });
   }
 
-  private emitParsedUpdates(
-    sessionId: ConversationSessionId,
-    appended: readonly ConversationBlock[],
-    updated: readonly ConversationBlock[],
-    matchedDeliveries: readonly DeliveryMatchHit[],
-  ): void {
+  private emitParsedSegments(sessionId: ConversationSessionId, segments: readonly ParsedStreamSegment[]): void {
     const nowIso = this.deps.now().toISOString();
-    if (appended.length > 0) {
-      this.seq += 1;
-      this.pushEvent({ kind: "conversation_blocks_appended", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, sessionId, blocks: [...appended] });
-    }
-    for (const block of updated) {
-      this.seq += 1;
-      this.pushEvent({ kind: "conversation_block_updated", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, sessionId, block });
-    }
-    for (const hit of matchedDeliveries) {
-      this.seq += 1;
-      this.pushEvent({ kind: "conversation_delivery_updated", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, messageId: hit.messageId, deliveryState: "read", matchedBlockId: hit.matchedBlockId });
+    for (const seg of segments) {
+      if (seg.queueSnapshot !== null) {
+        this.seq += 1;
+        this.pushEvent({ kind: "conversation_queue_updated", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, sessionId, queuedMessages: [...seg.queueSnapshot] });
+      }
+      if (seg.appended.length > 0) {
+        this.seq += 1;
+        this.pushEvent({ kind: "conversation_blocks_appended", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, sessionId, blocks: [...seg.appended] });
+      }
+      for (const block of seg.updated) {
+        this.seq += 1;
+        this.pushEvent({ kind: "conversation_block_updated", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, sessionId, block });
+      }
+      for (const hit of seg.matchedDeliveries) {
+        this.seq += 1;
+        this.pushEvent({ kind: "conversation_delivery_updated", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, messageId: hit.messageId, deliveryState: "read", matchedBlockId: hit.matchedBlockId });
+      }
     }
   }
 
@@ -147,14 +153,9 @@ export class ActiveConversationTail {
     this.knownSessionIds.add(located.session.sessionId);
     this.deps.persistSession(located.session, null);
     this.currentSession = located.session;
-    if (prev === null && this.initialPollCompleted && !wasKnown) {
-      this.pendingNewSessionReadFromZero = true;
-    }
+    if (prev === null && this.initialPollCompleted && !wasKnown) this.pendingNewSessionReadFromZero = true;
     if (prev !== null && prev.sessionId !== located.session.sessionId) {
-      this.cursor = null;
-      this.cursorInitialized = false;
-      this.state = createBlockStreamState();
-      this.inFallback = false;
+      this.cursor = null; this.cursorInitialized = false; this.state = createBlockStreamState(); this.inFallback = false;
       if (wasKnown) {
         this.pendingSessionSwitchInit = true;
         await this.initializeCursorForSession(fileReader, providerReader, located.session);
@@ -206,6 +207,8 @@ export class ActiveConversationTail {
   }
 
   private async runPollBody(runtime: AgentRuntimeTarget, forceRelocate: boolean): Promise<void> {
+    const nowMs = this.deps.now().getTime();
+    this.deps.deliveryMatcher.hasPending(this.deps.agentId, nowMs);
     const providerReader = this.deps.getProviderReader(runtime.summary.provider);
     const fileReader = this.deps.getFileReader(runtime);
     if (providerReader === null || fileReader === null) return;
@@ -214,8 +217,7 @@ export class ActiveConversationTail {
     if (shouldRelocate) this.idlePollsWithoutGrowth = 0;
     if (session === null) { this.initialPollCompleted = true; return; }
     if (!this.cursorInitialized && !(await this.initializeCursorForSession(fileReader, providerReader, session))) {
-      this.initialPollCompleted = true;
-      return;
+      this.initialPollCompleted = true; return;
     }
     this.initialPollCompleted = true;
     const inc = await readIncrementalJsonl(fileReader, session.filePath, this.cursor);
@@ -227,11 +229,14 @@ export class ActiveConversationTail {
       lines: inc.lines, state: this.state, reader: providerReader, agentId: this.deps.agentId,
       sessionId: session.sessionId, filePath: session.filePath, fullFilePath: session.fullFilePath,
       outputStore: this.deps.outputStore, deliveryMatcher: this.deps.deliveryMatcher,
-      ...(this.deps.homeDir !== undefined ? { homeDir: this.deps.homeDir } : {}), nowMs: this.deps.now().getTime(),
+      ...(this.deps.homeDir !== undefined ? { homeDir: this.deps.homeDir } : {}), nowMs,
+      onUnrecognizedRecord: (signal) => {
+        logUnrecognizedRecordOnce({ seenKeys: this.warnedUnrecognizedKeys, logger: this.deps.logger, agentId: this.deps.agentId, session, signal });
+      },
     });
     if (this.state.latestTitle !== null) this.deps.persistSession(session, this.state.latestTitle);
     if (shouldFallbackToTerminal(this.state) && !this.inFallback) { this.inFallback = true; this.emitReset("fallback_to_terminal", session.sessionId); return; }
-    this.emitParsedUpdates(session.sessionId, applied.appended, applied.updated, applied.matchedDeliveries);
+    this.emitParsedSegments(session.sessionId, applied.segments);
   }
 
   async pollOnce(forceRelocate = false): Promise<void> {
@@ -248,8 +253,7 @@ export class ActiveConversationTail {
       this.polling = false;
       const shouldImmediate = this.pendingNudge && !this.disposed;
       const relocateNext = this.pendingForceRelocate;
-      this.pendingNudge = false;
-      this.pendingForceRelocate = false;
+      this.pendingNudge = false; this.pendingForceRelocate = false;
       this.scheduleNextPoll(shouldImmediate, relocateNext);
     }
   }
@@ -275,23 +279,17 @@ export class ActiveConversationTail {
   }
 
   private async *drainSubscriber(
-    sub: TailSubscriber,
-    replay: readonly ConversationEvent[],
-    signal: AbortSignal | undefined,
+    sub: TailSubscriber, replay: readonly ConversationEvent[], signal: AbortSignal | undefined,
   ): AsyncGenerator<ConversationEvent, void, void> {
     try {
-      for (const frame of replay) {
-        if (signal?.aborted === true) return;
-        yield frame;
-      }
+      for (const frame of replay) { if (signal?.aborted === true) return; yield frame; }
       while (signal?.aborted !== true && (!sub.closed || sub.buffer.length > 0)) {
         if (sub.buffer.length === 0) { await waitForTailWake(sub, signal); continue; }
         const next = sub.buffer.shift();
         if (next !== undefined) yield next;
       }
     } finally {
-      sub.closed = true;
-      this.subscribers.delete(sub);
+      sub.closed = true; this.subscribers.delete(sub);
       if (this.isIdle()) { this.stopTimer(); this.deps.onEmpty(this.deps.agentId); }
     }
   }
@@ -301,20 +299,16 @@ export class ActiveConversationTail {
     this.subscribers.add(sub);
     const replay = buildInitialReplayFrames({
       afterSeq, currentSeq: this.seq, recentEvents: this.recentEvents,
-      agentId: this.deps.agentId, currentSessionId: this.currentSession?.sessionId ?? null,
-      nowIso: this.deps.now().toISOString(),
+      agentId: this.deps.agentId, currentSessionId: this.currentSession?.sessionId ?? null, nowIso: this.deps.now().toISOString(),
     });
     this.nudge(true);
     return this.drainSubscriber(sub, replay, signal);
   }
 
-  private stopTimer(): void {
-    if (this.pollTimer !== null) { clearTimeout(this.pollTimer); this.pollTimer = null; }
-  }
+  private stopTimer(): void { if (this.pollTimer !== null) { clearTimeout(this.pollTimer); this.pollTimer = null; } }
 
   dispose(): void {
-    this.disposed = true;
-    this.stopTimer();
+    this.disposed = true; this.stopTimer();
     for (const sub of this.subscribers) { sub.closed = true; if (sub.notify !== null) sub.notify(); }
     this.subscribers.clear();
   }

@@ -173,7 +173,7 @@ async function exerciseImageSendAndInterrupt(server: RunningServer): Promise<{ r
     method: "POST", headers: authHeaders(server.ownerToken, true), body: JSON.stringify({ expectedStatus: "working", text: "hello live", imageIds: [imageId] }),
   });
   expect(sendRes.status).toBe(200);
-  const { messageId } = parseJson(await sendRes.text(), z.object({ messageId: z.string(), deliveryState: z.literal("delivered") }));
+  const { messageId } = parseJson(await sendRes.text(), z.object({ messageId: z.string(), deliveryState: z.literal("queued") }));
 
   // Read SSE until delivery "read" confirmation arrives
   const reader = sseRes.body?.getReader();
