@@ -25,6 +25,7 @@ import {
   RELEASE_THIRD_PARTY_NOTICES_FILENAME,
   THIRD_PARTY_NOTICES_REPO_PATH,
 } from "../notices/third-party-notices.ts";
+import { formatUnknownError } from "../../quality/check-shared.ts";
 import { readGitFileAtCommit } from "./git-ops.ts";
 import { resolveOfficialNodeBinaries, type ResolvedNodeBinary } from "./node-dist.ts";
 import { exportCleanCommitAndStageApp, isExcludedFromReleaseCopy } from "./staging.ts";
@@ -97,6 +98,14 @@ interface CommitRootTexts {
   readonly thirdPartyNoticesText: string;
 }
 
+function unwrapSettledResult<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === "fulfilled") {
+    return result.value;
+  }
+  const reason: unknown = result.reason;
+  throw reason instanceof Error ? reason : new Error(formatUnknownError(reason));
+}
+
 async function readRequiredCommitText(
   repoRoot: string,
   commitSha: string,
@@ -110,11 +119,14 @@ async function readRequiredCommitText(
 }
 
 async function readCommitRootTexts(repoRoot: string, commitSha: string): Promise<CommitRootTexts> {
-  const [repoLicenseText, thirdPartyNoticesText] = await Promise.all([
+  const [licenseResult, noticesResult] = await Promise.allSettled([
     readRequiredCommitText(repoRoot, commitSha, "LICENSE"),
     readRequiredCommitText(repoRoot, commitSha, THIRD_PARTY_NOTICES_REPO_PATH),
   ]);
-  return { repoLicenseText, thirdPartyNoticesText };
+  return {
+    repoLicenseText: unwrapSettledResult(licenseResult),
+    thirdPartyNoticesText: unwrapSettledResult(noticesResult),
+  };
 }
 
 async function writeNonExecutableTextFile(filePath: string, content: string): Promise<void> {
@@ -192,7 +204,7 @@ async function packAllTargets(params: {
 }> {
   const hostTarget = resolveReleaseTarget(process.platform, process.arch);
   const appEntries = await collectDirectoryTarEntries(params.stagingAppDir, "app");
-  const packedList = await Promise.all(
+  const settledTargets = await Promise.allSettled(
     RELEASE_TARGETS.map(async (target) => {
       const nodeBin = params.nodeBinaries.get(target);
       if (nodeBin === undefined) throw new Error(`缺少目标 ${target} 的 Node 可执行文件。`);
@@ -221,10 +233,41 @@ async function packAllTargets(params: {
       return packed;
     }),
   );
+  const packedList = settledTargets.map((item) => unwrapSettledResult(item));
   return {
     artifacts: packedList.map((item) => item.entry),
     archivePaths: packedList.map((item) => item.archivePath),
   };
+}
+
+async function prepareReleaseWorkDir(params: {
+  readonly options: PackageReleaseOptions;
+  readonly stageApp: typeof exportCleanCommitAndStageApp;
+  readonly workDir: string;
+  readonly stagingAppDir: string;
+}): Promise<ReadonlyMap<ReleaseTarget, ResolvedNodeBinary>> {
+  const { options, stageApp, workDir, stagingAppDir } = params;
+  const [stageResult, nodeBinariesResult, outDirResult] = await Promise.allSettled([
+    stageApp({
+      repoRoot: options.repoRoot,
+      commitSha: options.commitSha,
+      stagingAppDir,
+      publicKeyPath: options.publicKeyPath,
+    }),
+    resolveOfficialNodeBinaries({
+      nodeVersion: options.nodeVersion,
+      targets: RELEASE_TARGETS,
+      cacheDir: options.cacheDir ?? join(workDir, "node-cache"),
+      ...(options.localNodeBin !== undefined
+        ? { localNodeBin: options.localNodeBin, localLicensePath: join(options.repoRoot, "LICENSE") }
+        : {}),
+    }),
+    mkdir(options.outDir, { recursive: true }),
+  ]);
+  unwrapSettledResult(stageResult);
+  const nodeBinaries = unwrapSettledResult(nodeBinariesResult);
+  unwrapSettledResult(outDirResult);
+  return nodeBinaries;
 }
 
 export async function packageReleaseTargets(
@@ -232,27 +275,16 @@ export async function packageReleaseTargets(
 ): Promise<PackageReleaseResult> {
   const publishedAt = options.publishedAt ?? new Date().toISOString();
   const stageApp = options.stageApp ?? exportCleanCommitAndStageApp;
+  const commitTexts = await readCommitRootTexts(options.repoRoot, options.commitSha);
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-build-"));
   try {
     const stagingAppDir = join(workDir, "app");
-    const [commitTexts, , nodeBinaries] = await Promise.all([
-      readCommitRootTexts(options.repoRoot, options.commitSha),
-      stageApp({
-        repoRoot: options.repoRoot,
-        commitSha: options.commitSha,
-        stagingAppDir,
-        publicKeyPath: options.publicKeyPath,
-      }),
-      resolveOfficialNodeBinaries({
-        nodeVersion: options.nodeVersion,
-        targets: RELEASE_TARGETS,
-        cacheDir: options.cacheDir ?? join(workDir, "node-cache"),
-        ...(options.localNodeBin !== undefined
-          ? { localNodeBin: options.localNodeBin, localLicensePath: join(options.repoRoot, "LICENSE") }
-          : {}),
-      }),
-      mkdir(options.outDir, { recursive: true }),
-    ]);
+    const nodeBinaries = await prepareReleaseWorkDir({
+      options,
+      stageApp,
+      workDir,
+      stagingAppDir,
+    });
     const { artifacts, archivePaths } = await packAllTargets({
       options,
       publishedAt,
