@@ -3,12 +3,17 @@ import {
   type InferContractRouterInputs,
   type InferContractRouterOutputs,
 } from "@orpc/contract";
+import { z } from "zod";
 import {
   AGENT_NOT_FOUND_ERROR,
   DEVICE_NOT_FOUND_ERROR,
   INVALID_ONE_TIME_CODE_ERROR,
   RATE_LIMITED_ERROR,
 } from "../api-definition/errors.ts";
+import { defineProcedure } from "../api-definition/procedure.ts";
+import { computeContractVersion } from "../api-definition/version.ts";
+import { IdentitySchema, OwnerIdentitySchema } from "../shared/identity.ts";
+import { PlainTerminalSummarySchema } from "../terminals/terminals.ts";
 import {
   CreatePairingInputSchema,
   CreatePairingOutputSchema,
@@ -28,8 +33,6 @@ import {
   SnapshotEventSchema,
   SubscribeEventsInputSchema,
 } from "./events.ts";
-import { IdentitySchema, OwnerIdentitySchema } from "../shared/identity.ts";
-import { defineProcedure } from "../api-definition/procedure.ts";
 import {
   AgentSummarySchema,
   ListAgentsOutputSchema,
@@ -38,8 +41,34 @@ import {
   ProjectGroupSchema,
   ProjectSummarySchema,
 } from "./schemas.ts";
-import { PlainTerminalSummarySchema } from "../terminals/terminals.ts";
-import { computeContractVersion } from "../api-definition/version.ts";
+import { BoardLocaleSchema } from "./shared-config-schema.ts";
+
+export const BoardSettingsOutputSchema = z.strictObject({
+  defaultLocale: BoardLocaleSchema.nullable(),
+});
+export type BoardSettingsOutput = z.infer<typeof BoardSettingsOutputSchema>;
+
+export const getBoardSettingsProcedure = defineProcedure({
+  method: "GET",
+  path: "/board/settings",
+  summary: "Get installation-level board settings",
+  description:
+    "Owner-only endpoint returning installation-level board settings resolved from built-in defaults, user configuration ([board].default_locale), and ORCA_DEFAULT_LOCALE. Returns defaultLocale set to zh-CN or en when configured, or null when unset so clients fall back to browser language.",
+  tags: ["board"],
+  access: {
+    auth: "bearer",
+    allowedIdentities: ["owner"],
+  },
+  cli: { exposeToAiCli: false },
+}).output(BoardSettingsOutputSchema);
+
+export const boardSettingsContract = {
+  board: {
+    getSettings: getBoardSettingsProcedure,
+  },
+} as const;
+
+export type BoardSettingsContract = typeof boardSettingsContract;
 
 export const listAgentsProcedure = defineProcedure({
   method: "GET",

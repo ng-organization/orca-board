@@ -1,5 +1,6 @@
 .conversation-view,
-.terminal-screen-view {
+.terminal-screen-view,
+.main-subpage-view {
   flex: 1;
   width: 100%;
   min-width: 0;
@@ -13,8 +14,24 @@
   overflow: hidden;
 }
 
+.main-subpage-view[hidden] {
+  display: none;
+}
+
+.main-subpage-scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  padding-bottom: calc(var(--space-md) + var(--space-safe-bottom));
+}
+
 @media (min-width: 1024px) {
-  .board-detail-stage > .conversation-view {
+  .board-detail-stage > .conversation-view,
+  .board-detail-stage > .main-subpage-view {
     max-width: var(--size-desktop-content-max);
     margin-left: auto;
     margin-right: auto;

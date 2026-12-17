@@ -2,6 +2,7 @@ import { oc } from "@orpc/contract";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  BoardSettingsOutputSchema,
   CONTRACT_VERSION,
   ERROR_CODES,
   PAIRING_EXCHANGE_RATE_LIMIT,
@@ -10,6 +11,7 @@ import {
   RATE_LIMITED_ERROR,
   UNAUTHENTICATED_SURFACE_POLICY,
   baseProcedure,
+  boardSettingsContract,
   contract,
   defineProcedure,
   listContractProcedures,
@@ -204,6 +206,22 @@ describe("merged primary contract structure and metadata validation", () => {
       const violations = validateContractMetadata(entry.router);
       expect(violations.some((v) => v.message.includes(entry.expected))).toBe(true);
     }
+  });
+});
+
+describe("boardSettingsContract validation (#648)", () => {
+  it("validates boardSettingsContract metadata and schema for GET /board/settings", () => {
+    const entries = listContractProcedures(boardSettingsContract);
+    expect(entries.map((e) => e.keyPath)).toEqual(["board.getSettings"]);
+    expect(validateContractMetadata(boardSettingsContract)).toEqual([]);
+    expect(boardSettingsContract.board.getSettings["~orpc"].meta).toEqual({
+      access: { auth: "bearer", allowedIdentities: ["owner"] },
+      cli: { exposeToAiCli: false },
+    });
+    expect(BoardSettingsOutputSchema.parse({ defaultLocale: "zh-CN" })).toEqual({ defaultLocale: "zh-CN" });
+    expect(BoardSettingsOutputSchema.parse({ defaultLocale: "en" })).toEqual({ defaultLocale: "en" });
+    expect(BoardSettingsOutputSchema.parse({ defaultLocale: null })).toEqual({ defaultLocale: null });
+    expect(BoardSettingsOutputSchema.safeParse({ defaultLocale: "fr" }).success).toBe(false);
   });
 });
 

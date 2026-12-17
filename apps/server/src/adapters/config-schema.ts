@@ -1,5 +1,6 @@
 import {
   AgentsSectionSchema,
+  BoardSectionSchema,
   HerdrSectionSchema,
   LoggingSectionSchema,
   ModelAssignmentSchema,
@@ -43,6 +44,7 @@ export const RawConfigSchema = z
     herdr: HerdrSectionSchema,
     tailscale: TailscaleSectionSchema,
     logging: LoggingSectionSchema,
+    board: BoardSectionSchema.optional(),
     models: z.array(ModelAssignmentSchema).optional(),
     providers: ProvidersSectionSchema.optional(),
     agents: ServerAgentsSectionSchema,
@@ -57,6 +59,7 @@ export const PartialOverrideConfigSchema = z.strictObject({
   herdr: HerdrSectionSchema.partial().optional(),
   tailscale: TailscaleSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
+  board: BoardSectionSchema.optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   providers: ProvidersSectionSchema.partial().optional(),
   agents: AgentsSectionSchema.partial().optional(),

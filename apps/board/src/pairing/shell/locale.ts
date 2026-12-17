@@ -3,6 +3,10 @@ import type { StorageLike } from "./auth.ts";
 
 export const LOCALE_STORAGE_KEY = "orca-board.locale";
 
+type StorageResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly reason: string };
+
 function parseStoredLocale(raw: string | null): Locale | null {
   if (raw === "zh-CN" || raw === "en") {
     return raw;
@@ -10,21 +14,50 @@ function parseStoredLocale(raw: string | null): Locale | null {
   return null;
 }
 
+function resolveDefaultStorage(
+  storage: StorageLike | null | undefined,
+): StorageLike | null {
+  if (storage !== undefined) {
+    return storage;
+  }
+  return typeof window !== "undefined" ? window.localStorage : null;
+}
+
+function tryReadStorageItem(storage: StorageLike, key: string): StorageResult<string | null> {
+  try {
+    return { ok: true, value: storage.getItem(key) };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function tryWriteStorageItem(storage: StorageLike, key: string, value: string): StorageResult<true> {
+  try {
+    storage.setItem(key, value);
+    return { ok: true, value: true };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function readStoredLocale(
+  storage?: StorageLike | null,
+): Locale | null {
+  const resolved = resolveDefaultStorage(storage);
+  if (resolved === null) {
+    return null;
+  }
+  const read = tryReadStorageItem(resolved, LOCALE_STORAGE_KEY);
+  return read.ok ? parseStoredLocale(read.value) : null;
+}
+
 export function detectInitialLocale(options?: {
   readonly storage?: StorageLike | null;
   readonly navigatorLanguage?: string | undefined;
 }): Locale {
-  const storage =
-    options?.storage !== undefined
-      ? options.storage
-      : typeof window !== "undefined"
-        ? window.localStorage
-        : null;
-  if (storage !== null) {
-    const saved = parseStoredLocale(storage.getItem(LOCALE_STORAGE_KEY));
-    if (saved !== null) {
-      return saved;
-    }
+  const saved = readStoredLocale(options?.storage);
+  if (saved !== null) {
+    return saved;
   }
   const browserLang =
     options?.navigatorLanguage ??
@@ -39,7 +72,7 @@ export function persistLocale(
     : null,
 ): void {
   if (storage !== null) {
-    storage.setItem(LOCALE_STORAGE_KEY, locale);
+    void tryWriteStorageItem(storage, LOCALE_STORAGE_KEY, locale);
   }
 }
 

@@ -274,3 +274,56 @@ it("reports pid/startedAt on /health and rejects /health and /api with 503 while
   await boardService.stop();
   store.close();
 });
+
+it("serves GET /api/board/settings exclusively to bearer-authenticated owner credentials", async () => {
+  const { app, ownerToken, authService, boardService, store } = await setupHttpFixture({
+    defaultLocale: "zh-CN",
+  });
+
+  const noAuthRes = await app.request("/api/board/settings", {
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
+  });
+  expect(noAuthRes.status).toBe(401);
+
+  const noVerRes = await app.request("/api/board/settings", {
+    headers: { authorization: `Bearer ${ownerToken}` },
+  });
+  expect(noVerRes.status).toBe(426);
+
+  const standalone = authService.issueCredential({ kind: "standalone_agent", machineCode: "m1", agentId: "m1:t1" });
+  const forbiddenRes = await app.request("/api/board/settings", {
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${standalone.token}`,
+    },
+  });
+  expect(forbiddenRes.status).toBe(403);
+
+  const okRes = await app.request("/api/board/settings", {
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${ownerToken}`,
+    },
+  });
+  expect(okRes.status).toBe(200);
+  expect(parseJson(await okRes.text(), z.object({ defaultLocale: z.string().nullable() }))).toEqual({
+    defaultLocale: "zh-CN",
+  });
+
+  await boardService.stop();
+  store.close();
+
+  const unsetFx = await setupHttpFixture();
+  const unsetRes = await unsetFx.app.request("/api/board/settings", {
+    headers: {
+      [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
+      authorization: `Bearer ${unsetFx.ownerToken}`,
+    },
+  });
+  expect(unsetRes.status).toBe(200);
+  expect(parseJson(await unsetRes.text(), z.object({ defaultLocale: z.string().nullable() }))).toEqual({
+    defaultLocale: null,
+  });
+  await unsetFx.boardService.stop();
+  unsetFx.store.close();
+});

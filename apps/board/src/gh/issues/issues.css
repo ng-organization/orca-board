@@ -427,7 +427,7 @@
 
 @media (max-width: 767px) {
   .issue-detail-scroll {
-    padding: var(--space-md) 0;
+    padding: var(--space-md) 0 calc(var(--space-md) + var(--space-safe-bottom));
   }
 
   .issue-detail-body-card,

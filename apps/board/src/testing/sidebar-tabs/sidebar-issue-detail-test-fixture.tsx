@@ -242,7 +242,7 @@ export async function clickIssueRow(user: UserEvent, scope: HTMLElement, title: 
 }
 
 function hasListOrTabChrome(el: HTMLElement): boolean {
-  if (el.querySelector('[data-testid="conversation-view"], [role="tablist"], [data-testid="sidebar-project-filter"]') !== null) return true;
+  if (el.querySelector('[data-testid="conversation-view"], [data-testid="sidebar-bottom-entries"], [data-testid="sidebar-project-filter"]') !== null) return true;
   return isVisibleOnPage(titleElement(el, TARGET_ISSUE.title)) && isVisibleOnPage(titleElement(el, OTHER_ALPHA_ISSUE.title));
 }
 

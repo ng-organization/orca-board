@@ -95,12 +95,21 @@ export const REMOVED_CONFIG_SECTION_SCHEMAS = {
   front_gate: removedSectionSchema("front_gate"),
 } as const;
 
+export const BoardLocaleSchema = z.enum(["zh-CN", "en"]);
+export type BoardLocale = z.infer<typeof BoardLocaleSchema>;
+
+export const BoardSectionSchema = z.strictObject({
+  default_locale: BoardLocaleSchema.optional(),
+});
+export type BoardSectionConfig = z.infer<typeof BoardSectionSchema>;
+
 export const SharedMergedConfigSchema = z
   .looseObject({
     server: ServerSectionSchema,
     herdr: HerdrSectionSchema,
     tailscale: TailscaleSectionSchema,
     logging: LoggingSectionSchema,
+    board: BoardSectionSchema.optional(),
     models: z.array(ModelAssignmentSchema).optional(),
     agents: AgentsSectionSchema.optional(),
     ...REMOVED_CONFIG_SECTION_SCHEMAS,
@@ -114,6 +123,7 @@ export const SharedOverrideConfigSchema = z.looseObject({
   herdr: HerdrSectionSchema.partial().optional(),
   tailscale: TailscaleSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
+  board: BoardSectionSchema.optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   agents: AgentsSectionSchema.partial().optional(),
   ...REMOVED_CONFIG_SECTION_SCHEMAS,

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { enMessages, zhCnMessages } from "@orca-board/i18n";
-import { cleanup, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import {
   ALPHA_BRANCHES,
@@ -31,23 +31,21 @@ import {
 import {
   ALPHA,
   BETA,
+  OPEN_AGENT,
+  bottomEntriesOf,
+  bottomEntryByTestId,
   chooseFilter,
   conversationListShown,
+  detailStage,
   issuesPage,
   keysWithValue,
   openIssuesPage,
   readFilter,
   setViewportWidth,
-  tabNamed,
-  tabsOf,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
 
-// #546 验收标准 1–7（组件测试，宽屏 1280px）：左栏「CI」标签页的运行列表、机器、筛选。造的数据见 sidebar-ci-test-data.ts，
-// 读法见 sidebar-ci-test-fixture.tsx；8–12 条（出错、空、读取中、刷新、兜底词、中英文）见 BoardApp.sidebar-ci-tab.states.test.tsx；
-// 手机宽度（第 13 条）在真浏览器里量，见 apps/server/src/board-sidebar-ci-tab.narrow-width.e2e.test.ts。
-// 看「意思对不对」的几条在英文界面读字（如结论 "fail"、机器 "self-hosted"），不写死中文；
-// 两种语言的固定文字是否都来自词典由第 12 条统一查。
+// #546 验收标准 1–7（按 #648 U11 更新，组件测试，宽屏 1280px）：通过左栏底部「CI」入口在右侧主区显示 CI 页（运行列表、机器、筛选），左栏保留对话列表。
 
 afterEach(() => {
   cleanup();
@@ -56,30 +54,34 @@ afterEach(() => {
 
 const PROJECT_NAMES = [ALPHA, BETA] as const;
 
-it("#546 第 1 条：左栏标签里有「CI」，点了显示 CI 页；切回别的标签再切回来照常", async () => {
+it("#546 第 1 条（按 #648 U11 更新）：左栏底部入口有「CI」，点了在右侧主区显示 CI 页且左栏保留对话列表；切回对话或切到工单再切回 CI 照常", async () => {
   const ci = new FakeCiApi(makeCiProjects());
   const { user, sidebar } = await openBoardWithCi("zh-CN", ci);
-  expect(tabsOf(sidebar).map(textOf), "左栏标签里有「CI」").toContain(CI_TAB_LABEL);
+  expect(bottomEntriesOf(sidebar).map(textOf), "左栏底部入口里有「CI」").toContain(CI_TAB_LABEL);
   const zhKeys = keysWithValue("zh-CN", CI_TAB_LABEL);
-  expect(keysWithValue("en", CI_TAB_LABEL).filter((key) => zhKeys.includes(key)), "「CI」标签文字来自两份词典的同一个键").not.toEqual([]);
+  expect(keysWithValue("en", CI_TAB_LABEL).filter((key) => zhKeys.includes(key)), "「CI」入口文字来自两份词典的同一个键").not.toEqual([]);
 
   const page = await openCiPage(user, sidebar);
   await waitForRun(page, ALPHA_RUNS.queued);
-  expect(conversationListShown(sidebar), "CI 页时对话列表不显示").toBe(false);
-  expect(issuesPage(sidebar), "CI 页时工单页不显示").toBeNull();
+  expect(conversationListShown(sidebar), "主区显示 CI 页时左栏对话列表依然可见").toBe(true);
+  expect(issuesPage(), "CI 页时工单页不显示").toBeNull();
+  expect(screen.queryByTestId("conversation-view"), "CI 页时主区不显示对话视图").toBeNull();
 
-  const firstTab = tabsOf(sidebar)[0];
-  if (firstTab === undefined) throw new Error("no tabs");
-  await user.click(firstTab);
-  await waitFor(() => { expect(conversationListShown(sidebar), "切回「对话」后对话列表回来").toBe(true); });
-  expect(tabNamed(sidebar, CI_TAB_LABEL).getAttribute("aria-selected"), "切走后 CI 不再选中").toBe("false");
+  const agentRow = sidebar.querySelector<HTMLElement>(`[data-testid="agent-open-${OPEN_AGENT}"]`);
+  if (agentRow === null) throw new Error(`missing agent-open-${OPEN_AGENT}`);
+  await user.click(agentRow);
+  await waitFor(() => { expect(screen.queryByTestId("conversation-view"), "点左栏对话后主区回到对话视图").not.toBeNull(); });
+  expect(bottomEntryByTestId(sidebar, "ci-open-button").getAttribute("aria-pressed"), "切走后 CI 不再按下").toBe("false");
 
-  await user.click(tabNamed(sidebar, zhCnMessages["board.sidebar_tab_issues"]));
-  await waitFor(() => { expect(issuesPage(sidebar), "切到「工单」后工单页出来").not.toBeNull(); });
+  await user.click(bottomEntryByTestId(sidebar, "issues-open-button"));
+  await waitFor(() => {
+    const stage = detailStage();
+    expect(stage !== null ? issuesPage(stage) : null, "切到「工单」后主区工单页出来").not.toBeNull();
+  });
 
   const again = await openCiPage(user, sidebar);
   await waitForRun(again, ALPHA_RUNS.running);
-  expect(conversationListShown(sidebar), "再切回 CI，对话列表不显示").toBe(false);
+  expect(conversationListShown(sidebar), "再切回 CI，左栏对话列表依然可见").toBe(true);
 });
 
 it("#546 第 2 条：排队中、正在跑、跑完的运行分在三组，每行有工作流名、分支、开始了多久", async () => {
@@ -95,7 +97,7 @@ it("#546 第 2 条：排队中、正在跑、跑完的运行分在三组，每�
     const row = rowFor(page, c.url);
     expect(textOf(row), `${c.url} 这行有工作流名`).toContain(c.workflow);
     expect(textOf(row), `${c.url} 这行有分支`).toContain(c.branch);
-    expect(minutes.test(wordsOf(row)),`${c.url} 这行显示开始了 ${String(STARTED_MINUTES)} 分钟`).toBe(true);
+    expect(minutes.test(wordsOf(row)), `${c.url} 这行显示开始了 ${String(STARTED_MINUTES)} 分钟`).toBe(true);
   }
   const labelOf = (url: string): string | null => {
     const link = runLink(page, url);

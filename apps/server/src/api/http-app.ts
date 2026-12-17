@@ -6,6 +6,7 @@ import {
   isAllowedRequestHostHeader,
   normalizeTailscaleDnsName,
   redactTailscaleDomains,
+  type BoardLocale,
   type TailscaleHostStatus,
 } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
@@ -40,6 +41,7 @@ type ReadBoardStaticAsset = (
 export interface CreateHttpAppOptions {
   readonly authService: AuthService;
   readonly boardService: BoardService;
+  readonly defaultLocale?: BoardLocale | null;
   readonly ciService?: CiService;
   readonly issuesService?: IssuesService;
   readonly conversationService?: ConversationService;
@@ -190,6 +192,7 @@ function createPrimaryOpenApiHandler(
   const router = createOrpcRouter({
     authService: options.authService,
     boardService: options.boardService,
+    ...(options.defaultLocale !== undefined ? { defaultLocale: options.defaultLocale } : {}),
     ...(options.ciService !== undefined ? { ciService: options.ciService } : {}),
     ...(options.issuesService !== undefined ? { issuesService: options.issuesService } : {}),
     ...(options.conversationService !== undefined

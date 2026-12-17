@@ -243,6 +243,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
       authService: activeRuntime.authService, boardService: activeRuntime.boardService,
+      defaultLocale: config.board.defaultLocale,
       ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService,
       conversationService: activeRuntime.conversationService, agentActionService: activeRuntime.agentActionService,
       questionService: activeRuntime.questionService,

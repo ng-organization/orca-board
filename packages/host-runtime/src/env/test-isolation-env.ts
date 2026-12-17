@@ -1,6 +1,7 @@
 import { isAbsolute, join, resolve } from "node:path";
 import {
   ORCA_DATA_DIR_ENV,
+  ORCA_DEFAULT_LOCALE_ENV,
   ORCA_HOME_ENV,
   ORCA_LOG_DIR_ENV,
   ORCA_PORT_ENV,
@@ -30,6 +31,7 @@ export const TEST_ISOLATION_SCRUBBED_ENV_KEYS: readonly string[] = [
   ORCA_LOG_DIR_ENV,
   ORCA_PORT_ENV,
   ORCA_URL_ENV,
+  ORCA_DEFAULT_LOCALE_ENV,
 ];
 
 export interface IsolatedTestEnvDirs {

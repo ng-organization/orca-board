@@ -109,4 +109,26 @@ it("rejects invalid shared sections and reconnect_max_ms < reconnect_initial_ms"
       models: [{ role: "invalid-role", provider: "agy", model: "m" }],
     }).success,
   ).toBe(false);
+
+  expect(
+    SharedMergedConfigSchema.safeParse({
+      ...VALID_BASE,
+      board: { default_locale: "zh-CN" },
+    }).success,
+  ).toBe(true);
+  expect(
+    SharedOverrideConfigSchema.safeParse({
+      board: { default_locale: "en" },
+    }).success,
+  ).toBe(true);
+  expect(
+    SharedOverrideConfigSchema.safeParse({
+      board: { default_locale: "fr" },
+    }).success,
+  ).toBe(false);
+  expect(
+    SharedOverrideConfigSchema.safeParse({
+      board: { default_locale: "zh-CN", extra_key: true },
+    }).success,
+  ).toBe(false);
 });

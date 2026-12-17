@@ -18,11 +18,21 @@ import {
   waitForIssue,
   type FakeIssuesReply,
 } from "./sidebar-issues-list-test-fixture.tsx";
-import { ALPHA, ALPHA_ID, BETA, BETA_ID, chooseFilter, setViewportWidth, tabsOf, textOf } from "./sidebar-issues-test-fixture.tsx";
+import {
+  ALPHA,
+  ALPHA_ID,
+  BETA,
+  BETA_ID,
+  OPEN_AGENT,
+  bottomEntryByTestId,
+  chooseFilter,
+  detailStage,
+  issuesPage,
+  setViewportWidth,
+  textOf,
+} from "./sidebar-issues-test-fixture.tsx";
 
-// #554 验收标准 3–5（组件测试，宽屏 1280px）：左栏工单页的读取中、出错重试、重新读、刷新、只列了一部分。
-// 造的数据和读法见 sidebar-issues-list-test-fixture.tsx；1、2、6、7 条见 BoardApp.sidebar-issues-list.test.tsx。
-// 看「意思对不对」的几条在英文界面按词典读字（"loading"、"retry"、"refresh"），中文界面的词典来源由第 7 条统一查。
+// #554 验收标准 3–5（按 #648 U11 更新，组件测试，宽屏 1280px）：主区工单页的读取中、出错重试、切走再切回重读、刷新、只列了一部分。
 
 afterEach(() => {
   cleanup();
@@ -83,7 +93,7 @@ it("#554 第 3 条（重试）：选了甲、甲读失败（timeout），点「�
   expect(textOf(page), "重试成功后出错的话消失").not.toContain(enMessages["errors.github.timeout"]);
 });
 
-it("#554 第 4 条（切到工单页、换项目）：切到工单页时读；切走再切回重新读；换项目时读新项目，列表跟着换", async () => {
+it("#554 第 4 条（切到工单页、换项目，按 #648 U11 更新）：切到工单页时读；切回对话再切回工单页重新读；换项目时读新项目，列表跟着换", async () => {
   const api = new FakeIssuesApi();
   const { user, sidebar, page } = await openIssues("en", api);
   await waitForIssue(page, ALPHA_FIRST);
@@ -91,14 +101,15 @@ it("#554 第 4 条（切到工单页、换项目）：切到工单页时读；�
   expect(api.callsFor(BETA_ID), "切到工单页时读了乙").toBeGreaterThanOrEqual(1);
 
   const beforeSwitch = api.callsFor(ALPHA_ID);
-  const [conversations, issues] = tabsOf(sidebar);
-  if (conversations === undefined || issues === undefined) throw new Error("the tab strip has fewer than two tabs");
-  await user.click(conversations);
-  await user.click(issues);
+  const agentRow = sidebar.querySelector<HTMLElement>(`[data-testid="agent-open-${OPEN_AGENT}"]`);
+  if (agentRow === null) throw new Error(`missing agent-open-${OPEN_AGENT}`);
+  await user.click(agentRow);
+  await user.click(bottomEntryByTestId(sidebar, "issues-open-button"));
   await waitFor(() => { expect(api.callsFor(ALPHA_ID), "切走再切回工单页后重新读").toBeGreaterThan(beforeSwitch); });
 
   const back = await waitFor(() => {
-    const found = sidebar.querySelector<HTMLElement>('[data-testid="sidebar-issues-page"]');
+    const stage = detailStage();
+    const found = stage === null ? null : issuesPage(stage);
     if (found === null) throw new Error("no issues page after switching back");
     return found;
   });

@@ -2,7 +2,7 @@ import type { Page } from "playwright-core";
 import { z } from "zod";
 import { aiAddressesOf, type RowsProject } from "./board-project-rows-test-fixture.ts";
 
-// #457: reads the left column (`aside.board-sidebar`) of the board opened by board-project-rows-test-fixture.ts,
+// #457 / #648: reads the left column (`aside.board-sidebar`) of the board opened by board-project-rows-test-fixture.ts,
 // following the selector contract written at the top of that file.
 
 const ProjectRowSchema = z.object({
@@ -19,17 +19,22 @@ const ProjectRowSchema = z.object({
   restOfBlock: z.string(),
 });
 const TerminalRowSchema = z.object({ id: z.string(), shown: z.boolean(), selected: z.boolean() });
-const TabListSchema = z.object({
+const BottomBarSchema = z.object({
   shown: z.boolean(),
-  text: z.string(),
-  bottom: z.number(),
-  focusables: z.number().int(),
-  tabs: z.array(z.object({ text: z.string(), selected: z.string().nullable(), shown: z.boolean(), disabled: z.boolean() })),
+  top: z.number(),
+  entries: z.array(z.object({
+    text: z.string(),
+    pressed: z.string().nullable(),
+    shown: z.boolean(),
+    disabled: z.boolean(),
+  })),
 });
 const SidebarStateSchema = z.object({
   projectRows: z.array(ProjectRowSchema),
   terminals: z.array(TerminalRowSchema),
-  tabLists: z.array(TabListSchema),
+  tabLists: z.number().int(),
+  tabs: z.number().int(),
+  bottomBars: z.array(BottomBarSchema),
   focusedRowId: z.string().nullable(),
 });
 type ProjectRowState = z.infer<typeof ProjectRowSchema>;
@@ -40,7 +45,7 @@ export type SidebarState = z.infer<typeof SidebarStateSchema>;
 // Text counts per line fragment (`getClientRects`), so a wrapped row shows up as fragments on two lines.
 const READ_SIDEBAR = String.raw`(() => {
   const sidebar = document.querySelector("aside.board-sidebar");
-  const empty = { projectRows: [], terminals: [], tabLists: [], focusedRowId: null };
+  const empty = { projectRows: [], terminals: [], tabLists: 0, tabs: 0, bottomBars: [], focusedRowId: null };
   if (sidebar === null) return empty;
   const unclipped = (host, rect) => {
     if (rect.width <= 0 || rect.height <= 0) return false;
@@ -104,29 +109,24 @@ const READ_SIDEBAR = String.raw`(() => {
     shown: fragments(row, (host) => host.closest("[role=\"treeitem\"]") === row).length > 0,
     selected: row.getAttribute("aria-selected") === "true",
   }));
-  const tabLists = Array.from(sidebar.querySelectorAll("[role=\"tablist\"]")).map((list) => {
-    const tabs = Array.from(list.querySelectorAll("[role=\"tab\"]"));
-    const focusables = Array.from(list.querySelectorAll("button, a[href], input, select, textarea, [tabindex], [role=\"tab\"], [role=\"button\"]"))
-      .filter((el) => !tabs.some((tab) => tab !== el && tab.contains(el)));
-    return {
-      shown: shownEl(list),
-      text: textOf(fragments(list, () => true)),
-      bottom: list.getBoundingClientRect().bottom,
-      focusables: focusables.length,
-      tabs: tabs.map((tab) => ({
-        text: textOf(fragments(tab, () => true)),
-        selected: tab.getAttribute("aria-selected"),
-        shown: shownEl(tab),
-        disabled: tab.hasAttribute("disabled") || tab.getAttribute("aria-disabled") === "true",
-      })),
-    };
-  });
+  const tabLists = sidebar.querySelectorAll("[role=\"tablist\"]").length;
+  const tabs = sidebar.querySelectorAll("[role=\"tab\"]").length;
+  const bottomBars = Array.from(sidebar.querySelectorAll("[data-testid=\"sidebar-bottom-entries\"]")).map((bar) => ({
+    shown: shownEl(bar),
+    top: bar.getBoundingClientRect().top,
+    entries: Array.from(bar.querySelectorAll("button")).map((btn) => ({
+      text: textOf(fragments(btn, () => true)),
+      pressed: btn.getAttribute("aria-pressed"),
+      shown: shownEl(btn),
+      disabled: btn.hasAttribute("disabled") || btn.getAttribute("aria-disabled") === "true",
+    })),
+  }));
   const active = document.activeElement;
   const activeRow = active === null ? null : active.closest("[data-testid^=\"project-row-\"]");
   const isToggle = activeRow !== null && active.hasAttribute("aria-expanded")
     && (active === activeRow || activeRow.querySelectorAll("[aria-expanded]").length === 1);
   const focusedRowId = isToggle && sidebar.contains(activeRow) ? activeRow.getAttribute("data-testid").slice("project-row-".length) : null;
-  return { projectRows, terminals, tabLists, focusedRowId };
+  return { projectRows, terminals, tabLists, tabs, bottomBars, focusedRowId };
 })()`;
 
 export async function readSidebar(page: Page): Promise<SidebarState> {

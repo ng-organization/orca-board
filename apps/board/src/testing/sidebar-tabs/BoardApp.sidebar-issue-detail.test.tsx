@@ -28,20 +28,17 @@ import {
 import { clickableOf, hasNumber, titleElement } from "./sidebar-issues-list-test-fixture.tsx";
 import {
   ALPHA_ID,
+  bottomEntryByTestId,
   conversationListShown,
   selectedTreeItem,
   setViewportWidth,
-  tabsOf,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
 
-// #555 验收标准 1–3（组件测试，宽屏 1280px）：
-// 1. 点列表一行打开详情，显示标题、正文、留言（作者、时间、内容）、对应 PR（每行一个带编号、草稿有标记、新标签页打开且带 noopener noreferrer）、
-//    工作组（组名与组里各 AI 的名字、状态）及「在 GitHub 打开」链接；按钮和 Esc 都能关掉详情回到列表。
-// 2. 正文和留言的 Markdown 显示成对应格式元素（标题、列表、粗体、行内代码与代码块、链接、表格），不露原始星号井号，链接新标签页打开，HTML 与脚本不执行。
-// 3. 在详情里点一个 AI，切到「对话」标签并打开这个 AI 的对话。
-// 第 4–6 条（读取中、错误与重试、390px 窄屏与桌面列表联动、词典检查）见 BoardApp.sidebar-issue-detail.states.test.tsx；
-// 390px 真浏览器横向滚动宽度留到判单时在真浏览器里核验。
+// #555 验收标准 1–3（按 #648 U11 更新，组件测试，宽屏 1280px）：
+// 1. 点主区工单列表一行在主区打开详情，显示标题、正文、留言、对应 PR、工作组及「在 GitHub 打开」链接；按钮和 Esc 都能关掉详情回到列表。
+// 2. 正文和留言的 Markdown 显示成对应格式元素且 XSS 安全。
+// 3. 在详情里点一个 AI，关闭工单主区并打开这个 AI 的对话，左栏树同步选中该 AI。
 
 afterEach(() => {
   cleanup();
@@ -227,12 +224,11 @@ it("#555 第 2 条：正文和留言的 Markdown 显示成格式（标题、列�
   expect(Reflect.get(globalThis, "commentProbeRan"), "留言内嵌脚本和事件未执行").toBeUndefined();
 });
 
-it("#555 第 3 条：在详情里点一个 AI，切到「对话」标签并打开这个 AI 的对话", async () => {
+it("#555 第 3 条（按 #648 U11 更新）：在详情里点一个 AI，关闭主区工单页并打开这个 AI 的对话，左栏树同步选中", async () => {
   const { user, sidebar, page } = await openIssuesWithDetailApi("en");
-  const initialConvHeading = within(screen.getByTestId("conversation-view")).getByRole("heading", { level: 2 });
-  expect(textOf(initialConvHeading), "初始右侧打开的对话是 alpha-two").toContain("alpha-two");
-  expect(tabsOf(sidebar)[0]?.getAttribute("aria-selected"), "当前「对话」标签未选中").toBe("false");
-  expect(tabsOf(sidebar)[1]?.getAttribute("aria-selected"), "当前在「工单」标签").toBe("true");
+  const issuesBtn = bottomEntryByTestId(sidebar, "issues-open-button");
+  expect(issuesBtn.getAttribute("aria-pressed"), "当前底部「工单」入口处于按下态").toBe("true");
+  expect(screen.queryByTestId("conversation-view"), "当前主区显示工单页而非对话页").toBeNull();
 
   await clickIssueRow(user, page, TARGET_ISSUE.title);
   const detail = await waitForDetail(TARGET_ISSUE.url);
@@ -245,8 +241,7 @@ it("#555 第 3 条：在详情里点一个 AI，切到「对话」标签并打�
   await user.click(leadTrigger);
 
   await waitFor(() => {
-    expect(tabsOf(sidebar)[0]?.getAttribute("aria-selected"), "点 AI 后左栏切回「对话」标签（选中）").toBe("true");
-    expect(tabsOf(sidebar)[1]?.getAttribute("aria-selected"), "点 AI 后「工单」标签不再选中").toBe("false");
+    expect(issuesBtn.getAttribute("aria-pressed"), "点 AI 后底部「工单」入口取消按下态").toBe("false");
     expect(conversationListShown(sidebar), "左栏显示对话列表").toBe(true);
     expect(selectedTreeItem(sidebar), `左栏对话树选中 ${LEAD_AGENT_ID}`).toBe(LEAD_AGENT_ID);
   });

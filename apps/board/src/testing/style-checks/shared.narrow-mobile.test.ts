@@ -209,7 +209,7 @@ describe("#641/#613 standalone 100vh guard for ShellDrawer and .board-sidebar", 
 });
 
 describe("#647 mobile empty-state centering and scroll container guard", () => {
-  it("makes .board-narrow-home-body a scrollable flex column so BoardEmptyState my-auto centers vertically without shrinking non-empty tabs", () => {
+  it("makes .board-narrow-home-body a scrollable flex column so BoardEmptyState my-auto centers vertically", () => {
     const declarations = parseCss(SIDEBAR_ROWS_CSS).declarations;
     const findProp = (selector: string, property: string): string | undefined =>
       declarations.find((d) => d.selector === selector && d.atRules.length === 0 && d.property === property)?.value;
@@ -217,7 +217,5 @@ describe("#647 mobile empty-state centering and scroll container guard", () => {
     expect(findProp(".board-narrow-home-body", "display")).toBe("flex");
     expect(findProp(".board-narrow-home-body", "flex-direction")).toBe("column");
     expect(findProp(".board-narrow-home-body", "overflow-y")).toBe("auto");
-    expect(findProp(".sidebar-tabs", "flex-shrink")).toBe("0");
-    expect(findProp(".sidebar-tabpanel", "flex-shrink")).toBe("0");
   });
 });

@@ -131,3 +131,56 @@ it("rejects removed [hub] section with clear hint naming [hub]", () => {
   expect(validationErr?.message).toContain("[hub]");
   expect(validationErr?.message).toMatch(/remove/iu);
 });
+
+it("resolves board.defaultLocale across defaults (null), config.toml, and ORCA_DEFAULT_LOCALE", () => {
+  const unsetCfg = loadServerConfig({
+    env: { ORCA_HOME: "/tmp/orca-locale-unset" },
+    readFileText: () => null,
+  });
+  expect(unsetCfg.board.defaultLocale).toBeNull();
+
+  const fileZhCfg = loadServerConfig({
+    env: { ORCA_HOME: "/tmp/orca-locale-file" },
+    readFileText: () => '[board]\ndefault_locale = "zh-CN"\n',
+  });
+  expect(fileZhCfg.board.defaultLocale).toBe("zh-CN");
+
+  const envOverridesFile = loadServerConfig({
+    env: { ORCA_HOME: "/tmp/orca-locale-env", ORCA_DEFAULT_LOCALE: "en" },
+    readFileText: () => '[board]\ndefault_locale = "zh-CN"\n',
+  });
+  expect(envOverridesFile.board.defaultLocale).toBe("en");
+});
+
+it("rejects invalid [board].default_locale in config.toml and invalid ORCA_DEFAULT_LOCALE with clear errors and hints", () => {
+  let fileCaught: unknown;
+  try {
+    loadServerConfig({
+      env: { ORCA_HOME: "/tmp/orca-bad-file-locale" },
+      readFileText: () => ["# comment", "[board]", 'default_locale = "fr"'].join("\n"),
+    });
+  } catch (err: unknown) {
+    fileCaught = err;
+  }
+  expect(fileCaught).toBeInstanceOf(ConfigValidationError);
+  const fileErr = fileCaught instanceof ConfigValidationError ? fileCaught : null;
+  expect(fileErr?.issues[0]?.line).toBe(3);
+  expect(fileErr?.issues[0]?.path).toBe("board.default_locale");
+  expect(fileErr?.issues[0]?.hint).toContain("zh-CN");
+  expect(fileErr?.issues[0]?.hint).toContain("ORCA_DEFAULT_LOCALE");
+
+  let envCaught: unknown;
+  try {
+    loadServerConfig({
+      env: { ORCA_HOME: "/tmp/orca-bad-env-locale", ORCA_DEFAULT_LOCALE: "zh" },
+      readFileText: () => null,
+    });
+  } catch (err: unknown) {
+    envCaught = err;
+  }
+  expect(envCaught).toBeInstanceOf(ConfigValidationError);
+  const envErr = envCaught instanceof ConfigValidationError ? envCaught : null;
+  expect(envErr?.issues[0]?.source).toBe("env:ORCA_DEFAULT_LOCALE");
+  expect(envErr?.issues[0]?.path).toBe("board.default_locale");
+  expect(envErr?.issues[0]?.hint).toContain("ORCA_DEFAULT_LOCALE");
+});

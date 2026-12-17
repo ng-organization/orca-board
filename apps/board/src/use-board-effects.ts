@@ -1,17 +1,50 @@
-import type { DeviceName, ExchangePairingInput } from "@orca-board/contract";
+import type { BoardSettingsOutput, DeviceName, ExchangePairingInput } from "@orca-board/contract";
+import type { Locale } from "@orca-board/i18n";
 import { useEffect, useRef } from "react";
-import {
-  consumeOneTimeCodeFromLocation,
-  type LocationHistoryLike,
-} from "./pairing/shell/auth.ts";
 import { resolveDisconnectedState, type BoardStore } from "./agents/state/board-store.ts";
 import { startBoardEventStream } from "./agents/state/event-stream.ts";
-import { classifyApiError } from "./shared/api/api-client.ts";
+import { consumeOneTimeCodeFromLocation, type LocationHistoryLike } from "./pairing/shell/auth.ts";
+import { classifyApiError, type BoardApiClientBundle } from "./shared/api/api-client.ts";
 import { MS_PER_MINUTE } from "./shared/store/duration.ts";
-import type {
-  BoardSessionSetup,
-  PendingCodeAttempt,
-} from "./use-board-session.ts";
+import type { BoardSessionSetup, PendingCodeAttempt } from "./use-board-session.ts";
+
+type SettingsFetchResult =
+  | { readonly ok: true; readonly value: BoardSettingsOutput }
+  | { readonly ok: false; readonly reason: string };
+
+async function fetchBoardSettingsSafe(apiBundle: BoardApiClientBundle): Promise<SettingsFetchResult> {
+  try {
+    return { ok: true, value: await apiBundle.getBoardSettings() };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function useServerDefaultLocaleEffect(params: {
+  readonly enabled: boolean;
+  readonly token: string | null;
+  readonly versionMismatch: boolean;
+  readonly apiBundle: BoardApiClientBundle;
+  readonly isManualLocale: () => boolean;
+  readonly onApplyLocale: (locale: Locale) => void;
+}): void {
+  const { enabled, token, versionMismatch, apiBundle, isManualLocale, onApplyLocale } = params;
+  useEffect(() => {
+    if (!enabled || token === null || versionMismatch || isManualLocale()) return undefined;
+    let cancelled = false;
+    fetchBoardSettingsSafe(apiBundle)
+      .then((res) => {
+        if (cancelled || !res.ok || isManualLocale() || res.value.defaultLocale === null) return;
+        onApplyLocale(res.value.defaultLocale);
+      })
+      .catch((err: unknown) => {
+        throw err;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBundle, enabled, isManualLocale, onApplyLocale, token, versionMismatch]);
+}
 
 export function useCredentialHydrationEffect(params: {
   readonly session: BoardSessionSetup;
@@ -35,27 +68,17 @@ export function useCredentialHydrationEffect(params: {
   });
 
   useEffect(() => {
-    const { boardStore, credentialStore, deviceEnvironment, tokenHolder } =
-      params.session;
-    if (
-      deviceEnvironment.requiresHomeScreenGuide ||
-      credentialStore.hydrate === undefined
-    ) {
+    const { boardStore, credentialStore, deviceEnvironment, tokenHolder } = params.session;
+    if (deviceEnvironment.requiresHomeScreenGuide || credentialStore.hydrate === undefined) {
       return;
     }
     let cancelled = false;
     const isSkipped = (): boolean =>
-      stateRef.current.skipAutoSignIn ||
-      stateRef.current.isPairingActive?.() === true;
+      stateRef.current.skipAutoSignIn || stateRef.current.isPairingActive?.() === true;
     credentialStore
       .hydrate()
       .then((hydratedToken) => {
-        if (cancelled || isSkipped() || hydratedToken === null) {
-          return;
-        }
-        if (tokenHolder.get() !== null) {
-          return;
-        }
+        if (cancelled || isSkipped() || hydratedToken === null || tokenHolder.get() !== null) return;
         tokenHolder.set(hydratedToken);
         stateRef.current.onTokenHydrated(hydratedToken);
       })
@@ -101,10 +124,7 @@ export function useHashCodeListener(params: {
     const handleHashChange = (): void => {
       const nextCode = consumeOneTimeCodeFromLocation(locationTarget);
       if (nextCode !== null) {
-        callbacksRef.current.onNewCode(
-          nextCode,
-          callbacksRef.current.getDeviceName(),
-        );
+        callbacksRef.current.onNewCode(nextCode, callbacksRef.current.getDeviceName());
       }
     };
     locationTarget.addEventListener("hashchange", handleHashChange);
@@ -126,10 +146,7 @@ export function useCodeExchangeEffect(
   });
 
   useEffect(() => {
-    if (
-      pendingAttempt === null ||
-      exchangedIdRef.current === pendingAttempt.attemptId
-    ) {
+    if (pendingAttempt === null || exchangedIdRef.current === pendingAttempt.attemptId) {
       return;
     }
     exchangedIdRef.current = pendingAttempt.attemptId;
@@ -163,19 +180,13 @@ export function useEventStreamEffect(params: {
   });
 
   useEffect(() => {
-    if (params.token === null) {
-      return;
-    }
+    if (params.token === null) return;
     const streamHandle = startBoardEventStream({
       adapter: params.session.eventStreamAdapter,
       store: params.session.boardStore,
       now: () => callbacksRef.current.now(),
-      onUnauthorized: () => {
-        callbacksRef.current.onUnauthorized();
-      },
-      onVersionMismatch: () => {
-        callbacksRef.current.onVersionMismatch();
-      },
+      onUnauthorized: () => { callbacksRef.current.onUnauthorized(); },
+      onVersionMismatch: () => { callbacksRef.current.onVersionMismatch(); },
     });
     return () => {
       streamHandle.stop();
@@ -196,9 +207,7 @@ export function useClockTickEffect(params: {
   });
 
   useEffect(() => {
-    if (!params.active) {
-      return;
-    }
+    if (!params.active) return;
     const timer = globalThis.setInterval(() => {
       clockRef.current.onTick(clockRef.current.now());
     }, params.tickIntervalMs);
@@ -230,25 +239,18 @@ export function useOfflineClockEffect(params: {
 
   useEffect(() => {
     const sinceMs = params.disconnectedSinceMs;
-    if (sinceMs === null) {
-      return;
-    }
+    if (sinceMs === null) return;
     let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
     const syncAndSchedule = (): void => {
       const currentNow = callbacksRef.current.now();
       callbacksRef.current.onTick(currentNow);
       const snap = callbacksRef.current.boardStore.getSnapshot();
       if (snap.connectionState === "reconnecting" || snap.connectionState === "offline") {
-        callbacksRef.current.boardStore.setConnectionState(
-          resolveDisconnectedState(sinceMs, currentNow),
-          currentNow,
-        );
+        callbacksRef.current.boardStore.setConnectionState(resolveDisconnectedState(sinceMs, currentNow), currentNow);
       }
       const elapsedMs = Math.max(0, currentNow - sinceMs);
       const msUntilNextMinute = MS_PER_MINUTE - (elapsedMs % MS_PER_MINUTE);
-      if (timer !== null) {
-        globalThis.clearTimeout(timer);
-      }
+      if (timer !== null) globalThis.clearTimeout(timer);
       timer = globalThis.setTimeout(syncAndSchedule, msUntilNextMinute);
     };
     syncAndSchedule();
@@ -257,9 +259,7 @@ export function useOfflineClockEffect(params: {
       window.addEventListener("online", syncAndSchedule);
     }
     return () => {
-      if (timer !== null) {
-        globalThis.clearTimeout(timer);
-      }
+      if (timer !== null) globalThis.clearTimeout(timer);
       if (typeof window !== "undefined") {
         window.removeEventListener("offline", syncAndSchedule);
         window.removeEventListener("online", syncAndSchedule);
