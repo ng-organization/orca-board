@@ -114,6 +114,7 @@ function useRenameDialogController(
   const [saving, setSaving] = useState<boolean>(false);
   const submittingRef = useRef<boolean>(false);
   const canRename = agent !== null && onRenameAgent !== undefined;
+  if (!canRename && open && !saving) setOpen(false);
 
   const finishSubmit = (): void => {
     submittingRef.current = false;

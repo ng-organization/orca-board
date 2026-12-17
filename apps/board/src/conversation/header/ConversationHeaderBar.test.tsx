@@ -3,7 +3,7 @@ import { AgentSummarySchema, type AgentSummary, type TerminalId } from "@orca-bo
 import type { Locale } from "@orca-board/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
+import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { MobileDrawerContext } from "../../agents/shell/MobileDrawerContext.tsx";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
@@ -11,26 +11,15 @@ import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
 
 function makeAgent(overrides: Readonly<Record<string, unknown>> = {}): AgentSummary {
   return AgentSummarySchema.parse({
-    id: "m1:t1",
-    terminalId: "m1:t1",
-    machineCode: "m1",
-    machineLabel: null,
-    projectId: "repo:1111111111111111",
-    name: "claude-liaison",
-    parentTerminalId: null,
-    roleLabel: null,
-    groupLabel: null,
-    provider: "claude_code",
-    status: "working",
-    waitingKind: null,
-    statusSince: "2026-12-07T10:05:00.000Z",
-    activity: null,
-    turnSeq: 1,
+    id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+    projectId: "repo:1111111111111111", name: "claude-liaison", parentTerminalId: null,
+    roleLabel: null, groupLabel: null, provider: "claude_code", status: "working",
+    waitingKind: null, statusSince: "2026-12-07T10:05:00.000Z", activity: null, turnSeq: 1,
     ...overrides,
   });
 }
 
-function renderHeader(params: {
+interface RenderHeaderParams {
   readonly locale?: Locale;
   readonly agent: AgentSummary | null;
   readonly isDisconnected?: boolean;
@@ -40,43 +29,47 @@ function renderHeader(params: {
   readonly onToggleTerminalMode?: () => void;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
-}) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const apiBundle = createBoardApiClient({
-    baseUrl: "http://127.0.0.1:47130",
-    getToken: () => "tok-test",
-    fetch: () => Promise.resolve(new Response("{}", { status: 200 })),
-  });
-  const drawerCtx =
-    params.withMobileDrawer === true
-      ? { hasOtherWaitingAgent: true, isDisconnected: params.isDisconnected === true, onOpenDrawer: () => undefined }
-      : null;
-
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MobileDrawerContext value={drawerCtx}>
-        <ConversationHeaderBar
-          locale={params.locale ?? "zh-CN"}
-          apiBundle={apiBundle}
-          agent={params.agent}
-          isDisconnected={params.isDisconnected === true}
-          sessionSwitchBus={new EventTarget()}
-          manualTerminalMode={params.manualTerminalMode === true}
-          onToggleSessions={params.onToggleSessions ?? (() => undefined)}
-          onToggleTerminalMode={params.onToggleTerminalMode ?? (() => undefined)}
-          {...(params.onTogglePin !== undefined ? { onTogglePin: params.onTogglePin } : {})}
-          {...(params.onRenameAgent !== undefined ? { onRenameAgent: params.onRenameAgent } : {})}
-          onUnauthorized={() => undefined}
-          onVersionMismatch={() => undefined}
-        />
-      </MobileDrawerContext>
-    </QueryClientProvider>,
-  );
 }
 
-afterEach(() => {
-  cleanup();
-});
+function renderHeader(initialParams: RenderHeaderParams) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130", getToken: () => "tok-test",
+    fetch: () => Promise.resolve(new Response("{}", { status: 200 })),
+  });
+  const sessionSwitchBus = new EventTarget();
+  const buildTree = (params: RenderHeaderParams) => {
+    const drawerCtx = params.withMobileDrawer === true
+      ? { hasOtherWaitingAgent: true, isDisconnected: params.isDisconnected === true, onOpenDrawer: () => undefined }
+      : null;
+    return (
+      <QueryClientProvider client={queryClient}>
+        <MobileDrawerContext value={drawerCtx}>
+          <ConversationHeaderBar
+            locale={params.locale ?? "zh-CN"} apiBundle={apiBundle} agent={params.agent}
+            isDisconnected={params.isDisconnected === true} sessionSwitchBus={sessionSwitchBus}
+            manualTerminalMode={params.manualTerminalMode === true}
+            onToggleSessions={params.onToggleSessions ?? (() => undefined)}
+            onToggleTerminalMode={params.onToggleTerminalMode ?? (() => undefined)}
+            {...(params.onTogglePin !== undefined ? { onTogglePin: params.onTogglePin } : {})}
+            {...(params.onRenameAgent !== undefined ? { onRenameAgent: params.onRenameAgent } : {})}
+            onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
+          />
+        </MobileDrawerContext>
+      </QueryClientProvider>
+    );
+  };
+  const view = render(buildTree(initialParams));
+  return { ...view, rerenderHeader: (next: RenderHeaderParams): void => { view.rerender(buildTree(next)); } };
+}
+
+async function openRenameFromMenu(user: UserEvent): Promise<HTMLInputElement> {
+  await user.click(screen.getByTestId("conversation-menu-trigger"));
+  await user.click(await screen.findByTestId("conversation-menu-rename"));
+  return screen.findByTestId<HTMLInputElement>("conversation-rename-input");
+}
+
+afterEach(cleanup);
 
 it("renders three-part subtitle with localized role and omits role separator when role is absent", () => {
   const withRole = makeAgent({ roleLabel: "liaison", status: "working" });
@@ -127,19 +120,36 @@ it("collapses all three waiting sub-states to visible single word while keeping 
   replyRender.unmount();
 });
 
+it("falls back to neutral muted status text and dot styles when disconnected", () => {
+  const { rerenderHeader } = renderHeader({
+    locale: "zh-CN",
+    agent: makeAgent({ status: "waiting", waitingKind: "approval" }),
+    isDisconnected: true,
+    withMobileDrawer: true,
+  });
+
+  const waitingGroup = screen.getByRole("group", { name: "等你 · 要批准" });
+  expect(waitingGroup.classList.contains("text-text-muted")).toBe(true);
+  expect(waitingGroup.classList.contains("text-status-waiting-fg")).toBe(false);
+  expect(waitingGroup.querySelector("svg")?.classList.contains("text-text-muted")).toBe(true);
+  expect(waitingGroup.querySelector("svg")?.classList.contains("text-status-waiting-fg")).toBe(false);
+  expect(screen.getByTestId("mobile-drawer-waiting-dot").classList.contains("bg-text-muted")).toBe(true);
+
+  rerenderHeader({ locale: "zh-CN", agent: makeAgent({ status: "error", waitingKind: null }), isDisconnected: true });
+  const errorGroup = screen.getByRole("group", { name: "出错" });
+  expect(errorGroup.classList.contains("text-text-muted")).toBe(true);
+  expect(errorGroup.classList.contains("text-status-error-fg")).toBe(false);
+  expect(errorGroup.querySelector("svg")?.classList.contains("text-text-muted")).toBe(true);
+  expect(errorGroup.querySelector("svg")?.classList.contains("text-status-error-fg")).toBe(false);
+});
+
 it("triggers terminal, sessions, and pin/unpin actions from the overflow menu", async () => {
   const user = userEvent.setup();
   const onToggleTerminalMode = vi.fn();
   const onToggleSessions = vi.fn();
   const onTogglePin = vi.fn();
 
-  const { unmount } = renderHeader({
-    agent: makeAgent(),
-    onToggleTerminalMode,
-    onToggleSessions,
-    onTogglePin,
-  });
-
+  const { unmount } = renderHeader({ agent: makeAgent(), onToggleTerminalMode, onToggleSessions, onTogglePin });
   const trigger = screen.getByTestId("conversation-menu-trigger");
   expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
   await user.click(trigger);
@@ -151,23 +161,56 @@ it("triggers terminal, sessions, and pin/unpin actions from the overflow menu", 
   unmount();
 
   renderHeader({
-    locale: "en",
-    agent: makeAgent({ pinnedAt: "2026-12-07T10:06:00.000Z" }),
-    manualTerminalMode: true,
-    onToggleTerminalMode,
-    onToggleSessions,
-    onTogglePin,
+    locale: "en", agent: makeAgent({ pinnedAt: "2026-12-07T10:06:00.000Z" }),
+    manualTerminalMode: true, onToggleTerminalMode, onToggleSessions, onTogglePin,
   });
   await user.click(screen.getByTestId("conversation-menu-trigger"));
   const pinnedItems = await screen.findAllByRole("menuitem");
   expect(pinnedItems.map((el) => el.textContent)).toEqual([
-    "Back to conversation",
-    "Previous conversations",
-    "Unpin",
-    "Rename",
+    "Back to conversation", "Previous conversations", "Unpin", "Rename",
   ]);
   await user.click(screen.getByTestId("conversation-menu-terminal"));
   expect(onToggleTerminalMode).toHaveBeenCalledTimes(1);
+});
+
+it("renders fallback title, hides subtitle, and disables agent-only menu items when agent is null", async () => {
+  const user = userEvent.setup();
+  const onToggleTerminalMode = vi.fn();
+  const onToggleSessions = vi.fn();
+  const onTogglePin = vi.fn();
+  const onRenameAgent = vi.fn<(agent: AgentSummary, name: string) => Promise<void>>(() => Promise.resolve());
+
+  renderHeader({
+    locale: "zh-CN", agent: null, manualTerminalMode: true,
+    onToggleTerminalMode, onToggleSessions, onTogglePin, onRenameAgent,
+  });
+
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("已退出的对话");
+  expect(screen.queryByTestId("conversation-header-meta")).toBeNull();
+
+  await user.click(screen.getByTestId("conversation-menu-trigger"));
+  const items = await screen.findAllByRole("menuitem");
+  expect(items.map((el) => el.textContent)).toEqual(["终端画面", "之前的对话", "钉住", "改名"]);
+
+  const terminalItem = screen.getByTestId("conversation-menu-terminal");
+  const pinItem = screen.getByTestId("conversation-menu-pin");
+  const renameItem = screen.getByTestId("conversation-menu-rename");
+  const sessionsItem = screen.getByTestId("conversation-menu-sessions");
+
+  expect(terminalItem.getAttribute("aria-disabled")).toBe("true");
+  expect(pinItem.getAttribute("aria-disabled")).toBe("true");
+  expect(renameItem.getAttribute("aria-disabled")).toBe("true");
+  expect(sessionsItem.getAttribute("aria-disabled")).not.toBe("true");
+
+  await user.click(terminalItem);
+  await user.click(pinItem);
+  await user.click(renameItem);
+  expect(onToggleTerminalMode).not.toHaveBeenCalled();
+  expect(onTogglePin).not.toHaveBeenCalled();
+  expect(onRenameAgent).not.toHaveBeenCalled();
+
+  await user.click(sessionsItem);
+  expect(onToggleSessions).toHaveBeenCalledTimes(1);
 });
 
 it("opens rename dialog from menu, guards IME composition, saves custom name, and restores default when empty", async () => {
@@ -175,25 +218,89 @@ it("opens rename dialog from menu, guards IME composition, saves custom name, an
   const onRenameAgent = vi.fn<(agent: AgentSummary, name: string) => Promise<void>>(() => Promise.resolve());
   const agent = makeAgent({ customName: "旧名字" });
 
-  renderHeader({
-    agent,
-    onRenameAgent,
-  });
-
-  await user.click(screen.getByTestId("conversation-menu-trigger"));
-  await user.click(await screen.findByTestId("conversation-menu-rename"));
-
-  const input = await screen.findByTestId("conversation-rename-input");
-  expect(input instanceof HTMLInputElement && input.value).toBe("旧名字");
+  renderHeader({ agent, onRenameAgent });
+  const input = await openRenameFromMenu(user);
+  expect(input.value).toBe("旧名字");
 
   fireEvent.keyDown(input, { key: "Enter", isComposing: true });
   expect(onRenameAgent).not.toHaveBeenCalled();
 
   await user.click(screen.getByTestId("conversation-rename-clear"));
-  expect(input instanceof HTMLInputElement && input.value).toBe("");
+  expect(input.value).toBe("");
   await user.click(screen.getByTestId("conversation-rename-save"));
 
   await waitFor(() => {
     expect(onRenameAgent).toHaveBeenCalledWith(agent, "");
   });
+});
+
+it("auto-closes open rename dialog when agent exits, including after an in-flight save finishes", async () => {
+  const user = userEvent.setup();
+  const pendingRejects: ((reason?: unknown) => void)[] = [];
+  const onRenameAgent = vi.fn<(agent: AgentSummary, name: string) => Promise<void>>(
+    () => new Promise<void>((...[, reject]) => { pendingRejects.push(reject); }),
+  );
+  const agent = makeAgent({ customName: "在跑的名字" });
+  const { rerenderHeader } = renderHeader({ agent, onRenameAgent });
+
+  await openRenameFromMenu(user);
+  expect(screen.getByTestId("conversation-rename-dialog")).toBeTruthy();
+
+  rerenderHeader({ agent: null, onRenameAgent });
+  await waitFor(() => {
+    expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull();
+  });
+
+  rerenderHeader({ agent, onRenameAgent });
+  await openRenameFromMenu(user);
+  await user.click(screen.getByTestId("conversation-rename-save"));
+  expect(screen.getByTestId<HTMLButtonElement>("conversation-rename-save").disabled).toBe(true);
+
+  rerenderHeader({ agent: null, onRenameAgent });
+  pendingRejects[0]?.(new Error("agent exited during rename"));
+  await waitFor(() => {
+    expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull();
+  });
+});
+
+it("releases saving lock without unhandled rejection when onRenameAgent rejects and allows retry", async () => {
+  const user = userEvent.setup();
+  const unhandled: unknown[] = [];
+  const handleUnhandled = (event: PromiseRejectionEvent): void => { unhandled.push(event.reason); };
+  window.addEventListener("unhandledrejection", handleUnhandled);
+
+  try {
+    let rejectFirst: ((reason?: unknown) => void) | undefined;
+    let callCount = 0;
+    const onRenameAgent = vi.fn<(agent: AgentSummary, name: string) => Promise<void>>(() => {
+      callCount += 1;
+      return callCount === 1
+        ? new Promise<void>((...[, reject]) => { rejectFirst = reject; })
+        : Promise.resolve();
+    });
+    renderHeader({ agent: makeAgent({ customName: "初版" }), onRenameAgent });
+
+    const input = await openRenameFromMenu(user);
+    const saveButton = screen.getByTestId<HTMLButtonElement>("conversation-rename-save");
+    const cancelButton = screen.getByTestId<HTMLButtonElement>("conversation-rename-cancel");
+
+    fireEvent.change(input, { target: { value: "重试新名" } });
+    await user.click(saveButton);
+    expect(saveButton.disabled).toBe(true);
+    expect(cancelButton.disabled).toBe(true);
+    expect(input.readOnly).toBe(true);
+
+    rejectFirst?.(new Error("network failure"));
+    await waitFor(() => { expect(saveButton.disabled).toBe(false); });
+    expect(cancelButton.disabled).toBe(false);
+    expect(input.readOnly).toBe(false);
+    expect(input.value).toBe("重试新名");
+
+    await user.click(saveButton);
+    await waitFor(() => { expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull(); });
+    expect(onRenameAgent).toHaveBeenCalledTimes(2);
+    expect(unhandled).toEqual([]);
+  } finally {
+    window.removeEventListener("unhandledrejection", handleUnhandled);
+  }
 });
