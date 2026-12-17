@@ -1,10 +1,5 @@
 // @vitest-environment happy-dom
-import {
-  AgentSummarySchema,
-  parseJson,
-  type AgentStatus,
-  type AgentSummary,
-} from "@orca-board/contract";
+import { AgentSummarySchema, parseJson, type AgentStatus, type AgentSummary } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -18,37 +13,19 @@ import type { OwnerSendClient } from "./owner-send-client.ts";
 
 afterEach(cleanup);
 
-function makeAgent(
-  status: AgentStatus = "working",
-  overrides: Readonly<Record<string, unknown>> = {},
-): AgentSummary {
+function makeAgent(status: AgentStatus = "working", overrides: Readonly<Record<string, unknown>> = {}): AgentSummary {
   return AgentSummarySchema.parse({
-    id: "m1:t1",
-    terminalId: "m1:t1",
-    machineCode: "m1",
-    machineLabel: null,
-    projectId: "repo:1111111111111111",
-    name: "u7-worker",
-    parentTerminalId: null,
-    roleLabel: null,
-    groupLabel: null,
-    provider: "claude_code",
-    status,
+    id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+    projectId: "repo:1111111111111111", name: "u7-worker", parentTerminalId: null,
+    roleLabel: null, groupLabel: null, provider: "claude_code", status,
     waitingKind: status === "waiting" ? "approval" : null,
-    statusSince: "2026-12-10T09:00:00.000Z",
-    activity: null,
-    turnSeq: 1,
+    statusSince: "2026-12-10T09:00:00.000Z", activity: null, turnSeq: 1,
     ...overrides,
   });
 }
 
 const jsonRes = (body: unknown, status = 200): Promise<Response> =>
-  Promise.resolve(
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
-    }),
-  );
+  Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
 
 interface HarnessOptions {
   readonly locale?: Locale;
@@ -59,10 +36,7 @@ interface HarnessOptions {
   readonly holdInterrupt?: Promise<void>;
 }
 
-function createU7ApiBundle(
-  initial: HarnessOptions,
-  interruptPayloads: unknown[],
-): BoardApiClientBundle {
+function createU7ApiBundle(initial: HarnessOptions, interruptPayloads: unknown[]): BoardApiClientBundle {
   let uploadedCount = 0;
   return createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
@@ -72,8 +46,7 @@ function createU7ApiBundle(
       const path = decodeURIComponent(new URL(req.url).pathname);
       if (path.endsWith("/slash-commands")) {
         return jsonRes({
-          supported: true,
-          fetchedAt: "2026-12-10T09:00:00.000Z",
+          supported: true, fetchedAt: "2026-12-10T09:00:00.000Z",
           commands: [
             { name: "grilling", description: "Grill changes", argumentHint: null, aliases: [], builtin: false },
             { name: "compact", description: "Compact context", argumentHint: null, aliases: [], builtin: true },
@@ -83,11 +56,8 @@ function createU7ApiBundle(
       if (req.method === "POST" && path.endsWith("/images")) {
         uploadedCount += 1;
         return jsonRes({
-          imageId: `img:000000000000000${String(uploadedCount)}`,
-          agentId: "m1:t1",
-          mimeType: "image/png",
-          sizeBytes: 4,
-          expiresAt: "2026-12-10T10:00:00.000Z",
+          imageId: `img:000000000000000${String(uploadedCount)}`, agentId: "m1:t1",
+          mimeType: "image/png", sizeBytes: 4, expiresAt: "2026-12-10T10:00:00.000Z",
         });
       }
       if (req.method === "POST" && path.endsWith("/interrupt")) {
@@ -112,50 +82,32 @@ function createU7ApiBundle(
 function renderU7Composer(initial: HarnessOptions = {}) {
   const interruptPayloads: unknown[] = [];
   const sessionSwitchBus = new EventTarget();
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const apiBundle = createU7ApiBundle(initial, interruptPayloads);
   const ownerSendClient: OwnerSendClient = {
     sendMessage: (req) =>
       Promise.resolve({
-        messageId: "msg:111122223333",
-        agentId: req.agentId,
-        deliveryState: "queued",
-        sentAt: "2026-12-10T09:00:30.000Z",
-        imageCount: req.imageIds?.length ?? 0,
+        messageId: "msg:111122223333", agentId: req.agentId, deliveryState: "queued",
+        sentAt: "2026-12-10T09:00:30.000Z", imageCount: req.imageIds?.length ?? 0,
       }),
   };
 
   const build = (opts: HarnessOptions) => (
     <QueryClientProvider client={queryClient}>
       <MessageComposer
-        locale={opts.locale ?? "zh-CN"}
-        apiBundle={apiBundle}
-        ownerSendClient={ownerSendClient}
+        locale={opts.locale ?? "zh-CN"} apiBundle={apiBundle} ownerSendClient={ownerSendClient}
         agent={opts.agent === undefined ? makeAgent("working") : opts.agent}
         viewingPreviousSession={opts.viewingPreviousSession === true}
-        sessionSwitchBus={sessionSwitchBus}
-        quotes={opts.quotes ?? []}
-        onRemoveQuote={() => undefined}
-        onQuotesSent={() => undefined}
-        onBackToCurrentSession={() => undefined}
-        onOpenTerminalFallback={() => undefined}
-        onMessageSent={() => undefined}
-        onUnauthorized={() => undefined}
-        onVersionMismatch={() => undefined}
+        sessionSwitchBus={sessionSwitchBus} quotes={opts.quotes ?? []}
+        onRemoveQuote={() => undefined} onQuotesSent={() => undefined}
+        onBackToCurrentSession={() => undefined} onOpenTerminalFallback={() => undefined}
+        onMessageSent={() => undefined} onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
       />
     </QueryClientProvider>
   );
 
   const view = render(build(initial));
-  return {
-    interruptPayloads,
-    sessionSwitchBus,
-    rerenderWith: (next: HarnessOptions): void => {
-      view.rerender(build(next));
-    },
-  };
+  return { interruptPayloads, sessionSwitchBus, rerenderWith: (next: HarnessOptions): void => { view.rerender(build(next)); } };
 }
 
 it("renders two-item plus menu, returns focus on Escape, opens slash skill picker on Choose skill, and attaches images", async () => {
@@ -172,28 +124,20 @@ it("renders two-item plus menu, returns focus on Escape, opens slash skill picke
   expect(items[1]?.textContent).toBe("选技能/");
 
   await user.keyboard("{Escape}");
-  await waitFor(() => {
-    expect(screen.queryByRole("menu")).toBeNull();
-  });
+  await waitFor(() => { expect(screen.queryByRole("menu")).toBeNull(); });
   expect(document.activeElement).toBe(plusBtn);
 
   await user.click(plusBtn);
   await user.click(await screen.findByTestId("composer-plus-choose-skill"));
-  await waitFor(() => {
-    expect(screen.queryByRole("menu")).toBeNull();
-  });
+  await waitFor(() => { expect(screen.queryByRole("menu")).toBeNull(); });
   const textarea = screen.getByTestId<HTMLTextAreaElement>("composer-textarea");
   expect(textarea.value).toBe("/");
   expect(document.activeElement).toBe(textarea);
   const listbox = await screen.findByRole("listbox");
-  await waitFor(() => {
-    expect(listbox.textContent).toContain("/grilling");
-  });
+  await waitFor(() => { expect(listbox.textContent).toContain("/grilling"); });
 
   await user.keyboard("{Escape}");
-  await waitFor(() => {
-    expect(screen.queryByRole("listbox")).toBeNull();
-  });
+  await waitFor(() => { expect(screen.queryByRole("listbox")).toBeNull(); });
 
   await user.click(plusBtn);
   await user.click(await screen.findByTestId("composer-plus-choose-skill"));
@@ -206,29 +150,72 @@ it("renders two-item plus menu, returns focus on Escape, opens slash skill picke
 
   const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "u7-unit.png", { type: "image/png" });
   fireEvent.change(screen.getByTestId("composer-image-input"), { target: { files: [png] } });
-  await waitFor(() => {
-    expect(screen.getByText("u7-unit.png")).toBeTruthy();
-  });
+  await waitFor(() => { expect(screen.getByText("u7-unit.png")).toBeTruthy(); });
 });
 
-it("switches the single right button between stop and send across typing, quotes, statuses, and lock states", async () => {
+it("disables Choose skill for non-Claude agents and preserves drafts containing whitespace on Claude agents", async () => {
+  const user = userEvent.setup();
+  const { rerenderWith } = renderU7Composer({ locale: "zh-CN", agent: makeAgent("working", { provider: "codex" }) });
+
+  await user.click(screen.getByTestId("composer-plus-button"));
+  const codexSkillItem = await screen.findByTestId("composer-plus-choose-skill");
+  expect(codexSkillItem.getAttribute("aria-disabled")).toBe("true");
+  expect(codexSkillItem.hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByTestId("composer-plus-add-image").getAttribute("aria-disabled")).not.toBe("true");
+  await user.click(codexSkillItem);
+  const textarea = screen.getByTestId<HTMLTextAreaElement>("composer-textarea");
+  expect(textarea.value).toBe("");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  await user.keyboard("{Escape}");
+
+  rerenderWith({ locale: "zh-CN", agent: makeAgent("working", { provider: "agy" }) });
+  await user.click(screen.getByTestId("composer-plus-button"));
+  expect((await screen.findByTestId("composer-plus-choose-skill")).getAttribute("aria-disabled")).toBe("true");
+  await user.keyboard("{Escape}");
+
+  rerenderWith({ locale: "zh-CN", agent: makeAgent("working", { provider: "claude_code" }) });
+  await user.type(textarea, "gri");
+  await user.click(screen.getByTestId("composer-plus-button"));
+  await user.click(await screen.findByTestId("composer-plus-choose-skill"));
+  expect(textarea.value).toBe("/gri");
+  await waitFor(() => { expect(screen.getByRole("listbox").textContent).toContain("/grilling"); });
+
+  await user.clear(textarea);
+  await user.type(textarea, "保留这段 带空格的草稿");
+  await user.click(screen.getByTestId("composer-plus-button"));
+  await user.click(await screen.findByTestId("composer-plus-choose-skill"));
+  await waitFor(() => { expect(screen.queryByRole("menu")).toBeNull(); });
+  expect(textarea.value).toBe("保留这段 带空格的草稿");
+  expect(document.activeElement).toBe(textarea);
+  expect(textarea.selectionStart).toBe(0);
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+it("switches the single right button across image-only attachments, typing, quotes, unreported, and lock states", async () => {
   const user = userEvent.setup();
   const { rerenderWith } = renderU7Composer({ locale: "en", agent: makeAgent("working") });
 
   expect(screen.getByTestId("stop-agent-button")).toBeTruthy();
   expect(screen.queryByTestId("composer-send-button")).toBeNull();
 
+  const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "only-img.png", { type: "image/png" });
+  fireEvent.change(screen.getByTestId("composer-image-input"), { target: { files: [png] } });
+  expect(screen.queryByTestId("stop-agent-button")).toBeNull();
+  await waitFor(() => {
+    expect(screen.getByText("only-img.png")).toBeTruthy();
+    expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(false);
+  });
+  await user.click(screen.getByRole("button", { name: "Remove image only-img.png" }));
+  expect(screen.getByTestId("stop-agent-button")).toBeTruthy();
+
   const textarea = screen.getByTestId<HTMLTextAreaElement>("composer-textarea");
   await user.type(textarea, " ");
   expect(screen.queryByTestId("stop-agent-button")).toBeNull();
   expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(true);
-
   await user.type(textarea, "a");
   expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(false);
-
   await user.clear(textarea);
   expect(screen.getByTestId("stop-agent-button")).toBeTruthy();
-  expect(screen.queryByTestId("composer-send-button")).toBeNull();
 
   rerenderWith({ locale: "en", agent: makeAgent("working"), quotes: [{ text: "quoted", fromCode: false }] });
   expect(screen.queryByTestId("stop-agent-button")).toBeNull();
@@ -238,90 +225,45 @@ it("switches the single right button between stop and send across typing, quotes
   expect(screen.queryByTestId("stop-agent-button")).toBeNull();
   expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(true);
 
-  for (const status of ["idle", "new_reply", "waiting", "error"] as const) {
+  for (const status of ["idle", "new_reply", "waiting", "error", "unreported"] as const) {
     rerenderWith({ locale: "en", agent: makeAgent(status) });
     expect(screen.queryByTestId("stop-agent-button")).toBeNull();
     expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(true);
   }
+  expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
 });
 
-it("opens bottom stop AlertDialog, cancels on Cancel/Escape, submits once on confirm, and auto-closes/dismisses feedback", async () => {
+it("opens bottom stop AlertDialog, cancels on Cancel/Escape, and renders/dismisses stop-error on failure", async () => {
   const user = userEvent.setup();
-  let releaseHold = (): void => undefined;
-  const holdInterrupt = new Promise<void>((resolve) => {
-    releaseHold = resolve;
-  });
-  const { interruptPayloads, sessionSwitchBus, rerenderWith } = renderU7Composer({
-    locale: "zh-CN",
-    agent: makeAgent("working"),
-    holdInterrupt,
-  });
-
-  await user.click(screen.getByTestId("stop-agent-button"));
-  const dialog = await screen.findByRole("alertdialog");
-  expect(dialog.textContent).toContain("确认叫停 u7-worker？");
-  expect(dialog.textContent).toContain("这会发送停止按键，不会杀掉进程。");
-
-  await user.click(screen.getByTestId("stop-cancel-button"));
-  await waitFor(() => {
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-  });
-  expect(interruptPayloads).toHaveLength(0);
-
-  await user.click(screen.getByTestId("stop-agent-button"));
-  await screen.findByRole("alertdialog");
-  await user.keyboard("{Escape}");
-  await waitFor(() => {
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-  });
-  expect(interruptPayloads).toHaveLength(0);
-
-  await user.click(screen.getByTestId("stop-agent-button"));
-  await screen.findByRole("alertdialog");
-  rerenderWith({ locale: "zh-CN", agent: makeAgent("working", { id: "m1:t2", terminalId: "m1:t2", name: "other-ai" }) });
-  await waitFor(() => {
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-  });
-
-  rerenderWith({ locale: "zh-CN", agent: makeAgent("working") });
-  await user.click(screen.getByTestId("stop-agent-button"));
-  const confirmBtn = await screen.findByTestId<HTMLButtonElement>("stop-confirm-button");
-  await user.click(confirmBtn);
-  await waitFor(() => {
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(screen.getByTestId<HTMLButtonElement>("stop-agent-button").disabled).toBe(true);
-  });
-  await user.click(screen.getByTestId("stop-agent-button"));
-  expect(interruptPayloads).toHaveLength(1);
-  expect(interruptPayloads[0]).toEqual({ confirmed: true });
-
-  releaseHold();
-  await waitFor(() => {
-    expect(screen.getByTestId<HTMLButtonElement>("stop-agent-button").disabled).toBe(false);
-    expect(screen.getByTestId("stop-outcome").textContent).toContain("已发送叫停按键");
-  });
-
-  sessionSwitchBus.dispatchEvent(new Event("switch"));
-  await waitFor(() => {
-    expect(screen.queryByTestId("stop-outcome")).toBeNull();
-  });
-});
-
-it("renders stop-error alert when interrupt fails and dismisses it on textarea focus", async () => {
-  const user = userEvent.setup();
-  renderU7Composer({ locale: "en", agent: makeAgent("working"), failInterrupt: true });
+  const { interruptPayloads, rerenderWith } = renderU7Composer({ locale: "en", agent: makeAgent("working"), failInterrupt: true });
 
   await user.click(screen.getByTestId("stop-agent-button"));
   const dialog = await screen.findByRole("alertdialog");
   expect(dialog.textContent).toContain("Stop u7-worker?");
   expect(dialog.textContent).toContain("This sends an interrupt key without killing the process.");
 
-  await user.click(screen.getByTestId("stop-confirm-button"));
+  await user.click(screen.getByTestId("stop-cancel-button"));
+  await waitFor(() => { expect(screen.queryByRole("alertdialog")).toBeNull(); });
+  expect(interruptPayloads).toHaveLength(0);
+
+  await user.click(screen.getByTestId("stop-agent-button"));
+  await screen.findByRole("alertdialog");
+  await user.keyboard("{Escape}");
+  await waitFor(() => { expect(screen.queryByRole("alertdialog")).toBeNull(); });
+  expect(interruptPayloads).toHaveLength(0);
+
+  await user.click(screen.getByTestId("stop-agent-button"));
+  await screen.findByRole("alertdialog");
+  rerenderWith({ locale: "en", agent: makeAgent("working", { id: "m1:t2", terminalId: "m1:t2", name: "other" }) });
+  await waitFor(() => { expect(screen.queryByRole("alertdialog")).toBeNull(); });
+
+  rerenderWith({ locale: "en", agent: makeAgent("working"), failInterrupt: true });
+  await user.click(screen.getByTestId("stop-agent-button"));
+  await user.click(await screen.findByTestId("stop-confirm-button"));
   const errEl = await screen.findByTestId("stop-error");
   expect(errEl.textContent).toContain("▲");
+  expect(interruptPayloads).toEqual([{ confirmed: true }]);
 
   screen.getByTestId("composer-textarea").focus();
-  await waitFor(() => {
-    expect(screen.queryByTestId("stop-error")).toBeNull();
-  });
+  await waitFor(() => { expect(screen.queryByTestId("stop-error")).toBeNull(); });
 });

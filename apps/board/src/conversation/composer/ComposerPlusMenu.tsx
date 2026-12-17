@@ -9,6 +9,7 @@ import { mergeClassNames } from "../../shared/shell/class-names.ts";
 interface ComposerPlusMenuProps {
   readonly locale: Locale;
   readonly disabled: boolean;
+  readonly canChooseSkill: boolean;
   readonly onAddFiles: (files: readonly File[]) => void;
   readonly onChooseSkill: () => void;
 }
@@ -57,11 +58,12 @@ function SkillMenuIcon(): ReactElement {
 
 function ComposerPlusMenuPortal(props: {
   readonly locale: Locale;
+  readonly canChooseSkill: boolean;
   readonly onPickImage: () => void;
   readonly onPickSkill: () => void;
   readonly resolveFinalFocus: () => boolean;
 }): ReactElement {
-  const { locale, onPickImage, onPickSkill, resolveFinalFocus } = props;
+  const { locale, canChooseSkill, onPickImage, onPickSkill, resolveFinalFocus } = props;
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
@@ -91,6 +93,7 @@ function ComposerPlusMenuPortal(props: {
           <MenuPrimitive.Item
             data-slot="dropdown-menu-item"
             data-testid="composer-plus-choose-skill"
+            disabled={!canChooseSkill}
             onClick={onPickSkill}
             className={PLUS_ITEM_CLASS}
           >
@@ -109,7 +112,7 @@ function ComposerPlusMenuPortal(props: {
 }
 
 export function ComposerPlusMenu(props: ComposerPlusMenuProps): ReactElement {
-  const { locale, disabled, onAddFiles, onChooseSkill } = props;
+  const { locale, disabled, canChooseSkill, onAddFiles, onChooseSkill } = props;
   const [open, setOpen] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const skipReturnFocusRef = useRef<boolean>(false);
@@ -139,8 +142,13 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): ReactElement {
         </MenuPrimitive.Trigger>
         <ComposerPlusMenuPortal
           locale={locale}
+          canChooseSkill={canChooseSkill}
           onPickImage={() => { fileInputRef.current?.click(); }}
-          onPickSkill={() => { skipReturnFocusRef.current = true; onChooseSkill(); }}
+          onPickSkill={() => {
+            if (!canChooseSkill) return;
+            skipReturnFocusRef.current = true;
+            onChooseSkill();
+          }}
           resolveFinalFocus={() => { const skip = skipReturnFocusRef.current; skipReturnFocusRef.current = false; return !skip; }}
         />
       </MenuPrimitive.Root>

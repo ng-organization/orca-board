@@ -110,23 +110,9 @@ body {
   background: var(--color-danger-bg);
 }
 
-.danger-solid-button {
-  appearance: none;
-  border: 1px solid var(--color-danger-solid);
-  background: var(--color-danger-solid);
-  color: var(--color-text-on-accent);
-  border-radius: var(--radius-md);
-  padding: var(--space-xs) var(--space-lg);
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
 .primary-button:disabled,
 .secondary-button:disabled,
-.danger-outline-button:disabled,
-.danger-solid-button:disabled {
+.danger-outline-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }

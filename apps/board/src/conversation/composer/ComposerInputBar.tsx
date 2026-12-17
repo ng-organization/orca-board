@@ -1,16 +1,8 @@
-import {
-  isAgentMachineReachable,
-  type AgentSummary,
-} from "@orca-board/contract";
+import { isAgentMachineReachable, type AgentSummary } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  type ClipboardEvent,
-  type KeyboardEvent,
-  type ReactElement,
-  type RefObject,
+  useEffect, useLayoutEffect, useRef,
+  type ClipboardEvent, type KeyboardEvent, type ReactElement, type RefObject,
 } from "react";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
@@ -74,17 +66,11 @@ function ComposerRightActionButton(props: {
 }): ReactElement {
   const { locale, showStop, sending, canSubmit, stop } = props;
   if (showStop) {
-    const stopLabel = stop.submitting
-      ? t(locale, "conversation.stop_stopping")
-      : t(locale, "conversation.stop_button");
+    const stopLabel = stop.submitting ? t(locale, "conversation.stop_stopping") : t(locale, "conversation.stop_button");
     return (
       <button
-        type="button"
-        data-testid="stop-agent-button"
-        aria-label={stopLabel}
-        title={stopLabel}
-        disabled={stop.submitting}
-        onClick={stop.openConfirm}
+        type="button" data-testid="stop-agent-button" aria-label={stopLabel} title={stopLabel}
+        disabled={stop.submitting} onClick={stop.openConfirm}
         className="inline-flex size-(--size-composer-btn) shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-text-primary p-0 text-text-on-accent transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <span className="sr-only">{stopLabel}</span>
@@ -93,15 +79,10 @@ function ComposerRightActionButton(props: {
     );
   }
 
-  const sendLabel = sending
-    ? t(locale, "conversation.composer_sending")
-    : t(locale, "conversation.composer_send");
+  const sendLabel = sending ? t(locale, "conversation.composer_sending") : t(locale, "conversation.composer_send");
   return (
     <button
-      type="submit"
-      data-testid="composer-send-button"
-      aria-label={sendLabel}
-      title={sendLabel}
+      type="submit" data-testid="composer-send-button" aria-label={sendLabel} title={sendLabel}
       className={mergeClassNames(
         "inline-flex size-(--size-composer-btn) shrink-0 items-center justify-center rounded-full border-0 p-0 transition-colors",
         sending
@@ -184,9 +165,7 @@ function ComposerTextareaField(props: ComposerTextareaFieldProps): ReactElement 
   const isDisabled = isLocked || ctrl.sending;
   useTextareaCursorAndComposition({ textareaRef, text: ctrl.text, isDisabled, isComposingRef, pendingCursorRef });
 
-  const syncSelection = (el: HTMLTextAreaElement): void => {
-    props.onSelectionChange(el.selectionStart, el.selectionEnd);
-  };
+  const syncSelection = (el: HTMLTextAreaElement): void => { props.onSelectionChange(el.selectionStart, el.selectionEnd); };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.nativeEvent.isComposing || isComposingRef.current || combobox.handleKeyDown(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
@@ -199,20 +178,12 @@ function ComposerTextareaField(props: ComposerTextareaFieldProps): ReactElement 
     <div className="relative flex min-w-0 flex-1">
       <div ref={widthProbeRef} className="pointer-events-none invisible absolute top-0 right-0 left-0 h-0" aria-hidden="true" />
       <textarea
-        ref={measureRef}
-        className={mergeClassNames(TEXTAREA_BASE_CLASS, "pointer-events-none invisible absolute top-0 left-0 -z-10 h-0 max-h-none min-h-0 flex-none overflow-y-hidden")}
-        rows={1}
-        readOnly
-        tabIndex={-1}
-        aria-hidden="true"
+        ref={measureRef} rows={1} readOnly tabIndex={-1} aria-hidden="true"
+        className={mergeClassNames(TEXTAREA_BASE_CLASS, "composer-textarea--measure pointer-events-none invisible absolute top-0 left-0 -z-10 h-0 max-h-none min-h-0 flex-none overflow-y-hidden")}
       />
       <textarea
-        ref={textareaRef}
+        ref={textareaRef} data-testid="composer-textarea" rows={1} value={ctrl.text} disabled={isDisabled}
         className={mergeClassNames(TEXTAREA_BASE_CLASS, "max-h-(--size-composer-max-height) min-h-(--size-composer-btn) flex-1 overflow-y-hidden placeholder:text-text-muted disabled:cursor-not-allowed disabled:text-text-muted")}
-        data-testid="composer-textarea"
-        rows={1}
-        value={ctrl.text}
-        disabled={isDisabled}
         placeholder={t(locale, "conversation.composer_placeholder", { name: agentName })}
         aria-label={t(locale, "conversation.composer_aria", { name: agentName })}
         {...buildComboboxAriaProps(combobox.isSupported && !isLocked, combobox)}
@@ -245,16 +216,10 @@ function focusTextareaAt(textareaRef: RefObject<HTMLTextAreaElement | null>, cur
 function shouldShowStopButton(props: ComposerInputBarProps): boolean {
   const { agent, isLocked, ctrl, quotes, stop } = props;
   if (agent === null) return false;
-  if (stop.submitting) return true;
-  return (
-    !isLocked &&
-    agent.status === "working" &&
-    isAgentMachineReachable(agent) &&
-    ctrl.text.length === 0 &&
-    ctrl.images.length === 0 &&
-    quotes.length === 0 &&
-    !ctrl.sending
-  );
+  const isIdleAndEmpty =
+    ctrl.text.length === 0 && ctrl.images.length === 0 && quotes.length === 0 && !ctrl.sending;
+  if (!isIdleAndEmpty) return false;
+  return stop.submitting || (!isLocked && agent.status === "working" && isAgentMachineReachable(agent));
 }
 
 export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
@@ -268,13 +233,19 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
   });
 
   const handleChooseSkill = (): void => {
-    pickers.slashPicker.reopen();
+    if (!pickers.slashPicker.isSupported) return;
     if (extractSlashQuery(ctrl.text) !== null) {
+      pickers.slashPicker.reopen();
       focusTextareaAt(textareaRef, ctrl.text.length);
       return;
     }
     const trimmed = ctrl.text.trim();
-    const nextText = trimmed.length === 0 || /\s/u.test(trimmed) ? "/" : `/${trimmed}`;
+    if (trimmed.length > 0 && /\s/u.test(trimmed)) {
+      focusTextareaAt(textareaRef, 0);
+      return;
+    }
+    pickers.slashPicker.reopen();
+    const nextText = trimmed.length === 0 ? "/" : trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
     pendingCursorRef.current = nextText.length;
     pickers.handleTextChange(nextText, nextText.length, nextText.length);
     focusTextareaAt(textareaRef, nextText.length);
@@ -292,7 +263,10 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
             : "border-border-strong bg-bg-raised shadow-float focus-within:border-accent-border focus-within:ring-2 focus-within:ring-accent-ring",
         )}
       >
-        <ComposerPlusMenu locale={locale} disabled={isLocked || ctrl.sending} onAddFiles={ctrl.addFiles} onChooseSkill={handleChooseSkill} />
+        <ComposerPlusMenu
+          locale={locale} disabled={isLocked || ctrl.sending} canChooseSkill={pickers.slashPicker.isSupported}
+          onAddFiles={ctrl.addFiles} onChooseSkill={handleChooseSkill}
+        />
         <ComposerTextareaField
           locale={locale} agentName={agentName} isLocked={isLocked} ctrl={ctrl} combobox={pickers.combobox}
           textareaRef={textareaRef} measureRef={measureRef} widthProbeRef={widthProbeRef}
