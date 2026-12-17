@@ -15,11 +15,7 @@ import { API_PREFIX, startServer, type RunningServer } from "./index.ts";
 // connection speaks newline JSON-RPC until `hello {framed: true}`, then RPC on frame channel 0.
 
 /** One Claude Code terminal whose current turn is finished (`done`). `address` may carry a machine prefix. */
-export interface SeenTerminalSpec {
-  readonly address: string;
-  readonly turn: number;
-  readonly labels?: Readonly<Record<string, string>>;
-}
+export interface SeenTerminalSpec { readonly address: string; readonly turn: number; readonly labels?: Readonly<Record<string, string>> }
 
 /** A `terminal.label` call as herdr-core received it, failed ones included. */
 interface LabelCall { readonly terminal: string; readonly labels: Readonly<Record<string, string>> }
@@ -46,20 +42,23 @@ class FakeSeenCore {
   port = 0;
   private readonly terminals = new Map<string, CoreTerminal>();
   private readonly conns = new Set<CoreConn>();
+  private readonly noConnWaiters = new Set<() => void>();
+  private readonly hasActiveBackend: () => boolean;
   private readonly server: Server;
   private readonly machines: readonly Record<string, unknown>[];
   private readonly workDir: string;
   private seq = 1;
 
-  private constructor(workDir: string, specs: readonly SeenTerminalSpec[], withRemote: boolean) {
+  private constructor(workDir: string, specs: readonly SeenTerminalSpec[], withRemote: boolean, hasActiveBackend: () => boolean) {
     this.workDir = workDir;
     this.machines = withRemote ? [REMOTE_MACHINE] : [];
+    this.hasActiveBackend = hasActiveBackend;
     this.replaceTerminals(specs);
     this.server = createServer((socket) => { this.accept(socket); });
   }
 
-  static async start(workDir: string, specs: readonly SeenTerminalSpec[], withRemote: boolean): Promise<FakeSeenCore> {
-    const core = new FakeSeenCore(workDir, specs, withRemote);
+  static async start(workDir: string, specs: readonly SeenTerminalSpec[], withRemote: boolean, hasActiveBackend: () => boolean = () => false): Promise<FakeSeenCore> {
+    const core = new FakeSeenCore(workDir, specs, withRemote, hasActiveBackend);
     await new Promise<void>((resolve) => core.server.listen(0, "127.0.0.1", resolve));
     const addr = core.server.address();
     if (addr === null || typeof addr === "string") throw new Error("fake herdr-core did not bind a TCP port");
@@ -69,8 +68,15 @@ class FakeSeenCore {
 
   /** Replaces what herdr-core holds without telling anyone (used while the backend is stopped). */
   replaceTerminals(specs: readonly SeenTerminalSpec[]): void {
+    if (this.hasActiveBackend() || this.conns.size > 0) throw new Error("replaceTerminals requires a stopped backend with no active connections; stop the server or use env.restart(server, whileStopped)");
     this.terminals.clear();
     for (const spec of specs) this.terminals.set(spec.address, { address: spec.address, turn: spec.turn, labels: { ...(spec.labels ?? {}) } });
+  }
+
+  /** Resolves immediately when no clients are connected, or once the last connection closes. */
+  waitNoConnections(): Promise<void> {
+    if (this.conns.size === 0) return Promise.resolve();
+    return new Promise<void>((resolve) => { this.noConnWaiters.add(resolve); });
   }
 
   /** The labels herdr-core currently holds for `address`. */
@@ -90,8 +96,12 @@ class FakeSeenCore {
 
   async close(): Promise<void> {
     for (const conn of this.conns) conn.socket.destroy();
+    this.conns.clear();
+    this.flushNoConnWaiters();
     await new Promise<void>((resolve) => { this.server.close(() => { resolve(); }); });
   }
+
+  private flushNoConnWaiters(): void { for (const resolve of this.noConnWaiters) resolve(); this.noConnWaiters.clear(); }
 
   private record(t: CoreTerminal): Record<string, unknown> {
     return {
@@ -113,7 +123,7 @@ class FakeSeenCore {
     this.conns.add(conn);
     socket.on("data", (chunk: Buffer) => { this.onData(conn, chunk); });
     socket.on("error", () => { socket.destroy(); });
-    socket.on("close", () => { this.conns.delete(conn); });
+    socket.on("close", () => { this.conns.delete(conn); if (this.conns.size === 0) this.flushNoConnWaiters(); });
   }
 
   private onData(conn: CoreConn, chunk: Buffer): void {
@@ -208,8 +218,19 @@ export interface SeenEnv {
   readonly core: FakeSeenCore;
   /** Starts a backend on the shared data directory (ORCA_HOME) and the fake herdr-core. */
   boot(): Promise<RunningServer>;
-  /** Stops `server` and starts a fresh backend on the same data directory. */
-  restart(server: RunningServer): Promise<RunningServer>;
+  /** Stops `server`, optionally runs `whileStopped` once all connections close, and starts a fresh backend. */
+  restart(server: RunningServer, whileStopped?: () => void | Promise<void>): Promise<RunningServer>;
+}
+
+function wrapSeenServer(raw: RunningServer, core: FakeSeenCore, onStopped: () => void): RunningServer {
+  let stopPromise: Promise<void> | null = null;
+  return {
+    ...raw,
+    stop(): Promise<void> {
+      stopPromise ??= (async () => { try { await raw.stop(); await core.waitNoConnections(); } finally { onStopped(); } })();
+      return stopPromise;
+    },
+  };
 }
 
 /** Runs `body` against a fake herdr-core holding `specs`; every backend it boots shares one temporary ORCA_HOME. */
@@ -217,32 +238,32 @@ export async function withSeenEnv(specs: readonly SeenTerminalSpec[], options: {
   const dir = mkdtempSync(join(tmpdir(), "orca-seen-label-"));
   const workDir = join(dir, "work");
   mkdirSync(workDir, { recursive: true });
-  const core = await FakeSeenCore.start(workDir, specs, options.withRemote);
+  let booting = 0;
+  const active = new Map<RunningServer, RunningServer>();
+  const core = await FakeSeenCore.start(workDir, specs, options.withRemote, () => booting > 0 || active.size > 0);
   const relay = join(dir, "hc-relay");
-  writeFileSync(relay, [
-    "#!/usr/bin/env node",
-    'import { connect } from "node:net";',
-    `const core = connect({ host: "127.0.0.1", port: ${String(core.port)} });`,
-    "process.stdin.pipe(core).pipe(process.stdout);",
-    "core.on('close', () => process.exit(0));",
-    "core.on('error', () => process.exit(1));",
-  ].join("\n") + "\n", { encoding: "utf8", mode: 0o755 });
+  writeFileSync(relay, ["#!/usr/bin/env node", 'import { connect } from "node:net";', `const core = connect({ host: "127.0.0.1", port: ${String(core.port)} });`, "process.stdin.pipe(core).pipe(process.stdout);", "core.on('close', () => process.exit(0));", "core.on('error', () => process.exit(1));"].join("\n") + "\n", { encoding: "utf8", mode: 0o755 });
   const env = { ORCA_HOME: join(dir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: relay, HC_SESSION: "orca-seen-label-test", XDG_RUNTIME_DIR: join(dir, "xdg-runtime"), XDG_DATA_HOME: join(dir, "xdg-data") };
-  const running = new Set<RunningServer>();
   const boot = async (): Promise<RunningServer> => {
-    const server = await startServer({ configOptions: { env, homeDir: dir } });
-    running.add(server);
-    return server;
+    booting += 1;
+    try {
+      const raw = await startServer({ configOptions: { env, homeDir: dir } });
+      const server = wrapSeenServer(raw, core, () => { active.delete(server); });
+      active.set(server, raw);
+      return server;
+    } finally { booting -= 1; }
   };
-  const restart = async (server: RunningServer): Promise<RunningServer> => {
-    running.delete(server);
+  const restart = async (server: RunningServer, whileStopped?: () => void | Promise<void>): Promise<RunningServer> => {
     await server.stop();
+    await core.waitNoConnections();
+    if (whileStopped !== undefined) await whileStopped();
     return boot();
   };
   try {
     await body({ core, boot, restart });
   } finally {
-    for (const server of running) await server.stop();
+    for (const raw of active.values()) await raw.stop();
+    active.clear();
     await core.close();
     rmSync(dir, { recursive: true, force: true });
   }
