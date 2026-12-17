@@ -1,6 +1,7 @@
 [
   "agents/shell",
   "agents/tree",
+  "conversation/header",
   "conversation/pin",
   "conversation/rename",
   "terminals/tree"

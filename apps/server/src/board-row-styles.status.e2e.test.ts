@@ -133,14 +133,20 @@ async function openInSidebar(board: RowStylesBoard, name: string): Promise<void>
   }).toBe(name);
 }
 
-it("#399 标准 6 对话页头状态：中、英文下对话页头的状态文字照词典、背景透明（没有色块）、前面有一个 12px 图标；读屏读得到完整状态文字", async () => {
+function headerStatusTextOf(locale: BoardLocale, name: string): string {
+  if (name === "deep-ai") return locale === "zh-CN" ? "等你" : "Waiting";
+  return textOf(locale, name);
+}
+
+it("#399 标准 6 对话页头状态：中、英文下对话页头的状态文字照词典（等你折叠为单字）、背景透明（没有色块）、前面有一个 12px 图标；读屏读得到完整状态文字", async () => {
   await withRowStylesBoard({ locales: BOTH, blockMarkRead: true }, async (board) => {
     const got: Record<string, unknown> = {};
     for (const name of HEADER_AIS) {
       await openInSidebar(board, name);
-      const text = textOf(board.locale, name);
-      const { verdict, detail } = await lookAt(board.page, { kind: "conversation-header" }, text);
-      const heard = (await board.page.getByTestId("conversation-view").ariaSnapshot()).includes(text);
+      const visibleText = headerStatusTextOf(board.locale, name);
+      const fullText = textOf(board.locale, name);
+      const { verdict, detail } = await lookAt(board.page, { kind: "conversation-header" }, visibleText);
+      const heard = (await board.page.getByTestId("conversation-view").ariaSnapshot()).includes(fullText);
       got[name] = { ...verdict, 读屏读得到: heard, 量到: detail };
     }
     expect(got, `${board.locale}：对话页头的状态`).toMatchObject(Object.fromEntries(HEADER_AIS.map((n) => [n, { ...GOOD_HEADER_LOOK, 读屏读得到: true }])));
@@ -152,7 +158,7 @@ it("#399 标准 6 对话页头状态：页头状态前的图标，种类跟同�
     const pictures: Record<string, IconPicture | null> = {};
     for (const name of HEADER_AIS) {
       await openInSidebar(board, name);
-      pictures[name] = await pictureOrNull(board.page, (await lookAt(board.page, { kind: "conversation-header" }, textOf("zh-CN", name))).icon);
+      pictures[name] = await pictureOrNull(board.page, (await lookAt(board.page, { kind: "conversation-header" }, headerStatusTextOf("zh-CN", name))).icon);
     }
     const { got, want, dotKinds } = await kindReport(board, pictures);
     expect(dotKinds, "打开过的 AI 在左栏的彩点六种都有（reply-ai 保持没看）").toEqual(new Set(["waiting", "error", "working", "unseen", "seen", "unreported"]));

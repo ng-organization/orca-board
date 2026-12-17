@@ -70,7 +70,7 @@ it("#398 审查 1 叫停确认条：390/1024/1280 宽下点叫停后确认条完
       const dialogBox = await boxOf(page.getByTestId("stop-confirm-dialog"));
       const confirmBox = await boxOf(page.getByTestId("stop-confirm-button"));
       const cancelBox = await boxOf(page.getByTestId("stop-cancel-button"));
-      const titleBox = await boxOf(page.getByTestId("conversation-view").locator("h2.detail-title"));
+      const titleBox = await boxOf(page.getByTestId("conversation-view").locator("header h2"));
 
       expect(titleBox.width, `${label}：AI 名字仍看得见（宽度不为 0）`).toBeGreaterThan(10);
       expect(dialogBox.left, `${label}：确认条左沿在详情页内`).toBeGreaterThanOrEqual(viewBox.left - 0.5);

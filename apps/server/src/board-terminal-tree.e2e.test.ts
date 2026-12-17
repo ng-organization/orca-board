@@ -1,3 +1,4 @@
+import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import {
   expandAllCollapsed,
@@ -5,6 +6,7 @@ import {
   rootOf,
   under,
   withTreeBoard,
+  type SidebarTree,
   type TreeTerminal,
 } from "./board-terminal-tree-test-fixture.ts";
 
@@ -130,12 +132,43 @@ const AFTER_CHANGES_PLACEMENT: Readonly<Record<string, string>> = {
   "m1:t11": rootOf(BETA),
 };
 
-it("#352 4 跟着变：后台推来新开一个终端（父是 t2）、关掉 t3、改 t1 的 group 标签，左栏不刷新页面就变成对的样子", async () => {
-  await withTreeBoard(MAIN_TERMINALS, "lead-claude", async ({ page, sidebar, hcRecord, pushEvents }) => {
+const LIVE_UPDATE_INITIAL_TERMINALS: readonly TreeTerminal[] = MAIN_TERMINALS.map((terminal) =>
+  terminal.address === "t1"
+    ? { ...terminal, labels: { role: "triager", group: "squad-a" } }
+    : terminal,
+);
+
+async function readT1LiveLabelView(page: Page, tree: SidebarTree) {
+  const t1Row = page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]');
+  const rowAria = (await t1Row.getAttribute("aria-label")) ?? "";
+  const buttonTitle = (await t1Row.locator("button.agent-row").getAttribute("title")) ?? "";
+  const convHeader = page.getByTestId("conversation-view").locator("header");
+  const headerText = (await convHeader.textContent()) ?? "";
+  const headerGroupCount = await convHeader.locator('[data-label-key="group"]').count();
+  const sidebarRole = tree.labels["m1:t1"]?.["role"] ?? null;
+  return {
+    sidebarT1Group: tree.labels["m1:t1"]?.["group"] ?? null,
+    sidebarT1Role: sidebarRole?.includes("planner") === true ? "planner" : sidebarRole,
+    sidebarT1AriaHasPlanner: rowAria.includes("planner") && !rowAria.includes("triager"),
+    sidebarT1TitleHasPlanner: buttonTitle.includes("planner") && !buttonTitle.includes("triager"),
+    headerT1Role: headerText.includes("planner") && !headerText.includes("triager") ? "planner" : headerText,
+    headerGroupCount,
+  };
+}
+
+it("#352 4 跟着变：后台推来新开一个终端（父是 t2）、关掉 t3、改 t1 的角色与 group 标签，左栏与对话页头不刷新页面就变成对的样子", async () => {
+  await withTreeBoard(LIVE_UPDATE_INITIAL_TERMINALS, "lead-claude", async ({ page, sidebar, hcRecord, pushEvents }) => {
     await expect.poll(async () => {
-      const { counts } = await readSidebarTree(page);
-      return { t3: counts["m1:t3"] ?? 0, t20: counts["m1:t20"] ?? 0 };
-    }, { message: "变化前：左栏有 t3、还没有 t20", timeout: 5_000 }).toEqual({ t3: 1, t20: 0 });
+      const tree = await readSidebarTree(page);
+      const headerText = (await page.getByTestId("conversation-view").locator("header").textContent()) ?? "";
+      return {
+        t3: tree.counts["m1:t3"] ?? 0,
+        t20: tree.counts["m1:t20"] ?? 0,
+        sidebarHasTriager: tree.labels["m1:t1"]?.["role"]?.includes("triager") === true,
+        headerHasTriager: headerText.includes("triager"),
+      };
+    }, { message: "变化前：左栏有 t3、还没有 t20，t1 在左栏与对话页头初始角色为 triager", timeout: 5_000 })
+      .toEqual({ t3: 1, t20: 0, sidebarHasTriager: true, headerHasTriager: true });
     await page.evaluate("window.__tree352NoReload = 'kept'");
 
     pushEvents([
@@ -148,15 +181,22 @@ it("#352 4 跟着变：后台推来新开一个终端（父是 t2）、关掉 t3
     await expect.poll(async () => {
       await expandAllCollapsed(sidebar);
       const tree = await readSidebarTree(page);
-      const headerGroup = await page.getByTestId("conversation-view").locator('[data-label-key="group"]').textContent();
       return {
         placement: tree.placement,
         counts: tree.counts,
-        sidebarT1Group: tree.labels["m1:t1"]?.["group"] ?? null,
-        headerT1Group: headerGroup?.includes("squad-z") === true ? "squad-z" : headerGroup,
+        ...(await readT1LiveLabelView(page, tree)),
       };
-    }, { message: "变化后：t20 挂在 t2 下面，t3 不见了，左栏仍不显示 group，对话页头显示新值 squad-z", timeout: 8_000 })
-      .toEqual({ placement: AFTER_CHANGES_PLACEMENT, counts: onceEach(AFTER_CHANGES_PLACEMENT), sidebarT1Group: null, headerT1Group: "squad-z" });
+    }, { message: "变化后：t20 挂在 t2 下面，t3 不见了，左栏仍不显示 group，左栏行/读屏/悬停与对话页头角色实时更新为 planner", timeout: 8_000 })
+      .toEqual({
+        placement: AFTER_CHANGES_PLACEMENT,
+        counts: onceEach(AFTER_CHANGES_PLACEMENT),
+        sidebarT1Group: null,
+        sidebarT1Role: "planner",
+        sidebarT1AriaHasPlanner: true,
+        sidebarT1TitleHasPlanner: true,
+        headerT1Role: "planner",
+        headerGroupCount: 0,
+      });
     expect(await page.evaluate("window.__tree352NoReload"), "页面没有刷新").toBe("kept");
   });
 });

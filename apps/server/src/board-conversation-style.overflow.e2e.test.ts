@@ -26,7 +26,7 @@ it("#400 审查 1 读屏角色名：不撑大对话区，对角色名 scrollInto
   await withConversationBoard({ size: WIDE }, async ({ page }) => {
     const result = await inPage(page, `
       const view = conversation();
-      const header = view.querySelector(".detail-header");
+      const header = view.querySelector("header");
       if (header === null) throw new Error("no detail header");
       const roles = Array.from(view.querySelectorAll(".sr-only"));
       if (roles.length === 0) throw new Error("no sr-only role labels");

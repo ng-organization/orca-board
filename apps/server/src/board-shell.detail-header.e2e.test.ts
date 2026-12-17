@@ -43,7 +43,7 @@ async function expectHeaderButtonsInOneRow(page: Page, locale: ShellLocale): Pro
   await page.getByTestId("stop-agent-button").waitFor({ state: "visible", timeout: 5_000 });
   const header = await readHeaderButtons(page);
   expect(header.hasStop, `${locale}：详情页头里有叫停按钮`).toBe(true);
-  expect(header.buttons.length, `${locale}：详情页头里量到历史会话、终端画面、叫停等按钮`).toBeGreaterThanOrEqual(3);
+  expect(header.buttons.length, `${locale}：详情页头里量到叫停与「⋯」菜单按钮`).toBeGreaterThanOrEqual(2);
   const tops = header.buttons.map((b) => b.top);
   const spread = Math.max(...tops) - Math.min(...tops);
   expect(spread, `${locale}：详情页头所有按钮上沿对齐、不折行（${JSON.stringify(header.buttons)}）`).toBeLessThanOrEqual(1);

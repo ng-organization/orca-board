@@ -1,4 +1,10 @@
-import { extractMachineCode, type AgentId, type AgentSummary, type ConversationSessionId } from "@orca-board/contract";
+import {
+  extractMachineCode,
+  type AgentId,
+  type AgentSummary,
+  type ConversationSessionId,
+  type TerminalId,
+} from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
@@ -12,7 +18,7 @@ import type { OwnerSendClient } from "../composer/owner-send-client.ts";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
 import { selectQueuedTrayItems } from "../session/conversation-queue-view.ts";
 import { useConversation } from "../session/use-conversation.ts";
-import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
+import { ConversationHeaderBar } from "../header/ConversationHeaderBar.tsx";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
 import { SessionSelector } from "../session/SessionSelector.tsx";
@@ -32,6 +38,9 @@ export interface ConversationViewProps {
   readonly referenceNowMs: number;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
+  readonly isDisconnected?: boolean;
+  readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
+  readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onBack: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
@@ -236,14 +245,19 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const viewingPrevious = conv.viewingSessionId !== null;
   const queuedItems = viewingPrevious ? [] : selectQueuedTrayItems(conv.snapshot);
 
+  const pinOpts = props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {};
+  const renameOpts = props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {};
+
   return (
     <section className="conversation-view" data-testid="conversation-view">
       <ConversationHeaderBar
         locale={locale} apiBundle={apiBundle} agent={agent}
-        sessionSwitchBus={sessionSwitchBus} sessionsOpen={conv.sessionsOpen}
+        isDisconnected={props.isDisconnected === true}
+        sessionSwitchBus={sessionSwitchBus}
         manualTerminalMode={manualTerminalMode}
         onToggleSessions={conv.toggleSessions}
         onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }}
+        {...pinOpts} {...renameOpts}
         onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
       />
       <ConversationPanels

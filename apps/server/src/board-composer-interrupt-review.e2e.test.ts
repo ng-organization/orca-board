@@ -225,7 +225,8 @@ it("审查复现 6-2：叫停结果与报错浮层在焦点离开、点别处、
     await page.getByTestId("conversation-scroll").click();
     await expect.poll(() => page.getByTestId("stop-error").isVisible(), { message: "点页面别处后叫停报错收起", timeout: 2_000 }).toBe(false);
 
-    await page.getByTestId("sessions-toggle-button").click();
+    await page.getByTestId("conversation-menu-trigger").click();
+    await page.getByTestId("conversation-menu-sessions").click();
     await page.getByTestId("session-item-sess-prev-1").click();
     await page.getByTestId("back-to-current-session-button").waitFor({ state: "visible" });
     await page.getByTestId("stop-agent-button").click();
@@ -259,7 +260,8 @@ it("审查复现 7-1：叫停请求挂起时切会话再切回，不重挂载控
     await page.getByTestId("stop-confirm-button").click();
     await gate.waitHit();
 
-    await page.getByTestId("sessions-toggle-button").click();
+    await page.getByTestId("conversation-menu-trigger").click();
+    await page.getByTestId("conversation-menu-sessions").click();
     await page.getByTestId("session-item-sess-prev-1").click();
     await page.getByTestId("back-to-current-session-button").waitFor({ state: "visible" });
     const pendingBtnOnPrev = page.getByTestId("stop-confirm-button").or(page.getByTestId("stop-agent-button")).filter({ visible: true });

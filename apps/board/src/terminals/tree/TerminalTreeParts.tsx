@@ -242,11 +242,14 @@ function renderStatusDotGlyph(kind: SidebarStatusDotKind): ReactElement {
   }
 }
 
-function SidebarStatusDotIcon(props: {
+export interface StatusDotIconProps {
   readonly kind: SidebarStatusDotKind;
-}): ReactElement {
+  readonly className?: string;
+}
+
+export function StatusDotIcon(props: StatusDotIconProps): ReactElement {
   return (
-    <svg className="status-dot-icon" viewBox="0 0 12 12" aria-hidden="true">
+    <svg className={props.className ?? "status-dot-icon"} viewBox="0 0 12 12" aria-hidden="true">
       {renderStatusDotGlyph(props.kind)}
     </svg>
   );
@@ -271,13 +274,13 @@ export function SidebarStatusDot(props: SidebarStatusDotProps): ReactElement {
         title={t(props.locale, "board.mark_read_dot_title")}
         onClick={props.onMarkRead}
       >
-        <SidebarStatusDotIcon kind="unseen" />
+        <StatusDotIcon kind="unseen" />
       </button>
     );
   }
   return (
     <span className={STATUS_DOT_CLASS[props.kind]} data-status-dot={props.kind} aria-hidden="true">
-      <SidebarStatusDotIcon kind={props.kind} />
+      <StatusDotIcon kind={props.kind} />
     </span>
   );
 }
@@ -294,7 +297,7 @@ export function AgentStatusBadge(props: AgentStatusBadgeProps): ReactElement {
   const dotKind = resolveAgentDotKind(status);
   return (
     <span className={STATUS_BADGE_CLASS[status]}>
-      <SidebarStatusDotIcon kind={dotKind} />
+      <StatusDotIcon kind={dotKind} />
       <span>{label}</span>
     </span>
   );

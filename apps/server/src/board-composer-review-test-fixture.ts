@@ -123,9 +123,9 @@ const BeforeStopSchema = z.object({
 
 async function readBeforeStopMetrics(page: Page): Promise<z.infer<typeof BeforeStopSchema>> {
   const raw: unknown = await page.evaluate(`new Promise((resolve) => requestAnimationFrame(() => {
-    const header = document.querySelector(".conversation-header");
+    const header = document.querySelector('[data-testid="conversation-view"] header');
     const stopBtn = document.querySelector('[data-testid="stop-agent-button"]');
-    if (!header || !stopBtn) throw new Error("missing .conversation-header or stop-agent-button");
+    if (!header || !stopBtn) throw new Error("missing conversation header or stop-agent-button");
     const sr = stopBtn.getBoundingClientRect();
     resolve({
       headerHeight: header.getBoundingClientRect().height,
@@ -137,7 +137,7 @@ async function readBeforeStopMetrics(page: Page): Promise<z.infer<typeof BeforeS
 
 async function readSweepStopMetrics(page: Page): Promise<z.infer<typeof SweepMetricsSchema>> {
   const raw: unknown = await page.evaluate(`new Promise((resolve) => requestAnimationFrame(() => {
-    const header = document.querySelector(".conversation-header");
+    const header = document.querySelector('[data-testid="conversation-view"] header');
     const view = document.querySelector(".conversation-view");
     const dialog = document.querySelector('[data-testid="stop-confirm-dialog"]');
     const cancel = document.querySelector('[data-testid="stop-cancel-button"]');
@@ -180,8 +180,8 @@ export async function readSendVisual(page: Page): Promise<z.infer<typeof SendVis
 export async function readDetailHeaderHeight(page: Page): Promise<number> {
   await settleFrames(page);
   return z.number().parse(await page.evaluate(`(() => {
-    const header = document.querySelector(".conversation-header");
-    if (!header) throw new Error("missing .conversation-header");
+    const header = document.querySelector('[data-testid="conversation-view"] header');
+    if (!header) throw new Error("missing conversation header");
     return header.getBoundingClientRect().height;
   })()`));
 }

@@ -51,8 +51,7 @@
   }
 
   .detail-header-left,
-  .detail-header-right,
-  .conversation-title-group {
+  .detail-header-right {
     flex-wrap: wrap;
     max-width: 100%;
   }
