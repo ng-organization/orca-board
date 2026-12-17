@@ -271,3 +271,39 @@ describe("checkStyleTokens 目录遍历与过滤", () => {
     });
   });
 });
+
+describe("style-tokens Tailwind @apply、方括号值与间距倍数规则", () => {
+  it("拦截 CSS @apply、TSX/HTML 方括号任意值、任意属性与非法间距倍数，放行合法语法与选择器", () => {
+    const css = [".a {", "  @apply flex p-2;", "  @apply hover:p-[3px] gap-7;", "}"].join("\n");
+    expect(summarize(checkCssText("apps/board/src/a.css", css))).toEqual([
+      "apps/board/src/a.css:3:hover:p-[3px]",
+      "apps/board/src/a.css:3:gap-7",
+    ]);
+
+    const tsx = [
+      'const sel = \'meta[name="theme-color"] [role="tab"][aria-selected="true"]\';',
+      'const ok = "p-0 p-px p-0.5 p-1 p-1.5 p-2 p-3 p-4 p-6 p-8 m-auto space-x-reverse w-(--size-col) [display:flex]";',
+      'const bad1 = "[&>svg]:hover:-m-[4px] bg-[red]/50 !px-10 p-2.5";',
+      'const bad2 = "hover:[color:red] [padding:4px_8px]";',
+      "export function Demo({ n }: { n: number }) {",
+      '  return <div className={`flex p-[${n}px]`}>{sel}{ok}{bad1}{bad2}</div>;',
+      "}",
+    ].join("\n");
+    expect(summarize(checkTsText("apps/board/src/Demo.tsx", tsx))).toEqual([
+      "apps/board/src/Demo.tsx:3:[&>svg]:hover:-m-[4px]",
+      "apps/board/src/Demo.tsx:3:bg-[red]/50",
+      "apps/board/src/Demo.tsx:3:!px-10",
+      "apps/board/src/Demo.tsx:3:p-2.5",
+      "apps/board/src/Demo.tsx:4:red",
+      "apps/board/src/Demo.tsx:4:4px",
+      "apps/board/src/Demo.tsx:4:8px",
+      "apps/board/src/Demo.tsx:6:p-[${...}px]",
+    ]);
+
+    const html = '<div class="flex p-2"></div>\n<div class="p-5 bg-[blue]"></div>';
+    expect(summarize(checkHtmlText("apps/board/index.html", html))).toEqual([
+      "apps/board/index.html:2:p-5",
+      "apps/board/index.html:2:bg-[blue]",
+    ]);
+  });
+});
