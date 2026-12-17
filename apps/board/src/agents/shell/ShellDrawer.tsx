@@ -1,6 +1,6 @@
 // Adapted from shadcn-ui/ui apps/v4/registry/bases/base/ui/drawer.tsx@e6e247e (MIT, Copyright (c) 2023 shadcn); modified.
 
-import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer";
+import { Drawer as DrawerPrimitive, type DrawerPopupProps } from "@base-ui/react/drawer";
 import type { LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
@@ -11,7 +11,7 @@ export interface ShellDrawerProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly ariaLabel: LocalizedText;
-  readonly finalFocus?: () => HTMLElement | null;
+  readonly finalFocus?: NonNullable<DrawerPopupProps["finalFocus"]>;
   readonly testId?: string;
   readonly className?: string;
   readonly children: SafeJsxChildren;
