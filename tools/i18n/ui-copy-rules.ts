@@ -24,18 +24,18 @@ const ZH_FORBIDDEN_TERMS: readonly ForbiddenTermRule[] = [
 
 const EN_FORBIDDEN_TERMS: readonly ForbiddenTermRule[] = [
   { pattern: /\bRead by AI\b/iu, suggestion: "Read" },
-  { pattern: /\bMark\b.*\bas seen\b/iu, suggestion: "Mark as reviewed" },
+  { pattern: /\bMark\b[^.!?;:]*\bas seen\b/iu, suggestion: "Mark as reviewed" },
   { pattern: /\btarget agent\b/iu, suggestion: "this agent" },
 ];
 
 const PLACEHOLDER_PATTERN = /\{[A-Za-z][A-Za-z0-9_]*\}/gu;
 const TIGHT_HAN_ASCII_PATTERN = /\p{Script=Han}+[A-Za-z0-9]+|[A-Za-z0-9]+\p{Script=Han}+/u;
-const DECIMAL_MB_UNIT_PATTERN = /\bMB\b/u;
+const DECIMAL_MB_UNIT_PATTERN = /(?<![A-Za-z_])MB(?![A-Za-z0-9_])/u;
 const NON_STATUS_TAG_KEY_PREFIX =
   /^(?:errors\.|cli\.(?:error|config|tailscale|service|open)\.)/u;
 const STATUS_TAG_KEY_PATTERN =
   /(?:\.(?:status_|tool_status_|delivery_|connection_|ci_group_|ci_conclusion_|ci_runner_(?:online|offline|busy|idle|kind_)|issues_group_)|_(?:badge|readonly|mark)$)/u;
-const TRAILING_PUNCTUATION_PATTERN = /[。！？…!?.]+$/u;
+const TRAILING_PUNCTUATION_PATTERN = /[。！？…!?.\s]+$/u;
 const TRAILING_MODAL_PARTICLE_PATTERN = /([了呢啦吧])$/u;
 
 function formatBranchKey(entry: ParsedMessageEntry, branchName: string): string {
@@ -79,7 +79,8 @@ function checkSharedPunctuationAndUnits(
       message: `词条 "${branchKey}" 使用了三点英文省略号 "..."（违反界面文字省略号规范，见 docs/ui-copy.md）；请统一改为单字符省略号 "…"。`,
     });
   }
-  if (DECIMAL_MB_UNIT_PATTERN.test(text)) {
+  const withoutPlaceholders = text.replace(PLACEHOLDER_PATTERN, " ");
+  if (DECIMAL_MB_UNIT_PATTERN.test(withoutPlaceholders)) {
     violations.push({
       file: entry.file,
       line: entry.line,
