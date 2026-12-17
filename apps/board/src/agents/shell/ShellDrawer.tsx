@@ -40,7 +40,7 @@ export function ShellDrawer(props: ShellDrawerProps): ReactElement {
             {...(props.finalFocus !== undefined ? { finalFocus: props.finalFocus } : {})}
             {...(props.testId !== undefined ? { "data-testid": props.testId } : {})}
             className={mergeClassNames(
-              "flex h-dvh max-h-dvh min-h-0 w-(--size-drawer-width) max-w-(--size-drawer-max-width) flex-col border-r border-border-subtle bg-bg-surface pt-(--space-safe-top) pb-(--space-safe-bottom) text-text-primary shadow-card outline-none select-none",
+              "flex h-full max-h-full min-h-0 w-(--size-drawer-width) max-w-(--size-drawer-max-width) flex-col border-r border-border-subtle bg-bg-surface pt-(--space-safe-top) pb-(--space-safe-bottom) text-text-primary shadow-card outline-none select-none",
               props.className,
             )}
           >
