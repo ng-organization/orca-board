@@ -204,6 +204,7 @@ it("completes #code= auto-exchange once under React StrictMode and enters board 
         initialLocale="zh-CN"
         locationHistory={loc.target}
         serviceWorkerContainer={sw.container}
+        pairingSuccessDelayMs={0}
         deviceEnvironment={{
           userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
           platform: "MacIntel",

@@ -136,6 +136,7 @@ function setupBoard(
       apiBundle={apiBundle} eventStreamAdapter={eventStreamAdapter}
       conversationStreamAdapter={conversationStreamAdapter} terminalScreenStreamAdapter={terminalScreenStreamAdapter}
       credentialStore={credentialStore} initialLocale={options.locale ?? "zh-CN"}
+      pairingSuccessDelayMs={0}
       now={() => Date.parse(SERVER_TIME)} locationHistory={fakeLocation.target}
     />,
   );

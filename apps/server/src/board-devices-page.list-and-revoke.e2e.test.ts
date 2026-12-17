@@ -10,24 +10,16 @@ import {
 } from "./board-devices-page-test-fixture.ts";
 import { settleRendering } from "./board-offline-notice-test-fixture.ts";
 import { withPairingBoard, type DeviceProfileId } from "./board-pairing-page-test-fixture.ts";
-import {
-  LEGACY_CREDENTIAL_KEY,
-  readIndexedDbRecords,
-  readLocalStorage,
-  recordsHolding,
-  storageKeysHolding,
-} from "./board-pwa-shell-test-fixture.ts";
 import { deviceApi } from "./device-revoke-test-fixture.ts";
 
-// #573 验收标准第 1、2、3、4 条：
+// #573 验收标准第 1、2、3 条及 #652（U15）本机行更新：
 // - 第 1 条：设备页列出后台返回的每台设备，显示名字、配对时间、最后使用时间（相对时间），本机标出来（电脑与手机宽度均能找到入口）。
 // - 第 2 条：最后使用超过 30 天的设备有明显标记和撤的提示；未超过 30 天的没有。
 // - 第 3 条：撤别的设备：先二次确认，取消不撤且不调接口；确认后调撤接口、列表少这一行、后台已撤销。
-// - 第 4 条：撤本机：清 IndexedDB 与 localStorage 凭证、回配对页、刷新后仍在配对页。
+// - 第 4 条（#652 更新）：本机行显示「本机」小标且没有撤掉按钮；他机撤掉仍正常且凭证作废，本机保持已登录。
 
 const HAN_RE = /\p{Script=Han}/u;
 const DEVICES_ENTRY_NAME = /设备|devices/iu;
-const SHORT_CODE_INPUT_NAME = /短码|配对码|short code|pairing code/iu;
 const REVOKE_BUTTON_NAME = /撤|移除|revoke|remove/iu;
 const CANCEL_BUTTON_NAME = /取消|保留|cancel|keep/iu;
 const CONFIRM_BUTTON_NAME = /确认|确定|撤|移除|confirm|revoke|remove/iu;
@@ -205,7 +197,7 @@ it("第 3 条：撤别的设备先二次确认，取消时不调撤接口且保�
   });
 });
 
-it("第 4 条：撤本机确认后调撤接口、清干净 IndexedDB 与 localStorage 凭证并回配对页，刷新后仍在配对页", async () => {
+it("第 4 条（#652 更新）：本机行显示本机小标且不渲染撤掉按钮，撤掉其他设备后他机凭证作废且本机仍保持已登录", async () => {
   await withPairingBoard(async (env) => {
     const keep = await seedNamedDevice(env, { name: "Keep Desktop", pairedAgoDays: 3, lastUsedAgoHours: 1 });
     const target = await openSignedInBoard(env, { profile: "desktop_chrome", locale: "zh-CN" });
@@ -214,49 +206,36 @@ it("第 4 条：撤本机确认后调撤接口、清干净 IndexedDB 与 localSt
       const selfDevice = before.devices.find((d) => d.id !== keep.deviceId);
       if (selfDevice === undefined) throw new Error("expected self device in backend list");
 
-      await expect.poll(async () => recordsHolding(await readIndexedDbRecords(target.page), target.token), {
-        message: "前提：本机凭证已写入 IndexedDB",
-        timeout: 5_000,
-      }).toBeGreaterThan(0);
-      await target.page.evaluate(
-        `localStorage.setItem(${JSON.stringify(LEGACY_CREDENTIAL_KEY)}, ${JSON.stringify(target.token)})`,
-      );
-
       await openDevicesPage(target.page);
       await expect.poll(async () => (await target.page.locator("body").innerText()).includes(selfDevice.name), {
-        message: "设备页列出本机",
+        message: "设备页列出本机与他机",
         timeout: 5_000,
       }).toBe(true);
 
       const selfRow = await findVisibleDeviceRow(target.page, selfDevice.name);
-      await selfRow.getByRole("button", { name: REVOKE_BUTTON_NAME }).first().click();
-      const controls = await findConfirmControls(target.page, selfRow, CANCEL_BUTTON_NAME, CONFIRM_BUTTON_NAME);
+      expect(await selfRow.innerText(), "本机行标出本机").toMatch(CURRENT_DEVICE_MARK["zh-CN"]);
+      expect(await selfRow.getByRole("button", { name: REVOKE_BUTTON_NAME }).count(), "本机行不放撤掉按钮").toBe(0);
+
+      const keepRow = await findVisibleDeviceRow(target.page, keep.name);
+      await keepRow.getByRole("button", { name: REVOKE_BUTTON_NAME }).first().click();
+      const controls = await findConfirmControls(target.page, keepRow, CANCEL_BUTTON_NAME, CONFIRM_BUTTON_NAME);
       await controls.confirmButton.click();
 
-      await expect.poll(() => target.revokeResponses().some((r) => r.deviceId === selfDevice.id && r.status === 200), {
-        message: "确认撤本机后调用撤接口返回 200",
+      await expect.poll(() => target.revokeResponses().some((r) => r.deviceId === keep.deviceId && r.status === 200), {
+        message: "确认撤他机后调用撤接口返回 200",
         timeout: 5_000,
       }).toBe(true);
-      await target.page.getByRole("textbox", { name: SHORT_CODE_INPUT_NAME }).waitFor({ state: "visible", timeout: 5_000 });
-
-      const mainText = await target.page.locator("main").innerText();
-      expect(mainText, "撤本机后看板内容已清空").not.toContain("claude-live");
-      expect(mainText, "撤本机后不再显示别的设备列表").not.toContain(keep.name);
-
-      await expect.poll(async () => recordsHolding(await readIndexedDbRecords(target.page), target.token), {
-        message: "IndexedDB 凭证已清干净",
+      await expect.poll(async () => (await target.page.locator("body").innerText()).includes(keep.name), {
+        message: "撤掉后列表移除 Keep Desktop",
         timeout: 5_000,
-      }).toBe(0);
-      await expect.poll(async () => storageKeysHolding(await readLocalStorage(target.page), target.token), {
-        message: "localStorage 凭证已清干净",
-        timeout: 5_000,
-      }).toEqual([]);
+      }).toBe(false);
 
-      await target.page.reload();
-      await target.page.getByRole("textbox", { name: SHORT_CODE_INPUT_NAME }).waitFor({ state: "visible", timeout: 5_000 });
+      expect(await selfRow.isVisible(), "撤他机后本机行仍保留在设备页").toBe(true);
+      expect((await deviceApi(env.server, "GET", "/agents", { token: keep.token })).status, "被撤他机凭证回 401").toBe(401);
+      expect((await deviceApi(env.server, "GET", "/agents", { token: target.token })).status, "本机凭证仍有效回 200").toBe(200);
 
       const after = await listBackendDevices(env);
-      expect(after.devices.map((d) => d.id), "后台仅保留未撤的 Keep Desktop").toEqual([keep.deviceId]);
+      expect(after.devices.map((d) => d.id), "后台仅保留本机").toEqual([selfDevice.id]);
     } finally {
       await target.close();
     }

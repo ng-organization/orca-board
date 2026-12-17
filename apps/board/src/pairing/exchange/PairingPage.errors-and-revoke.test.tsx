@@ -161,12 +161,17 @@ it("surfaces distinct bilingual alerts for invalid code, 429 rate limit with sec
   const codeInput = screen.getByRole("textbox", { name: SHORT_CODE_INPUT_NAME });
   await user.type(codeInput, "bad");
   await user.click(screen.getByRole("button", { name: SUBMIT_BUTTON_NAME }));
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(screen.getByRole("alert").textContent).toMatch(/不对|无效|过期/u);
 
   await user.clear(codeInput);
   await user.type(codeInput, "2345-6789");
   await user.click(screen.getByRole("button", { name: SUBMIT_BUTTON_NAME }));
   await waitFor(() => { expect(screen.getByRole("alert").textContent).toMatch(/不对|无效|过期/u); });
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(codeInput).toHaveProperty("value", "2345-6789");
+  expect(screen.getByText("已过期")).toBeTruthy();
+  expect(screen.getByRole("button", { name: SUBMIT_BUTTON_NAME }).textContent).toBe("重新配对");
   const zhInvalid = screen.getByRole("alert").textContent;
 
   mode = "rate_limited";
@@ -271,4 +276,28 @@ it("wipes IndexedDB and localStorage credentials plus conversation and AI list m
   await waitFor(async () => {
     expect(await readTokenFromIndexedDb(indexedDb)).toEqual({ ok: true, token: null });
   });
+});
+
+it("renders only one role=alert banner when unauthenticated pairing receives 426 CONTRACT_VERSION_MISMATCH under reload guard", async () => {
+  let reloadCalls = 0;
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => null,
+    fetch: () => Promise.resolve(new Response(
+      JSON.stringify({ defined: true, code: "CONTRACT_VERSION_MISMATCH", status: 426, message: "CONTRACT_VERSION_MISMATCH" }),
+      { status: 426, headers: { "content-type": "application/json" } },
+    )),
+  });
+  render(
+    <BoardApp
+      apiBundle={apiBundle} credentialStore={createBrowserCredentialStore(createMemoryStorage())}
+      initialLocale="zh-CN" onReload={() => { reloadCalls += 1; }}
+      locationHistory={{ location: { pathname: "/", search: "", hash: "#code=otc_mismatch_426" }, history: { replaceState: () => undefined } }}
+    />,
+  );
+  await waitFor(() => { expect(reloadCalls).toBe(1); });
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]?.textContent).toContain("后台已更新，正在刷新看板以同步版本。");
+  expect(screen.getByTestId("auth-required")).toBeTruthy();
 });

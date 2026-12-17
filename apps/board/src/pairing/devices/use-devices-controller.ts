@@ -25,22 +25,19 @@ type DevicesListState =
 export interface UseDevicesControllerParams {
   readonly apiBundle: BoardApiClientBundle;
   readonly now: () => number;
-  readonly onSelfRevokeStart?: (() => void) | undefined;
-  readonly onSelfRevokeFailed?: (() => void) | undefined;
-  readonly onSelfRevoked: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
 
 export interface DevicesController {
   readonly listState: DevicesListState;
-  readonly confirmingDeviceId: DeviceId | null;
+  readonly confirmingDevice: DeviceSummary | null;
   readonly revokingDeviceId: DeviceId | null;
   readonly actionError: ApiErrorInfo | null;
   readonly retryList: () => void;
-  readonly requestRevoke: (deviceId: DeviceId) => void;
+  readonly requestRevoke: (device: DeviceSummary) => void;
   readonly cancelRevoke: () => void;
-  readonly confirmRevoke: (device: DeviceSummary, currentDeviceId: DeviceId | null) => void;
+  readonly confirmRevoke: (device: DeviceSummary) => void;
 }
 
 function toApiErrorInfo(err: unknown): ApiErrorInfo {
@@ -110,35 +107,10 @@ function useDevicesListEffect(params: {
   }, [apiBundle, mountedRef, paramsRef, reloadNonce, setListState]);
 }
 
-function handleRevokeFailure(params: {
-  readonly err: unknown;
-  readonly isSelf: boolean;
-  readonly isMounted: boolean;
-  readonly currentParams: UseDevicesControllerParams;
-  readonly setRevokingDeviceId: (next: DeviceId | null) => void;
-  readonly setActionError: (next: ApiErrorInfo | null) => void;
-}): void {
-  const info = toApiErrorInfo(params.err);
-  if (params.isSelf && info.code === "UNAUTHORIZED") {
-    params.currentParams.onSelfRevoked();
-    return;
-  }
-  if (params.isSelf) {
-    params.currentParams.onSelfRevokeFailed?.();
-  }
-  const handledGlobally = dispatchGlobalAuthOrVersionError(info, params.currentParams);
-  if (params.isMounted) {
-    params.setRevokingDeviceId(null);
-    if (!handledGlobally) {
-      params.setActionError(info);
-    }
-  }
-}
-
 export function useDevicesController(params: UseDevicesControllerParams): DevicesController {
   const [listState, setListState] = useState<DevicesListState>({ status: "loading" });
   const [reloadNonce, setReloadNonce] = useState<number>(0);
-  const [confirmingDeviceId, setConfirmingDeviceId] = useState<DeviceId | null>(null);
+  const [confirmingDevice, setConfirmingDevice] = useState<DeviceSummary | null>(null);
   const [revokingDeviceId, setRevokingDeviceId] = useState<DeviceId | null>(null);
   const [actionError, setActionError] = useState<ApiErrorInfo | null>(null);
   const mountedRef = useRef<boolean>(true);
@@ -159,43 +131,44 @@ export function useDevicesController(params: UseDevicesControllerParams): Device
     setActionError(null); setListState({ status: "loading" }); setReloadNonce((n) => n + 1);
   }, []);
 
-  const requestRevoke = useCallback((deviceId: DeviceId): void => {
-    if (!inFlightRevokeRef.current) { setActionError(null); setConfirmingDeviceId(deviceId); }
+  const requestRevoke = useCallback((device: DeviceSummary): void => {
+    if (!inFlightRevokeRef.current) { setActionError(null); setConfirmingDevice(device); }
   }, []);
 
   const cancelRevoke = useCallback((): void => {
-    if (!inFlightRevokeRef.current) setConfirmingDeviceId(null);
+    if (!inFlightRevokeRef.current) setConfirmingDevice(null);
   }, []);
 
-  const confirmRevoke = useCallback((device: DeviceSummary, currentDeviceId: DeviceId | null): void => {
+  const confirmRevoke = useCallback((device: DeviceSummary): void => {
     if (inFlightRevokeRef.current) return;
     inFlightRevokeRef.current = true;
     setActionError(null);
     setRevokingDeviceId(device.id);
-    const isSelf = currentDeviceId !== null && device.id === currentDeviceId;
-    if (isSelf) paramsRef.current.onSelfRevokeStart?.();
     paramsRef.current.apiBundle.client.devices
       .revoke({ deviceId: device.id })
       .then(() => {
         inFlightRevokeRef.current = false;
-        if (isSelf) { paramsRef.current.onSelfRevoked(); return; }
         if (mountedRef.current) {
-          setRevokingDeviceId(null); setConfirmingDeviceId(null);
+          setRevokingDeviceId(null);
+          setConfirmingDevice(null);
           setListState((prev) => removeDeviceFromState(prev, device.id));
           setReloadNonce((n) => n + 1);
         }
       })
       .catch((err: unknown) => {
         inFlightRevokeRef.current = false;
-        handleRevokeFailure({
-          err, isSelf, isMounted: mountedRef.current, currentParams: paramsRef.current,
-          setRevokingDeviceId, setActionError,
-        });
+        const info = toApiErrorInfo(err);
+        const handledGlobally = dispatchGlobalAuthOrVersionError(info, paramsRef.current);
+        if (mountedRef.current) {
+          setRevokingDeviceId(null);
+          setConfirmingDevice(null);
+          if (!handledGlobally) setActionError(info);
+        }
       });
   }, []);
 
   return {
-    listState, confirmingDeviceId, revokingDeviceId, actionError,
+    listState, confirmingDevice, revokingDeviceId, actionError,
     retryList, requestRevoke, cancelRevoke, confirmRevoke,
   };
 }

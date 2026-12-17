@@ -212,7 +212,11 @@ it("手机窄屏（390px）首帧快照未到达时点工单或 CI 可唤出抽�
 
   await user.click(within(drawerInCi).getByTestId("devices-open-button"));
   await screen.findByTestId("devices-view");
-  await user.click(screen.getByTestId("devices-back-button"));
+  expect(screen.queryByTestId("devices-back-button")).toBeNull();
+  await user.click(screen.getByTestId("mobile-drawer-trigger"));
+  const drawerInDevices = await screen.findByTestId("mobile-drawer-content");
+  expect(within(drawerInDevices).getByTestId("board-loading")).toBeTruthy();
+  await user.click(within(drawerInDevices).getByTestId("devices-open-button"));
   await screen.findByTestId("board-loading");
   expect(shell?.classList.contains("board-shell--detail-open")).toBe(false);
 });

@@ -248,14 +248,7 @@ export async function parkMouse(page: Page, viewport: { readonly width: number; 
   await settleFrames(page);
 }
 
-export async function setSafeAreaInsets(page: Page, topPx: number, bottomPx: number): Promise<void> {
-  await page.evaluate(`(() => {
-    const s = document.documentElement.style;
-    s.setProperty("--space-safe-top", "${String(topPx)}px");
-    s.setProperty("--space-safe-bottom", "${String(bottomPx)}px");
-  })()`);
-  await settleFrames(page);
-}
+export { setSafeAreaInsets } from "../board-u15-test-fixture.ts";
 
 const ViewportMetricsSchema = z.object({ innerHeight: z.number(), scrollHeight: z.number(), scrollWidth: z.number(), clientWidth: z.number() });
 

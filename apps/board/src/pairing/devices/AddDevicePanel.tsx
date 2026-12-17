@@ -139,6 +139,26 @@ function useAddDeviceSession(props: AddDevicePanelProps) {
   return { state, regenerate: requestNewCode };
 }
 
+function AddDeviceExpiredBody(props: {
+  readonly locale: Locale;
+  readonly onRegenerate: () => void;
+}): ReactElement {
+  return (
+    <div className="flex min-w-0 flex-col items-center gap-2 p-3 text-center" data-testid="pairing-expired">
+      <p className="m-0 text-agent leading-tight font-semibold text-status-waiting-fg">
+        {t(props.locale, "board.devices_add_expired")}
+      </p>
+      <button
+        type="button"
+        onClick={props.onRegenerate}
+        className="cursor-pointer rounded-lg border-0 bg-text-primary px-3 py-1.5 text-caption leading-body font-semibold whitespace-nowrap text-bg-page hover:opacity-90"
+      >
+        {t(props.locale, "board.devices_add_regenerate")}
+      </button>
+    </div>
+  );
+}
+
 function AddDeviceReadyBody(props: {
   readonly locale: Locale;
   readonly session: ActivePairingSession;
@@ -147,39 +167,47 @@ function AddDeviceReadyBody(props: {
 }): ReactElement {
   const { locale, session, remainingSeconds, onRegenerate } = props;
   if (remainingSeconds <= 0) {
-    return (
-      <div className="devices-add-expired" data-testid="pairing-expired">
-        <p className="devices-add-expired-text">{t(locale, "board.devices_add_expired")}</p>
-        <button type="button" className="primary-button" onClick={onRegenerate}>
-          {t(locale, "board.devices_add_regenerate")}
-        </button>
-      </div>
-    );
+    return <AddDeviceExpiredBody locale={locale} onRegenerate={onRegenerate} />;
   }
   const { boardUrl, code, shortCode } = session.payload;
   const qrUrl = boardUrl !== null ? buildPairingQrUrl(boardUrl, code) : null;
   const formattedShortCode = formatPairingShortCode(shortCode);
   return (
-    <div className="devices-add-body">
+    <div className="flex w-full min-w-0 flex-col items-center gap-3 text-center">
       {qrUrl !== null ? (
         <>
-          <p className="devices-add-hint">{t(locale, "board.devices_add_hint")}</p>
-          <div className="devices-add-qr-wrap">
+          <p className="m-0 max-w-(--size-note-max-width) text-caption leading-body wrap-anywhere text-text-secondary">
+            {t(locale, "board.devices_add_hint")}
+          </p>
+          <div className="flex max-w-full items-center justify-center">
             <QrCodeSvg content={qrUrl} ariaLabel={t(locale, "board.devices_add_qr_aria")} />
           </div>
         </>
       ) : (
-        <p className="devices-add-hint" data-testid="pairing-qr-unavailable">
+        <p
+          className="m-0 max-w-(--size-note-max-width) text-caption leading-body wrap-anywhere text-text-secondary"
+          data-testid="pairing-qr-unavailable"
+        >
           {t(locale, "board.devices_add_qr_unavailable")}
         </p>
       )}
-      <div className="devices-add-code-box">
-        <span className="devices-add-code-label">{t(locale, "board.devices_add_short_code_label")}</span>
-        <code className="devices-add-short-code" data-testid="pairing-short-code">
+      <div className="flex max-w-full min-w-0 flex-col items-center gap-1 rounded-lg bg-bg-subtle px-4 py-2">
+        <span className="text-caption leading-tight text-text-muted">
+          {t(locale, "board.devices_add_short_code_label")}
+        </span>
+        <code
+          className="font-mono text-project leading-tight font-bold tracking-widest wrap-anywhere text-text-primary"
+          data-testid="pairing-short-code"
+        >
           {t(locale, "board.devices_add_short_code_value", { code: formattedShortCode })}
         </code>
       </div>
-      <p className="devices-add-countdown" role="timer" aria-live="off" data-testid="pairing-countdown">
+      <p
+        className="m-0 font-mono text-caption leading-tight text-text-muted"
+        role="timer"
+        aria-live="off"
+        data-testid="pairing-countdown"
+      >
         {formatPairingCountdownLabel(locale, remainingSeconds)}
       </p>
     </div>
@@ -192,22 +220,42 @@ export function AddDevicePanel(props: AddDevicePanelProps): ReactElement {
   const { locale, onClose } = props;
 
   return (
-    <div className="devices-add-panel" role="dialog" aria-labelledby={headingId} data-testid="add-device-panel">
-      <div className="devices-add-header">
-        <h3 id={headingId} className="devices-add-title">{t(locale, "board.devices_add_title")}</h3>
-        <button type="button" className="secondary-button" onClick={onClose}>
+    <div
+      className="flex w-full min-w-0 flex-col gap-3 rounded-xl bg-bg-surface p-4"
+      role="dialog"
+      aria-labelledby={headingId}
+      data-testid="add-device-panel"
+    >
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <h3 id={headingId} className="m-0 text-agent leading-tight font-semibold text-text-primary">
+          {t(locale, "board.devices_add_title")}
+        </h3>
+        <button
+          type="button"
+          onClick={onClose}
+          className="shrink-0 cursor-pointer rounded-md border-0 bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-secondary hover:bg-bg-raised-hover hover:text-text-primary"
+        >
           {t(locale, "board.devices_add_close")}
         </button>
       </div>
       {state.kind === "loading" ? (
-        <p className="devices-state-note" role="status">{t(locale, "board.devices_add_loading")}</p>
+        <p className="m-0 text-caption leading-body text-text-muted" role="status">
+          {t(locale, "board.devices_add_loading")}
+        </p>
       ) : null}
       {state.kind === "error" ? (
-        <div className="devices-inline-error" role="alert">
-          <p className="devices-inline-error-text">
+        <div
+          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg"
+          role="alert"
+        >
+          <p className="m-0 min-w-0 wrap-anywhere">
             {formatBoardApiError(locale, state.code, { retryAfterSeconds: state.retryAfterSeconds })}
           </p>
-          <button type="button" className="secondary-button" onClick={regenerate}>
+          <button
+            type="button"
+            onClick={regenerate}
+            className="shrink-0 cursor-pointer rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover"
+          >
             {t(locale, "board.devices_add_regenerate")}
           </button>
         </div>

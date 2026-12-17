@@ -1,7 +1,6 @@
 @import "tailwindcss";
 @import "./shared/tokens.css";
 @import "./shared/shell/board-shell.css";
-@import "./pairing/exchange/pairing.css";
 @import "./terminals/tree/terminal-tree-parts.css";
 @import "./agents/sidebar/agents.css";
 @import "./shared/shell/sidebar-rows.css";
@@ -12,7 +11,6 @@
 @import "./shared/shell/disclosure-chevron.css";
 @import "./terminals/tree/plain-terminals.css";
 @import "./shared/shell/detail-view.css";
-@import "./pairing/devices/devices.css";
 @import "./conversation/session/session.css";
 @import "./conversation/messages/messages.css";
 @import "./terminals/screen/terminal-screen.css";

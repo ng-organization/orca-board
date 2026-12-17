@@ -6,6 +6,7 @@ This file lists third-party open-source software notices for `orca-board`, cover
 
 ### shadcn-ui/ui
 
+- Source: `shadcn-ui/ui apps/v4/registry/bases/base/ui/alert-dialog.tsx@e6e247e (MIT, Copyright (c) 2023 shadcn)`
 - Source: `shadcn-ui/ui apps/v4/registry/bases/base/ui/collapsible.tsx@e6e247e (MIT, Copyright (c) 2023 shadcn)`
 - Source: `shadcn-ui/ui apps/v4/registry/bases/base/ui/drawer.tsx@e6e247e (MIT, Copyright (c) 2023 shadcn)`
 - Source: `shadcn-ui/ui apps/v4/registry/bases/base/ui/dropdown-menu.tsx@e6e247e (MIT, Copyright (c) 2023 shadcn)`

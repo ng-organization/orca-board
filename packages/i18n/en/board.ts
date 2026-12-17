@@ -20,18 +20,31 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.auth_exchanging_title": "Completing device pairing",
   "board.auth_exchanging_body":
     "Exchanging the pairing code for a device credential and preparing offline access.",
+  "board.auth_exchanging_meta_short_code": "Device: {deviceName} · Code {shortCode}",
+  "board.auth_exchanging_meta_device": "Device: {deviceName}",
+  "board.auth_pair_success_title": "Paired",
+  "board.auth_pair_success_body":
+    "Credentials saved on {deviceName}. Entering the board automatically.",
+  "board.auth_pair_success_enter": "Enter board now",
   "board.pairing_title": "Pair this device",
   "board.pairing_body":
-    "Start pairing from an already paired board or run orca pair on the host computer, then enter the 8-character short code.",
+    "Each new device only needs to pair once and stays signed in on future visits. Lost devices can be revoked anytime from Devices.",
   "board.pairing_short_code_label": "8-character short code",
   "board.pairing_short_code_placeholder": "XXXX-XXXX",
+  "board.pairing_short_code_expired_hint": "Expired",
   "board.pairing_device_name_label": "Device name",
+  "board.pairing_device_name_hint": "Shown in device list",
   "board.pairing_device_name_placeholder": "Enter a name for this device",
   "board.pairing_submit": "Pair",
+  "board.pairing_submit_retry": "Retry pairing",
   "board.pairing_submitting": "Pairing…",
+  "board.pairing_tips_title": "How to get an 8-character short code",
+  "board.pairing_tips_body":
+    "Open Devices → Add device on an already paired board to scan or view a short code, or run orca pair on the host computer.",
   "board.pairing_a2hs_title": "Add to Home Screen before pairing",
   "board.pairing_a2hs_body":
     "On iPhone and iPad, Home Screen apps do not share storage with Safari, so credentials paired here will not carry over.",
+  "board.pairing_a2hs_step_number": "{step}",
   "board.pairing_a2hs_step_share": "Tap the Share button in the Safari toolbar.",
   "board.pairing_a2hs_step_add": "Tap Add to Home Screen and confirm.",
   "board.pairing_a2hs_step_open":
@@ -188,7 +201,6 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.duration_days_hours": "{days}d {hours}h",
   "board.devices_entry": "Devices",
   "board.devices_title": "Paired devices",
-  "board.devices_back": "Back to board",
   "board.devices_loading": "Loading devices…",
   "board.devices_retry": "Retry",
   "board.devices_empty": "No paired devices found",
@@ -214,10 +226,9 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   },
   "board.devices_revoke_button": "Revoke",
   "board.devices_revoke_button_aria": "Revoke device {name}",
+  "board.devices_revoke_dialog_title": "Revoke device",
   "board.devices_revoke_confirm_other":
     "Revoke {name}? Its connection will be terminated immediately.",
-  "board.devices_revoke_confirm_self":
-    "Revoke this device? Stored credentials will be cleared and you will return to pairing.",
   "board.devices_revoke_cancel": "Cancel",
   "board.devices_revoke_confirm": "Confirm revoke",
   "board.devices_revoke_submitting": "Revoking…",

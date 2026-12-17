@@ -4,5 +4,7 @@
   "conversation/header",
   "conversation/pin",
   "conversation/rename",
+  "pairing/devices",
+  "pairing/exchange",
   "terminals/tree"
 ]

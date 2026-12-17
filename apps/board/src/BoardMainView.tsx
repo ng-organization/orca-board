@@ -9,7 +9,10 @@ import type { SafeJsxChildren } from "./agents/shell/ShellDrawer.tsx";
 import { SidebarBottomEntries, type BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { SidebarHeader } from "./agents/shell/SidebarHeader.tsx";
 import { renderMainStageSubpage } from "./agents/sidebar/MainStageSubpage.tsx";
-import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
+import {
+  toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState,
+  type MainSubpagesController, type WorkspaceSelection,
+} from "./agents/sidebar/use-sidebar-workspace.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
@@ -18,7 +21,6 @@ import type { OwnerSendClient } from "./conversation/composer/owner-send-client.
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
 import { IssueDetailView } from "./gh/issues/IssueDetailView.tsx";
-import { PairingTopBar } from "./pairing/exchange/PairingPage.tsx";
 import type { QuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiClientBundle } from "./shared/api/api-client.ts";
 import { PlainTerminalDetailView } from "./terminals/screen/TerminalScreenView.tsx";
@@ -49,7 +51,7 @@ export interface BoardMainViewProps {
   readonly locale: Locale; readonly apiBundle: BoardApiClientBundle; readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter; readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
-  readonly isExchanging: boolean; readonly isAuthenticated: boolean;
+  readonly isAuthenticated: boolean;
   readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
   readonly activeMainPage: BottomNavEntry | null;
   readonly onOpenMainPage: (page: BottomNavEntry) => void; readonly onCloseMainPage: () => void;
@@ -126,11 +128,16 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
   );
 }
 
-function NarrowListChrome(props: { readonly main: BoardMainViewProps; readonly navHandlers: BottomNavHandlers; readonly children: SafeJsxChildren }): ReactElement {
+function NarrowListChrome(props: {
+  readonly main: BoardMainViewProps;
+  readonly navHandlers: BottomNavHandlers;
+  readonly hideHeader?: boolean;
+  readonly children: SafeJsxChildren;
+}): ReactElement {
   const { main, navHandlers } = props;
   return (
     <div className="board-narrow-home">
-      <SidebarHeader locale={main.locale} waitingAgentCount={main.snapshot.waitingAgentCount} isDisconnected={main.isDisconnected} />
+      {props.hideHeader === true ? null : <SidebarHeader locale={main.locale} waitingAgentCount={main.snapshot.waitingAgentCount} isDisconnected={main.isDisconnected} />}
       <div className="board-narrow-home-body">{props.children}</div>
       <SidebarBottomEntries
         locale={main.locale} activeEntry={main.activeMainPage}
@@ -146,22 +153,26 @@ function isSnapshotLoading(props: Pick<BoardMainViewProps, "snapshot" | "version
 }
 
 function renderNonWorkspaceView(props: BoardMainViewProps, navHandlers: BottomNavHandlers): ReactElement | null {
-  if (props.isExchanging) {
-    return (
-      <div className="pairing-page-shell">
-        <PairingTopBar locale={props.locale} onToggleLocale={props.onToggleLocale} />
-        <StateCard testId="auth-exchanging" title={t(props.locale, "board.auth_exchanging_title")} body={t(props.locale, "board.auth_exchanging_body")} />
-      </div>
-    );
-  }
   if (!props.isAuthenticated) return props.pairingView;
   const activeDevicesView = props.devicesView ?? null;
   const isLoading = isSnapshotLoading(props);
-  if (activeDevicesView !== null && (!props.isWideViewport || isLoading)) return <div className="board-narrow-home">{activeDevicesView}</div>;
-  if (isLoading && props.activeMainPage === null) {
-    return <NarrowListChrome main={props} navHandlers={navHandlers}><StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet /></NarrowListChrome>;
+  if (activeDevicesView !== null && props.isWideViewport && isLoading) {
+    return <NarrowListChrome main={props} navHandlers={navHandlers} hideHeader>{activeDevicesView}</NarrowListChrome>;
   }
-  if (!props.isWideViewport && props.snapshot.projects.length === 0 && props.selection === null && props.activeMainPage === null) {
+  if (isLoading && activeDevicesView === null && props.activeMainPage === null) {
+    return (
+      <NarrowListChrome main={props} navHandlers={navHandlers}>
+        <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />
+      </NarrowListChrome>
+    );
+  }
+  const isNarrowEmpty =
+    !props.isWideViewport &&
+    props.snapshot.projects.length === 0 &&
+    props.selection === null &&
+    activeDevicesView === null &&
+    props.activeMainPage === null;
+  if (isNarrowEmpty) {
     return <NarrowListChrome main={props} navHandlers={navHandlers}><BoardEmptyState locale={props.locale} /></NarrowListChrome>;
   }
   return null;
@@ -233,11 +244,16 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
 }
 
 function canOpenMobileDrawer(props: BoardMainViewProps, hasActiveIssue: boolean): boolean {
-  if (props.isWideViewport || !props.isAuthenticated || props.isExchanging) return false;
-  if (props.activeMainPage === "devices" || (props.devicesView ?? null) !== null || hasActiveIssue) return false;
+  if (props.isWideViewport || !props.isAuthenticated || hasActiveIssue) return false;
+  if (props.activeMainPage === "devices" || (props.devicesView ?? null) !== null) return true;
   const hasMainSubpage = props.activeMainPage === "issues" || props.activeMainPage === "ci";
   if (isSnapshotLoading(props)) return hasMainSubpage;
   return props.selection !== null || hasMainSubpage;
+}
+
+function resolveCurrentVisibleAgentId(props: BoardMainViewProps): AgentId | null {
+  if (props.activeMainPage !== null || (props.devicesView ?? null) !== null) return null;
+  return props.selection?.kind === "agent" ? props.selection.agentId : null;
 }
 
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
@@ -249,7 +265,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const activeIssue = subpages.selectedIssue;
   const canRenderDrawer = canOpenMobileDrawer(props, activeIssue !== null);
   if (!canRenderDrawer && isDrawerOpen) setIsDrawerOpen(false);
-  const currentAgentId = props.activeMainPage === null && props.selection?.kind === "agent" ? props.selection.agentId : null;
+  const currentAgentId = resolveCurrentVisibleAgentId(props);
   const hasOtherWaiting = useMemo(() => hasWaitingAgentOtherThan(props.snapshot.projects, currentAgentId), [currentAgentId, props.snapshot.projects]);
   const drawerController = useMemo<MobileDrawerController>(
     () => ({ hasOtherWaitingAgent: hasOtherWaiting, isDisconnected: props.isDisconnected, onOpenDrawer: () => { setIsDrawerOpen(true); } }),
@@ -263,7 +279,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
       onClose={subpages.closeIssueDetail} onOpenAgent={handleOpenIssueAgent} onUnauthorized={subpages.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
     />
   ) : null;
-  if (!props.isWideViewport && props.selection === null && props.activeMainPage === null && issueDetailNode === null) {
+  if (!props.isWideViewport && (props.devicesView ?? null) === null && props.selection === null && props.activeMainPage === null && issueDetailNode === null) {
     return <NarrowListChrome main={props} navHandlers={navHandlers}><BoardProjectList {...listProps} isSidebar={false} /></NarrowListChrome>;
   }
   return (
