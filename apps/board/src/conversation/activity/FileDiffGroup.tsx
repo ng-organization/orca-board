@@ -132,7 +132,9 @@ function ExpandedDiffEntry(props: {
           </span>
         ) : null}
       </div>
-      <DiffCodeLines locale={ctx.locale} lines={computed.lines} />
+      {computed.lines.length > 0 ? (
+        <DiffCodeLines locale={ctx.locale} lines={computed.lines} />
+      ) : null}
       <OptionalTruncatedLoader
         ctx={ctx}
         sessionId={block.sessionId}
@@ -153,23 +155,25 @@ function ExpandedDiffEntry(props: {
 function useComputedDiffSummary(blocks: readonly ToolCallBlock[]) {
   return useMemo(() => {
     const entries: ComputedDiffEntry[] = [];
+    const uniquePaths = new Set<string>();
     let totalAdded = 0;
     let totalRemoved = 0;
     for (const block of blocks) {
-      if (block.fileDiff !== null) {
+      if (block.fileDiff !== null && block.status === "succeeded") {
         const computed = computeLineDiff(block.fileDiff.before, block.fileDiff.after);
         entries.push({ block, diff: block.fileDiff, computed });
+        uniquePaths.add(block.fileDiff.path);
         totalAdded += computed.addedCount;
         totalRemoved += computed.removedCount;
       }
     }
-    return { entries, totalAdded, totalRemoved };
+    return { entries, uniqueFileCount: uniquePaths.size, totalAdded, totalRemoved };
   }, [blocks]);
 }
 
 function DiffTriggerContent(props: {
   readonly locale: Locale;
-  readonly entriesCount: number;
+  readonly fileCount: number;
   readonly singlePath: string;
   readonly totalAdded: number;
   readonly totalRemoved: number;
@@ -178,7 +182,7 @@ function DiffTriggerContent(props: {
   return (
     <>
       <EditPencilIcon />
-      {props.entriesCount === 1 ? (
+      {props.fileCount === 1 ? (
         <>
           <span className="shrink-0 font-medium text-text-secondary">
             {t(props.locale, "conversation.diff_single_label")}
@@ -192,7 +196,7 @@ function DiffTriggerContent(props: {
         </>
       ) : (
         <span data-trace-label="true" className="min-w-0 truncate font-medium text-text-secondary">
-          {t(props.locale, "conversation.diff_multi_files", { count: props.entriesCount })}
+          {t(props.locale, "conversation.diff_multi_files", { count: props.fileCount })}
         </span>
       )}
       <DiffCountStat
@@ -213,7 +217,7 @@ function DiffTriggerContent(props: {
 
 function FileDiffGroupView(props: FileDiffGroupProps): ReactElement | null {
   const [open, setOpen] = useState<boolean>(false);
-  const { entries, totalAdded, totalRemoved } = useComputedDiffSummary(props.blocks);
+  const { entries, uniqueFileCount, totalAdded, totalRemoved } = useComputedDiffSummary(props.blocks);
   const first = entries[0];
   if (first === undefined) return null;
 
@@ -226,7 +230,7 @@ function FileDiffGroupView(props: FileDiffGroupProps): ReactElement | null {
         >
           <DiffTriggerContent
             locale={props.locale}
-            entriesCount={entries.length}
+            fileCount={uniqueFileCount}
             singlePath={first.diff.path}
             totalAdded={totalAdded}
             totalRemoved={totalRemoved}

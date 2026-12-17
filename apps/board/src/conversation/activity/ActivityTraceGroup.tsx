@@ -16,7 +16,7 @@ import {
   classifyToolCategory,
   formatTraceGroupLabel,
   splitToolRowPreview,
-} from "./activity-grouping.ts";
+} from "./tool-preview.ts";
 
 export interface ActivityTraceGroupProps extends BlockLoaderContext {
   readonly blocks: readonly ToolCallBlock[];
@@ -162,7 +162,7 @@ function TraceItemRow(props: {
   readonly showInlineOutput: boolean;
 }): ReactElement {
   const { ctx, block, showInlineOutput } = props;
-  const preview = splitToolRowPreview(block);
+  const preview = splitToolRowPreview(ctx.locale, block);
   const isFailed = block.status === "failed";
 
   return (
@@ -181,7 +181,7 @@ function TraceItemRow(props: {
             isFailed ? "text-status-error-fg" : "text-text-primary",
           )}
         >
-          {t(ctx.locale, "conversation.raw_text", { text: preview.primary })}
+          {preview.primary}
         </code>
         {preview.secondary !== null ? (
           <code

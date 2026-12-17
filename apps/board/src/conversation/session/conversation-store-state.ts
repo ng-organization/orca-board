@@ -52,6 +52,7 @@ export interface ConversationStoreSnapshot {
   readonly loadingOlder: boolean;
   readonly errorCode: BoardApiErrorCode | null;
   readonly liveAppendVersion: number;
+  readonly liveContentVersion: number;
   readonly prependVersion: number;
 }
 

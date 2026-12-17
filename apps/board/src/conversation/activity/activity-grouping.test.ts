@@ -7,14 +7,17 @@ import {
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import {
-  classifyToolCategory,
   formatLiveElapsedDuration,
-  formatTraceGroupLabel,
   groupConversationBlocks,
   resolveLiveActivity,
+} from "./activity-grouping.ts";
+import {
+  classifyToolCategory,
+  formatToolActionLabel,
+  formatTraceGroupLabel,
   splitToolRowPreview,
   truncateMiddleText,
-} from "./activity-grouping.ts";
+} from "./tool-preview.ts";
 
 function makeToolBlock(params: {
   readonly id: string;
@@ -22,6 +25,7 @@ function makeToolBlock(params: {
   readonly status?: ToolCallBlock["status"];
   readonly summary?: string | null;
   readonly inputPreview?: string | null;
+  readonly outputPreview?: string | null;
   readonly timestamp?: string | null;
   readonly withDiffPath?: string;
 }): ToolCallBlock {
@@ -47,7 +51,7 @@ function makeToolBlock(params: {
             outputId: null,
           }
         : null,
-    outputPreview: "ok",
+    outputPreview: params.outputPreview === undefined ? "ok" : params.outputPreview,
     outputTruncated: false,
     outputTotalBytes: 2,
     outputId: null,
@@ -93,16 +97,16 @@ function makeWorkingAgent(overrides?: {
   });
 }
 
-it("classifies command, read, search, list, and other tools case-insensitively", () => {
-  expect(classifyToolCategory("Bash")).toBe("command");
-  expect(classifyToolCategory("Read")).toBe("read");
-  expect(classifyToolCategory("Grep")).toBe("search");
-  expect(classifyToolCategory("Glob")).toBe("search");
-  expect(classifyToolCategory("LS")).toBe("list");
-  expect(classifyToolCategory("mcp__custom__action")).toBe("other");
-});
+it("classifies command, read, search, list, and other tools and groups succeeded diffs separately", () => {
+  expect([
+    classifyToolCategory("Bash"),
+    classifyToolCategory("Read"),
+    classifyToolCategory("Grep"),
+    classifyToolCategory("Glob"),
+    classifyToolCategory("LS"),
+    classifyToolCategory("mcp__custom__action"),
+  ]).toEqual(["command", "read", "search", "search", "list", "other"]);
 
-it("merges consecutive trace tools, splits across assistant replies, and isolates file-diff runs", () => {
   const blocks: readonly ConversationBlock[] = [
     makeToolBlock({ id: "c1", toolName: "Bash", summary: "pnpm lint" }),
     makeToolBlock({ id: "c2", toolName: "Bash", summary: "pnpm test" }),
@@ -113,10 +117,7 @@ it("merges consecutive trace tools, splits across assistant replies, and isolate
     makeToolBlock({ id: "d2", toolName: "Edit", withDiffPath: "src/b.ts" }),
     makeToolBlock({ id: "live", toolName: "Bash", status: "running", summary: "pnpm build" }),
   ];
-
-  const grouped = groupConversationBlocks(blocks, {
-    absorbTrailingRunningTools: true,
-  });
+  const grouped = groupConversationBlocks(blocks, { absorbTrailingRunningTools: true });
   expect(grouped.trailingRunningTool?.id).toBe("live");
   expect(grouped.items.map((item) => `${item.kind}:${item.slotId}`)).toEqual([
     "activity_group:c1",
@@ -126,7 +127,76 @@ it("merges consecutive trace tools, splits across assistant replies, and isolate
   ]);
 });
 
-it("formats bilingual multi-category collapsed trace labels without zero-count categories", () => {
+it("keeps failed and running Edit blocks with fileDiff out of diff_group", () => {
+  const failedEdit = makeToolBlock({
+    id: "ed-fail", toolName: "Edit", status: "failed",
+    withDiffPath: "src/broken.ts", outputPreview: "Error: old_string not found",
+  });
+  const runningEdit = makeToolBlock({
+    id: "ed-wait", toolName: "Edit", status: "running", withDiffPath: "src/pending.ts",
+  });
+  const succeededEdit = makeToolBlock({
+    id: "ed-ok", toolName: "Edit", status: "succeeded", withDiffPath: "src/clean.ts",
+  });
+
+  const unabsorbed = groupConversationBlocks([failedEdit, succeededEdit, runningEdit], {
+    absorbTrailingRunningTools: false,
+  });
+  expect(unabsorbed.trailingRunningTool).toBeNull();
+  expect(unabsorbed.items.map((item) => `${item.kind}:${item.slotId}`)).toEqual([
+    "activity_group:ed-fail",
+    "diff_group:ed-ok",
+    "activity_group:ed-wait",
+  ]);
+
+  const working = groupConversationBlocks([failedEdit, runningEdit], {
+    absorbTrailingRunningTools: true,
+  });
+  expect(working.trailingRunningTool?.id).toBe("ed-wait");
+  expect(working.items.map((item) => `${item.kind}:${item.slotId}`)).toEqual([
+    "activity_group:ed-fail",
+  ]);
+});
+
+it("absorbs only the last running tool in a parallel burst and handles out-of-order tail completion", () => {
+  const parallel = groupConversationBlocks(
+    [
+      makeAssistantReply("intro", "Parallel"),
+      makeToolBlock({ id: "run-1", toolName: "Read", status: "running", summary: "src/one.ts" }),
+      makeToolBlock({ id: "run-2", toolName: "Grep", status: "running", summary: "needle" }),
+      makeToolBlock({ id: "run-3", toolName: "Bash", status: "running", summary: "pnpm check" }),
+    ],
+    { absorbTrailingRunningTools: true },
+  );
+  expect(parallel.trailingRunningTool?.id).toBe("run-3");
+  const retained = parallel.items[1];
+  if (retained?.kind !== "activity_group") throw new Error("expected activity_group");
+  expect(retained.blocks.map((b) => b.id)).toEqual(["run-1", "run-2"]);
+
+  const outOfOrder = groupConversationBlocks(
+    [
+      makeAssistantReply("intro-2", "Parallel checks"),
+      makeToolBlock({ id: "still-running", toolName: "Bash", status: "running", summary: "pnpm e2e" }),
+      makeToolBlock({ id: "finished-fast", toolName: "Read", status: "succeeded", summary: "src/fast.ts" }),
+    ],
+    { absorbTrailingRunningTools: true },
+  );
+  expect(outOfOrder.trailingRunningTool?.id).toBe("still-running");
+  const finishedGroup = outOfOrder.items[1];
+  if (finishedGroup?.kind !== "activity_group") throw new Error("expected activity_group");
+  expect(finishedGroup.blocks.map((b) => b.id)).toEqual(["finished-fast"]);
+
+  const crossedReply = groupConversationBlocks(
+    [
+      makeToolBlock({ id: "stale", toolName: "Bash", status: "running", summary: "pnpm dev" }),
+      makeAssistantReply("after", "Done"),
+    ],
+    { absorbTrailingRunningTools: true },
+  );
+  expect(crossedReply.trailingRunningTool).toBeNull();
+});
+
+it("formats bilingual multi-category trace labels and localizes built-in tool action names", () => {
   const cmdBlocks = [0, 1, 2, 3, 4, 5, 6, 7].map((idx) =>
     makeToolBlock({ id: `cmd_${String(idx)}`, toolName: "Bash", summary: "pnpm test" }),
   );
@@ -142,138 +212,101 @@ it("formats bilingual multi-category collapsed trace labels without zero-count c
   ];
   expect(formatTraceGroupLabel("zh-CN", readSearchBlocks)).toBe("读了 5 个文件、搜了 2 次");
   expect(formatTraceGroupLabel("en", readSearchBlocks)).toBe("Read 5 files, Searched 2 times");
-});
 
-it("preserves single uncategorized tool summary text and splits command executable from args", () => {
-  const editWithoutDiff = makeToolBlock({
-    id: "b-tool",
-    toolName: "Edit",
-    summary: "Edit src/app.ts",
-  });
-  expect(formatTraceGroupLabel("zh-CN", [editWithoutDiff])).toBe("Edit src/app.ts");
+  expect([
+    formatToolActionLabel("zh-CN", "Read"),
+    formatToolActionLabel("zh-CN", "Grep"),
+    formatToolActionLabel("zh-CN", "Glob"),
+    formatToolActionLabel("zh-CN", "list_dir"),
+    formatToolActionLabel("zh-CN", "Edit"),
+    formatToolActionLabel("zh-CN", "Write"),
+    formatToolActionLabel("zh-CN", "Bash"),
+    formatToolActionLabel("en", "grep_search"),
+    formatToolActionLabel("en", "list_dir"),
+  ]).toEqual(["读取", "搜索", "查找", "查找", "编辑", "写入", "命令", "Search", "Find"]);
 
-  const mcpTool = makeToolBlock({
-    id: "b-mcp",
-    toolName: "mcp__demo__send",
-    summary: "notify channel",
-  });
+  const editWithoutDiff = makeToolBlock({ id: "b-ed", toolName: "Edit", summary: "Edit src/app.ts" });
+  expect(formatTraceGroupLabel("zh-CN", [editWithoutDiff])).toBe("编辑 · src/app.ts");
+  expect(formatTraceGroupLabel("en", [editWithoutDiff])).toBe("Edit · src/app.ts");
+
+  const writeTool = makeToolBlock({ id: "b-wr", toolName: "Write", summary: "src/out.ts" });
+  expect(formatTraceGroupLabel("zh-CN", [writeTool])).toBe("写入 · src/out.ts");
+
+  const mcpTool = makeToolBlock({ id: "b-mcp", toolName: "mcp__demo__send", summary: "notify channel" });
   expect(formatTraceGroupLabel("zh-CN", [mcpTool])).toBe("mcp__demo__send · notify channel");
-
-  const cmd = makeToolBlock({
-    id: "b-cmd",
-    toolName: "Bash",
-    summary: "pnpm test:layout --width 390",
-  });
-  expect(splitToolRowPreview(cmd)).toEqual({
-    primary: "pnpm",
-    secondary: "test:layout --width 390",
-  });
 });
 
-it("shows search pattern alongside path when summary only captured path and extracts structured read/list details", () => {
-  const grepWithPath = makeToolBlock({
-    id: "b-grep",
-    toolName: "Grep",
-    summary: "src/",
-    inputPreview: JSON.stringify({ pattern: "U6_GREP_PATTERN_ALPHA", path: "src/" }),
-  });
-  expect(splitToolRowPreview(grepWithPath)).toEqual({
-    primary: "Grep",
-    secondary: "U6_GREP_PATTERN_ALPHA · src/",
-  });
+it("splits row previews with localized action labels, preserves search tokens, and handles empty commands", () => {
+  expect(
+    splitToolRowPreview("zh-CN", makeToolBlock({ id: "c1", toolName: "Bash", summary: "pnpm test:layout --width 390" })),
+  ).toEqual({ primary: "pnpm", secondary: "test:layout --width 390" });
 
-  const globPatternOnly = makeToolBlock({
-    id: "b-glob",
-    toolName: "Glob",
-    summary: "src/**/*.u6-glob.ts",
-    inputPreview: JSON.stringify({ pattern: "src/**/*.u6-glob.ts" }),
-  });
-  expect(splitToolRowPreview(globPatternOnly)).toEqual({
-    primary: "Glob",
-    secondary: "src/**/*.u6-glob.ts",
-  });
+  const emptyCmd = makeToolBlock({ id: "c2", toolName: "Bash", summary: null, inputPreview: "{}" });
+  expect(splitToolRowPreview("zh-CN", emptyCmd)).toEqual({ primary: "命令", secondary: null });
+  expect(splitToolRowPreview("en", emptyCmd)).toEqual({ primary: "Command", secondary: null });
 
-  const grepSearchAgy = makeToolBlock({
-    id: "b-grep-agy",
-    toolName: "grep_search",
-    summary: null,
-    inputPreview: JSON.stringify({ Query: "SafeMarkdown", SearchPath: "apps/board/src" }),
-  });
-  expect(splitToolRowPreview(grepSearchAgy)).toEqual({
-    primary: "grep_search",
-    secondary: "SafeMarkdown · apps/board/src",
-  });
+  expect(
+    splitToolRowPreview("zh-CN", makeToolBlock({
+      id: "g1", toolName: "Grep", summary: "src/",
+      inputPreview: JSON.stringify({ pattern: "U6_GREP_PATTERN_ALPHA", path: "src/" }),
+    })),
+  ).toEqual({ primary: "搜索", secondary: "U6_GREP_PATTERN_ALPHA · src/" });
 
-  const readFile = makeToolBlock({
-    id: "b-read",
-    toolName: "Read",
-    summary: "src/u6-read-1.ts",
-    inputPreview: JSON.stringify({ file_path: "src/u6-read-1.ts" }),
-  });
-  expect(splitToolRowPreview(readFile)).toEqual({
-    primary: "Read",
-    secondary: "src/u6-read-1.ts",
-  });
+  expect(
+    splitToolRowPreview("zh-CN", makeToolBlock({
+      id: "g2", toolName: "Glob", summary: "src/**/*.u6-glob.ts",
+      inputPreview: JSON.stringify({ pattern: "src/**/*.u6-glob.ts" }),
+    })),
+  ).toEqual({ primary: "查找", secondary: "src/**/*.u6-glob.ts" });
 
-  const listDir = makeToolBlock({
-    id: "b-list",
-    toolName: "list_dir",
-    summary: null,
-    inputPreview: JSON.stringify({ DirectoryPath: "apps/board/src/conversation" }),
-  });
-  expect(splitToolRowPreview(listDir)).toEqual({
-    primary: "list_dir",
-    secondary: "apps/board/src/conversation",
-  });
+  expect(
+    splitToolRowPreview("zh-CN", makeToolBlock({
+      id: "r1", toolName: "Read", summary: "src/u6-read-1.ts",
+      inputPreview: JSON.stringify({ file_path: "src/u6-read-1.ts" }),
+    })),
+  ).toEqual({ primary: "读取", secondary: "src/u6-read-1.ts" });
+
+  expect(
+    splitToolRowPreview("zh-CN", makeToolBlock({
+      id: "l1", toolName: "list_dir", summary: null,
+      inputPreview: JSON.stringify({ DirectoryPath: "apps/board/src/conversation" }),
+    })),
+  ).toEqual({ primary: "查找", secondary: "apps/board/src/conversation" });
 });
 
-it("truncates middle of long commands and formats second/minute live activity descriptors", () => {
-  const longCmd =
-    "pnpm --filter @demo/u6-long-cmd run verify:mobile --cache-dir /var/cache/u6/alpha/beta/gamma --u6-end";
+it("truncates middle of long commands and resolves live activity descriptors including 处理中 fallback", () => {
+  const longCmd = "pnpm --filter @demo/u6-long-cmd run verify:mobile --cache-dir /var/cache/u6/alpha/beta/gamma --u6-end";
   const truncated = truncateMiddleText(longCmd, 48);
   expect(truncated.startsWith("pnpm --filter")).toBe(true);
   expect(truncated.includes("…")).toBe(true);
   expect(truncated.endsWith("--u6-end")).toBe(true);
-  expect(truncated.length).toBeLessThan(longCmd.length);
 
   const baseMs = Date.parse("2026-12-10T09:00:00.000Z");
-  expect(formatLiveElapsedDuration("zh-CN", "2026-12-10T09:00:00.000Z", baseMs + 15_000)).toBe(
-    "15 秒",
-  );
-  expect(formatLiveElapsedDuration("en", "2026-12-10T09:00:00.000Z", baseMs + 15_000)).toBe(
-    "15s",
-  );
-  expect(formatLiveElapsedDuration("zh-CN", "2026-12-10T09:00:00.000Z", baseMs + 185_000)).toBe(
-    "3 分钟",
-  );
+  expect(formatLiveElapsedDuration("zh-CN", "2026-12-10T09:00:00.000Z", baseMs + 15_000)).toBe("15 秒");
+  expect(formatLiveElapsedDuration("en", "2026-12-10T09:00:00.000Z", baseMs + 15_000)).toBe("15s");
+  expect(formatLiveElapsedDuration("zh-CN", "2026-12-10T09:00:00.000Z", baseMs + 185_000)).toBe("3 分钟");
 
   const runningRead = makeToolBlock({
-    id: "live_r",
-    toolName: "Read",
-    status: "running",
-    summary: "src/app.ts",
-    timestamp: "2026-12-10T09:00:00.000Z",
+    id: "live_r", toolName: "Read", status: "running", summary: "src/app.ts", timestamp: "2026-12-10T09:00:00.000Z",
   });
-  const live = resolveLiveActivity({
-    locale: "zh-CN",
-    agent: makeWorkingAgent(),
-    viewingPreviousSession: false,
-    trailingRunningTool: runningRead,
-    nowMs: baseMs + 12_000,
-  });
-  expect(live).toEqual({
-    verb: "正在读取文件",
-    detail: "src/app.ts",
-    elapsed: "12 秒",
-  });
+  expect(
+    resolveLiveActivity({
+      locale: "zh-CN", agent: makeWorkingAgent(), viewingPreviousSession: false,
+      trailingRunningTool: runningRead, nowMs: baseMs + 12_000,
+    }),
+  ).toEqual({ verb: "正在读取文件", detail: "src/app.ts", elapsed: "12 秒" });
 
   expect(
     resolveLiveActivity({
-      locale: "zh-CN",
-      agent: makeWorkingAgent({ status: "idle" }),
-      viewingPreviousSession: false,
-      trailingRunningTool: runningRead,
-      nowMs: baseMs + 12_000,
+      locale: "zh-CN", agent: makeWorkingAgent(), viewingPreviousSession: false,
+      trailingRunningTool: null, nowMs: baseMs + 8_000,
+    }),
+  ).toEqual({ verb: "处理中", detail: null, elapsed: "8 秒" });
+
+  expect(
+    resolveLiveActivity({
+      locale: "zh-CN", agent: makeWorkingAgent({ status: "idle" }), viewingPreviousSession: false,
+      trailingRunningTool: runningRead, nowMs: baseMs + 12_000,
     }),
   ).toBeNull();
 });

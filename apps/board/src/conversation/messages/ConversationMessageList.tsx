@@ -166,7 +166,9 @@ function ConversationMessageContent(
         agent={agent}
         viewingPreviousSession={viewingPrevious}
         trailingRunningTool={grouped.trailingRunningTool}
-        referenceNowMs={props.referenceNowMs ?? 0}
+        {...(props.referenceNowMs !== undefined
+          ? { referenceNowMs: props.referenceNowMs }
+          : {})}
       />
     </div>
   );

@@ -18,7 +18,7 @@ const CODE_BODY = "\n  if (ready) {\n    run();\n  }\n\n";
 const REPLY_1_TEXT = `Intro   line here.\n\`\`\`ts\n${CODE_BODY}\`\`\`\nOutro words.`;
 const REPLY_2_TEXT = "Second reply body.";
 export const OWNER_TEXT = "Owner asks something";
-export const TOOL_SUMMARY = "Edit src/app.ts";
+export const TOOL_SUMMARY = "src/app.ts";
 
 function dictionaryValues(messages: Readonly<Record<string, unknown>>): ReadonlySet<string> {
   return new Set(Object.values(messages).filter((v): v is string => typeof v === "string"));
