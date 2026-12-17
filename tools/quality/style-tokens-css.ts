@@ -279,16 +279,23 @@ export function checkTailwindClassList(file: string, text: string, baseLine: num
   return violations;
 }
 
+function stripApplyComments(atRule: AtRule): string {
+  const rawParams = atRule.raws.params?.raw ?? atRule.params;
+  return rawParams.replace(/\/\*[\s\S]*?\*\//gu, (m) => {
+    const newlines = countNewlines(m);
+    return newlines === 0 ? " " : "\n".repeat(newlines);
+  });
+}
+
 export function checkCssText(file: string, cssText: string, lineOffset = 0): readonly StyleTokenViolation[] {
   const violations: StyleTokenViolation[] = [];
   const root = postcss.parse(cssText, { from: file });
   root.walkDecls((decl: Declaration) => {
     violations.push(...checkCssDeclaration(file, (decl.source?.start?.line ?? 1) + lineOffset, decl.prop, decl.value));
   });
-  root.walkAtRules("apply", (atRule: AtRule) => {
-    const cleaned = atRule.params.replace(/\/\*[\s\S]*?\*\//gu, (m) => "\n".repeat(countNewlines(m)));
+  root.walkAtRules(/^apply$/iu, (atRule: AtRule) => {
     const baseLine = (atRule.source?.start?.line ?? 1) + lineOffset + countNewlines(atRule.raws.afterName ?? "");
-    violations.push(...checkTailwindClassList(file, cleaned, baseLine));
+    violations.push(...checkTailwindClassList(file, stripApplyComments(atRule), baseLine));
   });
   return violations;
 }

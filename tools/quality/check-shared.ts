@@ -90,11 +90,13 @@ export function findBacktickCodeSpans(line: string): readonly CodeSpanRange[] {
 
 const ALLOWED_TAILWIND_SPACING_STEPS: ReadonlySet<string> = new Set("0 px 0.5 1 1.5 2 3 4 6 8".split(" "));
 const TAILWIND_SPACING_CLASS_RE =
-  /^(scroll-(?:p|m)(?:x|y|t|r|b|l|s|e)?|space-(?:x|y)|gap(?:-(?:x|y))?|(?:p|m)(?:x|y|t|r|b|l|s|e|bs|be)?)-(.+)$/u;
+  /^((?:scroll-)?(?:p|m)(?:bs|be|x|y|t|r|b|l|s|e)?|space-(?:x|y)|gap(?:-(?:x|y))?)-(.+)$/u;
 const TAILWIND_NUMERIC_STEP_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/u;
 const TAILWIND_ARBITRARY_PROP_RE = /^(?:--[A-Za-z0-9_-]+|-?[A-Za-z][A-Za-z0-9-]*)$/u;
 const TAILWIND_VARIANT_HEAD_RE = /^[A-Za-z0-9*@![]/u;
-const TAILWIND_UTILITY_PREFIX_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
+const TAILWIND_UTILITY_PREFIX_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+(?:\.\d+)?)*$/u;
+const TAILWIND_TYPED_CSS_VAR_RE = /^[a-z-]+:--/u;
+const TEMPLATE_VARIANT_PLACEHOLDER = "\u0001";
 
 export type TailwindTokenIssue =
   | { readonly kind: "arbitrary-prop"; readonly prop: string; readonly value: string }
@@ -145,12 +147,16 @@ function stripImportantAndNegative(raw: string): string {
   return core.startsWith("-") && !core.startsWith("--") ? core.slice(1) : core;
 }
 
+function isValidVariantSegment(seg: string | undefined): boolean {
+  if (seg === undefined || seg.length === 0 || seg.includes("//")) return false;
+  return seg.startsWith(TEMPLATE_VARIANT_PLACEHOLDER) || TAILWIND_VARIANT_HEAD_RE.test(seg);
+}
+
 function extractTailwindBaseCore(token: string): string | null {
   const parts = splitTopLevelColons(token);
   if (parts === null || parts.length === 0) return null;
   for (let i = 0; i < parts.length - 1; i += 1) {
-    const seg = parts[i];
-    if (seg === undefined || seg.length === 0 || !TAILWIND_VARIANT_HEAD_RE.test(seg) || seg.includes("//")) return null;
+    if (!isValidVariantSegment(parts[i])) return null;
   }
   const last = parts[parts.length - 1];
   if (last === undefined || last.length === 0 || last.startsWith("/")) return null;
@@ -158,11 +164,11 @@ function extractTailwindBaseCore(token: string): string | null {
   return core.length > 0 ? core : null;
 }
 
-function closesAtEnd(text: string, openIdx: number): boolean {
-  if (text[openIdx] !== "[" || !text.endsWith("]")) return false;
+function closesAtEnd(text: string, openIdx: number, open = "[", close = "]"): boolean {
+  if (text[openIdx] !== open || !text.endsWith(close)) return false;
   let depth = 0;
   for (let i = openIdx; i < text.length; i += 1) {
-    depth += deltaDepth(text[i], "[", "]");
+    depth += deltaDepth(text[i], open, close);
     if (depth === 0 && i < text.length - 1) return false;
   }
   return depth === 0 && text.length - openIdx > 2;
@@ -179,10 +185,22 @@ function parseArbitraryPropertyCore(core: string): { readonly prop: string; read
   return { prop, value: rawVal.replace(/(?<!\\)_/gu, " ").replace(/\\_/gu, "_") };
 }
 
+function isCssVarUtilityTarget(prefix: string): boolean {
+  const openParen = prefix.indexOf("(");
+  if (openParen < 2 || prefix[openParen - 1] !== "-" || !closesAtEnd(prefix, openParen, "(", ")")) return false;
+  if (!TAILWIND_UTILITY_PREFIX_RE.test(prefix.slice(0, openParen - 1))) return false;
+  const inner = prefix.slice(openParen + 1, -1);
+  return inner.startsWith("--") || TAILWIND_TYPED_CSS_VAR_RE.test(inner);
+}
+
 function hasArbitraryUtilityBracket(core: string): boolean {
   const firstBracket = core.indexOf("[");
-  if (firstBracket < 2 || core[firstBracket - 1] !== "-") return false;
-  return TAILWIND_UTILITY_PREFIX_RE.test(core.slice(0, firstBracket - 1)) && closesAtEnd(core, firstBracket);
+  if (firstBracket < 2 || !closesAtEnd(core, firstBracket)) return false;
+  const sep = core[firstBracket - 1];
+  const prefix = core.slice(0, firstBracket - 1);
+  if (sep === "-") return TAILWIND_UTILITY_PREFIX_RE.test(prefix);
+  if (sep === "/") return TAILWIND_UTILITY_PREFIX_RE.test(prefix) || isCssVarUtilityTarget(prefix);
+  return false;
 }
 
 function isDisallowedTailwindSpacingStep(core: string): boolean {

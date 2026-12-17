@@ -2,17 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  checkHtmlText,
-  checkStyleTokens,
-  formatStyleTokenViolations,
-  type StyleTokenViolation,
-} from "./check-style-tokens.ts";
-import {
-  TOKENS_FILE_REL,
-  checkCssDeclaration,
-  checkCssText,
-} from "./style-tokens-css.ts";
+import { checkHtmlText, checkStyleTokens, formatStyleTokenViolations, type StyleTokenViolation } from "./check-style-tokens.ts";
+import { TOKENS_FILE_REL, checkCssDeclaration, checkCssText } from "./style-tokens-css.ts";
 import { checkTsText } from "./style-tokens-ts.ts";
 
 const TMP_PREFIX = join(tmpdir(), "orca-style-tokens-unit-");
@@ -275,11 +266,7 @@ describe("checkStyleTokens 目录遍历与过滤", () => {
 describe("style-tokens Tailwind @apply、方括号值与间距倍数规则", () => {
   it("拦截 CSS @apply、TSX/HTML 方括号任意值、任意属性与非法间距倍数，放行合法语法与选择器", () => {
     const css = [".a {", "  @apply flex p-2;", "  @apply hover:p-[3px] gap-7;", "}"].join("\n");
-    expect(summarize(checkCssText("apps/board/src/a.css", css))).toEqual([
-      "apps/board/src/a.css:3:hover:p-[3px]",
-      "apps/board/src/a.css:3:gap-7",
-    ]);
-
+    expect(summarize(checkCssText("apps/board/src/a.css", css))).toEqual(["apps/board/src/a.css:3:hover:p-[3px]", "apps/board/src/a.css:3:gap-7"]);
     const tsx = [
       'const sel = \'meta[name="theme-color"] [role="tab"][aria-selected="true"]\';',
       'const ok = "p-0 p-px p-0.5 p-1 p-1.5 p-2 p-3 p-4 p-6 p-8 m-auto space-x-reverse w-(--size-col) [display:flex]";',
@@ -290,20 +277,36 @@ describe("style-tokens Tailwind @apply、方括号值与间距倍数规则", () 
       "}",
     ].join("\n");
     expect(summarize(checkTsText("apps/board/src/Demo.tsx", tsx))).toEqual([
-      "apps/board/src/Demo.tsx:3:[&>svg]:hover:-m-[4px]",
-      "apps/board/src/Demo.tsx:3:bg-[red]/50",
-      "apps/board/src/Demo.tsx:3:!px-10",
-      "apps/board/src/Demo.tsx:3:p-2.5",
-      "apps/board/src/Demo.tsx:4:red",
-      "apps/board/src/Demo.tsx:4:4px",
-      "apps/board/src/Demo.tsx:4:8px",
-      "apps/board/src/Demo.tsx:6:p-[${...}px]",
+      "apps/board/src/Demo.tsx:3:[&>svg]:hover:-m-[4px]", "apps/board/src/Demo.tsx:3:bg-[red]/50",
+      "apps/board/src/Demo.tsx:3:!px-10", "apps/board/src/Demo.tsx:3:p-2.5",
+      "apps/board/src/Demo.tsx:4:red", "apps/board/src/Demo.tsx:4:4px",
+      "apps/board/src/Demo.tsx:4:8px", "apps/board/src/Demo.tsx:6:p-[${...}px]",
     ]);
-
     const html = '<div class="flex p-2"></div>\n<div class="p-5 bg-[blue]"></div>';
-    expect(summarize(checkHtmlText("apps/board/index.html", html))).toEqual([
-      "apps/board/index.html:2:p-5",
-      "apps/board/index.html:2:bg-[blue]",
+    expect(summarize(checkHtmlText("apps/board/index.html", html))).toEqual(["apps/board/index.html:2:p-5", "apps/board/index.html:2:bg-[blue]"]);
+  });
+});
+
+describe("style-tokens Tailwind 斜杠方括号、@apply 块注释与动态变体边界", () => {
+  it("拦截斜杠方括号任意修饰符、@apply 无换行块注释粘连与大小写、动态变体插值及 scroll-pbs/mbe 越界", () => {
+    const css = [".a {", "  @apply flex/*c*/p-5;", "  @apply flex/*c*/[padding:3px];", "  @APPLY p-[3px];", "  @apply flex /*\n*/ gap-7;", "}"].join("\n");
+    expect(summarize(checkCssText("apps/board/src/b.css", css))).toEqual([
+      "apps/board/src/b.css:2:p-5", "apps/board/src/b.css:3:3px", "apps/board/src/b.css:4:p-[3px]", "apps/board/src/b.css:6:gap-7",
+    ]);
+    const tsx = [
+      'const ok = "bg-accent/50 w-1/2 text-body/tight bg-(--color-accent)/50 scroll-pbs-2 scroll-mbe-auto apps/board/[id] https://example.com/[id]";',
+      'const slashBad = "text-body/[18px] bg-accent/[0.5] bg-(--color-accent)/[0.5] hover:text-body/[18px] hover:bg-accent/[0.5] -tracking-tight/[2px]";',
+      'const scrollBad = "scroll-pbs-5 scroll-mbe-5";',
+      "export function Dyn({ v }: { v: string }) {",
+      '  return <div className={`${v}:p-[13px] ${v}:p-5`}>{ok}{slashBad}{scrollBad}</div>;',
+      "}",
+    ].join("\n");
+    expect(summarize(checkTsText("apps/board/src/Dyn.tsx", tsx))).toEqual([
+      "apps/board/src/Dyn.tsx:2:text-body/[18px]", "apps/board/src/Dyn.tsx:2:bg-accent/[0.5]",
+      "apps/board/src/Dyn.tsx:2:bg-(--color-accent)/[0.5]", "apps/board/src/Dyn.tsx:2:hover:text-body/[18px]",
+      "apps/board/src/Dyn.tsx:2:hover:bg-accent/[0.5]", "apps/board/src/Dyn.tsx:2:-tracking-tight/[2px]",
+      "apps/board/src/Dyn.tsx:3:scroll-pbs-5", "apps/board/src/Dyn.tsx:3:scroll-mbe-5",
+      "apps/board/src/Dyn.tsx:5:${...}:p-[13px]", "apps/board/src/Dyn.tsx:5:${...}:p-5",
     ]);
   });
 });
