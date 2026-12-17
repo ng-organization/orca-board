@@ -168,3 +168,41 @@ describe("#613 board-shell detail-open min-height reset", () => {
     expect(detailOpenOverflow?.value).toBe("hidden");
   });
 });
+
+describe("#641/#613 standalone 100vh guard for ShellDrawer and .board-sidebar", () => {
+  it("keeps ShellDrawer free of bare dvh and overrides every board-shell.css dvh rule (including .board-sidebar) to vh in standalone mode", () => {
+    const shellDrawerTsx = readTextFile(new URL("../../agents/shell/ShellDrawer.tsx", import.meta.url));
+    const shellDrawerCss = readTextFile(new URL("../../agents/shell/shell-drawer.css", import.meta.url));
+    expect(shellDrawerTsx).not.toMatch(/(?:^|[^A-Za-z])dvh\b/iu);
+    expect(shellDrawerCss).not.toMatch(/(?:^|[^A-Za-z])dvh\b/iu);
+    expect(shellDrawerTsx).toMatch(/\bh-full\b/u);
+    expect(shellDrawerTsx).toMatch(/\bmax-h-full\b/u);
+
+    const declarations = parseCss(BOARD_SHELL_CSS).declarations;
+    const baseSidebarMaxHeight = declarations.find(
+      (d) => d.selector === ".board-sidebar" && d.atRules.length === 0 && d.property === "max-height",
+    );
+    const pwaSidebarMaxHeight = declarations.find(
+      (d) => d.selector === ".board-sidebar" && d.atRules.includes(STANDALONE_MEDIA) && d.property === "max-height",
+    );
+    expect(baseSidebarMaxHeight?.value).toContain("100dvh");
+    expect(pwaSidebarMaxHeight?.value).toContain("100vh");
+    expect(pwaSidebarMaxHeight?.value).not.toContain("dvh");
+    expect((pwaSidebarMaxHeight?.line ?? 0) > (baseSidebarMaxHeight?.line ?? Infinity)).toBe(true);
+
+    const baseDvhDecls = declarations.filter((d) => d.atRules.length === 0 && /(?:^|[^A-Za-z])dvh\b/iu.test(d.value));
+    expect(baseDvhDecls.length).toBeGreaterThanOrEqual(5);
+    for (const baseDecl of baseDvhDecls) {
+      const pwaOverride = declarations.find(
+        (d) =>
+          d.selector === baseDecl.selector &&
+          d.property === baseDecl.property &&
+          d.atRules.includes(STANDALONE_MEDIA),
+      );
+      expect(pwaOverride, `missing standalone vh override for ${baseDecl.selector} ${baseDecl.property}`).toBeDefined();
+      expect(pwaOverride?.value).toContain("100vh");
+      expect(pwaOverride?.value).not.toContain("dvh");
+      expect((pwaOverride?.line ?? 0) > baseDecl.line).toBe(true);
+    }
+  });
+});

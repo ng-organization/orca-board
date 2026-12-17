@@ -43,24 +43,6 @@ body {
   overflow: hidden;
 }
 
-@media (display-mode: standalone), (display-mode: fullscreen) {
-  .board-shell {
-    min-height: 100vh;
-  }
-
-  html:has(.board-shell--detail-open),
-  body:has(.board-shell--detail-open) {
-    height: 100vh;
-    max-height: 100vh;
-  }
-
-  .board-shell--detail-open {
-    min-height: 0;
-    height: 100vh;
-    max-height: 100vh;
-  }
-}
-
 .board-main {
   flex: 1;
   width: 100%;
@@ -305,6 +287,29 @@ body {
   flex-direction: column;
   overflow: hidden;
   padding-right: var(--space-2xs);
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  .board-shell {
+    min-height: 100vh;
+  }
+
+  html:has(.board-shell--detail-open),
+  body:has(.board-shell--detail-open) {
+    height: 100vh;
+    max-height: 100vh;
+  }
+
+  .board-shell--detail-open {
+    min-height: 0;
+    height: 100vh;
+    max-height: 100vh;
+  }
+
+  .board-sidebar {
+    height: calc(100vh - var(--space-lg) - var(--space-2xl) - var(--space-safe-top) - var(--space-safe-bottom));
+    max-height: calc(100vh - var(--space-lg) - var(--space-2xl) - var(--space-safe-top) - var(--space-safe-bottom));
+  }
 }
 
 .board-shell--detail-open .board-sidebar {

@@ -257,13 +257,22 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
   return { sidebarTabs, listProps, handleOpenIssueAgent };
 }
 
+function canOpenMobileDrawer(props: BoardMainViewProps, hasActiveIssue: boolean): boolean {
+  if (props.isWideViewport || !props.isAuthenticated || props.isExchanging) return false;
+  if (!props.snapshot.hasSnapshot && !props.versionMismatch) return false;
+  if (props.isDevicesOpen || (props.devicesView ?? null) !== null) return false;
+  return props.selection !== null && !hasActiveIssue;
+}
+
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
   const closeDrawer = useCallback((): void => { setIsDrawerOpen(false); }, []);
-  if (props.isWideViewport && isDrawerOpen) setIsDrawerOpen(false);
   const sidebarRef = useRef<HTMLElement>(null);
   const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef, props.isWideViewport);
   const { sidebarTabs, listProps, handleOpenIssueAgent } = useMainListModel(props, closeDrawer, markPendingFocus);
+  const activeIssue = sidebarTabs.selectedIssue ?? null;
+  const canRenderDrawer = canOpenMobileDrawer(props, activeIssue !== null);
+  if (!canRenderDrawer && isDrawerOpen) setIsDrawerOpen(false);
   const currentAgentId = props.selection?.kind === "agent" ? props.selection.agentId : null;
   const hasOtherWaiting = useMemo(() => hasWaitingAgentOtherThan(props.snapshot.projects, currentAgentId), [currentAgentId, props.snapshot.projects]);
   const drawerController = useMemo<MobileDrawerController>(
@@ -272,7 +281,6 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   );
   const nonWorkspace = renderNonWorkspaceView(props);
   if (nonWorkspace !== null) return nonWorkspace;
-  const activeIssue = sidebarTabs.selectedIssue ?? null;
   const issueDetailNode = activeIssue !== null ? (
     <IssueDetailView
       locale={props.locale} apiBundle={props.apiBundle} target={activeIssue} projects={props.snapshot.projects}
@@ -291,7 +299,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
           {renderStageBody(props, issueDetailNode)}
         </div>
       </div>
-      {!props.isWideViewport ? (
+      {canRenderDrawer ? (
         <BoardListDrawer
           open={isDrawerOpen} onOpenChange={setIsDrawerOpen} locale={props.locale}
           waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected}
