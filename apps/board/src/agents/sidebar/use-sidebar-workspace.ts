@@ -68,13 +68,20 @@ function writePersistedProjectOverrides(overrides: Readonly<Record<string, boole
   void tryWritePersistedMap(overrides);
 }
 
+function defaultSectionExpanded(
+  section: ProjectTreeSection,
+  ownerProjectId: ProjectId | null,
+): boolean {
+  return section.hasPinned || section.project.id === ownerProjectId;
+}
+
 function isSectionExpanded(
   section: ProjectTreeSection,
   ownerProjectId: ProjectId | null,
   overrides: Readonly<Record<string, boolean>>,
 ): boolean {
   const manual = overrides[section.project.id];
-  return manual !== undefined ? manual : (section.hasPinned || section.project.id === ownerProjectId);
+  return manual !== undefined ? manual : defaultSectionExpanded(section, ownerProjectId);
 }
 
 function collectPinnedProjectIds(sections: readonly ProjectTreeSection[]): ReadonlySet<string> {
@@ -89,60 +96,131 @@ function sameIdSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
-function reopenCollapsedIds(
+function omitOverrideKeys(
+  overrides: Readonly<Record<string, boolean>>,
+  keysToOmit: ReadonlySet<string>,
+): Readonly<Record<string, boolean>> {
+  return Object.fromEntries(
+    Object.entries(overrides).filter(([key]) => !keysToOmit.has(key)),
+  );
+}
+
+function clearCollapsedOverrides(
   overrides: Readonly<Record<string, boolean>>,
   ids: readonly string[],
 ): Readonly<Record<string, boolean>> | null {
   const blocked = ids.filter((id) => overrides[id] === false);
   if (blocked.length === 0) return null;
-  const next: Record<string, boolean> = { ...overrides };
-  for (const id of blocked) next[id] = true;
-  return next;
+  return omitOverrideKeys(overrides, new Set(blocked));
+}
+
+function computeExpandedProjectIds(
+  sections: readonly ProjectTreeSection[],
+  ownerProjectId: ProjectId | null,
+  overrides: Readonly<Record<string, boolean>>,
+): ReadonlySet<string> {
+  const expanded = new Set<string>();
+  for (const section of sections) {
+    if (isSectionExpanded(section, ownerProjectId, overrides)) expanded.add(section.project.id);
+  }
+  return expanded;
+}
+
+function toggleProjectOverride(
+  sections: readonly ProjectTreeSection[],
+  ownerProjectId: ProjectId | null,
+  prev: Readonly<Record<string, boolean>>,
+  projectId: ProjectId,
+): Readonly<Record<string, boolean>> {
+  const hit = sections.find((section) => section.project.id === projectId);
+  const defaultOpen = hit !== undefined ? defaultSectionExpanded(hit, ownerProjectId) : false;
+  const currentOpen = hit !== undefined ? isSectionExpanded(hit, ownerProjectId, prev) : (prev[projectId] ?? false);
+  const nextOpen = !currentOpen;
+  if (nextOpen === defaultOpen) return omitOverrideKeys(prev, new Set([projectId]));
+  return { ...prev, [projectId]: nextOpen };
+}
+
+function usePersistProjectOverridesEffect(overrides: Readonly<Record<string, boolean>>): void {
+  const lastPersistedRef = useRef<Readonly<Record<string, boolean>>>(overrides);
+  useEffect(() => {
+    if (lastPersistedRef.current === overrides) return;
+    lastPersistedRef.current = overrides;
+    writePersistedProjectOverrides(overrides);
+  }, [overrides]);
+}
+
+interface SidebarProjectExpandOptions {
+  readonly isAutoSelection?: boolean;
+}
+
+interface TrackedSelection {
+  readonly key: string | null;
+  readonly isAuto: boolean;
+}
+
+function resolveNewlyPinnedUpdate(
+  sections: readonly ProjectTreeSection[],
+  knownPinnedIds: ReadonlySet<string> | null,
+): { readonly nextKnown: ReadonlySet<string>; readonly newlyPinned: readonly string[] } | null {
+  if (sections.length === 0) return null;
+  const currentPinned = collectPinnedProjectIds(sections);
+  if (knownPinnedIds !== null && sameIdSet(knownPinnedIds, currentPinned)) return null;
+  const newlyPinned = knownPinnedIds === null ? [] : [...currentPinned].filter((id) => !knownPinnedIds.has(id));
+  return { nextKnown: currentPinned, newlyPinned };
+}
+
+function shouldCommitSelectionChange(
+  prev: TrackedSelection,
+  selectionKey: string | null,
+  isAuto: boolean,
+  ownerProjectId: ProjectId | null,
+): boolean {
+  const changed = selectionKey !== prev.key || (isAuto !== prev.isAuto && selectionKey !== null);
+  return changed && (selectionKey === null || ownerProjectId !== null);
 }
 
 export function useSidebarProjectExpandState(
   sections: readonly ProjectTreeSection[],
   selection: WorkspaceSelection | null,
+  options?: SidebarProjectExpandOptions,
 ): {
   readonly expandedProjectIds: ReadonlySet<string>;
   readonly toggleProject: (projectId: ProjectId) => void;
 } {
+  const isAuto = options?.isAutoSelection === true;
   const [overrides, setOverrides] = useState<Readonly<Record<string, boolean>>>(readPersistedProjectOverrides);
-  const [prevSelectionKey, setPrevSelectionKey] = useState<string | null>(null);
+  const [prevSelection, setPrevSelection] = useState<TrackedSelection>(() => ({
+    key: selectionKeyOf(selection),
+    isAuto,
+  }));
   const [knownPinnedIds, setKnownPinnedIds] = useState<ReadonlySet<string> | null>(null);
   const selectionKey = selectionKeyOf(selection);
   const ownerProjectId = useMemo(
     () => (selection === null ? null : findProjectIdForSelection(sections, selection)),
     [sections, selection],
   );
-  if (sections.length > 0) {
-    const currentPinned = collectPinnedProjectIds(sections);
-    if (knownPinnedIds === null || !sameIdSet(knownPinnedIds, currentPinned)) {
-      const newlyPinned = knownPinnedIds === null ? [] : [...currentPinned].filter((id) => !knownPinnedIds.has(id));
-      setKnownPinnedIds(currentPinned);
-      const reopened = reopenCollapsedIds(overrides, newlyPinned);
-      if (reopened !== null) { setOverrides(reopened); writePersistedProjectOverrides(reopened); }
-    }
+  const pinnedUpdate = resolveNewlyPinnedUpdate(sections, knownPinnedIds);
+  if (pinnedUpdate !== null) {
+    setKnownPinnedIds(pinnedUpdate.nextKnown);
+    const cleared = clearCollapsedOverrides(overrides, pinnedUpdate.newlyPinned);
+    if (cleared !== null) setOverrides(cleared);
   }
-  if (selectionKey !== prevSelectionKey && (selectionKey === null || ownerProjectId !== null)) {
-    setPrevSelectionKey(selectionKey);
-    const reopened = ownerProjectId !== null ? reopenCollapsedIds(overrides, [ownerProjectId]) : null;
-    if (reopened !== null) { setOverrides(reopened); writePersistedProjectOverrides(reopened); }
+  if (shouldCommitSelectionChange(prevSelection, selectionKey, isAuto, ownerProjectId)) {
+    setPrevSelection({ key: selectionKey, isAuto });
+    const cleared = !isAuto && ownerProjectId !== null ? clearCollapsedOverrides(overrides, [ownerProjectId]) : null;
+    if (cleared !== null) setOverrides(cleared);
   }
-  const expandedProjectIds = useMemo(() => {
-    const expanded = new Set<string>();
-    for (const s of sections) if (isSectionExpanded(s, ownerProjectId, overrides)) expanded.add(s.project.id);
-    return expanded;
-  }, [ownerProjectId, overrides, sections]);
-  const toggleProject = useCallback((projectId: ProjectId): void => {
-    setOverrides((prev) => {
-      const hit = sections.find((s) => s.project.id === projectId);
-      const current = hit !== undefined ? isSectionExpanded(hit, ownerProjectId, prev) : (prev[projectId] ?? false);
-      const next = { ...prev, [projectId]: !current };
-      writePersistedProjectOverrides(next);
-      return next;
-    });
-  }, [ownerProjectId, sections]);
+  usePersistProjectOverridesEffect(overrides);
+  const expandedProjectIds = useMemo(
+    () => computeExpandedProjectIds(sections, ownerProjectId, overrides),
+    [ownerProjectId, overrides, sections],
+  );
+  const toggleProject = useCallback(
+    (projectId: ProjectId): void => {
+      setOverrides((prev) => toggleProjectOverride(sections, ownerProjectId, prev, projectId));
+    },
+    [ownerProjectId, sections],
+  );
   return { expandedProjectIds, toggleProject };
 }
 

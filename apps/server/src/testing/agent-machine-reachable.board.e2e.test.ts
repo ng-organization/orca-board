@@ -1,5 +1,6 @@
 import type { Page } from "playwright-core";
 import { expect, it, vi } from "vitest";
+import { expandCollapsedProjects } from "../board-browser-test-fixture.ts";
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
 import { withOtherGroupEnv } from "./project-other-group-test-fixture.ts";
 import {
@@ -17,13 +18,14 @@ const ROW = (id: string): string => `aside.board-sidebar [role="treeitem"][data-
 
 /** 点总览里的本机 AI 让左栏出现，再展开左栏里收起的项目行和普通终端。 */
 async function openSidebar(page: Page): Promise<void> {
+  await expandCollapsedProjects(page);
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText(LOCAL_AI_NAME, { exact: true }).first().click();
-  await page.locator("aside.board-sidebar").waitFor({ state: "visible", timeout: 8_000 });
-  const collapsed = page.locator(
-    'aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"], aside.board-sidebar [data-testid^="plain-terminals-toggle-"][aria-expanded="false"]',
-  );
-  while ((await collapsed.count()) > 0) {
-    await collapsed.first().click();
+  const sidebar = page.locator("aside.board-sidebar");
+  await sidebar.waitFor({ state: "visible", timeout: 8_000 });
+  await expandCollapsedProjects(sidebar);
+  const collapsedPlain = sidebar.locator('[data-testid^="plain-terminals-toggle-"][aria-expanded="false"]');
+  while ((await collapsedPlain.count()) > 0) {
+    await collapsedPlain.first().click();
   }
 }
 

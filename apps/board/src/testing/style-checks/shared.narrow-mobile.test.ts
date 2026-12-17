@@ -5,6 +5,7 @@ import { parseCss } from "./css-declarations-test-fixture.ts";
 
 const BOARD_SHELL_CSS = readTextFile(new URL("../../shared/shell/board-shell.css", import.meta.url));
 const NARROW_MOBILE_CSS = readTextFile(new URL("../../shared/shell/narrow-mobile.css", import.meta.url));
+const SIDEBAR_ROWS_CSS = readTextFile(new URL("../../shared/shell/sidebar-rows.css", import.meta.url));
 const STYLES_CSS = readTextFile(new URL("../../styles.css", import.meta.url));
 const INDEX_HTML = readTextFile(new URL("../../../index.html", import.meta.url));
 const STANDALONE_MEDIA = "@media (display-mode: standalone), (display-mode: fullscreen)";
@@ -204,5 +205,19 @@ describe("#641/#613 standalone 100vh guard for ShellDrawer and .board-sidebar", 
       expect(pwaOverride?.value).not.toContain("dvh");
       expect((pwaOverride?.line ?? 0) > baseDecl.line).toBe(true);
     }
+  });
+});
+
+describe("#647 mobile empty-state centering and scroll container guard", () => {
+  it("makes .board-narrow-home-body a scrollable flex column so BoardEmptyState my-auto centers vertically without shrinking non-empty tabs", () => {
+    const declarations = parseCss(SIDEBAR_ROWS_CSS).declarations;
+    const findProp = (selector: string, property: string): string | undefined =>
+      declarations.find((d) => d.selector === selector && d.atRules.length === 0 && d.property === property)?.value;
+
+    expect(findProp(".board-narrow-home-body", "display")).toBe("flex");
+    expect(findProp(".board-narrow-home-body", "flex-direction")).toBe("column");
+    expect(findProp(".board-narrow-home-body", "overflow-y")).toBe("auto");
+    expect(findProp(".sidebar-tabs", "flex-shrink")).toBe("0");
+    expect(findProp(".sidebar-tabpanel", "flex-shrink")).toBe("0");
   });
 });
