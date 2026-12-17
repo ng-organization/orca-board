@@ -84,7 +84,7 @@ ruleTester.run("no-hardcoded-jsx-text", noHardcodedJsxTextRule, {
     },
     {
       filename: FILE,
-      code: `${HEADER}export function View(p: { readonly s: LocalizedText }) { const safe = { className: "btn", placeholder: p.s }; return <input {...safe} />; }`,
+      code: `${HEADER}export function View(p: { readonly s: LocalizedText }) { const safe = { className: "btn", placeholder: p.s, title: p.s, "aria-label": p.s, alt: p.s }; return <input {...safe} />; }`,
     },
     {
       filename: FILE,
@@ -114,6 +114,11 @@ ruleTester.run("no-hardcoded-jsx-text", noHardcodedJsxTextRule, {
     },
     {
       filename: FILE,
+      code: `${HEADER}export function View() { return <button aria-label="Dismiss" />; }`,
+      errors: [{ messageId: "hardcodedJsxAttribute", data: { attr: "aria-label" } }],
+    },
+    {
+      filename: FILE,
       code: `${HEADER}export function View() { return <button title="Close" aria-label={"Dismiss"} />; }`,
       errors: [
         { messageId: "hardcodedJsxAttribute", data: { attr: "title" } },
@@ -122,8 +127,44 @@ ruleTester.run("no-hardcoded-jsx-text", noHardcodedJsxTextRule, {
     },
     {
       filename: FILE,
-      code: `${HEADER}export function View() { return <img alt="Logo" />; }`,
+      code: `${HEADER}export function View() { return <img alt="Logo" title={"Preview"} />; }`,
+      errors: [
+        { messageId: "hardcodedJsxAttribute", data: { attr: "alt" } },
+        { messageId: "hardcodedJsxAttribute", data: { attr: "title" } },
+      ],
+    },
+    {
+      filename: FILE,
+      code: `${HEADER}export function View() { return <input placeholder={"Filter"} />; }`,
+      errors: [{ messageId: "hardcodedJsxAttribute", data: { attr: "placeholder" } }],
+    },
+    {
+      filename: FILE,
+      code: `${HEADER}export function View(p: { readonly n: number }) { return <input placeholder={\`Search \${p.n}\`} title={\`Tip \${p.n}\`} aria-label={\`Item \${p.n}\`} />; }`,
+      errors: [
+        { messageId: "hardcodedJsxAttribute", data: { attr: "placeholder" } },
+        { messageId: "hardcodedJsxAttribute", data: { attr: "title" } },
+        { messageId: "hardcodedJsxAttribute", data: { attr: "aria-label" } },
+      ],
+    },
+    {
+      filename: FILE,
+      code: `${HEADER}export function View(p: { readonly n: number }) { return <img src="/a.png" alt={\`Avatar \${p.n}\`} />; }`,
       errors: [{ messageId: "hardcodedJsxAttribute", data: { attr: "alt" } }],
+    },
+    {
+      filename: FILE,
+      code: `${HEADER}export function View(p: { readonly raw: string }) { return <input placeholder={p.raw} title={p.raw} aria-label={p.raw} />; }`,
+      errors: [
+        { messageId: "unlocalizedJsxAttribute", data: { attr: "placeholder" } },
+        { messageId: "unlocalizedJsxAttribute", data: { attr: "title" } },
+        { messageId: "unlocalizedJsxAttribute", data: { attr: "aria-label" } },
+      ],
+    },
+    {
+      filename: FILE,
+      code: `${HEADER}export function View(p: { readonly raw: string }) { return <img src="/a.png" alt={p.raw} />; }`,
+      errors: [{ messageId: "unlocalizedJsxAttribute", data: { attr: "alt" } }],
     },
     {
       filename: FILE,
@@ -136,6 +177,14 @@ ruleTester.run("no-hardcoded-jsx-text", noHardcodedJsxTextRule, {
       errors: [
         { messageId: "unlocalizedJsxAttribute", data: { attr: "placeholder" } },
         { messageId: "unlocalizedJsxAttribute", data: { attr: "title" } },
+      ],
+    },
+    {
+      filename: FILE,
+      code: `${HEADER}export function View() { const attrs = { "aria-label": "Dismiss", alt: "Logo" }; return <img {...attrs} />; }`,
+      errors: [
+        { messageId: "unlocalizedJsxAttribute", data: { attr: "aria-label" } },
+        { messageId: "unlocalizedJsxAttribute", data: { attr: "alt" } },
       ],
     },
     {

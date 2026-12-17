@@ -131,6 +131,9 @@ export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegis
     { file: "use-board-session.ts", usedBy: "apps/board/src/BoardApp.tsx" },
     { file: "use-board-effects.ts", usedBy: "apps/board/src/BoardApp.tsx" },
   ],
+  "apps/board/src/shared": [
+    { file: "tokens.css", usedBy: "apps/board/src/styles.css、tools/quality/style-tokens-css.ts 与看板样式取值表测试" },
+  ],
   "apps/cli/src": [
     { file: "index.ts", usedBy: 'apps/cli/package.json exports["."]' },
     { file: "bin.ts", usedBy: "apps/cli/package.json bin 与 tools/release/packaging/staging.ts" },

@@ -1,13 +1,24 @@
+import { join } from "node:path";
 import eslint from "@eslint/js";
 import eslintReact from "@eslint-react/eslint-plugin";
 import vitest from "@vitest/eslint-plugin";
 import { defineConfig } from "eslint/config";
+import betterTailwindcss from "eslint-plugin-better-tailwindcss";
 import reactHooks from "eslint-plugin-react-hooks";
 import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 import { orcaPlugin } from "./tools/eslint-rules/index.ts";
+import { readBoardTailwindCheckedGlobs } from "./tools/eslint-rules/tailwind/tailwind-checked-dirs.ts";
 
 const reactRecommended = eslintReact.configs["recommended-type-checked"];
+const DEFAULT_TAILWIND_CHECKED_DIRS_FILE = join(
+  import.meta.dirname,
+  "apps/board/tailwind-checked-dirs.json",
+);
+const BOARD_TAILWIND_ENTRY_POINT = join(
+  import.meta.dirname,
+  "apps/board/src/styles.css",
+);
 const RESTRICTED_NETWORK_GLOBALS = ["fetch", "WebSocket"] as const;
 const GLOBAL_NETWORK_CONTAINERS = ["globalThis", "global", "window", "self"] as const;
 const RESTRICTED_NETWORK_GLOBAL_MESSAGE =
@@ -28,7 +39,7 @@ const SINGLE_SOURCE_TEST_AND_FIXTURE_IGNORES = [
   "**/testing/**",
 ] as const;
 
-export default defineConfig(
+const BASE_REPO_ESLINT_CONFIG = defineConfig(
   {
     ignores: ["**/dist/**", "**/node_modules/**", "**/coverage/**"],
   },
@@ -250,3 +261,30 @@ export default defineConfig(
     },
   },
 );
+
+export function createRepoEslintConfig(options?: {
+  readonly tailwindCheckedDirsFile?: string | undefined;
+}): ReturnType<typeof defineConfig> {
+  const manifestPath =
+    options?.tailwindCheckedDirsFile ?? DEFAULT_TAILWIND_CHECKED_DIRS_FILE;
+  const checkedGlobs = readBoardTailwindCheckedGlobs(manifestPath);
+  if (checkedGlobs.length === 0) {
+    return BASE_REPO_ESLINT_CONFIG;
+  }
+  return defineConfig(BASE_REPO_ESLINT_CONFIG, {
+    files: [...checkedGlobs],
+    plugins: {
+      "better-tailwindcss": betterTailwindcss,
+    },
+    settings: {
+      "better-tailwindcss": {
+        entryPoint: BOARD_TAILWIND_ENTRY_POINT,
+      },
+    },
+    rules: {
+      "better-tailwindcss/no-unknown-classes": "error",
+    },
+  });
+}
+
+export default createRepoEslintConfig();

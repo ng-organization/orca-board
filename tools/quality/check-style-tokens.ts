@@ -2,12 +2,14 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import {
   compareCodeUnitOrder,
+  countNewlines,
   isEnoentError,
   runCliIfMain,
 } from "./check-shared.ts";
 import {
   TOKENS_FILE_REL,
   checkCssText,
+  checkTailwindClassList,
   type StyleTokenViolation,
 } from "./style-tokens-css.ts";
 import { checkTsText } from "./style-tokens-ts.ts";
@@ -20,6 +22,7 @@ const CHECKED_EXTENSIONS: ReadonlySet<string> = new Set([".css", ".ts", ".tsx", 
 const SKIPPED_DIRS: ReadonlySet<string> = new Set(["node_modules", "dist", "coverage", ".git"]);
 const HTML_TAG_OPEN_RE = /^<([A-Za-z][A-Za-z0-9:-]*)/u;
 const HTML_STYLE_ATTR_RE = /(?:^|[\s/])style\s*=\s*(?:"([^"]*)"|'([^']*)')/giu;
+const HTML_CLASS_ATTR_RE = /(?:^|[\s/])class\s*=\s*(?:"([^"]*)"|'([^']*)')/giu;
 
 function isExcludedBoardFile(relPath: string): boolean {
   if (relPath === TOKENS_FILE_REL || relPath.startsWith(TESTING_DIR_PREFIX)) return true;
@@ -73,14 +76,6 @@ function compareViolations(a: StyleTokenViolation, b: StyleTokenViolation): numb
   return compareCodeUnitOrder(a.value, b.value);
 }
 
-function countNewlinesBefore(text: string, index: number): number {
-  let count = 0;
-  for (let i = 0; i < index; i += 1) {
-    if (text[i] === "\n") count += 1;
-  }
-  return count;
-}
-
 function findHtmlTagEnd(html: string, start: number): number {
   let quote: string | null = null;
   for (let i = start; i < html.length; i += 1) {
@@ -95,21 +90,36 @@ function findHtmlTagEnd(html: string, start: number): number {
   return -1;
 }
 
-function scanHtmlInlineStyleAttr(
+function scanHtmlAttrMatches(
+  html: string,
+  tagStart: number,
+  tagEnd: number,
+  pattern: RegExp,
+  onAttrValue: (value: string, lineOffset: number) => void,
+): void {
+  const tagSlice = html.slice(tagStart, tagEnd + 1);
+  for (const match of tagSlice.matchAll(pattern)) {
+    const value = match[1] ?? match[2];
+    if (value === undefined || value.trim().length === 0) continue;
+    const valueOffsetInTag = match[0].indexOf(value);
+    const absPos = tagStart + match.index + Math.max(0, valueOffsetInTag);
+    onAttrValue(value, countNewlines(html, absPos));
+  }
+}
+
+function scanHtmlTagAttributes(
   file: string,
   html: string,
   tagStart: number,
   tagEnd: number,
   out: StyleTokenViolation[],
 ): void {
-  const tagSlice = html.slice(tagStart, tagEnd + 1);
-  for (const match of tagSlice.matchAll(HTML_STYLE_ATTR_RE)) {
-    const value = match[1] ?? match[2];
-    if (value === undefined || value.trim().length === 0) continue;
-    const valueOffsetInTag = match[0].indexOf(value);
-    const absPos = tagStart + match.index + Math.max(0, valueOffsetInTag);
-    out.push(...checkCssText(file, value, countNewlinesBefore(html, absPos)));
-  }
+  scanHtmlAttrMatches(html, tagStart, tagEnd, HTML_STYLE_ATTR_RE, (val, offset) => {
+    out.push(...checkCssText(file, val, offset));
+  });
+  scanHtmlAttrMatches(html, tagStart, tagEnd, HTML_CLASS_ATTR_RE, (val, offset) => {
+    out.push(...checkTailwindClassList(file, val, offset + 1));
+  });
 }
 
 function findCloseTag(html: string, tagName: string, from: number): {
@@ -134,7 +144,7 @@ function scanHtmlEmbeddedBlock(
   const { contentEnd, nextPos } = findCloseTag(html, tagName, innerStart);
   const inner = html.slice(innerStart, contentEnd);
   if (inner.trim().length > 0) {
-    const lineOffset = countNewlinesBefore(html, innerStart);
+    const lineOffset = countNewlines(html, innerStart);
     out.push(
       ...(tagName === "style"
         ? checkCssText(file, inner, lineOffset)
@@ -158,7 +168,7 @@ function scanHtmlTagAt(
   if (tagMatch === null) return lt + 1;
   const tagEnd = findHtmlTagEnd(html, lt + tagMatch[0].length);
   if (tagEnd === -1) return html.length;
-  scanHtmlInlineStyleAttr(file, html, lt, tagEnd, out);
+  scanHtmlTagAttributes(file, html, lt, tagEnd, out);
   const tagName = (tagMatch[1] ?? "").toLowerCase();
   if (tagName === "style" || tagName === "script") {
     return scanHtmlEmbeddedBlock(file, html, tagName, tagEnd + 1, out);
