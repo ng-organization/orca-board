@@ -35,6 +35,13 @@
     padding: calc(var(--space-md) + var(--space-safe-top)) var(--space-md) calc(var(--space-lg) + var(--space-safe-bottom));
   }
 
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    .board-shell {
+      height: 100vh;
+      max-height: 100vh;
+    }
+  }
+
   .board-shell--detail-open {
     padding: calc(var(--space-md) + var(--space-safe-top)) var(--space-md) 0;
   }
