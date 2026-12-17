@@ -157,18 +157,19 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
   const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession);
   const isLocked = lockInfo !== null;
   const agentName = agent !== null ? formatAgentDisplayName(locale, agent) : "";
-  const stop = useStopAgentController({
-    apiBundle: props.apiBundle,
-    agent,
-    isLocked,
-    ...(props.sessionSwitchBus !== undefined ? { sessionSwitchBus: props.sessionSwitchBus } : {}),
-    onUnauthorized: props.onUnauthorized,
-    onVersionMismatch: props.onVersionMismatch,
-  });
   const ctrl = useComposerController({
     apiBundle: props.apiBundle, ownerSendClient: props.ownerSendClient, agent, isLocked, quotes: props.quotes,
     onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
+  });
+  const stop = useStopAgentController({
+    apiBundle: props.apiBundle,
+    agent,
+    isLocked,
+    sending: ctrl.sending,
+    ...(props.sessionSwitchBus !== undefined ? { sessionSwitchBus: props.sessionSwitchBus } : {}),
+    onUnauthorized: props.onUnauthorized,
+    onVersionMismatch: props.onVersionMismatch,
   });
   const submitMessage = (): void => { stop.clearFeedback(); ctrl.send(); };
 

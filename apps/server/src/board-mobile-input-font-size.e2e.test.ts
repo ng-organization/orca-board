@@ -263,14 +263,14 @@ it("验收第 4 条（不锁页面缩放）：看板入口 HTML 的 <meta name=\
   });
 });
 
-it("验收第 5 条（电脑宽度字号不回归）：1280×800 下对话输入框保持 13px、起名输入框跟随 AI 名为 15px（照决定第 78 条）", async () => {
+it("验收第 5 条（电脑宽度字号不回归）：1280×800 下对话输入框保持 16px、起名输入框跟随 AI 名为 15px（照决定第 78 条）", async () => {
   await withRenameBoard(renameRepoLayout, async ({ boot, open }) => {
     const page = await open(await boot());
     await page.setViewportSize(DESKTOP);
     await openRenameConversation(page, "m1:t1");
     await page.getByTestId("composer-textarea").waitFor({ state: "visible", timeout: 5_000 });
-    expect.soft(await readFontSize(page, '[data-testid="composer-textarea"]'), "1280×800 对话输入框保持 13px").toBe(13);
-    expect.soft(await readFontSize(page, ".composer-textarea--measure"), "1280×800 对话测量框保持 13px").toBe(13);
+    expect.soft(await readFontSize(page, '[data-testid="composer-textarea"]'), "1280×800 对话输入框保持 16px（照决定第 78 条）").toBe(16);
+    expect.soft(await readFontSize(page, ".composer-textarea--measure"), "1280×800 对话测量框保持 16px（照决定第 78 条）").toBe(16);
     expect(await readLocatorFontSize(await openRenameInput(page, "m1:t1")), "1280×800 起名输入框保持 15px（照决定第 78 条）").toBe(15);
   });
 });
