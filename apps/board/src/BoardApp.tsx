@@ -4,8 +4,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import {
   useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement,
 } from "react";
-import type { BoardApiErrorCode } from "./shared/api-client.ts";
-import { formatOfflineDuration } from "./shared/duration.ts";
+import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
+import { formatOfflineDuration } from "./shared/store/duration.ts";
 import { DevicesView } from "./pairing/devices/DevicesView.tsx";
 import { deriveDefaultDeviceName, resolveSubmittedDeviceName } from "./pairing/exchange/device-environment.ts";
 import { PairingPage } from "./pairing/exchange/PairingPage.tsx";
@@ -21,7 +21,7 @@ import {
 } from "./use-board-session.ts";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
-import { BoardAlerts, BoardHeader } from "./agents/BoardHeader.tsx";
+import { BoardAlerts, BoardHeader } from "./agents/sidebar/BoardHeader.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 
 export interface BoardAppProps extends BoardSessionOptions {

@@ -4,10 +4,10 @@ import {
   consumeOneTimeCodeFromLocation,
   type LocationHistoryLike,
 } from "./pairing/shell/auth.ts";
-import { resolveDisconnectedState, type BoardStore } from "./agents/board-store.ts";
-import { startBoardEventStream } from "./agents/event-stream.ts";
-import { classifyApiError } from "./shared/api-client.ts";
-import { MS_PER_MINUTE } from "./shared/duration.ts";
+import { resolveDisconnectedState, type BoardStore } from "./agents/state/board-store.ts";
+import { startBoardEventStream } from "./agents/state/event-stream.ts";
+import { classifyApiError } from "./shared/api/api-client.ts";
+import { MS_PER_MINUTE } from "./shared/store/duration.ts";
 import type {
   BoardSessionSetup,
   PendingCodeAttempt,

@@ -3,8 +3,8 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import type { BoardApiClientBundle } from "./shared/api-client.ts";
-import type { BoardStoreSnapshot } from "./agents/board-store.ts";
+import type { BoardApiClientBundle } from "./shared/api/api-client.ts";
+import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
 import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-screen-stream.ts";
 import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
@@ -13,13 +13,13 @@ import type { QuestionsController } from "./questions/use-questions.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import { PinnedSection } from "./conversation/pin/PinnedSection.tsx";
 import { collectPinnedItems, type PinnedBoardItem } from "./conversation/pin/pinned-items.ts";
-import { ProjectSection } from "./agents/ProjectSection.tsx";
+import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import {
   SidebarTabsPanel, isIssueTargetInScope, resolveEffectiveProjectId, type SidebarTabId,
-} from "./agents/SidebarTabStrip.tsx";
-import { buildTerminalTree, findProjectIdForSelection, type ProjectTreeSection } from "./agents/terminal-tree.ts";
-import { IssueDetailView } from "./gh/IssueDetailView.tsx";
-import type { SelectedIssueTarget } from "./gh/use-issue-detail.ts";
+} from "./agents/sidebar/SidebarTabStrip.tsx";
+import { buildTerminalTree, findProjectIdForSelection, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
+import { IssueDetailView } from "./gh/issues/IssueDetailView.tsx";
+import type { SelectedIssueTarget } from "./gh/issues/use-issue-detail.ts";
 import { PlainTerminalDetailView } from "./terminals/screen/TerminalScreenView.tsx";
 
 export type BoardSelection =

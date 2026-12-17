@@ -4,8 +4,8 @@ import type {
 } from "@orca-board/contract";
 import { formatDate, t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import type { BoardApiErrorCode } from "../../shared/api-client.ts";
-import { formatBoardApiError } from "../../agents/labels.ts";
+import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import { formatBoardApiError } from "../../agents/state/labels.ts";
 
 export interface SessionSelectorProps {
   readonly locale: Locale;

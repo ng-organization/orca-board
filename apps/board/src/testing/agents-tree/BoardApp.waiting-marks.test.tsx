@@ -8,11 +8,11 @@ import { t, type Locale } from "@orca-board/i18n";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createFakeSeg3Fetch, createMemoryStorage } from "../conversation/board-conversation-test-fixture.ts";
 
 // #431 验收测试：等你回答的醒目标记（左栏行、项目行、标签页标题）。

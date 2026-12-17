@@ -8,14 +8,14 @@ import type {
   WaitingKind,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { getErrorMessageKey, type BoardApiErrorCode } from "../shared/api-client.ts";
+import { getErrorMessageKey, type BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import {
   formatSidebarRowAriaLabel,
   formatSidebarRowTitle,
   formatTerminalFamilyLabel,
   formatTerminalLabelSummary,
   resolveTreeRowLabels,
-} from "../terminals/tree/TerminalTreeParts.tsx";
+} from "../../terminals/tree/TerminalTreeParts.tsx";
 import type { BoardConnectionState } from "./board-store.ts";
 
 /** The parts any place that shows a conversation's name needs; the dictionary joins them. */

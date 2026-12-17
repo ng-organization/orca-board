@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { AddDevicePanel } from "./AddDevicePanel.tsx";
 import { buildPairingQrUrl, buildQrSvgModel } from "./QrCodeSvg.tsx";
 

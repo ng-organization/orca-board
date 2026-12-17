@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { DevicesView } from "./DevicesView.tsx";
 
 const SAMPLE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;

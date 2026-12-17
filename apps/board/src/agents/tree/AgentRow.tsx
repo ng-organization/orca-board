@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from "react";
-import { formatStatusDuration } from "../shared/duration.ts";
+import { formatStatusDuration } from "../../shared/store/duration.ts";
 import {
   AgentStatusBadge,
   resolveAgentDotKind,
@@ -18,16 +18,16 @@ import {
   TerminalLabelTags,
   TreeGuides,
   type TreeGuide,
-} from "../terminals/tree/TerminalTreeParts.tsx";
+} from "../../terminals/tree/TerminalTreeParts.tsx";
 import {
   RenamableAgentRowBody,
   useAgentRowRename,
-} from "../conversation/rename/AgentRowRename.tsx";
+} from "../../conversation/rename/AgentRowRename.tsx";
 import {
   formatAgentStatusLabel,
   formatProviderLabel,
   resolveAgentRowText,
-} from "./labels.ts";
+} from "../state/labels.ts";
 
 export interface AgentRowProps {
   readonly locale: Locale;

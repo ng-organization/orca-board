@@ -6,8 +6,8 @@ import {
   type MessageDeliveryState,
   type QueuedConversationMessage,
 } from "@orca-board/contract";
-import type { BoardApiErrorCode } from "../../shared/api-client.ts";
-import { ObservableState } from "../../shared/observable-store.ts";
+import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import { ObservableState } from "../../shared/store/observable-store.ts";
 import {
   dropQueueBoundTracked,
   pruneDequeuedForNewOutbound,

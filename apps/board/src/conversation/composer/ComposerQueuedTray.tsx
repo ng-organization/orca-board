@@ -1,6 +1,6 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import { formatDeliveryStateLabel } from "../../agents/labels.ts";
+import { formatDeliveryStateLabel } from "../../agents/state/labels.ts";
 import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
 
 export interface ComposerQueuedTrayProps {

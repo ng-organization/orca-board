@@ -4,8 +4,8 @@ import type {
   PendingQuestion,
   QuestionId,
 } from "@orca-board/contract";
-import type { BoardApiErrorCode } from "../shared/api-client.ts";
-import { ObservableState } from "../shared/observable-store.ts";
+import type { BoardApiErrorCode } from "../shared/api/api-client.ts";
+import { ObservableState } from "../shared/store/observable-store.ts";
 
 export type QuestionFeedbackNotice =
   | { readonly kind: "answered"; readonly questionId: QuestionId; readonly agentId: AgentId | null }

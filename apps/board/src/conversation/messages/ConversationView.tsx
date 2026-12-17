@@ -1,13 +1,13 @@
 import { extractMachineCode, type AgentId, type AgentSummary, type ConversationSessionId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useState, type ReactElement } from "react";
-import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import {
   formatAgentDisplayName,
   formatBoardApiError,
   formatFallbackReasonLabel,
-} from "../../agents/labels.ts";
+} from "../../agents/state/labels.ts";
 import type { OwnerSendClient } from "../composer/owner-send-client.ts";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
 import { selectQueuedTrayItems } from "../session/conversation-queue-view.ts";

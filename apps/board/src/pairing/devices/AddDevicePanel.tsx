@@ -1,13 +1,13 @@
 import { formatPairingShortCode, type CreatePairingOutput } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
-import { formatBoardApiError } from "../../agents/labels.ts";
+import { formatBoardApiError } from "../../agents/state/labels.ts";
 import {
   classifyApiError,
   extractRateLimitRetrySeconds,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
-} from "../../shared/api-client.ts";
+} from "../../shared/api/api-client.ts";
 import { QrCodeSvg, buildPairingQrUrl } from "./QrCodeSvg.tsx";
 import { formatPairingCountdownLabel } from "./device-time.ts";
 

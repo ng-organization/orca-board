@@ -1,8 +1,8 @@
 import type { AgentId, PendingQuestion } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import { formatBoardApiError } from "../agents/labels.ts";
-import type { BoardApiErrorCode } from "../shared/api-client.ts";
+import { formatBoardApiError } from "../agents/state/labels.ts";
+import type { BoardApiErrorCode } from "../shared/api/api-client.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { QuestionFeedbackBanner } from "./QuestionFeedbackBanner.tsx";
 import type { QuestionFeedbackNotice } from "./question-store.ts";

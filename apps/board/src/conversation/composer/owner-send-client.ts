@@ -10,7 +10,7 @@ import {
   buildBoardApiHeaders,
   normalizeBoardApiUrl,
   type CreateBoardApiClientOptions,
-} from "../../shared/api-client.ts";
+} from "../../shared/api/api-client.ts";
 
 const ownerSendClientContract = {
   agents: {

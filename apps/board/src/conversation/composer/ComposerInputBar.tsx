@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from "react";
-import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
 import type { ComposerComboboxBinding } from "../picker/composer-picker-shared.ts";
 import { FileMentionPicker } from "../picker/FileMentionPicker.tsx";

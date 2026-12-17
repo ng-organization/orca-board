@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { readTextFile } from "../testing/style-checks/board-files-test-fixture.ts";
-import { parseCss } from "../testing/style-checks/css-declarations-test-fixture.ts";
+import { readTextFile } from "./board-files-test-fixture.ts";
+import { parseCss } from "./css-declarations-test-fixture.ts";
 
 // #397 验收 2：取值表原有的值一个没变（名字和值）。下面是动工前主干 8570ebf 上 tokens.css 的全部取值。
 const ORIGINAL_VALUES: Readonly<Record<string, string>> = {
@@ -107,7 +107,7 @@ function isTopLevelTokenDecl(selector: string, atRules: readonly string[]): bool
 }
 
 it("#397 验收 2：tokens.css 原有的 95 个取值，名字一个不少、值一个没变", () => {
-  const css = readTextFile(new URL("./tokens.css", import.meta.url));
+  const css = readTextFile(new URL("../../shared/tokens.css", import.meta.url));
   const now = new Map(
     parseCss(css)
       .declarations.filter(

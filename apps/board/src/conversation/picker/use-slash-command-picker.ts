@@ -19,7 +19,7 @@ import {
   extractSlashCommandsUnavailableReason,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
-} from "../../shared/api-client.ts";
+} from "../../shared/api/api-client.ts";
 import {
   handlePickerKeyNavigation,
   usePickerHighlight,

@@ -7,11 +7,11 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { createBrowserCredentialStore, type LocationHistoryLike } from "../../pairing/shell/auth.ts";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import {
   IDS, PROJECT_A, spec, waitForSidebar, type TermSpec,

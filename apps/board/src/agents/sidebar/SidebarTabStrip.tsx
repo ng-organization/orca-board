@@ -8,10 +8,10 @@ import {
   type ZhCnMessages,
 } from "@orca-board/i18n";
 import { useId, useMemo, useRef, type ChangeEvent, type KeyboardEvent, type ReactElement } from "react";
-import { SidebarCiPage } from "../gh/SidebarCiPage.tsx";
-import { SidebarIssuesPage } from "../gh/SidebarIssuesPage.tsx";
-import type { SelectedIssueTarget } from "../gh/use-issue-detail.ts";
-import type { BoardApiClientBundle } from "../shared/api-client.ts";
+import { SidebarCiPage } from "../../gh/ci/SidebarCiPage.tsx";
+import { SidebarIssuesPage } from "../../gh/issues/SidebarIssuesPage.tsx";
+import type { SelectedIssueTarget } from "../../gh/issues/use-issue-detail.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 
 export type SidebarTabId = "conversations" | "issues" | "ci";
 

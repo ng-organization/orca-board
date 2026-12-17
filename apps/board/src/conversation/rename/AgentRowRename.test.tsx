@@ -6,7 +6,7 @@ import {
 } from "@orca-board/contract";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { AgentRow } from "../../agents/AgentRow.tsx";
+import { AgentRow } from "../../agents/tree/AgentRow.tsx";
 
 const agent: AgentSummary = AgentSummarySchema.parse({
   id: AgentIdSchema.parse("m1:t1"),

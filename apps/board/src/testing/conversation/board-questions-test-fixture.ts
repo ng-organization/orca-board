@@ -8,7 +8,7 @@ import {
 } from "@orca-board/contract";
 import { z } from "zod";
 import type { SubscribeEventsInput } from "@orca-board/contract";
-import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { QueueStream } from "./board-conversation-test-fixture.ts";
 
 export const XSS_COMMAND_PAYLOAD =

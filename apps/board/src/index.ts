@@ -13,7 +13,7 @@ export {
   type BoardContractClient,
   type BoardOrpcQueryUtils,
   type CreateBoardApiClientOptions,
-} from "./shared/api-client.ts";
+} from "./shared/api/api-client.ts";
 export {
   OWNER_TOKEN_STORAGE_KEY,
   consumeOneTimeCodeFromLocation,
@@ -30,7 +30,7 @@ export {
   type BoardEventApplyStatus,
   type BoardStore,
   type BoardStoreSnapshot,
-} from "./agents/board-store.ts";
+} from "./agents/state/board-store.ts";
 export { BoardApp, type BoardAppProps } from "./BoardApp.tsx";
 export {
   createConversationStore,
@@ -46,13 +46,13 @@ export {
   type ConversationEventStreamOptions,
   type ConversationStreamAdapter,
 } from "./conversation/session/conversation-stream.ts";
-export { formatStatusDuration } from "./shared/duration.ts";
+export { formatStatusDuration } from "./shared/store/duration.ts";
 export {
   createOrpcEventStreamAdapter,
   startBoardEventStream,
   type BoardEventStreamOptions,
   type EventStreamAdapter,
-} from "./agents/event-stream.ts";
+} from "./agents/state/event-stream.ts";
 export {
   computeLineDiff,
   type DiffLine,

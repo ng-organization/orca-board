@@ -5,7 +5,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import {
   classifyApiError, createBoardApiClient, extractRateLimitRetrySeconds,
   type BoardApiClientBundle, type BoardApiErrorCode,
-} from "./shared/api-client.ts";
+} from "./shared/api/api-client.ts";
 import {
   consumeOneTimeCodeFromLocation, createBrowserCredentialStore, type CredentialStore, type LocationHistoryLike,
 } from "./pairing/shell/auth.ts";
@@ -15,12 +15,12 @@ import {
 } from "./pairing/exchange/device-environment.ts";
 import type { ServiceWorkerContainerLike } from "./pairing/shell/register-service-worker.ts";
 import type { PairingTokenHolder } from "./pairing/exchange/use-pairing-exchange.ts";
-import { createBoardStore, type BoardStore } from "./agents/board-store.ts";
+import { createBoardStore, type BoardStore } from "./agents/state/board-store.ts";
 import { createQuestionStore, type QuestionStore } from "./questions/question-store.ts";
 import {
   createOrpcConversationStreamAdapter, type ConversationStreamAdapter,
 } from "./conversation/session/conversation-stream.ts";
-import { createOrpcEventStreamAdapter, type EventStreamAdapter } from "./agents/event-stream.ts";
+import { createOrpcEventStreamAdapter, type EventStreamAdapter } from "./agents/state/event-stream.ts";
 import {
   createOrpcTerminalScreenStreamAdapter, type TerminalScreenStreamAdapter,
 } from "./terminals/screen/terminal-screen-stream.ts";

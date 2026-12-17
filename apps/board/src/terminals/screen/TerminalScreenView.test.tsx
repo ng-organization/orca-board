@@ -8,7 +8,7 @@ import {
 import { t } from "@orca-board/i18n";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "./terminal-screen-stream.ts";
 import { TerminalScreenView } from "./TerminalScreenView.tsx";
 

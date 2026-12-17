@@ -20,7 +20,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { BoardApp } from "../../BoardApp.tsx";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createMemoryStorage } from "../../testing/conversation/board-conversation-test-fixture.ts";
 import { createFakeSeg5Fetch, type FakeSeg5ServerState } from "../../testing/conversation/board-questions-test-fixture.ts";
 import { createOwnerSendClient } from "../composer/owner-send-client.ts";

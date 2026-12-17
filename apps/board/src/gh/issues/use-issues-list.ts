@@ -18,7 +18,7 @@ import {
   extractGithubUnavailableReason,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
-} from "../shared/api-client.ts";
+} from "../../shared/api/api-client.ts";
 
 export interface IssuesProjectOption {
   readonly id: ProjectId;

@@ -5,7 +5,7 @@ import {
   type AllowedImageMimeType,
   type ImageAttachmentId,
 } from "@orca-board/contract";
-import type { BoardApiErrorCode } from "../../shared/api-client.ts";
+import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
 
 export interface ComposerImageItem {
   readonly localId: string;

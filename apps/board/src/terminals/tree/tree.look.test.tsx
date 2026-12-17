@@ -15,7 +15,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { BoardApp, type BoardAppProps } from "../../BoardApp.tsx";
 import {
   PROJECT_A,

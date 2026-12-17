@@ -6,7 +6,7 @@ import {
   extractOneTimeCodeFromHash,
   type StorageLike,
 } from "./auth.ts";
-import { formatStatusDuration } from "../../shared/duration.ts";
+import { formatStatusDuration } from "../../shared/store/duration.ts";
 import {
   LOCALE_STORAGE_KEY,
   detectInitialLocale,
