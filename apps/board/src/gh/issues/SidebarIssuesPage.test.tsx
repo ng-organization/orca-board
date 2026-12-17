@@ -4,7 +4,7 @@ import { enMessages } from "@orca-board/i18n";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { createBoardApiClient } from "../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { SidebarIssuesPage } from "./SidebarIssuesPage.tsx";
 
 const ALPHA_ID = ProjectIdSchema.parse("repo:aaaaaaaaaaaaaaaa");

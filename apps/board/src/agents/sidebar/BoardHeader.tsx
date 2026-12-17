@@ -1,8 +1,8 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import type { BoardApiErrorCode } from "../shared/api-client.ts";
-import type { BoardConnectionState } from "./board-store.ts";
-import { formatBoardApiError, formatConnectionLabel } from "./labels.ts";
+import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import type { BoardConnectionState } from "../state/board-store.ts";
+import { formatBoardApiError, formatConnectionLabel } from "../state/labels.ts";
 
 export interface BoardAlertsProps {
   readonly locale: Locale;

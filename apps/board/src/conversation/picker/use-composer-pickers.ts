@@ -1,6 +1,6 @@
 import type { AgentId, AgentSummary } from "@orca-board/contract";
 import { useCallback, useState } from "react";
-import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { ComposerComboboxBinding } from "./composer-picker-shared.ts";
 import {
   useFileMentionPicker,

@@ -1,12 +1,12 @@
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { readTextFile } from "../testing/style-checks/board-files-test-fixture.ts";
-import { parseCss } from "../testing/style-checks/css-declarations-test-fixture.ts";
+import { readTextFile } from "./board-files-test-fixture.ts";
+import { parseCss } from "./css-declarations-test-fixture.ts";
 
-const BOARD_SHELL_CSS = readTextFile(new URL("./board-shell.css", import.meta.url));
-const NARROW_MOBILE_CSS = readTextFile(new URL("./narrow-mobile.css", import.meta.url));
-const STYLES_CSS = readTextFile(new URL("../styles.css", import.meta.url));
-const INDEX_HTML = readTextFile(new URL("../../index.html", import.meta.url));
+const BOARD_SHELL_CSS = readTextFile(new URL("../../shared/shell/board-shell.css", import.meta.url));
+const NARROW_MOBILE_CSS = readTextFile(new URL("../../shared/shell/narrow-mobile.css", import.meta.url));
+const STYLES_CSS = readTextFile(new URL("../../styles.css", import.meta.url));
+const INDEX_HTML = readTextFile(new URL("../../../index.html", import.meta.url));
 const STANDALONE_MEDIA = "@media (display-mode: standalone), (display-mode: fullscreen)";
 
 const NON_TEXT_INPUT_TYPES = [
@@ -83,7 +83,7 @@ describe("#603 narrow-mobile typable control font-size guard", () => {
     const imports = parseCss(STYLES_CSS)
       .atRules.filter((rule) => rule.prelude.startsWith("@import"))
       .map((rule) => rule.prelude);
-    expect(imports.at(-1)).toBe('@import "./shared/narrow-mobile.css"');
+    expect(imports.at(-1)).toBe('@import "./shared/shell/narrow-mobile.css"');
     expect(NARROW_MOBILE_CSS).not.toContain(".question-text-input");
     expect(NARROW_MOBILE_CSS).not.toContain(".question-textarea");
   });

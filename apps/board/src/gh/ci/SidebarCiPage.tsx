@@ -1,8 +1,8 @@
 import type { ProjectId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import { formatBoardApiError } from "../agents/labels.ts";
-import type { BoardApiClientBundle } from "../shared/api-client.ts";
+import { formatBoardApiError } from "../../agents/state/labels.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { CiProjectCard } from "./CiProjectCard.tsx";
 import { useCiList, type CiListState } from "./use-ci-list.ts";
 

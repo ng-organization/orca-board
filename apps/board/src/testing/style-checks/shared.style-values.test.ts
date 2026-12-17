@@ -7,22 +7,22 @@ import {
   isAllowedSpacing,
   parseCss,
   SPACING_PROPERTY_RE,
-} from "../testing/style-checks/css-declarations-test-fixture.ts";
-import { readTextFile } from "../testing/style-checks/board-files-test-fixture.ts";
-import { scanHtml, scanScript, type SourceChunk } from "../testing/style-checks/source-scan-test-fixture.ts";
+} from "./css-declarations-test-fixture.ts";
+import { readTextFile } from "./board-files-test-fixture.ts";
+import { scanHtml, scanScript, type SourceChunk } from "./source-scan-test-fixture.ts";
 
 // #323 1：apps/board/ 下的 .css、.ts、.tsx、.html（测试文件、src/testing/、构建产物和依赖除外），
 // 取值表 shared/tokens.css 以外，颜色、字号、间距只引用取值表，且不定义自定义属性。
 const BOARD_FILE_KEYS = Object.keys(
   import.meta.glob([
-    "../../**/*.{css,ts,tsx,html}",
-    "!../../dist/**",
-    "!../../node_modules/**",
-    "!../../**/*.test.{ts,tsx}",
-    "!../../src/testing/**",
+    "../../../**/*.{css,ts,tsx,html}",
+    "!../../../dist/**",
+    "!../../../node_modules/**",
+    "!../../../**/*.test.{ts,tsx}",
+    "!../../../src/testing/**",
   ]),
 );
-const GLOB_BASE = "file:///apps/board/src/shared/";
+const GLOB_BASE = "file:///apps/board/src/testing/style-checks/";
 const TOKENS_PATH = "apps/board/src/shared/tokens.css";
 
 interface ScannedDeclaration {
@@ -135,12 +135,12 @@ describe("#323 1 取值只在取值表里（apps/board/ 下 shared/tokens.css �
     expect(found, `共 ${String(found.length)} 处在取值表以外定义了自定义属性`).toEqual([]);
   });
 
-  it("keeps .sidebar-issues-page defined in a single stylesheet (shared/sidebar-rows.css)", () => {
+  it("keeps .sidebar-issues-page defined in a single stylesheet (shared/shell/sidebar-rows.css)", () => {
     const filesDefiningIssuesPage = SCAN.cssFiles.filter((cssPath) => {
-      const key = `../../${cssPath.slice("apps/board/".length)}`;
+      const key = `../../../${cssPath.slice("apps/board/".length)}`;
       const parsed = parseCss(readTextFile(new URL(key, import.meta.url)));
       return parsed.declarations.some((decl) => decl.selector === ".sidebar-issues-page");
     });
-    expect(filesDefiningIssuesPage).toEqual(["apps/board/src/shared/sidebar-rows.css"]);
+    expect(filesDefiningIssuesPage).toEqual(["apps/board/src/shared/shell/sidebar-rows.css"]);
   });
 });

@@ -10,9 +10,9 @@ import { userEvent } from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import {
   QueueStream,
   createMemoryStorage,

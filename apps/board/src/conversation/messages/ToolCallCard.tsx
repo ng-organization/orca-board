@@ -1,8 +1,8 @@
 import type { AgentId, ToolCallBlock } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { memo, useMemo, useState, type ReactElement } from "react";
-import type { BoardApiClientBundle } from "../../shared/api-client.ts";
-import { formatByteSizeText, formatToolStatusLabel } from "../../agents/labels.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { formatByteSizeText, formatToolStatusLabel } from "../../agents/state/labels.ts";
 import { computeLineDiff } from "./line-diff.ts";
 import { FileDiffView } from "./FileDiffView.tsx";
 import { TruncatedOutputLoader } from "./ConversationMessageBubbles.tsx";

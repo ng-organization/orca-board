@@ -1,7 +1,7 @@
 import type { AgentFileEntry } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type ReactElement } from "react";
-import { formatBoardApiError } from "../../agents/labels.ts";
+import { formatBoardApiError } from "../../agents/state/labels.ts";
 import { ComposerPickerPopover } from "./ComposerPickerPopover.tsx";
 import { splitDisplayFilePath } from "./file-mention-match.ts";
 import type {

@@ -5,7 +5,7 @@
 import { ProjectIdSchema } from "@orca-board/contract";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { createBoardApiClient } from "../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { IssueDetailView } from "./IssueDetailView.tsx";
 
 const PROJECT_ID = ProjectIdSchema.parse("repo:bbbbbbbbbbbbbbbb");

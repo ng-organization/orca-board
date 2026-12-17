@@ -10,13 +10,13 @@ import type {
 import { t, type Locale } from "@orca-board/i18n";
 import { useMutation } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
-import { formatBoardApiError, formatDeliveryStateLabel } from "../../agents/labels.ts";
-import { SafeMarkdown } from "../../shared/SafeMarkdown.tsx";
+import { formatBoardApiError, formatDeliveryStateLabel } from "../../agents/state/labels.ts";
+import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
 import {
   classifyApiError,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
-} from "../../shared/api-client.ts";
+} from "../../shared/api/api-client.ts";
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 
 export interface BlockLoaderContext {

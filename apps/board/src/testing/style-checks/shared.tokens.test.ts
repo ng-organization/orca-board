@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { readTextFileIfExists } from "../testing/style-checks/board-files-test-fixture.ts";
+import { readTextFileIfExists } from "./board-files-test-fixture.ts";
 import {
   composite,
   contrastRatio,
   parseCssColor,
   relativeLuminance,
   type Rgba,
-} from "../testing/style-checks/color-contrast-test-fixture.ts";
-import { parseCss, resolveVars } from "../testing/style-checks/css-declarations-test-fixture.ts";
+} from "./color-contrast-test-fixture.ts";
+import { parseCss, resolveVars } from "./css-declarations-test-fixture.ts";
 
 // #323 2、3：按小单里固定的名字读取值表 apps/board/src/shared/tokens.css；取值里引用别的变量的先解开再算。
 // 只认不在 @media/@supports 等条件块里的声明，同名后写的为准。
 // 半透明的颜色按浏览器的叠法算：页面底色叠在白底上，面板底色叠在页面底色上，
 // 状态底色叠在面板底色上，文字颜色叠在它所在的底色上。
-const TOKENS_SOURCE = readTextFileIfExists(new URL("./tokens.css", import.meta.url));
+const TOKENS_SOURCE = readTextFileIfExists(new URL("../../shared/tokens.css", import.meta.url));
 
 const WHITE: Rgba = { r: 1, g: 1, b: 1, a: 1 };
 const MIN_CONTRAST = 4.5;

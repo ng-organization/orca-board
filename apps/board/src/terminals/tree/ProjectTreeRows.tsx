@@ -12,8 +12,8 @@ import {
   type TreeGuide,
 } from "./TerminalTreeParts.tsx";
 import { PlainTerminalRow } from "./PlainTerminalsSection.tsx";
-import { AgentRow } from "../../agents/AgentRow.tsx";
-import type { FlatTreeRow } from "../../agents/terminal-tree-rows.ts";
+import { AgentRow } from "../../agents/tree/AgentRow.tsx";
+import type { FlatTreeRow } from "../../agents/tree/terminal-tree-rows.ts";
 
 function PlainToggleRow(props: {
   readonly locale: Locale;

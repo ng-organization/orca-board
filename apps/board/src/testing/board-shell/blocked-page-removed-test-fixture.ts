@@ -13,7 +13,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { vi } from "vitest";
 import type { BoardAppProps } from "../../BoardApp.tsx";
-import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore, type StorageLike } from "../../pairing/shell/auth.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";

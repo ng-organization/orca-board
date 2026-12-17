@@ -2,8 +2,8 @@ import {
   TerminalScreenStreamEventSchema, type ResizeTerminalScreenInput, type ResizeTerminalScreenOutput,
   type TerminalId, type TerminalScreenStreamEvent, type WatchTerminalScreenInput,
 } from "@orca-board/contract";
-import { classifyApiError, type BoardApiErrorCode, type BoardContractClient } from "../../shared/api-client.ts";
-import { startAbortableReconnectLoop, type ReconnectLoopOutcome } from "../../shared/reconnect-stream.ts";
+import { classifyApiError, type BoardApiErrorCode, type BoardContractClient } from "../../shared/api/api-client.ts";
+import { startAbortableReconnectLoop, type ReconnectLoopOutcome } from "../../shared/api/reconnect-stream.ts";
 
 export interface TerminalScreenStreamDimensions { readonly cols: number; readonly rows: number }
 

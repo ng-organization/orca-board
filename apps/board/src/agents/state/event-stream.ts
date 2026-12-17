@@ -7,12 +7,12 @@ import {
   classifyApiError,
   type BoardApiErrorCode,
   type BoardContractClient,
-} from "../shared/api-client.ts";
+} from "../../shared/api/api-client.ts";
 import {
   computeReconnectBackoffMs,
   createAbortableStreamHandle,
   waitForReconnectDelay,
-} from "../shared/reconnect-stream.ts";
+} from "../../shared/api/reconnect-stream.ts";
 import { resolveDisconnectedState, type BoardStore } from "./board-store.ts";
 
 export interface EventStreamAdapter {

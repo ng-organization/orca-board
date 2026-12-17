@@ -15,7 +15,7 @@ import {
   extractSlashCommandsUnavailableReason,
   getErrorMessageKey,
 } from "./api-client.ts";
-import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
+import { createOwnerSendClient } from "../../conversation/composer/owner-send-client.ts";
 
 function makeRecordingFetch(
   seen: { readonly method: string; readonly path: string; readonly contentType: string | null }[],

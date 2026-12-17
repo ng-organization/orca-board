@@ -2,7 +2,7 @@
 import { ORPCError } from "@orpc/client";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createBrowserCredentialStore, type StorageLike } from "../../pairing/shell/auth.ts";
 import { writeTokenToIndexedDb, type IndexedDbFactoryLike } from "../../pairing/shell/indexed-db-credentials.ts";
 import { BoardApp } from "../../BoardApp.tsx";

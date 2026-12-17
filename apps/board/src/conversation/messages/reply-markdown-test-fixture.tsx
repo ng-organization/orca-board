@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, type RenderResult } from "@testing-library/react";
 import type { Mock } from "vitest";
 import { vi } from "vitest";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createConversationStore } from "../session/conversation-store.ts";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
 

@@ -6,7 +6,7 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { memo, type ReactElement } from "react";
-import { AgentRow } from "../../agents/AgentRow.tsx";
+import { AgentRow } from "../../agents/tree/AgentRow.tsx";
 import { PlainTerminalRow } from "../../terminals/tree/PlainTerminalsSection.tsx";
 import type { PinnedBoardItem } from "./pinned-items.ts";
 

@@ -16,11 +16,11 @@ import type { Locale } from "@orca-board/i18n";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect } from "vitest";
-import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import type { BoardAppProps } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createFakeSeg3Fetch, createMemoryStorage } from "../conversation/board-conversation-test-fixture.ts";
 
 export const PROJECT_A = "local:m1:aaaaaaaaaaaaaaaa";

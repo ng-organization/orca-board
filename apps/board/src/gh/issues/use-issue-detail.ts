@@ -4,7 +4,7 @@ import {
   type ProjectId,
 } from "@orca-board/contract";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BoardApiClientBundle } from "../shared/api-client.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import {
   classifyIssuesError,
   dispatchIssuesAuthFailure,

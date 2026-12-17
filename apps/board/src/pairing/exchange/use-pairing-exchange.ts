@@ -6,8 +6,8 @@ import {
   extractRateLimitRetrySeconds,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
-} from "../../shared/api-client.ts";
-import type { BoardStore } from "../../agents/board-store.ts";
+} from "../../shared/api/api-client.ts";
+import type { BoardStore } from "../../agents/state/board-store.ts";
 import type { CredentialStore } from "../shell/auth.ts";
 import {
   waitForServiceWorkerTakeover,

@@ -7,9 +7,9 @@ import {
   type DragEvent,
   type ReactElement,
 } from "react";
-import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
-import { formatAgentDisplayName, formatBoardApiError } from "../../agents/labels.ts";
+import { formatAgentDisplayName, formatBoardApiError } from "../../agents/state/labels.ts";
 import type { OwnerSendClient } from "./owner-send-client.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
 import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";

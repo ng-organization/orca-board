@@ -5,7 +5,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { BoardApp } from "../../BoardApp.tsx";
-import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import {
   OWNER_TOKEN_STORAGE_KEY,
   createBrowserCredentialStore,
@@ -19,7 +19,7 @@ import {
   type IndexedDbOpenRequestLike,
   type IndexedDbRequestLike,
 } from "../../pairing/shell/indexed-db-credentials.ts";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,

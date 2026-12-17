@@ -1,5 +1,5 @@
 import type { AgentId, AgentSummary, ProjectId, TerminalId } from "@orca-board/contract";
-import type { TreeGuide } from "../terminals/tree/TerminalTreeParts.tsx";
+import type { TreeGuide } from "../../terminals/tree/TerminalTreeParts.tsx";
 import type {
   AnyTreeNode,
   ProjectTreeSection,

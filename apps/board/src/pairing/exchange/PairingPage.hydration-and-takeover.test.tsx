@@ -3,9 +3,9 @@ import type { Segment5BoardEvent } from "@orca-board/contract";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import type { EventStreamAdapter } from "../../agents/event-stream.ts";
+import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
-import { createBoardApiClient } from "../../shared/api-client.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import {
   QueueStream, createMemoryStorage, makeSeg3BoardSnapshot,
 } from "../../testing/conversation/board-conversation-test-fixture.ts";

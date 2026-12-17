@@ -15,7 +15,7 @@ import {
   type RefObject,
   type ReactElement,
 } from "react";
-import { TreeRowItem } from "../terminals/tree/ProjectTreeRows.tsx";
+import { TreeRowItem } from "../../terminals/tree/ProjectTreeRows.tsx";
 import {
   projectDisplayName,
   ProjectHeader,

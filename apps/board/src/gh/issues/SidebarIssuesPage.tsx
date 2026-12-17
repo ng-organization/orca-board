@@ -1,9 +1,9 @@
 import type { IssueGroup, IssueSummary, ProjectId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useId, type ReactElement } from "react";
-import { formatBoardApiError } from "../agents/labels.ts";
-import type { BoardApiClientBundle } from "../shared/api-client.ts";
-import { formatCiTextValue, formatGithubErrorLabel } from "./ci-labels.ts";
+import { formatBoardApiError } from "../../agents/state/labels.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { formatCiTextValue, formatGithubErrorLabel } from "../ci/ci-labels.ts";
 import {
   formatIssueGroupCount,
   formatIssueGroupLabel,

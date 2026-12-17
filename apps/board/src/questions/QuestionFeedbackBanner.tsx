@@ -1,6 +1,6 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import { formatBoardApiError } from "../agents/labels.ts";
+import { formatBoardApiError } from "../agents/state/labels.ts";
 import type { QuestionFeedbackNotice } from "./question-store.ts";
 
 function formatFeedbackText(

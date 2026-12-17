@@ -13,7 +13,7 @@ import {
   toggleAskOptionInDraft,
   updateAskFreeTextInDraft,
 } from "./ask-user-draft.ts";
-import { createBoardStore } from "../agents/board-store.ts";
+import { createBoardStore } from "../agents/state/board-store.ts";
 import { createQuestionStore } from "./question-store.ts";
 
 function makeSampleList(): ListQuestionsOutput {

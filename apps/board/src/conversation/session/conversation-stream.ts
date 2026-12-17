@@ -9,12 +9,12 @@ import {
   classifyApiError,
   type BoardApiErrorCode,
   type BoardContractClient,
-} from "../../shared/api-client.ts";
+} from "../../shared/api/api-client.ts";
 import type { ConversationStore } from "./conversation-store.ts";
 import {
   startAbortableReconnectLoop,
   type ReconnectLoopOutcome,
-} from "../../shared/reconnect-stream.ts";
+} from "../../shared/api/reconnect-stream.ts";
 
 export type ConversationSyncReason =
   | "initial"

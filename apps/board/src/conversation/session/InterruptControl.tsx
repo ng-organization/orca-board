@@ -20,12 +20,12 @@ import {
   classifyApiError,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
-} from "../../shared/api-client.ts";
+} from "../../shared/api/api-client.ts";
 import {
   formatAgentDisplayName,
   formatBoardApiError,
   formatInterruptOutcomeLabel,
-} from "../../agents/labels.ts";
+} from "../../agents/state/labels.ts";
 import { useClampedPopover } from "./popover-clamp.ts";
 
 export interface InterruptControlProps {

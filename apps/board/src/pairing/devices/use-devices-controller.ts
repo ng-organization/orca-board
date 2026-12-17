@@ -10,7 +10,7 @@ import {
   extractRateLimitRetrySeconds,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
-} from "../../shared/api-client.ts";
+} from "../../shared/api/api-client.ts";
 
 interface ApiErrorInfo {
   readonly code: BoardApiErrorCode;

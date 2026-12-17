@@ -5,8 +5,8 @@ import {
   formatAgentDisplayName,
   formatAgentStatusLabel,
   formatProviderLabel,
-} from "../../agents/labels.ts";
-import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+} from "../../agents/state/labels.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { AgentStatusBadge, TerminalLabelTags } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { InterruptControl } from "../session/InterruptControl.tsx";
 

@@ -1,7 +1,7 @@
 import type { AgentId, ConversationSessionId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useLayoutEffect, useRef, useState, type ReactElement } from "react";
-import type { BoardApiClientBundle } from "../../shared/api-client.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";

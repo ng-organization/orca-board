@@ -3,8 +3,8 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import {
   formatAgentStatusLabel,
   formatNonWaitingAgentStatusLabel,
-} from "../agents/labels.ts";
-import { formatCiTextValue } from "./ci-labels.ts";
+} from "../../agents/state/labels.ts";
+import { formatCiTextValue } from "../ci/ci-labels.ts";
 
 /** Maps one of the five fixed issue progress buckets to its localized heading label. */
 export function formatIssueGroupLabel(

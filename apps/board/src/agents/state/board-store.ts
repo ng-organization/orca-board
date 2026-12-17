@@ -10,8 +10,8 @@ import {
   type SnapshotEvent,
   type TerminalId,
 } from "@orca-board/contract";
-import type { BoardApiErrorCode } from "../shared/api-client.ts";
-import { MS_PER_MINUTE } from "../shared/duration.ts";
+import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import { MS_PER_MINUTE } from "../../shared/store/duration.ts";
 import {
   computeServerOffset,
   durableEventAffectsQuestions,
@@ -19,7 +19,7 @@ import {
   patchGroupAgent,
   summarizeProjectGroups,
 } from "./board-store-projection.ts";
-import { ObservableState } from "../shared/observable-store.ts";
+import { ObservableState } from "../../shared/store/observable-store.ts";
 
 export type BoardConnectionState =
   | "idle"
