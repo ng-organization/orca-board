@@ -2,33 +2,33 @@ import type { AgentId, AgentSummary, DeviceName, TerminalId } from "@orca-board/
 import type { Locale } from "@orca-board/i18n";
 import { QueryClient, useMutation } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { createBoardStore, type BoardStore } from "./agents/state/board-store.ts";
+import { createOrpcEventStreamAdapter, type EventStreamAdapter } from "./agents/state/event-stream.ts";
+import {
+  appendComposerQuote, removeComposerQuoteAt, removeSentComposerQuotes, updateQuoteListForKey,
+  type ComposerQuote, type QuoteDraftsController,
+} from "./conversation/composer/composer-quote-format.ts";
+import { createOwnerSendClient, type OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
+import {
+  createOrpcConversationStreamAdapter, type ConversationStreamAdapter,
+} from "./conversation/session/conversation-stream.ts";
+import {
+  deriveDefaultDeviceName, detectPairingDeviceEnvironment,
+  type PairingDeviceEnvironment, type PairingEnvironmentInput,
+} from "./pairing/exchange/device-environment.ts";
+import type { PairingTokenHolder } from "./pairing/exchange/use-pairing-exchange.ts";
+import {
+  consumeOneTimeCodeFromLocation, createBrowserCredentialStore, type CredentialStore, type LocationHistoryLike,
+} from "./pairing/shell/auth.ts";
+import type { ServiceWorkerContainerLike } from "./pairing/shell/register-service-worker.ts";
+import { createQuestionStore, type QuestionStore } from "./questions/question-store.ts";
 import {
   classifyApiError, createBoardApiClient, extractRateLimitRetrySeconds,
   type BoardApiClientBundle, type BoardApiErrorCode,
 } from "./shared/api/api-client.ts";
 import {
-  consumeOneTimeCodeFromLocation, createBrowserCredentialStore, type CredentialStore, type LocationHistoryLike,
-} from "./pairing/shell/auth.ts";
-import {
-  deriveDefaultDeviceName, detectPairingDeviceEnvironment,
-  type PairingDeviceEnvironment, type PairingEnvironmentInput,
-} from "./pairing/exchange/device-environment.ts";
-import type { ServiceWorkerContainerLike } from "./pairing/shell/register-service-worker.ts";
-import type { PairingTokenHolder } from "./pairing/exchange/use-pairing-exchange.ts";
-import { createBoardStore, type BoardStore } from "./agents/state/board-store.ts";
-import { createQuestionStore, type QuestionStore } from "./questions/question-store.ts";
-import {
-  createOrpcConversationStreamAdapter, type ConversationStreamAdapter,
-} from "./conversation/session/conversation-stream.ts";
-import { createOrpcEventStreamAdapter, type EventStreamAdapter } from "./agents/state/event-stream.ts";
-import {
   createOrpcTerminalScreenStreamAdapter, type TerminalScreenStreamAdapter,
 } from "./terminals/screen/terminal-screen-stream.ts";
-import { createOwnerSendClient, type OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
-import {
-  appendComposerQuote, removeComposerQuoteAt, removeSentComposerQuotes, updateQuoteListForKey,
-  type ComposerQuote, type QuoteDraftsController,
-} from "./conversation/composer/composer-quote-format.ts";
 
 export interface BoardSessionOptions {
   readonly baseUrl?: string;
@@ -238,9 +238,8 @@ export function useQuoteDrafts(): QuoteDraftsController {
   );
 }
 
-export interface UseSessionAuthHandlersParams {
+interface UseSessionAuthHandlersParams {
   readonly session: BoardSessionSetup;
-  readonly cancelTakeoverRef: React.RefObject<() => void>;
   readonly clearQuotes: () => void;
   readonly onResetUiState: () => void;
   readonly setVersionMismatch: (next: boolean) => void;
@@ -249,55 +248,27 @@ export interface UseSessionAuthHandlersParams {
 }
 
 export interface SessionAuthHandlers {
-  readonly handleSelfRevokeStart: (revokeToken?: string | null) => void;
-  readonly handleSelfRevokeFailed: (revokeToken?: string | null) => void;
-  readonly handleSelfRevoked: (revokeToken?: string | null) => void;
+  readonly bindCancelTakeover: (fn: () => void) => void;
   readonly handleUnauthorized: () => void;
   readonly handleVersionMismatch: () => void;
 }
 
 export function useSessionAuthHandlers(params: UseSessionAuthHandlersParams): SessionAuthHandlers {
-  const pendingSelfRevokeTokenRef = useRef<string | null>(null);
-  const wipeActiveSession = (bannerCode: BoardApiErrorCode | null): void => {
-    pendingSelfRevokeTokenRef.current = null;
-    params.cancelTakeoverRef.current();
+  const cancelTakeoverRef = useRef<() => void>(() => undefined);
+  const bindCancelTakeover = useCallback((fn: () => void): void => {
+    cancelTakeoverRef.current = fn;
+  }, []);
+  const handleUnauthorized = (): void => {
+    if (params.session.tokenHolder.get() === null) return;
+    cancelTakeoverRef.current();
     wipeSessionOnUnauthorized(params.session, params.clearQuotes);
     params.onResetUiState();
-    params.setErrorState(bannerCode, null);
-  };
-  const handleSelfRevokeStart = (revokeToken: string | null = params.session.tokenHolder.get()): void => {
-    const active = params.session.tokenHolder.get();
-    if (active !== null && revokeToken === active) pendingSelfRevokeTokenRef.current = active;
-  };
-  const handleSelfRevokeFailed = (revokeToken?: string | null): void => {
-    const expected = revokeToken === undefined ? params.session.tokenHolder.get() : revokeToken;
-    if (expected !== null && pendingSelfRevokeTokenRef.current === expected) {
-      pendingSelfRevokeTokenRef.current = null;
-    }
-  };
-  const handleSelfRevoked = (revokeToken?: string | null): void => {
-    const pending = pendingSelfRevokeTokenRef.current;
-    const active = params.session.tokenHolder.get();
-    const expected = revokeToken === undefined ? pending : revokeToken;
-    if (pending === null || expected === null || pending !== expected || active !== expected) return;
-    wipeActiveSession(null);
-  };
-  const handleUnauthorized = (): void => {
-    const active = params.session.tokenHolder.get();
-    if (active === null) return;
-    if (pendingSelfRevokeTokenRef.current !== null && pendingSelfRevokeTokenRef.current === active) {
-      wipeActiveSession(null);
-      return;
-    }
-    wipeActiveSession("UNAUTHORIZED");
+    params.setErrorState("UNAUTHORIZED", null);
   };
   const handleVersionMismatch = (): void => {
     params.setVersionMismatch(true);
     params.setErrorState("CONTRACT_VERSION_MISMATCH", null);
     params.onReload();
   };
-  return {
-    handleSelfRevokeStart, handleSelfRevokeFailed, handleSelfRevoked,
-    handleUnauthorized, handleVersionMismatch,
-  };
+  return { bindCancelTakeover, handleUnauthorized, handleVersionMismatch };
 }

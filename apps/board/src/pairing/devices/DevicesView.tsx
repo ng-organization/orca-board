@@ -1,9 +1,11 @@
 import type { DeviceId, DeviceSummary } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useState, type ReactElement } from "react";
+import { useRef, useState, type ReactElement } from "react";
+import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
-import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import type { BoardApiClientBundle, BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import { AddDevicePanel } from "./AddDevicePanel.tsx";
+import { DeviceRevokeDialog } from "./DeviceRevokeDialog.tsx";
 import {
   computeCalibratedServerNowMs,
   formatDeviceLastUsedRelative,
@@ -17,10 +19,6 @@ export interface DevicesViewProps {
   readonly apiBundle: BoardApiClientBundle;
   readonly now: () => number;
   readonly nowMs: number;
-  readonly onBack: () => void;
-  readonly onSelfRevokeStart?: () => void;
-  readonly onSelfRevokeFailed?: () => void;
-  readonly onSelfRevoked: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -30,39 +28,8 @@ interface DeviceRowProps {
   readonly device: DeviceSummary;
   readonly isCurrentDevice: boolean;
   readonly referenceServerNowMs: number;
-  readonly isConfirming: boolean;
-  readonly isRevoking: boolean;
   readonly isAnyRevoking: boolean;
-  readonly onRequestRevoke: () => void;
-  readonly onCancelRevoke: () => void;
-  readonly onConfirmRevoke: () => void;
-}
-
-function DeviceRevokeConfirmBox(props: {
-  readonly locale: Locale;
-  readonly device: DeviceSummary;
-  readonly isCurrentDevice: boolean;
-  readonly isRevoking: boolean;
-  readonly onCancelRevoke: () => void;
-  readonly onConfirmRevoke: () => void;
-}): ReactElement {
-  const { locale, device, isCurrentDevice, isRevoking } = props;
-  const confirmMessage = isCurrentDevice
-    ? t(locale, "board.devices_revoke_confirm_self")
-    : t(locale, "board.devices_revoke_confirm_other", { name: device.name });
-  return (
-    <div className="devices-confirm-box" data-testid={`device-revoke-confirm-${device.id}`}>
-      <p className="devices-confirm-text">{confirmMessage}</p>
-      <div className="devices-confirm-buttons">
-        <button type="button" className="secondary-button" disabled={isRevoking} onClick={props.onCancelRevoke}>
-          {t(locale, "board.devices_revoke_cancel")}
-        </button>
-        <button type="button" className="danger-solid-button" disabled={isRevoking} onClick={props.onConfirmRevoke}>
-          {isRevoking ? t(locale, "board.devices_revoke_submitting") : t(locale, "board.devices_revoke_confirm")}
-        </button>
-      </div>
-    </div>
-  );
+  readonly onRequestRevoke: (triggerEl: HTMLElement) => void;
 }
 
 function DeviceRowInfo(props: {
@@ -75,56 +42,88 @@ function DeviceRowInfo(props: {
   const { locale, device, isCurrentDevice, stale, referenceServerNowMs } = props;
   const relativeLastUsed = formatDeviceLastUsedRelative(locale, device.lastUsedAt, referenceServerNowMs);
   return (
-    <div className="devices-item-info">
-      <div className="devices-item-heading">
-        <span className="devices-item-name">{t(locale, "board.devices_name_value", { name: device.name })}</span>
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <span className="min-w-0 text-agent leading-tight font-semibold wrap-anywhere text-text-primary">
+          {t(locale, "board.devices_name_value", { name: device.name })}
+        </span>
         {isCurrentDevice ? (
-          <span className="devices-badge devices-badge--current">{t(locale, "board.devices_current_badge")}</span>
+          <span className="inline-flex shrink-0 items-center rounded-full bg-accent-bg px-2 py-0.5 text-caption leading-tight font-semibold whitespace-nowrap text-accent">
+            {t(locale, "board.devices_current_badge")}
+          </span>
         ) : null}
         {stale ? (
-          <span className="devices-badge devices-badge--stale">{t(locale, "board.devices_stale_badge")}</span>
+          <span className="inline-flex shrink-0 items-center rounded-full bg-status-waiting-bg px-2 py-0.5 text-caption leading-tight font-semibold whitespace-nowrap text-status-waiting-fg">
+            {t(locale, "board.devices_stale_badge")}
+          </span>
         ) : null}
       </div>
-      <div className="devices-item-meta">
-        <span className="devices-meta-part">{formatDevicePairedAtLabel(locale, device.pairedAt)}</span>
-        <span className="devices-meta-part">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption leading-tight text-text-muted">
+        <span className="min-w-0 wrap-anywhere">{formatDevicePairedAtLabel(locale, device.pairedAt)}</span>
+        <span className="min-w-0 wrap-anywhere">
           {t(locale, "board.devices_last_used", { relative: relativeLastUsed })}
         </span>
       </div>
-      {stale ? <p className="devices-stale-hint">{t(locale, "board.devices_stale_revoke_hint")}</p> : null}
+      {stale ? (
+        <p className="m-0 text-caption leading-body wrap-anywhere text-status-waiting-fg">
+          {t(locale, "board.devices_stale_revoke_hint")}
+        </p>
+      ) : null}
     </div>
   );
 }
 
 function DeviceRow(props: DeviceRowProps): ReactElement {
-  const { locale, device, isCurrentDevice, referenceServerNowMs, isConfirming, isRevoking } = props;
+  const { locale, device, isCurrentDevice, referenceServerNowMs } = props;
   const stale = isDeviceStale(device.lastUsedAt, referenceServerNowMs);
   return (
-    <li className={`devices-item${stale ? " devices-item--stale" : ""}`} data-testid={`device-row-${device.id}`}>
-      <div className="devices-item-main">
-        <DeviceRowInfo
-          locale={locale} device={device} isCurrentDevice={isCurrentDevice}
-          stale={stale} referenceServerNowMs={referenceServerNowMs}
-        />
-        {!isConfirming ? (
-          <div className="devices-row-actions">
-            <button
-              type="button" className="danger-outline-button" disabled={props.isAnyRevoking}
-              aria-label={t(locale, "board.devices_revoke_button_aria", { name: device.name })}
-              onClick={props.onRequestRevoke}
-            >
-              {t(locale, "board.devices_revoke_button")}
-            </button>
-          </div>
-        ) : null}
-      </div>
-      {isConfirming ? (
-        <DeviceRevokeConfirmBox
-          locale={locale} device={device} isCurrentDevice={isCurrentDevice}
-          isRevoking={isRevoking} onCancelRevoke={props.onCancelRevoke} onConfirmRevoke={props.onConfirmRevoke}
-        />
+    <li
+      className="flex w-full min-w-0 items-start justify-between gap-3 py-3"
+      data-testid={`device-row-${device.id}`}
+    >
+      <DeviceRowInfo
+        locale={locale} device={device} isCurrentDevice={isCurrentDevice}
+        stale={stale} referenceServerNowMs={referenceServerNowMs}
+      />
+      {!isCurrentDevice ? (
+        <button
+          type="button"
+          disabled={props.isAnyRevoking}
+          aria-label={t(locale, "board.devices_revoke_button_aria", { name: device.name })}
+          onClick={(event) => { props.onRequestRevoke(event.currentTarget); }}
+          className="shrink-0 cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-caption leading-tight font-medium whitespace-nowrap text-text-muted hover:bg-danger-bg hover:text-danger-fg disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {t(locale, "board.devices_revoke_button")}
+        </button>
       ) : null}
     </li>
+  );
+}
+
+function DevicesErrorAlert(props: {
+  readonly locale: Locale;
+  readonly code: BoardApiErrorCode;
+  readonly retryAfterSeconds: number | null;
+  readonly onRetry?: () => void;
+}): ReactElement {
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg"
+      role="alert"
+    >
+      <p className="m-0 min-w-0 wrap-anywhere">
+        {formatBoardApiError(props.locale, props.code, { retryAfterSeconds: props.retryAfterSeconds })}
+      </p>
+      {props.onRetry !== undefined ? (
+        <button
+          type="button"
+          onClick={props.onRetry}
+          className="shrink-0 cursor-pointer rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover"
+        >
+          {t(props.locale, "board.devices_retry")}
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -132,49 +131,47 @@ function DevicesListSection(props: {
   readonly locale: Locale;
   readonly nowMs: number;
   readonly controller: DevicesController;
+  readonly onRequestRevoke: (device: DeviceSummary, triggerEl: HTMLElement) => void;
 }): ReactElement {
   const { locale, nowMs, controller } = props;
   const { listState } = controller;
-
   if (listState.status === "loading") {
-    return <p className="devices-state-note" role="status">{t(locale, "board.devices_loading")}</p>;
+    return (
+      <p className="m-0 rounded-xl bg-bg-surface p-4 text-caption leading-body text-text-secondary" role="status">
+        {t(locale, "board.devices_loading")}
+      </p>
+    );
   }
   if (listState.status === "error") {
     return (
-      <div className="devices-inline-error" role="alert">
-        <p className="devices-inline-error-text">
-          {formatBoardApiError(locale, listState.error.code, {
-            retryAfterSeconds: listState.error.retryAfterSeconds,
-          })}
-        </p>
-        <button type="button" className="secondary-button" onClick={controller.retryList}>
-          {t(locale, "board.devices_retry")}
-        </button>
-      </div>
+      <DevicesErrorAlert
+        locale={locale} code={listState.error.code}
+        retryAfterSeconds={listState.error.retryAfterSeconds} onRetry={controller.retryList}
+      />
     );
   }
   if (listState.data.devices.length === 0) {
-    return <p className="devices-state-note">{t(locale, "board.devices_empty")}</p>;
+    return (
+      <p className="m-0 rounded-xl bg-bg-surface p-4 text-caption leading-body text-text-secondary">
+        {t(locale, "board.devices_empty")}
+      </p>
+    );
   }
-
   const currentDeviceId: DeviceId | null = listState.data.currentDeviceId;
   const referenceServerNowMs = computeCalibratedServerNowMs(
     listState.data.serverTime, listState.fetchedAtClientMs, nowMs,
   );
-  const isAnyRevoking = controller.revokingDeviceId !== null;
   return (
-    <ul className="devices-list" data-testid="devices-list">
+    <ul
+      className="m-0 flex w-full min-w-0 list-none flex-col divide-y divide-border-subtle rounded-xl bg-bg-surface px-3 py-1"
+      data-testid="devices-list"
+    >
       {listState.data.devices.map((device) => (
         <DeviceRow
           key={device.id} locale={locale} device={device}
           isCurrentDevice={currentDeviceId !== null && device.id === currentDeviceId}
-          referenceServerNowMs={referenceServerNowMs}
-          isConfirming={controller.confirmingDeviceId === device.id}
-          isRevoking={controller.revokingDeviceId === device.id}
-          isAnyRevoking={isAnyRevoking}
-          onRequestRevoke={() => { controller.requestRevoke(device.id); }}
-          onCancelRevoke={controller.cancelRevoke}
-          onConfirmRevoke={() => { controller.confirmRevoke(device, currentDeviceId); }}
+          referenceServerNowMs={referenceServerNowMs} isAnyRevoking={controller.revokingDeviceId !== null}
+          onRequestRevoke={(triggerEl) => { props.onRequestRevoke(device, triggerEl); }}
         />
       ))}
     </ul>
@@ -183,50 +180,58 @@ function DevicesListSection(props: {
 
 function DevicesHeader(props: {
   readonly locale: Locale;
-  readonly onBack: () => void;
-  readonly onAddDevice: () => void;
+  readonly isAddingDevice: boolean;
+  readonly onToggleAddDevice: () => void;
 }): ReactElement {
   return (
-    <header className="detail-header devices-header">
-      <div className="detail-header-left devices-header-left">
-        <button type="button" className="detail-back-button" data-testid="devices-back-button" onClick={props.onBack}>
-          {t(props.locale, "board.devices_back")}
-        </button>
-        <h2 className="devices-title">{t(props.locale, "board.devices_title")}</h2>
+    <header className="flex w-full min-w-0 items-center justify-between gap-2 border-b border-border-subtle pb-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <MobileDrawerTrigger locale={props.locale} />
+        <h2 className="m-0 min-w-0 truncate text-project leading-tight font-semibold text-text-primary">
+          {t(props.locale, "board.devices_title")}
+        </h2>
       </div>
-      <div className="detail-header-right devices-header-right">
-        <button type="button" className="primary-button" data-testid="devices-add-button" onClick={props.onAddDevice}>
-          {t(props.locale, "board.devices_add_button")}
-        </button>
-      </div>
+      <button
+        type="button"
+        data-testid="devices-add-button"
+        aria-expanded={props.isAddingDevice}
+        onClick={props.onToggleAddDevice}
+        className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-text-primary px-3 py-1.5 text-caption leading-tight font-semibold whitespace-nowrap text-bg-page hover:opacity-90"
+      >
+        <svg
+          aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2.4" strokeLinecap="round" className="size-3.5 shrink-0"
+        >
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        <span>{t(props.locale, "board.devices_add_button")}</span>
+      </button>
     </header>
   );
 }
 
 export function DevicesView(props: DevicesViewProps): ReactElement {
   const [isAddingDevice, setIsAddingDevice] = useState<boolean>(false);
+  const triggerButtonRef = useRef<HTMLElement | null>(null);
   const controller = useDevicesController({
     apiBundle: props.apiBundle, now: props.now,
-    onSelfRevokeStart: props.onSelfRevokeStart, onSelfRevokeFailed: props.onSelfRevokeFailed,
-    onSelfRevoked: props.onSelfRevoked,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });
+  const confirming = controller.confirmingDevice;
+  const isSubmitting = confirming !== null && controller.revokingDeviceId === confirming.id;
 
   return (
-    <section className="devices-view" data-testid="devices-view">
-      <DevicesHeader
-        locale={props.locale} onBack={props.onBack}
-        onAddDevice={() => { setIsAddingDevice(true); }}
-      />
-      <div className="devices-content">
+    <section
+      className="mx-auto flex w-full max-w-(--size-desktop-content-max) min-w-0 flex-col gap-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pb-6"
+      data-testid="devices-view"
+    >
+      <DevicesHeader locale={props.locale} isAddingDevice={isAddingDevice} onToggleAddDevice={() => { setIsAddingDevice((v) => !v); }} />
+      <div className="flex w-full min-w-0 flex-col gap-3">
         {controller.actionError !== null ? (
-          <div className="devices-inline-error" role="alert">
-            <p className="devices-inline-error-text">
-              {formatBoardApiError(props.locale, controller.actionError.code, {
-                retryAfterSeconds: controller.actionError.retryAfterSeconds,
-              })}
-            </p>
-          </div>
+          <DevicesErrorAlert
+            locale={props.locale} code={controller.actionError.code}
+            retryAfterSeconds={controller.actionError.retryAfterSeconds}
+          />
         ) : null}
         {isAddingDevice ? (
           <AddDevicePanel
@@ -235,8 +240,22 @@ export function DevicesView(props: DevicesViewProps): ReactElement {
             onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
           />
         ) : null}
-        <DevicesListSection locale={props.locale} nowMs={props.nowMs} controller={controller} />
+        <DevicesListSection
+          locale={props.locale} nowMs={props.nowMs} controller={controller}
+          onRequestRevoke={(device, triggerEl) => { triggerButtonRef.current = triggerEl; controller.requestRevoke(device); }}
+        />
       </div>
+      <DeviceRevokeDialog
+        open={confirming !== null}
+        title={t(props.locale, "board.devices_revoke_dialog_title")}
+        description={t(props.locale, "board.devices_revoke_confirm_other", { name: confirming?.name ?? "" })}
+        cancelLabel={t(props.locale, "board.devices_revoke_cancel")}
+        confirmLabel={isSubmitting ? t(props.locale, "board.devices_revoke_submitting") : t(props.locale, "board.devices_revoke_confirm")}
+        isSubmitting={isSubmitting}
+        onCancel={controller.cancelRevoke}
+        onConfirm={() => { if (confirming !== null) controller.confirmRevoke(confirming); }}
+        finalFocus={() => (triggerButtonRef.current?.isConnected === true ? triggerButtonRef.current : null)}
+      />
     </section>
   );
 }

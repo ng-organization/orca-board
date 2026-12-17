@@ -183,7 +183,7 @@ it("ignores stale 401 from an older authenticated request while unauthenticated 
   render(
     <BoardApp
       apiBundle={apiBundle} eventStreamAdapter={createSnapshotStreamAdapter()}
-      credentialStore={credentialStore} initialLocale="zh-CN"
+      credentialStore={credentialStore} initialLocale="zh-CN" pairingSuccessDelayMs={0}
       locationHistory={createHashHarness("").target} serviceWorkerContainer={sw.container}
     />,
   );
@@ -272,7 +272,7 @@ it("blocks slow initial IndexedDB hydration from bypassing waitForServiceWorkerT
   const view = render(
     <BoardApp
       apiBundle={apiBundle} eventStreamAdapter={createSnapshotStreamAdapter()}
-      credentialStore={credentialStore} initialLocale="zh-CN"
+      credentialStore={credentialStore} initialLocale="zh-CN" pairingSuccessDelayMs={5_000}
       locationHistory={createHashHarness("").target} serviceWorkerContainer={sw.container}
     />,
   );
@@ -290,6 +290,9 @@ it("blocks slow initial IndexedDB hydration from bypassing waitForServiceWorkerT
   expect(screen.queryByTestId("project-list")).toBeNull();
 
   sw.claim();
+  await screen.findByTestId("auth-pair-success");
+  expect(screen.queryByTestId("board-workspace")).toBeNull();
+  await user.click(screen.getByTestId("auth-pair-enter-board"));
   await waitFor(() => { expect(screen.getByTestId("board-workspace").textContent).toContain("orca-board"); });
   view.unmount();
   expect(sw.listenerCount()).toBe(0);
@@ -313,7 +316,7 @@ it("does not stick on auth-exchanging when controllerchange addEventListener thr
   render(
     <BoardApp
       apiBundle={apiBundle} eventStreamAdapter={createSnapshotStreamAdapter()}
-      credentialStore={credentialStore} initialLocale="zh-CN"
+      credentialStore={credentialStore} initialLocale="zh-CN" pairingSuccessDelayMs={0}
       locationHistory={createHashHarness("#code=otc_sw_listener_throw_577").target}
       serviceWorkerContainer={throwingSw}
     />,

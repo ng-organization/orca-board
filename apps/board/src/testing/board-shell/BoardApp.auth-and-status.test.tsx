@@ -182,6 +182,7 @@ it("consumes #code= on same-page hashchange and exchanges credential (review #4a
       )}
       credentialStore={credentialStore}
       initialLocale="zh-CN"
+      pairingSuccessDelayMs={0}
       locationHistory={target}
     />,
   );

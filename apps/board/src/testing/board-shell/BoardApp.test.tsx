@@ -220,6 +220,7 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
       apiBundle={apiBundle} eventStreamAdapter={stream.toAdapter()}
       conversationStreamAdapter={IDLE_CONV_ADAPTER} credentialStore={credentialStore}
       initialLocale="zh-CN" now={() => Date.parse("2026-12-06T12:15:00.000Z")}
+      pairingSuccessDelayMs={0}
       locationHistory={{
         location: { pathname: "/", search: "", hash: "#code=otc_valid_123" },
         history: { replaceState: (...args) => { replacedUrls.push(String(args[2] ?? "")); } },

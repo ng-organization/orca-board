@@ -203,7 +203,7 @@ function mountNarrowDrawerHarness() {
   render(
     <BoardApp
       apiBundle={apiBundle} eventStreamAdapter={eventFeed} conversationStreamAdapter={convAdapter}
-      credentialStore={credentialStore} initialLocale="zh-CN"
+      credentialStore={credentialStore} initialLocale="zh-CN" pairingSuccessDelayMs={0}
       now={() => Date.parse("2026-12-07T10:10:00.000Z")} locationHistory={target}
     />,
   );

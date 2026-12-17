@@ -94,10 +94,13 @@ async function ensureListShown(page: Page): Promise<void> {
 }
 
 async function returnToAgentListIfNeeded(page: Page): Promise<void> {
-  const devicesBack = page.getByTestId("devices-back-button").filter({ visible: true }).first();
-  if (await devicesBack.isVisible()) await devicesBack.click();
   const dialog = page.locator('[role="dialog"]').filter({ visible: true }).first();
   if (await dialog.isVisible()) await page.keyboard.press("Escape");
+  if (await page.getByTestId("devices-view").isVisible()) {
+    await ensureListShown(page);
+    const devicesBtn = page.getByTestId("devices-open-button").filter({ visible: true }).first();
+    if (await devicesBtn.isVisible()) await devicesBtn.click();
+  }
   if (!(await waitingAgentEntry(page).isVisible())) {
     await ensureListShown(page);
   }

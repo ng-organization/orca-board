@@ -4,8 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  MobileDrawerContext,
+  type MobileDrawerController,
+} from "../../agents/shell/MobileDrawerContext.tsx";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
-import { installBoardCss, removeBoardCss } from "../../testing/agents-tree/status-dot-test-fixture.ts";
 import { DevicesView } from "./DevicesView.tsx";
 
 const SAMPLE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
@@ -20,7 +23,6 @@ const EDGE_29_ID = "dev:0194b8c2a1f00003";
 const RECENT_ID = "dev:0194b8c2a1f00004";
 
 afterEach(() => {
-  removeBoardCss();
   cleanup();
 });
 
@@ -69,31 +71,34 @@ function makeDevicesFetch(boardUrl: string | null = `${["https", "://"].join("")
   };
 }
 
-function renderDevicesView(locale: Locale, boardUrl?: string | null) {
+function renderDevicesView(
+  locale: Locale,
+  options?: {
+    readonly boardUrl?: string | null;
+    readonly drawerController?: MobileDrawerController | null;
+  },
+) {
   const apiBundle = createBoardApiClient({
-    baseUrl: SAMPLE_ORIGIN, getToken: () => "tok-owner", fetch: makeDevicesFetch(boardUrl),
+    baseUrl: SAMPLE_ORIGIN, getToken: () => "tok-owner", fetch: makeDevicesFetch(options?.boardUrl),
   });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false, networkMode: "always" } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <DevicesView
-        locale={locale} apiBundle={apiBundle}
-        now={() => SERVER_MS} nowMs={SERVER_MS} onBack={() => undefined}
-        onSelfRevoked={() => undefined} onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
-      />
+      <MobileDrawerContext value={options?.drawerController ?? null}>
+        <DevicesView
+          locale={locale} apiBundle={apiBundle}
+          now={() => SERVER_MS} nowMs={SERVER_MS}
+          onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
+        />
+      </MobileDrawerContext>
     </QueryClientProvider>,
   );
 }
 
-function readComputedFlexWrap(root: HTMLElement, selector: string): string | null {
-  const el = root.querySelector(selector);
-  return el !== null ? getComputedStyle(el).flexWrap : null;
-}
-
-describe("DevicesView list & stale indicators (#573)", () => {
-  it("renders Chinese device rows, current-device mark, and strict >30d stale badge & revoke hint", async () => {
+describe("DevicesView list & stale indicators (#573 / #652)", () => {
+  it("renders Chinese device rows, current-device mark without revoke button, and strict >30d stale badge & hint", async () => {
     renderDevicesView("zh-CN");
     await screen.findByText("Studio Mac");
     expect(screen.getAllByRole("listitem")).toHaveLength(4);
@@ -101,6 +106,7 @@ describe("DevicesView list & stale indicators (#573)", () => {
     const selfRow = screen.getByTestId(`device-row-${SELF_ID}`);
     expect(selfRow.textContent).toMatch(/本机/u);
     expect(selfRow.textContent).toMatch(/刚刚/u);
+    expect(within(selfRow).queryByRole("button", { name: /撤/u })).toBeNull();
 
     const staleRow = screen.getByTestId(`device-row-${STALE_ID}`);
     const edgeRow = screen.getByTestId(`device-row-${EDGE_29_ID}`);
@@ -124,6 +130,7 @@ describe("DevicesView list & stale indicators (#573)", () => {
     const edgeRow = screen.getByTestId(`device-row-${EDGE_29_ID}`);
 
     expect(selfRow.textContent).toMatch(/this device/iu);
+    expect(within(selfRow).queryByRole("button", { name: /revoke/iu })).toBeNull();
     expect(readRowStaticText(staleRow)).toMatch(/inactive|unused|30/iu);
     expect(readRowStaticText(staleRow)).toMatch(/revoke|remove/iu);
     expect(readRowStaticText(edgeRow)).not.toMatch(/inactive|unused|stale|30\s*days/iu);
@@ -132,12 +139,13 @@ describe("DevicesView list & stale indicators (#573)", () => {
   });
 });
 
-describe("DevicesView add-device panel & header layout (#573)", () => {
-  it("opens AddDevicePanel and completely removes short code and QR SVG when closed", async () => {
+describe("DevicesView add-device panel & header drawer trigger (#573 / #652)", () => {
+  it("toggles AddDevicePanel via 添加设备 / Add device and removes short code and QR SVG when closed", async () => {
     const user = userEvent.setup();
     renderDevicesView("zh-CN");
     await screen.findByText("Studio Mac");
-    await user.click(screen.getByRole("button", { name: /加新设备/u }));
+    const addBtn = screen.getByRole("button", { name: /^添加设备$/u });
+    await user.click(addBtn);
 
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => { expect(within(dialog).getByText("W4HS-9K2M")).toBeTruthy(); });
@@ -148,24 +156,42 @@ describe("DevicesView add-device panel & header layout (#573)", () => {
     expect(screen.queryByText("W4HS-9K2M")).toBeNull();
     expect(screen.queryByRole("img", { name: "新设备配对二维码" })).toBeNull();
 
+    await user.click(addBtn);
+    await screen.findByRole("dialog");
+    await user.click(addBtn);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
     cleanup();
-    renderDevicesView("en", null);
+    renderDevicesView("en", { boardUrl: null });
     await screen.findByText("Studio Mac");
-    await user.click(screen.getByRole("button", { name: /add device/iu }));
+    await user.click(screen.getByRole("button", { name: /^Add device$/iu }));
     const noQrDialog = await screen.findByRole("dialog");
     await waitFor(() => { expect(within(noQrDialog).getByText("W4HS-9K2M")).toBeTruthy(); });
     expect(within(noQrDialog).queryByTestId("pairing-qr-svg")).toBeNull();
     expect(HAN_RE.test(noQrDialog.textContent)).toBe(false);
   });
 
-  it("preserves flex-wrap: wrap on devices-header elements at >=768px without detail-view.css overriding", async () => {
-    installBoardCss();
-    renderDevicesView("zh-CN");
+  it("renders MobileDrawerTrigger in header on mobile context and omits both trigger and legacy back button on desktop", async () => {
+    renderDevicesView("zh-CN", { drawerController: null });
     await screen.findByText("Studio Mac");
+    expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
+    expect(screen.queryByTestId("devices-back-button")).toBeNull();
+    cleanup();
 
-    const root = screen.getByTestId("devices-view");
-    expect(readComputedFlexWrap(root, ".devices-header")).toBe("wrap");
-    expect(readComputedFlexWrap(root, ".devices-header-left")).toBe("wrap");
-    expect(readComputedFlexWrap(root, ".devices-header-right")).toBe("wrap");
+    let openedCount = 0;
+    const user = userEvent.setup();
+    renderDevicesView("zh-CN", {
+      drawerController: {
+        hasOtherWaitingAgent: true,
+        isDisconnected: false,
+        onOpenDrawer: () => { openedCount += 1; },
+      },
+    });
+    await screen.findByText("Studio Mac");
+    expect(screen.queryByTestId("devices-back-button")).toBeNull();
+    const trigger = screen.getByTestId("mobile-drawer-trigger");
+    expect(screen.getByTestId("mobile-drawer-waiting-dot")).toBeTruthy();
+    await user.click(trigger);
+    expect(openedCount).toBe(1);
   });
 });

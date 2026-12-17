@@ -55,15 +55,15 @@ export function QrCodeSvg(props: QrCodeSvgProps): ReactElement {
 
   return (
     <svg
-      className="devices-qr-svg"
+      className="block aspect-square size-(--size-qr-code) max-w-full shrink-0 rounded-sm bg-qr-bg"
       viewBox={viewBox}
       shapeRendering="crispEdges"
       role="img"
       aria-label={props.ariaLabel}
       data-testid="pairing-qr-svg"
     >
-      <rect className="devices-qr-bg" width={model.totalSize} height={model.totalSize} />
-      <path className="devices-qr-fg" d={model.pathData} />
+      <rect className="fill-qr-bg" width={model.totalSize} height={model.totalSize} />
+      <path className="fill-qr-fg" d={model.pathData} />
     </svg>
   );
 }

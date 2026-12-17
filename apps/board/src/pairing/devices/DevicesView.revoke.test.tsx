@@ -25,9 +25,11 @@ function makeJsonError(status: 401 | 426): Response {
 function createMutableDevicesBackend(options?: { readonly holdDelete?: boolean }) {
   const selfId = "dev:0194b8c2a1f00001";
   const spareId = "dev:0194b8c2a1f00002";
+  const peerId = "dev:0194b8c2a1f00003";
   let devices = [
     { id: selfId, name: "Host Desktop", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
     { id: spareId, name: "Spare Android", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
+    { id: peerId, name: "Peer Tablet", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
   ];
   const deleteCalls: string[] = [];
   let finishDelete: (res?: Response) => void = () => undefined;
@@ -64,14 +66,12 @@ function createMutableDevicesBackend(options?: { readonly holdDelete?: boolean }
     return Promise.resolve(new Response("Not Found", { status: 404 }));
   };
 
-  return { selfId, spareId, deleteCalls, fetchFn, releaseDelete: (res?: Response) => { finishDelete(res); } };
+  return { selfId, spareId, peerId, deleteCalls, fetchFn, releaseDelete: (res?: Response) => { finishDelete(res); } };
 }
 
 function renderWithBackend(
   fetchFn: typeof globalThis.fetch,
   callbacks?: {
-    readonly onSelfRevokeStart?: () => void;
-    readonly onSelfRevoked?: () => void;
     readonly onUnauthorized?: () => void;
     readonly onVersionMismatch?: () => void;
   },
@@ -86,9 +86,7 @@ function renderWithBackend(
     <QueryClientProvider client={queryClient}>
       <DevicesView
         locale="zh-CN" apiBundle={apiBundle}
-        now={() => SERVER_MS} nowMs={SERVER_MS} onBack={() => undefined}
-        {...(callbacks?.onSelfRevokeStart !== undefined ? { onSelfRevokeStart: callbacks.onSelfRevokeStart } : {})}
-        onSelfRevoked={callbacks?.onSelfRevoked ?? (() => undefined)}
+        now={() => SERVER_MS} nowMs={SERVER_MS}
         onUnauthorized={callbacks?.onUnauthorized ?? (() => undefined)}
         onVersionMismatch={callbacks?.onVersionMismatch ?? (() => undefined)}
       />
@@ -96,71 +94,74 @@ function renderWithBackend(
   );
 }
 
-describe("DevicesView revoke confirmation & self-revoke (#573)", () => {
-  it("requires secondary confirmation before revoking another device and removes row on confirm", async () => {
+describe("DevicesView current-device omission & AlertDialog revoke (#573 / #652)", () => {
+  it("omits revoke button on currentDeviceId row while showing current-device badge", async () => {
+    const backend = createMutableDevicesBackend();
+    renderWithBackend(backend.fetchFn);
+
+    const selfRow = await screen.findByTestId(`device-row-${backend.selfId}`);
+    expect(selfRow.textContent).toContain("本机");
+    expect(within(selfRow).queryByRole("button", { name: /撤|revoke/iu })).toBeNull();
+  });
+
+  it("opens Base UI AlertDialog for another device, restores focus on Esc/cancel without DELETE, and removes row on confirm", async () => {
     const user = userEvent.setup();
     const backend = createMutableDevicesBackend();
     renderWithBackend(backend.fetchFn);
 
     const spareRow = await screen.findByTestId(`device-row-${backend.spareId}`);
-    await user.click(within(spareRow).getByRole("button", { name: /撤/u }));
+    const revokeBtn = within(spareRow).getByRole("button", { name: /撤掉/u });
+    await user.click(revokeBtn);
+
+    const firstDialog = await screen.findByRole("alertdialog");
+    expect(firstDialog.textContent).toContain("Spare Android");
     expect(backend.deleteCalls).toEqual([]);
 
-    await user.click(within(spareRow).getByRole("button", { name: /取消/u }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => { expect(screen.queryByRole("alertdialog")).toBeNull(); });
     expect(backend.deleteCalls).toEqual([]);
-    expect(screen.getByText("Spare Android")).toBeTruthy();
+    await waitFor(() => { expect(document.activeElement).toBe(revokeBtn); });
 
-    await user.click(within(spareRow).getByRole("button", { name: /撤/u }));
-    await user.click(within(spareRow).getByRole("button", { name: /确认/u }));
+    await user.click(revokeBtn);
+    const secondDialog = await screen.findByRole("alertdialog");
+    await user.click(within(secondDialog).getByRole("button", { name: /取消/u }));
+    await waitFor(() => { expect(screen.queryByRole("alertdialog")).toBeNull(); });
+    expect(backend.deleteCalls).toEqual([]);
+    await waitFor(() => { expect(document.activeElement).toBe(revokeBtn); });
+
+    await user.click(revokeBtn);
+    const thirdDialog = await screen.findByRole("alertdialog");
+    await user.click(within(thirdDialog).getByRole("button", { name: /确认撤掉/u }));
 
     await waitFor(() => {
       expect(backend.deleteCalls).toEqual([backend.spareId]);
       expect(screen.queryByText("Spare Android")).toBeNull();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
     });
     expect(screen.getByText("Host Desktop")).toBeTruthy();
   });
-
-  it("triggers onSelfRevoked when confirming revocation of currentDeviceId", async () => {
-    const user = userEvent.setup();
-    const backend = createMutableDevicesBackend();
-    let selfRevokeStarted = 0;
-    let selfRevokedDone = 0;
-    renderWithBackend(backend.fetchFn, {
-      onSelfRevokeStart: () => { selfRevokeStarted += 1; },
-      onSelfRevoked: () => { selfRevokedDone += 1; },
-    });
-
-    const selfRow = await screen.findByTestId(`device-row-${backend.selfId}`);
-    await user.click(within(selfRow).getByRole("button", { name: /撤/u }));
-    expect(backend.deleteCalls).toEqual([]);
-
-    await user.click(within(selfRow).getByRole("button", { name: /确认/u }));
-    await waitFor(() => {
-      expect(backend.deleteCalls).toEqual([backend.selfId]);
-      expect(selfRevokeStarted).toBe(1);
-      expect(selfRevokedDone).toBe(1);
-    });
-  });
 });
 
-describe("DevicesView in-flight guards & unmount error dispatch (#573)", () => {
-  it("disables other device rows revoke buttons while a revocation is in flight", async () => {
+describe("DevicesView in-flight guards & unmount error dispatch (#573 / #652)", () => {
+  it("disables other device rows revoke buttons and dialog controls while a revocation is in flight", async () => {
     const user = userEvent.setup();
     const backend = createMutableDevicesBackend({ holdDelete: true });
     renderWithBackend(backend.fetchFn);
 
     const spareRow = await screen.findByTestId(`device-row-${backend.spareId}`);
-    const selfRow = screen.getByTestId(`device-row-${backend.selfId}`);
-    await user.click(within(spareRow).getByRole("button", { name: /撤/u }));
-    await user.click(within(spareRow).getByRole("button", { name: /确认/u }));
+    const peerRow = screen.getByTestId(`device-row-${backend.peerId}`);
+    await user.click(within(spareRow).getByRole("button", { name: /撤掉/u }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: /确认撤掉/u }));
 
-    expect(within(spareRow).getByRole("button", { name: /撤掉中…/u }).hasAttribute("disabled")).toBe(true);
-    expect(within(selfRow).getByRole("button", { name: /撤/u }).hasAttribute("disabled")).toBe(true);
+    expect(within(dialog).getByRole("button", { name: /撤掉中…/u }).hasAttribute("disabled")).toBe(true);
+    expect(within(dialog).getByRole("button", { name: /取消/u }).hasAttribute("disabled")).toBe(true);
+    expect(within(peerRow).getByRole("button", { name: /撤掉/u, hidden: true }).hasAttribute("disabled")).toBe(true);
 
     backend.releaseDelete();
     await waitFor(() => {
       expect(screen.queryByTestId(`device-row-${backend.spareId}`)).toBeNull();
-      expect(within(selfRow).getByRole("button", { name: /撤/u }).hasAttribute("disabled")).toBe(false);
+      expect(within(peerRow).getByRole("button", { name: /撤掉/u }).hasAttribute("disabled")).toBe(false);
     });
   });
 
@@ -188,8 +189,9 @@ describe("DevicesView in-flight guards & unmount error dispatch (#573)", () => {
       onVersionMismatch: () => { mismatchCount += 1; },
     });
     const spareRow = await screen.findByTestId(`device-row-${backend.spareId}`);
-    await user.click(within(spareRow).getByRole("button", { name: /撤/u }));
-    await user.click(within(spareRow).getByRole("button", { name: /确认/u }));
+    await user.click(within(spareRow).getByRole("button", { name: /撤掉/u }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: /确认撤掉/u }));
     await waitFor(() => { expect(backend.deleteCalls).toHaveLength(1); });
     revokeView.unmount();
     backend.releaseDelete(makeJsonError(426));

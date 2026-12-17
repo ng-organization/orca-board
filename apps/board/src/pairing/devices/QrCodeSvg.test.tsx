@@ -29,7 +29,7 @@ function isFinderPatternAt(
   return true;
 }
 
-describe("QrCodeSvg (#573)", () => {
+describe("QrCodeSvg (#573 / #652)", () => {
   it("builds exact <origin>/#code=<code_value> pairing URLs", () => {
     const code = OneTimeCodeSchema.parse("otc_AbCdEf123456-_xyZ");
     const expected = `${SAMPLE_ORIGIN}/#code=otc_AbCdEf123456-_xyZ`;
@@ -37,7 +37,7 @@ describe("QrCodeSvg (#573)", () => {
     expect(buildPairingQrUrl(`${SAMPLE_ORIGIN}/`, code)).toBe(expected);
   });
 
-  it("encodes a valid local QR matrix with quiet zone and renders crisp SVG with zero network calls", () => {
+  it("encodes a valid local QR matrix with quiet zone and renders crisp Tailwind SVG with zero network calls", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const code = OneTimeCodeSchema.parse("otc_local_qr_code_987654321");
     const url = buildPairingQrUrl(SAMPLE_ORIGIN, code);
@@ -59,9 +59,11 @@ describe("QrCodeSvg (#573)", () => {
 
     const svg = screen.getByRole("img", { name: "新设备配对二维码" });
     expect(svg.tagName.toLowerCase()).toBe("svg");
+    expect(svg.getAttribute("class")).toContain("size-(--size-qr-code)");
+    expect(svg.getAttribute("class")).toContain("bg-qr-bg");
     expect(svg.getAttribute("viewBox")).toBe(`0 0 ${String(model.totalSize)} ${String(model.totalSize)}`);
-    expect(svg.querySelector("rect.devices-qr-bg")).toBeTruthy();
-    expect(svg.querySelector("path.devices-qr-fg")?.getAttribute("d")).toBe(model.pathData);
+    expect(svg.querySelector("rect.fill-qr-bg")).toBeTruthy();
+    expect(svg.querySelector("path.fill-qr-fg")?.getAttribute("d")).toBe(model.pathData);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
