@@ -38,7 +38,7 @@ it("验收 5 读取中：接口没回时显示读取中，照样能打字、能�
     const { page } = board;
     await typeInComposer(page, "@");
     await page.getByText("读取中").first().waitFor({ state: "visible" });
-    expect(board.filesCalls().length, "这时文件清单请求压着没回").toBeGreaterThanOrEqual(1);
+    await expect.poll(() => board.filesCalls().length, { message: "这时文件清单请求压着没回", timeout: 3_000 }).toBeGreaterThanOrEqual(1);
     held.open("pass");
     await waitForFiles(page, (files) => files.includes("README.md"), "接口回来后列出文件");
     await page.getByText("读取中").first().waitFor({ state: "hidden" });

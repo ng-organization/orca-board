@@ -28,7 +28,7 @@ it("验收 5 读取中：清单接口还没回时列表显示读取中，回来�
     const { page } = board;
     await typeInComposer(page, "/");
     await page.getByText("读取中").first().waitFor({ state: "visible" });
-    expect(board.listCalls().length, "这时清单请求还压着没回").toBeGreaterThanOrEqual(1);
+    await expect.poll(() => board.listCalls().length, { message: "这时清单请求还压着没回", timeout: 3_000 }).toBeGreaterThanOrEqual(1);
     first.open({ commands: PICKER_COMMANDS });
     await grillingOption(page).waitFor({ state: "visible" });
     await page.getByText("读取中").first().waitFor({ state: "hidden" });
