@@ -2,6 +2,7 @@ import { formatPairingShortCode } from "@orca-board/contract";
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { horizontalOverflow, settleRendering } from "./board-offline-notice-test-fixture.ts";
 import { openDevicePage, withPairingBoard } from "./board-pairing-page-test-fixture.ts";
@@ -208,6 +209,7 @@ it("#652 验收 5（补画 1-2 配对中与配对成功）：拦住换码/SW 时
         ).toBe(true);
 
         await enterBoardAfterSuccess(target.page);
+        await expandCollapsedProjects(target.page);
         await target.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible", timeout: 5_000 });
         expect(await isSwControlled(target.page), "进入看板后已由 Service Worker 接管").toBe(true);
       } finally {
@@ -247,6 +249,7 @@ it("#652 验收 5（补画 1-3 码过期/无效与直接换码重试）：过期
       await codeInput.fill(formatPairingShortCode(fresh.shortCode));
       await target.page.getByRole("button", { name: SUBMIT_BUTTON_NAME }).click();
       await enterBoardAfterSuccess(target.page);
+      await expandCollapsedProjects(target.page);
       await target.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible", timeout: 5_000 });
     } finally {
       await target.close();

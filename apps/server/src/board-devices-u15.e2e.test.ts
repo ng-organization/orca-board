@@ -2,6 +2,7 @@ import { formatPairingShortCode } from "@orca-board/contract";
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import {
   findVisibleDeviceRow, listBackendDevices, openSignedInBoard, readElementBounds, readRowTextWithoutButtons, seedNamedDevice,
@@ -26,7 +27,7 @@ const REVOKE_ANY_RE = /撤|移除|revoke|remove/iu;
 const SCROLL_DRAWER_TERMINALS: readonly ShellTerminal[] = [
   { address: "t1", name: "alpha-working", project: "alpha-repo", status: "working" },
   { address: "t2", name: "alpha-waiting", project: "alpha-repo", status: "blocked" },
-  ...Array.from(Array(16).keys(), (idx): ShellTerminal => ({
+  ...Array.from(Array(26).keys(), (idx): ShellTerminal => ({
     address: `t${String(idx + 3)}`, name: `alpha-peer-${String(idx + 1)}`, project: "alpha-repo", status: "idle",
   })),
 ];
@@ -149,6 +150,7 @@ async function verifyMobileDevicesDrawer(page: Page): Promise<void> {
   await trigger.click();
   const dialog = page.locator('[role="dialog"]').filter({ visible: true }).first();
   await dialog.waitFor({ state: "visible", timeout: 5_000 });
+  await expandCollapsedProjects(dialog);
   await expect.poll(async () => dialog.getByText("alpha-working", { exact: true }).isVisible(), { timeout: 5_000 }).toBe(true);
 
   const scrollCheck = await inspectDrawerScrollIsolation(page);
