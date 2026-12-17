@@ -1,11 +1,5 @@
-// #546 验收测试共用（组件测试，宽屏 1280px）：造看板快照、打开左栏 CI 页、从外面读 CI 页。
+// #546 / #648 验收测试共用（组件测试，宽屏 1280px）：造看板快照、通过底部入口打开主区 CI 页、从外面读 CI 页。
 // `ci.list` 的假数据和假接口见 sidebar-ci-test-data.ts。
-//
-// 造的看板快照：甲 alpha-remote、乙 beta-remote（remote_repo），丙 gamma-local（local），「其他」；每个各有一个 AI。
-//
-// 只从外面看：标签是 role="tab"、文字「CI」；CI 页是该标签 aria-controls 指向的 role="tabpanel"；每次运行是
-// href 等于 html_url 的 <a>；分组看运行前面最近的标题（h1–h6 / role=heading），或包着它、带 aria-label /
-// aria-labelledby 的 group / list / region / section / ul / ol。按钮按 role=button 和看得见的名字找。
 import { API_PREFIX, OTHER_PROJECT_ID, Segment3BoardEventSchema, type Segment3BoardEvent } from "@orca-board/contract";
 import { enMessages, zhCnMessages, type Locale } from "@orca-board/i18n";
 import { waitFor } from "@testing-library/react";
@@ -22,9 +16,10 @@ import {
   OPEN_AGENT,
   OTHER_NAME,
   agent,
+  bottomEntryByTestId,
+  ciPage,
+  detailStage,
   openBoardWithConversation,
-  panelOf,
-  tabNamed,
   textOf,
   type OpenBoard,
 } from "./sidebar-issues-test-fixture.tsx";
@@ -60,21 +55,16 @@ export async function openBoardWithCi(locale: Locale, ci: FakeCiApi, options: { 
   return openBoardWithConversation(locale, { snapshot: makeSnapshot(options.withGithubProjects ?? true), wrapFetch });
 }
 
-function visiblePanel(tab: HTMLElement): HTMLElement | null {
-  const panel = panelOf(tab);
-  if (panel === null || panel.closest("[hidden]") !== null) return null;
-  return panel;
-}
-
-/** 点左栏「CI」标签，等它选中、它的 tabpanel 显示出来。 */
+/** 点左栏底部「CI」入口，等它 aria-pressed=true 且主区 CI 页显示出来。 */
 export async function openCiPage(user: UserEvent, sidebar: HTMLElement): Promise<HTMLElement> {
-  await user.click(tabNamed(sidebar, CI_TAB_LABEL));
+  const button = bottomEntryByTestId(sidebar, "ci-open-button");
+  await user.click(button);
   return waitFor(() => {
-    const tab = tabNamed(sidebar, CI_TAB_LABEL);
-    expect(tab.getAttribute("aria-selected"), "clicked CI tab is selected").toBe("true");
-    const panel = visiblePanel(tab);
-    if (panel === null) throw new Error("the CI tab has no visible role=tabpanel (via aria-controls)");
-    return panel;
+    expect(button.getAttribute("aria-pressed"), "clicked CI entry is pressed").toBe("true");
+    const stage = detailStage();
+    const page = stage === null ? null : ciPage(stage);
+    if (page === null) throw new Error("no visible CI page in main stage (.board-detail-stage [data-testid=sidebar-ci-page])");
+    return page;
   });
 }
 

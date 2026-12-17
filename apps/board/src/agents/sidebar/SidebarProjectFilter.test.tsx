@@ -5,9 +5,10 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   SidebarProjectFilter,
+  isIssueTargetInScope,
   listRemoteRepoProjects,
   resolveEffectiveProjectId,
-} from "./SidebarTabStrip.tsx";
+} from "./SidebarProjectFilter.tsx";
 
 const ALPHA_ID = "repo:aaaaaaaaaaaaaaaa" as const;
 const BETA_ID = "repo:bbbbbbbbbbbbbbbb" as const;
@@ -31,7 +32,7 @@ it("lists only remote_repo projects sorted by name", () => {
   ]);
 });
 
-it("resolves effective project id only when present as a remote_repo project", () => {
+it("resolves effective project id and validates issue target scope", () => {
   expect(resolveEffectiveProjectId(SAMPLE_PROJECTS, null)).toBeNull();
   expect(resolveEffectiveProjectId(SAMPLE_PROJECTS, BETA_ID)).toBe(BETA_ID);
   expect(resolveEffectiveProjectId(SAMPLE_PROJECTS, LOCAL_ID)).toBeNull();
@@ -42,6 +43,9 @@ it("resolves effective project id only when present as a remote_repo project", (
       BETA_ID,
     ),
   ).toBeNull();
+  expect(isIssueTargetInScope(SAMPLE_PROJECTS, null, { projectId: ALPHA_ID, number: 1 })).toBe(true);
+  expect(isIssueTargetInScope(SAMPLE_PROJECTS, BETA_ID, { projectId: ALPHA_ID, number: 1 })).toBe(false);
+  expect(isIssueTargetInScope(SAMPLE_PROJECTS, null, { projectId: LOCAL_ID, number: 1 })).toBe(false);
 });
 
 it("notifies selected project id and falls back to all when selection disappears", async () => {

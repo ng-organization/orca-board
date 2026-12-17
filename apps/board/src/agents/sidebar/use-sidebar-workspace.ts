@@ -5,15 +5,11 @@ import {
   type ProjectId,
   type TerminalId,
 } from "@orca-board/contract";
-import type { Locale } from "@orca-board/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { z } from "zod";
 import type { SelectedIssueTarget } from "../../gh/issues/use-issue-detail.ts";
-import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { findProjectIdForSelection, type ProjectTreeSection } from "../tree/terminal-tree.ts";
-import {
-  isIssueTargetInScope, resolveEffectiveProjectId, type SidebarTabId, type SidebarTabsPanelProps,
-} from "./SidebarTabStrip.tsx";
+import { isIssueTargetInScope, resolveEffectiveProjectId } from "./SidebarProjectFilter.tsx";
 
 export type WorkspaceSelection =
   | { readonly kind: "agent"; readonly agentId: AgentId }
@@ -224,27 +220,24 @@ export function useSidebarProjectExpandState(
   return { expandedProjectIds, toggleProject };
 }
 
-export interface SidebarTabsHookInput {
-  readonly locale: Locale;
+export interface MainSubpagesHookInput {
   readonly projects: readonly ProjectGroup[];
-  readonly apiBundle: BoardApiClientBundle;
-  readonly referenceNowMs: number;
-  readonly isWideViewport: boolean;
-  readonly selection: WorkspaceSelection | null;
-  readonly onClearSelection: () => void;
   readonly onCloseDevices?: (() => void) | undefined;
   readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
   readonly onCloseDrawer: () => void;
 }
 
-export interface SidebarTabsController extends Omit<SidebarTabsPanelProps, "renderConversations"> {
+export interface MainSubpagesController {
+  readonly selectedProjectId: ProjectId | null;
+  readonly onSelectProjectId: (nextProjectId: ProjectId | null) => void;
+  readonly selectedIssue: SelectedIssueTarget | null;
+  readonly onSelectIssue: (target: SelectedIssueTarget) => void;
   readonly setSelectedIssue: (next: SelectedIssueTarget | null) => void;
   readonly closeIssueDetail: () => void;
+  readonly onUnauthorized: () => void;
 }
 
-export function useSidebarTabsState(input: SidebarTabsHookInput): SidebarTabsController {
-  const [activeTab, setActiveTab] = useState<SidebarTabId>("conversations");
+export function useMainSubpagesState(input: MainSubpagesHookInput): MainSubpagesController {
   const [filterProjectId, setFilterProjectId] = useState<ProjectId | null>(null);
   const [rawSelectedIssue, setRawSelectedIssue] = useState<SelectedIssueTarget | null>(null);
   const selectedProjectId = resolveEffectiveProjectId(input.projects, filterProjectId);
@@ -252,10 +245,7 @@ export function useSidebarTabsState(input: SidebarTabsHookInput): SidebarTabsCon
     rawSelectedIssue !== null && isIssueTargetInScope(input.projects, selectedProjectId, rawSelectedIssue)
       ? rawSelectedIssue : null;
   if (rawSelectedIssue !== null && selectedIssue === null) setRawSelectedIssue(null);
-  const { isWideViewport, selection, onClearSelection, onCloseDevices, onCloseDrawer, onUnauthorized } = input;
-  useEffect(() => {
-    if (!isWideViewport && selectedIssue !== null && selection !== null) onClearSelection();
-  }, [isWideViewport, onClearSelection, selectedIssue, selection]);
+  const { onCloseDevices, onCloseDrawer, onUnauthorized } = input;
   const handleUnauthorized = useCallback((): void => { setRawSelectedIssue(null); onUnauthorized(); }, [onUnauthorized]);
   const handleSelectProjectId = useCallback((nextProjectId: ProjectId | null): void => {
     setFilterProjectId(nextProjectId);
@@ -263,18 +253,14 @@ export function useSidebarTabsState(input: SidebarTabsHookInput): SidebarTabsCon
   }, []);
   const handleSelectIssue = useCallback((target: SelectedIssueTarget): void => {
     onCloseDrawer(); onCloseDevices?.(); setRawSelectedIssue(target);
-    if (!isWideViewport && selection !== null) onClearSelection();
-  }, [isWideViewport, onClearSelection, onCloseDevices, onCloseDrawer, selection]);
+  }, [onCloseDevices, onCloseDrawer]);
   const closeIssueDetail = useCallback((): void => {
     setRawSelectedIssue(null);
-    if (!isWideViewport && selection !== null) onClearSelection();
-  }, [isWideViewport, onClearSelection, selection]);
+  }, []);
   return {
-    activeTab, onSelectTab: setActiveTab, locale: input.locale, projects: input.projects,
     selectedProjectId, onSelectProjectId: handleSelectProjectId,
     selectedIssue, onSelectIssue: handleSelectIssue, setSelectedIssue: setRawSelectedIssue, closeIssueDetail,
-    apiBundle: input.apiBundle, referenceNowMs: input.referenceNowMs,
-    onUnauthorized: handleUnauthorized, onVersionMismatch: input.onVersionMismatch,
+    onUnauthorized: handleUnauthorized,
   };
 }
 

@@ -126,28 +126,28 @@ function ciProject(projectId: string, repo: string, base: number): Record<string
   };
 }
 
-async function visibleCiTab(page: Page): Promise<Locator | null> {
-  const tabs = page.getByRole("tab", { name: "CI", exact: true });
-  const count = await tabs.count();
+async function visibleCiEntry(page: Page): Promise<Locator | null> {
+  const buttons = page.getByTestId("ci-open-button");
+  const count = await buttons.count();
   for (let i = 0; i < count; i += 1) {
-    const tab = tabs.nth(i);
-    if (await tab.isVisible()) return tab;
+    const button = buttons.nth(i);
+    if (await button.isVisible()) return button;
   }
   return null;
 }
 
-async function findCiTab(page: Page, openAi: string): Promise<Locator> {
+async function openMobileCiEntry(page: Page): Promise<void> {
   await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
   await page.waitForTimeout(300);
-  const onLanding = await visibleCiTab(page);
-  if (onLanding !== null) return onLanding;
-  await page.getByTestId("project-list").getByText(openAi, { exact: true }).first().click({ timeout: 8_000 });
-  await expect.poll(async () => (await visibleCiTab(page)) !== null, {
-    message: "360px 宽：首页和点开一个 AI 之后，页面上都找不到看得见的「CI」标签", timeout: 5_000,
-  }).toBe(true);
-  const found = await visibleCiTab(page);
-  if (found === null) throw new Error("「CI」标签又不见了");
-  return found;
+  const direct = await visibleCiEntry(page);
+  if (direct !== null) {
+    await direct.click();
+    return;
+  }
+  await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().click({ timeout: 5_000 });
+  const inDrawer = page.getByTestId("mobile-drawer-content").getByTestId("ci-open-button").first();
+  await inDrawer.waitFor({ state: "visible", timeout: 5_000 });
+  await inDrawer.click();
 }
 
 const MeasuredSchema = z.object({
@@ -183,9 +183,8 @@ it("#546 第 13 条：手机宽度 360px 下 CI 页整页没有横向滚动，�
     const page = await context.newPage();
     await page.goto(new URL(`/#code=${encodeURIComponent(code)}`, server.baseUrl).href);
 
-    const tab = await findCiTab(page, "alpha-ai");
-    await tab.click();
-    await expect.poll(() => tab.getAttribute("aria-selected"), { message: "点了「CI」它就是选中的", timeout: 5_000 }).toBe("true");
+    await openMobileCiEntry(page);
+    await page.getByTestId("sidebar-ci-page").waitFor({ state: "visible", timeout: 5_000 });
     const link = page.locator(`a[href="${target}"]`).first();
     await link.waitFor({ state: "visible", timeout: 5_000 });
 

@@ -9,6 +9,7 @@ export const ORCA_STATE_DIR_ENV = "ORCA_STATE_DIR";
 export const ORCA_LOG_DIR_ENV = "ORCA_LOG_DIR";
 export const ORCA_PORT_ENV = "ORCA_PORT";
 export const ORCA_URL_ENV = "ORCA_URL";
+export const ORCA_DEFAULT_LOCALE_ENV = "ORCA_DEFAULT_LOCALE";
 export const XDG_CONFIG_HOME_ENV = "XDG_CONFIG_HOME";
 export const XDG_DATA_HOME_ENV = "XDG_DATA_HOME";
 export const XDG_STATE_HOME_ENV = "XDG_STATE_HOME";

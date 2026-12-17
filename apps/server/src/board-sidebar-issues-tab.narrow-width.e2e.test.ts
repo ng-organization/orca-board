@@ -103,28 +103,28 @@ async function asOwner(server: RunningServer, method: "GET" | "POST", path: stri
 
 const ProjectsSchema = z.object({ projects: z.array(z.object({ id: z.string(), name: z.string(), kind: z.string() })) });
 
-async function visibleIssuesTab(page: Page): Promise<Locator | null> {
-  const tabs = page.getByRole("tab", { name: "工单", exact: true });
-  const count = await tabs.count();
+async function visibleIssuesEntry(page: Page): Promise<Locator | null> {
+  const buttons = page.getByTestId("issues-open-button");
+  const count = await buttons.count();
   for (let i = 0; i < count; i += 1) {
-    const tab = tabs.nth(i);
-    if (await tab.isVisible()) return tab;
+    const button = buttons.nth(i);
+    if (await button.isVisible()) return button;
   }
   return null;
 }
 
-async function findIssuesTab(page: Page, openAi: string): Promise<Locator> {
+async function openMobileIssuesEntry(page: Page): Promise<void> {
   await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
   await page.waitForTimeout(300);
-  const onLanding = await visibleIssuesTab(page);
-  if (onLanding !== null) return onLanding;
-  await page.getByTestId("project-list").getByText(openAi, { exact: true }).first().click({ timeout: 8_000 });
-  await expect.poll(async () => (await visibleIssuesTab(page)) !== null, {
-    message: "390px 宽：首页和点开一个 AI 之后，页面上都找不到看得见的「工单」标签", timeout: 5_000,
-  }).toBe(true);
-  const found = await visibleIssuesTab(page);
-  if (found === null) throw new Error("「工单」标签又不见了");
-  return found;
+  const direct = await visibleIssuesEntry(page);
+  if (direct !== null) {
+    await direct.click();
+    return;
+  }
+  await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().click({ timeout: 5_000 });
+  const inDrawer = page.getByTestId("mobile-drawer-content").getByTestId("issues-open-button").first();
+  await inDrawer.waitFor({ state: "visible", timeout: 5_000 });
+  await inDrawer.click();
 }
 
 async function chooseProject(issuesPage: Locator, name: string): Promise<void> {
@@ -155,7 +155,7 @@ async function selectedProject(issuesPage: Locator): Promise<string | null> {
 
 const OverflowSchema = z.object({ pageOverflow: z.number(), pageRight: z.number(), pageLeft: z.number() });
 
-it("#532 第 6 条：手机宽度 390px 下能切到工单页、能用项目筛选控件选中一个 remote_repo 项目，整页不出现横向滚动", async () => {
+it("#532 第 6 条（按 #648 U11 更新）：手机宽度 390px 下能从底部入口打开主区工单页、能用项目筛选控件选中一个 remote_repo 项目，整页不出现横向滚动", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "orca-board-issues-tab-532-"));
   const cleanups: (() => Promise<void>)[] = [() => rm(rootDir, { recursive: true, force: true })];
   try {
@@ -175,11 +175,10 @@ it("#532 第 6 条：手机宽度 390px 下能切到工单页、能用项目筛�
     const page = await browser.newPage({ locale: "zh-CN", viewport: NARROW });
     await page.goto(new URL(`/#code=${encodeURIComponent(code)}`, server.baseUrl).href);
 
-    const tab = await findIssuesTab(page, "alpha-ai");
-    await tab.click();
-    await expect.poll(() => tab.getAttribute("aria-selected"), { message: "点了「工单」它就是选中的", timeout: 5_000 }).toBe("true");
+    await openMobileIssuesEntry(page);
     const issuesPage = page.getByTestId("sidebar-issues-page");
     await issuesPage.waitFor({ state: "visible", timeout: 5_000 });
+    await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 5_000 });
 
     await chooseProject(issuesPage, target);
     await expect.poll(() => selectedProject(issuesPage), { message: `390px 宽下用筛选控件选中「${target}」`, timeout: 5_000 }).toBe(target);

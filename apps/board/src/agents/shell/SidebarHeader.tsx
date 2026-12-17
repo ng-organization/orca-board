@@ -20,7 +20,7 @@ export function SidebarHeader(props: SidebarHeaderProps): ReactElement {
       )}
     >
       <span className="text-project leading-tight font-semibold text-text-primary">
-        {t(props.locale, "board.sidebar_tab_conversations")}
+        {t(props.locale, "board.conversations_title")}
       </span>
       {props.waitingAgentCount > 0 ? (
         <span

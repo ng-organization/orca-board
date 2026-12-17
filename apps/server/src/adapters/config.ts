@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
+import { BoardLocaleSchema, type BoardLocale } from "@orca-board/contract";
 import {
   DEFAULTS_TOML_PATH,
+  ORCA_DEFAULT_LOCALE_ENV,
   ORCA_HC_BIN_ENV,
   ORCA_PORT_ENV,
   ORCA_TAILSCALE_BIN_ENV,
@@ -55,6 +57,9 @@ export interface ServerConfig {
   readonly herdr: RawConfig["herdr"];
   readonly tailscale: RawConfig["tailscale"];
   readonly logging: RawConfig["logging"];
+  readonly board: {
+    readonly defaultLocale: BoardLocale | null;
+  };
   readonly models: NonNullable<RawConfig["models"]>;
   readonly providers: NonNullable<RawConfig["providers"]>;
   readonly agents: {
@@ -118,6 +123,9 @@ function hintForZodIssue(issue: z.core.$ZodIssue): string {
   if (pathText === "server.port") {
     return `Set server.port to an integer between 0 and 65535 (or use ${ORCA_PORT_ENV}).`;
   }
+  if (pathText === "board.default_locale") {
+    return `Set board.default_locale to "zh-CN" or "en", or omit it to fall back to browser language (override via ${ORCA_DEFAULT_LOCALE_ENV}).`;
+  }
   if (issue.code === "unrecognized_keys") {
     return `Remove unknown keys (${issue.keys.join(", ")}) or check spelling against defaults.toml.`;
   }
@@ -153,6 +161,27 @@ function readOptionalEnv(
   return trimmed !== undefined && trimmed.length > 0 ? trimmed : null;
 }
 
+function resolveEnvDefaultLocale(
+  env: Readonly<Record<string, string | undefined>>,
+): BoardLocale | null {
+  const raw = readOptionalEnv(env, ORCA_DEFAULT_LOCALE_ENV);
+  if (raw === null) return null;
+  const parsed = BoardLocaleSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new ConfigValidationError([
+      {
+        source: `env:${ORCA_DEFAULT_LOCALE_ENV}`,
+        line: null,
+        column: null,
+        path: "board.default_locale",
+        message: `Expected "zh-CN" or "en", got "${raw}"`,
+        hint: `Set ${ORCA_DEFAULT_LOCALE_ENV} to "zh-CN" or "en", or unset it to use [board].default_locale / browser language.`,
+      },
+    ]);
+  }
+  return parsed.data;
+}
+
 function applyEnvironmentOverrides(
   merged: Record<string, unknown>,
   filePort: number | null,
@@ -184,9 +213,11 @@ function applyEnvironmentOverrides(
   const serverOverride: Record<string, unknown> = { port: portRes.port };
   const envHcBin = readOptionalEnv(env, ORCA_HC_BIN_ENV);
   const envTailscaleBin = readOptionalEnv(env, ORCA_TAILSCALE_BIN_ENV);
+  const envDefaultLocale = resolveEnvDefaultLocale(env);
   const envLayer: Record<string, unknown> = { server: serverOverride };
   if (envHcBin !== null) envLayer["herdr"] = { bin: envHcBin };
   if (envTailscaleBin !== null) envLayer["tailscale"] = { bin: envTailscaleBin };
+  if (envDefaultLocale !== null) envLayer["board"] = { default_locale: envDefaultLocale };
 
   return {
     nextConfig: mergeRawConfigObjects(merged, envLayer),
@@ -241,6 +272,9 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     herdr: validated.data.herdr,
     tailscale: validated.data.tailscale,
     logging: validated.data.logging,
+    board: {
+      defaultLocale: validated.data.board?.default_locale ?? null,
+    },
     models: validated.data.models ?? [],
     providers: validated.data.providers ?? {},
     agents: {

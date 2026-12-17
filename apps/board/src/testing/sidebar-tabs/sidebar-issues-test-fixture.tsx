@@ -1,14 +1,4 @@
-// #532 验收测试共用（组件测试，宽屏 1280px）：造看板快照、打开一个 AI 的对话让左栏出来、从外面读左栏标签和工单页上的项目筛选控件。
-//
-// 造的看板快照：
-//   甲 alpha-remote（remote_repo）：AI m1:t1、m1:t2；
-//   乙 beta-remote（remote_repo）：AI m1:t4；
-//   丙 gamma-local（local）：AI m1:t5；
-//   「其他」（other）：AI m1:t6。
-// 只从外面看：标签用 role="tab"，页用 aria-controls 指向的 role="tabpanel"；对话列表是左栏里的
-// `sidebar-project-list`；工单页是 `sidebar-issues-page`；项目行是 `project-row-<项目 id>`，展开开关是行本身
-// 或行里唯一带 aria-expanded 的元素。筛选控件可以是原生 <select>、内嵌的 listbox / radiogroup，或点开才出选项的
-// combobox，下面的读法都认。
+// #532 / #648 验收测试共用（组件测试，宽屏 1280px）：造看板快照、打开一个 AI 的对话让左栏出来、从外面读左栏底部入口和主区工单页上的项目筛选控件。
 import {
   OTHER_PROJECT_ID,
   Segment3BoardEventSchema,
@@ -34,6 +24,8 @@ export const BETA = "beta-remote";
 export const GAMMA = "gamma-local";
 export const OTHER_NAME = "Other";
 export const OPEN_AGENT = "m1:t2";
+
+const BASE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
 
 export function agent(id: string, projectId: string, name: string): Record<string, unknown> {
   return {
@@ -87,7 +79,7 @@ export async function openBoardWithConversation(locale: Locale, options: OpenBoa
   const boardStream = new QueueStream<Segment3BoardEvent>();
   const convStream = new QueueStream<ConversationEvent>();
   const apiBundle = createBoardApiClient({
-    baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(),
+    baseUrl: BASE_ORIGIN, getToken: () => credentialStore.read(),
     fetch: (options.wrapFetch ?? ((base) => base))(createFakeSeg3Fetch({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 }, convStream)),
   });
   const eventAdapter: EventStreamAdapter = { subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)) };
@@ -125,25 +117,32 @@ export function selectedTreeItem(sidebar: HTMLElement): string | null {
   return sidebar.querySelector('[role="treeitem"][aria-selected="true"]')?.getAttribute("data-terminal-id") ?? null;
 }
 
-export function tabsOf(sidebar: HTMLElement): HTMLElement[] {
-  return Array.from(sidebar.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]'));
+export type BottomEntryTestId = "devices-open-button" | "issues-open-button" | "ci-open-button" | "locale-toggle";
+
+export function bottomEntriesOf(scope: ParentNode = document): HTMLElement[] {
+  return Array.from(scope.querySelectorAll<HTMLElement>('[data-testid="sidebar-bottom-entries"] button'));
 }
 
-export function tabNamed(sidebar: HTMLElement, label: string): HTMLElement {
-  const tab = tabsOf(sidebar).find((el) => el.textContent.trim() === label);
-  if (tab === undefined) throw new Error(`no tab labelled "${label}" in the left column; tabs: ${tabsOf(sidebar).map((el) => el.textContent.trim()).join(" / ")}`);
-  return tab;
+export function bottomEntryByTestId(scope: ParentNode, testId: BottomEntryTestId): HTMLElement {
+  const found = scope.querySelector<HTMLElement>(`[data-testid="sidebar-bottom-entries"] [data-testid="${testId}"]`);
+  if (found === null) throw new Error(`no bottom entry "${testId}" in scope`);
+  return found;
 }
 
-export function panelOf(tab: HTMLElement): HTMLElement | null {
-  const id = tab.getAttribute("aria-controls");
-  if (id === null || id === "") return null;
-  const panel = document.getElementById(id);
-  return panel?.getAttribute("role") === "tabpanel" ? panel : null;
+export function issuesPage(scope: ParentNode = document): HTMLElement | null {
+  const found = scope.querySelector<HTMLElement>('[data-testid="sidebar-issues-page"]');
+  if (found === null || found.closest("[hidden]") !== null) return null;
+  return found;
 }
 
-export function issuesPage(sidebar: HTMLElement): HTMLElement | null {
-  return sidebar.querySelector<HTMLElement>('[data-testid="sidebar-issues-page"]');
+export function ciPage(scope: ParentNode = document): HTMLElement | null {
+  const found = scope.querySelector<HTMLElement>('[data-testid="sidebar-ci-page"]');
+  if (found === null || found.closest("[hidden]") !== null) return null;
+  return found;
+}
+
+export function detailStage(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(".board-detail-stage");
 }
 
 export function conversationListShown(sidebar: HTMLElement): boolean {
@@ -248,14 +247,15 @@ export function keysWithValue(locale: Locale, text: string): string[] {
   return entries.filter(([, value]) => value === text).map(([key]) => key);
 }
 
-/** 点「工单」标签（按位置第二个，不看文字），等工单页出来。 */
+/** 点左栏底部「工单」入口，等右侧主区工单页出来。 */
 export async function openIssuesPage(user: UserEvent, sidebar: HTMLElement): Promise<HTMLElement> {
-  const tab = tabsOf(sidebar)[1];
-  if (tab === undefined) throw new Error("the tab strip has no second tab");
-  await user.click(tab);
+  const button = bottomEntryByTestId(sidebar, "issues-open-button");
+  await user.click(button);
   return waitFor(() => {
-    const found = issuesPage(sidebar);
-    if (found === null) throw new Error("no issues page (data-testid=sidebar-issues-page)");
+    expect(button.getAttribute("aria-pressed"), "clicked Issues entry is pressed").toBe("true");
+    const stage = detailStage();
+    const found = stage === null ? null : issuesPage(stage);
+    if (found === null) throw new Error("no issues page in main stage (.board-detail-stage [data-testid=sidebar-issues-page])");
     return found;
   });
 }

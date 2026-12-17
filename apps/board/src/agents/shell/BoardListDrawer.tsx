@@ -1,7 +1,7 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { ShellDrawer, type SafeJsxChildren } from "./ShellDrawer.tsx";
-import { SidebarBottomEntries } from "./SidebarBottomEntries.tsx";
+import { SidebarBottomEntries, type BottomNavEntry } from "./SidebarBottomEntries.tsx";
 import { SidebarHeader } from "./SidebarHeader.tsx";
 
 export interface BoardListDrawerProps {
@@ -10,8 +10,10 @@ export interface BoardListDrawerProps {
   readonly locale: Locale;
   readonly waitingAgentCount: number;
   readonly isDisconnected: boolean;
-  readonly isDevicesOpen: boolean;
+  readonly activeEntry: BottomNavEntry | null;
   readonly onOpenDevices: () => void;
+  readonly onOpenIssues: () => void;
+  readonly onOpenCi: () => void;
   readonly onToggleLocale: () => void;
   readonly children: SafeJsxChildren;
 }
@@ -79,8 +81,10 @@ export function BoardListDrawer(props: BoardListDrawerProps): ReactElement {
       </div>
       <SidebarBottomEntries
         locale={props.locale}
-        isDevicesOpen={props.isDevicesOpen}
+        activeEntry={props.activeEntry}
         onOpenDevices={props.onOpenDevices}
+        onOpenIssues={props.onOpenIssues}
+        onOpenCi={props.onOpenCi}
         onToggleLocale={props.onToggleLocale}
       />
     </ShellDrawer>

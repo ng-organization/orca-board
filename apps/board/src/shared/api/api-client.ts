@@ -4,9 +4,9 @@ import {
   GithubUnavailableErrorDataSchema, ISSUES_ERROR_CODES, SEGMENT2_ERROR_CODES,
   SEGMENT2_ERROR_MESSAGE_I18N_KEYS, SEGMENT3_ERROR_CODES, SEGMENT5_ERROR_CODES,
   SLASH_COMMANDS_ERROR_CODES, SlashCommandsUnavailableErrorDataSchema, Segment5BoardEventSchema,
-  SubscribeEventsInputSchema, agentFilesContract, ciContract, contract, defineProcedure,
+  SubscribeEventsInputSchema, agentFilesContract, boardSettingsContract, ciContract, contract, defineProcedure,
   issuesContract, pinTerminalProcedure, renameAgentProcedure, segment3Contract, segment5Contract,
-  slashCommandsContract, type AgentFilesErrorCode, type AgentFilesUnavailableReason, type ErrorCode,
+  slashCommandsContract, type AgentFilesErrorCode, type AgentFilesUnavailableReason, type BoardSettingsOutput, type ErrorCode,
   type ErrorMessageI18nKey, type GithubUnavailableReason, type Segment3ErrorCode,
   type Segment5ErrorCode, type SlashCommandsErrorCode,
 } from "@orca-board/contract";
@@ -37,6 +37,7 @@ export const boardClientContract = {
     listSlashCommands: slashCommandsContract.agents.listSlashCommands,
     listFiles: agentFilesContract.agents.listFiles,
   },
+  board: boardSettingsContract.board,
   conversations: segment3Contract.conversations,
   terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
   questions: { list: segment5Contract.questions.list, answer: segment5Contract.questions.answer },
@@ -94,6 +95,7 @@ export interface CreateBoardApiClientOptions {
 export interface BoardApiClientBundle {
   readonly client: BoardContractClient;
   readonly orpc: BoardOrpcQueryUtils;
+  readonly getBoardSettings: () => Promise<BoardSettingsOutput>;
 }
 
 export function normalizeBoardApiUrl(baseUrl: string): string {
@@ -121,7 +123,11 @@ export function createBoardApiClient(options: CreateBoardApiClientOptions): Boar
   });
   const client: BoardContractClient = createORPCClient(link);
   const orpc: BoardOrpcQueryUtils = createTanstackQueryUtils(client);
-  return { client, orpc };
+  return {
+    client,
+    orpc,
+    getBoardSettings: () => client.board.getSettings(),
+  };
 }
 
 function classifyOrpcCodeAndStatus(code: unknown, status: unknown): BoardApiErrorCode {

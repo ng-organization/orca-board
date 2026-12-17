@@ -28,7 +28,7 @@ import { startServer, type RunningServer } from "./index.ts";
 //   it that carries `aria-expanded`. Clicking it opens / closes the project; Tab can land on it;
 // - the project block `data-testid="project-section-<project id>"` (#431) holds the project row and, under it,
 //   the project's tree; every terminal row is `[role="treeitem"][data-terminal-id="m1:<address>"]` (#352);
-// - the tab strip is a `role="tablist"` inside the left column with `role="tab"` children (`aria-selected`).
+// - the bottom entry bar `[data-testid="sidebar-bottom-entries"]` sits below the project rows with four buttons (`role="tablist"` removed in #648).
 // Project ids come from the server's own `GET /api/agents`.
 const BOARD_ROOT = resolve(import.meta.dirname, "../../board");
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };

@@ -38,9 +38,15 @@ it("serializes devices.list, devices.revoke, and pairing.create for #573 and #64
           boardUrl: null,
         });
       }
+      if (req.method === "GET" && path === "/api/board/settings") {
+        return jsonRes({ defaultLocale: "zh-CN" });
+      }
       return jsonRes({ deviceId: devId, revokedAt: now });
     },
   });
+
+  const settings = await bundle.getBoardSettings();
+  expect(settings).toEqual({ defaultLocale: "zh-CN" });
 
   const listed = await bundle.client.devices.list();
   expect(listed.currentDeviceId).toBe(devId);
@@ -55,6 +61,7 @@ it("serializes devices.list, devices.revoke, and pairing.create for #573 and #64
   expect(revoked.deviceId).toBe(devId);
 
   expect(seen).toEqual([
+    { method: "GET", path: "/api/board/settings" },
     { method: "GET", path: "/api/devices" },
     { method: "POST", path: "/api/pairing" },
     { method: "DELETE", path: `/api/devices/${devId}` },

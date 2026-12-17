@@ -46,17 +46,16 @@ import { clickableOf, titleElement, waitForIssue } from "./sidebar-issues-list-t
 import {
   ALPHA_ID,
   BETA_ID,
+  bottomEntryByTestId,
+  conversationListShown,
   issuesPage,
   setViewportWidth,
-  tabsOf,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
 
-// #555 验收标准 4–6（组件测试）：
-// 4. 读详情时显示「读取中」；读失败（GITHUB_UNAVAILABLE 各原因，以及 ISSUE_NOT_FOUND 专门的「工单不存在」文案，不能落到「未找到 AI」）
-//    按原因显示词典里那句话，并有「重试」，点重试重新读。
-// 5. 手机宽度（390px）下详情能看、能点、能关，且不写死超过 390px 的内联宽度；桌面宽度（1280px）下打开详情时列表仍然看得到、能点别的行切换详情。
-//    注：happy-dom 不做真实像素排版，390px 下是否出现真实横向滚动条（scrollWidth <= clientWidth）留到判单时在真浏览器里核验。
+// #555 验收标准 4–6（按 #648 U11 更新，组件测试）：
+// 4. 读详情时显示「读取中」；读失败（GITHUB_UNAVAILABLE 各原因，以及 ISSUE_NOT_FOUND 专门的「工单不存在」文案）显示对应文案与「重试」。
+// 5. 手机宽度（390px）下通过底部「工单」打开主区工单页（含左上汉堡菜单），详情能看、能点、能关；桌面宽度（1280px）下左栏对话列表保持可见，关掉详情回到工单列表可点开另一张工单（含跨项目）。
 // 6. 中英文界面下详情里的固定文字只来自两份词典的同一批键，英文界面不出现中文。
 
 afterEach(() => {
@@ -208,10 +207,9 @@ async function openNarrowIssues(locale: Locale, detailApi: FakeIssueDetailApi = 
   boardStream.push(makeDetailBoardSnapshot());
   await screen.findByTestId("project-list");
   const narrowRoot = document.querySelector<HTMLElement>(".board-narrow-home") ?? document.body;
-  const issuesTab = tabsOf(narrowRoot)[1];
-  if (issuesTab === undefined) throw new Error("narrow view has no Issues tab");
-  await user.click(issuesTab);
+  await user.click(bottomEntryByTestId(narrowRoot, "issues-open-button"));
   const page = await waitFor(() => {
+    expect(screen.queryByTestId("mobile-drawer-trigger"), "390px 工单主区顶部带左上汉堡按钮").not.toBeNull();
     const found = issuesPage(document.body);
     if (found === null) throw new Error("narrow view has no sidebar-issues-page");
     return found;
@@ -249,7 +247,7 @@ it("#555 第 5 条（手机宽度 390px，happy-dom 能判的部分）：详情�
   });
 });
 
-it("#555 第 5 条（桌面宽度 1280px）：打开详情时工单列表仍然看得到，点列表里别的行（含跨项目）直接切换详情", async () => {
+it("#555 第 5 条（桌面宽度 1280px，按 #648 U11 更新）：主区打开详情时左栏始终保留对话列表，关掉详情回到主区工单列表即可切换同项目与跨项目工单详情", async () => {
   const { user, sidebar, page, detailApi } = await openIssuesWithDetailApi("en");
   await waitForIssue(page, TARGET_ISSUE.title);
   await waitForIssue(page, BETA_OPEN_ISSUE.title);
@@ -257,10 +255,14 @@ it("#555 第 5 条（桌面宽度 1280px）：打开详情时工单列表仍然�
   await clickIssueRow(user, page, TARGET_ISSUE.title);
   const firstDetail = await waitForDetail(TARGET_ISSUE.url);
   expect(textOf(firstDetail), "先打开 #111 详情").toContain(TARGET_ISSUE.body);
+  expect(conversationListShown(sidebar), "桌面宽度打开主区工单详情时左栏对话列表始终可见").toBe(true);
 
-  expect(isVisibleOnPage(issuesPage(sidebar)), "桌面宽度打开详情时左栏工单列表仍然可见").toBe(true);
-  expect(isVisibleOnPage(titleElement(page, OTHER_ALPHA_ISSUE.title)), "同项目其他工单行仍可见").toBe(true);
-  expect(isVisibleOnPage(titleElement(page, BETA_OPEN_ISSUE.title)), "另一项目工单行仍可见").toBe(true);
+  await user.click(findCloseDetailButton(firstDetail));
+  await waitFor(() => {
+    expect(findDetailByIssueUrl(TARGET_ISSUE.url)).toBeNull();
+    expect(isVisibleOnPage(titleElement(page, OTHER_ALPHA_ISSUE.title))).toBe(true);
+    expect(isVisibleOnPage(titleElement(page, BETA_OPEN_ISSUE.title))).toBe(true);
+  });
 
   await clickIssueRow(user, page, OTHER_ALPHA_ISSUE.title);
   await waitFor(() => {
@@ -268,7 +270,12 @@ it("#555 第 5 条（桌面宽度 1280px）：打开详情时工单列表仍然�
   });
   const secondDetail = await waitForDetail(OTHER_ALPHA_ISSUE.url);
   expect(textOf(secondDetail), "切换到 #101 的正文").toContain(OTHER_ALPHA_ISSUE.body);
-  expect(findDetailByIssueUrl(TARGET_ISSUE.url), "切换后不再显示 #111 的 GitHub 详情链接").toBeNull();
+  expect(findDetailByIssueUrl(TARGET_ISSUE.url), "不再显示 #111 的 GitHub 详情链接").toBeNull();
+
+  await user.click(findCloseDetailButton(secondDetail));
+  await waitFor(() => {
+    expect(isVisibleOnPage(titleElement(page, BETA_OPEN_ISSUE.title))).toBe(true);
+  });
 
   await clickIssueRow(user, page, BETA_OPEN_ISSUE.title);
   await waitFor(() => {

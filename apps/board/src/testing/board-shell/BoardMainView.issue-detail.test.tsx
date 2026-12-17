@@ -9,7 +9,6 @@ import {
   type GetIssueOutput,
   type ListIssuesOutput,
 } from "@orca-board/contract";
-import { enMessages } from "@orca-board/i18n";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -23,6 +22,7 @@ import { createMemoryStorage, QueueStream } from "../conversation/board-conversa
 const ALPHA_ID = "repo:1111111111111111";
 const BETA_ID = "repo:2222222222222222";
 const LOCAL_ID = "local:m1:3333333333333333";
+const BASE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
 const HTTPS = ["https", "://"].join("");
 const REPO_URL_BASE = `${HTTPS}${["github", "com"].join(".")}/example-org`;
 
@@ -190,7 +190,7 @@ function setupBoardHarness(options: HarnessOptions) {
   const convStream = new QueueStream<ConversationEvent>();
   let resolveAlphaDetail: ((res: Response) => void) | undefined;
   const apiBundle = createBoardApiClient({
-    baseUrl: "http://127.0.0.1:47130",
+    baseUrl: BASE_ORIGIN,
     getToken: () => credentialStore.read(),
     fetch: createIssueScopeFetch(options.delayAlphaDetail === true, (res) => { resolveAlphaDetail = res; }),
   });
@@ -219,7 +219,7 @@ it("clears selectedIssue when switching project filter to another project, inclu
   const { user } = setupBoardHarness({ viewportWidth: 1280 });
   await expandAndOpenAlphaAgent(user);
 
-  await user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
+  await user.click(screen.getByTestId("issues-open-button"));
   await user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   await screen.findByText("alpha detail body 111");
 
@@ -243,7 +243,7 @@ it("clears in-flight selectedIssue on project filter switch and clears open sele
   const { user, flushDelayedAlphaDetail } = setupBoardHarness({ viewportWidth: 1280, delayAlphaDetail: true });
   await expandAndOpenAlphaAgent(user);
 
-  await user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
+  await user.click(screen.getByTestId("issues-open-button"));
   await user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   expect(screen.queryByTestId("issue-detail-view")).not.toBeNull();
 
@@ -255,7 +255,7 @@ it("clears in-flight selectedIssue on project filter switch and clears open sele
 
   const second = setupBoardHarness({ viewportWidth: 1280 });
   await expandAndOpenAlphaAgent(second.user);
-  await second.user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
+  await second.user.click(screen.getByTestId("issues-open-button"));
   await second.user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   await screen.findByText("alpha detail body 111");
 
@@ -275,13 +275,13 @@ it("returns to the visible Issues list instead of jumping into a prior AI conver
   await expandAndOpenAlphaAgent(user);
   await screen.findByTestId("conversation-view");
 
-  await user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
+  await user.click(screen.getByTestId("issues-open-button"));
   await user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   await screen.findByText("alpha detail body 111");
 
   setViewportWidth(390);
   await waitFor(() => {
-    expect(document.querySelector(".board-narrow-home")).not.toBeNull();
+    expect(document.querySelector(".board-sidebar")).toBeNull();
     expect(screen.queryByTestId("issue-detail-view")).not.toBeNull();
   });
 
@@ -298,13 +298,13 @@ it("returns to the visible Issues list instead of jumping into a prior AI conver
   const escHarness = setupBoardHarness({ viewportWidth: 1280 });
   await expandAndOpenAlphaAgent(escHarness.user);
   await screen.findByTestId("conversation-view");
-  await escHarness.user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
+  await escHarness.user.click(screen.getByTestId("issues-open-button"));
   await escHarness.user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   await screen.findByText("alpha detail body 111");
 
   setViewportWidth(390);
   await waitFor(() => {
-    expect(document.querySelector(".board-narrow-home")).not.toBeNull();
+    expect(document.querySelector(".board-sidebar")).toBeNull();
   });
   await escHarness.user.keyboard("{Escape}");
   await waitFor(() => {

@@ -1,7 +1,7 @@
 import {
-  Segment5BoardEventSchema, SubscribeEventsInputSchema, ciContract, contract,
+  Segment5BoardEventSchema, SubscribeEventsInputSchema, boardSettingsContract, ciContract, contract,
   defineProcedure, issuesContract, pinTerminalProcedure, renameAgentProcedure,
-  segment3Contract, segment5Contract, type Identity, type Segment5BoardEvent,
+  segment3Contract, segment5Contract, type BoardLocale, type Identity, type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { ORPCError, eventIterator, implement, withEventMeta } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
@@ -22,6 +22,7 @@ import { throwQuestionServiceError } from "./segment5-handlers.ts";
 export interface CreateOrpcRouterOptions {
   readonly authService: AuthService;
   readonly boardService: BoardService;
+  readonly defaultLocale?: BoardLocale | null;
   readonly ciService?: CiService;
   readonly issuesService?: IssuesService;
   readonly conversationService?: ConversationService;
@@ -39,6 +40,7 @@ const serverEventsSubscribeProcedure = defineProcedure({
 
 const serverContract = {
   agents: { ...contract.agents, rename: renameAgentProcedure, uploadImage: segment3Contract.agents.uploadImage, interrupt: segment3Contract.agents.interrupt },
+  board: boardSettingsContract.board,
   conversations: segment3Contract.conversations,
   terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
   questions: segment5Contract.questions, ci: ciContract.ci, issues: issuesContract.issues,
@@ -277,6 +279,11 @@ function buildRouter(options: CreateOrpcRouterOptions) {
   const guarded = createGuardedImplementer(options);
   return guarded.router({
     agents: buildAgentHandlers(guarded, options),
+    board: {
+      getSettings: guarded.board.getSettings.handler(() => ({
+        defaultLocale: options.defaultLocale ?? null,
+      })),
+    },
     conversations: buildConversationHandlers(guarded, options),
     questions: buildQuestionHandlers(guarded, options),
     ...buildCiAndIssuesHandlers(guarded, options),

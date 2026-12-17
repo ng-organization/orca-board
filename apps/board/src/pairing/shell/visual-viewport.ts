@@ -271,9 +271,10 @@ export function bindDetailVisualViewport(
 
 export function isViewportLockedDetailOpen(params: {
   readonly isAuthenticated: boolean; readonly isWorkspaceReady: boolean; readonly isWideViewport: boolean;
-  readonly hasSelection: boolean; readonly isDevicesOpen: boolean;
+  readonly hasSelection: boolean; readonly isDevicesOpen: boolean; readonly hasMainSubpageOpen?: boolean;
 }): boolean {
   if (!params.isAuthenticated || !params.isWorkspaceReady) return false;
+  if (params.hasMainSubpageOpen === true) return true;
   return params.isWideViewport ? params.hasSelection || params.isDevicesOpen : params.hasSelection && !params.isDevicesOpen;
 }
 

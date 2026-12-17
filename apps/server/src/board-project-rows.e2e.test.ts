@@ -20,10 +20,7 @@ import {
 } from "./board-project-rows-test-fixture.ts";
 
 // #457 验收标准 1、3、7（真浏览器 + 假 herdr-core，1280px 宽，打开一个 AI 的对话后量左栏）。
-// 造的看板（见 board-project-rows-test-fixture.ts，找法约定也写在那里；左栏怎么读见 board-project-rows-sidebar-test-fixture.ts）：
-//   甲 alpha-repo：alpha-lead 空着、alpha-ask 等你（2 个 AI，1 个等你），另有普通终端 alpha-shell；
-//   乙 beta-repo：beta-one、beta-two、beta-three 三个 AI，都不等你；
-//   丙 gamma-repo：只有普通终端 gamma-shell-a、gamma-shell-b（2 个）。
+// 标准 7 已按 #648 U11 更新：左栏移除 role=tablist / role=tab，底部单行四个入口排在所有项目行下方。
 
 interface RowSummary {
   readonly rows: number;
@@ -33,7 +30,6 @@ interface RowSummary {
   readonly waiting: number | string | null;
 }
 
-// 显示对了就是期望的值，不对就原样给出看到的东西，便于看出显示了什么。
 function summarizeRow(state: SidebarState, projectId: string, project: RowsProject, count: number, waiting: number | null): RowSummary {
   const rows = rowsOf(state, projectId);
   const row = rows[0];
@@ -101,60 +97,57 @@ it("#457 标准 3 选中的看得见：打开乙里 beta-two 的对话后，乙�
   });
 });
 
-interface TabStripSummary {
+interface BottomEntriesSummary {
   readonly tabLists: number;
-  readonly tabs: readonly { readonly text: string; readonly selected: string | null; readonly shown: boolean; readonly disabled: boolean }[];
-  readonly onlyTheTabs: boolean | string;
-  readonly aboveProjectRows: boolean;
+  readonly tabs: number;
+  readonly bottomBars: number;
+  readonly belowProjectRows: boolean;
+  readonly entries: readonly { readonly text: string; readonly pressed: string | null; readonly shown: boolean; readonly disabled: boolean }[];
 }
 
-function tabPlaceholder(index: number): string {
-  if (index === 0) return "(对话的词)";
-  if (index === 1) return "(工单的词)";
-  return "(CI的词)";
-}
+const EXPECTED_ZH_ENTRIES = ["设备", "工单", "CI", "中/EN"] as const;
+const EXPECTED_EN_ENTRIES = ["Devices", "Issues", "CI", "EN/ZH"] as const;
 
-function summarizeTabs(state: SidebarState, locale: BoardLocale): TabStripSummary {
-  const list = state.tabLists[0];
-  if (state.tabLists.length !== 1 || list === undefined) return { tabLists: state.tabLists.length, tabs: [], onlyTheTabs: "-", aboveProjectRows: false };
-  const firstRowTop = Math.min(...state.projectRows.map((row) => row.top));
-  const joinedTexts = list.tabs.map((tab) => tab.text).join(" ");
+function summarizeBottomEntries(state: SidebarState): BottomEntriesSummary {
+  const bar = state.bottomBars[0];
+  if (state.bottomBars.length !== 1 || bar === undefined) {
+    return {
+      tabLists: state.tabLists,
+      tabs: state.tabs,
+      bottomBars: state.bottomBars.length,
+      belowProjectRows: false,
+      entries: [],
+    };
+  }
+  const lastRowBottom = Math.max(...state.projectRows.map((row) => row.bottom));
   return {
-    tabLists: 1,
-    tabs: list.tabs.map((tab, index) => ({
-      ...tab,
-      text: tabLabelOk(locale, index, tab.text) ? tabPlaceholder(index) : tab.text,
-    })),
-    onlyTheTabs: list.focusables === 3 && list.text === joinedTexts ? true : `标签排里有 ${String(list.focusables)} 个能点的东西，文字「${list.text}」`,
-    aboveProjectRows: state.projectRows.length > 0 && list.shown && list.bottom <= firstRowTop + 0.5,
+    tabLists: state.tabLists,
+    tabs: state.tabs,
+    bottomBars: 1,
+    belowProjectRows: state.projectRows.length > 0 && bar.shown && bar.top >= lastRowBottom - 0.5,
+    entries: bar.entries,
   };
 }
 
-function tabLabelOk(locale: BoardLocale, index: number, text: string): boolean {
-  if (locale === "zh-CN") {
-    if (index === 0) return text === "对话";
-    if (index === 1) return text === "工单";
-    return index === 2 && text === "CI";
-  }
-  return text !== "对话" && text !== "工单" && /^[A-Za-z][A-Za-z -]*$/u.test(text);
-}
-
-it("#457 标准 7 标签排（按 #532、#546 第 1 条更新，真浏览器）：左栏顶上、项目行上面有一排标签，有「对话」「工单」「CI」（英文界面是英文词），默认「对话」选中，没有别的点不了的按钮", async () => {
+it("#457 标准 7 底部入口（按 #648 U11 更新，真浏览器）：左栏移除 role=tablist/tab，所有项目行下方有一排四个底部入口（设备、工单、CI、语言切换），可见且未禁用", async () => {
   const checked: BoardLocale[] = [];
   for (const locale of ["zh-CN", "en"] as const) {
+    const labels = locale === "zh-CN" ? EXPECTED_ZH_ENTRIES : EXPECTED_EN_ENTRIES;
     await withRowsBoard({ locale, openByName: "alpha-lead" }, async ({ page }: RowsBoard) => {
-      await expect.poll(async () => summarizeTabs(await readSidebar(page), locale), {
-        message: `${locale}：左栏里一个 role=tablist，里面有「对话」「工单」「CI」三个 role=tab（默认第一个 aria-selected=true、其余 false，看得见、没禁用），在所有项目行上面`,
+      await expect.poll(async () => summarizeBottomEntries(await readSidebar(page)), {
+        message: `${locale}：左栏无 role=tablist/tab，底部一排四个入口排在所有项目行下方`,
         timeout: 5_000,
       }).toEqual({
-        tabLists: 1,
-        tabs: [
-          { text: "(对话的词)", selected: "true", shown: true, disabled: false },
-          { text: "(工单的词)", selected: "false", shown: true, disabled: false },
-          { text: "(CI的词)", selected: "false", shown: true, disabled: false },
+        tabLists: 0,
+        tabs: 0,
+        bottomBars: 1,
+        belowProjectRows: true,
+        entries: [
+          { text: labels[0], pressed: "false", shown: true, disabled: false },
+          { text: labels[1], pressed: "false", shown: true, disabled: false },
+          { text: labels[2], pressed: "false", shown: true, disabled: false },
+          { text: labels[3], pressed: null, shown: true, disabled: false },
         ],
-        onlyTheTabs: true,
-        aboveProjectRows: true,
       });
     });
     checked.push(locale);

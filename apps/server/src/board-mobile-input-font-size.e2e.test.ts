@@ -104,17 +104,20 @@ async function openRenameInput(page: Page, agentId: string): Promise<Locator> {
   return input;
 }
 
-async function clickVisibleSidebarTab(page: Page, name: string): Promise<void> {
-  const tabs = page.getByRole("tab", { name, exact: true });
-  await expect.poll(async () => {
-    const count = await tabs.count();
-    for (let i = 0; i < count; i += 1) if (await tabs.nth(i).isVisible()) return i;
-    return -1;
-  }, { message: `找到可见的「${name}」标签`, timeout: 5_000 }).toBeGreaterThanOrEqual(0);
-  const count = await tabs.count();
-  for (let i = 0; i < count; i += 1) {
-    if (await tabs.nth(i).isVisible()) { await tabs.nth(i).click(); return; }
+async function openMobileBottomEntry(page: Page, testId: "issues-open-button" | "ci-open-button"): Promise<void> {
+  await settleFrames(page);
+  const direct = page.getByTestId(testId).filter({ visible: true }).first();
+  const drawerTrigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
+  await page.locator(`[data-testid="${testId}"], [data-testid="mobile-drawer-trigger"]`).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 5_000 });
+  if ((await direct.count()) > 0) {
+    await direct.click();
+    return;
   }
+  await drawerTrigger.click({ timeout: 5_000 });
+  const inDrawer = page.getByTestId("mobile-drawer-content").getByTestId(testId).filter({ visible: true }).first();
+  await inDrawer.waitFor({ state: "visible", timeout: 5_000 });
+  await inDrawer.click();
+  await expect.poll(() => page.getByTestId("mobile-drawer-content").filter({ visible: true }).count(), { timeout: 5_000 }).toBe(0);
 }
 
 async function readComposerBoxState(page: Page): Promise<z.infer<typeof ComposerBoxStateSchema>> {
@@ -191,18 +194,17 @@ it("验收第 2 条（工单/CI 筛选框与手机起名框）：390×844 下项
   await withRenameBoard(renameRepoLayout, async ({ boot, open }) => {
     const page = await open(await boot());
     await page.setViewportSize(MOBILE_390);
-    await clickVisibleSidebarTab(page, "工单");
+    await openMobileBottomEntry(page, "issues-open-button");
     const issuesSelect = page.getByTestId("sidebar-issues-page").locator("select").first();
     await issuesSelect.waitFor({ state: "visible", timeout: 5_000 });
     expect.soft(await readLocatorFontSize(issuesSelect), "390px 工单页项目筛选 <select> ≥ 16px").toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
 
-    await clickVisibleSidebarTab(page, "CI");
+    await openMobileBottomEntry(page, "ci-open-button");
     const ciSelect = page.getByTestId("sidebar-ci-page").locator("select").first();
     await ciSelect.waitFor({ state: "visible", timeout: 5_000 });
     expect.soft(await readLocatorFontSize(ciSelect), "390px CI 页项目筛选 <select> ≥ 16px").toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
 
     await page.setViewportSize(DESKTOP);
-    await clickVisibleSidebarTab(page, "对话");
     await openRenameConversation(page, "m1:t1");
     expect.soft(await readLocatorFontSize(await openRenameInput(page, "m1:t1")), "桌面 1280×800 真实起名框跟随 AI 名为 15px（< 16px，照决定第 78 条）").toBe(15);
 

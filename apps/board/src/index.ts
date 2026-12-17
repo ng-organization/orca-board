@@ -63,6 +63,7 @@ export {
   LOCALE_STORAGE_KEY,
   detectInitialLocale,
   persistLocale,
+  readStoredLocale,
   toggleLocale,
 } from "./pairing/shell/locale.ts";
 export {
