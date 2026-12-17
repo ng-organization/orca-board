@@ -51,16 +51,12 @@
   min-width: 0;
 }
 
-.detail-header-right,
-.conversation-title-group {
+.detail-header-right {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
   flex-wrap: nowrap;
   min-width: 0;
-}
-
-.detail-header-right {
   flex-shrink: 0;
 }
 
@@ -82,16 +78,11 @@
   white-space: nowrap;
 }
 
-.conversation-provider-meta,
 .terminal-dimensions {
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.conversation-title-group .status-badge {
   flex-shrink: 0;
 }
 

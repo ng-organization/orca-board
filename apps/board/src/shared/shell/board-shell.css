@@ -69,16 +69,10 @@ body {
   white-space: nowrap;
 }
 
-.secondary-button:hover:not(:disabled):not(.secondary-button--active),
+.secondary-button:hover:not(:disabled),
 .detail-back-button:hover:not(:disabled) {
   background: var(--color-bg-raised-hover);
   border-color: var(--color-border-strong);
-}
-
-.secondary-button--active {
-  background: var(--color-bg-selected);
-  border-color: var(--color-accent);
-  color: var(--color-accent);
 }
 
 .primary-button {

@@ -167,6 +167,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.provider_agy": "agy",
   "board.provider_codex": "Codex",
   "board.provider_other": "Other",
+  "board.status_waiting": "Waiting",
   "board.status_waiting_approval": "Waiting · Approval",
   "board.status_waiting_answer": "Waiting · Answer",
   "board.status_waiting_login": "Waiting · Login",

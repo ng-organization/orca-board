@@ -143,7 +143,8 @@ it("renders collapsed thinking/tools, shows line diff, loads truncated output, p
     expect(screen.getByText("Earlier message loaded on scroll up")).toBeTruthy();
   });
 
-  await user.click(screen.getByTestId("sessions-toggle-button"));
+  await user.click(screen.getByTestId("conversation-menu-trigger"));
+  await user.click(await screen.findByTestId("conversation-menu-sessions"));
   await waitFor(() => {
     expect(screen.getByTestId("session-item-sess-old")).toBeTruthy();
   });

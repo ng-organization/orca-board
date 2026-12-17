@@ -262,16 +262,24 @@ async function readHeader(page: Page, name: string): Promise<Header> {
   })(${JSON.stringify(name)})`));
 }
 
+function headerVisibleStatusWord(ai: Ai, locale: Locale): string {
+  if (ai.computed.status === "waiting") {
+    return locale === "zh-CN" ? "等你" : "Waiting";
+  }
+  return ai.words[locale];
+}
+
 async function openConversation(page: Page, ai: Ai, locale: Locale): Promise<Header> {
   const column = page.locator("aside, [role=complementary]").filter({ visible: true }).first();
   await column.getByText(ai.name, { exact: true }).first().click();
-  const shown = (header: Header): boolean => header.found && (header.text.includes(ai.words[locale]) || header.text.includes(ai.before[locale]));
+  const visibleWord = headerVisibleStatusWord(ai, locale);
+  const shown = (header: Header): boolean => header.found && (header.text.includes(visibleWord) || header.text.includes(ai.before[locale]));
   await expect.poll(async () => shown(await readHeader(page, ai.name)), { message: `${locale}：${ai.name} 的对话页头出来了、写着状态`, timeout: 5_000 }).toBe(true);
   return readHeader(page, ai.name);
 }
 
-it("#458 标准 2 看板上·对话页头：六种状态的 AI 在中、英文下，对话页头显示新叫法，页头的文字、读屏文字、悬停提示里不再出现旧叫法", async () => {
-  const want = { 页头有新叫法: true, 旧叫法: [] };
+it("#458 标准 2 看板上·对话页头：六种状态的 AI 在中、英文下，对话页头显示新叫法（等你可见字折叠、读屏与悬停写全），页头的文字、读屏文字、悬停提示里不再出现旧叫法", async () => {
+  const want = { 页头有新叫法: true, 读屏与悬停有完整叫法: true, 旧叫法: [] };
   const got: Record<string, unknown> = {};
   const detail: Record<string, Header> = {};
   for (const locale of LOCALES) {
@@ -280,7 +288,8 @@ it("#458 标准 2 看板上·对话页头：六种状态的 AI 在中、英文�
       const header = await openConversation(page, ai, locale);
       detail[`${locale} ${ai.name}`] = header;
       got[`${locale} ${ai.name}`] = {
-        页头有新叫法: header.text.includes(ai.words[locale]),
+        页头有新叫法: header.text.includes(headerVisibleStatusWord(ai, locale)),
+        读屏与悬停有完整叫法: header.ariaLabels.some((s) => s.includes(ai.words[locale])) && header.titles.some((s) => s.includes(ai.words[locale])),
         旧叫法: [header.text, ...header.ariaLabels, ...header.titles].filter((text) => OLD_WORDS[locale].test(text)),
       };
     }

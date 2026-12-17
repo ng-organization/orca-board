@@ -156,6 +156,7 @@ export const zhCnBoard = {
   "board.provider_agy": "agy",
   "board.provider_codex": "Codex",
   "board.provider_other": "其他",
+  "board.status_waiting": "等你",
   "board.status_waiting_approval": "等你 · 要批准",
   "board.status_waiting_answer": "等你 · 要回答",
   "board.status_waiting_login": "等你 · 要登录",

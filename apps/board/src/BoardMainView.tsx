@@ -109,7 +109,9 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
         ownerSendClient={main.ownerSendClient} conversationStreamAdapter={main.conversationStreamAdapter}
         terminalScreenStreamAdapter={main.terminalScreenStreamAdapter}
         questionsController={main.questionsController} quotesController={main.quotesController}
-        referenceNowMs={main.referenceNowMs}
+        referenceNowMs={main.referenceNowMs} isDisconnected={main.isDisconnected}
+        {...(main.onTogglePin !== undefined ? { onTogglePin: main.onTogglePin } : {})}
+        {...(main.onRenameAgent !== undefined ? { onRenameAgent: main.onRenameAgent } : {})}
         agentId={selection.agentId} agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
         onBack={main.onClearSelection} onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
       />

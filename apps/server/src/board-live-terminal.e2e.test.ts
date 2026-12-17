@@ -75,7 +75,8 @@ it("第 1、7 条：AI 终端切到终端画面、对话读不到时的兜底画
     core.write(CLAUDE.address, "vt328-claude-ready\r\n");
     await expandCollapsedProjects(page);
     await page.getByTestId("sidebar-project-list").getByTestId(`agent-open-m1:${CLAUDE.address}`).click();
-    await page.getByTestId("toggle-terminal-screen-button").click();
+    await page.getByTestId("conversation-menu-trigger").click();
+    await page.getByTestId("conversation-menu-terminal").click();
     await waitScreenShows(page, "vt328-claude-ready", 5000);
     expect(await lineLatency(board, CLAUDE.address, "vt328-claude-live")).toBeLessThan(1000);
     expect(await oldScreenLeftovers(board)).toEqual([]);

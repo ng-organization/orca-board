@@ -209,13 +209,15 @@ it("第 2 条：390×844 打开普通终端和对话页终端画面，列数变�
     expect(await eventually(() => isDesktopSize(core, SHELL_SPEC.address), 2000)).toBe(true);
 
     core.write(CLAUDE_SPEC.address, "vt625-claude-ready\r\n");
-    await page.getByTestId("toggle-terminal-screen-button").click();
+    await page.getByTestId("conversation-menu-trigger").click();
+    await page.getByTestId("conversation-menu-terminal").click();
     await waitScreenShows(page, "vt625-claude-ready", 3000);
     expect(await eventually(() => isMobileCols(core.size(CLAUDE_SPEC.address).cols), 2000)).toBe(true);
     const agentOverflow = await readOverflow(page);
     expect(agentOverflow.doc).toBeLessThanOrEqual(agentOverflow.inner);
     expect(agentOverflow.body).toBeLessThanOrEqual(agentOverflow.inner);
-    await page.getByTestId("toggle-terminal-screen-button").click();
+    await page.getByTestId("conversation-menu-trigger").click();
+    await page.getByTestId("conversation-menu-terminal").click();
     expect(await eventually(() => isDesktopSize(core, CLAUDE_SPEC.address), 2000)).toBe(true);
   });
 });

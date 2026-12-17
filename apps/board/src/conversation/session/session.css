@@ -1,9 +1,15 @@
-/* Interrupt 2-step confirmation (floating popover over stop button) */
 .interrupt-control {
   position: relative;
   display: inline-flex;
   align-items: center;
   z-index: 10;
+}
+
+.interrupt-control > .danger-outline-button {
+  min-height: var(--size-icon-btn);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .stop-agent-button--hidden {
