@@ -78,8 +78,13 @@ async function backToNarrowList(page: Page): Promise<Locator> {
   const trigger = page.getByTestId("mobile-drawer-trigger");
   await trigger.waitFor({ state: "visible", timeout: 5_000 });
   await trigger.click();
-  const list = page.getByTestId("mobile-drawer-content").getByTestId("project-list");
+  const drawer = page.getByTestId("mobile-drawer-content");
+  const list = drawer.getByTestId("project-list");
   await list.waitFor({ state: "visible", timeout: 5_000 });
+  await expect.poll(async () => {
+    const box = await drawer.boundingBox();
+    return box !== null && Math.abs(box.x) <= TOLERANCE_PX;
+  }, { message: "抽屉滑入到位后再量坐标", timeout: 5_000 }).toBe(true);
   return list;
 }
 

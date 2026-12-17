@@ -174,6 +174,7 @@ function attachNetworkTimingListeners(page: Page, timer: StepTimer): void {
 }
 
 async function expandSidebarProjects(page: Page): Promise<void> {
+  await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
   const collapsed = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
   while ((await collapsed.count()) > 0) await collapsed.first().click();
 }
