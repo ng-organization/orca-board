@@ -11,7 +11,7 @@ import { deriveDefaultDeviceName, resolveSubmittedDeviceName } from "./pairing/e
 import { PairingPage } from "./pairing/exchange/PairingPage.tsx";
 import { useExchangePairingAction } from "./pairing/exchange/use-pairing-exchange.ts";
 import { detectInitialLocale, persistLocale, toggleLocale } from "./pairing/shell/locale.ts";
-import { isViewportLockedDetailOpen, useDetailVisualViewport } from "./pairing/shell/visual-viewport.ts";
+import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./pairing/shell/visual-viewport.ts";
 import {
   useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect,
 } from "./use-board-effects.ts";
@@ -246,7 +246,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   }, [isAuthenticated, props.locale, state.snapshot.waitingAgentCount]);
   const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
   const hasDetailOpen = isViewportLockedDetailOpen({ isAuthenticated, isWorkspaceReady: state.snapshot.hasSnapshot || state.versionMismatch, isWideViewport, hasSelection: state.selection !== null, isDevicesOpen: state.isDevicesOpen });
-  const shellRef = useDetailVisualViewport(hasDetailOpen);
+  const { shellRef, isKeyboardOpen } = useDetailShellViewport(hasDetailOpen);
   const isSidebarHeader =
     isWideViewport && isAuthenticated && state.snapshot.hasSnapshot
     && (state.snapshot.projects.length > 0 || state.selection !== null || state.isDevicesOpen);
@@ -269,7 +269,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     />
   );
   return (
-    <div ref={shellRef} className={`board-shell${hasDetailOpen ? " board-shell--detail-open" : ""}${state.isDisconnected ? " board-shell--offline" : ""}`}>
+    <div ref={shellRef} className={formatBoardShellClassName({ detailOpen: hasDetailOpen, keyboardOpen: isKeyboardOpen, offline: state.isDisconnected })}>
       {!isSidebarHeader ? headerNode : null}
       {!isSidebarHeader ? alertsNode : null}
       <main className="board-main">
