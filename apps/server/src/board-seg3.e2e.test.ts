@@ -1,7 +1,7 @@
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
@@ -58,12 +58,15 @@ async function readNonAsciiSymbolAlignment(page: Page): Promise<z.infer<typeof S
 }
 
 async function verifyPlainTerminalFlow(page: Page): Promise<void> {
-  const overview = page.getByTestId("project-list");
-  const toggle = overview.locator('[data-testid^="plain-terminals-toggle-"]').first();
+  const sidebar = page.getByTestId("sidebar-project-list");
+  await sidebar.locator('[data-testid^="project-row-"]').first().waitFor({ state: "visible" });
+  const collapsed = sidebar.locator('[data-testid^="project-row-"] [aria-expanded="false"]');
+  while ((await collapsed.count()) > 0) await collapsed.first().click();
+  const toggle = sidebar.locator('[data-testid^="plain-terminals-toggle-"]').first();
   await toggle.waitFor({ state: "visible" });
   expect(await toggle.getAttribute("aria-expanded")).toBe("false");
   await toggle.click();
-  await overview.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
+  await sidebar.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
   await page.getByTestId("terminal-live-screen").filter({ hasText: "PLAIN_TERMINAL_SCREEN_OK" }).waitFor({ state: "visible" });
   const text = (await page.getByTestId("terminal-live-screen").innerText()).replaceAll("\u00a0", " ");
   expect(text).toContain("PLAIN_TERMINAL_SCREEN_OK");
@@ -73,7 +76,6 @@ async function verifyPlainTerminalFlow(page: Page): Promise<void> {
   expect(align.symPipeRight).toBeGreaterThan(0);
   expect(Math.abs(align.symPipeRight - align.ascPipeRight)).toBeLessThan(0.5);
   expect(align.symOverflow).toBe("visible");
-  await page.getByTestId("detail-back-button").click();
 }
 
 const ScrollMetricsSchema = z.object({
@@ -109,7 +111,7 @@ async function verifySseReconnectAndChatBlocks(page: Page, convFile: string): Pr
     await route.continue();
   });
 
-  await page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
+  await page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
   await page.getByText("Ready for review").waitFor({ state: "visible" });
   await page.getByText("RECONNECT_MISSED_MSG").waitFor({ state: "visible" });
 
@@ -213,42 +215,46 @@ async function verifySendImageRetryDeliveryAndInterrupt(page: Page): Promise<voi
   await page.getByTestId("stop-outcome").waitFor({ state: "visible" });
 }
 
+async function openSeg3MobileDrawer(page: Page): Promise<Locator> {
+  const trigger = page.getByTestId("mobile-drawer-trigger");
+  await trigger.waitFor({ state: "visible" });
+  await trigger.click();
+  const drawer = page.getByTestId("mobile-drawer-content");
+  await drawer.getByTestId("project-list").waitFor({ state: "visible" });
+  return drawer;
+}
+
 async function verifyLocksAndMobileFlows(page: Page): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.getByTestId("file-diff-view").isVisible()).toBe(true);
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
-
   await page.getByTestId("composer-textarea").fill("Mobile follow-up");
   await page.getByTestId("composer-send-button").click();
   await page.getByText("Mobile follow-up").waitFor({ state: "visible" });
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
-  await page.getByTestId("detail-back-button").click();
-  await page.getByTestId("project-list").waitFor({ state: "visible" });
+  let drawer = await openSeg3MobileDrawer(page);
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
-
-  const mobileToggle = page.locator('[data-testid^="plain-terminals-toggle-"]').first();
-  if ((await mobileToggle.getAttribute("aria-expanded")) === "false") {
-    await mobileToggle.click();
-  }
-  await page.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
+  const mobileToggle = drawer.locator('[data-testid^="plain-terminals-toggle-"]').first();
+  if ((await mobileToggle.getAttribute("aria-expanded")) === "false") await mobileToggle.click();
+  await drawer.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
   await page.getByTestId("terminal-live-screen").filter({ hasText: "PLAIN_TERMINAL_SCREEN_OK" }).waitFor({ state: "visible" });
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
-  await page.getByTestId("detail-back-button").click();
 
-  await page.getByTestId("agent-open-m1:t2").click();
+  drawer = await openSeg3MobileDrawer(page);
+  await drawer.getByTestId("agent-open-m1:t2").click();
   await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
   expect(await page.getByTestId("composer-lock-banner").textContent()).toContain("等你批准");
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
-  await page.getByTestId("detail-back-button").click();
 
-  await page.getByTestId("agent-open-m1:t3").click();
+  drawer = await openSeg3MobileDrawer(page);
+  await drawer.getByTestId("agent-open-m1:t3").click();
   await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
   expect(await page.getByTestId("composer-lock-banner").textContent()).toContain("未知");
-  await page.getByTestId("detail-back-button").click();
 
-  await page.getByTestId("locale-toggle").click();
-  await page.getByText("Waiting · Approval").waitFor({ state: "visible" });
+  drawer = await openSeg3MobileDrawer(page);
+  await drawer.getByTestId("locale-toggle").click();
+  await drawer.getByText("Waiting · Approval").waitFor({ state: "visible" });
 }
 
 afterEach(() => {
@@ -289,18 +295,11 @@ it("verifies Segment 3 chat, SSE reconnect, upload retry, diff, scroll anchoring
     const executablePath = resolveBoardBrowserExecutable({
       bundledExecutablePath: chromium.executablePath(),
     });
-    browser = await chromium.launch({
-      executablePath,
-      headless: true,
-      args: [...CHROMIUM_LAUNCH_ARGS],
-    });
-    const context = await browser.newContext({
-      viewport: { width: 1280, height: 800 },
-      locale: "zh-CN",
-    });
+    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    await page.getByTestId("project-list").waitFor({ state: "visible" });
+    await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
     expect(page.url()).toBe(`${server.baseUrl}/`);
 
     await verifyPlainTerminalFlow(page);

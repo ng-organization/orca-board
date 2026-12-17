@@ -80,7 +80,7 @@ async function pairSecondBrowserByDecodedHash(env: PairingBoardEnv, decodedUrl: 
   try {
     await second.page.goto(`${env.origin}/${parsed.hash}`);
     await waitForSignedIn(second.page);
-    await second.page.getByTestId("project-list").getByText("claude-live").waitFor({ state: "visible" });
+    await second.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
     expect(new URL(second.page.url()).hash, "新设备换完凭证后地址栏去掉 #code=").toBe("");
   } finally {
     await second.close();
@@ -97,7 +97,7 @@ async function pairSecondBrowserByShortCode(env: PairingBoardEnv, formattedShort
     await input.fill(formattedShortCode);
     await second.page.getByRole("button", { name: SUBMIT_BUTTON_NAME }).click();
     await waitForSignedIn(second.page);
-    await second.page.getByTestId("project-list").getByText("claude-live").waitFor({ state: "visible" });
+    await second.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
   } finally {
     await second.close();
   }

@@ -75,8 +75,10 @@ async function layoutProblems(list: Locator, rowOf: (name: string) => Locator, a
 
 async function backToNarrowList(page: Page): Promise<Locator> {
   await page.setViewportSize(NARROW_VIEWPORT);
-  await page.getByTestId("detail-back-button").click();
-  const list = page.getByTestId("project-list");
+  const trigger = page.getByTestId("mobile-drawer-trigger");
+  await trigger.waitFor({ state: "visible", timeout: 5_000 });
+  await trigger.click();
+  const list = page.getByTestId("mobile-drawer-content").getByTestId("project-list");
   await list.waitFor({ state: "visible", timeout: 5_000 });
   return list;
 }

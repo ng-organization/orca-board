@@ -175,7 +175,7 @@ const TokenSchema = z.object({ token: z.string() });
 
 /** 等到 AI 列表出来（已配对、能进看板）。 */
 export async function waitForSignedIn(page: Page): Promise<void> {
-  await page.getByTestId("project-list").waitFor({ state: "visible", timeout: SIGNED_IN_TIMEOUT_MS });
+  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: SIGNED_IN_TIMEOUT_MS });
 }
 
 async function openPwaPage(browser: Browser, origin: string, options: PwaPageOptions): Promise<PwaPage> {

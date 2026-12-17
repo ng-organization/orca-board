@@ -87,7 +87,7 @@ function readTabStrip(sidebar: Element): TabStrip {
 async function openConversationAndReadTabs(locale: Locale): Promise<TabStrip> {
   const user = userEvent.setup();
   renderWideBoard(locale);
-  const list = await screen.findByTestId("project-list");
+  const list = await screen.findByTestId("sidebar-project-list");
   await user.click(await within(list).findByTestId(`agent-open-${OPEN_AGENT}`));
   const sidebar = await waitFor(() => {
     const found = document.querySelector("aside.board-sidebar");

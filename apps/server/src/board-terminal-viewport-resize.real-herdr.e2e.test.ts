@@ -206,7 +206,13 @@ async function verifyMobileResizeOnRealCore(
       throw new Error(`Horizontal overflow at 390x844: doc=${String(overflow.doc)} body=${String(overflow.body)} inner=${String(overflow.inner)}`);
     }
 
-    await page.getByTestId("detail-back-button").click();
+    const trigger = page.getByTestId("mobile-drawer-trigger");
+    await trigger.waitFor({ state: "visible" });
+    await trigger.click();
+    const drawer = page.getByTestId("mobile-drawer-content");
+    await drawer.waitFor({ state: "visible" });
+    await drawer.getByTestId("devices-open-button").click();
+    await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
     const restored = await eventually(
       () => viewer.latestSize?.cols === DESKTOP_SIZE.cols && viewer.latestSize.rows === DESKTOP_SIZE.rows,
       2500,

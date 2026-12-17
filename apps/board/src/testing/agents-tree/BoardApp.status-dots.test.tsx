@@ -114,9 +114,9 @@ it("marks a new_reply sidebar row as seen via dot click without opening it and k
   setupDotsBoard(fakeState);
 
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t2")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2")).toBeTruthy();
   });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t2"));
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2"));
   await waitFor(() => {
     expect(screen.getByTestId("board-workspace")).toBeTruthy();
     expect(screen.getByTestId("conversation-view")).toBeTruthy();

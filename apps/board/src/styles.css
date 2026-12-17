@@ -20,4 +20,5 @@
 @import "./conversation/picker/composer-picker.css";
 @import "./shared/shell/narrow-tablet.css";
 @import "./questions/questions.css";
+@import "./agents/shell/shell-drawer.css";
 @import "./shared/shell/narrow-mobile.css";

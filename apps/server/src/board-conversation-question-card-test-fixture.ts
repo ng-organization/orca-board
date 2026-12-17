@@ -200,7 +200,7 @@ export async function reloadWithQuestionList(page: Page, answer: "fail_500" | "n
     }
   });
   await page.reload();
-  await page.getByTestId("project-list").first().waitFor({ state: "visible" });
+  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
 }
 
 /** The conversation page's question-list error notice (`questions-error-banner`). */

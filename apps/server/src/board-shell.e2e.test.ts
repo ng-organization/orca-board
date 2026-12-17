@@ -10,7 +10,8 @@ import {
   type Viewport,
 } from "./board-shell-test-fixture.ts";
 
-// #398 验收第 1、2 条：宽屏常驻左栏、外壳铺满。真浏览器里量位置和宽度，不认类名和组件结构。
+// #398 验收第 1、2 条（适配 #641 U4 桌面外壳）：宽屏左栏常开（300–360px）列出所有项目与 AI，
+// 未选对话时右侧主舞台铺满并居中展示空提示，选中后右侧主舞台铺满且对话内容宽不超过 760px。
 const TERMINALS: readonly ShellTerminal[] = [
   { address: "t1", name: "alpha-waiting", project: "alpha-repo", status: "blocked" },
   { address: "t2", name: "alpha-working", project: "alpha-repo", status: "working" },
@@ -28,17 +29,33 @@ async function leftColumnProblems(page: Page, when: string): Promise<string[]> {
   return [];
 }
 
-async function overviewProblems(page: Page, size: string): Promise<string[]> {
+async function expandAllSidebarProjects(page: Page): Promise<void> {
+  const collapsed = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
+  while ((await collapsed.count()) > 0) {
+    await collapsed.first().click();
+  }
+}
+
+async function unselectedDesktopProblems(page: Page, size: string): Promise<string[]> {
   const problems: string[] = [];
+  await expandAllSidebarProjects(page);
+  const sidebar = page.getByTestId("sidebar-project-list");
   for (const name of [...PROJECTS, ...TERMINALS.map((t) => t.name)]) {
-    const shown = await inMainArea(page, page.getByText(name, { exact: true }));
-    if (shown.length === 0) problems.push(`${size} 没选终端：主区总览里看不到 ${name}`);
+    if (!(await sidebar.getByText(name, { exact: true }).first().isVisible())) {
+      problems.push(`${size} 没选终端：左栏列表里看不到 ${name}`);
+    }
+  }
+  if ((await inMainArea(page, page.getByTestId("desktop-empty-selection"))).length === 0) {
+    problems.push(`${size} 没选终端：右侧主区未显示空提示`);
+  }
+  if ((await inMainArea(page, page.getByTestId("project-list"))).length > 0) {
+    problems.push(`${size} 没选终端：右侧主区仍重复渲染项目列表`);
   }
   return problems;
 }
 
-async function openFromMainArea(page: Page, name: string): Promise<void> {
-  await (await firstInMainArea(page, page.getByText(name, { exact: true }))).click();
+async function openFromSidebar(page: Page, name: string): Promise<void> {
+  await page.getByTestId("sidebar-project-list").getByText(name, { exact: true }).first().click();
   await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 5_000 });
 }
 
@@ -54,13 +71,13 @@ async function detailProblems(page: Page, size: string): Promise<string[]> {
 
 const SIZES: readonly Viewport[] = [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }];
 
-it("#398 验收 1 常驻左栏：1280×800 和 1920×1080 没选终端时左栏在且宽 300–360px、主区总览列出每个项目和 AI；点一个 AI 后左栏还在、主区是它的详情", async () => {
+it("#398 验收 1 常驻左栏：1280×800 和 1920×1080 没选终端时左栏宽 300–360px 列出每个项目和 AI、主区显示空提示；点 AI 后左栏还在、主区是详情", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard }) => {
     for (const viewport of SIZES) {
       const size = `${String(viewport.width)}×${String(viewport.height)}`;
       const page = await openBoard({ viewport, locale: "zh-CN" });
-      const problems = [...(await leftColumnProblems(page, `${size} 没选终端`)), ...(await overviewProblems(page, size))];
-      await openFromMainArea(page, OPENED);
+      const problems = [...(await leftColumnProblems(page, `${size} 没选终端`)), ...(await unselectedDesktopProblems(page, size))];
+      await openFromSidebar(page, OPENED);
       problems.push(...(await leftColumnProblems(page, `${size} 点 AI 后`)), ...(await detailProblems(page, size)));
       expect(problems, `${size}：宽屏常驻左栏`).toEqual([]);
       await page.context().close();
@@ -68,17 +85,18 @@ it("#398 验收 1 常驻左栏：1280×800 和 1920×1080 没选终端时左栏�
   });
 });
 
-it("#398 验收 2 铺满：1920×1080 时主区右沿离窗口右沿不超过 24px（总览和详情都量）", async () => {
+it("#398 验收 2 铺满与居中限宽：1920×1080 时右侧主舞台铺满至窗口右沿（差 ≤ 24px），选中对话内容宽不超过 760px", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard }) => {
     const viewport = { width: 1920, height: 1080 };
     const page = await openBoard({ viewport, locale: "zh-CN" });
-    const overview = await boxOf(await firstInMainArea(page, page.getByTestId("project-list")));
-    expect(viewport.width - overview.right, "总览：主区右沿离窗口右沿不超过 24px").toBeLessThanOrEqual(24);
-    expect(overview.right, "总览：主区不伸出窗口").toBeLessThanOrEqual(viewport.width + 0.5);
+    const stageBefore = await boxOf(await firstInMainArea(page, page.locator(".board-detail-stage")));
+    expect(viewport.width - stageBefore.right, "未选对话：主舞台右沿离窗口右沿不超过 24px").toBeLessThanOrEqual(24);
+    expect(stageBefore.right, "未选对话：主舞台不伸出窗口").toBeLessThanOrEqual(viewport.width + 0.5);
 
-    await openFromMainArea(page, OPENED);
+    await openFromSidebar(page, OPENED);
+    const stageAfter = await boxOf(await firstInMainArea(page, page.locator(".board-detail-stage")));
     const detail = await boxOf(page.getByTestId("conversation-view"));
-    expect(viewport.width - detail.right, "详情：主区右沿离窗口右沿不超过 24px").toBeLessThanOrEqual(24);
-    expect(detail.right, "详情：主区不伸出窗口").toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(viewport.width - stageAfter.right, "详情：主舞台右沿离窗口右沿不超过 24px").toBeLessThanOrEqual(24);
+    expect(detail.width, "详情：对话阅读区宽度不超过 760px").toBeLessThanOrEqual(761);
   });
 });

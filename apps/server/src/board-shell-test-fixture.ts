@@ -137,7 +137,11 @@ async function openShellPage(browser: Browser, server: RunningServer, proxy: Sse
     await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
   }
   if (options.signIn !== false && options.waitForList !== false) {
-    await page.locator('[data-testid="project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+    await page
+      .locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]')
+      .filter({ visible: true })
+      .first()
+      .waitFor({ state: "visible", timeout: 8_000 });
   }
   await page.mouse.move(options.viewport.width - 1, options.viewport.height - 1);
   return page;

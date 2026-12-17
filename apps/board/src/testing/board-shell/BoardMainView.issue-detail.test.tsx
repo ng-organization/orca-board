@@ -208,8 +208,8 @@ function setupBoardHarness(options: HarnessOptions) {
 
 it("clears selectedIssue when switching project filter to another project, including while issues.get is in flight", async () => {
   const { user } = setupBoardHarness({ viewportWidth: 1280 });
-  const overview = await screen.findByTestId("project-list");
-  await user.click(await within(overview).findByTestId("agent-open-m1:t1"));
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  await user.click(await within(sidebar).findByTestId("agent-open-m1:t1"));
 
   await user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
   await user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
@@ -233,8 +233,8 @@ it("clears selectedIssue when switching project filter to another project, inclu
 
 it("clears in-flight selectedIssue on project filter switch and clears open selectedIssue when its remote_repo disappears", async () => {
   const { user, flushDelayedAlphaDetail } = setupBoardHarness({ viewportWidth: 1280, delayAlphaDetail: true });
-  const overview = await screen.findByTestId("project-list");
-  await user.click(await within(overview).findByTestId("agent-open-m1:t1"));
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  await user.click(await within(sidebar).findByTestId("agent-open-m1:t1"));
 
   await user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
   await user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
@@ -247,8 +247,8 @@ it("clears in-flight selectedIssue on project filter switch and clears open sele
   cleanup();
 
   const second = setupBoardHarness({ viewportWidth: 1280 });
-  const overview2 = await screen.findByTestId("project-list");
-  await second.user.click(await within(overview2).findByTestId("agent-open-m1:t1"));
+  const sidebar2 = await screen.findByTestId("sidebar-project-list");
+  await second.user.click(await within(sidebar2).findByTestId("agent-open-m1:t1"));
   await second.user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
   await second.user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   await screen.findByText("alpha detail body 111");
@@ -266,8 +266,8 @@ it("clears in-flight selectedIssue on project filter switch and clears open sele
 
 it("returns to the visible Issues list instead of jumping into a prior AI conversation when closing detail on < 1024px", async () => {
   const { user } = setupBoardHarness({ viewportWidth: 1280 });
-  const overview = await screen.findByTestId("project-list");
-  await user.click(await within(overview).findByTestId("agent-open-m1:t1"));
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  await user.click(await within(sidebar).findByTestId("agent-open-m1:t1"));
   await screen.findByTestId("conversation-view");
 
   await user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
@@ -291,8 +291,8 @@ it("returns to the visible Issues list instead of jumping into a prior AI conver
   cleanup();
 
   const escHarness = setupBoardHarness({ viewportWidth: 1280 });
-  const overview2 = await screen.findByTestId("project-list");
-  await escHarness.user.click(await within(overview2).findByTestId("agent-open-m1:t1"));
+  const sidebar2 = await screen.findByTestId("sidebar-project-list");
+  await escHarness.user.click(await within(sidebar2).findByTestId("agent-open-m1:t1"));
   await screen.findByTestId("conversation-view");
   await escHarness.user.click(screen.getByRole("tab", { name: enMessages["board.sidebar_tab_issues"] }));
   await escHarness.user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));

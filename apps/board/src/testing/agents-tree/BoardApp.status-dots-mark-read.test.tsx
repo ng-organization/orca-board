@@ -95,8 +95,16 @@ function jsonOk(agentId: string): Response {
   });
 }
 
+function setViewportWidth(width: number): void {
+  const api: unknown = Reflect.get(window, "happyDOM");
+  const setViewport: unknown = typeof api === "object" && api !== null ? Reflect.get(api, "setViewport") : undefined;
+  if (typeof setViewport !== "function") throw new Error("happy-dom viewport API missing");
+  Reflect.apply(setViewport, api, [{ width, height: 800 }]);
+}
+
 afterEach(() => {
   cleanup();
+  setViewportWidth(1024);
 });
 
 it("clears in-flight markingIds and reports errors for every concurrent markRead call", async () => {
@@ -105,8 +113,8 @@ it("clears in-flight markingIds and reports errors for every concurrent markRead
   const readCalls: string[] = [];
   setupDeferredReadBoard(pendingReads, readCalls);
 
-  await waitFor(() => { expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t3")).toBeTruthy(); });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t3"));
+  await waitFor(() => { expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t3")).toBeTruthy(); });
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t3"));
   await waitFor(() => { expect(screen.getByTestId("conversation-view")).toBeTruthy(); });
 
   const dot1 = screen.getByTestId("agent-row-m1:t1").querySelector('button[data-status-dot="unseen"]');
@@ -130,8 +138,8 @@ it("opens sidebar row when clicking non-unseen dot or unseen row padding outside
   const readCalls: string[] = [];
   setupDeferredReadBoard(pendingReads, readCalls);
 
-  await waitFor(() => { expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t3")).toBeTruthy(); });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t3"));
+  await waitFor(() => { expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t3")).toBeTruthy(); });
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t3"));
   await waitFor(() => { expect(screen.getByTestId("conversation-view")).toBeTruthy(); });
 
   const workingDot = screen.getByTestId("agent-row-m1:t4").querySelector('[data-status-dot="working"]');
@@ -153,6 +161,7 @@ it("opens sidebar row when clicking non-unseen dot or unseen row padding outside
 });
 
 it("does not mark read or set aria-keyshortcuts when pressing Space on a new_reply row in overview", async () => {
+  setViewportWidth(390);
   const user = userEvent.setup();
   const fakeState: FakeSeg3State = { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 };
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());

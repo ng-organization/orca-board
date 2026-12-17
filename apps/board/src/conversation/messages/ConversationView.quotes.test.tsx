@@ -166,7 +166,7 @@ function setupBoard(questions: PendingQuestion[] = []): FakeServer {
 type User = ReturnType<typeof userEvent.setup>;
 
 async function openAgent(user: User, agentId: "m1:t1" | "m1:t2"): Promise<void> {
-  const list = screen.queryByTestId("sidebar-project-list") ?? (await screen.findByTestId("project-list"));
+  const list = await screen.findByTestId("sidebar-project-list");
   await user.click(within(list).getByTestId(`agent-open-${agentId}`));
   const [blockId, replyText] = agentId === "m1:t1" ? ["a-r1", A1_FIRST] : ["b-r1", B1_TEXT];
   await waitFor(() => { expect(screen.getByTestId(`block-assistant-${blockId}`).textContent).toContain(replyText); });

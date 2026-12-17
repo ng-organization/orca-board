@@ -87,9 +87,9 @@ it("blocks sending when an image upload failed and lets the owner retry uploadin
   setupBoardForFixes(fakeState);
 
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -135,9 +135,9 @@ it("keeps batch validation error visible when a later valid image is selected in
   setupBoardForFixes(fakeState);
 
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -169,9 +169,9 @@ it("allows retrying image-only upload on 503 TERMINAL_NOT_READY via banner retry
   setupBoardForFixes(fakeState);
 
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -208,9 +208,9 @@ it("renders live ANSI color and CR progress output in TerminalScreenView", async
   const { screenStream } = setupBoardForFixes(fakeState);
 
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy();
   });
-  const overview = screen.getByTestId("project-list");
+  const overview = screen.getByTestId("sidebar-project-list");
   await user.click(within(overview).getByTestId("plain-terminals-toggle-repo:1111111111111111"));
   await user.click(within(overview).getByRole("button", { name: "查看终端 dev-shell 的画面" }));
 
@@ -224,4 +224,38 @@ it("renders live ANSI color and CR progress output in TerminalScreenView", async
     expect(rendered).toContain("Progress 100%");
     expect(rendered).not.toContain("Progress 10%");
   });
+});
+
+function setComposerViewportWidth(width: number): void {
+  const api: unknown = Reflect.get(window, "happyDOM");
+  const setViewport: unknown = typeof api === "object" && api !== null ? Reflect.get(api, "setViewport") : undefined;
+  if (typeof setViewport !== "function") throw new Error("happy-dom viewport API missing");
+  Reflect.apply(setViewport, api, [{ width, height: 800 }]);
+}
+
+it("preserves ConversationView instance and composer draft text without unmounting across the 1024px breakpoint", async () => {
+  setComposerViewportWidth(1440);
+  const user = userEvent.setup();
+  try {
+    setupBoardForFixes({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
+    const sidebar = await screen.findByTestId("sidebar-project-list");
+    await user.click(await within(sidebar).findByTestId("agent-open-m1:t1"));
+    await waitFor(() => { expect(screen.getByText("All done!")).toBeTruthy(); });
+
+    const initialTextarea = screen.getByTestId("composer-textarea");
+    await user.type(initialTextarea, "跨断点保留草稿");
+    expect(Reflect.get(initialTextarea, "value")).toBe("跨断点保留草稿");
+    expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
+
+    for (const width of [900, 390, 1440]) {
+      setComposerViewportWidth(width);
+      await waitFor(() => {
+        expect(screen.queryByTestId("mobile-drawer-trigger") !== null).toBe(width < 1024);
+      });
+      expect(screen.getByTestId("composer-textarea")).toBe(initialTextarea);
+      expect(Reflect.get(screen.getByTestId("composer-textarea"), "value")).toBe("跨断点保留草稿");
+    }
+  } finally {
+    setComposerViewportWidth(1024);
+  }
 });

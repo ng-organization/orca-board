@@ -16,7 +16,6 @@ import {
   formatTerminalLabelSummary,
   resolveTreeRowLabels,
 } from "../../terminals/tree/TerminalTreeParts.tsx";
-import type { BoardConnectionState } from "./board-store.ts";
 
 /** The parts any place that shows a conversation's name needs; the dictionary joins them. */
 export interface AgentNameParts {
@@ -105,22 +104,7 @@ export function formatAgentStatusLabel(
   return formatNonWaitingAgentStatusLabel(locale, agent.status);
 }
 
-export function formatConnectionLabel(
-  locale: Locale,
-  state: BoardConnectionState,
-): LocalizedText {
-  switch (state) {
-    case "connected":
-      return t(locale, "board.connection_connected");
-    case "reconnecting":
-      return t(locale, "board.connection_reconnecting");
-    case "offline":
-      return t(locale, "board.connection_offline");
-    case "idle":
-    case "connecting":
-      return t(locale, "board.connection_connecting");
-  }
-}
+
 
 export function formatDeliveryStateLabel(
   locale: Locale,

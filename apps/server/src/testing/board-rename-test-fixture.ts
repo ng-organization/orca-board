@@ -129,8 +129,7 @@ export async function readShown(page: Page, agentId: string): Promise<Shown> {
     }
     const view = document.querySelector('[data-testid="conversation-view"]');
     const stop = view === null ? null : view.querySelector('[data-testid="stop-agent-button"]');
-    let head = stop;
-    while (head !== null && head.querySelector('[data-testid="detail-back-button"]') === null) head = head.parentElement;
+    const head = stop?.closest("header") ?? view?.querySelector("header") ?? null;
     const ariaLabels = [...document.querySelectorAll("[aria-label]")].map((el) => el.getAttribute("aria-label") ?? "");
     const notices = [...document.querySelectorAll('[role="alert"], [role="status"]')].filter(seen).map((el) => norm(el.textContent ?? "")).filter((t) => t !== "");
     return { row: rowText, head: head === null ? null : norm(head.innerText), ariaLabels, notices };

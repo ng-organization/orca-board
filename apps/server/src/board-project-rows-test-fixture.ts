@@ -209,7 +209,18 @@ async function projectIds(server: RunningServer): Promise<(project: RowsProject)
   };
 }
 
-/** Opens the board at 1280x800, clicks `openByName` in the full-page project list and hands the board over. */
+async function clickOpenByNameInSidebar(page: Page, openByName: string): Promise<void> {
+  const sidebarList = page.getByTestId("sidebar-project-list");
+  await sidebarList.locator('[data-testid^="project-row-"]').first().waitFor({ state: "visible", timeout: 8_000 });
+  const target = sidebarList.getByText(openByName, { exact: true }).first();
+  const collapsed = sidebarList.locator('[data-testid^="project-row-"] [aria-expanded="false"]');
+  while (!(await target.isVisible()) && (await collapsed.count()) > 0) {
+    await collapsed.first().click();
+  }
+  await target.click({ timeout: 8_000 });
+}
+
+/** Opens the board at 1280x800, clicks `openByName` in the sidebar project list and hands the board over. */
 export async function withRowsBoard(options: RowsBoardOptions, run: (board: RowsBoard) => Promise<void>): Promise<void> {
   const rootDir = await mkdtemp(join(tmpdir(), "orca-board-rows-457-"));
   const cleanups: (() => Promise<void>)[] = [() => rm(rootDir, { recursive: true, force: true })];
@@ -226,7 +237,7 @@ export async function withRowsBoard(options: RowsBoardOptions, run: (board: Rows
     cleanups.unshift(() => browser.close());
     const page = await browser.newPage({ locale: options.locale ?? "zh-CN", viewport: WIDE });
     await page.goto(new URL(`/#code=${encodeURIComponent(code)}`, server.baseUrl).href);
-    await page.getByTestId("project-list").getByText(options.openByName, { exact: true }).first().click({ timeout: 8_000 });
+    await clickOpenByNameInSidebar(page, options.openByName);
     await page.locator("aside.board-sidebar").waitFor({ state: "visible", timeout: 8_000 });
     await run({
       page,

@@ -93,7 +93,7 @@ export async function withLiveBoard(locale: BoardLocale, run: (board: LiveBoard)
     browser = await chromium.launch({ executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const { page, requests, pageErrors } = await openPage(browser, locale);
     await page.goto(`http://127.0.0.1:${String(net.port)}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-    await page.getByTestId("project-list").waitFor({ state: "visible" });
+    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
     const restartBackend = async (whileDown: () => void): Promise<void> => {
       await server.stop();
       whileDown();

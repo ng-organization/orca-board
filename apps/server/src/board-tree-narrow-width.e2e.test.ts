@@ -288,8 +288,8 @@ it("#352 300px/360px 中英文左栏按让位顺序显示状态、名字、标�
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
       const page = await context.newPage();
       await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-      await page.getByTestId("project-list").waitFor({ state: "visible" });
-      await page.getByText("lead-claude", { exact: true }).first().click();
+      await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
+      await page.getByTestId("sidebar-project-list").getByText("lead-claude", { exact: true }).first().click();
       await page.locator("aside.board-sidebar").waitFor({ state: "visible" });
       await verifyLocaleLayout(page, locale);
       verifiedLocales.push(locale);

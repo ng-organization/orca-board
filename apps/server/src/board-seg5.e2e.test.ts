@@ -120,15 +120,20 @@ async function verifyWithdrawnQuestionOnSubmit(
   await card.waitFor({ state: "detached" });
 }
 
+async function pickSeg5AgentInMobileDrawer(page: Page, agentId: string): Promise<void> {
+  const trigger = page.getByTestId("mobile-drawer-trigger");
+  await trigger.waitFor({ state: "visible" });
+  await trigger.click();
+  const drawer = page.getByTestId("mobile-drawer-content");
+  await drawer.waitFor({ state: "visible" });
+  await drawer.getByTestId(`agent-open-${agentId}`).click();
+}
+
 async function verifyMobileAskUserAndReadOnlyInConversations(
-  page: Page,
-  server: RunningServer,
-  hookToken: string,
-  askId: string,
+  page: Page, server: RunningServer, hookToken: string, askId: string,
 ): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
-
   const askWait = waitSeg5QuestionOnce(server, hookToken, askId);
   const submitBtn = page.getByTestId(`question-submit-ask-${askId}`);
   expect(await submitBtn.isDisabled()).toBe(true);
@@ -137,29 +142,24 @@ async function verifyMobileAskUserAndReadOnlyInConversations(
   await page.getByTestId(`ask-freetext-${askId}-1`).fill("PRIVATE_DRAFT_TOKEN_90");
   expect(await submitBtn.isDisabled()).toBe(false);
   await submitBtn.click();
-
-  const askResult = await askWait;
-  expect(askResult.status).toBe("answered");
+  expect((await askWait).status).toBe("answered");
   await page.getByTestId(`question-card-${askId}`).waitFor({ state: "detached" });
 
-  await page.getByTestId("detail-back-button").filter({ visible: true }).first().click();
-  await page.getByTestId("agent-open-m1:t2").filter({ visible: true }).first().click();
+  await pickSeg5AgentInMobileDrawer(page, "m1:t2");
   const obsCard = page.getByTestId("question-card-q:obs_m1_t2");
   await obsCard.waitFor({ state: "visible" });
   expect(await obsCard.getByTestId("question-fallback-screen").textContent()).toBe("MANUAL_AGY_PROMPT\nAllow?");
   expect(await obsCard.getByText("回终端答").count()).toBe(1);
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
-  await page.getByTestId("detail-back-button").filter({ visible: true }).first().click();
-  await page.getByTestId("agent-open-m1:t3").filter({ visible: true }).first().click();
+  await pickSeg5AgentInMobileDrawer(page, "m1:t3");
   const loginCard = page.getByTestId("question-card-q:login_m1_t3");
   await loginCard.waitFor({ state: "visible" });
   expect(await loginCard.getByText("去电脑登录").count()).toBe(1);
   expect(await loginCard.getByTestId("question-fallback-screen").count()).toBe(0);
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
-  await page.getByTestId("detail-back-button").filter({ visible: true }).first().click();
-  await page.getByTestId("agent-open-m1:t1").filter({ visible: true }).first().click();
+  await pickSeg5AgentInMobileDrawer(page, "m1:t1");
   await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
   expect(await page.getByTestId("composer-go-questions-button").count()).toBe(0);
 }
@@ -178,7 +178,7 @@ async function verifyReconnectSyncAndPrivacy(
   await page.getByTestId(`question-card-${beforeId}`).waitFor({ state: "visible" });
 
   const dropGate = proxy.dropActiveSseAndGateNextReconnect();
-  await page.getByTestId("connection-status").filter({ hasText: "正在重连" }).waitFor({ state: "visible" });
+  await page.getByTestId("offline-notice").waitFor({ state: "visible" });
   const reconnectInfo = await dropGate.nextRequestReady;
   expect(reconnectInfo.afterSeq).not.toBeNull();
   expect(Number.parseInt(reconnectInfo.afterSeq ?? "0", 10)).toBeGreaterThanOrEqual(1);
@@ -186,14 +186,13 @@ async function verifyReconnectSyncAndPrivacy(
 
   await cancelSeg5Question(server, hookToken, beforeId);
   const afterId = await registerSeg5Question(server, hookToken, {
-    source: "hook",
-    kind: "approval",
+    source: "hook", kind: "approval",
     approval: { toolName: "Bash", summary: "After reconnect", command: "echo AFTER_RECONNECT", inputPreview: null, suggestions: [] },
   });
   expect(afterId.length).toBeGreaterThan(0);
 
   dropGate.release();
-  await page.getByTestId("connection-status").filter({ hasText: "已连接" }).waitFor({ state: "visible" });
+  await page.getByTestId("offline-notice").waitFor({ state: "hidden" });
   await page.getByText("echo AFTER_RECONNECT").waitFor({ state: "visible" });
   await page.getByTestId(`question-card-${beforeId}`).waitFor({ state: "detached" });
 
@@ -207,7 +206,11 @@ async function verifyReconnectSyncAndPrivacy(
   expect(storageDump).not.toContain("__seg5Xss");
   expect(storageDump).not.toContain("AFTER_RECONNECT");
 
-  await page.getByTestId("locale-toggle").click();
+  await page.getByTestId("mobile-drawer-trigger").click();
+  const drawer = page.getByTestId("mobile-drawer-content");
+  await drawer.waitFor({ state: "visible" });
+  await drawer.getByTestId("locale-toggle").click();
+  await page.keyboard.press("Escape");
   await page.getByText("Allow once").waitFor({ state: "visible" });
 }
 
@@ -290,10 +293,10 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
     const page = await context.newPage();
 
     await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(code)}`);
-    await page.getByTestId("project-list").waitFor({ state: "visible" });
+    await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
     expect(page.url()).toBe(`${proxy.baseUrl}/`);
 
-    await page.getByTestId("agent-open-m1:t1").filter({ visible: true }).first().click();
+    await page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
     await page.getByTestId("conversation-view").waitFor({ state: "visible" });
 
     await verifyDoubleClickAndXssAndDeviceAuth(page, server, hookToken, approvalId);

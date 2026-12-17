@@ -1,6 +1,7 @@
 import type { PlainTerminalSummary, TerminalId } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useMemo, useRef, type ReactElement } from "react";
+import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { TerminalLabelTags } from "../tree/TerminalTreeParts.tsx";
 import {
@@ -53,8 +54,6 @@ function TerminalHeaderBar(props: {
   readonly subtitleCommand: string | null;
   readonly embedded: boolean;
   readonly dimensions: ScreenDimensions | null;
-  readonly onBack: (() => void) | undefined;
-  readonly backLabel: LocalizedText | undefined;
 }): ReactElement {
   if (props.embedded) {
     return (
@@ -69,14 +68,7 @@ function TerminalHeaderBar(props: {
   return (
     <header className="detail-header">
       <div className="detail-header-left">
-        {props.onBack !== undefined ? (
-          <button
-            type="button" className="detail-back-button"
-            data-testid="detail-back-button" onClick={props.onBack}
-          >
-            {props.backLabel ?? t(props.locale, "board.back_to_list")}
-          </button>
-        ) : null}
+        <MobileDrawerTrigger locale={props.locale} />
         <h2 className="detail-title">{props.titleText}</h2>
         <TerminalLabelTags locale={props.locale} roleLabel={props.roleLabel} groupLabel={props.groupLabel} full />
         {props.subtitleCommand !== null ? (
@@ -158,8 +150,6 @@ export function TerminalScreenView(
         subtitleCommand={props.subtitleCommand ?? null}
         embedded={embedded}
         dimensions={streamState.dimensions}
-        onBack={props.onBack}
-        backLabel={props.backLabel}
       />
       <TerminalNotices
         locale={props.locale}
@@ -190,7 +180,7 @@ export function PlainTerminalDetailView(props: {
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly terminalId: TerminalId;
   readonly terminal: PlainTerminalSummary | null;
-  readonly onBack: () => void;
+  readonly onBack?: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }): ReactElement {
@@ -209,7 +199,6 @@ export function PlainTerminalDetailView(props: {
       groupLabel={props.terminal?.groupLabel ?? null}
       subtitleCommand={props.terminal?.command ?? null}
       exited={props.terminal === null}
-      onBack={props.onBack}
       onUnauthorized={props.onUnauthorized}
       onVersionMismatch={props.onVersionMismatch}
     />

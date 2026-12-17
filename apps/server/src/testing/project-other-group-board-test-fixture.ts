@@ -53,7 +53,7 @@ export async function withBoardTools(body: (tools: BoardTools) => Promise<void>)
         const page = await context.newPage();
         await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
         if (options?.waitForProjectList !== false) {
-          await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+          await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
         } else {
           await page.locator('[data-testid="board-workspace"], .board-narrow-home').first().waitFor({ state: "visible", timeout: 8_000 });
         }

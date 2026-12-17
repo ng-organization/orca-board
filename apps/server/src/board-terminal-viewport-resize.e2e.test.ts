@@ -128,7 +128,7 @@ async function withResizeBoard(run: (env: ResizeBoardEnv) => Promise<void>): Pro
     contexts.push(context);
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${String(net.port)}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-    await page.getByTestId("project-list").waitFor({ state: "visible" });
+    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
     return { page, context };
   };
   try {
@@ -145,26 +145,28 @@ async function withResizeBoard(run: (env: ResizeBoardEnv) => Promise<void>): Pro
 }
 
 async function openPlainFromList(page: Page, name: string): Promise<void> {
-  const list = page.getByTestId("project-list");
+  const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
   await list.waitFor({ state: "visible" });
+  const collapsed = list.locator('[data-testid^="project-row-"] [aria-expanded="false"]').first();
+  if ((await collapsed.count()) > 0) await collapsed.click();
   const toggle = list.locator('[data-testid^="plain-terminals-toggle-"]').first();
   await toggle.waitFor({ state: "visible" });
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
   await list.getByRole("button", { name: `查看终端 ${name} 的画面` }).click();
 }
 
-async function openAgentScreenFromList(page: Page, address: string): Promise<void> {
-  const list = page.getByTestId("project-list");
-  await list.waitFor({ state: "visible" });
-  await list.getByTestId(`agent-open-m1:${address}`).click();
-  await page.getByTestId("toggle-terminal-screen-button").click();
+async function leaveMobileTerminalViaDrawer(page: Page, toAgentAddress?: string): Promise<void> {
+  const trigger = page.getByTestId("mobile-drawer-trigger");
+  await trigger.waitFor({ state: "visible" });
+  await trigger.click();
+  const drawer = page.getByTestId("mobile-drawer-content");
+  await drawer.waitFor({ state: "visible" });
+  await (toAgentAddress !== undefined ? drawer.getByTestId(`agent-open-m1:${toAgentAddress}`) : drawer.getByTestId("devices-open-button")).click();
+  await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
 }
 
 async function readOverflow(page: Page): Promise<{ readonly doc: number; readonly body: number; readonly inner: number }> {
-  const raw: unknown = await page.evaluate(
-    "({ doc: document.documentElement.scrollWidth, body: document.body.scrollWidth, inner: window.innerWidth })",
-  );
-  return OverflowSchema.parse(raw);
+  return OverflowSchema.parse(await page.evaluate("({ doc: document.documentElement.scrollWidth, body: document.body.scrollWidth, inner: window.innerWidth })"));
 }
 
 async function setDocumentVisibility(page: Page, nextState: "hidden" | "visible"): Promise<void> {
@@ -177,12 +179,8 @@ async function setDocumentVisibility(page: Page, nextState: "hidden" | "visible"
 }
 
 function forbiddenInputSince(tap: HerdrCoreTap, from: TapMark): string[] {
-  const calls = tap.calls.slice(from.calls)
-    .filter((c) => FORBIDDEN_INPUT_RPC_RE.test(c.method.replace(/^terminal\./u, "")))
-    .map((c) => `rpc ${c.method}`);
-  const frames = tap.frames.slice(from.frames)
-    .filter((f) => f.channel !== 0 && !ALLOWED_ATTACH_KINDS.has(f.kind))
-    .map((f) => `frame kind=${String(f.kind)} channel=${String(f.channel)}`);
+  const calls = tap.calls.slice(from.calls).filter((c) => FORBIDDEN_INPUT_RPC_RE.test(c.method.replace(/^terminal\./u, ""))).map((c) => `rpc ${c.method}`);
+  const frames = tap.frames.slice(from.frames).filter((f) => f.channel !== 0 && !ALLOWED_ATTACH_KINDS.has(f.kind)).map((f) => `frame kind=${String(f.kind)} channel=${String(f.channel)}`);
   return [...calls, ...frames];
 }
 
@@ -207,11 +205,11 @@ it("第 2 条：390×844 打开普通终端和对话页终端画面，列数变�
     const shellOverflow = await readOverflow(page);
     expect(shellOverflow.doc).toBeLessThanOrEqual(shellOverflow.inner);
     expect(shellOverflow.body).toBeLessThanOrEqual(shellOverflow.inner);
-    await page.getByTestId("detail-back-button").click();
+    await leaveMobileTerminalViaDrawer(page, CLAUDE_SPEC.address);
     expect(await eventually(() => isDesktopSize(core, SHELL_SPEC.address), 2000)).toBe(true);
 
     core.write(CLAUDE_SPEC.address, "vt625-claude-ready\r\n");
-    await openAgentScreenFromList(page, CLAUDE_SPEC.address);
+    await page.getByTestId("toggle-terminal-screen-button").click();
     await waitScreenShows(page, "vt625-claude-ready", 3000);
     expect(await eventually(() => isMobileCols(core.size(CLAUDE_SPEC.address).cols), 2000)).toBe(true);
     const agentOverflow = await readOverflow(page);
@@ -256,13 +254,13 @@ it("第 4 条：两块独立屏幕（390×844 与 900×700）先后打开同一�
     await waitScreenShows(screen2.page, "vt625-multi-ready", 3000);
     expect(await eventually(() => core.size(SHELL_SPEC.address).cols > size1.cols, 2000)).toBe(true);
 
-    await screen2.page.getByTestId("detail-back-button").click();
+    await leaveMobileTerminalViaDrawer(screen2.page);
     expect(await eventually(() => {
       const cur = core.size(SHELL_SPEC.address);
       return cur.cols === size1.cols && cur.rows === size1.rows;
     }, 2000)).toBe(true);
 
-    await screen1.page.getByTestId("detail-back-button").click();
+    await leaveMobileTerminalViaDrawer(screen1.page);
     expect(await eventually(() => isDesktopSize(core, SHELL_SPEC.address), 2000)).toBe(true);
   });
 });
@@ -303,7 +301,7 @@ it("第 6 条：正常接上模式下在画面内点击、打字、回车、Ctrl
     await page.keyboard.insertText("vt625-ime-text");
     await page.evaluate(PASTE_SCRIPT);
     expect(await holdsFor(() => forbiddenInputSince(tap, mark).length === 0, 800)).toBe(true);
-    await page.getByTestId("detail-back-button").click();
+    await leaveMobileTerminalViaDrawer(page);
     expect(await eventually(() => isDesktopSize(core, SHELL_SPEC.address), 2000)).toBe(true);
     expect(forbiddenInputSince(tap, mark)).toEqual([]);
   });

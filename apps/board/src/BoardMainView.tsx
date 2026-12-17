@@ -2,29 +2,37 @@ import type {
   AgentId, AgentSummary, PlainTerminalSummary, ProjectGroup, ProjectId, TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import type { BoardApiClientBundle } from "./shared/api/api-client.ts";
+import { useCallback, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
+import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
+import {
+  MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController,
+} from "./agents/shell/MobileDrawerContext.tsx";
+import type { SafeJsxChildren } from "./agents/shell/ShellDrawer.tsx";
+import { SidebarBottomEntries } from "./agents/shell/SidebarBottomEntries.tsx";
+import { SidebarHeader } from "./agents/shell/SidebarHeader.tsx";
+import { SidebarTabsPanel } from "./agents/sidebar/SidebarTabStrip.tsx";
+import {
+  toggleIdInSet, usePendingSidebarRowFocus, useSidebarProjectExpandState, useSidebarTabsState,
+  type SidebarTabsController, type WorkspaceSelection,
+} from "./agents/sidebar/use-sidebar-workspace.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
-import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
-import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-screen-stream.ts";
-import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
+import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
+import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
-import type { QuestionsController } from "./questions/use-questions.ts";
+import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import { PinnedSection } from "./conversation/pin/PinnedSection.tsx";
 import { collectPinnedItems, type PinnedBoardItem } from "./conversation/pin/pinned-items.ts";
-import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
-import {
-  SidebarTabsPanel, isIssueTargetInScope, resolveEffectiveProjectId, type SidebarTabId,
-} from "./agents/sidebar/SidebarTabStrip.tsx";
-import { buildTerminalTree, findProjectIdForSelection, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
+import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
 import { IssueDetailView } from "./gh/issues/IssueDetailView.tsx";
-import type { SelectedIssueTarget } from "./gh/issues/use-issue-detail.ts";
+import { PairingTopBar } from "./pairing/exchange/PairingPage.tsx";
+import type { QuestionsController } from "./questions/use-questions.ts";
+import type { BoardApiClientBundle } from "./shared/api/api-client.ts";
 import { PlainTerminalDetailView } from "./terminals/screen/TerminalScreenView.tsx";
+import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-screen-stream.ts";
 
-export type BoardSelection =
-  | { readonly kind: "agent"; readonly agentId: AgentId }
-  | { readonly kind: "terminal"; readonly terminalId: TerminalId };
+export type BoardSelection = WorkspaceSelection;
 
 function StateCard(props: {
   readonly testId: string; readonly title?: LocalizedText; readonly body: LocalizedText;
@@ -55,9 +63,10 @@ export interface BoardMainViewProps {
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
   readonly isExchanging: boolean; readonly isAuthenticated: boolean;
   readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
-  readonly onCloseDevices?: () => void;
+  readonly isDevicesOpen: boolean; readonly onOpenDevices: () => void; readonly onCloseDevices?: () => void;
+  readonly onToggleLocale: () => void; readonly isDisconnected: boolean;
   readonly versionMismatch: boolean; readonly isWideViewport: boolean;
-  readonly sidebarHeader: ReactElement | null; readonly alertsNode?: ReactElement | null;
+  readonly alertsNode?: ReactElement | null;
   readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number; readonly selection: BoardSelection | null;
   readonly onSelectAgent: (agent: AgentSummary) => void; readonly onSelectAgentId?: (agentId: AgentId) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
@@ -65,22 +74,6 @@ export interface BoardMainViewProps {
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void; readonly onClearSelection: () => void;
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
-}
-
-function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet<string> {
-  const next = new Set(prev);
-  if (next.has(toggleId)) next.delete(toggleId); else next.add(toggleId);
-  return next;
-}
-
-function addIdToSet(prev: ReadonlySet<string>, id: string): ReadonlySet<string> {
-  if (prev.has(id)) return prev;
-  const next = new Set(prev); next.add(id); return next;
-}
-
-function selectionKeyOf(selection: BoardSelection | null): string | null {
-  if (selection === null) return null;
-  return selection.kind === "agent" ? `agent:${selection.agentId}` : `terminal:${selection.terminalId}`;
 }
 
 interface BoardProjectListProps extends BoardMainViewProps {
@@ -143,119 +136,116 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
   );
 }
 
+function NarrowListChrome(props: { readonly main: BoardMainViewProps; readonly children: SafeJsxChildren }): ReactElement {
+  const { main } = props;
+  return (
+    <div className="board-narrow-home">
+      <SidebarHeader locale={main.locale} waitingAgentCount={main.snapshot.waitingAgentCount} isDisconnected={main.isDisconnected} />
+      <div className="board-narrow-home-body">{props.children}</div>
+      <SidebarBottomEntries locale={main.locale} isDevicesOpen={main.isDevicesOpen} onOpenDevices={main.onOpenDevices} onToggleLocale={main.onToggleLocale} />
+    </div>
+  );
+}
+
 function renderNonWorkspaceView(props: BoardMainViewProps): ReactElement | null {
   if (props.isExchanging) {
-    return <StateCard testId="auth-exchanging" title={t(props.locale, "board.auth_exchanging_title")} body={t(props.locale, "board.auth_exchanging_body")} />;
+    return (
+      <div className="pairing-page-shell">
+        <PairingTopBar locale={props.locale} onToggleLocale={props.onToggleLocale} />
+        <StateCard testId="auth-exchanging" title={t(props.locale, "board.auth_exchanging_title")} body={t(props.locale, "board.auth_exchanging_body")} />
+      </div>
+    );
   }
-  if (!props.isAuthenticated) {
-    return props.pairingView;
-  }
+  if (!props.isAuthenticated) return props.pairingView;
   const activeDevicesView = props.devicesView ?? null;
-  if (activeDevicesView !== null && !props.isWideViewport) {
+  const isLoading = !props.snapshot.hasSnapshot && !props.versionMismatch;
+  if (activeDevicesView !== null && (!props.isWideViewport || isLoading)) {
     return <div className="board-narrow-home">{activeDevicesView}</div>;
   }
-  if (!props.snapshot.hasSnapshot && !props.versionMismatch) {
-    return activeDevicesView ?? <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />;
+  if (isLoading) {
+    return (
+      <NarrowListChrome main={props}>
+        <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />
+      </NarrowListChrome>
+    );
   }
-  if (props.snapshot.projects.length === 0 && props.selection === null && activeDevicesView === null) {
-    return <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />;
+  if (!props.isWideViewport && props.snapshot.projects.length === 0 && props.selection === null && activeDevicesView === null) {
+    return (
+      <NarrowListChrome main={props}>
+        <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />
+      </NarrowListChrome>
+    );
   }
   return null;
 }
 
-function useSidebarProjectExpandState(sections: readonly ProjectTreeSection[], selection: BoardSelection | null) {
-  const [expandedProjectIds, setExpandedProjectIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [prevSelectionKey, setPrevSelectionKey] = useState<string | null>(null);
-  const selectionKey = selectionKeyOf(selection);
-  const ownerProjectId = useMemo(
-    () => (selection === null ? null : findProjectIdForSelection(sections, selection)),
-    [sections, selection],
-  );
-  if (selectionKey === null && prevSelectionKey !== null) {
-    setPrevSelectionKey(null);
-  } else if (selectionKey !== null && ownerProjectId !== null && selectionKey !== prevSelectionKey) {
-    setPrevSelectionKey(selectionKey);
-    if (!expandedProjectIds.has(ownerProjectId)) setExpandedProjectIds((prev) => addIdToSet(prev, ownerProjectId));
+function renderStageBody(props: BoardMainViewProps, issueDetailNode: ReactElement | null): ReactElement {
+  if (props.devicesView !== undefined && props.devicesView !== null) return props.devicesView;
+  if (issueDetailNode !== null) return issueDetailNode;
+  if (props.selection !== null) return <BoardDetailStage main={props} selection={props.selection} />;
+  if (props.snapshot.projects.length === 0) {
+    return <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />;
   }
-  const toggleProject = useCallback((projectId: ProjectId): void => {
-    setExpandedProjectIds((prev) => toggleIdInSet(prev, projectId));
-  }, []);
-  return { expandedProjectIds, toggleProject };
+  return <DesktopEmptySelection locale={props.locale} />;
 }
 
-function useSidebarTabsState(props: BoardMainViewProps) {
-  const [activeTab, setActiveTab] = useState<SidebarTabId>("conversations");
-  const [filterProjectId, setFilterProjectId] = useState<ProjectId | null>(null);
-  const [rawSelectedIssue, setRawSelectedIssue] = useState<SelectedIssueTarget | null>(null);
-  const selectedProjectId = resolveEffectiveProjectId(props.snapshot.projects, filterProjectId);
-  const selectedIssue =
-    rawSelectedIssue !== null && isIssueTargetInScope(props.snapshot.projects, selectedProjectId, rawSelectedIssue)
-      ? rawSelectedIssue : null;
-  if (rawSelectedIssue !== null && selectedIssue === null) setRawSelectedIssue(null);
-  const { isWideViewport, selection, onClearSelection, onCloseDevices, onUnauthorized } = props;
-  useEffect(() => {
-    if (!isWideViewport && selectedIssue !== null && selection !== null) onClearSelection();
-  }, [isWideViewport, onClearSelection, selectedIssue, selection]);
-  const handleUnauthorized = useCallback((): void => { setRawSelectedIssue(null); onUnauthorized(); }, [onUnauthorized]);
-  const handleSelectProjectId = useCallback((nextProjectId: ProjectId | null): void => {
-    setFilterProjectId(nextProjectId);
-    setRawSelectedIssue((prev) => (prev !== null && nextProjectId !== null && prev.projectId !== nextProjectId ? null : prev));
-  }, []);
-  const handleSelectIssue = useCallback((target: SelectedIssueTarget): void => {
-    onCloseDevices?.();
-    setRawSelectedIssue(target);
-    if (!isWideViewport && selection !== null) onClearSelection();
-  }, [isWideViewport, onClearSelection, onCloseDevices, selection]);
-  const closeIssueDetail = useCallback((): void => {
-    setRawSelectedIssue(null);
-    if (!isWideViewport && selection !== null) onClearSelection();
-  }, [isWideViewport, onClearSelection, selection]);
-  return {
-    activeTab, onSelectTab: setActiveTab, locale: props.locale, projects: props.snapshot.projects,
-    selectedProjectId, onSelectProjectId: handleSelectProjectId,
-    selectedIssue, onSelectIssue: handleSelectIssue, setSelectedIssue: setRawSelectedIssue, closeIssueDetail,
-    apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs,
-    onUnauthorized: handleUnauthorized, onVersionMismatch: props.onVersionMismatch,
-  };
+function NarrowListOrIssueView(props: {
+  readonly main: BoardMainViewProps; readonly sidebarTabs: SidebarTabsController;
+  readonly listProps: Omit<BoardProjectListProps, "isSidebar">; readonly issueDetailNode: ReactElement | null;
+}): ReactElement {
+  const { main, sidebarTabs, listProps, issueDetailNode } = props;
+  if (issueDetailNode !== null) {
+    return (
+      <div className="board-narrow-home">
+        <div hidden><SidebarTabsPanel {...sidebarTabs} renderConversations={() => <BoardProjectList {...listProps} isSidebar={false} />} /></div>
+        {issueDetailNode}
+      </div>
+    );
+  }
+  return (
+    <NarrowListChrome main={main}>
+      <SidebarTabsPanel {...sidebarTabs} renderConversations={() => <BoardProjectList {...listProps} isSidebar={false} />} />
+    </NarrowListChrome>
+  );
 }
 
-function usePendingSidebarRowFocus(
-  selection: BoardSelection | null,
-  sidebarRef: React.RefObject<HTMLElement | null>,
-): () => void {
-  const pendingRef = useRef(false);
-  useEffect(() => {
-    if (selection === null) { pendingRef.current = false; return; }
-    if (!pendingRef.current) return;
-    pendingRef.current = false;
-    if (document.activeElement !== null && document.activeElement !== document.body) return;
-    const selectedRow = sidebarRef.current?.querySelector('[role="treeitem"][aria-selected="true"]');
-    if (selectedRow instanceof HTMLElement) selectedRow.focus();
-  }, [selection, sidebarRef]);
-  return () => { if (selection === null) pendingRef.current = true; };
+function DesktopSidebar(props: {
+  readonly main: BoardMainViewProps; readonly sidebarRef: RefObject<HTMLElement | null>;
+  readonly sidebarTabs: SidebarTabsController; readonly listProps: Omit<BoardProjectListProps, "isSidebar">;
+}): ReactElement {
+  const { main, sidebarRef, sidebarTabs, listProps } = props;
+  return (
+    <aside ref={sidebarRef} className="board-sidebar">
+      <SidebarHeader locale={main.locale} waitingAgentCount={main.snapshot.waitingAgentCount} isDisconnected={main.isDisconnected} />
+      <div className="board-sidebar-scroll">
+        {main.snapshot.projects.length > 0 ? <SidebarTabsPanel {...sidebarTabs} renderConversations={() => <BoardProjectList {...listProps} isSidebar />} /> : null}
+      </div>
+      <SidebarBottomEntries locale={main.locale} isDevicesOpen={main.isDevicesOpen} onOpenDevices={main.onOpenDevices} onToggleLocale={main.onToggleLocale} />
+    </aside>
+  );
 }
 
-export function BoardMainView(props: BoardMainViewProps): ReactElement {
+function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, markPendingFocus: () => void) {
   const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
-  const sidebarTabs = useSidebarTabsState(props);
-  const sidebarRef = useRef<HTMLElement>(null);
-  const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef);
+  const sidebarTabs = useSidebarTabsState({
+    locale: props.locale, projects: props.snapshot.projects, apiBundle: props.apiBundle,
+    referenceNowMs: props.referenceNowMs, isWideViewport: props.isWideViewport,
+    selection: props.selection, onClearSelection: props.onClearSelection,
+    onCloseDevices: props.onCloseDevices, onUnauthorized: props.onUnauthorized,
+    onVersionMismatch: props.onVersionMismatch, onCloseDrawer: closeDrawer,
+  });
   const sections = useMemo(() => buildTerminalTree(props.snapshot.projects), [props.snapshot.projects]);
   const pinnedItems = useMemo(() => collectPinnedItems(props.snapshot.projects), [props.snapshot.projects]);
-  const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection);
+  const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, pinnedItems, props.selection);
   const togglePlainGroup = useCallback((id: string): void => { setExpandedToggleIds((p) => toggleIdInSet(p, id)); }, []);
-
-  const nonWorkspace = renderNonWorkspaceView(props);
-  if (nonWorkspace !== null) return nonWorkspace;
-
   const handleSelectAgent = (agent: AgentSummary): void => {
-    props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectAgent(agent);
+    closeDrawer(); props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectAgent(agent);
   };
   const handleSelectTerminal = (terminal: PlainTerminalSummary): void => {
-    props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectTerminal(terminal);
+    closeDrawer(); props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectTerminal(terminal);
   };
   const handleOpenIssueAgent = (agentId: AgentId): void => {
-    props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); sidebarTabs.onSelectTab("conversations");
+    closeDrawer(); props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); sidebarTabs.onSelectTab("conversations");
     const agent = findAgentInProjects(props.snapshot.projects, agentId);
     if (agent !== null) handleSelectAgent(agent); else props.onSelectAgentId?.(agentId);
   };
@@ -264,37 +254,53 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     onToggleProject: toggleProject, onTogglePlainGroup: togglePlainGroup,
     onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
   };
-  const issueDetailNode = sidebarTabs.selectedIssue !== null ? (
+  return { sidebarTabs, listProps, handleOpenIssueAgent };
+}
+
+export function BoardMainView(props: BoardMainViewProps): ReactElement {
+  const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
+  const closeDrawer = useCallback((): void => { setIsDrawerOpen(false); }, []);
+  if (props.isWideViewport && isDrawerOpen) setIsDrawerOpen(false);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef, props.isWideViewport);
+  const { sidebarTabs, listProps, handleOpenIssueAgent } = useMainListModel(props, closeDrawer, markPendingFocus);
+  const currentAgentId = props.selection?.kind === "agent" ? props.selection.agentId : null;
+  const hasOtherWaiting = useMemo(() => hasWaitingAgentOtherThan(props.snapshot.projects, currentAgentId), [currentAgentId, props.snapshot.projects]);
+  const drawerController = useMemo<MobileDrawerController>(
+    () => ({ hasOtherWaitingAgent: hasOtherWaiting, isDisconnected: props.isDisconnected, onOpenDrawer: () => { setIsDrawerOpen(true); } }),
+    [hasOtherWaiting, props.isDisconnected],
+  );
+  const nonWorkspace = renderNonWorkspaceView(props);
+  if (nonWorkspace !== null) return nonWorkspace;
+  const activeIssue = sidebarTabs.selectedIssue ?? null;
+  const issueDetailNode = activeIssue !== null ? (
     <IssueDetailView
-      locale={props.locale} apiBundle={props.apiBundle} target={sidebarTabs.selectedIssue}
-      projects={props.snapshot.projects} onClose={sidebarTabs.closeIssueDetail}
-      onOpenAgent={handleOpenIssueAgent}
-      onUnauthorized={sidebarTabs.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
+      locale={props.locale} apiBundle={props.apiBundle} target={activeIssue} projects={props.snapshot.projects}
+      onClose={sidebarTabs.closeIssueDetail} onOpenAgent={handleOpenIssueAgent} onUnauthorized={sidebarTabs.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
     />
   ) : null;
-
   if (!props.isWideViewport && (props.selection === null || issueDetailNode !== null)) {
-    return (
-      <div className="board-narrow-home">
-        <div hidden={issueDetailNode !== null}>
-          <SidebarTabsPanel {...sidebarTabs} renderConversations={() => <BoardProjectList {...listProps} isSidebar={false} />} />
-        </div>
-        {issueDetailNode}
-      </div>
-    );
+    return <NarrowListOrIssueView main={props} sidebarTabs={sidebarTabs} listProps={listProps} issueDetailNode={issueDetailNode} />;
   }
   return (
-    <div className="board-workspace" data-testid="board-workspace">
-      <aside ref={sidebarRef} className="board-sidebar">
-        {props.sidebarHeader}
-        <SidebarTabsPanel {...sidebarTabs} renderConversations={() => <BoardProjectList {...listProps} isSidebar />} />
-      </aside>
-      <div className="board-detail-stage">
-        {props.alertsNode ?? null}
-        {props.devicesView ?? issueDetailNode ?? (props.selection === null
-          ? <BoardProjectList {...listProps} isSidebar={false} />
-          : <BoardDetailStage main={props} selection={props.selection} />)}
+    <MobileDrawerContext value={props.isWideViewport ? null : drawerController}>
+      <div className="board-workspace" data-testid="board-workspace">
+        {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} sidebarTabs={sidebarTabs} listProps={listProps} /> : null}
+        <div className="board-detail-stage">
+          {props.isWideViewport ? (props.alertsNode ?? null) : null}
+          {renderStageBody(props, issueDetailNode)}
+        </div>
       </div>
-    </div>
+      {!props.isWideViewport ? (
+        <BoardListDrawer
+          open={isDrawerOpen} onOpenChange={setIsDrawerOpen} locale={props.locale}
+          waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected}
+          isDevicesOpen={props.isDevicesOpen}
+          onOpenDevices={() => { closeDrawer(); props.onOpenDevices(); }} onToggleLocale={props.onToggleLocale}
+        >
+          <SidebarTabsPanel {...sidebarTabs} renderConversations={() => <BoardProjectList {...listProps} isSidebar={false} />} />
+        </BoardListDrawer>
+      ) : null}
+    </MobileDrawerContext>
   );
 }

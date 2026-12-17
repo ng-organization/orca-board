@@ -2,6 +2,7 @@ import type { DeviceName, PairingShortCode } from "@orca-board/contract";
 import { normalizePairingShortCode } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useId, useState, type ReactElement, type SyntheticEvent } from "react";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import {
   deriveDefaultDeviceName,
   resolveSubmittedDeviceName,
@@ -14,6 +15,7 @@ export interface PairingPageProps {
   readonly customDeviceName: string | null;
   readonly onChangeDeviceName: (next: string) => void;
   readonly isSubmitting: boolean;
+  readonly onToggleLocale?: () => void;
   readonly onSubmitShortCode: (
     shortCode: PairingShortCode,
     deviceName: DeviceName,
@@ -21,10 +23,32 @@ export interface PairingPageProps {
   readonly onInvalidShortCode: () => void;
 }
 
+export function PairingTopBar(props: {
+  readonly locale: Locale;
+  readonly onToggleLocale?: (() => void) | undefined;
+}): ReactElement {
+  return (
+    <header className={mergeClassNames("pairing-topbar")}>
+      <span className="pairing-brand">{t(props.locale, "board.brand_name")}</span>
+      <button
+        type="button"
+        className="pairing-locale-button"
+        data-testid="locale-toggle"
+        aria-label={t(props.locale, "board.locale_toggle_aria")}
+        onClick={() => {
+          props.onToggleLocale?.();
+        }}
+      >
+        {t(props.locale, "board.locale_toggle_short")}
+      </button>
+    </header>
+  );
+}
+
 function HomeScreenGuideCard(props: { readonly locale: Locale }): ReactElement {
   const { locale } = props;
   return (
-    <section className="pairing-card pairing-card--guide" data-testid="auth-required">
+    <section className={mergeClassNames("pairing-card", "pairing-card--guide")} data-testid="auth-required">
       <h2 className="pairing-title">{t(locale, "board.pairing_a2hs_title")}</h2>
       <p className="pairing-body">{t(locale, "board.pairing_a2hs_body")}</p>
       <ol className="pairing-steps">
@@ -92,14 +116,18 @@ function ShortCodePairingForm(props: PairingPageProps): ReactElement {
 }
 
 export function PairingPage(props: PairingPageProps): ReactElement {
-  if (props.deviceEnvironment.requiresHomeScreenGuide) {
-    return <HomeScreenGuideCard locale={props.locale} />;
-  }
   return (
-    <section className="pairing-card" data-testid="auth-required">
-      <h2 className="pairing-title">{t(props.locale, "board.pairing_title")}</h2>
-      <p className="pairing-body">{t(props.locale, "board.pairing_body")}</p>
-      <ShortCodePairingForm {...props} />
-    </section>
+    <div className="pairing-page-shell">
+      <PairingTopBar locale={props.locale} onToggleLocale={props.onToggleLocale} />
+      {props.deviceEnvironment.requiresHomeScreenGuide ? (
+        <HomeScreenGuideCard locale={props.locale} />
+      ) : (
+        <section className="pairing-card" data-testid="auth-required">
+          <h2 className="pairing-title">{t(props.locale, "board.pairing_title")}</h2>
+          <p className="pairing-body">{t(props.locale, "board.pairing_body")}</p>
+          <ShortCodePairingForm {...props} />
+        </section>
+      )}
+    </div>
   );
 }

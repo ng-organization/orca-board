@@ -72,15 +72,14 @@ it("第 1、7 条：AI 终端切到终端画面、对话读不到时的兜底画
   await withLiveBoard("zh-CN", async (board) => {
     const { page, core } = board;
     core.write(CLAUDE.address, "vt328-claude-ready\r\n");
-    await page.getByTestId("project-list").getByTestId(`agent-open-m1:${CLAUDE.address}`).click();
+    await page.getByTestId("sidebar-project-list").getByTestId(`agent-open-m1:${CLAUDE.address}`).click();
     await page.getByTestId("toggle-terminal-screen-button").click();
     await waitScreenShows(page, "vt328-claude-ready", 5000);
     expect(await lineLatency(board, CLAUDE.address, "vt328-claude-live")).toBeLessThan(1000);
     expect(await oldScreenLeftovers(board)).toEqual([]);
 
-    await page.getByTestId("detail-back-button").click();
     core.write(FALLBACK.address, "vt328-fallback-ready\r\n");
-    await page.getByTestId("project-list").getByTestId(`agent-open-m1:${FALLBACK.address}`).click();
+    await page.getByTestId("sidebar-project-list").getByTestId(`agent-open-m1:${FALLBACK.address}`).click();
     await waitScreenShows(page, "vt328-fallback-ready", 5000);
     expect(await lineLatency(board, FALLBACK.address, "vt328-fallback-live")).toBeLessThan(1000);
     expect(await oldScreenLeftovers(board)).toEqual([]);
@@ -108,7 +107,8 @@ it("第 3 条：打开画面后终端按浏览器视口自动改尺寸并按新�
     const wide = core.size(SHELL.address);
     expect(await screenHasGeometry(board, SHELL.address, wide.cols, wide.rows, 3000)).toBe("ok");
 
-    await page.getByTestId("detail-back-button").click();
+    await page.getByTestId("devices-open-button").click();
+    await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
     expect(await eventually(() => attachesClosed(board, SHELL.address), 1500)).toBe(true);
     expect(core.size(SHELL.address)).toEqual({ cols: 200, rows: 120 });
     expect(tap.inputSince(mark)).toEqual([]);
@@ -138,7 +138,8 @@ it("第 4 条：在画面里点一下再打字、回车、Ctrl+C、方向键、�
     await page.keyboard.insertText("vt328-inserted");
     await page.evaluate(PASTE_SCRIPT);
     expect(await holdsFor(() => tap.inputSince(mark).length === 0, 800)).toBe(true);
-    await page.getByTestId("detail-back-button").click();
+    await page.getByTestId("devices-open-button").click();
+    await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
     await eventually(() => attachesClosed(board, SHELL.address), 1500);
     expect(tap.inputSince(mark)).toEqual([]);
   });

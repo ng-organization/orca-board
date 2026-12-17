@@ -222,11 +222,11 @@ it("completes #code= auto-exchange once under React StrictMode and enters board 
   await waitFor(() => {
     expect(credentialStore.read()).toBe(VALID_TOKEN);
   });
-  expect(screen.queryByTestId("project-list")).toBeNull();
+  expect(screen.queryByTestId("sidebar-project-list")).toBeNull();
 
   sw.claim();
   await waitFor(() => {
-    expect(screen.getByTestId("project-list").textContent).toContain("claude-live");
+    expect(screen.getByTestId("sidebar-project-list").textContent).toContain("claude-live");
   });
   expect(exchanges).toHaveLength(1);
 });

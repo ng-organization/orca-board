@@ -126,7 +126,7 @@ async function readPinnedArea(
     const headerTexts = [];
     for (const el of scope.querySelectorAll('*')) {
       if (!visible(el) || !beforeProject(el)) continue;
-      if (el.closest('[data-terminal-id], [role="tablist"], .board-header') !== null) continue;
+      if (el.closest('[data-terminal-id], [role="tablist"], [data-testid="sidebar-header"]') !== null) continue;
       const label = (el.getAttribute("aria-label") ?? "").trim();
       if (label !== "" && re.test(label)) headerTexts.push(label);
       const isHeading = el.matches('h1, h2, h3, h4, h5, h6, [role="heading"]');

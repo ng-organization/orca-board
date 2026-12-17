@@ -221,7 +221,7 @@ export async function withQuestionsBoard(
     await context.addInitScript({ content: INBOX_WATCH_SCRIPT });
     const page = await context.newPage();
     await page.goto(`${running.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(running))}`);
-    await page.getByTestId("project-list").waitFor({ state: "visible" });
+    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
     await run({ page, server: running });
   } finally {
     if (browser !== null) await browser.close();

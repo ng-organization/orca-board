@@ -67,7 +67,7 @@ it("#459 标准 2 存得住：改名后刷新页面、重启看板后台，仍�
     await expectNameShown(page, "m1:t1", NEW_NAME, true);
 
     await page.reload();
-    await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
     await openConversation(page, "m1:t1");
     await expectNameShown(page, "m1:t1", NEW_NAME, true);
 

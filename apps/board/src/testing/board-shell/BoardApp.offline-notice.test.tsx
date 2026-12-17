@@ -211,7 +211,7 @@ it("retains list & open conversation when offline, updates elapsed minutes on cl
   expect(noticeAt7.textContent).toContain("离线");
   expect(noticeAt7.textContent).toContain("7");
   expect(noticeAt7.textContent).toContain("Tailscale");
-  expect(screen.getByTestId("connection-status").textContent).toContain("连接已断开");
+  expect(document.querySelector(".board-shell--offline")).not.toBeNull();
   expect(screen.getByTestId("conversation-view").textContent).toContain("All done!");
   expect(screen.queryByTestId("error-banner")).toBeNull();
 
@@ -232,8 +232,8 @@ it("retains list & open conversation when offline, updates elapsed minutes on cl
   await flushMicrotasks();
 
   expect(screen.queryByRole("status")).toBeNull();
-  fireEvent.click(screen.getByTestId("detail-back-button"));
-  expect(screen.getByTestId("project-list").textContent).toContain("west-ai-joined");
+  expect(document.querySelector(".board-shell--offline")).toBeNull();
+  expect(screen.getByTestId("sidebar-project-list").textContent).toContain("west-ai-joined");
 });
 
 it("clears board state and suppresses offline notice on 401 unauthorized", async () => {
@@ -241,7 +241,7 @@ it("clears board state and suppresses offline notice on 401 unauthorized", async
   vi.setSystemTime(new Date("2026-12-07T10:10:00.000Z"));
   const { events, credentialStore } = setupOfflineHarness("zh-CN");
   await flushMicrotasks();
-  expect(screen.getByTestId("project-list")).toBeTruthy();
+  expect(screen.getByTestId("sidebar-project-list")).toBeTruthy();
 
   act(() => {
     events.cut();

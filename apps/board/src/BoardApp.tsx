@@ -1,9 +1,7 @@
 import type { AgentSummary, DeviceName, ExchangePairingInput, PlainTerminalSummary } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
-import {
-  useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
 import { formatOfflineDuration } from "./shared/store/duration.ts";
 import { DevicesView } from "./pairing/devices/DevicesView.tsx";
@@ -21,7 +19,7 @@ import {
 } from "./use-board-session.ts";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
-import { BoardAlerts, BoardHeader } from "./agents/sidebar/BoardHeader.tsx";
+import { BoardAlerts } from "./agents/sidebar/BoardHeader.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 
 export interface BoardAppProps extends BoardSessionOptions {
@@ -41,9 +39,7 @@ function readIsWideViewport(): boolean {
 function subscribeWideViewport(onStoreChange: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
   window.addEventListener("resize", onStoreChange);
-  if (typeof window.matchMedia !== "function") {
-    return () => { window.removeEventListener("resize", onStoreChange); };
-  }
+  if (typeof window.matchMedia !== "function") return () => { window.removeEventListener("resize", onStoreChange); };
   const mql = window.matchMedia(WIDE_VIEWPORT_QUERY);
   mql.addEventListener("change", onStoreChange);
   return () => { window.removeEventListener("resize", onStoreChange); mql.removeEventListener("change", onStoreChange); };
@@ -65,8 +61,8 @@ function useBoardEffectsBundle(params: {
   readonly disconnectedSinceMs: number | null; readonly hasPendingPairing: boolean;
   readonly isPairingActive: () => boolean; readonly onPairingStarted: () => void;
   readonly pendingAttempt: PendingCodeAttempt | null; readonly setPendingAttempt: (next: PendingCodeAttempt | null) => void;
-  readonly getDeviceName: () => DeviceName;
-  readonly setNowMs: (ms: number) => void; readonly triggerExchange: (input: ExchangePairingInput) => void;
+  readonly getDeviceName: () => DeviceName; readonly setNowMs: (ms: number) => void;
+  readonly triggerExchange: (input: ExchangePairingInput) => void;
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }): void {
   const { props } = params;
@@ -91,18 +87,12 @@ function useBoardEffectsBundle(params: {
     token: params.token, session: props.session, now: props.now,
     onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch,
   });
-  useClockTickEffect({
-    active: params.token !== null, now: props.now, tickIntervalMs: props.tickIntervalMs, onTick: params.setNowMs,
-  });
-  useOfflineClockEffect({
-    disconnectedSinceMs: params.disconnectedSinceMs, boardStore: props.session.boardStore,
-    now: props.now, onTick: params.setNowMs,
-  });
+  useClockTickEffect({ active: params.token !== null, now: props.now, tickIntervalMs: props.tickIntervalMs, onTick: params.setNowMs });
+  useOfflineClockEffect({ disconnectedSinceMs: params.disconnectedSinceMs, boardStore: props.session.boardStore, now: props.now, onTick: params.setNowMs });
 }
 
 function createSelectionHandlers(params: {
-  readonly markRead: (agent: AgentSummary) => void;
-  readonly setSelection: (next: BoardSelection | null) => void;
+  readonly markRead: (agent: AgentSummary) => void; readonly setSelection: (next: BoardSelection | null) => void;
   readonly onManualNavigate?: () => void;
 }) {
   return {
@@ -141,9 +131,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const markPairingStarted = (): void => { skipAutoSignInRef.current = true; };
   const alerts = useAlertErrorState();
   const quotesController = useQuoteDrafts();
-  const snapshot = useSyncExternalStore(
-    (listener) => props.session.boardStore.subscribe(listener), () => props.session.boardStore.getSnapshot(),
-  );
+  const snapshot = useSyncExternalStore((l) => props.session.boardStore.subscribe(l), () => props.session.boardStore.getSnapshot());
   const cancelTakeoverRef = useRef<() => void>(() => undefined);
   const authHandlers = useSessionAuthHandlers({
     session: props.session, cancelTakeoverRef, clearQuotes: quotesController.clearAll,
@@ -152,8 +140,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   });
   const actionParams = {
     session: props.session, onTokenIssued: setToken, onCodeSettled: (): void => { setPendingAttempt(null); },
-    onUnauthorized: authHandlers.handleUnauthorized, onVersionMismatch: authHandlers.handleVersionMismatch,
-    onError: alerts.setErrorState,
+    onUnauthorized: authHandlers.handleUnauthorized, onVersionMismatch: authHandlers.handleVersionMismatch, onError: alerts.setErrorState,
   };
   const exchange = useExchangePairingAction({
     apiBundle: props.session.apiBundle, credentialStore: props.session.credentialStore,
@@ -176,16 +163,13 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   useBoardEffectsBundle({
     props, token, setToken, disconnectedSinceMs, hasPendingPairing, isPairingActive: () => skipAutoSignInRef.current,
     onPairingStarted: markPairingStarted, pendingAttempt, setPendingAttempt, getDeviceName, setNowMs,
-    triggerExchange: exchange.exchangeInput, onUnauthorized: authHandlers.handleUnauthorized,
-    onVersionMismatch: authHandlers.handleVersionMismatch,
+    triggerExchange: exchange.exchangeInput, onUnauthorized: authHandlers.handleUnauthorized, onVersionMismatch: authHandlers.handleVersionMismatch,
   });
   return {
     token, pendingAttempt, customDeviceName, setCustomDeviceName, markPairingStarted, ...alerts, versionMismatch,
-    nowMs, snapshot, isDisconnected, disconnectedSinceMs, selection, setSelection,
-    isDevicesOpen, setIsDevicesOpen, exchange,
+    nowMs, snapshot, isDisconnected, disconnectedSinceMs, selection, setSelection, isDevicesOpen, setIsDevicesOpen, exchange,
     markRead: useMarkReadAction(actionParams), renameAgent: useRenameAgentAction(actionParams),
-    pinTerminal: usePinTerminalAction(actionParams), questionsController, quotesController,
-    ...authHandlers,
+    pinTerminal: usePinTerminalAction(actionParams), questionsController, quotesController, ...authHandlers,
   };
 }
 
@@ -212,9 +196,9 @@ function buildPairingView(props: BoardRuntimeProps, state: ReturnType<typeof use
       locale={props.locale} deviceEnvironment={props.session.deviceEnvironment}
       customDeviceName={state.customDeviceName} onChangeDeviceName={state.setCustomDeviceName}
       isSubmitting={state.exchange.isSubmittingShortCode || state.exchange.isAwaitingTakeover}
+      onToggleLocale={props.onToggleLocale}
       onSubmitShortCode={(shortCode, deviceName) => {
-        state.markPairingStarted();
-        state.setErrorState(null, null); props.session.boardStore.setError(null);
+        state.markPairingStarted(); state.setErrorState(null, null); props.session.boardStore.setError(null);
         state.exchange.exchangeInput({ kind: "short_code", shortCode, deviceName });
       }}
       onInvalidShortCode={() => { state.setErrorState("INVALID_ONE_TIME_CODE", null); }}
@@ -227,8 +211,8 @@ function buildDevicesView(props: BoardRuntimeProps, state: ReturnType<typeof use
   if (!state.isDevicesOpen || activeToken === null) return null;
   return (
     <DevicesView
-      locale={props.locale} apiBundle={props.session.apiBundle}
-      now={props.now} nowMs={state.nowMs} onBack={() => { state.setIsDevicesOpen(false); }}
+      locale={props.locale} apiBundle={props.session.apiBundle} now={props.now} nowMs={state.nowMs}
+      onBack={() => { state.setIsDevicesOpen(false); }}
       onSelfRevokeStart={() => { state.handleSelfRevokeStart(activeToken); }}
       onSelfRevokeFailed={() => { state.handleSelfRevokeFailed(activeToken); }}
       onSelfRevoked={() => { state.handleSelfRevoked(activeToken); }}
@@ -245,21 +229,11 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     if (typeof document !== "undefined") document.title = formatBoardDocumentTitle(props.locale, isAuthenticated ? state.snapshot.waitingAgentCount : 0);
   }, [isAuthenticated, props.locale, state.snapshot.waitingAgentCount]);
   const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
-  const hasDetailOpen = isViewportLockedDetailOpen({ isAuthenticated, isWorkspaceReady: state.snapshot.hasSnapshot || state.versionMismatch, isWideViewport, hasSelection: state.selection !== null, isDevicesOpen: state.isDevicesOpen });
+  const isWorkspaceReady = state.snapshot.hasSnapshot || state.versionMismatch;
+  const hasDetailOpen = isViewportLockedDetailOpen({ isAuthenticated, isWorkspaceReady, isWideViewport, hasSelection: state.selection !== null, isDevicesOpen: state.isDevicesOpen });
   const { shellRef, isKeyboardOpen } = useDetailShellViewport(hasDetailOpen);
-  const isSidebarHeader =
-    isWideViewport && isAuthenticated && state.snapshot.hasSnapshot
-    && (state.snapshot.projects.length > 0 || state.selection !== null || state.isDevicesOpen);
-  const offlineDuration =
-    state.disconnectedSinceMs !== null ? formatOfflineDuration(props.locale, state.disconnectedSinceMs, state.nowMs) : null;
-  const headerNode = (
-    <BoardHeader
-      locale={props.locale} variant={isSidebarHeader ? "sidebar" : "topbar"} isAuthenticated={isAuthenticated}
-      isDevicesOpen={state.isDevicesOpen} onOpenDevices={() => { state.setIsDevicesOpen(true); }}
-      connectionState={state.snapshot.connectionState} totalAgentCount={state.snapshot.totalAgentCount}
-      waitingAgentCount={state.snapshot.waitingAgentCount} onToggleLocale={props.onToggleLocale}
-    />
-  );
+  const isDesktopWorkspace = isWideViewport && isAuthenticated && isWorkspaceReady;
+  const offlineDuration = state.disconnectedSinceMs !== null ? formatOfflineDuration(props.locale, state.disconnectedSinceMs, state.nowMs) : null;
   const alertsNode = (
     <BoardAlerts
       locale={props.locale} versionMismatch={state.versionMismatch} offlineDuration={offlineDuration}
@@ -270,8 +244,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   );
   return (
     <div ref={shellRef} className={formatBoardShellClassName({ detailOpen: hasDetailOpen, keyboardOpen: isKeyboardOpen, offline: state.isDisconnected })}>
-      {!isSidebarHeader ? headerNode : null}
-      {!isSidebarHeader ? alertsNode : null}
+      {!isDesktopWorkspace ? alertsNode : null}
       <main className="board-main">
         <BoardMainView
           locale={props.locale} apiBundle={props.session.apiBundle} ownerSendClient={props.session.ownerSendClient}
@@ -280,9 +253,11 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           questionsController={state.questionsController} quotesController={state.quotesController}
           isExchanging={!isAuthenticated && (state.pendingAttempt !== null || state.exchange.isAwaitingTakeover)}
           isAuthenticated={isAuthenticated} pairingView={buildPairingView(props, state)}
-          devicesView={buildDevicesView(props, state)} onCloseDevices={() => { state.setIsDevicesOpen(false); }}
+          devicesView={buildDevicesView(props, state)} isDevicesOpen={state.isDevicesOpen}
+          onOpenDevices={() => { state.setIsDevicesOpen(true); }} onCloseDevices={() => { state.setIsDevicesOpen(false); }}
+          onToggleLocale={props.onToggleLocale} isDisconnected={state.isDisconnected}
           versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
-          sidebarHeader={isSidebarHeader ? headerNode : null} alertsNode={isSidebarHeader ? alertsNode : null}
+          alertsNode={isDesktopWorkspace ? alertsNode : null}
           snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs} selection={state.selection}
           onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById} onMarkReadAgent={state.markRead}
           onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)} onTogglePin={state.pinTerminal}
@@ -298,16 +273,10 @@ export function BoardApp(props: BoardAppProps): ReactElement {
   const [locale, setLocale] = useState<Locale>(() => props.initialLocale ?? detectInitialLocale());
   const [session] = useState<BoardSessionSetup>(() => initBoardSession(props, locale));
   useEffect(() => { if (typeof document !== "undefined") document.documentElement.lang = locale; }, [locale]);
-  const handleToggleLocale = (): void => {
-    setLocale((prev) => { const next = toggleLocale(prev); persistLocale(next); return next; });
-  };
+  const handleToggleLocale = (): void => { setLocale((prev) => { const next = toggleLocale(prev); persistLocale(next); return next; }); };
   return (
     <QueryClientProvider client={session.queryClient}>
-      <BoardRuntime
-        locale={locale} onToggleLocale={handleToggleLocale} session={session}
-        now={props.now ?? Date.now} tickIntervalMs={props.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS}
-        onReload={props.onReload ?? defaultReloadPage}
-      />
+      <BoardRuntime locale={locale} onToggleLocale={handleToggleLocale} session={session} now={props.now ?? Date.now} tickIntervalMs={props.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS} onReload={props.onReload ?? defaultReloadPage} />
     </QueryClientProvider>
   );
 }

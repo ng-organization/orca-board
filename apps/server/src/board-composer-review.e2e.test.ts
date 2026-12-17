@@ -169,7 +169,7 @@ async function runAgentWidthSweep(
   const page = await context.newPage();
   try {
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
-    await page.getByTestId("project-list").getByTestId(`agent-open-m1:${agentAddress}`).click();
+    await page.getByTestId("sidebar-project-list").getByTestId(`agent-open-m1:${agentAddress}`).click();
     await page.getByText("SWEEP_READY_LINE").waitFor({ state: "visible" });
     return await collectStopSweepFailures(page, SWEEP_WIDTHS);
   } finally {
@@ -227,7 +227,9 @@ async function runWithSeg3Server(
     const pageErrors: string[] = [];
     page.on("pageerror", (err) => { pageErrors.push(err.message); });
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
-    await page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
+    const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+    await list.waitFor({ state: "visible" });
+    await list.getByTestId("agent-open-m1:t1").click();
     await page.getByText("History message #55").waitFor({ state: "visible" });
     await fn(page, fixture.convFile);
     expect(pageErrors).toEqual([]);
@@ -277,10 +279,12 @@ it("审查复现：叫停失败报错完整可见且不被裁、报错后仍可�
 
 it("审查复现：窄屏实时终端画面页头与主干一致（能换行，名字、只读标、尺寸都在视口内）", async () => {
   await runWithSeg3Server("orca-board-plain-term-", "isolated-board-plain-term", { width: 390, height: 844 }, async (page) => {
-    await page.getByTestId("detail-back-button").click();
-    const toggle = page.locator('[data-testid^="plain-terminals-toggle-"]').first();
+    await page.getByTestId("mobile-drawer-trigger").click();
+    const drawer = page.getByTestId("mobile-drawer-content");
+    await drawer.waitFor({ state: "visible" });
+    const toggle = drawer.locator('[data-testid^="plain-terminals-toggle-"]').first();
     if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-    await page.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
+    await drawer.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
     await page.getByTestId("terminal-live-screen").filter({ hasText: "PLAIN_TERMINAL_SCREEN_OK" }).waitFor({ state: "visible" });
     const th = await readTerminalHeaderMetrics(page);
     expect(th.flexWrap, "窄屏实时终端页头应与主干一致允许换行").toBe("wrap");

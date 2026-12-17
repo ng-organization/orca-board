@@ -156,7 +156,7 @@ function readSidebarPinned(): {
     .map((el) => el.getAttribute("data-terminal-id") ?? "")
     .filter((id) => id.length > 0);
   const hasHeader = [...sidebar.querySelectorAll("*")].some((el) => {
-    if (!beforeProject(el) || el.closest('[data-terminal-id], [role="tablist"], .board-header') !== null) {
+    if (!beforeProject(el) || el.closest('[data-terminal-id], [role="tablist"], [data-testid="sidebar-header"]') !== null) {
       return false;
     }
     const label = (el.getAttribute("aria-label") ?? "").trim();
@@ -256,15 +256,19 @@ it("#564-2 团队树原位置保留、排序与收起项目：按 pinnedAt 从�
 it("#564-3 默认点开与返回/切走不被拉回：首次快照有钉住自动点开第一个，切走或点返回后后续钉住推送不再拉回", async () => {
   const firstAi = spec("S", IDS.S, { name: "pinned-first", pinnedAt: "2026-12-10T10:01:00.000Z" });
   const otherAi = spec("Q", IDS.Q, { name: "manual-other" });
-  const { boardStream } = setupPinBoard([firstAi, otherAi]);
+  const latePinnedAi = spec("L1", IDS.L1, { name: "late-pinned" });
+  const { boardStream } = setupPinBoard([firstAi, otherAi, latePinnedAi]);
 
   await screen.findByTestId("conversation-view");
   expect(screen.getByTestId("conversation-view").textContent).toContain("pinned-first");
 
   const user = userEvent.setup();
-  await user.click(screen.getByTestId("detail-back-button"));
+  const sidebar = screen.getByTestId("sidebar-project-list");
+  const projectToggle = within(sidebar).getByTestId(`project-row-${PROJECT_A}`).querySelector('[aria-expanded="false"]');
+  if (projectToggle instanceof HTMLElement) await user.click(projectToggle);
+  await user.click(within(sidebar).getByTestId(`agent-open-${IDS.Q}`));
   await waitFor(() => {
-    expect(screen.queryByTestId("conversation-view")).toBeNull();
+    expect(screen.getByTestId("conversation-view").textContent).toContain("manual-other");
   });
 
   const projectSummary = { kind: "local" as const, id: PROJECT_A, machineCode: "m1" as const, name: "alpha-team" };
@@ -275,8 +279,8 @@ it("#564-3 默认点开与返回/切走不被拉回：首次快照有钉住自�
       serverTime: "2026-12-10T10:11:00.000Z",
       project: projectSummary,
       agent: {
-        id: IDS.Q, terminalId: IDS.Q, machineCode: "m1", machineLabel: null, projectId: PROJECT_A,
-        name: "manual-other", provider: "claude_code", status: "idle", waitingKind: null,
+        id: IDS.L1, terminalId: IDS.L1, machineCode: "m1", machineLabel: null, projectId: PROJECT_A,
+        name: "late-pinned", provider: "claude_code", status: "idle", waitingKind: null,
         statusSince: "2026-12-10T10:00:00.000Z", activity: "Ready", turnSeq: 2, conversationSeq: 2,
         parentTerminalId: null, roleLabel: null, groupLabel: null,
         pinnedAt: "2026-12-10T09:59:00.000Z",
@@ -285,9 +289,9 @@ it("#564-3 默认点开与返回/切走不被拉回：首次快照有钉住自�
   );
 
   await waitFor(() => {
-    expect(readSidebarPinned().ids).toEqual([IDS.Q, IDS.S]);
+    expect(readSidebarPinned().ids).toEqual([IDS.L1, IDS.S]);
   });
-  expect(screen.queryByTestId("conversation-view")).toBeNull();
+  expect(screen.getByTestId("conversation-view").textContent).toContain("manual-other");
 });
 
 it("#564-4 终端移除与空态隐藏：收到 agent_removed 和 terminal_removed 后钉住区立刻去掉且不留空行，清空后不显示钉住区", async () => {

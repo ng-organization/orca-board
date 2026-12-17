@@ -267,11 +267,11 @@ it("pairs standalone iPhone via lowercase hyphenated short code and custom devic
       { kind: "short_code", shortCode: "W4HS9K2M", deviceName: "Pocket Backup 577" },
     ]);
   });
-  expect(screen.queryByTestId("project-list")).toBeNull();
+  expect(screen.queryByTestId("sidebar-project-list")).toBeNull();
 
   sw.claim();
   await waitFor(() => {
-    expect(screen.getByTestId("project-list").textContent).toContain("claude-live");
+    expect(screen.getByTestId("sidebar-project-list").textContent).toContain("claude-live");
   });
 });
 
@@ -308,10 +308,10 @@ it("auto-exchanges #code= with default deviceName, strips hash, and gates board 
       { kind: "one_time_code", code: "otc_desktop_auto_123456", deviceName: "Chrome on macOS" },
     ]);
   });
-  expect(screen.queryByTestId("project-list")).toBeNull();
+  expect(screen.queryByTestId("sidebar-project-list")).toBeNull();
 
   sw.claim();
   await waitFor(() => {
-    expect(screen.getByTestId("project-list").textContent).toContain("claude-live");
+    expect(screen.getByTestId("sidebar-project-list").textContent).toContain("claude-live");
   });
 });

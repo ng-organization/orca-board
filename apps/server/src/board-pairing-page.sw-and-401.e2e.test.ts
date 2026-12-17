@@ -104,7 +104,7 @@ it("第 5 条：配对成功进看板时，页面已经由 Service Worker 接管
         }).toBe(1);
         await settleRendering(hashTarget.page);
         expect(await isSwControlled(hashTarget.page), "前提：SW 脚本被拦住时页面尚未被接管").toBe(false);
-        expect(await hashTarget.page.getByTestId("project-list").isVisible(), "SW 未接管前不进入看板").toBe(false);
+        expect(await hashTarget.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().isVisible(), "SW 未接管前不进入看板").toBe(false);
 
         proxy.releaseSw();
         await waitForSignedIn(hashTarget.page);
@@ -129,7 +129,7 @@ it("第 5 条：配对成功进看板时，页面已经由 Service Worker 接管
         }).toBe(2);
         await settleRendering(shortTarget.page);
         expect(await isSwControlled(shortTarget.page), "前提：短码换完后 SW 脚本仍被拦住").toBe(false);
-        expect(await shortTarget.page.getByTestId("project-list").isVisible(), "短码流程 SW 未接管前不进入看板").toBe(false);
+        expect(await shortTarget.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().isVisible(), "短码流程 SW 未接管前不进入看板").toBe(false);
 
         proxy.releaseSw();
         await waitForSignedIn(shortTarget.page);
@@ -150,7 +150,9 @@ it("第 7 条：已配对看板凭证被后台作废后下一次调用回 401，
     try {
       await target.page.goto(`${env.origin}/#code=${encodeURIComponent(code)}`);
       await waitForSignedIn(target.page);
-      await target.page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
+      const collapsed = target.page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
+      while ((await collapsed.count()) > 0) await collapsed.first().click();
+      await target.page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
       await target.page.getByText("Ready for review").waitFor({ state: "visible", timeout: 5_000 });
 
       const token = target.bearerTokens()[0];

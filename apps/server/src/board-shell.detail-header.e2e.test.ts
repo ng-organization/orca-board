@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { firstInMainArea, withShellBoard, type ShellLocale, type ShellTerminal } from "./board-shell-test-fixture.ts";
+import { withShellBoard, type ShellLocale, type ShellTerminal } from "./board-shell-test-fixture.ts";
 
 // #398 验收第 4 条：详情页头。1280×800、中英文各一遍、名字 40 个字符的 AI：详情页头里所有按钮在同一行
 // （上沿对齐，不折行）。「详情页头」= 详情（data-testid="conversation-view"）里同时装着 AI 名字和叫停按钮
@@ -37,11 +37,11 @@ async function readHeaderButtons(page: Page): Promise<z.infer<typeof HeaderSchem
 }
 
 async function expectHeaderButtonsInOneRow(page: Page, locale: ShellLocale): Promise<void> {
-  await (await firstInMainArea(page, page.getByText(LONG_NAME, { exact: true }))).click();
+  await page.getByTestId("sidebar-project-list").getByText(LONG_NAME, { exact: true }).first().click();
   await page.getByTestId("stop-agent-button").waitFor({ state: "visible", timeout: 5_000 });
   const header = await readHeaderButtons(page);
   expect(header.hasStop, `${locale}：详情页头里有叫停按钮`).toBe(true);
-  expect(header.buttons.length, `${locale}：详情页头里量到返回、历史会话、终端画面、叫停等按钮`).toBeGreaterThanOrEqual(3);
+  expect(header.buttons.length, `${locale}：详情页头里量到历史会话、终端画面、叫停等按钮`).toBeGreaterThanOrEqual(3);
   const tops = header.buttons.map((b) => b.top);
   const spread = Math.max(...tops) - Math.min(...tops);
   expect(spread, `${locale}：详情页头所有按钮上沿对齐、不折行（${JSON.stringify(header.buttons)}）`).toBeLessThanOrEqual(1);

@@ -126,17 +126,10 @@ export class EventFeed<T> {
     }
   }
 
-  private notify(): void {
-    const wake = this.wake;
-    this.wake = null;
-    wake?.();
-  }
+  private notify(): void { const wake = this.wake; this.wake = null; wake?.(); }
 }
 
-interface RecordedRequest {
-  readonly method: string;
-  readonly path: string;
-}
+interface RecordedRequest { readonly method: string; readonly path: string }
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -262,18 +255,24 @@ async function expandSidebarRepoRow(user: ReturnType<typeof userEvent.setup>): P
   if (toggle instanceof HTMLElement) await user.click(toggle);
 }
 
+function setViewportWidth(width: number): void {
+  const api: unknown = Reflect.get(window, "happyDOM");
+  const setViewport: unknown = typeof api === "object" && api !== null ? Reflect.get(api, "setViewport") : undefined;
+  if (typeof setViewport !== "function") throw new Error("happy-dom viewport API missing");
+  Reflect.apply(setViewport, api, [{ width, height: 800 }]);
+}
+
 // 等看板把开头的数据都拿到：绑在 AI 上的待答问题已在对话里真显示出来，并用一条普通活动事件确认实时流生效。
 export async function loadWithPendingQuestions(board: BoardHarness): Promise<void> {
   const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
-  await within(await screen.findByTestId("project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
+  const sidebar = await screen.findByTestId("sidebar-project-list");
   await expandSidebarRepoRow(user);
-  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${AGENTS[0].id}`));
+  await within(sidebar).findByTestId(`agent-row-${AGENTS[0].id}`);
+  await user.click(within(sidebar).getByTestId(`agent-open-${AGENTS[0].id}`));
   await screen.findByTestId(`question-card-${PENDING_QUESTION.id}`);
-  await user.click(screen.getByTestId("detail-back-button"));
-  await screen.findByTestId("project-list");
-  firstFeed(board).push(agentActivity(1, AGENTS[1].id, "Marker after initial load"));
+  firstFeed(board).push(agentActivity(1, AGENTS[0].id, "Marker after initial load"));
   await waitFor(() => {
-    if (!within(screen.getByTestId("project-list")).getByTestId(`agent-row-${AGENTS[1].id}`).textContent.includes("Marker after initial load")) {
+    if (!screen.getByTestId("composer-lock-banner").textContent.includes("Marker after initial load")) {
       throw new Error("the activity event has not been applied yet");
     }
   });
@@ -297,13 +296,14 @@ async function openTerminalPage(user: ReturnType<typeof userEvent.setup>): Promi
   });
 }
 
-// 依次打开 AI 列表页、每个 AI 的对话页、普通终端画面页，再回到列表；
+// 依次打开 AI 列表页、每个 AI 的对话页、普通终端画面页及手机抽屉列表；
 // 每到一页记下撞上的拦下字样（前面加 prefix），全部返回。
 export async function forbiddenWordingOnEveryPage(prefix: string): Promise<string[]> {
   const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
   const findings: string[] = [];
-  await within(await screen.findByTestId("project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
+  await screen.findByTestId("sidebar-project-list");
   await expandSidebarRepoRow(user);
+  await within(screen.getByTestId("sidebar-project-list")).findByTestId(`agent-row-${AGENTS[0].id}`);
   findings.push(...forbiddenWordingOnPage(`${prefix} agent list page`));
 
   for (const agent of AGENTS) {
@@ -318,11 +318,16 @@ export async function forbiddenWordingOnEveryPage(prefix: string): Promise<strin
   await openTerminalPage(user);
   findings.push(...forbiddenWordingOnPage(`${prefix} plain terminal screen page`));
 
-  await user.click(screen.getByTestId("detail-back-button"));
-  await waitFor(() => {
-    if (screen.queryByTestId("project-list") === null) throw new Error("still not back on the list");
-  });
-  findings.push(...forbiddenWordingOnPage(`${prefix} agent list page after going back`));
+  setViewportWidth(390);
+  try {
+    await user.click(await screen.findByTestId("mobile-drawer-trigger"));
+    await screen.findByTestId("project-list");
+    findings.push(...forbiddenWordingOnPage(`${prefix} mobile drawer list`));
+    await user.keyboard("{Escape}");
+  } finally {
+    setViewportWidth(1024);
+  }
+  await screen.findByTestId("sidebar-project-list");
   return findings;
 }
 

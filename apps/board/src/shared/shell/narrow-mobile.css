@@ -35,57 +35,6 @@
     padding: calc(var(--space-md) + var(--space-safe-top)) var(--space-md) 0;
   }
 
-  .board-header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-xs);
-    padding: var(--space-xs) 0 var(--space-sm);
-    margin-bottom: var(--space-md);
-  }
-
-  .board-header-primary {
-    flex-wrap: wrap;
-    gap: var(--space-xs);
-  }
-
-  .board-header-brand,
-  .board-header-actions {
-    gap: var(--space-xs);
-    flex-wrap: wrap;
-    max-width: 100%;
-  }
-
-  .board-header-brand {
-    min-width: 0;
-  }
-
-  .board-header-actions {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-
-  .board-title {
-    font-size: var(--font-size-md);
-    white-space: nowrap;
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .connection-pill {
-    font-size: var(--font-size-xs);
-    padding: var(--space-2xs) var(--space-xs);
-    gap: var(--space-xs);
-    white-space: nowrap;
-    max-width: 100%;
-  }
-
-  .locale-button {
-    font-size: var(--font-size-xs);
-    padding: var(--space-xs) var(--space-sm);
-  }
-
   .offline-notice {
     padding: var(--space-sm) var(--space-md);
     margin-bottom: var(--space-sm);

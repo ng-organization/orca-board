@@ -2,18 +2,18 @@ import { defineTranslation } from "../src/types.ts";
 import type { zhCnBoard } from "../zh-CN/board.ts";
 
 export const enBoard = defineTranslation<typeof zhCnBoard>()({
-  "board.app_title": "orca-board",
+  "board.brand_name": "orca-board",
   "board.page_title": "orca-board",
   "board.page_title_waiting": "({count}) {title}",
-  "board.locale_switch_to_en": "English",
-  "board.locale_switch_to_zh": "Chinese",
+  "board.locale_toggle_short": "EN/ZH",
   "board.locale_toggle_aria": "Switch display language",
-  "board.connection_connecting": "Connecting",
-  "board.connection_connected": "Live",
-  "board.connection_reconnecting": "Reconnecting",
-  "board.connection_offline": "Disconnected",
+  "board.mobile_drawer_open_aria": "Open conversation list",
+  "board.mobile_drawer_dialog_aria": "Conversation list",
+  "board.sidebar_bottom_nav_aria": "Board navigation",
+  "board.desktop_empty_selection_title": "Select a conversation from the left",
+  "board.desktop_empty_selection_body":
+    "Pin a conversation so the board opens it automatically next time",
   "board.summary_waiting": { one: "{count} waiting", other: "{count} waiting" },
-  "board.summary_total": { one: "{count} AI", other: "{count} AIs" },
   "board.auth_exchanging_title": "Completing device pairing",
   "board.auth_exchanging_body":
     "Exchanging the pairing code for a device credential and preparing offline access.",
@@ -127,7 +127,6 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.plain_terminal_title": "{title}",
   "board.plain_terminal_readonly": "Read-only",
   "board.open_terminal_aria": "View screen of terminal {name}",
-  "board.back_to_list": "Back to list",
   "board.col_name": "AI",
   "board.col_provider": "Provider",
   "board.col_status": "Status",

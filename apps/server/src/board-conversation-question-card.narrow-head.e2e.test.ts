@@ -116,7 +116,7 @@ async function openCardInConversation(browser: Browser, server: RunningServer, l
   context.setDefaultTimeout(8_000);
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-  await page.getByTestId("project-list").waitFor({ state: "visible" });
+  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
   await page.locator('[data-testid^="agent-open-"]').filter({ visible: true }).first().click();
   const view = page.getByTestId("conversation-view");
   await view.getByRole("heading", { name: LONG_AGENT_NAME, exact: true }).waitFor({ state: "visible" });
