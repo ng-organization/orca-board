@@ -4,8 +4,8 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   KEYBOARD_OPEN_CLASS, bindDetailVisualViewport, clearDetailShellViewportStyle, computeDetailViewportMetrics,
-  isPinchZoomed, isViewportLockedDetailOpen, syncDetailShellViewport, useDetailVisualViewport,
-  type ViewportWindowLike, type VisualViewportLike,
+  formatBoardShellClassName, isPinchZoomed, isViewportLockedDetailOpen, syncDetailShellViewport,
+  useDetailShellViewport, useDetailVisualViewport, type ViewportWindowLike, type VisualViewportLike,
 } from "./visual-viewport.ts";
 
 afterEach(() => { cleanup(); });
@@ -71,6 +71,29 @@ function createMockWindow(options: {
 function ShellProbe(props: { readonly active: boolean }): ReactElement {
   const ref = useDetailVisualViewport(props.active);
   return <div ref={ref} data-testid="shell-probe" className="board-shell" />;
+}
+
+function ShellOfflineProbe(props: { readonly active: boolean; readonly offline: boolean }): ReactElement {
+  const { shellRef, isKeyboardOpen } = useDetailShellViewport(props.active);
+  const cls = formatBoardShellClassName({ detailOpen: props.active, keyboardOpen: isKeyboardOpen, offline: props.offline });
+  return <div ref={shellRef} data-testid="shell-offline-probe" className={cls} />;
+}
+
+async function withPatchedGlobalVisualViewport(
+  initialHeight: number,
+  run: (vv: MockVisualViewport) => Promise<void> | void,
+): Promise<void> {
+  const originalVv = Reflect.get(window, "visualViewport");
+  const originalInnerHeight = window.innerHeight;
+  const vv = createMockVisualViewport(initialHeight, 0);
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: initialHeight });
+  Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+  try {
+    await run(vv);
+  } finally {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: originalVv });
+  }
 }
 
 describe("computeDetailViewportMetrics", () => {
@@ -238,14 +261,8 @@ describe("syncDetailShellViewport fallback & computed minHeight override", () =>
 });
 
 describe("useDetailVisualViewport", () => {
-  it("syncs with window.visualViewport while active and cleans up styles and listeners on deactivation or unmount", () => {
-    const originalVv = Reflect.get(window, "visualViewport");
-    const originalInnerHeight = window.innerHeight;
-    const vv = createMockVisualViewport(844, 0);
-    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
-    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
-
-    try {
+  it("syncs with window.visualViewport while active and cleans up styles and listeners on deactivation or unmount", async () => {
+    await withPatchedGlobalVisualViewport(844, (vv) => {
       const view = render(<ShellProbe active />);
       const probe = screen.getByTestId("shell-probe");
 
@@ -269,10 +286,38 @@ describe("useDetailVisualViewport", () => {
 
       view.unmount();
       expect(vv.hub.totalListeners()).toBe(0);
-    } finally {
-      Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight });
-      Object.defineProperty(window, "visualViewport", { configurable: true, value: originalVv });
-    }
+    });
+  });
+});
+
+describe("useDetailShellViewport offline className & DOM mutation sync", () => {
+  it("preserves board-shell--keyboard-open across offline/online className toggles and child DOM mutations", async () => {
+    await withPatchedGlobalVisualViewport(844, async (vv) => {
+      const view = render(<ShellOfflineProbe active offline={false} />);
+      const probe = screen.getByTestId("shell-offline-probe");
+      const hint = document.createElement("p");
+      probe.appendChild(hint);
+
+      act(() => { vv.height = 520; vv.offsetTop = 324; vv.hub.emit("resize"); });
+      expect(probe.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(true);
+      expect(probe.style.top).toBe("324px");
+
+      view.rerender(<ShellOfflineProbe active offline />);
+      expect(probe.classList.contains("board-shell--offline")).toBe(true);
+      expect(probe.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(true);
+
+      view.rerender(<ShellOfflineProbe active offline={false} />);
+      expect(probe.classList.contains("board-shell--offline")).toBe(false);
+      expect(probe.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(true);
+
+      vv.offsetTop = 0;
+      hint.remove();
+      await Promise.resolve();
+      expect(["", "0px"]).toContain(probe.style.top);
+      expect(probe.style.height).toBe("520px");
+      expect(probe.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(true);
+      view.unmount();
+    });
   });
 });
 
