@@ -1,13 +1,16 @@
-import type { IssueGroup, IssueSummary, ProjectId } from "@orca-board/contract";
-import { t, type Locale } from "@orca-board/i18n";
+import type { IssueGroup, IssueGroupKey, IssueSummary, ProjectId } from "@orca-board/contract";
+import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useId, type ReactElement } from "react";
-import { formatBoardApiError } from "../../agents/state/labels.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
-import { formatCiTextValue, formatGithubErrorLabel } from "../ci/ci-labels.ts";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { formatCiTextValue } from "../ci/ci-labels.ts";
 import {
+  ISSUES_ACTION_BUTTON_CLASS,
+  buildIssueSummaryMetaParts,
   formatIssueGroupCount,
   formatIssueGroupLabel,
   formatIssueNumber,
+  formatIssuesFailureMessage,
 } from "./issues-labels.ts";
 import type { SelectedIssueTarget } from "./use-issue-detail.ts";
 import {
@@ -30,6 +33,40 @@ export interface SidebarIssuesPageProps {
 
 const DEFAULT_LOADING_STATE: IssuesProjectEntryState = { status: "loading" };
 
+const GROUP_DOT_CLASS: Readonly<Record<IssueGroupKey, string>> = {
+  waiting_on_owner: "size-2 shrink-0 rounded-full bg-status-waiting-fg",
+  in_progress: "size-2 shrink-0 rounded-full bg-status-working-fg",
+  pr_open: "size-2 shrink-0 rounded-full bg-status-reply-fg",
+  not_started: "size-2 shrink-0 rounded-full bg-border-strong",
+  recently_closed: "size-2 shrink-0 rounded-full border border-border-strong bg-transparent",
+};
+
+const GROUP_TITLE_CLASS: Readonly<Record<IssueGroupKey, string>> = {
+  waiting_on_owner: "text-status-waiting-fg",
+  in_progress: "text-text-secondary",
+  pr_open: "text-text-secondary",
+  not_started: "text-text-muted",
+  recently_closed: "text-text-muted",
+};
+
+function IssueRowMetaLine(props: {
+  readonly locale: Locale;
+  readonly parts: readonly LocalizedText[];
+}): ReactElement | null {
+  if (props.parts.length === 0) return null;
+  const separator = t(props.locale, "conversation.header_meta_separator");
+  return (
+    <span className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption leading-tight text-text-muted">
+      {props.parts.map((part, index) => (
+        <span key={`${String(index)}-${part}`} className="inline-flex min-w-0 items-center gap-1.5">
+          {index > 0 ? <span aria-hidden="true" className="shrink-0">{separator}</span> : null}
+          <span className="min-w-0 wrap-anywhere">{part}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function IssueSummaryRow(props: {
   readonly locale: Locale;
   readonly projectId: ProjectId;
@@ -38,22 +75,27 @@ function IssueSummaryRow(props: {
   readonly onSelectIssue: ((target: SelectedIssueTarget) => void) | undefined;
 }): ReactElement {
   const { locale, projectId, issue, isSelected, onSelectIssue } = props;
+  const metaParts = buildIssueSummaryMetaParts(locale, issue);
   return (
-    <li className="issues-item">
+    <li className="min-w-0 max-w-full py-0.5 first:pt-0 last:pb-0">
       <button
         type="button"
-        className={`issues-row-button${isSelected ? " issues-row-button--selected" : ""}`}
         aria-current={isSelected ? "true" : undefined}
-        onClick={() => {
-          onSelectIssue?.({ projectId, number: issue.number });
-        }}
+        onClick={() => { onSelectIssue?.({ projectId, number: issue.number }); }}
+        className={mergeClassNames(
+          "box-border flex w-full max-w-full min-w-0 cursor-pointer appearance-none flex-col gap-0.5 rounded-lg border-0 px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+          isSelected ? "bg-bg-selected" : "bg-transparent hover:bg-bg-hover",
+        )}
       >
-        <span className="issues-row-number">
-          {formatIssueNumber(locale, issue.number)}
+        <span className="flex w-full max-w-full min-w-0 items-baseline gap-2">
+          <span className="shrink-0 font-mono text-caption leading-body whitespace-nowrap text-text-muted tabular-nums">
+            {formatIssueNumber(locale, issue.number)}
+          </span>
+          <span className="min-w-0 flex-1 text-agent leading-body font-medium wrap-anywhere text-text-primary">
+            {formatCiTextValue(locale, issue.title)}
+          </span>
         </span>
-        <span className="issues-row-title">
-          {formatCiTextValue(locale, issue.title)}
-        </span>
+        <IssueRowMetaLine locale={locale} parts={metaParts} />
       </button>
     </li>
   );
@@ -69,30 +111,29 @@ function IssueGroupSection(props: {
   const { locale, projectId, group, selectedIssue, onSelectIssue } = props;
   const headingId = useId();
   const count = group.issues.length;
-
   return (
-    <section className="issues-group" aria-labelledby={headingId}>
-      <h4 id={headingId} className="issues-group-heading">
-        <span className="issues-group-label">
-          {formatIssueGroupLabel(locale, group.key)}
-        </span>
-        <span className="issues-group-count">
+    <section aria-labelledby={headingId} className="flex w-full max-w-full min-w-0 flex-col gap-1 rounded-xl bg-bg-subtle px-3 py-2">
+      <div className="flex min-w-0 items-center justify-between gap-2 px-1 py-0.5">
+        <h4
+          id={headingId}
+          className={mergeClassNames("m-0 inline-flex min-w-0 items-center gap-2 text-caption leading-tight font-semibold", GROUP_TITLE_CLASS[group.key])}
+        >
+          <span aria-hidden="true" className={GROUP_DOT_CLASS[group.key]} />
+          <span className="min-w-0 wrap-anywhere">{formatIssueGroupLabel(locale, group.key)}</span>
+        </h4>
+        <span className="shrink-0 font-mono text-caption leading-tight font-medium text-text-muted tabular-nums">
           {formatIssueGroupCount(locale, count)}
         </span>
-      </h4>
+      </div>
       {count > 0 ? (
-        <ul className="issues-list">
+        <ul className="m-0 flex w-full max-w-full min-w-0 list-none flex-col divide-y divide-border-subtle p-0">
           {group.issues.map((issue) => (
             <IssueSummaryRow
               key={issue.number}
               locale={locale}
               projectId={projectId}
               issue={issue}
-              isSelected={
-                selectedIssue !== null &&
-                selectedIssue.projectId === projectId &&
-                selectedIssue.number === issue.number
-              }
+              isSelected={selectedIssue !== null && selectedIssue.projectId === projectId && selectedIssue.number === issue.number}
               onSelectIssue={onSelectIssue}
             />
           ))}
@@ -111,58 +152,43 @@ function IssuesProjectBody(props: {
   readonly onRetry: () => void;
 }): ReactElement {
   const { locale, projectId, entry, selectedIssue, onSelectIssue, onRetry } = props;
-
   if (entry.status === "loading") {
     return (
-      <p className="ci-state-note" role="status">
+      <p role="status" className="m-0 rounded-xl bg-bg-subtle px-3 py-3 text-agent leading-body text-text-muted">
         {t(locale, "board.issues_loading")}
       </p>
     );
   }
-
   if (entry.status === "error") {
-    const message =
-      entry.failure.kind === "github"
-        ? formatGithubErrorLabel(locale, entry.failure.reason)
-        : formatBoardApiError(locale, entry.failure.code);
-
     return (
-      <div className="ci-project-error" role="alert">
-        <p className="ci-inline-error">{message}</p>
-        <button
-          type="button"
-          className="ci-action-button"
-          disabled={entry.isRefreshing}
-          onClick={onRetry}
-        >
+      <div role="alert" className="flex w-full max-w-full min-w-0 flex-col items-start gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-3">
+        <p className="m-0 min-w-0 text-agent leading-body wrap-anywhere text-danger-fg">
+          {formatIssuesFailureMessage(locale, entry.failure)}
+        </p>
+        <button type="button" className={ISSUES_ACTION_BUTTON_CLASS} disabled={entry.isRefreshing} onClick={onRetry}>
           {t(locale, "board.ci_retry")}
         </button>
       </div>
     );
   }
-
   return (
-    <div className="issues-groups">
+    <div className="flex w-full max-w-full min-w-0 flex-col gap-2">
       {entry.truncated ? (
-        <p className="issues-truncated-note" role="status">
+        <p role="status" className="m-0 rounded-lg border border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-body wrap-anywhere text-status-waiting-fg">
           {t(locale, "board.issues_truncated")}
         </p>
       ) : null}
       {entry.groups.map((group) => (
         <IssueGroupSection
-          key={group.key}
-          locale={locale}
-          projectId={projectId}
-          group={group}
-          selectedIssue={selectedIssue}
-          onSelectIssue={onSelectIssue}
+          key={group.key} locale={locale} projectId={projectId} group={group}
+          selectedIssue={selectedIssue} onSelectIssue={onSelectIssue}
         />
       ))}
     </div>
   );
 }
 
-function IssuesProjectCard(props: {
+function IssuesProjectSection(props: {
   readonly locale: Locale;
   readonly project: IssuesProjectOption;
   readonly entry: IssuesProjectEntryState;
@@ -172,26 +198,14 @@ function IssuesProjectCard(props: {
 }): ReactElement {
   const { locale, project, entry, selectedIssue, onSelectIssue, onRetry } = props;
   const headingId = useId();
-
   return (
-    <section
-      className="ci-project-card"
-      aria-labelledby={headingId}
-      data-testid={`issues-project-${project.id}`}
-    >
-      <header className="ci-project-header">
-        <h3 id={headingId} className="ci-project-name">
+    <section aria-labelledby={headingId} data-testid={`issues-project-${project.id}`} className="flex w-full max-w-full min-w-0 flex-col gap-2">
+      <header className="flex min-w-0 items-center justify-between gap-2 px-1">
+        <h3 id={headingId} className="m-0 min-w-0 truncate text-project leading-tight font-bold text-text-primary">
           {t(locale, "board.project_title", { name: project.name })}
         </h3>
       </header>
-      <IssuesProjectBody
-        locale={locale}
-        projectId={project.id}
-        entry={entry}
-        selectedIssue={selectedIssue}
-        onSelectIssue={onSelectIssue}
-        onRetry={onRetry}
-      />
+      <IssuesProjectBody locale={locale} projectId={project.id} entry={entry} selectedIssue={selectedIssue} onSelectIssue={onSelectIssue} onRetry={onRetry} />
     </section>
   );
 }
@@ -205,93 +219,59 @@ function IssuesPageContent(props: {
   readonly onSelectIssue: ((target: SelectedIssueTarget) => void) | undefined;
   readonly onRetryProject: (projectId: ProjectId) => void;
 }): ReactElement {
-  const {
-    locale,
-    showProjectSections,
-    targetProjects,
-    entriesById,
-    selectedIssue,
-    onSelectIssue,
-    onRetryProject,
-  } = props;
-
+  const { locale, showProjectSections, targetProjects, entriesById, selectedIssue, onSelectIssue, onRetryProject } = props;
   if (targetProjects.length === 0) {
-    return (
-      <p className="ci-state-note">{t(locale, "board.ci_no_github_projects")}</p>
-    );
+    return <p className="m-0 px-1 py-3 text-body leading-body text-text-muted">{t(locale, "board.ci_no_github_projects")}</p>;
   }
-
   if (showProjectSections) {
     return (
-      <div className="ci-project-list">
+      <div className="flex w-full max-w-full min-w-0 flex-col gap-6">
         {targetProjects.map((project) => (
-          <IssuesProjectCard
-            key={project.id}
-            locale={locale}
-            project={project}
+          <IssuesProjectSection
+            key={project.id} locale={locale} project={project}
             entry={entriesById[project.id] ?? DEFAULT_LOADING_STATE}
-            selectedIssue={selectedIssue}
-            onSelectIssue={onSelectIssue}
-            onRetry={() => {
-              onRetryProject(project.id);
-            }}
+            selectedIssue={selectedIssue} onSelectIssue={onSelectIssue}
+            onRetry={() => { onRetryProject(project.id); }}
           />
         ))}
       </div>
     );
   }
-
   return (
-    <div className="issues-single-project">
+    <div className="flex w-full max-w-full min-w-0 flex-col gap-2">
       {targetProjects.map((project) => (
         <IssuesProjectBody
-          key={project.id}
-          locale={locale}
-          projectId={project.id}
+          key={project.id} locale={locale} projectId={project.id}
           entry={entriesById[project.id] ?? DEFAULT_LOADING_STATE}
-          selectedIssue={selectedIssue}
-          onSelectIssue={onSelectIssue}
-          onRetry={() => {
-            onRetryProject(project.id);
-          }}
+          selectedIssue={selectedIssue} onSelectIssue={onSelectIssue}
+          onRetry={() => { onRetryProject(project.id); }}
         />
       ))}
     </div>
   );
 }
 
-/** Left-sidebar Issues view showing GitHub issues grouped into five fixed progress buckets. */
+/** Main-stage Issues view showing GitHub issues grouped into five fixed progress buckets. */
 export function SidebarIssuesPage(props: SidebarIssuesPageProps): ReactElement {
-  const { targetProjects, entriesById, isBusy, refreshAll, retryProject } =
-    useIssuesList({
-      apiBundle: props.apiBundle,
-      projects: props.projects,
-      selectedProjectId: props.selectedProjectId,
-      onUnauthorized: props.onUnauthorized,
-      onVersionMismatch: props.onVersionMismatch,
-    });
-
+  const { targetProjects, entriesById, isBusy, refreshAll, retryProject } = useIssuesList({
+    apiBundle: props.apiBundle,
+    projects: props.projects,
+    selectedProjectId: props.selectedProjectId,
+    onUnauthorized: props.onUnauthorized,
+    onVersionMismatch: props.onVersionMismatch,
+  });
   return (
-    <section className="sidebar-issues-page" data-testid="sidebar-issues-page">
-      <div className="ci-toolbar">
-        <div className="ci-toolbar-filter">{props.projectFilter}</div>
-        <button
-          type="button"
-          className="ci-action-button"
-          disabled={isBusy}
-          onClick={refreshAll}
-        >
+    <section data-testid="sidebar-issues-page" className="box-border flex w-full max-w-full min-w-0 flex-col gap-3 px-3 pt-3 pb-4">
+      <div className="flex w-full max-w-full min-w-0 items-center gap-2">
+        <div className="min-w-0 flex-1">{props.projectFilter}</div>
+        <button type="button" className={ISSUES_ACTION_BUTTON_CLASS} disabled={isBusy} onClick={refreshAll}>
           {t(props.locale, "board.ci_refresh")}
         </button>
       </div>
       <IssuesPageContent
-        locale={props.locale}
-        showProjectSections={props.selectedProjectId === null}
-        targetProjects={targetProjects}
-        entriesById={entriesById}
-        selectedIssue={props.selectedIssue ?? null}
-        onSelectIssue={props.onSelectIssue}
-        onRetryProject={retryProject}
+        locale={props.locale} showProjectSections={props.selectedProjectId === null}
+        targetProjects={targetProjects} entriesById={entriesById}
+        selectedIssue={props.selectedIssue ?? null} onSelectIssue={props.onSelectIssue} onRetryProject={retryProject}
       />
     </section>
   );
