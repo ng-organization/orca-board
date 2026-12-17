@@ -234,7 +234,7 @@ it("#641 验收 2（手机 390×844 三条杠抽屉）：词典 aria-label、rol
     await dialog.getByText("alpha-waiting", { exact: true }).first().click();
     await waitForDialogClosed(page);
     await expect.poll(
-      async () => page.getByTestId("conversation-view").getByText("alpha-waiting", { exact: true }).isVisible(),
+      async () => page.getByTestId("conversation-view").getByRole("heading", { name: "alpha-waiting", exact: true }).isVisible(),
       { message: "选另一条对话后切换到新对话", timeout: 5_000 },
     ).toBe(true);
 
@@ -269,7 +269,7 @@ it("#641 验收 3（琥珀点）：别的 AI 等你时三条杠右上显示琥�
     await dialog.getByText("alpha-waiting", { exact: true }).first().click();
     await waitForDialogClosed(page);
     await expect.poll(
-      async () => page.getByTestId("conversation-view").getByText("alpha-waiting", { exact: true }).isVisible(),
+      async () => page.getByTestId("conversation-view").getByRole("heading", { name: "alpha-waiting", exact: true }).isVisible(),
       { timeout: 5_000 },
     ).toBe(true);
 
