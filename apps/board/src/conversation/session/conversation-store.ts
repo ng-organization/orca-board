@@ -52,7 +52,7 @@ const INITIAL_SNAPSHOT: ConversationStoreSnapshot = {
   mode: "loading", sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
   conversationSeq: null, blocks: [], queuedMessages: [], olderCursor: null, hasMoreOlder: false,
   fallbackReason: null, fallbackTerminalId: null, trackedMessages: [], deliveryByBlockId: {},
-  loadingOlder: false, errorCode: null, liveAppendVersion: 0, prependVersion: 0,
+  loadingOlder: false, errorCode: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0,
 };
 
 type LiveConversationEvent = Exclude<ConversationEvent, { readonly kind: "conversation_reset" }>;
@@ -108,6 +108,7 @@ class ConversationStoreImpl
     const { keepTracked, baseDelivery } = this.prepareInitialPageState(page);
     const baseVersions = {
       liveAppendVersion: this.snapshot.liveAppendVersion,
+      liveContentVersion: this.snapshot.liveContentVersion,
       prependVersion: this.snapshot.prependVersion,
     };
     if (page.mode === "empty") {
@@ -173,6 +174,7 @@ class ConversationStoreImpl
       blocks: mergedBlocks, queuedMessages: nextQueued,
       trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: addedNewBlock ? cur.liveAppendVersion + 1 : cur.liveAppendVersion,
+      liveContentVersion: cur.liveContentVersion + 1,
       errorCode: null,
     });
   }
@@ -210,7 +212,9 @@ class ConversationStoreImpl
       ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
       conversationSeq: nextSeq, blocks: nextBlocks, trackedMessages: rec.tracked,
       deliveryByBlockId: rec.deliveryByBlockId,
-      liveAppendVersion: this.snapshot.liveAppendVersion + 1, errorCode: null,
+      liveAppendVersion: this.snapshot.liveAppendVersion + 1,
+      liveContentVersion: this.snapshot.liveContentVersion + 1,
+      errorCode: null,
     };
   }
 
@@ -222,6 +226,7 @@ class ConversationStoreImpl
         return {
           ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
           conversationSeq: nextSeq, blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.block]),
+          liveContentVersion: this.snapshot.liveContentVersion + 1,
           errorCode: null,
         };
       case "conversation_delivery_updated": {
@@ -248,7 +253,9 @@ class ConversationStoreImpl
           isCurrentSession: true, hasPreviousSessions: true, conversationSeq: nextSeq,
           blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.divider]),
           queuedMessages: [], trackedMessages: dropQueueBoundTracked(this.snapshot.trackedMessages),
-          liveAppendVersion: this.snapshot.liveAppendVersion + 1, errorCode: null,
+          liveAppendVersion: this.snapshot.liveAppendVersion + 1,
+          liveContentVersion: this.snapshot.liveContentVersion + 1,
+          errorCode: null,
         };
     }
   }

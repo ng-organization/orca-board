@@ -141,7 +141,7 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
     await textarea.fill("unsent draft text");
 
     core.exit(solo.address, 0);
-    await page.getByTestId("conversation-view").locator(".detail-notice--warning").waitFor({ state: "visible", timeout: 8_000 });
+    await page.getByTestId("conversation-view").getByTestId("agent-exited-notice").waitFor({ state: "visible", timeout: 8_000 });
 
     expect(await textarea.inputValue(), "唯一的 AI 退出导致项目列表变空后，发话框草稿仍在").toBe("unsent draft text");
     await context.close();

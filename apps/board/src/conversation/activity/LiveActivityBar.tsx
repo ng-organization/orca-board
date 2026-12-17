@@ -8,24 +8,33 @@ export interface LiveActivityBarProps {
   readonly agent: AgentSummary | null;
   readonly viewingPreviousSession: boolean;
   readonly trailingRunningTool: ToolCallBlock | null;
-  readonly referenceNowMs: number;
+  readonly referenceNowMs?: number;
 }
 
 const LIVE_TICK_INTERVAL_MS = 1_000;
 
-function useLiveNowMs(isWorking: boolean, referenceNowMs: number): number {
+function useLiveNowMs(
+  isWorking: boolean,
+  referenceNowMs: number | undefined,
+): number {
+  const [initialNowMs] = useState<number>(Date.now);
+  const resolvedBaseMs = referenceNowMs ?? initialNowMs;
   const [tickState, setTickState] = useState<{
-    readonly baseNowMs: number;
-    readonly offsetMs: number;
-  }>(() => ({ baseNowMs: referenceNowMs, offsetMs: 0 }));
+    readonly baseNowMs: number | undefined;
+    readonly currentNowMs: number;
+  }>(() => ({ baseNowMs: referenceNowMs, currentNowMs: resolvedBaseMs }));
 
   useEffect(() => {
     if (!isWorking) return;
     const startedAt = Date.now();
     const timer = setInterval(() => {
+      const now = Date.now();
       setTickState({
         baseNowMs: referenceNowMs,
-        offsetMs: Math.max(0, Date.now() - startedAt),
+        currentNowMs:
+          referenceNowMs !== undefined
+            ? referenceNowMs + Math.max(0, now - startedAt)
+            : now,
       });
     }, LIVE_TICK_INTERVAL_MS);
     return () => {
@@ -34,8 +43,8 @@ function useLiveNowMs(isWorking: boolean, referenceNowMs: number): number {
   }, [isWorking, referenceNowMs]);
 
   return isWorking && tickState.baseNowMs === referenceNowMs
-    ? referenceNowMs + tickState.offsetMs
-    : referenceNowMs;
+    ? tickState.currentNowMs
+    : resolvedBaseMs;
 }
 
 function LiveActivityRow(props: {

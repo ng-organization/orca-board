@@ -13,7 +13,14 @@ afterEach(() => {
   cleanup();
 });
 
-function makeAgent(status: AgentSummary["status"], activity: string | null = null): AgentSummary {
+function makeAgent(
+  status: AgentSummary["status"],
+  options?: {
+    readonly activity?: string | null;
+    readonly statusSince?: string;
+    readonly waitingKind?: AgentSummary["waitingKind"];
+  },
+): AgentSummary {
   return AgentSummarySchema.parse({
     id: "m1:t1",
     terminalId: "m1:t1",
@@ -26,18 +33,18 @@ function makeAgent(status: AgentSummary["status"], activity: string | null = nul
     groupLabel: null,
     provider: "claude_code",
     status,
-    waitingKind: null,
-    statusSince: "2026-12-10T09:00:00.000Z",
-    activity,
+    waitingKind: status === "waiting" ? (options?.waitingKind ?? "approval") : null,
+    statusSince: options?.statusSince ?? "2026-12-10T09:00:00.000Z",
+    activity: options?.activity ?? null,
     turnSeq: 1,
   });
 }
 
-function makeRunningBashTool(command: string): ToolCallBlock {
+function makeRunningBashTool(command: string, timestamp?: string): ToolCallBlock {
   const parsed = ConversationBlockSchema.parse({
     id: "tc-live",
     sessionId: "sess-1",
-    timestamp: "2026-12-10T09:00:00.000Z",
+    timestamp: timestamp ?? "2026-12-10T09:00:00.000Z",
     kind: "tool_call",
     toolCallId: "toolu_live",
     toolName: "Bash",
@@ -61,7 +68,7 @@ it("renders running command verb, detail, and elapsed duration while working and
   const { rerender } = render(
     <LiveActivityBar
       locale="zh-CN"
-      agent={makeAgent("working", "pnpm test")}
+      agent={makeAgent("working", { activity: "pnpm test" })}
       viewingPreviousSession={false}
       trailingRunningTool={makeRunningBashTool("pnpm test")}
       referenceNowMs={baseMs + 185_000}
@@ -86,16 +93,45 @@ it("renders running command verb, detail, and elapsed duration while working and
   expect(screen.queryByTestId("conversation-live-activity")).toBeNull();
 });
 
-it("hides live activity bar while viewing a previous read-only session", () => {
+it("hides live activity bar while agent is waiting for approval or viewing a previous session", () => {
   const baseMs = Date.parse("2026-12-10T09:00:00.000Z");
-  render(
+  const { rerender } = render(
+    <LiveActivityBar
+      locale="zh-CN"
+      agent={makeAgent("waiting", { waitingKind: "approval" })}
+      viewingPreviousSession={false}
+      trailingRunningTool={makeRunningBashTool("pnpm deploy")}
+      referenceNowMs={baseMs + 10_000}
+    />,
+  );
+  expect(screen.queryByTestId("conversation-live-activity")).toBeNull();
+
+  rerender(
     <LiveActivityBar
       locale="en"
-      agent={makeAgent("working", "pnpm test")}
+      agent={makeAgent("working", { activity: "pnpm test" })}
       viewingPreviousSession
       trailingRunningTool={makeRunningBashTool("pnpm test")}
       referenceNowMs={baseMs + 25_000}
     />,
   );
   expect(screen.queryByTestId("conversation-live-activity")).toBeNull();
+});
+
+it("falls back to 处理中 when working without a trailing running tool and uses real time when referenceNowMs is omitted", () => {
+  const sinceIso = new Date(Date.now() - 25_000).toISOString();
+  render(
+    <LiveActivityBar
+      locale="zh-CN"
+      agent={makeAgent("working", { statusSince: sinceIso })}
+      viewingPreviousSession={false}
+      trailingRunningTool={null}
+    />,
+  );
+
+  const bar = screen.getByTestId("conversation-live-activity");
+  expect(bar.textContent).toContain("处理中");
+  expect(bar.textContent).not.toContain("正在处理");
+  expect(bar.textContent).not.toContain("0 秒");
+  expect(bar.textContent).toMatch(/2[0-9] 秒/u);
 });

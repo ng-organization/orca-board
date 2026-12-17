@@ -102,7 +102,9 @@ function useStickyBottomOnResize(params: {
 function useAppendAndForceScroll(params: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly nearBottomRef: RefObject<boolean>;
+  readonly initialScrolledRef: RefObject<boolean>;
   readonly liveAppendVersion: number;
+  readonly liveContentVersion: number;
   readonly forceScrollBottomNonce: number;
   readonly onUnseen: (version: number) => void;
   readonly onScrolledChange: (scrolled: boolean) => void;
@@ -110,13 +112,16 @@ function useAppendAndForceScroll(params: {
   const {
     scrollRef,
     nearBottomRef,
+    initialScrolledRef,
     liveAppendVersion,
+    liveContentVersion,
     forceScrollBottomNonce,
     onUnseen,
     onScrolledChange,
   } = params;
   const lastForceNonceRef = useRef<number>(0);
   const lastAppendVersionRef = useRef<number>(0);
+  const lastContentVersionRef = useRef<number>(0);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -124,16 +129,25 @@ function useAppendAndForceScroll(params: {
     if (forceScrollBottomNonce > lastForceNonceRef.current) {
       lastForceNonceRef.current = forceScrollBottomNonce;
       lastAppendVersionRef.current = liveAppendVersion;
+      lastContentVersionRef.current = liveContentVersion;
       scrollElementToBottom(el, nearBottomRef, onScrolledChange);
       return;
     }
-    if (liveAppendVersion <= lastAppendVersionRef.current) return;
-    lastAppendVersionRef.current = liveAppendVersion;
-    if (nearBottomRef.current) scrollElementToBottom(el, nearBottomRef, onScrolledChange);
-    else onUnseen(liveAppendVersion);
+    const appended = liveAppendVersion > lastAppendVersionRef.current;
+    const contentUpdated = liveContentVersion > lastContentVersionRef.current;
+    if (appended) lastAppendVersionRef.current = liveAppendVersion;
+    if (contentUpdated) lastContentVersionRef.current = liveContentVersion;
+    if (!appended && !contentUpdated) return;
+    if (nearBottomRef.current && initialScrolledRef.current) {
+      scrollElementToBottom(el, nearBottomRef, onScrolledChange);
+    } else if (appended) {
+      onUnseen(liveAppendVersion);
+    }
   }, [
     forceScrollBottomNonce,
+    initialScrolledRef,
     liveAppendVersion,
+    liveContentVersion,
     nearBottomRef,
     onScrolledChange,
     onUnseen,
@@ -241,7 +255,7 @@ export function useConversationScroll(params: {
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el !== null && isWorking && initialScrolledRef.current && nearBottomRef.current) {
+    if (el !== null && initialScrolledRef.current && nearBottomRef.current) {
       scrollElementToBottom(el, nearBottomRef, setIsScrolled);
     }
   }, [isWorking, scrollRef]);
@@ -250,7 +264,9 @@ export function useConversationScroll(params: {
   useAppendAndForceScroll({
     scrollRef,
     nearBottomRef,
+    initialScrolledRef,
     liveAppendVersion: snapshot.liveAppendVersion,
+    liveContentVersion: snapshot.liveContentVersion,
     forceScrollBottomNonce,
     onUnseen: setUnseenVersion,
     onScrolledChange: setIsScrolled,

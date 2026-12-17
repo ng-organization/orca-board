@@ -72,7 +72,11 @@ function ConversationStatusBanners(props: {
         </div>
       ) : null}
       {props.agentExited ? (
-        <div role="status" className="shrink-0 border-b border-solid border-border-subtle bg-status-waiting-bg px-3 py-2 text-caption text-status-waiting-fg">
+        <div
+          role="status"
+          data-testid="agent-exited-notice"
+          className="shrink-0 border-b border-solid border-border-subtle bg-status-waiting-bg px-3 py-2 text-caption text-status-waiting-fg"
+        >
           {t(props.locale, "conversation.agent_exited_notice")}
         </div>
       ) : null}
