@@ -71,7 +71,15 @@ function setupBoardForFixes(fakeState: FakeSeg3State) {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
+
+async function expandComposerProject(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  const toggle = (await within(sidebar).findByTestId("project-row-repo:1111111111111111")).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
+  return sidebar;
+}
 
 it("blocks sending when an image upload failed and lets the owner retry uploading the preserved file", async () => {
   const user = userEvent.setup();
@@ -86,10 +94,8 @@ it("blocks sending when an image upload failed and lets the owner retry uploadin
   };
   setupBoardForFixes(fakeState);
 
-  await waitFor(() => {
-    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
-  });
-  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
+  const sidebar = await expandComposerProject(user);
+  await user.click(await within(sidebar).findByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -134,10 +140,8 @@ it("keeps batch validation error visible when a later valid image is selected in
   };
   setupBoardForFixes(fakeState);
 
-  await waitFor(() => {
-    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
-  });
-  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
+  const sidebar = await expandComposerProject(user);
+  await user.click(await within(sidebar).findByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -168,10 +172,8 @@ it("allows retrying image-only upload on 503 TERMINAL_NOT_READY via banner retry
   };
   setupBoardForFixes(fakeState);
 
-  await waitFor(() => {
-    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
-  });
-  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
+  const sidebar = await expandComposerProject(user);
+  await user.click(await within(sidebar).findByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -207,10 +209,10 @@ it("renders live ANSI color and CR progress output in TerminalScreenView", async
   };
   const { screenStream } = setupBoardForFixes(fakeState);
 
+  const overview = await expandComposerProject(user);
   await waitFor(() => {
-    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy();
+    expect(within(overview).getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy();
   });
-  const overview = screen.getByTestId("sidebar-project-list");
   await user.click(within(overview).getByTestId("plain-terminals-toggle-repo:1111111111111111"));
   await user.click(within(overview).getByRole("button", { name: "查看终端 dev-shell 的画面" }));
 
@@ -238,7 +240,7 @@ it("preserves ConversationView instance and composer draft text without unmounti
   const user = userEvent.setup();
   try {
     setupBoardForFixes({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
-    const sidebar = await screen.findByTestId("sidebar-project-list");
+    const sidebar = await expandComposerProject(user);
     await user.click(await within(sidebar).findByTestId("agent-open-m1:t1"));
     await waitFor(() => { expect(screen.getByText("All done!")).toBeTruthy(); });
 

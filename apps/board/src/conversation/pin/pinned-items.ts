@@ -6,7 +6,7 @@ import type {
 } from "@orca-board/contract";
 import { useCallback, useLayoutEffect, useRef } from "react";
 
-export type PinnedBoardItem =
+type PinnedBoardItem =
   | {
       readonly kind: "agent";
       readonly terminalId: TerminalId;

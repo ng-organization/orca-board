@@ -138,7 +138,7 @@ async function openShellPage(browser: Browser, server: RunningServer, proxy: Sse
   }
   if (options.signIn !== false && options.waitForList !== false) {
     await page
-      .locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="board-empty"]')
+      .locator('[data-testid^="project-row-"], [data-testid="board-empty"]')
       .filter({ visible: true })
       .first()
       .waitFor({ state: "visible", timeout: 8_000 });

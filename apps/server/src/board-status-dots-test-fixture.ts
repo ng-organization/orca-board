@@ -157,9 +157,10 @@ async function openBoard(browser: Browser, server: RunningServer, locale: BoardL
   const markReadCalls = recordMarkReads(page);
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
-  await page.getByText(openByName, { exact: true }).first().click();
   const sidebar = page.locator("aside.board-sidebar");
   await sidebar.waitFor({ state: "visible", timeout: 8_000 });
+  await expandAllCollapsed(sidebar);
+  await page.getByText(openByName, { exact: true }).first().click();
   await expandAllCollapsed(sidebar);
   await page.mouse.move(1_279, 799);
   return { page, markReadCalls };

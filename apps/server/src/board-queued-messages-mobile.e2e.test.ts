@@ -10,6 +10,7 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -156,6 +157,7 @@ async function openMobileConversation(browser: Browser, server: RunningServer): 
   page.setDefaultTimeout(10_000);
   const code = await mintBoardPairingCode(server);
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
+  await expandCollapsedProjects(page);
   await page.getByTestId("project-list").getByTestId(`agent-open-${AGENT_ID}`).click();
   await page.getByText("AI 初始任务进行中").waitFor({ state: "visible" });
   await page.getByTestId("composer-textarea").waitFor({ state: "visible" });

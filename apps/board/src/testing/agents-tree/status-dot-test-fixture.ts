@@ -19,9 +19,13 @@ function resolveFileHref(relative: string, baseHref: string): string {
 const IMPORT_RE = /@import\s+(?:url\()?["']([^"']+)["']\)?\s*;/gu;
 const THEME_BLOCK_HEAD_RE = /@theme(?:\s+static)?\s*\{/gu;
 const THEME_WILDCARD_RESET_RE = /--[\w-]+-\*\s*:\s*initial\s*;/gu;
+const UTILITY_BLOCK_HEAD_RE = /@utility\s+([\w-]+)\s*\{/gu;
 
 function lowerTailwindThemeForDom(css: string): string {
-  return css.replace(THEME_BLOCK_HEAD_RE, ":root {").replace(THEME_WILDCARD_RESET_RE, "");
+  return css
+    .replace(THEME_BLOCK_HEAD_RE, ":root {")
+    .replace(THEME_WILDCARD_RESET_RE, "")
+    .replace(UTILITY_BLOCK_HEAD_RE, ".$1 {");
 }
 
 function inlineImports(href: string, seen: Set<string>): string {

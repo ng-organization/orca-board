@@ -184,6 +184,7 @@ async function flushMicrotasks(): Promise<void> {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   vi.useRealTimers();
 });
 
@@ -194,6 +195,9 @@ it("retains list & open conversation when offline, updates elapsed minutes on cl
   await flushMicrotasks();
 
   expect(screen.queryByRole("status")).toBeNull();
+  const toggle = screen.getByTestId("project-row-repo:1111111111111111").querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) fireEvent.click(toggle);
+  await flushMicrotasks();
   fireEvent.click(screen.getByTestId("agent-open-m1:t1"));
   await flushMicrotasks();
   expect(screen.getByTestId("conversation-view").textContent).toContain("All done!");

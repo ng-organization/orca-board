@@ -6,19 +6,23 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { KeyboardEvent, ReactElement } from "react";
+import { AgentRow } from "../../agents/tree/AgentRow.tsx";
+import type { FlatTreeRow } from "../../agents/tree/terminal-tree-rows.ts";
+import {
+  ShellCollapsibleRoot,
+  ShellCollapsibleTrigger,
+} from "../../shared/shell/ShellCollapsible.tsx";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { PlainTerminalRow } from "./PlainTerminalsSection.tsx";
 import {
   focusEnclosingTreeItem,
   TreeGuides,
   type TreeGuide,
 } from "./TerminalTreeParts.tsx";
-import { PlainTerminalRow } from "./PlainTerminalsSection.tsx";
-import { AgentRow } from "../../agents/tree/AgentRow.tsx";
-import type { FlatTreeRow } from "../../agents/tree/terminal-tree-rows.ts";
 
 function PlainToggleRow(props: {
   readonly locale: Locale;
   readonly toggleId: string;
-  readonly isProjectRoot: boolean;
   readonly count: number;
   readonly expanded: boolean;
   readonly depth: number;
@@ -29,58 +33,59 @@ function PlainToggleRow(props: {
   readonly onToggle: (toggleId: string) => void;
 }): ReactElement {
   return (
-    <li
-      className={`tree-plain-toggle-item${props.isProjectRoot ? " tree-plain-toggle-item--root" : ""}`}
-      role="treeitem"
-      aria-level={props.depth + 1}
-      aria-expanded={props.expanded}
-      aria-selected={false}
-      tabIndex={props.tabIndex}
-      onFocus={props.onFocusRow}
-      onKeyDown={props.onKeyDownRow}
+    <ShellCollapsibleRoot
+      open={props.expanded}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen !== props.expanded) props.onToggle(props.toggleId);
+      }}
+      render={
+        <li
+          className="min-w-0 list-none rounded-lg transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          role="treeitem"
+          aria-level={props.depth + 1}
+          aria-expanded={props.expanded}
+          aria-selected={false}
+          tabIndex={props.tabIndex}
+          onFocus={props.onFocusRow}
+          onKeyDown={props.onKeyDownRow}
+        />
+      }
     >
-      <button
-        type="button"
+      <ShellCollapsibleTrigger
         tabIndex={-1}
-        className={`plain-terminals-toggle${props.isProjectRoot ? "" : " tree-plain-toggle"}`}
-        aria-expanded={props.expanded}
-        data-testid={`plain-terminals-toggle-${props.toggleId}`}
-        onClick={(event) => {
+        testId={`plain-terminals-toggle-${props.toggleId}`}
+        className="flex min-h-(--size-sidebar-row-height) w-full min-w-0 cursor-pointer appearance-none items-stretch rounded-lg border-0 bg-transparent px-2 py-0 text-left font-sans text-caption leading-tight font-medium text-text-muted focus-visible:outline-none"
+        onPress={(event) => {
           props.onFocusRow();
           focusEnclosingTreeItem(event.currentTarget);
-          props.onToggle(props.toggleId);
         }}
       >
         <TreeGuides guides={props.guides} />
-        <span className="tree-plain-toggle-content">
-          <span className="tree-plain-toggle-icon" aria-hidden="true">
-            <span
-              className={`disclosure-chevron${props.expanded ? " disclosure-chevron--open" : ""}`}
-            />
+        <span className="flex min-w-0 items-center gap-1.5 py-1">
+          <span className="inline-flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
+            <span className={mergeClassNames("disclosure-chevron", props.expanded && "disclosure-chevron--open")} />
           </span>
-          <span>
+          <span className="truncate">
             {t(props.locale, "board.plain_terminals_toggle", { count: props.count })}
           </span>
         </span>
-      </button>
-    </li>
+      </ShellCollapsibleTrigger>
+    </ShellCollapsibleRoot>
   );
 }
 
 function TeamGroupRow(props: {
   readonly locale: Locale;
   readonly groupName: string;
-  readonly isSidebar: boolean;
   readonly depth: number;
   readonly guides: readonly TreeGuide[];
-  readonly inCollapsedRootGroup: boolean;
   readonly tabIndex: number;
   readonly onFocusRow: () => void;
   readonly onKeyDownRow: (event: KeyboardEvent<HTMLLIElement>) => void;
 }): ReactElement {
   return (
     <li
-      className={`team-group-item${props.inCollapsedRootGroup ? " team-group-item--root-collapsed" : ""}`}
+      className="min-w-0 list-none rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       role="treeitem"
       aria-level={props.depth + 1}
       aria-label={t(props.locale, "board.team_group_row_aria", { group: props.groupName })}
@@ -89,16 +94,17 @@ function TeamGroupRow(props: {
       onKeyDown={props.onKeyDownRow}
     >
       <div
-        className="team-group-row"
+        className="flex min-h-(--size-sidebar-row-height) min-w-0 items-stretch px-2"
         onClick={(event) => {
           props.onFocusRow();
           focusEnclosingTreeItem(event.currentTarget);
         }}
       >
         <TreeGuides guides={props.guides} />
-        {props.isSidebar ? <span className="terminal-family-icon-spacer" aria-hidden="true" /> : null}
-        <span className="team-group-content">
-          <span className="team-group-name">
+        <span className="mr-1 inline-block size-4 shrink-0 self-center" aria-hidden="true" />
+        <span className="mr-1.5 inline-block size-4 shrink-0 self-center" aria-hidden="true" />
+        <span className="flex min-w-0 items-center py-1.5">
+          <span className="truncate text-agent leading-tight font-semibold text-text-secondary">
             {t(props.locale, "board.team_group_name", { group: props.groupName })}
           </span>
         </span>
@@ -125,26 +131,18 @@ function ConversationTreeRow(props: {
   const { agent, row } = props;
   return (
     <AgentRow
-      locale={props.locale}
-      agent={agent}
-      isSidebar={props.isSidebar}
-      depth={row.depth}
-      guides={row.guides}
-      suppressGroupLabel={row.suppressGroupLabel}
-      referenceNowMs={props.referenceNowMs}
-      isSelected={props.selectedAgentId === agent.id}
-      tabIndex={props.tabIndex}
-      onFocusRow={props.onFocusRow}
-      onKeyDownRow={props.onKeyDownRow}
-      onSelectAgent={props.onSelectAgent}
-      onMarkReadAgent={props.onMarkReadAgent}
+      locale={props.locale} agent={agent} isSidebar={props.isSidebar}
+      depth={row.depth} guides={row.guides} suppressGroupLabel={row.suppressGroupLabel}
+      referenceNowMs={props.referenceNowMs} isSelected={props.selectedAgentId === agent.id}
+      tabIndex={props.tabIndex} onFocusRow={props.onFocusRow} onKeyDownRow={props.onKeyDownRow}
+      onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
       {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
       {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
     />
   );
 }
 
-export function TreeRowItem(props: {
+export interface TreeRowItemProps {
   readonly locale: Locale;
   readonly row: FlatTreeRow;
   readonly isSidebar: boolean;
@@ -160,25 +158,24 @@ export function TreeRowItem(props: {
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
   readonly onTogglePlainGroup: (toggleId: string) => void;
-}): ReactElement {
+}
+
+export function TreeRowItem(props: TreeRowItemProps): ReactElement {
   const { row, locale } = props;
   if (row.kind === "plain_toggle") {
     return (
       <PlainToggleRow
-        locale={locale} toggleId={row.toggleId} isProjectRoot={row.isProjectRoot}
-        count={row.count} expanded={row.expanded} depth={row.depth} guides={row.guides}
-        tabIndex={props.tabIndex} onFocusRow={props.onFocusRow}
-        onKeyDownRow={props.onKeyDownRow} onToggle={props.onTogglePlainGroup}
+        locale={locale} toggleId={row.toggleId} count={row.count} expanded={row.expanded}
+        depth={row.depth} guides={row.guides} tabIndex={props.tabIndex}
+        onFocusRow={props.onFocusRow} onKeyDownRow={props.onKeyDownRow} onToggle={props.onTogglePlainGroup}
       />
     );
   }
   if (row.kind === "team_group") {
     return (
       <TeamGroupRow
-        locale={locale} groupName={row.groupName} isSidebar={props.isSidebar} depth={row.depth} guides={row.guides}
-        inCollapsedRootGroup={row.inCollapsedRootGroup}
-        tabIndex={props.tabIndex} onFocusRow={props.onFocusRow}
-        onKeyDownRow={props.onKeyDownRow}
+        locale={locale} groupName={row.groupName} depth={row.depth} guides={row.guides}
+        tabIndex={props.tabIndex} onFocusRow={props.onFocusRow} onKeyDownRow={props.onKeyDownRow}
       />
     );
   }
@@ -188,8 +185,7 @@ export function TreeRowItem(props: {
   return (
     <PlainTerminalRow
       locale={locale} terminal={row.node.item.terminal} isSidebar={props.isSidebar}
-      depth={row.depth} guides={row.guides} inCollapsedRootGroup={row.inCollapsedRootGroup}
-      suppressGroupLabel={row.suppressGroupLabel}
+      depth={row.depth} guides={row.guides} suppressGroupLabel={row.suppressGroupLabel}
       selected={props.selectedTerminalId === row.node.item.terminal.id}
       tabIndex={props.tabIndex} onFocusRow={props.onFocusRow}
       onKeyDownRow={props.onKeyDownRow} onSelect={props.onSelectTerminal}

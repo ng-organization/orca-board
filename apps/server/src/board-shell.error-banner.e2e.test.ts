@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { boxOf, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 
 // #398 验收第 6 条：全局报错（data-testid="error-banner"）吸顶、文字前有 ▲。
@@ -19,12 +20,9 @@ const MARK_READ = /\/agents\/[^/]+\/read$/u;
 
 async function raiseGlobalErrorAndExpandList(page: Page): Promise<void> {
   await page.route(MARK_READ, (route) => route.abort());
+  await expandCollapsedProjects(page.getByTestId("sidebar-project-list"));
   await page.getByTestId("sidebar-project-list").getByText("alpha-replied", { exact: true }).first().click();
   await page.getByTestId("error-banner").waitFor({ state: "visible", timeout: 5_000 });
-  const collapsed = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
-  while ((await collapsed.count()) > 0) {
-    await collapsed.first().click();
-  }
 }
 
 async function scrollEverythingToBottom(page: Page): Promise<number> {

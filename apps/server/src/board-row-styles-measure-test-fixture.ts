@@ -1,14 +1,8 @@
 import type { Page } from "playwright-core";
 import { z } from "zod";
 
-// #399: reads computed styles and boxes from the page, without relying on class names or component structure.
-// - the left column is `aside.board-sidebar`; a row there or in the overview is a `[role="treeitem"]`; a
-//   project block in the left column carries `data-project-name` (#352 contract); role/group tags carry
-//   `data-label-key` (#352 contract); anything else is found by its visible text;
-// - a row's "own" elements are those whose nearest treeitem is the row itself;
-// - a "wide" element of a row covers at least half its width and half its height (the row, its button,
-//   inner full-row containers); a row's background is the last painted wide element's, else what shows through;
-// - a background is "painted" when its color is not fully transparent or it has a background image.
+// #399 (updated for #647 Decision 81 project cards): reads computed styles and boxes from the page,
+// without relying on private class names or component structure.
 const LIB = `
   const ownedBy = (row, el) => el.closest('[role="treeitem"]') === row;
   const num = (v) => { const n = Number.parseFloat(v); return Number.isFinite(n) ? n : 0; };
@@ -62,12 +56,22 @@ async function run<T>(page: Page, schema: z.ZodType<T>, body: string): Promise<T
   return schema.parse(await page.evaluate(`(() => {${LIB}\n${body}\n})()`));
 }
 
-const BoxSchema = z.object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number(), width: z.number(), height: z.number() });
+const BoxSchema = z.object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number(), width: z.number(), height: rNumber() });
+function rNumber(): z.ZodNumber {
+  return z.number();
+}
 export type Box = z.infer<typeof BoxSchema>;
 
-const TokensSchema = z.object({ radiusSm: z.number(), dangerFg: z.string(), surface: z.string() });
+const TokensSchema = z.object({
+  radiusSm: z.number(),
+  radiusLg: z.number(),
+  radiusXl: z.number(),
+  dangerFg: z.string(),
+  surface: z.string(),
+  subtle: z.string(),
+});
 
-/** `--radius-sm` in px and two token colors as the browser resolves them. */
+/** Radius tokens in px and surface/status token colors as the browser resolves them. */
 export function readTokens(page: Page): Promise<z.infer<typeof TokensSchema>> {
   return run(page, TokensSchema, `
     const probe = document.createElement("div");
@@ -75,7 +79,15 @@ export function readTokens(page: Page): Promise<z.infer<typeof TokensSchema>> {
     document.body.appendChild(probe);
     const dangerFg = getComputedStyle(probe).color;
     probe.remove();
-    return { radiusSm: num(getComputedStyle(document.documentElement).getPropertyValue("--radius-sm")), dangerFg, surface: tokenColor("--color-bg-surface") };
+    const rootStyle = getComputedStyle(document.documentElement);
+    return {
+      radiusSm: num(rootStyle.getPropertyValue("--radius-sm")),
+      radiusLg: num(rootStyle.getPropertyValue("--radius-lg")),
+      radiusXl: num(rootStyle.getPropertyValue("--radius-xl")),
+      dangerFg,
+      surface: tokenColor("--color-bg-surface"),
+      subtle: tokenColor("--color-bg-subtle"),
+    };
   `);
 }
 
@@ -119,9 +131,14 @@ export function readSidebarLook(page: Page): Promise<z.infer<typeof SidebarLookS
   `);
 }
 
-const FrameSchema = z.object({ project: z.string(), problems: z.array(z.string()) });
+const FrameSchema = z.object({
+  project: z.string(),
+  cardBg: z.string(),
+  cardRadii: z.array(z.number()),
+  problems: z.array(z.string()),
+});
 
-/** For each project block of the left column: borders and rounded corners on the block or on any wrapper holding all its rows. */
+/** For each project card of the left column: 0px border everywhere, card bg/radii on block, and 0px border-radius on inner wrappers (Decision 81: no card-inside-card). */
 export function readSidebarProjectFrames(page: Page): Promise<z.infer<typeof FrameSchema>[]> {
   return run(page, z.array(FrameSchema), `
     return Array.from(sidebar()?.querySelectorAll("[data-project-name]") ?? []).map((block) => {
@@ -132,10 +149,16 @@ export function readSidebarProjectFrames(page: Page): Promise<z.infer<typeof Fra
         const r = radiiOf(el);
         const out = [];
         if (b.top + b.right + b.bottom + b.left > 0) out.push(label(el) + " border " + [b.top, b.right, b.bottom, b.left].join("/") + "px");
-        if (r.some((v) => v > 0)) out.push(label(el) + " border-radius " + r.join("/") + "px");
+        if (el !== block && r.some((v) => v > 0)) out.push(label(el) + " inner border-radius " + r.join("/") + "px");
+        if (el !== block && painted(el) !== null) out.push(label(el) + " inner background " + painted(el));
         return out;
       });
-      return { project: block.getAttribute("data-project-name") ?? "", problems };
+      return {
+        project: block.getAttribute("data-project-name") ?? "",
+        cardBg: painted(block) ?? "transparent",
+        cardRadii: radiiOf(block),
+        problems,
+      };
     });
   `);
 }
@@ -214,8 +237,6 @@ export type StatusLook = z.infer<typeof StatusSchema>;
 
 export type StatusPlace = { readonly kind: "overview-row"; readonly name: string } | { readonly kind: "conversation-header" };
 
-// A status icon: an own element without text, 12px (±0.5) square, ending at most 12px before the status text,
-// on the same line. The status text of the conversation header is the one within 32px of its level-2 heading.
 const FIND_STATUS = `
   const findStatus = (place, text) => {
     const view = document.querySelector('[data-testid="conversation-view"]');

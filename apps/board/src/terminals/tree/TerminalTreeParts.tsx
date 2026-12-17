@@ -1,58 +1,63 @@
 import type { AgentProvider, AgentStatus, WaitingKind } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { MouseEvent, ReactElement } from "react";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 
 export type TreeGuide = "pipe" | "tee" | "elbow" | "blank";
 export type TerminalFamily = AgentProvider | "plain";
-export type SidebarStatusDotKind =
-  | "waiting"
-  | "error"
-  | "working"
-  | "unseen"
-  | "seen"
-  | "unreported";
-export type KnownTeamRoleKey =
-  | "liaison"
-  | "dispatcher"
-  | "lead"
-  | "worker"
-  | "reviewer"
-  | "verifier";
+export type SidebarStatusDotKind = "waiting" | "error" | "working" | "unseen" | "seen" | "unreported";
+export type KnownTeamRoleKey = "liaison" | "dispatcher" | "lead" | "worker" | "reviewer" | "verifier";
 
-const TEAM_ROLE_MESSAGE_KEYS: Readonly<
-  Record<
-    KnownTeamRoleKey,
-    | "board.team_role_liaison"
-    | "board.team_role_dispatcher"
-    | "board.team_role_lead"
-    | "board.team_role_worker"
-    | "board.team_role_reviewer"
-    | "board.team_role_verifier"
-  >
-> = {
+const TEAM_ROLE_MESSAGE_KEYS = {
   liaison: "board.team_role_liaison",
   dispatcher: "board.team_role_dispatcher",
   lead: "board.team_role_lead",
   worker: "board.team_role_worker",
   reviewer: "board.team_role_reviewer",
   verifier: "board.team_role_verifier",
+} as const;
+
+const TREE_GUIDE_CLASS: Readonly<Record<TreeGuide, string>> = {
+  pipe: "tree-guide tree-guide--pipe",
+  tee: "tree-guide tree-guide--tee",
+  elbow: "tree-guide tree-guide--elbow",
+  blank: "tree-guide tree-guide--blank",
 };
+
+const FAMILY_ICON_CLASS: Readonly<Record<TerminalFamily, string>> = {
+  claude_code: "terminal-family-icon terminal-family-icon--claude_code",
+  agy: "terminal-family-icon terminal-family-icon--agy",
+  codex: "terminal-family-icon terminal-family-icon--codex",
+  other: "terminal-family-icon terminal-family-icon--other",
+  plain: "terminal-family-icon terminal-family-icon--plain",
+};
+
+const STATUS_DOT_CLASS: Readonly<Record<SidebarStatusDotKind, string>> = {
+  waiting: "status-dot status-dot--waiting",
+  error: "status-dot status-dot--error",
+  working: "status-dot status-dot--working",
+  unseen: "status-dot status-dot--unseen",
+  seen: "status-dot status-dot--seen",
+  unreported: "status-dot status-dot--unreported",
+};
+
+const STATUS_BADGE_CLASS: Readonly<Record<AgentStatus, string>> = {
+  waiting: "status-badge status-badge--waiting",
+  working: "status-badge status-badge--working",
+  new_reply: "status-badge status-badge--new_reply",
+  error: "status-badge status-badge--error",
+  idle: "status-badge status-badge--idle",
+  unreported: "status-badge status-badge--unreported",
+};
+
+const DIRECT_TEAM_ROLES = new Set<KnownTeamRoleKey>(["liaison", "dispatcher", "lead", "reviewer", "verifier"]);
 
 export function parseKnownTeamRole(roleLabel: string | null): KnownTeamRoleKey | null {
   if (roleLabel === null) return null;
-  if (
-    roleLabel === "liaison" ||
-    roleLabel === "dispatcher" ||
-    roleLabel === "lead" ||
-    roleLabel === "reviewer" ||
-    roleLabel === "verifier"
-  ) {
-    return roleLabel;
+  if (roleLabel === "liaison" || roleLabel === "dispatcher" || roleLabel === "lead" || roleLabel === "reviewer" || roleLabel === "verifier") {
+    return DIRECT_TEAM_ROLES.has(roleLabel) ? roleLabel : null;
   }
-  if (roleLabel === "worker" || roleLabel.startsWith("worker.")) {
-    return "worker";
-  }
-  return null;
+  return roleLabel === "worker" || roleLabel.startsWith("worker.") ? "worker" : null;
 }
 
 export function resolveTreeRowLabels(
@@ -60,14 +65,12 @@ export function resolveTreeRowLabels(
   roleLabel: string | null,
   groupLabel: string | null,
   suppressGroupLabel: boolean,
-): {
-  readonly roleLabel: string | null;
-  readonly groupLabel: string | null;
-} {
+): { readonly roleLabel: string | null; readonly groupLabel: string | null } {
   const known = parseKnownTeamRole(roleLabel);
-  const displayRole = known !== null ? t(locale, TEAM_ROLE_MESSAGE_KEYS[known]) : roleLabel;
-  const displayGroup = suppressGroupLabel ? null : groupLabel;
-  return { roleLabel: displayRole, groupLabel: displayGroup };
+  return {
+    roleLabel: known !== null ? t(locale, TEAM_ROLE_MESSAGE_KEYS[known]) : roleLabel,
+    groupLabel: suppressGroupLabel ? null : groupLabel,
+  };
 }
 
 export interface TreeGuidesProps {
@@ -79,10 +82,7 @@ export function TreeGuides(props: TreeGuidesProps): ReactElement | null {
   return (
     <span className="tree-guides" aria-hidden="true">
       {props.guides.map((guide, index) => (
-        <span
-          key={`slot-${String(index)}-${guide}`}
-          className={`tree-guide tree-guide--${guide}`}
-        />
+        <span key={`slot-${String(index)}-${guide}`} className={TREE_GUIDE_CLASS[guide]} />
       ))}
     </span>
   );
@@ -90,9 +90,7 @@ export function TreeGuides(props: TreeGuidesProps): ReactElement | null {
 
 export function focusEnclosingTreeItem(element: HTMLElement): void {
   const treeItem = element.closest('[role="treeitem"]');
-  if (treeItem instanceof HTMLElement) {
-    treeItem.focus();
-  }
+  if (treeItem instanceof HTMLElement) treeItem.focus();
 }
 
 export function formatTerminalLabelSummary(
@@ -100,16 +98,9 @@ export function formatTerminalLabelSummary(
   roleLabel: string | null,
   groupLabel: string | null,
 ): LocalizedText | null {
-  if (roleLabel !== null && groupLabel !== null) {
-    return t(locale, "board.terminal_role_group_aria", { role: roleLabel, group: groupLabel });
-  }
-  if (roleLabel !== null) {
-    return t(locale, "board.terminal_role_aria", { value: roleLabel });
-  }
-  if (groupLabel !== null) {
-    return t(locale, "board.terminal_group_aria", { value: groupLabel });
-  }
-  return null;
+  if (roleLabel !== null && groupLabel !== null) return t(locale, "board.terminal_role_group_aria", { role: roleLabel, group: groupLabel });
+  if (roleLabel !== null) return t(locale, "board.terminal_role_aria", { value: roleLabel });
+  return groupLabel !== null ? t(locale, "board.terminal_group_aria", { value: groupLabel }) : null;
 }
 
 export interface TerminalLabelTagsProps {
@@ -124,13 +115,12 @@ export function TerminalLabelTags(
 ): ReactElement | null {
   const { locale, roleLabel, groupLabel, full = false } = props;
   if (roleLabel === null && groupLabel === null) return null;
-  const fullClass = full ? " terminal-label-tag--full" : "";
 
   return (
     <>
       {roleLabel !== null ? (
         <span
-          className={`terminal-label-tag terminal-label-tag--role${fullClass}`}
+          className={mergeClassNames("terminal-label-tag terminal-label-tag--role", full && "terminal-label-tag--full")}
           data-label-key="role"
           title={t(locale, "board.terminal_role_aria", { value: roleLabel })}
           aria-label={t(locale, "board.terminal_role_aria", { value: roleLabel })}
@@ -142,7 +132,7 @@ export function TerminalLabelTags(
       ) : null}
       {groupLabel !== null ? (
         <span
-          className={`terminal-label-tag terminal-label-tag--group${fullClass}`}
+          className={mergeClassNames("terminal-label-tag terminal-label-tag--group", full && "terminal-label-tag--full")}
           data-label-key="group"
           title={t(locale, "board.terminal_group_aria", { value: groupLabel })}
           aria-label={t(locale, "board.terminal_group_aria", { value: groupLabel })}
@@ -200,7 +190,7 @@ function renderFamilyGlyph(family: TerminalFamily): ReactElement {
 
 export function TerminalFamilyIcon(props: { readonly family: TerminalFamily }): ReactElement {
   return (
-    <svg className={`terminal-family-icon terminal-family-icon--${props.family}`} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+    <svg className={FAMILY_ICON_CLASS[props.family]} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       {renderFamilyGlyph(props.family)}
     </svg>
   );
@@ -275,7 +265,7 @@ export function SidebarStatusDot(props: SidebarStatusDotProps): ReactElement {
       <button
         type="button"
         tabIndex={-1}
-        className="status-dot status-dot--unseen status-dot--button status-dot--overlay"
+        className="status-dot status-dot--unseen status-dot--button pointer-events-auto relative z-10"
         data-status-dot="unseen"
         aria-label={t(props.locale, "board.mark_read_dot_aria", { name: props.name })}
         title={t(props.locale, "board.mark_read_dot_title")}
@@ -286,7 +276,7 @@ export function SidebarStatusDot(props: SidebarStatusDotProps): ReactElement {
     );
   }
   return (
-    <span className={`status-dot status-dot--${props.kind}`} data-status-dot={props.kind} aria-hidden="true">
+    <span className={STATUS_DOT_CLASS[props.kind]} data-status-dot={props.kind} aria-hidden="true">
       <SidebarStatusDotIcon kind={props.kind} />
     </span>
   );
@@ -300,14 +290,10 @@ export interface AgentStatusBadgeProps {
 
 /** Status text paired with the same 12px geometric icon used in the sidebar. */
 export function AgentStatusBadge(props: AgentStatusBadgeProps): ReactElement {
-  const { status, waitingKind, label } = props;
+  const { status, label } = props;
   const dotKind = resolveAgentDotKind(status);
-  const statusClass =
-    status === "waiting" && waitingKind !== null
-      ? `status-badge--waiting status-badge--waiting-${waitingKind}`
-      : `status-badge--${status}`;
   return (
-    <span className={`status-badge ${statusClass}`}>
+    <span className={STATUS_BADGE_CLASS[status]}>
       <SidebarStatusDotIcon kind={dotKind} />
       <span>{label}</span>
     </span>

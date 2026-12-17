@@ -31,6 +31,7 @@ import {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 async function show(specs: readonly TermSpec[], projectIds: readonly string[] = [PROJECT_A]): Promise<void> {
@@ -270,15 +271,15 @@ it("标准8 组行：打开 S 的对话后，点组行、在组行上按回车�
   expect(board.conversationRequests.filter((id) => id !== IDS.S), "没去拉别的 AI 的对话").toEqual([]);
 });
 
-it("标准9 等你回答的标记：W1 在等你回答时（已按谁管谁挂在 g1、L1 下面），W1 行上有单独的标记、项目行显示 1 个等你，跟改之前一样；别的行没有", async () => {
+it("标准9 等你回答的标记：W1 在等你回答时（已按谁管谁挂在 g1、L1 下面），W1 行上有单独的无文字等你标记且读屏含细分状态、项目行显示 1 个等你；别的行没有", async () => {
   const specs = withChanges(standardSet(), { W1: { status: "waiting" } });
   render(<BoardApp {...teamBoardProps(specs).props} />);
   await waitForSidebar();
   expect(...shapeOf(PROJECT_A, specs)).toEqual(teamShape({ q: true, s: true }));
   const w1 = findRow(PROJECT_A, specs, "agent-w1");
   const mark = within(w1).getByTestId(`agent-waiting-mark-${IDS.W1}`);
-  expect(mark.textContent).toBe(t("zh-CN", "board.agent_waiting_mark"));
-  expect(mark.textContent.includes("agent-w1"), "标记是单独的元素，不包着名字").toBe(false);
+  expect(mark.textContent).toBe("");
+  expect(w1.getAttribute("aria-label")).toContain(t("zh-CN", "board.status_waiting_answer"));
   const sidebar = screen.getByTestId("sidebar-project-list");
   expect(within(sidebar).getAllByTestId(/^agent-waiting-mark-/u), "左栏 AI 行里只有 W1 有等你标记").toEqual([mark]);
   const projectMark = within(sidebarSection(PROJECT_A)).getByTestId(`project-waiting-mark-${PROJECT_A}`);

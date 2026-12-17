@@ -14,6 +14,7 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -166,7 +167,8 @@ export async function inboxWasEverShown(page: Page): Promise<boolean> {
 
 /** Clicks the AI's row and waits for its conversation (and its last reply, when it has a conversation). */
 export async function openConversation(page: Page, ai: FixtureAi): Promise<Locator> {
-  await page.getByTestId(`agent-open-${ai.agentId}`).first().click();
+  await expandCollapsedProjects(page);
+  await page.getByTestId(`agent-open-${ai.agentId}`).filter({ visible: true }).first().click();
   const view = page.getByTestId("conversation-view");
   await view.getByRole("heading", { name: ai.name, exact: true }).waitFor({ state: "visible" });
   if (ai.lastReply !== null) await view.getByText(ai.lastReply).waitFor({ state: "visible" });

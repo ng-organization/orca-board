@@ -76,60 +76,25 @@ class ControllableStream {
 
 function createInitialSnapshotEvent(): BoardEvent {
   return BoardEventSchema.parse({
-    kind: "snapshot",
-    seq: 1,
-    serverTime: "2026-12-06T12:15:00.000Z",
-    reason: "initial",
+    kind: "snapshot", seq: 1, serverTime: "2026-12-06T12:15:00.000Z", reason: "initial",
     projects: [
       {
-        kind: "remote_repo",
-        id: "repo:1111111111111111",
-        machineCode: null,
-        name: "beta-app",
-        agents: [
-          {
-            id: "m1:t1",
-            terminalId: "m1:t1",
-            machineCode: "m1",
-            machineLabel: null,
-            projectId: "repo:1111111111111111",
-            name: "claude-reply",
-            parentTerminalId: null,
-            roleLabel: null,
-            groupLabel: null,
-            provider: "claude_code",
-            status: "new_reply",
-            waitingKind: null,
-            statusSince: "2026-12-06T12:10:00.000Z",
-            activity: "Summary ready",
-            turnSeq: 2,
-          },
-        ],
+        kind: "remote_repo", id: "repo:1111111111111111", machineCode: null, name: "beta-app",
+        agents: [{
+          id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+          projectId: "repo:1111111111111111", name: "claude-reply", parentTerminalId: null,
+          roleLabel: null, groupLabel: null, provider: "claude_code", status: "new_reply",
+          waitingKind: null, statusSince: "2026-12-06T12:10:00.000Z", activity: "Summary ready", turnSeq: 2,
+        }],
       },
       {
-        kind: "remote_repo",
-        id: "repo:2222222222222222",
-        machineCode: null,
-        name: "zebra-core",
-        agents: [
-          {
-            id: "m1:t2",
-            terminalId: "m1:t2",
-            machineCode: "m1",
-            machineLabel: null,
-            projectId: "repo:2222222222222222",
-            name: "agy-wait",
-            parentTerminalId: null,
-            roleLabel: null,
-            groupLabel: null,
-            provider: "agy",
-            status: "waiting",
-            waitingKind: "approval",
-            statusSince: "2026-12-06T12:00:00.000Z",
-            activity: "Approve command",
-            turnSeq: 1,
-          },
-        ],
+        kind: "remote_repo", id: "repo:2222222222222222", machineCode: null, name: "zebra-core",
+        agents: [{
+          id: "m1:t2", terminalId: "m1:t2", machineCode: "m1", machineLabel: null,
+          projectId: "repo:2222222222222222", name: "agy-wait", parentTerminalId: null,
+          roleLabel: null, groupLabel: null, provider: "agy", status: "waiting",
+          waitingKind: "approval", statusSince: "2026-12-06T12:00:00.000Z", activity: "Approve command", turnSeq: 1,
+        }],
       },
     ],
   });
@@ -137,31 +102,13 @@ function createInitialSnapshotEvent(): BoardEvent {
 
 function createIdleEventAfterMarkRead(): BoardEvent {
   return BoardEventSchema.parse({
-    kind: "agent_upserted",
-    seq: 2,
-    serverTime: "2026-12-06T12:15:05.000Z",
-    project: {
-      kind: "remote_repo",
-      id: "repo:1111111111111111",
-      machineCode: null,
-      name: "beta-app",
-    },
+    kind: "agent_upserted", seq: 2, serverTime: "2026-12-06T12:15:05.000Z",
+    project: { kind: "remote_repo", id: "repo:1111111111111111", machineCode: null, name: "beta-app" },
     agent: {
-      id: "m1:t1",
-      terminalId: "m1:t1",
-      machineCode: "m1",
-      machineLabel: null,
-      projectId: "repo:1111111111111111",
-      name: "claude-reply",
-      parentTerminalId: null,
-      roleLabel: null,
-      groupLabel: null,
-      provider: "claude_code",
-      status: "idle",
-      waitingKind: null,
-      statusSince: "2026-12-06T12:15:05.000Z",
-      activity: "Summary ready",
-      turnSeq: 2,
+      id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+      projectId: "repo:1111111111111111", name: "claude-reply", parentTerminalId: null,
+      roleLabel: null, groupLabel: null, provider: "claude_code", status: "idle",
+      waitingKind: null, statusSince: "2026-12-06T12:15:05.000Z", activity: "Summary ready", turnSeq: 2,
     },
   });
 }
@@ -233,6 +180,7 @@ function setViewportWidth(width: number): void {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   setViewportWidth(1024);
 });
 
@@ -242,8 +190,12 @@ function assertSidebarRowStatus(rowTestId: string, dotKind: string, statusText: 
   expect(row.getAttribute("aria-label")).toContain(statusText);
 }
 
-async function expandSidebarProject(user: ReturnType<typeof userEvent.setup>, projectId: string): Promise<void> {
-  const toggle = within(screen.getByTestId("sidebar-project-list"))
+async function expandProjectIn(
+  user: ReturnType<typeof userEvent.setup>,
+  listTestId: "project-list" | "sidebar-project-list",
+  projectId: string,
+): Promise<void> {
+  const toggle = within(screen.getByTestId(listTestId))
     .getByTestId(`project-row-${projectId}`)
     .querySelector('[aria-expanded="false"]');
   if (toggle instanceof HTMLElement) await user.click(toggle);
@@ -284,16 +236,19 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
   const overview = screen.getByTestId("project-list");
   const sections = within(overview).getAllByRole("heading", { level: 2 });
   expect(sections.map((el) => el.textContent)).toEqual(["zebra-core", "beta-app"]);
-  expect(screen.getByText("等你 · 要批准")).toBeTruthy();
+  expect(within(overview).getByText("1 个等你")).toBeTruthy();
+  await expandProjectIn(user, "project-list", "repo:2222222222222222");
+  await expandProjectIn(user, "project-list", "repo:1111111111111111");
   expect(screen.getByText("15 分钟")).toBeTruthy();
-  expect(screen.getByText("待查看")).toBeTruthy();
+  expect(screen.getByText("Approve command")).toBeTruthy();
+  assertSidebarRowStatus("agent-row-m1:t2", "waiting", "等你 · 要批准");
+  assertSidebarRowStatus("agent-row-m1:t1", "unseen", "待查看");
 
   await user.click(within(overview).getByRole("button", { name: "打开 claude-reply 的对话" }));
   setViewportWidth(1280);
   await waitFor(() => { assertSidebarRowStatus("agent-row-m1:t1", "seen", "完成"); });
 
   await user.click(screen.getByTestId("locale-toggle"));
-  await expandSidebarProject(user, "repo:2222222222222222");
   assertSidebarRowStatus("agent-row-m1:t2", "waiting", "Waiting · Approval");
   assertSidebarRowStatus("agent-row-m1:t1", "seen", "Done");
   expect(seenHeaders.every((v) => v === CONTRACT_VERSION)).toBe(true);

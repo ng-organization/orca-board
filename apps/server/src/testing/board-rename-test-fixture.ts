@@ -146,7 +146,7 @@ const FOCUS_IS_EDITABLE = `(() => {
 export async function renameInSidebar(page: Page, agentId: string, name: string, control: RegExp): Promise<void> {
   const row = page.locator(rowSelector(agentId));
   await row.hover({ timeout: 5_000 });
-  await row.getByRole("button", { name: control }).first().click({ timeout: 4_000 });
+  await row.getByRole("button", { name: control }).and(page.locator(':not([data-testid^="agent-open-"])')).first().click({ timeout: 4_000 });
   const field = page.locator(":focus");
   await vi.waitFor(async () => {
     const editable = z.boolean().parse(await page.evaluate(FOCUS_IS_EDITABLE));

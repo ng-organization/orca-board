@@ -13,6 +13,7 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -210,6 +211,7 @@ export async function freshLoginUrl(server: RunningServer): Promise<string> {
 
 async function openAgentConversation(page: Page, agent: AgentKey): Promise<void> {
   const { id, name } = AGENTS[agent];
+  await expandCollapsedProjects(page);
   // 首页是 project-list；已经开着一个对话时左边是 sidebar-project-list。
   await page.getByTestId(/^(sidebar-)?project-list$/u).getByTestId(`agent-open-${id}`).filter({ visible: true }).first().click();
   if (agent === "claude") await page.getByText(AI_LINE).waitFor({ state: "visible" });

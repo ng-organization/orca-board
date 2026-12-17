@@ -77,8 +77,9 @@ export interface OpenBoardOptions {
   readonly wrapFetch?: (base: typeof globalThis.fetch) => typeof globalThis.fetch;
 }
 
-/** 宽屏打开看板，从整页列表点开 alpha-two（OPEN_AGENT）的对话，等左栏出来、这个 AI 在左栏是选中的。 */
+/** 宽屏打开看板，先展开默认收起的甲项目卡（决定第 83 条），点开 alpha-two（OPEN_AGENT）的对话，等左栏选中该 AI。 */
 export async function openBoardWithConversation(locale: Locale, options: OpenBoardOptions = {}): Promise<OpenBoard> {
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   setViewportWidth(1280);
   const user = userEvent.setup();
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
@@ -99,8 +100,17 @@ export async function openBoardWithConversation(locale: Locale, options: OpenBoa
       locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
     />,
   );
-  boardStream.push(options.snapshot ?? makeSnapshot());
+  const snap = options.snapshot ?? makeSnapshot();
+  boardStream.push(snap);
+  const ownerProject = snap.kind === "snapshot"
+    ? snap.projects.find((p) => p.agents.some((a) => a.id === OPEN_AGENT))
+    : undefined;
   const list = await screen.findByTestId("sidebar-project-list");
+  if (ownerProject !== undefined) {
+    const projectRow = await within(list).findByTestId(`project-row-${ownerProject.id}`);
+    const toggle = projectRow.querySelector('[aria-expanded="false"]');
+    if (toggle instanceof HTMLElement) await user.click(toggle);
+  }
   await user.click(await within(list).findByTestId(`agent-open-${OPEN_AGENT}`));
   const sidebar = await waitFor(() => {
     const found = document.querySelector<HTMLElement>("aside.board-sidebar");

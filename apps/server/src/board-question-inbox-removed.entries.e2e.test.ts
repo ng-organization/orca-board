@@ -1,6 +1,7 @@
 import type { Locator, Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { withShellBoard, type ShellLocale, type ShellTerminal, type Viewport } from "./board-shell-test-fixture.ts";
 
 // #432 验收标准 1（没有入口）、2（页面打不开），适配 #641 U4 新外壳（列表顶头 + 列表底入口 + 手机抽屉）。
@@ -75,6 +76,7 @@ function waitingAgentEntry(page: Page): Locator {
 }
 
 async function openWaitingConversation(page: Page): Promise<Locator> {
+  await expandCollapsedProjects(page);
   await waitingAgentEntry(page).click();
   const view = page.getByTestId("conversation-view");
   await view.locator('[data-testid^="question-card-"]').first().waitFor({ state: "visible", timeout: 8_000 });
@@ -88,6 +90,7 @@ async function ensureListShown(page: Page): Promise<void> {
     await trigger.click();
     await page.locator('[role="dialog"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
   }
+  await expandCollapsedProjects(page);
 }
 
 async function returnToAgentListIfNeeded(page: Page): Promise<void> {

@@ -107,6 +107,7 @@ function setupTwoAgentsBoard(state: FakeSeg5ServerState): void {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 it("scopes failure feedback per AI, keeps it when another AI succeeds, and hides success feedback in conversation", async () => {
@@ -119,6 +120,8 @@ it("scopes failure feedback per AI, keeps it when another AI succeeds, and hides
   setupTwoAgentsBoard(state);
 
   const projectList = await screen.findByTestId("sidebar-project-list");
+  const toggle = (await within(projectList).findByTestId("project-row-repo:1111111111111111")).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   await user.click(within(projectList).getByTestId("agent-open-m1:t1"));
   await screen.findByTestId("question-allow-once-q:alpha111111");
 

@@ -85,9 +85,13 @@ function readTabStrip(sidebar: Element): TabStrip {
 }
 
 async function openConversationAndReadTabs(locale: Locale): Promise<TabStrip> {
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   const user = userEvent.setup();
   renderWideBoard(locale);
   const list = await screen.findByTestId("sidebar-project-list");
+  const projectRow = await within(list).findByTestId("project-row-repo:1111111111111111");
+  const toggle = projectRow.querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   await user.click(await within(list).findByTestId(`agent-open-${OPEN_AGENT}`));
   const sidebar = await waitFor(() => {
     const found = document.querySelector("aside.board-sidebar");
@@ -106,6 +110,7 @@ function keysWithValue(messages: Readonly<Record<string, unknown>>, text: string
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   setViewportWidth(1024);
 });
 

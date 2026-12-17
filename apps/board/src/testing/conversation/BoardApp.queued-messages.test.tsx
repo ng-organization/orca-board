@@ -108,8 +108,11 @@ async function openWorkingConversation(options: SetupOptions) {
     />,
   );
   boardStream.push(makeWorkingBoardSnapshot());
-  await waitFor(() => { expect(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${AGENT_ID}`)).toBeTruthy(); });
-  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${AGENT_ID}`));
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  const toggle = (await within(sidebar).findByTestId(`project-row-${PROJECT_ID}`)).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
+  await waitFor(() => { expect(within(sidebar).getByTestId(`agent-open-${AGENT_ID}`)).toBeTruthy(); });
+  await user.click(within(sidebar).getByTestId(`agent-open-${AGENT_ID}`));
   await waitFor(() => {
     expect(screen.getByTestId("conversation-blocks")).toBeTruthy();
     expect(screen.getByTestId("composer-textarea")).toBeTruthy();
@@ -167,7 +170,10 @@ async function sendText(user: ReturnType<typeof userEvent.setup>, text: string):
   await user.click(screen.getByTestId("composer-send-button"));
 }
 
-afterEach(() => { cleanup(); });
+afterEach(() => {
+  cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
+});
 
 it("[AC-1] places queued messages in send order above composer (not in conversation-blocks) while AI replies append normally", async () => {
   const { user, pushBlocks } = await openWorkingConversation({ locale: "zh-CN", initialBlocks: [makeAssistant("b-a1", "AI step 1")] });

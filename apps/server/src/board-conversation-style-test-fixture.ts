@@ -8,6 +8,7 @@ import { startServer, type RunningServer } from "./index.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -193,6 +194,7 @@ async function openConversation(browser: Browser, server: RunningServer, size: W
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  await expandCollapsedProjects(page);
   await page.getByText(AGENT_NAME, { exact: true }).first().click();
   await page.getByTestId("conversation-view").getByText(LAST_REPLY_MARK).waitFor({ state: "visible", timeout: 8_000 });
   await page.mouse.move(0, 0);

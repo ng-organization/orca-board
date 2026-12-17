@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { BoardEventSchema, type BoardEvent } from "@orca-board/contract";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createBrowserCredentialStore, type StorageLike } from "../../pairing/shell/auth.ts";
@@ -142,6 +143,7 @@ function setViewportWidth(width: number): void {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   setViewportWidth(1024);
   vi.restoreAllMocks();
 });
@@ -235,6 +237,7 @@ it("falls back to existing stored credential when a stale #code= fails exchange 
 
 it("shows unreported restart hint even when terminal title is present, and shows unreachable machine badge (review #5)", async () => {
   setViewportWidth(390);
+  const user = userEvent.setup();
   const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-valid");
@@ -272,6 +275,8 @@ it("shows unreported restart hint even when terminal title is present, and shows
     expect(screen.getByTestId("project-list")).toBeTruthy();
   });
   const overview = screen.getByTestId("project-list");
+  const toggle = within(overview).getByTestId("project-row-repo:1111111111111111").querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   expect(within(overview).getByText("Claude Code - ~/demo-repo")).toBeTruthy();
   expect(
     within(overview).getByText("启动时错过上报，重开这个 AI 即可恢复报状态"),

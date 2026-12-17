@@ -14,6 +14,7 @@
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { HerdrCoreTap } from "./board-live-terminal-tap-test-fixture.ts";
 import {
   CLAUDE, FALLBACK, SHELL, eventually, holdsFor, liveScreen, openPlainTerminal, screenHasGeometry, waitScreenShows, withLiveBoard,
@@ -72,6 +73,7 @@ it("第 1、7 条：AI 终端切到终端画面、对话读不到时的兜底画
   await withLiveBoard("zh-CN", async (board) => {
     const { page, core } = board;
     core.write(CLAUDE.address, "vt328-claude-ready\r\n");
+    await expandCollapsedProjects(page);
     await page.getByTestId("sidebar-project-list").getByTestId(`agent-open-m1:${CLAUDE.address}`).click();
     await page.getByTestId("toggle-terminal-screen-button").click();
     await waitScreenShows(page, "vt328-claude-ready", 5000);

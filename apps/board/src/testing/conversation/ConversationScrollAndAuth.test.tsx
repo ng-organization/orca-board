@@ -31,6 +31,7 @@ import {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 function makeReplyBlock(id: string, text: string, timestamp: string) {
@@ -186,6 +187,9 @@ it("clears QueryClient memory cache and credentials when live terminal stream ge
     />,
   );
   boardStream.push(makeSeg3BoardSnapshot());
+  const sidebarList = await screen.findByTestId("sidebar-project-list");
+  const toggle = (await within(sidebarList).findByTestId("project-row-repo:1111111111111111")).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   await waitFor(() => { expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy(); });
   queryClient.setQueryData(["cached-board-probe"], "cached-value");
   expect(queryClient.getQueryCache().getAll().length).toBeGreaterThan(0);

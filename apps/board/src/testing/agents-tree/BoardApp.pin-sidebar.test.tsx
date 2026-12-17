@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-// #564 前端验收测试（快速单元测试）：
-// #564-1 钉住/取消钉住发 POST /api/terminals/{terminalId}/pin 并响应推送；
-// #564-2 钉住区排在左栏最上面、按 pinnedAt 从早到晚（同时间按 id），团队树原位置完整保留、收起项目照常显示可点开；
-// #564-3 打开看板默认点开钉住区第一个（AI 或普通终端），无钉住不默认点开，手动切换或返回后不再被拉回；
-// #564-4 钉住的终端被移除后钉住区立刻消失不留空行，全部移除后不显示钉住区。
+// #564 -> #647（决定第 75、81、83 条）前端单元测试：
+// - 钉住/取消钉住发 POST /api/terminals/{terminalId}/pin 并响应推送；
+// - 钉住不另分一组（无 pinned-section，项目前无独立钉住行），含钉住项的项目整块排最上并自动展开，
+//   项目名与被钉住对话/普通终端名旁各带图钉，项目内按最早 pinnedAt（同时间按 id）置顶且保持团队树层次，
+//   被钉住的普通终端无需展开普通终端折叠行即可直接可见并点开；
+// - 打开看板默认点开最早钉住的对话或普通终端，手动切换后收到新钉住推送不再拉回；
+// - 钉住的终端全部移除后不留空行，项目头图钉随之消失。
 import {
   Segment3BoardEventSchema,
   parseJson,
@@ -29,6 +31,7 @@ import {
 import {
   IDS,
   PROJECT_A,
+  PROJECT_P,
   shapeOf,
   spec,
   standardSet,
@@ -40,8 +43,6 @@ import {
 
 const SERVER_TIME = "2026-12-10T10:10:00.000Z";
 const PIN_BTN_RE = /取消钉住|钉住|unpin|\bpin\b/iu;
-const PIN_SECTION_RE = /钉住|pinned/iu;
-const EXCLUDE_OPEN_RE = /取消钉住|钉住|unpin|\bpin\b|改名|重命名|rename|已读|mark.*read/iu;
 
 const PinBodySchema = z.object({ pinned: z.boolean() });
 
@@ -52,18 +53,19 @@ interface PinRequest {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
-function buildProjectJson(specs: readonly TermSpec[]) {
+function buildProjectJson(projectId: string, projectName: string, specs: readonly TermSpec[]) {
   return {
     kind: "local" as const,
-    id: PROJECT_A,
+    id: projectId,
     machineCode: "m1" as const,
-    name: "alpha-team",
+    name: projectName,
     agents: specs
-      .filter((s) => s.ai)
+      .filter((s) => s.projectId === projectId && s.ai)
       .map((s) => ({
-        id: s.id, terminalId: s.id, machineCode: "m1", machineLabel: null, projectId: PROJECT_A,
+        id: s.id, terminalId: s.id, machineCode: "m1", machineLabel: null, projectId,
         name: s.name, provider: "claude_code", status: s.status ?? "idle",
         waitingKind: s.status === "waiting" ? "answer" : null,
         statusSince: "2026-12-10T10:00:00.000Z", activity: "Ready", turnSeq: 2, conversationSeq: 2,
@@ -71,9 +73,9 @@ function buildProjectJson(specs: readonly TermSpec[]) {
         ...(s.pinnedAt !== undefined ? { pinnedAt: s.pinnedAt } : {}),
       })),
     terminals: specs
-      .filter((s) => !s.ai)
+      .filter((s) => s.projectId === projectId && !s.ai)
       .map((s) => ({
-        id: s.id, machineCode: "m1", machineLabel: null, projectId: PROJECT_A, name: s.name,
+        id: s.id, machineCode: "m1", machineLabel: null, projectId, name: s.name,
         command: "bash", title: null, startedAt: "2026-12-10T09:50:00.000Z",
         parentTerminalId: s.parent, roleLabel: s.role, groupLabel: s.group,
         ...(s.pinnedAt !== undefined ? { pinnedAt: s.pinnedAt } : {}),
@@ -82,12 +84,17 @@ function buildProjectJson(specs: readonly TermSpec[]) {
 }
 
 function makeSnapshot(specs: readonly TermSpec[]): Segment3BoardEvent {
+  const projectNames: Readonly<Record<string, string>> = {
+    [PROJECT_A]: "z-team",
+    [PROJECT_P]: "a-unpinned",
+  };
+  const projectIds = [...new Set(specs.map((s) => s.projectId))];
   return Segment3BoardEventSchema.parse({
     kind: "snapshot",
     reason: "initial",
     seq: 1,
     serverTime: SERVER_TIME,
-    projects: [buildProjectJson(specs)],
+    projects: projectIds.map((id) => buildProjectJson(id, projectNames[id] ?? id, specs)),
   });
 }
 
@@ -134,66 +141,42 @@ function setupPinBoard(initialSpecs: readonly TermSpec[]) {
   return { boardStream, pinRequests };
 }
 
-function readSidebarPinned(): {
-  readonly ids: readonly string[];
-  readonly hasHeader: boolean;
+function readProjectPinLayout(projectId: string): {
+  readonly hasPinnedSection: boolean;
+  readonly rowsBeforeFirstProject: number;
+  readonly projectOrder: readonly string[];
+  readonly hasProjectPinIcon: boolean;
+  readonly rowIds: readonly string[];
+  readonly pinnedRowIds: readonly string[];
   readonly blankRowCount: number;
 } {
-  const sidebar = document.querySelector("aside.board-sidebar");
-  const firstProject = sidebar?.querySelector('[data-testid^="project-section-"]') ?? null;
-  if (sidebar === null || firstProject === null) {
-    return { ids: [], hasHeader: false, blankRowCount: 0 };
-  }
-  const beforeProject = (el: Element): boolean =>
-    Boolean(el.compareDocumentPosition(firstProject) & Node.DOCUMENT_POSITION_FOLLOWING) &&
-    !el.contains(firstProject);
-  const rows = [...sidebar.querySelectorAll("[data-terminal-id]")].filter((el) => {
-    if (!beforeProject(el)) return false;
-    const parentRow = el.parentElement?.closest("[data-terminal-id]") ?? null;
-    return parentRow === null || !sidebar.contains(parentRow);
-  });
-  const ids = rows
-    .map((el) => el.getAttribute("data-terminal-id") ?? "")
-    .filter((id) => id.length > 0);
-  const hasHeader = [...sidebar.querySelectorAll("*")].some((el) => {
-    if (!beforeProject(el) || el.closest('[data-terminal-id], [role="tablist"], [data-testid="sidebar-header"]') !== null) {
-      return false;
-    }
-    const label = (el.getAttribute("aria-label") ?? "").trim();
-    const text = el.textContent.trim();
-    const isHeadingOrLeaf = el.matches('h1, h2, h3, h4, h5, h6, [role="heading"]') || el.childElementCount === 0;
-    return (label.length > 0 && PIN_SECTION_RE.test(label)) || (isHeadingOrLeaf && PIN_SECTION_RE.test(text));
-  });
-  const blankRowCount = [...sidebar.querySelectorAll('li, [role="treeitem"], [role="listitem"]')].filter((el) => {
-    if (!beforeProject(el) || el.closest('[role="tablist"]') !== null) return false;
-    return el.textContent.trim() === "" && (el.getAttribute("aria-label") ?? "").trim() === "";
-  }).length;
-  return { ids, hasHeader, blankRowCount };
-}
-
-function findPinnedOpenButton(terminalId: string): HTMLElement {
-  const sidebar = document.querySelector("aside.board-sidebar");
-  const firstProject = sidebar?.querySelector('[data-testid^="project-section-"]') ?? null;
-  if (sidebar === null || firstProject === null) {
-    throw new Error("sidebar or project section missing");
-  }
-  const row = [...sidebar.querySelectorAll(`[data-terminal-id="${terminalId}"]`)].find(
-    (el) => Boolean(el.compareDocumentPosition(firstProject) & Node.DOCUMENT_POSITION_FOLLOWING) && !el.contains(firstProject),
-  );
-  if (!(row instanceof HTMLElement)) {
-    throw new Error(`pinned row ${terminalId} not found`);
-  }
-  const target =
-    row.querySelector('[data-testid^="agent-open-"]') ??
-    row.querySelector(".plain-terminal-row") ??
-    [...row.querySelectorAll("button")].find(
-      (b) => !EXCLUDE_OPEN_RE.test((b.getAttribute("aria-label") ?? b.textContent).trim()),
-    ) ??
-    row;
-  if (!(target instanceof HTMLElement)) {
-    throw new Error(`open target not found in pinned row ${terminalId}`);
-  }
-  return target;
+  const sidebar = screen.getByTestId("sidebar-project-list");
+  const sections = [...sidebar.querySelectorAll<HTMLElement>('[data-testid^="project-section-"]')];
+  const firstProject = sections[0] ?? null;
+  const rowsBeforeFirstProject = firstProject === null
+    ? 0
+    : [...sidebar.querySelectorAll("[data-terminal-id]")].filter(
+        (el) => Boolean(el.compareDocumentPosition(firstProject) & Node.DOCUMENT_POSITION_FOLLOWING) && !el.contains(firstProject),
+      ).length;
+  const section = within(sidebar).getByTestId(`project-section-${projectId}`);
+  const header = within(section).getByTestId(`project-row-${projectId}`);
+  const rows = [...section.querySelectorAll<HTMLElement>("[data-terminal-id]")];
+  const rowIds = rows.map((el) => el.getAttribute("data-terminal-id") ?? "").filter((id) => id.length > 0);
+  const pinnedRowIds = rows
+    .filter((el) => el.querySelector("[data-pin-icon]") !== null)
+    .map((el) => el.getAttribute("data-terminal-id") ?? "");
+  const blankRowCount = [...section.querySelectorAll('li, [role="treeitem"]')].filter(
+    (el) => el.textContent.trim() === "" && (el.getAttribute("aria-label") ?? "").trim() === "",
+  ).length;
+  return {
+    hasPinnedSection: document.querySelector('[data-testid="pinned-section"]') !== null,
+    rowsBeforeFirstProject,
+    projectOrder: sections.map((s) => s.getAttribute("data-project-name") ?? ""),
+    hasProjectPinIcon: header.querySelector("[data-pin-icon]") !== null,
+    rowIds,
+    pinnedRowIds,
+    blankRowCount,
+  };
 }
 
 it("#564-1 钉住与取消钉住请求：左栏 AI 和普通终端点钉住按钮会发 POST /api/terminals/{terminalId}/pin", async () => {
@@ -220,40 +203,46 @@ it("#564-1 钉住与取消钉住请求：左栏 AI 和普通终端点钉住按�
   });
 });
 
-it("#564-2 团队树原位置保留、排序与收起项目：按 pinnedAt 从早到晚（同时间按 id）排，项目树层次不拆散，收起项目仍可点开", async () => {
-  const plainSpec = spec("P", "m1:t30", { ai: false, name: "ops-shell", pinnedAt: "2026-12-10T10:02:00.000Z" });
+it("#564-2（决定第 75、81、83 条）钉住不另分一组、整块项目置顶自动展开、团队树层次保留且钉住普通终端直接可见可点开", async () => {
+  const unpinnedOtherProject = spec("U", "m1:t90", { projectId: PROJECT_P, name: "unpinned-alpha" });
+  const pinnedPlain = spec("P", "m1:t30", { ai: false, name: "ops-shell", pinnedAt: "2026-12-10T10:02:00.000Z" });
+  const unpinnedPlain = spec("P2", "m1:t31", { ai: false, name: "bg-shell" });
   const teamSpecs = withChanges(standardSet(), {
     W1: { pinnedAt: "2026-12-10T10:02:00.000Z" },
     L2: { pinnedAt: "2026-12-10T10:01:00.000Z" },
   });
-  const allSpecs = [...teamSpecs, plainSpec];
-  setupPinBoard(allSpecs);
-  await waitForSidebar([PROJECT_A]);
+  const projectASpecs = [...teamSpecs, pinnedPlain, unpinnedPlain];
+  setupPinBoard([unpinnedOtherProject, ...projectASpecs]);
 
-  expect(readSidebarPinned()).toEqual({
-    ids: [IDS.L2, IDS.W1, "m1:t30"],
-    hasHeader: true,
-    blankRowCount: 0,
+  await screen.findByTestId("sidebar-project-list");
+  await waitFor(() => {
+    const layout = readProjectPinLayout(PROJECT_A);
+    expect(layout.hasPinnedSection).toBe(false);
+    expect(layout.rowsBeforeFirstProject).toBe(0);
+    expect(layout.projectOrder).toEqual(["z-team", "a-unpinned"]);
+    expect(layout.hasProjectPinIcon).toBe(true);
+    expect(layout.pinnedRowIds).toEqual([IDS.L2, IDS.W1, "m1:t30"]);
+    expect(layout.blankRowCount).toBe(0);
   });
-  expect(...shapeOf(PROJECT_A, allSpecs)).toEqual({
+
+  const unpinnedHeader = within(screen.getByTestId("sidebar-project-list")).getByTestId(`project-row-${PROJECT_P}`);
+  expect(unpinnedHeader.querySelector("[data-pin-icon]")).toBeNull();
+  expect(unpinnedHeader.querySelector('[aria-expanded="false"]')).not.toBeNull();
+
+  expect(...shapeOf(PROJECT_A, projectASpecs)).toEqual({
     ...teamShape({ q: true, s: true }),
+    "ops-shell": [1, null],
     "toggle@project": [1, null],
   });
 
   const user = userEvent.setup();
-  const collapseBtn = within(screen.getByTestId("sidebar-project-list"))
-    .getByTestId(`project-row-${PROJECT_A}`)
-    .querySelector('[aria-expanded="true"]');
-  expect(collapseBtn).toBeInstanceOf(HTMLElement);
-  if (collapseBtn instanceof HTMLElement) await user.click(collapseBtn);
-
-  expect(readSidebarPinned().ids).toEqual([IDS.L2, IDS.W1, "m1:t30"]);
-  await user.click(findPinnedOpenButton("m1:t30"));
+  const pinnedPlainBtn = within(screen.getByTestId("plain-terminal-row-m1:t30")).getByRole("button", { name: /查看终端 ops-shell 的画面/u });
+  await user.click(pinnedPlainBtn);
   await screen.findByTestId("terminal-screen-view");
   expect(screen.getByTestId("terminal-screen-view").textContent).toContain("ops-shell");
 });
 
-it("#564-3 默认点开与返回/切走不被拉回：首次快照有钉住自动点开第一个，切走或点返回后后续钉住推送不再拉回", async () => {
+it("#564-3 默认点开与返回/切走不被拉回：首次快照有钉住自动点开第一个，切走后后续更早钉住推送置顶到第一行但不再拉回", async () => {
   const firstAi = spec("S", IDS.S, { name: "pinned-first", pinnedAt: "2026-12-10T10:01:00.000Z" });
   const otherAi = spec("Q", IDS.Q, { name: "manual-other" });
   const latePinnedAi = spec("L1", IDS.L1, { name: "late-pinned" });
@@ -264,14 +253,12 @@ it("#564-3 默认点开与返回/切走不被拉回：首次快照有钉住自�
 
   const user = userEvent.setup();
   const sidebar = screen.getByTestId("sidebar-project-list");
-  const projectToggle = within(sidebar).getByTestId(`project-row-${PROJECT_A}`).querySelector('[aria-expanded="false"]');
-  if (projectToggle instanceof HTMLElement) await user.click(projectToggle);
   await user.click(within(sidebar).getByTestId(`agent-open-${IDS.Q}`));
   await waitFor(() => {
     expect(screen.getByTestId("conversation-view").textContent).toContain("manual-other");
   });
 
-  const projectSummary = { kind: "local" as const, id: PROJECT_A, machineCode: "m1" as const, name: "alpha-team" };
+  const projectSummary = { kind: "local" as const, id: PROJECT_A, machineCode: "m1" as const, name: "z-team" };
   boardStream.push(
     Segment3BoardEventSchema.parse({
       kind: "agent_upserted",
@@ -289,19 +276,24 @@ it("#564-3 默认点开与返回/切走不被拉回：首次快照有钉住自�
   );
 
   await waitFor(() => {
-    expect(readSidebarPinned().ids).toEqual([IDS.L1, IDS.S]);
+    const layout = readProjectPinLayout(PROJECT_A);
+    expect(layout.rowIds.slice(0, 2)).toEqual([IDS.L1, IDS.S]);
+    expect(layout.pinnedRowIds).toEqual([IDS.L1, IDS.S]);
   });
   expect(screen.getByTestId("conversation-view").textContent).toContain("manual-other");
 });
 
-it("#564-4 终端移除与空态隐藏：收到 agent_removed 和 terminal_removed 后钉住区立刻去掉且不留空行，清空后不显示钉住区", async () => {
+it("#564-4 终端移除与空态清理：收到 agent_removed 和 terminal_removed 后钉住项立刻去掉且不留空行，清空后项目头图钉消失", async () => {
   const aiSpec = spec("S", IDS.S, { name: "pinned-ai", pinnedAt: "2026-12-10T10:01:00.000Z" });
   const plainSpec = spec("P", "m1:t30", { ai: false, name: "pinned-shell", pinnedAt: "2026-12-10T10:02:00.000Z" });
   const extraAi = spec("Q", IDS.Q, { name: "stay-alive-ai" });
   const { boardStream } = setupPinBoard([aiSpec, plainSpec, extraAi]);
 
   await waitFor(() => {
-    expect(readSidebarPinned()).toEqual({ ids: [IDS.S, "m1:t30"], hasHeader: true, blankRowCount: 0 });
+    const layout = readProjectPinLayout(PROJECT_A);
+    expect(layout.hasProjectPinIcon).toBe(true);
+    expect(layout.pinnedRowIds).toEqual([IDS.S, "m1:t30"]);
+    expect(layout.blankRowCount).toBe(0);
   });
 
   boardStream.push(
@@ -310,7 +302,10 @@ it("#564-4 终端移除与空态隐藏：收到 agent_removed 和 terminal_remov
     }),
   );
   await waitFor(() => {
-    expect(readSidebarPinned()).toEqual({ ids: ["m1:t30"], hasHeader: true, blankRowCount: 0 });
+    const layout = readProjectPinLayout(PROJECT_A);
+    expect(layout.hasProjectPinIcon).toBe(true);
+    expect(layout.pinnedRowIds).toEqual(["m1:t30"]);
+    expect(layout.blankRowCount).toBe(0);
   });
 
   boardStream.push(
@@ -319,6 +314,9 @@ it("#564-4 终端移除与空态隐藏：收到 agent_removed 和 terminal_remov
     }),
   );
   await waitFor(() => {
-    expect(readSidebarPinned()).toEqual({ ids: [], hasHeader: false, blankRowCount: 0 });
+    const layout = readProjectPinLayout(PROJECT_A);
+    expect(layout.hasProjectPinIcon).toBe(false);
+    expect(layout.pinnedRowIds).toEqual([]);
+    expect(layout.blankRowCount).toBe(0);
   });
 });

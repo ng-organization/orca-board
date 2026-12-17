@@ -249,6 +249,8 @@ it("#641 验收 5（电脑 1280×800）：左栏常开无三条杠，未选时�
     expect.soft(beforeOverflow.scrollWidth, "未选对话无横向溢出").toBeLessThanOrEqual(beforeOverflow.clientWidth + 1);
     expect.soft(beforeOverflow.scrollHeight, "未选对话无纵向溢出").toBeLessThanOrEqual(beforeOverflow.innerHeight + 1);
 
+    const alphaToggle = page.getByTestId("sidebar-project-list").locator('[data-testid^="project-section-"][data-project-name="alpha-repo"] [data-testid^="project-row-"] [aria-expanded="false"]').first();
+    if ((await alphaToggle.count()) > 0) await alphaToggle.click();
     await page.getByTestId("sidebar-project-list").getByText("alpha-working", { exact: true }).first().click();
     await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 5_000 });
 

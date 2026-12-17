@@ -3,6 +3,7 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useCallback, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import { BoardEmptyState } from "./agents/shell/BoardEmptyState.tsx";
 import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
 import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
 import {
@@ -22,8 +23,6 @@ import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/termin
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
 import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
-import { PinnedSection } from "./conversation/pin/PinnedSection.tsx";
-import { collectPinnedItems, type PinnedBoardItem } from "./conversation/pin/pinned-items.ts";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
 import { IssueDetailView } from "./gh/issues/IssueDetailView.tsx";
 import { PairingTopBar } from "./pairing/exchange/PairingPage.tsx";
@@ -77,7 +76,7 @@ export interface BoardMainViewProps {
 }
 
 interface BoardProjectListProps extends BoardMainViewProps {
-  readonly isSidebar: boolean; readonly pinnedItems: readonly PinnedBoardItem[];
+  readonly isSidebar: boolean;
   readonly sections: readonly ProjectTreeSection[];
   readonly expandedProjectIds: ReadonlySet<string>; readonly expandedToggleIds: ReadonlySet<string>;
   readonly onToggleProject: (projectId: ProjectId) => void; readonly onTogglePlainGroup: (toggleId: string) => void;
@@ -89,17 +88,11 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
   const pinOpts = props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {};
   const renameOpts = props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {};
   return (
-    <div className="project-grid" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
-      <PinnedSection
-        locale={props.locale} items={props.pinnedItems} isSidebar={props.isSidebar}
-        referenceNowMs={props.referenceNowMs} selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
-        onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
-        onSelectTerminal={props.onSelectTerminal} {...pinOpts}
-      />
+    <div className="flex min-w-0 flex-col gap-2" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
       {props.sections.map((section) => (
         <ProjectSection
           key={section.project.id} locale={props.locale} section={section} isSidebar={props.isSidebar}
-          isProjectExpanded={!props.isSidebar || props.expandedProjectIds.has(section.project.id)}
+          isProjectExpanded={props.expandedProjectIds.has(section.project.id)}
           expandedToggleIds={props.expandedToggleIds} referenceNowMs={props.referenceNowMs}
           selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
           onToggleProject={props.onToggleProject} onTogglePlainGroup={props.onTogglePlainGroup}
@@ -172,7 +165,7 @@ function renderNonWorkspaceView(props: BoardMainViewProps): ReactElement | null 
   if (!props.isWideViewport && props.snapshot.projects.length === 0 && props.selection === null && activeDevicesView === null) {
     return (
       <NarrowListChrome main={props}>
-        <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />
+        <BoardEmptyState locale={props.locale} />
       </NarrowListChrome>
     );
   }
@@ -184,7 +177,7 @@ function renderStageBody(props: BoardMainViewProps, issueDetailNode: ReactElemen
   if (issueDetailNode !== null) return issueDetailNode;
   if (props.selection !== null) return <BoardDetailStage main={props} selection={props.selection} />;
   if (props.snapshot.projects.length === 0) {
-    return <StateCard testId="board-empty" title={t(props.locale, "board.empty_title")} body={t(props.locale, "board.empty_body")} quiet />;
+    return <BoardEmptyState locale={props.locale} />;
   }
   return <DesktopEmptySelection locale={props.locale} />;
 }
@@ -235,8 +228,7 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
     onVersionMismatch: props.onVersionMismatch, onCloseDrawer: closeDrawer,
   });
   const sections = useMemo(() => buildTerminalTree(props.snapshot.projects), [props.snapshot.projects]);
-  const pinnedItems = useMemo(() => collectPinnedItems(props.snapshot.projects), [props.snapshot.projects]);
-  const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, pinnedItems, props.selection);
+  const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection);
   const togglePlainGroup = useCallback((id: string): void => { setExpandedToggleIds((p) => toggleIdInSet(p, id)); }, []);
   const handleSelectAgent = (agent: AgentSummary): void => {
     closeDrawer(); props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectAgent(agent);
@@ -250,7 +242,7 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
     if (agent !== null) handleSelectAgent(agent); else props.onSelectAgentId?.(agentId);
   };
   const listProps = {
-    ...props, pinnedItems, sections, expandedProjectIds, expandedToggleIds,
+    ...props, sections, expandedProjectIds, expandedToggleIds,
     onToggleProject: toggleProject, onTogglePlainGroup: togglePlainGroup,
     onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
   };

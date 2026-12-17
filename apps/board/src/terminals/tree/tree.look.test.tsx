@@ -32,6 +32,7 @@ import {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 type Family = AgentProvider | "plain";
@@ -102,13 +103,14 @@ function ownTextNode(row: HTMLElement, text: string): Text | null {
   return null;
 }
 
-/** 行里排在名字前面的图标（svg / img，不算连线槽位里的）。 */
+/** 行里排在名字前面的家别图标（svg / img，不算连线槽位和状态彩点里的）。 */
 function iconsBeforeName(row: HTMLElement, name: string): readonly Element[] {
   const nameNode = ownTextNode(row, name);
   if (nameNode === null) throw new Error(`row has no visible name "${name}"`);
   return Array.from(row.querySelectorAll("svg, img")).filter((el) => ownedBy(row, el)
     && (el.parentElement?.closest("svg") ?? null) === null
     && el.closest(".tree-guides") === null
+    && el.closest("[data-status-dot]") === null
     && (el.compareDocumentPosition(nameNode) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
 }
 

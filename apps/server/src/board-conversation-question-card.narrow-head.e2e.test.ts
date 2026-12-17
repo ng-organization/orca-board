@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -117,6 +118,7 @@ async function openCardInConversation(browser: Browser, server: RunningServer, l
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
+  await expandCollapsedProjects(page);
   await page.locator('[data-testid^="agent-open-"]').filter({ visible: true }).first().click();
   const view = page.getByTestId("conversation-view");
   await view.getByRole("heading", { name: LONG_AGENT_NAME, exact: true }).waitFor({ state: "visible" });

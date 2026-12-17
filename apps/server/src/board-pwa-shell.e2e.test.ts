@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import {
   BUSINESS_TEXT_MARKERS,
   describeCspProblems,
@@ -75,6 +76,7 @@ it("第 3 条：打开过 AI 列表和对话之后，Cache Storage 里没有任�
     const token = await env.signIn(target);
     await waitForServiceWorkerControl(target.page);
     await waitForSignedIn(target.page);
+    await expandCollapsedProjects(target.page);
     await target.page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
     await target.page.getByText("Ready for review").waitFor({ state: "visible", timeout: 8_000 });
     // 查的是「没有」：给 Service Worker 把手上的缓存写完留一点时间，免得赶在它写进去之前就查了。

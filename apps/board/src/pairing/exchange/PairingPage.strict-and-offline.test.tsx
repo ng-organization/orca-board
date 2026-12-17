@@ -45,6 +45,7 @@ type ExchangeBody = z.infer<typeof ExchangeBodySchema>;
 afterEach(() => {
   onlineManager.setOnline(true);
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 function createFakeLocation(initialHash: string): {
@@ -182,6 +183,7 @@ function createDeferredExchangeFetch(exchanges: ExchangeBody[]): {
 }
 
 it("completes #code= auto-exchange once under React StrictMode and enters board after SW takeover", async () => {
+  const user = userEvent.setup();
   const exchanges: ExchangeBody[] = [];
   const sw = createControllableSwContainer();
   const deferred = createDeferredExchangeFetch(exchanges);
@@ -225,6 +227,9 @@ it("completes #code= auto-exchange once under React StrictMode and enters board 
   expect(screen.queryByTestId("sidebar-project-list")).toBeNull();
 
   sw.claim();
+  const list = await screen.findByTestId("sidebar-project-list");
+  const toggle = list.querySelector('[data-testid^="project-row-"] [aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   await waitFor(() => {
     expect(screen.getByTestId("sidebar-project-list").textContent).toContain("claude-live");
   });

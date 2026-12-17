@@ -1,6 +1,7 @@
 import type { Locator, Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { horizontalOverflow } from "./board-offline-notice-test-fixture.ts";
 import { openDevicePage, withPairingBoard } from "./board-pairing-page-test-fixture.ts";
 import { waitForSignedIn } from "./board-pwa-shell-test-fixture.ts";
@@ -87,6 +88,7 @@ it("第 8 条：假 tailscale 报 m1.tailnet.example.，浏览器经该域名解
         await shortTarget.page.getByRole("button", { name: SUBMIT_BUTTON_NAME }).click();
 
         await waitForSignedIn(shortTarget.page);
+        await expandCollapsedProjects(shortTarget.page);
         await shortTarget.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
         await shortTarget.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("agy-wait").waitFor({ state: "visible" });
         expect(new URL(shortTarget.page.url()).hostname, "在 m1.tailnet.example 域名下完成配对").toBe("m1.tailnet.example");
@@ -103,6 +105,7 @@ it("第 8 条：假 tailscale 报 m1.tailnet.example.，浏览器经该域名解
       try {
         await hashTarget.page.goto(`${env.origin}/#code=${encodeURIComponent(code)}`);
         await waitForSignedIn(hashTarget.page);
+        await expandCollapsedProjects(hashTarget.page);
         await hashTarget.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
         expect(new URL(hashTarget.page.url()).hostname, "桌面经 m1.tailnet.example 自动配对").toBe("m1.tailnet.example");
         expect(new URL(hashTarget.page.url()).hash, "地址栏去掉了 #code=").toBe("");

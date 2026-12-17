@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientHandlers, HerdrClientPort, HerdrTerminal } from "./adapters/herdr-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -132,6 +132,7 @@ async function withKeyboardBoard(run: (harness: KeyboardBoardHarness) => Promise
     const page = await context.newPage();
     await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
     await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+    await expandCollapsedProjects(page);
     await page.getByText(AGENT_NAME, { exact: true }).first().click();
     await page.getByTestId("conversation-view").getByText(INITIAL_REPLY_MARK).waitFor({ state: "visible", timeout: 8_000 });
     await page.evaluate(`(() => { document.documentElement.style.setProperty("--space-safe-top", "${String(SAFE_TOP_PX)}px"); document.documentElement.style.setProperty("--space-safe-bottom", "${String(SAFE_BOTTOM_PX)}px"); })()`);

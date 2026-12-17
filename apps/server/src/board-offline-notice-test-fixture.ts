@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
 import type { Browser, Page } from "playwright-core";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { freshLoginUrl, startBoardServer, withServerAndBrowser } from "./board-composer-slash-picker-test-fixture.ts";
 import { startOfflineProxy, type OfflineProxy } from "./board-offline-proxy-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
@@ -134,6 +135,7 @@ async function openBoardWindow(browser: Browser, server: RunningServer, proxy: O
   const login = new URL(await freshLoginUrl(server));
   await page.goto(`${proxy.baseUrl}/${login.hash}`);
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  await expandCollapsedProjects(page);
   await page.mouse.move(viewport.width - 1, viewport.height - 1);
   return page;
 }

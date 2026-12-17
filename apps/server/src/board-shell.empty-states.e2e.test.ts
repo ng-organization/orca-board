@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { readTokenColor, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 
 // #398 验收第 5 条：空状态，窗口 1920×1080。按已有的 data-testid 找：认证说明卡 auth-required、
@@ -131,6 +132,7 @@ async function expectedLooks(page: Page, testId: string): Promise<Record<string,
 it("#398 验收 5 空状态（防改坏，现在就该过）：1920×1080 对话区空状态样子跟改前一样", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: VIEWPORT, locale: "zh-CN" });
+    await expandCollapsedProjects(page);
     await page.getByTestId("sidebar-project-list").getByText("alpha-idle", { exact: true }).first().click();
     await page.getByTestId("conversation-empty").waitFor({ state: "visible", timeout: 5_000 });
     expect(await readLooks(page, "conversation-empty"), "对话区空状态的样子跟改前一样").toEqual(await expectedLooks(page, "conversation-empty"));

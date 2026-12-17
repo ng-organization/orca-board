@@ -21,12 +21,21 @@ const NOW_ISO = "2026-12-15T08:00:00.000Z";
 const OLD_TOKEN = `orca_${"c".repeat(43)}`;
 const NEW_TOKEN = `orca_${"d".repeat(43)}`;
 
-afterEach(() => { cleanup(); });
+afterEach(() => {
+  cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
+});
 
 async function findFirstByTestId(testId: string): Promise<HTMLElement> {
   const [first] = await screen.findAllByTestId(testId);
   if (first === undefined) throw new Error(`Missing testId: ${testId}`);
   return first;
+}
+
+async function expandFirstSidebarProject(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const list = await findFirstByTestId("sidebar-project-list");
+  const toggle = list.querySelector('[data-testid^="project-row-"] [aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
 }
 
 async function flushMicrotasks(turns = 16): Promise<void> {
@@ -135,6 +144,7 @@ it("clears pendingAttempt and returns to pairing page on 401 while authenticated
     />,
   );
 
+  await expandFirstSidebarProject(user);
   await user.click(await findFirstByTestId("agent-open-m1:t1"));
   await waitFor(() => { expect(markReadStarted).toBe(true); });
   loc.pushHash("#code=otc_hashchange_while_authed");
@@ -178,6 +188,7 @@ it("ignores stale 401 from an older authenticated request while unauthenticated 
     />,
   );
 
+  await expandFirstSidebarProject(user);
   await user.click(await findFirstByTestId("agent-open-m1:t1"));
   await waitFor(() => { expect(markReadStarted).toBe(true); });
   await user.click(await findFirstByTestId("terminal-pin-m1:t2"));
@@ -195,7 +206,7 @@ it("ignores stale 401 from an older authenticated request while unauthenticated 
   expect(credentialStore.read()).toBe(NEW_TOKEN);
 
   sw.claim();
-  await waitFor(() => { expect(screen.getByTestId("board-workspace").textContent).toContain("claude-coder"); });
+  await waitFor(() => { expect(screen.getByTestId("board-workspace").textContent).toContain("orca-board"); });
 });
 
 function makeMicrotaskIdbRequest<T>(result: T, onDone?: () => void): {
@@ -279,7 +290,7 @@ it("blocks slow initial IndexedDB hydration from bypassing waitForServiceWorkerT
   expect(screen.queryByTestId("project-list")).toBeNull();
 
   sw.claim();
-  await waitFor(() => { expect(screen.getByTestId("board-workspace").textContent).toContain("claude-coder"); });
+  await waitFor(() => { expect(screen.getByTestId("board-workspace").textContent).toContain("orca-board"); });
   view.unmount();
   expect(sw.listenerCount()).toBe(0);
 });
@@ -310,6 +321,6 @@ it("does not stick on auth-exchanging when controllerchange addEventListener thr
 
   await waitFor(() => {
     expect(screen.queryByTestId("auth-exchanging")).toBeNull();
-    expect(screen.getByTestId("board-workspace").textContent).toContain("claude-coder");
+    expect(screen.getByTestId("board-workspace").textContent).toContain("orca-board");
   });
 });

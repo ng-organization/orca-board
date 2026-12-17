@@ -167,6 +167,8 @@ type User = ReturnType<typeof userEvent.setup>;
 
 async function openAgent(user: User, agentId: "m1:t1" | "m1:t2"): Promise<void> {
   const list = await screen.findByTestId("sidebar-project-list");
+  const toggle = list.querySelector('[data-testid^="project-row-"] [aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   await user.click(within(list).getByTestId(`agent-open-${agentId}`));
   const [blockId, replyText] = agentId === "m1:t1" ? ["a-r1", A1_FIRST] : ["b-r1", B1_TEXT];
   await waitFor(() => { expect(screen.getByTestId(`block-assistant-${blockId}`).textContent).toContain(replyText); });
@@ -215,6 +217,7 @@ beforeEach(() => {
 afterEach(() => {
   document.getSelection()?.removeAllRanges();
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

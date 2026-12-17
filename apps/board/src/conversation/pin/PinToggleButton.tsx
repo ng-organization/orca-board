@@ -1,13 +1,13 @@
 import type { TerminalId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 
 interface PinToggleButtonProps {
   readonly locale: Locale;
   readonly terminalId: TerminalId;
   readonly displayName: string;
   readonly isPinned: boolean;
-  readonly focusable?: boolean;
   readonly testIdPrefix?: string;
   readonly onTogglePin: (terminalId: TerminalId, nextPinned: boolean) => void;
 }
@@ -18,7 +18,6 @@ export function PinToggleButton(props: PinToggleButtonProps): ReactElement {
     terminalId,
     displayName,
     isPinned,
-    focusable = false,
     testIdPrefix = "terminal-pin",
   } = props;
   const ariaLabel = isPinned
@@ -31,8 +30,13 @@ export function PinToggleButton(props: PinToggleButtonProps): ReactElement {
   return (
     <button
       type="button"
-      tabIndex={focusable ? 0 : -1}
-      className={`terminal-pin-button${isPinned ? " terminal-pin-button--pinned" : ""}`}
+      tabIndex={-1}
+      className={mergeClassNames(
+        "terminal-pin-button inline-flex size-6 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-sm border-0 p-0 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent",
+        isPinned
+          ? "terminal-pin-button--pinned bg-accent-bg text-accent hover:bg-accent-bg-hover"
+          : "bg-bg-raised text-text-secondary hover:bg-bg-raised-hover hover:text-text-primary",
+      )}
       data-testid={`${testIdPrefix}-${terminalId}`}
       aria-label={ariaLabel}
       aria-pressed={isPinned}
@@ -42,7 +46,6 @@ export function PinToggleButton(props: PinToggleButtonProps): ReactElement {
         props.onTogglePin(terminalId, !isPinned);
       }}
     >
-      {/* Drawn in CSS: keeps <svg> out of row prefix icon checks (#472). */}
       <span className="terminal-pin-icon" aria-hidden="true" />
     </button>
   );

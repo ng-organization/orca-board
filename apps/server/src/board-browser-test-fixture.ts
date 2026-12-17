@@ -7,6 +7,7 @@ import {
   CONTRACT_VERSION_HEADER,
   parseJson,
 } from "@orca-board/contract";
+import type { Locator, Page } from "playwright-core";
 import { z } from "zod";
 
 export const CHROMIUM_LAUNCH_ARGS: readonly string[] = [
@@ -266,4 +267,17 @@ export async function mintBoardPairingCode(
     throw new Error(`mintBoardPairingCode failed (${String(res.status)}): ${text}`);
   }
   return parseJson(text, z.object({ code: z.string() })).code;
+}
+
+export async function expandCollapsedProjects(scope: Page | Locator): Promise<void> {
+  await scope
+    .locator('[data-testid^="project-row-"], [data-testid="board-empty"]')
+    .filter({ visible: true })
+    .first()
+    .waitFor({ state: "visible", timeout: 8_000 });
+  const toggles = scope.locator('[data-testid^="project-row-"] [aria-expanded="false"]').filter({ visible: true });
+  for (let round = 0; round < 32; round += 1) {
+    if ((await toggles.count()) === 0) return;
+    await toggles.first().click();
+  }
 }

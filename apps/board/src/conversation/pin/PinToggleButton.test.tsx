@@ -9,16 +9,12 @@ import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
-import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { createBrowserCredentialStore, type LocationHistoryLike } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
-import {
-  IDS, PROJECT_A, spec, waitForSidebar, type TermSpec,
-} from "../../testing/agents-tree/team-tree-test-fixture.ts";
-import {
-  QueueStream, createFakeSeg3Fetch, createMemoryStorage,
-} from "../../testing/conversation/board-conversation-test-fixture.ts";
+import { IDS, PROJECT_A, spec, waitForSidebar, type TermSpec } from "../../testing/agents-tree/team-tree-test-fixture.ts";
+import { QueueStream, createFakeSeg3Fetch, createMemoryStorage } from "../../testing/conversation/board-conversation-test-fixture.ts";
+import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 
 const SERVER_TIME = "2026-12-10T10:10:00.000Z";
 const RELOGIN_CODE = "relogin_code_0123456789";
@@ -27,7 +23,10 @@ const PinBodySchema = z.object({ pinned: z.boolean() });
 
 type PinResponder = (req: { readonly terminalId: string; readonly pinned: boolean }) => Promise<Response>;
 
-afterEach(() => { cleanup(); });
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
 
 function createFakeLocation(): { readonly target: LocationHistoryLike; readonly triggerCode: (code: string) => void } {
   const locationState = { pathname: "/", search: "", hash: "" };
@@ -89,15 +88,8 @@ function createPinBoardFetch(
     const pathname = new URL(req.url).pathname;
     if (pathname === "/api/pairing/exchange" && req.method.toUpperCase() === "POST") {
       return jsonResponse({
-        token: RELOGIN_TOKEN,
-        tokenType: "Bearer",
-        identity: { kind: "owner" },
-        device: {
-          id: "dev:0194b8c2a1f04e7b",
-          name: "Board",
-          pairedAt: SERVER_TIME,
-          lastUsedAt: SERVER_TIME,
-        },
+        token: RELOGIN_TOKEN, tokenType: "Bearer", identity: { kind: "owner" },
+        device: { id: "dev:0194b8c2a1f04e7b", name: "Board", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
         expiresAt: null,
       });
     }
@@ -107,7 +99,7 @@ function createPinBoardFetch(
       pinRequests.push(entry);
       return onPin(entry);
     }
-    return baseFetch(input, init);
+    return baseFetch(req);
   };
 }
 
@@ -153,24 +145,23 @@ function setupBoard(
   return { boardStream, boardStreams, pinRequests, credentialStore, fakeLocation };
 }
 
-it("sends POST /api/terminals/{terminalId}/pin for AI and plain terminals and unpins from pinned section in English", async () => {
+it("sends POST /api/terminals/{terminalId}/pin for AI and plain terminals inside project card without pinned-section", async () => {
   const plainSpec = spec("T", "m1:t30", { ai: false, name: "build-shell" });
   const aiSpec = spec("S", IDS.S, { name: "lead-ai", pinnedAt: "2026-12-10T10:01:00.000Z" });
   const { pinRequests } = setupBoard([aiSpec, plainSpec], { locale: "en" });
-  await waitForSidebar([PROJECT_A]);
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  expect(within(sidebar).queryByTestId("pinned-section")).toBeNull();
   const user = userEvent.setup();
-  const sidebar = screen.getByTestId("sidebar-project-list");
 
-  const pinnedSection = within(sidebar).getByTestId("pinned-section");
-  expect(pinnedSection.getAttribute("aria-label")).toBe("Pinned");
-  const unpinBtn = within(pinnedSection).getByRole("button", { name: /unpin lead-ai/iu });
+  const aiRow = await within(sidebar).findByTestId(`agent-row-${IDS.S}`);
+  expect(aiRow.querySelector("[data-pin-icon]")).not.toBeNull();
+  expect(within(sidebar).getByTestId(`project-row-${PROJECT_A}`).querySelector("[data-pin-icon]")).not.toBeNull();
+  const unpinBtn = within(aiRow).getByRole("button", { name: /unpin lead-ai/iu });
   expect(unpinBtn.getAttribute("aria-pressed")).toBe("true");
   await user.click(unpinBtn);
 
   await user.click(within(sidebar).getByTestId(`plain-terminals-toggle-${PROJECT_A}`));
-  const pinPlainBtn = within(within(sidebar).getByTestId("plain-terminal-row-m1:t30")).getByRole("button", {
-    name: /\bpin build-shell/iu,
-  });
+  const pinPlainBtn = within(within(sidebar).getByTestId("plain-terminal-row-m1:t30")).getByRole("button", { name: /\bpin build-shell/iu });
   expect(pinPlainBtn.getAttribute("aria-pressed")).toBe("false");
   await user.click(pinPlainBtn);
 
@@ -179,27 +170,25 @@ it("sends POST /api/terminals/{terminalId}/pin for AI and plain terminals and un
   });
 });
 
-it("removes pinned AI and plain terminal rows immediately on agent_removed and terminal_removed and hides empty section", async () => {
+it("removes pinned AI and plain terminal rows immediately on agent_removed and terminal_removed and clears project pin icon", async () => {
   const aiSpec = spec("S", IDS.S, { name: "pinned-ai", pinnedAt: "2026-12-10T10:01:00.000Z" });
   const plainSpec = spec("P", "m1:t30", { ai: false, name: "pinned-shell", pinnedAt: "2026-12-10T10:02:00.000Z" });
   const { boardStream } = setupBoard([aiSpec, plainSpec, spec("Q", IDS.Q, { name: "stay-alive-ai" })]);
-
   const sidebar = await screen.findByTestId("sidebar-project-list");
-  expect(within(sidebar).getByTestId("pinned-section")).toBeTruthy();
+  expect(within(sidebar).getByTestId(`project-row-${PROJECT_A}`).querySelector("[data-pin-icon]")).not.toBeNull();
+  expect(within(sidebar).getByTestId("plain-terminal-row-m1:t30")).toBeTruthy();
 
-  boardStream.push(Segment3BoardEventSchema.parse({
-    kind: "agent_removed", seq: 2, serverTime: "2026-12-10T10:11:00.000Z", projectId: PROJECT_A, agentId: IDS.S,
-  }));
+  boardStream.push(Segment3BoardEventSchema.parse({ kind: "agent_removed", seq: 2, serverTime: "2026-12-10T10:11:00.000Z", projectId: PROJECT_A, agentId: IDS.S }));
   await waitFor(() => {
-    expect(within(sidebar).queryByTestId(`pinned-agent-row-${IDS.S}`)).toBeNull();
-    expect(within(sidebar).getByTestId("pinned-terminal-row-m1:t30")).toBeTruthy();
+    expect(within(sidebar).queryByTestId(`agent-row-${IDS.S}`)).toBeNull();
+    expect(within(sidebar).getByTestId("plain-terminal-row-m1:t30")).toBeTruthy();
+    expect(within(sidebar).getByTestId(`project-row-${PROJECT_A}`).querySelector("[data-pin-icon]")).not.toBeNull();
   });
 
-  boardStream.push(Segment3BoardEventSchema.parse({
-    kind: "terminal_removed", seq: 3, serverTime: "2026-12-10T10:12:00.000Z", projectId: PROJECT_A, terminalId: "m1:t30",
-  }));
+  boardStream.push(Segment3BoardEventSchema.parse({ kind: "terminal_removed", seq: 3, serverTime: "2026-12-10T10:12:00.000Z", projectId: PROJECT_A, terminalId: "m1:t30" }));
   await waitFor(() => {
-    expect(within(sidebar).queryByTestId("pinned-section")).toBeNull();
+    expect(within(sidebar).queryByTestId("plain-terminal-row-m1:t30")).toBeNull();
+    expect(within(sidebar).getByTestId(`project-row-${PROJECT_A}`).querySelector("[data-pin-icon]")).toBeNull();
   });
 });
 
@@ -207,21 +196,16 @@ it("auto-opens first pinned plain terminal when its pinnedAt is earliest", async
   const plainSpec = spec("P", "m1:t30", { ai: false, name: "first-shell", pinnedAt: "2026-12-10T10:01:00.000Z" });
   const aiSpec = spec("S", IDS.S, { name: "second-ai", pinnedAt: "2026-12-10T10:02:00.000Z" });
   setupBoard([aiSpec, plainSpec]);
-
-  const termView = await screen.findByTestId("terminal-screen-view");
-  expect(termView.textContent).toContain("first-shell");
+  expect((await screen.findByTestId("terminal-screen-view")).textContent).toContain("first-shell");
 });
 
 it("deduplicates in-flight pin clicks per terminalId and allows retrying after settlement", async () => {
   const pendingFirstPin: { resolve: ((res: Response) => void) | null } = { resolve: null };
   const { pinRequests } = setupBoard([spec("S", IDS.S, { name: "lead-ai" }), spec("Q", IDS.Q, { name: "peer-ai" })], {
     locale: "en",
-    onPin: (req) => {
-      if (req.terminalId === IDS.S && pendingFirstPin.resolve === null) {
-        return new Promise<Response>((resolve) => { pendingFirstPin.resolve = resolve; });
-      }
-      return defaultPinResponse(req);
-    },
+    onPin: (req) => req.terminalId === IDS.S && pendingFirstPin.resolve === null
+      ? new Promise<Response>((resolve) => { pendingFirstPin.resolve = resolve; })
+      : defaultPinResponse(req),
   });
   await waitForSidebar([PROJECT_A]);
   const user = userEvent.setup();
@@ -232,20 +216,13 @@ it("deduplicates in-flight pin clicks per terminalId and allows retrying after s
   await user.click(leadPinBtn);
   await user.click(leadPinBtn);
   await user.click(peerPinBtn);
-
-  await waitFor(() => {
-    expect(pinRequests).toEqual([{ terminalId: IDS.S, pinned: true }, { terminalId: IDS.Q, pinned: true }]);
-  });
+  await waitFor(() => { expect(pinRequests).toEqual([{ terminalId: IDS.S, pinned: true }, { terminalId: IDS.Q, pinned: true }]); });
 
   const settle = pendingFirstPin.resolve;
   if (settle === null) throw new Error("expected first pin request to be pending");
   await act(async () => { settle(await defaultPinResponse({ terminalId: IDS.S, pinned: true })); });
-
   await user.click(leadPinBtn);
-  await waitFor(() => {
-    expect(pinRequests).toHaveLength(3);
-    expect(pinRequests[2]).toEqual({ terminalId: IDS.S, pinned: true });
-  });
+  await waitFor(() => { expect(pinRequests).toHaveLength(3); expect(pinRequests[2]).toEqual({ terminalId: IDS.S, pinned: true }); });
 });
 
 it("displays error banner when pin request fails with BACKEND_UNAVAILABLE", async () => {
@@ -255,12 +232,8 @@ it("displays error banner when pin request fails with BACKEND_UNAVAILABLE", asyn
   });
   await waitForSidebar([PROJECT_A]);
   const user = userEvent.setup();
-  const sidebar = screen.getByTestId("sidebar-project-list");
-
-  await user.click(within(within(sidebar).getByTestId(`agent-row-${IDS.S}`)).getByRole("button", { name: /\bpin lead-ai/iu }));
-
-  const banner = await screen.findByTestId("error-banner");
-  expect(banner.getAttribute("role")).toBe("alert");
+  await user.click(within(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-row-${IDS.S}`)).getByRole("button", { name: /\bpin lead-ai/iu }));
+  expect((await screen.findByTestId("error-banner")).getAttribute("role")).toBe("alert");
 });
 
 it("logs out on UNAUTHORIZED pin failure and auto-opens first pinned item again after re-login", async () => {
@@ -270,26 +243,16 @@ it("logs out on UNAUTHORIZED pin failure and auto-opens first pinned item again 
     locale: "en",
     onPin: () => jsonResponse({ defined: true, status: 401, code: "UNAUTHORIZED", message: "UNAUTHORIZED" }, 401),
   });
-
-  const firstView = await screen.findByTestId("conversation-view");
-  expect(firstView.textContent).toContain("first-login-ai");
-
+  expect((await screen.findByTestId("conversation-view")).textContent).toContain("first-login-ai");
   const user = userEvent.setup();
-  const sidebar = screen.getByTestId("sidebar-project-list");
-  await user.click(within(within(sidebar).getByTestId("pinned-section")).getByRole("button", { name: /unpin first-login-ai/iu }));
+  await user.click(within(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-row-${IDS.S}`)).getByRole("button", { name: /unpin first-login-ai/iu }));
 
   await screen.findByTestId("auth-required");
   expect(credentialStore.read()).toBeNull();
   expect(screen.getByTestId("error-banner")).toBeTruthy();
 
   act(() => { fakeLocation.triggerCode(RELOGIN_CODE); });
-  await waitFor(() => {
-    expect(credentialStore.read()).toBe(RELOGIN_TOKEN);
-    expect(boardStreams).toHaveLength(2);
-  });
-
+  await waitFor(() => { expect(credentialStore.read()).toBe(RELOGIN_TOKEN); expect(boardStreams).toHaveLength(2); });
   boardStreams[1]?.push(makeSnapshot([reloginPinned]));
-  await waitFor(() => {
-    expect(screen.getByTestId("conversation-view").textContent).toContain("second-login-ai");
-  });
+  await waitFor(() => { expect(screen.getByTestId("conversation-view").textContent).toContain("second-login-ai"); });
 });

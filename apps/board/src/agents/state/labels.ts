@@ -104,8 +104,6 @@ export function formatAgentStatusLabel(
   return formatNonWaitingAgentStatusLabel(locale, agent.status);
 }
 
-
-
 export function formatDeliveryStateLabel(
   locale: Locale,
   state: MessageDeliveryState,
@@ -228,8 +226,8 @@ export function formatByteSizeText(locale: Locale, bytes: number): LocalizedText
 export interface AgentRowText {
   readonly displayName: string;
   readonly rowLabels: ReturnType<typeof resolveTreeRowLabels>;
-  readonly rowTitle: LocalizedText | undefined;
-  readonly rowAriaLabel: LocalizedText | undefined;
+  readonly rowTitle: LocalizedText;
+  readonly rowAriaLabel: LocalizedText;
   readonly openAriaLabel: LocalizedText;
 }
 
@@ -251,12 +249,8 @@ export function resolveAgentRowText(
   return {
     displayName,
     rowLabels,
-    rowTitle: isSidebar
-      ? formatSidebarRowTitle(locale, familyText, statusText, roleLabel, groupLabel)
-      : (summary ?? undefined),
-    rowAriaLabel: isSidebar
-      ? formatSidebarRowAriaLabel(locale, displayName, familyText, statusText, roleLabel, groupLabel)
-      : undefined,
+    rowTitle: formatSidebarRowTitle(locale, familyText, statusText, roleLabel, groupLabel),
+    rowAriaLabel: formatSidebarRowAriaLabel(locale, displayName, familyText, statusText, roleLabel, groupLabel),
     openAriaLabel: summary === null
       ? t(locale, "board.open_conversation_aria", { name: displayName })
       : t(locale, "board.open_conversation_with_labels_aria", { name: displayName, labels: summary }),

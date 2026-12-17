@@ -1,70 +1,27 @@
-.agent-rename-button {
-  position: absolute;
-  right: calc(var(--space-md) + var(--size-status-dot-slot) + var(--space-xs));
-  top: 50%;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--size-status-dot-slot);
-  height: var(--size-status-dot-slot);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-raised);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.agent-row-container:hover .agent-rename-button,
-.agent-row-container:focus-within .agent-rename-button {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.agent-rename-button:hover {
-  background: var(--color-bg-raised-hover);
-  color: var(--color-text-primary);
-}
-
-.agent-rename-button:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: -1px;
-}
-
-.agent-rename-icon {
+@utility agent-rename-icon {
   width: var(--size-status-dot);
   height: var(--size-status-dot);
   display: block;
   background: currentColor;
-  /* A pencil: tip at the bottom left, shaft to the top right. */
   clip-path: polygon(8% 92%, 15% 65%, 68% 12%, 78% 8%, 92% 22%, 88% 32%, 35% 85%);
 }
 
-.board-sidebar .agent-row--editing {
-  align-items: center;
-  padding-top: var(--space-px);
-  padding-bottom: var(--space-px);
+@utility agent-rename-button {
+  position: relative;
 }
 
-.agent-rename-input {
-  flex: 1 1 0;
+@utility agent-rename-input {
   min-width: 0;
-  width: 100%;
-  padding: var(--space-px) var(--space-xs);
-  border: var(--size-border-width) solid var(--color-accent-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-page);
-  color: var(--color-text-primary);
-  font: inherit;
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-tight);
 }
 
-.agent-rename-input:focus {
-  outline: 2px solid var(--color-accent-ring);
-  outline-offset: 0;
+@utility agent-row {
+  min-width: 0;
+}
+
+@utility agent-row--actionable {
+  cursor: pointer;
+}
+
+@utility agent-cell--status-spacer {
+  pointer-events: auto;
 }

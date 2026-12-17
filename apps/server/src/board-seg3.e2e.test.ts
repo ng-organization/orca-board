@@ -254,7 +254,8 @@ async function verifyLocksAndMobileFlows(page: Page): Promise<void> {
 
   drawer = await openSeg3MobileDrawer(page);
   await drawer.getByTestId("locale-toggle").click();
-  await drawer.getByText("Waiting · Approval").waitFor({ state: "visible" });
+  await drawer.getByTestId("waiting-count").filter({ hasText: "1 waiting" }).waitFor({ state: "visible" });
+  await drawer.locator('[aria-label*="Waiting · Approval"]').first().waitFor({ state: "attached" });
 }
 
 afterEach(() => {
