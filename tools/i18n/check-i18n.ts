@@ -20,6 +20,7 @@ import {
 } from "../layout/layout-rules.ts";
 import { checkUnusedI18nKeys } from "./key-scan.ts";
 import { parseDictionaryModule } from "./parser.ts";
+import { checkPairedUiCopyEntries } from "./ui-copy-rules.ts";
 
 export { GitTrackedFilesSchema, RepoRelativePathSchema, type I18nViolation };
 
@@ -145,6 +146,7 @@ async function checkPairedFeatureModule(
   const enMod = parseDictionaryModule(enPath, FileTextSchema.parse(enRaw), feature);
   violations.push(...zhMod.violations, ...enMod.violations);
   compareFeatureEntries(zhMod.entries, enMod.entries, zhPath, enPath, violations);
+  checkPairedUiCopyEntries(zhMod.entries, enMod.entries, violations);
   for (const [key, entry] of zhMod.entries.entries()) {
     const prev = allZhKeys.get(key);
     if (prev !== undefined) {
