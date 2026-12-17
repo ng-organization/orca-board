@@ -1,7 +1,9 @@
 [
   "agents/shell",
   "agents/tree",
+  "conversation/activity",
   "conversation/header",
+  "conversation/messages",
   "conversation/pin",
   "conversation/rename",
   "pairing/devices",

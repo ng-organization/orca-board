@@ -18,7 +18,7 @@ const TOKENS_SOURCE = readTextFileIfExists(new URL("../../shared/tokens.css", im
 const WHITE: Rgba = { r: 1, g: 1, b: 1, a: 1 };
 const MIN_CONTRAST = 4.5;
 const MAX_BG_LUMINANCE = 0.05;
-const MAX_BODY_FONT_PX = 13;
+const EXPECTED_BODY_FONT_PX = 16;
 const ROOT_FONT_PX = 16;
 const STATUSES = ["waiting", "working", "reply", "error", "idle", "unreported"] as const;
 const TEXT_TOKENS = ["--color-text-primary", "--color-text-secondary", "--color-text-muted"] as const;
@@ -70,7 +70,7 @@ function round(value: number): number {
 
 function toPx(value: string): number {
   const match = /^(-?[\d.]+)(px|rem|pt)$/u.exec(value.trim());
-  if (match === null) throw new Error(`--font-size-body 的值 "${value}" 换算不了（请用 px、rem 或 pt）`);
+  if (match === null) throw new Error(`--text-body 的值 "${value}" 换算不了（请用 px、rem 或 pt）`);
   const factor = new Map([["px", 1], ["rem", ROOT_FONT_PX], ["pt", 4 / 3]]).get(match[2] ?? "px") ?? 1;
   return Number(match[1]) * factor;
 }
@@ -108,10 +108,10 @@ describe("#323 2 深色：取值表 tokens.css", () => {
   });
 });
 
-describe("#323 3 密排：正文字号", () => {
-  it("#323 3 --font-size-body 不大于 13px（rem 按根字号 16px 换算）", () => {
+describe("#643 U6（决定第 78 条）：正文字号", () => {
+  it("#643 --text-body 为 16px（rem 按根字号 16px 换算）", () => {
     const tokens = readTokens();
-    const value = tokenValue(tokens, "--font-size-body");
-    expect(toPx(value), `--font-size-body: ${value}`).toBeLessThanOrEqual(MAX_BODY_FONT_PX);
+    const value = tokenValue(tokens, "--text-body");
+    expect(toPx(value), `--text-body: ${value}`).toBe(EXPECTED_BODY_FONT_PX);
   });
 });

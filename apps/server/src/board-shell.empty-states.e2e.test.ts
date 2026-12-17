@@ -84,7 +84,7 @@ it("#398 验收 5 空状态：1920×1080「没有运行中的 AI」没有边框�
   });
 });
 
-// 改前（主干 8570ebf）在 1920×1080 量到的样子：不量位置和宽高，只量看得见的样式。颜色写成取值表的名字。
+// 1920×1080 量到的对话区空状态样子（#643 U6 按补画 7-2 翻新：17px 紧行高标题 + 13px/1.6 弱化色说明，无描边透明底）：不量位置和宽高，只量看得见的样式。颜色写成取值表的名字。
 interface Look {
   readonly color: string;
   readonly fontSize: string;
@@ -97,8 +97,8 @@ const FRAMELESS = { textAlign: "center", backgroundColor: "rgba(0, 0, 0, 0)", bo
 const BEFORE: Readonly<Record<string, Readonly<Record<string, Look>>>> = {
   "conversation-empty": {
     "(整块)": { color: "--color-text-primary", fontSize: "13px", fontWeight: "400", lineHeight: "18.2px", padding: "24px 16px 24px 16px" },
-    还没有对话内容: { color: "--color-text-primary", fontSize: "16px", fontWeight: "600", lineHeight: "22.4px", padding: "0px 0px 0px 0px", margin: "0px 0px 8px 0px" },
-    "这个 AI 刚启动还没说过话，开始对话后会实时显示在这里。": { color: "--color-text-secondary", fontSize: "13px", fontWeight: "400", lineHeight: "18.2px", padding: "0px 0px 0px 0px", margin: "0px 0px 0px 0px" },
+    还没有对话内容: { color: "--color-text-primary", fontSize: "17px", fontWeight: "600", lineHeight: "20.4px", padding: "0px 0px 0px 0px", margin: "0px 0px 0px 0px" },
+    "这个 AI 刚启动还没说过话，开始对话后会实时显示在这里。": { color: "--color-text-muted", fontSize: "13px", fontWeight: "400", lineHeight: "20.8px", padding: "0px 0px 0px 0px", margin: "0px 0px 0px 0px" },
   },
 };
 
