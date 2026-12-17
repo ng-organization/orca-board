@@ -4,12 +4,13 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { z } from "zod";
-import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import type { LocatedSession, SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
+import { expandAllIn } from "./board-conversation-u5-test-fixture.ts";
 import type { U6Record } from "./board-conversation-u6-records-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -164,24 +165,36 @@ class FakeU6Core {
 }
 
 function buildLocator(specs: readonly U6TerminalSpec[], core: FakeU6Core, rootDir: string): SessionLocatorPort {
-  const byPid = new Map<number, { readonly sessionId: string; readonly filePath: string }>();
+  const sessionsByPid = new Map<number, LocatedSession>();
   for (const spec of specs) {
     if (spec.records === undefined) continue;
-    const sessionId = `sess-u6-${spec.address}`;
+    const sessionId = ConversationSessionIdSchema.parse(`sess-u6-${spec.address}`);
     const filePath = join(rootDir, `${sessionId}.jsonl`);
     writeFileSync(filePath, `${spec.records.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
-    byPid.set(core.pidOf(spec.address), { sessionId, filePath });
+    sessionsByPid.set(core.pidOf(spec.address), {
+      provider: "claude_code",
+      sessionId,
+      filePath,
+      fullFilePath: null,
+      fileExists: true,
+    });
   }
   return {
-    locate: (target) => {
-      const found = target.rootPid !== null ? byPid.get(target.rootPid) : undefined;
-      if (found === undefined) return Promise.resolve({ kind: "empty" });
-      return Promise.resolve({
-        kind: "located",
-        session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse(found.sessionId), filePath: found.filePath, fullFilePath: null, fileExists: true },
-      });
+    locate: ({ rootPid }) => {
+      const session = rootPid === null ? undefined : sessionsByPid.get(rootPid);
+      return Promise.resolve(session === undefined ? { kind: "empty" } : { kind: "located", session });
     },
   };
+}
+
+async function openPairedU6Page(browser: Browser, server: RunningServer, viewport: U6Viewport): Promise<Page> {
+  const context = await browser.newContext({ viewport: { ...viewport }, locale: "zh-CN" });
+  const page = await context.newPage();
+  const code = await mintBoardPairingCode(server);
+  await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
+  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  await page.mouse.move(viewport.width - 1, viewport.height - 1);
+  return page;
 }
 
 export async function withU6Board(
@@ -200,31 +213,12 @@ export async function withU6Board(
     server = await bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator, now }));
     browser = await chromium.launch({ executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const [liveServer, liveBrowser] = [server, browser];
-    await run({
-      core,
-      openPage: async (viewport) => {
-        const page = await (await liveBrowser.newContext({ viewport: { ...viewport }, locale: "zh-CN" })).newPage();
-        await page.goto(`${liveServer.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(liveServer))}`);
-        await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
-        await page.mouse.move(viewport.width - 1, viewport.height - 1);
-        return page;
-      },
-    });
+    await run({ core, openPage: (viewport) => openPairedU6Page(liveBrowser, liveServer, viewport) });
   } finally {
-    if (browser !== null) await browser.close();
-    if (server !== null) await server.stop();
+    await browser?.close();
+    await server?.stop();
     await core.close();
     rmSync(rootDir, { recursive: true, force: true });
-  }
-}
-
-const COLLAPSED_SELECTOR = 'button[aria-expanded="false"], [role="button"][aria-expanded="false"], [role="treeitem"][aria-expanded="false"]';
-
-async function expandAllIn(scope: Locator): Promise<void> {
-  for (let i = 0; i < 20; i += 1) {
-    const toggle = scope.locator(COLLAPSED_SELECTOR).filter({ visible: true }).first();
-    if ((await toggle.count()) === 0) return;
-    await toggle.click({ timeout: 4_000 });
   }
 }
 
