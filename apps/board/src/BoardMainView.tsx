@@ -9,10 +9,7 @@ import type { SafeJsxChildren } from "./agents/shell/ShellDrawer.tsx";
 import { SidebarBottomEntries, type BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { SidebarHeader } from "./agents/shell/SidebarHeader.tsx";
 import { renderMainStageSubpage } from "./agents/sidebar/MainStageSubpage.tsx";
-import {
-  toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState,
-  type MainSubpagesController, type WorkspaceSelection,
-} from "./agents/sidebar/use-sidebar-workspace.ts";
+import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
@@ -29,9 +26,7 @@ import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-sc
 
 export type BoardSelection = WorkspaceSelection;
 
-function StateCard(props: {
-  readonly testId: string; readonly title?: LocalizedText; readonly body: LocalizedText; readonly quiet?: boolean;
-}): ReactElement {
+function StateCard(props: { readonly testId: string; readonly title?: LocalizedText; readonly body: LocalizedText; readonly quiet?: boolean }): ReactElement {
   return (
     <section className={`state-card${props.quiet === true ? " state-card--quiet" : ""}`} data-testid={props.testId}>
       {props.title !== undefined ? <h2 className="state-card-title">{props.title}</h2> : null}
@@ -52,8 +47,7 @@ function findTerminalInProjects(projects: readonly ProjectGroup[], terminalId: T
 
 export interface BoardMainViewProps {
   readonly locale: Locale; readonly apiBundle: BoardApiClientBundle; readonly ownerSendClient: OwnerSendClient;
-  readonly conversationStreamAdapter: ConversationStreamAdapter;
-  readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
+  readonly conversationStreamAdapter: ConversationStreamAdapter; readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
   readonly isExchanging: boolean; readonly isAuthenticated: boolean;
   readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
@@ -77,8 +71,7 @@ interface BottomNavHandlers {
 }
 
 interface BoardProjectListProps extends BoardMainViewProps {
-  readonly isSidebar: boolean;
-  readonly sections: readonly ProjectTreeSection[];
+  readonly isSidebar: boolean; readonly sections: readonly ProjectTreeSection[];
   readonly expandedProjectIds: ReadonlySet<string>; readonly expandedToggleIds: ReadonlySet<string>;
   readonly onToggleProject: (projectId: ProjectId) => void; readonly onTogglePlainGroup: (toggleId: string) => void;
 }
@@ -133,9 +126,7 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
   );
 }
 
-function NarrowListChrome(props: {
-  readonly main: BoardMainViewProps; readonly navHandlers: BottomNavHandlers; readonly children: SafeJsxChildren;
-}): ReactElement {
+function NarrowListChrome(props: { readonly main: BoardMainViewProps; readonly navHandlers: BottomNavHandlers; readonly children: SafeJsxChildren }): ReactElement {
   const { main, navHandlers } = props;
   return (
     <div className="board-narrow-home">
@@ -150,6 +141,10 @@ function NarrowListChrome(props: {
   );
 }
 
+function isSnapshotLoading(props: Pick<BoardMainViewProps, "snapshot" | "versionMismatch">): boolean {
+  return !props.snapshot.hasSnapshot && !props.versionMismatch;
+}
+
 function renderNonWorkspaceView(props: BoardMainViewProps, navHandlers: BottomNavHandlers): ReactElement | null {
   if (props.isExchanging) {
     return (
@@ -161,16 +156,10 @@ function renderNonWorkspaceView(props: BoardMainViewProps, navHandlers: BottomNa
   }
   if (!props.isAuthenticated) return props.pairingView;
   const activeDevicesView = props.devicesView ?? null;
-  const isLoading = !props.snapshot.hasSnapshot && !props.versionMismatch;
-  if (activeDevicesView !== null && (!props.isWideViewport || isLoading)) {
-    return <div className="board-narrow-home">{activeDevicesView}</div>;
-  }
+  const isLoading = isSnapshotLoading(props);
+  if (activeDevicesView !== null && (!props.isWideViewport || isLoading)) return <div className="board-narrow-home">{activeDevicesView}</div>;
   if (isLoading && props.activeMainPage === null) {
-    return (
-      <NarrowListChrome main={props} navHandlers={navHandlers}>
-        <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />
-      </NarrowListChrome>
-    );
+    return <NarrowListChrome main={props} navHandlers={navHandlers}><StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet /></NarrowListChrome>;
   }
   if (!props.isWideViewport && props.snapshot.projects.length === 0 && props.selection === null && props.activeMainPage === null) {
     return <NarrowListChrome main={props} navHandlers={navHandlers}><BoardEmptyState locale={props.locale} /></NarrowListChrome>;
@@ -178,21 +167,22 @@ function renderNonWorkspaceView(props: BoardMainViewProps, navHandlers: BottomNa
   return null;
 }
 
-function renderStageBody(
-  props: BoardMainViewProps,
-  subpages: MainSubpagesController,
-  issueDetailNode: ReactElement | null,
-): ReactElement {
+function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesController, issueDetailNode: ReactElement | null): ReactElement {
   if (props.devicesView !== undefined && props.devicesView !== null) return props.devicesView;
   const subpageNode = renderMainStageSubpage({
     activeMainPage: props.activeMainPage, locale: props.locale, projects: props.snapshot.projects,
-    apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs, subpages, issueDetailNode,
-    onVersionMismatch: props.onVersionMismatch,
+    apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs, subpages, issueDetailNode, onVersionMismatch: props.onVersionMismatch,
   });
   if (subpageNode !== null) return subpageNode;
   if (issueDetailNode !== null) return issueDetailNode;
   if (props.selection !== null) return <BoardDetailStage main={props} selection={props.selection} />;
   return props.snapshot.projects.length === 0 ? <BoardEmptyState locale={props.locale} /> : <DesktopEmptySelection locale={props.locale} />;
+}
+
+function renderListColumnBody(main: BoardMainViewProps, listProps: Omit<BoardProjectListProps, "isSidebar">, isSidebar: boolean): ReactElement | null {
+  if (isSnapshotLoading(main)) return <StateCard testId="board-loading" body={t(main.locale, "board.loading_agents")} quiet />;
+  if (main.snapshot.projects.length > 0) return <BoardProjectList {...listProps} isSidebar={isSidebar} />;
+  return isSidebar ? null : <BoardEmptyState locale={main.locale} />;
 }
 
 function DesktopSidebar(props: {
@@ -203,9 +193,7 @@ function DesktopSidebar(props: {
   return (
     <aside ref={sidebarRef} className="board-sidebar">
       <SidebarHeader locale={main.locale} waitingAgentCount={main.snapshot.waitingAgentCount} isDisconnected={main.isDisconnected} />
-      <div className="board-sidebar-scroll">
-        {main.snapshot.projects.length > 0 ? <BoardProjectList {...listProps} isSidebar /> : null}
-      </div>
+      <div className="board-sidebar-scroll">{renderListColumnBody(main, listProps, true)}</div>
       <SidebarBottomEntries
         locale={main.locale} activeEntry={main.activeMainPage}
         onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi}
@@ -217,15 +205,9 @@ function DesktopSidebar(props: {
 
 function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, markPendingFocus: () => void) {
   const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
-  const subpages = useMainSubpagesState({
-    projects: props.snapshot.projects,
-    onCloseDevices: props.activeMainPage === "devices" ? props.onCloseMainPage : undefined,
-    onUnauthorized: props.onUnauthorized, onCloseDrawer: closeDrawer,
-  });
+  const subpages = useMainSubpagesState({ projects: props.snapshot.projects, onUnauthorized: props.onUnauthorized, onCloseDrawer: closeDrawer });
   const sections = useMemo(() => buildTerminalTree(props.snapshot.projects), [props.snapshot.projects]);
-  const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(
-    sections, props.selection, { isAutoSelection: props.isAutoSelection === true },
-  );
+  const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection, { isAutoSelection: props.isAutoSelection === true });
   const togglePlainGroup = useCallback((id: string): void => { setExpandedToggleIds((p) => toggleIdInSet(p, id)); }, []);
   const handleSelectAgent = (agent: AgentSummary): void => {
     closeDrawer(); props.onCloseMainPage(); subpages.setSelectedIssue(null); markPendingFocus(); props.onSelectAgent(agent);
@@ -238,13 +220,9 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
     const agent = findAgentInProjects(props.snapshot.projects, agentId);
     if (agent !== null) handleSelectAgent(agent); else props.onSelectAgentId?.(agentId);
   };
-  const openPage = (page: BottomNavEntry): void => {
-    closeDrawer(); subpages.setSelectedIssue(null); props.onOpenMainPage(page);
-  };
+  const openPage = (page: BottomNavEntry): void => { closeDrawer(); subpages.setSelectedIssue(null); props.onOpenMainPage(page); };
   const navHandlers: BottomNavHandlers = {
-    onOpenDevices: () => { openPage("devices"); },
-    onOpenIssues: () => { openPage("issues"); },
-    onOpenCi: () => { openPage("ci"); },
+    onOpenDevices: () => { openPage("devices"); }, onOpenIssues: () => { openPage("issues"); }, onOpenCi: () => { openPage("ci"); },
   };
   const listProps = {
     ...props, sections, expandedProjectIds, expandedToggleIds,
@@ -256,9 +234,10 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
 
 function canOpenMobileDrawer(props: BoardMainViewProps, hasActiveIssue: boolean): boolean {
   if (props.isWideViewport || !props.isAuthenticated || props.isExchanging) return false;
-  if (!props.snapshot.hasSnapshot && !props.versionMismatch) return false;
   if (props.activeMainPage === "devices" || (props.devicesView ?? null) !== null || hasActiveIssue) return false;
-  return props.selection !== null || props.activeMainPage === "issues" || props.activeMainPage === "ci";
+  const hasMainSubpage = props.activeMainPage === "issues" || props.activeMainPage === "ci";
+  if (isSnapshotLoading(props)) return hasMainSubpage;
+  return props.selection !== null || hasMainSubpage;
 }
 
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
@@ -288,7 +267,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     return <NarrowListChrome main={props} navHandlers={navHandlers}><BoardProjectList {...listProps} isSidebar={false} /></NarrowListChrome>;
   }
   return (
-    <MobileDrawerContext value={props.isWideViewport ? null : drawerController}>
+    <MobileDrawerContext value={canRenderDrawer ? drawerController : null}>
       <div className="board-workspace" data-testid="board-workspace">
         {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
         <div className="board-detail-stage">
@@ -304,7 +283,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
           onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi}
           onToggleLocale={props.onToggleLocale}
         >
-          {props.snapshot.projects.length > 0 ? <BoardProjectList {...listProps} isSidebar={false} /> : <BoardEmptyState locale={props.locale} />}
+          {renderListColumnBody(props, listProps, false)}
         </BoardListDrawer>
       ) : null}
     </MobileDrawerContext>
