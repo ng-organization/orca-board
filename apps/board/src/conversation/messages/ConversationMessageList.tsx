@@ -1,12 +1,24 @@
-import type { AgentId, ConversationSessionId } from "@orca-board/contract";
+import type {
+  AgentId,
+  AgentSummary,
+  ConversationSessionId,
+} from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { useMemo, useRef, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { ActivityTraceGroup } from "../activity/ActivityTraceGroup.tsx";
+import {
+  groupConversationBlocks,
+  type GroupedConversationItem,
+} from "../activity/activity-grouping.ts";
+import { FileDiffGroup } from "../activity/FileDiffGroup.tsx";
+import { LiveActivityBar } from "../activity/LiveActivityBar.tsx";
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
 import { ConversationBlockItem } from "./ConversationBlocks.tsx";
 import { ReplyQuoteButton } from "./ReplyQuoteButton.tsx";
+import { useConversationScroll } from "./use-conversation-scroll.ts";
 
 export interface ConversationMessageListProps {
   readonly locale: Locale;
@@ -20,57 +32,15 @@ export interface ConversationMessageListProps {
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
   readonly onQuote?: (quote: ComposerQuote) => void;
-}
-
-const NEAR_BOTTOM_THRESHOLD_PX = 64;
-const AUTO_LOAD_OLDER_THRESHOLD_PX = 80;
-
-interface ScrollAnchorSnapshot {
-  readonly scrollHeight: number;
-  readonly scrollTop: number;
-  readonly anchorBlockId: string | null;
-  readonly anchorOffsetTop: number | null;
-}
-
-function findBlockSlotElement(
-  scroller: HTMLDivElement,
-  blockId: string,
-): Element | null {
-  for (const el of Array.from(scroller.querySelectorAll("[data-block-id]"))) {
-    if (el.getAttribute("data-block-id") === blockId) return el;
-  }
-  return null;
-}
-
-function capturePrependAnchor(scroller: HTMLDivElement): ScrollAnchorSnapshot {
-  const firstSlot = scroller.querySelector("[data-block-id]");
-  const anchorBlockId = firstSlot?.getAttribute("data-block-id") ?? null;
-  const anchorOffsetTop =
-    firstSlot !== null ? firstSlot.getBoundingClientRect().top : null;
-  return {
-    scrollHeight: scroller.scrollHeight,
-    scrollTop: scroller.scrollTop,
-    anchorBlockId,
-    anchorOffsetTop,
-  };
-}
-
-function computePrependHeightDelta(
-  scroller: HTMLDivElement,
-  anchor: ScrollAnchorSnapshot,
-): number {
-  if (anchor.anchorBlockId !== null && anchor.anchorOffsetTop !== null) {
-    const slot = findBlockSlotElement(scroller, anchor.anchorBlockId);
-    if (slot !== null) {
-      const topDelta = slot.getBoundingClientRect().top - anchor.anchorOffsetTop;
-      if (topDelta > 0) return topDelta;
-    }
-  }
-  return Math.max(0, scroller.scrollHeight - anchor.scrollHeight);
+  readonly agent?: AgentSummary | null;
+  readonly viewingPreviousSession?: boolean;
+  readonly referenceNowMs?: number;
 }
 
 function findLastOwnerBlockId(snapshot: ConversationStoreSnapshot): string | null {
-  if (snapshot.trackedMessages.length > 0 || snapshot.queuedMessages.length > 0) return null;
+  if (snapshot.trackedMessages.length > 0 || snapshot.queuedMessages.length > 0) {
+    return null;
+  }
   for (let i = snapshot.blocks.length - 1; i >= 0; i -= 1) {
     const block = snapshot.blocks[i];
     if (block !== undefined && block.kind === "owner_message") return block.id;
@@ -78,146 +48,128 @@ function findLastOwnerBlockId(snapshot: ConversationStoreSnapshot): string | nul
   return null;
 }
 
-function ConversationMessageContent(props: {
-  readonly locale: Locale;
-  readonly apiBundle: BoardApiClientBundle;
-  readonly agentId: AgentId;
-  readonly snapshot: ConversationStoreSnapshot;
-  readonly onOpenSession: (sessionId: ConversationSessionId) => void;
-  readonly onOpenTerminalFallback: () => void;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
-  readonly onQuote?: (quote: ComposerQuote) => void;
+function ConversationEmptyState(props: { readonly locale: Locale }): ReactElement {
+  return (
+    <div
+      data-testid="conversation-empty"
+      className="m-auto flex max-w-(--size-empty-max-width) flex-col items-center gap-2 px-4 py-6 text-center"
+    >
+      <span
+        aria-hidden="true"
+        className="mb-0.5 inline-flex size-12 items-center justify-center rounded-full bg-bg-subtle text-text-muted"
+      >
+        <svg
+          className="size-6"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      </span>
+      <h3 className="m-0 text-project leading-tight font-semibold text-text-primary">
+        {t(props.locale, "conversation.empty_title")}
+      </h3>
+      <p className="m-0 text-caption leading-body text-text-muted">
+        {t(props.locale, "conversation.empty_body")}
+      </p>
+    </div>
+  );
+}
+
+function GroupedItemSlot(props: {
+  readonly item: GroupedConversationItem;
+  readonly listProps: ConversationMessageListProps;
+  readonly lastOwnerBlockId: string | null;
 }): ReactElement {
+  const { item, listProps, lastOwnerBlockId } = props;
+  const common = {
+    locale: listProps.locale,
+    apiBundle: listProps.apiBundle,
+    agentId: listProps.agentId,
+    onUnauthorized: listProps.onUnauthorized,
+    onVersionMismatch: listProps.onVersionMismatch,
+  };
+  if (item.kind === "activity_group") {
+    return <ActivityTraceGroup {...common} blocks={item.blocks} />;
+  }
+  if (item.kind === "diff_group") {
+    return <FileDiffGroup {...common} blocks={item.blocks} />;
+  }
+  return (
+    <ConversationBlockItem
+      {...common}
+      block={item.block}
+      resolvedDeliveryState={listProps.snapshot.deliveryByBlockId[item.block.id]}
+      isLastOwnerMessage={
+        item.block.kind === "owner_message" && item.block.id === lastOwnerBlockId
+      }
+      onOpenSession={listProps.onOpenSession}
+      onOpenTerminalFallback={listProps.onOpenTerminalFallback}
+      {...(listProps.onQuote !== undefined ? { onQuote: listProps.onQuote } : {})}
+    />
+  );
+}
+
+function ConversationMessageContent(
+  props: ConversationMessageListProps,
+): ReactElement {
   const { locale, snapshot } = props;
+  const agent = props.agent ?? null;
+  const viewingPrevious = props.viewingPreviousSession === true;
+  const isWorking = !viewingPrevious && agent?.status === "working";
+  const grouped = useMemo(
+    () =>
+      groupConversationBlocks(snapshot.blocks, {
+        absorbTrailingRunningTools: isWorking,
+      }),
+    [isWorking, snapshot.blocks],
+  );
+
   if (snapshot.mode === "loading") {
     return (
-      <p className="detail-loading-text" data-testid="conversation-loading">
+      <p
+        data-testid="conversation-loading"
+        className="my-6 text-center text-caption text-text-muted"
+      >
         {t(locale, "conversation.loading")}
       </p>
     );
   }
   if (snapshot.mode === "empty") {
-    return (
-      <div className="conversation-empty-state" data-testid="conversation-empty">
-        <h3 className="state-card-title">{t(locale, "conversation.empty_title")}</h3>
-        <p className="state-card-body">{t(locale, "conversation.empty_body")}</p>
-      </div>
-    );
+    return <ConversationEmptyState locale={locale} />;
   }
   const lastOwnerBlockId = findLastOwnerBlockId(snapshot);
   return (
-    <div className="conversation-blocks" data-testid="conversation-blocks">
-      {snapshot.blocks.map((block) => (
-        <div key={block.id} className="conversation-block-slot" data-block-id={block.id}>
-          <ConversationBlockItem
-            locale={locale}
-            apiBundle={props.apiBundle}
-            agentId={props.agentId}
-            block={block}
-            resolvedDeliveryState={snapshot.deliveryByBlockId[block.id]}
-            isLastOwnerMessage={block.kind === "owner_message" && block.id === lastOwnerBlockId}
-            onOpenSession={props.onOpenSession}
-            onOpenTerminalFallback={props.onOpenTerminalFallback}
-            onUnauthorized={props.onUnauthorized}
-            onVersionMismatch={props.onVersionMismatch}
-            {...(props.onQuote !== undefined ? { onQuote: props.onQuote } : {})}
+    <div
+      data-testid="conversation-blocks"
+      className="mx-auto flex w-full max-w-(--size-desktop-content-max) flex-col gap-3"
+    >
+      {grouped.items.map((item) => (
+        <div
+          key={item.slotId}
+          data-block-id={item.slotId}
+          className="flex w-full min-w-0 flex-col"
+        >
+          <GroupedItemSlot
+            item={item}
+            listProps={props}
+            lastOwnerBlockId={lastOwnerBlockId}
           />
         </div>
       ))}
+      <LiveActivityBar
+        locale={locale}
+        agent={agent}
+        viewingPreviousSession={viewingPrevious}
+        trailingRunningTool={grouped.trailingRunningTool}
+        referenceNowMs={props.referenceNowMs ?? 0}
+      />
     </div>
   );
-}
-
-function scrollElementToBottom(
-  el: HTMLDivElement,
-  nearBottomRef: React.RefObject<boolean>,
-  onScrolledChange: (scrolled: boolean) => void,
-): void {
-  el.scrollTop = el.scrollHeight;
-  nearBottomRef.current = true;
-  onScrolledChange(el.scrollTop > 0);
-}
-
-function useStickyBottomOnResize(params: {
-  readonly scrollRef: React.RefObject<HTMLDivElement | null>;
-  readonly nearBottomRef: React.RefObject<boolean>;
-  readonly initialScrolledRef: React.RefObject<boolean>;
-  readonly onScrolledChange: (scrolled: boolean) => void;
-}): void {
-  const { scrollRef, nearBottomRef, initialScrolledRef, onScrolledChange } = params;
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el === null || typeof ResizeObserver === "undefined") return;
-    let prevWidth = el.clientWidth;
-    let prevHeight = el.clientHeight;
-    const observer = new ResizeObserver(() => {
-      const nextWidth = el.clientWidth;
-      const nextHeight = el.clientHeight;
-      if (nextHeight > 0 && (nextHeight !== prevHeight || nextWidth !== prevWidth)) {
-        if (initialScrolledRef.current && nearBottomRef.current) {
-          scrollElementToBottom(el, nearBottomRef, onScrolledChange);
-        }
-        prevWidth = nextWidth;
-        prevHeight = nextHeight;
-      }
-    });
-    observer.observe(el);
-    return () => { observer.disconnect(); };
-  }, [initialScrolledRef, nearBottomRef, onScrolledChange, scrollRef]);
-}
-
-interface ScrollEffectsParams {
-  readonly scrollRef: React.RefObject<HTMLDivElement | null>;
-  readonly anchorRef: React.RefObject<ScrollAnchorSnapshot | null>;
-  readonly nearBottomRef: React.RefObject<boolean>;
-  readonly initialScrolledRef: React.RefObject<boolean>;
-  readonly snapshot: ConversationStoreSnapshot;
-  readonly forceScrollBottomNonce: number;
-  readonly onUnseen: (version: number) => void;
-  readonly onScrolledChange: (scrolled: boolean) => void;
-}
-
-function useScrollEffects(params: ScrollEffectsParams): void {
-  const { scrollRef, anchorRef, nearBottomRef, initialScrolledRef, snapshot, forceScrollBottomNonce, onUnseen, onScrolledChange } = params;
-  const lastForceNonceRef = useRef<number>(0);
-  const lastAppendVersionRef = useRef<number>(0);
-  const lastPrependVersionRef = useRef<number>(0);
-
-  useStickyBottomOnResize({ scrollRef, nearBottomRef, initialScrolledRef, onScrolledChange });
-
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el === null || initialScrolledRef.current || snapshot.mode !== "conversation") return;
-    initialScrolledRef.current = true;
-    scrollElementToBottom(el, nearBottomRef, onScrolledChange);
-  }, [initialScrolledRef, nearBottomRef, onScrolledChange, scrollRef, snapshot.mode]);
-
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el === null || snapshot.prependVersion <= lastPrependVersionRef.current) return;
-    lastPrependVersionRef.current = snapshot.prependVersion;
-    const anchor = anchorRef.current;
-    anchorRef.current = null;
-    if (anchor === null) return;
-    el.scrollTop = anchor.scrollTop + computePrependHeightDelta(el, anchor);
-    onScrolledChange(el.scrollTop > 0);
-  }, [anchorRef, onScrolledChange, scrollRef, snapshot.prependVersion]);
-
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el === null) return;
-    if (forceScrollBottomNonce > lastForceNonceRef.current) {
-      lastForceNonceRef.current = forceScrollBottomNonce;
-      lastAppendVersionRef.current = snapshot.liveAppendVersion;
-      scrollElementToBottom(el, nearBottomRef, onScrolledChange);
-      return;
-    }
-    if (snapshot.liveAppendVersion <= lastAppendVersionRef.current) return;
-    lastAppendVersionRef.current = snapshot.liveAppendVersion;
-    if (nearBottomRef.current) scrollElementToBottom(el, nearBottomRef, onScrolledChange);
-    else onUnseen(snapshot.liveAppendVersion);
-  }, [forceScrollBottomNonce, nearBottomRef, onScrolledChange, onUnseen, scrollRef, snapshot.liveAppendVersion]);
 }
 
 function LoadOlderBar(props: {
@@ -226,62 +178,80 @@ function LoadOlderBar(props: {
   readonly onTrigger: () => void;
 }): ReactElement {
   return (
-    <div className="load-older-bar">
-      <button type="button" className="secondary-button" data-testid="load-older-button" disabled={props.loading} onClick={props.onTrigger}>
-        {props.loading ? t(props.locale, "conversation.loading_older") : t(props.locale, "conversation.load_older")}
+    <div className="mx-auto flex w-full max-w-(--size-desktop-content-max) justify-center pb-1.5">
+      <button
+        type="button"
+        data-testid="load-older-button"
+        disabled={props.loading}
+        onClick={props.onTrigger}
+        className="cursor-pointer appearance-none rounded-md border border-solid border-border-subtle bg-bg-raised px-2 py-1 font-sans text-caption font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {props.loading
+          ? t(props.locale, "conversation.loading_older")
+          : t(props.locale, "conversation.load_older")}
       </button>
     </div>
   );
 }
 
-export function ConversationMessageList(props: ConversationMessageListProps): ReactElement {
+export function ConversationMessageList(
+  props: ConversationMessageListProps,
+): ReactElement {
   const { locale, snapshot, onLoadOlder } = props;
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const anchorRef = useRef<ScrollAnchorSnapshot | null>(null);
-  const nearBottomRef = useRef<boolean>(true);
-  const initialScrolledRef = useRef<boolean>(false);
-  const [unseenVersion, setUnseenVersion] = useState<number>(0);
-  const [isScrolled, setIsScrolled] = useState<boolean>(false);
-
-  useScrollEffects({
-    scrollRef, anchorRef, nearBottomRef, initialScrolledRef, snapshot,
-    forceScrollBottomNonce: props.forceScrollBottomNonce, onUnseen: setUnseenVersion, onScrolledChange: setIsScrolled,
+  const isWorking =
+    props.viewingPreviousSession !== true && props.agent?.status === "working";
+  const {
+    isScrolled,
+    hasUnseenNew,
+    triggerLoadOlder,
+    jumpToLatest,
+    handleScroll,
+  } = useConversationScroll({
+    scrollRef,
+    snapshot,
+    isWorking,
+    forceScrollBottomNonce: props.forceScrollBottomNonce,
+    onLoadOlder,
   });
 
-  const triggerLoadOlder = (): void => {
-    onLoadOlder({
-      onBeforePrepend: () => { if (scrollRef.current !== null) anchorRef.current = capturePrependAnchor(scrollRef.current); },
-      onSettled: (loaded) => { if (!loaded) anchorRef.current = null; },
-    });
-  };
-  const jumpToLatest = (): void => {
-    if (scrollRef.current !== null) scrollElementToBottom(scrollRef.current, nearBottomRef, setIsScrolled);
-    setUnseenVersion(0);
-  };
-  const handleScroll = (): void => {
-    const el = scrollRef.current;
-    if (el === null) return;
-    setIsScrolled(el.scrollTop > 0);
-    const isNear = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_THRESHOLD_PX;
-    nearBottomRef.current = isNear;
-    if (isNear && unseenVersion !== 0) setUnseenVersion(0);
-    if (el.scrollTop <= AUTO_LOAD_OLDER_THRESHOLD_PX && snapshot.hasMoreOlder && !snapshot.loadingOlder) triggerLoadOlder();
-  };
-  const hasUnseenNew = unseenVersion > 0 && unseenVersion <= snapshot.liveAppendVersion;
   return (
-    <div className="conversation-scroll-wrap" data-scrolled={isScrolled ? "true" : undefined}>
-      <div ref={scrollRef} className="conversation-scroll" data-testid="conversation-scroll" onScroll={handleScroll}>
-        {snapshot.hasMoreOlder ? <LoadOlderBar locale={locale} loading={snapshot.loadingOlder} onTrigger={triggerLoadOlder} /> : null}
+    <div
+      className="conversation-scroll-wrap"
+      data-scrolled={isScrolled ? "true" : undefined}
+    >
+      <div
+        ref={scrollRef}
+        className="conversation-scroll"
+        data-testid="conversation-scroll"
+        onScroll={handleScroll}
+      >
+        {snapshot.hasMoreOlder ? (
+          <LoadOlderBar
+            locale={locale}
+            loading={snapshot.loadingOlder}
+            onTrigger={triggerLoadOlder}
+          />
+        ) : null}
         <ConversationMessageContent {...props} />
         {hasUnseenNew ? (
-          <div className="jump-latest-anchor">
-            <button type="button" className="jump-latest-pill" data-testid="jump-latest-button" onClick={jumpToLatest}>
+          <div className="sticky bottom-0 z-10 -mt-3 flex h-0 w-full justify-center overflow-visible">
+            <button
+              type="button"
+              data-testid="jump-latest-button"
+              onClick={jumpToLatest}
+              className="absolute bottom-0 cursor-pointer appearance-none rounded-full border border-solid border-border-strong bg-bg-raised px-3 py-1 font-sans text-caption font-semibold whitespace-nowrap text-accent shadow-float hover:bg-bg-raised-hover"
+            >
               {t(locale, "conversation.jump_to_latest")}
             </button>
           </div>
         ) : null}
       </div>
-      <ReplyQuoteButton locale={locale} scrollRef={scrollRef} onQuote={props.onQuote} />
+      <ReplyQuoteButton
+        locale={locale}
+        scrollRef={scrollRef}
+        onQuote={props.onQuote}
+      />
     </div>
   );
 }

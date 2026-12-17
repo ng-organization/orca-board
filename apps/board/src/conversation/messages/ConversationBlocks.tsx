@@ -1,6 +1,5 @@
 import type {
   AgentId,
-  ConversationBlock,
   ConversationSessionId,
   DividerBlock,
   MessageDeliveryState,
@@ -10,13 +9,19 @@ import type {
 import { t, type Locale } from "@orca-board/i18n";
 import { memo, useState, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import {
+  ShellCollapsiblePanel,
+  ShellCollapsibleRoot,
+  ShellCollapsibleTrigger,
+} from "../../shared/shell/ShellCollapsible.tsx";
+import type { NonToolConversationBlock } from "../activity/activity-grouping.ts";
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import {
   AssistantReplyView,
   OptionalTruncatedLoader,
   OwnerMessageView,
 } from "./ConversationMessageBubbles.tsx";
-import { ToolCallCard } from "./ToolCallCard.tsx";
 
 function ThinkingBlockView(props: {
   readonly locale: Locale;
@@ -29,40 +34,52 @@ function ThinkingBlockView(props: {
   const [expanded, setExpanded] = useState<boolean>(false);
   const { locale, block } = props;
   return (
-    <div className="thinking-card" data-testid={`block-thinking-${block.id}`}>
-      <button
-        type="button"
-        className="thinking-toggle"
-        aria-expanded={expanded}
-        data-testid={`thinking-toggle-${block.id}`}
-        onClick={() => {
-          setExpanded((prev) => !prev);
-        }}
+    <div
+      data-testid={`block-thinking-${block.id}`}
+      className="w-full min-w-0 border-0 bg-transparent"
+    >
+      <ShellCollapsibleRoot
+        open={expanded}
+        onOpenChange={setExpanded}
+        className="w-full min-w-0"
       >
-        <span
-          className={`disclosure-chevron${expanded ? " disclosure-chevron--open" : ""}`}
-          aria-hidden="true"
-        />
-        <span>{t(locale, "conversation.thinking_toggle")}</span>
-        {block.truncated ? (
-          <span className="truncated-pill">
-            {t(locale, "conversation.truncated_badge")}
-          </span>
-        ) : null}
-      </button>
-      {expanded ? (
-        <div className="thinking-body" data-testid={`thinking-body-${block.id}`}>
-          <p className="message-paragraph">
-            {t(locale, "conversation.raw_text", { text: block.text })}
-          </p>
-          <OptionalTruncatedLoader
-            ctx={props}
-            sessionId={block.sessionId}
-            truncated={block.truncated}
-            outputId={block.outputId}
+        <ShellCollapsibleTrigger
+          testId={`thinking-toggle-${block.id}`}
+          className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 text-left font-sans text-caption leading-tight whitespace-nowrap text-text-secondary hover:bg-bg-hover"
+        >
+          <span
+            className={mergeClassNames(
+              "disclosure-chevron shrink-0",
+              expanded && "disclosure-chevron--open",
+            )}
+            aria-hidden="true"
           />
-        </div>
-      ) : null}
+          <span>{t(locale, "conversation.thinking_toggle")}</span>
+          {block.truncated ? (
+            <span className="shrink-0 rounded-full bg-status-waiting-bg px-1.5 py-px text-caption leading-tight font-semibold whitespace-nowrap text-status-waiting-fg">
+              {t(locale, "conversation.truncated_badge")}
+            </span>
+          ) : null}
+        </ShellCollapsibleTrigger>
+        <ShellCollapsiblePanel>
+          {expanded ? (
+            <div
+              data-testid={`thinking-body-${block.id}`}
+              className="mt-1 ml-2 flex min-w-0 flex-col gap-2 border-l border-solid border-border-strong py-1 pl-3"
+            >
+              <p className="m-0 text-caption leading-body whitespace-pre-wrap break-words text-text-secondary">
+                {t(locale, "conversation.raw_text", { text: block.text })}
+              </p>
+              <OptionalTruncatedLoader
+                ctx={props}
+                sessionId={block.sessionId}
+                truncated={block.truncated}
+                outputId={block.outputId}
+              />
+            </div>
+          ) : null}
+        </ShellCollapsiblePanel>
+      </ShellCollapsibleRoot>
     </div>
   );
 }
@@ -78,23 +95,26 @@ function DividerBlockView(props: {
       ? t(locale, "conversation.divider_compacted")
       : t(locale, "conversation.divider_session_switched");
   return (
-    <div className="conversation-divider" data-testid={`block-divider-${block.id}`}>
-      <span className="conversation-divider-line" aria-hidden="true" />
-      <span className="conversation-divider-label">{label}</span>
+    <div
+      data-testid={`block-divider-${block.id}`}
+      className="my-1.5 flex items-center gap-2 text-caption text-text-muted"
+    >
+      <span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
+      <span>{label}</span>
       {block.reason === "session_switched" && block.previousSessionId !== null ? (
         <button
           type="button"
-          className="link-action-button"
           onClick={() => {
             if (block.previousSessionId !== null) {
               onOpenSession(block.previousSessionId);
             }
           }}
+          className="cursor-pointer appearance-none border-0 bg-transparent px-1 py-0.5 font-sans text-caption font-semibold text-accent hover:underline"
         >
           {t(locale, "conversation.view_previous_session")}
         </button>
       ) : null}
-      <span className="conversation-divider-line" aria-hidden="true" />
+      <span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
     </div>
   );
 }
@@ -106,8 +126,8 @@ function UnreadableBlockView(props: {
 }): ReactElement {
   return (
     <div
-      className="unreadable-card"
       data-testid={`block-unreadable-${props.block.id}`}
+      className="flex flex-wrap items-center gap-2 border-0 bg-transparent py-1 text-caption text-text-muted"
     >
       <span>
         {t(props.locale, "conversation.unreadable_notice", {
@@ -116,8 +136,8 @@ function UnreadableBlockView(props: {
       </span>
       <button
         type="button"
-        className="link-action-button"
         onClick={props.onOpenTerminalFallback}
+        className="cursor-pointer appearance-none border-0 bg-transparent px-1 py-0.5 font-sans text-caption font-semibold text-accent hover:underline"
       >
         {t(props.locale, "conversation.view_terminal_screen")}
       </button>
@@ -129,7 +149,7 @@ export interface ConversationBlockItemProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
   readonly agentId: AgentId;
-  readonly block: ConversationBlock;
+  readonly block: NonToolConversationBlock;
   readonly resolvedDeliveryState: MessageDeliveryState | undefined;
   readonly isLastOwnerMessage: boolean;
   readonly onOpenSession: (sessionId: ConversationSessionId) => void;
@@ -165,8 +185,6 @@ function ConversationBlockItemView(
       );
     case "thinking":
       return <ThinkingBlockView {...common} block={block} />;
-    case "tool_call":
-      return <ToolCallCard {...common} block={block} />;
     case "divider":
       return (
         <DividerBlockView

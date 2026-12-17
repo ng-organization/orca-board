@@ -1,0 +1,275 @@
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
+import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
+
+const NEAR_BOTTOM_THRESHOLD_PX = 64;
+const AUTO_LOAD_OLDER_THRESHOLD_PX = 80;
+
+interface ScrollAnchorSnapshot {
+  readonly scrollHeight: number;
+  readonly scrollTop: number;
+  readonly anchorBlockId: string | null;
+  readonly anchorOffsetTop: number | null;
+}
+
+export interface ConversationScrollControls {
+  readonly isScrolled: boolean;
+  readonly hasUnseenNew: boolean;
+  readonly triggerLoadOlder: () => void;
+  readonly jumpToLatest: () => void;
+  readonly handleScroll: () => void;
+}
+
+function findBlockSlotElement(scroller: HTMLDivElement, blockId: string): Element | null {
+  for (const el of Array.from(scroller.querySelectorAll("[data-block-id]"))) {
+    if (el.getAttribute("data-block-id") === blockId) return el;
+  }
+  return null;
+}
+
+function capturePrependAnchor(scroller: HTMLDivElement): ScrollAnchorSnapshot {
+  const firstSlot = scroller.querySelector("[data-block-id]");
+  const anchorBlockId = firstSlot?.getAttribute("data-block-id") ?? null;
+  const anchorOffsetTop = firstSlot !== null ? firstSlot.getBoundingClientRect().top : null;
+  return {
+    scrollHeight: scroller.scrollHeight,
+    scrollTop: scroller.scrollTop,
+    anchorBlockId,
+    anchorOffsetTop,
+  };
+}
+
+function computePrependHeightDelta(
+  scroller: HTMLDivElement,
+  anchor: ScrollAnchorSnapshot,
+): number {
+  if (anchor.anchorBlockId !== null && anchor.anchorOffsetTop !== null) {
+    const slot = findBlockSlotElement(scroller, anchor.anchorBlockId);
+    if (slot !== null) {
+      const topDelta = slot.getBoundingClientRect().top - anchor.anchorOffsetTop;
+      if (topDelta > 0) return topDelta;
+    }
+  }
+  return Math.max(0, scroller.scrollHeight - anchor.scrollHeight);
+}
+
+function scrollElementToBottom(
+  el: HTMLDivElement,
+  nearBottomRef: RefObject<boolean>,
+  onScrolledChange: (scrolled: boolean) => void,
+): void {
+  el.scrollTop = el.scrollHeight;
+  nearBottomRef.current = true;
+  onScrolledChange(el.scrollTop > 0);
+}
+
+function useStickyBottomOnResize(params: {
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly nearBottomRef: RefObject<boolean>;
+  readonly initialScrolledRef: RefObject<boolean>;
+  readonly onScrolledChange: (scrolled: boolean) => void;
+}): void {
+  const { scrollRef, nearBottomRef, initialScrolledRef, onScrolledChange } = params;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    let prevWidth = el.clientWidth;
+    let prevHeight = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = el.clientWidth;
+      const nextHeight = el.clientHeight;
+      if (nextHeight > 0 && (nextHeight !== prevHeight || nextWidth !== prevWidth)) {
+        if (initialScrolledRef.current && nearBottomRef.current) {
+          scrollElementToBottom(el, nearBottomRef, onScrolledChange);
+        }
+        prevWidth = nextWidth;
+        prevHeight = nextHeight;
+      }
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, [initialScrolledRef, nearBottomRef, onScrolledChange, scrollRef]);
+}
+
+function useAppendAndForceScroll(params: {
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly nearBottomRef: RefObject<boolean>;
+  readonly liveAppendVersion: number;
+  readonly forceScrollBottomNonce: number;
+  readonly onUnseen: (version: number) => void;
+  readonly onScrolledChange: (scrolled: boolean) => void;
+}): void {
+  const {
+    scrollRef,
+    nearBottomRef,
+    liveAppendVersion,
+    forceScrollBottomNonce,
+    onUnseen,
+    onScrolledChange,
+  } = params;
+  const lastForceNonceRef = useRef<number>(0);
+  const lastAppendVersionRef = useRef<number>(0);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el === null) return;
+    if (forceScrollBottomNonce > lastForceNonceRef.current) {
+      lastForceNonceRef.current = forceScrollBottomNonce;
+      lastAppendVersionRef.current = liveAppendVersion;
+      scrollElementToBottom(el, nearBottomRef, onScrolledChange);
+      return;
+    }
+    if (liveAppendVersion <= lastAppendVersionRef.current) return;
+    lastAppendVersionRef.current = liveAppendVersion;
+    if (nearBottomRef.current) scrollElementToBottom(el, nearBottomRef, onScrolledChange);
+    else onUnseen(liveAppendVersion);
+  }, [
+    forceScrollBottomNonce,
+    liveAppendVersion,
+    nearBottomRef,
+    onScrolledChange,
+    onUnseen,
+    scrollRef,
+  ]);
+}
+
+function usePrependScrollRestore(params: {
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly anchorRef: RefObject<ScrollAnchorSnapshot | null>;
+  readonly prependVersion: number;
+  readonly onScrolledChange: (scrolled: boolean) => void;
+}): void {
+  const { scrollRef, anchorRef, prependVersion, onScrolledChange } = params;
+  const lastPrependVersionRef = useRef<number>(0);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el === null || prependVersion <= lastPrependVersionRef.current) return;
+    lastPrependVersionRef.current = prependVersion;
+    const anchor = anchorRef.current;
+    anchorRef.current = null;
+    if (anchor === null) return;
+    el.scrollTop = anchor.scrollTop + computePrependHeightDelta(el, anchor);
+    onScrolledChange(el.scrollTop > 0);
+  }, [anchorRef, onScrolledChange, prependVersion, scrollRef]);
+}
+
+function useScrollActionHandlers(params: {
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly anchorRef: RefObject<ScrollAnchorSnapshot | null>;
+  readonly nearBottomRef: RefObject<boolean>;
+  readonly hasMoreOlder: boolean;
+  readonly loadingOlder: boolean;
+  readonly onLoadOlder: (callbacks?: LoadOlderCallbacks) => void;
+  readonly setIsScrolled: (scrolled: boolean) => void;
+  readonly setUnseenVersion: React.Dispatch<React.SetStateAction<number>>;
+}) {
+  const {
+    scrollRef,
+    anchorRef,
+    nearBottomRef,
+    hasMoreOlder,
+    loadingOlder,
+    onLoadOlder,
+    setIsScrolled,
+    setUnseenVersion,
+  } = params;
+
+  const triggerLoadOlder = useCallback((): void => {
+    onLoadOlder({
+      onBeforePrepend: () => {
+        if (scrollRef.current !== null) anchorRef.current = capturePrependAnchor(scrollRef.current);
+      },
+      onSettled: (loaded) => {
+        if (!loaded) anchorRef.current = null;
+      },
+    });
+  }, [anchorRef, onLoadOlder, scrollRef]);
+
+  const jumpToLatest = useCallback((): void => {
+    if (scrollRef.current !== null) {
+      scrollElementToBottom(scrollRef.current, nearBottomRef, setIsScrolled);
+    }
+    setUnseenVersion(0);
+  }, [nearBottomRef, scrollRef, setIsScrolled, setUnseenVersion]);
+
+  const handleScroll = useCallback((): void => {
+    const el = scrollRef.current;
+    if (el === null) return;
+    setIsScrolled(el.scrollTop > 0);
+    const isNear = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_THRESHOLD_PX;
+    nearBottomRef.current = isNear;
+    if (isNear) setUnseenVersion((prev) => (prev !== 0 ? 0 : prev));
+    if (el.scrollTop <= AUTO_LOAD_OLDER_THRESHOLD_PX && hasMoreOlder && !loadingOlder) {
+      triggerLoadOlder();
+    }
+  }, [hasMoreOlder, loadingOlder, nearBottomRef, scrollRef, setIsScrolled, setUnseenVersion, triggerLoadOlder]);
+
+  return { triggerLoadOlder, jumpToLatest, handleScroll };
+}
+
+export function useConversationScroll(params: {
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly snapshot: ConversationStoreSnapshot;
+  readonly isWorking: boolean;
+  readonly forceScrollBottomNonce: number;
+  readonly onLoadOlder: (callbacks?: LoadOlderCallbacks) => void;
+}): ConversationScrollControls {
+  const { scrollRef, snapshot, isWorking, forceScrollBottomNonce, onLoadOlder } = params;
+  const anchorRef = useRef<ScrollAnchorSnapshot | null>(null);
+  const nearBottomRef = useRef<boolean>(true);
+  const initialScrolledRef = useRef<boolean>(false);
+  const [unseenVersion, setUnseenVersion] = useState<number>(0);
+  const [isScrolled, setIsScrolled] = useState<boolean>(false);
+
+  useStickyBottomOnResize({ scrollRef, nearBottomRef, initialScrolledRef, onScrolledChange: setIsScrolled });
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el !== null && !initialScrolledRef.current && snapshot.mode === "conversation") {
+      initialScrolledRef.current = true;
+      scrollElementToBottom(el, nearBottomRef, setIsScrolled);
+    }
+  }, [scrollRef, snapshot.mode]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el !== null && isWorking && initialScrolledRef.current && nearBottomRef.current) {
+      scrollElementToBottom(el, nearBottomRef, setIsScrolled);
+    }
+  }, [isWorking, scrollRef]);
+
+  usePrependScrollRestore({ scrollRef, anchorRef, prependVersion: snapshot.prependVersion, onScrolledChange: setIsScrolled });
+  useAppendAndForceScroll({
+    scrollRef,
+    nearBottomRef,
+    liveAppendVersion: snapshot.liveAppendVersion,
+    forceScrollBottomNonce,
+    onUnseen: setUnseenVersion,
+    onScrolledChange: setIsScrolled,
+  });
+
+  const actions = useScrollActionHandlers({
+    scrollRef,
+    anchorRef,
+    nearBottomRef,
+    hasMoreOlder: snapshot.hasMoreOlder,
+    loadingOlder: snapshot.loadingOlder,
+    onLoadOlder,
+    setIsScrolled,
+    setUnseenVersion,
+  });
+
+  return {
+    isScrolled,
+    hasUnseenNew: unseenVersion > 0 && unseenVersion <= snapshot.liveAppendVersion,
+    ...actions,
+  };
+}

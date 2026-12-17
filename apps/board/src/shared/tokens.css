@@ -187,4 +187,13 @@
   --size-drawer-width: 320px;
   --size-drawer-max-width: calc(100vw - 48px);
   --size-icon-btn: 36px;
+
+  /* UI v2 U6 Conversation messages, diffs & trace sizing (#643) */
+  --size-owner-bubble-max-mobile: 80%;
+  --size-owner-bubble-max-desktop: 72%;
+  --size-empty-max-width: 320px;
+  --size-code-pre-max-height: 280px;
+  --size-diff-max-height: 320px;
+  --size-diff-gutter-width: 32px;
+  --size-quote-btn-min: 44px;
 }

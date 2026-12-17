@@ -4,9 +4,9 @@ import { z } from "zod";
 import { EdgesSchema, inPage } from "./board-conversation-style-measure-test-fixture.ts";
 import { NARROW, WIDE, withConversationBoard, type ConversationBoard } from "./board-conversation-style-test-fixture.ts";
 
-// #400 审查第 1 轮回归测试：
+// #400 审查第 1 轮回归测试（适配 #643 U6 操作记录折叠条）：
 // 1. 读屏角色名（.sr-only）不跑出滚动区撑大 .conversation-view，scrollIntoView 不把页头滚走；
-// 2. 窄屏（390px）长工具名折叠条不横向撑出滚动区，工具名能收缩加省略号，状态/截断徽标完整放得下。
+// 2. 窄屏（390px）长工具名折叠条不横向撑出滚动区，摘要文字收缩加省略号，截断徽标完整放得下。
 
 const LONG_TOOL_NAME = "mcp__claude_ai_Gmail__apply_sensitive_thread_label";
 const LONG_TOOL_ID = "toolu_long_mcp_name";
@@ -103,17 +103,17 @@ function appendLongToolCall(appendRecord: ConversationBoard["appendRecord"]): vo
   });
 }
 
-async function measureToolRow(page: Page, toolName: string): Promise<NarrowToolMeasure> {
+async function measureToolRow(page: Page, rowMarker: string): Promise<NarrowToolMeasure> {
   return inPage(page, `
-    const block = Array.from(blocksOf("tool")).find((b) => b.textContent.includes(${JSON.stringify(toolName)}));
-    if (block === undefined) throw new Error("missing tool block: " + ${JSON.stringify(toolName)});
+    const block = Array.from(blocksOf("tool")).find((b) => b.textContent.includes(${JSON.stringify(rowMarker)}));
+    if (block === undefined) throw new Error("missing tool block: " + ${JSON.stringify(rowMarker)});
     block.scrollIntoView({ block: "center", behavior: "instant" });
     const scroll = scrollAreaOf(block);
-    const toggle = block.querySelector(".tool-call-toggle");
-    const nameEl = block.querySelector(".tool-name");
-    if (toggle === null || nameEl === null) throw new Error("missing tool toggle or name");
+    const toggle = block.querySelector('[data-testid^="tool-toggle-"]');
+    const nameEl = block.querySelector("[data-trace-label]");
+    if (toggle === null || nameEl === null) throw new Error("missing tool toggle or trace label");
     const nameStyle = getComputedStyle(nameEl);
-    const badgeEls = Array.from(toggle.querySelectorAll(".tool-status-badge, .tool-diff-badge, .truncated-pill"));
+    const badgeEls = Array.from(toggle.querySelectorAll("[data-trace-badge]"));
     return {
       scrollWidth: scroll.scrollWidth,
       scrollClientWidth: scroll.clientWidth,
@@ -145,14 +145,14 @@ function toolRowProblems(
     problems.push(`折叠条右沿 ${String(measured.toggleBox.right)}px > 滚动区可视右沿 ${String(measured.scrollClient.right)}px`);
   }
   if (measured.toolNameOverflowX !== "hidden" || measured.toolNameTextOverflow !== "ellipsis") {
-    problems.push(`.tool-name 溢出样式不对：overflowX=${measured.toolNameOverflowX}, textOverflow=${measured.toolNameTextOverflow}`);
+    problems.push(`[data-trace-label] 溢出样式不对：overflowX=${measured.toolNameOverflowX}, textOverflow=${measured.toolNameTextOverflow}`);
   }
   if (options.expectTruncatedName) {
     if (measured.toolNameScrollWidth <= measured.toolNameClientWidth) {
-      problems.push(`.tool-name 未出现省略号截断 (${String(measured.toolNameScrollWidth)} <= ${String(measured.toolNameClientWidth)})`);
+      problems.push(`[data-trace-label] 未出现省略号截断 (${String(measured.toolNameScrollWidth)} <= ${String(measured.toolNameClientWidth)})`);
     }
   } else if (measured.toolNameScrollWidth > measured.toolNameClientWidth + 1) {
-    problems.push(`短工具名被截断 (${String(measured.toolNameScrollWidth)} > ${String(measured.toolNameClientWidth)})`);
+    problems.push(`短操作记录摘要被截断 (${String(measured.toolNameScrollWidth)} > ${String(measured.toolNameClientWidth)})`);
   }
   if (measured.badges.length !== options.expectedBadges) {
     problems.push(`徽标数量 ${String(measured.badges.length)} != ${String(options.expectedBadges)}`);
@@ -168,15 +168,15 @@ function toolRowProblems(
   return problems;
 }
 
-it("#400 审查 2 窄屏长工具名：折叠条不横向溢出，工具名省略号截断，状态与截断徽标完整放得下", async () => {
+it("#400 审查 2 窄屏长工具名：折叠条不横向溢出，工具名省略号截断，截断徽标完整放得下", async () => {
   await withConversationBoard({ size: NARROW }, async ({ page, appendRecord }) => {
     appendLongToolCall(appendRecord);
     const toolBlock = page.getByTestId("conversation-view").locator('[data-testid^="block-tool-"]').filter({ hasText: LONG_TOOL_NAME });
     await toolBlock.waitFor({ state: "visible", timeout: 5_000 });
-    await toolBlock.locator(".truncated-pill").waitFor({ state: "visible", timeout: 5_000 });
+    await toolBlock.locator("[data-trace-badge]").waitFor({ state: "visible", timeout: 5_000 });
 
-    const longProblems = toolRowProblems(await measureToolRow(page, LONG_TOOL_NAME), { expectTruncatedName: true, expectedBadges: 2 });
-    const shortProblems = toolRowProblems(await measureToolRow(page, "Bash"), { expectTruncatedName: false, expectedBadges: 1 });
+    const longProblems = toolRowProblems(await measureToolRow(page, LONG_TOOL_NAME), { expectTruncatedName: true, expectedBadges: 1 });
+    const shortProblems = toolRowProblems(await measureToolRow(page, "跑了 1 条命令"), { expectTruncatedName: false, expectedBadges: 0 });
     expect({ longProblems, shortProblems }, "窄屏工具折叠条不应横向溢出且徽标完整可见").toEqual({
       longProblems: [],
       shortProblems: [],
