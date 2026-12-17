@@ -113,18 +113,21 @@ function IssueGroupSection(props: {
   const count = group.issues.length;
   return (
     <section aria-labelledby={headingId} className="flex w-full max-w-full min-w-0 flex-col gap-1 rounded-xl bg-bg-subtle px-3 py-2">
-      <div className="flex min-w-0 items-center justify-between gap-2 px-1 py-0.5">
-        <h4
-          id={headingId}
-          className={mergeClassNames("m-0 inline-flex min-w-0 items-center gap-2 text-caption leading-tight font-semibold", GROUP_TITLE_CLASS[group.key])}
-        >
+      <h4
+        id={headingId}
+        className={mergeClassNames(
+          "m-0 flex min-w-0 items-center justify-between gap-2 px-1 py-0.5 text-caption leading-tight font-semibold",
+          GROUP_TITLE_CLASS[group.key],
+        )}
+      >
+        <span className="inline-flex min-w-0 items-center gap-2">
           <span aria-hidden="true" className={GROUP_DOT_CLASS[group.key]} />
           <span className="min-w-0 wrap-anywhere">{formatIssueGroupLabel(locale, group.key)}</span>
-        </h4>
+        </span>
         <span className="shrink-0 font-mono text-caption leading-tight font-medium text-text-muted tabular-nums">
           {formatIssueGroupCount(locale, count)}
         </span>
-      </div>
+      </h4>
       {count > 0 ? (
         <ul className="m-0 flex w-full max-w-full min-w-0 list-none flex-col divide-y divide-border-subtle p-0">
           {group.issues.map((issue) => (

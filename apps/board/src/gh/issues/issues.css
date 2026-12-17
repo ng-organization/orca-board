@@ -5,7 +5,7 @@
 
 .safe-markdown.issue-markdown {
   font-size: var(--font-size-xl);
-  line-height: 1.6;
+  line-height: var(--line-height-body);
   color: var(--color-text-secondary);
 }
 
@@ -15,6 +15,6 @@
 
 .safe-markdown.issue-comment-markdown {
   font-size: var(--font-size-lg);
-  line-height: 1.55;
+  line-height: var(--line-height-body);
   color: var(--color-text-secondary);
 }

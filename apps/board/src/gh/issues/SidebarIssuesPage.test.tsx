@@ -188,3 +188,49 @@ it("delegates 401 UNAUTHORIZED and 426 CONTRACT_VERSION_MISMATCH to auth callbac
     expect(onVersionMismatch).toHaveBeenCalledTimes(1);
   });
 });
+
+it("renders work group names and localized linked PR count in issue row secondary metadata", async () => {
+  const basePayload = emptyIssuesPayload(ALPHA_ID, "Polish issue summary metadata row");
+  const sampleUrl = basePayload.groups[0]?.issues[0]?.url ?? window.location.href;
+  const payload = {
+    ...basePayload,
+    groups: basePayload.groups.map((group) =>
+      group.key === "waiting_on_owner"
+        ? {
+            ...group,
+            issues: group.issues.map((issue) => ({
+              ...issue,
+              workGroups: [{ name: "board-650", agents: [{ id: "m2:t9", status: "working" }] }],
+              pullRequests: [
+                { number: 701, url: sampleUrl, isDraft: false },
+                { number: 702, url: sampleUrl, isDraft: true },
+              ],
+            })),
+          }
+        : group,
+    ),
+  };
+  const apiBundle = createBoardApiClient({
+    baseUrl: window.location.origin,
+    getToken: () => "tok-owner",
+    fetch: () => jsonResponse(payload),
+  });
+
+  render(
+    <SidebarIssuesPage
+      locale="zh-CN"
+      projects={[{ id: ALPHA_ID, name: "alpha-remote" }]}
+      selectedProjectId={ALPHA_ID}
+      projectFilter={<div />}
+      apiBundle={apiBundle}
+      onUnauthorized={vi.fn()}
+      onVersionMismatch={vi.fn()}
+    />,
+  );
+
+  const titleEl = await screen.findByText("Polish issue summary metadata row");
+  const rowButton = titleEl.closest("button");
+  expect(rowButton).not.toBeNull();
+  expect(rowButton?.textContent).toContain("board-650");
+  expect(rowButton?.textContent).toContain("关联 2 个 PR");
+});
