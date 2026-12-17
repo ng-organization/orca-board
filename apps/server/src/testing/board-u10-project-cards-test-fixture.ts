@@ -20,8 +20,8 @@ export const PIN_LABEL_KEY = "orca.pinned";
 export const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
 const MOBILE_VIEWPORT = { width: 390, height: 844 } as const;
 
-export type U10AiStatus = "idle" | "working" | "blocked" | "done" | "error" | "unreported";
-export type U10BlockedKind = "permission" | "question" | "login";
+type U10AiStatus = "idle" | "working" | "blocked" | "done" | "error" | "unreported";
+type U10BlockedKind = "permission" | "question" | "login";
 
 export interface U10TerminalSpec {
   readonly address: string;
@@ -94,7 +94,7 @@ function toWireTerminal(held: HeldTerminal, index: number): Record<string, unkno
   };
 }
 
-export class FakeU10Core {
+class FakeU10Core {
   private readonly held = new Map<string, HeldTerminal>();
   private readonly clients = new Set<CoreClient>();
   private readonly listener: Server;
