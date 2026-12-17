@@ -89,8 +89,10 @@ function MobileHeaderAndDrawerHarness(): ReactElement {
         locale="zh-CN"
         waitingAgentCount={0}
         isDisconnected={false}
-        isDevicesOpen={false}
+        activeEntry={null}
         onOpenDevices={() => undefined}
+        onOpenIssues={() => undefined}
+        onOpenCi={() => undefined}
         onToggleLocale={() => undefined}
       >
         <button
