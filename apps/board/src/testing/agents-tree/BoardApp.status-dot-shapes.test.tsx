@@ -180,8 +180,8 @@ function rowTextsBefore(locale: "zh-CN" | "en", key: RowKey): string[] {
     `悬停:Claude Code · ${word}`,
   ];
   if (key === "new_reply") {
-    texts.push(locale === "zh-CN" ? `彩点 aria-label:将 ${name} 标为已查看` : `彩点 aria-label:Mark ${name} as seen`);
-    texts.push(locale === "zh-CN" ? "彩点 title:标为已查看（空格）" : "彩点 title:Mark as seen (Space)");
+    texts.push(locale === "zh-CN" ? `彩点 aria-label:将 ${name} 标为已查看` : `彩点 aria-label:Mark ${name} as reviewed`);
+    texts.push(locale === "zh-CN" ? "彩点 title:标为已查看（空格）" : "彩点 title:Mark as reviewed (Space)");
   } else {
     texts.push("彩点 aria-hidden:true");
   }
