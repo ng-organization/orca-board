@@ -1,10 +1,4 @@
 /* Composer Picker Popover (shared by `/` slash commands and `@` repository files) */
-.composer-capsule-anchor {
-  position: relative;
-  width: 100%;
-  min-width: 0;
-  z-index: 20;
-}
 
 .composer-picker-panel {
   position: absolute;

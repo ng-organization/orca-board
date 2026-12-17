@@ -2,6 +2,7 @@
   "agents/shell",
   "agents/tree",
   "conversation/activity",
+  "conversation/composer",
   "conversation/header",
   "conversation/messages",
   "conversation/pin",

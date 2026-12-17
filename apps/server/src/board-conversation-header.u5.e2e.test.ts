@@ -167,18 +167,15 @@ async function readViewportSafeMetrics(page: Page): Promise<z.infer<typeof Viewp
     const d = document.documentElement;
     const header = document.querySelector('[data-testid="conversation-view"] header');
     const ta = document.querySelector('[data-testid="composer-textarea"]');
-    const send = document.querySelector('[data-testid="composer-send-button"]');
-    if (header === null || ta === null || send === null) throw new Error("missing conversation nodes");
-    const [tr, sr] = [ta.getBoundingClientRect(), send.getBoundingClientRect()];
+    const actionBtn = document.querySelector('[data-testid="composer-send-button"], [data-testid="stop-agent-button"]');
+    if (header === null || ta === null || actionBtn === null) throw new Error("missing conversation nodes");
+    const [tr, sr] = [ta.getBoundingClientRect(), actionBtn.getBoundingClientRect()];
     const cap = ta.closest(".composer-capsule");
     const cr = cap !== null ? cap.getBoundingClientRect() : tr;
-    const hint = document.querySelector('[data-testid="composer-working-hint"]');
-    const hr = hint !== null ? hint.getBoundingClientRect() : null;
-    const hintBottom = hr !== null && hr.width > 0 && hr.height > 0 ? hr.bottom : 0;
     return {
       innerHeight: window.innerHeight, scrollHeight: d.scrollHeight, scrollWidth: d.scrollWidth, clientWidth: d.clientWidth,
       scrollY: window.scrollY, headerTop: header.getBoundingClientRect().top,
-      lastBottom: Math.max(cr.bottom, tr.bottom, sr.bottom, hintBottom), textareaTop: tr.top, textareaBottom: tr.bottom,
+      lastBottom: Math.max(cr.bottom, tr.bottom, sr.bottom), textareaTop: tr.top, textareaBottom: tr.bottom,
     };
   })()`);
   return ViewportSafeSchema.parse(raw);
@@ -213,7 +210,8 @@ async function collectHeaderControlsIssues(page: Page, label: string, snap: Head
   if ((await page.getByTestId("toggle-terminal-screen-button").filter({ visible: true }).count()) !== 0) issues.push(`${label}: 旧看终端画面按钮仍在页头`);
   if (snap.buttonTexts.some((t) => /历史会话|看终端画面|终端画面/u.test(t))) issues.push(`${label}: 页头仍有平铺按钮文字 ${JSON.stringify(snap.buttonTexts)}`);
   if ((await conversationHeaderMenuTrigger(page).count()) !== 1) issues.push(`${label}: 缺少右上「⋯」菜单触发按钮`);
-  if ((await page.getByTestId("stop-agent-button").filter({ visible: true }).count()) !== 1) issues.push(`${label}: 停止键未暂留原位`);
+  if ((await page.getByTestId("conversation-view").locator('header [data-testid="stop-agent-button"]').count()) !== 0) issues.push(`${label}: 页头不应残留停止键`);
+  if ((await page.getByTestId("stop-agent-button").filter({ visible: true }).count()) !== 1) issues.push(`${label}: 输入框右侧停止键未显示`);
   if (viewport.width === U5_DESKTOP.width) {
     if ((await readLeftColumnBox(page)) === null) issues.push(`${label}: 左栏未常开`);
     const convW = z.number().parse(await page.evaluate('document.querySelector(\'[data-testid="conversation-view"]\')?.getBoundingClientRect().width ?? 0'));

@@ -7,23 +7,30 @@ import {
   type DragEvent,
   type ReactElement,
 } from "react";
-import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
-import { extractClipboardImageFiles } from "./image-attachments.ts";
 import { formatAgentDisplayName, formatBoardApiError } from "../../agents/state/labels.ts";
-import type { OwnerSendClient } from "./owner-send-client.ts";
-import type { ComposerQuote } from "./composer-quote-format.ts";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
-import {
-  useComposerController,
-  type ComposerController,
-} from "./use-composer.ts";
+import type { ComposerQuote } from "./composer-quote-format.ts";
+import { ComposerInputBar } from "./ComposerInputBar.tsx";
 import {
   ComposerImageStrip,
   ComposerLockBanner,
   getComposerLockInfo,
 } from "./ComposerLockBanner.tsx";
-import { ComposerInputBar } from "./ComposerInputBar.tsx";
 import { ComposerQueuedTray } from "./ComposerQueuedTray.tsx";
+import { ComposerQuoteStrip } from "./ComposerQuoteStrip.tsx";
+import {
+  ComposerStopConfirmDialog,
+  ComposerStopFeedback,
+  useStopAgentController,
+  type StopAgentController,
+} from "./ComposerStopConfirmDialog.tsx";
+import { extractClipboardImageFiles } from "./image-attachments.ts";
+import type { OwnerSendClient } from "./owner-send-client.ts";
+import {
+  useComposerController,
+  type ComposerController,
+} from "./use-composer.ts";
 
 export interface MessageComposerProps {
   readonly locale: Locale;
@@ -31,6 +38,7 @@ export interface MessageComposerProps {
   readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly viewingPreviousSession: boolean;
+  readonly sessionSwitchBus?: EventTarget;
   readonly queuedItems?: readonly QueuedTrayItem[];
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
@@ -45,95 +53,32 @@ export interface MessageComposerProps {
   readonly onVersionMismatch: () => void;
 }
 
-function ComposerQuoteCard(props: {
-  readonly locale: Locale;
-  readonly quote: ComposerQuote;
-  readonly index: number;
-  readonly disabled: boolean;
-  readonly onRemove: (index: number) => void;
-}): ReactElement {
-  const { locale, quote, index, disabled, onRemove } = props;
-  const cardClass = quote.fromCode
-    ? "composer-quote-card composer-quote-card--code"
-    : "composer-quote-card";
-  const textClass = quote.fromCode
-    ? "composer-quote-text composer-quote-text--code"
-    : "composer-quote-text";
-  return (
-    <div className={cardClass} data-testid={`composer-quote-${String(index)}`}>
-      <p
-        className={textClass}
-        title={t(locale, "conversation.raw_text", { text: quote.text })}
-      >
-        {t(locale, "conversation.raw_text", { text: quote.text })}
-      </p>
-      <button
-        type="button"
-        className="composer-quote-remove"
-        disabled={disabled}
-        aria-label={t(locale, "conversation.composer_remove_quote_aria")}
-        onClick={() => { onRemove(index); }}
-      >
-        <span className="remove-icon" aria-hidden="true" />
-      </button>
-    </div>
-  );
-}
-
-function ComposerQuoteStrip(props: {
-  readonly locale: Locale;
-  readonly quotes: readonly ComposerQuote[];
-  readonly disabled: boolean;
-  readonly onRemoveQuote: (index: number) => void;
-}): ReactElement | null {
-  if (props.quotes.length === 0) return null;
-  const seenCounts = new Map<string, number>();
-  const keyedQuotes = props.quotes.map((quote, index) => {
-    const baseKey = `${quote.fromCode ? "code" : "text"}:${quote.text}`;
-    const occurrence = seenCounts.get(baseKey) ?? 0;
-    seenCounts.set(baseKey, occurrence + 1);
-    return { quote, index, key: `${baseKey}#${String(occurrence)}` };
-  });
-  return (
-    <div
-      className="composer-quote-strip"
-      data-testid="composer-quote-strip"
-      role="region"
-      aria-label={t(props.locale, "conversation.composer_quotes_aria")}
-    >
-      {keyedQuotes.map(({ quote, index, key }) => (
-        <ComposerQuoteCard
-          key={key}
-          locale={props.locale}
-          quote={quote}
-          index={index}
-          disabled={props.disabled}
-          onRemove={props.onRemoveQuote}
-        />
-      ))}
-    </div>
-  );
-}
-
 function ComposerBelowNotices(props: {
   readonly locale: Locale;
-  readonly agent: AgentSummary | null;
-  readonly lockInfo: ReturnType<typeof getComposerLockInfo>;
+  readonly isLocked: boolean;
   readonly ctrl: ComposerController;
+  readonly stop: StopAgentController;
+  readonly onRetrySend: () => void;
 }): ReactElement {
+  const retryButtonClass =
+    "shrink-0 cursor-pointer appearance-none rounded-md border border-border-strong bg-transparent px-1.5 py-0.5 text-caption leading-tight font-semibold text-text-primary hover:bg-bg-raised disabled:cursor-not-allowed disabled:opacity-50";
+
   return (
     <>
+      <ComposerStopFeedback locale={props.locale} stop={props.stop} />
       {props.ctrl.errorCode !== null ? (
-        <div className="composer-error-row" data-testid="composer-error" role="alert">
-          <span className="composer-error-icon" aria-hidden="true" />
-          <span>{formatBoardApiError(props.locale, props.ctrl.errorCode)}</span>
+        <div className="flex flex-wrap items-center gap-1.5 px-1.5 text-caption leading-body text-danger-fg" data-testid="composer-error" role="alert">
+          <span className="shrink-0 leading-tight" aria-hidden="true">
+            {t(props.locale, "conversation.error_marker")}
+          </span>
+          <span className="min-w-0 wrap-anywhere">{formatBoardApiError(props.locale, props.ctrl.errorCode)}</span>
           {props.ctrl.errorCode === "TERMINAL_NOT_READY" ? (
             props.ctrl.hasFailedImage ? (
               <button
                 type="button"
-                className="composer-error-retry"
+                className={retryButtonClass}
                 data-testid="composer-retry-upload-button"
-                disabled={props.lockInfo !== null || props.ctrl.sending}
+                disabled={props.isLocked || props.ctrl.sending}
                 onClick={props.ctrl.retryFailedImages}
               >
                 {t(props.locale, "conversation.composer_retry_upload")}
@@ -141,21 +86,16 @@ function ComposerBelowNotices(props: {
             ) : (
               <button
                 type="button"
-                className="composer-error-retry"
+                className={retryButtonClass}
                 data-testid="composer-retry-button"
                 disabled={!props.ctrl.canSubmit}
-                onClick={props.ctrl.send}
+                onClick={props.onRetrySend}
               >
                 {t(props.locale, "conversation.composer_retry_send")}
               </button>
             )
           ) : null}
         </div>
-      ) : null}
-      {props.lockInfo === null && props.agent !== null && props.agent.status === "working" ? (
-        <p className="composer-working-hint" data-testid="composer-working-hint">
-          {t(props.locale, "conversation.composer_working_hint")}
-        </p>
       ) : null}
     </>
   );
@@ -216,54 +156,43 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
   const { locale, agent } = props;
   const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession);
   const isLocked = lockInfo !== null;
-  const ctrl = useComposerController({
+  const agentName = agent !== null ? formatAgentDisplayName(locale, agent) : "";
+  const stop = useStopAgentController({
     apiBundle: props.apiBundle,
-    ownerSendClient: props.ownerSendClient,
     agent,
     isLocked,
-    quotes: props.quotes,
-    onQuotesSent: props.onQuotesSent,
-    onMessageSent: props.onMessageSent,
+    ...(props.sessionSwitchBus !== undefined ? { sessionSwitchBus: props.sessionSwitchBus } : {}),
     onUnauthorized: props.onUnauthorized,
     onVersionMismatch: props.onVersionMismatch,
   });
+  const ctrl = useComposerController({
+    apiBundle: props.apiBundle, ownerSendClient: props.ownerSendClient, agent, isLocked, quotes: props.quotes,
+    onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
+    onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
+  });
+  const submitMessage = (): void => { stop.clearFeedback(); ctrl.send(); };
 
   return (
     <form
-      className={`message-composer${isLocked ? " message-composer--locked" : ""}`}
+      className="message-composer"
       data-testid="message-composer"
-      onDragOver={(e) => {
-        if (!isLocked) e.preventDefault();
-      }}
+      onDragOver={(e) => { if (!isLocked) e.preventDefault(); }}
       onDrop={(e) => { handleComposerDrop(e, ctrl); }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        ctrl.send();
-      }}
+      onSubmit={(e) => { e.preventDefault(); submitMessage(); }}
     >
-      <div className="composer-inner">
+      <div className="mx-auto flex w-full max-w-(--size-desktop-content-max) min-w-0 flex-col gap-1.5">
         <ComposerAboveBar
-          locale={locale}
-          lockInfo={lockInfo}
-          queuedItems={props.queuedItems ?? []}
-          quotes={props.quotes}
-          ctrl={ctrl}
-          onRemoveQuote={props.onRemoveQuote}
-          onBackToCurrentSession={props.onBackToCurrentSession}
-          onOpenTerminalFallback={props.onOpenTerminalFallback}
+          locale={locale} lockInfo={lockInfo} queuedItems={props.queuedItems ?? []} quotes={props.quotes} ctrl={ctrl}
+          onRemoveQuote={props.onRemoveQuote} onBackToCurrentSession={props.onBackToCurrentSession} onOpenTerminalFallback={props.onOpenTerminalFallback}
         />
         <ComposerInputBar
-          locale={locale}
-          apiBundle={props.apiBundle}
-          agent={agent}
-          agentName={agent !== null ? formatAgentDisplayName(locale, agent) : ""}
-          isLocked={isLocked}
-          ctrl={ctrl}
-          onUnauthorized={props.onUnauthorized}
-          onVersionMismatch={props.onVersionMismatch}
+          locale={locale} apiBundle={props.apiBundle} agent={agent} agentName={agentName} isLocked={isLocked}
+          quotes={props.quotes} ctrl={ctrl} stop={stop} onSubmitMessage={submitMessage}
+          onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
         />
-        <ComposerBelowNotices locale={locale} agent={agent} lockInfo={lockInfo} ctrl={ctrl} />
+        <ComposerBelowNotices locale={locale} isLocked={isLocked} ctrl={ctrl} stop={stop} onRetrySend={submitMessage} />
       </div>
+      <ComposerStopConfirmDialog locale={locale} agentName={agentName} stop={stop} />
     </form>
   );
 }

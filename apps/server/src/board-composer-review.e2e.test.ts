@@ -80,6 +80,7 @@ async function verifyMultilineScrollAndResize(page: Page, convFile: string): Pro
 }
 
 async function verifyStopConfirmEscAndHint(page: Page): Promise<void> {
+  await page.getByTestId("composer-textarea").fill("");
   const beforeHeight = await readDetailHeaderHeight(page);
   await page.getByTestId("stop-agent-button").click();
   const dialog = page.getByTestId("stop-confirm-dialog");
@@ -90,39 +91,29 @@ async function verifyStopConfirmEscAndHint(page: Page): Promise<void> {
       const dialogEl = document.querySelector('[data-testid="stop-confirm-dialog"]');
       return dialogEl !== null && dialogEl.contains(document.activeElement);
     })()`),
-    "点叫停后焦点自动移进确认条内",
+    "点叫停后焦点自动移进确认弹窗内",
   ).toBe(true);
   expect(await page.evaluate("document.activeElement?.getAttribute('data-testid')")).toBe("stop-cancel-button");
 
   const afterHeight = await readDetailHeaderHeight(page);
   expect(Math.abs(afterHeight - beforeHeight)).toBeLessThanOrEqual(1);
-  expect(await dialog.getAttribute("title")).toContain("这会向终端发送停止按键，不会杀掉进程。");
-  expect(await dialog.textContent()).toContain("不杀进程");
+  expect(await dialog.textContent()).toContain("这会发送停止按键，不会杀掉进程。");
 
   await page.keyboard.press("Escape");
   await expect.poll(() => dialog.isVisible(), { timeout: 2_000 }).toBe(false);
-  expect(await page.evaluate("document.activeElement?.getAttribute('data-testid')")).toBe("stop-agent-button");
+  await expect.poll(() => page.evaluate("document.activeElement?.getAttribute('data-testid')"), { timeout: 2_000 }).toBe("stop-agent-button");
 
   await page.getByTestId("stop-agent-button").click();
   await dialog.waitFor({ state: "visible" });
-
-  const textarea = page.getByTestId("composer-textarea");
-  await textarea.click();
-  await page.keyboard.press("Escape");
-  await settleFrames(page);
-  expect(await dialog.isVisible(), "焦点在发话框时按 Esc 不应关掉叫停确认条").toBe(true);
-  expect(await page.evaluate("document.activeElement?.getAttribute('data-testid')")).toBe("composer-textarea");
-
-  await page.getByTestId("stop-confirm-button").focus();
-  await page.keyboard.press("Escape");
+  await page.getByTestId("stop-cancel-button").click();
   await expect.poll(() => dialog.isVisible(), { timeout: 2_000 }).toBe(false);
-  expect(await page.evaluate("document.activeElement?.getAttribute('data-testid')")).toBe("stop-agent-button");
+  await expect.poll(() => page.evaluate("document.activeElement?.getAttribute('data-testid')"), { timeout: 2_000 }).toBe("stop-agent-button");
 }
 
 async function verifySendingVisualState(page: Page): Promise<void> {
   const textarea = page.getByTestId("composer-textarea");
-  await textarea.fill("");
-  const idleVisual = await readSendVisual(page);
+  await textarea.fill(" ");
+  const disabledSendVisual = await readSendVisual(page);
 
   let releaseSend = (): void => undefined;
   const gate = new Promise<void>((r) => { releaseSend = r; });
@@ -135,12 +126,14 @@ async function verifySendingVisualState(page: Page): Promise<void> {
   });
 
   await textarea.fill("Sending visual check");
+  const readyVisual = await readSendVisual(page);
   await page.getByTestId("composer-send-button").click();
   await expect.poll(() => page.getByTestId("composer-send-button").getAttribute("aria-label"), { timeout: 2_000 }).toBe("发送中…");
 
   const sendingVisual = await readSendVisual(page);
-  expect(sendingVisual.svgHtml).not.toBe(idleVisual.svgHtml);
-  expect(sendingVisual.backgroundColor !== idleVisual.backgroundColor || sendingVisual.color !== idleVisual.color).toBe(true);
+  expect(sendingVisual.svgHtml).not.toBe(disabledSendVisual.svgHtml);
+  expect(sendingVisual.svgHtml).not.toBe(readyVisual.svgHtml);
+  expect(sendingVisual.backgroundColor !== readyVisual.backgroundColor || sendingVisual.color !== readyVisual.color).toBe(true);
 
   releaseSend();
   await continued;
@@ -299,18 +292,18 @@ it("审查复现：窄屏实时终端画面页头与主干一致（能换行，�
   });
 });
 
-it("审查复现：zh-CN 长名（带标签）320–1600px 每 10px 扫宽，浮层完整在视口内、两键可点、盖住原叫停按钮中心、页头高度差 ≤1px", async () => {
+it("审查复现：zh-CN 长名（带标签）320–1600px 每 10px 扫宽，叫停确认弹窗完整在视口内、两键可点、页头高度差 ≤1px", async () => {
   expect(await runAgentWidthSweep("zh-CN", "t_long")).toEqual([]);
 });
 
-it("审查复现：zh-CN 短名（ai）320–1600px 每 10px 扫宽，浮层完整在视口内、两键可点、盖住原叫停按钮中心、页头高度差 ≤1px", async () => {
+it("审查复现：zh-CN 短名（ai）320–1600px 每 10px 扫宽，叫停确认弹窗完整在视口内、两键可点、页头高度差 ≤1px", async () => {
   expect(await runAgentWidthSweep("zh-CN", "t_short")).toEqual([]);
 });
 
-it("审查复现：en 长名（带标签）320–1600px 每 10px 扫宽，浮层完整在视口内、两键可点、盖住原叫停按钮中心、页头高度差 ≤1px", async () => {
+it("审查复现：en 长名（带标签）320–1600px 每 10px 扫宽，叫停确认弹窗完整在视口内、两键可点、页头高度差 ≤1px", async () => {
   expect(await runAgentWidthSweep("en", "t_long")).toEqual([]);
 });
 
-it("审查复现：en 短名（ai）320–1600px 每 10px 扫宽，浮层完整在视口内、两键可点、盖住原叫停按钮中心、页头高度差 ≤1px", async () => {
+it("审查复现：en 短名（ai）320–1600px 每 10px 扫宽，叫停确认弹窗完整在视口内、两键可点、页头高度差 ≤1px", async () => {
   expect(await runAgentWidthSweep("en", "t_short")).toEqual([]);
 });

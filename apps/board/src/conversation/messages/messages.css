@@ -37,20 +37,3 @@
   flex-direction: column;
   gap: var(--space-lg);
 }
-
-/* Shared classes still consumed by ComposerQueuedTray (pending U7 migration) */
-.chat-image-count {
-  color: var(--color-text-muted);
-}
-
-.delivery-badge {
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  padding: 0;
-}
-
-.delivery-badge--latest {
-  color: var(--color-accent);
-}

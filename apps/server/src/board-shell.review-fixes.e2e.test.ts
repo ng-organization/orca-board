@@ -66,19 +66,21 @@ it("#398 审查 1 叫停确认条：390/1024/1280 宽下点叫停后确认条完
       await page.getByTestId("stop-agent-button").click();
       await page.getByTestId("stop-confirm-dialog").waitFor({ state: "visible", timeout: 3_000 });
 
-      const viewBox = await boxOf(page.getByTestId("conversation-view"));
       const dialogBox = await boxOf(page.getByTestId("stop-confirm-dialog"));
       const confirmBox = await boxOf(page.getByTestId("stop-confirm-button"));
       const cancelBox = await boxOf(page.getByTestId("stop-cancel-button"));
       const titleBox = await boxOf(page.getByTestId("conversation-view").locator("header h2"));
 
       expect(titleBox.width, `${label}：AI 名字仍看得见（宽度不为 0）`).toBeGreaterThan(10);
-      expect(dialogBox.left, `${label}：确认条左沿在详情页内`).toBeGreaterThanOrEqual(viewBox.left - 0.5);
-      expect(dialogBox.right, `${label}：确认条右沿不被详情页裁掉`).toBeLessThanOrEqual(viewBox.right + 0.5);
+      expect(dialogBox.left, `${label}：确认弹窗左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
+      expect(dialogBox.right, `${label}：确认弹窗右沿在视口内不被裁切`).toBeLessThanOrEqual(viewport.width + 0.5);
+      expect(dialogBox.top, `${label}：确认弹窗上沿在视口内`).toBeGreaterThanOrEqual(-0.5);
+      expect(dialogBox.bottom, `${label}：确认弹窗下沿在视口内`).toBeLessThanOrEqual(viewport.height + 0.5);
       expect(confirmBox.left, `${label}：确认按钮左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
-      expect(confirmBox.right, `${label}：确认按钮右沿在视口与详情页内`).toBeLessThanOrEqual(Math.min(viewport.width, viewBox.right) + 0.5);
+      expect(confirmBox.right, `${label}：确认按钮右沿在视口内`).toBeLessThanOrEqual(viewport.width + 0.5);
       expect(confirmBox.bottom, `${label}：确认按钮下沿在视口内`).toBeLessThanOrEqual(viewport.height + 0.5);
-      expect(cancelBox.right, `${label}：取消按钮右沿在视口内`).toBeLessThanOrEqual(Math.min(viewport.width, viewBox.right) + 0.5);
+      expect(cancelBox.left, `${label}：取消按钮左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
+      expect(cancelBox.right, `${label}：取消按钮右沿在视口内`).toBeLessThanOrEqual(viewport.width + 0.5);
 
       const overflow = await readDocumentOverflow(page);
       expect(overflow.scrollWidth, `${label}：页面不横向溢出`).toBeLessThanOrEqual(overflow.clientWidth);

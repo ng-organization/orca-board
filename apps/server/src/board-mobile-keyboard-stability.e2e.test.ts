@@ -177,7 +177,7 @@ async function readGeometry(page: Page): Promise<KeyboardGeometry> {
   await settleFrames(page);
   return GeometrySchema.parse(await page.evaluate(`(() => {
     const shell = document.querySelector(".board-shell"), composer = document.querySelector(".message-composer");
-    const ta = document.querySelector('[data-testid="composer-textarea"]'), send = document.querySelector('[data-testid="composer-send-button"]');
+    const ta = document.querySelector('[data-testid="composer-textarea"]'), send = document.querySelector('[data-testid="composer-send-button"], [data-testid="stop-agent-button"]');
     if (shell === null || composer === null || ta === null || send === null) throw new Error("missing board keyboard geometry nodes");
     const sr = shell.getBoundingClientRect(), tr = ta.getBoundingClientRect(), br = send.getBoundingClientRect();
     const cap = ta.closest(".composer-capsule"), cr = cap !== null ? cap.getBoundingClientRect() : tr;
@@ -202,25 +202,24 @@ function expectComposerInsideVisibleViewport(geo: KeyboardGeometry, offsetTop: n
   expect.soft(geo.sendBottom, `${label}：发送按钮底边（${geo.sendBottom.toFixed(1)}px）≤ ${String(maxBottom)}px`).toBeLessThanOrEqual(maxBottom);
 }
 
-it("#672 验收第 1(a) 条：键盘开着时不再发 visualViewport 事件，AI 状态变为 new_reply、追加回复、提示行消失且 offsetTop 回落时输入框仍贴在可见区内", async () => {
+it("#672 验收第 1(a) 条：键盘开着时不再发 visualViewport 事件，AI 状态变为 new_reply、追加回复且 offsetTop 回落时输入框仍贴在可见区内", async () => {
   await withKeyboardBoard(async ({ page, appendAiReply, transitionStatus }) => {
-    const hint = page.getByTestId("composer-working-hint");
-    await hint.waitFor({ state: "visible", timeout: 5_000 });
+    await page.getByTestId("stop-agent-button").waitFor({ state: "visible", timeout: 5_000 });
     await page.getByTestId("composer-textarea").click();
 
-    // 情形 1：offsetTop = 0，状态从 working 变为 new_reply、追加新回复、提示行消失，不再发 visualViewport 事件
+    // 情形 1：offsetTop = 0，状态从 working 变为 new_reply、追加新回复，不再发 visualViewport 事件
     await setVisualViewport(page, { height: KEYBOARD_HEIGHT, offsetTop: 0, emitEvents: true });
     appendAiReply("KB_672_REPLY_OFFSET_ZERO");
     await transitionStatus("done");
     await page.getByText("KB_672_REPLY_OFFSET_ZERO").waitFor({ state: "visible", timeout: 5_000 });
-    await hint.waitFor({ state: "hidden", timeout: 5_000 });
+    await page.getByTestId("composer-send-button").waitFor({ state: "visible", timeout: 5_000 });
     const afterZero = await readGeometry(page);
-    expect.soft(afterZero.hintVisible, "offsetTop=0 场景提示行已消失").toBe(false);
+    expect.soft(afterZero.hintVisible, "offsetTop=0 场景不渲染底部 working 提示行").toBe(false);
     expectComposerInsideVisibleViewport(afterZero, 0, KEYBOARD_HEIGHT, "offsetTop=0 状态切换后");
 
     // 情形 2：iOS 将视口推至底部 offsetTop = 324，随后 offsetTop 静默回落至 0 且不再发 visualViewport 事件，同时状态变 new_reply 并追加回复
     await transitionStatus("working");
-    await hint.waitFor({ state: "visible", timeout: 5_000 });
+    await page.getByTestId("stop-agent-button").waitFor({ state: "visible", timeout: 5_000 });
     await setVisualViewport(page, { height: KEYBOARD_HEIGHT, offsetTop: KEYBOARD_BOTTOM_OFFSET, emitEvents: true });
     const pushedGeo = await readGeometry(page);
     expectComposerInsideVisibleViewport(pushedGeo, KEYBOARD_BOTTOM_OFFSET, KEYBOARD_HEIGHT, "offsetTop=324 初始推至底部");
@@ -229,10 +228,10 @@ it("#672 验收第 1(a) 条：键盘开着时不再发 visualViewport 事件，A
     appendAiReply("KB_672_REPLY_OFFSET_RESET");
     await transitionStatus("done");
     await page.getByText("KB_672_REPLY_OFFSET_RESET").waitFor({ state: "visible", timeout: 5_000 });
-    await hint.waitFor({ state: "hidden", timeout: 5_000 });
+    await page.getByTestId("composer-send-button").waitFor({ state: "visible", timeout: 5_000 });
     await page.evaluate('window.dispatchEvent(new Event("scroll"))');
     const afterReset = await readGeometry(page);
-    expect.soft(afterReset.hintVisible, "offsetTop=324 回落场景提示行已消失").toBe(false);
+    expect.soft(afterReset.hintVisible, "offsetTop=324 回落场景不渲染底部 working 提示行").toBe(false);
     expectComposerInsideVisibleViewport(afterReset, 0, KEYBOARD_HEIGHT, "offsetTop=324 回落至 0 且无新 visualViewport 事件后");
   });
 });
@@ -284,7 +283,7 @@ it("#672 验收第 2 条：独立窗口 CSS 100vh（844px）大于 visualViewpor
   });
 });
 
-it("#672 验收第 3 与第 4 条：键盘收起恢复原样与底部安全区留白、双指放大退让不强行锁高、不锁缩放且保留 working 提示行", async () => {
+it("#672 验收第 3 与第 4 条：键盘收起恢复原样与底部安全区留白、双指放大退让不强行锁高、不锁缩放且按决定 #79 移除底部 working 提示行", async () => {
   await withKeyboardBoard(async ({ page }) => {
     const metaContents = ViewportMetaSchema.parse(await page.evaluate(`(() => [...document.querySelectorAll('meta[name="viewport" i]')].map((el) => el.getAttribute("content") ?? ""))()`));
     expect(metaContents.length, "页面存在 <meta name=\"viewport\">").toBeGreaterThanOrEqual(1);
@@ -295,7 +294,7 @@ it("#672 验收第 3 与第 4 条：键盘收起恢复原样与底部安全区�
     }
 
     const initialGeo = await readGeometry(page);
-    expect.soft(initialGeo.hintVisible, "working 状态保留 composer-working-hint").toBe(true);
+    expect.soft(initialGeo.hintVisible, "按决定 #79 不再渲染 composer-working-hint").toBe(false);
 
     await page.getByTestId("composer-textarea").click();
     await setVisualViewport(page, { height: KEYBOARD_HEIGHT, offsetTop: KEYBOARD_BOTTOM_OFFSET, emitEvents: true });
