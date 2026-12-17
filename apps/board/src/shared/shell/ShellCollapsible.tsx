@@ -1,3 +1,5 @@
+// Adapted from shadcn-ui/ui apps/v4/registry/bases/base/ui/collapsible.tsx@e6e247e (MIT, Copyright (c) 2023 shadcn); modified.
+
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible";
 import type { LocalizedText } from "@orca-board/i18n";
 import type { MouseEvent, ReactElement } from "react";
@@ -17,6 +19,7 @@ export interface ShellCollapsibleRootProps {
 export function ShellCollapsibleRoot(props: ShellCollapsibleRootProps): ReactElement {
   return (
     <CollapsiblePrimitive.Root
+      data-slot="collapsible"
       open={props.open}
       onOpenChange={(nextOpen) => {
         props.onOpenChange(nextOpen);
@@ -33,6 +36,7 @@ export function ShellCollapsibleRoot(props: ShellCollapsibleRootProps): ReactEle
 export interface ShellCollapsibleTriggerProps {
   readonly ariaLabel?: LocalizedText;
   readonly title?: LocalizedText;
+  readonly controlsPanel?: boolean;
   readonly tabIndex?: number;
   readonly disabled?: boolean;
   readonly testId?: string;
@@ -46,6 +50,7 @@ export function ShellCollapsibleTrigger(props: ShellCollapsibleTriggerProps): Re
     <CollapsiblePrimitive.Trigger
       type="button"
       data-slot="collapsible-trigger"
+      {...(props.controlsPanel === false ? { "aria-controls": undefined } : {})}
       {...(props.ariaLabel !== undefined ? { "aria-label": props.ariaLabel } : {})}
       {...(props.title !== undefined ? { title: props.title } : {})}
       {...(props.tabIndex !== undefined ? { tabIndex: props.tabIndex } : {})}

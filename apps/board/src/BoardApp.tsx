@@ -125,7 +125,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const [customDeviceName, setCustomDeviceName] = useState<string | null>(null);
   const [versionMismatch, setVersionMismatch] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => props.now());
-  const [selection, setSelection] = useState<BoardSelection | null>(null);
+  const [selectionState, setSelectionState] = useState<{ readonly value: BoardSelection | null; readonly isAuto: boolean }>({ value: null, isAuto: false });
   const [isDevicesOpen, setIsDevicesOpen] = useState<boolean>(false);
   const skipAutoSignInRef = useRef<boolean>(props.session.initialToken !== null || props.session.initialAttempt !== null);
   const markPairingStarted = (): void => { skipAutoSignInRef.current = true; };
@@ -135,7 +135,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const cancelTakeoverRef = useRef<() => void>(() => undefined);
   const authHandlers = useSessionAuthHandlers({
     session: props.session, cancelTakeoverRef, clearQuotes: quotesController.clearAll,
-    onResetUiState: () => { setPendingAttempt(null); setSelection(null); setIsDevicesOpen(false); setToken(null); },
+    onResetUiState: () => { setPendingAttempt(null); setSelectionState({ value: null, isAuto: false }); setIsDevicesOpen(false); setToken(null); },
     setVersionMismatch, setErrorState: alerts.setErrorState, onReload: props.onReload,
   });
   const actionParams = {
@@ -167,21 +167,24 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   });
   return {
     token, pendingAttempt, customDeviceName, setCustomDeviceName, markPairingStarted, ...alerts, versionMismatch,
-    nowMs, snapshot, isDisconnected, disconnectedSinceMs, selection, setSelection, isDevicesOpen, setIsDevicesOpen, exchange,
+    nowMs, snapshot, isDisconnected, disconnectedSinceMs, selection: selectionState.value, isAutoSelection: selectionState.isAuto, setSelectionState, isDevicesOpen, setIsDevicesOpen, exchange,
     markRead: useMarkReadAction(actionParams), renameAgent: useRenameAgentAction(actionParams),
     pinTerminal: usePinTerminalAction(actionParams), questionsController, quotesController, ...authHandlers,
   };
 }
 
 function usePinnedDefaultNavigation(state: ReturnType<typeof useBoardRuntimeState>) {
-  const autoOpenNav = createSelectionHandlers({ markRead: state.markRead, setSelection: state.setSelection });
+  const autoOpenNav = createSelectionHandlers({
+    markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: true }); },
+  });
   const autoOpen = useAutoOpenFirstPinned({
     isAuthenticated: state.token !== null, hasSnapshot: state.snapshot.hasSnapshot,
     projects: state.snapshot.projects, hasSelection: state.selection !== null || state.isDevicesOpen,
     onSelectAgent: autoOpenNav.selectAgent, onSelectTerminal: autoOpenNav.selectTerminal,
   });
   return createSelectionHandlers({
-    markRead: state.markRead, setSelection: state.setSelection, onManualNavigate: autoOpen.markManualNavigation,
+    markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: false }); },
+    onManualNavigate: autoOpen.markManualNavigation,
   });
 }
 
@@ -258,7 +261,8 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           onToggleLocale={props.onToggleLocale} isDisconnected={state.isDisconnected}
           versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
           alertsNode={isDesktopWorkspace ? alertsNode : null}
-          snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs} selection={state.selection}
+          snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
+          selection={state.selection} isAutoSelection={state.isAutoSelection}
           onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById} onMarkReadAgent={state.markRead}
           onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)} onTogglePin={state.pinTerminal}
           onSelectTerminal={nav.selectTerminal} onClearSelection={nav.clearSelection}

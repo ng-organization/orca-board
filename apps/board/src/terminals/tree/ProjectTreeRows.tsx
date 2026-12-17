@@ -52,6 +52,7 @@ function PlainToggleRow(props: {
       }
     >
       <ShellCollapsibleTrigger
+        controlsPanel={false}
         tabIndex={-1}
         testId={`plain-terminals-toggle-${props.toggleId}`}
         className="flex min-h-(--size-sidebar-row-height) w-full min-w-0 cursor-pointer appearance-none items-stretch rounded-lg border-0 bg-transparent px-2 py-0 text-left font-sans text-caption leading-tight font-medium text-text-muted focus-visible:outline-none"

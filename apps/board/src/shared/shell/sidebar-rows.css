@@ -2,6 +2,7 @@
 .sidebar-tabs {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: var(--space-xs);
   padding: 0 var(--space-sm) var(--space-xs);
   margin-bottom: var(--space-xs);
@@ -43,6 +44,10 @@
   outline-offset: -2px;
 }
 
+.sidebar-tabpanel {
+  flex-shrink: 0;
+}
+
 .sidebar-tabpanel[hidden] {
   display: none;
 }
@@ -60,6 +65,8 @@
 
 .board-narrow-home-body {
   flex: 1;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   max-width: 100%;
   min-height: 0;

@@ -1,21 +1,16 @@
-import type {
-  AgentId, AgentSummary, PlainTerminalSummary, ProjectGroup, ProjectId, TerminalId,
-} from "@orca-board/contract";
+import type { AgentId, AgentSummary, PlainTerminalSummary, ProjectGroup, ProjectId, TerminalId } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useCallback, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
 import { BoardEmptyState } from "./agents/shell/BoardEmptyState.tsx";
 import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
 import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
-import {
-  MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController,
-} from "./agents/shell/MobileDrawerContext.tsx";
+import { MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
 import type { SafeJsxChildren } from "./agents/shell/ShellDrawer.tsx";
 import { SidebarBottomEntries } from "./agents/shell/SidebarBottomEntries.tsx";
 import { SidebarHeader } from "./agents/shell/SidebarHeader.tsx";
 import { SidebarTabsPanel } from "./agents/sidebar/SidebarTabStrip.tsx";
 import {
-  toggleIdInSet, usePendingSidebarRowFocus, useSidebarProjectExpandState, useSidebarTabsState,
-  type SidebarTabsController, type WorkspaceSelection,
+  toggleIdInSet, usePendingSidebarRowFocus, useSidebarProjectExpandState, useSidebarTabsState, type SidebarTabsController, type WorkspaceSelection,
 } from "./agents/sidebar/use-sidebar-workspace.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
@@ -66,7 +61,8 @@ export interface BoardMainViewProps {
   readonly onToggleLocale: () => void; readonly isDisconnected: boolean;
   readonly versionMismatch: boolean; readonly isWideViewport: boolean;
   readonly alertsNode?: ReactElement | null;
-  readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number; readonly selection: BoardSelection | null;
+  readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number;
+  readonly selection: BoardSelection | null; readonly isAutoSelection?: boolean;
   readonly onSelectAgent: (agent: AgentSummary) => void; readonly onSelectAgentId?: (agentId: AgentId) => void;
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
@@ -163,11 +159,7 @@ function renderNonWorkspaceView(props: BoardMainViewProps): ReactElement | null 
     );
   }
   if (!props.isWideViewport && props.snapshot.projects.length === 0 && props.selection === null && activeDevicesView === null) {
-    return (
-      <NarrowListChrome main={props}>
-        <BoardEmptyState locale={props.locale} />
-      </NarrowListChrome>
-    );
+    return <NarrowListChrome main={props}><BoardEmptyState locale={props.locale} /></NarrowListChrome>;
   }
   return null;
 }
@@ -176,10 +168,7 @@ function renderStageBody(props: BoardMainViewProps, issueDetailNode: ReactElemen
   if (props.devicesView !== undefined && props.devicesView !== null) return props.devicesView;
   if (issueDetailNode !== null) return issueDetailNode;
   if (props.selection !== null) return <BoardDetailStage main={props} selection={props.selection} />;
-  if (props.snapshot.projects.length === 0) {
-    return <BoardEmptyState locale={props.locale} />;
-  }
-  return <DesktopEmptySelection locale={props.locale} />;
+  return props.snapshot.projects.length === 0 ? <BoardEmptyState locale={props.locale} /> : <DesktopEmptySelection locale={props.locale} />;
 }
 
 function NarrowListOrIssueView(props: {
@@ -228,7 +217,9 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
     onVersionMismatch: props.onVersionMismatch, onCloseDrawer: closeDrawer,
   });
   const sections = useMemo(() => buildTerminalTree(props.snapshot.projects), [props.snapshot.projects]);
-  const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection);
+  const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(
+    sections, props.selection, { isAutoSelection: props.isAutoSelection === true },
+  );
   const togglePlainGroup = useCallback((id: string): void => { setExpandedToggleIds((p) => toggleIdInSet(p, id)); }, []);
   const handleSelectAgent = (agent: AgentSummary): void => {
     closeDrawer(); props.onCloseDevices?.(); sidebarTabs.setSelectedIssue(null); markPendingFocus(); props.onSelectAgent(agent);

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { expect, it, vi } from "vitest";
+import { expandCollapsedProjects } from "../board-browser-test-fixture.ts";
 import { pickFreePort, readSidebarHeaders, withBoardTools } from "./project-other-group-board-test-fixture.ts";
 import type { CoreTerminalSpec } from "./project-other-group-core-test-fixture.ts";
 import { makeFolder, makeRepo, withOtherGroupEnv } from "./project-other-group-test-fixture.ts";
@@ -31,12 +32,11 @@ function layout(root: string): readonly CoreTerminalSpec[] {
 
 /** 点总览里的 alpha-lead 让左栏出现，并展开左栏收起的项目行。 */
 async function openSidebar(page: Page): Promise<void> {
+  await expandCollapsedProjects(page);
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("alpha-lead", { exact: true }).first().click();
-  await page.locator("aside.board-sidebar").waitFor({ state: "visible", timeout: 8_000 });
-  const collapsedProjects = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
-  while ((await collapsedProjects.count()) > 0) {
-    await collapsedProjects.first().click();
-  }
+  const sidebar = page.locator("aside.board-sidebar");
+  await sidebar.waitFor({ state: "visible", timeout: 8_000 });
+  await expandCollapsedProjects(sidebar);
 }
 
 /** 左栏里只有一个 `otherText` 项目头，t2、t3 在它下面；t1 在别的项目头（仓库那组）下面。 */
