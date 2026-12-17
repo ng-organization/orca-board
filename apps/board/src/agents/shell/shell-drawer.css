@@ -4,7 +4,8 @@
 }
 
 [data-slot="drawer-backdrop"][data-starting-style],
-[data-slot="drawer-backdrop"][data-ending-style] {
+[data-slot="drawer-backdrop"][data-ending-style],
+[data-slot="drawer-backdrop"][data-closed] {
   opacity: 0;
   pointer-events: none;
 }

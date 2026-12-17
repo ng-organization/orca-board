@@ -16,9 +16,44 @@ export interface BoardListDrawerProps {
   readonly children: SafeJsxChildren;
 }
 
-function findMobileDrawerTrigger(): HTMLElement | null {
-  if (typeof document === "undefined") return null;
-  return document.querySelector<HTMLElement>('[data-testid="mobile-drawer-trigger"]');
+const MOBILE_DRAWER_TEST_ID = "mobile-drawer-content";
+const MOBILE_DRAWER_TRIGGER_SELECTOR = '[data-testid="mobile-drawer-trigger"]';
+const OPEN_OVERLAY_SELECTOR = '[role="menu"], [role="dialog"], [role="alertdialog"]';
+
+function isClosedOrHiddenOverlay(el: HTMLElement): boolean {
+  return Boolean(el.hidden) || el.hasAttribute("data-closed") || el.getAttribute("aria-hidden") === "true";
+}
+
+function hasOpenOverlayOutsideDrawer(doc: Document, drawerPopup: HTMLElement | null): boolean {
+  for (const el of doc.querySelectorAll<HTMLElement>(OPEN_OVERLAY_SELECTOR)) {
+    const insideDrawer = drawerPopup !== null && (el === drawerPopup || drawerPopup.contains(el));
+    if (!insideDrawer && !isClosedOrHiddenOverlay(el)) return true;
+  }
+  return false;
+}
+
+export function resolveMobileDrawerFinalFocus(
+  doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
+): HTMLElement | false {
+  if (doc === undefined) return false;
+  const trigger = doc.querySelector<HTMLElement>(MOBILE_DRAWER_TRIGGER_SELECTOR);
+  if (trigger === null) return false;
+
+  const drawerPopup = doc.querySelector<HTMLElement>(`[data-testid="${MOBILE_DRAWER_TEST_ID}"]`);
+  if (hasOpenOverlayOutsideDrawer(doc, drawerPopup)) return false;
+
+  const active = doc.activeElement;
+  const focusStillUnclaimed =
+    active === null ||
+    active === doc.body ||
+    active === doc.documentElement ||
+    (drawerPopup !== null && (active === drawerPopup || drawerPopup.contains(active)));
+
+  return focusStillUnclaimed ? trigger : false;
+}
+
+function resolveDrawerCloseFocus(): HTMLElement | false {
+  return resolveMobileDrawerFinalFocus();
 }
 
 export function BoardListDrawer(props: BoardListDrawerProps): ReactElement {
@@ -27,8 +62,8 @@ export function BoardListDrawer(props: BoardListDrawerProps): ReactElement {
       open={props.open}
       onOpenChange={props.onOpenChange}
       ariaLabel={t(props.locale, "board.mobile_drawer_dialog_aria")}
-      finalFocus={findMobileDrawerTrigger}
-      testId="mobile-drawer-content"
+      finalFocus={resolveDrawerCloseFocus}
+      testId={MOBILE_DRAWER_TEST_ID}
     >
       <SidebarHeader
         locale={props.locale}
