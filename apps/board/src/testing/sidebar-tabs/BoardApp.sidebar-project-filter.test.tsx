@@ -98,7 +98,7 @@ it("#554 第 8 条：选中的 remote_repo 从快照里消失后，工单页回�
     />,
   );
   boardStream.push(makeSnapshot(1, true));
-  const list = await screen.findByTestId("project-list");
+  const list = await screen.findByTestId("sidebar-project-list");
   await user.click(await within(list).findByTestId(`agent-open-${OPEN_AGENT}`));
   const sidebar = await waitFor(() => {
     const found = document.querySelector<HTMLElement>("aside.board-sidebar");

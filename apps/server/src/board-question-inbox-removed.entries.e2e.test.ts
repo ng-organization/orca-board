@@ -3,13 +3,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { withShellBoard, type ShellLocale, type ShellTerminal, type Viewport } from "./board-shell-test-fixture.ts";
 
-// #432 验收标准 1（没有入口）、2（页面打不开）。
-// 看板上两个 AI：waiting-alpha 在等批准（没装钩子，后台给它列一道回终端答的题，所以「有题在等」），working-beta 在干活。
-// 先打开 waiting-alpha 的对话、等它的题出现（确认看板已拿到题目列表，入口若还在此时一定画出来了），再回 AI 列表。
-// 入口按两种办法找，只要页面上还有一样就算没删干净：
-// - 开工前的 data-testid：顶栏 / 左栏头的待回答按钮和它的数、列表上方的待答条和它的按钮、对话页锁定提示里的「去答」按钮；
-// - 开工前词典里这几个入口和集中答页的文字（questions.nav_button、nav_button_aria、nav_count、go_answer_button、
-//   banner_pending_summary、view_title 的中英文），查页面上看得到的字和悬停 / 读屏文字，防只改名不删。
+// #432 验收标准 1（没有入口）、2（页面打不开），适配 #641 U4 新外壳（列表顶头 + 列表底入口 + 手机抽屉）。
 const TERMINALS: readonly ShellTerminal[] = [
   { address: "t1", name: "waiting-alpha", project: "alpha-repo", status: "blocked" },
   { address: "t2", name: "working-beta", project: "alpha-repo", status: "working" },
@@ -22,12 +16,10 @@ const ENTRY_TEST_IDS: readonly string[] = [
   "nav-questions-button", "nav-questions-count", "pending-questions-bar", "pending-questions-bar-button",
   "composer-go-questions-button", "question-inbox-view",
 ];
-/** 开工前词典文字：集中答 / 打开问题集中答 / 去集中答 / 问题集中答 / 当前有 N 个问题等你处理，及英文对应。 */
 const ENTRY_WORDING: readonly RegExp[] = [
   /集中答/u, /当前有 \d+ 个问题等你处理/u,
   /Open pending questions/u, /Answer in queue/u, /\d+ questions? waiting for your answer/u, /Pending Questions/u,
 ];
-/** 按钮名（看得到的字或读屏名）：顶栏按钮「集中答」/「Questions」（可带数），或只剩一个数「N 个问题」/「N questions」。 */
 const ENTRY_BUTTON_NAMES: readonly RegExp[] = [/^(?:集中答|Questions)(?:\s|$)/u, /^\d+\s*(?:个问题|questions?)$/u];
 
 const PageScanSchema = z.object({ testIds: z.array(z.string()), text: z.string(), buttonNames: z.array(z.string()) });
@@ -63,7 +55,6 @@ async function entriesOnPage(page: Page, where: string): Promise<string[]> {
   ];
 }
 
-// Sets a page flag the moment the question inbox page is ever put on screen.
 async function watchForInboxPage(page: Page): Promise<void> {
   await page.evaluate(`(() => {
     const mark = () => { if (document.querySelector('[data-testid="question-inbox-view"]') !== null) globalThis.__orcaInboxShown432 = true; };
@@ -76,32 +67,40 @@ async function inboxPageWasShown(page: Page): Promise<boolean> {
   return z.boolean().parse(await page.evaluate("globalThis.__orcaInboxShown432 === true"));
 }
 
+function waitingAgentEntry(page: Page): Locator {
+  return page
+    .locator(`[data-testid="agent-open-${WAITING_AGENT_ID}"], aside.board-sidebar [data-terminal-id="${WAITING_AGENT_ID}"]`)
+    .filter({ visible: true })
+    .first();
+}
+
 async function openWaitingConversation(page: Page): Promise<Locator> {
-  await page.getByTestId(`agent-open-${WAITING_AGENT_ID}`).filter({ visible: true }).first().click();
+  await waitingAgentEntry(page).click();
   const view = page.getByTestId("conversation-view");
   await view.locator('[data-testid^="question-card-"]').first().waitFor({ state: "visible", timeout: 8_000 });
   await view.getByTestId("composer-lock-banner").waitFor({ state: "visible", timeout: 8_000 });
   return view;
 }
 
-async function backToList(page: Page): Promise<void> {
-  await page.getByTestId("detail-back-button").filter({ visible: true }).first().click();
-  await page.getByTestId("project-list").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+async function ensureListShown(page: Page): Promise<void> {
+  const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
+  if (await trigger.isVisible()) {
+    await trigger.click();
+    await page.locator('[role="dialog"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  }
 }
 
-/** Returns to the agent list if clicking header buttons navigated into another view (e.g. Devices). */
 async function returnToAgentListIfNeeded(page: Page): Promise<void> {
-  const waitingAgent = page.getByTestId(`agent-open-${WAITING_AGENT_ID}`).filter({ visible: true }).first();
-  if (await waitingAgent.isVisible()) return;
-  const backButton = page
-    .locator('[data-testid="devices-back-button"], [data-testid="detail-back-button"]')
-    .filter({ visible: true })
-    .first();
-  if (await backButton.isVisible()) await backButton.click();
-  await waitingAgent.waitFor({ state: "visible", timeout: 8_000 });
+  const devicesBack = page.getByTestId("devices-back-button").filter({ visible: true }).first();
+  if (await devicesBack.isVisible()) await devicesBack.click();
+  const dialog = page.locator('[role="dialog"]').filter({ visible: true }).first();
+  if (await dialog.isVisible()) await page.keyboard.press("Escape");
+  if (!(await waitingAgentEntry(page).isVisible())) {
+    await ensureListShown(page);
+  }
+  await waitingAgentEntry(page).waitFor({ state: "visible", timeout: 8_000 });
 }
 
-/** Clicks, one by one, every shown and enabled button inside `area` except the language switch. */
 async function clickEveryButton(area: Locator): Promise<void> {
   const total = await area.locator("button").count();
   for (let index = 0; index < total; index += 1) {
@@ -111,9 +110,12 @@ async function clickEveryButton(area: Locator): Promise<void> {
   }
 }
 
-/** The header the language switch sits in (the left column's head on wide screens, the top bar on phones). */
-function boardHeader(page: Page): Locator {
-  return page.getByTestId("locale-toggle").filter({ visible: true }).first().locator("xpath=ancestor::header[1]");
+async function clickShellHeaderAndBottomEntries(page: Page): Promise<void> {
+  await ensureListShown(page);
+  const header = page.getByTestId("sidebar-header").filter({ visible: true }).first();
+  const bottom = page.getByTestId("sidebar-bottom-entries").filter({ visible: true }).first();
+  if (await header.isVisible()) await clickEveryButton(header);
+  if (await bottom.isVisible()) await clickEveryButton(bottom);
 }
 
 const CRITERION_1_CASES = [
@@ -124,13 +126,13 @@ const CRITERION_1_CASES = [
 ] as const satisfies ReadonlyArray<{ size: string; viewport: Viewport; locale: ShellLocale }>;
 
 it.each(CRITERION_1_CASES)(
-  "#432 验收标准 1（没有入口）：$size $locale，有题在等时，顶栏 / 左栏头没有待回答按钮、列表上方没有待答条、对话页锁定提示里没有「去答」按钮",
+  "#432 验收标准 1（没有入口）：$size $locale，有题在等时，列表头尾没有待回答按钮、列表上方没有待答条、对话页锁定提示里没有「去答」按钮",
   async ({ size, viewport, locale }) => {
     await withShellBoard(TERMINALS, async ({ openBoard }) => {
       const page = await openBoard({ viewport, locale });
       await openWaitingConversation(page);
       const findings = await entriesOnPage(page, `${size} ${locale} 等你的 AI 的对话页`);
-      await backToList(page);
+      await ensureListShown(page);
       findings.push(...(await entriesOnPage(page, `${size} ${locale} AI 列表页`)));
       expect(findings, "页面上还有集中答的入口").toEqual([]);
     });
@@ -138,19 +140,19 @@ it.each(CRITERION_1_CASES)(
 );
 
 it.each([{ size: "宽屏 1280×800", viewport: WIDE }, { size: "手机 390×844", viewport: PHONE }])(
-  "#432 验收标准 2（页面打不开）：$size，有题在等时，点顶栏 / 左栏头的每个按钮、等你的 AI 的对话和锁定提示里的每个按钮，集中答页一次都不出现",
+  "#432 验收标准 2（页面打不开）：$size，有题在等时，点列表头尾的每个按钮、等你的 AI 的对话和锁定提示里的每个按钮，集中答页一次都不出现",
   async ({ viewport }) => {
     await withShellBoard(TERMINALS, async ({ openBoard }) => {
       const page = await openBoard({ viewport, locale: "zh-CN" });
       await watchForInboxPage(page);
-      await clickEveryButton(boardHeader(page));
-      expect(await inboxPageWasShown(page), "在 AI 列表页点顶栏 / 左栏头的按钮后，集中答页（question-inbox-view）出现过").toBe(false);
+      await clickShellHeaderAndBottomEntries(page);
+      expect(await inboxPageWasShown(page), "在 AI 列表页点外壳入口按钮后，集中答页（question-inbox-view）出现过").toBe(false);
       await returnToAgentListIfNeeded(page);
       await openWaitingConversation(page);
       await clickEveryButton(page.getByTestId("composer-lock-banner"));
       expect(await inboxPageWasShown(page), "在等你的 AI 的对话里点锁定提示的按钮后，集中答页出现过").toBe(false);
-      await clickEveryButton(boardHeader(page));
-      expect(await inboxPageWasShown(page), "在对话页点顶栏 / 左栏头的按钮后，集中答页出现过").toBe(false);
+      await clickShellHeaderAndBottomEntries(page);
+      expect(await inboxPageWasShown(page), "在对话页点外壳入口按钮后，集中答页出现过").toBe(false);
       expect(await page.getByTestId("question-inbox-view").count(), "页面上有集中答页").toBe(0);
     });
   },

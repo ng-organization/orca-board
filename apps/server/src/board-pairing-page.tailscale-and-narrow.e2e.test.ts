@@ -87,8 +87,8 @@ it("第 8 条：假 tailscale 报 m1.tailnet.example.，浏览器经该域名解
         await shortTarget.page.getByRole("button", { name: SUBMIT_BUTTON_NAME }).click();
 
         await waitForSignedIn(shortTarget.page);
-        await shortTarget.page.getByTestId("project-list").getByText("claude-live").waitFor({ state: "visible" });
-        await shortTarget.page.getByTestId("project-list").getByText("agy-wait").waitFor({ state: "visible" });
+        await shortTarget.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
+        await shortTarget.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("agy-wait").waitFor({ state: "visible" });
         expect(new URL(shortTarget.page.url()).hostname, "在 m1.tailnet.example 域名下完成配对").toBe("m1.tailnet.example");
         expect(
           z.boolean().parse(await shortTarget.page.evaluate("navigator.serviceWorker?.controller !== null")),
@@ -103,7 +103,7 @@ it("第 8 条：假 tailscale 报 m1.tailnet.example.，浏览器经该域名解
       try {
         await hashTarget.page.goto(`${env.origin}/#code=${encodeURIComponent(code)}`);
         await waitForSignedIn(hashTarget.page);
-        await hashTarget.page.getByTestId("project-list").getByText("claude-live").waitFor({ state: "visible" });
+        await hashTarget.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
         expect(new URL(hashTarget.page.url()).hostname, "桌面经 m1.tailnet.example 自动配对").toBe("m1.tailnet.example");
         expect(new URL(hashTarget.page.url()).hash, "地址栏去掉了 #code=").toBe("");
       } finally {

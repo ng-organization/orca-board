@@ -2,15 +2,12 @@ import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import type { SseDropProxy } from "./board-seg5-sse-proxy.ts";
-import { firstInMainArea, LEFT_COLUMN_JS, readTokenColor, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
+import { LEFT_COLUMN_JS, readTokenColor, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 
 // #398 验收第 7 条：断线退灰。板子和后台之间的实时连接被真的切断（代理掐掉事件流、把重连挡住），
 // 左栏每个彩点、总览里每个状态、每个「N 个等你」角标的颜色都要等于取值表 --color-text-muted；
-// 放行重连后恢复断线前的颜色。分两段量：没选终端时（总览 + 角标，左栏在就连彩点一起），
-// 选一个 AI 后（左栏彩点 + 角标）。
-// - 彩点：左栏里的 [data-status-dot]；颜色 = 里面图形实际画出来的填充 / 描边色（没有图形就用它的文字色）。
-// - 总览里的状态：主区里文字正好是某个状态名的元素；颜色 = 文字色。
-// - 角标：页面上文字是「N 个等你」的元素；颜色 = 文字色。
+// 放行重连后恢复断线前的颜色。适配 #641 U4：窄屏 390×844 满屏列表量每个状态名与等人角标，
+// 宽屏 1280×800 常驻左栏量每个 AI 彩点与等人角标。
 const TERMINALS: readonly ShellTerminal[] = [
   { address: "t1", name: "alpha-waiting", project: "alpha-repo", status: "blocked" },
   { address: "t2", name: "alpha-working", project: "alpha-repo", status: "working" },
@@ -71,20 +68,24 @@ async function expectGreyWhileCutOff(page: Page, proxy: SseDropProxy, stage: str
 
 it("#398 验收 7 断线退灰：后台断线后左栏彩点、总览里的状态、等人的角标都等于 --color-text-muted，连上后恢复原色", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard, proxy }) => {
-    const page = await openBoard({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
-    const overview = await readPaint(page, true);
-    expect(overview.filter((e) => e.key.startsWith("status ")).length, "没选终端：总览里每个 AI 的状态都量到").toBe(TERMINALS.length);
-    expect(overview.filter((e) => e.key.startsWith("badge ")).length, "没选终端：量到等人的角标").toBeGreaterThan(0);
-    await expectGreyWhileCutOff(page, proxy, "没选终端", true);
+    const mobilePage = await openBoard({ viewport: { width: 390, height: 844 }, locale: "zh-CN" });
+    const overview = await readPaint(mobilePage, true);
+    expect(overview.filter((e) => e.key.startsWith("status ")).length, "手机满屏列表：总览里每个 AI 的状态都量到").toBe(TERMINALS.length);
+    expect(overview.filter((e) => e.key.startsWith("badge ")).length, "手机满屏列表：量到等人的角标").toBeGreaterThan(0);
+    await expectGreyWhileCutOff(mobilePage, proxy, "手机满屏列表", true);
+    await mobilePage.context().close();
 
-    await (await firstInMainArea(page, page.getByText("alpha-idle", { exact: true }))).click();
-    await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 5_000 });
-    const collapsedProjects = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
+    const desktopPage = await openBoard({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
+    const collapsedProjects = desktopPage.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
     while ((await collapsedProjects.count()) > 0) {
       await collapsedProjects.first().click();
     }
-    const sidebar = await readPaint(page, false);
-    expect(sidebar.filter((e) => e.key.startsWith("dot ")).length, "选了 AI：左栏每个 AI 的彩点都量到").toBe(TERMINALS.length);
-    await expectGreyWhileCutOff(page, proxy, "选了 AI", false);
+    await desktopPage.getByTestId("sidebar-project-list").getByText("alpha-idle", { exact: true }).first().click();
+    await desktopPage.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 5_000 });
+    const sidebar = await readPaint(desktopPage, false);
+    expect(sidebar.filter((e) => e.key.startsWith("dot ")).length, "电脑左栏：每个 AI 的彩点都量到").toBe(TERMINALS.length);
+    expect(sidebar.filter((e) => e.key.startsWith("badge ")).length, "电脑左栏：量到等人的角标").toBeGreaterThan(0);
+    await expectGreyWhileCutOff(desktopPage, proxy, "电脑左栏与详情", false);
+    await desktopPage.context().close();
   });
 });

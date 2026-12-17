@@ -17,7 +17,7 @@ const ROW = (id: string): string => `aside.board-sidebar [role="treeitem"][data-
 
 /** 点总览里的本机 AI 让左栏出现，再展开左栏里收起的项目行和普通终端。 */
 async function openSidebar(page: Page): Promise<void> {
-  await page.getByTestId("project-list").getByText(LOCAL_AI_NAME, { exact: true }).first().click();
+  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText(LOCAL_AI_NAME, { exact: true }).first().click();
   await page.locator("aside.board-sidebar").waitFor({ state: "visible", timeout: 8_000 });
   const collapsed = page.locator(
     'aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"], aside.board-sidebar [data-testid^="plain-terminals-toggle-"][aria-expanded="false"]',

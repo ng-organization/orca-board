@@ -224,8 +224,16 @@ function createFakeApiFetch(
   };
 }
 
+function setViewportWidth(width: number): void {
+  const api: unknown = Reflect.get(window, "happyDOM");
+  const setViewport: unknown = typeof api === "object" && api !== null ? Reflect.get(api, "setViewport") : undefined;
+  if (typeof setViewport !== "function") throw new Error("happy-dom viewport API missing");
+  Reflect.apply(setViewport, api, [{ width, height: 800 }]);
+}
+
 afterEach(() => {
   cleanup();
+  setViewportWidth(1024);
 });
 
 function assertSidebarRowStatus(rowTestId: string, dotKind: string, statusText: string): void {
@@ -242,6 +250,7 @@ async function expandSidebarProject(user: ReturnType<typeof userEvent.setup>, pr
 }
 
 it("exchanges hash one-time code, clears URL, renders grouped agents, marks read, and switches locale", async () => {
+  setViewportWidth(390);
   const user = userEvent.setup();
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   const stream = new ControllableStream();
@@ -280,6 +289,7 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
   expect(screen.getByText("待查看")).toBeTruthy();
 
   await user.click(within(overview).getByRole("button", { name: "打开 claude-reply 的对话" }));
+  setViewportWidth(1280);
   await waitFor(() => { assertSidebarRowStatus("agent-row-m1:t1", "seen", "完成"); });
 
   await user.click(screen.getByTestId("locale-toggle"));

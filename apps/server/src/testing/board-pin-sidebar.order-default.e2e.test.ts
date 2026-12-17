@@ -112,14 +112,14 @@ it("#564-3 默认点开（普通终端排第一）：钉住区第一个是普通
 it("#564-3 无钉住不默认点开：没有任何钉住时打开看板不自动选中任何对话", async () => {
   await withPinBoard({}, async ({ openDesktop }) => {
     const page = await openDesktop("zh-CN");
-    await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 6_000 });
+    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     await waitPinnedIds(page, "aside.board-sidebar", PIN_PATTERNS.pinnedSection, []);
     const detail = await readOpenDetail(page);
     expect(detail.kind, "无钉住时打开看板应保持未选中状态").toBe("none");
   });
 });
 
-it("#564-3 手机宽度返回后不被拉回：带钉住打开先默认点开第一个，点返回后即使再收到新钉住推送也不再拉回", async () => {
+it("#564-3 手机宽度切走后不被拉回：带钉住打开先默认点开第一个，经三条杠抽屉切走后即使再收到新钉住推送也不再拉回", async () => {
   await withPinBoard(
     {
       t3: { [PIN_LABEL_KEY]: "1700000001000" },
@@ -128,15 +128,23 @@ it("#564-3 手机宽度返回后不被拉回：带钉住打开先默认点开第
       const page = await openMobile("zh-CN");
       await waitOpenDetail(page, "agent", NAMES.betaAi);
 
-      await page.getByTestId("detail-back-button").click();
-      await page.locator(".board-narrow-home").waitFor({ state: "visible", timeout: 6_000 });
-      await waitPinnedIds(page, ".board-narrow-home", PIN_PATTERNS.pinnedSection, [IDS.betaAi]);
+      await page.getByTestId("mobile-drawer-trigger").click();
+      const drawer = page.getByTestId("mobile-drawer-content");
+      await drawer.waitFor({ state: "visible", timeout: 6_000 });
+      await waitPinnedIds(page, '[data-testid="mobile-drawer-content"]', PIN_PATTERNS.pinnedSection, [IDS.betaAi]);
+
+      await drawer.locator(`[data-testid^="project-section-"] [data-testid="agent-open-${IDS.alphaExtraAi}"]`).click();
+      await waitOpenDetail(page, "agent", NAMES.alphaExtraAi);
 
       core.setLabelsElsewhere("t1", { [PIN_LABEL_KEY]: "1700000000500" });
-      await waitPinnedIds(page, ".board-narrow-home", PIN_PATTERNS.pinnedSection, [IDS.alphaAi, IDS.betaAi]);
+      await page.getByTestId("mobile-drawer-trigger").click();
+      await drawer.waitFor({ state: "visible", timeout: 6_000 });
+      await waitPinnedIds(page, '[data-testid="mobile-drawer-content"]', PIN_PATTERNS.pinnedSection, [IDS.alphaAi, IDS.betaAi]);
+      await page.keyboard.press("Escape");
 
       const detail = await readOpenDetail(page);
-      expect(detail.kind, "手机宽度点返回后收到新钉住推送不应再被拉回详情页").toBe("none");
+      expect(detail.kind, "手机宽度切到其他对话后收到新钉住推送不应再被拉回").toBe("agent");
+      expect(detail.title ?? "", "当前打开的仍是手动选中的对话").toContain(NAMES.alphaExtraAi);
     },
   );
 });

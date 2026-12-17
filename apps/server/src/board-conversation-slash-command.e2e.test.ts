@@ -63,7 +63,7 @@ async function openConversation(browser: Browser, server: RunningServer, locale:
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale });
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-  await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
   await page.getByText(AGENT_NAME, { exact: true }).first().click();
   await page.getByTestId("conversation-view").getByText("LAST_448").waitFor({ state: "visible", timeout: 8_000 });
   return page;

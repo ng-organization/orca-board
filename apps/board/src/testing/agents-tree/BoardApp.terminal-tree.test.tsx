@@ -121,22 +121,27 @@ function setupTreeBoard(
   return { boardStream, screenStream };
 }
 
-afterEach(() => {
-  cleanup();
-});
+function setViewportWidth(width: number): void {
+  const api: unknown = Reflect.get(window, "happyDOM");
+  const setViewport: unknown = typeof api === "object" && api !== null ? Reflect.get(api, "setViewport") : undefined;
+  if (typeof setViewport !== "function") throw new Error("happy-dom viewport API missing");
+  Reflect.apply(setViewport, api, [{ width, height: 800 }]);
+}
+
+afterEach(() => { cleanup(); setViewportWidth(1024); });
 
 it("clicks nested AI row and hosting plain terminal row, sets aria-selected, and exposes labels to screen readers", async () => {
   const user = userEvent.setup();
   const { screenStream } = setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
   await waitFor(() => {
-    const overview = screen.getByTestId("project-list");
-    expect(within(overview).getByTestId(`plain-terminals-toggle-${PROJECT_ID}`)).toBeTruthy();
-    expect(within(overview).getByTestId("agent-row-m1:t1")).toBeTruthy();
+    const sidebar = screen.getByTestId("sidebar-project-list");
+    expect(within(sidebar).getByTestId(`plain-terminals-toggle-${PROJECT_ID}`)).toBeTruthy();
+    expect(within(sidebar).getByTestId("agent-row-m1:t1")).toBeTruthy();
   });
 
   await user.click(
-    within(screen.getByTestId("project-list")).getByRole("button", { name: "打开 child-claude 的对话（角色：工人）" }),
+    within(screen.getByTestId("sidebar-project-list")).getByRole("button", { name: "打开 child-claude 的对话（角色：工人）" }),
   );
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
@@ -217,10 +222,10 @@ it("keeps arrow, home, and end keyboard navigation working immediately after mou
   setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
 
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByTestId("conversation-view")).toBeTruthy();
   });
@@ -248,6 +253,7 @@ it("keeps arrow, home, and end keyboard navigation working immediately after mou
 });
 
 it("keeps a collapsed plain group expanded and keyboard usable after clicking its terminal from overview", async () => {
+  setViewportWidth(390);
   const user = userEvent.setup();
   const { screenStream } = setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
@@ -261,6 +267,7 @@ it("keeps a collapsed plain group expanded and keyboard usable after clicking it
   expect(within(overview).getByTestId("plain-terminal-row-m1:t10")).toBeTruthy();
 
   await user.click(within(overview).getByRole("button", { name: "查看终端 idle-shell 的画面" }));
+  setViewportWidth(1024);
   screenStream.push({ kind: "init", cols: 120, rows: 40 });
   screenStream.push({ kind: "output", data: encodeUtf8Base64("idle-shell prompt\r\n") });
   await waitFor(() => {
@@ -308,10 +315,10 @@ it("does not steal focus back to sidebar when a snapshot reorders rows while foc
     makeOrderSnapshot(1, "working"),
   );
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
 
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByTestId("board-workspace")).toBeTruthy();
     expect(screen.getByText("All done!")).toBeTruthy();

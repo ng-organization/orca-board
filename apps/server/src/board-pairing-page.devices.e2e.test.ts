@@ -40,7 +40,7 @@ it("第 1 条：模拟 iPhone 和 iPad Safari（非主屏幕）打开带 #code= 
         expect(mainText, `${profile.label}：显示加到主屏幕的引导`).toMatch(A2HS_GUIDE_ZH);
         expect(mainText, `${profile.label}：说明怎么点分享/添加到主屏幕`).toMatch(A2HS_ACTION_ZH);
         expect(
-          await target.page.getByTestId("project-list").isVisible(),
+          await target.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().isVisible(),
           `${profile.label}：不进看板`,
         ).toBe(false);
         expect(target.exchangeRequests(), `${profile.label}：没有调换码接口`).toEqual([]);
@@ -66,7 +66,7 @@ it("第 2 条：模拟从主屏幕打开的 iPhone（display-mode: standalone）
       await target.page.getByRole("button", { name: SUBMIT_BUTTON_NAME }).click();
 
       await waitForSignedIn(target.page);
-      await target.page.getByTestId("project-list").getByText("claude-live").waitFor({ state: "visible" });
+      await target.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
       expect(
         target.exchangeRequests().some((req) => req.body.includes('"short_code"')),
         "通过短码换凭证",
@@ -101,7 +101,7 @@ it("第 3 条：模拟安卓和电脑打开带 #code= 的地址直接进看板�
       try {
         await target.page.goto(`${env.origin}/#code=${encodeURIComponent(code)}`);
         await waitForSignedIn(target.page);
-        await target.page.getByTestId("project-list").getByText("claude-live").waitFor({ state: "visible" });
+        await target.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
         expect(new URL(target.page.url()).hash, `${profile.label}：地址栏里不再有 #code=`).toBe("");
         expect(target.page.url(), `${profile.label}：完整地址里不含 #code=`).not.toContain("#code=");
       } finally {

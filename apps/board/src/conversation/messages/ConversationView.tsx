@@ -241,7 +241,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
       <ConversationHeaderBar
         locale={locale} apiBundle={apiBundle} agent={agent}
         sessionSwitchBus={sessionSwitchBus} sessionsOpen={conv.sessionsOpen}
-        manualTerminalMode={manualTerminalMode} onBack={props.onBack}
+        manualTerminalMode={manualTerminalMode}
         onToggleSessions={conv.toggleSessions}
         onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }}
         onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}

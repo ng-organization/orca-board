@@ -181,4 +181,10 @@
 
   /* QR code sizing (#573) */
   --size-qr-code: 200px;
+
+  /* UI v2 Board Shell sizing (#641) */
+  --size-desktop-content-max: 760px;
+  --size-drawer-width: 320px;
+  --size-drawer-max-width: calc(100vw - 48px);
+  --size-icon-btn: 36px;
 }

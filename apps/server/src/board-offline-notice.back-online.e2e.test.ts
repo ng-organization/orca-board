@@ -14,7 +14,7 @@ const WIDE = { width: 1280, height: 800 } as const;
 it("#574 验收 2 后台回来后离线提示消失，断开期间新出现的 AI 显示出来", async () => {
   await withOfflineBoard(async ({ proxy, openBoard, addAiWhileAway }) => {
     const page = await openBoard({ viewport: WIDE, locale: "zh-CN" });
-    const newAi = page.getByTestId("project-list").getByText(NEW_AI_NAME, { exact: true });
+    const newAi = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText(NEW_AI_NAME, { exact: true });
     expect(await newAi.count(), "断开前列表里还没有新 AI").toBe(0);
 
     await goOffline(page, proxy, 3);

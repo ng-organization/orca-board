@@ -22,8 +22,9 @@ const ShellLookSchema = z.object({ heading: z.string(), background: z.string() }
 
 async function readShellLook(page: Page): Promise<z.infer<typeof ShellLookSchema>> {
   return ShellLookSchema.parse(await page.evaluate(`(() => {
-    const heading = [...document.querySelectorAll("h1")].find((el) => el.getBoundingClientRect().height > 0);
-    return { heading: heading?.textContent?.trim() ?? "", background: getComputedStyle(document.body).backgroundColor };
+    const header = [...document.querySelectorAll('[data-testid="sidebar-header"]')].find((el) => el.getBoundingClientRect().height > 0);
+    const titleEl = header?.firstElementChild ?? header;
+    return { heading: titleEl?.textContent?.trim() ?? "", background: getComputedStyle(document.body).backgroundColor };
   })()`));
 }
 
@@ -74,7 +75,7 @@ it("第 3 条：打开过 AI 列表和对话之后，Cache Storage 里没有任�
     const token = await env.signIn(target);
     await waitForServiceWorkerControl(target.page);
     await waitForSignedIn(target.page);
-    await target.page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
+    await target.page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
     await target.page.getByText("Ready for review").waitFor({ state: "visible", timeout: 8_000 });
     // 查的是「没有」：给 Service Worker 把手上的缓存写完留一点时间，免得赶在它写进去之前就查了。
     await target.page.waitForTimeout(1_000);

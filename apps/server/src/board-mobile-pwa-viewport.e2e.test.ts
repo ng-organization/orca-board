@@ -6,7 +6,7 @@ import { z } from "zod";
 import { readComposerGeometry, settleFrames } from "./board-composer-test-fixture.ts";
 import { NARROW, withConversationBoard } from "./board-conversation-style-test-fixture.ts";
 
-// #613 验收测试（第 1–7 条）：手机独立窗口视口、安全区单次让出、对话页头不压消息区、visualViewport 键盘响应、不锁缩放与桌面不回归。
+// #613 验收测试（第 1–7 条，适配 #641 U4 新外壳）：手机独立窗口视口、安全区单次让出、对话页头不压消息区、visualViewport 键盘响应、不锁缩放与桌面不回归。
 const MOBILE = NARROW;
 const DESKTOP = { width: 1280, height: 800 } as const;
 const SAFE_TOP_PX = 59;
@@ -35,16 +35,11 @@ const ORIGINAL_95_TOKENS: Readonly<Record<string, string>> = {
 };
 
 const SafeAreaProbeSchema = z.object({ topDefined: z.boolean(), bottomDefined: z.boolean(), topPx: z.number(), bottomPx: z.number() });
-const ShellViewportSchema = z.object({
-  innerHeight: z.number(), scrollHeight: z.number(), scrollWidth: z.number(), clientWidth: z.number(),
-  scrollY: z.number(), shellHeight: z.number(), shellBottom: z.number(),
-});
+const ShellViewportSchema = z.object({ innerHeight: z.number(), scrollHeight: z.number(), scrollWidth: z.number(), clientWidth: z.number(), scrollY: z.number(), shellHeight: z.number(), shellBottom: z.number() });
 const HeaderBoxSchema = z.object({ top: z.number(), bottom: z.number(), primaryTop: z.number() });
-const ComposerBottomSchema = z.object({
-  hintVisible: z.boolean(), lastBottom: z.number(), viewportHeight: z.number(), textareaTop: z.number(), textareaBottom: z.number(), sendBottom: z.number(),
-});
+const ComposerBottomSchema = z.object({ hintVisible: z.boolean(), lastBottom: z.number(), viewportHeight: z.number(), textareaTop: z.number(), textareaBottom: z.number(), sendBottom: z.number() });
 const OverlapMetricsSchema = z.object({
-  boardHeaderBottom: z.number(), headerTop: z.number(), headerBottom: z.number(), scrollTopEdge: z.number(),
+  hasGlobalBoardHeader: z.boolean(), headerTop: z.number(), headerBottom: z.number(), scrollTopEdge: z.number(),
   scrollHeight: z.number(), clientHeight: z.number(), scrollTop: z.number(), overflowY: z.string(), firstBlockTop: z.number(), headerMessageHits: z.number(),
 });
 const DesktopLayoutSchema = z.object({
@@ -107,12 +102,16 @@ async function readShellViewport(page: Page): Promise<z.infer<typeof ShellViewpo
   })()`));
 }
 
-async function readBoardHeaderBox(page: Page): Promise<z.infer<typeof HeaderBoxSchema>> {
+async function readTopHeaderBox(page: Page): Promise<z.infer<typeof HeaderBoxSchema>> {
   await settleFrames(page);
   return HeaderBoxSchema.parse(await page.evaluate(`(() => {
-    const headers = [...document.querySelectorAll(".board-header")].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; });
-    if (headers.length !== 1) throw new Error("expected 1 visible .board-header, got " + String(headers.length));
-    const h = headers[0], p = h.querySelector(".board-header-primary") ?? h.firstElementChild ?? h, r = h.getBoundingClientRect();
+    const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; };
+    const drawerHeader = [...document.querySelectorAll('[data-testid="mobile-drawer-content"] [data-testid="sidebar-header"]')].find(shown);
+    const convHeader = [...document.querySelectorAll('[data-testid="conversation-view"] header')].find(shown);
+    const listHeader = [...document.querySelectorAll('[data-testid="sidebar-header"]')].find(shown);
+    const h = drawerHeader ?? convHeader ?? listHeader ?? null;
+    if (h === null) throw new Error("expected a visible conversation header or sidebar-header");
+    const p = h.firstElementChild ?? h, r = h.getBoundingClientRect();
     return { top: r.top, bottom: r.bottom, primaryTop: p.getBoundingClientRect().top };
   })()`));
 }
@@ -137,14 +136,14 @@ async function readHeaderOverlap(page: Page, scrollToPx: number | null): Promise
   return OverlapMetricsSchema.parse(await page.evaluate(`(() => {
     const view = document.querySelector('[data-testid="conversation-view"]'), scroller = document.querySelector('[data-testid="conversation-scroll"]');
     const boardHeader = document.querySelector(".board-header"), header = view?.querySelector("header") ?? null, firstBlock = scroller?.querySelector("[data-block-id]") ?? null;
-    if (view === null || scroller === null || boardHeader === null || header === null || firstBlock === null) throw new Error("missing conversation geometry nodes");
+    if (view === null || scroller === null || header === null || firstBlock === null) throw new Error("missing conversation geometry nodes");
     const hr = header.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
     const xs = [hr.left + hr.width * 0.2, hr.left + hr.width * 0.5, hr.left + hr.width * 0.8];
     const ys = [hr.top + hr.height * 0.5, Math.max(hr.top + 1, hr.bottom - 2)];
     let headerMessageHits = 0;
     for (const y of ys) for (const x of xs) if (document.elementsFromPoint(x, y).some((n) => n.closest('[data-testid="conversation-blocks"]') !== null)) headerMessageHits += 1;
     return {
-      boardHeaderBottom: boardHeader.getBoundingClientRect().bottom, headerTop: hr.top, headerBottom: hr.bottom, scrollTopEdge: sr.top,
+      hasGlobalBoardHeader: boardHeader !== null, headerTop: hr.top, headerBottom: hr.bottom, scrollTopEdge: sr.top,
       scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight, scrollTop: scroller.scrollTop, overflowY: getComputedStyle(scroller).overflowY,
       firstBlockTop: firstBlock.getBoundingClientRect().top, headerMessageHits,
     };
@@ -184,18 +183,18 @@ it("#613 验收第 1 条（安全区取值表与可注入）：tokens.css 保留
     expect.soft(beforeProbe.topPx, "默认 --space-safe-top 解析为 0px").toBe(0);
     expect.soft(beforeProbe.bottomPx, "默认 --space-safe-bottom 解析为 0px").toBe(0);
 
-    const beforeHeader = await readBoardHeaderBox(page);
+    const beforeHeader = await readTopHeaderBox(page);
     const beforeBottom = await readComposerBottom(page);
     await setSafeAreaInsets(page, SAFE_TOP_PX, SAFE_BOTTOM_PX);
     const afterProbe = await readSafeAreaProbe(page);
-    const afterHeader = await readBoardHeaderBox(page);
+    const afterHeader = await readTopHeaderBox(page);
     const afterBottom = await readComposerBottom(page);
 
     expect.soft(afterProbe.topPx, "覆盖后 --space-safe-top 解析为 59px").toBe(SAFE_TOP_PX);
     expect.soft(afterProbe.bottomPx, "覆盖后 --space-safe-bottom 解析为 34px").toBe(SAFE_BOTTOM_PX);
     const topShift = afterHeader.top - beforeHeader.top;
     const bottomShift = (afterBottom.viewportHeight - afterBottom.lastBottom) - (beforeBottom.viewportHeight - beforeBottom.lastBottom);
-    expect.soft(topShift, `注入 --space-safe-top 后 .board-header 下移（当前 ${topShift.toFixed(1)}px）`).toBeGreaterThanOrEqual(45);
+    expect.soft(topShift, `注入 --space-safe-top 后对话页头下移（当前 ${topShift.toFixed(1)}px）`).toBeGreaterThanOrEqual(45);
     expect.soft(topShift, `注入 --space-safe-top 不应重复叠加（当前 ${topShift.toFixed(1)}px）`).toBeLessThanOrEqual(68);
     expect.soft(bottomShift, `注入 --space-safe-bottom 后底部留出安全区（当前 ${bottomShift.toFixed(1)}px）`).toBeGreaterThanOrEqual(22);
     expect(bottomShift, `注入 --space-safe-bottom 不应重复叠加（当前 ${bottomShift.toFixed(1)}px）`).toBeLessThanOrEqual(42);
@@ -215,20 +214,21 @@ it("#613 验收第 2 条（整页不比屏幕高、文档不可被推动）：39
   });
 });
 
-it("#613 验收第 3 条（顶部安全区只让一次）：390×844 且 --space-safe-top 为 59px 时对话页与列表首页 .board-header 顶边均在 [59px, 79px]", async () => {
+it("#613 验收第 3 条（顶部安全区只让一次）：390×844 且 --space-safe-top 为 59px 时对话页头与三条杠抽屉列表头顶边均在 [59px, 79px]", async () => {
   await withConversationBoard({ size: MOBILE }, async ({ page }) => {
     await setSafeAreaInsets(page, SAFE_TOP_PX, SAFE_BOTTOM_PX);
-    const detailHeader = await readBoardHeaderBox(page);
-    expect.soft(detailHeader.top, `对话页 .board-header 顶边（${detailHeader.top.toFixed(1)}px）≥ 59px`).toBeGreaterThanOrEqual(SAFE_TOP_PX - 0.5);
-    expect.soft(detailHeader.top, `对话页 .board-header 顶边（${detailHeader.top.toFixed(1)}px）≤ 79px`).toBeLessThanOrEqual(SAFE_TOP_PX + 20 + 0.5);
-    expect.soft(detailHeader.primaryTop - detailHeader.top, "对话页 .board-header 内部不重复让出顶部安全区").toBeLessThan(40);
+    expect.soft(await page.locator(".board-header").count(), "无全局 .board-header").toBe(0);
+    const detailHeader = await readTopHeaderBox(page);
+    expect.soft(detailHeader.top, `对话页头顶边（${detailHeader.top.toFixed(1)}px）≥ 59px`).toBeGreaterThanOrEqual(SAFE_TOP_PX - 0.5);
+    expect.soft(detailHeader.top, `对话页头顶边（${detailHeader.top.toFixed(1)}px）≤ 79px`).toBeLessThanOrEqual(SAFE_TOP_PX + 20 + 0.5);
+    expect.soft(detailHeader.primaryTop - detailHeader.top, "对话页头内部不重复让出顶部安全区").toBeLessThan(40);
 
-    await page.getByTestId("detail-back-button").click();
-    await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 5_000 });
-    const listHeader = await readBoardHeaderBox(page);
-    expect.soft(listHeader.top, `列表首页 .board-header 顶边（${listHeader.top.toFixed(1)}px）≥ 59px`).toBeGreaterThanOrEqual(SAFE_TOP_PX - 0.5);
-    expect.soft(listHeader.top, `列表首页 .board-header 顶边（${listHeader.top.toFixed(1)}px）≤ 79px`).toBeLessThanOrEqual(SAFE_TOP_PX + 20 + 0.5);
-    expect(listHeader.primaryTop - listHeader.top, "列表首页 .board-header 内部不重复让出顶部安全区").toBeLessThan(40);
+    await page.getByTestId("mobile-drawer-trigger").click();
+    await page.getByTestId("mobile-drawer-content").waitFor({ state: "visible", timeout: 5_000 });
+    const drawerHeader = await readTopHeaderBox(page);
+    expect.soft(drawerHeader.top, `抽屉列表头顶边（${drawerHeader.top.toFixed(1)}px）≥ 59px`).toBeGreaterThanOrEqual(SAFE_TOP_PX - 0.5);
+    expect.soft(drawerHeader.top, `抽屉列表头顶边（${drawerHeader.top.toFixed(1)}px）≤ 79px`).toBeLessThanOrEqual(SAFE_TOP_PX + 20 + 0.5);
+    expect(drawerHeader.primaryTop - drawerHeader.top, "抽屉列表头内部不重复让出顶部安全区").toBeLessThan(40);
   });
 });
 
@@ -254,8 +254,8 @@ it("#613 验收第 5 条（对话页头不压住消息区）：390×844 含多�
     const atTop = await readHeaderOverlap(page, 0);
     expect.soft(atTop.scrollHeight, "消息区含多条可滚动消息").toBeGreaterThan(atTop.clientHeight + 50);
     expect.soft(["auto", "scroll", "hidden", "clip"], `滚动区裁剪溢出（overflowY=${atTop.overflowY}）`).toContain(atTop.overflowY);
-    expect.soft(atTop.boardHeaderBottom, "看板页头不压住对话页头").toBeLessThanOrEqual(atTop.headerTop + 1);
-    expect.soft(atTop.headerBottom, `顶部状态对话页头底边 ≤ 消息滚动区顶边`).toBeLessThanOrEqual(atTop.scrollTopEdge + 1);
+    expect.soft(atTop.hasGlobalBoardHeader, "无全局 .board-header 压住对话页头").toBe(false);
+    expect.soft(atTop.headerBottom, "顶部状态对话页头底边 ≤ 消息滚动区顶边").toBeLessThanOrEqual(atTop.scrollTopEdge + 1);
     expect.soft(atTop.firstBlockTop, "顶部状态首条消息顶边在对话页头下方").toBeGreaterThanOrEqual(atTop.headerBottom - 1);
     expect.soft(atTop.headerMessageHits, "顶部状态消息内容未透入对话页头区域").toBe(0);
 
@@ -289,7 +289,7 @@ it("#613 验收第 6 条（键盘弹起与收起 visualViewport）：390×844 �
     const closedShell = await readShellViewport(page);
     const closedComposer = await readComposerBottom(page);
     const closedGap = closedComposer.viewportHeight - closedComposer.lastBottom;
-    expect.soft(Math.abs(closedShell.shellHeight - MOBILE.height), `键盘收起后外壳高度恢复至 844px`).toBeLessThanOrEqual(2);
+    expect.soft(Math.abs(closedShell.shellHeight - MOBILE.height), "键盘收起后外壳高度恢复至 844px").toBeLessThanOrEqual(2);
     expect.soft(closedShell.scrollHeight, "键盘收起后整页不高于视口").toBeLessThanOrEqual(MOBILE.height + 1);
     expect.soft(closedShell.scrollY, "键盘收起后文档滚动位置回到顶部").toBeLessThanOrEqual(1);
     expect.soft(closedGap, `键盘收起后底部留白（${closedGap.toFixed(1)}px）≥ 34px`).toBeGreaterThanOrEqual(SAFE_BOTTOM_PX - 0.5);

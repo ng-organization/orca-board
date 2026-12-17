@@ -59,7 +59,7 @@ async function runWithBoard(
   const page = await context.newPage();
   try {
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
-    await page.getByTestId("project-list").getByTestId("agent-open-m1:t1").click();
+    await page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
     await page.getByText("History message #55").waitFor({ state: "visible" });
     await fn(page);
   } finally {

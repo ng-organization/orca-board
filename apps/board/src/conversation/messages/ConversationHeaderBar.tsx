@@ -1,12 +1,14 @@
 import type { AgentSummary } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
+import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import {
   formatAgentDisplayName,
   formatAgentStatusLabel,
   formatProviderLabel,
 } from "../../agents/state/labels.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { AgentStatusBadge, TerminalLabelTags } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { InterruptControl } from "../session/InterruptControl.tsx";
 
@@ -49,7 +51,6 @@ export interface ConversationHeaderBarProps {
   readonly sessionSwitchBus: EventTarget;
   readonly sessionsOpen: boolean;
   readonly manualTerminalMode: boolean;
-  readonly onBack: () => void;
   readonly onToggleSessions: () => void;
   readonly onToggleTerminalMode: () => void;
   readonly onUnauthorized: () => void;
@@ -59,17 +60,15 @@ export interface ConversationHeaderBarProps {
 export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactElement {
   const { locale, agent } = props;
   return (
-    <header className="detail-header conversation-header">
+    <header className={mergeClassNames("detail-header", "conversation-header")}>
       <div className="detail-header-left">
-        <button type="button" className="detail-back-button" data-testid="detail-back-button" onClick={props.onBack}>
-          {t(locale, "board.back_to_list")}
-        </button>
+        <MobileDrawerTrigger locale={locale} />
         <ConversationTitleMeta locale={locale} agent={agent} />
       </div>
       <div className="detail-header-right">
         <button
           type="button"
-          className={`secondary-button${props.sessionsOpen ? " secondary-button--active" : ""}`}
+          className={mergeClassNames("secondary-button", props.sessionsOpen && "secondary-button--active")}
           data-testid="sessions-toggle-button"
           aria-expanded={props.sessionsOpen}
           onClick={props.onToggleSessions}

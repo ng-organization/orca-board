@@ -126,10 +126,10 @@ async function openLookPage(browser: Browser, server: RunningServer): Promise<{ 
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN", colorScheme: "dark" });
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-  await page.getByTestId("project-list").first().waitFor({ state: "visible", timeout: 8_000 });
-  await page.getByText(OPENER, { exact: true }).first().click();
   const sidebar = page.locator("aside.board-sidebar");
-  await sidebar.waitFor({ state: "visible", timeout: 8_000 });
+  await sidebar.getByTestId("sidebar-project-list").waitFor({ state: "visible", timeout: 8_000 });
+  await expandAllCollapsed(sidebar);
+  await sidebar.getByText(OPENER, { exact: true }).first().click();
   await expandAllCollapsed(sidebar);
   for (const name of ["helper-x", "verify-2", "loose-tty", "beta-ai"]) {
     await sidebar.getByText(name, { exact: true }).first().waitFor({ state: "visible", timeout: 8_000 });

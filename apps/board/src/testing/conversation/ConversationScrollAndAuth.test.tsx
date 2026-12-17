@@ -186,13 +186,13 @@ it("clears QueryClient memory cache and credentials when live terminal stream ge
     />,
   );
   boardStream.push(makeSeg3BoardSnapshot());
-  await waitFor(() => { expect(within(screen.getByTestId("project-list")).getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy(); });
+  await waitFor(() => { expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("plain-terminals-toggle-repo:1111111111111111")).toBeTruthy(); });
   queryClient.setQueryData(["cached-board-probe"], "cached-value");
   expect(queryClient.getQueryCache().getAll().length).toBeGreaterThan(0);
 
-  const overview = screen.getByTestId("project-list");
-  await user.click(within(overview).getByTestId("plain-terminals-toggle-repo:1111111111111111"));
-  await user.click(within(overview).getByRole("button", { name: "查看终端 dev-shell 的画面" }));
+  const sidebar = screen.getByTestId("sidebar-project-list");
+  await user.click(within(sidebar).getByTestId("plain-terminals-toggle-repo:1111111111111111"));
+  await user.click(within(sidebar).getByRole("button", { name: "查看终端 dev-shell 的画面" }));
   screenStream.push({ kind: "init", cols: 120, rows: 40 });
   screenStream.push({ kind: "output", data: encodeUtf8Base64("101 dev htop\r\n") });
   await waitFor(() => { expect(screen.getByTestId("terminal-live-screen").textContent).toContain("101 dev htop"); });

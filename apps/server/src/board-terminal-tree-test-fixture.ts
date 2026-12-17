@@ -146,7 +146,7 @@ export async function withTreeBoard(
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" })).newPage();
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
     await page.getByText(openByName, { exact: true }).first().click();
     const sidebar = page.locator("aside.board-sidebar");
     await sidebar.waitFor({ state: "visible", timeout: 8_000 });

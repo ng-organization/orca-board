@@ -108,8 +108,8 @@ async function openWorkingConversation(options: SetupOptions) {
     />,
   );
   boardStream.push(makeWorkingBoardSnapshot());
-  await waitFor(() => { expect(within(screen.getByTestId("project-list")).getByTestId(`agent-open-${AGENT_ID}`)).toBeTruthy(); });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId(`agent-open-${AGENT_ID}`));
+  await waitFor(() => { expect(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${AGENT_ID}`)).toBeTruthy(); });
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${AGENT_ID}`));
   await waitFor(() => {
     expect(screen.getByTestId("conversation-blocks")).toBeTruthy();
     expect(screen.getByTestId("composer-textarea")).toBeTruthy();

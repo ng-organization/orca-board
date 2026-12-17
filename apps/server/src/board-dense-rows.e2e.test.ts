@@ -176,9 +176,9 @@ it("#323 3 1280×800 打开看板：左栏里 AI 的行和普通终端的行保�
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" })).newPage();
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    await page.getByTestId("project-list").waitFor({ state: "visible" });
+    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
 
-    await page.getByTestId("project-list").getByRole("button", { name: "打开 claude-working 的对话" }).click();
+    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByRole("button", { name: "打开 claude-working 的对话" }).click();
     const withConversationOpen = await measureSidebar(page);
     await page.locator('aside.board-sidebar [data-testid^="plain-terminal-row-"] button').first().click();
     await page.getByTestId("terminal-live-screen").filter({ hasText: "DENSE_ROWS_SCREEN" }).waitFor({ state: "visible" });

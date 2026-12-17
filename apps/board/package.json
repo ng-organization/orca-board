@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@base-ui/react": "catalog:",
     "@orca-board/contract": "workspace:*",
     "@orca-board/i18n": "workspace:*",
     "@orpc/client": "catalog:",
@@ -18,10 +19,12 @@
     "@vitejs/plugin-react": "catalog:",
     "@xterm/addon-unicode11": "catalog:",
     "@xterm/headless": "catalog:",
+    "clsx": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-markdown": "catalog:",
     "remark-gfm": "catalog:",
+    "tailwind-merge": "catalog:",
     "tailwindcss": "catalog:",
     "uqr": "catalog:",
     "vite": "catalog:"

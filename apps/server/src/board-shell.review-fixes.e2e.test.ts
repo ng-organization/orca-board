@@ -14,7 +14,6 @@ import {
 import { HerdrCoreTap, type AgentLook } from "./board-live-terminal-tap-test-fixture.ts";
 import {
   boxOf,
-  firstInMainArea,
   readLeftColumnBox,
   withShellBoard,
   type Box,
@@ -54,7 +53,13 @@ it("#398 审查 1 叫停确认条：390/1024/1280 宽下点叫停后确认条完
     for (const viewport of viewports) {
       const label = `${String(viewport.width)}×${String(viewport.height)}`;
       const page = await openBoard({ viewport, locale: "zh-CN" });
-      await (await firstInMainArea(page, page.getByText(LONG_NAME, { exact: true }))).click();
+      await page
+        .locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]')
+        .filter({ visible: true })
+        .first()
+        .getByText(LONG_NAME, { exact: true })
+        .first()
+        .click();
       await page.getByTestId("stop-agent-button").waitFor({ state: "visible", timeout: 5_000 });
       await page.getByTestId("stop-agent-button").click();
       await page.getByTestId("stop-confirm-dialog").waitFor({ state: "visible", timeout: 3_000 });
@@ -87,7 +92,6 @@ function writeRelay(dir: string, port: number): string {
   writeFileSync(path, `#!/usr/bin/env node\n${body}\n`, { encoding: "utf8", mode: 0o755 });
   return path;
 }
-
 
 it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目列表变空，草稿字不丢失", async () => {
   const dir = mkdtempSync(join(tmpdir(), "orca-shell-remount-"));
@@ -126,9 +130,9 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-    await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+    await page.getByTestId("sidebar-project-list").waitFor({ state: "visible", timeout: 8_000 });
 
-    await (await firstInMainArea(page, page.getByText(solo.name, { exact: true }))).click();
+    await page.getByTestId("sidebar-project-list").getByText(solo.name, { exact: true }).first().click();
     const textarea = page.getByTestId("composer-textarea");
     await textarea.waitFor({ state: "visible", timeout: 5_000 });
     await textarea.fill("unsent draft text");
@@ -147,7 +151,7 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
   }
 });
 
-it("#398 审查 4 吸顶报错条：滚到底后全局报错条不盖住左栏和左栏顶部元素", async () => {
+it("#398 审查 4 吸顶报错条：滚到底后全局报错条不盖住左栏和左栏头尾入口", async () => {
   const manyIdle: readonly ShellTerminal[] = [...Array(32).keys()].map((i) => ({
     address: `t${String(i + 10)}`,
     name: `gamma-idle-${String(i).padStart(2, "0")}`,
@@ -162,12 +166,20 @@ it("#398 审查 4 吸顶报错条：滚到底后全局报错条不盖住左栏�
   await withShellBoard(terminals, async ({ openBoard }) => {
     const page = await openBoard({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
     await page.route(/\/agents\/[^/]+\/read$/u, (route) => route.abort());
-    await (await firstInMainArea(page, page.getByText("alpha-replied", { exact: true }))).click();
+    await page.getByTestId("sidebar-project-list").getByText("alpha-replied", { exact: true }).first().click();
     await page.getByTestId("error-banner").waitFor({ state: "visible", timeout: 5_000 });
-    await page.getByTestId("detail-back-button").click();
-    await page.getByTestId("conversation-view").waitFor({ state: "detached", timeout: 5_000 });
 
-    await page.evaluate("window.scrollTo(0, document.scrollingElement?.scrollHeight ?? 0)");
+    const collapsed = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
+    while ((await collapsed.count()) > 0) {
+      await collapsed.first().click();
+    }
+    await page.evaluate(`(() => {
+      for (const el of document.querySelectorAll("*")) {
+        if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el.scrollTop = el.scrollHeight;
+      }
+      window.scrollTo(0, document.scrollingElement?.scrollHeight ?? 0);
+    })()`);
+
     const bannerBox = await boxOf(page.getByTestId("error-banner"));
     const columnBox = await readLeftColumnBox(page);
     expect(columnBox, "左栏在").not.toBeNull();
@@ -175,25 +187,25 @@ it("#398 审查 4 吸顶报错条：滚到底后全局报错条不盖住左栏�
     expect(boxesOverlap(bannerBox, columnBox), "吸顶报错条不能与左栏重叠").toBe(false);
 
     for (const locator of [
-      page.getByText("orca-board 看板", { exact: true }).filter({ visible: true }),
-      page.getByTestId("connection-status").filter({ visible: true }),
+      page.getByTestId("sidebar-header").filter({ visible: true }),
+      page.getByTestId("devices-open-button").filter({ visible: true }),
       page.getByTestId("locale-toggle").filter({ visible: true }),
     ]) {
       const itemBox = await boxOf(locator);
-      expect(boxesOverlap(bannerBox, itemBox), "吸顶报错条不能盖住左栏顶部元素").toBe(false);
+      expect(boxesOverlap(bannerBox, itemBox), "吸顶报错条不能盖住左栏头尾元素").toBe(false);
     }
     await page.context().close();
   });
 });
 
-it("#398 审查 5 窄屏顶栏：320–360 宽中英文都不横向溢出且顶栏按钮全在视口内", async () => {
+it("#398 审查 5 窄屏列表头与底部入口：320–360 宽中英文都不横向溢出且入口按钮全在视口内", async () => {
   const terminals: readonly ShellTerminal[] = [
     { address: "t1", name: "alpha-working", project: "alpha-repo", status: "working" },
   ];
   const cases = [
-    { width: 320, height: 640, locale: "zh-CN" as const, title: "orca-board 看板" },
-    { width: 320, height: 640, locale: "en" as const, title: "orca-board" },
-    { width: 360, height: 640, locale: "zh-CN" as const, title: "orca-board 看板" },
+    { width: 320, height: 640, locale: "zh-CN" as const, title: "对话" },
+    { width: 320, height: 640, locale: "en" as const, title: "Conversations" },
+    { width: 360, height: 640, locale: "zh-CN" as const, title: "对话" },
   ] as const;
 
   await withShellBoard(terminals, async ({ openBoard }) => {
@@ -203,8 +215,8 @@ it("#398 审查 5 窄屏顶栏：320–360 宽中英文都不横向溢出且顶�
       const overflow = await readDocumentOverflow(page);
       expect(overflow.scrollWidth, `${String(c.width)}px ${c.locale}：页面不横向溢出`).toBeLessThanOrEqual(overflow.clientWidth);
       for (const locator of [
-        page.getByText(c.title, { exact: true }).filter({ visible: true }),
-        page.getByTestId("connection-status").filter({ visible: true }),
+        page.getByTestId("sidebar-header").getByText(c.title, { exact: true }),
+        page.getByTestId("devices-open-button").filter({ visible: true }),
         page.getByTestId("locale-toggle").filter({ visible: true }),
       ]) {
         const box = await boxOf(locator);

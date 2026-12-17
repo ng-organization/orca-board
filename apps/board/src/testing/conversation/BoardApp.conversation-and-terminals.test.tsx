@@ -80,10 +80,9 @@ it("keeps plain terminals collapsed by default and opens live read-only terminal
   const { screenStream } = setupBoard(fakeState);
 
   await waitFor(() => {
-    expect(screen.getByTestId("project-list")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-project-list")).toBeTruthy();
   });
 
-  const overview = screen.getByTestId("project-list");
   const sidebar = screen.getByTestId("sidebar-project-list");
   const sidebarProjectToggle = within(sidebar)
     .getByTestId("project-row-repo:1111111111111111")
@@ -91,16 +90,13 @@ it("keeps plain terminals collapsed by default and opens live read-only terminal
   if (sidebarProjectToggle instanceof HTMLElement && sidebarProjectToggle.getAttribute("aria-expanded") === "false") {
     await user.click(sidebarProjectToggle);
   }
-  const toggle = within(overview).getByTestId("plain-terminals-toggle-repo:1111111111111111");
   const sidebarToggle = within(sidebar).getByTestId("plain-terminals-toggle-repo:1111111111111111");
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(sidebarToggle.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByTestId("plain-terminal-row-m1:t9")).toBeNull();
 
-  await user.click(toggle);
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  await user.click(sidebarToggle);
   expect(sidebarToggle.getAttribute("aria-expanded")).toBe("true");
-  await user.click(within(overview).getByRole("button", { name: "查看终端 dev-shell 的画面" }));
+  await user.click(within(sidebar).getByRole("button", { name: "查看终端 dev-shell 的画面" }));
 
   screenStream.push({ kind: "init", cols: 120, rows: 40 });
   screenStream.push({
@@ -120,9 +116,9 @@ it("renders collapsed thinking/tools, shows line diff, loads truncated output, p
   setupBoard(fakeState);
 
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -169,9 +165,9 @@ it("uploads image, retries 503 send, updates delivery state to read, and enforce
   const { convStream } = setupBoard(fakeState);
 
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t1"));
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
   await waitFor(() => {
     expect(screen.getByText("All done!")).toBeTruthy();
   });
@@ -222,9 +218,9 @@ it("locks composer with guidance for waiting and unreported agents", async () =>
   setupBoard(fakeState);
 
   await waitFor(() => {
-    expect(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t2")).toBeTruthy();
+    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2")).toBeTruthy();
   });
-  await user.click(within(screen.getByTestId("project-list")).getByTestId("agent-open-m1:t2"));
+  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2"));
   await waitFor(() => {
     expect(screen.getByTestId("conversation-empty")).toBeTruthy();
   });

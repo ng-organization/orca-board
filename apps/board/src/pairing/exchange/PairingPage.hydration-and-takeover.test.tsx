@@ -275,6 +275,7 @@ it("blocks slow initial IndexedDB hydration from bypassing waitForServiceWorkerT
     await flushMicrotasks();
   });
   expect(screen.queryByTestId("board-workspace")).toBeNull();
+  expect(screen.queryByTestId("sidebar-project-list")).toBeNull();
   expect(screen.queryByTestId("project-list")).toBeNull();
 
   sw.claim();

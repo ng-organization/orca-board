@@ -221,13 +221,13 @@ describe("BoardApp devices navigation & self-revoke (#573)", () => {
   it("opens devices page, navigates back, and cleanly wipes credentials + memory on self-revoke", async () => {
     const harness = await mountDevicesAppHarness(false);
 
-    await screen.findByTestId("project-list");
+    await screen.findByTestId("sidebar-project-list");
     await harness.user.click(screen.getByRole("button", { name: /^设备$/u }));
     await screen.findByText("This MacBook");
 
     await harness.user.click(screen.getByRole("button", { name: /返回看板/u }));
     expect(screen.queryByTestId("devices-view")).toBeNull();
-    expect(screen.getByTestId("project-list")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-project-list")).toBeTruthy();
 
     await harness.user.click(screen.getByRole("button", { name: /^设备$/u }));
     const selfRow = await screen.findByTestId(`device-row-${SELF_ID}`);
@@ -250,7 +250,7 @@ describe("BoardApp devices navigation & self-revoke (#573)", () => {
 describe("BoardApp self-revoke SSE 401 race guards (#573)", () => {
   it("invokes credentialStore.clear only once when SSE 401 arrives before self-revoke DELETE 200", async () => {
     const harness = await mountDevicesAppHarness(true);
-    await screen.findByTestId("project-list");
+    await screen.findByTestId("sidebar-project-list");
     await harness.user.click(screen.getByRole("button", { name: /^设备$/u }));
     const selfRow = await screen.findByTestId(`device-row-${SELF_ID}`);
     await harness.user.click(within(selfRow).getByRole("button", { name: /撤/u }));
@@ -273,7 +273,7 @@ describe("BoardApp self-revoke SSE 401 race guards (#573)", () => {
     for (const lateStatus of LATE_DELETE_STATUSES) {
       cleanup();
       const harness = await mountDevicesAppHarness(true);
-      await screen.findByTestId("project-list");
+      await screen.findByTestId("sidebar-project-list");
       await harness.user.click(screen.getByRole("button", { name: /^设备$/u }));
       const selfRow = await screen.findByTestId(`device-row-${SELF_ID}`);
       await harness.user.click(within(selfRow).getByRole("button", { name: /撤/u }));
@@ -282,7 +282,7 @@ describe("BoardApp self-revoke SSE 401 race guards (#573)", () => {
       const shortCodeInput = await screen.findByRole("textbox", { name: /短码/u });
       expect(harness.getClearCount()).toBe(1);
       await harness.user.type(shortCodeInput, "W4HS-9K2M{Enter}");
-      await screen.findByTestId("project-list");
+      await screen.findByTestId("sidebar-project-list");
       expect(harness.credentialStore.read()).toBe(FRESH_PAIRED_TOKEN);
 
       await act(async () => {
@@ -292,7 +292,7 @@ describe("BoardApp self-revoke SSE 401 race guards (#573)", () => {
       });
       expect(harness.getClearCount()).toBe(1);
       expect(harness.credentialStore.read()).toBe(FRESH_PAIRED_TOKEN);
-      expect(screen.getByTestId("project-list")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-project-list")).toBeTruthy();
       expect(screen.queryByTestId("error-banner")).toBeNull();
     }
   });

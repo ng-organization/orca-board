@@ -130,7 +130,9 @@ async function openConversation(browser: Browser, server: RunningServer, options
   const page = await context.newPage();
   page.setDefaultTimeout(5_000);
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-  await page.getByTestId("project-list").getByTestId(`agent-open-${COMPOSER_TERMINAL_ID}`).click();
+  const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+  await list.waitFor({ state: "visible" });
+  await list.getByTestId(`agent-open-${COMPOSER_TERMINAL_ID}`).click();
   await page.getByText("COMPOSER_401_AI_LINE").waitFor({ state: "visible" });
   await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
   return page;
@@ -222,7 +224,8 @@ export type ComposerGeometry = z.infer<typeof ComposerGeometrySchema>;
 export async function readComposerGeometry(page: Page): Promise<ComposerGeometry> {
   await settleFrames(page);
   const raw: unknown = await page.evaluate(`(() => {${COMPOSER_BROWSER_HELPERS}
-    const main = byTestId("conversation-view");
+    const conv = byTestId("conversation-view");
+    const main = conv?.closest(".board-detail-stage") ?? conv;
     if (main === null) throw new Error("conversation-view missing");
     const [addImage, textarea, send] = composerControls();
     return { main: box(main), capsule: box(capsuleOf()), addImage: box(addImage), textarea: box(textarea), send: box(send) };

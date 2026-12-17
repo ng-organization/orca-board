@@ -31,7 +31,7 @@ function layout(root: string): readonly CoreTerminalSpec[] {
 
 /** 点总览里的 alpha-lead 让左栏出现，并展开左栏收起的项目行。 */
 async function openSidebar(page: Page): Promise<void> {
-  await page.getByTestId("project-list").getByText("alpha-lead", { exact: true }).first().click();
+  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("alpha-lead", { exact: true }).first().click();
   await page.locator("aside.board-sidebar").waitFor({ state: "visible", timeout: 8_000 });
   const collapsedProjects = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
   while ((await collapsedProjects.count()) > 0) {
@@ -106,13 +106,13 @@ it("#434 验收 7 升级（页面）：开着的看板经历升级重启、补�
 
       const dbFile = first.config.paths.dbFile;
       await stop(first);
-      await page.locator(".connection-pill:not(.connection-pill--connected)").waitFor({ state: "visible", timeout: 5_000 });
+      await page.getByTestId("offline-notice").waitFor({ state: "visible", timeout: 5_000 });
       const old = oldFolderProject("m1", scratch, "scratch-x");
       rewriteToOldFormat(dbFile, ["m1:t2"], old);
       appendOldFormatUpsert(dbFile, "m1:t2", old);
 
       await boot(port);
-      await page.locator(".connection-pill--connected").waitFor({ state: "visible", timeout: 8_000 });
+      await page.getByTestId("offline-notice").waitFor({ state: "hidden", timeout: 8_000 });
       await expectOtherHeader(page, ZH_OTHER);
       expect(pageErrors, "页面没有未捕获的报错").toEqual([]);
       expect(await page.getByTestId("error-banner").count(), "页面没有全局报错条").toBe(0);

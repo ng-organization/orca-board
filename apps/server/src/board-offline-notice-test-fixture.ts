@@ -133,7 +133,7 @@ async function openBoardWindow(browser: Browser, server: RunningServer, proxy: O
   await page.clock.install();
   const login = new URL(await freshLoginUrl(server));
   await page.goto(`${proxy.baseUrl}/${login.hash}`);
-  await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
   await page.mouse.move(viewport.width - 1, viewport.height - 1);
   return page;
 }
@@ -170,7 +170,8 @@ export async function withOfflineBoard(run: (env: OfflineBoardEnv) => Promise<vo
 
 /** Clicks the AI's row in the list and waits for its conversation and the composer. */
 export async function openAi(page: Page, terminalId: string): Promise<void> {
-  await page.getByTestId("project-list").getByTestId(`agent-open-${terminalId}`).click();
+  const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+  await list.getByTestId(`agent-open-${terminalId}`).click();
   await page.getByTestId("conversation-view").getByText(AI_LINE).waitFor({ state: "visible" });
   await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
 }

@@ -100,7 +100,7 @@ export async function openBoardWithConversation(locale: Locale, options: OpenBoa
     />,
   );
   boardStream.push(options.snapshot ?? makeSnapshot());
-  const list = await screen.findByTestId("project-list");
+  const list = await screen.findByTestId("sidebar-project-list");
   await user.click(await within(list).findByTestId(`agent-open-${OPEN_AGENT}`));
   const sidebar = await waitFor(() => {
     const found = document.querySelector<HTMLElement>("aside.board-sidebar");

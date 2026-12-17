@@ -180,7 +180,7 @@ export interface RowStylesOptions {
 }
 
 async function openOverview(browser: Browser, server: RunningServer, locale: BoardLocale, options: RowStylesOptions): Promise<RowStylesBoard> {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
+  const context = await browser.newContext({ viewport: { width: 960, height: 800 }, locale });
   const page = await context.newPage();
   if (options.blockMarkRead === true) {
     await page.route(MARK_READ_URL, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
@@ -190,13 +190,19 @@ async function openOverview(browser: Browser, server: RunningServer, locale: Boa
   await page.getByText("remote-ai", { exact: true }).first().waitFor({ state: "visible", timeout: 8_000 });
   await expandAllCollapsed(page.locator("body"));
   await page.getByText("offline-shell", { exact: true }).first().waitFor({ state: "visible", timeout: 8_000 });
-  const parkMouse = (): Promise<void> => page.mouse.move(PARKED_MOUSE.x, PARKED_MOUSE.y);
+  const parkMouse = async (): Promise<void> => {
+    const vp = page.viewportSize();
+    await page.mouse.move((vp?.width ?? PARKED_MOUSE.x + 1) - 1, PARKED_MOUSE.y);
+  };
   await parkMouse();
   const open = async (name: string): Promise<void> => {
+    if ((page.viewportSize()?.width ?? 0) < 1280) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+    }
     const sidebar = page.locator("aside.board-sidebar");
-    const inSidebar = sidebar.getByText(name, { exact: true });
-    await ((await inSidebar.count()) > 0 ? inSidebar.first() : page.getByText(name, { exact: true }).first()).click();
     await sidebar.waitFor({ state: "visible", timeout: 8_000 });
+    await expandAllCollapsed(sidebar);
+    await sidebar.getByText(name, { exact: true }).first().click();
     await expandAllCollapsed(sidebar);
     await sidebar.getByText("root-shell", { exact: true }).first().waitFor({ state: "visible", timeout: 8_000 });
     await parkMouse();

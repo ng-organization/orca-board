@@ -173,52 +173,48 @@ function attachNetworkTimingListeners(page: Page, timer: StepTimer): void {
   });
 }
 
-async function verifyBoardInteractions(
-  page: Page,
-  baseUrl: string,
-  code: string,
-  pidFile: string,
-  timer: StepTimer,
-): Promise<void> {
+async function expandSidebarProjects(page: Page): Promise<void> {
+  const collapsed = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
+  while ((await collapsed.count()) > 0) await collapsed.first().click();
+}
+
+async function verifyBoardInteractions(page: Page, baseUrl: string, code: string, pidFile: string, timer: StepTimer): Promise<void> {
   attachNetworkTimingListeners(page, timer);
   await page.goto(`${baseUrl}/#code=${encodeURIComponent(code)}`);
   timer.mark("page_goto");
-  await page.getByTestId("project-list").waitFor({ state: "visible" });
+  await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
   expect(page.url()).toBe(`${baseUrl}/`);
-  const headings = await page.getByTestId("project-list").locator("h2.project-name").allTextContents();
-  expect(headings).toEqual(["zebra-repo", "alpha-repo"]);
-  expect(await page.getByText("等你 · 要批准").isVisible()).toBe(true);
-  expect(await page.getByText("待查看").isVisible()).toBe(true);
+  expect(await page.getByTestId("sidebar-project-list").locator("h2.project-name").allTextContents()).toEqual(["zebra-repo", "alpha-repo"]);
   timer.mark("first_screen");
 
-  // Verify narrow desktop split-screen (800px) does not clip the status badge (review #6)
+  // Verify narrow desktop split-screen (800px) renders overview status badges without clipping (review #6)
   await page.setViewportSize({ width: 800, height: 800 });
+  await page.getByTestId("project-list").waitFor({ state: "visible" });
+  expect(await page.getByText("等你 · 要批准").isVisible()).toBe(true);
+  expect(await page.getByText("待查看").isVisible()).toBe(true);
   const badgeBox = await page.locator("section.project-section").nth(1).locator(".status-badge").boundingBox();
   const sectionBox = await page.locator("section.project-section").nth(1).boundingBox();
   expect(badgeBox).not.toBeNull();
   expect(sectionBox).not.toBeNull();
-  if (badgeBox !== null && sectionBox !== null) {
-    expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(sectionBox.x + sectionBox.width + 1);
-  }
+  if (badgeBox !== null && sectionBox !== null) expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(sectionBox.x + sectionBox.width + 1);
   await page.setViewportSize({ width: 1280, height: 800 });
   timer.mark("viewport_check");
 
-  await page.getByTestId("project-list").getByRole("button", { name: "打开 claude-reply 的对话" }).click();
+  await expandSidebarProjects(page);
+  await page.getByTestId("sidebar-project-list").getByRole("button", { name: "打开 claude-reply 的对话" }).click();
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t1"] [data-status-dot="seen"]').waitFor({ state: "visible" });
   await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("完成");
   timer.mark("mark_read");
 
   await page.getByTestId("locale-toggle").click();
-  const collapsedProjects = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
-  while ((await collapsedProjects.count()) > 0) {
-    await collapsedProjects.first().click();
-  }
+  await expandSidebarProjects(page);
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t2"] [data-status-dot="waiting"]').waitFor({ state: "visible" });
   await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t2"]').getAttribute("aria-label")).toContain("Waiting · Approval");
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t1"] [data-status-dot="seen"]').waitFor({ state: "visible" });
   await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("Done");
   timer.mark("locale_switch");
 
+  await page.setViewportSize({ width: 800, height: 800 });
   await page.reload();
   timer.mark("page_reload");
   await page.getByTestId("project-list").waitFor({ state: "visible" });

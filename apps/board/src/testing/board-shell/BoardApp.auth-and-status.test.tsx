@@ -133,8 +133,16 @@ function makeUnreportedAndUnreachableSnapshot(): BoardEvent {
   });
 }
 
+function setViewportWidth(width: number): void {
+  const api: unknown = Reflect.get(window, "happyDOM");
+  const setViewport: unknown = typeof api === "object" && api !== null ? Reflect.get(api, "setViewport") : undefined;
+  if (typeof setViewport !== "function") throw new Error("happy-dom viewport API missing");
+  Reflect.apply(setViewport, api, [{ width, height: 800 }]);
+}
+
 afterEach(() => {
   cleanup();
+  setViewportWidth(1024);
   vi.restoreAllMocks();
 });
 
@@ -184,7 +192,7 @@ it("consumes #code= on same-page hashchange and exchanges credential (review #4a
   });
   expect(replacedUrls).toEqual(["/"]);
   await waitFor(() => {
-    expect(screen.getByTestId("project-list")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-project-list")).toBeTruthy();
   });
 });
 
@@ -219,13 +227,14 @@ it("falls back to existing stored credential when a stale #code= fails exchange 
   );
 
   await waitFor(() => {
-    expect(screen.getByTestId("project-list")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-project-list")).toBeTruthy();
   });
   expect(screen.getByTestId("error-banner")).toBeTruthy();
   expect(credentialStore.read()).toBe("tok-existing-valid");
 });
 
 it("shows unreported restart hint even when terminal title is present, and shows unreachable machine badge (review #5)", async () => {
+  setViewportWidth(390);
   const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-valid");
