@@ -6,7 +6,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.empty_title": "No conversation yet",
   "conversation.empty_body":
     "This AI just started and has not spoken yet. Messages will appear here live.",
-  "conversation.agent_exited_notice": "This AI has exited.",
+  "conversation.agent_exited_notice": "This AI has exited",
   "conversation.load_older": "Load earlier messages",
   "conversation.loading_older": "Loading earlier messages…",
   "conversation.jump_to_latest": "New messages",
@@ -21,7 +21,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.session_item_label": "Session #{order}",
   "conversation.session_current_badge": "Current",
   "conversation.viewing_previous_banner":
-    "Viewing a previous session (read-only).",
+    "Viewing a previous session (read-only)",
   "conversation.back_to_current_session": "Back to current session",
   "conversation.fallback_unreadable":
     "Conversation format could not be parsed; showing read-only terminal screen.",
@@ -89,7 +89,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.file_picker_listbox_aria": "Repository files",
   "conversation.file_picker_empty": "No matching files",
   "conversation.file_picker_not_in_git_repo":
-    "Current directory is not inside a git repository.",
+    "Current directory is not inside a git repository",
   "conversation.lock_waiting_approval":
     "AI is waiting for your approval, so input is locked to avoid accidental confirmation. Handle it above or directly in the terminal.",
   "conversation.lock_waiting_answer":
@@ -112,24 +112,24 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.stop_confirm_action": "Confirm stop",
   "conversation.stop_cancel_action": "Cancel",
   "conversation.stop_stopping": "Stopping…",
-  "conversation.stop_outcome_interrupted": "Stop key sent.",
-  "conversation.stop_outcome_already_idle": "This AI has already stopped.",
+  "conversation.stop_outcome_interrupted": "Stop key sent",
+  "conversation.stop_outcome_already_idle": "This AI has already stopped",
   "conversation.stop_outcome_timed_out":
     "Stop key sent; timed out waiting for AI to settle.",
   "conversation.terminal_readonly_badge": "Read-only screen",
   "conversation.terminal_dimensions": "{cols} × {rows}",
   "conversation.terminal_loading": "Loading terminal screen…",
   "conversation.terminal_reconnecting": "Disconnected, reconnecting…",
-  "conversation.terminal_exited": "This terminal has exited.",
+  "conversation.terminal_exited": "This terminal has exited",
   "conversation.error_terminal_not_ready":
     "Terminal is still starting up; retry sending shortly.",
   "conversation.error_status_not_sendable":
     "AI status changed and cannot accept messages or images right now.",
   "conversation.error_agent_not_running":
     "This AI is no longer running and cannot be stopped.",
-  "conversation.error_image_too_large": "Each image must be 8 MiB or smaller.",
+  "conversation.error_image_too_large": "Each image must be 8 MiB or smaller",
   "conversation.error_image_type":
-    "Only PNG, JPEG, WebP, or GIF images are supported.",
+    "Only PNG, JPEG, WebP, or GIF images are supported",
   "conversation.error_image_expired":
     "Attached image expired; remove and re-attach it.",
   "conversation.error_machine_unreachable":

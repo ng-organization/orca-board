@@ -45,7 +45,7 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
     "This AI is waiting for login. Complete login directly on machine {machine}. The board never enters passwords or forwards login links.",
   "questions.login_machine_notice":
     "Machine {machine} requires re-login. Complete login directly on that machine. The board never enters passwords or forwards login links.",
-  "questions.feedback_answered": "Answer submitted.",
+  "questions.feedback_answered": "Answer submitted",
   "questions.feedback_already_answered":
     "This question was already answered elsewhere. The list has been refreshed.",
   "questions.feedback_withdrawn":
