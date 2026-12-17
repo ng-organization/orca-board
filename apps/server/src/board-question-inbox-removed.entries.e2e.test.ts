@@ -75,9 +75,19 @@ function waitingAgentEntry(page: Page): Locator {
     .first();
 }
 
+async function visibleDialogCount(page: Page): Promise<number> {
+  return page.locator('[role="dialog"]').filter({ visible: true }).count();
+}
+
+async function waitDrawerClosed(page: Page): Promise<void> {
+  await expect.poll(async () => visibleDialogCount(page), { timeout: 5_000 }).toBe(0);
+}
+
 async function openWaitingConversation(page: Page): Promise<Locator> {
   await expandCollapsedProjects(page);
+  const wasInDrawer = (await visibleDialogCount(page)) > 0;
   await waitingAgentEntry(page).click();
+  if (wasInDrawer) await waitDrawerClosed(page);
   const view = page.getByTestId("conversation-view");
   await view.locator('[data-testid^="question-card-"]').first().waitFor({ state: "visible", timeout: 8_000 });
   await view.getByTestId("composer-lock-banner").waitFor({ state: "visible", timeout: 8_000 });
@@ -85,21 +95,31 @@ async function openWaitingConversation(page: Page): Promise<Locator> {
 }
 
 async function ensureListShown(page: Page): Promise<void> {
-  const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
-  if (await trigger.isVisible()) {
-    await trigger.click();
-    await page.locator('[role="dialog"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  const closing = page.locator('[role="dialog"][data-closed], [role="dialog"][data-ending-style]');
+  if ((await closing.count()) > 0) await waitDrawerClosed(page);
+  if ((await visibleDialogCount(page)) === 0) {
+    const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
+    if (await trigger.isVisible()) {
+      await trigger.click();
+      await page.locator('[role="dialog"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+    }
   }
   await expandCollapsedProjects(page);
 }
 
 async function returnToAgentListIfNeeded(page: Page): Promise<void> {
-  const dialog = page.locator('[role="dialog"]').filter({ visible: true }).first();
-  if (await dialog.isVisible()) await page.keyboard.press("Escape");
+  if ((await visibleDialogCount(page)) > 0) {
+    await page.keyboard.press("Escape");
+    await waitDrawerClosed(page);
+  }
   if (await page.getByTestId("devices-view").isVisible()) {
     await ensureListShown(page);
     const devicesBtn = page.getByTestId("devices-open-button").filter({ visible: true }).first();
-    if (await devicesBtn.isVisible()) await devicesBtn.click();
+    if (await devicesBtn.isVisible()) {
+      const wasInDrawer = (await visibleDialogCount(page)) > 0;
+      await devicesBtn.click();
+      if (wasInDrawer) await waitDrawerClosed(page);
+    }
   }
   if (!(await waitingAgentEntry(page).isVisible())) {
     await ensureListShown(page);
@@ -116,12 +136,32 @@ async function clickEveryButton(area: Locator): Promise<void> {
   }
 }
 
+async function clickBottomEntryAt(page: Page, index: number): Promise<void> {
+  await ensureListShown(page);
+  const button = page.getByTestId("sidebar-bottom-entries").filter({ visible: true }).first().locator("button").nth(index);
+  if ((await button.getAttribute("data-testid")) === "locale-toggle") return;
+  const wasInDrawer = (await visibleDialogCount(page)) > 0;
+  if ((await button.isVisible()) && (await button.isEnabled())) {
+    await button.click();
+    if (wasInDrawer) await waitDrawerClosed(page);
+  }
+}
+
+async function clickBottomEntries(page: Page): Promise<void> {
+  await ensureListShown(page);
+  const bottom = page.getByTestId("sidebar-bottom-entries").filter({ visible: true }).first();
+  if (!(await bottom.isVisible())) return;
+  const total = await bottom.locator("button").count();
+  for (let index = 0; index < total; index += 1) {
+    await clickBottomEntryAt(page, index);
+  }
+}
+
 async function clickShellHeaderAndBottomEntries(page: Page): Promise<void> {
   await ensureListShown(page);
   const header = page.getByTestId("sidebar-header").filter({ visible: true }).first();
-  const bottom = page.getByTestId("sidebar-bottom-entries").filter({ visible: true }).first();
   if (await header.isVisible()) await clickEveryButton(header);
-  if (await bottom.isVisible()) await clickEveryButton(bottom);
+  await clickBottomEntries(page);
 }
 
 const CRITERION_1_CASES = [
