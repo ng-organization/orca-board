@@ -7,6 +7,7 @@
   "conversation/messages",
   "conversation/pin",
   "conversation/rename",
+  "gh/issues",
   "pairing/devices",
   "pairing/exchange",
   "terminals/tree"

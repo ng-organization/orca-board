@@ -1,11 +1,14 @@
-import { AgentSummarySchema, ISSUE_GROUP_KEYS } from "@orca-board/contract";
+import { AgentIdSchema, AgentSummarySchema, ISSUE_GROUP_KEYS } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import {
+  buildIssueSummaryMetaParts,
+  formatIssueCommentsHeading,
   formatIssueGroupCount,
   formatIssueGroupLabel,
   formatIssueNumber,
   formatIssuePrNumber,
   formatIssueTimestamp,
+  formatIssuesFailureMessage,
   formatWorkGroupAgentStatus,
 } from "./issues-labels.ts";
 
@@ -31,20 +34,41 @@ it("maps all five issue group keys to distinct labels in zh-CN and en", () => {
   expect(new Set(enLabels).size).toBe(5);
 });
 
-it("formats group counts, issue numbers, and pull request numbers across locales", () => {
+it("formats group counts, issue numbers, PR numbers, comments headings, and summary meta across locales", () => {
   expect(formatIssueGroupCount("zh-CN", 0)).toBe("0");
   expect(formatIssueGroupCount("en", 12)).toBe("12");
   expect(formatIssueNumber("zh-CN", 534)).toBe("#534");
   expect(formatIssueNumber("en", 101)).toBe("#101");
   expect(formatIssuePrNumber("zh-CN", 301)).toBe("PR #301");
   expect(formatIssuePrNumber("en", 302)).toBe("PR #302");
+  expect(formatIssueCommentsHeading("zh-CN", 2)).toBe("留言 · 2");
+  expect(formatIssueCommentsHeading("en", 2)).toBe("Comments · 2");
+
+  expect(buildIssueSummaryMetaParts("zh-CN", { workGroups: [], pullRequests: [] })).toEqual([]);
+  const memberId = AgentIdSchema.parse("m1:t1");
+  expect(
+    buildIssueSummaryMetaParts("zh-CN", {
+      workGroups: [{ name: "alpha-101", agents: [{ id: memberId, status: "working" }] }],
+      pullRequests: [
+        { number: 501, url: "https://github.com/acme/alpha/pull/501", isDraft: false },
+        { number: 502, url: "https://github.com/acme/alpha/pull/502", isDraft: true },
+      ],
+    }),
+  ).toEqual(["alpha-101", "关联 2 个 PR"]);
+  expect(
+    buildIssueSummaryMetaParts("en", {
+      workGroups: [],
+      pullRequests: [{ number: 501, url: "https://github.com/acme/alpha/pull/501", isDraft: false }],
+    }),
+  ).toEqual(["1 linked PR"]);
 });
 
-it("formats comment timestamps and work-group AI statuses cleanly", () => {
+it("formats comment timestamps, fetch errors, and work-group AI statuses cleanly", () => {
   const ts1 = formatIssueTimestamp("en", "2026-12-05T18:55:00.000Z");
   const ts2 = formatIssueTimestamp("en", "2026-12-07T09:47:00.000Z");
   expect(ts1).not.toBe(ts2);
   expect(formatIssueTimestamp("en", "not-a-timestamp")).toBe("not-a-timestamp");
+  expect(formatIssuesFailureMessage("en", { kind: "github", reason: "timeout" })).toContain("timed out");
 
   const waitingAgent = AgentSummarySchema.parse({
     id: "m1:t1",

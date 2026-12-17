@@ -21,16 +21,6 @@
   overscroll-behavior-y: contain;
 }
 
-.sidebar-issues-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-  padding: var(--space-sm) var(--space-sm) var(--space-md);
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
 .sidebar-project-filter {
   display: flex;
   flex-direction: column;
@@ -43,10 +33,10 @@
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  padding: var(--space-xs) var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
   border: var(--size-border-width) solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   font: inherit;
   font-size: var(--font-size-body);
