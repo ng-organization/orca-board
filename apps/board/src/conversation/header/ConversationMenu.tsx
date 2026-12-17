@@ -98,9 +98,10 @@ function ConversationMenuItems(props: {
 }): ReactElement {
   const { locale, agent, onTogglePin } = props;
   const isPinned = agent?.pinnedAt !== undefined;
-  const terminalLabel = props.manualTerminalMode
-    ? t(locale, "conversation.back_to_chat")
-    : t(locale, "conversation.menu_terminal_screen");
+  const terminalLabel =
+    agent !== null && props.manualTerminalMode
+      ? t(locale, "conversation.back_to_chat")
+      : t(locale, "conversation.menu_terminal_screen");
   const pinLabel = isPinned ? t(locale, "board.unpin_item_title") : t(locale, "board.pin_item_title");
 
   return (
