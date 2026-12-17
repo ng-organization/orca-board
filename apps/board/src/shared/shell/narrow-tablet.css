@@ -1,4 +1,4 @@
-/* Tablet & narrow desktop (< 1024px): single focused view when detail is open */
+/* Tablet & narrow desktop (< 1024px): single focused view */
 @media (max-width: 1023px) {
   .board-workspace {
     display: flex;
@@ -12,7 +12,7 @@
     display: none;
   }
 
-  .board-shell--detail-open .board-detail-stage {
+  .board-detail-stage {
     flex: 1;
   }
 }

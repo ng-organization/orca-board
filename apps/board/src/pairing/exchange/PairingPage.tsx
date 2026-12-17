@@ -266,7 +266,7 @@ export function PairingPage(props: PairingPageProps): ReactElement {
   useKeyboardCloseScrollReset();
 
   return (
-    <div className="flex w-full max-w-full min-w-0 flex-col gap-4">
+    <div className="flex min-h-0 w-full max-w-full min-w-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-y-contain">
       <PairingTopBar locale={props.locale} onToggleLocale={props.onToggleLocale} />
       {renderPairingMainBody(props, shortCodeInput, setShortCodeInput)}
     </div>

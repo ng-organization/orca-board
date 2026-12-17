@@ -4,6 +4,7 @@ import { readTextFile } from "./board-files-test-fixture.ts";
 import { parseCss } from "./css-declarations-test-fixture.ts";
 
 const BOARD_SHELL_CSS = readTextFile(new URL("../../shared/shell/board-shell.css", import.meta.url));
+const NARROW_TABLET_CSS = readTextFile(new URL("../../shared/shell/narrow-tablet.css", import.meta.url));
 const NARROW_MOBILE_CSS = readTextFile(new URL("../../shared/shell/narrow-mobile.css", import.meta.url));
 const SIDEBAR_ROWS_CSS = readTextFile(new URL("../../shared/shell/sidebar-rows.css", import.meta.url));
 const STYLES_CSS = readTextFile(new URL("../../styles.css", import.meta.url));
@@ -217,5 +218,35 @@ describe("#647 mobile empty-state centering and scroll container guard", () => {
     expect(findProp(".board-narrow-home-body", "display")).toBe("flex");
     expect(findProp(".board-narrow-home-body", "flex-direction")).toBe("column");
     expect(findProp(".board-narrow-home-body", "overflow-y")).toBe("auto");
+  });
+});
+
+describe("#652 mobile locked-shell scroll container guard for DevicesView and PairingPage", () => {
+  it("gives .board-detail-stage flex: 1 below 1024px and makes DevicesView and PairingPage root containers scrollable flex children", () => {
+    const tabletDeclarations = parseCss(NARROW_TABLET_CSS).declarations.filter((d) =>
+      d.atRules.includes("@media (max-width: 1023px)"),
+    );
+    const stageFlex = tabletDeclarations.find((d) => d.selector === ".board-detail-stage" && d.property === "flex");
+    const detailOnlyStage = tabletDeclarations.find((d) => d.selector.includes(".board-shell--detail-open"));
+    expect(stageFlex?.value).toBe("1");
+    expect(detailOnlyStage).toBeUndefined();
+
+    const devicesViewTsx = readTextFile(new URL("../../pairing/devices/DevicesView.tsx", import.meta.url));
+    const devicesMatch = /<section\s+className="([^"]+)"\s+data-testid="devices-view"/u.exec(devicesViewTsx);
+    const devicesTokens = new Set((devicesMatch?.[1] ?? "").trim().split(/\s+/u));
+    expect(devicesTokens.has("min-h-0")).toBe(true);
+    expect(devicesTokens.has("flex-1")).toBe(true);
+    expect(devicesTokens.has("overflow-y-auto")).toBe(true);
+    expect(devicesTokens.has("overscroll-y-contain")).toBe(true);
+    expect(devicesTokens.has("lg:pb-6")).toBe(true);
+    expect(devicesMatch?.[1] ?? "").not.toContain("--space-safe-bottom");
+
+    const pairingPageTsx = readTextFile(new URL("../../pairing/exchange/PairingPage.tsx", import.meta.url));
+    const pairingMatch = /<div className="([^"]+)">\s*<PairingTopBar/u.exec(pairingPageTsx);
+    const pairingTokens = new Set((pairingMatch?.[1] ?? "").trim().split(/\s+/u));
+    expect(pairingTokens.has("min-h-0")).toBe(true);
+    expect(pairingTokens.has("flex-1")).toBe(true);
+    expect(pairingTokens.has("overflow-y-auto")).toBe(true);
+    expect(pairingTokens.has("overscroll-y-contain")).toBe(true);
   });
 });

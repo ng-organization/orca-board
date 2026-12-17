@@ -222,7 +222,7 @@ export function DevicesView(props: DevicesViewProps): ReactElement {
 
   return (
     <section
-      className="mx-auto flex w-full max-w-(--size-desktop-content-max) min-w-0 flex-col gap-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pb-6"
+      className="mx-auto flex min-h-0 w-full max-w-(--size-desktop-content-max) min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain lg:pb-6"
       data-testid="devices-view"
     >
       <DevicesHeader locale={props.locale} isAddingDevice={isAddingDevice} onToggleAddDevice={() => { setIsAddingDevice((v) => !v); }} />
