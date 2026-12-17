@@ -1,4 +1,4 @@
-import type { BoardSettingsOutput, DeviceName, ExchangePairingInput } from "@orca-board/contract";
+import type { DeviceName, ExchangePairingInput } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import { useEffect, useRef } from "react";
 import { resolveDisconnectedState, type BoardStore } from "./agents/state/board-store.ts";
@@ -8,18 +8,6 @@ import { classifyApiError, type BoardApiClientBundle } from "./shared/api/api-cl
 import { MS_PER_MINUTE } from "./shared/store/duration.ts";
 import type { BoardSessionSetup, PendingCodeAttempt } from "./use-board-session.ts";
 
-type SettingsFetchResult =
-  | { readonly ok: true; readonly value: BoardSettingsOutput }
-  | { readonly ok: false; readonly reason: string };
-
-async function fetchBoardSettingsSafe(apiBundle: BoardApiClientBundle): Promise<SettingsFetchResult> {
-  try {
-    return { ok: true, value: await apiBundle.getBoardSettings() };
-  } catch (err: unknown) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
-  }
-}
-
 export function useServerDefaultLocaleEffect(params: {
   readonly enabled: boolean;
   readonly token: string | null;
@@ -27,23 +15,47 @@ export function useServerDefaultLocaleEffect(params: {
   readonly apiBundle: BoardApiClientBundle;
   readonly isManualLocale: () => boolean;
   readonly onApplyLocale: (locale: Locale) => void;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
 }): void {
-  const { enabled, token, versionMismatch, apiBundle, isManualLocale, onApplyLocale } = params;
+  const callbacksRef = useRef({
+    isManualLocale: params.isManualLocale,
+    onApplyLocale: params.onApplyLocale,
+    onUnauthorized: params.onUnauthorized,
+    onVersionMismatch: params.onVersionMismatch,
+  });
+
   useEffect(() => {
-    if (!enabled || token === null || versionMismatch || isManualLocale()) return undefined;
+    callbacksRef.current = {
+      isManualLocale: params.isManualLocale,
+      onApplyLocale: params.onApplyLocale,
+      onUnauthorized: params.onUnauthorized,
+      onVersionMismatch: params.onVersionMismatch,
+    };
+  });
+
+  const { enabled, token, versionMismatch, apiBundle } = params;
+
+  useEffect(() => {
+    if (!enabled || token === null || versionMismatch || callbacksRef.current.isManualLocale()) return undefined;
     let cancelled = false;
-    fetchBoardSettingsSafe(apiBundle)
+    apiBundle
+      .getBoardSettings()
       .then((res) => {
-        if (cancelled || !res.ok || isManualLocale() || res.value.defaultLocale === null) return;
-        onApplyLocale(res.value.defaultLocale);
+        if (cancelled || callbacksRef.current.isManualLocale() || res.defaultLocale === null) return;
+        callbacksRef.current.onApplyLocale(res.defaultLocale);
       })
       .catch((err: unknown) => {
-        throw err;
+        if (!cancelled) {
+          const code = classifyApiError(err);
+          if (code === "UNAUTHORIZED") callbacksRef.current.onUnauthorized();
+          else if (code === "CONTRACT_VERSION_MISMATCH") callbacksRef.current.onVersionMismatch();
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [apiBundle, enabled, isManualLocale, onApplyLocale, token, versionMismatch]);
+  }, [apiBundle, enabled, token, versionMismatch]);
 }
 
 export function useCredentialHydrationEffect(params: {

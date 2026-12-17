@@ -5,14 +5,14 @@ import {
   type BoardLocale,
   type ConversationEvent,
 } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
-import { createBoardApiClient } from "../../shared/api/api-client.ts";
+import { classifyApiError, createBoardApiClient, type BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { createMemoryStorage, QueueStream } from "../conversation/board-conversation-test-fixture.ts";
 
 const LOCALE_STORAGE_KEY = "orca-board.locale";
@@ -49,6 +49,10 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+function orpcErrorResponse(code: string, status: number): Response {
+  return jsonResponse({ defined: true, code, status, message: code }, status);
+}
+
 afterEach(() => {
   cleanup();
   globalThis.localStorage.removeItem(LOCALE_STORAGE_KEY);
@@ -68,7 +72,9 @@ function mountAuthenticatedBoard(options: MountOptions) {
   credentialStore.write("tok-owner");
   const boardStream = new QueueStream<BoardEvent>();
   const convStream = new QueueStream<ConversationEvent>();
-  const apiBundle = createBoardApiClient({
+  const onReload = vi.fn();
+  let settingsSettled: Promise<unknown> | null = null;
+  const rawBundle = createBoardApiClient({
     baseUrl: BASE_ORIGIN,
     getToken: () => credentialStore.read(),
     fetch: (input, init) => {
@@ -80,6 +86,17 @@ function mountAuthenticatedBoard(options: MountOptions) {
       return Promise.resolve(new Response("Not found", { status: 404 }));
     },
   });
+  const apiBundle: BoardApiClientBundle = {
+    ...rawBundle,
+    getBoardSettings: () => {
+      const pending = rawBundle.getBoardSettings();
+      settingsSettled = pending.then(
+        () => ({ ok: true as const }),
+        (err: unknown) => ({ ok: false as const, code: classifyApiError(err) }),
+      );
+      return pending;
+    },
+  };
   const eventAdapter: EventStreamAdapter = {
     subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)),
   };
@@ -87,20 +104,26 @@ function mountAuthenticatedBoard(options: MountOptions) {
     subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)),
   };
   const localeProp = options.initialLocale !== undefined ? { initialLocale: options.initialLocale } : {};
-  render(
+  const view = render(
     <BoardApp
       apiBundle={apiBundle}
       eventStreamAdapter={eventAdapter}
       conversationStreamAdapter={convAdapter}
       credentialStore={credentialStore}
-      onReload={vi.fn()}
+      onReload={onReload}
       now={() => Date.parse("2026-12-17T10:00:00.000Z")}
       locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
       {...localeProp}
     />,
   );
   boardStream.push(makeEmptySnapshot());
-  return { user };
+  const flushSettings = async (): Promise<void> => {
+    await act(async () => {
+      await settingsSettled;
+      await Promise.resolve();
+    });
+  };
+  return { user, view, credentialStore, onReload, flushSettings };
 }
 
 it("applies server defaultLocale when localStorage has no user preference without writing localStorage", async () => {
@@ -134,14 +157,16 @@ it("falls back to browser navigator.language when defaultLocale is null or setti
   expect(screen.getByTestId("issues-open-button").textContent).toBe("Issues");
   cleanup();
 
-  mountAuthenticatedBoard({
-    settingsHandler: () => Promise.reject(new Error("network down")),
+  const { flushSettings } = mountAuthenticatedBoard({
+    settingsHandler: () => Promise.reject(new TypeError("network down")),
   });
+  await flushSettings();
 
   await waitFor(() => {
     expect(screen.getByTestId("sidebar-header").textContent).toBe("Conversations");
   });
   expect(screen.getByTestId("devices-open-button").textContent).toBe("Devices");
+  expect(screen.queryByTestId("error-banner")).toBeNull();
 });
 
 it("preserves user-saved localStorage locale over server defaultLocale", async () => {
@@ -169,7 +194,7 @@ it("does not overwrite a manual locale-toggle click when in-flight getBoardSetti
   globalThis.localStorage.removeItem(LOCALE_STORAGE_KEY);
   let resolveSettings: ((res: Response) => void) | undefined;
 
-  const { user } = mountAuthenticatedBoard({
+  const { user, flushSettings } = mountAuthenticatedBoard({
     settingsHandler: () => new Promise<Response>((resolve) => {
       resolveSettings = resolve;
     }),
@@ -185,7 +210,7 @@ it("does not overwrite a manual locale-toggle click when in-flight getBoardSetti
   expect(globalThis.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
 
   resolveSettings?.(jsonResponse({ defaultLocale: "zh-CN" }));
-  await Promise.resolve();
+  await flushSettings();
 
   expect(screen.getByTestId("sidebar-header").textContent).toBe("Conversations");
   expect(globalThis.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
@@ -208,4 +233,64 @@ it("respects explicit initialLocale prop without fetching server defaultLocale",
     expect(screen.getByTestId("sidebar-header").textContent).toBe("Conversations");
   });
   expect(settingsCalls).toBe(0);
+});
+
+it("clears credentials and returns to pairing page when GET /api/board/settings returns 401 UNAUTHORIZED", async () => {
+  setNavigatorLanguage("zh-CN");
+  globalThis.localStorage.removeItem(LOCALE_STORAGE_KEY);
+
+  const { credentialStore } = mountAuthenticatedBoard({
+    settingsHandler: () => Promise.resolve(orpcErrorResponse("UNAUTHORIZED", 401)),
+  });
+
+  await screen.findByTestId("auth-required");
+  expect(credentialStore.read()).toBeNull();
+  expect(screen.getByTestId("error-banner")).toBeTruthy();
+});
+
+it("triggers version mismatch banner and reload when GET /api/board/settings returns 426 CONTRACT_VERSION_MISMATCH", async () => {
+  setNavigatorLanguage("zh-CN");
+  globalThis.localStorage.removeItem(LOCALE_STORAGE_KEY);
+
+  const { onReload } = mountAuthenticatedBoard({
+    settingsHandler: () => Promise.resolve(orpcErrorResponse("CONTRACT_VERSION_MISMATCH", 426)),
+  });
+
+  await waitFor(() => {
+    expect(onReload).toHaveBeenCalledTimes(1);
+  });
+  expect(screen.getByText("后台已更新，正在刷新看板以同步版本。")).toBeTruthy();
+});
+
+it("ignores late getBoardSettings settlement after unmount without mutating state or firing auth/version callbacks", async () => {
+  setNavigatorLanguage("en-US");
+  globalThis.localStorage.removeItem(LOCALE_STORAGE_KEY);
+  let resolveFirst: ((res: Response) => void) | undefined;
+
+  const first = mountAuthenticatedBoard({
+    settingsHandler: () => new Promise<Response>((resolve) => {
+      resolveFirst = resolve;
+    }),
+  });
+  await screen.findByTestId("sidebar-header");
+  first.view.unmount();
+
+  resolveFirst?.(jsonResponse({ defaultLocale: "zh-CN" }));
+  await first.flushSettings();
+  expect(document.documentElement.lang).toBe("en");
+  expect(globalThis.localStorage.getItem(LOCALE_STORAGE_KEY)).toBeNull();
+
+  let resolveSecond: ((res: Response) => void) | undefined;
+  const second = mountAuthenticatedBoard({
+    settingsHandler: () => new Promise<Response>((resolve) => {
+      resolveSecond = resolve;
+    }),
+  });
+  await screen.findByTestId("sidebar-header");
+  second.view.unmount();
+
+  resolveSecond?.(orpcErrorResponse("UNAUTHORIZED", 401));
+  await second.flushSettings();
+  expect(second.credentialStore.read()).toBe("tok-owner");
+  expect(second.onReload).not.toHaveBeenCalled();
 });

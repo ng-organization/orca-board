@@ -220,9 +220,8 @@ export function useSidebarProjectExpandState(
   return { expandedProjectIds, toggleProject };
 }
 
-export interface MainSubpagesHookInput {
+interface MainSubpagesHookInput {
   readonly projects: readonly ProjectGroup[];
-  readonly onCloseDevices?: (() => void) | undefined;
   readonly onUnauthorized: () => void;
   readonly onCloseDrawer: () => void;
 }
@@ -245,15 +244,15 @@ export function useMainSubpagesState(input: MainSubpagesHookInput): MainSubpages
     rawSelectedIssue !== null && isIssueTargetInScope(input.projects, selectedProjectId, rawSelectedIssue)
       ? rawSelectedIssue : null;
   if (rawSelectedIssue !== null && selectedIssue === null) setRawSelectedIssue(null);
-  const { onCloseDevices, onCloseDrawer, onUnauthorized } = input;
+  const { onCloseDrawer, onUnauthorized } = input;
   const handleUnauthorized = useCallback((): void => { setRawSelectedIssue(null); onUnauthorized(); }, [onUnauthorized]);
   const handleSelectProjectId = useCallback((nextProjectId: ProjectId | null): void => {
     setFilterProjectId(nextProjectId);
     setRawSelectedIssue((prev) => (prev !== null && nextProjectId !== null && prev.projectId !== nextProjectId ? null : prev));
   }, []);
   const handleSelectIssue = useCallback((target: SelectedIssueTarget): void => {
-    onCloseDrawer(); onCloseDevices?.(); setRawSelectedIssue(target);
-  }, [onCloseDevices, onCloseDrawer]);
+    onCloseDrawer(); setRawSelectedIssue(target);
+  }, [onCloseDrawer]);
   const closeIssueDetail = useCallback((): void => {
     setRawSelectedIssue(null);
   }, []);

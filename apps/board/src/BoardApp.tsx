@@ -15,14 +15,8 @@ import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellVi
 import { useQuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
 import { formatOfflineDuration } from "./shared/store/duration.ts";
-import {
-  useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect,
-  useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useServerDefaultLocaleEffect,
-} from "./use-board-effects.ts";
-import {
-  initBoardSession, useMarkReadAction, usePinTerminalAction, useQuoteDrafts, useRenameAgentAction, useSessionAuthHandlers,
-  type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt,
-} from "./use-board-session.ts";
+import { useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useServerDefaultLocaleEffect } from "./use-board-effects.ts";
+import { initBoardSession, useMarkReadAction, usePinTerminalAction, useQuoteDrafts, useRenameAgentAction, useSessionAuthHandlers, type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt } from "./use-board-session.ts";
 
 export interface BoardAppProps extends BoardSessionOptions {
   readonly initialLocale?: Locale; readonly now?: () => number; readonly tickIntervalMs?: number; readonly onReload?: () => void;
@@ -95,6 +89,7 @@ function useBoardEffectsBundle(params: {
   useServerDefaultLocaleEffect({
     enabled: props.allowServerDefaultLocale, token: params.token, versionMismatch: params.versionMismatch,
     apiBundle: props.session.apiBundle, isManualLocale: props.isManualLocale, onApplyLocale: props.onApplyServerDefaultLocale,
+    onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch,
   });
   useClockTickEffect({ active: params.token !== null, now: props.now, tickIntervalMs: props.tickIntervalMs, onTick: params.setNowMs });
   useOfflineClockEffect({ disconnectedSinceMs: params.disconnectedSinceMs, boardStore: props.session.boardStore, now: props.now, onTick: params.setNowMs });
@@ -247,8 +242,8 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     if (typeof document !== "undefined") document.title = formatBoardDocumentTitle(props.locale, isAuthenticated ? state.snapshot.waitingAgentCount : 0);
   }, [isAuthenticated, props.locale, state.snapshot.waitingAgentCount]);
   const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
-  const isWorkspaceReady = state.snapshot.hasSnapshot || state.versionMismatch;
   const hasMainSubpageOpen = state.activeMainPage === "issues" || state.activeMainPage === "ci";
+  const isWorkspaceReady = state.snapshot.hasSnapshot || state.versionMismatch || hasMainSubpageOpen;
   const hasDetailOpen = isViewportLockedDetailOpen({
     isAuthenticated, isWorkspaceReady, isWideViewport,
     hasSelection: state.selection !== null, isDevicesOpen: state.activeMainPage === "devices", hasMainSubpageOpen,

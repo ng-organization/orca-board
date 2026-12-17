@@ -21,6 +21,7 @@ import {
 
 const OPEN_AGENT = "m1:t2";
 const BASE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
+const NOW_ISO = "2026-12-07T10:10:00.000Z";
 
 function setViewportWidth(width: number): void {
   const api: unknown = Reflect.get(window, "happyDOM");
@@ -29,27 +30,44 @@ function setViewportWidth(width: number): void {
   Reflect.apply(setViewport, api, [{ width, height: 800 }]);
 }
 
-function renderWideBoard(locale: Locale): void {
-  setViewportWidth(1280);
+function createSubpageSupportingFetch(convStream: QueueStream<ConversationEvent>): typeof globalThis.fetch {
+  const baseFetch = createFakeSeg3Fetch({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 }, convStream);
+  return (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const pathname = decodeURIComponent(new URL(req.url).pathname);
+    const headers = { "content-type": "application/json" };
+    if (req.method === "GET" && pathname === "/api/ci") {
+      return Promise.resolve(new Response(JSON.stringify({ serverTime: NOW_ISO, projects: [] }), { status: 200, headers }));
+    }
+    if (req.method === "GET" && pathname === "/api/devices") {
+      return Promise.resolve(new Response(JSON.stringify({ serverTime: NOW_ISO, currentDeviceId: null, devices: [] }), { status: 200, headers }));
+    }
+    return baseFetch(req);
+  };
+}
+
+function mountBoardForViewport(width: number, locale: Locale) {
+  setViewportWidth(width);
+  const user = userEvent.setup();
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-owner");
   const boardStream = new QueueStream<Segment3BoardEvent>();
   const convStream = new QueueStream<ConversationEvent>();
   const apiBundle = createBoardApiClient({
     baseUrl: BASE_ORIGIN, getToken: () => credentialStore.read(),
-    fetch: createFakeSeg3Fetch({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 }, convStream),
+    fetch: createSubpageSupportingFetch(convStream),
   });
   const eventAdapter: EventStreamAdapter = { subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)) };
   const convAdapter: ConversationStreamAdapter = { subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)) };
-  render(
+  const view = render(
     <BoardApp
       apiBundle={apiBundle} eventStreamAdapter={eventAdapter} conversationStreamAdapter={convAdapter}
       credentialStore={credentialStore} initialLocale={locale} onReload={vi.fn()}
-      now={() => Date.parse("2026-12-07T10:10:00.000Z")}
+      now={() => Date.parse(NOW_ISO)}
       locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
     />,
   );
-  boardStream.push(makeSeg3BoardSnapshot());
+  return { user, view, boardStream };
 }
 
 interface SidebarChrome {
@@ -88,8 +106,8 @@ function readSidebarChrome(sidebar: Element): SidebarChrome {
 
 async function openConversationAndReadSidebar(locale: Locale): Promise<SidebarChrome> {
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
-  const user = userEvent.setup();
-  renderWideBoard(locale);
+  const { user, boardStream } = mountBoardForViewport(1280, locale);
+  boardStream.push(makeSeg3BoardSnapshot());
   const list = await screen.findByTestId("sidebar-project-list");
   const projectRow = await within(list).findByTestId("project-row-repo:1111111111111111");
   const toggle = projectRow.querySelector('[aria-expanded="false"]');
@@ -147,25 +165,7 @@ it("#457 标准 7（按 #648 U11 更新）：左栏彻底移除 role=tablist，�
 });
 
 it("手机窄屏（390px）NarrowListChrome 在加载态、空态与列表态均渲染完整底部 4 入口", async () => {
-  setViewportWidth(390);
-  const credentialStore = createBrowserCredentialStore(createMemoryStorage());
-  credentialStore.write("tok-owner");
-  const boardStream = new QueueStream<Segment3BoardEvent>();
-  const convStream = new QueueStream<ConversationEvent>();
-  const apiBundle = createBoardApiClient({
-    baseUrl: BASE_ORIGIN, getToken: () => credentialStore.read(),
-    fetch: createFakeSeg3Fetch({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 }, convStream),
-  });
-  const eventAdapter: EventStreamAdapter = { subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)) };
-  const convAdapter: ConversationStreamAdapter = { subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)) };
-  render(
-    <BoardApp
-      apiBundle={apiBundle} eventStreamAdapter={eventAdapter} conversationStreamAdapter={convAdapter}
-      credentialStore={credentialStore} initialLocale="zh-CN" onReload={vi.fn()}
-      now={() => Date.parse("2026-12-07T10:10:00.000Z")}
-      locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
-    />,
-  );
+  const { boardStream } = mountBoardForViewport(390, "zh-CN");
   const expectFourNarrowEntries = (): void => {
     const narrow = document.querySelector(".board-narrow-home");
     if (!(narrow instanceof HTMLElement)) throw new Error("missing .board-narrow-home");
@@ -176,11 +176,43 @@ it("手机窄屏（390px）NarrowListChrome 在加载态、空态与列表态均
   await screen.findByTestId("board-loading");
   expectFourNarrowEntries();
 
-  boardStream.push({ kind: "snapshot", seq: 1, serverTime: "2026-12-07T10:10:00.000Z", reason: "initial", projects: [] });
+  boardStream.push({ kind: "snapshot", seq: 1, serverTime: NOW_ISO, reason: "initial", projects: [] });
   await screen.findByTestId("board-empty");
   expectFourNarrowEntries();
 
   boardStream.push({ ...makeSeg3BoardSnapshot(), seq: 2 });
   await screen.findByTestId("project-list");
   expectFourNarrowEntries();
+});
+
+it("手机窄屏（390px）首帧快照未到达时点工单或 CI 可唤出抽屉（显示加载态而非空态）并能切去 CI 或设备页返回", async () => {
+  const { user, view } = mountBoardForViewport(390, "zh-CN");
+  const shell = view.container.querySelector(".board-shell");
+  await screen.findByTestId("board-loading");
+  expect(shell?.classList.contains("board-shell--detail-open")).toBe(false);
+
+  await user.click(screen.getByTestId("issues-open-button"));
+  await screen.findByTestId("sidebar-issues-page");
+  expect(shell?.classList.contains("board-shell--detail-open")).toBe(true);
+
+  const issuesHamburger = screen.getByTestId("mobile-drawer-trigger");
+  await user.click(issuesHamburger);
+  const drawerInIssues = await screen.findByTestId("mobile-drawer-content");
+  expect(within(drawerInIssues).getByTestId("board-loading")).toBeTruthy();
+  expect(within(drawerInIssues).queryByTestId("board-empty")).toBeNull();
+
+  await user.click(within(drawerInIssues).getByTestId("ci-open-button"));
+  await screen.findByTestId("sidebar-ci-page");
+  await waitFor(() => { expect(screen.queryByTestId("mobile-drawer-content")).toBeNull(); });
+
+  await user.click(screen.getByTestId("mobile-drawer-trigger"));
+  const drawerInCi = await screen.findByTestId("mobile-drawer-content");
+  expect(within(drawerInCi).getByTestId("board-loading")).toBeTruthy();
+  expect(within(drawerInCi).queryByTestId("board-empty")).toBeNull();
+
+  await user.click(within(drawerInCi).getByTestId("devices-open-button"));
+  await screen.findByTestId("devices-view");
+  await user.click(screen.getByTestId("devices-back-button"));
+  await screen.findByTestId("board-loading");
+  expect(shell?.classList.contains("board-shell--detail-open")).toBe(false);
 });

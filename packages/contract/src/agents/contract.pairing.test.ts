@@ -12,7 +12,7 @@ import { slashCommandsContract } from "../conversation/slash-commands.ts";
 import { ciContract } from "../gh/ci.ts";
 import { issuesContract } from "../gh/issues.ts";
 import { segment5Contract } from "../questions/questions-contract.ts";
-import { contract } from "./contract.ts";
+import { boardSettingsContract, contract } from "./contract.ts";
 
 const ProcedureMetaSchema = z.looseObject({ access: z.looseObject({ auth: z.string() }) });
 const OPENAPI_FILE = resolve(import.meta.dirname, "../../../../docs/reference/openapi.json");
@@ -40,6 +40,7 @@ function listOpenApiOperations(): OpenApiOperation[] {
 
 const SERVED_CONTRACTS: Readonly<Record<string, AnyContractRouter>> = {
   contract,
+  boardSettingsContract,
   segment3Contract,
   segment5Contract,
   agentFilesContract,
