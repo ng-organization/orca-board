@@ -62,7 +62,7 @@ it("指代与英文补充词条：拦下目标 AI、目标电脑、target agent 
   expect(byKey("board.mark_item")[0]?.message).toContain("Mark as reviewed");
 });
 
-it("状态标签边界：「其他」不误报拟人代词「他」，长句诊断键不误归为状态标签，_mark 与 _readonly 受检", () => {
+it("状态标签边界：「其他」不误报拟人代词「他」，长句诊断键不误归为状态标签，尾标点前空格与 _mark / _readonly 受检", () => {
   const clean = runPairCheck([
     { key: "board.ci_conclusion_other", zh: "其他", en: "Other" },
     {
@@ -76,7 +76,43 @@ it("状态标签边界：「其他」不误报拟人代词「他」，长句诊�
   const bad = runPairCheck([
     { key: "board.agent_waiting_mark", zh: "它在等你…", en: "Waiting" },
     { key: "board.plain_terminal_readonly", zh: "只读吧！", en: "Read-only" },
+    { key: "board.status_done_spaced_punct", zh: "完成了 。", en: "Completed" },
   ]);
   expect(bad.map((v) => v.message).join("\n")).toContain("board.agent_waiting_mark");
   expect(bad.map((v) => v.message).join("\n")).toContain("board.plain_terminal_readonly");
+  const spacedPunctHits = bad.filter((v) => v.message.includes("board.status_done_spaced_punct"));
+  expect(spacedPunctHits).toHaveLength(1);
+  expect(spacedPunctHits[0]?.message).toContain("了");
+});
+
+it("MB 容量单位边界：中英紧贴数字的 8MB 均拦下，SMB 与 {MB} 占位符放行", () => {
+  const clean = runPairCheck([
+    { key: "board.protocol_smb", zh: "支持 SMB 共享", en: "Supports SMB share" },
+    { key: "board.placeholder_mb", zh: "上限 {MB}", en: "Limit {MB}" },
+  ]);
+  expect(clean).toEqual([]);
+
+  const bad = runPairCheck([
+    { key: "conversation.tight_mb", zh: "单张图片不超过 8MB", en: "Max 8MB per image" },
+  ]);
+  expect(bad).toHaveLength(2);
+  expect(bad.map((v) => v.file)).toEqual([
+    "packages/i18n/zh-CN/board.ts",
+    "packages/i18n/en/board.ts",
+  ]);
+  for (const violation of bad) {
+    expect(violation.message).toContain("conversation.tight_mb");
+    expect(violation.message).toContain("MiB");
+  }
+});
+
+it("英文 Mark ... as seen 跨句边界：分号隔开的跨句长提示不误报", () => {
+  const clean = runPairCheck([
+    {
+      key: "board.mark_clause_hint",
+      zh: "勾选此项；详见日志。",
+      en: "Mark this option; as seen in logs.",
+    },
+  ]);
+  expect(clean).toEqual([]);
 });
