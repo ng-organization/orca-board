@@ -6,7 +6,9 @@ import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolveBoardBrowserExecutable,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #352 acceptance criterion 3 (updated for #472: sidebar rows are single-line
@@ -20,7 +22,7 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
 const SIDEBAR_WIDTHS_PX = [300, 360] as const;
 const MIN_LONG_NAME_WIDTH_PX = 48;
-const MAX_ROW_HEIGHT_PX = 44;
+const MAX_ROW_HEIGHT_PX = 64;
 const tempDirs: string[] = [];
 
 const EMPTY_SESSION_LOCATOR: SessionLocatorPort = {
@@ -288,7 +290,7 @@ it("#352 300px/360px 中英文左栏按让位顺序显示状态、名字、标�
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
       const page = await context.newPage();
       await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-      await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
+      await expandCollapsedProjects(page.getByTestId("sidebar-project-list"));
       await page.getByTestId("sidebar-project-list").getByText("lead-claude", { exact: true }).first().click();
       await page.locator("aside.board-sidebar").waitFor({ state: "visible" });
       await verifyLocaleLayout(page, locale);

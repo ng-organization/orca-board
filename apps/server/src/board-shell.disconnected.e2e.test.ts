@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import type { SseDropProxy } from "./board-seg5-sse-proxy.ts";
 import { LEFT_COLUMN_JS, readTokenColor, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 
@@ -36,8 +37,9 @@ async function readPaint(page: Page, withOverview: boolean): Promise<Paint> {
       return inks.length > 0 ? [...new Set(inks)] : [getComputedStyle(el).color];
     };
     const leaves = [...document.querySelectorAll("body *")].filter((el) => el.childElementCount === 0 && shown(el));
-    const dots = column === null ? [] : [...column.querySelectorAll("[data-status-dot]")].filter(shown).map((el, i) =>
-      ({ key: "dot " + (el.closest("[data-terminal-id]")?.getAttribute("data-terminal-id") ?? "?") + " " + el.getAttribute("data-status-dot") + " #" + i, colors: painted(el) }));
+    const dotScope = ${String(withOverview)} ? [...document.querySelectorAll("[data-status-dot]")].filter((el) => !inColumn(el) && shown(el)) : (column === null ? [] : [...column.querySelectorAll("[data-status-dot]")].filter(shown));
+    const dots = dotScope.map((el, i) =>
+      ({ key: (${String(withOverview)} ? "status " : "dot ") + (el.closest("[data-terminal-id]")?.getAttribute("data-terminal-id") ?? "?") + " " + el.getAttribute("data-status-dot") + " #" + i, colors: painted(el) }));
     const statuses = ${String(withOverview)} ? leaves.filter((el) => !inColumn(el) && ${JSON.stringify(STATUS_NAMES)}.includes(el.textContent.trim()))
       .map((el, i) => ({ key: "status " + el.textContent.trim() + " #" + i, colors: [getComputedStyle(el).color] })) : [];
     const badges = leaves.filter((el) => ${String(WAITING_BADGE)}.test(el.textContent.trim()))
@@ -69,6 +71,7 @@ async function expectGreyWhileCutOff(page: Page, proxy: SseDropProxy, stage: str
 it("#398 验收 7 断线退灰：后台断线后左栏彩点、总览里的状态、等人的角标都等于 --color-text-muted，连上后恢复原色", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard, proxy }) => {
     const mobilePage = await openBoard({ viewport: { width: 390, height: 844 }, locale: "zh-CN" });
+    await expandCollapsedProjects(mobilePage);
     const overview = await readPaint(mobilePage, true);
     expect(overview.filter((e) => e.key.startsWith("status ")).length, "手机满屏列表：总览里每个 AI 的状态都量到").toBe(TERMINALS.length);
     expect(overview.filter((e) => e.key.startsWith("badge ")).length, "手机满屏列表：量到等人的角标").toBeGreaterThan(0);

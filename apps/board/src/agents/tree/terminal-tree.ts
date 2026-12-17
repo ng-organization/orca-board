@@ -2,8 +2,12 @@ import type { AgentId, ProjectGroup, ProjectId, TerminalId } from "@orca-board/c
 import {
   buildTreeEntriesAndRawParents,
   collectNonBaseTerminals,
+  compareOptionalPinOrder,
   compareTerminalEntries,
+  minPinOrderKey,
+  pinOrderKeyOfEntry,
   type GroupEntry,
+  type PinOrderKey,
   type TerminalEntry,
   type TreeEntry,
 } from "../../terminals/tree/team-tree-roles.ts";
@@ -12,6 +16,8 @@ interface BaseTreeNode<TItem> {
   readonly item: TItem;
   readonly depth: number;
   readonly containsAgent: boolean;
+  readonly containsPinned: boolean;
+  readonly earliestPin: PinOrderKey | null;
   readonly visibleChildren: readonly AnyTreeNode[];
   readonly collapsedPlainChildren: readonly AnyTreeNode[];
   readonly collapsedPlainCount: number;
@@ -33,6 +39,8 @@ export interface ProjectTreeSection {
   readonly visibleRoots: readonly AnyTreeNode[];
   readonly collapsedPlainRoots: readonly AnyTreeNode[];
   readonly collapsedPlainCount: number;
+  readonly hasPinned: boolean;
+  readonly earliestPin: PinOrderKey | null;
   readonly waitingCount: number;
   readonly earliestWaitingSince: string | null;
   readonly agentCount: number;
@@ -68,6 +76,8 @@ function compareGroupNodes(a: TeamGroupTreeNode, b: TeamGroupTreeNode): number {
 }
 
 function compareTreeNodes(a: AnyTreeNode, b: AnyTreeNode): number {
+  const pinDiff = compareOptionalPinOrder(a.earliestPin, b.earliestPin);
+  if (pinDiff !== 0) return pinDiff;
   if (a.item.kind === "group" && b.item.kind === "group") {
     return compareGroupNodes(
       { ...a, item: a.item },
@@ -80,6 +90,8 @@ function compareTreeNodes(a: AnyTreeNode, b: AnyTreeNode): number {
 }
 
 function compareProjectTreeSections(a: ProjectTreeSection, b: ProjectTreeSection): number {
+  const pinDiff = compareOptionalPinOrder(a.earliestPin, b.earliestPin);
+  if (pinDiff !== 0) return pinDiff;
   const waitDiff = compareWaitingOrder(a.earliestWaitingSince, b.earliestWaitingSince);
   if (waitDiff !== 0) return waitDiff;
   const nameDiff = compareText(a.project.name, b.project.name);
@@ -133,14 +145,16 @@ function partitionNodes(nodes: readonly AnyTreeNode[]) {
   let agentCount = 0;
   let waitingCount = 0;
   let earliestWaitingSince: string | null = null;
+  let earliestPin: PinOrderKey | null = null;
   let plainCount = 0;
   for (const node of nodes) {
     terminalCount += node.subtreeTerminalCount;
     agentCount += node.subtreeAgentCount;
     waitingCount += node.subtreeWaitingCount;
     earliestWaitingSince = minTimestamp(earliestWaitingSince, node.earliestWaitingSince);
+    earliestPin = minPinOrderKey(earliestPin, node.earliestPin);
     plainCount += node.subtreePlainCount;
-    if (node.containsAgent) visible.push(node);
+    if (node.containsAgent || node.containsPinned) visible.push(node);
     else {
       collapsedPlain.push(node);
       collapsedPlainCount += node.subtreeTerminalCount;
@@ -148,7 +162,7 @@ function partitionNodes(nodes: readonly AnyTreeNode[]) {
   }
   return {
     visible, collapsedPlain, collapsedPlainCount,
-    terminalCount, agentCount, waitingCount, earliestWaitingSince, plainCount,
+    terminalCount, agentCount, waitingCount, earliestWaitingSince, earliestPin, plainCount,
   };
 }
 
@@ -167,6 +181,7 @@ function buildNode(
   if (item.kind === "group") {
     return {
       item, depth, containsAgent: s.agentCount > 0,
+      containsPinned: s.earliestPin !== null, earliestPin: s.earliestPin,
       visibleChildren: s.visible, collapsedPlainChildren: s.collapsedPlain,
       collapsedPlainCount: s.collapsedPlainCount, subtreeTerminalCount: s.terminalCount,
       subtreeAgentCount: s.agentCount, subtreeWaitingCount: s.waitingCount,
@@ -176,8 +191,10 @@ function buildNode(
   const subtreeAgentCount = s.agentCount + (item.kind === "agent" ? 1 : 0);
   const isWaiting = item.kind === "agent" && item.agent.status === "waiting";
   const selfWaitingSince = isWaiting ? item.agent.statusSince : null;
+  const earliestPin = minPinOrderKey(s.earliestPin, pinOrderKeyOfEntry(item));
   return {
     item, depth, containsAgent: subtreeAgentCount > 0,
+    containsPinned: earliestPin !== null, earliestPin,
     visibleChildren: s.visible, collapsedPlainChildren: s.collapsedPlain,
     collapsedPlainCount: s.collapsedPlainCount, subtreeTerminalCount: s.terminalCount + 1,
     subtreeAgentCount, subtreeWaitingCount: s.waitingCount + (isWaiting ? 1 : 0),
@@ -212,10 +229,10 @@ function indexTreeEdges(projects: readonly ProjectGroup[]): {
 }
 
 /**
- * Builds the board-wide sidebar forest per project: team-role terminals
- * (`liaison`, `dispatcher`, `lead`, `worker`/`worker.*`, `reviewer`, `verifier`)
- * attach by role hierarchy with synthetic group rows, `base` terminals are
- * hidden and unwrapped, and non-team terminals attach by `parentTerminalId`.
+ * Builds the board-wide project card forest: projects containing pinned items
+ * sort first by earliest `pinnedAt`, pinned conversations/terminals bubble to
+ * the top while keeping team-role hierarchy intact, `base` terminals are hidden
+ * and unwrapped, and unpinned plain terminals collapse into a trailing group.
  */
 export function buildTerminalTree(
   projects: readonly ProjectGroup[],
@@ -231,7 +248,9 @@ export function buildTerminalTree(
     const s = partitionNodes(roots);
     sections.push({
       project, visibleRoots: s.visible, collapsedPlainRoots: s.collapsedPlain,
-      collapsedPlainCount: s.collapsedPlainCount, waitingCount: s.waitingCount,
+      collapsedPlainCount: s.collapsedPlainCount,
+      hasPinned: s.earliestPin !== null, earliestPin: s.earliestPin,
+      waitingCount: s.waitingCount,
       earliestWaitingSince: s.earliestWaitingSince, agentCount: s.agentCount,
       plainCount: s.plainCount,
     });

@@ -1,1 +1,7 @@
-["agents/shell"]
+[
+  "agents/shell",
+  "agents/tree",
+  "conversation/pin",
+  "conversation/rename",
+  "terminals/tree"
+]

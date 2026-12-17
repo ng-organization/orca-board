@@ -98,7 +98,7 @@ function renameRepoLayout(root: string): RenameLayout {
 async function openRenameInput(page: Page, agentId: string): Promise<Locator> {
   const row = page.locator(`aside.board-sidebar [role="treeitem"][data-terminal-id="${agentId}"]`);
   await row.hover({ timeout: 5_000 });
-  await row.getByRole("button", { name: RENAME_CONTROL }).first().click({ timeout: 4_000 });
+  await row.getByRole("button", { name: RENAME_CONTROL }).and(page.locator(':not([data-testid^="agent-open-"])')).first().click({ timeout: 4_000 });
   const input = page.getByTestId(`agent-rename-input-${agentId}`);
   await input.waitFor({ state: "visible", timeout: 5_000 });
   return input;
@@ -204,7 +204,7 @@ it("验收第 2 条（工单/CI 筛选框与手机起名框）：390×844 下项
     await page.setViewportSize(DESKTOP);
     await clickVisibleSidebarTab(page, "对话");
     await openRenameConversation(page, "m1:t1");
-    expect.soft(await readLocatorFontSize(await openRenameInput(page, "m1:t1")), "桌面 1280×800 真实起名框为 12px（< 16px）").toBe(12);
+    expect.soft(await readLocatorFontSize(await openRenameInput(page, "m1:t1")), "桌面 1280×800 真实起名框跟随 AI 名为 15px（< 16px，照决定第 78 条）").toBe(15);
 
     await page.setViewportSize(MOBILE_390);
     await settleFrames(page);
@@ -261,7 +261,7 @@ it("验收第 4 条（不锁页面缩放）：看板入口 HTML 的 <meta name=\
   });
 });
 
-it("验收第 5 条（电脑宽度字号不回归）：1280×800 下对话输入框保持 13px、起名输入框保持 12px", async () => {
+it("验收第 5 条（电脑宽度字号不回归）：1280×800 下对话输入框保持 13px、起名输入框跟随 AI 名为 15px（照决定第 78 条）", async () => {
   await withRenameBoard(renameRepoLayout, async ({ boot, open }) => {
     const page = await open(await boot());
     await page.setViewportSize(DESKTOP);
@@ -269,7 +269,7 @@ it("验收第 5 条（电脑宽度字号不回归）：1280×800 下对话输入
     await page.getByTestId("composer-textarea").waitFor({ state: "visible", timeout: 5_000 });
     expect.soft(await readFontSize(page, '[data-testid="composer-textarea"]'), "1280×800 对话输入框保持 13px").toBe(13);
     expect.soft(await readFontSize(page, ".composer-textarea--measure"), "1280×800 对话测量框保持 13px").toBe(13);
-    expect(await readLocatorFontSize(await openRenameInput(page, "m1:t1")), "1280×800 起名输入框保持 12px").toBe(12);
+    expect(await readLocatorFontSize(await openRenameInput(page, "m1:t1")), "1280×800 起名输入框保持 15px（照决定第 78 条）").toBe(15);
   });
 });
 

@@ -19,6 +19,7 @@ import {
 import {
   CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -183,6 +184,7 @@ async function verifyMobileResizeOnRealCore(
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
     const list = page.getByTestId("project-list");
     await list.waitFor({ state: "visible" });
+    await expandCollapsedProjects(list);
     const toggle = list.locator('[data-testid^="plain-terminals-toggle-"]').first();
     await toggle.waitFor({ state: "visible" });
     if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();

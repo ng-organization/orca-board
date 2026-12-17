@@ -16,11 +16,12 @@ import {
   type LookRow,
 } from "./board-tree-look-test-fixture.ts";
 
-// #472 验收测试：第 2、3、5 条，在真实浏览器里量（第 1、4、6 条在 apps/board/src/terminals/terminals.tree-look.test.tsx）。
+// #472 验收测试（按决定第 78 条与 #647 U10 字号更新）：第 2、3、5 条，在真实浏览器里量。
 // 看板用 #461 的「标准一套」加两个最上层 AI、一个最上层普通终端、第二个项目 beta-repo 的一个 AI（见夹具开头），
 // 点 opener-ai 打开左栏，收起的地方全点开，深色主题，鼠标停在右下角，再从页面外面量。
-// 「名字」= 行里显示终端名、项目名或组名（g1、g2）的那段文字；量它的计算字号和左边位置。行高 = 行自己的框高。
-const NAME_FONT_PX = 17;
+// 字号按决定第 78 条：项目名为 17px，AI 名、普通终端名、组名为 15px；行高均不小于 34px。
+const PROJECT_NAME_FONT_PX = 17;
+const ROW_NAME_FONT_PX = 15;
 const MIN_ROW_HEIGHT_PX = 34;
 const MIN_PROJECT_GAP_PX = 8;
 const MIN_LINE_CONTRAST = 3;
@@ -48,14 +49,14 @@ function measuredRows(blocks: readonly LookBlock[]): Record<string, { readonly f
   return out;
 }
 
-it("标准2 字号行高：左栏项目行、AI 行、普通终端行、组行的名字计算字号都是 17px，行高都不小于 34px；相邻两个项目之间（上一个项目最后一行下沿到下一个项目行上沿）不小于 8px", async () => {
+it("标准2 字号行高（决定第 78 条）：左栏项目行名字计算字号为 17px，AI 行、普通终端行、组行名字计算字号为 15px，行高都不小于 34px；相邻两个项目之间不小于 8px", async () => {
   await withLookBoard(async ({ page }) => {
     const blocks = await readTreeLook(page);
     const rows = measuredRows(blocks);
     const expectedLabels = [`项目行 ${ALPHA}`, `项目行 ${BETA}`, ...AI_NAMES, ...PLAIN_NAMES, ...GROUP_NAMES.map((g) => `组行 ${g}`)].sort();
     expect(Object.keys(rows).sort(), "要量的行都在左栏里").toEqual(expectedLabels);
     expect(Object.fromEntries(Object.entries(rows).map(([label, m]) => [label, m.fontSize])), "名字的计算字号（行名 → px）")
-      .toEqual(Object.fromEntries(expectedLabels.map((label) => [label, NAME_FONT_PX])));
+      .toEqual(Object.fromEntries(expectedLabels.map((label) => [label, label.startsWith("项目行 ") ? PROJECT_NAME_FONT_PX : ROW_NAME_FONT_PX])));
     expect(Object.fromEntries(Object.entries(rows).filter(([, m]) => m.height < MIN_ROW_HEIGHT_PX).map(([label, m]) => [label, m.height])),
       `行高不小于 ${String(MIN_ROW_HEIGHT_PX)}px（列出的是不够高的行和量到的 px）`).toEqual({});
 
@@ -73,11 +74,14 @@ it("标准2 字号行高：左栏项目行、AI 行、普通终端行、组行�
   });
 });
 
-it("标准2 取值在 tokens.css 里：tokens.css 有 17px 的字号取值；左栏各行的高度（height、min-height、line-height 等）不写死长度，只用取值表里的取值", async () => {
+it("标准2 取值在 tokens.css 里：tokens.css 有 17px 与 15px 的字号取值；左栏各行的高度（height、min-height、line-height 等）不写死长度，只用取值表里的取值", async () => {
   const tokens = readTokensCss();
   const seventeen = [...tokens.text.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/gu)]
     .filter((m) => /^(?:17px|1\.0625rem)$/u.test((m[2] ?? "").trim())).map((m) => m[1]);
-  expect(seventeen.length, "tokens.css 里有一个值为 17px 的取值").toBeGreaterThan(0);
+  const fifteen = [...tokens.text.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/gu)]
+    .filter((m) => /^(?:15px|0\.9375rem)$/u.test((m[2] ?? "").trim())).map((m) => m[1]);
+  expect(seventeen.length, "tokens.css 里有值为 17px 的取值").toBeGreaterThan(0);
+  expect(fifteen.length, "tokens.css 里有值为 15px 的取值").toBeGreaterThan(0);
   await withLookBoard(async ({ page }) => {
     expect(await readRawRowHeights(page), "左栏行（及撑起行高的元素）上写死长度的高度声明（属性: 值 (选择器)）").toEqual([]);
   });

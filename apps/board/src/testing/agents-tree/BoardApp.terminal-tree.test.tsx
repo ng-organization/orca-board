@@ -82,16 +82,9 @@ function setupTreeBoard(
   const convStream = new QueueStream<ConversationEvent>();
   const screenStream = new QueueStream<TerminalScreenStreamEvent>();
   const fakeFetch = createFakeSeg3Fetch(fakeState, convStream);
-  const apiBundle = createBoardApiClient({
-    baseUrl: "http://127.0.0.1:47130",
-    getToken: () => credentialStore.read(),
-    fetch: fakeFetch,
-  });
-  const ownerSendClient = createOwnerSendClient({
-    baseUrl: "http://127.0.0.1:47130",
-    getToken: () => credentialStore.read(),
-    fetch: fakeFetch,
-  });
+  const apiOpts = { baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(), fetch: fakeFetch };
+  const apiBundle = createBoardApiClient(apiOpts);
+  const ownerSendClient = createOwnerSendClient(apiOpts);
   const eventAdapter: EventStreamAdapter = {
     subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)),
   };
@@ -103,18 +96,11 @@ function setupTreeBoard(
   };
   render(
     <BoardApp
-      apiBundle={apiBundle}
-      ownerSendClient={ownerSendClient}
-      eventStreamAdapter={eventAdapter}
-      conversationStreamAdapter={convAdapter}
-      terminalScreenStreamAdapter={screenAdapter}
-      credentialStore={credentialStore}
-      initialLocale="zh-CN"
+      apiBundle={apiBundle} ownerSendClient={ownerSendClient} eventStreamAdapter={eventAdapter}
+      conversationStreamAdapter={convAdapter} terminalScreenStreamAdapter={screenAdapter}
+      credentialStore={credentialStore} initialLocale="zh-CN"
       now={() => Date.parse("2026-12-09T10:10:00.000Z")}
-      locationHistory={{
-        location: { pathname: "/", search: "", hash: "" },
-        history: { replaceState: () => undefined },
-      }}
+      locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
     />,
   );
   boardStream.push(initialSnapshot);
@@ -128,12 +114,26 @@ function setViewportWidth(width: number): void {
   Reflect.apply(setViewport, api, [{ width, height: 800 }]);
 }
 
-afterEach(() => { cleanup(); setViewportWidth(1024); });
+afterEach(() => {
+  cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
+  setViewportWidth(1024);
+});
+
+async function expandTreeProject(
+  user: ReturnType<typeof userEvent.setup>,
+  listTestId: "sidebar-project-list" | "project-list",
+): Promise<void> {
+  const list = await screen.findByTestId(listTestId);
+  const toggle = (await within(list).findByTestId(`project-row-${PROJECT_ID}`)).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
+}
 
 it("clicks nested AI row and hosting plain terminal row, sets aria-selected, and exposes labels to screen readers", async () => {
   const user = userEvent.setup();
   const { screenStream } = setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
+  await expandTreeProject(user, "sidebar-project-list");
   await waitFor(() => {
     const sidebar = screen.getByTestId("sidebar-project-list");
     expect(within(sidebar).getByTestId(`plain-terminals-toggle-${PROJECT_ID}`)).toBeTruthy();
@@ -221,6 +221,7 @@ it("keeps arrow, home, and end keyboard navigation working immediately after mou
   const user = userEvent.setup();
   setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
+  await expandTreeProject(user, "sidebar-project-list");
   await waitFor(() => {
     expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });
@@ -257,6 +258,7 @@ it("keeps a collapsed plain group expanded and keyboard usable after clicking it
   const user = userEvent.setup();
   const { screenStream } = setupTreeBoard({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 });
 
+  await expandTreeProject(user, "project-list");
   await waitFor(() => {
     expect(within(screen.getByTestId("project-list")).getByTestId(`plain-terminals-toggle-${PROJECT_ID}`)).toBeTruthy();
   });
@@ -314,6 +316,7 @@ it("does not steal focus back to sidebar when a snapshot reorders rows while foc
     { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 },
     makeOrderSnapshot(1, "working"),
   );
+  await expandTreeProject(user, "sidebar-project-list");
   await waitFor(() => {
     expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
   });

@@ -64,6 +64,7 @@ function makeSnapshot(seq: number, includeBeta: boolean): Segment3BoardEvent {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   setViewportWidth(1024);
 });
 
@@ -99,6 +100,8 @@ it("#554 第 8 条：选中的 remote_repo 从快照里消失后，工单页回�
   );
   boardStream.push(makeSnapshot(1, true));
   const list = await screen.findByTestId("sidebar-project-list");
+  const alphaToggle = (await within(list).findByTestId(`project-row-${ALPHA_ID}`)).querySelector('[aria-expanded="false"]');
+  if (alphaToggle instanceof HTMLElement) await user.click(alphaToggle);
   await user.click(await within(list).findByTestId(`agent-open-${OPEN_AGENT}`));
   const sidebar = await waitFor(() => {
     const found = document.querySelector<HTMLElement>("aside.board-sidebar");

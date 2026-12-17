@@ -104,8 +104,18 @@ function setViewportWidth(width: number): void {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   setViewportWidth(1024);
 });
+
+async function expandProjectInList(
+  user: ReturnType<typeof userEvent.setup>,
+  listTestId: "sidebar-project-list" | "project-list",
+): Promise<void> {
+  const list = await screen.findByTestId(listTestId);
+  const toggle = (await within(list).findByTestId(`project-row-${PROJECT_ID}`)).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
+}
 
 it("clears in-flight markingIds and reports errors for every concurrent markRead call", async () => {
   const user = userEvent.setup();
@@ -113,6 +123,7 @@ it("clears in-flight markingIds and reports errors for every concurrent markRead
   const readCalls: string[] = [];
   setupDeferredReadBoard(pendingReads, readCalls);
 
+  await expandProjectInList(user, "sidebar-project-list");
   await waitFor(() => { expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t3")).toBeTruthy(); });
   await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t3"));
   await waitFor(() => { expect(screen.getByTestId("conversation-view")).toBeTruthy(); });
@@ -138,6 +149,7 @@ it("opens sidebar row when clicking non-unseen dot or unseen row padding outside
   const readCalls: string[] = [];
   setupDeferredReadBoard(pendingReads, readCalls);
 
+  await expandProjectInList(user, "sidebar-project-list");
   await waitFor(() => { expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t3")).toBeTruthy(); });
   await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t3"));
   await waitFor(() => { expect(screen.getByTestId("conversation-view")).toBeTruthy(); });
@@ -185,6 +197,7 @@ it("does not mark read or set aria-keyshortcuts when pressing Space on a new_rep
   );
   boardStream.push(makeSnapshot());
 
+  await expandProjectInList(user, "project-list");
   await waitFor(() => { expect(within(screen.getByTestId("project-list")).getByTestId("agent-row-m1:t1")).toBeTruthy(); });
   const overviewReplyRow = within(screen.getByTestId("project-list")).getByTestId("agent-row-m1:t1");
   expect(overviewReplyRow.getAttribute("aria-keyshortcuts")).toBeNull();

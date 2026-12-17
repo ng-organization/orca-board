@@ -9,6 +9,12 @@ import {
 } from "@orca-board/contract";
 import { parseKnownTeamRole } from "./TerminalTreeParts.tsx";
 
+export interface PinOrderKey {
+  readonly pinnedAt: string;
+  readonly pinnedAtMs: number;
+  readonly terminalId: TerminalId;
+}
+
 export type TerminalEntry =
   | {
       readonly kind: "agent";
@@ -44,7 +50,54 @@ type TeamRole =
 
 export type TreeEntry = TerminalEntry | GroupEntry;
 
+function toPinOrderKey(
+  pinnedAt: string | undefined,
+  terminalId: TerminalId,
+): PinOrderKey | null {
+  if (pinnedAt === undefined) return null;
+  const parsed = Date.parse(pinnedAt);
+  return {
+    pinnedAt,
+    pinnedAtMs: Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed,
+    terminalId,
+  };
+}
+
+export function pinOrderKeyOfEntry(entry: TerminalEntry): PinOrderKey | null {
+  return entry.kind === "agent"
+    ? toPinOrderKey(entry.agent.pinnedAt, entry.terminalId)
+    : toPinOrderKey(entry.terminal.pinnedAt, entry.terminalId);
+}
+
+function comparePinOrderKeys(a: PinOrderKey, b: PinOrderKey): number {
+  if (a.pinnedAtMs !== b.pinnedAtMs) return a.pinnedAtMs < b.pinnedAtMs ? -1 : 1;
+  if (a.pinnedAt !== b.pinnedAt) return a.pinnedAt < b.pinnedAt ? -1 : 1;
+  return a.terminalId < b.terminalId ? -1 : a.terminalId > b.terminalId ? 1 : 0;
+}
+
+export function compareOptionalPinOrder(
+  a: PinOrderKey | null,
+  b: PinOrderKey | null,
+): number {
+  const aPinned = a !== null;
+  const bPinned = b !== null;
+  if (aPinned !== bPinned) return aPinned ? -1 : 1;
+  if (a !== null && b !== null) return comparePinOrderKeys(a, b);
+  return 0;
+}
+
+export function minPinOrderKey(
+  a: PinOrderKey | null,
+  b: PinOrderKey | null,
+): PinOrderKey | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return comparePinOrderKeys(a, b) <= 0 ? a : b;
+}
+
 export function compareTerminalEntries(a: TerminalEntry, b: TerminalEntry): number {
+  const pinDiff = compareOptionalPinOrder(pinOrderKeyOfEntry(a), pinOrderKeyOfEntry(b));
+  if (pinDiff !== 0) return pinDiff;
   if (a.kind !== b.kind) return a.kind === "agent" ? -1 : 1;
   if (a.kind === "agent" && b.kind === "agent") return compareAgentSummaries(a.agent, b.agent);
   if (a.kind === "plain" && b.kind === "plain") {

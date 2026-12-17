@@ -14,13 +14,13 @@ import {
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
-// #323 3（行高口径已由 #472 更新为 >= 34px 单行）：按 1280×800 打开看板，左栏（选中一项后出现的 aside.board-sidebar）里
-// 一个终端一行：AI 的行（[data-testid^="agent-row-"]）和普通终端的行
-// （[data-testid^="plain-terminal-row-"]，展开「普通终端」后出现）保持单行高度（不超过 44px）；
+// #323 3（行高口径按决定第 78、81、83 条更新）：按 1280×800 打开看板，展开项目卡并选中一项后左栏 aside.board-sidebar 里：
+// 单行终端（普通终端行与无第二行说明的空着 AI 行）高度不超过 44px；带第二行活动说明或未知提示的 AI 行高度受控不超过 64px；
 // 正文 body 的字号就是 --font-size-body，且不大于 13px。
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
-const MAX_ROW_HEIGHT_PX = 44;
+const MAX_SINGLE_LINE_ROW_HEIGHT_PX = 44;
+const MAX_TWO_LINE_ROW_HEIGHT_PX = 64;
 const MAX_BODY_FONT_PX = 13;
 const AI_ROW_COUNT = 6;
 const PLAIN_ROW_COUNT = 2;
@@ -167,7 +167,7 @@ afterEach(() => {
   }
 });
 
-it("#323 3 1280×800 打开看板：左栏里 AI 的行和普通终端的行保持单行高度（不超过 44px）；body 字号用 --font-size-body 且不大于 13px", async () => {
+it("#323 3（决定第 78、81、83 条）1280×800 打开看板：单行终端高度 <= 44px、双行活动说明 AI 行高度 <= 64px；body 字号用 --font-size-body 且 <= 13px", async () => {
   const server = await startDenseBoard();
   let browser: Browser | null = null;
   try {
@@ -176,20 +176,27 @@ it("#323 3 1280×800 打开看板：左栏里 AI 的行和普通终端的行保�
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" })).newPage();
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
+    const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+    await list.waitFor({ state: "visible" });
+    const projectToggle = list.locator('[data-testid^="project-row-"] [aria-expanded="false"]').first();
+    if ((await projectToggle.count()) > 0) await projectToggle.click();
 
-    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByRole("button", { name: "打开 claude-working 的对话" }).click();
+    await list.getByRole("button", { name: "打开 claude-working 的对话" }).click();
     const withConversationOpen = await measureSidebar(page);
-    await page.locator('aside.board-sidebar [data-testid^="plain-terminal-row-"] button').first().click();
+    await page.locator('aside.board-sidebar [data-testid^="plain-terminal-row-"] button.plain-terminal-row').first().click();
     await page.getByTestId("terminal-live-screen").filter({ hasText: "DENSE_ROWS_SCREEN" }).waitFor({ state: "visible" });
     const withTerminalOpen = await measureSidebar(page);
     const font = await readBodyFont(page);
 
     expect([withConversationOpen.ai.length, withConversationOpen.plain.length]).toEqual([AI_ROW_COUNT, PLAIN_ROW_COUNT]);
-    const tooTall = [withConversationOpen, withTerminalOpen]
-      .flatMap((m) => [...m.ai, ...m.plain])
-      .filter((r) => !(r.height <= MAX_ROW_HEIGHT_PX));
-    expect.soft(tooTall, `左栏一行高度应不超过 ${String(MAX_ROW_HEIGHT_PX)}px`).toEqual([]);
+    const tooTallSingle = [withConversationOpen, withTerminalOpen]
+      .flatMap((m) => [...m.plain, ...m.ai.filter((r) => r.row.endsWith("t5"))])
+      .filter((r) => !(r.height <= MAX_SINGLE_LINE_ROW_HEIGHT_PX));
+    const tooTallTwoLine = [withConversationOpen, withTerminalOpen]
+      .flatMap((m) => m.ai)
+      .filter((r) => !(r.height <= MAX_TWO_LINE_ROW_HEIGHT_PX));
+    expect.soft(tooTallSingle, `单行高度应不超过 ${String(MAX_SINGLE_LINE_ROW_HEIGHT_PX)}px`).toEqual([]);
+    expect.soft(tooTallTwoLine, `双行活动行高度应不超过 ${String(MAX_TWO_LINE_ROW_HEIGHT_PX)}px`).toEqual([]);
     expect.soft(font.token, "取值表里要有 --font-size-body").not.toBe("");
     expect.soft(font.bodyPx, "body 的字号应等于 --font-size-body").toBe(font.tokenPx);
     expect.soft(font.bodyPx, "body 字号应不大于 13px").toBeLessThanOrEqual(MAX_BODY_FONT_PX);

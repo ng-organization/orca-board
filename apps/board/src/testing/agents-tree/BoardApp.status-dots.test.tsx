@@ -82,6 +82,7 @@ function setupDotsBoard(fakeState: FakeSeg3State) {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 it("resolves Space to mark_read only on new_reply rows and maps agent statuses to six dot kinds", () => {
@@ -113,6 +114,9 @@ it("marks a new_reply sidebar row as seen via dot click without opening it and k
   const fakeState: FakeSeg3State = { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 };
   setupDotsBoard(fakeState);
 
+  const list = await screen.findByTestId("sidebar-project-list");
+  const toggle = (await within(list).findByTestId(`project-row-${PROJECT_ID}`)).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   await waitFor(() => {
     expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2")).toBeTruthy();
   });

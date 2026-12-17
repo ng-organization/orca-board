@@ -9,6 +9,7 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -132,6 +133,7 @@ async function openConversation(browser: Browser, server: RunningServer, options
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
   const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
   await list.waitFor({ state: "visible" });
+  await expandCollapsedProjects(list);
   await list.getByTestId(`agent-open-${COMPOSER_TERMINAL_ID}`).click();
   await page.getByText("COMPOSER_401_AI_LINE").waitFor({ state: "visible" });
   await page.getByTestId("composer-textarea").waitFor({ state: "visible" });

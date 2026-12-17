@@ -6,7 +6,7 @@ import { chromium, type Browser, type Page, type Route } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { mintBoardLoginCode } from "./board-composer-review-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
 import { startServer } from "./index.ts";
@@ -59,6 +59,7 @@ async function runWithBoard(
   const page = await context.newPage();
   try {
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
+    await expandCollapsedProjects(page);
     await page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
     await page.getByText("History message #55").waitFor({ state: "visible" });
     await fn(page);

@@ -20,6 +20,7 @@ function setViewportWidth(width: number): void {
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
   setViewportWidth(1024);
 });
 
@@ -213,6 +214,8 @@ function mountNarrowDrawerHarness() {
 it("resets open mobile drawer on 401 logout so re-authenticating and opening a conversation does not pop the drawer open", async () => {
   const { user, credentialStore, pushHash, eventFeed } = mountNarrowDrawerHarness();
   const projectList = await screen.findByTestId("project-list");
+  const firstToggle = (await within(projectList).findByTestId("project-row-repo:1111111111111111")).querySelector('[aria-expanded="false"]');
+  if (firstToggle instanceof HTMLElement) await user.click(firstToggle);
   await user.click(await within(projectList).findByTestId("agent-open-m1:t1"));
   await screen.findByTestId("conversation-view");
   expect(screen.queryAllByRole("dialog")).toHaveLength(0);
@@ -229,6 +232,8 @@ it("resets open mobile drawer on 401 logout so re-authenticating and opening a c
   eventFeed.push(makeNarrowDrawerSnapshot(null));
 
   const reloginList = await screen.findByTestId("project-list");
+  const reloginToggle = (await within(reloginList).findByTestId("project-row-repo:1111111111111111")).querySelector('[aria-expanded="false"]');
+  if (reloginToggle instanceof HTMLElement) await user.click(reloginToggle);
   await user.click(await within(reloginList).findByTestId("agent-open-m1:t1"));
   await screen.findByTestId("conversation-view");
   expect(screen.getByTestId("mobile-drawer-trigger")).toBeTruthy();

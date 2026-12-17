@@ -12,14 +12,17 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type RefObject,
   type ReactElement,
+  type RefObject,
 } from "react";
+import {
+  ShellCollapsiblePanel,
+  ShellCollapsibleRoot,
+} from "../../shared/shell/ShellCollapsible.tsx";
 import { TreeRowItem } from "../../terminals/tree/ProjectTreeRows.tsx";
 import {
+  ProjectCardHeader,
   projectDisplayName,
-  ProjectHeader,
-  SidebarProjectRow,
 } from "./ProjectRowHeader.tsx";
 import {
   findSelectedRowIndex,
@@ -47,22 +50,6 @@ export interface ProjectSectionProps {
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
-}
-
-function ProjectTableHeader(props: {
-  readonly locale: Locale;
-  readonly hasAgents: boolean;
-}): ReactElement | null {
-  if (!props.hasAgents) return null;
-  return (
-    <div className="agent-list-head" aria-hidden="true">
-      <span>{t(props.locale, "board.col_name")}</span>
-      <span>{t(props.locale, "board.col_provider")}</span>
-      <span>{t(props.locale, "board.col_status")}</span>
-      <span>{t(props.locale, "board.col_duration")}</span>
-      <span>{t(props.locale, "board.col_activity")}</span>
-    </div>
-  );
 }
 
 function focusTreeChild(list: HTMLUListElement | null, index: number): void {
@@ -156,30 +143,29 @@ function ProjectTreeBlock(props: {
   const activeRowKey = resolveActiveRowKey(rows, focusedRowKey, selectedIndex);
 
   return (
-    <div className="project-table-scroll">
-      <ProjectTableHeader locale={props.locale} hasAgents={props.section.agentCount > 0} />
-      <ul
-        ref={treeRef} className="agent-list terminal-tree-list" role="tree"
-        aria-label={t(props.locale, "board.terminal_tree_aria", { name: props.displayName })}
-      >
-        {rows.map((row, index) => (
-          <TreeRowItem
-            key={row.key} locale={props.locale} row={row} isSidebar={props.isSidebar}
-            referenceNowMs={props.referenceNowMs}
-            selectedAgentId={props.selectedAgentId} selectedTerminalId={props.selectedTerminalId}
-            tabIndex={row.key === activeRowKey ? 0 : -1}
-            onFocusRow={() => { setFocusedRowKey(row.key); }}
-            onKeyDownRow={(event) => {
-              handleTreeKeyDown(event, { rows, index, treeRef, setFocusedRowKey, handlers: props });
-            }}
-            onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
-            onSelectTerminal={props.onSelectTerminal} onTogglePlainGroup={props.onTogglePlainGroup}
-            {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
-            {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
-          />
-        ))}
-      </ul>
-    </div>
+    <ul
+      ref={treeRef}
+      className="m-0 flex min-w-0 list-none flex-col p-0"
+      role="tree"
+      aria-label={t(props.locale, "board.terminal_tree_aria", { name: props.displayName })}
+    >
+      {rows.map((row, index) => (
+        <TreeRowItem
+          key={row.key} locale={props.locale} row={row} isSidebar={props.isSidebar}
+          referenceNowMs={props.referenceNowMs}
+          selectedAgentId={props.selectedAgentId} selectedTerminalId={props.selectedTerminalId}
+          tabIndex={row.key === activeRowKey ? 0 : -1}
+          onFocusRow={() => { setFocusedRowKey(row.key); }}
+          onKeyDownRow={(event) => {
+            handleTreeKeyDown(event, { rows, index, treeRef, setFocusedRowKey, handlers: props });
+          }}
+          onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
+          onSelectTerminal={props.onSelectTerminal} onTogglePlainGroup={props.onTogglePlainGroup}
+          {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
+          {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
+        />
+      ))}
+    </ul>
   );
 }
 
@@ -187,20 +173,25 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
   const { locale, section, isSidebar } = props;
   const displayName = projectDisplayName(locale, section.project);
   return (
-    <section
-      className={`project-section${section.waitingCount > 0 ? " project-section--waiting" : ""}`}
-      data-testid={`project-section-${section.project.id}`}
-      data-project-name={displayName}
-    >
-      {isSidebar ? (
-        <SidebarProjectRow
-          locale={locale} section={section}
-          isExpanded={props.isProjectExpanded} onToggleProject={props.onToggleProject}
+    <ShellCollapsibleRoot
+      open={props.isProjectExpanded}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen !== props.isProjectExpanded) props.onToggleProject(section.project.id);
+      }}
+      render={
+        <section
+          className="min-w-0 rounded-xl bg-bg-subtle"
+          data-testid={`project-section-${section.project.id}`}
+          data-project-name={displayName}
         />
-      ) : (
-        <ProjectHeader locale={locale} section={section} />
-      )}
-      {!isSidebar || props.isProjectExpanded ? (
+      }
+    >
+      <ProjectCardHeader
+        locale={locale}
+        section={section}
+        isExpanded={props.isProjectExpanded}
+      />
+      <ShellCollapsiblePanel className="px-1.5 pb-1.5">
         <ProjectTreeBlock
           locale={locale} displayName={displayName} section={section} isSidebar={isSidebar}
           expandedToggleIds={props.expandedToggleIds} referenceNowMs={props.referenceNowMs}
@@ -210,8 +201,8 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
           {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
           {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
         />
-      ) : null}
-    </section>
+      </ShellCollapsiblePanel>
+    </ShellCollapsibleRoot>
   );
 }
 

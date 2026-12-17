@@ -9,6 +9,7 @@ import type {
 import type { Browser, BrowserContext, Page, Route } from "playwright-core";
 import { z } from "zod";
 import { listAgentIds, terminalRecord } from "./agent-slash-commands-test-fixture.ts";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import {
   closeBoardWindow,
   fakeHcSource,
@@ -165,13 +166,10 @@ interface Env {
 const idOf = (env: Env, agent: FileAgent): string => env.ids.get(AGENTS[agent].name) ?? `missing:${AGENTS[agent].name}`;
 
 async function openAgentConversation(page: Page, env: Env, agent: FileAgent): Promise<void> {
-  // 首页是 project-list；已经开着一个对话时左边是 sidebar-project-list。不在仓库里的 AI 归在默认收起的那组里，先把收起的组展开。
+  // 首页是 project-list；已经开着一个对话时左边是 sidebar-project-list。照决定第 83 条项目默认收起，先把收起的项目展开。
   const list = page.getByTestId(/^(sidebar-)?project-list$/u);
+  await expandCollapsedProjects(page);
   const opener = list.getByTestId(`agent-open-${idOf(env, agent)}`).filter({ visible: true }).first();
-  await list.getByTestId(/^agent-open-/u).filter({ visible: true }).first().waitFor({ state: "visible" });
-  if (await opener.count() === 0) {
-    for (const toggle of await list.locator('[data-testid^="project-row-"] [aria-expanded="false"]').all()) await toggle.click();
-  }
   await opener.click();
   if (AGENTS[agent].provider === "claude") await page.getByText(AI_LINE).first().waitFor({ state: "visible" });
   await page.getByTestId("conversation-view").getByText(AGENTS[agent].name).first().waitFor({ state: "visible" });

@@ -187,8 +187,9 @@ async function openOverview(browser: Browser, server: RunningServer, locale: Boa
   }
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
   await page.getByTestId("project-list").first().waitFor({ state: "visible", timeout: 8_000 });
-  await page.getByText("remote-ai", { exact: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  await page.locator('[data-testid^="project-row-"]').first().waitFor({ state: "visible", timeout: 8_000 });
   await expandAllCollapsed(page.locator("body"));
+  await page.getByText("remote-ai", { exact: true }).first().waitFor({ state: "visible", timeout: 8_000 });
   await page.getByText("offline-shell", { exact: true }).first().waitFor({ state: "visible", timeout: 8_000 });
   const parkMouse = async (): Promise<void> => {
     const vp = page.viewportSize();

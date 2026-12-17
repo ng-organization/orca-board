@@ -146,8 +146,15 @@ export async function withTreeBoard(
     browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" })).newPage();
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
-    await page.getByText(openByName, { exact: true }).first().click();
+    const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+    await list.waitFor({ state: "visible", timeout: 8_000 });
+    const ownerProject = terminals.find((spec) => spec.name === openByName)?.project;
+    const ownerScope = ownerProject !== undefined
+      ? list.locator(`[data-testid^="project-section-"][data-project-name="${ownerProject}"]`)
+      : list;
+    const toggle = ownerScope.locator('[data-testid^="project-row-"] [aria-expanded="false"]').first();
+    if ((await toggle.count()) > 0) await toggle.click();
+    await ownerScope.getByText(openByName, { exact: true }).first().click();
     const sidebar = page.locator("aside.board-sidebar");
     await sidebar.waitFor({ state: "visible", timeout: 8_000 });
     await run({

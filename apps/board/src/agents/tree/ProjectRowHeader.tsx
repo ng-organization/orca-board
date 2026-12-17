@@ -1,6 +1,7 @@
-import type { ProjectId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
+import { ShellCollapsibleTrigger } from "../../shared/shell/ShellCollapsible.tsx";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import type { ProjectTreeSection } from "./terminal-tree.ts";
 
 export function projectDisplayName(
@@ -20,7 +21,7 @@ function ProjectWaitingBadge(props: {
   if (section.waitingCount <= 0) return null;
   return (
     <span
-      className="project-waiting-badge"
+      className="shrink-0 text-caption leading-tight font-semibold whitespace-nowrap text-status-waiting-fg"
       data-testid={`project-waiting-mark-${section.project.id}`}
     >
       {t(locale, "board.project_waiting_badge", { count: section.waitingCount })}
@@ -34,7 +35,7 @@ function ProjectItemCount(props: {
 }): ReactElement {
   const { locale, section } = props;
   return (
-    <span className="project-agent-count">
+    <span className="shrink-0 text-caption leading-tight whitespace-nowrap text-text-muted">
       {section.agentCount > 0
         ? t(locale, "board.project_agent_count", { count: section.agentCount })
         : t(locale, "board.project_terminal_count", { count: section.plainCount })}
@@ -42,54 +43,37 @@ function ProjectItemCount(props: {
   );
 }
 
-export function ProjectHeader(props: {
-  readonly locale: Locale;
-  readonly section: ProjectTreeSection;
-}): ReactElement {
-  const { locale, section } = props;
-  return (
-    <header className="project-header">
-      <div className="project-header-main">
-        <h2 className="project-name">
-          {t(locale, "board.project_title", { name: projectDisplayName(locale, section.project) })}
-        </h2>
-        <ProjectWaitingBadge locale={locale} section={section} />
-      </div>
-      <ProjectItemCount locale={locale} section={section} />
-    </header>
-  );
-}
-
-export function SidebarProjectRow(props: {
+export function ProjectCardHeader(props: {
   readonly locale: Locale;
   readonly section: ProjectTreeSection;
   readonly isExpanded: boolean;
-  readonly onToggleProject: (projectId: ProjectId) => void;
 }): ReactElement {
   const { locale, section, isExpanded } = props;
   const displayName = projectDisplayName(locale, section.project);
   return (
     <div
-      className="project-row"
+      className="relative flex min-h-(--size-sidebar-row-height) min-w-0 items-center gap-1.5 rounded-xl px-3 py-2 transition-colors hover:bg-bg-hover has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-accent"
       data-testid={`project-row-${section.project.id}`}
     >
-      <button
-        type="button"
-        className="project-row-toggle"
-        aria-expanded={isExpanded}
-        aria-label={t(locale, "board.project_toggle_aria", { name: displayName })}
-        onClick={() => { props.onToggleProject(section.project.id); }}
+      <ShellCollapsibleTrigger
+        ariaLabel={t(locale, "board.project_toggle_aria", { name: displayName })}
+        className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center p-0 text-text-muted after:absolute after:inset-0 focus-visible:outline-none"
       >
         <span
-          className={`disclosure-chevron${isExpanded ? " disclosure-chevron--open" : ""}`}
+          className={mergeClassNames("disclosure-chevron", isExpanded && "disclosure-chevron--open")}
           aria-hidden="true"
         />
-      </button>
-      <h2 className="project-name">
+      </ShellCollapsibleTrigger>
+      <h2 className="m-0 min-w-0 truncate text-project leading-tight font-semibold text-text-primary">
         {t(locale, "board.project_title", { name: displayName })}
       </h2>
-      <ProjectWaitingBadge locale={locale} section={section} />
-      <ProjectItemCount locale={locale} section={section} />
+      {section.hasPinned ? (
+        <span data-pin-icon="true" aria-hidden="true" className="terminal-pin-icon shrink-0 text-accent" />
+      ) : null}
+      <span className="ml-auto flex shrink-0 items-center gap-2">
+        <ProjectWaitingBadge locale={locale} section={section} />
+        <ProjectItemCount locale={locale} section={section} />
+      </span>
     </div>
   );
 }

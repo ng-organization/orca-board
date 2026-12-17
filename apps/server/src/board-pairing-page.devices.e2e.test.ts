@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { settleRendering } from "./board-offline-notice-test-fixture.ts";
 import {
   openDevicePage,
@@ -66,6 +67,7 @@ it("第 2 条：模拟从主屏幕打开的 iPhone（display-mode: standalone）
       await target.page.getByRole("button", { name: SUBMIT_BUTTON_NAME }).click();
 
       await waitForSignedIn(target.page);
+      await expandCollapsedProjects(target.page);
       await target.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
       expect(
         target.exchangeRequests().some((req) => req.body.includes('"short_code"')),
@@ -101,6 +103,7 @@ it("第 3 条：模拟安卓和电脑打开带 #code= 的地址直接进看板�
       try {
         await target.page.goto(`${env.origin}/#code=${encodeURIComponent(code)}`);
         await waitForSignedIn(target.page);
+        await expandCollapsedProjects(target.page);
         await target.page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().getByText("claude-live").waitFor({ state: "visible" });
         expect(new URL(target.page.url()).hash, `${profile.label}：地址栏里不再有 #code=`).toBe("");
         expect(target.page.url(), `${profile.label}：完整地址里不含 #code=`).not.toContain("#code=");

@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { withShellBoard, type ShellLocale, type ShellTerminal } from "./board-shell-test-fixture.ts";
 
 // #398 验收第 4 条：详情页头。1280×800、中英文各一遍、名字 40 个字符的 AI：详情页头里所有按钮在同一行
@@ -37,6 +38,7 @@ async function readHeaderButtons(page: Page): Promise<z.infer<typeof HeaderSchem
 }
 
 async function expectHeaderButtonsInOneRow(page: Page, locale: ShellLocale): Promise<void> {
+  await expandCollapsedProjects(page);
   await page.getByTestId("sidebar-project-list").getByText(LONG_NAME, { exact: true }).first().click();
   await page.getByTestId("stop-agent-button").waitFor({ state: "visible", timeout: 5_000 });
   const header = await readHeaderButtons(page);

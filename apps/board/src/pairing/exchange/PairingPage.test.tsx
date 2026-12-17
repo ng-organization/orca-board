@@ -44,6 +44,7 @@ type ExchangeBody = z.infer<typeof ExchangeBodySchema>;
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 function createFakeLocation(initialHash: string): {
@@ -80,37 +81,16 @@ function createFakeLocation(initialHash: string): {
 
 function makeSnapshotAdapter(): EventStreamAdapter {
   const snapshot = Segment5BoardEventSchema.parse({
-    kind: "snapshot",
-    seq: 1,
-    serverTime: NOW_ISO,
-    reason: "initial",
-    projects: [
-      {
-        kind: "remote_repo",
-        id: "repo:1111111111111111",
-        machineCode: null,
-        name: "demo-repo",
-        agents: [
-          {
-            id: "m1:t1",
-            terminalId: "m1:t1",
-            machineCode: "m1",
-            machineLabel: null,
-            projectId: "repo:1111111111111111",
-            name: "claude-live",
-            parentTerminalId: null,
-            roleLabel: null,
-            groupLabel: null,
-            provider: "claude_code",
-            status: "idle",
-            waitingKind: null,
-            statusSince: NOW_ISO,
-            activity: "Ready",
-            turnSeq: 1,
-          },
-        ],
-      },
-    ],
+    kind: "snapshot", seq: 1, serverTime: NOW_ISO, reason: "initial",
+    projects: [{
+      kind: "remote_repo", id: "repo:1111111111111111", machineCode: null, name: "demo-repo",
+      agents: [{
+        id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+        projectId: "repo:1111111111111111", name: "claude-live", parentTerminalId: null,
+        roleLabel: null, groupLabel: null, provider: "claude_code", status: "idle",
+        waitingKind: null, statusSince: NOW_ISO, activity: "Ready", turnSeq: 1,
+      }],
+    }],
   });
   return {
     subscribeEvents: (...args) => {
@@ -270,12 +250,16 @@ it("pairs standalone iPhone via lowercase hyphenated short code and custom devic
   expect(screen.queryByTestId("sidebar-project-list")).toBeNull();
 
   sw.claim();
+  const list = await screen.findByTestId("sidebar-project-list");
+  const toggle = list.querySelector('[data-testid^="project-row-"] [aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   await waitFor(() => {
     expect(screen.getByTestId("sidebar-project-list").textContent).toContain("claude-live");
   });
 });
 
 it("auto-exchanges #code= with default deviceName, strips hash, and gates board entry on SW takeover", async () => {
+  const user = userEvent.setup();
   const exchanges: ExchangeBody[] = [];
   const sw = createControllableSwContainer();
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
@@ -311,6 +295,9 @@ it("auto-exchanges #code= with default deviceName, strips hash, and gates board 
   expect(screen.queryByTestId("sidebar-project-list")).toBeNull();
 
   sw.claim();
+  const list = await screen.findByTestId("sidebar-project-list");
+  const toggle = list.querySelector('[data-testid^="project-row-"] [aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   await waitFor(() => {
     expect(screen.getByTestId("sidebar-project-list").textContent).toContain("claude-live");
   });

@@ -5,7 +5,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import {
   collectStopSweepFailures,
   createSweepSessionLocator,
@@ -169,6 +169,7 @@ async function runAgentWidthSweep(
   const page = await context.newPage();
   try {
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
+    await expandCollapsedProjects(page);
     await page.getByTestId("sidebar-project-list").getByTestId(`agent-open-m1:${agentAddress}`).click();
     await page.getByText("SWEEP_READY_LINE").waitFor({ state: "visible" });
     return await collectStopSweepFailures(page, SWEEP_WIDTHS);
@@ -229,6 +230,7 @@ async function runWithSeg3Server(
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
     const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
     await list.waitFor({ state: "visible" });
+    await expandCollapsedProjects(list);
     await list.getByTestId("agent-open-m1:t1").click();
     await page.getByText("History message #55").waitFor({ state: "visible" });
     await fn(page, fixture.convFile);

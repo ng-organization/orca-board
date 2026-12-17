@@ -126,15 +126,9 @@ it("#675 标准 4 按钮明确动词加对象：board.devices_add_regenerate 不
   expect(text).not.toContain("再来一个");
 });
 
-it("#675 标准 5 表头词性一致：board.col_provider、board.col_duration、board.col_activity 不再是口语问句", () => {
-  expect(zhCnMessages["board.col_provider"].trim().length).toBeGreaterThan(0);
-  expect(zhCnMessages["board.col_provider"]).not.toBe("哪家");
-
-  expect(zhCnMessages["board.col_duration"].trim().length).toBeGreaterThan(0);
-  expect(zhCnMessages["board.col_duration"]).not.toBe("多久");
-
-  expect(zhCnMessages["board.col_activity"].trim().length).toBeGreaterThan(0);
-  expect(zhCnMessages["board.col_activity"]).not.toBe("在干什么");
+it("#675 标准 5 列表说明词性一致：词典不再保留「哪家」「多久」「在干什么」口语问句表头，普通终端折叠词条符合规范", () => {
+  expect(findMatchingEntries(ZH_DICTIONARY, /^(?:哪家|多久|在干什么)$/u)).toEqual({});
+  expect(zhCnMessages["board.plain_terminals_toggle"].other).toBe("普通终端 {count} 个");
 });
 
 it("#675 标准 6 状态与加载构词一致：CI 分组状态不再使用「正在跑」「最近跑完」", () => {

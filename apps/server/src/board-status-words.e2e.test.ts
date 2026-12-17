@@ -11,6 +11,7 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -175,7 +176,7 @@ async function openBoard(locale: Locale): Promise<Page> {
   await page.route(MARK_READ_URL, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
   const code = await mintBoardPairingCode(running().server);
   await page.goto(`${running().server.baseUrl}/#code=${encodeURIComponent(code)}`);
-  await page.locator('[data-testid="project-list"], [role="tree"]').first().waitFor({ state: "attached", timeout: 8_000 });
+  await expandCollapsedProjects(page);
   if (!(await hasLeftColumn(page))) {
     await expandAll(page.locator("body"));
     await page.getByText(AIS[0]?.name ?? "", { exact: true }).first().click();

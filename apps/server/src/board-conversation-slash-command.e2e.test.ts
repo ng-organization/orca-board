@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import {
   CHROMIUM_LAUNCH_ARGS,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -64,6 +65,7 @@ async function openConversation(browser: Browser, server: RunningServer, locale:
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  await expandCollapsedProjects(page);
   await page.getByText(AGENT_NAME, { exact: true }).first().click();
   await page.getByTestId("conversation-view").getByText("LAST_448").waitFor({ state: "visible", timeout: 8_000 });
   return page;

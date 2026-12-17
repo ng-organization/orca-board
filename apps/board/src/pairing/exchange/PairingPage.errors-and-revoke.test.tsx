@@ -32,6 +32,7 @@ const VALID_TOKEN = `orca_${"a".repeat(43)}`;
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 function makeCompletedIdbRequest(result: unknown, onSettle?: () => void): IndexedDbRequestLike {
@@ -248,6 +249,9 @@ it("wipes IndexedDB and localStorage credentials plus conversation and AI list m
     />,
   );
 
+  const list = await screen.findByTestId("sidebar-project-list");
+  const toggle = list.querySelector('[data-testid^="project-row-"] [aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
   await user.click(await screen.findByTestId("agent-open-m1:t1"));
   await screen.findByText("All done!");
   await waitFor(async () => {

@@ -1,6 +1,8 @@
 import type { PlainTerminalSummary } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type KeyboardEvent, type ReactElement } from "react";
+import { PinToggleButton } from "../../conversation/pin/PinToggleButton.tsx";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import {
   focusEnclosingTreeItem,
   formatSidebarRowAriaLabel,
@@ -14,16 +16,13 @@ import {
   TreeGuides,
   type TreeGuide,
 } from "./TerminalTreeParts.tsx";
-import { PinToggleButton } from "../../conversation/pin/PinToggleButton.tsx";
 
 export interface PlainTerminalRowProps {
   readonly locale: Locale;
   readonly terminal: PlainTerminalSummary;
   readonly isSidebar: boolean;
-  readonly pinnedSectionItem?: boolean;
   readonly depth?: number;
   readonly guides?: readonly TreeGuide[];
-  readonly inCollapsedRootGroup?: boolean;
   readonly suppressGroupLabel?: boolean;
   readonly selected: boolean;
   readonly tabIndex?: number;
@@ -40,100 +39,45 @@ function formatOpenTerminalAriaLabel(
   groupLabel: string | null,
 ): LocalizedText {
   const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
-  if (labels !== null) {
-    return t(locale, "board.open_terminal_with_labels_aria", { name, labels });
-  }
-  return t(locale, "board.open_terminal_aria", { name });
+  return labels !== null
+    ? t(locale, "board.open_terminal_with_labels_aria", { name, labels })
+    : t(locale, "board.open_terminal_aria", { name });
 }
 
-function PlainTerminalMain(props: {
+function PlainTerminalContent(props: {
   readonly locale: Locale;
   readonly terminal: PlainTerminalSummary;
-  readonly isSidebar: boolean;
-  readonly guides: readonly TreeGuide[];
+  readonly isPinned: boolean;
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
 }): ReactElement {
-  const { locale, terminal, isSidebar, guides, roleLabel, groupLabel } = props;
+  const { locale, terminal, isPinned, roleLabel, groupLabel } = props;
   return (
-    <span className="plain-terminal-main">
-      <TreeGuides guides={guides} />
-      {isSidebar ? <TerminalFamilyIcon family="plain" /> : null}
-      <span className="plain-terminal-content">
-        <span className="plain-terminal-name">
-          {t(locale, "board.plain_terminal_name", { name: terminal.name })}
-        </span>
-        <TerminalLabelTags locale={locale} roleLabel={roleLabel} groupLabel={groupLabel} />
-        {terminal.command !== null ? (
-          <code className="plain-terminal-command">
-            {t(locale, "board.plain_terminal_command", { command: terminal.command })}
-          </code>
-        ) : null}
-        {terminal.machineLabel !== null ? (
-          <span
-            className={`machine-tag${terminal.machineReachable === false ? " machine-tag--offline" : ""}`}
-            title={terminal.machineReachable === false ? t(locale, "board.machine_unreachable") : undefined}
-          >
-            {t(locale, "board.machine_label", { label: terminal.machineLabel })}
-          </span>
-        ) : null}
-        {terminal.machineReachable === false ? (
-          <span className="machine-unreachable-tag">{t(locale, "board.machine_unreachable")}</span>
-        ) : null}
+    <span className="plain-terminal-content flex w-full min-w-0 items-center gap-1.5">
+      <span className="min-w-0 shrink truncate text-agent leading-tight font-medium text-text-primary">
+        {t(locale, "board.plain_terminal_name", { name: terminal.name })}
       </span>
-    </span>
-  );
-}
-
-function PlainTerminalOverviewMeta(props: {
-  readonly titleText: LocalizedText | null;
-  readonly readonlyText: LocalizedText;
-}): ReactElement {
-  return (
-    <span className="plain-terminal-meta">
-      {props.titleText !== null ? (
-        <span className="plain-terminal-title" title={props.titleText}>{props.titleText}</span>
+      {isPinned ? (
+        <span data-pin-icon="true" aria-hidden="true" className="terminal-pin-icon shrink-0 text-accent" />
       ) : null}
-      <span className="plain-terminal-readonly">{props.readonlyText}</span>
-    </span>
-  );
-}
-
-function PlainTerminalButton(props: {
-  readonly locale: Locale;
-  readonly terminal: PlainTerminalSummary;
-  readonly isSidebar: boolean;
-  readonly focusable: boolean;
-  readonly selected: boolean;
-  readonly guides: readonly TreeGuide[];
-  readonly roleLabel: string | null;
-  readonly groupLabel: string | null;
-  readonly rowTitle: LocalizedText | undefined;
-  readonly titleText: LocalizedText | null;
-  readonly readonlyText: LocalizedText;
-  readonly onClickRow: (element: HTMLElement) => void;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      tabIndex={props.focusable ? 0 : -1}
-      className={`plain-terminal-row${props.selected && !props.isSidebar ? " plain-terminal-row--selected" : ""}`}
-      title={props.rowTitle}
-      aria-label={formatOpenTerminalAriaLabel(props.locale, props.terminal.name, props.roleLabel, props.groupLabel)}
-      onClick={(event) => { props.onClickRow(event.currentTarget); }}
-    >
-      <PlainTerminalMain
-        locale={props.locale} terminal={props.terminal} isSidebar={props.isSidebar} guides={props.guides}
-        roleLabel={props.roleLabel} groupLabel={props.groupLabel}
-      />
-      {props.isSidebar ? (
-        <span className="agent-cell agent-cell--status">
-          <SidebarStatusDot locale={props.locale} kind="seen" name={props.terminal.name} />
+      <TerminalLabelTags locale={locale} roleLabel={roleLabel} groupLabel={groupLabel} />
+      {terminal.command !== null ? (
+        <code className="plain-terminal-command min-w-0 shrink truncate rounded-sm bg-bg-raised px-1 font-mono text-caption leading-tight text-text-secondary">
+          {t(locale, "board.plain_terminal_command", { command: terminal.command })}
+        </code>
+      ) : null}
+      {terminal.machineLabel !== null ? (
+        <span
+          className={mergeClassNames("machine-tag", terminal.machineReachable === false && "machine-tag--offline")}
+          title={terminal.machineReachable === false ? t(locale, "board.machine_unreachable") : undefined}
+        >
+          {t(locale, "board.machine_label", { label: terminal.machineLabel })}
         </span>
-      ) : (
-        <PlainTerminalOverviewMeta titleText={props.titleText} readonlyText={props.readonlyText} />
-      )}
-    </button>
+      ) : null}
+      {terminal.machineReachable === false ? (
+        <span className="machine-unreachable-tag">{t(locale, "board.machine_unreachable")}</span>
+      ) : null}
+    </span>
   );
 }
 
@@ -143,66 +87,59 @@ function resolvePlainTerminalRowDisplay(
   isSidebar: boolean,
   suppressGroupLabel: boolean,
 ) {
-  const titleText =
-    terminal.title !== null && terminal.title.length > 0
-      ? t(locale, "board.plain_terminal_title", { title: terminal.title })
-      : null;
   const readonlyText = t(locale, "board.plain_terminal_readonly");
   const familyText = formatTerminalFamilyLabel(locale, "plain");
   const rowLabels = resolveTreeRowLabels(locale, terminal.roleLabel, terminal.groupLabel, suppressGroupLabel || isSidebar);
-  const labelSummary = formatTerminalLabelSummary(locale, rowLabels.roleLabel, rowLabels.groupLabel);
-  const rowTitle = isSidebar
-    ? formatSidebarRowTitle(locale, familyText, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel)
-    : (labelSummary ?? undefined);
-  const ariaLabel = isSidebar
-    ? formatSidebarRowAriaLabel(locale, terminal.name, familyText, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel)
-    : undefined;
-  return { titleText, readonlyText, rowLabels, rowTitle, ariaLabel };
+  const rowTitle = formatSidebarRowTitle(locale, familyText, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel);
+  const ariaLabel = formatSidebarRowAriaLabel(locale, terminal.name, familyText, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel);
+  return { rowLabels, rowTitle, ariaLabel };
 }
 
 function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
   const {
-    locale, terminal, isSidebar, pinnedSectionItem = false, depth = 0, guides = [],
-    inCollapsedRootGroup = false, suppressGroupLabel = false, selected, tabIndex = -1,
-    onFocusRow, onKeyDownRow, onSelect, onTogglePin,
+    locale, terminal, isSidebar, depth = 0, guides = [], suppressGroupLabel = false,
+    selected, tabIndex = -1, onFocusRow, onKeyDownRow, onSelect, onTogglePin,
   } = props;
   const display = resolvePlainTerminalRowDisplay(locale, terminal, isSidebar, suppressGroupLabel);
   const isPinned = terminal.pinnedAt !== undefined;
-  const className = `plain-terminal-item${inCollapsedRootGroup ? " plain-terminal-item--root-collapsed" : ""}${selected ? " plain-terminal-item--selected" : ""}`;
-  const container = (
-    <div
-      className={`agent-row-container${isPinned ? " agent-row-container--pinned" : ""}`}
-      title={isSidebar ? display.rowTitle : undefined}
-    >
-      <PlainTerminalButton
-        locale={locale} terminal={terminal} isSidebar={isSidebar} focusable={pinnedSectionItem} selected={selected}
-        guides={guides} roleLabel={display.rowLabels.roleLabel} groupLabel={display.rowLabels.groupLabel}
-        rowTitle={display.rowTitle} titleText={display.titleText} readonlyText={display.readonlyText}
-        onClickRow={(el) => { onFocusRow?.(); if (!pinnedSectionItem) focusEnclosingTreeItem(el); onSelect(terminal); }}
-      />
-      {onTogglePin !== undefined ? (
-        <PinToggleButton
-          locale={locale} terminalId={terminal.id} displayName={terminal.name} isPinned={isPinned}
-          focusable={pinnedSectionItem} testIdPrefix={pinnedSectionItem ? "pinned-terminal-pin" : "terminal-pin"}
-          onTogglePin={onTogglePin}
-        />
-      ) : null}
-    </div>
+  const rowClassName = mergeClassNames(
+    "group relative min-w-0 list-none rounded-lg transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+    selected ? "bg-bg-selected" : "bg-transparent hover:bg-bg-hover",
   );
-  if (pinnedSectionItem) {
-    return (
-      <li className={className} aria-label={display.ariaLabel} data-terminal-id={terminal.id} data-testid={`pinned-terminal-row-${terminal.id}`}>
-        {container}
-      </li>
-    );
-  }
   return (
     <li
-      className={className} role="treeitem" aria-level={depth + 1} aria-selected={selected}
+      className={rowClassName} role="treeitem" aria-level={depth + 1} aria-selected={selected}
       aria-label={display.ariaLabel} tabIndex={tabIndex} data-terminal-id={terminal.id}
       data-testid={`plain-terminal-row-${terminal.id}`} onFocus={onFocusRow} onKeyDown={onKeyDownRow}
     >
-      {container}
+      <div
+        className={mergeClassNames("agent-row-container relative flex min-h-(--size-sidebar-row-height) min-w-0 items-stretch", isPinned && "agent-row-container--pinned")}
+        title={display.rowTitle}
+      >
+        {onTogglePin !== undefined ? (
+          <span className="row-hover-actions order-last z-10 flex shrink-0 items-center gap-1">
+            <PinToggleButton locale={locale} terminalId={terminal.id} displayName={terminal.name} isPinned={isPinned} onTogglePin={onTogglePin} />
+          </span>
+        ) : null}
+        <button
+          type="button" tabIndex={-1}
+          className="plain-terminal-row flex min-w-0 flex-1 cursor-pointer appearance-none items-stretch border-0 bg-transparent px-2 py-0 text-left font-sans text-text-primary focus-visible:outline-none"
+          title={display.rowTitle}
+          aria-label={formatOpenTerminalAriaLabel(locale, terminal.name, display.rowLabels.roleLabel, display.rowLabels.groupLabel)}
+          onClick={(e) => { onFocusRow?.(); focusEnclosingTreeItem(e.currentTarget); onSelect(terminal); }}
+        >
+          <TreeGuides guides={guides} />
+          <span className="mr-1 flex shrink-0 items-start pt-2">
+            <SidebarStatusDot locale={locale} kind="seen" name={terminal.name} />
+          </span>
+          <span className="mr-1.5 flex shrink-0 items-start pt-2">
+            <TerminalFamilyIcon family="plain" />
+          </span>
+          <span className="flex min-w-0 flex-1 items-center py-1">
+            <PlainTerminalContent locale={locale} terminal={terminal} isPinned={isPinned} roleLabel={display.rowLabels.roleLabel} groupLabel={display.rowLabels.groupLabel} />
+          </span>
+        </button>
+      </div>
     </li>
   );
 }

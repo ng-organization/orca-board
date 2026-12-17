@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  expandCollapsedProjects,
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
@@ -53,6 +54,7 @@ it("#398 审查 1 叫停确认条：390/1024/1280 宽下点叫停后确认条完
     for (const viewport of viewports) {
       const label = `${String(viewport.width)}×${String(viewport.height)}`;
       const page = await openBoard({ viewport, locale: "zh-CN" });
+      await expandCollapsedProjects(page);
       await page
         .locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]')
         .filter({ visible: true })
@@ -131,6 +133,7 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
     await page.getByTestId("sidebar-project-list").waitFor({ state: "visible", timeout: 8_000 });
+    await expandCollapsedProjects(page);
 
     await page.getByTestId("sidebar-project-list").getByText(solo.name, { exact: true }).first().click();
     const textarea = page.getByTestId("composer-textarea");
@@ -166,13 +169,9 @@ it("#398 审查 4 吸顶报错条：滚到底后全局报错条不盖住左栏�
   await withShellBoard(terminals, async ({ openBoard }) => {
     const page = await openBoard({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
     await page.route(/\/agents\/[^/]+\/read$/u, (route) => route.abort());
+    await expandCollapsedProjects(page);
     await page.getByTestId("sidebar-project-list").getByText("alpha-replied", { exact: true }).first().click();
     await page.getByTestId("error-banner").waitFor({ state: "visible", timeout: 5_000 });
-
-    const collapsed = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
-    while ((await collapsed.count()) > 0) {
-      await collapsed.first().click();
-    }
     await page.evaluate(`(() => {
       for (const el of document.querySelectorAll("*")) {
         if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el.scrollTop = el.scrollHeight;

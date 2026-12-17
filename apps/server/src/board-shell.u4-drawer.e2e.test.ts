@@ -21,7 +21,7 @@ const HOME_TERMINALS: readonly ShellTerminal[] = [
 const SCROLL_DRAWER_TERMINALS: readonly ShellTerminal[] = [
   { address: "t1", name: "alpha-working", project: "alpha-repo", status: "working" },
   { address: "t2", name: "alpha-waiting", project: "alpha-repo", status: "blocked" },
-  ...Array.from(Array(16).keys(), (idx): ShellTerminal => ({
+  ...Array.from(Array(26).keys(), (idx): ShellTerminal => ({
     address: `t${String(idx + 3)}`,
     name: `alpha-peer-${String(idx + 1)}`,
     project: "alpha-repo",
@@ -194,6 +194,8 @@ it("#641 验收 2（手机 390×844 三条杠抽屉）：词典 aria-label、rol
   await withShellBoard(SCROLL_DRAWER_TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: MOBILE, locale: "zh-CN", waitForList: false });
     await waitForListVisible(page);
+    const firstToggle = page.locator('[data-testid="project-list"] [data-testid^="project-section-"][data-project-name="alpha-repo"] [data-testid^="project-row-"] [aria-expanded="false"]').first();
+    if ((await firstToggle.count()) > 0) await firstToggle.click();
     await page.getByText("alpha-working", { exact: true }).filter({ visible: true }).first().click();
     await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 5_000 });
 
@@ -251,6 +253,8 @@ it("#641 验收 3（琥珀点）：别的 AI 等你时三条杠右上显示琥�
   await withShellBoard(HOME_TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: MOBILE, locale: "zh-CN", waitForList: false });
     await waitForListVisible(page);
+    const firstToggle = page.locator('[data-testid="project-list"] [data-testid^="project-section-"][data-project-name="alpha-repo"] [data-testid^="project-row-"] [aria-expanded="false"]').first();
+    if ((await firstToggle.count()) > 0) await firstToggle.click();
     await page.getByText("alpha-working", { exact: true }).filter({ visible: true }).first().click();
     await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 5_000 });
 

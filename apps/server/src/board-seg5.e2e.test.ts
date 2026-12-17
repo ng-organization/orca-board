@@ -6,7 +6,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
 import {
   SEG5_XSS_COMMAND,
@@ -126,6 +126,7 @@ async function pickSeg5AgentInMobileDrawer(page: Page, agentId: string): Promise
   await trigger.click();
   const drawer = page.getByTestId("mobile-drawer-content");
   await drawer.waitFor({ state: "visible" });
+  await expandCollapsedProjects(drawer);
   await drawer.getByTestId(`agent-open-${agentId}`).click();
 }
 
@@ -296,6 +297,7 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
     await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
     expect(page.url()).toBe(`${proxy.baseUrl}/`);
 
+    await expandCollapsedProjects(page);
     await page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
     await page.getByTestId("conversation-view").waitFor({ state: "visible" });
 

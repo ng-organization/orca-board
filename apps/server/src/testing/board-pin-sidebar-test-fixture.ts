@@ -11,9 +11,8 @@ import { folderIn } from "./board-rename-test-fixture.ts";
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
 import { makeRepo } from "./project-other-group-test-fixture.ts";
 
-// Browser harness for #564 (sidebar pin UI, ordering, default-open, and cleanup).
-// Drives the real backend + built board against FakeNameCore without hardcoding
-// internal pin-section testids or CSS class names.
+// Browser harness for #564 -> #647 (Decision 75, 81, 83: pin toggle UI, project-level & in-project
+// pin ordering without a separate pinned-section, two pin icons, default-open, and cleanup).
 
 export const PIN_LABEL_KEY = "orca.pinned";
 const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
@@ -60,6 +59,14 @@ function buildTerminals(
   ];
 }
 
+function buildPinServerOptions(root: string, boardDistDir: string, hcBin: string) {
+  const env = {
+    HC_SESSION: "orca-pin-564-test", ORCA_HC_BIN: hcBin, ORCA_HOME: folderIn(root, "orca-home"), ORCA_PORT: "0",
+    XDG_CONFIG_HOME: folderIn(root, "xdg-config"), XDG_DATA_HOME: folderIn(root, "xdg-data"), XDG_RUNTIME_DIR: folderIn(root, "xdg-run"),
+  };
+  return { boardDistDir, sessionLocator: NO_SESSION, configOptions: { homeDir: folderIn(root, "home"), readFileText: () => FAST_TOML, env } };
+}
+
 export async function withPinBoard(
   initialLabels: Readonly<Record<string, Readonly<Record<string, string>>>>,
   body: (env: PinBoardEnv) => Promise<void>,
@@ -67,81 +74,65 @@ export async function withPinBoard(
   await withBoardTools(async (tools) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-pin-564-")));
     const core = await FakeNameCore.start(buildTerminals(root, initialLabels), []);
-    let server: RunningServer | null = null;
+    const baseOpts = buildPinServerOptions(root, tools.distDir, core.relayIn(root));
+    const running = await bootWithBoardClock((now) => startServer({ ...baseOpts, now }));
     try {
-      const hcBin = core.relayIn(root);
-      const env = {
-        ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "orca-pin-564-test",
-        XDG_RUNTIME_DIR: join(root, "xdg-run"), XDG_DATA_HOME: join(root, "xdg-data"), XDG_CONFIG_HOME: join(root, "xdg-config"),
-      };
-      server = await bootWithBoardClock((now) =>
-        startServer({ boardDistDir: tools.distDir, sessionLocator: NO_SESSION, now, configOptions: { env, homeDir: folderIn(root, "home"), readFileText: () => FAST_TOML } }));
-      const liveServer = server;
-      await body({
-        core, server: liveServer,
-        openDesktop: (locale = "zh-CN") => tools.openBoard(liveServer, locale, { viewport: DESKTOP_VIEWPORT, waitForProjectList: false }),
-        openMobile: (locale = "zh-CN") => tools.openBoard(liveServer, locale, { viewport: MOBILE_VIEWPORT, hasTouch: true, waitForProjectList: false }),
-      });
+      const openPage = (locale: string, mobile: boolean): Promise<Page> =>
+        tools.openBoard(running, locale, { viewport: mobile ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT, ...(mobile ? { hasTouch: true } : {}), waitForProjectList: false });
+      await body({ core, server: running, openDesktop: (l = "zh-CN") => openPage(l, false), openMobile: (l = "zh-CN") => openPage(l, true) });
     } finally {
-      if (server !== null) await server.stop();
-      await core.close();
-      rmSync(root, { recursive: true, force: true });
+      await running.stop(); await core.close(); rmSync(root, { recursive: true, force: true });
     }
   });
 }
 
 const PinnedAreaSchema = z.object({
-  hasProjectSections: z.boolean(),
-  ids: z.array(z.string()),
-  hasPinnedHeader: z.boolean(),
-  headerTexts: z.array(z.string()),
-  blankRowCount: z.number(),
+  hasProjectSections: z.boolean(), pinnedSectionCount: z.number(), rowsBeforeFirstProject: z.number(),
+  projectOrder: z.array(z.string()), pinnedProjects: z.array(z.string()), ids: z.array(z.string()), blankRowCount: z.number(),
 });
 export type PinnedAreaState = z.infer<typeof PinnedAreaSchema>;
 
-async function readPinnedArea(
-  page: Page,
-  scopeSelector: string,
-  sectionPattern: RegExp,
-): Promise<PinnedAreaState> {
+async function readPinnedArea(page: Page, scopeSelector: string): Promise<PinnedAreaState> {
   const raw: unknown = await page.evaluate(`(() => {
+    const empty = { hasProjectSections: false, pinnedSectionCount: 0, rowsBeforeFirstProject: 0, projectOrder: [], pinnedProjects: [], ids: [], blankRowCount: 0 };
     const scope = document.querySelector(${JSON.stringify(scopeSelector)});
-    if (scope === null) return { hasProjectSections: false, ids: [], hasPinnedHeader: false, headerTexts: [], blankRowCount: 0 };
+    if (scope === null) return empty;
     const visible = (el) => {
       if (el.closest("[hidden]") !== null) return false;
       const r = el.getBoundingClientRect();
       const s = getComputedStyle(el);
       return r.width > 0 && r.height > 0 && s.display !== "none" && s.visibility === "visible";
     };
-    const firstProject = [...scope.querySelectorAll('[data-testid^="project-section-"]')].find(visible) ?? null;
-    if (firstProject === null) return { hasProjectSections: false, ids: [], hasPinnedHeader: false, headerTexts: [], blankRowCount: 0 };
-    const beforeProject = (el) => Boolean(el.compareDocumentPosition(firstProject) & Node.DOCUMENT_POSITION_FOLLOWING) && !el.contains(firstProject);
-    const rows = [...scope.querySelectorAll("[data-terminal-id]")].filter((el) => {
-      if (!visible(el) || !beforeProject(el)) return false;
-      const parentRow = el.parentElement?.closest("[data-terminal-id]");
-      return parentRow === null || parentRow === undefined || !scope.contains(parentRow);
-    });
-    const ids = rows.map((el) => el.getAttribute("data-terminal-id") ?? "").filter((id) => id.length > 0);
-    const re = new RegExp(${JSON.stringify(sectionPattern.source)}, ${JSON.stringify(sectionPattern.flags)});
-    const headerTexts = [];
-    for (const el of scope.querySelectorAll('*')) {
-      if (!visible(el) || !beforeProject(el)) continue;
-      if (el.closest('[data-terminal-id], [role="tablist"], [data-testid="sidebar-header"]') !== null) continue;
-      const label = (el.getAttribute("aria-label") ?? "").trim();
-      if (label !== "" && re.test(label)) headerTexts.push(label);
-      const isHeading = el.matches('h1, h2, h3, h4, h5, h6, [role="heading"]');
-      const isLeaf = el.childElementCount === 0;
-      const text = (el.textContent ?? "").replace(/\\s+/g, " ").trim();
-      if ((isHeading || isLeaf) && text !== "" && re.test(text)) headerTexts.push(text);
+    const pinnedSectionCount = [...scope.querySelectorAll('[data-testid="pinned-section"]')].filter(visible).length;
+    const sections = [...scope.querySelectorAll('[data-testid^="project-section-"]')].filter(visible);
+    const firstProject = sections[0] ?? null;
+    if (firstProject === null) return empty;
+    const rowsBeforeFirstProject = [...scope.querySelectorAll("[data-terminal-id]")].filter(
+      (el) => visible(el) && Boolean(el.compareDocumentPosition(firstProject) & Node.DOCUMENT_POSITION_FOLLOWING) && !el.contains(firstProject),
+    ).length;
+    const projectOrder = sections.map((s) => s.getAttribute("data-project-name") ?? "");
+    const pinnedProjects = sections
+      .filter((s) => {
+        const head = s.querySelector('[data-testid^="project-row-"]');
+        return head !== null && [...head.querySelectorAll("[data-pin-icon]")].some(visible);
+      })
+      .map((s) => s.getAttribute("data-project-name") ?? "");
+    const ids = [];
+    for (const s of sections) {
+      for (const row of s.querySelectorAll("[data-terminal-id]")) {
+        if (!visible(row)) continue;
+        if ([...row.querySelectorAll("[data-pin-icon]")].some(visible)) {
+          ids.push(row.getAttribute("data-terminal-id") ?? "");
+        }
+      }
     }
     const blankRowCount = [...scope.querySelectorAll('li, [role="treeitem"], [role="listitem"]')].filter((el) => {
-      if (!visible(el) || !beforeProject(el)) return false;
-      if (el.closest('[role="tablist"]') !== null) return false;
+      if (!visible(el) || el.closest('[role="tablist"]') !== null) return false;
       const text = (el.textContent ?? "").replace(/\\s+/g, " ").trim();
       const label = (el.getAttribute("aria-label") ?? "").trim();
       return text === "" && label === "";
     }).length;
-    return { hasProjectSections: true, ids, hasPinnedHeader: headerTexts.length > 0, headerTexts, blankRowCount };
+    return { hasProjectSections: true, pinnedSectionCount, rowsBeforeFirstProject, projectOrder, pinnedProjects, ids, blankRowCount };
   })()`);
   return PinnedAreaSchema.parse(raw);
 }
@@ -149,16 +140,20 @@ async function readPinnedArea(
 export async function waitPinnedIds(
   page: Page,
   scopeSelector: string,
-  sectionPattern: RegExp,
   expectedIds: readonly string[],
 ): Promise<PinnedAreaState> {
-  let latest: PinnedAreaState = { hasProjectSections: false, ids: [], hasPinnedHeader: false, headerTexts: [], blankRowCount: 0 };
+  let latest: PinnedAreaState = {
+    hasProjectSections: false, pinnedSectionCount: 0, rowsBeforeFirstProject: 0,
+    projectOrder: [], pinnedProjects: [], ids: [], blankRowCount: 0,
+  };
   await vi.waitFor(async () => {
-    latest = await readPinnedArea(page, scopeSelector, sectionPattern);
+    latest = await readPinnedArea(page, scopeSelector);
     expect(latest.hasProjectSections, `project sections exist in ${scopeSelector}`).toBe(true);
+    expect(latest.pinnedSectionCount, "no standalone pinned-section under Decision 81").toBe(0);
+    expect(latest.rowsBeforeFirstProject, "no rows before first project card").toBe(0);
     expect(latest.ids, `pinned ids in ${scopeSelector}`).toEqual([...expectedIds]);
-    expect(latest.blankRowCount, "no blank rows in pinned area").toBe(0);
-    expect(latest.hasPinnedHeader, "pinned header visibility matches pinned count").toBe(expectedIds.length > 0);
+    expect(latest.blankRowCount, "no blank rows in project cards").toBe(0);
+    expect(latest.pinnedProjects.length > 0, "project pin icon visibility matches pinned count").toBe(expectedIds.length > 0);
   }, WAIT);
   return latest;
 }
@@ -180,15 +175,6 @@ export async function expandAllInScope(page: Page, scopeSelector: string): Promi
       continue;
     }
     break;
-  }
-}
-
-export async function collapseAllProjects(page: Page, scopeSelector: string): Promise<void> {
-  const scope = page.locator(scopeSelector);
-  for (let round = 0; round < 10; round += 1) {
-    const expanded = scope.locator('[data-testid^="project-row-"] [aria-expanded="true"]').first();
-    if ((await expanded.count()) === 0) break;
-    await expanded.click();
   }
 }
 
@@ -265,12 +251,8 @@ export async function openPinnedRow(
   const clicked = await page.evaluate(`(() => {
     const scope = document.querySelector(${JSON.stringify(scopeSelector)});
     if (scope === null) return false;
-    const firstProject = scope.querySelector('[data-testid^="project-section-"]');
-    if (firstProject === null) return false;
-    const row = [...scope.querySelectorAll(${JSON.stringify(`[data-terminal-id="${terminalId.replace(/["\\]/gu, "\\$&")}"]`)})].find(
-      (el) => Boolean(el.compareDocumentPosition(firstProject) & Node.DOCUMENT_POSITION_FOLLOWING) && !el.contains(firstProject),
-    );
-    if (row === undefined) return false;
+    const row = scope.querySelector(${JSON.stringify(`[data-testid^="project-section-"] [data-terminal-id="${terminalId.replace(/["\\]/gu, "\\$&")}"]`)});
+    if (row === null) return false;
     const exclude = new RegExp(${JSON.stringify(patterns.excludeOpenAction.source)}, ${JSON.stringify(patterns.excludeOpenAction.flags)});
     const target =
       row.querySelector('[data-testid^="agent-open-"]') ??

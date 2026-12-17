@@ -55,14 +55,15 @@ async function openSidebarAgent(
   projectId: string,
   agentId: string,
 ): Promise<void> {
-  const sidebar = screen.getByTestId("sidebar-project-list");
-  const toggle = within(sidebar).getByTestId(`project-row-${projectId}`).querySelector('[aria-expanded="false"]');
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  const toggle = (await within(sidebar).findByTestId(`project-row-${projectId}`)).querySelector('[aria-expanded="false"]');
   if (toggle instanceof HTMLElement) await user.click(toggle);
   await user.click(within(sidebar).getByTestId(`agent-open-${agentId}`));
 }
 
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 it("renders inline conversation questions, prevents approve-all, renders XSS payloads as text, and answers batch ask_user", async () => {
@@ -74,7 +75,7 @@ it("renders inline conversation questions, prevents approve-all, renders XSS pay
   };
   const { storage } = setupSeg5Board(state);
 
-  await user.click(within(await screen.findByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
+  await openSidebarAgent(user, "repo:1111111111111111", "m1:t1");
   const approvalCard = await screen.findByTestId("question-card-q:approval111111");
 
   expect(screen.queryByText(/全部批准|Approve all/iu)).toBeNull();
@@ -146,7 +147,7 @@ it("blocks duplicate clicks on the same question while submission is in flight",
   };
   setupSeg5Board(state);
 
-  await user.click(within(await screen.findByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
+  await openSidebarAgent(user, "repo:1111111111111111", "m1:t1");
   const allowBtn = await screen.findByTestId("question-allow-once-q:approval111111");
 
   await user.click(allowBtn);
@@ -176,7 +177,7 @@ it("handles withdrawn 409/404 and 403 board-device errors gracefully and refresh
   };
   setupSeg5Board(state);
 
-  await user.click(within(await screen.findByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
+  await openSidebarAgent(user, "repo:1111111111111111", "m1:t1");
   await screen.findByTestId("question-allow-once-q:approval111111");
 
   await user.click(screen.getByTestId("question-allow-once-q:approval111111"));
@@ -211,10 +212,7 @@ it("resyncs pending questions list on incremental SSE reconnect without snapshot
   };
   const { reconnectStream } = setupSeg5Board(state);
 
-  await waitFor(() => {
-    expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
-  });
-  await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
+  await openSidebarAgent(user, "repo:1111111111111111", "m1:t1");
   await screen.findByTestId("composer-lock-banner");
   expect(screen.queryByTestId("composer-go-questions-button")).toBeNull();
   await screen.findByTestId("question-card-q:approval111111");
@@ -249,7 +247,7 @@ it("submits approval with suggestion or denial reason while keeping question con
   };
   const { storage } = setupSeg5Board(state);
 
-  await user.click(within(await screen.findByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1"));
+  await openSidebarAgent(user, "repo:1111111111111111", "m1:t1");
 
   await user.click(await screen.findByTestId("question-allow-suggestion-q:approval111111-0"));
   await waitFor(() => {

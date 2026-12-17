@@ -212,8 +212,12 @@ async function projectIds(server: RunningServer): Promise<(project: RowsProject)
 async function clickOpenByNameInSidebar(page: Page, openByName: string): Promise<void> {
   const sidebarList = page.getByTestId("sidebar-project-list");
   await sidebarList.locator('[data-testid^="project-row-"]').first().waitFor({ state: "visible", timeout: 8_000 });
-  const target = sidebarList.getByText(openByName, { exact: true }).first();
-  const collapsed = sidebarList.locator('[data-testid^="project-row-"] [aria-expanded="false"]');
+  const ownerProject = STANDARD_TERMINALS.find((spec) => spec.name === openByName)?.project;
+  const scope = ownerProject !== undefined
+    ? sidebarList.locator(`[data-testid^="project-section-"][data-project-name="${ownerProject}"]`)
+    : sidebarList;
+  const target = scope.getByText(openByName, { exact: true }).first();
+  const collapsed = scope.locator('[data-testid^="project-row-"] [aria-expanded="false"]');
   while (!(await target.isVisible()) && (await collapsed.count()) > 0) {
     await collapsed.first().click();
   }

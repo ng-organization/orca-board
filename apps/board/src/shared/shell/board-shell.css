@@ -355,23 +355,16 @@ body {
   border-color: var(--color-border-subtle);
 }
 
-.board-shell--offline .machine-unreachable-tag,
-.board-shell--offline .project-waiting-badge,
-.board-shell--offline .agent-waiting-mark--badge {
+.board-shell--offline .machine-unreachable-tag {
   background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   border-color: var(--color-border-subtle);
 }
 
+.board-shell--offline [data-testid^="project-waiting-mark-"] {
+  color: var(--color-text-muted);
+}
+
 .board-shell--offline .agent-row-item--waiting:not(.agent-row-item--selected) {
-  background: transparent;
-}
-
-.board-shell--offline .agent-waiting-mark--stripe {
-  background: var(--color-text-muted);
-}
-
-.board-shell--offline .project-section--waiting {
-  border-color: var(--color-border-subtle);
-  box-shadow: none;
+  background-color: transparent;
 }

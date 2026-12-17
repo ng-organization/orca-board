@@ -1,5 +1,6 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
+import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import {
   boxOf,
   firstInMainArea,
@@ -30,11 +31,7 @@ async function leftColumnProblems(page: Page, when: string): Promise<string[]> {
 }
 
 async function expandAllSidebarProjects(page: Page): Promise<void> {
-  await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
-  const collapsed = page.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
-  while ((await collapsed.count()) > 0) {
-    await collapsed.first().click();
-  }
+  await expandCollapsedProjects(page.getByTestId("sidebar-project-list"));
 }
 
 async function unselectedDesktopProblems(page: Page, size: string): Promise<string[]> {
@@ -56,6 +53,7 @@ async function unselectedDesktopProblems(page: Page, size: string): Promise<stri
 }
 
 async function openFromSidebar(page: Page, name: string): Promise<void> {
+  await expandAllSidebarProjects(page);
   await page.getByTestId("sidebar-project-list").getByText(name, { exact: true }).first().click();
   await page.getByTestId("conversation-view").waitFor({ state: "visible", timeout: 5_000 });
 }
