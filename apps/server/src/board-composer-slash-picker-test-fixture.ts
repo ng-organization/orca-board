@@ -122,6 +122,7 @@ export function fakeHcSource(terminals: readonly Record<string, unknown>[]): str
     "terminal.read": { text: "SLASH_450_SCREEN", complete: true, how: "screen", why: null },
     "terminal.send": { started: true, status: "working", turn: 2 },
     "terminal.interrupt": { outcome: "stopped", key: "ctrl-c" },
+    "terminal.put": { path: "/tmp/fake-staged.png", bytes: 68 },
   };
   return [
     "#!/usr/bin/env node",

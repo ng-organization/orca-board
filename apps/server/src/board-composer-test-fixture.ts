@@ -204,8 +204,9 @@ export const COMPOSER_BROWSER_HELPERS = `
     while (a !== null && !els.every((e) => a.contains(e))) a = a.parentElement;
     return a;
   };
+  const composerRightButton = () => byTestId("composer-send-button") ?? byTestId("stop-agent-button");
   const composerControls = () => {
-    const els = ["composer-add-image-button", "composer-textarea", "composer-send-button"].map(byTestId);
+    const els = [byTestId("composer-plus-button"), byTestId("composer-textarea"), composerRightButton()];
     if (els.some((e) => e === null)) throw new Error("composer controls missing");
     return els;
   };

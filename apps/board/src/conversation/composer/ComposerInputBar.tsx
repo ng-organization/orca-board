@@ -1,5 +1,5 @@
 import {
-  ALLOWED_IMAGE_MIME_TYPES,
+  isAgentMachineReachable,
   type AgentSummary,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
@@ -10,13 +10,19 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactElement,
+  type RefObject,
 } from "react";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
-import { extractClipboardImageFiles } from "./image-attachments.ts";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import type { ComposerComboboxBinding } from "../picker/composer-picker-shared.ts";
 import { FileMentionPicker } from "../picker/FileMentionPicker.tsx";
 import { SlashCommandPicker } from "../picker/SlashCommandPicker.tsx";
+import { extractSlashQuery } from "../picker/slash-command-match.ts";
 import { useComposerPickers } from "../picker/use-composer-pickers.ts";
+import type { ComposerQuote } from "./composer-quote-format.ts";
+import { ComposerPlusMenu } from "./ComposerPlusMenu.tsx";
+import type { StopAgentController } from "./ComposerStopConfirmDialog.tsx";
+import { extractClipboardImageFiles } from "./image-attachments.ts";
 import { useAutoGrowTextarea } from "./use-auto-grow-textarea.ts";
 import type { ComposerController } from "./use-composer.ts";
 
@@ -26,94 +32,88 @@ export interface ComposerInputBarProps {
   readonly agent: AgentSummary | null;
   readonly agentName: string;
   readonly isLocked: boolean;
+  readonly quotes: readonly ComposerQuote[];
   readonly ctrl: ComposerController;
+  readonly stop: StopAgentController;
+  readonly onSubmitMessage: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
 
-function AddImageIcon(): ReactElement {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" aria-hidden="true">
-      <path d="M8 3.5V12.5M3.5 8H12.5" />
-    </svg>
-  );
-}
+const TEXTAREA_BASE_CLASS =
+  "w-full min-w-0 resize-none border-0 bg-transparent px-1 py-1 font-sans text-body leading-body text-text-primary outline-none";
 
-function SendArrowIcon(): ReactElement {
+function ActionButtonGlyph(props: { readonly kind: "stop" | "sending" | "send" }): ReactElement {
+  if (props.kind === "stop") {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect x="3" y="3" width="10" height="10" rx="2" />
+      </svg>
+    );
+  }
+  if (props.kind === "sending") {
+    return (
+      <svg className="animate-spin motion-reduce:animate-none" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" aria-hidden="true">
+        <path d="M8 2.5A5.5 5.5 0 1 1 2.5 8" />
+      </svg>
+    );
+  }
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M8 12.5V3.5M4 7.25L8 3.25L12 7.25" />
     </svg>
   );
 }
 
-function SendingSpinnerIcon(): ReactElement {
-  return (
-    <svg className="composer-send-spinner" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" aria-hidden="true">
-      <path d="M8 2.5A5.5 5.5 0 1 1 2.5 8" />
-    </svg>
-  );
-}
-
-function ComposerSendButton(props: {
+function ComposerRightActionButton(props: {
   readonly locale: Locale;
+  readonly showStop: boolean;
   readonly sending: boolean;
   readonly canSubmit: boolean;
+  readonly stop: StopAgentController;
 }): ReactElement {
-  const label = props.sending
-    ? t(props.locale, "conversation.composer_sending")
-    : t(props.locale, "conversation.composer_send");
+  const { locale, showStop, sending, canSubmit, stop } = props;
+  if (showStop) {
+    const stopLabel = stop.submitting
+      ? t(locale, "conversation.stop_stopping")
+      : t(locale, "conversation.stop_button");
+    return (
+      <button
+        type="button"
+        data-testid="stop-agent-button"
+        aria-label={stopLabel}
+        title={stopLabel}
+        disabled={stop.submitting}
+        onClick={stop.openConfirm}
+        className="inline-flex size-(--size-composer-btn) shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-text-primary p-0 text-text-on-accent transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <span className="sr-only">{stopLabel}</span>
+        <ActionButtonGlyph kind="stop" />
+      </button>
+    );
+  }
+
+  const sendLabel = sending
+    ? t(locale, "conversation.composer_sending")
+    : t(locale, "conversation.composer_send");
   return (
     <button
       type="submit"
-      className={`composer-send-button${props.sending ? " composer-send-button--sending" : ""}`}
       data-testid="composer-send-button"
-      aria-label={label}
-      title={label}
-      disabled={!props.canSubmit}
+      aria-label={sendLabel}
+      title={sendLabel}
+      className={mergeClassNames(
+        "inline-flex size-(--size-composer-btn) shrink-0 items-center justify-center rounded-full border-0 p-0 transition-colors",
+        sending
+          ? "cursor-progress bg-accent-bg text-accent"
+          : canSubmit
+            ? "cursor-pointer bg-text-primary text-text-on-accent hover:opacity-90"
+            : "cursor-not-allowed bg-bg-subtle text-text-muted",
+      )}
+      disabled={!canSubmit}
     >
-      {props.sending ? <SendingSpinnerIcon /> : <SendArrowIcon />}
+      <ActionButtonGlyph kind={sending ? "sending" : "send"} />
     </button>
-  );
-}
-
-function ComposerAttachImageControl(props: {
-  readonly locale: Locale;
-  readonly disabled: boolean;
-  readonly onAddFiles: (files: readonly File[]) => void;
-}): ReactElement {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  return (
-    <>
-      <input
-        ref={fileInputRef}
-        type="file"
-        className="sr-only-input"
-        data-testid="composer-image-input"
-        accept={ALLOWED_IMAGE_MIME_TYPES.join(",")}
-        multiple
-        disabled={props.disabled}
-        onChange={(e) => {
-          if (e.currentTarget.files !== null && e.currentTarget.files.length > 0) {
-            props.onAddFiles(Array.from(e.currentTarget.files));
-          }
-          e.currentTarget.value = "";
-        }}
-      />
-      <button
-        type="button"
-        className="composer-attach-button"
-        data-testid="composer-add-image-button"
-        disabled={props.disabled}
-        aria-label={t(props.locale, "conversation.composer_add_image_aria")}
-        title={t(props.locale, "conversation.composer_add_image")}
-        onClick={() => {
-          fileInputRef.current?.click();
-        }}
-      >
-        <AddImageIcon />
-      </button>
-    </>
   );
 }
 
@@ -129,18 +129,15 @@ function handleTextareaPaste(
 }
 
 function useTextareaCursorAndComposition(params: {
-  readonly textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly text: string;
   readonly isDisabled: boolean;
-  readonly isComposingRef: React.RefObject<boolean>;
-  readonly pendingCursorRef: React.RefObject<number | null>;
+  readonly isComposingRef: RefObject<boolean>;
+  readonly pendingCursorRef: RefObject<number | null>;
 }): void {
   const { textareaRef, text, isDisabled, isComposingRef, pendingCursorRef } = params;
-
   useEffect(() => {
-    if (isDisabled) {
-      isComposingRef.current = false;
-    }
+    if (isDisabled) isComposingRef.current = false;
   }, [isDisabled, isComposingRef]);
 
   useLayoutEffect(() => {
@@ -154,10 +151,7 @@ function useTextareaCursorAndComposition(params: {
   }, [text, pendingCursorRef, textareaRef]);
 }
 
-function buildComboboxAriaProps(
-  enabled: boolean,
-  combobox: ComposerComboboxBinding,
-) {
+function buildComboboxAriaProps(enabled: boolean, combobox: ComposerComboboxBinding) {
   if (!enabled) return {};
   return {
     role: "combobox" as const,
@@ -165,8 +159,7 @@ function buildComboboxAriaProps(
     "aria-haspopup": "listbox" as const,
     "aria-autocomplete": "list" as const,
     "aria-controls": combobox.isOpen ? combobox.listboxId : undefined,
-    "aria-activedescendant":
-      combobox.activeOptionId !== null ? combobox.activeOptionId : undefined,
+    "aria-activedescendant": combobox.activeOptionId !== null ? combobox.activeOptionId : undefined,
   };
 }
 
@@ -176,61 +169,57 @@ interface ComposerTextareaFieldProps {
   readonly isLocked: boolean;
   readonly ctrl: ComposerController;
   readonly combobox: ComposerComboboxBinding;
-  readonly isComposingRef: React.RefObject<boolean>;
-  readonly pendingCursorRef: React.RefObject<number | null>;
+  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly measureRef: RefObject<HTMLTextAreaElement | null>;
+  readonly widthProbeRef: RefObject<HTMLDivElement | null>;
+  readonly isComposingRef: RefObject<boolean>;
+  readonly pendingCursorRef: RefObject<number | null>;
+  readonly onSubmitMessage: () => void;
   readonly onTextChange: (nextText: string, start: number, end: number) => void;
   readonly onSelectionChange: (start: number, end: number) => void;
 }
 
 function ComposerTextareaField(props: ComposerTextareaFieldProps): ReactElement {
-  const { locale, agentName, isLocked, ctrl, combobox, isComposingRef, pendingCursorRef } = props;
-  const { textareaRef, measureRef, widthProbeRef } = useAutoGrowTextarea(ctrl.text);
+  const { locale, agentName, isLocked, ctrl, combobox, textareaRef, measureRef, widthProbeRef, isComposingRef, pendingCursorRef } = props;
   const isDisabled = isLocked || ctrl.sending;
-  const comboboxEnabled = combobox.isSupported && !isLocked;
-
-  useTextareaCursorAndComposition({
-    textareaRef,
-    text: ctrl.text,
-    isDisabled,
-    isComposingRef,
-    pendingCursorRef,
-  });
+  useTextareaCursorAndComposition({ textareaRef, text: ctrl.text, isDisabled, isComposingRef, pendingCursorRef });
 
   const syncSelection = (el: HTMLTextAreaElement): void => {
     props.onSelectionChange(el.selectionStart, el.selectionEnd);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.nativeEvent.isComposing || isComposingRef.current) return;
-    if (combobox.handleKeyDown(event)) return;
+    if (event.nativeEvent.isComposing || isComposingRef.current || combobox.handleKeyDown(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      ctrl.send();
+      props.onSubmitMessage();
     }
   };
 
   return (
-    <div className="composer-textarea-wrap">
-      <div ref={widthProbeRef} className="composer-width-probe" aria-hidden="true" />
-      <textarea ref={measureRef} className="composer-textarea composer-textarea--measure" rows={1} readOnly tabIndex={-1} aria-hidden="true" />
+    <div className="relative flex min-w-0 flex-1">
+      <div ref={widthProbeRef} className="pointer-events-none invisible absolute top-0 right-0 left-0 h-0" aria-hidden="true" />
+      <textarea
+        ref={measureRef}
+        className={mergeClassNames(TEXTAREA_BASE_CLASS, "pointer-events-none invisible absolute top-0 left-0 -z-10 h-0 max-h-none min-h-0 flex-none overflow-y-hidden")}
+        rows={1}
+        readOnly
+        tabIndex={-1}
+        aria-hidden="true"
+      />
       <textarea
         ref={textareaRef}
-        className="composer-textarea"
+        className={mergeClassNames(TEXTAREA_BASE_CLASS, "max-h-(--size-composer-max-height) min-h-(--size-composer-btn) flex-1 overflow-y-hidden placeholder:text-text-muted disabled:cursor-not-allowed disabled:text-text-muted")}
         data-testid="composer-textarea"
         rows={1}
         value={ctrl.text}
         disabled={isDisabled}
         placeholder={t(locale, "conversation.composer_placeholder", { name: agentName })}
         aria-label={t(locale, "conversation.composer_aria", { name: agentName })}
-        {...buildComboboxAriaProps(comboboxEnabled, combobox)}
+        {...buildComboboxAriaProps(combobox.isSupported && !isLocked, combobox)}
         onCompositionStart={() => { isComposingRef.current = true; }}
-        onCompositionEnd={(e) => {
-          isComposingRef.current = false;
-          syncSelection(e.currentTarget);
-        }}
+        onCompositionEnd={(e) => { isComposingRef.current = false; syncSelection(e.currentTarget); }}
         onBlur={() => { isComposingRef.current = false; }}
-        onChange={(e) => {
-          props.onTextChange(e.currentTarget.value, e.currentTarget.selectionStart, e.currentTarget.selectionEnd);
-        }}
+        onChange={(e) => { props.onTextChange(e.currentTarget.value, e.currentTarget.selectionStart, e.currentTarget.selectionEnd); }}
         onSelect={(e) => { syncSelection(e.currentTarget); }}
         onClick={(e) => { syncSelection(e.currentTarget); }}
         onKeyUp={(e) => { syncSelection(e.currentTarget); }}
@@ -241,51 +230,76 @@ function ComposerTextareaField(props: ComposerTextareaFieldProps): ReactElement 
   );
 }
 
+function focusTextareaAt(textareaRef: RefObject<HTMLTextAreaElement | null>, cursor: number): void {
+  const applyFocus = (): void => {
+    const el = textareaRef.current;
+    if (el === null || el.disabled) return;
+    el.focus();
+    const clamped = Math.min(cursor, el.value.length);
+    el.setSelectionRange(clamped, clamped);
+  };
+  applyFocus();
+  if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(applyFocus);
+}
+
+function shouldShowStopButton(props: ComposerInputBarProps): boolean {
+  const { agent, isLocked, ctrl, quotes, stop } = props;
+  if (agent === null) return false;
+  if (stop.submitting) return true;
+  return (
+    !isLocked &&
+    agent.status === "working" &&
+    isAgentMachineReachable(agent) &&
+    ctrl.text.length === 0 &&
+    ctrl.images.length === 0 &&
+    quotes.length === 0 &&
+    !ctrl.sending
+  );
+}
+
 export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
-  const { locale, apiBundle, agent, agentName, isLocked, ctrl } = props;
+  const { locale, apiBundle, agent, agentName, isLocked, ctrl, stop } = props;
+  const { textareaRef, measureRef, widthProbeRef } = useAutoGrowTextarea(ctrl.text);
   const isComposingRef = useRef<boolean>(false);
   const pendingCursorRef = useRef<number | null>(null);
-  const {
-    slashPicker,
-    filePicker,
-    combobox,
-    handleTextChange,
-    handleSelectionChange,
-  } = useComposerPickers({
-    apiBundle,
-    agent,
-    isLocked,
-    sending: ctrl.sending,
-    text: ctrl.text,
-    setText: ctrl.setText,
-    isComposingRef,
-    pendingCursorRef,
-    onUnauthorized: props.onUnauthorized,
-    onVersionMismatch: props.onVersionMismatch,
+  const pickers = useComposerPickers({
+    apiBundle, agent, isLocked, sending: ctrl.sending, text: ctrl.text, setText: ctrl.setText,
+    isComposingRef, pendingCursorRef, onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });
 
+  const handleChooseSkill = (): void => {
+    pickers.slashPicker.reopen();
+    if (extractSlashQuery(ctrl.text) !== null) {
+      focusTextareaAt(textareaRef, ctrl.text.length);
+      return;
+    }
+    const trimmed = ctrl.text.trim();
+    const nextText = trimmed.length === 0 || /\s/u.test(trimmed) ? "/" : `/${trimmed}`;
+    pendingCursorRef.current = nextText.length;
+    pickers.handleTextChange(nextText, nextText.length, nextText.length);
+    focusTextareaAt(textareaRef, nextText.length);
+  };
+
   return (
-    <div className="composer-capsule-anchor">
-      <SlashCommandPicker locale={locale} picker={slashPicker} />
-      <FileMentionPicker locale={locale} picker={filePicker} />
-      <div className={`composer-capsule${isLocked ? " composer-capsule--locked" : ""}`}>
-        <ComposerAttachImageControl
-          locale={locale}
-          disabled={isLocked || ctrl.sending}
-          onAddFiles={ctrl.addFiles}
-        />
+    <div className="relative z-20 w-full min-w-0">
+      <SlashCommandPicker locale={locale} picker={pickers.slashPicker} />
+      <FileMentionPicker locale={locale} picker={pickers.filePicker} />
+      <div
+        className={mergeClassNames(
+          "composer-capsule gap-1 rounded-composer border p-1 transition-colors",
+          isLocked
+            ? "border-border-subtle bg-bg-subtle shadow-none"
+            : "border-border-strong bg-bg-raised shadow-float focus-within:border-accent-border focus-within:ring-2 focus-within:ring-accent-ring",
+        )}
+      >
+        <ComposerPlusMenu locale={locale} disabled={isLocked || ctrl.sending} onAddFiles={ctrl.addFiles} onChooseSkill={handleChooseSkill} />
         <ComposerTextareaField
-          locale={locale}
-          agentName={agentName}
-          isLocked={isLocked}
-          ctrl={ctrl}
-          combobox={combobox}
-          isComposingRef={isComposingRef}
-          pendingCursorRef={pendingCursorRef}
-          onTextChange={handleTextChange}
-          onSelectionChange={handleSelectionChange}
+          locale={locale} agentName={agentName} isLocked={isLocked} ctrl={ctrl} combobox={pickers.combobox}
+          textareaRef={textareaRef} measureRef={measureRef} widthProbeRef={widthProbeRef}
+          isComposingRef={isComposingRef} pendingCursorRef={pendingCursorRef}
+          onSubmitMessage={props.onSubmitMessage} onTextChange={pickers.handleTextChange} onSelectionChange={pickers.handleSelectionChange}
         />
-        <ComposerSendButton locale={locale} sending={ctrl.sending} canSubmit={ctrl.canSubmit} />
+        <ComposerRightActionButton locale={locale} showStop={shouldShowStopButton(props)} sending={ctrl.sending} canSubmit={ctrl.canSubmit} stop={stop} />
       </div>
     </div>
   );

@@ -284,24 +284,19 @@ export async function collectStopSweepFailures(
       failures.push({ width, reason: `header height ${before.headerHeight.toFixed(1)}->${m.headerHeight.toFixed(1)}` });
     }
     const db = m.dialogBox;
-    const vb = m.viewBox;
     if (db.left < -0.5 || db.right > width + 0.5 || db.top < -0.5 || db.bottom > 844 + 0.5) {
-      failures.push({ width, reason: `popover out of viewport ${JSON.stringify(db)}` });
-    }
-    if (db.left < vb.left - 0.5 || db.right > vb.right + 0.5) {
-      failures.push({ width, reason: `popover clipped by .conversation-view ${JSON.stringify(db)} vs ${JSON.stringify(vb)}` });
-    }
-    const cx = before.stopBtnBox.left + before.stopBtnBox.width / 2;
-    const cy = before.stopBtnBox.top + before.stopBtnBox.height / 2;
-    if (cx < db.left - 0.5 || cx > db.right + 0.5 || cy < db.top - 0.5 || cy > db.bottom + 0.5) {
-      failures.push({ width, reason: `popover does not cover stop center (${cx.toFixed(1)}, ${cy.toFixed(1)})` });
+      failures.push({ width, reason: `dialog out of viewport ${JSON.stringify(db)}` });
     }
     for (const [name, b] of [["cancel", m.cancelBox], ["confirm", m.confirmBox]] as const) {
-      if (b.width <= 0 || b.height <= 0 || b.left < -0.5 || b.right > width + 0.5 || b.bottom > 844 + 0.5) {
+      if (b.width <= 0 || b.height <= 0 || b.left < -0.5 || b.right > width + 0.5 || b.top < -0.5 || b.bottom > 844 + 0.5) {
         failures.push({ width, reason: `${name} button out of viewport ${JSON.stringify(b)}` });
+      }
+      if (b.left < db.left - 0.5 || b.right > db.right + 0.5 || b.top < db.top - 0.5 || b.bottom > db.bottom + 0.5) {
+        failures.push({ width, reason: `${name} button outside dialog ${JSON.stringify(b)} vs ${JSON.stringify(db)}` });
       }
     }
     await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     await stopBtn.waitFor({ state: "visible" });
   }
   return failures;

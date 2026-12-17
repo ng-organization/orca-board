@@ -6,7 +6,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { MobileDrawerContext } from "../../agents/shell/MobileDrawerContext.tsx";
-import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
 
 function makeAgent(overrides: Readonly<Record<string, unknown>> = {}): AgentSummary {
@@ -33,11 +32,6 @@ interface RenderHeaderParams {
 
 function renderHeader(initialParams: RenderHeaderParams) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const apiBundle = createBoardApiClient({
-    baseUrl: "http://127.0.0.1:47130", getToken: () => "tok-test",
-    fetch: () => Promise.resolve(new Response("{}", { status: 200 })),
-  });
-  const sessionSwitchBus = new EventTarget();
   const buildTree = (params: RenderHeaderParams) => {
     const drawerCtx = params.withMobileDrawer === true
       ? { hasOtherWaitingAgent: true, isDisconnected: params.isDisconnected === true, onOpenDrawer: () => undefined }
@@ -46,14 +40,13 @@ function renderHeader(initialParams: RenderHeaderParams) {
       <QueryClientProvider client={queryClient}>
         <MobileDrawerContext value={drawerCtx}>
           <ConversationHeaderBar
-            locale={params.locale ?? "zh-CN"} apiBundle={apiBundle} agent={params.agent}
-            isDisconnected={params.isDisconnected === true} sessionSwitchBus={sessionSwitchBus}
+            locale={params.locale ?? "zh-CN"} agent={params.agent}
+            isDisconnected={params.isDisconnected === true}
             manualTerminalMode={params.manualTerminalMode === true}
             onToggleSessions={params.onToggleSessions ?? (() => undefined)}
             onToggleTerminalMode={params.onToggleTerminalMode ?? (() => undefined)}
             {...(params.onTogglePin !== undefined ? { onTogglePin: params.onTogglePin } : {})}
             {...(params.onRenameAgent !== undefined ? { onRenameAgent: params.onRenameAgent } : {})}
-            onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
           />
         </MobileDrawerContext>
       </QueryClientProvider>
@@ -80,6 +73,7 @@ it("renders three-part subtitle with localized role and omits role separator whe
   expect(screen.getByTestId("conversation-header-meta").textContent).toBe("对接·Claude Code·处理中");
   expect(screen.queryByTestId("sessions-toggle-button")).toBeNull();
   expect(screen.queryByTestId("toggle-terminal-screen-button")).toBeNull();
+  expect(screen.queryByTestId("stop-agent-button")).toBeNull();
   unmount();
 
   const withoutRole = makeAgent({ roleLabel: null, provider: "agy", status: "idle" });

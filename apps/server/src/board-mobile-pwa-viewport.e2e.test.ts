@@ -119,7 +119,7 @@ async function readTopHeaderBox(page: Page): Promise<z.infer<typeof HeaderBoxSch
 async function readComposerBottom(page: Page): Promise<z.infer<typeof ComposerBottomSchema>> {
   await settleFrames(page);
   return ComposerBottomSchema.parse(await page.evaluate(`(() => {
-    const ta = document.querySelector('[data-testid="composer-textarea"]'), send = document.querySelector('[data-testid="composer-send-button"]');
+    const ta = document.querySelector('[data-testid="composer-textarea"]'), send = document.querySelector('[data-testid="composer-send-button"], [data-testid="stop-agent-button"]');
     if (ta === null || send === null) throw new Error("missing composer controls");
     const hint = document.querySelector('[data-testid="composer-working-hint"]'), hr = hint !== null ? hint.getBoundingClientRect() : null;
     const hintVisible = hr !== null && hr.width > 0 && hr.height > 0;
@@ -236,7 +236,7 @@ it("#613 验收第 4 条（底部安全区只让一次）：390×844 working 对
   await withConversationBoard({ size: MOBILE }, async ({ page }) => {
     const uninjected = await readComposerBottom(page);
     const zeroGap = uninjected.viewportHeight - uninjected.lastBottom;
-    expect.soft(uninjected.hintVisible, "working 状态显示底部提示文字").toBe(true);
+    expect.soft(uninjected.hintVisible, "按决定 #79 删除底部 working 提示文字").toBe(false);
     expect.soft(zeroGap, `未注入安全区时底边距（${zeroGap.toFixed(1)}px）不越出屏底`).toBeGreaterThanOrEqual(-0.5);
     expect.soft(zeroGap, `未注入安全区时底边距（${zeroGap.toFixed(1)}px）≤ 16px`).toBeLessThanOrEqual(16 + 0.5);
 

@@ -291,6 +291,7 @@ export async function openAgentConversation(page: Page, agentId: string): Promis
     await dialog.waitFor({ state: "visible", timeout: 5_000 });
     await expandAllIn(dialog);
     await dialog.getByTestId(`agent-open-${agentId}`).first().click();
+    await dialog.waitFor({ state: "hidden", timeout: 4_000 });
   } else {
     await expandAllIn(list);
     await list.getByTestId(`agent-open-${agentId}`).first().click();

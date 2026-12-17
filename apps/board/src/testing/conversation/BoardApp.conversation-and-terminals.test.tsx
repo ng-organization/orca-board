@@ -160,10 +160,50 @@ it("renders collapsed thinking/tools, shows line diff, loads truncated output, p
   });
 });
 
+async function verifyTwoStepStopFlow(
+  user: ReturnType<typeof userEvent.setup>,
+  boardStream: QueueStream<Segment3BoardEvent>,
+  fakeState: FakeSeg3State,
+): Promise<void> {
+  expect(screen.queryByTestId("stop-agent-button")).toBeNull();
+  boardStream.push({
+    kind: "agent_upserted",
+    seq: 2,
+    serverTime: "2026-12-07T10:11:06.000Z",
+    project: {
+      kind: "remote_repo",
+      id: "repo:1111111111111111",
+      machineCode: null,
+      name: "orca-board",
+    },
+    agent: {
+      id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+      projectId: "repo:1111111111111111", name: "claude-coder", parentTerminalId: null,
+      roleLabel: null, groupLabel: null, provider: "claude_code", status: "working",
+      waitingKind: null, statusSince: "2026-12-07T10:11:06.000Z", activity: "Running tests", turnSeq: 3,
+    },
+  });
+  await waitFor(() => {
+    expect(screen.getByTestId("stop-agent-button")).toBeTruthy();
+  });
+
+  await user.click(screen.getByTestId("stop-agent-button"));
+  expect(fakeState.interruptCalls).toBe(0);
+  await user.click(screen.getByTestId("stop-cancel-button"));
+  expect(fakeState.interruptCalls).toBe(0);
+
+  await user.click(screen.getByTestId("stop-agent-button"));
+  await user.click(screen.getByTestId("stop-confirm-button"));
+  await waitFor(() => {
+    expect(fakeState.interruptCalls).toBe(1);
+    expect(screen.getByTestId("stop-outcome").textContent).toContain("已发送叫停按键");
+  });
+}
+
 it("uploads image, retries 503 send, updates delivery state to read, and enforces two-step stop", async () => {
   const user = userEvent.setup();
   const fakeState: FakeSeg3State = { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 };
-  const { convStream } = setupBoard(fakeState);
+  const { boardStream, convStream } = setupBoard(fakeState);
 
   await waitFor(() => {
     expect(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t1")).toBeTruthy();
@@ -200,17 +240,7 @@ it("uploads image, retries 503 send, updates delivery state to read, and enforce
     expect(screen.getByTestId("delivery-badge-b-sent").textContent).toBe("已读");
   });
 
-  await user.click(screen.getByTestId("stop-agent-button"));
-  expect(fakeState.interruptCalls).toBe(0);
-  await user.click(screen.getByTestId("stop-cancel-button"));
-  expect(fakeState.interruptCalls).toBe(0);
-
-  await user.click(screen.getByTestId("stop-agent-button"));
-  await user.click(screen.getByTestId("stop-confirm-button"));
-  await waitFor(() => {
-    expect(fakeState.interruptCalls).toBe(1);
-    expect(screen.getByTestId("stop-outcome").textContent).toContain("已发送叫停按键");
-  });
+  await verifyTwoStepStopFlow(user, boardStream, fakeState);
 });
 
 it("locks composer with guidance for waiting and unreported agents", async () => {

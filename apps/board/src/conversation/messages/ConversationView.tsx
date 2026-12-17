@@ -225,6 +225,7 @@ function ConversationPanels(props: {
 function ConversationComposerDock(props: {
   readonly viewProps: ConversationViewProps;
   readonly conv: ReturnType<typeof useConversation>;
+  readonly sessionSwitchBus: EventTarget;
   readonly quotes: ReturnType<typeof useAgentQuoteHandlers>;
   readonly onBackToCurrent: () => void;
   readonly onOpenTerminal: () => void;
@@ -239,6 +240,7 @@ function ConversationComposerDock(props: {
       ownerSendClient={viewProps.ownerSendClient}
       agent={viewProps.agent}
       viewingPreviousSession={viewingPrevious}
+      sessionSwitchBus={props.sessionSwitchBus}
       queuedItems={viewingPrevious ? [] : selectQueuedTrayItems(conv.snapshot)}
       quotes={quotes.quotes}
       onRemoveQuote={quotes.onRemoveQuote}
@@ -270,20 +272,20 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   return (
     <section className="conversation-view" data-testid="conversation-view">
       <ConversationHeaderBar
-        locale={locale} apiBundle={apiBundle} agent={agent} isDisconnected={props.isDisconnected === true}
-        sessionSwitchBus={sessionSwitchBus} manualTerminalMode={manualTerminalMode}
+        locale={locale} agent={agent} isDisconnected={props.isDisconnected === true}
+        manualTerminalMode={manualTerminalMode}
         onToggleSessions={conv.toggleSessions} onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }}
         {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
         {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
-        onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
       />
       <ConversationPanels
         viewProps={props} conv={conv} selectSession={selectSession} manualTerminalMode={manualTerminalMode}
         scrollNonce={scrollNonce} onOpenTerminal={openTerminal} onBackToCurrent={backToCurrent} onQuote={quotes.onQuote}
       />
       <ConversationComposerDock
-        viewProps={props} conv={conv} quotes={quotes} onBackToCurrent={backToCurrent}
-        onOpenTerminal={openTerminal} onBumpScroll={() => { setScrollNonce((n) => n + 1); }}
+        viewProps={props} conv={conv} sessionSwitchBus={sessionSwitchBus} quotes={quotes}
+        onBackToCurrent={backToCurrent} onOpenTerminal={openTerminal}
+        onBumpScroll={() => { setScrollNonce((n) => n + 1); }}
       />
     </section>
   );

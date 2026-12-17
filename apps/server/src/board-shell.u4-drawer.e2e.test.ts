@@ -135,18 +135,15 @@ async function readConversationSafeMetrics(page: Page): Promise<z.infer<typeof C
     const view = document.querySelector('[data-testid="conversation-view"]');
     const header = view?.querySelector("header") ?? null;
     const ta = document.querySelector('[data-testid="composer-textarea"]');
-    const send = document.querySelector('[data-testid="composer-send-button"]');
-    if (header === null || ta === null || send === null) throw new Error("missing conversation nodes");
-    const hint = document.querySelector('[data-testid="composer-working-hint"]');
-    const hr = hint !== null ? hint.getBoundingClientRect() : null;
-    const hintVisible = hr !== null && hr.width > 0 && hr.height > 0;
+    const actionBtn = document.querySelector('[data-testid="composer-send-button"], [data-testid="stop-agent-button"]');
+    if (header === null || ta === null || actionBtn === null) throw new Error("missing conversation nodes");
     const tr = ta.getBoundingClientRect();
-    const sr = send.getBoundingClientRect();
+    const sr = actionBtn.getBoundingClientRect();
     const cap = ta.closest(".composer-capsule");
     const cr = cap !== null ? cap.getBoundingClientRect() : tr;
     return {
       headerTop: header.getBoundingClientRect().top,
-      lastBottom: Math.max(cr.bottom, tr.bottom, sr.bottom, hintVisible ? hr.bottom : 0),
+      lastBottom: Math.max(cr.bottom, tr.bottom, sr.bottom),
       innerHeight: window.innerHeight,
       textareaTop: tr.top,
       textareaBottom: tr.bottom,

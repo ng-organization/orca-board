@@ -1,6 +1,7 @@
 import { isAgentMachineReachable, type AgentSummary } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import type { ComposerImageItem } from "./image-attachments.ts";
 
 export interface ComposerLockInfo {
@@ -8,6 +9,17 @@ export interface ComposerLockInfo {
   readonly detail: LocalizedText | null;
   readonly showTerminalShortcut: boolean;
   readonly showCurrentSessionShortcut: boolean;
+}
+
+const LOCK_SHORTCUT_BUTTON_CLASS =
+  "cursor-pointer appearance-none rounded-md border border-border-subtle bg-bg-raised px-2 py-1 text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50";
+
+function RemoveChipIcon(): ReactElement {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 12 12" fill="none" className="size-3 shrink-0">
+      <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 function getWaitingLockReason(
@@ -79,21 +91,21 @@ export function ComposerLockBanner(props: {
 }): ReactElement {
   return (
     <div
-      className="composer-lock-banner"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-body text-status-waiting-fg"
       data-testid="composer-lock-banner"
       role="status"
     >
-      <div className="composer-lock-copy">
-        <p className="composer-lock-reason">{props.lockInfo.reason}</p>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <p className="m-0 wrap-anywhere">{props.lockInfo.reason}</p>
         {props.lockInfo.detail !== null ? (
-          <p className="composer-lock-detail">{props.lockInfo.detail}</p>
+          <p className="m-0 font-mono text-caption leading-tight wrap-anywhere">{props.lockInfo.detail}</p>
         ) : null}
       </div>
-      <div className="composer-lock-actions">
+      <div className="flex flex-wrap items-center gap-1.5">
         {props.lockInfo.showCurrentSessionShortcut ? (
           <button
             type="button"
-            className="secondary-button"
+            className={LOCK_SHORTCUT_BUTTON_CLASS}
             onClick={props.onBackToCurrentSession}
           >
             {t(props.locale, "conversation.back_to_current_session")}
@@ -102,7 +114,7 @@ export function ComposerLockBanner(props: {
         {props.lockInfo.showTerminalShortcut ? (
           <button
             type="button"
-            className="secondary-button"
+            className={LOCK_SHORTCUT_BUTTON_CLASS}
             onClick={props.onOpenTerminalFallback}
           >
             {t(props.locale, "conversation.view_terminal_screen")}
@@ -122,29 +134,35 @@ function ComposerImageChip(props: {
   readonly onRemove: (localId: string) => void;
 }): ReactElement {
   const { locale, item } = props;
+  const isError = item.status === "error";
   return (
     <div
-      className={`composer-image-chip composer-image-chip--${item.status}`}
+      className={mergeClassNames(
+        "inline-flex max-w-64 min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-caption leading-tight",
+        isError
+          ? "border-danger-border bg-danger-bg text-danger-fg"
+          : "border-border-subtle bg-bg-subtle text-text-primary",
+      )}
       data-testid={`composer-image-${item.localId}`}
     >
       {item.previewDataUrl !== null ? (
         <img
           src={item.previewDataUrl}
           alt={t(locale, "conversation.composer_image_alt", { name: item.name })}
-          className="composer-image-thumb"
+          className="size-7 shrink-0 rounded-sm object-cover"
         />
       ) : null}
-      <span className="composer-image-status">
+      <span className="min-w-0 truncate">
         {item.status === "uploading"
           ? t(locale, "conversation.composer_image_uploading")
-          : item.status === "error"
+          : isError
             ? t(locale, "conversation.composer_image_failed")
             : t(locale, "conversation.raw_text", { text: item.name })}
       </span>
-      {item.status === "error" ? (
+      {isError ? (
         <button
           type="button"
-          className="composer-image-retry"
+          className="shrink-0 cursor-pointer rounded-md border border-danger-border bg-bg-surface px-1.5 py-0.5 text-caption leading-tight font-semibold text-danger-fg hover:bg-danger-bg disabled:cursor-not-allowed disabled:opacity-55"
           data-testid={`composer-image-retry-${item.localId}`}
           disabled={!props.canRetry}
           aria-label={t(locale, "conversation.composer_retry_image_aria", { name: item.name })}
@@ -155,12 +173,12 @@ function ComposerImageChip(props: {
       ) : null}
       <button
         type="button"
-        className="composer-image-remove"
+        className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0.5 text-current hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-45"
         disabled={props.disabled}
         aria-label={t(locale, "conversation.composer_remove_image_aria", { name: item.name })}
         onClick={() => { props.onRemove(item.localId); }}
       >
-        <span className="remove-icon" aria-hidden="true" />
+        <RemoveChipIcon />
       </button>
     </div>
   );
@@ -176,7 +194,7 @@ export function ComposerImageStrip(props: {
 }): ReactElement | null {
   if (props.images.length === 0) return null;
   return (
-    <div className="composer-image-strip" data-testid="composer-image-strip">
+    <div className="flex flex-wrap items-center gap-2" data-testid="composer-image-strip">
       {props.images.map((item) => (
         <ComposerImageChip
           key={item.localId}

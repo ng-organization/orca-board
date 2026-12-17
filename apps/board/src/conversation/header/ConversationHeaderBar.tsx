@@ -8,7 +8,6 @@ import {
   formatNonWaitingAgentStatusLabel,
   formatProviderLabel,
 } from "../../agents/state/labels.ts";
-import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import {
   StatusDotIcon,
@@ -16,23 +15,18 @@ import {
   resolveTreeRowLabels,
   type SidebarStatusDotKind,
 } from "../../terminals/tree/TerminalTreeParts.tsx";
-import { InterruptControl } from "../session/InterruptControl.tsx";
 import { ConversationMenu } from "./ConversationMenu.tsx";
 import { ConversationRenameDialog } from "./ConversationRenameDialog.tsx";
 
 export interface ConversationHeaderBarProps {
   readonly locale: Locale;
-  readonly apiBundle: BoardApiClientBundle;
   readonly agent: AgentSummary | null;
   readonly isDisconnected?: boolean;
-  readonly sessionSwitchBus: EventTarget;
   readonly manualTerminalMode: boolean;
   readonly onToggleSessions: () => void;
   readonly onToggleTerminalMode: () => void;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
 }
 
 function resolveStatusTextColorClass(status: AgentStatus, isDisconnected: boolean): string {
@@ -167,10 +161,6 @@ export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactE
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <InterruptControl
-          locale={locale} apiBundle={props.apiBundle} agent={agent} sessionSwitchBus={props.sessionSwitchBus}
-          onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
-        />
         <ConversationMenu
           ref={menuTriggerRef} locale={locale} agent={agent} manualTerminalMode={props.manualTerminalMode}
           onToggleTerminalMode={props.onToggleTerminalMode} onToggleSessions={props.onToggleSessions}

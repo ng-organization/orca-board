@@ -330,6 +330,25 @@ body {
   flex-direction: column;
 }
 
+@utility message-composer {
+  background: transparent;
+  padding: var(--space-sm) var(--space-lg) calc(var(--space-md) + var(--space-safe-bottom));
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+@utility composer-capsule {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  min-width: 0;
+}
+
+.board-shell--keyboard-open .message-composer {
+  padding-bottom: var(--space-md);
+}
+
 /* Disconnected state: mute all status colors until real-time stream recovers */
 .board-shell--offline .status-dot {
   color: var(--color-text-muted);

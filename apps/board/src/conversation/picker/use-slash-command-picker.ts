@@ -45,6 +45,7 @@ export interface SlashCommandPickerState extends ComposerComboboxBinding {
   readonly activeIndex: number;
   readonly error: SlashCommandsError | null;
   readonly selectCommand: (command: SlashCommand) => void;
+  readonly reopen: () => void;
   readonly refresh: () => void;
   readonly retry: () => void;
 }
@@ -250,9 +251,13 @@ export function useSlashCommandPicker(
     });
   }, [isComposingRef, isOpen, activeIndex, filteredCommands, claudeAgentId, setHighlightedIndex, selectCommand]);
 
+  const reopen = useCallback((): void => {
+    setDismissedForAgentId(null);
+  }, []);
+
   return {
     isSupported, isOpen, status: state.status, refreshing: state.refreshing,
     commands: filteredCommands, optionIds, activeIndex, listboxId, activeOptionId,
-    error: state.error, handleKeyDown, selectCommand, refresh, retry,
+    error: state.error, handleKeyDown, selectCommand, reopen, refresh, retry,
   };
 }
