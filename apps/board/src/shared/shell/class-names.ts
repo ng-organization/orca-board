@@ -5,7 +5,7 @@ const mergeBoardTailwindClasses = extendTailwindMerge({
   extend: {
     classGroups: {
       "font-size": [{ text: ["body", "project", "agent", "caption"] }],
-      leading: [{ leading: ["tight", "body"] }],
+      leading: [{ leading: ["tight", "body", "prose"] }],
       rounded: [{ rounded: ["none", "sm", "md", "lg", "xl", "composer", "full"] }],
       shadow: [{ shadow: ["card", "float"] }],
     },

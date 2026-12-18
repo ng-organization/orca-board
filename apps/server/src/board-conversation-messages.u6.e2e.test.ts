@@ -202,8 +202,8 @@ it("#643 验收（消息气泡、正文 16px/1.6 排版与空状态补画 7-2）
       expect.soft(m.aiPaintedCount, `${label} AI 回复无气泡底色`).toBe(0);
       expect.soft(m.aiBorderedCount, `${label} AI 回复无边框`).toBe(0);
       expect.soft(m.aiFontSize, `${label} AI 回复正文字号为 16px`).toBeCloseTo(16, 0);
-      expect.soft(m.aiLineHeight / Math.max(m.aiFontSize, 1), `${label} AI 回复行高比约 1.6`).toBeGreaterThanOrEqual(1.52);
-      expect.soft(m.aiLineHeight / Math.max(m.aiFontSize, 1), `${label} AI 回复行高比约 1.6`).toBeLessThanOrEqual(1.68);
+      expect.soft(m.aiLineHeight / Math.max(m.aiFontSize, 1), `${label} AI 回复行高比约 1.7（决定第 87 条）`).toBeGreaterThanOrEqual(1.62);
+      expect.soft(m.aiLineHeight / Math.max(m.aiFontSize, 1), `${label} AI 回复行高比约 1.7（决定第 87 条）`).toBeLessThanOrEqual(1.78);
       const desktopIssues: string[] = [];
       if (vp.width === U6_DESKTOP.width) {
         if ((await readLeftColumnBox(page)) === null) desktopIssues.push("电脑左栏未常开");

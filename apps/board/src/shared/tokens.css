@@ -35,6 +35,8 @@
   --color-text-secondary: #bcc0ca;
   --color-text-muted: #9da3b0;
   --color-text-on-accent: #0e1014;
+  --color-prose-body: #d4d7de;
+  --color-prose-strong: #ffffff;
 
   /* Accent, danger & warning */
   --color-accent: #76a8ff;
@@ -112,6 +114,7 @@
   --text-caption: 13px;
   --leading-tight: 1.2;
   --leading-body: 1.6;
+  --leading-prose: 1.7;
 
   /* Radius scale (from herdr-app gpui-base RadiusTokens) */
   --radius-none: 0px;
@@ -136,6 +139,7 @@
   --font-size-2xl: 17px;
   --line-height-tight: 1.2;
   --line-height-body: 1.4;
+  --font-weight-prose-strong: 650;
 
   /* Legacy spacing scale & safe-area root variables (adapted from herdr-app gpui-base SpacingTokens) */
   --space-px: 1px;
@@ -147,6 +151,9 @@
   --space-xl: 16px;
   --space-2xl: 24px;
   --space-3xl: 32px;
+  --space-prose-paragraph: 14px;
+  --space-prose-list-indent: 24px;
+  --space-prose-list-item: 8px;
   --space-safe-top: env(safe-area-inset-top, 0px);
   --space-safe-bottom: env(safe-area-inset-bottom, 0px);
 

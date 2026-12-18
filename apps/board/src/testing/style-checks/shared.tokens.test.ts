@@ -21,7 +21,13 @@ const MAX_BG_LUMINANCE = 0.05;
 const EXPECTED_BODY_FONT_PX = 16;
 const ROOT_FONT_PX = 16;
 const STATUSES = ["waiting", "working", "reply", "error", "done", "idle", "unreported"] as const;
-const TEXT_TOKENS = ["--color-text-primary", "--color-text-secondary", "--color-text-muted"] as const;
+const TEXT_TOKENS = [
+  "--color-text-primary",
+  "--color-text-secondary",
+  "--color-text-muted",
+  "--color-prose-body",
+  "--color-prose-strong",
+] as const;
 const BG_TOKENS = ["--color-bg-page", "--color-bg-surface"] as const;
 
 interface TokenTable {
@@ -70,7 +76,7 @@ function round(value: number): number {
 
 function toPx(value: string): number {
   const match = /^(-?[\d.]+)(px|rem|pt)$/u.exec(value.trim());
-  if (match === null) throw new Error(`--text-body 的值 "${value}" 换算不了（请用 px、rem 或 pt）`);
+  if (match === null) throw new Error(`长度值 "${value}" 换算不了（请用 px、rem 或 pt）`);
   const factor = new Map([["px", 1], ["rem", ROOT_FONT_PX], ["pt", 4 / 3]]).get(match[2] ?? "px") ?? 1;
   return Number(match[1]) * factor;
 }
@@ -124,5 +130,26 @@ describe("#643 U6（决定第 78 条）：正文字号", () => {
     const tokens = readTokens();
     const value = tokenValue(tokens, "--text-body");
     expect(toPx(value), `--text-body: ${value}`).toBe(EXPECTED_BODY_FONT_PX);
+  });
+});
+
+describe("#703（决定第 87 条）：AI 回复和工单正文排版记号", () => {
+  it("#703 正文色比 --color-text-primary 暗一档、高于 --color-text-muted，加粗为纯白", () => {
+    const tokens = readTokens();
+    const primaryLum = relativeLuminance(tokenColor(tokens, "--color-text-primary"));
+    const proseBodyLum = relativeLuminance(tokenColor(tokens, "--color-prose-body"));
+    const mutedLum = relativeLuminance(tokenColor(tokens, "--color-text-muted"));
+    expect(proseBodyLum).toBeLessThan(primaryLum - 0.05);
+    expect(proseBodyLum).toBeGreaterThan(mutedLum);
+    expect(tokenColor(tokens, "--color-prose-strong")).toEqual(WHITE);
+  });
+
+  it("#703 正文行高 1.7、加粗字重 650、段距 14px、列表左缩进 24px、列表项间距 8px", () => {
+    const tokens = readTokens();
+    expect(Number(tokenValue(tokens, "--leading-prose"))).toBe(1.7);
+    expect(Number(tokenValue(tokens, "--font-weight-prose-strong"))).toBe(650);
+    expect(toPx(tokenValue(tokens, "--space-prose-paragraph"))).toBe(14);
+    expect(toPx(tokenValue(tokens, "--space-prose-list-indent"))).toBe(24);
+    expect(toPx(tokenValue(tokens, "--space-prose-list-item"))).toBe(8);
   });
 });

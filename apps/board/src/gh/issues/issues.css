@@ -1,20 +1,20 @@
-/* Issue detail SafeMarkdown prose typography overrides (UI v2 reading scale) */
+/* Issue detail SafeMarkdown prose typography overrides (UI v2 reading scale, #703 Decision 87) */
 @utility issue-markdown {
-  color: var(--color-text-secondary);
+  color: var(--color-prose-body);
 }
 
 .safe-markdown.issue-markdown {
   font-size: var(--font-size-xl);
-  line-height: var(--line-height-body);
-  color: var(--color-text-secondary);
+  line-height: var(--leading-prose);
+  color: var(--color-prose-body);
 }
 
 @utility issue-comment-markdown {
-  color: var(--color-text-secondary);
+  color: var(--color-prose-body);
 }
 
 .safe-markdown.issue-comment-markdown {
   font-size: var(--font-size-lg);
-  line-height: var(--line-height-body);
-  color: var(--color-text-secondary);
+  line-height: var(--leading-prose);
+  color: var(--color-prose-body);
 }

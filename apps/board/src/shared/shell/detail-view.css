@@ -152,8 +152,10 @@
 /* Shared untrusted Markdown typography & horizontal-overflow guards (issues & AI replies) */
 @layer base {
   :where(.safe-markdown) {
-    font-size: var(--font-size-body);
-    line-height: var(--line-height-body);
+    font-size: var(--font-size-xl);
+    line-height: var(--leading-prose);
+    color: var(--color-prose-body);
+    text-autospace: normal;
   }
 }
 
@@ -161,7 +163,10 @@
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  color: var(--color-text-primary);
+  font-size: var(--font-size-xl);
+  line-height: var(--leading-prose);
+  color: var(--color-prose-body);
+  text-autospace: normal;
   overflow-wrap: anywhere;
 }
 
@@ -169,12 +174,15 @@
   border-radius: var(--radius-lg);
 }
 
-.safe-markdown > :first-child {
-  margin-top: 0;
+.safe-markdown strong,
+.safe-markdown b {
+  font-weight: var(--font-weight-prose-strong);
+  color: var(--color-prose-strong);
 }
 
-.safe-markdown > :last-child {
-  margin-bottom: 0;
+.safe-markdown a strong,
+.safe-markdown a b {
+  color: inherit;
 }
 
 .safe-markdown h1,
@@ -215,12 +223,33 @@
 .safe-markdown pre,
 .safe-markdown-table-wrap,
 .safe-markdown hr {
-  margin: var(--space-sm) 0;
+  margin: 0 0 var(--space-prose-paragraph);
+}
+
+.safe-markdown > :first-child {
+  margin-top: 0;
+}
+
+.safe-markdown > :last-child {
+  margin-bottom: 0;
 }
 
 .safe-markdown ul,
 .safe-markdown ol {
-  padding-left: var(--space-xl);
+  padding-left: var(--space-prose-list-indent);
+}
+
+.safe-markdown ul {
+  list-style-type: disc;
+}
+
+.safe-markdown ol {
+  list-style-type: decimal;
+}
+
+.safe-markdown ul > li::marker,
+.safe-markdown ol > li::marker {
+  color: var(--color-text-secondary);
 }
 
 .safe-markdown ul.contains-task-list {
@@ -229,7 +258,17 @@
 }
 
 .safe-markdown li + li {
-  margin-top: var(--space-2xs);
+  margin-top: var(--space-prose-list-item);
+}
+
+.safe-markdown li > ul,
+.safe-markdown li > ol {
+  margin-top: var(--space-prose-list-item);
+  margin-bottom: 0;
+}
+
+.safe-markdown li > p:last-child {
+  margin-bottom: 0;
 }
 
 .safe-markdown li.task-list-item > input[type="checkbox"] {
