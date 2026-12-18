@@ -1,6 +1,8 @@
 import type { Locale, LocalizedText } from "@orca-board/i18n";
 import { createContext, use, useMemo, type ReactElement } from "react";
 import Markdown, { type Options as MarkdownOptions, type UrlTransform } from "react-markdown";
+import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
+import remarkGfmStrikethroughCjkFriendly from "remark-cjk-friendly-gfm-strikethrough/parseOnly";
 import remarkGfm from "remark-gfm";
 import { MarkdownCodeBlock } from "../markdown/MarkdownCodeBlock.tsx";
 
@@ -241,7 +243,11 @@ export function createRehypeSafeMarkdown(
     };
 }
 
-const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [remarkGfm];
+const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [
+  remarkGfm,
+  remarkCjkFriendly,
+  remarkGfmStrikethroughCjkFriendly,
+];
 
 interface SafeMarkdownCodeContextValue {
   readonly locale: Locale;
