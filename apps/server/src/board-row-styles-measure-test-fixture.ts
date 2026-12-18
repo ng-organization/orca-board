@@ -263,12 +263,17 @@ export function readStatus(page: Page, place: StatusPlace, text: string): Promis
     }
     const t = hit.box;
     const seen = new Set();
-    const icons = Array.from(root.querySelectorAll("*")).filter((el) => {
+    const matchedIcons = Array.from(root.querySelectorAll("*")).filter((el) => {
       if (!shown(el) || el.textContent.trim() !== "" || (root.getAttribute("role") === "treeitem" && !ownedBy(root, el))) return false;
+      if (el.closest("svg") !== null && el.tagName.toLowerCase() !== "svg") return false;
       const b = el.getBoundingClientRect();
       const overlap = Math.min(b.bottom, t.bottom) - Math.max(b.top, t.top);
       return Math.abs(b.width - 12) <= 0.5 && Math.abs(b.height - 12) <= 0.5 && b.right <= t.left + 0.5 && t.left - b.right <= 12 && overlap >= 6;
-    }).map(rectOf).filter((b) => { const key = [b.left, b.top].map((v) => Math.round(v * 2)).join(","); if (seen.has(key)) return false; seen.add(key); return true; });
+    });
+    const icons = matchedIcons
+      .filter((el) => !matchedIcons.some((other) => other !== el && other.contains(el)))
+      .map(rectOf)
+      .filter((b) => { const key = [b.left, b.top].map((v) => Math.round(v * 2)).join(","); if (seen.has(key)) return false; seen.add(key); return true; });
     return { matches: hits.length, backgrounds, icons };
   `);
 }
