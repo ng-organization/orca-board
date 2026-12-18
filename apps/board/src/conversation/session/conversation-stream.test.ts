@@ -273,3 +273,41 @@ it("stops immediately on 401 UNAUTHORIZED", async () => {
   await handle.done;
   expect(unauthorizedCount).toBe(1);
 });
+
+it("resets prior backoff when an established conversation stream throws a mid-stream network error", async () => {
+  const store = createConversationStore();
+  const observedDelays: number[] = [];
+  let subscribeCalls = 0;
+  let rejectMidStream: ((err: Error) => void) | null = null;
+  let stopFn: (() => void) | null = null;
+
+  const handle = startConversationEventStream({
+    agentId: AgentIdSchema.parse("m1:t1"),
+    store,
+    onReloadRequired: () => Promise.resolve(),
+    onUnauthorized: () => { throw new Error("unexpected unauthorized"); },
+    onVersionMismatch: () => { throw new Error("unexpected version mismatch"); },
+    waitForReconnect: (delayMs) => {
+      observedDelays.push(delayMs);
+      if (observedDelays.length === 4) stopFn?.();
+      return Promise.resolve();
+    },
+    adapter: {
+      subscribeConversation: () => {
+        subscribeCalls += 1;
+        if (subscribeCalls <= 3) return Promise.reject(new TypeError("Failed to fetch"));
+        return Promise.resolve({
+          [Symbol.asyncIterator]: () => ({
+            next: () => new Promise<IteratorResult<ConversationEvent>>((...[, reject]) => {
+              rejectMidStream = reject;
+              queueMicrotask(() => { rejectMidStream?.(new TypeError("Load failed")); });
+            }),
+          }),
+        });
+      },
+    },
+  });
+  stopFn = handle.stop;
+  await handle.done;
+  expect(observedDelays).toEqual([500, 1_000, 2_000, 500]);
+});

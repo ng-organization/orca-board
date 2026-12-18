@@ -78,6 +78,7 @@ async function consumeStreamOnce(
   store: BoardStore,
   outerSignal: AbortSignal,
   now: () => number,
+  progress: { connected: boolean },
 ): Promise<ConsumeStreamResult> {
   const attemptController = new AbortController();
   const forwardAbort = (): void => {
@@ -94,6 +95,7 @@ async function consumeStreamOnce(
     if (isSignalAborted(outerSignal)) {
       return { connected: false, resyncRequested: false };
     }
+    progress.connected = true;
     store.setConnectionState("connected", now());
     for await (const rawEvent of stream) {
       if (isSignalAborted(outerSignal)) {
@@ -118,12 +120,14 @@ async function runSingleAttempt(
   signal: AbortSignal,
   now: () => number,
 ): Promise<StreamAttemptOutcome> {
+  const progress = { connected: false };
   try {
     const result = await consumeStreamOnce(
       options.adapter,
       options.store,
       signal,
       now,
+      progress,
     );
     if (isSignalAborted(signal)) {
       return { action: "stop", reason: "aborted" };
@@ -152,7 +156,7 @@ async function runSingleAttempt(
     options.store.setError(code);
     return {
       action: "retry",
-      resetBackoff: false,
+      resetBackoff: progress.connected,
       immediate: false,
       errorCode: code,
     };

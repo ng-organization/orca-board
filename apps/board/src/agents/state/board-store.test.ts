@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import {
   AgentSummarySchema, BoardEventSchema, ProjectGroupSchema, Segment3BoardEventSchema,
   type AgentSummary, type BoardEvent, type ProjectGroup,
@@ -298,4 +299,26 @@ it("tracks disconnectedSinceMs across reconnecting/offline transitions and clear
   store.setConnectionState("connected", 90_000);
   expect(store.getSnapshot().connectionState).toBe("connected");
   expect(store.getSnapshot().disconnectedSinceMs).toBeNull();
+});
+
+it("deducts background durations accurately across repeated hide and show cycles", () => {
+  const store = createBoardStore();
+  store.setConnectionState("connected", 1_000);
+  store.setConnectionState("reconnecting", 10_000);
+  store.syncVisibility(true, 30_000);
+  store.syncVisibility(false, 120_000);
+  expect(store.getSnapshot().disconnectedSinceMs).toBe(100_000);
+  expect(store.getSnapshot().connectionState).toBe("reconnecting");
+
+  store.syncVisibility(true, 125_000);
+  store.syncVisibility(true, 185_000);
+  store.syncVisibility(false, 245_000);
+  expect(store.getSnapshot().disconnectedSinceMs).toBe(220_000);
+  expect(store.getSnapshot().connectionState).toBe("reconnecting");
+  expect(resolveDisconnectedState(store.getSnapshot().disconnectedSinceMs, 279_000, true)).toBe("reconnecting");
+  expect(resolveDisconnectedState(store.getSnapshot().disconnectedSinceMs, 280_000, true)).toBe("offline");
+  store.setConnectionState("offline", 280_000);
+  store.syncVisibility(true, 280_000);
+  store.syncVisibility(false, 350_000);
+  expect(store.getSnapshot().disconnectedSinceMs).toBe(290_000);
 });

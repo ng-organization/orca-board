@@ -3,6 +3,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../agents/state/labels.ts";
 import type { BoardApiErrorCode } from "../shared/api/api-client.ts";
+import { useForegroundNetworkErrorQuiet } from "../shared/api/foreground-wake.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import {
   CORAL_ERROR_BUTTON_CLASS,
@@ -19,6 +20,7 @@ export interface ConversationQuestionsProps {
   readonly machineCode: string;
   readonly controller: QuestionsController;
   readonly referenceNowMs: number;
+  readonly isForegroundQuiet?: boolean | undefined;
 }
 
 function belongsToInlineConversationCards(
@@ -85,6 +87,12 @@ export function ConversationQuestions(
 ): ReactElement | null {
   const { locale, agentId, machineCode, controller, referenceNowMs } = props;
   const { snapshot } = controller;
+  const isNetworkQuiet = useForegroundNetworkErrorQuiet(
+    snapshot.errorCode === "NETWORK_ERROR",
+    props.isForegroundQuiet === true,
+  );
+  const visibleErrorCode =
+    isNetworkQuiet && snapshot.errorCode === "NETWORK_ERROR" ? null : snapshot.errorCode;
   const agentQuestions = snapshot.questions.filter((q) =>
     belongsToInlineConversationCards(q, agentId, machineCode),
   );
@@ -92,7 +100,7 @@ export function ConversationQuestions(
   const agentFeedback =
     rawFeedback !== null && rawFeedback.agentId === agentId ? rawFeedback : null;
 
-  if (agentQuestions.length === 0 && agentFeedback === null && snapshot.errorCode === null) {
+  if (agentQuestions.length === 0 && agentFeedback === null && visibleErrorCode === null) {
     return null;
   }
 
@@ -114,7 +122,7 @@ export function ConversationQuestions(
       ) : null}
       <ConversationQuestionFeedback
         locale={locale}
-        errorCode={snapshot.errorCode}
+        errorCode={visibleErrorCode}
         agentFeedback={agentFeedback}
         onRefresh={controller.refresh}
         onDismissError={controller.dismissListError}

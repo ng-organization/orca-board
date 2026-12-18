@@ -54,7 +54,7 @@ export interface BoardMainViewProps {
   readonly isAuthenticated: boolean; readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
   readonly activeMainPage: BottomNavEntry | null;
   readonly onOpenMainPage: (page: BottomNavEntry) => void; readonly onCloseMainPage: () => void;
-  readonly onToggleLocale: () => void; readonly isDisconnected: boolean;
+  readonly onToggleLocale: () => void; readonly isDisconnected: boolean; readonly isForegroundQuiet?: boolean | undefined;
   readonly versionMismatch: boolean; readonly isWideViewport: boolean;
   readonly alertsNode?: ReactElement | null | undefined;
   readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number;
@@ -106,7 +106,7 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
         ownerSendClient={main.ownerSendClient} conversationStreamAdapter={main.conversationStreamAdapter}
         terminalScreenStreamAdapter={main.terminalScreenStreamAdapter} questionsController={main.questionsController}
         quotesController={main.quotesController} referenceNowMs={main.referenceNowMs}
-        isDisconnected={main.isDisconnected} alertsNode={main.alertsNode}
+        isDisconnected={main.isDisconnected} isForegroundQuiet={main.isForegroundQuiet} alertsNode={main.alertsNode}
         {...(main.onTogglePin !== undefined ? { onTogglePin: main.onTogglePin } : {})}
         {...(main.onRenameAgent !== undefined ? { onRenameAgent: main.onRenameAgent } : {})}
         agentId={selection.agentId} agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}

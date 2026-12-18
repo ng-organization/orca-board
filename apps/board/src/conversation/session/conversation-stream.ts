@@ -208,6 +208,7 @@ async function consumeConversationStreamOnce(
   options: ConversationEventStreamOptions,
   outerSignal: AbortSignal,
   isReconnect: boolean,
+  progress: { connected: boolean },
 ): Promise<SyncAbortReason> {
   const attemptController = new AbortController();
   const forwardAbort = (): void => { attemptController.abort(); };
@@ -222,6 +223,7 @@ async function consumeConversationStreamOnce(
       ...(afterSeq !== null ? { lastEventId: String(afterSeq) } : {}),
     });
     if (isAborted(outerSignal)) return null;
+    progress.connected = true;
     coordinator.startSync(isReconnect ? "reconnect" : "initial");
     for await (const rawEvent of stream) {
       if (isAborted(outerSignal) || isAborted(attemptController.signal)) break;
@@ -242,8 +244,9 @@ async function runConversationAttempt(
   signal: AbortSignal,
   isReconnect: boolean,
 ): Promise<AttemptOutcome> {
+  const progress = { connected: false };
   try {
-    const abortReason = await consumeConversationStreamOnce(options, signal, isReconnect);
+    const abortReason = await consumeConversationStreamOnce(options, signal, isReconnect, progress);
     if (isAborted(signal)) return { action: "stop" };
     return resolveSyncAbortOutcome(options, abortReason);
   } catch (err: unknown) {
@@ -252,7 +255,7 @@ async function runConversationAttempt(
     if (code === "UNAUTHORIZED") { options.onUnauthorized(); return { action: "stop" }; }
     if (code === "CONTRACT_VERSION_MISMATCH") { options.onVersionMismatch(); return { action: "stop" }; }
     options.store.setError(code);
-    return code === "AGENT_NOT_FOUND" ? { action: "stop" } : { action: "retry", resetBackoff: false };
+    return code === "AGENT_NOT_FOUND" ? { action: "stop" } : { action: "retry", resetBackoff: progress.connected };
   }
 }
 
