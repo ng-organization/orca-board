@@ -120,15 +120,11 @@ async function openWorkingConversation(options: SetupOptions) {
   let seq = 1;
   const pushQueue = (queuedMessages: readonly QueuedConversationMessage[]): void => {
     seq += 1;
-    convStream.push(ConversationEventSchema.parse({
-      kind: "conversation_queue_updated", seq, serverTime: "2026-12-10T10:11:02.000Z", agentId: AGENT_ID, sessionId: SESSION_ID, queuedMessages,
-    }));
+    convStream.push(ConversationEventSchema.parse({ kind: "conversation_queue_updated", seq, serverTime: "2026-12-10T10:11:02.000Z", agentId: AGENT_ID, sessionId: SESSION_ID, queuedMessages }));
   };
   const pushBlocks = (blocks: readonly ConversationBlock[]): void => {
     seq += 1;
-    convStream.push(ConversationEventSchema.parse({
-      kind: "conversation_blocks_appended", seq, serverTime: "2026-12-10T10:11:05.000Z", agentId: AGENT_ID, sessionId: SESSION_ID, blocks,
-    }));
+    convStream.push(ConversationEventSchema.parse({ kind: "conversation_blocks_appended", seq, serverTime: "2026-12-10T10:11:05.000Z", agentId: AGENT_ID, sessionId: SESSION_ID, blocks }));
   };
   const pushRead = (messageId: string, matchedBlockId: string): void => {
     seq += 1;
@@ -156,14 +152,20 @@ function findLeafMatches(root: Element, needle: string): HTMLElement[] {
   return all.filter((el) => !all.some((other) => other !== el && el.contains(other)));
 }
 
-function findQueuedAreaMatches(needle: string): HTMLElement[] {
-  const view = screen.getByTestId("conversation-view");
-  const scroll = within(view).getByTestId("conversation-scroll");
-  const textarea = within(view).getByTestId("composer-textarea");
-  return findLeafMatches(view, needle).filter((el) => !scroll.contains(el) && isBeforeInDom(scroll, el) && isBeforeInDom(el, textarea));
+function findQueuedBubbleMatches(needle: string): HTMLElement[] {
+  expect(screen.queryByTestId("composer-queued-tray")).toBeNull();
+  expect(findLeafMatches(screen.getByTestId("message-composer"), needle)).toHaveLength(0);
+  const blocks = screen.getByTestId("conversation-blocks");
+  return findLeafMatches(blocks, needle).filter((el) => {
+    const tid = el.closest("article")?.getAttribute("data-testid") ?? "";
+    return tid.startsWith("outbound-msg-") || tid.startsWith("queued-msg-");
+  });
 }
 
-const findBlocksMatches = (needle: string): HTMLElement[] => findLeafMatches(screen.getByTestId("conversation-blocks"), needle);
+function findSettledBlockMatches(needle: string): HTMLElement[] {
+  const blocks = screen.getByTestId("conversation-blocks");
+  return findLeafMatches(blocks, needle).filter((el) => el.closest("[data-block-id]") !== null);
+}
 
 async function sendText(user: ReturnType<typeof userEvent.setup>, text: string): Promise<void> {
   fireEvent.change(screen.getByTestId("composer-textarea"), { target: { value: text } });
@@ -175,71 +177,71 @@ afterEach(() => {
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
-it("[AC-1] places queued messages in send order above composer (not in conversation-blocks) while AI replies append normally", async () => {
+it("[AC-1] places queued messages as trailing bubbles in send order at the end of conversation-blocks while AI replies append before them", async () => {
   const { user, pushBlocks } = await openWorkingConversation({ locale: "zh-CN", initialBlocks: [makeAssistant("b-a1", "AI step 1")] });
   await sendText(user, "First queued task");
   await sendText(user, "Second queued task");
 
   await waitFor(() => {
-    expect(findQueuedAreaMatches("First queued task")).toHaveLength(1);
-    expect(findQueuedAreaMatches("Second queued task")).toHaveLength(1);
+    expect(findQueuedBubbleMatches("First queued task")).toHaveLength(1);
+    expect(findQueuedBubbleMatches("Second queued task")).toHaveLength(1);
   });
-  expect(findQueuedAreaMatches("排队中").length).toBeGreaterThanOrEqual(1);
-  expect(findBlocksMatches("First queued task")).toHaveLength(0);
-  expect(findBlocksMatches("Second queued task")).toHaveLength(0);
-  const firstEl = findQueuedAreaMatches("First queued task")[0];
-  const secondEl = findQueuedAreaMatches("Second queued task")[0];
+  expect(findQueuedBubbleMatches("排队中")).toHaveLength(2);
+  expect(findSettledBlockMatches("First queued task")).toHaveLength(0);
+  expect(findSettledBlockMatches("Second queued task")).toHaveLength(0);
+  const [firstEl, secondEl] = [findQueuedBubbleMatches("First queued task")[0], findQueuedBubbleMatches("Second queued task")[0]];
   expect(firstEl !== undefined && secondEl !== undefined && isBeforeInDom(firstEl, secondEl)).toBe(true);
+  expect(firstEl !== undefined && isBeforeInDom(screen.getByTestId("block-assistant-b-a1"), firstEl)).toBe(true);
 
   pushBlocks([makeAssistant("b-a2", "AI step 2 mid-turn", "2026-12-10T10:11:10.000Z")]);
-  await waitFor(() => { expect(findBlocksMatches("AI step 2 mid-turn")).toHaveLength(1); });
-  expect(isBeforeInDom(screen.getByTestId("block-assistant-b-a1"), screen.getByTestId("block-assistant-b-a2"))).toBe(true);
-  expect(findQueuedAreaMatches("First queued task")).toHaveLength(1);
-  expect(findQueuedAreaMatches("Second queued task")).toHaveLength(1);
-  expect(findBlocksMatches("First queued task")).toHaveLength(0);
-  expect(findBlocksMatches("Second queued task")).toHaveLength(0);
+  await waitFor(() => { expect(findSettledBlockMatches("AI step 2 mid-turn")).toHaveLength(1); });
+  const a2 = screen.getByTestId("block-assistant-b-a2");
+  expect(isBeforeInDom(screen.getByTestId("block-assistant-b-a1"), a2)).toBe(true);
+  const [firstAfter, secondAfter] = [findQueuedBubbleMatches("First queued task")[0], findQueuedBubbleMatches("Second queued task")[0]];
+  expect(firstAfter !== undefined && isBeforeInDom(a2, firstAfter)).toBe(true);
+  expect(firstAfter !== undefined && secondAfter !== undefined && isBeforeInDom(firstAfter, secondAfter)).toBe(true);
+  expect(findSettledBlockMatches("First queued task")).toHaveLength(0);
+  expect(findSettledBlockMatches("Second queued task")).toHaveLength(0);
 });
 
-it("[AC-1] displays English Queued indicator above composer in en locale", async () => {
+it("[AC-1] displays English Queued indicator below trailing queued bubble in en locale", async () => {
   const { user } = await openWorkingConversation({ locale: "en", initialBlocks: [makeAssistant("b-en-1", "Working on build")] });
   await sendText(user, "English queued prompt");
-  await waitFor(() => { expect(findQueuedAreaMatches("English queued prompt")).toHaveLength(1); });
-  expect(findQueuedAreaMatches("Queued").length).toBeGreaterThanOrEqual(1);
-  expect(findBlocksMatches("English queued prompt")).toHaveLength(0);
+  await waitFor(() => { expect(findQueuedBubbleMatches("English queued prompt")).toHaveLength(1); });
+  expect(findQueuedBubbleMatches("Queued")).toHaveLength(1);
+  expect(findSettledBlockMatches("English queued prompt")).toHaveLength(0);
+  const promptEl = findQueuedBubbleMatches("English queued prompt")[0];
+  expect(promptEl !== undefined && isBeforeInDom(screen.getByTestId("block-assistant-b-en-1"), promptEl)).toBe(true);
 });
 
-it("[AC-2] clears queued message from above composer and places it at its true conversation position once read without duplicates", async () => {
-  const { user, pushQueue, pushBlocks, pushRead } = await openWorkingConversation({
-    locale: "zh-CN", initialBlocks: [makeAssistant("b-a1", "Working on step 1")],
-  });
+it("[AC-2] moves queued bubble from end of conversation-blocks to its true conversation position with 已读 once read without duplicates", async () => {
+  const { user, pushQueue, pushBlocks, pushRead } = await openWorkingConversation({ locale: "zh-CN", initialBlocks: [makeAssistant("b-a1", "Working on step 1")] });
   await sendText(user, "Check edge case B");
-  await waitFor(() => { expect(findQueuedAreaMatches("Check edge case B")).toHaveLength(1); });
+  await waitFor(() => { expect(findQueuedBubbleMatches("Check edge case B")).toHaveLength(1); });
 
   pushQueue([{ id: "q-ac2", text: "Check edge case B", timestamp: "2026-12-10T10:11:01.000Z", outboundMessageId: OutboundMessageIdSchema.parse("msg:610000000001") }]);
   pushBlocks([makeAssistant("b-a2", "Finished step 1", "2026-12-10T10:11:05.000Z")]);
-  await waitFor(() => { expect(findBlocksMatches("Finished step 1")).toHaveLength(1); });
-  expect(findQueuedAreaMatches("Check edge case B")).toHaveLength(1);
-  expect(findBlocksMatches("Check edge case B")).toHaveLength(0);
+  await waitFor(() => { expect(findSettledBlockMatches("Finished step 1")).toHaveLength(1); });
+  const pendingEl = findQueuedBubbleMatches("Check edge case B")[0];
+  expect(pendingEl !== undefined && isBeforeInDom(screen.getByTestId("block-assistant-b-a2"), pendingEl)).toBe(true);
+  expect(findSettledBlockMatches("Check edge case B")).toHaveLength(0);
 
   pushQueue([]);
-  pushBlocks([
-    makeOwner("b-u1", "Check edge case B", "2026-12-10T10:11:09.000Z", "msg:610000000001"),
-    makeAssistant("b-a3", "Checked edge case B", "2026-12-10T10:11:10.000Z"),
-  ]);
+  pushBlocks([makeOwner("b-u1", "Check edge case B", "2026-12-10T10:11:09.000Z", "msg:610000000001"), makeAssistant("b-a3", "Checked edge case B", "2026-12-10T10:11:10.000Z")]);
   pushRead("msg:610000000001", "b-u1");
 
   await waitFor(() => {
     expect(screen.getByTestId("block-owner-b-u1")).toBeTruthy();
-    expect(findQueuedAreaMatches("Check edge case B")).toHaveLength(0);
+    expect(findQueuedBubbleMatches("Check edge case B")).toHaveLength(0);
   });
-  expect(findQueuedAreaMatches("排队中")).toHaveLength(0);
+  expect(findLeafMatches(screen.getByTestId("conversation-view"), "排队中")).toHaveLength(0);
   expect(findLeafMatches(screen.getByTestId("conversation-view"), "Check edge case B")).toHaveLength(1);
   expect(isBeforeInDom(screen.getByTestId("block-assistant-b-a2"), screen.getByTestId("block-owner-b-u1"))).toBe(true);
   expect(isBeforeInDom(screen.getByTestId("block-owner-b-u1"), screen.getByTestId("block-assistant-b-a3"))).toBe(true);
   expect(screen.getByTestId("delivery-badge-b-u1").textContent).toBe("已读");
 });
 
-it("[AC-3] shows initial queuedMessages from conversations.get on a fresh browser and settles them in order", async () => {
+it("[AC-3] shows initial queuedMessages from conversations.get on a fresh browser as trailing bubbles and settles them in order", async () => {
   const { pushQueue, pushBlocks } = await openWorkingConversation({
     locale: "zh-CN", initialBlocks: [makeAssistant("b-a1", "Existing work")],
     initialQueuedMessages: [
@@ -247,84 +249,79 @@ it("[AC-3] shows initial queuedMessages from conversations.get on a fresh browse
       { id: "q-r2", text: "Remote queued second", timestamp: "2026-12-10T10:06:00.000Z" },
     ],
   });
-
   await waitFor(() => {
-    expect(findQueuedAreaMatches("Remote queued first")).toHaveLength(1);
-    expect(findQueuedAreaMatches("Remote queued second")).toHaveLength(1);
+    expect(findQueuedBubbleMatches("Remote queued first")).toHaveLength(1);
+    expect(findQueuedBubbleMatches("Remote queued second")).toHaveLength(1);
   });
-  expect(findQueuedAreaMatches("排队中").length).toBeGreaterThanOrEqual(1);
-  expect(findBlocksMatches("Remote queued first")).toHaveLength(0);
+  expect(findQueuedBubbleMatches("排队中")).toHaveLength(2);
+  expect(findSettledBlockMatches("Remote queued first")).toHaveLength(0);
 
   pushQueue([{ id: "q-r2", text: "Remote queued second", timestamp: "2026-12-10T10:06:00.000Z" }]);
   pushBlocks([makeOwner("b-u1", "Remote queued first", "2026-12-10T10:11:02.000Z"), makeAssistant("b-a2", "Replied to first", "2026-12-10T10:11:03.000Z")]);
   await waitFor(() => {
-    expect(findQueuedAreaMatches("Remote queued first")).toHaveLength(0);
-    expect(findBlocksMatches("Remote queued first")).toHaveLength(1);
+    expect(findQueuedBubbleMatches("Remote queued first")).toHaveLength(0);
+    expect(findSettledBlockMatches("Remote queued first")).toHaveLength(1);
   });
-  expect(findQueuedAreaMatches("Remote queued second")).toHaveLength(1);
+  const secondStillQueued = findQueuedBubbleMatches("Remote queued second")[0];
+  expect(secondStillQueued !== undefined && isBeforeInDom(screen.getByTestId("block-assistant-b-a2"), secondStillQueued)).toBe(true);
 
   pushQueue([]);
   pushBlocks([makeOwner("b-u2", "Remote queued second", "2026-12-10T10:11:05.000Z")]);
   await waitFor(() => {
-    expect(findQueuedAreaMatches("Remote queued second")).toHaveLength(0);
-    expect(findBlocksMatches("Remote queued second")).toHaveLength(1);
+    expect(findQueuedBubbleMatches("Remote queued second")).toHaveLength(0);
+    expect(findSettledBlockMatches("Remote queued second")).toHaveLength(1);
   });
-  expect(findQueuedAreaMatches("排队中")).toHaveLength(0);
+  expect(findLeafMatches(screen.getByTestId("conversation-view"), "排队中")).toHaveLength(0);
   expect(isBeforeInDom(screen.getByTestId("block-owner-b-u1"), screen.getByTestId("block-assistant-b-a2"))).toBe(true);
   expect(isBeforeInDom(screen.getByTestId("block-assistant-b-a2"), screen.getByTestId("block-owner-b-u2"))).toBe(true);
 });
 
-it("[AC-3] reflects live SSE conversation_queue_updated on a fresh browser and clears after consumption", async () => {
-  const { pushQueue, pushBlocks } = await openWorkingConversation({
-    locale: "zh-CN", initialBlocks: [makeAssistant("b-a1", "Initial reply")], initialQueuedMessages: [],
-  });
-  expect(findQueuedAreaMatches("排队中")).toHaveLength(0);
+it("[AC-3] reflects live SSE conversation_queue_updated on a fresh browser as trailing bubble and clears after consumption", async () => {
+  const { pushQueue, pushBlocks } = await openWorkingConversation({ locale: "zh-CN", initialBlocks: [makeAssistant("b-a1", "Initial reply")], initialQueuedMessages: [] });
+  expect(findLeafMatches(screen.getByTestId("conversation-view"), "排队中")).toHaveLength(0);
 
   pushQueue([{ id: "q-sse-1", text: "Phone queued live", timestamp: "2026-12-10T10:11:01.000Z" }]);
-  await waitFor(() => { expect(findQueuedAreaMatches("Phone queued live")).toHaveLength(1); });
-  expect(findQueuedAreaMatches("排队中").length).toBeGreaterThanOrEqual(1);
-  expect(findBlocksMatches("Phone queued live")).toHaveLength(0);
+  await waitFor(() => { expect(findQueuedBubbleMatches("Phone queued live")).toHaveLength(1); });
+  expect(findQueuedBubbleMatches("排队中")).toHaveLength(1);
+  expect(findSettledBlockMatches("Phone queued live")).toHaveLength(0);
 
   pushQueue([]);
   pushBlocks([makeOwner("b-u-live", "Phone queued live", "2026-12-10T10:11:03.000Z")]);
   await waitFor(() => {
-    expect(findQueuedAreaMatches("Phone queued live")).toHaveLength(0);
-    expect(findBlocksMatches("Phone queued live")).toHaveLength(1);
+    expect(findQueuedBubbleMatches("Phone queued live")).toHaveLength(0);
+    expect(findSettledBlockMatches("Phone queued live")).toHaveLength(1);
   });
-  expect(findQueuedAreaMatches("排队中")).toHaveLength(0);
+  expect(findLeafMatches(screen.getByTestId("conversation-view"), "排队中")).toHaveLength(0);
   expect(isBeforeInDom(screen.getByTestId("block-assistant-b-a1"), screen.getByTestId("block-owner-b-u-live"))).toBe(true);
 });
 
 it("[AC-4] deduplicates multi-line message across queue update and unwrapped owner_message without pasted_content tags", async () => {
   const multiLine = "Plan summary:\nLine 1 keep <title>ok</title>\nLine 2 verify queue\nLine 3 done";
-  const { user, pushQueue, pushBlocks, pushRead } = await openWorkingConversation({
-    locale: "zh-CN", initialBlocks: [makeAssistant("b-a1", "Step 1")],
-  });
+  const { user, pushQueue, pushBlocks, pushRead } = await openWorkingConversation({ locale: "zh-CN", initialBlocks: [makeAssistant("b-a1", "Step 1")] });
   await sendText(user, multiLine);
-  await waitFor(() => { expect(findQueuedAreaMatches("Plan summary:")).toHaveLength(1); });
+  await waitFor(() => { expect(findQueuedBubbleMatches("Plan summary:")).toHaveLength(1); });
 
   pushQueue([{ id: "q-ml-1", text: multiLine, timestamp: "2026-12-10T10:11:01.000Z" }]);
   pushBlocks([makeAssistant("b-a2", "Mid-turn work", "2026-12-10T10:11:04.000Z")]);
-  await waitFor(() => { expect(findBlocksMatches("Mid-turn work")).toHaveLength(1); });
-  expect(findQueuedAreaMatches("Plan summary:")).toHaveLength(1);
-  expect(findBlocksMatches("Plan summary:")).toHaveLength(0);
+  await waitFor(() => { expect(findSettledBlockMatches("Mid-turn work")).toHaveLength(1); });
+  const queuedEl = findQueuedBubbleMatches("Plan summary:")[0];
+  expect(queuedEl !== undefined && isBeforeInDom(screen.getByTestId("block-assistant-b-a2"), queuedEl)).toBe(true);
+  expect(findSettledBlockMatches("Plan summary:")).toHaveLength(0);
 
   pushQueue([]);
-  pushBlocks([
-    makeOwner("b-u-ml", multiLine, "2026-12-10T10:11:07.000Z", "msg:610000000001"),
-    makeAssistant("b-a3", "Acked multi-line", "2026-12-10T10:11:08.000Z"),
-  ]);
+  pushBlocks([makeOwner("b-u-ml", multiLine, "2026-12-10T10:11:07.000Z", "msg:610000000001"), makeAssistant("b-a3", "Acked multi-line", "2026-12-10T10:11:08.000Z")]);
   pushRead("msg:610000000001", "b-u-ml");
 
   await waitFor(() => {
     expect(screen.getByTestId("block-owner-b-u-ml")).toBeTruthy();
-    expect(findQueuedAreaMatches("Plan summary:")).toHaveLength(0);
+    expect(findQueuedBubbleMatches("Plan summary:")).toHaveLength(0);
   });
   const ownerEl = screen.getByTestId("block-owner-b-u-ml");
-  expect(findQueuedAreaMatches("排队中")).toHaveLength(0);
+  expect(findLeafMatches(screen.getByTestId("conversation-view"), "排队中")).toHaveLength(0);
   expect(findLeafMatches(screen.getByTestId("conversation-view"), "Plan summary:")).toHaveLength(1);
   expect(ownerEl.textContent).toContain("Line 1 keep <title>ok</title>");
   expect(ownerEl.textContent).not.toContain("<pasted_content");
   expect(isBeforeInDom(screen.getByTestId("block-assistant-b-a2"), ownerEl)).toBe(true);
   expect(isBeforeInDom(ownerEl, screen.getByTestId("block-assistant-b-a3"))).toBe(true);
+  expect(screen.getByTestId("delivery-badge-b-u-ml").textContent).toBe("已读");
 });

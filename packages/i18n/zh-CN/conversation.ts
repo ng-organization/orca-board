@@ -98,7 +98,6 @@ export const zhCnConversation = {
   "conversation.composer_retry_image_aria": "重新上传图片 {name}",
   "conversation.composer_add_image": "加图片",
   "conversation.composer_remove_image_aria": "移除图片 {name}",
-  "conversation.composer_queued_aria": "排队中的消息",
   "conversation.composer_quotes_aria": "引用的内容",
   "conversation.composer_remove_quote_aria": "移除引用",
   "conversation.composer_image_uploading": "上传中…",

@@ -1,6 +1,7 @@
 import type { AgentSummary, ToolCallBlock } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useState, type ReactElement } from "react";
+import { StatusDotIcon } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { resolveLiveActivity, type LiveActivityDescriptor } from "./activity-grouping.ts";
 
 export interface LiveActivityBarProps {
@@ -59,9 +60,9 @@ function LiveActivityRow(props: {
       data-testid="conversation-live-activity"
       className="flex max-w-full min-w-0 items-center gap-1.5 pt-0.5 text-caption leading-tight text-text-muted"
     >
-      <span
-        className="size-2 shrink-0 rounded-full bg-status-working-fg animate-pulse"
-        aria-hidden="true"
+      <StatusDotIcon
+        kind="working"
+        className="size-3 shrink-0 text-status-working-fg"
       />
       <span className="shrink-0 font-medium text-text-secondary">
         {descriptor.verb}

@@ -80,6 +80,13 @@ it("renders running command verb, detail, and elapsed duration while working and
   expect(bar.textContent).toContain("正在运行命令");
   expect(bar.textContent).toContain("pnpm test");
   expect(bar.textContent).toContain("3 分钟");
+  const svg = bar.querySelector("svg");
+  expect(svg).not.toBeNull();
+  expect(svg?.classList.contains("text-status-working-fg")).toBe(true);
+  expect(svg?.classList.contains("animate-spin")).toBe(true);
+  expect(svg?.classList.contains("motion-reduce:animate-none")).toBe(true);
+  expect(svg?.querySelector("path")?.getAttribute("d")).toBe("M6 1.75A4.25 4.25 0 1 1 1.75 6");
+  expect(bar.querySelector(".animate-pulse")).toBeNull();
 
   rerender(
     <LiveActivityBar

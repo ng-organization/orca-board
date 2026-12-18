@@ -33,30 +33,16 @@ const MULTILINE_PREFIX = "多行排队说明：";
 const PLAIN_MULTILINE = `${MULTILINE_PREFIX}\n${PASTED_LINES.join("\n")}`;
 const CLAUDE_PASTED_PROMPT = `${MULTILINE_PREFIX}\n<pasted_content id="ab12">${PASTED_LINES.join("\n")}</pasted_content id="ab12">`;
 
-const RectSchema = z.object({
-  left: z.number(),
-  top: z.number(),
-  right: z.number(),
-  bottom: z.number(),
-  width: z.number(),
-  height: z.number(),
-});
+const RectSchema = z.object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number(), width: z.number(), height: z.number() });
 
 const MobileQueueProbeSchema = z.object({
-  scrollWidth: z.number(),
-  innerWidth: z.number(),
-  innerHeight: z.number(),
-  scrollRect: RectSchema,
-  textareaRect: RectSchema,
-  composerRect: RectSchema,
-  inQueuedZoneCount: z.number(),
-  inBlocksCount: z.number(),
-  totalMatches: z.number(),
-  badgeCount: z.number(),
-  queuedRect: RectSchema.nullable(),
-  queuedText: z.string().nullable(),
-  blockText: z.string().nullable(),
-  markerOrderOk: z.boolean(),
+  scrollWidth: z.number(), innerWidth: z.number(), innerHeight: z.number(),
+  trayCount: z.number(), composerQueueMatches: z.number(),
+  scrollRect: RectSchema, blocksRect: RectSchema, textareaRect: RectSchema, composerRect: RectSchema,
+  inQueuedBubbleCount: z.number(), inSettledBlocksCount: z.number(), totalMatches: z.number(),
+  badgeCount: z.number(), settledReadBadge: z.boolean(),
+  queuedBubbleRect: RectSchema.nullable(), queuedBadgeRect: RectSchema.nullable(),
+  queuedText: z.string().nullable(), blockText: z.string().nullable(), markerOrderOk: z.boolean(),
 });
 type MobileQueueProbe = z.infer<typeof MobileQueueProbeSchema>;
 
@@ -69,8 +55,7 @@ function makeTempDir(): string {
 }
 
 function appendJsonl(filePath: string, records: readonly Readonly<Record<string, unknown>>[]): void {
-  const chunk = `${records.map((r) => JSON.stringify(r)).join("\n")}\n`;
-  appendFileSync(filePath, chunk, "utf8");
+  appendFileSync(filePath, `${records.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
 }
 
 function writeFakeHc(rootDir: string, workDir: string): string {
@@ -82,22 +67,13 @@ function writeFakeHc(rootDir: string, workDir: string): string {
     foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
   };
   const source = [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    `const terminals = [${JSON.stringify(terminal)}];`,
-    "const answers = {",
-    '  "hello": () => ({ core: { id: "local-core", name: "local-host" } }),',
-    '  "events.subscribe": () => ({ seq: 1, terminals }),',
-    '  "terminal.list": () => ({ terminals, hidden_finished: 0, machines: [] }),',
-    '  "machine.list": () => ({ machines: [] }),',
-    '  "terminal.read": () => ({ text: "MOBILE_QUEUE_SCREEN", complete: true, how: "screen", why: null }),',
-    '  "terminal.send": () => ({ started: false, status: "working", turn: 1 }),',
-    '  "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }),',
-    "};",
-    'createInterface({ input: process.stdin }).on("line", (line) => {',
-    '  if (line.trim() === "") return;',
-    "  const req = JSON.parse(line);",
-    "  const fn = answers[req.method];",
+    "#!/usr/bin/env node", 'import { createInterface } from "node:readline";', `const terminals = [${JSON.stringify(terminal)}];`,
+    "const answers = {", '  "hello": () => ({ core: { id: "local-core", name: "local-host" } }),',
+    '  "events.subscribe": () => ({ seq: 1, terminals }),', '  "terminal.list": () => ({ terminals, hidden_finished: 0, machines: [] }),',
+    '  "machine.list": () => ({ machines: [] }),', '  "terminal.read": () => ({ text: "MOBILE_QUEUE_SCREEN", complete: true, how: "screen", why: null }),',
+    '  "terminal.send": () => ({ started: false, status: "working", turn: 1 }),', '  "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }),',
+    "};", 'createInterface({ input: process.stdin }).on("line", (line) => {',
+    '  if (line.trim() === "") return; const req = JSON.parse(line); const fn = answers[req.method];',
     '  if (fn !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: fn(req.params) }) + "\\n");',
     "});",
   ].join("\n");
@@ -107,10 +83,7 @@ function writeFakeHc(rootDir: string, workDir: string): string {
   return binPath;
 }
 
-async function startMobileQueueServer(rootDir: string): Promise<{
-  readonly server: RunningServer;
-  readonly convFile: string;
-}> {
+async function startMobileQueueServer(rootDir: string): Promise<{ readonly server: RunningServer; readonly convFile: string }> {
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
   const convFile = join(rootDir, `${SESSION_ID}.jsonl`);
@@ -122,29 +95,17 @@ async function startMobileQueueServer(rootDir: string): Promise<{
   const sessionLocator: SessionLocatorPort = {
     locate: () => Promise.resolve({
       kind: "located",
-      session: {
-        provider: "claude_code",
-        sessionId: ConversationSessionIdSchema.parse(SESSION_ID),
-        filePath: convFile,
-        fullFilePath: null,
-        fileExists: true,
-      },
+      session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse(SESSION_ID), filePath: convFile, fullFilePath: null, fileExists: true },
     }),
   };
   const boardDist = join(rootDir, "board-dist");
   await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: boardDist, emptyOutDir: true } });
   const server = await bootWithBoardClock((now) => startServer({
-    boardDistDir: boardDist,
-    now,
-    sessionLocator,
+    boardDistDir: boardDist, now, sessionLocator,
     configOptions: {
       env: {
-        ORCA_HOME: join(rootDir, "orca-home"),
-        ORCA_PORT: "0",
-        ORCA_HC_BIN: writeFakeHc(rootDir, workDir),
-        HC_SESSION: "isolated-board-queue-610-e2e",
-        XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
-        XDG_DATA_HOME: join(rootDir, "xdg-data"),
+        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, workDir),
+        HC_SESSION: "isolated-board-queue-610-e2e", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
   }));
@@ -164,83 +125,89 @@ async function openMobileConversation(browser: Browser, server: RunningServer): 
   return page;
 }
 
+const MOBILE_QUEUE_PROBE_SCRIPT = `((cfg) => {
+  const norm = (s) => (s ?? "").replace(/\\r\\n/gu, "\\n").trim();
+  const rectOf = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+  const isBefore = (a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const isClearBg = (c) => c === "transparent" || /^rgba\\(.*,\\s*0\\)$/.test(c);
+  const isIgnored = (el) => ["textarea", "script", "style"].includes(el.tagName.toLowerCase()) || el.getAttribute("aria-hidden") === "true" || el.classList.contains("sr-only");
+  const leafMatches = (root, text) => {
+    const all = Array.from(root.querySelectorAll("*")).filter((el) => !isIgnored(el) && norm(el.textContent).includes(text));
+    return all.filter((el) => !all.some((other) => other !== el && el.contains(other)));
+  };
+  const [view, scroll, blocks, textarea, composer] = [
+    document.querySelector('[data-testid="conversation-view"]'), document.querySelector('[data-testid="conversation-scroll"]'),
+    document.querySelector('[data-testid="conversation-blocks"]'), document.querySelector('[data-testid="composer-textarea"]'),
+    document.querySelector('[data-testid="message-composer"]'),
+  ];
+  if (!view || !scroll || !blocks || !textarea || !composer) throw new Error("missing conversation landmarks");
+  const isQueuedArt = (el) => {
+    const art = el.closest("article"); const tid = art ? (art.getAttribute("data-testid") ?? "") : "";
+    return art !== null && blocks.contains(art) && (tid.startsWith("outbound-msg-") || tid.startsWith("queued-msg-"));
+  };
+  const matches = leafMatches(view, cfg.needle);
+  const inQueued = matches.filter(isQueuedArt);
+  const inSettled = matches.filter((el) => { const slot = el.closest("[data-block-id]"); return slot !== null && blocks.contains(slot); });
+  const badges = leafMatches(blocks, "排队中").filter(isQueuedArt);
+  let queuedBubbleRect = null;
+  for (let cur = inQueued[0] ?? null; cur && cur !== blocks; cur = cur.parentElement) {
+    if (!isClearBg(getComputedStyle(cur).backgroundColor)) { queuedBubbleRect = rectOf(cur); break; }
+  }
+  const settledArt = inSettled[0]?.closest("article") ?? null;
+  const markers = cfg.orderedMarkers.map((m) => leafMatches(blocks, m)[0] ?? null);
+  const markerOrderOk = markers.every((m) => m !== null) && markers.every((m, i) => i === 0 || isBefore(markers[i - 1], m));
+  return {
+    scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth, innerHeight: window.innerHeight,
+    trayCount: document.querySelectorAll('[data-testid="composer-queued-tray"]').length,
+    composerQueueMatches: leafMatches(composer, cfg.needle).length + leafMatches(composer, "排队中").length,
+    scrollRect: rectOf(scroll), blocksRect: rectOf(blocks), textareaRect: rectOf(textarea), composerRect: rectOf(composer),
+    inQueuedBubbleCount: inQueued.length, inSettledBlocksCount: inSettled.length, totalMatches: matches.length,
+    badgeCount: badges.length, settledReadBadge: settledArt !== null && leafMatches(settledArt, "已读").length > 0,
+    queuedBubbleRect, queuedBadgeRect: badges[0] ? rectOf(badges[0]) : null,
+    queuedText: inQueued[0] ? norm(inQueued[0].textContent) : null, blockText: inSettled[0] ? norm(inSettled[0].textContent) : null,
+    markerOrderOk,
+  };
+})`;
+
 async function probeMobileQueueLayout(
   page: Page,
   needle: string,
   orderedMarkers: readonly string[],
 ): Promise<MobileQueueProbe> {
   await settleFrames(page);
-  const raw: unknown = await page.evaluate(`(() => {
-    const norm = (s) => (s ?? "").replace(/\\r\\n/gu, "\\n").trim();
-    const rectOf = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
-    const isBefore = (a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    const isIgnored = (el) => {
-      const tag = el.tagName.toLowerCase();
-      return tag === "textarea" || tag === "script" || tag === "style" || el.getAttribute("aria-hidden") === "true" || el.classList.contains("sr-only");
-    };
-    const leafMatches = (root, text) => {
-      const all = Array.from(root.querySelectorAll("*")).filter((el) => !isIgnored(el) && norm(el.textContent).includes(text));
-      return all.filter((el) => !all.some((other) => other !== el && el.contains(other)));
-    };
-    const view = document.querySelector('[data-testid="conversation-view"]');
-    const scroll = document.querySelector('[data-testid="conversation-scroll"]');
-    const blocks = document.querySelector('[data-testid="conversation-blocks"]');
-    const textarea = document.querySelector('[data-testid="composer-textarea"]');
-    const composer = document.querySelector('[data-testid="message-composer"]');
-    if (!view || !scroll || !blocks || !textarea || !composer) throw new Error("missing conversation landmarks");
-    const inZone = (el) => !scroll.contains(el) && isBefore(scroll, el) && isBefore(el, textarea);
-    const matches = leafMatches(view, ${JSON.stringify(needle)});
-    const inQueuedZone = matches.filter(inZone);
-    const inBlocks = matches.filter((el) => blocks.contains(el));
-    const badges = leafMatches(view, "排队中").filter(inZone);
-    const markers = ${JSON.stringify(orderedMarkers)}.map((m) => leafMatches(blocks, m)[0] ?? null);
-    let markerOrderOk = markers.every((m) => m !== null);
-    for (let i = 1; markerOrderOk && i < markers.length; i += 1) {
-      if (!isBefore(markers[i - 1], markers[i])) markerOrderOk = false;
-    }
-    return {
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth,
-      innerHeight: window.innerHeight,
-      scrollRect: rectOf(scroll),
-      textareaRect: rectOf(textarea),
-      composerRect: rectOf(composer),
-      inQueuedZoneCount: inQueuedZone.length,
-      inBlocksCount: inBlocks.length,
-      totalMatches: matches.length,
-      badgeCount: badges.length,
-      queuedRect: inQueuedZone[0] ? rectOf(inQueuedZone[0]) : null,
-      queuedText: inQueuedZone[0] ? norm(inQueuedZone[0].textContent) : null,
-      blockText: inBlocks[0] ? norm(inBlocks[0].textContent) : null,
-      markerOrderOk,
-    };
-  })()`);
-  return MobileQueueProbeSchema.parse(raw);
+  const arg = JSON.stringify({ needle, orderedMarkers });
+  return MobileQueueProbeSchema.parse(await page.evaluate(`${MOBILE_QUEUE_PROBE_SCRIPT}(${arg})`));
 }
 
 function assertQueuedMobileProbe(probe: MobileQueueProbe, label: string): void {
-  expect(probe.inQueuedZoneCount, `${label}: 排队区显示 1 条消息`).toBe(1);
-  expect(probe.inBlocksCount, `${label}: 不应挂在 conversation-blocks 底部`).toBe(0);
+  expect(probe.trayCount, `${label}: 输入框上方不应有旧排队小卡`).toBe(0);
+  expect(probe.composerQueueMatches, `${label}: composer 内不含排队消息或排队中字样`).toBe(0);
+  expect(probe.inQueuedBubbleCount, `${label}: 对话末尾显示 1 条排队气泡`).toBe(1);
+  expect(probe.inSettledBlocksCount, `${label}: 尚未落位到已读消息块`).toBe(0);
   expect(probe.totalMatches, `${label}: 页面内只出现一次不重复`).toBe(1);
-  expect(probe.badgeCount, `${label}: 输入框上方显示「排队中」`).toBeGreaterThanOrEqual(1);
+  expect(probe.badgeCount, `${label}: 排队气泡下方显示「排队中」`).toBe(1);
+  expect(probe.markerOrderOk, `${label}: 排队气泡排在 AI 回复之后`).toBe(true);
   expect(probe.scrollWidth, `${label}: 390px 视口无横向溢出`).toBeLessThanOrEqual(probe.innerWidth + 1);
-  expect(probe.scrollRect.height, `${label}: 对话滚动区未被排队区挤扁`).toBeGreaterThanOrEqual(120);
+  expect(probe.scrollRect.height, `${label}: 对话滚动区高度正常`).toBeGreaterThanOrEqual(120);
   expect(probe.textareaRect.bottom, `${label}: 输入框未被撑出视口底边`).toBeLessThanOrEqual(MOBILE_390.height + 0.5);
-  expect(probe.queuedRect, `${label}: 排队消息有可见尺寸`).not.toBeNull();
-  const qr = probe.queuedRect ?? { left: -999, top: -999, right: 999, bottom: 999, width: 0, height: 0 };
-  expect(qr.top, `${label}: 排队消息位于 conversation-scroll 下方/外部`).toBeGreaterThanOrEqual(probe.scrollRect.bottom - 2);
-  expect(qr.bottom, `${label}: 排队消息位于 composer-textarea 上方`).toBeLessThanOrEqual(probe.textareaRect.top + 2);
-  expect(qr.left, `${label}: 排队消息左沿不越出视口且对齐发话区`).toBeGreaterThanOrEqual(probe.composerRect.left - 2);
-  expect(qr.right, `${label}: 排队消息右沿不越出视口且对齐发话区`).toBeLessThanOrEqual(probe.composerRect.right + 2);
+  expect(probe.queuedBubbleRect, `${label}: 排队气泡有可见底色尺寸`).not.toBeNull();
+  const qr = probe.queuedBubbleRect ?? { left: -999, top: -999, right: 999, bottom: 999, width: 0, height: 0 };
+  const br = probe.queuedBadgeRect ?? { left: -999, top: -999, right: 999, bottom: 999, width: 0, height: 0 };
+  expect(qr.left, `${label}: 排队气泡靠右对齐`).toBeGreaterThanOrEqual(probe.blocksRect.left + 20);
+  expect(qr.right, `${label}: 排队气泡右沿贴合内容列右沿`).toBeLessThanOrEqual(probe.blocksRect.right + 2);
+  expect(qr.bottom, `${label}: 排队气泡位于滚动区与输入框上方`).toBeLessThanOrEqual(probe.composerRect.top + 2);
+  expect(br.top, `${label}: 「排队中」位于气泡正下方`).toBeGreaterThanOrEqual(qr.bottom - 2);
   expect(qr.height, `${label}: 多行长话正常换行`).toBeGreaterThan(36);
   expect(probe.queuedText ?? "", `${label}: 保留内部尖括号文本`).toContain("<title>内部标签</title>");
   expect(probe.queuedText ?? "", `${label}: 不含 <pasted_content> 标签`).not.toContain("<pasted_content");
 }
 
 function assertSettledMobileProbe(probe: MobileQueueProbe, label: string): void {
-  expect(probe.inQueuedZoneCount, `${label}: 读到后从输入框上方消失`).toBe(0);
+  expect(probe.trayCount, `${label}: 读到后仍无排队小卡`).toBe(0);
+  expect(probe.inQueuedBubbleCount, `${label}: 读到后从末尾排队气泡移除`).toBe(0);
   expect(probe.badgeCount, `${label}: 读到后不再显示排队中`).toBe(0);
-  expect(probe.inBlocksCount, `${label}: 落位到 conversation-blocks 一次`).toBe(1);
+  expect(probe.inSettledBlocksCount, `${label}: 落位到 conversation-blocks 一次`).toBe(1);
+  expect(probe.settledReadBadge, `${label}: 落位后气泡下方显示「已读」`).toBe(true);
   expect(probe.totalMatches, `${label}: 整页只保留对话内一份`).toBe(1);
   expect(probe.scrollWidth, `${label}: 落位后无横向溢出`).toBeLessThanOrEqual(probe.innerWidth + 1);
   expect(probe.blockText ?? "", `${label}: 对话内保留内部尖括号文本`).toContain("<title>内部标签</title>");
@@ -255,7 +222,7 @@ afterEach(() => {
   }
 });
 
-it("[AC-5] 390×844 手机宽下排队中多行消息显示在输入框正上方、跨设备同步、读到后消失并按真实位置落位对话", async () => {
+it("[AC-5] 390×844 手机宽下排队中多行消息以右侧气泡排在对话最后、跨设备同步、读到后按真实位置落位改写已读", async () => {
   const rootDir = makeTempDir();
   const { server, convFile } = await startMobileQueueServer(rootDir);
   let browser: Browser | null = null;
@@ -266,9 +233,7 @@ it("[AC-5] 390×844 手机宽下排队中多行消息显示在输入框正上方
     const page1 = await openMobileConversation(browser, server);
     await page1.getByTestId("composer-textarea").fill(PLAIN_MULTILINE);
     await Promise.all([
-      page1.waitForResponse(
-        (res) => decodeURIComponent(new URL(res.url()).pathname) === `/api/agents/${AGENT_ID}/messages` && res.ok(),
-      ),
+      page1.waitForResponse((res) => decodeURIComponent(new URL(res.url()).pathname) === `/api/agents/${AGENT_ID}/messages` && res.ok()),
       page1.getByTestId("composer-send-button").click(),
     ]);
 
@@ -278,13 +243,14 @@ it("[AC-5] 390×844 手机宽下排队中多行消息显示在输入框正上方
       { type: "assistant", timestamp: "2026-12-10T09:01:03.000Z", sessionId: CLAUDE_SID, isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: "AI 仍在处理上一步任务" }] } },
     ]);
     await page1.getByText("AI 仍在处理上一步任务").waitFor({ state: "visible" });
-    const queuedProbe1 = await probeMobileQueueLayout(page1, MULTILINE_PREFIX, []);
+    const queuedOrder = ["AI 仍在处理上一步任务", MULTILINE_PREFIX];
+    const queuedProbe1 = await probeMobileQueueLayout(page1, MULTILINE_PREFIX, queuedOrder);
     assertQueuedMobileProbe(queuedProbe1, "本机手机页(排队中)");
-    expect(queuedProbe1.inQueuedZoneCount).toBe(1);
+    expect(queuedProbe1.inQueuedBubbleCount).toBe(1);
 
     const page2 = await openMobileConversation(browser, server);
     await page2.getByText("AI 仍在处理上一步任务").waitFor({ state: "visible" });
-    const queuedProbe2 = await probeMobileQueueLayout(page2, MULTILINE_PREFIX, []);
+    const queuedProbe2 = await probeMobileQueueLayout(page2, MULTILINE_PREFIX, queuedOrder);
     assertQueuedMobileProbe(queuedProbe2, "新配对手机页(排队中)");
 
     appendJsonl(convFile, [
@@ -300,8 +266,8 @@ it("[AC-5] 390×844 手机宽下排队中多行消息显示在输入框正上方
     const settledProbe2 = await probeMobileQueueLayout(page2, MULTILINE_PREFIX, ordered);
     assertSettledMobileProbe(settledProbe1, "本机手机页(读到后)");
     assertSettledMobileProbe(settledProbe2, "新配对手机页(读到后)");
-    expect(settledProbe1.inBlocksCount).toBe(1);
-    expect(settledProbe2.inBlocksCount).toBe(1);
+    expect(settledProbe1.inSettledBlocksCount).toBe(1);
+    expect(settledProbe2.inSettledBlocksCount).toBe(1);
   } finally {
     if (browser !== null) await browser.close();
     await server.stop();

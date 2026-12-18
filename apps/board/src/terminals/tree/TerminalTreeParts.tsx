@@ -249,7 +249,14 @@ export interface StatusDotIconProps {
 
 export function StatusDotIcon(props: StatusDotIconProps): ReactElement {
   return (
-    <svg className={props.className ?? "status-dot-icon"} viewBox="0 0 12 12" aria-hidden="true">
+    <svg
+      className={mergeClassNames(
+        props.className ?? "status-dot-icon",
+        props.kind === "working" && "animate-spin motion-reduce:animate-none",
+      )}
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+    >
       {renderStatusDotGlyph(props.kind)}
     </svg>
   );

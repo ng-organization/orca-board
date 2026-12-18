@@ -75,10 +75,7 @@ class ConversationStoreImpl
     deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>,
     queuedMessages: readonly QueuedConversationMessage[],
     fallbackEligibleBlockIds?: ReadonlySet<string>,
-  ): {
-    readonly tracked: readonly TrackedOutboundMessage[];
-    readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
-  } {
+  ): { readonly tracked: readonly TrackedOutboundMessage[]; readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>> } {
     const res = reconcileQueuedAndTrackedWithBlocks({
       tracked, dequeuedTracked: this.dequeuedTracked, blocks, deliveryByBlockId, queuedMessages,
       ...(fallbackEligibleBlockIds !== undefined ? { fallbackEligibleBlockIds } : {}),
@@ -133,9 +130,7 @@ class ConversationStoreImpl
     const nextQueued = page.isCurrentSession ? (page.queuedMessages ?? []) : [];
     const synced = syncTrackedWithQueuedMessages(keepTracked, this.dequeuedTracked, nextQueued);
     this.dequeuedTracked = synced.dequeuedTracked;
-    const rec = this.reconcileWithDequeued(
-      synced.tracked, page.blocks, baseDelivery, nextQueued, this.reloadedBlockIds,
-    );
+    const rec = this.reconcileWithDequeued(synced.tracked, page.blocks, baseDelivery, nextQueued, this.reloadedBlockIds);
     this.dequeuedTracked = [];
     this.setSnapshot({
       ...INITIAL_SNAPSHOT, ...baseVersions, mode: "conversation",
@@ -165,17 +160,14 @@ class ConversationStoreImpl
     const synced = syncTrackedWithQueuedMessages(cur.trackedMessages, this.dequeuedTracked, nextQueued);
     this.dequeuedTracked = synced.dequeuedTracked;
     const mergedBlocks = mergeAppendedBlocks(cur.blocks, page.blocks);
-    const rec = this.reconcileWithDequeued(
-      synced.tracked, mergedBlocks, cur.deliveryByBlockId, nextQueued, this.reloadedBlockIds,
-    );
+    const rec = this.reconcileWithDequeued(synced.tracked, mergedBlocks, cur.deliveryByBlockId, nextQueued, this.reloadedBlockIds);
     this.dequeuedTracked = [];
     this.setSnapshot({
       ...cur, hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
       blocks: mergedBlocks, queuedMessages: nextQueued,
       trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: addedNewBlock ? cur.liveAppendVersion + 1 : cur.liveAppendVersion,
-      liveContentVersion: cur.liveContentVersion + 1,
-      errorCode: null,
+      liveContentVersion: cur.liveContentVersion + 1, errorCode: null,
     });
   }
 
@@ -205,16 +197,13 @@ class ConversationStoreImpl
       this.snapshot.trackedMessages, nextBlocks, this.snapshot.deliveryByBlockId,
       this.snapshot.queuedMessages, appendedIds,
     );
-    this.dequeuedTracked = pruneStaleDequeuedAfterAppend({
-      beforeCount, afterDequeued: this.dequeuedTracked, appendedBlocks: newlyAppended,
-    });
+    this.dequeuedTracked = pruneStaleDequeuedAfterAppend({ beforeCount, afterDequeued: this.dequeuedTracked, appendedBlocks: newlyAppended });
     return {
       ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
       conversationSeq: nextSeq, blocks: nextBlocks, trackedMessages: rec.tracked,
       deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: this.snapshot.liveAppendVersion + 1,
-      liveContentVersion: this.snapshot.liveContentVersion + 1,
-      errorCode: null,
+      liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
     };
   }
 
@@ -226,13 +215,10 @@ class ConversationStoreImpl
         return {
           ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
           conversationSeq: nextSeq, blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.block]),
-          liveContentVersion: this.snapshot.liveContentVersion + 1,
-          errorCode: null,
+          liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
         };
       case "conversation_delivery_updated": {
-        this.deliveryByMessageId.set(event.messageId, {
-          deliveryState: event.deliveryState, matchedBlockId: event.matchedBlockId,
-        });
+        this.deliveryByMessageId.set(event.messageId, { deliveryState: event.deliveryState, matchedBlockId: event.matchedBlockId });
         const blockPresent = event.matchedBlockId !== null && this.snapshot.blocks.some((b) => b.id === event.matchedBlockId);
         this.dequeuedTracked = updateTrackedListForDelivery(this.dequeuedTracked, event, blockPresent);
         return applyDeliveryUpdatedEvent(this.snapshot, event, nextSeq);
@@ -243,7 +229,7 @@ class ConversationStoreImpl
         return {
           ...this.snapshot, sessionId: this.snapshot.sessionId ?? event.sessionId,
           conversationSeq: nextSeq, queuedMessages: event.queuedMessages,
-          trackedMessages: synced.tracked, errorCode: null,
+          trackedMessages: synced.tracked, liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
         };
       }
       case "conversation_session_switched":
@@ -254,8 +240,7 @@ class ConversationStoreImpl
           blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.divider]),
           queuedMessages: [], trackedMessages: dropQueueBoundTracked(this.snapshot.trackedMessages),
           liveAppendVersion: this.snapshot.liveAppendVersion + 1,
-          liveContentVersion: this.snapshot.liveContentVersion + 1,
-          errorCode: null,
+          liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
         };
     }
   }
@@ -277,23 +262,20 @@ class ConversationStoreImpl
     const effectiveState = recorded?.deliveryState ?? msg.deliveryState;
     const effectiveMatchedId = recorded?.matchedBlockId ?? null;
     const baselineOwnerBlockIds =
-      msg.baselineOwnerBlockIds ??
-      collectBaselineOwnerBlockIds(this.snapshot.blocks, msg.messageId, msg.sentAt, effectiveMatchedId);
+      msg.baselineOwnerBlockIds ?? collectBaselineOwnerBlockIds(this.snapshot.blocks, msg.messageId, msg.sentAt, effectiveMatchedId);
     const candidate: TrackedOutboundMessage = {
       messageId: msg.messageId, text: msg.text, imageCount: msg.imageCount,
       sentAt: msg.sentAt, deliveryState: effectiveState,
       matchedBlockId: effectiveMatchedId, matchedQueueId: null, baselineOwnerBlockIds,
     };
     this.dequeuedTracked = pruneDequeuedForNewOutbound(this.dequeuedTracked, candidate);
-    const synced = syncTrackedWithQueuedMessages(
-      [...this.snapshot.trackedMessages, candidate], this.dequeuedTracked, this.snapshot.queuedMessages,
-    );
+    const synced = syncTrackedWithQueuedMessages([...this.snapshot.trackedMessages, candidate], this.dequeuedTracked, this.snapshot.queuedMessages);
     this.dequeuedTracked = synced.dequeuedTracked;
-    const rec = this.reconcileWithDequeued(
-      synced.tracked, this.snapshot.blocks, this.snapshot.deliveryByBlockId,
-      this.snapshot.queuedMessages, this.reloadedBlockIds,
-    );
-    this.setSnapshot({ ...this.snapshot, trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId });
+    const rec = this.reconcileWithDequeued(synced.tracked, this.snapshot.blocks, this.snapshot.deliveryByBlockId, this.snapshot.queuedMessages, this.reloadedBlockIds);
+    this.setSnapshot({
+      ...this.snapshot, trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
+      liveContentVersion: this.snapshot.liveContentVersion + 1,
+    });
   }
 
   setLoadingOlder(loading: boolean): void {

@@ -77,31 +77,12 @@
   color: var(--color-status-working-fg);
 }
 
-.status-dot--working .status-dot-icon {
-  animation: status-dot-spin 0.9s linear infinite;
-}
-
-@keyframes status-dot-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .status-dot--working .status-dot-icon {
-    animation: none;
-  }
-}
-
 @utility status-dot--unseen {
   color: var(--color-status-reply-fg);
 }
 
 @utility status-dot--seen {
-  color: var(--color-status-idle-fg);
+  color: var(--color-status-done-fg);
 }
 
 @utility status-dot--unreported {

@@ -4,18 +4,13 @@ import { parseJson } from "@orca-board/contract";
 import type { Browser, Locator, Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import {
-  closeBoardWindow,
-  freshLoginUrl,
-  startBoardServer,
-  withServerAndBrowser,
-} from "./board-composer-slash-picker-test-fixture.ts";
+import { closeBoardWindow, freshLoginUrl, startBoardServer, withServerAndBrowser } from "./board-composer-slash-picker-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
 import { boxOf, readLeftColumnBox } from "./board-shell-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 
-// #644 U7 验收测试（底部叫停确认 AlertDialog、排队中小卡、#613 手机安全区与键盘弹起、电脑 1280×800 不回归）。
+// #644 U7 + #698 决定第 86 条验收测试（底部叫停确认 AlertDialog、排队消息末尾右侧气泡、#613 手机安全区与键盘弹起、电脑 1280×800 不回归）。
 const MOBILE = { width: 390, height: 844 } as const;
 const DESKTOP = { width: 1280, height: 800 } as const;
 const AGENT_ID = "m1:t1";
@@ -34,7 +29,10 @@ const InterruptPayloadSchema = z.object({ confirmed: z.boolean().optional() });
 const HcLogSchema = z.object({ method: z.string() });
 const MobileQueuedMetricsSchema = z.object({
   innerHeight: z.number(), scrollHeight: z.number(), scrollWidth: z.number(), clientWidth: z.number(), scrollY: z.number(),
-  headerTop: z.number(), lastBottom: z.number(), inputBox: BoxSchema, textareaBox: BoxSchema, queuedBox: BoxSchema.nullable(),
+  headerTop: z.number(), headerBottom: z.number(), composerTop: z.number(), lastBottom: z.number(),
+  trayCount: z.number(), composerHasQueued: z.boolean(), isLastInBlocks: z.boolean(),
+  blocksBox: BoxSchema, inputBox: BoxSchema, textareaBox: BoxSchema,
+  queuedBox: BoxSchema.nullable(), queuedLabelBox: BoxSchema.nullable(),
 });
 
 function buildConversationLines(): string {
@@ -52,8 +50,7 @@ function writeLoggingFakeHc(rootDir: string, workDir: string, callLog: string): 
   const terminal = {
     address: "t1", name: AGENT_NAME, labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
     created_ms: now, status_ms: now + 1_000, title: "", turn: 1, reported: true, pid: process.pid,
-    status: { state: "working", app: "claude-code" },
-    foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
+    status: { state: "working", app: "claude-code" }, foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
   };
   const source = [
     "#!/usr/bin/env node", 'import { appendFileSync } from "node:fs";', 'import { createInterface } from "node:readline";',
@@ -85,15 +82,10 @@ async function bootStopQueuedServer(rootDir: string, callLog: string): Promise<R
   mkdirSync(workDir, { recursive: true });
   const convFile = join(rootDir, "sess-u7-stop-queued.jsonl");
   writeFileSync(convFile, buildConversationLines(), "utf8");
-  return startBoardServer(rootDir, {
-    hcBin: writeLoggingFakeHc(rootDir, workDir, callLog), convFile,
-    sessionId: "sess-u7-stop-queued", hcSession: "isolated-u7-stop-queued-e2e",
-  });
+  return startBoardServer(rootDir, { hcBin: writeLoggingFakeHc(rootDir, workDir, callLog), convFile, sessionId: "sess-u7-stop-queued", hcSession: "isolated-u7-stop-queued-e2e" });
 }
 
-async function openTrackedPage(
-  browser: Browser, server: RunningServer, viewport: { readonly width: number; readonly height: number },
-): Promise<{ readonly page: Page; readonly interruptBodies: readonly z.infer<typeof InterruptPayloadSchema>[] }> {
+async function openTrackedPage(browser: Browser, server: RunningServer, viewport: { readonly width: number; readonly height: number }) {
   const context = await browser.newContext({ viewport: { ...viewport }, locale: "zh-CN" });
   const interruptBodies: z.infer<typeof InterruptPayloadSchema>[] = [];
   context.on("request", (req) => {
@@ -112,17 +104,12 @@ async function openTrackedPage(
 async function composerSideButton(page: Page, side: "left" | "right"): Promise<{ readonly locator: Locator; readonly name: string }> {
   await settleFrames(page);
   const raw: unknown = await page.evaluate(`(() => {
-    const composer = document.querySelector('[data-testid="message-composer"]');
-    const ta = document.querySelector('[data-testid="composer-textarea"]');
+    const composer = document.querySelector('[data-testid="message-composer"]'), ta = document.querySelector('[data-testid="composer-textarea"]');
     if (composer === null || ta === null) throw new Error("missing composer or textarea");
-    const tr = ta.getBoundingClientRect();
-    const norm = (s) => (s ?? "").replace(/\\s+/g, " ").trim();
-    const out = [];
+    const tr = ta.getBoundingClientRect(), norm = (s) => (s ?? "").replace(/\\s+/g, " ").trim(), out = [];
     Array.from(composer.querySelectorAll("button")).forEach((btn, index) => {
-      const r = btn.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0 || getComputedStyle(btn).visibility === "hidden") return;
-      const cy = (r.top + r.bottom) / 2;
-      if (cy < tr.top - 12 || cy > tr.bottom + 12) return;
+      const r = btn.getBoundingClientRect(), cy = (r.top + r.bottom) / 2;
+      if (r.width <= 0 || r.height <= 0 || getComputedStyle(btn).visibility === "hidden" || cy < tr.top - 12 || cy > tr.bottom + 12) return;
       const btnSide = r.right <= tr.left + 4 ? "left" : r.left >= tr.right - 4 ? "right" : null;
       if (btnSide !== null) out.push({ index, side: btnSide, name: norm(btn.getAttribute("aria-label") || btn.getAttribute("title") || btn.textContent || ""), disabled: btn.disabled });
     });
@@ -134,61 +121,67 @@ async function composerSideButton(page: Page, side: "left" | "right"): Promise<{
   return { locator: page.getByTestId("message-composer").locator("button").nth(picked.index), name: picked.name };
 }
 
-async function setSafeAndViewport(
-  page: Page, opts: { readonly top?: number; readonly bottom?: number; readonly vvHeight?: number },
-): Promise<void> {
+async function setSafeAndViewport(page: Page, opts: { readonly top?: number; readonly bottom?: number; readonly vvHeight?: number }): Promise<void> {
   await page.evaluate(`((opts) => {
     if (opts.top !== undefined) document.documentElement.style.setProperty("--space-safe-top", opts.top + "px");
     if (opts.bottom !== undefined) document.documentElement.style.setProperty("--space-safe-bottom", opts.bottom + "px");
-    if (opts.vvHeight !== undefined) {
-      const vv = window.visualViewport;
-      if (vv === null || vv === undefined) throw new Error("missing visualViewport");
-      let st = window.__orcaU7VvState;
-      if (st === undefined) {
-        st = { height: window.innerHeight, offsetTop: 0 };
-        window.__orcaU7VvState = st;
-        Object.defineProperty(vv, "height", { configurable: true, get: () => st.height });
-        Object.defineProperty(vv, "offsetTop", { configurable: true, get: () => st.offsetTop });
-        Object.defineProperty(vv, "pageTop", { configurable: true, get: () => st.offsetTop });
-      }
-      st.height = opts.vvHeight;
-      vv.dispatchEvent(new Event("resize"));
-      vv.dispatchEvent(new Event("scroll"));
+    if (opts.vvHeight === undefined) return;
+    const vv = window.visualViewport;
+    if (!vv) throw new Error("missing visualViewport");
+    let st = window.__orcaU7VvState;
+    if (!st) {
+      st = { height: window.innerHeight, offsetTop: 0 };
+      window.__orcaU7VvState = st;
+      Object.defineProperty(vv, "height", { configurable: true, get: () => st.height });
+      Object.defineProperty(vv, "offsetTop", { configurable: true, get: () => st.offsetTop });
+      Object.defineProperty(vv, "pageTop", { configurable: true, get: () => st.offsetTop });
     }
+    st.height = opts.vvHeight;
+    vv.dispatchEvent(new Event("resize"));
+    vv.dispatchEvent(new Event("scroll"));
   })(${JSON.stringify(opts)})`);
   await settleFrames(page);
 }
 
+const READ_QUEUED_METRICS_SCRIPT = `((needle) => {
+  const [d, header, blocks, composer, ta] = [
+    document.documentElement, document.querySelector('[data-testid="conversation-view"] header'),
+    document.querySelector('[data-testid="conversation-blocks"]'), document.querySelector('[data-testid="message-composer"]'),
+    document.querySelector('[data-testid="composer-textarea"]'),
+  ];
+  if (!header || !blocks || !composer || !ta) throw new Error("missing conversation landmarks");
+  const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+  const isClear = (c) => c === "transparent" || /^rgba\\(.*,\\s*0\\)$/.test(c);
+  const tr = box(ta);
+  const rowBtns = Array.from(composer.querySelectorAll("button")).filter((b) => {
+    const r = b.getBoundingClientRect(), cy = (r.top + r.bottom) / 2;
+    return r.width > 0 && r.height > 0 && cy >= tr.top - 12 && cy <= tr.bottom + 12;
+  });
+  let pill = ta.parentElement;
+  while (pill !== null && pill !== composer && !rowBtns.every((b) => pill.contains(b))) pill = pill.parentElement;
+  const inputBox = pill !== null && pill !== composer ? box(pill) : tr;
+  const lastBottom = Math.max(inputBox.bottom, tr.bottom, ...rowBtns.map((b) => b.getBoundingClientRect().bottom));
+  const norm = (s) => (s ?? "").replace(/\\s+/g, " ").trim();
+  const qArt = Array.from(blocks.querySelectorAll('article[data-testid^="outbound-msg-"], article[data-testid^="queued-msg-"]')).find((el) => norm(el.textContent).includes(needle)) ?? null;
+  const bubble = qArt ? (Array.from(qArt.querySelectorAll("*")).find((el) => !isClear(getComputedStyle(el).backgroundColor)) ?? null) : null;
+  const badge = qArt ? qArt.querySelector('[data-testid^="delivery-badge-"]') : null;
+  const vis = Array.from(blocks.children).filter((c) => c.getBoundingClientRect().height > 0 && c.getAttribute("data-testid") !== "conversation-live-activity");
+  const compTxt = norm(composer.textContent);
+  return {
+    innerHeight: window.innerHeight, scrollHeight: d.scrollHeight, scrollWidth: d.scrollWidth, clientWidth: d.clientWidth, scrollY: window.scrollY,
+    headerTop: header.getBoundingClientRect().top, headerBottom: header.getBoundingClientRect().bottom,
+    composerTop: composer.getBoundingClientRect().top, lastBottom,
+    trayCount: document.querySelectorAll('[data-testid="composer-queued-tray"]').length,
+    composerHasQueued: compTxt.includes("排队中") || compTxt.includes(needle),
+    isLastInBlocks: qArt !== null && vis.at(-1) === qArt, blocksBox: box(blocks), inputBox, textareaBox: tr,
+    queuedBox: bubble !== null ? box(bubble) : null,
+    queuedLabelBox: badge !== null && norm(badge.textContent) === "排队中" ? box(badge) : null,
+  };
+})`;
+
 async function readMobileQueuedMetrics(page: Page, queuedNeedle: string): Promise<z.infer<typeof MobileQueuedMetricsSchema>> {
   await settleFrames(page);
-  const raw: unknown = await page.evaluate(`((needle) => {
-    const d = document.documentElement;
-    const header = document.querySelector('[data-testid="conversation-view"] header');
-    const composer = document.querySelector('[data-testid="message-composer"]');
-    const ta = document.querySelector('[data-testid="composer-textarea"]');
-    if (header === null || composer === null || ta === null) throw new Error("missing conversation landmarks");
-    const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
-    const tr = box(ta);
-    const rowBtns = Array.from(composer.querySelectorAll("button")).filter((b) => {
-      const r = b.getBoundingClientRect(); const cy = (r.top + r.bottom) / 2;
-      return r.width > 0 && r.height > 0 && cy >= tr.top - 12 && cy <= tr.bottom + 12;
-    });
-    let pill = ta.parentElement;
-    while (pill !== null && pill !== composer && !rowBtns.every((b) => pill.contains(b))) pill = pill.parentElement;
-    const inputBox = pill !== null && pill !== composer ? box(pill) : tr;
-    const lastBottom = Math.max(inputBox.bottom, tr.bottom, ...rowBtns.map((b) => b.getBoundingClientRect().bottom));
-    const norm = (s) => (s ?? "").replace(/\\s+/g, " ").trim();
-    const matches = Array.from(composer.querySelectorAll("*")).filter((el) => {
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && !el.contains(ta) && norm(el.textContent).includes("排队中") && norm(el.textContent).includes(needle);
-    });
-    const smallest = matches.filter((el) => !matches.some((other) => other !== el && el.contains(other)))[0] ?? null;
-    return {
-      innerHeight: window.innerHeight, scrollHeight: d.scrollHeight, scrollWidth: d.scrollWidth, clientWidth: d.clientWidth, scrollY: window.scrollY,
-      headerTop: header.getBoundingClientRect().top, lastBottom, inputBox, textareaBox: tr, queuedBox: smallest !== null ? box(smallest) : null,
-    };
-  })(${JSON.stringify(queuedNeedle)})`);
-  return MobileQueuedMetricsSchema.parse(raw);
+  return MobileQueuedMetricsSchema.parse(await page.evaluate(`${READ_QUEUED_METRICS_SCRIPT}(${JSON.stringify(queuedNeedle)})`));
 }
 
 async function verifyMobileQueuedAndKeyboard(page: Page): Promise<void> {
@@ -204,25 +197,32 @@ async function verifyMobileQueuedAndKeyboard(page: Page): Promise<void> {
   await textarea.fill(QUEUED_TEXT);
   const sendBtn = await composerSideButton(page, "right");
   expect(sendBtn.name, "打字后右侧应为发送键").toMatch(/发送|send/iu);
-  await Promise.all([
-    page.waitForResponse((res) => SEND_PATH_RE.test(decodeURIComponent(new URL(res.url()).pathname)) && res.ok()),
-    sendBtn.locator.click(),
-  ]);
+  await Promise.all([page.waitForResponse((res) => SEND_PATH_RE.test(decodeURIComponent(new URL(res.url()).pathname)) && res.ok()), sendBtn.locator.click()]);
 
-  await page.getByTestId("message-composer").getByText("排队中").waitFor({ state: "visible", timeout: 5_000 });
+  await page.getByTestId("conversation-blocks").getByText("排队中").waitFor({ state: "visible", timeout: 5_000 });
   const queuedM = await readMobileQueuedMetrics(page, QUEUED_TEXT);
   const qBox = queuedM.queuedBox ?? { left: -999, top: -999, right: 999, bottom: 999, width: 0, height: 0 };
-  expect(queuedM.queuedBox, "排队中小卡应可见").not.toBeNull();
-  expect(qBox.bottom, `排队卡底沿(${qBox.bottom.toFixed(1)}) <= 输入框顶沿(${queuedM.inputBox.top.toFixed(1)})`).toBeLessThanOrEqual(queuedM.inputBox.top + 2);
-  expect.soft(queuedM.scrollWidth, "排队卡出现后无横向溢出").toBeLessThanOrEqual(queuedM.clientWidth + 1);
+  const qLabel = queuedM.queuedLabelBox ?? { left: -999, top: -999, right: 999, bottom: 999, width: 0, height: 0 };
+  expect(queuedM.trayCount, "输入框上方无旧排队小卡").toBe(0);
+  expect(queuedM.composerHasQueued, "composer 内不含排队消息").toBe(false);
+  expect(queuedM.queuedBox, "排队消息右侧气泡应可见").not.toBeNull();
+  expect(queuedM.queuedLabelBox, "排队气泡正下方「排队中」应可见").not.toBeNull();
+  expect(queuedM.isLastInBlocks, "排队气泡排在对话最后").toBe(true);
+  expect(qBox.left, "排队气泡靠右对齐").toBeGreaterThan(queuedM.blocksBox.left + 20);
+  expect(Math.abs(qBox.right - queuedM.blocksBox.right), "排队气泡贴右边缘").toBeLessThanOrEqual(4);
+  expect(qLabel.top, "「排队中」位于气泡下方").toBeGreaterThanOrEqual(qBox.bottom - 2);
+  expect(qBox.bottom, "排队气泡位于发话区上方").toBeLessThanOrEqual(queuedM.composerTop + 2);
+  expect.soft(queuedM.scrollWidth, "排队气泡出现后无横向溢出").toBeLessThanOrEqual(queuedM.clientWidth + 1);
 
   await textarea.click();
   await setSafeAndViewport(page, { vvHeight: KEYBOARD_OPEN_HEIGHT });
   const kbM = await readMobileQueuedMetrics(page, QUEUED_TEXT);
   const kbQ = kbM.queuedBox ?? { left: -999, top: -999, right: 999, bottom: 999, width: 0, height: 0 };
-  expect(kbM.inputBox.top >= 0 && kbM.inputBox.bottom <= KEYBOARD_OPEN_HEIGHT + 2, `键盘弹起时输入框[${kbM.inputBox.top.toFixed(1)}, ${kbM.inputBox.bottom.toFixed(1)}]在可见区内`).toBe(true);
-  expect(kbQ.top >= 0 && kbQ.bottom <= KEYBOARD_OPEN_HEIGHT + 2, `键盘弹起时排队卡[${kbQ.top.toFixed(1)}, ${kbQ.bottom.toFixed(1)}]在可见区内`).toBe(true);
-  expect(kbQ.bottom, "键盘弹起时排队卡仍在输入框正上方").toBeLessThanOrEqual(kbM.inputBox.top + 2);
+  const kbLabel = kbM.queuedLabelBox ?? { left: -999, top: -999, right: 999, bottom: 999, width: 0, height: 0 };
+  expect(kbM.inputBox.top >= 0 && kbM.inputBox.bottom <= KEYBOARD_OPEN_HEIGHT + 2, "键盘弹起时输入框在可见区内").toBe(true);
+  expect(kbQ.top >= kbM.headerBottom - 2 && kbQ.bottom <= kbM.composerTop + 2, "键盘弹起时最后一条排队气泡在可见区内").toBe(true);
+  expect(kbLabel.bottom, "键盘弹起时「排队中」标签在 520px 可见区内").toBeLessThanOrEqual(KEYBOARD_OPEN_HEIGHT + 2);
+  expect.soft(kbM.scrollWidth, "键盘弹起时无横向溢出").toBeLessThanOrEqual(kbM.clientWidth + 1);
 
   await page.evaluate("if (document.activeElement instanceof HTMLElement) document.activeElement.blur()");
   await setSafeAndViewport(page, { vvHeight: MOBILE.height });
@@ -284,16 +284,14 @@ it("#644 U7 验收 3（底部叫停确认 AlertDialog）：点停止键从底部
       await cancelBtn.click();
       await expect.poll(() => page.locator('[role="alertdialog"]').filter({ visible: true }).count(), { timeout: 3_000 }).toBe(0);
       await settleFrames(page);
-      expect(interruptBodies.length, "点「取消」不发叫停请求").toBe(0);
-      expect(countHcInterrupts(callLog), "点「取消」不调 terminal.interrupt").toBe(0);
+      expect([interruptBodies.length, countHcInterrupts(callLog)], "点取消不发叫停请求").toEqual([0, 0]);
 
       await (await composerSideButton(page, "right")).locator.click();
       await dialog.waitFor({ state: "visible", timeout: 3_000 });
       await page.keyboard.press("Escape");
       await expect.poll(() => page.locator('[role="alertdialog"]').filter({ visible: true }).count(), { timeout: 3_000 }).toBe(0);
       await settleFrames(page);
-      expect(interruptBodies.length, "按 Esc 不发叫停请求").toBe(0);
-      expect(countHcInterrupts(callLog), "按 Esc 不调 terminal.interrupt").toBe(0);
+      expect([interruptBodies.length, countHcInterrupts(callLog)], "按 Esc 不发叫停请求").toEqual([0, 0]);
 
       await (await composerSideButton(page, "right")).locator.click();
       await dialog.waitFor({ state: "visible", timeout: 3_000 });
@@ -310,7 +308,7 @@ it("#644 U7 验收 3（底部叫停确认 AlertDialog）：点停止键从底部
   });
 });
 
-it("#644 U7 验收 4（排队中小卡 + #613 手机安全区与键盘弹起 + 电脑 1280×800 不回归）", async () => {
+it("#644 U7 + #698 验收 4（排队消息末尾右侧气泡 + #613 手机安全区与键盘弹起 + 电脑 1280×800 不回归）", async () => {
   await withServerAndBrowser("orca-u7-queued-", (rootDir) => bootStopQueuedServer(rootDir, join(rootDir, "hc-calls.jsonl")), async (server, browser) => {
     const mobile = await openTrackedPage(browser, server, MOBILE);
     try { await verifyMobileQueuedAndKeyboard(mobile.page); } finally { await closeBoardWindow({ context: mobile.page.context() }); }
