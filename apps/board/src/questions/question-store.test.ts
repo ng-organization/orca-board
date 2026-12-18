@@ -253,39 +253,36 @@ it("bumps questionsSyncTrigger on questions_changed and SSE reconnect to connect
   expect(board.getSnapshot().questionsSyncTrigger).toBe(4);
 });
 
+function makeStoreApproval(id: string, agentId: string, questionNumber: number) {
+  return {
+    id, questionNumber, source: "hook" as const, answerableOnBoard: true, kind: "approval" as const,
+    agentId, agentName: "claude-a", provider: "claude_code" as const, machineCode: "m1", machineLabel: null,
+    projectId: "repo:1111111111111111", projectName: "alpha", isWorkerRole: false, askedAt: "2026-12-07T10:00:00.000Z",
+    approval: { toolName: "Bash", summary: "Run tests", command: "pnpm test", inputPreview: null, suggestions: [] },
+  };
+}
+
+function makeStoreAskUser(id: string, agentId: string, questionNumber: number) {
+  return {
+    id, questionNumber, source: "hook" as const, answerableOnBoard: true, kind: "ask_user" as const,
+    agentId, agentName: "claude-a", provider: "claude_code" as const, machineCode: "m1", machineLabel: null,
+    projectId: "repo:1111111111111111", projectName: "alpha", isWorkerRole: false, askedAt: "2026-12-07T10:01:00.000Z",
+    askUser: { items: [{ question: "Mode?", multiSelect: false, allowFreeText: false, options: [{ label: "Fast" }] }] },
+  };
+}
+
+function parseQuestionsList(questions: readonly unknown[], serverTime = "2026-12-07T10:10:00.000Z"): ListQuestionsOutput {
+  return ListQuestionsOutputSchema.parse({ serverTime, totalCount: questions.length, questions, groups: [] });
+}
+
 it("clears postDenyByAgent when queued or new approvals exist for the same agent and keeps it when other agents receive approvals", () => {
   const store = createQuestionStore();
   const q1 = QuestionIdSchema.parse("q:aaa111222333");
   const q2 = QuestionIdSchema.parse("q:ccc777888999");
   const qOtherAgent = QuestionIdSchema.parse("q:ddd000111222");
 
-  const makeApproval = (id: string, agentId: string, questionNumber: number) => ({
-    id,
-    questionNumber,
-    source: "hook" as const,
-    answerableOnBoard: true,
-    kind: "approval" as const,
-    agentId,
-    agentName: "claude-a",
-    provider: "claude_code" as const,
-    machineCode: "m1",
-    machineLabel: null,
-    projectId: "repo:1111111111111111",
-    projectName: "alpha",
-    isWorkerRole: false,
-    askedAt: "2026-12-07T10:00:00.000Z",
-    approval: { toolName: "Bash", summary: "Run tests", command: "pnpm test", inputPreview: null, suggestions: [] },
-  });
-
   // Two queued approvals for m1:t1: denying q1 while q2 remains must not leave postDenyByAgent active.
-  store.replaceFromList(
-    ListQuestionsOutputSchema.parse({
-      serverTime: "2026-12-07T10:10:00.000Z",
-      totalCount: 2,
-      questions: [makeApproval(q1, "m1:t1", 1), makeApproval(q2, "m1:t1", 2)],
-      groups: [],
-    }),
-  );
+  store.replaceFromList(parseQuestionsList([makeStoreApproval(q1, "m1:t1", 1), makeStoreApproval(q2, "m1:t1", 2)]));
   store.removeQuestion(q1);
   store.setPostDenyPrompt("m1:t1", q1);
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
@@ -296,24 +293,36 @@ it("clears postDenyByAgent when queued or new approvals exist for the same agent
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(q2);
 
   // An approval for a different agent does not clear m1:t1's postDenyByAgent.
-  store.replaceFromList(
-    ListQuestionsOutputSchema.parse({
-      serverTime: "2026-12-07T10:10:05.000Z",
-      totalCount: 1,
-      questions: [makeApproval(qOtherAgent, "m1:t2", 3)],
-      groups: [],
-    }),
-  );
+  store.replaceFromList(parseQuestionsList([makeStoreApproval(qOtherAgent, "m1:t2", 3)], "2026-12-07T10:10:05.000Z"));
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(q2);
 
   // A new approval arriving for m1:t1 clears postDenyByAgent[m1:t1] immediately.
-  store.replaceFromList(
-    ListQuestionsOutputSchema.parse({
-      serverTime: "2026-12-07T10:10:10.000Z",
-      totalCount: 1,
-      questions: [makeApproval(q1, "m1:t1", 4)],
-      groups: [],
-    }),
-  );
+  store.replaceFromList(parseQuestionsList([makeStoreApproval(q1, "m1:t1", 4)], "2026-12-07T10:10:10.000Z"));
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
+});
+
+it("clears postDenyByAgent for approval + ask_user mixed queue and arriving ask_user", () => {
+  const store = createQuestionStore();
+  const qApproval1 = QuestionIdSchema.parse("q:aaa111222333");
+  const qApproval2 = QuestionIdSchema.parse("q:bbb444555666");
+  const qAskSameAgent = QuestionIdSchema.parse("q:ccc777888999");
+  const qAskOtherAgent = QuestionIdSchema.parse("q:ddd000111222");
+
+  // Mixed queue (approval + ask_user): denying approval while ask_user remains must not set postDenyByAgent.
+  store.replaceFromList(parseQuestionsList([makeStoreApproval(qApproval1, "m1:t1", 1), makeStoreAskUser(qAskSameAgent, "m1:t1", 2)]));
+  store.removeQuestion(qApproval1);
+  store.setPostDenyPrompt("m1:t1", qApproval1);
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
+
+  // Denying sole approval activates postDenyByAgent; ask_user for another agent keeps it, ask_user for same agent clears it.
+  store.replaceFromList(parseQuestionsList([makeStoreApproval(qApproval2, "m1:t1", 3)], "2026-12-07T10:10:01.000Z"));
+  store.removeQuestion(qApproval2);
+  store.setPostDenyPrompt("m1:t1", qApproval2);
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(qApproval2);
+
+  store.replaceFromList(parseQuestionsList([makeStoreAskUser(qAskOtherAgent, "m1:t2", 4)], "2026-12-07T10:10:02.000Z"));
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(qApproval2);
+
+  store.replaceFromList(parseQuestionsList([makeStoreAskUser(qAskSameAgent, "m1:t1", 5)], "2026-12-07T10:10:03.000Z"));
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
 });

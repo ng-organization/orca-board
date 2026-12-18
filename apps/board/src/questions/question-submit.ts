@@ -53,7 +53,6 @@ function applySubmitFailure(
   outcome: Exclude<SubmitAnswerOutcome, { readonly ok: true }>,
   questionId: QuestionId,
   agentId: AgentId | null,
-  isApproval: boolean,
   questionStore: QuestionStore,
   triggerRefresh: () => void,
   state: QuestionsRuntimeRefs,
@@ -68,7 +67,7 @@ function applySubmitFailure(
   }
   if (outcome.code === "QUESTION_ALREADY_RESOLVED" || outcome.code === "QUESTION_NOT_FOUND") {
     questionStore.removeQuestion(questionId);
-    if (agentId !== null && isApproval) {
+    if (agentId !== null) {
       questionStore.setPostDenyPrompt(agentId, null);
     }
     const kind =
@@ -109,6 +108,8 @@ function applySubmitSuccess(params: {
         afterBlockId: approvalAnchor.afterBlockId,
       });
       questionStore.setPostDenyPrompt(agentId, answer.decision === "deny" ? questionId : null);
+    } else {
+      questionStore.setPostDenyPrompt(agentId, null);
     }
   }
   triggerRefresh();
@@ -120,7 +121,6 @@ async function executeSubmitAnswer(params: {
   readonly state: QuestionsRuntimeRefs;
   readonly questionId: QuestionId;
   readonly agentId: AgentId | null;
-  readonly isApproval: boolean;
   readonly approvalSummary: string;
   readonly approvalAnchor: ApprovalDecisionAnchor;
   readonly answer: SubmitQuestionAnswerPayload;
@@ -128,7 +128,7 @@ async function executeSubmitAnswer(params: {
 }): Promise<void> {
   const {
     apiBundle, questionStore, state, questionId, agentId,
-    isApproval, approvalSummary, approvalAnchor, answer, triggerRefresh,
+    approvalSummary, approvalAnchor, answer, triggerRefresh,
   } = params;
   try {
     const outcome = await submitAnswerSafe(apiBundle, questionId, answer);
@@ -139,7 +139,7 @@ async function executeSubmitAnswer(params: {
       });
       return;
     }
-    applySubmitFailure(outcome, questionId, agentId, isApproval, questionStore, triggerRefresh, state);
+    applySubmitFailure(outcome, questionId, agentId, questionStore, triggerRefresh, state);
   } finally {
     questionStore.finishSubmitting(questionId);
   }
@@ -158,10 +158,9 @@ export function dispatchSubmitAnswer(params: {
   if (state.token === null || !questionStore.beginSubmitting(questionId)) return;
   const target = questionStore.getSnapshot().questions.find((q) => q.id === questionId) ?? null;
   const agentId = target?.agentId ?? null;
-  const isApproval = target?.kind === "approval" || answer.kind === "approval";
   const approvalSummary = target !== null ? formatApprovalDecisionSummary(target) : "";
   executeSubmitAnswer({
-    apiBundle, questionStore, state, questionId, agentId, isApproval, approvalSummary, approvalAnchor, answer, triggerRefresh,
+    apiBundle, questionStore, state, questionId, agentId, approvalSummary, approvalAnchor, answer, triggerRefresh,
   }).catch((err: unknown) => {
     questionStore.setFeedback({ kind: "error", questionId, agentId, errorCode: classifyApiError(err) });
   });
