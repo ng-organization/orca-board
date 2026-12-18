@@ -5,6 +5,7 @@ import { resolveDisconnectedState, type BoardStore } from "./agents/state/board-
 import { startBoardEventStream } from "./agents/state/event-stream.ts";
 import { consumeOneTimeCodeFromLocation, type LocationHistoryLike } from "./pairing/shell/auth.ts";
 import { classifyApiError, type BoardApiClientBundle } from "./shared/api/api-client.ts";
+import { isDocumentHidden, subscribeDocumentVisibility } from "./shared/api/foreground-wake.ts";
 import { MS_PER_MINUTE } from "./shared/store/duration.ts";
 import type { BoardSessionSetup, PendingCodeAttempt } from "./use-board-session.ts";
 
@@ -229,6 +230,27 @@ export function useClockTickEffect(params: {
   }, [params.active, params.tickIntervalMs]);
 }
 
+function syncOfflineClockTick(callbacks: {
+  readonly boardStore: BoardStore;
+  readonly now: () => number;
+  readonly onTick: (ms: number) => void;
+}): number | null {
+  const currentNow = callbacks.now();
+  const { boardStore } = callbacks;
+  const hidden = isDocumentHidden();
+  boardStore.syncVisibility(hidden, currentNow);
+  callbacks.onTick(currentNow);
+  const snap = boardStore.getSnapshot();
+  const sinceMs = snap.disconnectedSinceMs;
+  if (sinceMs === null) return null;
+  if (snap.connectionState === "reconnecting" || snap.connectionState === "offline") {
+    boardStore.setConnectionState(resolveDisconnectedState(sinceMs, currentNow), currentNow);
+  }
+  if (hidden) return null;
+  const elapsedMs = Math.max(0, currentNow - sinceMs);
+  return MS_PER_MINUTE - (elapsedMs % MS_PER_MINUTE);
+}
+
 export function useOfflineClockEffect(params: {
   readonly disconnectedSinceMs: number | null;
   readonly boardStore: BoardStore;
@@ -250,28 +272,30 @@ export function useOfflineClockEffect(params: {
   });
 
   useEffect(() => {
-    const sinceMs = params.disconnectedSinceMs;
-    if (sinceMs === null) return;
+    if (params.disconnectedSinceMs === null) return;
     let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
-    const syncAndSchedule = (): void => {
-      const currentNow = callbacksRef.current.now();
-      callbacksRef.current.onTick(currentNow);
-      const snap = callbacksRef.current.boardStore.getSnapshot();
-      if (snap.connectionState === "reconnecting" || snap.connectionState === "offline") {
-        callbacksRef.current.boardStore.setConnectionState(resolveDisconnectedState(sinceMs, currentNow), currentNow);
+    const clearTimer = (): void => {
+      if (timer !== null) {
+        globalThis.clearTimeout(timer);
+        timer = null;
       }
-      const elapsedMs = Math.max(0, currentNow - sinceMs);
-      const msUntilNextMinute = MS_PER_MINUTE - (elapsedMs % MS_PER_MINUTE);
-      if (timer !== null) globalThis.clearTimeout(timer);
-      timer = globalThis.setTimeout(syncAndSchedule, msUntilNextMinute);
+    };
+    const syncAndSchedule = (): void => {
+      clearTimer();
+      const nextDelayMs = syncOfflineClockTick(callbacksRef.current);
+      if (nextDelayMs !== null) {
+        timer = globalThis.setTimeout(syncAndSchedule, nextDelayMs);
+      }
     };
     syncAndSchedule();
+    const unsubVisibility = subscribeDocumentVisibility(syncAndSchedule);
     if (typeof window !== "undefined") {
       window.addEventListener("offline", syncAndSchedule);
       window.addEventListener("online", syncAndSchedule);
     }
     return () => {
-      if (timer !== null) globalThis.clearTimeout(timer);
+      clearTimer();
+      unsubVisibility();
       if (typeof window !== "undefined") {
         window.removeEventListener("offline", syncAndSchedule);
         window.removeEventListener("online", syncAndSchedule);

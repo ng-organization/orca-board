@@ -67,6 +67,7 @@ export interface BoardStore {
   applyEvent(event: Segment5BoardEvent, localNowMs?: number): BoardEventApplyStatus;
   resetCursorForResync(): void;
   setConnectionState(state: BoardConnectionState, localNowMs?: number): void;
+  syncVisibility(isHidden: boolean, localNowMs?: number): void;
   setError(code: BoardApiErrorCode | null): void;
   clearAll(): void;
 }
@@ -99,6 +100,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
   private readonly projectsById = new Map<ProjectId, ProjectSummary>();
   private readonly agentsById = new Map<AgentId, AgentSummary>();
   private readonly terminalsById = new Map<TerminalId, PlainTerminalSummary>();
+  private hiddenAtMs: number | null = null;
 
   constructor() {
     super(EMPTY_SNAPSHOT);
@@ -268,6 +270,22 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     });
   }
 
+  syncVisibility(isHidden: boolean, localNowMs: number = Date.now()): void {
+    const prevHiddenAt = this.hiddenAtMs;
+    const sinceMs = this.snapshot.disconnectedSinceMs;
+    if (prevHiddenAt === null || sinceMs === null) {
+      this.hiddenAtMs = isHidden ? (prevHiddenAt ?? localNowMs) : null;
+      return;
+    }
+    const hiddenDelta = Math.max(0, localNowMs - Math.max(sinceMs, prevHiddenAt));
+    const nextSinceMs = Math.min(localNowMs, sinceMs + hiddenDelta);
+    this.hiddenAtMs = isHidden ? localNowMs : null;
+    const isDisc = this.snapshot.connectionState === "reconnecting" || this.snapshot.connectionState === "offline";
+    const nextState = isDisc ? resolveDisconnectedState(nextSinceMs, localNowMs) : this.snapshot.connectionState;
+    if (nextSinceMs === sinceMs && nextState === this.snapshot.connectionState) return;
+    this.setSnapshot({ ...this.snapshot, connectionState: nextState, disconnectedSinceMs: nextSinceMs });
+  }
+
   setError(code: BoardApiErrorCode | null): void {
     if (this.snapshot.errorCode === code) return;
     this.setSnapshot({ ...this.snapshot, errorCode: code });
@@ -277,6 +295,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     this.projectsById.clear();
     this.agentsById.clear();
     this.terminalsById.clear();
+    this.hiddenAtMs = null;
     this.setSnapshot(EMPTY_SNAPSHOT);
   }
 }

@@ -9,10 +9,10 @@ import {
   type BoardContractClient,
 } from "../../shared/api/api-client.ts";
 import {
-  computeReconnectBackoffMs,
-  createAbortableStreamHandle,
-  waitForReconnectDelay,
-} from "../../shared/api/reconnect-stream.ts";
+  isDocumentHidden,
+  subscribeDocumentVisibility,
+} from "../../shared/api/foreground-wake.ts";
+import { startAbortableReconnectLoop } from "../../shared/api/reconnect-stream.ts";
 import { resolveDisconnectedState, type BoardStore } from "./board-store.ts";
 
 export interface EventStreamAdapter {
@@ -160,6 +160,7 @@ async function runSingleAttempt(
 }
 
 function markDisconnectedState(store: BoardStore, currentNow: number): void {
+  store.syncVisibility(isDocumentHidden(), currentNow);
   const sinceMs = store.getSnapshot().disconnectedSinceMs ?? currentNow;
   store.setConnectionState(resolveDisconnectedState(sinceMs, currentNow), currentNow);
 }
@@ -168,45 +169,50 @@ export function startBoardEventStream(options: BoardEventStreamOptions): {
   readonly stop: () => void;
   readonly done: Promise<void>;
 } {
-  const controller = new AbortController();
   const initialMs = options.initialBackoffMs ?? DEFAULT_INITIAL_BACKOFF_MS;
   const maxMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
-  const waitFn = options.waitForReconnect ?? waitForReconnectDelay;
   const now = options.now ?? Date.now;
+  options.store.syncVisibility(isDocumentHidden(), now());
+  const unsubscribeVisibility = subscribeDocumentVisibility((hidden) => {
+    options.store.syncVisibility(hidden, now());
+  });
+  let hasAttempted = false;
 
-  const done = (async (): Promise<void> => {
-    let attempt = 0;
-    let consecutiveResyncs = 0;
-    while (!isSignalAborted(controller.signal)) {
-      if (attempt === 0) {
+  const loop = startAbortableReconnectLoop({
+    runAttempt: async (signal) => {
+      if (!hasAttempted) {
+        hasAttempted = true;
         options.store.setConnectionState("connecting", now());
       } else {
         markDisconnectedState(options.store, now());
       }
-      const outcome = await runSingleAttempt(options, controller.signal, now);
+      const outcome = await runSingleAttempt(options, signal, now);
       if (outcome.action === "stop") {
-        return;
+        return { action: "stop" };
       }
       markDisconnectedState(options.store, now());
-      if (outcome.immediate) {
-        consecutiveResyncs += 1;
-        attempt = consecutiveResyncs;
-        if (consecutiveResyncs > 1) {
-          await waitFn(
-            computeReconnectBackoffMs(consecutiveResyncs - 2, initialMs, maxMs),
-            controller.signal,
-          );
-        }
-        continue;
-      }
-      consecutiveResyncs = 0;
-      attempt = outcome.resetBackoff ? 1 : attempt + 1;
-      await waitFn(
-        computeReconnectBackoffMs(Math.max(0, attempt - 1), initialMs, maxMs),
-        controller.signal,
-      );
-    }
-  })();
+      return {
+        action: "retry",
+        resetBackoff: outcome.resetBackoff,
+        immediate: outcome.immediate,
+      };
+    },
+    initialBackoffMs: initialMs,
+    maxBackoffMs: maxMs,
+    ...(options.waitForReconnect !== undefined
+      ? { waitForReconnect: options.waitForReconnect }
+      : {}),
+  });
 
-  return createAbortableStreamHandle(controller, done);
+  const done = loop.done.finally(() => {
+    unsubscribeVisibility();
+  });
+
+  return {
+    stop(): void {
+      unsubscribeVisibility();
+      loop.stop();
+    },
+    done,
+  };
 }
