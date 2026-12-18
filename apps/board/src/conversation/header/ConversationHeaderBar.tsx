@@ -103,7 +103,12 @@ function ConversationHeaderSubtitle(props: {
         title={fullStatusLabel}
         className={mergeClassNames("inline-flex shrink-0 items-center gap-1", statusTextColorClass)}
       >
-        <StatusDotIcon kind={dotKind} className={mergeClassNames("size-3 shrink-0", dotColorClass)} />
+        <span
+          aria-hidden="true"
+          className={mergeClassNames("inline-flex size-3 shrink-0 items-center justify-center", dotColorClass)}
+        >
+          <StatusDotIcon kind={dotKind} className="size-3 shrink-0" />
+        </span>
         <span>{visibleStatusLabel}</span>
       </span>
     </div>

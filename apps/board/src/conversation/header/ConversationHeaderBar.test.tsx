@@ -95,8 +95,11 @@ it("collapses all three waiting sub-states to visible single word while coloring
     const group = screen.getByRole("group", { name: item.zhFull });
     expect(group.textContent).toBe("等你");
     expect(group.getAttribute("title")).toBe(item.zhFull);
+    const iconBox = group.querySelector<HTMLElement>('span[aria-hidden="true"]');
     expect(group.classList.contains("text-status-waiting-fg")).toBe(true);
-    expect(group.querySelector("svg")?.classList.contains("text-status-waiting-fg")).toBe(true);
+    expect(iconBox?.classList.contains("text-status-waiting-fg")).toBe(true);
+    expect(iconBox?.classList.contains("size-3")).toBe(true);
+    expect(iconBox?.classList.contains("animate-spin")).toBe(false);
     expect(group.querySelector("svg")?.classList.contains("animate-spin")).toBe(false);
     unmount();
 
@@ -118,9 +121,12 @@ it("collapses all three waiting sub-states to visible single word while coloring
   for (const tc of statusColorCases) {
     const view = renderHeader({ agent: makeAgent({ status: tc.status, waitingKind: null }) });
     const group = screen.getByRole("group", { name: tc.label });
-    const svg = group.querySelector("svg");
+    const iconBox = group.querySelector<HTMLElement>('span[aria-hidden="true"]');
+    const svg = iconBox?.querySelector("svg");
     expect(group.classList.contains(tc.colorClass)).toBe(true);
-    expect(svg?.classList.contains(tc.colorClass)).toBe(true);
+    expect(iconBox?.classList.contains(tc.colorClass)).toBe(true);
+    expect(iconBox?.classList.contains("size-3")).toBe(true);
+    expect(iconBox?.classList.contains("animate-spin")).toBe(false);
     expect(svg?.classList.contains("animate-spin")).toBe(tc.spins);
     expect(svg?.classList.contains("motion-reduce:animate-none")).toBe(tc.spins);
     view.unmount();
@@ -136,10 +142,11 @@ it("falls back to neutral muted status text and dot styles when disconnected", (
   });
 
   const waitingGroup = screen.getByRole("group", { name: "等你 · 要批准" });
+  const waitingIconBox = waitingGroup.querySelector<HTMLElement>('span[aria-hidden="true"]');
   expect(waitingGroup.classList.contains("text-text-muted")).toBe(true);
   expect(waitingGroup.classList.contains("text-status-waiting-fg")).toBe(false);
-  expect(waitingGroup.querySelector("svg")?.classList.contains("text-text-muted")).toBe(true);
-  expect(waitingGroup.querySelector("svg")?.classList.contains("text-status-waiting-fg")).toBe(false);
+  expect(waitingIconBox?.classList.contains("text-text-muted")).toBe(true);
+  expect(waitingIconBox?.classList.contains("text-status-waiting-fg")).toBe(false);
   expect(screen.getByTestId("mobile-drawer-waiting-dot").classList.contains("bg-text-muted")).toBe(true);
 
   for (const [status, label, colorClass] of [
@@ -151,10 +158,11 @@ it("falls back to neutral muted status text and dot styles when disconnected", (
   ] as const) {
     rerenderHeader({ locale: "zh-CN", agent: makeAgent({ status, waitingKind: null }), isDisconnected: true });
     const group = screen.getByRole("group", { name: label });
+    const iconBox = group.querySelector<HTMLElement>('span[aria-hidden="true"]');
     expect(group.classList.contains("text-text-muted")).toBe(true);
     expect(group.classList.contains(colorClass)).toBe(false);
-    expect(group.querySelector("svg")?.classList.contains("text-text-muted")).toBe(true);
-    expect(group.querySelector("svg")?.classList.contains(colorClass)).toBe(false);
+    expect(iconBox?.classList.contains("text-text-muted")).toBe(true);
+    expect(iconBox?.classList.contains(colorClass)).toBe(false);
   }
 });
 
