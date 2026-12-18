@@ -18,6 +18,7 @@ function MainStageSubpageFrame(props: {
   readonly locale: Locale;
   readonly title: LocalizedText;
   readonly subtitle?: LocalizedText | null;
+  readonly alertsNode?: ReactElement | null | undefined;
   readonly hidden?: boolean;
   readonly children: SafeJsxChildren;
 }): ReactElement {
@@ -42,6 +43,7 @@ function MainStageSubpageFrame(props: {
           </div>
         </div>
       </header>
+      {props.hidden === true ? null : (props.alertsNode ?? null)}
       <div className="main-subpage-scroll">{props.children}</div>
     </section>
   );
@@ -53,9 +55,10 @@ function CiStageSubpage(props: {
   readonly apiBundle: BoardApiClientBundle;
   readonly referenceNowMs: number;
   readonly subpages: MainSubpagesController;
+  readonly alertsNode?: ReactElement | null | undefined;
   readonly onVersionMismatch: () => void;
 }): ReactElement {
-  const { locale, filterNode, apiBundle, referenceNowMs, subpages, onVersionMismatch } = props;
+  const { locale, filterNode, apiBundle, referenceNowMs, subpages, alertsNode, onVersionMismatch } = props;
   const [headerCounts, setHeaderCounts] = useState<CiHeaderCounts | null>(null);
   const subtitle =
     headerCounts !== null ? formatCiHeaderSummary(locale, headerCounts) : null;
@@ -65,6 +68,7 @@ function CiStageSubpage(props: {
       locale={locale}
       title={t(locale, "board.ci_entry")}
       subtitle={subtitle}
+      alertsNode={alertsNode}
     >
       <SidebarCiPage
         locale={locale}
@@ -88,11 +92,12 @@ export interface MainStageSubpageInput {
   readonly referenceNowMs: number;
   readonly subpages: MainSubpagesController;
   readonly issueDetailNode: ReactElement | null;
+  readonly alertsNode?: ReactElement | null | undefined;
   readonly onVersionMismatch: () => void;
 }
 
 export function renderMainStageSubpage(input: MainStageSubpageInput): ReactElement | null {
-  const { activeMainPage, locale, projects, apiBundle, referenceNowMs, subpages, issueDetailNode } = input;
+  const { activeMainPage, locale, projects, apiBundle, referenceNowMs, subpages, issueDetailNode, alertsNode } = input;
   if (activeMainPage !== "issues" && activeMainPage !== "ci") return null;
 
   const filterNode = (
@@ -107,7 +112,12 @@ export function renderMainStageSubpage(input: MainStageSubpageInput): ReactEleme
   if (activeMainPage === "issues") {
     return (
       <>
-        <MainStageSubpageFrame locale={locale} title={t(locale, "board.issues_entry")} hidden={issueDetailNode !== null}>
+        <MainStageSubpageFrame
+          locale={locale}
+          title={t(locale, "board.issues_entry")}
+          alertsNode={alertsNode}
+          hidden={issueDetailNode !== null}
+        >
           <SidebarIssuesPage
             locale={locale}
             projects={listRemoteRepoProjects(projects)}
@@ -132,6 +142,7 @@ export function renderMainStageSubpage(input: MainStageSubpageInput): ReactEleme
       apiBundle={apiBundle}
       referenceNowMs={referenceNowMs}
       subpages={subpages}
+      alertsNode={alertsNode}
       onVersionMismatch={input.onVersionMismatch}
     />
   );

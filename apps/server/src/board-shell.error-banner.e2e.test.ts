@@ -4,9 +4,8 @@ import { z } from "zod";
 import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { boxOf, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 
-// #398 验收第 6 条：全局报错（data-testid="error-banner"）吸顶、文字前有 ▲。
-// 造一个全局报错：拦下「标看过」请求让它失败（点开一个有新回复的 AI 时板子会发这个请求）；
-// 在左栏放 30 多个展开的 AI 使滚动区高于视口，然后把所有可滚动区滚到底，报错条仍在视口内。
+// #398 验收第 6 条（#653 U16 改写）：已登录报错细横幅（data-testid="error-banner"）紧贴在页头下方、
+// 页面可滚区域滚到底后仍在视口内，且文字左侧带感叹圆图标、右侧带「知道了」按钮。
 const MANY_IDLE: readonly ShellTerminal[] = [...Array(32).keys()].map((i) => ({
   address: `t${String(i + 10)}`, name: `gamma-idle-${String(i).padStart(2, "0")}`, project: "gamma-repo", status: "idle" as const,
 }));
@@ -34,17 +33,21 @@ async function scrollEverythingToBottom(page: Page): Promise<number> {
   })()`));
 }
 
-async function readMarkBeforeText(page: Page): Promise<{ readonly text: string; readonly marked: boolean }> {
-  return z.object({ text: z.string(), marked: z.boolean() }).parse(await page.evaluate(`(() => {
+async function readLeadingIconBeforeText(page: Page): Promise<{ readonly text: string; readonly hasLeadingIcon: boolean }> {
+  return z.object({ text: z.string(), hasLeadingIcon: z.boolean() }).parse(await page.evaluate(`(() => {
     const banner = document.querySelector('[data-testid="error-banner"]');
-    const text = banner.innerText.trim();
-    const firstWithText = [...banner.querySelectorAll("*")].find((el) => el.childElementCount === 0 && el.textContent.trim() !== "");
-    const before = [banner, firstWithText].filter((el) => el !== undefined).map((el) => getComputedStyle(el, "::before").content);
-    return { text, marked: text.startsWith("▲") || before.some((content) => /^"\\s*▲/.test(content)) };
+    if (banner === null) return { text: "", hasLeadingIcon: false };
+    const text = (banner.innerText ?? "").trim();
+    const icon = banner.querySelector("svg");
+    const textEl = [...banner.querySelectorAll("span, p")].find((el) => el.closest("button") === null && (el.textContent ?? "").trim().length > 0);
+    if (icon === null || textEl === undefined) return { text, hasLeadingIcon: false };
+    const ir = icon.getBoundingClientRect();
+    const tr = textEl.getBoundingClientRect();
+    return { text, hasLeadingIcon: ir.width > 0 && ir.height > 0 && ir.right <= tr.left + 2 };
   })()`));
 }
 
-it("#398 验收 6 全局报错：出全局报错时把页面滚到底，报错条仍在视口里；文字前有 ▲", async () => {
+it("#398 验收 6（U16 细横幅）全局报错：滚到底后页头下方报错条仍在视口内，且文字左侧带警示图标", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: VIEWPORT, locale: "zh-CN" });
     await raiseGlobalErrorAndExpandList(page);
@@ -52,10 +55,12 @@ it("#398 验收 6 全局报错：出全局报错时把页面滚到底，报错�
     expect(scrolled, "列表可滚区域确实往下滚了").toBeGreaterThan(0);
 
     const banner = await boxOf(page.getByTestId("error-banner"));
+    const header = await boxOf(page.getByTestId("conversation-view").locator("header").first());
+    expect(banner.top, "报错细横幅紧贴在页头下方").toBeGreaterThanOrEqual(header.bottom - 1);
     expect(banner.top, "滚到底后报错条上沿仍在视口里").toBeGreaterThanOrEqual(-0.5);
     expect(banner.bottom, "滚到底后报错条下沿仍在视口里").toBeLessThanOrEqual(VIEWPORT.height + 0.5);
 
-    const mark = await readMarkBeforeText(page);
-    expect(mark.marked, `报错文字前有 ▲（现在是「${mark.text}」）`).toBe(true);
+    const mark = await readLeadingIconBeforeText(page);
+    expect(mark.hasLeadingIcon, `报错文字左侧有警示图标（现在是「${mark.text}」）`).toBe(true);
   });
 });

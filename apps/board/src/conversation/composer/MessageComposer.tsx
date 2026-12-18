@@ -36,6 +36,7 @@ export interface MessageComposerProps {
   readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly viewingPreviousSession: boolean;
+  readonly isDisconnected?: boolean | undefined;
   readonly sessionSwitchBus?: EventTarget;
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
@@ -112,13 +113,14 @@ function handleComposerDrop(
 function ComposerAboveBar(props: {
   readonly locale: Locale;
   readonly lockInfo: ReturnType<typeof getComposerLockInfo>;
+  readonly isInputBlocked: boolean;
   readonly quotes: readonly ComposerQuote[];
   readonly ctrl: ComposerController;
   readonly onRemoveQuote: (index: number) => void;
   readonly onBackToCurrentSession: () => void;
   readonly onOpenTerminalFallback: () => void;
 }): ReactElement {
-  const isLocked = props.lockInfo !== null;
+  const { isInputBlocked } = props;
   return (
     <>
       {props.lockInfo !== null ? (
@@ -132,14 +134,14 @@ function ComposerAboveBar(props: {
       <ComposerQuoteStrip
         locale={props.locale}
         quotes={props.quotes}
-        disabled={isLocked || props.ctrl.sending}
+        disabled={isInputBlocked || props.ctrl.sending}
         onRemoveQuote={props.onRemoveQuote}
       />
       <ComposerImageStrip
         locale={props.locale}
         images={props.ctrl.images}
-        disabled={props.ctrl.sending}
-        canRetry={!isLocked && !props.ctrl.sending}
+        disabled={isInputBlocked || props.ctrl.sending}
+        canRetry={!isInputBlocked && !props.ctrl.sending}
         onRetry={props.ctrl.retryImage}
         onRemove={props.ctrl.removeImage}
       />
@@ -149,18 +151,19 @@ function ComposerAboveBar(props: {
 
 export function MessageComposer(props: MessageComposerProps): ReactElement {
   const { locale, agent } = props;
+  const isDisconnected = props.isDisconnected === true;
   const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession);
-  const isLocked = lockInfo !== null;
+  const isInputBlocked = lockInfo !== null || isDisconnected;
   const agentName = agent !== null ? formatAgentDisplayName(locale, agent) : "";
   const ctrl = useComposerController({
-    apiBundle: props.apiBundle, ownerSendClient: props.ownerSendClient, agent, isLocked, quotes: props.quotes,
+    apiBundle: props.apiBundle, ownerSendClient: props.ownerSendClient, agent, isLocked: isInputBlocked, quotes: props.quotes,
     onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });
   const stop = useStopAgentController({
     apiBundle: props.apiBundle,
     agent,
-    isLocked,
+    isLocked: isInputBlocked,
     sending: ctrl.sending,
     ...(props.sessionSwitchBus !== undefined ? { sessionSwitchBus: props.sessionSwitchBus } : {}),
     onUnauthorized: props.onUnauthorized,
@@ -172,21 +175,22 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
     <form
       className="message-composer"
       data-testid="message-composer"
-      onDragOver={(e) => { if (!isLocked) e.preventDefault(); }}
-      onDrop={(e) => { handleComposerDrop(e, ctrl); }}
+      onDragOver={(e) => { if (!isInputBlocked) e.preventDefault(); }}
+      onDrop={(e) => { if (!isInputBlocked) handleComposerDrop(e, ctrl); }}
       onSubmit={(e) => { e.preventDefault(); submitMessage(); }}
     >
       <div className="mx-auto flex w-full max-w-(--size-desktop-content-max) min-w-0 flex-col gap-1.5">
         <ComposerAboveBar
-          locale={locale} lockInfo={lockInfo} quotes={props.quotes} ctrl={ctrl}
+          locale={locale} lockInfo={lockInfo} isInputBlocked={isInputBlocked} quotes={props.quotes} ctrl={ctrl}
           onRemoveQuote={props.onRemoveQuote} onBackToCurrentSession={props.onBackToCurrentSession} onOpenTerminalFallback={props.onOpenTerminalFallback}
         />
         <ComposerInputBar
-          locale={locale} apiBundle={props.apiBundle} agent={agent} agentName={agentName} isLocked={isLocked}
+          locale={locale} apiBundle={props.apiBundle} agent={agent} agentName={agentName}
+          isLocked={isInputBlocked} isDisconnected={isDisconnected}
           quotes={props.quotes} ctrl={ctrl} stop={stop} onSubmitMessage={submitMessage}
           onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
         />
-        <ComposerBelowNotices locale={locale} isLocked={isLocked} ctrl={ctrl} stop={stop} onRetrySend={submitMessage} />
+        <ComposerBelowNotices locale={locale} isLocked={isInputBlocked} ctrl={ctrl} stop={stop} onRetrySend={submitMessage} />
       </div>
       <ComposerStopConfirmDialog locale={locale} agentName={agentName} stop={stop} />
     </form>

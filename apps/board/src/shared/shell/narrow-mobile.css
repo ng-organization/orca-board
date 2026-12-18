@@ -46,12 +46,6 @@
     padding: calc(var(--space-md) + var(--space-safe-top)) var(--space-md) 0;
   }
 
-  .offline-notice {
-    padding: var(--space-sm) var(--space-md);
-    margin-bottom: var(--space-sm);
-    font-size: var(--font-size-sm);
-  }
-
   .detail-header {
     flex-wrap: wrap;
     padding: var(--space-sm) var(--space-md);

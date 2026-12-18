@@ -8,21 +8,17 @@ import { freshLoginUrl, startBoardServer, withServerAndBrowser } from "./board-c
 import { startOfflineProxy, type OfflineProxy } from "./board-offline-proxy-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 
-// #574 验收夹具：跟后台断开时的离线提示。
+// #574 / #653（U16）断网细横幅测试夹具：
 // - 后台是真的（startServer），herdr-core 是假的、单独的会话和临时目录；开头有 3 个 Claude AI（终端 m1:t1、m1:t2、m1:t3），
 //   都定位到同一段对话（OFFLINE_574_OWNER_LINE / OFFLINE_574_AI_LINE）。`addAiWhileAway()` 让假核心冒出第 4 个 AI
 //   （m1:t4，名字 NEW_AI_NAME），并等到后台自己的 AI 列表里有它，才算「断开期间发生的变化」。
 // - 浏览器经 board-offline-proxy-test-fixture.ts 的代理连后台，测试用它掐断事件流、放回来、让后台回 401。
-// - 每个页面在打开之前装好 playwright 的时钟（page.clock）：平时照常走，断开后暂停，再按测试要的分钟数往前拨。
-// - 离线提示从外面认：页面上看得见的、role="status"（或 <output>）而且字里有「Tailscale」的元素，取最里面那层；
-//   整条提示的字就是它的 innerText。
-// - 「列表」是 project-list 里的每一行（role="treeitem"）；「发话框」是已有的 composer-textarea 和 composer-send-button。
+// - U16 断网细横幅从外面认：页面上看得见的 `[data-testid="offline-notice"]`（`role="status"`）。
 export const AI_LINE = "OFFLINE_574_AI_LINE";
 export const OWNER_LINE = "OFFLINE_574_OWNER_LINE";
 export const STARTING_TERMINALS = ["m1:t1", "m1:t2", "m1:t3"] as const;
 export const NEW_AI_NAME = "west-ai-joined";
 const STARTING_NAMES = ["north-ai", "south-ai", "east-ai"] as const;
-const NOTICE_TEXT_MARK = "Tailscale";
 const SESSION_ID = "sess-offline-574";
 
 interface Viewport {
@@ -48,8 +44,6 @@ function hcTerminal(workDir: string, index: number, name: string): Record<string
   };
 }
 
-// 假核心的终端表放在文件里，每个 `hc connect` 进程每次都现读；订阅事件的那个进程收到 SIGUSR1 时，
-// 把表里它还没报过的终端按 `created` 事件推给后台。
 function fakeHcScript(listFile: string, pidFile: string): string {
   return [
     "#!/usr/bin/env node",
@@ -220,7 +214,11 @@ export type OfflineNotice = z.infer<typeof NoticeListSchema>[number];
 
 const NOTICES_JS = `(() => {
   const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }); };
-  const found = [...document.querySelectorAll('[role="status"], output')].filter((el) => shown(el) && el.innerText.includes(${JSON.stringify(NOTICE_TEXT_MARK)}));
+  const byTestId = [...document.querySelectorAll('[data-testid="offline-notice"]')].filter(shown);
+  if (byTestId.length > 0) return byTestId;
+  const found = [...document.querySelectorAll('[role="status"], output')].filter((el) =>
+    shown(el) && el.closest('[data-testid="conversation-scroll"], [data-testid="message-composer"], aside, [role="dialog"]') === null
+  );
   return found.filter((el) => !found.some((other) => other !== el && el.contains(other)));
 })`;
 
@@ -235,11 +233,6 @@ export async function readOfflineNotices(page: Page): Promise<readonly OfflineNo
 /** The first notice's text, or "" when none is shown. */
 export async function readNoticeText(page: Page): Promise<string> {
   return (await readOfflineNotices(page))[0]?.text ?? "";
-}
-
-/** True when `text` carries `n` as a number of its own (leading zeros allowed: "7", "07"; not "17" or "70"). */
-export function mentionsNumber(text: string, n: number): boolean {
-  return new RegExp(`(?:^|\\D)0*${String(n)}(?!\\d)`, "u").test(text);
 }
 
 /** Terminal ids of every list row (role="treeitem") shown on the page, sorted. */

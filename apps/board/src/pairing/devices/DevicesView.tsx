@@ -19,6 +19,7 @@ export interface DevicesViewProps {
   readonly apiBundle: BoardApiClientBundle;
   readonly now: () => number;
   readonly nowMs: number;
+  readonly alertsNode?: ReactElement | null | undefined;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -225,7 +226,10 @@ export function DevicesView(props: DevicesViewProps): ReactElement {
       className="mx-auto flex min-h-0 w-full max-w-(--size-desktop-content-max) min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain lg:pb-6"
       data-testid="devices-view"
     >
-      <DevicesHeader locale={props.locale} isAddingDevice={isAddingDevice} onToggleAddDevice={() => { setIsAddingDevice((v) => !v); }} />
+      <div className="flex w-full min-w-0 shrink-0 flex-col">
+        <DevicesHeader locale={props.locale} isAddingDevice={isAddingDevice} onToggleAddDevice={() => { setIsAddingDevice((v) => !v); }} />
+        {props.alertsNode ?? null}
+      </div>
       <div className="flex w-full min-w-0 flex-col gap-3">
         {controller.actionError !== null ? (
           <DevicesErrorAlert

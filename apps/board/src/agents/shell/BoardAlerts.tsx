@@ -1,0 +1,92 @@
+import { t, type Locale } from "@orca-board/i18n";
+import type { ReactElement } from "react";
+import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import { formatBoardApiError } from "../state/labels.ts";
+
+export interface BoardAlertsProps {
+  readonly locale: Locale;
+  readonly versionMismatch: boolean;
+  readonly isOffline: boolean;
+  readonly activeError: BoardApiErrorCode | null;
+  readonly rateLimitRetrySeconds?: number | null | undefined;
+  readonly onDismissError: () => void;
+}
+
+const WARNING_SLIM_BANNER_CLASS =
+  "flex w-full max-w-full min-w-0 shrink-0 items-center justify-center gap-2 border-b border-warning-border bg-status-waiting-bg px-4 py-1.5 text-caption leading-tight font-medium text-status-waiting-fg";
+
+const ERROR_SLIM_BANNER_CLASS =
+  "flex w-full max-w-full min-w-0 shrink-0 items-center justify-between gap-3 border-b border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg";
+
+function OfflineSpinnerIcon(): ReactElement {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 12 12"
+      fill="none"
+      className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
+    >
+      <circle cx="6" cy="6" r="4.25" stroke="currentColor" strokeOpacity="0.28" strokeWidth="1.75" />
+      <path d="M6 1.75A4.25 4.25 0 0 1 10.25 6" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ErrorAlertIcon(): ReactElement {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="size-4 shrink-0"
+    >
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
+
+export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
+  if (props.versionMismatch) {
+    return (
+      <div className={WARNING_SLIM_BANNER_CLASS} role="alert">
+        <span className="min-w-0 wrap-anywhere">{t(props.locale, "board.version_mismatch_banner")}</span>
+      </div>
+    );
+  }
+  if (!props.isOffline && props.activeError === null) return null;
+  return (
+    <>
+      {props.isOffline ? (
+        <div className={WARNING_SLIM_BANNER_CLASS} role="status" aria-atomic="true" data-testid="offline-notice">
+          <OfflineSpinnerIcon />
+          <span className="min-w-0 wrap-anywhere">{t(props.locale, "board.offline_notice")}</span>
+        </div>
+      ) : null}
+      {props.activeError !== null ? (
+        <div className={ERROR_SLIM_BANNER_CLASS} role="alert" data-testid="error-banner">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <ErrorAlertIcon />
+            <span className="min-w-0 wrap-anywhere">
+              {formatBoardApiError(props.locale, props.activeError, {
+                retryAfterSeconds: props.rateLimitRetrySeconds,
+              })}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={props.onDismissError}
+            className="shrink-0 cursor-pointer rounded-md border border-danger-border bg-transparent px-2 py-1 text-caption leading-tight font-medium whitespace-nowrap text-danger-fg transition-colors hover:bg-bg-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          >
+            {t(props.locale, "board.error_banner_dismiss")}
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+}

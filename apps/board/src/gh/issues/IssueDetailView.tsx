@@ -253,7 +253,8 @@ function IssueDetailBody(props: {
 
 export interface IssueDetailViewProps {
   readonly locale: Locale; readonly apiBundle: BoardApiClientBundle; readonly target: SelectedIssueTarget;
-  readonly projects: readonly ProjectGroup[]; readonly onClose: () => void; readonly onOpenAgent: (agentId: AgentId) => void;
+  readonly projects: readonly ProjectGroup[]; readonly alertsNode?: ReactElement | null | undefined;
+  readonly onClose: () => void; readonly onOpenAgent: (agentId: AgentId) => void;
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
@@ -272,6 +273,7 @@ export function IssueDetailView(props: IssueDetailViewProps): ReactElement {
       className="flex min-h-0 w-full max-w-full min-w-0 flex-1 flex-col overflow-hidden lg:mx-auto lg:max-w-(--size-desktop-content-max)"
     >
       <IssueDetailHeader locale={props.locale} issueNumber={props.target.number} detail={detail} onClose={props.onClose} />
+      {props.alertsNode ?? null}
       <div className="flex min-h-0 w-full max-w-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain pb-(--space-safe-bottom)">
         <div className="flex w-full max-w-full min-w-0 flex-col px-4 pt-4 pb-6">
           <IssueDetailBody

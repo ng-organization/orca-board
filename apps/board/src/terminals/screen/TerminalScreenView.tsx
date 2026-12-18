@@ -18,6 +18,7 @@ export interface TerminalScreenViewProps {
   readonly titleText: LocalizedText;
   readonly projectName?: string | null;
   readonly headerAction?: ReactElement | null;
+  readonly alertsNode?: ReactElement | null | undefined;
   readonly noticeBanner?: LocalizedText | null;
   readonly exited?: boolean;
   readonly embedded?: boolean;
@@ -136,10 +137,13 @@ export function TerminalScreenView(props: TerminalScreenViewProps): ReactElement
       data-testid="terminal-screen-view"
     >
       {embedded ? null : (
-        <TerminalHeaderBar
-          locale={props.locale} titleText={props.titleText}
-          projectName={props.projectName ?? null} headerAction={props.headerAction ?? null}
-        />
+        <>
+          <TerminalHeaderBar
+            locale={props.locale} titleText={props.titleText}
+            projectName={props.projectName ?? null} headerAction={props.headerAction ?? null}
+          />
+          {props.alertsNode ?? null}
+        </>
       )}
       <TerminalNotices
         locale={props.locale} noticeBanner={props.noticeBanner ?? null}
@@ -161,6 +165,7 @@ export function PlainTerminalDetailView(props: {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
+  readonly alertsNode?: ReactElement | null | undefined;
   readonly terminalId: TerminalId;
   readonly terminal: PlainTerminalSummary | null;
   readonly projectName?: string | null;
@@ -186,6 +191,7 @@ export function PlainTerminalDetailView(props: {
       {...(props.terminalScreenStreamAdapter !== undefined
         ? { terminalScreenStreamAdapter: props.terminalScreenStreamAdapter }
         : {})}
+      alertsNode={props.alertsNode}
       terminalId={props.terminalId}
       titleText={t(props.locale, "board.plain_terminal_name", {
         name: props.terminal?.name ?? props.terminalId,
