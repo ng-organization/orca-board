@@ -244,7 +244,8 @@ it("审查复现 6-2：叫停结果与报错浮层在焦点离开、点别处、
 
 it("审查复现 7-1：叫停请求挂起时切会话再切回，不重挂载控件（只发 1 次叫停、仍在进行中、失败后报错可见）", async () => {
   let interruptCount = 0;
-  let prevPendingDisabled = false;
+  let prevLockBannerVisible = false;
+  let prevStopButtonCount = -1;
   let currentPendingDisabled = false;
   let errorVisibleAfterSwitch = false;
 
@@ -266,12 +267,14 @@ it("审查复现 7-1：叫停请求挂起时切会话再切回，不重挂载控
     await page.getByTestId("conversation-menu-sessions").click();
     await page.getByTestId("session-item-sess-prev-1").click();
     await page.getByTestId("back-to-current-session-button").waitFor({ state: "visible" });
-    const pendingBtnOnPrev = page.getByTestId("stop-confirm-button").or(page.getByTestId("stop-agent-button")).filter({ visible: true });
-    prevPendingDisabled = await pendingBtnOnPrev.isDisabled();
+    await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
+    prevLockBannerVisible = await page.getByTestId("composer-lock-banner").isVisible();
+    prevStopButtonCount = await page.getByTestId("stop-agent-button").count();
 
     await page.getByTestId("back-to-current-session-button").click();
     await page.getByText("History message #55").waitFor({ state: "visible" });
-    const pendingBtnBack = page.getByTestId("stop-confirm-button").or(page.getByTestId("stop-agent-button")).filter({ visible: true });
+    const pendingBtnBack = page.getByTestId("stop-agent-button");
+    await pendingBtnBack.waitFor({ state: "visible" });
     currentPendingDisabled = await pendingBtnBack.isDisabled();
     expect(await pendingBtnBack.textContent()).toContain("叫停中");
 
@@ -281,7 +284,8 @@ it("审查复现 7-1：叫停请求挂起时切会话再切回，不重挂载控
   });
 
   expect(interruptCount, "整个过程只发 1 次叫停").toBe(1);
-  expect(prevPendingDisabled, "切到历史会话后叫停键仍处于禁用进行中").toBe(true);
-  expect(currentPendingDisabled, "切回当前会话后叫停键仍处于禁用进行中").toBe(true);
+  expect(prevLockBannerVisible, "切到只读历史会话后显示底部锁定说明").toBe(true);
+  expect(prevStopButtonCount, "切到只读历史会话后不渲染叫停按钮").toBe(0);
+  expect(currentPendingDisabled, "切回当前会话后叫停键恢复显示且仍处于禁用进行中").toBe(true);
   expect(errorVisibleAfterSwitch, "切会话回来后第一次叫停失败的报错仍可见").toBe(true);
 });
