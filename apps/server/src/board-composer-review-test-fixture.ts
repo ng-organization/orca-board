@@ -15,39 +15,20 @@ interface ReviewSweepTerminal {
 }
 
 const SWEEP_TERMINALS: readonly ReviewSweepTerminal[] = [
-  {
-    address: "t_long",
-    name: "long-worker-agent-name-for-header-sweep",
-    labels: { role: "worker.backend", group: "orca-board-394" },
-  },
-  {
-    address: "t_short",
-    name: "ai",
-    labels: {},
-  },
+  { address: "t_long", name: "long-worker-agent-name-for-header-sweep", labels: { role: "worker.backend", group: "orca-board-394" } },
+  { address: "t_short", name: "ai", labels: {} },
 ];
 
 export function writeReviewSweepFakeHc(rootDir: string, workDir: string): string {
   mkdirSync(workDir, { recursive: true });
   const now = Date.parse("2026-12-10T09:00:00.000Z");
   const terminals = SWEEP_TERMINALS.map((spec, idx) => ({
-    address: spec.address,
-    name: spec.name,
-    labels: spec.labels,
-    parent: null,
-    argv: ["claude"],
-    cwd: workDir,
-    state: "live",
-    created_ms: now + idx * 1_000,
-    status_ms: now + 30_000,
-    title: "",
-    turn: 1,
-    reported: true,
-    pid: process.pid + idx + 1,
-    status: { state: "working", app: "claude-code" },
+    address: spec.address, name: spec.name, labels: spec.labels, parent: null,
+    argv: ["claude"], cwd: workDir, state: "live",
+    created_ms: now + idx * 1_000, status_ms: now + 30_000, title: "", turn: 1, reported: true,
+    pid: process.pid + idx + 1, status: { state: "working", app: "claude-code" },
     foreground: { pid: process.pid + idx + 1, name: "claude", argv: ["claude"], cwd: workDir },
   }));
-
   const binPath = join(rootDir, "fake-hc-review-sweep");
   const source = `#!/usr/bin/env node
 import { createInterface } from "node:readline";
@@ -74,84 +55,92 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 }
 
 export function createSweepSessionLocator(convFile: string): SessionLocatorPort {
-  writeFileSync(
-    convFile,
-    `${JSON.stringify({
-      type: "assistant",
-      timestamp: "2026-12-10T09:00:01.000Z",
-      message: { content: [{ type: "text", text: "SWEEP_READY_LINE" }] },
-    })}\n`,
-    "utf8",
-  );
+  const readyLine = { type: "assistant", timestamp: "2026-12-10T09:00:01.000Z", message: { content: [{ type: "text", text: "SWEEP_READY_LINE" }] } };
+  writeFileSync(convFile, `${JSON.stringify(readyLine)}\n`, "utf8");
   return {
-    locate: () =>
-      Promise.resolve({
-        kind: "located",
-        session: {
-          provider: "claude_code",
-          sessionId: ConversationSessionIdSchema.parse("sess-review-sweep"),
-          filePath: convFile,
-          fullFilePath: null,
-          fileExists: true,
-        },
-      }),
+    locate: () => Promise.resolve({
+      kind: "located",
+      session: {
+        provider: "claude_code",
+        sessionId: ConversationSessionIdSchema.parse("sess-review-sweep"),
+        filePath: convFile, fullFilePath: null, fileExists: true,
+      },
+    }),
   };
 }
 
-const BoxSchema = z.object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number(), width: z.number(), height: z.number() });
-const SweepMetricsSchema = z.object({
-  headerHeight: z.number(),
-  viewBox: BoxSchema,
-  dialogBox: BoxSchema,
-  cancelBox: BoxSchema,
-  confirmBox: BoxSchema,
-});
+const SWEEP_VIEWPORT_HEIGHT = 844;
+const INTERACTIVE_SWEEP_WIDTHS: readonly number[] = [320, 360, 390, 767, 768, 1023, 1024, 1600];
 
-export interface SweepFailure {
-  readonly width: number;
-  readonly reason: string;
-}
+const BoxSchema = z.object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number(), width: z.number(), height: z.number() });
+const BeforeStopSchema = z.object({ headerHeight: z.number(), stopBtnBox: BoxSchema });
+const SweepMetricsSchema = z.object({
+  headerHeight: z.number(), viewBox: BoxSchema, dialogBox: BoxSchema,
+  cancelBox: BoxSchema, confirmBox: BoxSchema, cancelClickable: z.boolean(), confirmClickable: z.boolean(),
+});
+type SweepMetrics = z.infer<typeof SweepMetricsSchema>;
+
+export interface SweepFailure { readonly width: number; readonly reason: string; }
 
 export async function mintBoardLoginCode(server: RunningServer): Promise<string> {
   return mintBoardPairingCode(server);
 }
 
-const BeforeStopSchema = z.object({
-  headerHeight: z.number(),
-  stopBtnBox: BoxSchema,
-});
-
-async function readBeforeStopMetrics(page: Page): Promise<z.infer<typeof BeforeStopSchema>> {
-  const raw: unknown = await page.evaluate(`new Promise((resolve) => requestAnimationFrame(() => {
-    const header = document.querySelector('[data-testid="conversation-view"] header');
-    const stopBtn = document.querySelector('[data-testid="stop-agent-button"]');
-    if (!header || !stopBtn) throw new Error("missing conversation header or stop-agent-button");
-    const sr = stopBtn.getBoundingClientRect();
-    resolve({
-      headerHeight: header.getBoundingClientRect().height,
-      stopBtnBox: { left: sr.left, top: sr.top, right: sr.right, bottom: sr.bottom, width: sr.width, height: sr.height },
+const SWEEP_VIEWPORT_SYNC_HELPERS = `
+  const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+  const withSyncedViewport = (expectedWidth, expectedHeight, measure) => {
+    const wantWide = expectedWidth >= 1024;
+    const isSynced = () => window.innerWidth === expectedWidth && window.innerHeight === expectedHeight
+      && (document.querySelector(".board-sidebar") !== null) === wantWide
+      && (document.querySelector('[data-testid="mobile-drawer-trigger"]') !== null) === !wantWide;
+    if (isSynced()) return measure();
+    return new Promise((resolve, reject) => {
+      let remaining = 24;
+      const tick = () => {
+        if (isSynced()) { try { resolve(measure()); } catch (err) { reject(err); } return; }
+        if ((remaining -= 1) <= 0) { reject(new Error("viewport mode did not sync for width " + String(expectedWidth))); return; }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
     });
-  }))`);
+  };
+`;
+
+async function readBeforeStopMetrics(page: Page, expectedWidth: number): Promise<z.infer<typeof BeforeStopSchema>> {
+  const raw: unknown = await page.evaluate(`(() => {${SWEEP_VIEWPORT_SYNC_HELPERS}
+    return withSyncedViewport(${String(expectedWidth)}, ${String(SWEEP_VIEWPORT_HEIGHT)}, () => {
+      const header = document.querySelector('[data-testid="conversation-view"] header');
+      const stopBtn = document.querySelector('[data-testid="stop-agent-button"]');
+      if (!header || !stopBtn) throw new Error("missing conversation header or stop-agent-button");
+      return { headerHeight: header.getBoundingClientRect().height, stopBtnBox: box(stopBtn) };
+    });
+  })()`);
   return BeforeStopSchema.parse(raw);
 }
 
-async function readSweepStopMetrics(page: Page): Promise<z.infer<typeof SweepMetricsSchema>> {
-  const raw: unknown = await page.evaluate(`new Promise((resolve) => requestAnimationFrame(() => {
-    const header = document.querySelector('[data-testid="conversation-view"] header');
-    const view = document.querySelector(".conversation-view");
-    const dialog = document.querySelector('[data-testid="stop-confirm-dialog"]');
-    const cancel = document.querySelector('[data-testid="stop-cancel-button"]');
-    const confirm = document.querySelector('[data-testid="stop-confirm-button"]');
-    if (!header || !view || !dialog || !cancel || !confirm) throw new Error("missing stop header elements");
-    const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
-    resolve({
-      headerHeight: header.getBoundingClientRect().height,
-      viewBox: box(view),
-      dialogBox: box(dialog),
-      cancelBox: box(cancel),
-      confirmBox: box(confirm),
+async function readSweepStopMetrics(page: Page, expectedWidth: number): Promise<SweepMetrics> {
+  const raw: unknown = await page.evaluate(`(() => {${SWEEP_VIEWPORT_SYNC_HELPERS}
+    return withSyncedViewport(${String(expectedWidth)}, ${String(SWEEP_VIEWPORT_HEIGHT)}, () => {
+      const header = document.querySelector('[data-testid="conversation-view"] header');
+      const view = document.querySelector(".conversation-view");
+      const dialog = document.querySelector('[data-testid="stop-confirm-dialog"]');
+      const cancel = document.querySelector('[data-testid="stop-cancel-button"]');
+      const confirm = document.querySelector('[data-testid="stop-confirm-button"]');
+      if (!header || !view || !dialog || !cancel || !confirm) throw new Error("missing stop header elements");
+      const isClickable = (btn, b) => {
+        if (btn.disabled || b.width <= 0 || b.height <= 0) return false;
+        const [cx, cy] = [b.left + b.width / 2, b.top + b.height / 2];
+        if (cx < 0 || cx > window.innerWidth || cy < 0 || cy > window.innerHeight) return false;
+        const hit = document.elementFromPoint(cx, cy);
+        return hit !== null && btn.contains(hit);
+      };
+      const [cancelBox, confirmBox] = [box(cancel), box(confirm)];
+      return {
+        headerHeight: header.getBoundingClientRect().height, viewBox: box(view), dialogBox: box(dialog),
+        cancelBox, confirmBox, cancelClickable: isClickable(cancel, cancelBox), confirmClickable: isClickable(confirm, confirmBox),
+      };
     });
-  }))`);
+  })()`);
   return SweepMetricsSchema.parse(raw);
 }
 
@@ -187,22 +176,13 @@ export async function readDetailHeaderHeight(page: Page): Promise<number> {
 }
 
 export const ErrorClipMetricsSchema = z.object({
-  rendered: z.string(),
-  textBox: BoxSchema,
-  errorElScrollWidth: z.number(),
-  errorElClientWidth: z.number(),
-  clippedAncestors: z.array(z.string()),
-  outOfViewport: z.boolean(),
+  rendered: z.string(), textBox: BoxSchema, errorElScrollWidth: z.number(), errorElClientWidth: z.number(),
+  clippedAncestors: z.array(z.string()), outOfViewport: z.boolean(),
 });
 
 export const TerminalHeaderMetricsSchema = z.object({
-  headerScrollWidth: z.number(),
-  headerClientWidth: z.number(),
-  htmlScrollWidth: z.number(),
-  htmlClientWidth: z.number(),
-  titleBox: BoxSchema,
-  metaBox: BoxSchema,
-  buttonBoxes: z.array(BoxSchema),
+  headerScrollWidth: z.number(), headerClientWidth: z.number(), htmlScrollWidth: z.number(), htmlClientWidth: z.number(),
+  titleBox: BoxSchema, metaBox: BoxSchema, buttonBoxes: z.array(BoxSchema),
 });
 
 export async function readStopErrorClipMetrics(page: Page): Promise<z.infer<typeof ErrorClipMetricsSchema>> {
@@ -222,10 +202,7 @@ export async function readStopErrorClipMetrics(page: Page): Promise<z.infer<type
         clippedAncestors.push(el.className || el.tagName);
       }
     }
-    const gen = (el, pseudo) => {
-      const m = /^"([\\s\\S]*)"$/.exec(getComputedStyle(el, pseudo).content ?? "");
-      return m ? m[1] : "";
-    };
+    const gen = (el, pseudo) => { const m = /^"([\\s\\S]*)"$/.exec(getComputedStyle(el, pseudo).content ?? ""); return m ? m[1] : ""; };
     const renderedText = (el) => {
       let out = gen(el, "::before");
       for (const c of el.childNodes) out += c.nodeType === 3 ? c.data : c.nodeType === 1 ? renderedText(c) : "";
@@ -235,9 +212,7 @@ export async function readStopErrorClipMetrics(page: Page): Promise<z.infer<type
     resolve({
       rendered: renderedText(errEl),
       textBox: tr.width > 0 ? textBox : { left: er.left, top: er.top, right: er.right, bottom: er.bottom, width: er.width, height: er.height },
-      errorElScrollWidth: errEl.scrollWidth,
-      errorElClientWidth: errEl.clientWidth,
-      clippedAncestors,
+      errorElScrollWidth: errEl.scrollWidth, errorElClientWidth: errEl.clientWidth, clippedAncestors,
       outOfViewport: tr.left < -0.5 || tr.right > window.innerWidth + 0.5 || tr.top < -0.5 || tr.bottom > window.innerHeight + 0.5,
     });
   }))`);
@@ -256,49 +231,82 @@ export async function readTerminalHeaderMetrics(page: Page): Promise<z.infer<typ
       return r.width > 0 && r.height > 0 && getComputedStyle(btn).visibility !== "hidden";
     });
     resolve({
-      headerScrollWidth: header.scrollWidth,
-      headerClientWidth: header.clientWidth,
-      htmlScrollWidth: document.documentElement.scrollWidth,
-      htmlClientWidth: document.documentElement.clientWidth,
-      titleBox: box(title),
-      metaBox: box(meta),
-      buttonBoxes: buttons.map((btn) => box(btn)),
+      headerScrollWidth: header.scrollWidth, headerClientWidth: header.clientWidth,
+      htmlScrollWidth: document.documentElement.scrollWidth, htmlClientWidth: document.documentElement.clientWidth,
+      titleBox: box(title), metaBox: box(meta), buttonBoxes: buttons.map((btn) => box(btn)),
     });
   }))`);
   return TerminalHeaderMetricsSchema.parse(raw);
 }
 
-export async function collectStopSweepFailures(
-  page: Page,
-  widths: readonly number[],
-): Promise<readonly SweepFailure[]> {
+function pushUniqueFailure(failures: SweepFailure[], seen: Set<string>, width: number, reason: string): void {
+  const key = `${String(width)}:${reason}`;
+  if (!seen.has(key)) { seen.add(key); failures.push({ width, reason }); }
+}
+
+function recordOpenStopDialogFailures(
+  failures: SweepFailure[], seen: Set<string>, width: number, beforeHeaderHeight: number, m: SweepMetrics,
+): void {
+  if (Math.abs(m.headerHeight - beforeHeaderHeight) > 1) {
+    pushUniqueFailure(failures, seen, width, `header height ${beforeHeaderHeight.toFixed(1)}->${m.headerHeight.toFixed(1)}`);
+  }
+  const db = m.dialogBox;
+  if (db.left < -0.5 || db.right > width + 0.5 || db.top < -0.5 || db.bottom > SWEEP_VIEWPORT_HEIGHT + 0.5) {
+    pushUniqueFailure(failures, seen, width, `dialog out of viewport ${JSON.stringify(db)}`);
+  }
+  for (const [name, b, clickable] of [["cancel", m.cancelBox, m.cancelClickable], ["confirm", m.confirmBox, m.confirmClickable]] as const) {
+    if (b.width <= 0 || b.height <= 0 || b.left < -0.5 || b.right > width + 0.5 || b.top < -0.5 || b.bottom > SWEEP_VIEWPORT_HEIGHT + 0.5) {
+      pushUniqueFailure(failures, seen, width, `${name} button out of viewport ${JSON.stringify(b)}`);
+    } else if (!clickable) {
+      pushUniqueFailure(failures, seen, width, `${name} button obscured at center ${JSON.stringify(b)}`);
+    }
+    if (b.left < db.left - 0.5 || b.right > db.right + 0.5 || b.top < db.top - 0.5 || b.bottom > db.bottom + 0.5) {
+      pushUniqueFailure(failures, seen, width, `${name} button outside dialog ${JSON.stringify(b)} vs ${JSON.stringify(db)}`);
+    }
+  }
+}
+
+async function runInteractiveStopCycle(page: Page, width: number, failures: SweepFailure[], seen: Set<string>): Promise<void> {
+  const [stopBtn, dialog] = [page.getByTestId("stop-agent-button"), page.getByTestId("stop-confirm-dialog")];
+  await page.setViewportSize({ width, height: SWEEP_VIEWPORT_HEIGHT });
+  const before = await readBeforeStopMetrics(page, width);
+  await stopBtn.click();
+  await dialog.waitFor({ state: "visible" });
+  const m = await readSweepStopMetrics(page, width);
+  recordOpenStopDialogFailures(failures, seen, width, before.headerHeight, m);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await stopBtn.waitFor({ state: "visible" });
+}
+
+export async function collectStopSweepFailures(page: Page, widths: readonly number[]): Promise<readonly SweepFailure[]> {
   const failures: SweepFailure[] = [];
-  const stopBtn = page.getByTestId("stop-agent-button");
-  const dialog = page.getByTestId("stop-confirm-dialog");
+  const seen = new Set<string>();
+  const beforeHeightByWidth = new Map<number, number>();
+  const [stopBtn, dialog] = [page.getByTestId("stop-agent-button"), page.getByTestId("stop-confirm-dialog")];
+
   for (const width of widths) {
-    await page.setViewportSize({ width, height: 844 });
-    const before = await readBeforeStopMetrics(page);
-    await stopBtn.click();
-    await dialog.waitFor({ state: "visible" });
-    const m = await readSweepStopMetrics(page);
-    if (Math.abs(m.headerHeight - before.headerHeight) > 1) {
-      failures.push({ width, reason: `header height ${before.headerHeight.toFixed(1)}->${m.headerHeight.toFixed(1)}` });
+    await page.setViewportSize({ width, height: SWEEP_VIEWPORT_HEIGHT });
+    const before = await readBeforeStopMetrics(page, width);
+    beforeHeightByWidth.set(width, before.headerHeight);
+    if (before.stopBtnBox.width <= 0 || before.stopBtnBox.height <= 0) {
+      pushUniqueFailure(failures, seen, width, `stop button collapsed ${JSON.stringify(before.stopBtnBox)}`);
     }
-    const db = m.dialogBox;
-    if (db.left < -0.5 || db.right > width + 0.5 || db.top < -0.5 || db.bottom > 844 + 0.5) {
-      failures.push({ width, reason: `dialog out of viewport ${JSON.stringify(db)}` });
-    }
-    for (const [name, b] of [["cancel", m.cancelBox], ["confirm", m.confirmBox]] as const) {
-      if (b.width <= 0 || b.height <= 0 || b.left < -0.5 || b.right > width + 0.5 || b.top < -0.5 || b.bottom > 844 + 0.5) {
-        failures.push({ width, reason: `${name} button out of viewport ${JSON.stringify(b)}` });
-      }
-      if (b.left < db.left - 0.5 || b.right > db.right + 0.5 || b.top < db.top - 0.5 || b.bottom > db.bottom + 0.5) {
-        failures.push({ width, reason: `${name} button outside dialog ${JSON.stringify(b)} vs ${JSON.stringify(db)}` });
-      }
-    }
-    await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "hidden" });
-    await stopBtn.waitFor({ state: "visible" });
+  }
+
+  await stopBtn.click();
+  await dialog.waitFor({ state: "visible" });
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: SWEEP_VIEWPORT_HEIGHT });
+    const m = await readSweepStopMetrics(page, width);
+    recordOpenStopDialogFailures(failures, seen, width, beforeHeightByWidth.get(width) ?? m.headerHeight, m);
+  }
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await stopBtn.waitFor({ state: "visible" });
+
+  for (const width of INTERACTIVE_SWEEP_WIDTHS) {
+    await runInteractiveStopCycle(page, width, failures, seen);
   }
   return failures;
 }
