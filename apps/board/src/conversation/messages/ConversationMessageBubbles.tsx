@@ -241,7 +241,6 @@ export function AssistantReplyView(
         ) : null}
         <div data-quote-content="true" className="w-full min-w-0">
           <SafeMarkdown
-            className="text-body leading-body text-text-primary"
             codeBlockClassName="message-code-block"
             content={t(locale, "conversation.raw_text", { text: block.text })}
           />
