@@ -10,7 +10,6 @@ import type { ReactElement } from "react";
 import { formatStatusDuration } from "../shared/store/duration.ts";
 import { formatAgentNameParts, formatProviderLabel } from "../agents/state/labels.ts";
 import { sanitizeTerminalScreenText } from "../terminals/screen/terminal-sanitizer.ts";
-import { ApprovalQuestionBody } from "./ApprovalQuestionBody.tsx";
 import { AskUserQuestionBody } from "./AskUserQuestionBody.tsx";
 
 export interface QuestionCardProps {
@@ -155,14 +154,6 @@ function QuestionCardBodyContent(props: {
   const { locale, question, isSubmitting, onSubmitAnswer } = props;
   if (question.kind === "login" && question.login !== undefined) {
     return <LoginQuestionBody locale={locale} question={question} detail={question.login} />;
-  }
-  if (question.kind === "approval" && question.approval !== undefined) {
-    return (
-      <ApprovalQuestionBody
-        locale={locale} question={question} detail={question.approval} isSubmitting={isSubmitting}
-        onSubmit={(answer) => { onSubmitAnswer(question.id, answer); }}
-      />
-    );
   }
   if (question.kind === "ask_user" && question.askUser !== undefined) {
     return (

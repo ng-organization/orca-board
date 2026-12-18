@@ -11,11 +11,9 @@ import {
 } from "./board-conversation-questions-test-fixture.ts";
 import { registerSeg5Question } from "./board-seg5-test-fixture.ts";
 
-// #432 验收标准 4（出错提示）：原来在集中答页上测的报错样子（#402 验收标准 4），搬到对话页上测，断言照原来的：
-// 报错是行内「▲ + 危险色文字」，不铺底色。两种出错都查：
-// - 题目列表拉不下来（网断）：打开等你的 AI（agy-manual，在等批准）的对话，问题区的列表出错提示（questions-error-banner）；
-// - 提交答案失败（网断）：在甲的对话里点「允许这一次」，对话里的答失败提示（questions-feedback-banner）。
-// 「文字」= 提示里按钮以外、除 ▲ 外的每段看得到的字；「背景透明」= 提示本身及其中按钮以外的每个框都不画背景。
+// #432 验收标准 4（出错提示），按 #645 U8（补画 7-3）同步：
+// 问题列表拉取报错（questions-error-banner）与提交答案报错（questions-feedback-banner）
+// 统一呈现为底部区域上方的珊瑚红细条（--color-danger-bg 底色、--color-danger-fg 文字），带「知道了」关闭按钮。
 interface FailureCase {
   readonly label: string;
   readonly noticeTestId: string;
@@ -37,17 +35,17 @@ const FAILURES: readonly FailureCase[] = [
     noticeTestId: "questions-feedback-banner",
     fail: async (page, approvalId) => {
       const view = await openConversation(page, ALPHA);
-      const card = view.getByTestId(`question-card-${approvalId}`);
-      await card.waitFor({ state: "visible" });
+      const dock = view.getByTestId(`approval-dock-${approvalId}`);
+      await dock.waitFor({ state: "visible" });
       const answerPath = `/api/questions/${approvalId}/answer`;
       await page.route((url) => decodeURIComponent(url.pathname) === answerPath, (route) => route.abort("failed"));
-      await card.getByTestId(`question-allow-once-${approvalId}`).click();
+      await dock.getByTestId(`question-allow-once-${approvalId}`).click();
       await view.getByTestId("questions-feedback-banner").waitFor({ state: "visible" });
     },
   },
 ];
 
-it.each(FAILURES)("#432 验收标准 4（出错提示，原在集中答页上测）：$label 时，对话页里的提示前面有 ▲、文字为 --color-danger-fg、背景透明", async (failure) => {
+it.each(FAILURES)("#432 验收标准 4（出错提示，按 #645 U8 珊瑚红细条同步）：$label 时，底部上方细条文字为 --color-danger-fg、带珊瑚红底色与「知道了」按钮", async (failure) => {
   let approvalId = "";
   await withQuestionsBoard("zh-CN", async (server) => {
     approvalId = await registerSeg5Question(server, issueHookToken(server, ALPHA), {
@@ -58,13 +56,17 @@ it.each(FAILURES)("#432 验收标准 4（出错提示，原在集中答页上测
     await failure.fail(page, approvalId);
     await page.mouse.move(1279, 799);
     const dangerFg = await readTokenColor(page, "--color-danger-fg");
+    const dangerBg = await readTokenColor(page, "--color-danger-bg");
     const notice = await measureNotice(page, failure.noticeTestId);
     const ownText = notice.pieces.filter((piece) => !piece.inButton);
-    const message = ownText.filter((piece) => piece.text.replaceAll("▲", "").trim() !== "");
+    const message = ownText.filter((piece) => piece.text.trim() !== "");
 
     expect(message.length, "提示有文字").toBeGreaterThan(0);
-    expect(ownText.map((piece) => piece.text).join("").trim(), "提示前面有 ▲").toMatch(/^▲/u);
     expect(message.map((piece) => piece.color), "提示文字颜色等于 --color-danger-fg").toEqual(message.map(() => dangerFg));
-    expect(notice.painted, "提示背景透明（不画底色的框）").toEqual([]);
+    expect(notice.painted.some((entry) => entry.includes(dangerBg)), "提示绘制 --color-danger-bg 珊瑚红底色").toBe(true);
+    expect(
+      await page.getByTestId("conversation-view").getByTestId(failure.noticeTestId).getByRole("button", { name: "知道了", exact: true }).isVisible(),
+      "细条带「知道了」按钮",
+    ).toBe(true);
   });
 });

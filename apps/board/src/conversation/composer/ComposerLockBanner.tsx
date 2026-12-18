@@ -35,6 +35,7 @@ export function getComposerLockInfo(
   locale: Locale,
   agent: AgentSummary | null,
   viewingPreviousSession: boolean,
+  postDenyUnlock = false,
 ): ComposerLockInfo | null {
   if (viewingPreviousSession) {
     return {
@@ -61,6 +62,9 @@ export function getComposerLockInfo(
     };
   }
   if (agent.status === "waiting") {
+    if (postDenyUnlock && agent.waitingKind === "approval") {
+      return null;
+    }
     const detail =
       agent.activity !== null && agent.activity.length > 0
         ? t(locale, "conversation.raw_text", { text: agent.activity })

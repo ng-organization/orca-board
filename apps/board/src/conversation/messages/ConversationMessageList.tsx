@@ -5,6 +5,7 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useMemo, useRef, type ReactElement } from "react";
+import type { ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { ActivityTraceGroup } from "../activity/ActivityTraceGroup.tsx";
 import {
@@ -37,7 +38,10 @@ export interface ConversationMessageListProps {
   readonly agent?: AgentSummary | null;
   readonly viewingPreviousSession?: boolean;
   readonly referenceNowMs?: number;
+  readonly decisionRecords?: readonly ApprovalDecisionRecord[];
 }
+
+const EMPTY_DECISION_RECORDS: readonly ApprovalDecisionRecord[] = [];
 
 function findLastOwnerBlockId(
   snapshot: ConversationStoreSnapshot,
@@ -77,6 +81,62 @@ function ConversationEmptyState(props: { readonly locale: Locale }): ReactElemen
   );
 }
 
+function ApprovalDecisionRecordRow(props: {
+  readonly locale: Locale;
+  readonly record: ApprovalDecisionRecord;
+}): ReactElement {
+  const { locale, record } = props;
+  const isApproved = record.kind === "approved";
+  const prefix = isApproved
+    ? t(locale, "questions.decision_approved")
+    : t(locale, "questions.decision_denied");
+
+  return (
+    <div
+      className="flex max-w-full min-w-0 items-center gap-1.5 px-0.5 py-0.5 text-caption leading-body text-text-muted"
+      data-testid={`approval-decision-${record.id}`}
+    >
+      {isApproved ? (
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="shrink-0 text-text-muted"
+          aria-hidden="true"
+        >
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      ) : (
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="shrink-0 text-text-muted"
+          aria-hidden="true"
+        >
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      )}
+      <span className="min-w-0 truncate text-text-muted">
+        {prefix}
+        <code className="font-mono text-caption text-text-muted">
+          {t(locale, "questions.raw_text", { text: record.summary })}
+        </code>
+      </span>
+    </div>
+  );
+}
+
 function GroupedItemSlot(props: {
   readonly item: GroupedConversationItem;
   readonly listProps: ConversationMessageListProps;
@@ -106,9 +166,12 @@ function GroupedItemSlot(props: {
 }
 
 function ConversationMessageContent(
-  props: ConversationMessageListProps & { readonly queuedItems: readonly QueuedTrayItem[] },
+  props: ConversationMessageListProps & {
+    readonly queuedItems: readonly QueuedTrayItem[];
+    readonly decisionRecords: readonly ApprovalDecisionRecord[];
+  },
 ): ReactElement {
-  const { locale, snapshot, queuedItems } = props;
+  const { locale, snapshot, queuedItems, decisionRecords } = props;
   const agent = props.agent ?? null;
   const viewingPrevious = props.viewingPreviousSession === true;
   const isWorking = !viewingPrevious && agent?.status === "working";
@@ -123,7 +186,7 @@ function ConversationMessageContent(
       </p>
     );
   }
-  if (snapshot.mode === "empty" && queuedItems.length === 0) {
+  if (snapshot.mode === "empty" && queuedItems.length === 0 && decisionRecords.length === 0) {
     return <ConversationEmptyState locale={locale} />;
   }
   const lastOwnerBlockId = findLastOwnerBlockId(snapshot, queuedItems.length > 0);
@@ -133,6 +196,9 @@ function ConversationMessageContent(
         <div key={item.slotId} data-block-id={item.slotId} className="flex w-full min-w-0 flex-col">
           <GroupedItemSlot item={item} listProps={props} lastOwnerBlockId={lastOwnerBlockId} />
         </div>
+      ))}
+      {decisionRecords.map((record) => (
+        <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />
       ))}
       <LiveActivityBar
         locale={locale} agent={agent} viewingPreviousSession={viewingPrevious}
@@ -186,6 +252,9 @@ export function ConversationMessageList(props: ConversationMessageListProps): Re
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const viewingPrevious = props.viewingPreviousSession === true;
   const isWorking = !viewingPrevious && props.agent?.status === "working";
+  const decisionRecords = viewingPrevious
+    ? EMPTY_DECISION_RECORDS
+    : (props.decisionRecords ?? EMPTY_DECISION_RECORDS);
   const queuedItems = useMemo(
     () => (viewingPrevious ? [] : selectQueuedTrayItems(snapshot)),
     [snapshot, viewingPrevious],
@@ -194,7 +263,7 @@ export function ConversationMessageList(props: ConversationMessageListProps): Re
     scrollRef,
     snapshot,
     isWorking,
-    hasContent: snapshot.mode === "conversation" || queuedItems.length > 0,
+    hasContent: snapshot.mode === "conversation" || queuedItems.length > 0 || decisionRecords.length > 0,
     forceScrollBottomNonce: props.forceScrollBottomNonce,
     onLoadOlder,
   });
@@ -210,7 +279,7 @@ export function ConversationMessageList(props: ConversationMessageListProps): Re
         {snapshot.hasMoreOlder ? (
           <LoadOlderBar locale={locale} loading={snapshot.loadingOlder} onTrigger={scroll.triggerLoadOlder} />
         ) : null}
-        <ConversationMessageContent {...props} queuedItems={queuedItems} />
+        <ConversationMessageContent {...props} queuedItems={queuedItems} decisionRecords={decisionRecords} />
         {scroll.hasUnseenNew ? <JumpToLatestPill locale={locale} onJump={scroll.jumpToLatest} /> : null}
       </div>
       <ReplyQuoteButton locale={locale} scrollRef={scrollRef} onQuote={props.onQuote} />

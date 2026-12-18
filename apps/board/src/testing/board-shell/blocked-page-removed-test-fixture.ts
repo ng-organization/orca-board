@@ -269,10 +269,10 @@ export async function loadWithPendingQuestions(board: BoardHarness): Promise<voi
   await expandSidebarRepoRow(user);
   await within(sidebar).findByTestId(`agent-row-${AGENTS[0].id}`);
   await user.click(within(sidebar).getByTestId(`agent-open-${AGENTS[0].id}`));
-  await screen.findByTestId(`question-card-${PENDING_QUESTION.id}`);
+  await screen.findByTestId(`approval-dock-${PENDING_QUESTION.id}`);
   firstFeed(board).push(agentActivity(1, AGENTS[0].id, "Marker after initial load"));
   await waitFor(() => {
-    if (!screen.getByTestId("composer-lock-banner").textContent.includes("Marker after initial load")) {
+    if (!within(sidebar).getByTestId(`agent-row-${AGENTS[0].id}`).textContent.includes("Marker after initial load")) {
       throw new Error("the activity event has not been applied yet");
     }
   });
@@ -310,7 +310,7 @@ export async function forbiddenWordingOnEveryPage(prefix: string): Promise<strin
     await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId(`agent-open-${agent.id}`));
     await screen.findByTestId("conversation-view");
     if (agent.id === PENDING_QUESTION.agentId) {
-      await screen.findByTestId(`question-card-${PENDING_QUESTION.id}`);
+      await screen.findByTestId(`approval-dock-${PENDING_QUESTION.id}`);
     }
     findings.push(...forbiddenWordingOnPage(`${prefix} conversation page of ${agent.name}`));
   }

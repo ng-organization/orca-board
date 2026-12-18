@@ -110,7 +110,7 @@ it.each(["zh-CN", "en"] as const)(
 
       await page.unrouteAll({ behavior: "wait" });
       await refreshButton.click();
-      await view.getByTestId(`question-card-${MANUAL_QUESTION_ID}`).waitFor({ state: "visible" });
+      await view.getByTestId(`approval-dock-${MANUAL_QUESTION_ID}`).waitFor({ state: "visible" });
       await notice.waitFor({ state: "hidden" });
     });
   },

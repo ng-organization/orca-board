@@ -129,7 +129,7 @@ async function readComposerBoxState(page: Page): Promise<z.infer<typeof Composer
   })()`));
 }
 
-it("验收第 1 条：390×844 与 360×740 对话页（含发话框、测量框、批准拒绝框、自由回答框）所有可打字框字号 ≥ 16px", async () => {
+it("验收第 1 条：390×844 与 360×740 对话页（含拒绝批准后恢复的发话框、测量框、自由回答框）所有可打字框字号 ≥ 16px", async () => {
   let approvalId = "";
   let askId = "";
   await withQuestionsBoard("zh-CN", async (server) => {
@@ -138,9 +138,11 @@ it("验收第 1 条：390×844 与 360×740 对话页（含发话框、测量框
     askId = await registerSeg5Question(server, token, FREE_TEXT_ASK_QUESTION);
   }, async ({ page }) => {
     await openQuestionConversation(page, ALPHA);
-    const denySelector = `[data-testid="question-deny-reason-${approvalId}"]`;
+    const denyBtn = page.getByTestId(`question-deny-${approvalId}`);
+    await denyBtn.waitFor({ state: "visible" });
+    await denyBtn.click();
     const askSelector = `[data-testid="ask-freetext-${askId}-0"]`;
-    await page.locator(denySelector).waitFor({ state: "visible" });
+    await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
     await page.locator(askSelector).waitFor({ state: "visible" });
 
     for (const viewport of [MOBILE_390, MOBILE_360]) {
@@ -148,10 +150,9 @@ it("验收第 1 条：390×844 与 360×740 对话页（含发话框、测量框
       const tag = `${String(viewport.width)}×${String(viewport.height)}`;
       expect.soft(await readFontSize(page, '[data-testid="composer-textarea"]'), `${tag} 发话框 ≥ 16px`).toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
       expect.soft(await readFontSize(page, ".composer-textarea--measure"), `${tag} 发话框测量框 ≥ 16px`).toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
-      expect.soft(await readFontSize(page, denySelector), `${tag} 批准拒绝输入框 ≥ 16px`).toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
       expect.soft(await readFontSize(page, askSelector), `${tag} 自由回答文本框 ≥ 16px`).toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
       const all = await scanTypableFontSizes(page);
-      expect(all.length, `${tag} 至少检出 4 个可打字框`).toBeGreaterThanOrEqual(4);
+      expect(all.length, `${tag} 至少检出 3 个可打字框`).toBeGreaterThanOrEqual(3);
       expect(smallControls(all), `${tag} 对话页存在字号 < 16px 的可打字框`).toEqual([]);
     }
   });

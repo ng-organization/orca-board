@@ -33,12 +33,12 @@ it("#430 验收标准 3（演示场景）：甲 1 道批准 + 乙一次问 2 道
     });
   }, async ({ page, server }) => {
     const alphaView = await openConversation(page, ALPHA);
-    const approvalCard = alphaView.getByTestId(`question-card-${approvalId}`);
-    await approvalCard.waitFor({ state: "visible" });
+    const approvalDock = alphaView.getByTestId(`approval-dock-${approvalId}`);
+    await approvalDock.waitFor({ state: "visible" });
     const alphaWait = waitSeg5QuestionOnce(server, issueHookToken(server, ALPHA), approvalId);
-    await approvalCard.getByTestId(`question-allow-once-${approvalId}`).click();
+    await approvalDock.getByTestId(`question-allow-once-${approvalId}`).click();
     expect((await alphaWait).status, "甲的批准在甲的对话里答完").toBe("answered");
-    await approvalCard.waitFor({ state: "detached" });
+    await approvalDock.waitFor({ state: "detached" });
 
     const betaView = await openConversation(page, BETA);
     const askCard = betaView.getByTestId(`question-card-${askId}`);

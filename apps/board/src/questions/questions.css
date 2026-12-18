@@ -1,34 +1,4 @@
-/* Pending questions inline in conversation */
-.question-inline-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  flex-wrap: wrap;
-  width: 100%;
-  max-width: var(--size-reading-col);
-  margin: 0 auto;
-  padding: var(--space-md) var(--space-xl);
-  background: transparent;
-  color: var(--color-danger-fg);
-  font-size: var(--font-size-body);
-  flex-shrink: 0;
-}
-
-.question-inline-error-text {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-sm);
-  color: var(--color-danger-fg);
-}
-
-.question-inline-error-text::before {
-  content: "▲" / "";
-  color: var(--color-danger-fg);
-  font-size: var(--font-size-xs);
-  flex-shrink: 0;
-}
-
+/* Pending questions (ask_user / login) inline in conversation */
 .question-card {
   display: flex;
   flex-direction: column;
@@ -154,9 +124,7 @@
 }
 
 .question-login-text,
-.question-login-reason,
-.question-summary-text,
-.question-worker-note {
+.question-login-reason {
   margin: 0;
 }
 
@@ -167,9 +135,7 @@
 }
 
 .question-body,
-.question-detail-blocks,
 .question-code-section,
-.question-actions-panel,
 .ask-items-stack,
 .ask-item-block,
 .ask-options-list,
@@ -180,38 +146,10 @@
   min-width: 0;
 }
 
-.question-tool-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-2xs) var(--space-md);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-
 .question-section-label {
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--color-text-secondary);
-}
-
-.question-code-pre {
-  margin: 0;
-  padding: var(--space-md) var(--space-lg);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-terminal-bg);
-  color: var(--color-terminal-fg);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-body);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  overflow-x: auto;
-  max-height: 280px;
 }
 
 .question-terminal-pre {
@@ -228,44 +166,6 @@
   max-height: 260px;
 }
 
-.question-allow-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-md);
-  align-items: center;
-}
-
-.question-suggestion-button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  white-space: normal;
-  text-align: left;
-  max-width: 100%;
-}
-
-.question-scope-tag {
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  padding: var(--space-px) var(--space-sm);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  flex-shrink: 0;
-}
-
-.question-worker-note {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-}
-
-.question-deny-row {
-  display: flex;
-  gap: var(--space-md);
-  align-items: center;
-}
-
-.question-text-input,
 .question-textarea {
   flex: 1;
   min-width: 0;
@@ -278,22 +178,6 @@
   font-family: var(--font-sans);
   font-size: var(--font-size-md);
   line-height: var(--line-height-body);
-}
-
-.question-readonly-list {
-  margin: 0;
-  padding-left: var(--space-xl);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-
-.question-readonly-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-  flex-wrap: wrap;
-  font-size: var(--font-size-body);
 }
 
 .ask-item-block {
@@ -442,26 +326,4 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
-}
-
-.conversation-question-feedback {
-  flex-shrink: 0;
-  padding: var(--space-xs) var(--space-lg) 0;
-}
-
-.conversation-question-feedback .detail-notice,
-.conversation-question-feedback .question-inline-error {
-  width: 100%;
-  max-width: var(--size-reading-col);
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  flex-wrap: wrap;
-  border-radius: var(--radius-md);
-}
-
-.conversation-question-feedback .detail-notice {
-  border: var(--size-border-width) solid var(--color-border-subtle);
 }

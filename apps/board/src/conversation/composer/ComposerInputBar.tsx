@@ -25,6 +25,7 @@ export interface ComposerInputBarProps {
   readonly agentName: string;
   readonly isLocked: boolean;
   readonly isDisconnected?: boolean | undefined;
+  readonly postDenyPrompt?: boolean;
   readonly quotes: readonly ComposerQuote[];
   readonly ctrl: ComposerController;
   readonly stop: StopAgentController;
@@ -150,6 +151,7 @@ interface ComposerTextareaFieldProps {
   readonly locale: Locale;
   readonly agentName: string;
   readonly isLocked: boolean;
+  readonly postDenyPrompt: boolean;
   readonly ctrl: ComposerController;
   readonly combobox: ComposerComboboxBinding;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -175,6 +177,9 @@ function ComposerTextareaField(props: ComposerTextareaFieldProps): ReactElement 
       props.onSubmitMessage();
     }
   };
+  const placeholderText = props.postDenyPrompt
+    ? t(locale, "conversation.composer_after_deny_placeholder")
+    : t(locale, "conversation.composer_placeholder", { name: agentName });
 
   return (
     <div className="relative flex min-w-0 flex-1">
@@ -186,7 +191,7 @@ function ComposerTextareaField(props: ComposerTextareaFieldProps): ReactElement 
       <textarea
         ref={textareaRef} data-testid="composer-textarea" rows={1} value={ctrl.text} disabled={isDisabled}
         className={mergeClassNames(TEXTAREA_BASE_CLASS, "max-h-(--size-composer-max-height) min-h-(--size-composer-btn) flex-1 overflow-y-hidden placeholder:text-text-muted disabled:cursor-not-allowed disabled:text-text-muted")}
-        placeholder={t(locale, "conversation.composer_placeholder", { name: agentName })}
+        placeholder={placeholderText}
         aria-label={t(locale, "conversation.composer_aria", { name: agentName })}
         {...buildComboboxAriaProps(combobox.isSupported && !isLocked, combobox)}
         onCompositionStart={() => { isComposingRef.current = true; }}
@@ -272,7 +277,8 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
           onAddFiles={ctrl.addFiles} onChooseSkill={handleChooseSkill}
         />
         <ComposerTextareaField
-          locale={locale} agentName={agentName} isLocked={isLocked} ctrl={ctrl} combobox={pickers.combobox}
+          locale={locale} agentName={agentName} isLocked={isLocked} postDenyPrompt={props.postDenyPrompt === true}
+          ctrl={ctrl} combobox={pickers.combobox}
           textareaRef={textareaRef} measureRef={measureRef} widthProbeRef={widthProbeRef}
           isComposingRef={isComposingRef} pendingCursorRef={pendingCursorRef}
           onSubmitMessage={props.onSubmitMessage} onTextChange={pickers.handleTextChange} onSelectionChange={pickers.handleSelectionChange}

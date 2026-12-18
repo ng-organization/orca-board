@@ -73,13 +73,13 @@ it.each(CASES)("#430 验收标准 6（答失败的提示）：$label（$locale�
     });
   }, async ({ page, server }) => {
     const view = await openConversation(page, ALPHA);
-    const card = view.getByTestId(`question-card-${questionId}`);
-    await card.waitFor({ state: "visible" });
+    const dock = view.getByTestId(`approval-dock-${questionId}`);
+    await dock.waitFor({ state: "visible" });
     const answerPath = `/api/questions/${questionId}/answer`;
     await page.route((url) => decodeURIComponent(url.pathname) === answerPath, async (route) => {
       await failure.beforeAnswerArrives(route, server, questionId);
     });
-    await card.getByTestId(`question-allow-once-${questionId}`).click();
+    await dock.getByTestId(`question-allow-once-${questionId}`).click();
 
     await view.getByText(failure.texts[failure.locale]).waitFor({ state: "visible" });
     expect(await inboxWasEverShown(page), "集中答页从打开看板起一次都没出现过").toBe(false);

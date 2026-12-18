@@ -328,7 +328,7 @@ it("标准4：等你回答的问题卡片和引用预览同时在页面上，两
   quoteProse("a-r1", A1_FIRST);
   quoteProse("a-r1", A1_SECOND);
   await expectQuoteCount(2);
-  expect(screen.getByTestId("conversation-questions")).toBeTruthy();
+  expect(screen.getByTestId(`approval-dock-${QUESTION_ID}`)).toBeTruthy();
 
   // 引用预览能操作：删掉一段，问题卡片还在。
   await user.click(removeButtons()[0] ?? document.body);

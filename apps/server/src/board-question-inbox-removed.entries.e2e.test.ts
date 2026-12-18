@@ -89,8 +89,7 @@ async function openWaitingConversation(page: Page): Promise<Locator> {
   await waitingAgentEntry(page).click();
   if (wasInDrawer) await waitDrawerClosed(page);
   const view = page.getByTestId("conversation-view");
-  await view.locator('[data-testid^="question-card-"]').first().waitFor({ state: "visible", timeout: 8_000 });
-  await view.getByTestId("composer-lock-banner").waitFor({ state: "visible", timeout: 8_000 });
+  await view.getByTestId("approval-dock").waitFor({ state: "visible", timeout: 8_000 });
   return view;
 }
 
@@ -202,8 +201,8 @@ it.each([{ size: "宽屏 1280×800", viewport: WIDE }, { size: "手机 390×844"
       expect(await inboxPageWasShown(page), "在 AI 列表页点外壳入口按钮后，集中答页（question-inbox-view）出现过").toBe(false);
       await returnToAgentListIfNeeded(page);
       await openWaitingConversation(page);
-      await clickEveryButton(page.getByTestId("composer-lock-banner"));
-      expect(await inboxPageWasShown(page), "在等你的 AI 的对话里点锁定提示的按钮后，集中答页出现过").toBe(false);
+      await clickEveryButton(page.getByTestId("approval-dock"));
+      expect(await inboxPageWasShown(page), "在等你的 AI 的对话里点底部批准区的按钮后，集中答页出现过").toBe(false);
       await clickShellHeaderAndBottomEntries(page);
       expect(await inboxPageWasShown(page), "在对话页点外壳入口按钮后，集中答页出现过").toBe(false);
       expect(await page.getByTestId("question-inbox-view").count(), "页面上有集中答页").toBe(0);

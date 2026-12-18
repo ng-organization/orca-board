@@ -13,7 +13,7 @@ import {
 import { registerSeg5Question, waitSeg5QuestionOnce } from "./board-seg5-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 
-// #430 验收标准 1、2：在 AI 自己的对话页里就地答批准题、一次问 2 道的选择题。
+// #430 验收标准 1、2（按 #645 U8 同步：批准题改由底部批准区替换发话框就地答，选择题仍在对话流卡片就地答）。
 
 const APPROVAL = {
   source: "hook",
@@ -51,45 +51,45 @@ async function answerApprovalInConversation(
   page: Page,
   server: RunningServer,
   questionId: string,
-  click: (card: Locator) => Promise<void>,
+  click: (dock: Locator) => Promise<void>,
 ): Promise<{ readonly status: string; readonly answer?: unknown }> {
-  const card = page.getByTestId("conversation-view").getByTestId(`question-card-${questionId}`);
-  await card.waitFor({ state: "visible" });
+  const dock = page.getByTestId("conversation-view").getByTestId(`approval-dock-${questionId}`);
+  await dock.waitFor({ state: "visible" });
   const hookWait = waitSeg5QuestionOnce(server, issueHookToken(server, ALPHA), questionId);
-  await click(card);
+  await click(dock);
   const result = await hookWait;
-  await card.waitFor({ state: "detached" });
+  await dock.waitFor({ state: "detached" });
   return result;
 }
 
-it("#430 验收标准 1（批准题就地答·允许）：题在消息列表之后、发话框之前；点允许后发出 {kind:approval,decision:allow}，题消失，全程停在这个对话页", async () => {
+it("#430 验收标准 1（批准题就地答·允许，按 #645 U8 底部批准区同步）：底部批准区在消息列表之后并占输入框位置；点允许后发出 {kind:approval,decision:allow}，批准区收起恢复输入框，全程停在这个对话页", async () => {
   let questionId = "";
   await withQuestionsBoard("zh-CN", async (server) => {
     questionId = await registerSeg5Question(server, issueHookToken(server, ALPHA), APPROVAL);
   }, async ({ page, server }) => {
     const posts = recordAnswerPosts(page);
     const view = await openConversation(page, ALPHA);
-    const card = view.getByTestId(`question-card-${questionId}`);
-    await card.waitFor({ state: "visible" });
+    const dock = view.getByTestId(`approval-dock-${questionId}`);
+    await dock.waitFor({ state: "visible" });
+    expect(await page.getByTestId("composer-textarea").count(), "等批准时底部批准区占输入框位置").toBe(0);
 
     const lastReply = await readBox(view.getByText(ALPHA.lastReply ?? ""));
-    const cardBox = await readBox(card);
-    const composer = await readBox(page.getByTestId("message-composer"));
-    expect(cardBox.top, "题的上沿不高于最后一条消息的下沿（在消息列表之后）").toBeGreaterThanOrEqual(lastReply.bottom - 1);
-    expect(cardBox.bottom, "题的下沿不低于发话框的上沿（在发话框之前）").toBeLessThanOrEqual(composer.top + 1);
+    const dockBox = await readBox(dock);
+    expect(dockBox.top, "底部批准区的上沿不高于最后一条消息的下沿（在消息列表之后）").toBeGreaterThanOrEqual(lastReply.bottom - 1);
 
     const result = await answerApprovalInConversation(page, server, questionId, async (shown) => {
       await shown.getByTestId(`question-allow-once-${questionId}`).click();
     });
     expect(result.status, "后台收到了答案").toBe("answered");
-    expect(posts, "发到后台的请求：一次，内容跟集中答页点「允许这一次」发的一样").toEqual([
+    expect(posts, "发到后台的请求：一次，内容为 {kind:approval,decision:allow}").toEqual([
       { questionId, body: { answer: { kind: "approval", decision: "allow" } } },
     ]);
+    await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
     await expectStillOnConversation(page, ALPHA);
   });
 });
 
-it("#430 验收标准 1（批准题就地答·拒绝）：点拒绝后发出 {kind:approval,decision:deny}，题消失，全程停在这个对话页", async () => {
+it("#430 验收标准 1（批准题就地答·拒绝，按 #645 U8 底部批准区同步）：点拒绝后发出 {kind:approval,decision:deny}，批准区收起恢复输入框，全程停在这个对话页", async () => {
   let questionId = "";
   await withQuestionsBoard("zh-CN", async (server) => {
     questionId = await registerSeg5Question(server, issueHookToken(server, ALPHA), APPROVAL);
@@ -100,9 +100,10 @@ it("#430 验收标准 1（批准题就地答·拒绝）：点拒绝后发出 {ki
       await shown.getByTestId(`question-deny-${questionId}`).click();
     });
     expect(result.status, "后台收到了答案").toBe("answered");
-    expect(posts, "发到后台的请求：一次，内容跟集中答页点「拒绝」（不填理由）发的一样").toEqual([
+    expect(posts, "发到后台的请求：一次，内容为 {kind:approval,decision:deny}").toEqual([
       { questionId, body: { answer: { kind: "approval", decision: "deny" } } },
     ]);
+    await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
     await expectStillOnConversation(page, ALPHA);
   });
 });

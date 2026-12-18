@@ -103,11 +103,6 @@
   color: var(--color-status-waiting-fg);
 }
 
-.detail-notice--error {
-  background: var(--color-danger-bg);
-  color: var(--color-danger-fg);
-}
-
 /* Shared untrusted Markdown typography & horizontal-overflow guards (issues & AI replies) */
 @layer base {
   :where(.safe-markdown) {

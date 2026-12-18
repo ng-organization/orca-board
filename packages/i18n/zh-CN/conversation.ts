@@ -88,6 +88,7 @@ export const zhCnConversation = {
   "conversation.view_previous_session": "查看上一对话",
   "conversation.unreadable_notice": { other: "有 {count} 段看不懂，去终端看" },
   "conversation.composer_placeholder": "给 {name} 发话…",
+  "conversation.composer_after_deny_placeholder": "告诉它该怎么做…",
   "conversation.composer_aria": "输入要发给 {name} 的话",
   "conversation.composer_plus_aria": "加图片、选技能",
   "conversation.composer_choose_skill": "选技能",

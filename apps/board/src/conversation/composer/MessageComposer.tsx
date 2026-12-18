@@ -37,6 +37,7 @@ export interface MessageComposerProps {
   readonly agent: AgentSummary | null;
   readonly viewingPreviousSession: boolean;
   readonly isDisconnected?: boolean | undefined;
+  readonly postDenyPrompt?: boolean;
   readonly sessionSwitchBus?: EventTarget;
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
@@ -152,11 +153,13 @@ function ComposerAboveBar(props: {
 export function MessageComposer(props: MessageComposerProps): ReactElement {
   const { locale, agent } = props;
   const isDisconnected = props.isDisconnected === true;
-  const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession);
+  const postDenyPrompt = props.postDenyPrompt === true;
+  const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession, postDenyPrompt);
   const isInputBlocked = lockInfo !== null || isDisconnected;
   const agentName = agent !== null ? formatAgentDisplayName(locale, agent) : "";
   const ctrl = useComposerController({
-    apiBundle: props.apiBundle, ownerSendClient: props.ownerSendClient, agent, isLocked: isInputBlocked, quotes: props.quotes,
+    apiBundle: props.apiBundle, ownerSendClient: props.ownerSendClient, agent,
+    isLocked: isInputBlocked, postDenyUnlock: postDenyPrompt, quotes: props.quotes,
     onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });
@@ -186,7 +189,7 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
         />
         <ComposerInputBar
           locale={locale} apiBundle={props.apiBundle} agent={agent} agentName={agentName}
-          isLocked={isInputBlocked} isDisconnected={isDisconnected}
+          isLocked={isInputBlocked} isDisconnected={isDisconnected} postDenyPrompt={postDenyPrompt}
           quotes={props.quotes} ctrl={ctrl} stop={stop} onSubmitMessage={submitMessage}
           onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
         />

@@ -34,7 +34,7 @@ function fakeHcResults(projectDir: string): Record<string, unknown> {
   const terminals = [{
     address: `${LONG_MACHINE_NAME}/t1`, name: LONG_AGENT_NAME, cwd: projectDir, labels: {}, parent: null, argv: ["claude"],
     state: "live", title: "", turn: 1, reported: true, created_ms: askedMs - 600_000, status_ms: askedMs,
-    status: { state: "blocked", kind: "permission", app: "claude-code", msg: "Waiting approval" },
+    status: { state: "blocked", kind: "auth", app: "claude-code", msg: "Waiting login" },
     pid: 310, foreground: { pid: 310, name: "claude", argv: ["claude"], cwd: projectDir },
   }];
   return {

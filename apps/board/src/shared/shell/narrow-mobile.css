@@ -4,16 +4,6 @@
     padding: var(--space-lg);
   }
 
-  .question-allow-actions {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .question-deny-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
   /* Prevent iOS Safari auto-zoom on focus by keeping all typable controls and native selects >= 16px */
   :root:root input:not([type="button" i]):not([type="checkbox" i]):not([type="color" i]):not([type="file" i]):not([type="hidden" i]):not([type="image" i]):not([type="radio" i]):not([type="range" i]):not([type="reset" i]):not([type="submit" i]),
   :root:root textarea,
@@ -62,10 +52,6 @@
 
   .conversation-questions {
     padding: var(--space-sm) var(--space-md) var(--space-xs);
-  }
-
-  .conversation-question-feedback {
-    padding: var(--space-xs) var(--space-md) 0;
   }
 
   .message-composer,

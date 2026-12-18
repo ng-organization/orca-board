@@ -111,6 +111,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
     other: "{count} unreadable segments; view in terminal",
   },
   "conversation.composer_placeholder": "Message {name}…",
+  "conversation.composer_after_deny_placeholder": "Tell it what to do instead…",
   "conversation.composer_aria": "Message to send to {name}",
   "conversation.composer_plus_aria": "Add image or choose skill",
   "conversation.composer_choose_skill": "Choose skill",
