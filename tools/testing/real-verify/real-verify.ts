@@ -11,6 +11,7 @@ import {
   ensureSafeOwnedRuntimeDir,
   stopHerdrCoreSession,
 } from "./real-verify-hc.ts";
+import { buildBoardUnlessFresh } from "./real-verify-board-build.ts";
 import {
   VERIFY_CACHE_SUBDIR,
   planRealVerifyRun,
@@ -150,12 +151,18 @@ function spawnOrcaCli(
  * with Vite's cache there too, so `--clean` removes everything this run wrote.
  */
 async function buildBoardIntoInstance(plan: RealVerifyPlan): Promise<void> {
-  process.stderr.write(`[verify:real] building board front end into ${plan.boardDistDir}\n`);
-  await viteBuild({
-    root: BOARD_ROOT,
-    cacheDir: join(plan.instanceDir, ".vite-cache"),
-    logLevel: "silent",
-    build: { outDir: plan.boardDistDir, emptyOutDir: true },
+  await buildBoardUnlessFresh({
+    repoRoot: REPO_ROOT,
+    boardDistDir: plan.boardDistDir,
+    build: async () => {
+      process.stderr.write(`[verify:real] building board front end into ${plan.boardDistDir}\n`);
+      await viteBuild({
+        root: BOARD_ROOT,
+        cacheDir: join(plan.instanceDir, ".vite-cache"),
+        logLevel: "silent",
+        build: { outDir: plan.boardDistDir, emptyOutDir: true },
+      });
+    },
   });
 }
 

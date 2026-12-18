@@ -23,8 +23,6 @@ export interface BrowserOpenOutcome {
   readonly reason?: string;
 }
 
-const BROWSER_DISABLED_REASON = "browser_disabled";
-
 const TRUTHY_ENV_VALUES: ReadonlySet<string> = new Set(["1", "true"]);
 
 /** Whether `ORCA_NO_BROWSER` asks `orca open` to print the link without launching a desktop browser. */
@@ -192,9 +190,8 @@ export async function executeOpenCommand(
 
   const { targetBaseUrl, noticeFields } = resolveOpenTargetBase(options, rpcResult.data.boardUrl);
   const url = buildBoardOpenUrl(targetBaseUrl, rpcResult.data.code);
-  const browserOutcome: BrowserOpenOutcome = isBrowserDisabled(options.env)
-    ? { opened: false, reason: BROWSER_DISABLED_REASON }
-    : await options.openBrowser(url);
+  const browserDisabled = isBrowserDisabled(options.env);
+  const browserOutcome: BrowserOpenOutcome = browserDisabled ? { opened: false } : await options.openBrowser(url);
   return {
     ok: true,
     output: {
@@ -202,7 +199,7 @@ export async function executeOpenCommand(
       expiresAt: rpcResult.data.expiresAt,
       ttlSeconds: rpcResult.data.ttlSeconds,
       opened: browserOutcome.opened,
-      ...(!browserOutcome.opened && browserOutcome.reason !== BROWSER_DISABLED_REASON
+      ...(!browserOutcome.opened && !browserDisabled
         ? { warningKey: CLI_DETAIL_I18N_KEYS.BROWSER_OPEN_FAILED }
         : {}),
       ...noticeFields,
