@@ -1,6 +1,6 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import type { ApprovalDecisionRecord } from "../../questions/question-store.ts";
+import type { ApprovalDecisionRecord } from "./question-store.ts";
 
 export function ApprovalDecisionRecordRow(props: {
   readonly locale: Locale;

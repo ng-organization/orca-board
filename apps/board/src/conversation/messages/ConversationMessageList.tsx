@@ -18,7 +18,7 @@ import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import { selectQueuedTrayItems, type QueuedTrayItem } from "../session/conversation-queue-view.ts";
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
-import { ApprovalDecisionRecordRow } from "./ApprovalDecisionRecordRow.tsx";
+import { ApprovalDecisionRecordRow } from "../../questions/ApprovalDecisionRecordRow.tsx";
 import { ConversationBlockItem } from "./ConversationBlocks.tsx";
 import { QueuedOwnerMessageView } from "./ConversationMessageBubbles.tsx";
 import {
