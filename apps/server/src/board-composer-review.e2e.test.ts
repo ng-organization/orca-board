@@ -20,7 +20,7 @@ import {
 } from "./board-composer-review-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
-import { startServer } from "./index.ts";
+import { startServer, type RunningServer } from "./index.ts";
 
 const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const tempDirs: string[] = [];
@@ -28,6 +28,8 @@ const SWEEP_WIDTHS = [...Array(129).keys()].map((i) => 320 + i * 10);
 
 let sharedDistDir = "";
 let sharedBrowser: Browser | null = null;
+let sharedSweepRootDir = "";
+let sharedSweepServer: RunningServer | null = null;
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -141,23 +143,29 @@ async function verifySendingVisualState(page: Page): Promise<void> {
   await page.getByText("Sending visual check").waitFor({ state: "visible" });
 }
 
+async function ensureSharedSweepServer(): Promise<RunningServer> {
+  if (sharedSweepServer !== null) return sharedSweepServer;
+  const rootDir = mkdtempSync(join(tmpdir(), "orca-board-sweep-shared-"));
+  sharedSweepRootDir = rootDir;
+  sharedSweepServer = await bootWithBoardClock((now) => startServer({
+    boardDistDir: sharedDistDir, now,
+    configOptions: {
+      env: {
+        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeReviewSweepFakeHc(rootDir, join(rootDir, "repo")),
+        HC_SESSION: "isolated-sweep-shared", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
+      },
+    },
+    sessionLocator: createSweepSessionLocator(join(rootDir, "sess-sweep.jsonl")),
+  }));
+  return sharedSweepServer;
+}
+
 async function runAgentWidthSweep(
   locale: "zh-CN" | "en",
   agentAddress: "t_long" | "t_short",
 ): Promise<readonly SweepFailure[]> {
   if (sharedBrowser === null) throw new Error("browser not initialized");
-  const rootDir = makeTempDir(`orca-board-sweep-${locale}-${agentAddress}-`);
-  const convFile = join(rootDir, "sess-sweep.jsonl");
-  const server = await bootWithBoardClock((now) => startServer({
-    boardDistDir: sharedDistDir, now,
-    configOptions: {
-      env: {
-        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeReviewSweepFakeHc(rootDir, join(rootDir, "repo")),
-        HC_SESSION: `isolated-sweep-${locale}-${agentAddress}`, XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
-      },
-    },
-    sessionLocator: createSweepSessionLocator(convFile),
-  }));
+  const server = await ensureSharedSweepServer();
   const context = await sharedBrowser.newContext({ viewport: { width: 1440, height: 900 }, locale });
   const page = await context.newPage();
   try {
@@ -165,10 +173,10 @@ async function runAgentWidthSweep(
     await expandCollapsedProjects(page);
     await page.getByTestId("sidebar-project-list").getByTestId(`agent-open-m1:${agentAddress}`).click();
     await page.getByText("SWEEP_READY_LINE").waitFor({ state: "visible" });
+    await page.getByTestId("stop-agent-button").waitFor({ state: "visible" });
     return await collectStopSweepFailures(page, SWEEP_WIDTHS);
   } finally {
     await context.close();
-    await server.stop();
   }
 }
 
@@ -184,7 +192,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (sharedSweepServer !== null) { await sharedSweepServer.stop(); sharedSweepServer = null; }
   if (sharedBrowser !== null) await sharedBrowser.close();
+  if (sharedSweepRootDir !== "") rmSync(sharedSweepRootDir, { recursive: true, force: true });
   if (sharedDistDir !== "") rmSync(sharedDistDir, { recursive: true, force: true });
 });
 
