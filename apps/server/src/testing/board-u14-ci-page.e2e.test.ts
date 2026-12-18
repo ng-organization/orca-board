@@ -28,7 +28,7 @@ import {
 const BOARD_ROOT = resolve(import.meta.dirname, "../../../board");
 const SAFE_TOP_PX = 59;
 const SAFE_BOTTOM_PX = 34;
-const STARTED_AT = "2026-12-16T09:30:00.000Z";
+const recentStartedAt = (): string => new Date(Date.now() - 5 * 60_000).toISOString();
 const ZH_GROUPS = ["排队中", "运行中", "最近完成"] as const;
 const EN_GROUPS = ["Queued", "In progress", "Recently completed"] as const;
 const LONG_WORKFLOW =
@@ -56,17 +56,17 @@ function makeProject(params: {
   const donePassId = baseId + 3;
   const doneFailId = baseId + 4;
   const completed: CiProject["completed"] = [
-    { id: doneFailId, workflowName: `${workflowPrefix} Check`, branch: "fix/queue-order", event: "push", startedAt: STARTED_AT, htmlUrl: runUrl(repo, doneFailId), conclusion: "failure" },
-    { id: donePassId, workflowName: `${workflowPrefix} Release`, branch: "main", event: "push", startedAt: STARTED_AT, htmlUrl: runUrl(repo, donePassId), conclusion: "success" },
+    { id: doneFailId, workflowName: `${workflowPrefix} Check`, branch: "fix/queue-order", event: "push", startedAt: recentStartedAt(), htmlUrl: runUrl(repo, doneFailId), conclusion: "failure" },
+    { id: donePassId, workflowName: `${workflowPrefix} Release`, branch: "main", event: "push", startedAt: recentStartedAt(), htmlUrl: runUrl(repo, donePassId), conclusion: "success" },
     ...(extraCompleted !== undefined
-      ? [{ id: baseId + 9, workflowName: extraCompleted, branch: "main", event: "push", startedAt: STARTED_AT, htmlUrl: runUrl(repo, baseId + 9), conclusion: "cancelled" as const }]
+      ? [{ id: baseId + 9, workflowName: extraCompleted, branch: "main", event: "push", startedAt: recentStartedAt(), htmlUrl: runUrl(repo, baseId + 9), conclusion: "cancelled" as const }]
       : []),
   ];
   return {
     projectId, projectName: repo, owner: "example-org", repo, error,
-    queued: [{ id: queuedId, workflowName: `${workflowPrefix} Smoke`, branch: "feat/ci-u14", event: "push", startedAt: STARTED_AT, htmlUrl: runUrl(repo, queuedId), jobs: [], jobsError: null }],
+    queued: [{ id: queuedId, workflowName: `${workflowPrefix} Smoke`, branch: "feat/ci-u14", event: "push", startedAt: recentStartedAt(), htmlUrl: runUrl(repo, queuedId), jobs: [], jobsError: null }],
     inProgress: [{
-      id: activeId, workflowName: `${workflowPrefix} Unit`, branch: "feat/ci-running", event: "push", startedAt: STARTED_AT, htmlUrl: runUrl(repo, activeId),
+      id: activeId, workflowName: `${workflowPrefix} Unit`, branch: "feat/ci-running", event: "push", startedAt: recentStartedAt(), htmlUrl: runUrl(repo, activeId),
       jobs: [
         { id: activeId * 10 + 1, name: `${workflowPrefix} lint-and-test`, status: "in_progress", runnerKind: "self_hosted", runnerName: runners[0]?.name ?? null, htmlUrl: `${runUrl(repo, activeId)}/job/1` },
         { id: activeId * 10 + 2, name: `${workflowPrefix} bundle-check`, status: "in_progress", runnerKind: "github_hosted", runnerName: null, htmlUrl: `${runUrl(repo, activeId)}/job/2` },
@@ -99,9 +99,9 @@ function buildOverflowProjects(ids: U14ProjectIds): readonly CiProject[] {
   return [
     {
       projectId: ids.alpha, projectName: "alpha-remote", owner: "example-org", repo: "alpha-remote", error: null,
-      queued: [{ id: 3_001, workflowName: LONG_WORKFLOW, branch: LONG_BRANCH, event: "push", startedAt: STARTED_AT, htmlUrl: runUrl("alpha-remote", 3_001), jobs: [], jobsError: null }],
+      queued: [{ id: 3_001, workflowName: LONG_WORKFLOW, branch: LONG_BRANCH, event: "push", startedAt: recentStartedAt(), htmlUrl: runUrl("alpha-remote", 3_001), jobs: [], jobsError: null }],
       inProgress: [{
-        id: 3_002, workflowName: LONG_WORKFLOW, branch: LONG_BRANCH, event: "push", startedAt: STARTED_AT, htmlUrl: runUrl("alpha-remote", 3_002),
+        id: 3_002, workflowName: LONG_WORKFLOW, branch: LONG_BRANCH, event: "push", startedAt: recentStartedAt(), htmlUrl: runUrl("alpha-remote", 3_002),
         jobs: [
           { id: 30_021, name: "job-build-very-long-identifier-without-spaces-step-one", status: "in_progress", runnerKind: "self_hosted", runnerName: LONG_RUNNER, htmlUrl: `${runUrl("alpha-remote", 3_002)}/job/1` },
           { id: 30_022, name: "job-test-very-long-identifier-without-spaces-step-two", status: "in_progress", runnerKind: "github_hosted", runnerName: null, htmlUrl: `${runUrl("alpha-remote", 3_002)}/job/2` },
@@ -109,8 +109,8 @@ function buildOverflowProjects(ids: U14ProjectIds): readonly CiProject[] {
         jobsError: null,
       }],
       completed: [
-        { id: 3_003, workflowName: LONG_WORKFLOW, branch: LONG_BRANCH, event: "push", startedAt: STARTED_AT, htmlUrl: runUrl("alpha-remote", 3_003), conclusion: "failure" },
-        { id: 3_004, workflowName: LONG_WORKFLOW, branch: "main", event: "push", startedAt: STARTED_AT, htmlUrl: runUrl("alpha-remote", 3_004), conclusion: "success" },
+        { id: 3_003, workflowName: LONG_WORKFLOW, branch: LONG_BRANCH, event: "push", startedAt: recentStartedAt(), htmlUrl: runUrl("alpha-remote", 3_003), conclusion: "failure" },
+        { id: 3_004, workflowName: LONG_WORKFLOW, branch: "main", event: "push", startedAt: recentStartedAt(), htmlUrl: runUrl("alpha-remote", 3_004), conclusion: "success" },
       ],
       runners: {
         status: "available",

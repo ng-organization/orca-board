@@ -195,3 +195,17 @@ it("partitions queued runs strictly over 24h without started jobs into stuck whi
   expect(result.stuck.map((r) => r.id)).toEqual([1, 8]);
   expect(result.queued.map((r) => r.id)).toEqual([2, 3, 4, 5, 6, 7]);
 });
+
+it("keeps queued runs out of stuck when referenceNowMs is NaN or infinite", () => {
+  const staleStartedAt = new Date(NOW_MS - 48 * 60 * 60 * 1000).toISOString();
+  const runs = [
+    queuedRunStub(1, staleStartedAt, []),
+    queuedRunStub(2, staleStartedAt, ["queued", "waiting"]),
+  ];
+
+  for (const invalidNow of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const result = partitionQueuedCiRuns(runs, invalidNow);
+    expect(result.stuck).toEqual([]);
+    expect(result.queued.map((r) => r.id)).toEqual([1, 2]);
+  }
+});
