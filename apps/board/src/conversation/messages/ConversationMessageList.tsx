@@ -24,7 +24,7 @@ import { QueuedOwnerMessageView } from "./ConversationMessageBubbles.tsx";
 import {
   groupDecisionRecordsByAnchor,
   type AnchoredDecisionBuckets,
-} from "./decision-record-anchoring.ts";
+} from "../../questions/decision-record-anchoring.ts";
 import { ReplyQuoteButton } from "./ReplyQuoteButton.tsx";
 import { useConversationScroll } from "./use-conversation-scroll.ts";
 
