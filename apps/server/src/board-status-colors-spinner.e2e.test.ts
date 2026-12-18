@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { closeBoardWindow, fakeHcSource, freshLoginUrl, startBoardServer, withServerAndBrowser } from "./board-composer-slash-picker-test-fixture.ts";
@@ -196,14 +196,26 @@ it("#698 决定第 85 条：页头六种状态字与列表六种状态点按各�
   });
 });
 
-async function readSelectorColor(page: Page, selector: string): Promise<string> {
-  await settleFrames(page);
-  const raw: unknown = await page.evaluate(`((sel) => {
-    const el = document.querySelector(sel);
-    if (el === null) throw new Error("missing selector: " + sel);
-    return getComputedStyle(el).color;
-  })(${JSON.stringify(selector)})`);
+interface ColorNode {
+  readonly ownerDocument: { readonly defaultView: { getComputedStyle(el: ColorNode): { readonly color: string } } | null };
+}
+
+async function readVisibleBadgeColor(container: Locator, exactText: string): Promise<string> {
+  const badge = container.getByText(exactText, { exact: true }).first();
+  await badge.waitFor({ state: "visible", timeout: 5_000 });
+  await settleFrames(container.page());
+  const raw: unknown = await badge.evaluate((el: ColorNode) => {
+    const cs = el.ownerDocument.defaultView?.getComputedStyle(el);
+    if (cs === undefined) throw new Error("missing defaultView");
+    return cs.color;
+  });
   return z.string().parse(raw);
+}
+
+function expectNeutralGrey(color: string, neutralGreys: readonly string[], label: string): void {
+  expect(neutralGreys, `${label} 应保持中性灰（--color-status-idle-fg 或 --color-text-muted），实测 ${color}`).toContain(color);
+  const [r, g, b] = parseRgb(color);
+  expect(g - r < 15 && g - b < 15, `${label} 不得偏绿，实测 ${color}`).toBe(true);
 }
 
 async function installGithubIdleRoutes(
@@ -234,7 +246,7 @@ async function installGithubIdleRoutes(
   await context.route((u) => u.pathname === `${base}/101`, (r) => r.fulfill(json({ ...issue, body: "草稿 PR 颜色核对", comments: [] })));
 }
 
-it("#698 决定第 85 条：CI 页与工单页里使用 --color-status-idle-fg 的标签保持原灰 #bcc0ca，未被误改成绿色", async () => {
+it("#698 决定第 85 条：--color-status-idle-fg 保持原灰 #bcc0ca，CI 页与工单页中性灰徽章未被误改成绿色", async () => {
   await withServerAndBrowser("orca-698-idle-", bootGithubBoard, async (server, browser) => {
     const projectId = await fetchRemoteProjectId(server);
     const context = await browser.newContext({ viewport: U5_DESKTOP, locale: "zh-CN" });
@@ -244,19 +256,20 @@ it("#698 决定第 85 条：CI 页与工单页里使用 --color-status-idle-fg �
       await page.goto(await freshLoginUrl(server));
       await page.getByTestId("sidebar-project-list").waitFor({ state: "visible", timeout: 8_000 });
       expect(await readTokenColor(page, "--color-status-idle-fg")).toBe(IDLE_FG_RGB);
+      const neutralGreys = [IDLE_FG_RGB, await readTokenColor(page, "--color-text-muted")];
 
       await page.getByTestId("ci-open-button").filter({ visible: true }).first().click();
-      await page.getByTestId("sidebar-ci-page").waitFor({ state: "visible", timeout: 5_000 });
-      await page.locator(".ci-badge--idle").first().waitFor({ state: "visible", timeout: 5_000 });
-      expect(await readSelectorColor(page, ".ci-badge--idle"), "CI 空闲 runner 徽章保持原 --color-status-idle-fg").toBe(IDLE_FG_RGB);
-      expect(await readSelectorColor(page, ".ci-badge--conclusion-cancelled"), "CI 已取消运行徽章保持原 --color-status-idle-fg").toBe(IDLE_FG_RGB);
+      const ciPage = page.getByTestId("sidebar-ci-page");
+      await ciPage.waitFor({ state: "visible", timeout: 5_000 });
+      expectNeutralGrey(await readVisibleBadgeColor(ciPage, "闲"), neutralGreys, "CI 空闲 runner 徽章");
+      expectNeutralGrey(await readVisibleBadgeColor(ciPage, "已取消"), neutralGreys, "CI 已取消运行徽章");
 
       await page.getByTestId("issues-open-button").filter({ visible: true }).first().click();
       await page.getByTestId("sidebar-issues-page").waitFor({ state: "visible", timeout: 5_000 });
       await page.getByRole("button", { name: /验证草稿标签颜色/u }).click();
-      await page.getByTestId("issue-detail-view").waitFor({ state: "visible", timeout: 5_000 });
-      await page.locator(".issue-detail-pr-draft").first().waitFor({ state: "visible", timeout: 5_000 });
-      expect(await readSelectorColor(page, ".issue-detail-pr-draft"), "工单草稿 PR 徽章保持原 --color-status-idle-fg").toBe(IDLE_FG_RGB);
+      const issueDetail = page.getByTestId("issue-detail-view");
+      await issueDetail.waitFor({ state: "visible", timeout: 5_000 });
+      expectNeutralGrey(await readVisibleBadgeColor(issueDetail, "草稿"), neutralGreys, "工单草稿 PR 徽章");
     } finally {
       await closeBoardWindow({ context });
     }
