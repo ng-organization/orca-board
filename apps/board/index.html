@@ -6,7 +6,8 @@
     <meta name="color-scheme" content="dark" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- iOS 主屏幕独立窗口下 black-translucent 会触发状态栏下方滚动边缘模糊带压住页头第一行标题，保持不透明 black（#707） -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="orca-board" />
     <title>orca-board</title>
     <link rel="manifest" href="/manifest.webmanifest" />
