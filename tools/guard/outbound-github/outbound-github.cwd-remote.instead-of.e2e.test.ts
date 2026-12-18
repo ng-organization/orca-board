@@ -69,6 +69,33 @@ async function writeGhScripts(root: string, recordFile: string): Promise<{
   return { shimBin, realGhPath };
 }
 
+const REPO_SPECS: ReadonlyArray<readonly [string, string, ReadonlyArray<readonly [string, string]>]> = [
+  ["instead-of-other", BOUND_URL, [[`url.https://github.com/${OTHER}.insteadOf`, `https://github.com/${BOUND}`]]],
+  ["push-instead-of-other", BOUND_URL, [[`url.https://github.com/${OTHER}.pushInsteadOf`, `https://github.com/${BOUND}`]]],
+  ["instead-of-bound", OTHER_URL, [[`url.https://github.com/${BOUND}.insteadOf`, `https://github.com/${OTHER}`]]],
+  [
+    "base-instead-of-other",
+    BOUND_URL,
+    [
+      ["remote.origin.gh-resolved", "base"],
+      [`url.https://github.com/${OTHER}.insteadOf`, `https://github.com/${BOUND}`],
+    ],
+  ],
+  [
+    "partial-clone-fetch-other",
+    OTHER_URL,
+    [
+      ["remote.origin.pushurl", BOUND_URL],
+      ["remote.origin.partialclonefilter", "blob:none"],
+    ],
+  ],
+  [
+    "partial-clone-bound",
+    BOUND_URL,
+    [["remote.origin.partialclonefilter", "blob:none"]],
+  ],
+];
+
 beforeAll(async () => {
   const root = await mkdtemp(join(tmpdir(), "orca-gh-insteadof-"));
   const tools = await createIsolatedToolBin({
@@ -89,20 +116,7 @@ beforeAll(async () => {
     runRealGit(tools.realGitPath ?? "", cwd, args, gitEnv);
 
   const repos = new Map<string, string>();
-  const specs: ReadonlyArray<readonly [string, string, ReadonlyArray<readonly [string, string]>]> = [
-    ["instead-of-other", BOUND_URL, [[`url.https://github.com/${OTHER}.insteadOf`, `https://github.com/${BOUND}`]]],
-    ["push-instead-of-other", BOUND_URL, [[`url.https://github.com/${OTHER}.pushInsteadOf`, `https://github.com/${BOUND}`]]],
-    ["instead-of-bound", OTHER_URL, [[`url.https://github.com/${BOUND}.insteadOf`, `https://github.com/${OTHER}`]]],
-    [
-      "base-instead-of-other",
-      BOUND_URL,
-      [
-        ["remote.origin.gh-resolved", "base"],
-        [`url.https://github.com/${OTHER}.insteadOf`, `https://github.com/${BOUND}`],
-      ],
-    ],
-  ];
-  for (const [name, originUrl, configs] of specs) {
+  for (const [name, originUrl, configs] of REPO_SPECS) {
     const dir = join(root, "repos", name);
     await initRepoWithConfig(git, dir, originUrl, configs);
     repos.set(name, dir);
@@ -155,8 +169,13 @@ async function runGh(repoKey: string, args: readonly string[]) {
   return { code: res.code, stderr: res.stderr, calls };
 }
 
-for (const key of ["instead-of-other", "push-instead-of-other", "base-instead-of-other"] as const) {
-  it(`url.* 改写（${key}）把绑定远端改指向别的仓库时必须拦下`, async () => {
+for (const key of [
+  "instead-of-other",
+  "push-instead-of-other",
+  "base-instead-of-other",
+  "partial-clone-fetch-other",
+] as const) {
+  it(`url.* 改写或部分克隆（${key}）把绑定远端改指向别的仓库时必须拦下`, async () => {
     const out = await runGh(key, ["run", "rerun", "1"]);
     expect(out.code, out.stderr).toBe(1);
     expect(out.stderr).toContain("已拦下");
@@ -168,6 +187,12 @@ for (const key of ["instead-of-other", "push-instead-of-other", "base-instead-of
 
 it("url.*.insteadOf 把别的远端改写为绑定仓库时放行", async () => {
   const out = await runGh("instead-of-bound", ["run", "rerun", "1"]);
+  expect(out.code, out.stderr).toBe(0);
+  expect(out.calls).toEqual(["run rerun 1"]);
+});
+
+it("部分克隆（partialclonefilter=blob:none）且 fetch/push 均指向绑定仓库时放行", async () => {
+  const out = await runGh("partial-clone-bound", ["run", "rerun", "1"]);
   expect(out.code, out.stderr).toBe(0);
   expect(out.calls).toEqual(["run rerun 1"]);
 });

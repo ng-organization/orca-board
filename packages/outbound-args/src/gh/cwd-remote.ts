@@ -40,8 +40,13 @@ export type CwdRemoteCheckResult =
       readonly actual?: string;
     };
 
-const REMOTE_VERBOSE_LINE_RE = /^([^\t]+)\t(.*) \((fetch|push)\)$/u;
+const REMOTE_VERBOSE_LINE_RE = /^([^\t]+)\t(.*) \((fetch|push)\)(?: \[[^\]]+\])?$/u;
+const REMOTE_VERBOSE_EMPTY_URL_LINE_RE = /^([^\t]+)\t$/u;
 const GH_RESOLVED_KEY_RE = /^remote\.(.+)\.gh-resolved$/iu;
+
+export type ParseGitRemotesResult =
+  | { readonly ok: true; readonly remotes: readonly GitRemoteConfigEntry[] }
+  | { readonly ok: false; readonly detail: string };
 
 interface MutableRemoteEntry {
   readonly urls: string[];
@@ -63,16 +68,20 @@ function getOrCreateRemote(
 function recordVerboseRemoteLine(
   line: string,
   byName: Map<string, MutableRemoteEntry>,
-): void {
+): string | null {
+  if (REMOTE_VERBOSE_EMPTY_URL_LINE_RE.test(line)) return null;
   const match = REMOTE_VERBOSE_LINE_RE.exec(line);
-  if (match === null) return;
-  const name = match[1] ?? "";
+  const name = match?.[1] ?? "";
+  if (match === null || name.length === 0) {
+    return `unrecognized git remote -v line: ${line}`;
+  }
   const url = (match[2] ?? "").trim();
   const kind = match[3];
-  if (name.length === 0 || url.length === 0) return;
+  if (url.length === 0) return null;
   const entry = getOrCreateRemote(byName, name);
   if (kind === "fetch") entry.urls.push(url);
   else if (kind === "push") entry.pushUrls.push(url);
+  return null;
 }
 
 function recordGhResolvedRecord(
@@ -91,26 +100,33 @@ function recordGhResolvedRecord(
 
 /**
  * Merges `git remote -v` output (which applies `url.*.insteadOf` and
- * `url.*.pushInsteadOf` rewrites identically to real `gh`) with NUL-delimited
- * `git config --get-regexp --null '^remote\..*\.gh-resolved$'` output.
+ * `url.*.pushInsteadOf` rewrites and appends optional ` [<filter>]` tags for
+ * partial clones) with NUL-delimited `git config --get-regexp --null
+ * '^remote\..*\.gh-resolved$'` output. Fails closed on any unrecognized
+ * non-empty `git remote -v` line other than empty-URL entries.
  */
 export function parseGitRemoteVerboseAndGhResolved(
   remoteVerboseRaw: string,
   ghResolvedRaw: string,
-): readonly GitRemoteConfigEntry[] {
+): ParseGitRemotesResult {
   const byName = new Map<string, MutableRemoteEntry>();
   for (const rawLine of remoteVerboseRaw.split(/\r?\n/u)) {
-    if (rawLine.length > 0) recordVerboseRemoteLine(rawLine, byName);
+    if (rawLine.length === 0) continue;
+    const lineErr = recordVerboseRemoteLine(rawLine, byName);
+    if (lineErr !== null) return { ok: false, detail: lineErr };
   }
   for (const record of ghResolvedRaw.split("\0")) {
     if (record.length > 0) recordGhResolvedRecord(record, byName);
   }
-  return [...byName.entries()].map(([name, entry]) => ({
-    name,
-    urls: entry.urls,
-    pushUrls: entry.pushUrls,
-    ghResolved: entry.ghResolved,
-  }));
+  return {
+    ok: true,
+    remotes: [...byName.entries()].map(([name, entry]) => ({
+      name,
+      urls: entry.urls,
+      pushUrls: entry.pushUrls,
+      ghResolved: entry.ghResolved,
+    })),
+  };
 }
 
 function mismatchResult(
