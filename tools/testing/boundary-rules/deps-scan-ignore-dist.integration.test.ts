@@ -11,7 +11,7 @@ import {
 import extractDepcruiseOptions from "dependency-cruiser/config-utl/extract-depcruise-options";
 import { beforeAll, expect, it } from "vitest";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const DEPCRUISE_CONFIG = join(REPO_ROOT, ".dependency-cruiser.mjs");
 const BASE_TARGETS = ["apps", "packages", "tools"] as const;
 
