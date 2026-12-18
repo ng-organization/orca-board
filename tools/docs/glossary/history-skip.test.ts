@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { checkGlossary } from "./check-glossary.ts";
+import { checkGlossary, parseGlossaryCliArgs } from "./check-glossary.ts";
 import {
   computeAdrHistoricalSkipLines,
   computeDecisionsHistoricalSkipLines,
@@ -21,16 +21,11 @@ const PIN_GLOSSARY = [
   "",
 ].join("\n");
 
-it("docs/decisions.md：旧条目（含追加改写标注）跳过「别说」，新增条目与非条目说明照常检查且文件仍计入 checkedFileCount", async () => {
-  const baseFiles = {
-    "docs/decisions.md": [
-      "# 已定的事",
-      "",
-      "1. 2026-12-14：任何对话都能手动钉住，钉住的排在最上面。",
-      "",
-    ].join("\n"),
-  };
+const BASE_DECISIONS_ONE = {
+  "docs/decisions.md": "# 已定的事\n\n1. 2026-12-14：任何对话都能手动钉住，钉住的排在最上面。\n",
+};
 
+it("docs/decisions.md：旧条目（含追加改写标注）跳过「别说」，新增条目与非条目说明照常检查且文件仍计入 checkedFileCount", async () => {
   const validSource = createMemoryGlossarySource(
     {
       "GLOSSARY.md": PIN_GLOSSARY,
@@ -43,7 +38,7 @@ it("docs/decisions.md：旧条目（含追加改写标注）跳过「别说」�
       ].join("\n"),
     },
     "GLOSSARY.md",
-    baseFiles,
+    BASE_DECISIONS_ONE,
   );
   const validResult = await checkGlossary(validSource);
   expect(validResult.ok).toBe(true);
@@ -62,7 +57,7 @@ it("docs/decisions.md：旧条目（含追加改写标注）跳过「别说」�
       ].join("\n"),
     },
     "GLOSSARY.md",
-    baseFiles,
+    BASE_DECISIONS_ONE,
   );
   const badResult = await checkGlossary(badSource);
   expect(badResult.ok).toBe(false);
@@ -70,6 +65,67 @@ it("docs/decisions.md：旧条目（含追加改写标注）跳过「别说」�
   expect(badResult.violations.map((v) => `${v.file}:${String(v.line)}`)).toEqual([
     "docs/decisions.md:1",
     "docs/decisions.md:4",
+  ]);
+});
+
+it("docs/decisions.md：篡改旧条目正文或编号前导零写法均不被跳过、照常报错", async () => {
+  const tamperedBodyResult = await checkGlossary(
+    createMemoryGlossarySource(
+      {
+        "GLOSSARY.md": PIN_GLOSSARY,
+        "docs/decisions.md": "# 已定的事\n\n1. 2026-12-14：篡改旧条目正文并塞入钉住。\n",
+      },
+      "GLOSSARY.md",
+      BASE_DECISIONS_ONE,
+    ),
+  );
+  expect(tamperedBodyResult.ok).toBe(false);
+  expect(tamperedBodyResult.violations.map((v) => `${v.file}:${String(v.line)}`)).toEqual([
+    "docs/decisions.md:3",
+  ]);
+
+  const tamperedRawNumResult = await checkGlossary(
+    createMemoryGlossarySource(
+      {
+        "GLOSSARY.md": PIN_GLOSSARY,
+        "docs/decisions.md":
+          "# 已定的事\n\n01. 2026-12-14：任何对话都能手动钉住，钉住的排在最上面。\n",
+      },
+      "GLOSSARY.md",
+      BASE_DECISIONS_ONE,
+    ),
+  );
+  expect(tamperedRawNumResult.ok).toBe(false);
+  expect(tamperedRawNumResult.violations.map((v) => `${v.file}:${String(v.line)}`)).toEqual([
+    "docs/decisions.md:3",
+    "docs/decisions.md:3",
+  ]);
+});
+
+it("docs/decisions.md：前置伪造同编号旧条目行与后置重复同号行不被跳过，真旧条目正常识别跳过", async () => {
+  const prependedForgedResult = await checkGlossary(
+    createMemoryGlossarySource(
+      {
+        "GLOSSARY.md": PIN_GLOSSARY,
+        "docs/decisions.md": [
+          "# 已定的事",
+          "",
+          "1. 2026-12-18：前置伪造同编号行误用了钉住。",
+          "1. （「钉住」已被第 2 条改写）2026-12-14：任何对话都能手动钉住，钉住的排在最上面。",
+          "1. 2026-12-14：任何对话都能手动钉住，钉住的排在最上面。",
+          "2. 2026-12-18：看板界面里「~~钉住~~」一律改叫「置顶」。",
+          "",
+        ].join("\n"),
+      },
+      "GLOSSARY.md",
+      BASE_DECISIONS_ONE,
+    ),
+  );
+  expect(prependedForgedResult.ok).toBe(false);
+  expect(prependedForgedResult.violations.map((v) => `${v.file}:${String(v.line)}`)).toEqual([
+    "docs/decisions.md:3",
+    "docs/decisions.md:5",
+    "docs/decisions.md:5",
   ]);
 });
 
@@ -98,19 +154,17 @@ it("docs/adr/*.md：未改动历史行跳过「别说」（含围栏同步），
     "",
   ].join("\n");
 
-  const source = createMemoryGlossarySource(
-    {
-      "GLOSSARY.md": PIN_GLOSSARY,
-      "docs/adr/0001-history.md": headAdr,
-      "docs/adr/0002-new.md": "# ADR 0002\n\n新增 ADR 误用了钉住。\n",
-    },
-    "GLOSSARY.md",
-    {
-      "docs/adr/0001-history.md": baseAdr,
-    },
+  const result = await checkGlossary(
+    createMemoryGlossarySource(
+      {
+        "GLOSSARY.md": PIN_GLOSSARY,
+        "docs/adr/0001-history.md": headAdr,
+        "docs/adr/0002-new.md": "# ADR 0002\n\n新增 ADR 误用了钉住。\n",
+      },
+      "GLOSSARY.md",
+      { "docs/adr/0001-history.md": baseAdr },
+    ),
   );
-
-  const result = await checkGlossary(source);
   expect(result.ok).toBe(false);
   expect(result.checkedFileCount).toBe(3);
   expect(result.violations.map((v) => `${v.file}:${String(v.line)}`)).toEqual([
@@ -123,10 +177,19 @@ it("docs/adr/*.md：未改动历史行跳过「别说」（含围栏同步），
   ]);
 });
 
-it("基准缺失或读取失败时安全退回全量检查，且行号计算辅助函数精确处理 BOM 与重复编号", async () => {
-  expect([...computeDecisionsHistoricalSkipLines("\uFEFF1. 旧条目\n", "1. 旧条目\n1. 伪造同号行\n2. 新条目\n")]).toEqual([
-    1,
-  ]);
+it("基准缺失或读取失败时安全退回全量检查，且行号计算辅助函数精确处理 BOM、前置伪造与重复编号", async () => {
+  expect([
+    ...computeDecisionsHistoricalSkipLines(
+      "\uFEFF1. 旧条目\n",
+      "1. 旧条目\n1. 伪造同号行\n2. 新条目\n",
+    ),
+  ]).toEqual([1]);
+  expect([
+    ...computeDecisionsHistoricalSkipLines(
+      "1. 旧条目\n",
+      "1. 伪造同号行\n1. （已被第 2 条改写）旧条目\n1. 旧条目\n",
+    ),
+  ]).toEqual([2]);
   expect([...computeAdrHistoricalSkipLines("A\nB", "A\nB\nB")]).toEqual([1, 2]);
   expect([...computeAdrHistoricalSkipLines("A\nB\n", "A\nB\nB\n")]).toEqual([1, 2, 4]);
 
@@ -142,4 +205,14 @@ it("基准缺失或读取失败时安全退回全量检查，且行号计算辅�
   expect(fallbackResult.violations.map((v) => `${v.file}:${String(v.line)}`)).toEqual([
     "docs/decisions.md:3",
   ]);
+});
+
+it("parseGlossaryCliArgs 支持 --base / --base= / --，拒绝重复参数、缺值与未知参数", () => {
+  expect(parseGlossaryCliArgs([])).toEqual({});
+  expect(parseGlossaryCliArgs(["--"])).toEqual({});
+  expect(parseGlossaryCliArgs(["--base", "abc1234"])).toEqual({ base: "abc1234" });
+  expect(parseGlossaryCliArgs(["--", "--base=abc1234"])).toEqual({ base: "abc1234" });
+  expect(() => parseGlossaryCliArgs(["--base"])).toThrow(/缺少取值/u);
+  expect(() => parseGlossaryCliArgs(["--base", "a", "--base", "b"])).toThrow(/重复传入/u);
+  expect(() => parseGlossaryCliArgs(["--unknown"])).toThrow(/未识别参数/u);
 });
