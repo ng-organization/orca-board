@@ -158,7 +158,7 @@ async function waitForDialogClosed(page: Page): Promise<void> {
   ).toBe(0);
 }
 
-it("#641 验收 2（手机 390×844 满屏列表）：没钉住没打开对话时满屏显示列表，无全局顶栏与连接小标，列表顶有对话与等待数，列表底有设备与语言入口", async () => {
+it("#641 验收 2（手机 390×844 满屏列表）：没置顶没打开对话时满屏显示列表，无全局顶栏与连接小标，列表顶有对话与等待数，列表底有设备与语言入口", async () => {
   await withShellBoard(HOME_TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: MOBILE, locale: "zh-CN", waitForList: false });
     await waitForListVisible(page);

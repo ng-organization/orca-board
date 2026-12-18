@@ -92,7 +92,7 @@ it("renders plain terminal header with project subtitle, hides command/role nois
   await user.click(trigger);
 
   const items = await screen.findAllByRole("menuitem");
-  expect(items.map((el) => el.textContent)).toEqual(["钉住"]);
+  expect(items.map((el) => el.textContent)).toEqual(["置顶"]);
   await user.click(screen.getByTestId("plain-terminal-menu-pin"));
   expect(onTogglePin).toHaveBeenCalledWith("m1:t9", true);
 
@@ -147,7 +147,7 @@ it("shows exited state and disables pin menu item without firing onTogglePin whe
 
   await user.click(screen.getByTestId("plain-terminal-menu-trigger"));
   const pinItem = await screen.findByTestId("plain-terminal-menu-pin");
-  expect(pinItem.textContent).toBe("钉住");
+  expect(pinItem.textContent).toBe("置顶");
   expect(pinItem.getAttribute("aria-disabled")).toBe("true");
 
   await user.click(pinItem);

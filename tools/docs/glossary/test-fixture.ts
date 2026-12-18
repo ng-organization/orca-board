@@ -38,10 +38,14 @@ export const SAMPLE_GLOSSARY = [
 export function createMemoryGlossarySource(
   files: Readonly<Record<string, string | null>>,
   glossaryPath = "GLOSSARY.md",
+  baseFiles?: Readonly<Record<string, string | null>>,
 ): GlossaryCheckSource {
   return {
     glossaryPath,
     listRepoFiles: () => Promise.resolve(Object.keys(files)),
     readFileText: (filePath) => Promise.resolve(files[filePath] ?? null),
+    ...(baseFiles !== undefined
+      ? { readBaseFileText: (filePath: string) => Promise.resolve(baseFiles[filePath] ?? null) }
+      : {}),
   };
 }

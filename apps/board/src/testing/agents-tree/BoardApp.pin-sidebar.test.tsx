@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-// #564 -> #647（决定第 75、81、83 条）前端单元测试：
-// - 钉住/取消钉住发 POST /api/terminals/{terminalId}/pin 并响应推送；
-// - 钉住不另分一组（无 pinned-section，项目前无独立钉住行），含钉住项的项目整块排最上并自动展开，
-//   项目名与被钉住对话/普通终端名旁各带图钉，项目内按最早 pinnedAt（同时间按 id）置顶且保持团队树层次，
-//   被钉住的普通终端无需展开普通终端折叠行即可直接可见并点开；
-// - 打开看板默认点开最早钉住的对话或普通终端，手动切换后收到新钉住推送不再拉回；
-// - 钉住的终端全部移除后不留空行，项目头图钉随之消失。
+// #564 -> #647（决定第 75、81、83、93 条）前端单元测试：
+// - 置顶/取消置顶发 POST /api/terminals/{terminalId}/pin 并响应推送；
+// - 置顶不另分一组（无 pinned-section，项目前无独立置顶行），含置顶项的项目整块排最上并自动展开，
+//   项目名与被置顶对话/普通终端名旁各带图钉，项目内按最早 pinnedAt（同时间按 id）置顶且保持团队树层次，
+//   被置顶的普通终端无需展开普通终端折叠行即可直接可见并点开；
+// - 打开看板默认点开最早置顶的对话或普通终端，手动切换后收到新置顶推送不再拉回；
+// - 置顶的终端全部移除后不留空行，项目头图钉随之消失。
 import {
   Segment3BoardEventSchema,
   parseJson,
@@ -42,7 +42,7 @@ import {
 } from "./team-tree-test-fixture.ts";
 
 const SERVER_TIME = "2026-12-10T10:10:00.000Z";
-const PIN_BTN_RE = /取消钉住|钉住|unpin|\bpin\b/iu;
+const PIN_BTN_RE = /取消置顶|置顶|unpin|\bpin\b/iu;
 
 const PinBodySchema = z.object({ pinned: z.boolean() });
 
@@ -179,7 +179,7 @@ function readProjectPinLayout(projectId: string): {
   };
 }
 
-it("#564-1 钉住与取消钉住请求：左栏 AI 和普通终端点钉住按钮会发 POST /api/terminals/{terminalId}/pin", async () => {
+it("#564-1 置顶与取消置顶请求：左栏 AI 和普通终端点置顶按钮会发 POST /api/terminals/{terminalId}/pin", async () => {
   const plainSpec = spec("T", "m1:t30", { ai: false, name: "build-shell" });
   const specs = [spec("S", IDS.S, { name: "lead-ai" }), plainSpec];
   const { pinRequests } = setupPinBoard(specs);
@@ -203,7 +203,7 @@ it("#564-1 钉住与取消钉住请求：左栏 AI 和普通终端点钉住按�
   });
 });
 
-it("#564-2（决定第 75、81、83 条）钉住不另分一组、整块项目置顶自动展开、团队树层次保留且钉住普通终端直接可见可点开", async () => {
+it("#564-2（决定第 75、81、83、93 条）置顶不另分一组、整块项目排最上自动展开、团队树层次保留且置顶普通终端直接可见可点开", async () => {
   const unpinnedOtherProject = spec("U", "m1:t90", { projectId: PROJECT_P, name: "unpinned-alpha" });
   const pinnedPlain = spec("P", "m1:t30", { ai: false, name: "ops-shell", pinnedAt: "2026-12-10T10:02:00.000Z" });
   const unpinnedPlain = spec("P2", "m1:t31", { ai: false, name: "bg-shell" });
@@ -242,7 +242,7 @@ it("#564-2（决定第 75、81、83 条）钉住不另分一组、整块项目�
   expect(screen.getByTestId("terminal-screen-view").textContent).toContain("ops-shell");
 });
 
-it("#564-3 默认点开与返回/切走不被拉回：首次快照有钉住自动点开第一个，切走后后续更早钉住推送置顶到第一行但不再拉回", async () => {
+it("#564-3 默认点开与返回/切走不被拉回：首次快照有置顶自动点开第一个，切走后后续更早置顶推送排到第一行但不再拉回", async () => {
   const firstAi = spec("S", IDS.S, { name: "pinned-first", pinnedAt: "2026-12-10T10:01:00.000Z" });
   const otherAi = spec("Q", IDS.Q, { name: "manual-other" });
   const latePinnedAi = spec("L1", IDS.L1, { name: "late-pinned" });
@@ -283,7 +283,7 @@ it("#564-3 默认点开与返回/切走不被拉回：首次快照有钉住自�
   expect(screen.getByTestId("conversation-view").textContent).toContain("manual-other");
 });
 
-it("#564-4 终端移除与空态清理：收到 agent_removed 和 terminal_removed 后钉住项立刻去掉且不留空行，清空后项目头图钉消失", async () => {
+it("#564-4 终端移除与空态清理：收到 agent_removed 和 terminal_removed 后置顶项立刻去掉且不留空行，清空后项目头图钉消失", async () => {
   const aiSpec = spec("S", IDS.S, { name: "pinned-ai", pinnedAt: "2026-12-10T10:01:00.000Z" });
   const plainSpec = spec("P", "m1:t30", { ai: false, name: "pinned-shell", pinnedAt: "2026-12-10T10:02:00.000Z" });
   const extraAi = spec("Q", IDS.Q, { name: "stay-alive-ai" });

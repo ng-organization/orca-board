@@ -40,8 +40,8 @@ const PLAIN_SUBTITLE_RE: Readonly<Record<U5Locale, RegExp>> = {
   en: new RegExp(`^${U12_PROJECT}\\s*·\\s*Plain terminal\\s*·\\s*Read-only$`, "iu"),
 };
 
-const PIN_LABEL: Readonly<Record<U5Locale, string>> = { "zh-CN": "钉住", en: "Pin" };
-const UNPIN_LABEL: Readonly<Record<U5Locale, string>> = { "zh-CN": "取消钉住", en: "Unpin" };
+const PIN_LABEL: Readonly<Record<U5Locale, string>> = { "zh-CN": "置顶", en: "Pin" };
+const UNPIN_LABEL: Readonly<Record<U5Locale, string>> = { "zh-CN": "取消置顶", en: "Unpin" };
 
 function stageMenuTrigger(page: Page) {
   return page.locator('header button[aria-haspopup="menu"]').filter({ visible: true }).first();
@@ -137,7 +137,7 @@ it("#649 验收 3（普通终端页头、抽屉与手机适配）：390×844 左
   });
 });
 
-it("#649 验收 3（普通终端右上「⋯」菜单与钉住切换）：仅一项钉住/取消钉住、双语正确、真写/删标签、打开 scrollY 不变、Esc 与点外面均关闭并回焦点", async () => {
+it("#649 验收 3（普通终端右上「⋯」菜单与置顶切换）：仅一项置顶/取消置顶、双语正确、真写/删标签、打开 scrollY 不变、Esc 与点外面均关闭并回焦点", async () => {
   await withU12Board(async ({ core, openPage }) => {
     for (const locale of ["zh-CN", "en"] as const) {
       const page = await openPage({ viewport: U12_MOBILE, locale });
@@ -150,7 +150,7 @@ it("#649 验收 3（普通终端右上「⋯」菜单与钉住切换）：仅一
       expect.soft(ariaLabel.length, `${locale} 「⋯」按钮 aria-label 非空`).toBeGreaterThan(0);
 
       const initialItems = await openPlainMenuAndReadItems(page);
-      expect.soft(initialItems, `${locale} 普通终端「⋯」菜单只有一项「钉住」`).toEqual([PIN_LABEL[locale]]);
+      expect.soft(initialItems, `${locale} 普通终端「⋯」菜单只有一项「置顶」`).toEqual([PIN_LABEL[locale]]);
       expect.soft((await readViewportBounds(page)).scrollY, `${locale} 打开菜单时 scrollY 不变`).toBeLessThanOrEqual(1);
 
       await page.keyboard.press("Escape");
@@ -165,16 +165,16 @@ it("#649 验收 3（普通终端右上「⋯」菜单与钉住切换）：仅一
       await openPlainMenuAndReadItems(page);
       await page.locator('[role="menu"] [role="menuitem"]').first().click();
       await waitMenuClosed(page);
-      await expect.poll(() => core.labelsOf(U12_PLAIN_ADDR)[U5_PIN_LABEL_KEY] ?? "", { message: `${locale} 点钉住写入 orca.pinned`, timeout: 5_000 }).toMatch(/^\d+$/u);
+      await expect.poll(() => core.labelsOf(U12_PLAIN_ADDR)[U5_PIN_LABEL_KEY] ?? "", { message: `${locale} 点置顶写入 orca.pinned`, timeout: 5_000 }).toMatch(/^\d+$/u);
 
       const pinnedItems = await openPlainMenuAndReadItems(page);
-      expect.soft(pinnedItems, `${locale} 钉住后「⋯」菜单只有一项「取消钉住」`).toEqual([UNPIN_LABEL[locale]]);
+      expect.soft(pinnedItems, `${locale} 置顶后「⋯」菜单只有一项「取消置顶」`).toEqual([UNPIN_LABEL[locale]]);
       await page.locator('[role="menu"] [role="menuitem"]').first().click();
       await waitMenuClosed(page);
-      await expect.poll(() => core.labelsOf(U12_PLAIN_ADDR)[U5_PIN_LABEL_KEY] ?? "", { message: `${locale} 点取消钉住删除 orca.pinned`, timeout: 5_000 }).toBe("");
+      await expect.poll(() => core.labelsOf(U12_PLAIN_ADDR)[U5_PIN_LABEL_KEY] ?? "", { message: `${locale} 点取消置顶删除 orca.pinned`, timeout: 5_000 }).toBe("");
 
       const restoredItems = await openPlainMenuAndReadItems(page);
-      expect.soft(restoredItems, `${locale} 取消钉住后菜单恢复为「钉住」`).toEqual([PIN_LABEL[locale]]);
+      expect.soft(restoredItems, `${locale} 取消置顶后菜单恢复为「置顶」`).toEqual([PIN_LABEL[locale]]);
       await page.keyboard.press("Escape");
       await waitMenuClosed(page);
       await page.context().close();

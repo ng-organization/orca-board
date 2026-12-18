@@ -18,7 +18,7 @@ import {
 import { boxOf } from "./board-shell-test-fixture.ts";
 
 // #642 验收测试（「⋯」菜单、四项联动、改名弹层与 F2 就地改名保留）：
-// 键盘方向键/Enter/Esc 与焦点回归、点外面关、打开不穿透滚动、钉住/取消钉住双语切换、
+// 键盘方向键/Enter/Esc 与焦点回归、点外面关、打开不穿透滚动、置顶/取消置顶双语切换、
 // 终端画面与之前的对话联动、手机底部/电脑居中改名弹层（>=16px、留空恢复默认名）、左栏 F2 照留。
 
 const MENU_TERMINALS: readonly U5TerminalSpec[] = [
@@ -142,22 +142,22 @@ async function navigateMenuToPinAndPressEnter(page: Page): Promise<void> {
     await page.keyboard.press("ArrowDown");
     const active = await readActiveMenuItem(page);
     visited.push(active.text);
-    if (active.role === "menuitem" && /^钉住$/u.test(active.text)) {
+    if (active.role === "menuitem" && /^置顶$/u.test(active.text)) {
       await page.keyboard.press("Enter");
       return;
     }
   }
-  throw new Error(`ArrowDown did not reach「钉住」menuitem, visited: ${JSON.stringify(visited)}`);
+  throw new Error(`ArrowDown did not reach「置顶」menuitem, visited: ${JSON.stringify(visited)}`);
 }
 
-it("#642 验收（右上「⋯」菜单键盘与关闭行为）：方向键切焦点、Esc 关回焦点、点外面关、不穿透滚动、Enter 触发钉住", async () => {
+it("#642 验收（右上「⋯」菜单键盘与关闭行为）：方向键切焦点、Esc 关回焦点、点外面关、不穿透滚动、Enter 触发置顶", async () => {
   await withU5Board({ terminals: MENU_TERMINALS, withSession: true }, async ({ core, openPage }) => {
     const page = await openPage({ viewport: U5_MOBILE, locale: "zh-CN" });
     await openAgentConversation(page, "m1:t1");
     await page.getByText(U5_LAST_REPLY_MARK).waitFor({ state: "visible", timeout: 8_000 });
 
     const items = await openMenuAndReadItems(page);
-    expect.soft(items, "菜单含四项：终端画面、之前的对话、钉住、改名").toEqual(["终端画面", "之前的对话", "钉住", "改名"]);
+    expect.soft(items, "菜单含四项：终端画面、之前的对话、置顶、改名").toEqual(["终端画面", "之前的对话", "置顶", "改名"]);
     expect.soft(z.number().parse(await page.evaluate("window.scrollY")), "打开菜单时底下页面 scrollY 不变").toBeLessThanOrEqual(1);
 
     await page.keyboard.press("ArrowDown");
@@ -178,11 +178,11 @@ it("#642 验收（右上「⋯」菜单键盘与关闭行为）：方向键切�
 
     await navigateMenuToPinAndPressEnter(page);
     await waitForMenuClosed(page);
-    await expect.poll(() => core.labelsOf("t1")[U5_PIN_LABEL_KEY] ?? "", { message: "Enter 触发「钉住」写入 orca.pinned", timeout: 5_000 }).toMatch(/^\d+$/u);
+    await expect.poll(() => core.labelsOf("t1")[U5_PIN_LABEL_KEY] ?? "", { message: "Enter 触发「置顶」写入 orca.pinned", timeout: 5_000 }).toMatch(/^\d+$/u);
   });
 });
 
-it("#642 验收（菜单四项联动与双语切换）：钉住变取消钉住再恢复、英文 Pin/Unpin 与 aria-label 切换、之前的对话与终端画面正常进入", async () => {
+it("#642 验收（菜单四项联动与双语切换）：置顶变取消置顶再恢复、英文 Pin/Unpin 与 aria-label 切换、之前的对话与终端画面正常进入", async () => {
   await withU5Board({ terminals: MENU_TERMINALS, withSession: true }, async ({ core, openPage }) => {
     const zhPage = await openPage({ viewport: U5_DESKTOP, locale: "zh-CN" });
     await openAgentConversation(zhPage, "m1:t1");
@@ -191,17 +191,17 @@ it("#642 验收（菜单四项联动与双语切换）：钉住变取消钉住�
     expect.soft(zhAria.length, "中文「⋯」按钮 aria-label 非空").toBeGreaterThan(0);
 
     await openMenuAndReadItems(zhPage);
-    await zhPage.locator('[role="menu"] [role="menuitem"]').filter({ hasText: /^钉住$/u }).first().click();
+    await zhPage.locator('[role="menu"] [role="menuitem"]').filter({ hasText: /^置顶$/u }).first().click();
     await waitForMenuClosed(zhPage);
     await expect.poll(() => core.labelsOf("t1")[U5_PIN_LABEL_KEY] ?? "", { timeout: 5_000 }).toMatch(/^\d+$/u);
 
     const afterPinItems = await openMenuAndReadItems(zhPage);
-    expect.soft(afterPinItems, "钉住后菜单该项变为「取消钉住」").toContain("取消钉住");
-    await zhPage.locator('[role="menu"] [role="menuitem"]').filter({ hasText: /^取消钉住$/u }).first().click();
+    expect.soft(afterPinItems, "置顶后菜单该项变为「取消置顶」").toContain("取消置顶");
+    await zhPage.locator('[role="menu"] [role="menuitem"]').filter({ hasText: /^取消置顶$/u }).first().click();
     await waitForMenuClosed(zhPage);
     await expect.poll(() => core.labelsOf("t1")[U5_PIN_LABEL_KEY] ?? "", { timeout: 5_000 }).toBe("");
     const afterUnpinItems = await openMenuAndReadItems(zhPage);
-    expect.soft(afterUnpinItems, "取消钉住后菜单恢复「钉住」").toContain("钉住");
+    expect.soft(afterUnpinItems, "取消置顶后菜单恢复「置顶」").toContain("置顶");
 
     await zhPage.locator('[role="menu"] [role="menuitem"]').filter({ hasText: /^之前的对话$/u }).first().click();
     await waitForMenuClosed(zhPage);
@@ -228,7 +228,7 @@ it("#642 验收（菜单四项联动与双语切换）：钉住变取消钉住�
     await waitForMenuClosed(enPage);
     await expect.poll(() => core.labelsOf("t1")[U5_PIN_LABEL_KEY] ?? "", { timeout: 5_000 }).toMatch(/^\d+$/u);
     const enAfter = await openMenuAndReadItems(enPage);
-    expect.soft(enAfter.some((t) => /^Unpin$/iu.test(t)), `英文钉住后菜单变为 Unpin（实测 ${JSON.stringify(enAfter)}）`).toBe(true);
+    expect.soft(enAfter.some((t) => /^Unpin$/iu.test(t)), `英文置顶后菜单变为 Unpin（实测 ${JSON.stringify(enAfter)}）`).toBe(true);
     await enPage.context().close();
   });
 });

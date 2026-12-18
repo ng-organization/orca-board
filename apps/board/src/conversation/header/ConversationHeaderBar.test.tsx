@@ -180,7 +180,7 @@ it("triggers terminal, sessions, and pin/unpin actions from the overflow menu", 
   await user.click(trigger);
 
   const items = await screen.findAllByRole("menuitem");
-  expect(items.map((el) => el.textContent)).toEqual(["终端画面", "之前的对话", "钉住", "改名"]);
+  expect(items.map((el) => el.textContent)).toEqual(["终端画面", "之前的对话", "置顶", "改名"]);
   await user.click(screen.getByTestId("conversation-menu-pin"));
   expect(onTogglePin).toHaveBeenCalledWith("m1:t1", true);
   unmount();
@@ -259,7 +259,7 @@ it("renders fallback title, hides subtitle, and disables agent-only menu items w
 
   await user.click(screen.getByTestId("conversation-menu-trigger"));
   const items = await screen.findAllByRole("menuitem");
-  expect(items.map((el) => el.textContent)).toEqual(["终端画面", "之前的对话", "钉住", "改名"]);
+  expect(items.map((el) => el.textContent)).toEqual(["终端画面", "之前的对话", "置顶", "改名"]);
 
   const terminalItem = screen.getByTestId("conversation-menu-terminal");
   const pinItem = screen.getByTestId("conversation-menu-pin");
