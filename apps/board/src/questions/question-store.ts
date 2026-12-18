@@ -67,13 +67,16 @@ const EMPTY_SNAPSHOT: QuestionStoreSnapshot = {
   postDenyByAgent: EMPTY_POST_DENY_BY_AGENT,
 };
 
-function hasOtherPendingApproval(
+function hasOtherPendingDockQuestion(
   questions: readonly PendingQuestion[],
   agentId: string,
   excludedQuestionId: QuestionId,
 ): boolean {
   return questions.some(
-    (q) => q.agentId === agentId && q.kind === "approval" && q.id !== excludedQuestionId,
+    (q) =>
+      q.agentId === agentId &&
+      (q.kind === "approval" || q.kind === "ask_user") &&
+      q.id !== excludedQuestionId,
   );
 }
 
@@ -164,7 +167,7 @@ class QuestionStoreImpl
   replaceFromList(output: ListQuestionsOutput): void {
     let nextPostDeny = this.snapshot.postDenyByAgent;
     for (const [agentId, deniedQuestionId] of Object.entries(this.snapshot.postDenyByAgent)) {
-      if (hasOtherPendingApproval(output.questions, agentId, deniedQuestionId)) {
+      if (hasOtherPendingDockQuestion(output.questions, agentId, deniedQuestionId)) {
         nextPostDeny = omitKey(nextPostDeny, agentId);
       }
     }
@@ -243,7 +246,7 @@ class QuestionStoreImpl
   setPostDenyPrompt(agentId: AgentId, deniedQuestionId: QuestionId | null): void {
     if (
       deniedQuestionId !== null &&
-      !hasOtherPendingApproval(this.snapshot.questions, agentId, deniedQuestionId)
+      !hasOtherPendingDockQuestion(this.snapshot.questions, agentId, deniedQuestionId)
     ) {
       if (this.snapshot.postDenyByAgent[agentId] === deniedQuestionId) return;
       this.setSnapshot({

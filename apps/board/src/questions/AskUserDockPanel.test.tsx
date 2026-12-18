@@ -234,3 +234,53 @@ it("renders read-only options, terminal notice, and opens read-only terminal scr
   });
   expect(state.answerCalls).toEqual([]);
 });
+
+function makeMultiManualAskQuestions(): PendingQuestion[] {
+  return ListQuestionsOutputSchema.parse({
+    serverTime: "2026-12-10T10:10:00.000Z", totalCount: 1, groups: [],
+    questions: [{
+      id: "q:obs_t2_multi", questionNumber: 1, source: "observed", answerableOnBoard: false,
+      kind: "ask_user", agentId: "m1:t2", agentName: "手动助手", provider: "claude_code",
+      machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111", projectName: "orca-board",
+      isWorkerRole: false, askedAt: "2026-12-10T10:00:00.000Z", observedFallbackScreen: "Select strategy:\n> 1. Safe",
+      askUser: {
+        items: [
+          {
+            question: "默认策略选哪个？", multiSelect: false, allowFreeText: true,
+            options: [{ label: "保守策略", recommended: true, description: "先验证" }, { label: "激进策略" }],
+          },
+          {
+            question: "要通知哪些渠道？", multiSelect: true, allowFreeText: false,
+            options: [{ label: "飞书告警", recommended: true }, { label: "邮件日报" }],
+          },
+        ],
+      },
+    }],
+  }).questions.slice();
+}
+
+it("renders all questions and options read-only in a scrollable region for multi-item manual AI ask_user without next/submit buttons", async () => {
+  const user = userEvent.setup();
+  const state: FakeSeg5ServerState = { questions: makeMultiManualAskQuestions(), listCalls: 0, answerCalls: [] };
+  const { screenStream } = renderU9Board(state, "zh-CN");
+
+  await openProjectAndAgent(user, "m1:t2");
+  const manualDock = await screen.findByTestId("ask-user-dock-q:obs_t2_multi");
+  for (const text of ["第 1 题 / 共 2 题", "第 2 题 / 共 2 题", "可多选", "默认策略选哪个？", "保守策略", "先验证", "激进策略", "要通知哪些渠道？", "飞书告警", "邮件日报"]) {
+    expect(within(manualDock).getByText(text)).toBeTruthy();
+  }
+  expect(within(manualDock).getAllByText("推荐")).toHaveLength(2);
+  expect(within(manualDock).queryByRole("textbox")).toBeNull();
+  expect(within(manualDock).queryByRole("radio")).toBeNull();
+  expect(within(manualDock).queryByRole("checkbox")).toBeNull();
+  expect(within(manualDock).queryByRole("button", { name: /^(?:提交(?:回答)?|下一题|上一题)$/u })).toBeNull();
+  expect(within(manualDock).getByText(/请回终端答/u)).toBeTruthy();
+
+  await user.click(within(manualDock).getByTestId("ask-view-terminal-button"));
+  screenStream.push({ kind: "init", cols: 80, rows: 24 });
+  screenStream.push({ kind: "output", data: encodeUtf8Base64("MANUAL_MULTI_ASK\r\n") });
+  await waitFor(() => {
+    expect(screen.getByTestId("terminal-live-screen").textContent).toContain("MANUAL_MULTI_ASK");
+  });
+  expect(state.answerCalls).toEqual([]);
+});

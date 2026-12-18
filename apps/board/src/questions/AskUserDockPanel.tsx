@@ -31,28 +31,17 @@ function ensureOptionRowVisible(container: HTMLElement | null, target: HTMLEleme
   }
 }
 
-function OptionControlIndicator(props: { readonly multiSelect: boolean; readonly checked: boolean }): ReactElement {
-  if (!props.multiSelect) {
+interface OptionControlIndicatorProps { readonly multiSelect: boolean; readonly checked: boolean }
+function OptionControlIndicator({ multiSelect, checked }: OptionControlIndicatorProps): ReactElement {
+  if (!multiSelect) {
     return (
-      <span
-        aria-hidden="true"
-        className={mergeClassNames(
-          "mt-1 inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-solid",
-          props.checked ? "border-text-primary" : "border-border-strong",
-        )}
-      >
-        {props.checked ? <span className="size-2 rounded-full bg-text-primary" /> : null}
+      <span aria-hidden="true" className={mergeClassNames("mt-1 inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-solid", checked ? "border-text-primary" : "border-border-strong")}>
+        {checked ? <span className="size-2 rounded-full bg-text-primary" /> : null}
       </span>
     );
   }
   return (
-    <span
-      aria-hidden="true"
-      className={mergeClassNames(
-        "mt-1 inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-solid",
-        props.checked ? "border-text-primary bg-text-primary text-text-on-accent" : "border-border-strong bg-transparent text-transparent",
-      )}
-    >
+    <span aria-hidden="true" className={mergeClassNames("mt-1 inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-solid", checked ? "border-text-primary bg-text-primary text-text-on-accent" : "border-border-strong bg-transparent text-transparent")}>
       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
         <polyline points="20 6 9 17 4 12" />
       </svg>
@@ -60,8 +49,7 @@ function OptionControlIndicator(props: { readonly multiSelect: boolean; readonly
   );
 }
 
-function AskOptionBody(props: { readonly locale: Locale; readonly option: AskUserOption }): ReactElement {
-  const { locale, option } = props;
+function AskOptionBody({ locale, option }: { readonly locale: Locale; readonly option: AskUserOption }): ReactElement {
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -73,20 +61,13 @@ function AskOptionBody(props: { readonly locale: Locale; readonly option: AskUse
         ) : null}
       </span>
       {option.description !== undefined && option.description.length > 0 ? (
-        <span className="text-caption leading-tight wrap-anywhere text-text-muted">
-          {t(locale, "questions.raw_text", { text: option.description })}
-        </span>
+        <span className="text-caption leading-tight wrap-anywhere text-text-muted">{t(locale, "questions.raw_text", { text: option.description })}</span>
       ) : null}
     </span>
   );
 }
 
-function AskTopBar(props: {
-  readonly locale: Locale;
-  readonly stepIndex: number;
-  readonly totalSteps: number;
-  readonly multiSelect: boolean;
-}): ReactElement {
+function AskTopBar(props: { readonly locale: Locale; readonly stepIndex: number; readonly totalSteps: number; readonly multiSelect: boolean }): ReactElement {
   return (
     <div className="flex min-w-0 items-center justify-between gap-2">
       <span className="inline-flex min-w-0 items-center gap-2 text-caption leading-tight font-semibold text-text-muted">
@@ -101,31 +82,16 @@ function AskTopBar(props: {
 }
 
 function AskRegularOptionRow(props: {
-  readonly locale: Locale;
-  readonly questionId: QuestionId;
-  readonly stepIndex: number;
-  readonly optIndex: number;
-  readonly option: AskUserOption;
-  readonly multiSelect: boolean;
-  readonly selected: boolean;
-  readonly disabled: boolean;
-  readonly onToggle: () => void;
+  readonly locale: Locale; readonly questionId: QuestionId; readonly stepIndex: number; readonly optIndex: number;
+  readonly option: AskUserOption; readonly multiSelect: boolean; readonly selected: boolean; readonly disabled: boolean; readonly onToggle: () => void;
 }): ReactElement {
   const { locale, questionId, stepIndex, optIndex, option, multiSelect, selected, disabled } = props;
   return (
     <label
-      data-testid={`ask-option-${questionId}-${String(stepIndex)}-${String(optIndex)}`}
-      data-selected={selected ? "true" : "false"}
-      className={mergeClassNames(
-        "flex w-full min-w-0 items-start gap-2 rounded-xl border-0 px-3 py-1.5 text-agent leading-body",
-        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
-        selected ? "bg-bg-selected text-text-primary" : "bg-transparent text-text-secondary hover:bg-bg-subtle",
-      )}
+      data-testid={`ask-option-${questionId}-${String(stepIndex)}-${String(optIndex)}`} data-selected={selected ? "true" : "false"}
+      className={mergeClassNames("flex w-full min-w-0 items-start gap-2 rounded-xl border-0 px-3 py-1.5 text-agent leading-body", disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer", selected ? "bg-bg-selected text-text-primary" : "bg-transparent text-text-secondary hover:bg-bg-subtle")}
     >
-      <input
-        type={multiSelect ? "checkbox" : "radio"} name={`ask-option-group-${questionId}-${String(stepIndex)}`}
-        className="sr-only" checked={selected} disabled={disabled} onChange={props.onToggle}
-      />
+      <input type={multiSelect ? "checkbox" : "radio"} name={`ask-option-group-${questionId}-${String(stepIndex)}`} className="sr-only" checked={selected} disabled={disabled} onChange={props.onToggle} />
       <OptionControlIndicator multiSelect={multiSelect} checked={selected} />
       <AskOptionBody locale={locale} option={option} />
     </label>
@@ -133,25 +99,15 @@ function AskRegularOptionRow(props: {
 }
 
 function AskOtherOptionRow(props: {
-  readonly locale: Locale;
-  readonly freeTextId: string;
-  readonly multiSelect: boolean;
-  readonly value: string;
-  readonly disabled: boolean;
-  readonly onFocusInput: (target: HTMLInputElement) => void;
-  readonly onChange: (nextText: string) => void;
+  readonly locale: Locale; readonly freeTextId: string; readonly multiSelect: boolean; readonly value: string;
+  readonly disabled: boolean; readonly onFocusInput: (target: HTMLInputElement) => void; readonly onChange: (nextText: string) => void;
 }): ReactElement {
   const { locale, freeTextId, multiSelect, value, disabled } = props;
   const hasFreeText = value.trim().length > 0;
   return (
     <label
-      htmlFor={freeTextId}
-      data-selected={hasFreeText ? "true" : "false"}
-      className={mergeClassNames(
-        "flex w-full min-w-0 items-center gap-2 rounded-xl border-0 px-3 py-1.5 text-agent leading-body",
-        disabled ? "cursor-not-allowed opacity-50" : "cursor-text",
-        hasFreeText ? "bg-bg-selected text-text-primary" : "bg-transparent text-text-secondary hover:bg-bg-subtle",
-      )}
+      htmlFor={freeTextId} data-selected={hasFreeText ? "true" : "false"}
+      className={mergeClassNames("flex w-full min-w-0 items-center gap-2 rounded-xl border-0 px-3 py-1.5 text-agent leading-body", disabled ? "cursor-not-allowed opacity-50" : "cursor-text", hasFreeText ? "bg-bg-selected text-text-primary" : "bg-transparent text-text-secondary hover:bg-bg-subtle")}
     >
       <OptionControlIndicator multiSelect={multiSelect} checked={hasFreeText} />
       <span className="shrink-0 text-agent text-text-secondary">{t(locale, "questions.ask_other_label")}</span>
@@ -159,57 +115,53 @@ function AskOtherOptionRow(props: {
         id={freeTextId} type="text" data-testid={freeTextId} value={value} disabled={disabled}
         placeholder={t(locale, "questions.ask_other_placeholder")} aria-label={t(locale, "questions.ask_other_input_aria")}
         className="min-w-0 flex-1 border-0 border-b border-solid border-border-subtle bg-transparent px-0 py-0.5 font-sans text-body leading-tight text-text-primary outline-none placeholder:text-text-muted focus:border-border-strong disabled:cursor-not-allowed"
-        onFocus={(e) => { props.onFocusInput(e.currentTarget); }}
-        onChange={(e) => { props.onChange(e.currentTarget.value); }}
+        onFocus={(e) => { props.onFocusInput(e.currentTarget); }} onChange={(e) => { props.onChange(e.currentTarget.value); }}
       />
     </label>
   );
 }
 
+function AskQuestionHeader(props: { readonly locale: Locale; readonly stepIndex: number; readonly totalSteps: number; readonly item: AskUserQuestionItem }): ReactElement {
+  return (
+    <>
+      <AskTopBar locale={props.locale} stepIndex={props.stepIndex} totalSteps={props.totalSteps} multiSelect={props.item.multiSelect} />
+      <p className="m-0 min-w-0 text-agent leading-body font-semibold wrap-anywhere text-text-primary">{t(props.locale, "questions.raw_text", { text: props.item.question })}</p>
+    </>
+  );
+}
+
 function AskAnswerableOptionList(props: {
-  readonly locale: Locale;
-  readonly questionId: QuestionId;
-  readonly stepIndex: number;
-  readonly item: AskUserQuestionItem;
-  readonly draft: AskItemDraft;
-  readonly disabled: boolean;
-  readonly onToggleOption: (label: string) => void;
-  readonly onChangeFreeText: (nextText: string) => void;
+  readonly locale: Locale; readonly questionId: QuestionId; readonly stepIndex: number; readonly item: AskUserQuestionItem;
+  readonly draft: AskItemDraft; readonly disabled: boolean; readonly onToggleOption: (label: string) => void; readonly onChangeFreeText: (nextText: string) => void;
 }): ReactElement {
   const { locale, questionId, stepIndex, item, draft, disabled } = props;
   const listRef = useRef<HTMLDivElement | null>(null);
   return (
-    <div ref={listRef} className="flex max-h-(--size-code-pre-max-height) w-full min-w-0 flex-col gap-1 overflow-y-auto overscroll-y-contain">
+    <div key={stepIndex} ref={listRef} className="flex max-h-(--size-code-pre-max-height) w-full min-w-0 flex-col gap-1 overflow-y-auto overscroll-y-contain">
       {item.options.map((opt, optIndex) => (
         <AskRegularOptionRow
-          key={`${String(stepIndex)}-${opt.label}`} locale={locale} questionId={questionId}
+          key={`${String(stepIndex)}-${String(optIndex)}-${opt.label}`} locale={locale} questionId={questionId}
           stepIndex={stepIndex} optIndex={optIndex} option={opt} multiSelect={item.multiSelect}
-          selected={draft.selectedLabels.includes(opt.label)} disabled={disabled}
-          onToggle={() => { props.onToggleOption(opt.label); }}
+          selected={draft.selectedLabels.includes(opt.label)} disabled={disabled} onToggle={() => { props.onToggleOption(opt.label); }}
         />
       ))}
       {item.allowFreeText ? (
         <AskOtherOptionRow
           locale={locale} freeTextId={`ask-freetext-${questionId}-${String(stepIndex)}`}
           multiSelect={item.multiSelect} value={draft.freeText} disabled={disabled}
-          onFocusInput={(el) => { ensureOptionRowVisible(listRef.current, el); }}
-          onChange={props.onChangeFreeText}
+          onFocusInput={(el) => { ensureOptionRowVisible(listRef.current, el); }} onChange={props.onChangeFreeText}
         />
       ) : null}
     </div>
   );
 }
 
-function AskReadOnlyOptionList(props: {
-  readonly locale: Locale;
-  readonly stepIndex: number;
-  readonly item: AskUserQuestionItem;
-}): ReactElement | null {
+function AskReadOnlyOptionList(props: { readonly locale: Locale; readonly stepIndex: number; readonly item: AskUserQuestionItem; readonly scrollable: boolean }): ReactElement | null {
   if (props.item.options.length === 0) return null;
   return (
-    <ul className="m-0 flex max-h-(--size-code-pre-max-height) w-full min-w-0 list-none flex-col gap-1 overflow-y-auto overscroll-y-contain p-0">
-      {props.item.options.map((opt) => (
-        <li key={`${String(props.stepIndex)}-${opt.label}`} className="flex w-full min-w-0 items-start gap-2 rounded-xl px-3 py-1.5 text-agent leading-body text-text-secondary">
+    <ul className={mergeClassNames("m-0 flex w-full min-w-0 list-none flex-col gap-1 p-0", props.scrollable ? "max-h-(--size-code-pre-max-height) overflow-y-auto overscroll-y-contain" : undefined)}>
+      {props.item.options.map((opt, optIndex) => (
+        <li key={`${String(props.stepIndex)}-${String(optIndex)}-${opt.label}`} className="flex w-full min-w-0 items-start gap-2 rounded-xl px-3 py-1.5 text-agent leading-body text-text-secondary">
           <OptionControlIndicator multiSelect={props.item.multiSelect} checked={false} />
           <AskOptionBody locale={props.locale} option={opt} />
         </li>
@@ -218,38 +170,45 @@ function AskReadOnlyOptionList(props: {
   );
 }
 
+function AskReadOnlySection(props: { readonly locale: Locale; readonly items: readonly AskUserQuestionItem[] }): ReactElement | null {
+  const firstItem = props.items[0];
+  if (firstItem === undefined) return null;
+  if (props.items.length === 1) {
+    return (
+      <>
+        <AskQuestionHeader locale={props.locale} stepIndex={0} totalSteps={1} item={firstItem} />
+        <AskReadOnlyOptionList locale={props.locale} stepIndex={0} item={firstItem} scrollable />
+      </>
+    );
+  }
+  return (
+    <div className="flex max-h-(--size-code-pre-max-height) w-full min-w-0 flex-col gap-3 overflow-y-auto overscroll-y-contain">
+      {props.items.map((item, itemIndex) => (
+        <div key={`${String(itemIndex)}-${item.question}`} className="flex w-full min-w-0 flex-col gap-1.5">
+          <AskQuestionHeader locale={props.locale} stepIndex={itemIndex} totalSteps={props.items.length} item={item} />
+          <AskReadOnlyOptionList locale={props.locale} stepIndex={itemIndex} item={item} scrollable={false} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function AskNavigationFooter(props: {
-  readonly locale: Locale;
-  readonly questionId: QuestionId;
-  readonly stepIndex: number;
-  readonly isLastStep: boolean;
-  readonly isCurrentAnswered: boolean;
-  readonly unansweredCount: number;
-  readonly isSubmitting: boolean;
-  readonly onPrev: () => void;
-  readonly onNext: () => void;
-  readonly onSubmit: () => void;
+  readonly locale: Locale; readonly questionId: QuestionId; readonly stepIndex: number; readonly isLastStep: boolean;
+  readonly isCurrentAnswered: boolean; readonly unansweredCount: number; readonly isSubmitting: boolean;
+  readonly onPrev: () => void; readonly onNext: () => void; readonly onSubmit: () => void;
 }): ReactElement {
   const { locale, questionId, stepIndex, isLastStep, isSubmitting } = props;
   const primaryDisabled = isLastStep ? isSubmitting || props.unansweredCount > 0 : isSubmitting || !props.isCurrentAnswered;
-  const primaryLabel = isLastStep
-    ? isSubmitting ? t(locale, "questions.submitting") : t(locale, "questions.ask_submit_button")
-    : t(locale, "questions.ask_next_button");
+  const primaryLabel = isLastStep ? (isSubmitting ? t(locale, "questions.submitting") : t(locale, "questions.ask_submit_button")) : t(locale, "questions.ask_next_button");
   return (
     <div className="flex w-full min-w-0 items-center gap-2">
       {stepIndex > 0 ? (
-        <button
-          type="button" data-testid={`question-prev-ask-${questionId}`} disabled={isSubmitting} onClick={props.onPrev}
-          className="inline-flex min-h-10 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-transparent px-3 py-2 text-center font-sans text-caption leading-tight font-medium text-text-muted transition-colors hover:bg-bg-subtle hover:text-text-secondary disabled:cursor-not-allowed disabled:opacity-50"
-        >
+        <button type="button" data-testid={`question-prev-ask-${questionId}`} disabled={isSubmitting} onClick={props.onPrev} className="inline-flex min-h-10 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-transparent px-3 py-2 text-center font-sans text-caption leading-tight font-medium text-text-muted transition-colors hover:bg-bg-subtle hover:text-text-secondary disabled:cursor-not-allowed disabled:opacity-50">
           {t(locale, "questions.ask_prev_button")}
         </button>
       ) : null}
-      <button
-        type="button" data-testid={isLastStep ? `question-submit-ask-${questionId}` : `question-next-ask-${questionId}`}
-        disabled={primaryDisabled} onClick={isLastStep ? props.onSubmit : props.onNext}
-        className="inline-flex min-h-10 flex-1 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-text-primary px-3 py-2 text-center font-sans text-caption leading-tight font-semibold text-text-on-accent transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-      >
+      <button type="button" data-testid={isLastStep ? `question-submit-ask-${questionId}` : `question-next-ask-${questionId}`} disabled={primaryDisabled} onClick={isLastStep ? props.onSubmit : props.onNext} className="inline-flex min-h-10 flex-1 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-text-primary px-3 py-2 text-center font-sans text-caption leading-tight font-semibold text-text-on-accent transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
         {primaryLabel}
       </button>
     </div>
@@ -272,12 +231,9 @@ export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | n
       answerable={question.answerableOnBoard} ariaLabel={t(locale, "questions.ask_region_aria")}
       isSubmitting={isSubmitting} quotes={props.quotes} onRemoveQuote={props.onRemoveQuote} gapClassName="gap-2"
     >
-      <AskTopBar locale={locale} stepIndex={stepIndex} totalSteps={totalSteps} multiSelect={currentItem.multiSelect} />
-      <p className="m-0 min-w-0 text-agent leading-body font-semibold wrap-anywhere text-text-primary">
-        {t(locale, "questions.raw_text", { text: currentItem.question })}
-      </p>
       {question.answerableOnBoard ? (
         <>
+          <AskQuestionHeader locale={locale} stepIndex={stepIndex} totalSteps={totalSteps} item={currentItem} />
           <AskAnswerableOptionList
             locale={locale} questionId={question.id} stepIndex={stepIndex} item={currentItem}
             draft={currentDraft} disabled={isSubmitting}
@@ -294,7 +250,7 @@ export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | n
         </>
       ) : (
         <>
-          <AskReadOnlyOptionList locale={locale} stepIndex={stepIndex} item={currentItem} />
+          <AskReadOnlySection locale={locale} items={detail.items} />
           <DockFallbackScreenPre locale={locale} fallbackScreen={question.observedFallbackScreen ?? null} />
           <DockManualTerminalNotice locale={locale} questionId={question.id} buttonTestId="ask-view-terminal-button" onOpenTerminal={props.onOpenTerminal} />
         </>
