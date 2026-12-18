@@ -33,7 +33,7 @@ export const U19_SAFE_TOP_PX = 59;
 export const U19_SAFE_BOTTOM_PX = 34;
 export const U19_KEYBOARD_HEIGHT = 520;
 export const U19_AI_PARAGRAPH =
-  "On mobile without a pinned conversation, open the conversation list full screen directly so there is no extra tap; on desktop the left sidebar stays open while the right pane shows a centered prompt without duplicating the list.";
+  "On mobile without a pinned conversation, open the conversation list full screen directly so there is no extra tap; on desktop the left sidebar stays open while the right side shows a centered prompt without duplicating the list.";
 export const U19_AI_CODE_LINES: readonly string[] = [
   "export function trimQuote(raw: string): string {",
   '  const line = raw.split("\\n")[0]?.trim() ?? "";',
