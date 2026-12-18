@@ -9,10 +9,7 @@ import type { SafeJsxChildren } from "./agents/shell/ShellDrawer.tsx";
 import { SidebarBottomEntries, type BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { SidebarHeader } from "./agents/shell/SidebarHeader.tsx";
 import { renderMainStageSubpage } from "./agents/sidebar/MainStageSubpage.tsx";
-import {
-  toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState,
-  type MainSubpagesController, type WorkspaceSelection,
-} from "./agents/sidebar/use-sidebar-workspace.ts";
+import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
 import { projectDisplayName } from "./agents/tree/ProjectRowHeader.tsx";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
@@ -43,15 +40,9 @@ function findAgentInProjects(projects: readonly ProjectGroup[], agentId: AgentId
   return null;
 }
 
-function findTerminalEntryInProjects(
-  locale: Locale,
-  projects: readonly ProjectGroup[],
-  terminalId: TerminalId,
-): { readonly terminal: PlainTerminalSummary | null; readonly projectName: string | null } {
+function findTerminalEntryInProjects(locale: Locale, projects: readonly ProjectGroup[], terminalId: TerminalId) {
   for (const group of projects) {
-    for (const term of group.terminals ?? []) {
-      if (term.id === terminalId) return { terminal: term, projectName: projectDisplayName(locale, group) };
-    }
+    for (const term of group.terminals ?? []) if (term.id === terminalId) return { terminal: term, projectName: projectDisplayName(locale, group) };
   }
   return { terminal: null, projectName: null };
 }
@@ -60,13 +51,12 @@ export interface BoardMainViewProps {
   readonly locale: Locale; readonly apiBundle: BoardApiClientBundle; readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter; readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
-  readonly isAuthenticated: boolean;
-  readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
+  readonly isAuthenticated: boolean; readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
   readonly activeMainPage: BottomNavEntry | null;
   readonly onOpenMainPage: (page: BottomNavEntry) => void; readonly onCloseMainPage: () => void;
   readonly onToggleLocale: () => void; readonly isDisconnected: boolean;
   readonly versionMismatch: boolean; readonly isWideViewport: boolean;
-  readonly alertsNode?: ReactElement | null;
+  readonly alertsNode?: ReactElement | null | undefined;
   readonly snapshot: BoardStoreSnapshot; readonly referenceNowMs: number;
   readonly selection: BoardSelection | null; readonly isAutoSelection?: boolean;
   readonly onSelectAgent: (agent: AgentSummary) => void; readonly onSelectAgentId?: (agentId: AgentId) => void;
@@ -77,9 +67,7 @@ export interface BoardMainViewProps {
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
-interface BottomNavHandlers {
-  readonly onOpenDevices: () => void; readonly onOpenIssues: () => void; readonly onOpenCi: () => void;
-}
+interface BottomNavHandlers { readonly onOpenDevices: () => void; readonly onOpenIssues: () => void; readonly onOpenCi: () => void }
 
 interface BoardProjectListProps extends BoardMainViewProps {
   readonly isSidebar: boolean; readonly sections: readonly ProjectTreeSection[];
@@ -98,12 +86,11 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
       {props.sections.map((section) => (
         <ProjectSection
           key={section.project.id} locale={props.locale} section={section} isSidebar={props.isSidebar}
-          isProjectExpanded={props.expandedProjectIds.has(section.project.id)}
-          expandedToggleIds={props.expandedToggleIds} referenceNowMs={props.referenceNowMs}
-          selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
+          isProjectExpanded={props.expandedProjectIds.has(section.project.id)} expandedToggleIds={props.expandedToggleIds}
+          referenceNowMs={props.referenceNowMs} selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
           onToggleProject={props.onToggleProject} onTogglePlainGroup={props.onTogglePlainGroup}
-          onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
-          onSelectTerminal={props.onSelectTerminal} {...renameOpts} {...pinOpts}
+          onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent} onSelectTerminal={props.onSelectTerminal}
+          {...renameOpts} {...pinOpts}
         />
       ))}
     </div>
@@ -117,9 +104,9 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
       <ConversationView
         key={selection.agentId} locale={main.locale} apiBundle={main.apiBundle}
         ownerSendClient={main.ownerSendClient} conversationStreamAdapter={main.conversationStreamAdapter}
-        terminalScreenStreamAdapter={main.terminalScreenStreamAdapter}
-        questionsController={main.questionsController} quotesController={main.quotesController}
-        referenceNowMs={main.referenceNowMs} isDisconnected={main.isDisconnected}
+        terminalScreenStreamAdapter={main.terminalScreenStreamAdapter} questionsController={main.questionsController}
+        quotesController={main.quotesController} referenceNowMs={main.referenceNowMs}
+        isDisconnected={main.isDisconnected} alertsNode={main.alertsNode}
         {...(main.onTogglePin !== undefined ? { onTogglePin: main.onTogglePin } : {})}
         {...(main.onRenameAgent !== undefined ? { onRenameAgent: main.onRenameAgent } : {})}
         agentId={selection.agentId} agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
@@ -131,7 +118,7 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
   return (
     <PlainTerminalDetailView
       key={selection.terminalId} locale={main.locale} apiBundle={main.apiBundle}
-      terminalScreenStreamAdapter={main.terminalScreenStreamAdapter}
+      terminalScreenStreamAdapter={main.terminalScreenStreamAdapter} alertsNode={main.alertsNode}
       terminalId={selection.terminalId} terminal={terminalEntry.terminal} projectName={terminalEntry.projectName}
       {...(main.onTogglePin !== undefined ? { onTogglePin: main.onTogglePin } : {})}
       onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
@@ -140,15 +127,17 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
 }
 
 function NarrowListChrome(props: {
-  readonly main: BoardMainViewProps;
-  readonly navHandlers: BottomNavHandlers;
-  readonly hideHeader?: boolean;
-  readonly children: SafeJsxChildren;
+  readonly main: BoardMainViewProps; readonly navHandlers: BottomNavHandlers; readonly hideHeader?: boolean; readonly children: SafeJsxChildren;
 }): ReactElement {
   const { main, navHandlers } = props;
   return (
     <div className="board-narrow-home">
-      {props.hideHeader === true ? null : <SidebarHeader locale={main.locale} waitingAgentCount={main.snapshot.waitingAgentCount} isDisconnected={main.isDisconnected} />}
+      {props.hideHeader === true ? null : (
+        <div className="flex w-full min-w-0 shrink-0 flex-col">
+          <SidebarHeader locale={main.locale} waitingAgentCount={main.snapshot.waitingAgentCount} isDisconnected={main.isDisconnected} />
+          {main.alertsNode ?? null}
+        </div>
+      )}
       <div className="board-narrow-home-body">{props.children}</div>
       <SidebarBottomEntries
         locale={main.locale} activeEntry={main.activeMainPage}
@@ -171,19 +160,9 @@ function renderNonWorkspaceView(props: BoardMainViewProps, navHandlers: BottomNa
     return <NarrowListChrome main={props} navHandlers={navHandlers} hideHeader>{activeDevicesView}</NarrowListChrome>;
   }
   if (isLoading && activeDevicesView === null && props.activeMainPage === null) {
-    return (
-      <NarrowListChrome main={props} navHandlers={navHandlers}>
-        <StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />
-      </NarrowListChrome>
-    );
+    return <NarrowListChrome main={props} navHandlers={navHandlers}><StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet /></NarrowListChrome>;
   }
-  const isNarrowEmpty =
-    !props.isWideViewport &&
-    props.snapshot.projects.length === 0 &&
-    props.selection === null &&
-    activeDevicesView === null &&
-    props.activeMainPage === null;
-  if (isNarrowEmpty) {
+  if (!props.isWideViewport && props.snapshot.projects.length === 0 && props.selection === null && activeDevicesView === null && props.activeMainPage === null) {
     return <NarrowListChrome main={props} navHandlers={navHandlers}><BoardEmptyState locale={props.locale} /></NarrowListChrome>;
   }
   return null;
@@ -193,12 +172,20 @@ function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesContro
   if (props.devicesView !== undefined && props.devicesView !== null) return props.devicesView;
   const subpageNode = renderMainStageSubpage({
     activeMainPage: props.activeMainPage, locale: props.locale, projects: props.snapshot.projects,
-    apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs, subpages, issueDetailNode, onVersionMismatch: props.onVersionMismatch,
+    apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs, subpages, issueDetailNode,
+    alertsNode: props.alertsNode, onVersionMismatch: props.onVersionMismatch,
   });
   if (subpageNode !== null) return subpageNode;
   if (issueDetailNode !== null) return issueDetailNode;
   if (props.selection !== null) return <BoardDetailStage main={props} selection={props.selection} />;
-  return props.snapshot.projects.length === 0 ? <BoardEmptyState locale={props.locale} /> : <DesktopEmptySelection locale={props.locale} />;
+  return (
+    <>
+      {props.alertsNode !== undefined && props.alertsNode !== null ? (
+        <div className="mx-auto flex w-full max-w-(--size-desktop-content-max) min-w-0 shrink-0 flex-col">{props.alertsNode}</div>
+      ) : null}
+      {props.snapshot.projects.length === 0 ? <BoardEmptyState locale={props.locale} /> : <DesktopEmptySelection locale={props.locale} />}
+    </>
+  );
 }
 
 function renderListColumnBody(main: BoardMainViewProps, listProps: Omit<BoardProjectListProps, "isSidebar">, isSidebar: boolean): ReactElement | null {
@@ -247,9 +234,8 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
     onOpenDevices: () => { openPage("devices"); }, onOpenIssues: () => { openPage("issues"); }, onOpenCi: () => { openPage("ci"); },
   };
   const listProps = {
-    ...props, sections, expandedProjectIds, expandedToggleIds,
-    onToggleProject: toggleProject, onTogglePlainGroup: togglePlainGroup,
-    onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
+    ...props, sections, expandedProjectIds, expandedToggleIds, onToggleProject: toggleProject,
+    onTogglePlainGroup: togglePlainGroup, onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
   };
   return { subpages, navHandlers, listProps, handleOpenIssueAgent };
 }
@@ -258,8 +244,7 @@ function canOpenMobileDrawer(props: BoardMainViewProps, hasActiveIssue: boolean)
   if (props.isWideViewport || !props.isAuthenticated || hasActiveIssue) return false;
   if (props.activeMainPage === "devices" || (props.devicesView ?? null) !== null) return true;
   const hasMainSubpage = props.activeMainPage === "issues" || props.activeMainPage === "ci";
-  if (isSnapshotLoading(props)) return hasMainSubpage;
-  return props.selection !== null || hasMainSubpage;
+  return isSnapshotLoading(props) ? hasMainSubpage : props.selection !== null || hasMainSubpage;
 }
 
 function resolveCurrentVisibleAgentId(props: BoardMainViewProps): AgentId | null {
@@ -286,7 +271,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   if (nonWorkspace !== null) return nonWorkspace;
   const issueDetailNode = activeIssue !== null ? (
     <IssueDetailView
-      locale={props.locale} apiBundle={props.apiBundle} target={activeIssue} projects={props.snapshot.projects}
+      locale={props.locale} apiBundle={props.apiBundle} target={activeIssue} projects={props.snapshot.projects} alertsNode={props.alertsNode}
       onClose={subpages.closeIssueDetail} onOpenAgent={handleOpenIssueAgent} onUnauthorized={subpages.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
     />
   ) : null;
@@ -297,18 +282,13 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     <MobileDrawerContext value={canRenderDrawer ? drawerController : null}>
       <div className="board-workspace" data-testid="board-workspace">
         {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
-        <div className="board-detail-stage">
-          {props.isWideViewport ? (props.alertsNode ?? null) : null}
-          {renderStageBody(props, subpages, issueDetailNode)}
-        </div>
+        <div className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
       </div>
       {canRenderDrawer ? (
         <BoardListDrawer
           open={isDrawerOpen} onOpenChange={setIsDrawerOpen} locale={props.locale}
-          waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected}
-          activeEntry={props.activeMainPage}
-          onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi}
-          onToggleLocale={props.onToggleLocale}
+          waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected} activeEntry={props.activeMainPage}
+          onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onToggleLocale={props.onToggleLocale}
         >
           {renderListColumnBody(props, listProps, false)}
         </BoardListDrawer>

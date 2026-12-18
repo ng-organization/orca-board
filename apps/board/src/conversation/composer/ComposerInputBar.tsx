@@ -24,6 +24,7 @@ export interface ComposerInputBarProps {
   readonly agent: AgentSummary | null;
   readonly agentName: string;
   readonly isLocked: boolean;
+  readonly isDisconnected?: boolean | undefined;
   readonly quotes: readonly ComposerQuote[];
   readonly ctrl: ComposerController;
   readonly stop: StopAgentController;
@@ -60,17 +61,18 @@ function ActionButtonGlyph(props: { readonly kind: "stop" | "sending" | "send" }
 function ComposerRightActionButton(props: {
   readonly locale: Locale;
   readonly showStop: boolean;
+  readonly isLocked: boolean;
   readonly sending: boolean;
   readonly canSubmit: boolean;
   readonly stop: StopAgentController;
 }): ReactElement {
-  const { locale, showStop, sending, canSubmit, stop } = props;
+  const { locale, showStop, isLocked, sending, canSubmit, stop } = props;
   if (showStop) {
     const stopLabel = stop.submitting ? t(locale, "conversation.stop_stopping") : t(locale, "conversation.stop_button");
     return (
       <button
         type="button" data-testid="stop-agent-button" aria-label={stopLabel} title={stopLabel}
-        disabled={stop.submitting} onClick={stop.openConfirm}
+        disabled={stop.submitting || isLocked} onClick={stop.openConfirm}
         className="inline-flex size-(--size-composer-btn) shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-text-primary p-0 text-text-on-accent transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <span className="sr-only">{stopLabel}</span>
@@ -256,11 +258,13 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
       <SlashCommandPicker locale={locale} picker={pickers.slashPicker} />
       <FileMentionPicker locale={locale} picker={pickers.filePicker} />
       <div
+        aria-disabled={isLocked ? "true" : undefined}
         className={mergeClassNames(
           "composer-capsule gap-1 rounded-composer border p-1 transition-colors",
           isLocked
             ? "border-border-subtle bg-bg-subtle shadow-none"
             : "border-border-strong bg-bg-raised shadow-float focus-within:border-accent-border focus-within:ring-2 focus-within:ring-accent-ring",
+          props.isDisconnected === true && "opacity-60",
         )}
       >
         <ComposerPlusMenu
@@ -273,7 +277,10 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
           isComposingRef={isComposingRef} pendingCursorRef={pendingCursorRef}
           onSubmitMessage={props.onSubmitMessage} onTextChange={pickers.handleTextChange} onSelectionChange={pickers.handleSelectionChange}
         />
-        <ComposerRightActionButton locale={locale} showStop={shouldShowStopButton(props)} sending={ctrl.sending} canSubmit={ctrl.canSubmit} stop={stop} />
+        <ComposerRightActionButton
+          locale={locale} showStop={shouldShowStopButton(props)} isLocked={isLocked}
+          sending={ctrl.sending} canSubmit={ctrl.canSubmit} stop={stop}
+        />
       </div>
     </div>
   );

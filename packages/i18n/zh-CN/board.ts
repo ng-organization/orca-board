@@ -186,8 +186,7 @@ export const zhCnBoard = {
   "board.status_unreported": "未知",
   "board.unreported_hint": "启动时错过上报，重开这个 AI 即可恢复报状态",
   "board.error_banner_dismiss": "知道了",
-  "board.offline_notice":
-    "已离线（{duration}），请检查 Tailscale 是否已开启、后台所在电脑是否休眠。",
+  "board.offline_notice": "连接已断开，正在重连…",
   "board.duration_under_minute": "不到 1 分钟",
   "board.duration_minutes": { other: "{count} 分钟" },
   "board.duration_hours": { other: "{count} 小时" },

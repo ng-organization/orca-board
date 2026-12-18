@@ -7,11 +7,11 @@ import {
 import { ORPCError } from "@orpc/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { createBoardApiClient } from "../../shared/api/api-client.ts";
-import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
-import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
+import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
+import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import {
   QueueStream,
   createFakeSeg3Fetch,
@@ -182,61 +182,75 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
+function assertDisconnectedConversationState(
+  convView: HTMLElement,
+  textarea: HTMLTextAreaElement,
+  plusBtn: HTMLButtonElement,
+): void {
+  const notice = screen.getByTestId("offline-notice");
+  expect(notice.getAttribute("role")).toBe("status");
+  expect(notice.textContent).toBe("连接已断开，正在重连…");
+  expect(screen.getAllByTestId("offline-notice")).toHaveLength(1);
+  const headerPos = convView.querySelector("header")?.compareDocumentPosition(notice) ?? 0;
+  expect(Boolean(headerPos & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(document.querySelector(".board-shell--offline")).not.toBeNull();
+  expect(convView.textContent).toContain("All done!");
+  expect(screen.queryByTestId("error-banner")).toBeNull();
+  expect(screen.queryByTestId("composer-lock-banner")).toBeNull();
+  expect(textarea.disabled).toBe(true);
+  expect(textarea.value).toBe("draft before disconnect");
+  expect(plusBtn.disabled).toBe(true);
+  expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(true);
+  expect(textarea.closest(".composer-capsule")?.getAttribute("aria-disabled")).toBe("true");
+  expect(textarea.closest(".composer-capsule")?.classList.contains("opacity-60")).toBe(true);
+}
+
 afterEach(() => {
   cleanup();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
   vi.useRealTimers();
 });
 
-it("retains list & open conversation when offline, updates elapsed minutes on clock advance, and catches up on reconnect", async () => {
+it("renders slim offline banner below header, disables composer without lock banner, and restores on reconnect", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-07T10:10:00.000Z"));
   const { events } = setupOfflineHarness("zh-CN");
   await flushMicrotasks();
 
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByTestId("offline-notice")).toBeNull();
   const toggle = screen.getByTestId("project-row-repo:1111111111111111").querySelector('[aria-expanded="false"]');
   if (toggle instanceof HTMLElement) fireEvent.click(toggle);
   await flushMicrotasks();
   fireEvent.click(screen.getByTestId("agent-open-m1:t1"));
   await flushMicrotasks();
-  expect(screen.getByTestId("conversation-view").textContent).toContain("All done!");
-  expect(screen.getByTestId("composer-textarea")).toBeTruthy();
 
-  act(() => {
-    events.cut();
-  });
+  const convView = screen.getByTestId("conversation-view");
+  const textarea = screen.getByTestId<HTMLTextAreaElement>("composer-textarea");
+  const plusBtn = screen.getByTestId<HTMLButtonElement>("composer-plus-button");
+  fireEvent.change(textarea, { target: { value: "draft before disconnect" } });
+  expect(textarea.disabled).toBe(false);
+  expect(plusBtn.disabled).toBe(false);
+  expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(false);
+
+  act(() => { events.cut(); });
   await flushMicrotasks();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(7 * 60_000 + 2_000);
-  });
-
-  const noticeAt7 = screen.getByRole("status");
-  expect(noticeAt7.textContent).toContain("离线");
-  expect(noticeAt7.textContent).toContain("7");
-  expect(noticeAt7.textContent).toContain("Tailscale");
-  expect(document.querySelector(".board-shell--offline")).not.toBeNull();
-  expect(screen.getByTestId("conversation-view").textContent).toContain("All done!");
-  expect(screen.queryByTestId("error-banner")).toBeNull();
-
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(35 * 60_000);
-  });
-  expect(screen.getByRole("status").textContent).toContain("42");
+  await act(async () => { await vi.advanceTimersByTimeAsync(7 * 60_000 + 2_000); });
+  assertDisconnectedConversationState(convView, textarea, plusBtn);
 
   fireEvent.click(screen.getByTestId("locale-toggle"));
-  const enText = screen.getByRole("status").textContent;
-  expect(enText).toContain("Tailscale");
-  expect(enText).toContain("42");
+  const enText = screen.getByTestId("offline-notice").textContent;
+  expect(enText).toBe("Connection lost, reconnecting…");
   expect(HAN_RE.test(enText)).toBe(false);
 
-  act(() => {
-    events.restoreWith([makeNewAgentEvent(2, "west-ai-joined")]);
-  });
+  act(() => { events.restoreWith([makeNewAgentEvent(2, "west-ai-joined")]); });
   await flushMicrotasks();
 
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByTestId("offline-notice")).toBeNull();
   expect(document.querySelector(".board-shell--offline")).toBeNull();
+  expect(textarea.disabled).toBe(false);
+  expect(plusBtn.disabled).toBe(false);
+  expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(false);
+  expect(textarea.closest(".composer-capsule")?.classList.contains("opacity-60")).toBe(false);
   expect(screen.getByTestId("sidebar-project-list").textContent).toContain("west-ai-joined");
 });
 
@@ -247,14 +261,11 @@ it("clears board state and suppresses offline notice on 401 unauthorized", async
   await flushMicrotasks();
   expect(screen.getByTestId("sidebar-project-list")).toBeTruthy();
 
-  act(() => {
-    events.cut();
-  });
+  act(() => { events.cut(); });
   await flushMicrotasks();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(3 * 60_000 + 2_000);
-  });
-  expect(screen.getByRole("status").textContent).toContain("Tailscale");
+  await act(async () => { await vi.advanceTimersByTimeAsync(3 * 60_000 + 2_000); });
+  expect(screen.getByTestId("offline-notice").textContent).toBe("连接已断开，正在重连…");
+  expect(screen.getAllByTestId("offline-notice")).toHaveLength(1);
 
   act(() => {
     events.dropAndRejectUnauthorized();
@@ -264,10 +275,8 @@ it("clears board state and suppresses offline notice on 401 unauthorized", async
 
   expect(credentialStore.read()).toBeNull();
   expect(screen.getByTestId("auth-required")).toBeTruthy();
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByTestId("offline-notice")).toBeNull();
 
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-  });
-  expect(screen.queryByRole("status")).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+  expect(screen.queryByTestId("offline-notice")).toBeNull();
 });

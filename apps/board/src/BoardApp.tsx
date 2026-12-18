@@ -2,8 +2,8 @@ import type { AgentSummary, DeviceName, ExchangePairingInput, PlainTerminalSumma
 import { t, type Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import { BoardAlerts } from "./agents/shell/BoardAlerts.tsx";
 import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
-import { BoardAlerts } from "./agents/sidebar/BoardHeader.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
 import { DevicesView } from "./pairing/devices/DevicesView.tsx";
@@ -14,7 +14,6 @@ import { detectInitialLocale, persistLocale, readStoredLocale, toggleLocale } fr
 import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./pairing/shell/visual-viewport.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
-import { formatOfflineDuration } from "./shared/store/duration.ts";
 import { useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useServerDefaultLocaleEffect } from "./use-board-effects.ts";
 import { initBoardSession, useMarkReadAction, usePinTerminalAction, useQuoteDrafts, useRenameAgentAction, useSessionAuthHandlers, type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt } from "./use-board-session.ts";
 
@@ -219,11 +218,11 @@ function buildPairingView(props: BoardRuntimeProps, state: ReturnType<typeof use
   );
 }
 
-function buildDevicesView(props: BoardRuntimeProps, state: ReturnType<typeof useBoardRuntimeState>): ReactElement | null {
+function buildDevicesView(props: BoardRuntimeProps, state: ReturnType<typeof useBoardRuntimeState>, alertsNode: ReactElement): ReactElement | null {
   if (state.activeMainPage !== "devices" || state.token === null) return null;
   return (
     <DevicesView
-      locale={props.locale} apiBundle={props.session.apiBundle} now={props.now} nowMs={state.nowMs}
+      locale={props.locale} apiBundle={props.session.apiBundle} now={props.now} nowMs={state.nowMs} alertsNode={alertsNode}
       onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
     />
   );
@@ -244,33 +243,28 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     hasSelection: state.selection !== null, isDevicesOpen: state.activeMainPage === "devices", hasMainSubpageOpen,
   });
   const { shellRef, isKeyboardOpen } = useDetailShellViewport(hasDetailOpen);
-  const isDesktopWorkspace = isWideViewport && isAuthenticated && isWorkspaceReady;
-  const offlineDuration = state.disconnectedSinceMs !== null ? formatOfflineDuration(props.locale, state.disconnectedSinceMs, state.nowMs) : null;
-  const rawActiveError = state.bannerError ?? (offlineDuration !== null ? null : state.snapshot.errorCode);
+  const showOfflineNotice = state.disconnectedSinceMs !== null;
+  const rawActiveError = state.bannerError ?? (showOfflineNotice ? null : state.snapshot.errorCode);
   const alertsNode = (
     <BoardAlerts
-      locale={props.locale} versionMismatch={state.versionMismatch} offlineDuration={offlineDuration}
+      locale={props.locale} versionMismatch={state.versionMismatch} isOffline={showOfflineNotice}
       activeError={isAuthenticated ? rawActiveError : null} rateLimitRetrySeconds={state.rateLimitRetrySeconds}
       onDismissError={() => { state.setErrorState(null, null); props.session.boardStore.setError(null); }}
     />
   );
   return (
     <div ref={shellRef} className={formatBoardShellClassName({ detailOpen: hasDetailOpen, keyboardOpen: isKeyboardOpen, offline: state.isDisconnected })}>
-      {!isDesktopWorkspace ? alertsNode : null}
       <main className="board-main">
+        {!isAuthenticated ? alertsNode : null}
         <BoardMainView
           locale={props.locale} apiBundle={props.session.apiBundle} ownerSendClient={props.session.ownerSendClient}
-          conversationStreamAdapter={props.session.conversationStreamAdapter}
-          terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
-          questionsController={state.questionsController} quotesController={state.quotesController}
-          isAuthenticated={isAuthenticated}
+          conversationStreamAdapter={props.session.conversationStreamAdapter} terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
+          questionsController={state.questionsController} quotesController={state.quotesController} isAuthenticated={isAuthenticated}
           pairingView={buildPairingView(props, state, !isAuthenticated && !state.versionMismatch ? rawActiveError : null)}
-          devicesView={buildDevicesView(props, state)} activeMainPage={state.activeMainPage}
-          onOpenMainPage={nav.openMainPage} onCloseMainPage={nav.closeMainPage}
-          onToggleLocale={props.onToggleLocale} isDisconnected={state.isDisconnected}
-          versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
-          alertsNode={isDesktopWorkspace ? alertsNode : null}
-          snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
+          devicesView={buildDevicesView(props, state, alertsNode)} activeMainPage={state.activeMainPage}
+          onOpenMainPage={nav.openMainPage} onCloseMainPage={nav.closeMainPage} onToggleLocale={props.onToggleLocale}
+          isDisconnected={state.isDisconnected} versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
+          alertsNode={isAuthenticated ? alertsNode : null} snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           selection={state.selection} isAutoSelection={state.isAutoSelection}
           onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById} onMarkReadAgent={state.markRead}
           onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)} onTogglePin={state.pinTerminal}
@@ -289,16 +283,14 @@ export function BoardApp(props: BoardAppProps): ReactElement {
   useEffect(() => { if (typeof document !== "undefined") document.documentElement.lang = locale; }, [locale]);
   const isManualLocale = useCallback((): boolean => manualLocaleRef.current || readStoredLocale() !== null, []);
   const handleToggleLocale = useCallback((): void => {
-    manualLocaleRef.current = true;
-    setLocale((prev) => { const next = toggleLocale(prev); persistLocale(next); return next; });
+    manualLocaleRef.current = true; setLocale((prev) => { const next = toggleLocale(prev); persistLocale(next); return next; });
   }, []);
   return (
     <QueryClientProvider client={session.queryClient}>
       <BoardRuntime
-        locale={locale} onToggleLocale={handleToggleLocale}
-        allowServerDefaultLocale={props.initialLocale === undefined}
-        isManualLocale={isManualLocale} onApplyServerDefaultLocale={setLocale}
-        session={session} now={props.now ?? Date.now} tickIntervalMs={props.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS}
+        locale={locale} onToggleLocale={handleToggleLocale} allowServerDefaultLocale={props.initialLocale === undefined}
+        isManualLocale={isManualLocale} onApplyServerDefaultLocale={setLocale} session={session}
+        now={props.now ?? Date.now} tickIntervalMs={props.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS}
         pairingSuccessDelayMs={props.pairingSuccessDelayMs} onReload={props.onReload ?? defaultReloadPage}
       />
     </QueryClientProvider>

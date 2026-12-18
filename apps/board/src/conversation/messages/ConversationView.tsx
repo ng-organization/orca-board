@@ -38,7 +38,8 @@ export interface ConversationViewProps {
   readonly referenceNowMs: number;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
-  readonly isDisconnected?: boolean;
+  readonly isDisconnected?: boolean | undefined;
+  readonly alertsNode?: ReactElement | null | undefined;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onBack: () => void;
@@ -223,8 +224,9 @@ function ConversationComposerDock(props: {
   return (
     <MessageComposer
       locale={viewProps.locale} apiBundle={viewProps.apiBundle} ownerSendClient={viewProps.ownerSendClient}
-      agent={viewProps.agent} viewingPreviousSession={viewingPrevious} sessionSwitchBus={props.sessionSwitchBus}
-      quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote} onQuotesSent={quotes.onQuotesSent}
+      agent={viewProps.agent} viewingPreviousSession={viewingPrevious} isDisconnected={viewProps.isDisconnected === true}
+      sessionSwitchBus={props.sessionSwitchBus} quotes={quotes.quotes}
+      onRemoveQuote={quotes.onRemoveQuote} onQuotesSent={quotes.onQuotesSent}
       onBackToCurrentSession={props.onBackToCurrent} onOpenTerminalFallback={props.onOpenTerminal}
       onMessageSent={(output, sentText) => { conv.recordSentMessage(output, sentText); props.onBumpScroll(); }}
       onUnauthorized={viewProps.onUnauthorized} onVersionMismatch={viewProps.onVersionMismatch}
@@ -274,6 +276,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
         {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
         {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
       />
+      {props.alertsNode ?? null}
       <ConversationPanels
         viewProps={props} conv={conv} selectSession={selectSession}
         showManualTerminal={showManualTerminal} showSessionsList={showSessionsList}
