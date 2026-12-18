@@ -102,6 +102,7 @@ export const zhCnBoard = {
   "board.ci_group_queued": "排队中",
   "board.ci_group_in_progress": "运行中",
   "board.ci_group_completed": "最近完成",
+  "board.ci_group_stuck": "卡住",
   "board.ci_workflow_unnamed": "未命名工作流",
   "board.ci_started_ago": "{duration}前",
   "board.ci_started_just_now": "刚刚",
