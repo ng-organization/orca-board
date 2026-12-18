@@ -45,16 +45,21 @@ function isHanCodePoint(cp: number): boolean {
   return cp >= 0x4e00 && cp <= 0x9fff;
 }
 
-function isSafeTextCodePoint(cp: number): boolean {
-  if (cp === 0x09 || cp === 0x0a || cp === 0x0d) return true;
-  if (cp >= 0x20 && cp <= 0x7e) return true;
-  if (isHanCodePoint(cp)) return true;
+function isSafeSymbolOrScriptCodePoint(cp: number): boolean {
   if (cp >= 0x2000 && cp <= 0x2bff) return true;
   if (cp >= 0x3000 && cp <= 0x30ff) return true;
   if (cp >= 0xff01 && cp <= 0xff60) return true;
   if (cp >= 0xffe0 && cp <= 0xffee) return true;
-  if (cp >= 0x00a0 && cp <= 0x024f) return true;
+  if (cp >= 0xfe00 && cp <= 0xfe0f) return true;
   return cp === 0xfeff;
+}
+
+function isSafeTextCodePoint(cp: number): boolean {
+  if (cp === 0x09 || cp === 0x0a || cp === 0x0d) return true;
+  if (cp >= 0x20 && cp <= 0x7e) return true;
+  if (isHanCodePoint(cp)) return true;
+  if (cp >= 0x00a0 && cp <= 0x024f) return true;
+  return isSafeSymbolOrScriptCodePoint(cp);
 }
 
 function recordSafeCodePoint(acc: RunAccumulator, pos: number, currentLine: number, cp: number): void {
