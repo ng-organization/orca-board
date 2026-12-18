@@ -2,7 +2,7 @@ import type { AgentSummary, DeviceName, ExchangePairingInput, PlainTerminalSumma
 import { t, type Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
-import { BoardAlerts } from "./agents/shell/BoardAlerts.tsx";
+import { BoardAlerts } from "./agents/alerts/BoardAlerts.tsx";
 import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";

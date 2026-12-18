@@ -1,4 +1,5 @@
 [
+  "agents/alerts",
   "agents/shell",
   "agents/tree",
   "conversation/activity",
