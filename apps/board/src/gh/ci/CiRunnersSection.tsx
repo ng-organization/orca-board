@@ -1,12 +1,11 @@
-import type { CiProjectRunners, CiRunner } from "@orca-board/contract";
+import type { CiRunner } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useId, type ReactElement } from "react";
-import { formatCiTextValue, formatGithubErrorLabel } from "./ci-labels.ts";
-
-export interface CiRunnersSectionProps {
-  readonly locale: Locale;
-  readonly runners: CiProjectRunners;
-}
+import {
+  formatCiTextValue,
+  formatGithubErrorLabel,
+  type AggregatedCiRunners,
+} from "./ci-labels.ts";
 
 function CiRunnerRow(props: {
   readonly locale: Locale;
@@ -28,16 +27,34 @@ function CiRunnerRow(props: {
   });
 
   return (
-    <li className="ci-runner-item" aria-label={rowAriaLabel}>
-      <span className="ci-runner-name">{formatCiTextValue(locale, runner.name)}</span>
-      <span className="ci-runner-states">
+    <li
+      className="flex w-full max-w-full min-w-0 items-center justify-between gap-2 py-2 first:pt-1 last:pb-0.5"
+      aria-label={rowAriaLabel}
+    >
+      <span className="inline-flex min-w-0 flex-1 items-center gap-2">
         <span
-          className={`ci-badge ${runner.online ? "ci-badge--online" : "ci-badge--offline"}`}
-        >
+          aria-hidden="true"
+          className={
+            runner.online
+              ? "size-2 shrink-0 rounded-full bg-status-reply-fg"
+              : "size-2 shrink-0 rounded-full border border-border-strong bg-transparent"
+          }
+        />
+        <span className="min-w-0 text-agent leading-tight font-medium wrap-anywhere text-text-primary">
+          {formatCiTextValue(locale, runner.name)}
+        </span>
+      </span>
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-caption leading-tight whitespace-nowrap text-text-muted">
+        <span className={runner.online ? "text-text-secondary" : "text-text-muted"}>
           {availability}
         </span>
+        <span aria-hidden="true">
+          {t(locale, "conversation.header_meta_separator")}
+        </span>
         <span
-          className={`ci-badge ${runner.busy ? "ci-badge--busy" : "ci-badge--idle"}`}
+          className={
+            runner.busy ? "font-medium text-status-working-fg" : "text-text-muted"
+          }
         >
           {activity}
         </span>
@@ -46,28 +63,45 @@ function CiRunnerRow(props: {
   );
 }
 
-/** Renders self-hosted runner statuses or the inline unavailable reason for a project. */
-export function CiRunnersSection(props: CiRunnersSectionProps): ReactElement | null {
+/** Renders the aggregated self-hosted runners summary block below all CI project blocks. */
+export function CiRunnersSection(props: {
+  readonly locale: Locale;
+  readonly runners: AggregatedCiRunners;
+}): ReactElement | null {
+  const { locale, runners } = props;
   const headingId = useId();
-  if (props.runners.status === "available" && props.runners.items.length === 0) {
+  if (runners.items.length === 0 && runners.unavailableReasons.length === 0) {
     return null;
   }
+
   return (
-    <section className="ci-runners-section" aria-labelledby={headingId}>
-      <h4 id={headingId} className="ci-group-heading">
-        {t(props.locale, "board.ci_runners_heading")}
-      </h4>
-      {props.runners.status === "unavailable" ? (
-        <p className="ci-inline-error">
-          {formatGithubErrorLabel(props.locale, props.runners.reason)}
-        </p>
-      ) : (
-        <ul className="ci-runner-list">
-          {props.runners.items.map((runner) => (
-            <CiRunnerRow key={runner.name} locale={props.locale} runner={runner} />
+    <section
+      aria-labelledby={headingId}
+      className="flex w-full max-w-full min-w-0 flex-col gap-1.5 rounded-xl bg-bg-subtle px-3 py-3"
+    >
+      <header className="flex min-w-0 items-center justify-between gap-2 px-1">
+        <h3
+          id={headingId}
+          className="m-0 min-w-0 truncate text-project leading-tight font-bold text-text-primary"
+        >
+          {t(locale, "board.ci_runners_heading")}
+        </h3>
+      </header>
+      {runners.items.length > 0 ? (
+        <ul className="m-0 flex w-full max-w-full min-w-0 list-none flex-col divide-y divide-border-subtle px-1 py-0">
+          {runners.items.map((runner) => (
+            <CiRunnerRow key={runner.name} locale={locale} runner={runner} />
           ))}
         </ul>
-      )}
+      ) : null}
+      {runners.unavailableReasons.map((reason) => (
+        <p
+          key={reason}
+          className="m-0 px-1 text-caption leading-body wrap-anywhere text-danger-fg"
+        >
+          {formatGithubErrorLabel(locale, reason)}
+        </p>
+      ))}
     </section>
   );
 }

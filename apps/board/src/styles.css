@@ -4,7 +4,6 @@
 @import "./terminals/tree/terminal-tree-parts.css";
 @import "./agents/sidebar/agents.css";
 @import "./shared/shell/sidebar-rows.css";
-@import "./gh/ci/ci.css";
 @import "./gh/issues/issues.css";
 @import "./conversation/rename/agent-rename.css";
 @import "./conversation/pin/terminal-pin.css";
