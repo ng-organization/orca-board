@@ -79,6 +79,11 @@ it("#722 验收 1（390×844 对话页右滑拉出对话列表、左滑收回，
     expect(await drawer.getByTestId("project-list").isVisible(), "拉出的抽屉内应可见项目列表").toBe(true);
     expect(await drawer.getByText(U12_PROJECT).isVisible(), "拉出的抽屉内应显示项目名").toBe(true);
 
+    await expect.poll(
+      async () => (await drawer.boundingBox())?.x ?? -999,
+      { message: "抽屉应滑入至左沿就位", timeout: 2_000 },
+    ).toBeGreaterThanOrEqual(-1);
+
     const drawerBox = await drawer.boundingBox();
     if (drawerBox === null) throw new Error("missing visible mobile-drawer-content box");
     const closeFromX = Math.min(220, drawerBox.x + drawerBox.width - 24);
