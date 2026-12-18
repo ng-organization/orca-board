@@ -86,23 +86,6 @@
   min-width: 0;
 }
 
-.detail-notice {
-  padding: var(--space-md) var(--space-lg);
-  font-size: var(--font-size-body);
-  border-bottom: 1px solid var(--color-border-subtle);
-  flex-shrink: 0;
-}
-
-.detail-notice--info {
-  background: var(--color-accent-bg);
-  color: var(--color-accent);
-}
-
-.detail-notice--warning {
-  background: var(--color-status-waiting-bg);
-  color: var(--color-status-waiting-fg);
-}
-
 /* Shared untrusted Markdown typography & horizontal-overflow guards (issues & AI replies) */
 @layer base {
   :where(.safe-markdown) {
