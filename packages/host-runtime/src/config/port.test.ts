@@ -13,7 +13,7 @@ it("parses ports by purpose and rejects leading zeros or out-of-range values", (
 });
 
 it("applies consistent port precedence across flag, env, file, isolated, and default", () => {
-  const isolatedPaths = { isolated: true, defaultPort: 52887 };
+  const isolatedPaths = { isolated: true, defaultPort: 19887 };
   const plainPaths = { isolated: false, defaultPort: 47821 };
 
   expect(
@@ -59,7 +59,7 @@ it("applies consistent port precedence across flag, env, file, isolated, and def
       env: {},
       paths: isolatedPaths,
     }),
-  ).toEqual({ ok: true, port: 52887, source: "isolated_default" });
+  ).toEqual({ ok: true, port: 19887, source: "isolated_default" });
 
   expect(
     resolveRuntimePort({

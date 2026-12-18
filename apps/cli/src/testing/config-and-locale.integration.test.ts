@@ -41,7 +41,7 @@ it("aligns default port, ORCA_HOME port formula, TOML config with line numbers, 
   expect(DEFAULT_PORT).toBe(47821);
   const isolatedRoot = "/tmp/orca-align-check";
   const expectedPort =
-    48000 +
+    15000 +
     (Number.parseInt(
       sha256Hex(`orca-home-port:${resolve(isolatedRoot)}`).slice(0, 8),
       16,

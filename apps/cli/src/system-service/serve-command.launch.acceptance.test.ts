@@ -11,8 +11,8 @@ import {
 } from "../index.ts";
 
 const HOME_A = "/orca-acceptance/home";
-const ISO_A_PORT = 52887;
-const ISO_B_PORT = 58743;
+const ISO_A_PORT = 19887;
+const ISO_B_PORT = 25743;
 
 interface ServeOutcome {
   readonly exitCode: number;

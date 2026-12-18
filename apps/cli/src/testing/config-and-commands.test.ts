@@ -52,8 +52,8 @@ it("isolates paths and derives server-aligned deterministic ports when ORCA_HOME
 
   const portA = deriveIsolatedPort("/tmp/orca-home-a");
   const portB = deriveIsolatedPort("/tmp/orca-home-b");
-  expect(portA).toBeGreaterThanOrEqual(48000);
-  expect(portA).toBeLessThan(63000);
+  expect(portA).toBeGreaterThanOrEqual(15000);
+  expect(portA).toBeLessThan(30000);
   expect(portA).not.toBe(DEFAULT_PORT);
   expect(portA).not.toBe(portB);
 
