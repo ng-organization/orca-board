@@ -18,6 +18,7 @@ import {
   evaluateSelectionQuote,
   extractReplyQuoteFromSelection,
   getSelectionRect,
+  isReleaseOutsideButton,
   isTargetInsideQuoteControl,
   readIsCoarsePointer,
   readViewportBounds,
@@ -37,6 +38,7 @@ export interface ReplyQuoteButtonProps {
 }
 
 const SELECTION_DEBOUNCE_MS = 150;
+const CLICK_FALLBACK_RELEASE_MS = 400;
 const QUOTE_BUTTON_BASE_CLASS =
   "cursor-pointer touch-manipulation appearance-none items-center rounded-full border border-solid border-border-strong bg-bg-raised font-sans text-caption leading-tight font-semibold text-text-primary select-none hover:border-accent-border hover:bg-bg-raised-hover hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
@@ -117,13 +119,13 @@ function bindSelectionSync(
     onMouseUp: (event) => { if (!isInside(event.target)) scheduler.schedule(0); },
     onOutsideDown: (event) => { if (!isInside(event.target)) resetAndHide(); },
     onRelease: (event) => {
-      if (event.type === "pointercancel" || event.type === "touchcancel" || !isInside(event.target)) {
+      if (isReleaseOutsideButton(event, refs.buttonRef.current, refs.barRef.current)) {
         releaseAndSync();
         return;
       }
       if (!refs.pressingRef.current) return;
       clearTimerRef(refs.releaseTimerRef);
-      refs.releaseTimerRef.current = setTimeout(() => { refs.releaseTimerRef.current = null; releaseAndSync(); }, 0);
+      refs.releaseTimerRef.current = setTimeout(() => { refs.releaseTimerRef.current = null; releaseAndSync(); }, CLICK_FALLBACK_RELEASE_MS);
     },
     onKeyDown: (event) => { if (event.key === "Escape") resetAndHide(); },
     onReposition: () => {
