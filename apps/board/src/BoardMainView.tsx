@@ -14,6 +14,7 @@ import {
   type MainSubpagesController, type WorkspaceSelection,
 } from "./agents/sidebar/use-sidebar-workspace.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
+import { projectDisplayName } from "./agents/tree/ProjectRowHeader.tsx";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
@@ -42,9 +43,17 @@ function findAgentInProjects(projects: readonly ProjectGroup[], agentId: AgentId
   return null;
 }
 
-function findTerminalInProjects(projects: readonly ProjectGroup[], terminalId: TerminalId): PlainTerminalSummary | null {
-  for (const group of projects) for (const term of group.terminals ?? []) if (term.id === terminalId) return term;
-  return null;
+function findTerminalEntryInProjects(
+  locale: Locale,
+  projects: readonly ProjectGroup[],
+  terminalId: TerminalId,
+): { readonly terminal: PlainTerminalSummary | null; readonly projectName: string | null } {
+  for (const group of projects) {
+    for (const term of group.terminals ?? []) {
+      if (term.id === terminalId) return { terminal: term, projectName: projectDisplayName(locale, group) };
+    }
+  }
+  return { terminal: null, projectName: null };
 }
 
 export interface BoardMainViewProps {
@@ -118,12 +127,14 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
       />
     );
   }
+  const terminalEntry = findTerminalEntryInProjects(main.locale, main.snapshot.projects, selection.terminalId);
   return (
     <PlainTerminalDetailView
       key={selection.terminalId} locale={main.locale} apiBundle={main.apiBundle}
       terminalScreenStreamAdapter={main.terminalScreenStreamAdapter}
-      terminalId={selection.terminalId} terminal={findTerminalInProjects(main.snapshot.projects, selection.terminalId)}
-      onBack={main.onClearSelection} onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
+      terminalId={selection.terminalId} terminal={terminalEntry.terminal} projectName={terminalEntry.projectName}
+      {...(main.onTogglePin !== undefined ? { onTogglePin: main.onTogglePin } : {})}
+      onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
     />
   );
 }

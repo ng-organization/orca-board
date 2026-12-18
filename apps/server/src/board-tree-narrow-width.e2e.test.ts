@@ -11,13 +11,13 @@ import {
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
-// #352 acceptance criterion 3 (updated for #472 and #642 U5: sidebar rows are
-// single-line >=34px / <=44px and omit group tags, conversation headers render
-// role · provider · status without group badges, while plain terminal detail
-// views still display both role and group): in zh-CN and en, at 300px and 360px
-// sidebar widths, verify the single-line yield order (status unclipped -> name
-// >= 48px or full -> role tag shrinks with ellipsis then hides while keeping
-// tooltip, aria-label, and detail view labels -> no mark-read button),
+// #352 acceptance criterion 3 (updated for #472, #642 U5, and #649 U12: sidebar
+// rows are single-line >=34px / <=44px and omit group tags, conversation headers
+// render role · provider · status without group badges, and plain terminal detail
+// headers render project · plain terminal · read-only without role/group tags):
+// in zh-CN and en, at 300px and 360px sidebar widths, verify the single-line yield
+// order (status unclipped -> name >= 48px or full -> role tag shrinks with ellipsis
+// then hides while keeping tooltip and aria-label -> no mark-read button),
 // continuous guide lines, and single-line row height <= 44px.
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
@@ -267,8 +267,10 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t14"] button.plain-terminal-row').click();
   const termView = page.getByTestId("terminal-screen-view");
   await termView.waitFor({ state: "visible" });
-  await expect.poll(() => termView.locator('[data-label-key="role"]').textContent()).toContain("runner");
-  await expect.poll(() => termView.locator('[data-label-key="group"]').textContent()).toContain("ops-team");
+  const expectedPlainMeta = locale === "zh-CN" ? "其他·普通终端·只读" : "Other·Plain terminal·Read-only";
+  await expect.poll(() => termView.getByTestId("plain-terminal-header-meta").textContent()).toBe(expectedPlainMeta);
+  await expect.poll(() => termView.locator('[data-label-key="role"]').count()).toBe(0);
+  await expect.poll(() => termView.locator('[data-label-key="group"]').count()).toBe(0);
 }
 
 afterEach(() => {
@@ -278,7 +280,7 @@ afterEach(() => {
   }
 });
 
-it("#352 300px/360px 中英文左栏按让位顺序显示状态、名字、标签（缩略/隐藏仍保留悬停与读屏），无已读按钮，树线连续，对话页头可见 role、普通终端详情可见 role/group", async () => {
+it("#352 300px/360px 中英文左栏按让位顺序显示状态、名字、标签（缩略/隐藏仍保留悬停与读屏），无已读按钮，树线连续，对话页头可见 role、普通终端详情显示项目/普通终端/只读且无 role/group", async () => {
   const server = await startNarrowBoard();
   let browser: Browser | null = null;
   try {

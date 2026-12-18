@@ -272,7 +272,7 @@ it("审查复现：叫停失败报错完整可见且不被裁、报错后仍可�
   });
 });
 
-it("审查复现：窄屏实时终端画面页头与主干一致（能换行，名字、只读标、尺寸都在视口内）", async () => {
+it("审查复现：窄屏实时终端画面页头无水平溢出（名字、副标题与操作按钮都在视口内）", async () => {
   await runWithSeg3Server("orca-board-plain-term-", "isolated-board-plain-term", { width: 390, height: 844 }, async (page) => {
     await page.getByTestId("mobile-drawer-trigger").click();
     const drawer = page.getByTestId("mobile-drawer-content");
@@ -282,12 +282,17 @@ it("审查复现：窄屏实时终端画面页头与主干一致（能换行，�
     await drawer.getByRole("button", { name: "查看终端 dev-shell 的画面" }).click();
     await page.getByTestId("terminal-live-screen").filter({ hasText: "PLAIN_TERMINAL_SCREEN_OK" }).waitFor({ state: "visible" });
     const th = await readTerminalHeaderMetrics(page);
-    expect(th.flexWrap, "窄屏实时终端页头应与主干一致允许换行").toBe("wrap");
     expect(th.headerScrollWidth).toBeLessThanOrEqual(th.headerClientWidth + 1);
     expect(th.htmlScrollWidth).toBeLessThanOrEqual(th.htmlClientWidth);
-    for (const [label, b] of [["title", th.titleBox], ["readonly", th.readonlyBox], ["dimensions", th.dimensionsBox]] as const) {
-      expect(b.left, `终端页头 ${label} 不出左屏`).toBeGreaterThanOrEqual(-0.5);
-      expect(b.right, `终端页头 ${label} 不出右屏`).toBeLessThanOrEqual(390 + 0.5);
+    expect(th.metaBox.top, "副标题在名字下方").toBeGreaterThanOrEqual(th.titleBox.bottom - 2);
+    const checks = [
+      { label: "title", box: th.titleBox },
+      { label: "meta", box: th.metaBox },
+      ...th.buttonBoxes.map((box, idx) => ({ label: `button-${String(idx)}`, box })),
+    ];
+    for (const item of checks) {
+      expect(item.box.left, `终端页头 ${item.label} 不出左屏`).toBeGreaterThanOrEqual(-0.5);
+      expect(item.box.right, `终端页头 ${item.label} 不出右屏`).toBeLessThanOrEqual(390 + 0.5);
     }
   });
 });

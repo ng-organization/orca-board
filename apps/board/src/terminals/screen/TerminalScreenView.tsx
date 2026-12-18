@@ -3,15 +3,12 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useMemo, useRef, type ReactElement } from "react";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
-import { TerminalLabelTags } from "../tree/TerminalTreeParts.tsx";
+import { PlainTerminalMenu } from "./PlainTerminalMenu.tsx";
 import {
   createOrpcTerminalScreenStreamAdapter,
   type TerminalScreenStreamAdapter,
 } from "./terminal-screen-stream.ts";
-import {
-  useLiveTerminalStream,
-  type ScreenDimensions,
-} from "./use-live-terminal-stream.ts";
+import { useLiveTerminalStream } from "./use-live-terminal-stream.ts";
 
 export interface TerminalScreenViewProps {
   readonly locale: Locale;
@@ -19,68 +16,60 @@ export interface TerminalScreenViewProps {
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly terminalId: TerminalId;
   readonly titleText: LocalizedText;
-  readonly roleLabel?: string | null;
-  readonly groupLabel?: string | null;
-  readonly subtitleCommand?: string | null;
+  readonly projectName?: string | null;
+  readonly headerAction?: ReactElement | null;
   readonly noticeBanner?: LocalizedText | null;
   readonly exited?: boolean;
   readonly embedded?: boolean;
-  readonly onBack?: () => void;
-  readonly backLabel?: LocalizedText;
+  readonly bottomSafeArea?: boolean;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
 
-function TerminalDimensionsLabel(props: {
+function PlainTerminalHeaderSubtitle(props: {
   readonly locale: Locale;
-  readonly dimensions: ScreenDimensions | null;
-}): ReactElement | null {
-  if (props.dimensions === null) return null;
+  readonly projectName: string | null;
+}): ReactElement {
+  const { locale, projectName } = props;
+  const separator = t(locale, "conversation.header_meta_separator");
   return (
-    <span className="terminal-dimensions">
-      {t(props.locale, "conversation.terminal_dimensions", {
-        cols: props.dimensions.cols,
-        rows: props.dimensions.rows,
-      })}
-    </span>
+    <div
+      data-testid="plain-terminal-header-meta"
+      className="flex min-w-0 items-center gap-1.5 text-caption leading-tight text-text-muted"
+    >
+      {projectName !== null && projectName.length > 0 ? (
+        <>
+          <span className="min-w-0 truncate">{t(locale, "board.project_title", { name: projectName })}</span>
+          <span className="shrink-0">{separator}</span>
+        </>
+      ) : null}
+      <span className="shrink-0">{t(locale, "board.family_plain_terminal")}</span>
+      <span className="shrink-0">{separator}</span>
+      <span className="shrink-0">{t(locale, "board.plain_terminal_readonly")}</span>
+    </div>
   );
 }
 
 function TerminalHeaderBar(props: {
   readonly locale: Locale;
   readonly titleText: LocalizedText;
-  readonly roleLabel: string | null;
-  readonly groupLabel: string | null;
-  readonly subtitleCommand: string | null;
-  readonly embedded: boolean;
-  readonly dimensions: ScreenDimensions | null;
+  readonly projectName: string | null;
+  readonly headerAction: ReactElement | null;
 }): ReactElement {
-  if (props.embedded) {
-    return (
-      <div className="terminal-embedded-bar">
-        <span className="readonly-pill">
-          {t(props.locale, "conversation.terminal_readonly_badge")}
-        </span>
-        <TerminalDimensionsLabel locale={props.locale} dimensions={props.dimensions} />
-      </div>
-    );
-  }
   return (
-    <header className="detail-header">
-      <div className="detail-header-left">
+    <header className="relative z-10 flex w-full max-w-full min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-terminal-bg px-3 py-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <MobileDrawerTrigger locale={props.locale} />
-        <h2 className="detail-title">{props.titleText}</h2>
-        <TerminalLabelTags locale={props.locale} roleLabel={props.roleLabel} groupLabel={props.groupLabel} full />
-        {props.subtitleCommand !== null ? (
-          <code className="plain-terminal-command">
-            {t(props.locale, "board.plain_terminal_command", { command: props.subtitleCommand })}
-          </code>
-        ) : null}
-        <span className="readonly-pill">{t(props.locale, "conversation.terminal_readonly_badge")}</span>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h2 className="m-0 min-w-0 truncate text-project leading-tight font-semibold text-text-primary">
+            {props.titleText}
+          </h2>
+          <PlainTerminalHeaderSubtitle locale={props.locale} projectName={props.projectName} />
+        </div>
       </div>
-      <div className="detail-header-right">
-        <TerminalDimensionsLabel locale={props.locale} dimensions={props.dimensions} />
-      </div>
+      {props.headerAction !== null ? (
+        <div className="flex shrink-0 items-center">{props.headerAction}</div>
+      ) : null}
     </header>
   );
 }
@@ -94,21 +83,27 @@ function TerminalNotices(props: {
   return (
     <>
       {props.noticeBanner !== null ? (
-        <div className="detail-notice detail-notice--info" role="status">
+        <div
+          role="status"
+          className="shrink-0 border-b border-border-subtle bg-accent-bg px-3 py-2 text-caption leading-body text-accent"
+        >
           {props.noticeBanner}
         </div>
       ) : null}
       {props.ended ? (
         <div
-          className="detail-notice detail-notice--warning"
-          data-testid="terminal-ended-mark"
           role="status"
+          data-testid="terminal-ended-mark"
+          className="shrink-0 border-b border-border-subtle bg-status-waiting-bg px-3 py-2 text-caption leading-body text-status-waiting-fg"
         >
           {t(props.locale, "conversation.terminal_exited")}
         </div>
       ) : null}
       {!props.ended && props.reconnecting ? (
-        <div className="detail-notice detail-notice--info" role="status">
+        <div
+          role="status"
+          className="shrink-0 border-b border-border-subtle bg-accent-bg px-3 py-2 text-caption leading-body text-accent"
+        >
           {t(props.locale, "conversation.terminal_reconnecting")}
         </div>
       ) : null}
@@ -116,59 +111,47 @@ function TerminalNotices(props: {
   );
 }
 
-export function TerminalScreenView(
-  props: TerminalScreenViewProps,
-): ReactElement {
+export function TerminalScreenView(props: TerminalScreenViewProps): ReactElement {
   const embedded = props.embedded === true;
+  const useSafeBottom = props.bottomSafeArea ?? !embedded;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const defaultAdapter = useMemo(
     () => createOrpcTerminalScreenStreamAdapter(props.apiBundle.client),
     [props.apiBundle.client],
   );
-  const adapter = props.terminalScreenStreamAdapter ?? defaultAdapter;
   const streamState = useLiveTerminalStream({
-    bodyRef,
-    containerRef,
-    terminalId: props.terminalId,
-    adapter,
-    onUnauthorized: props.onUnauthorized,
-    onVersionMismatch: props.onVersionMismatch,
+    bodyRef, containerRef, terminalId: props.terminalId,
+    adapter: props.terminalScreenStreamAdapter ?? defaultAdapter,
+    onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });
   const isEnded = streamState.ended || props.exited === true;
+  const bodyClass = useSafeBottom
+    ? "terminal-screen-body terminal-screen-body--safe-bottom"
+    : "terminal-screen-body pb-3";
 
   return (
     <section
-      className={`terminal-screen-view${embedded ? " terminal-screen-view--embedded" : ""}`}
+      className="flex min-h-0 w-full max-w-full min-w-0 flex-1 flex-col overflow-hidden bg-terminal-bg"
       data-testid="terminal-screen-view"
     >
-      <TerminalHeaderBar
-        locale={props.locale}
-        titleText={props.titleText}
-        roleLabel={props.roleLabel ?? null}
-        groupLabel={props.groupLabel ?? null}
-        subtitleCommand={props.subtitleCommand ?? null}
-        embedded={embedded}
-        dimensions={streamState.dimensions}
-      />
+      {embedded ? null : (
+        <TerminalHeaderBar
+          locale={props.locale} titleText={props.titleText}
+          projectName={props.projectName ?? null} headerAction={props.headerAction ?? null}
+        />
+      )}
       <TerminalNotices
-        locale={props.locale}
-        noticeBanner={props.noticeBanner ?? null}
-        ended={isEnded}
-        reconnecting={streamState.reconnecting}
+        locale={props.locale} noticeBanner={props.noticeBanner ?? null}
+        ended={isEnded} reconnecting={streamState.reconnecting}
       />
-      <div ref={bodyRef} className="terminal-screen-body">
+      <div ref={bodyRef} className={bodyClass}>
         {!streamState.initialized && !isEnded ? (
-          <p className="detail-loading-text">
+          <p className="my-6 text-center text-caption leading-body text-text-muted">
             {t(props.locale, "conversation.terminal_loading")}
           </p>
         ) : null}
-        <div
-          ref={containerRef}
-          className="terminal-live-screen"
-          data-testid="terminal-live-screen"
-          aria-readonly="true"
-        />
+        <div ref={containerRef} className="terminal-live-screen" data-testid="terminal-live-screen" aria-readonly="true" />
       </div>
     </section>
   );
@@ -180,10 +163,22 @@ export function PlainTerminalDetailView(props: {
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly terminalId: TerminalId;
   readonly terminal: PlainTerminalSummary | null;
-  readonly onBack?: () => void;
+  readonly projectName?: string | null;
+  readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }): ReactElement {
+  const menuAction =
+    props.onTogglePin !== undefined ? (
+      <PlainTerminalMenu
+        locale={props.locale}
+        terminalId={props.terminalId}
+        isPinned={props.terminal?.pinnedAt !== undefined}
+        disabled={props.terminal === null}
+        onTogglePin={props.onTogglePin}
+      />
+    ) : null;
+
   return (
     <TerminalScreenView
       locale={props.locale}
@@ -195,9 +190,8 @@ export function PlainTerminalDetailView(props: {
       titleText={t(props.locale, "board.plain_terminal_name", {
         name: props.terminal?.name ?? props.terminalId,
       })}
-      roleLabel={props.terminal?.roleLabel ?? null}
-      groupLabel={props.terminal?.groupLabel ?? null}
-      subtitleCommand={props.terminal?.command ?? null}
+      projectName={props.projectName ?? null}
+      headerAction={menuAction}
       exited={props.terminal === null}
       onUnauthorized={props.onUnauthorized}
       onVersionMismatch={props.onVersionMismatch}

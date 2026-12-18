@@ -9,7 +9,10 @@
   overflow: hidden;
 }
 
-.terminal-screen-view,
+@utility conversation-view--terminal {
+  max-width: 100%;
+}
+
 .main-subpage-view {
   flex: 1;
   width: 100%;
@@ -40,17 +43,12 @@
 }
 
 @media (min-width: 1024px) {
-  .board-detail-stage > .conversation-view,
+  .board-detail-stage > .conversation-view:not(.conversation-view--terminal),
   .board-detail-stage > .main-subpage-view {
     max-width: var(--size-desktop-content-max);
     margin-left: auto;
     margin-right: auto;
   }
-}
-
-.terminal-screen-view--embedded {
-  border: 0;
-  border-radius: var(--radius-none);
 }
 
 .detail-header {
@@ -78,15 +76,6 @@
   min-width: 0;
 }
 
-.detail-header-right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  flex-wrap: nowrap;
-  min-width: 0;
-  flex-shrink: 0;
-}
-
 .detail-title {
   margin: 0;
   font-size: var(--font-size-lg);
@@ -95,22 +84,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-}
-
-.detail-header .plain-terminal-command {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.terminal-dimensions {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .detail-notice {
@@ -133,20 +106,6 @@
 .detail-notice--error {
   background: var(--color-danger-bg);
   color: var(--color-danger-fg);
-}
-
-.previous-session-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  flex-wrap: wrap;
-}
-
-.detail-loading-text {
-  margin: var(--space-2xl) 0;
-  text-align: center;
-  color: var(--color-text-muted);
 }
 
 /* Shared untrusted Markdown typography & horizontal-overflow guards (issues & AI replies) */

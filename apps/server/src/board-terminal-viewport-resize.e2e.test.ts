@@ -216,8 +216,7 @@ it("第 2 条：390×844 打开普通终端和对话页终端画面，列数变�
     const agentOverflow = await readOverflow(page);
     expect(agentOverflow.doc).toBeLessThanOrEqual(agentOverflow.inner);
     expect(agentOverflow.body).toBeLessThanOrEqual(agentOverflow.inner);
-    await page.getByTestId("conversation-menu-trigger").click();
-    await page.getByTestId("conversation-menu-terminal").click();
+    await page.getByTestId("conversation-subpage-back").click();
     expect(await eventually(() => isDesktopSize(core, CLAUDE_SPEC.address), 2000)).toBe(true);
   });
 });

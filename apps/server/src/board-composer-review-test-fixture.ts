@@ -196,14 +196,13 @@ export const ErrorClipMetricsSchema = z.object({
 });
 
 export const TerminalHeaderMetricsSchema = z.object({
-  flexWrap: z.string(),
   headerScrollWidth: z.number(),
   headerClientWidth: z.number(),
   htmlScrollWidth: z.number(),
   htmlClientWidth: z.number(),
   titleBox: BoxSchema,
-  readonlyBox: BoxSchema,
-  dimensionsBox: BoxSchema,
+  metaBox: BoxSchema,
+  buttonBoxes: z.array(BoxSchema),
 });
 
 export async function readStopErrorClipMetrics(page: Page): Promise<z.infer<typeof ErrorClipMetricsSchema>> {
@@ -247,21 +246,23 @@ export async function readStopErrorClipMetrics(page: Page): Promise<z.infer<type
 
 export async function readTerminalHeaderMetrics(page: Page): Promise<z.infer<typeof TerminalHeaderMetricsSchema>> {
   const raw: unknown = await page.evaluate(`new Promise((resolve) => requestAnimationFrame(() => {
-    const header = document.querySelector("header.detail-header");
-    const title = header?.querySelector("h2.detail-title") ?? null;
-    const ro = header?.querySelector(".readonly-pill") ?? null;
-    const dim = header?.querySelector(".terminal-dimensions") ?? null;
-    if (!header || !title || !ro || !dim) throw new Error("missing plain terminal header elements");
+    const header = document.querySelector('[data-testid="terminal-screen-view"] header');
+    const title = header?.querySelector("h2") ?? null;
+    const meta = header?.querySelector('[data-testid="plain-terminal-header-meta"]') ?? null;
+    if (!header || !title || !meta) throw new Error("missing plain terminal header elements");
     const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+    const buttons = [...header.querySelectorAll("button")].filter((btn) => {
+      const r = btn.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(btn).visibility !== "hidden";
+    });
     resolve({
-      flexWrap: getComputedStyle(header).flexWrap,
       headerScrollWidth: header.scrollWidth,
       headerClientWidth: header.clientWidth,
       htmlScrollWidth: document.documentElement.scrollWidth,
       htmlClientWidth: document.documentElement.clientWidth,
       titleBox: box(title),
-      readonlyBox: box(ro),
-      dimensionsBox: box(dim),
+      metaBox: box(meta),
+      buttonBoxes: buttons.map((btn) => box(btn)),
     });
   }))`);
   return TerminalHeaderMetricsSchema.parse(raw);

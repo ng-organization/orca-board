@@ -73,7 +73,6 @@ function MobileHeaderAndDrawerHarness(): ReactElement {
           <ConversationMenu
             locale="zh-CN"
             agent={activeAgent}
-            manualTerminalMode={false}
             onToggleTerminalMode={() => undefined}
             onToggleSessions={() => undefined}
             onTogglePin={() => undefined}
