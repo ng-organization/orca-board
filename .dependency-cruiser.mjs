@@ -254,6 +254,9 @@ export default {
     ...LAYOUT_DEPCRUISE_RULES,
   ],
   options: {
+    exclude: {
+      path: "^(?!.*(?:^|/)node_modules/).*(?:^|/)(?:dist|coverage)(?:/|$)",
+    },
     doNotFollow: {
       path: "node_modules",
     },
