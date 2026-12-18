@@ -91,20 +91,19 @@ const SafeMetricsSchema = z.object({
   viewportMeta: z.string(),
 });
 
-interface U19SlashCall {
-  readonly refresh: boolean;
-}
+interface U19SlashCall { readonly refresh: boolean }
 
-interface U19FilesCall {
-  readonly query: string;
-  readonly refresh: boolean;
-}
+interface U19FilesCall { readonly query: string; readonly refresh: boolean }
 
 export type U19FilesAnswer = "pass" | { readonly files: readonly string[] };
 
 interface U19BoardOptions {
   readonly viewport?: U19Viewport;
   readonly locale?: "zh-CN" | "en";
+  /** 触屏手机上下文（hasTouch + isMobile），此时 `(pointer: coarse)` 为真。 */
+  readonly touch?: boolean;
+  /** 追加在默认对话末尾的几条 AI 回复正文，用来撑满一屏。 */
+  readonly extraAssistantTexts?: readonly string[];
   readonly slashCommands?: readonly SlashCommand[];
   readonly filesAnswer?: (call: U19FilesCall & { readonly index: number }) => U19FilesAnswer | Promise<U19FilesAnswer>;
 }
@@ -133,7 +132,7 @@ function buildGitRepo(repoDir: string): void {
   git(["commit", "-q", "-m", "u19 fixture"]);
 }
 
-function buildConversationJsonl(): string {
+function buildConversationJsonl(extraAssistantTexts: readonly string[]): string {
   const codeReply = [
     "Keep only the first non-empty line in the preview while preserving the full fenced block for AI:",
     "",
@@ -146,11 +145,12 @@ function buildConversationJsonl(): string {
     { type: "user", timestamp: "2026-12-17T09:00:01.000Z", message: { content: histQuoted } },
     { type: "assistant", timestamp: "2026-12-17T09:00:02.000Z", message: { content: [{ type: "text", text: U19_AI_PARAGRAPH }] } },
     { type: "assistant", timestamp: "2026-12-17T09:00:03.000Z", message: { content: [{ type: "text", text: codeReply }] } },
+    ...extraAssistantTexts.map((text, i) => ({ type: "assistant", timestamp: `2026-12-17T09:00:${String(4 + i).padStart(2, "0")}.000Z`, message: { content: [{ type: "text", text }] } })),
   ];
   return `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`;
 }
 
-async function bootU19Server(rootDir: string): Promise<RunningServer> {
+async function bootU19Server(rootDir: string, extraAssistantTexts: readonly string[]): Promise<RunningServer> {
   const repoDir = join(rootDir, "work", U19_PROJECT_NAME);
   buildGitRepo(repoDir);
   const bornMs = Date.parse("2026-12-17T08:59:00.000Z");
@@ -165,7 +165,7 @@ async function bootU19Server(rootDir: string): Promise<RunningServer> {
   const hcBin = join(rootDir, "fake-hc-u19");
   writeFileSync(hcBin, fakeHcSource(terminals), { encoding: "utf8", mode: 0o755 });
   const convFile = join(rootDir, `${SESSION_ID}.jsonl`);
-  writeFileSync(convFile, buildConversationJsonl(), "utf8");
+  writeFileSync(convFile, buildConversationJsonl(extraAssistantTexts), "utf8");
   return startBoardServer(rootDir, { hcBin, convFile, sessionId: SESSION_ID, hcSession: "isolated-u19-655-e2e" });
 }
 
@@ -231,9 +231,11 @@ export async function withU19Board(
   options: U19BoardOptions,
   run: (board: U19Board) => Promise<void>,
 ): Promise<void> {
-  await withServerAndBrowser("orca-board-u19-655-", bootU19Server, async (server, browser, rootDir) => {
+  const boot = (rootDir: string): Promise<RunningServer> => bootU19Server(rootDir, options.extraAssistantTexts ?? []);
+  await withServerAndBrowser("orca-board-u19-655-", boot, async (server, browser, rootDir) => {
     const repoRoot = join(rootDir, "work", U19_PROJECT_NAME);
-    const context = await browser.newContext({ viewport: { ...(options.viewport ?? U19_MOBILE) }, locale: options.locale ?? "zh-CN" });
+    const touch = options.touch === true ? { hasTouch: true, isMobile: true } : {};
+    const context = await browser.newContext({ viewport: { ...(options.viewport ?? U19_MOBILE) }, locale: options.locale ?? "zh-CN", ...touch });
     const slash: U19SlashCall[] = [];
     const files: U19FilesCall[] = [];
     const sent: string[] = [];
