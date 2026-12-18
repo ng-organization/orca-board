@@ -69,6 +69,7 @@ export type GhReadRestScanResult =
       readonly rawRepos: readonly string[];
       readonly auxiliaryRepos: readonly string[];
       readonly hostnames: readonly string[];
+      readonly sawHelp?: boolean;
     }
   | {
       readonly ok: false;
@@ -80,6 +81,7 @@ interface ReadScanState {
   readonly rawRepos: string[];
   readonly hostnames: string[];
   readonly positionals: string[];
+  sawHelp: boolean;
   unrecognizedFlag: string | undefined;
 }
 
@@ -100,9 +102,25 @@ function stepReadLongFlag(
       return matched.nextIndex;
     }
   }
+  if (arg === "--help" && rule.boolLong.has("--help")) {
+    state.sawHelp = true;
+    return index + 1;
+  }
   if (matchBooleanLongFlag(arg, rule.boolLong)) return index + 1;
   state.unrecognizedFlag ??= arg;
   return index + 1;
+}
+
+function recordShortValueFlag(
+  ch: string,
+  value: string,
+  rule: DecodedGhReadRule,
+  state: ReadScanState,
+): void {
+  if (ch === "R") state.rawRepos.push(value);
+  if (ch === "h" && (rule.valLong.has("--hostname") || rule.valLong.has("--host"))) {
+    state.hostnames.push(value);
+  }
 }
 
 function stepReadShortCluster(
@@ -117,15 +135,14 @@ function stepReadShortCluster(
     if (ch === undefined) break;
     if (rule.valShort.has(ch)) {
       const tail = extractShortClusterTail(args, index, arg, pos);
-      if (ch === "R") state.rawRepos.push(tail.value);
-      if (ch === "h" && (rule.valLong.has("--hostname") || rule.valLong.has("--host"))) {
-        state.hostnames.push(tail.value);
-      }
+      recordShortValueFlag(ch, tail.value, rule, state);
       return tail.nextIdx;
     }
-    if (rule.boolShort.has(ch)) continue;
-    state.unrecognizedFlag ??= `-${ch}`;
-    return index + 1;
+    if (!rule.boolShort.has(ch)) {
+      state.unrecognizedFlag ??= `-${ch}`;
+      return index + 1;
+    }
+    if (ch === "h") state.sawHelp = true;
   }
   return index + 1;
 }
@@ -180,6 +197,7 @@ function scanGhRuleRest(
     rawRepos: [],
     hostnames: [],
     positionals: [],
+    sawHelp: false,
     unrecognizedFlag: undefined,
   };
   scanArgsWithDoubleDash(
@@ -198,7 +216,13 @@ function scanGhRuleRest(
   const auxiliaryRepos: string[] = [];
   const posCheck = collectPositionalRepos(key, rule, state.positionals, state.rawRepos, auxiliaryRepos);
   if (!posCheck.ok) return posCheck;
-  return { ok: true, rawRepos: state.rawRepos, auxiliaryRepos, hostnames: state.hostnames };
+  return {
+    ok: true,
+    rawRepos: state.rawRepos,
+    auxiliaryRepos,
+    hostnames: state.hostnames,
+    ...(state.sawHelp ? { sawHelp: true } : {}),
+  };
 }
 
 /**

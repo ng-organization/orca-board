@@ -290,3 +290,39 @@ it("checkGhInvocation 对绑定项目的 -R/--repo 不一致与未识别子命�
   );
   expect(matched.action).toBe("allow");
 });
+
+it("checkGhInvocation 仅在绑定仓库且命令依赖当前目录仓库时调用 checkCwdRemote", async () => {
+  let calls = 0;
+  const baseDeps: GuardDeps = {
+    env: {
+      ORCA_BOARD_PRIVATE_GITLEAKS: join(tempDir, "fake-private.toml"),
+      ORCA_BOARD_GITLEAKS_BIN: join(tempDir, "fake-gitleaks"),
+    },
+    homeDir: tempDir,
+    cwd: tempDir,
+    stdinIsTTY: true,
+    readStdinBytes: () => Promise.resolve(Buffer.alloc(0)),
+    readFileBytes: () => Promise.reject(new Error("unexpected")),
+    checkPrivateConfigReadable: () => Promise.resolve(null),
+    checkCwdRemote: () => {
+      calls += 1;
+      return Promise.resolve("已拦下 gh 命令：当前目录的 git 远端与当前绑定仓库不一致");
+    },
+    runGitleaksStdin: () => Promise.resolve({ kind: "clean" }),
+    findRealGh: () => Promise.resolve("/usr/bin/gh"),
+    execRealGh: () => Promise.resolve({ exitCode: 0, signal: null }),
+  };
+  const boundDeps: GuardDeps = { ...baseDeps, boundRepo: "ng-technology-llc/orca-board" };
+
+  const blocked = await checkGhInvocation(["run", "rerun", "1"], boundDeps);
+  expect(blocked.action).toBe("deny");
+  expect(calls).toBe(1);
+
+  const explicit = await checkGhInvocation(["run", "rerun", "1", "-R", "ng-technology-llc/orca-board"], boundDeps);
+  expect(explicit.action).toBe("allow");
+  expect(calls).toBe(1);
+
+  const unbound = await checkGhInvocation(["run", "rerun", "1"], baseDeps);
+  expect(unbound.action).toBe("allow");
+  expect(calls).toBe(1);
+});

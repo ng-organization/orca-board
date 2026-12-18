@@ -71,12 +71,19 @@ export {
 } from "./git/command.ts";
 export {
   extractGhRepoFromResourceUrl,
+  isApiEndpointRepoPlaceholder,
   parseGhRepoRef,
   verifyGhApiBoundRepo,
   verifyGhTargetRepo,
   type GhRepoCheckResult,
   type ParsedGhRepoRef,
 } from "./gh/repo.ts";
+export {
+  parseGitRemoteConfigNull,
+  verifyCwdGitRemotesAgainstBoundRepo,
+  type CwdRemoteCheckResult,
+  type GitRemoteConfigEntry,
+} from "./gh/cwd-remote.ts";
 export { GENERATED_GH_NO_TEXT_WRITE_RULES } from "./gh/generated-no-text-write-rules.ts";
 export {
   GENERATED_GH_READ_RULES,
@@ -91,6 +98,8 @@ export {
 } from "./gh/read-scan.ts";
 export {
   GH_API_READ_METHODS,
+  GH_NON_REPO_CONTEXT_GROUPS,
+  GH_NON_REPO_CONTEXT_SUBCOMMANDS,
   GH_NO_TEXT_WRITE_SUBCOMMANDS,
   GH_POSITIONAL_REPO_SLUG_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,

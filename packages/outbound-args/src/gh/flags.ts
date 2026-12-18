@@ -31,6 +31,29 @@ export const GH_SAFE_ROOT_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "completion",
 ]);
 
+/**
+ * Top-level `gh` command groups that never depend on the current directory's
+ * git remote.
+ */
+export const GH_NON_REPO_CONTEXT_GROUPS: ReadonlySet<string> = new Set([
+  "auth",
+  "config",
+  "gist",
+  "search",
+  "project",
+  "help",
+  "completion",
+  "status",
+]);
+
+/**
+ * Specific `<group>:<action>` subcommands that do not depend on the current
+ * directory's git remote.
+ */
+export const GH_NON_REPO_CONTEXT_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "repo:list",
+]);
+
 export const GH_POSITIONAL_REPO_SLUG_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "repo:view",
   "repo:clone",
