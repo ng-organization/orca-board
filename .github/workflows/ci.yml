@@ -109,7 +109,16 @@ jobs:
       - name: Check ADR format
         run: pnpm run check:adr
       - name: Check glossary forbidden terms
-        run: pnpm run check:glossary
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ] && [ "$GIT_REF" = "refs/heads/main" ]; then
+            pnpm run check:glossary --base "$PUSH_BEFORE_SHA"
+          else
+            pnpm run check:glossary
+          fi
       - name: Check bilingual dictionary (i18n)
         run: pnpm run check:i18n
       - name: Check bilingual docs and instruction length
