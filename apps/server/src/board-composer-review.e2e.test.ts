@@ -7,16 +7,9 @@ import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import {
-  collectStopSweepFailures,
-  createSweepSessionLocator,
-  mintBoardLoginCode,
-  readDetailHeaderHeight,
-  readScrollBox,
-  readSendVisual,
-  readStopErrorClipMetrics,
-  readTerminalHeaderMetrics,
-  writeReviewSweepFakeHc,
-  type SweepFailure,
+  collectStopSweepFailures, createSweepSessionLocator, mintBoardLoginCode, readDetailHeaderHeight,
+  readScrollBox, readSendVisual, readStopErrorClipMetrics, readTerminalHeaderMetrics,
+  writeReviewSweepFakeHc, type SweepFailure,
 } from "./board-composer-review-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
@@ -146,24 +139,27 @@ async function verifySendingVisualState(page: Page): Promise<void> {
 async function ensureSharedSweepServer(): Promise<RunningServer> {
   if (sharedSweepServer !== null) return sharedSweepServer;
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-sweep-shared-"));
-  sharedSweepRootDir = rootDir;
-  sharedSweepServer = await bootWithBoardClock((now) => startServer({
-    boardDistDir: sharedDistDir, now,
-    configOptions: {
-      env: {
-        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeReviewSweepFakeHc(rootDir, join(rootDir, "repo")),
-        HC_SESSION: "isolated-sweep-shared", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
+  try {
+    const server = await bootWithBoardClock((now) => startServer({
+      boardDistDir: sharedDistDir, now,
+      configOptions: {
+        env: {
+          ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeReviewSweepFakeHc(rootDir, join(rootDir, "repo")),
+          HC_SESSION: "isolated-sweep-shared", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
+        },
       },
-    },
-    sessionLocator: createSweepSessionLocator(join(rootDir, "sess-sweep.jsonl")),
-  }));
-  return sharedSweepServer;
+      sessionLocator: createSweepSessionLocator(join(rootDir, "sess-sweep.jsonl")),
+    }));
+    sharedSweepRootDir = rootDir;
+    sharedSweepServer = server;
+    return server;
+  } catch (error) {
+    rmSync(rootDir, { recursive: true, force: true });
+    throw error;
+  }
 }
 
-async function runAgentWidthSweep(
-  locale: "zh-CN" | "en",
-  agentAddress: "t_long" | "t_short",
-): Promise<readonly SweepFailure[]> {
+async function runAgentWidthSweep(locale: "zh-CN" | "en", agentAddress: "t_long" | "t_short"): Promise<readonly SweepFailure[]> {
   if (sharedBrowser === null) throw new Error("browser not initialized");
   const server = await ensureSharedSweepServer();
   const context = await sharedBrowser.newContext({ viewport: { width: 1440, height: 900 }, locale });
@@ -181,21 +177,24 @@ async function runAgentWidthSweep(
 }
 
 beforeAll(async () => {
-  const buildDir = mkdtempSync(join(tmpdir(), "orca-board-review-dist-"));
-  sharedDistDir = buildDir;
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: buildDir, emptyOutDir: true } });
+  sharedDistDir = mkdtempSync(join(tmpdir(), "orca-board-review-dist-"));
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: sharedDistDir, emptyOutDir: true } });
   sharedBrowser = await chromium.launch({
     executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-    headless: true,
-    args: [...CHROMIUM_LAUNCH_ARGS],
+    headless: true, args: [...CHROMIUM_LAUNCH_ARGS],
   });
 });
 
 afterAll(async () => {
-  if (sharedSweepServer !== null) { await sharedSweepServer.stop(); sharedSweepServer = null; }
-  if (sharedBrowser !== null) await sharedBrowser.close();
-  if (sharedSweepRootDir !== "") rmSync(sharedSweepRootDir, { recursive: true, force: true });
-  if (sharedDistDir !== "") rmSync(sharedDistDir, { recursive: true, force: true });
+  const [server, browser, sweepRootDir, distDir] = [sharedSweepServer, sharedBrowser, sharedSweepRootDir, sharedDistDir];
+  [sharedSweepServer, sharedBrowser, sharedSweepRootDir, sharedDistDir] = [null, null, "", ""];
+  try {
+    try { if (server !== null) await server.stop(); }
+    finally { if (browser !== null) await browser.close(); }
+  } finally {
+    try { if (sweepRootDir !== "") rmSync(sweepRootDir, { recursive: true, force: true }); }
+    finally { if (distDir !== "") rmSync(distDir, { recursive: true, force: true }); }
+  }
 });
 
 afterEach(() => {
