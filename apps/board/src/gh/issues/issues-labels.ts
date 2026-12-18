@@ -10,11 +10,14 @@ import {
   formatBoardApiError,
   formatNonWaitingAgentStatusLabel,
 } from "../../agents/state/labels.ts";
-import { formatCiTextValue, formatGithubErrorLabel } from "../ci/ci-labels.ts";
+import {
+  GH_ACTION_BUTTON_CLASS,
+  formatCiTextValue,
+  formatGithubErrorLabel,
+} from "../ci/ci-labels.ts";
 import type { IssuesFetchFailure } from "./use-issues-list.ts";
 
-export const ISSUES_ACTION_BUTTON_CLASS =
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-bg-raised px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-primary no-underline transition-colors hover:border-border-strong hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
+export const ISSUES_ACTION_BUTTON_CLASS = GH_ACTION_BUTTON_CLASS;
 
 /** Maps one of the five fixed issue progress buckets to its localized heading label. */
 export function formatIssueGroupLabel(

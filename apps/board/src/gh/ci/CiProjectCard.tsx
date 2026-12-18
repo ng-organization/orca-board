@@ -3,50 +3,52 @@ import type {
   CiCompletedRun,
   CiJob,
   CiProject,
+  CiRunConclusion,
+  CiRunnerKind,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useId, type ReactElement } from "react";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import {
+  GH_ACTION_BUTTON_CLASS,
   formatCiConclusionLabel,
   formatCiStartedAgo,
   formatCiTextValue,
   formatGithubErrorLabel,
-  formatRunnerKindLabel,
+  formatJobRunnerLabel,
   formatWorkflowName,
 } from "./ci-labels.ts";
-import { CiRunnersSection } from "./CiRunnersSection.tsx";
 
-export interface CiProjectCardProps {
-  readonly locale: Locale;
-  readonly project: CiProject;
-  readonly referenceNowMs: number;
-  readonly isRefreshing: boolean;
-  readonly onRetry: () => void;
-}
+const RUNNER_KIND_TEXT_CLASS: Readonly<Record<CiRunnerKind, string>> = {
+  self_hosted: "text-status-reply-fg",
+  github_hosted: "text-status-working-fg",
+  unassigned: "text-status-waiting-fg",
+  unknown: "text-text-muted",
+};
 
-function CiJobRow(props: {
-  readonly locale: Locale;
-  readonly job: CiJob;
-}): ReactElement {
-  const runnerName =
-    props.job.runnerName !== null && props.job.runnerName.trim().length > 0
-      ? props.job.runnerName
-      : null;
+const CONCLUSION_DOT_CLASS: Readonly<Record<CiRunConclusion, string>> = {
+  success: "bg-status-reply-fg",
+  failure: "bg-status-error-fg",
+  cancelled: "bg-border-strong",
+  other: "bg-status-unreported-fg",
+};
 
+const CONCLUSION_TEXT_CLASS: Readonly<Record<CiRunConclusion, string>> = {
+  success: "text-diff-added-fg",
+  failure: "font-medium text-status-error-fg",
+  cancelled: "text-text-muted",
+  other: "text-text-muted",
+};
+
+function CiJobRow(props: { readonly locale: Locale; readonly job: CiJob }): ReactElement {
+  const { locale, job } = props;
   return (
-    <li className="ci-job-item">
-      <span className="ci-job-name">
-        {formatCiTextValue(props.locale, props.job.name)}
+    <li className="flex w-full max-w-full min-w-0 flex-col gap-0.5 border-l-2 border-border-strong py-0.5 pr-1 pl-2 text-caption leading-body">
+      <span className="min-w-0 font-medium wrap-anywhere text-text-primary">
+        {formatCiTextValue(locale, job.name)}
       </span>
-      <span className="ci-job-runner-meta">
-        <span className={`ci-badge ci-badge--runner-${props.job.runnerKind}`}>
-          {formatRunnerKindLabel(props.locale, props.job.runnerKind)}
-        </span>
-        {runnerName !== null ? (
-          <span className="ci-job-runner-name">
-            {formatCiTextValue(props.locale, runnerName)}
-          </span>
-        ) : null}
+      <span className={mergeClassNames("min-w-0 font-mono wrap-anywhere", RUNNER_KIND_TEXT_CLASS[job.runnerKind])}>
+        {formatJobRunnerLabel(locale, job.runnerKind, job.runnerName)}
       </span>
     </li>
   );
@@ -56,26 +58,32 @@ function CiRunLink(props: {
   readonly locale: Locale;
   readonly run: Pick<CiActiveRun, "htmlUrl" | "workflowName" | "branch" | "startedAt">;
   readonly referenceNowMs: number;
-  readonly badge?: ReactElement;
+  readonly dotClassName: string;
+  readonly conclusionNode?: ReactElement;
 }): ReactElement {
-  const { locale, run, referenceNowMs, badge } = props;
+  const { locale, run, referenceNowMs, dotClassName, conclusionNode } = props;
   return (
     <a
-      className="ci-run-link"
       href={run.htmlUrl}
       target="_blank"
       rel="noopener noreferrer"
+      className="box-border flex w-full max-w-full min-w-0 items-start gap-2 rounded-lg px-1.5 py-1.5 text-text-primary no-underline transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
     >
-      <span className="ci-run-top">
-        <span className="ci-run-workflow">
-          {formatWorkflowName(locale, run.workflowName)}
+      <span aria-hidden="true" className={mergeClassNames("mt-1.5 size-2 shrink-0 rounded-full", dotClassName)} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex w-full max-w-full min-w-0 items-baseline justify-between gap-2">
+          <span className="min-w-0 flex-1 text-agent leading-body font-medium wrap-anywhere text-text-primary">
+            {formatWorkflowName(locale, run.workflowName)}
+          </span>
+          {conclusionNode ?? null}
         </span>
-        {badge ?? null}
-      </span>
-      <span className="ci-run-meta">
-        <span className="ci-run-branch">{formatCiTextValue(locale, run.branch)}</span>
-        <span className="ci-run-time">
-          {formatCiStartedAgo(locale, run.startedAt, referenceNowMs)}
+        <span className="flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-caption leading-tight text-text-muted">
+          <span className="min-w-0 font-mono wrap-anywhere text-text-secondary">
+            {formatCiTextValue(locale, run.branch)}
+          </span>
+          <span className="shrink-0 whitespace-nowrap text-text-muted tabular-nums">
+            {formatCiStartedAgo(locale, run.startedAt, referenceNowMs)}
+          </span>
         </span>
       </span>
     </a>
@@ -86,24 +94,27 @@ function CiActiveRunRow(props: {
   readonly locale: Locale;
   readonly run: CiActiveRun;
   readonly referenceNowMs: number;
+  readonly dotClassName: string;
   readonly showJobs: boolean;
 }): ReactElement {
-  const { locale, run, referenceNowMs, showJobs } = props;
+  const { locale, run, referenceNowMs, dotClassName, showJobs } = props;
   const hasJobs = showJobs && run.jobs.length > 0;
   const showJobsError = showJobs && !hasJobs && run.jobsError !== null;
 
   return (
-    <li className="ci-run-item">
-      <CiRunLink locale={locale} run={run} referenceNowMs={referenceNowMs} />
+    <li className="flex w-full max-w-full min-w-0 flex-col gap-1 py-0.5 first:pt-0 last:pb-0">
+      <CiRunLink locale={locale} run={run} referenceNowMs={referenceNowMs} dotClassName={dotClassName} />
       {hasJobs ? (
-        <ul className="ci-job-list">
+        <ul className="m-0 flex w-full max-w-full min-w-0 list-none flex-col gap-1 pr-1 pb-1.5 pl-4">
           {run.jobs.map((job) => (
             <CiJobRow key={job.id} locale={locale} job={job} />
           ))}
         </ul>
       ) : null}
       {showJobsError && run.jobsError !== null ? (
-        <p className="ci-inline-error">{formatGithubErrorLabel(locale, run.jobsError)}</p>
+        <p className="m-0 pr-1 pb-1.5 pl-4 text-caption leading-body wrap-anywhere text-danger-fg">
+          {formatGithubErrorLabel(locale, run.jobsError)}
+        </p>
       ) : null}
     </li>
   );
@@ -115,34 +126,50 @@ function CiCompletedRunRow(props: {
   readonly referenceNowMs: number;
 }): ReactElement {
   const { locale, run, referenceNowMs } = props;
+  const conclusionClass = mergeClassNames(
+    "shrink-0 text-caption leading-tight whitespace-nowrap",
+    CONCLUSION_TEXT_CLASS[run.conclusion],
+  );
   return (
-    <li className="ci-run-item">
+    <li className="flex w-full max-w-full min-w-0 flex-col py-0.5 first:pt-0 last:pb-0">
       <CiRunLink
         locale={locale}
         run={run}
         referenceNowMs={referenceNowMs}
-        badge={(
-          <span className={`ci-badge ci-badge--conclusion-${run.conclusion}`}>
-            {formatCiConclusionLabel(locale, run.conclusion)}
-          </span>
-        )}
+        dotClassName={CONCLUSION_DOT_CLASS[run.conclusion]}
+        conclusionNode={<span className={conclusionClass}>{formatCiConclusionLabel(locale, run.conclusion)}</span>}
       />
     </li>
   );
 }
 
 function CiRunGroup(props: {
+  readonly locale: Locale;
   readonly heading: LocalizedText;
+  readonly count?: number;
   readonly children: ReactElement[];
 }): ReactElement | null {
   const headingId = useId();
   if (props.children.length === 0) return null;
   return (
-    <section className="ci-group" aria-labelledby={headingId}>
-      <h4 id={headingId} className="ci-group-heading">
-        {props.heading}
+    <section aria-labelledby={headingId} className="flex w-full max-w-full min-w-0 flex-col gap-1">
+      <h4
+        id={headingId}
+        className="m-0 flex min-w-0 items-center gap-1.5 px-1 pt-1 text-caption leading-tight font-semibold text-text-muted"
+      >
+        <span className="min-w-0 wrap-anywhere">{props.heading}</span>
+        {props.count !== undefined ? (
+          <>
+            <span aria-hidden="true">{t(props.locale, "conversation.header_meta_separator")}</span>
+            <span className="shrink-0 font-mono tabular-nums">
+              {t(props.locale, "board.issues_group_count", { count: props.count })}
+            </span>
+          </>
+        ) : null}
       </h4>
-      <ul className="ci-run-list">{props.children}</ul>
+      <ul className="m-0 flex w-full max-w-full min-w-0 list-none flex-col divide-y divide-border-subtle p-0">
+        {props.children}
+      </ul>
     </section>
   );
 }
@@ -153,91 +180,73 @@ function CiProjectRuns(props: {
   readonly referenceNowMs: number;
 }): ReactElement {
   const { locale, project, referenceNowMs } = props;
-  const hasAnyRun =
-    project.queued.length > 0 ||
-    project.inProgress.length > 0 ||
-    project.completed.length > 0;
-
-  if (!hasAnyRun) {
-    return <p className="ci-empty-note">{t(locale, "board.ci_no_runs")}</p>;
+  if (project.queued.length === 0 && project.inProgress.length === 0 && project.completed.length === 0) {
+    return <p className="m-0 px-1 py-1 text-caption leading-body text-text-muted">{t(locale, "board.ci_no_runs")}</p>;
   }
-
   return (
     <>
-      <CiRunGroup heading={t(locale, "board.ci_group_queued")}>
+      <CiRunGroup locale={locale} heading={t(locale, "board.ci_group_queued")} count={project.queued.length}>
         {project.queued.map((run) => (
           <CiActiveRunRow
-            key={run.id}
-            locale={locale}
-            run={run}
-            referenceNowMs={referenceNowMs}
-            showJobs={false}
+            key={run.id} locale={locale} run={run} referenceNowMs={referenceNowMs}
+            dotClassName="bg-status-waiting-fg" showJobs={false}
           />
         ))}
       </CiRunGroup>
-      <CiRunGroup heading={t(locale, "board.ci_group_in_progress")}>
+      <CiRunGroup locale={locale} heading={t(locale, "board.ci_group_in_progress")} count={project.inProgress.length}>
         {project.inProgress.map((run) => (
           <CiActiveRunRow
-            key={run.id}
-            locale={locale}
-            run={run}
-            referenceNowMs={referenceNowMs}
-            showJobs
+            key={run.id} locale={locale} run={run} referenceNowMs={referenceNowMs}
+            dotClassName="bg-status-working-fg" showJobs
           />
         ))}
       </CiRunGroup>
-      <CiRunGroup heading={t(locale, "board.ci_group_completed")}>
+      <CiRunGroup locale={locale} heading={t(locale, "board.ci_group_completed")}>
         {project.completed.map((run) => (
-          <CiCompletedRunRow
-            key={run.id}
-            locale={locale}
-            run={run}
-            referenceNowMs={referenceNowMs}
-          />
+          <CiCompletedRunRow key={run.id} locale={locale} run={run} referenceNowMs={referenceNowMs} />
         ))}
       </CiRunGroup>
     </>
   );
 }
 
-/** Renders one GitHub project's CI runs (queued, in progress, completed) and runners. */
-export function CiProjectCard(props: CiProjectCardProps): ReactElement {
+/** Renders one GitHub project's CI runs grouped strictly into queued, in progress, and recently completed. */
+export function CiProjectCard(props: {
+  readonly locale: Locale;
+  readonly project: CiProject;
+  readonly referenceNowMs: number;
+  readonly isRefreshing: boolean;
+  readonly onRetry: () => void;
+}): ReactElement {
   const { locale, project, referenceNowMs, isRefreshing, onRetry } = props;
   const headingId = useId();
 
   return (
     <section
-      className="ci-project-card"
       aria-labelledby={headingId}
       data-testid={`ci-project-${project.projectId}`}
+      className="flex w-full max-w-full min-w-0 flex-col gap-2 rounded-xl bg-bg-subtle px-3 py-3"
     >
-      <header className="ci-project-header">
-        <h3 id={headingId} className="ci-project-name">
+      <header className="flex min-w-0 items-center justify-between gap-2 px-1">
+        <h3 id={headingId} className="m-0 min-w-0 truncate text-project leading-tight font-bold text-text-primary">
           {t(locale, "board.project_title", { name: project.projectName })}
         </h3>
       </header>
       {project.error !== null ? (
-        <div className="ci-project-error" role="alert">
-          <p className="ci-inline-error">
+        <div
+          role="alert"
+          className="flex w-full max-w-full min-w-0 flex-col items-start gap-2 rounded-lg border border-danger-border bg-danger-bg px-3 py-2"
+        >
+          <p className="m-0 min-w-0 text-caption leading-body wrap-anywhere text-danger-fg">
             {formatGithubErrorLabel(locale, project.error)}
           </p>
-          <button
-            type="button"
-            className="ci-action-button"
-            disabled={isRefreshing}
-            onClick={onRetry}
-          >
+          <button type="button" className={GH_ACTION_BUTTON_CLASS} disabled={isRefreshing} onClick={onRetry}>
             {t(locale, "board.ci_retry")}
           </button>
         </div>
       ) : (
-        <div className="ci-project-body">
-          <CiProjectRuns
-            locale={locale}
-            project={project}
-            referenceNowMs={referenceNowMs}
-          />
-          <CiRunnersSection locale={locale} runners={project.runners} />
+        <div className="flex w-full max-w-full min-w-0 flex-col gap-2">
+          <CiProjectRuns locale={locale} project={project} referenceNowMs={referenceNowMs} />
         </div>
       )}
     </section>

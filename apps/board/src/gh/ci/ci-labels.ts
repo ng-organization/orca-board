@@ -1,6 +1,8 @@
 import {
   GITHUB_UNAVAILABLE_REASON_I18N_KEYS,
+  type CiProject,
   type CiRunConclusion,
+  type CiRunner,
   type CiRunnerKind,
   type GithubUnavailableReason,
 } from "@orca-board/contract";
@@ -8,6 +10,81 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { formatStatusDuration } from "../../shared/store/duration.ts";
 
 const MS_PER_MINUTE = 60_000;
+
+export const GH_ACTION_BUTTON_CLASS =
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-bg-raised px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-primary no-underline transition-colors hover:border-border-strong hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
+
+export interface CiHeaderCounts {
+  readonly projectCount: number;
+  readonly runnerCount: number;
+}
+
+export interface AggregatedCiRunners {
+  readonly items: readonly CiRunner[];
+  readonly unavailableReasons: readonly GithubUnavailableReason[];
+}
+
+function runnerPriority(runner: CiRunner): number {
+  return (runner.online ? 2 : 0) + (runner.busy ? 1 : 0);
+}
+
+/** Deduplicates self-hosted runners across visible CI projects by runner name, preferring online/busy state. */
+export function aggregateCiRunners(
+  projects: readonly CiProject[],
+): AggregatedCiRunners {
+  const byName = new Map<string, CiRunner>();
+  const seenReasons = new Set<GithubUnavailableReason>();
+  const unavailableReasons: GithubUnavailableReason[] = [];
+
+  for (const project of projects) {
+    if (project.error !== null) continue;
+    if (project.runners.status === "unavailable") {
+      if (!seenReasons.has(project.runners.reason)) {
+        seenReasons.add(project.runners.reason);
+        unavailableReasons.push(project.runners.reason);
+      }
+      continue;
+    }
+    for (const runner of project.runners.items) {
+      const existing = byName.get(runner.name);
+      if (
+        existing === undefined ||
+        runnerPriority(runner) >= runnerPriority(existing)
+      ) {
+        byName.set(runner.name, runner);
+      }
+    }
+  }
+
+  return {
+    items: [...byName.values()],
+    unavailableReasons,
+  };
+}
+
+/** Computes visible project count and deduplicated available self-hosted runner count for the CI header. */
+export function computeCiHeaderCounts(
+  projects: readonly CiProject[],
+): CiHeaderCounts {
+  return {
+    projectCount: projects.length,
+    runnerCount: aggregateCiRunners(projects).items.length,
+  };
+}
+
+/** Formats the CI subpage header summary line ("N projects · M self-hosted runners"). */
+export function formatCiHeaderSummary(
+  locale: Locale,
+  counts: CiHeaderCounts,
+): LocalizedText {
+  const projects = t(locale, "board.ci_header_project_count", {
+    count: counts.projectCount,
+  });
+  const runners = t(locale, "board.ci_header_runner_count", {
+    count: counts.runnerCount,
+  });
+  return t(locale, "board.ci_header_summary", { projects, runners });
+}
 
 /** Wraps a dynamic CI identifier or name as LocalizedText via the dictionary. */
 export function formatCiTextValue(locale: Locale, value: string): LocalizedText {
@@ -78,6 +155,28 @@ export function formatRunnerKindLabel(
       return t(locale, "board.ci_runner_kind_unassigned");
     case "unknown":
       return t(locale, "board.ci_runner_kind_unknown");
+  }
+}
+
+/** Formats a job's runner kind together with its assigned runner name when present. */
+export function formatJobRunnerLabel(
+  locale: Locale,
+  runnerKind: CiRunnerKind,
+  runnerName: string | null,
+): LocalizedText {
+  const trimmed = runnerName !== null ? runnerName.trim() : "";
+  if (trimmed.length === 0) {
+    return formatRunnerKindLabel(locale, runnerKind);
+  }
+  switch (runnerKind) {
+    case "self_hosted":
+      return t(locale, "board.ci_job_runner_self_hosted", { name: trimmed });
+    case "github_hosted":
+      return t(locale, "board.ci_job_runner_github_hosted", { name: trimmed });
+    case "unassigned":
+      return t(locale, "board.ci_job_runner_unassigned", { name: trimmed });
+    case "unknown":
+      return t(locale, "board.ci_job_runner_unknown", { name: trimmed });
   }
 }
 

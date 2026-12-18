@@ -81,12 +81,6 @@ function stripCssComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//gu, "");
 }
 
-function hasCssClassRule(css: string, className: string): boolean {
-  const escaped = className.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const ruleRe = new RegExp(`(?:^|[^.\\w-])\\.${escaped}(?![\\w-])[^{};]*\\{`, "u");
-  return ruleRe.test(css);
-}
-
 function extractCssImports(css: string): string[] {
   const importRe =
     /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]+))\s*\)|"([^"]*)"|'([^']*)')\s*;/gu;
@@ -150,7 +144,7 @@ it("#637 1：四个目录下每个子目录中直接放置的非测试文件数�
   expect(overcrowded).toEqual([]);
 });
 
-it("#637 2：gh/ 恰好拆成工单与 CI 两块子目录，且 .ci-toolbar 与 .ci-project-card 留在 CI 的 ci.css", () => {
+it("#637 2：gh/ 恰好拆成工单与 CI 两块子目录，且 U14 迁移后 CI 已移除 ci.css", () => {
   const ghRoot = join(BOARD_SRC_DIR, "gh");
   const { dirs } = listDirectEntries(ghRoot);
   expect(dirs, "gh/ 下应恰好拆成工单与 CI 两块子目录").toHaveLength(2);
@@ -164,28 +158,17 @@ it("#637 2：gh/ 恰好拆成工单与 CI 两块子目录，且 .ci-toolbar 与 
   });
   const ciDirs = dirs.filter((dirName) => {
     const dirAbs = join(ghRoot, dirName);
-    return (
-      findFileByName(dirAbs, "SidebarCiPage.tsx") !== undefined &&
-      findFileByName(dirAbs, "ci.css") !== undefined
-    );
+    return findFileByName(dirAbs, "SidebarCiPage.tsx") !== undefined;
   });
 
   expect(issuesDirs, "gh/ 下应恰好有 1 个包含 SidebarIssuesPage.tsx 与 issues.css 的工单子目录").toHaveLength(1);
-  expect(ciDirs, "gh/ 下应恰好有 1 个包含 SidebarCiPage.tsx 与 ci.css 的 CI 子目录").toHaveLength(1);
+  expect(ciDirs, "gh/ 下应恰好有 1 个包含 SidebarCiPage.tsx 的 CI 子目录").toHaveLength(1);
   expect(issuesDirs[0], "工单与 CI 必须是两个不同的子目录").not.toBe(ciDirs[0]);
 
   const ciDirName = ciDirs[0];
   const ciCssPath =
     ciDirName === undefined ? undefined : findFileByName(join(ghRoot, ciDirName), "ci.css");
-  const ciCss =
-    ciCssPath !== undefined && existsSync(ciCssPath)
-      ? stripCssComments(readFileSync(ciCssPath, "utf8"))
-      : "";
-  expect(hasCssClassRule(ciCss, "ci-toolbar"), "CI 的 ci.css 应保留 .ci-toolbar 规则").toBe(true);
-  expect(
-    hasCssClassRule(ciCss, "ci-project-card"),
-    "CI 的 ci.css 应保留 .ci-project-card 规则",
-  ).toBe(true);
+  expect(ciCssPath, "U14 迁移 Tailwind 后 CI 子目录不再保留 ci.css").toBeUndefined();
 });
 
 it("#637 3：apps/board/src/styles.css 所有本地相对 @import 均指向真实存在的 .css 文件", () => {
