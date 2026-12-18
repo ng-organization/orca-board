@@ -226,9 +226,13 @@ it("#655 U19 验收 2（@ 选文件弹层 补画 3-3/3-4/3-5 与决定第 83 条
       await typeInComposer(page, "@");
       await page.getByRole("option").filter({ hasText: "ComposerInputBar.tsx" }).first().waitFor({ state: "visible" });
       await page.keyboard.press("ArrowDown");
+      const selectedFile = ((await page.locator('[role="option"][aria-selected="true"]').first().textContent()) ?? "").trim().replace(/\s+/gu, "");
       await page.keyboard.press("Enter");
       await expect.poll(() => commandList(page).count(), { message: "回车选中文件后关闭弹层", timeout: 3_000 }).toBe(0);
-      expect((await readComposer(page)).value, "回车选中文件写入输入框").toMatch(/@\S+/u);
+      const escapedFile = selectedFile.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+      expect((await readComposer(page)).value, "回车选中文件写入选中文件的完整绝对路径加空格（不含 @）").toMatch(
+        new RegExp(`^(?:\\/[^@\\s]+\\/${U19_PROJECT_NAME}\\/${escapedFile}|"\\/[^@]+\\/${U19_PROJECT_NAME}\\/${escapedFile}") $`, "u"),
+      );
     },
   );
 });
