@@ -299,7 +299,12 @@ export async function collectStopSweepFailures(page: Page, widths: readonly numb
   for (const width of widths) {
     await page.setViewportSize({ width, height: SWEEP_VIEWPORT_HEIGHT });
     const m = await readSweepStopMetrics(page, width);
-    recordOpenStopDialogFailures(failures, seen, width, beforeHeightByWidth.get(width) ?? m.headerHeight, m);
+    const beforeHeight = beforeHeightByWidth.get(width);
+    if (beforeHeight === undefined) {
+      pushUniqueFailure(failures, seen, width, "missing before-stop header height baseline");
+      continue;
+    }
+    recordOpenStopDialogFailures(failures, seen, width, beforeHeight, m);
   }
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
