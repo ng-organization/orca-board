@@ -296,3 +296,9 @@ it("builds the board into the instance directory for serve and service install o
     unwrapPlan(planRealVerifyRun(["serve"], { ...SAFE_ENV, ORCA_SERVER_ENTRY: "/virtual/stub.js" })).buildsBoard,
   ).toBe(false);
 });
+
+it("does not build the board for help flags, which print usage without starting the backend", () => {
+  for (const args of [["serve", "--help"], ["serve", "-h"], ["service", "install", "--help"]]) {
+    expect(unwrapPlan(planRealVerifyRun(args, SAFE_ENV)).buildsBoard).toBe(false);
+  }
+});

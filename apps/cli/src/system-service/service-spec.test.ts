@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import {
   parseLaunchctlPrintOutput,
@@ -85,6 +86,14 @@ it("builds sanitized service environment and merges PATH without leaking secrets
   expect(env["HC_TERMINAL_ID"]).toBeUndefined();
   expect(env["TRACEPARENT"]).toBeUndefined();
   expect(env["UNRELATED_API_KEY"]).toBeUndefined();
+});
+
+it("passes ORCA_BOARD_DIST_DIR through and resolves a relative path to absolute", () => {
+  const base = { platform: "darwin", homeDir: "/Users/example", nodePath: "/opt/node/bin/node", orcaHome: "/tmp/orca-test-home" } as const;
+  const absolute = buildServiceEnvironment({ ...base, env: { ORCA_BOARD_DIST_DIR: "/tmp/board-dist" } });
+  expect(absolute["ORCA_BOARD_DIST_DIR"]).toBe("/tmp/board-dist");
+  const relative = buildServiceEnvironment({ ...base, env: { ORCA_BOARD_DIST_DIR: "rel/board-dist" } });
+  expect(relative["ORCA_BOARD_DIST_DIR"]).toBe(resolve("rel/board-dist"));
 });
 
 it("renders Linux systemd unit and envfile with unquoted EnvironmentFile and ADR 0013 logging", () => {

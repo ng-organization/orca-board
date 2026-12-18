@@ -38,6 +38,7 @@ const ORCA_SERVER_ENTRY_ENV = "ORCA_SERVER_ENTRY";
 
 /** Commands that start the backend and therefore need the board front end built into the instance directory. */
 function startsBackend(orcaArgs: readonly string[]): boolean {
+  if (orcaArgs.some((arg) => arg === "-h" || arg === "--help")) return false;
   return orcaArgs[0] === "serve" || (orcaArgs[0] === "service" && orcaArgs[1] === "install");
 }
 
