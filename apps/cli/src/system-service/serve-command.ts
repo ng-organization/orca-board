@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   BASE_SUBPROCESS_ENV_KEYS,
+  ORCA_BOARD_DIST_DIR_ENV,
   ORCA_DATA_DIR_ENV,
   ORCA_HC_BIN_ENV,
   ORCA_HOME_ENV,
@@ -193,7 +194,7 @@ const SERVE_ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
   ORCA_HC_BIN_ENV,
   ORCA_TAILSCALE_BIN_ENV,
   ORCA_TAILSCALE_APP_BIN_ENV,
-  "ORCA_BOARD_DIST_DIR",
+  ORCA_BOARD_DIST_DIR_ENV,
   "ORCA_OWNER_TOKEN",
   "ORCA_SERVICE_MODE",
   "ORCA_LANG",

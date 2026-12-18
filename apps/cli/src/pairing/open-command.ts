@@ -15,11 +15,22 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "../shared/messages.ts";
+import { ORCA_NO_BROWSER_ENV } from "@orca-board/host-runtime";
 import { readNonEmptyEnv } from "../shared/paths.ts";
 
 export interface BrowserOpenOutcome {
   readonly opened: boolean;
   readonly reason?: string;
+}
+
+const BROWSER_DISABLED_REASON = "browser_disabled";
+
+const TRUTHY_ENV_VALUES: ReadonlySet<string> = new Set(["1", "true"]);
+
+/** Whether `ORCA_NO_BROWSER` asks `orca open` to print the link without launching a desktop browser. */
+function isBrowserDisabled(env: Readonly<Record<string, string | undefined>> | undefined): boolean {
+  const raw = env?.[ORCA_NO_BROWSER_ENV];
+  return raw !== undefined && TRUTHY_ENV_VALUES.has(raw.trim().toLowerCase());
 }
 
 export type BrowserOpener = (url: string) => Promise<BrowserOpenOutcome>;
@@ -181,7 +192,9 @@ export async function executeOpenCommand(
 
   const { targetBaseUrl, noticeFields } = resolveOpenTargetBase(options, rpcResult.data.boardUrl);
   const url = buildBoardOpenUrl(targetBaseUrl, rpcResult.data.code);
-  const browserOutcome = await options.openBrowser(url);
+  const browserOutcome: BrowserOpenOutcome = isBrowserDisabled(options.env)
+    ? { opened: false, reason: BROWSER_DISABLED_REASON }
+    : await options.openBrowser(url);
   return {
     ok: true,
     output: {
@@ -189,7 +202,7 @@ export async function executeOpenCommand(
       expiresAt: rpcResult.data.expiresAt,
       ttlSeconds: rpcResult.data.ttlSeconds,
       opened: browserOutcome.opened,
-      ...(!browserOutcome.opened
+      ...(!browserOutcome.opened && browserOutcome.reason !== BROWSER_DISABLED_REASON
         ? { warningKey: CLI_DETAIL_I18N_KEYS.BROWSER_OPEN_FAILED }
         : {}),
       ...noticeFields,
