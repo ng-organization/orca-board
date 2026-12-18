@@ -7,6 +7,7 @@ import { chromium, type Browser, type Locator, type Page } from "playwright-core
 import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import { fakeHcHelloWireResult } from "./adapters/herdr-hello-test-fixture.ts";
 import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 
 // #352 browser fixture: a fake herdr-core whose terminal records carry `parent` and `labels`, so the
@@ -68,23 +69,30 @@ function buildHcRecord(rootDir: string, spec: TreeTerminal, index: number): Reco
 // The fake core keeps its terminal list in step with the events it pushes, so a later terminal.list agrees.
 function writeFakeHc(rootDir: string, terminals: readonly Record<string, unknown>[]): string {
   const binPath = join(rootDir, "fake-hc-terminal-tree");
+  const helloBase = fakeHcHelloWireResult();
   const script = [
     "#!/usr/bin/env node",
     'import { readFileSync, writeFileSync } from "node:fs";',
-    'import { createInterface } from "node:readline";',
     `const pidFile = ${JSON.stringify(join(rootDir, "hc-events.pid"))};`,
     `const eventsFile = ${JSON.stringify(join(rootDir, "hc-events.json"))};`,
+    `const helloBase = ${JSON.stringify(helloBase)};`,
     `let terminals = ${JSON.stringify(terminals)};`,
-    "let seq = 1;",
-    "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
-    "const reply = (id, result) => send({ jsonrpc: '2.0', id, result });",
-    "createInterface({ input: process.stdin }).on('line', (line) => {",
-    "  if (!line.trim()) return;",
-    "  const { id, method } = JSON.parse(line);",
-    "  if (method === 'events.subscribe') { writeFileSync(pidFile, String(process.pid)); return reply(id, { seq, terminals }); }",
+    "let seq = 1, framed = false, nextChannel = 1, inbox = Buffer.alloc(0);",
+    "const writeFrame = (ch, kind, buf) => { const h = Buffer.alloc(9); h.writeUInt32LE(ch >>> 0, 0); h.writeUInt8(kind & 255, 4); h.writeUInt32LE(buf.length >>> 0, 5); process.stdout.write(Buffer.concat([h, buf])); };",
+    "const send = (obj) => { const raw = JSON.stringify(obj); if (framed) writeFrame(0, 0, Buffer.from(raw, 'utf8')); else process.stdout.write(raw + '\\n'); };",
+    "const reply = (id, result) => { if (id !== undefined) send({ jsonrpc: '2.0', id, result }); };",
+    "const handle = ({ id, method, params }) => {",
+    "  if (method === 'hello') { const want = params?.framed === true; reply(id, { ...helloBase, framed: want }); if (want) framed = true; return; }",
+    "  if (method === 'events.subscribe') { writeFileSync(pidFile, String(process.pid)); return reply(id, { seq, terminals, channel: framed ? nextChannel++ : null }); }",
     "  if (method === 'terminal.list') return reply(id, { terminals, hidden_finished: 0, machines: [] });",
     "  if (method === 'machine.list') return reply(id, { machines: [] });",
     "  if (method === 'terminal.read') return reply(id, { text: 'TREE_352_SCREEN', complete: true, how: 'screen', why: null });",
+    "  if (id !== undefined) send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'unknown method', data: { kind: 'unknown_method' } } });",
+    "};",
+    "process.stdin.on('data', (chunk) => {",
+    "  inbox = Buffer.concat([inbox, chunk]);",
+    "  while (!framed) { const nl = inbox.indexOf(10); if (nl < 0) return; const line = inbox.subarray(0, nl).toString('utf8').trim(); inbox = inbox.subarray(nl + 1); if (line) handle(JSON.parse(line)); }",
+    "  while (inbox.length >= 9) { const len = inbox.readUInt32LE(5); if (inbox.length < 9 + len) return; const ch = inbox.readUInt32LE(0), kind = inbox.readUInt8(4), body = inbox.subarray(9, 9 + len); inbox = inbox.subarray(9 + len); if (ch === 0 && kind === 0) handle(JSON.parse(body.toString('utf8'))); else if (kind === 2) writeFrame(ch, 2, Buffer.alloc(0)); }",
     "});",
     "const applyEvent = (ev) => {",
     "  if (ev.type === 'created') terminals = [...terminals, ev.data];",
