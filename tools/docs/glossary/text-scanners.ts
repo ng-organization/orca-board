@@ -1,4 +1,4 @@
-import { isFenceClose, matchFenceOpen, type FenceState } from "../guides/markdown-lines.ts";
+import { classifyMarkdownLines } from "../guides/markdown-lines.ts";
 import { scanSingleLineSegment } from "./segment-scanner.ts";
 import {
   getGlossaryMatcher,
@@ -8,7 +8,7 @@ import {
 } from "./types.ts";
 
 /**
- * 扫描 Markdown 文档（以及跳过 `_别说_：` 行后的 `GLOSSARY.md` 正文）。
+ * 扫描 Markdown 文档（跳过 `GLOSSARY.md` 的 `_别说_：` 行，以及 `docs/decisions.md` 旧条目行与 `docs/adr/*.md` 未改动历史行）。
  */
 export function scanMarkdownContent(
   file: string,
@@ -21,50 +21,23 @@ export function scanMarkdownContent(
     return [];
   }
   const withoutBom = rawContent.startsWith("\uFEFF") ? ` ${rawContent.slice(1)}` : rawContent;
-  const lines = stripHtmlCommentsPreservingLayout(withoutBom).split(/\r?\n/u);
+  const classified = classifyMarkdownLines(
+    stripHtmlCommentsPreservingLayout(withoutBom).split(/\r?\n/u),
+  );
   const violations: GlossaryViolation[] = [];
-  let activeFence: FenceState | null = null;
 
-  for (let idx = 0; idx < lines.length; idx += 1) {
-    const line = lines[idx];
-    if (line === undefined) continue;
-    const lineNum = idx + 1;
-    if (skipLines.has(lineNum)) continue;
-
-    if (activeFence !== null) {
-      if (isFenceClose(line, activeFence)) {
-        activeFence = null;
-        continue;
-      }
-      violations.push(
-        ...scanSingleLineSegment({
-          file,
-          lineNumber: lineNum,
-          columnOffset: 0,
-          text: line,
-          glossary,
-          allowStrikethroughMention: false,
-          skipPureAsciiAvoid: true,
-        }),
-      );
-      continue;
-    }
-
-    const opened = matchFenceOpen(line);
-    if (opened !== null) {
-      activeFence = opened;
-      continue;
-    }
-
+  for (const item of classified) {
+    if (item.kind === "fence_delimiter" || skipLines.has(item.lineNum)) continue;
+    const inCodeBlock = item.kind === "code_content";
     violations.push(
       ...scanSingleLineSegment({
         file,
-        lineNumber: lineNum,
+        lineNumber: item.lineNum,
         columnOffset: 0,
-        text: line,
+        text: item.rawLine,
         glossary,
-        allowStrikethroughMention: true,
-        skipPureAsciiAvoid: false,
+        allowStrikethroughMention: !inCodeBlock,
+        skipPureAsciiAvoid: inCodeBlock,
       }),
     );
   }

@@ -6,6 +6,7 @@ import {
   runCliIfMain,
 } from "../../quality/check-shared.ts";
 import { scanCodeContent, scanHtmlContent } from "./code-html-scanners.ts";
+import { createGitBaseFileReader, resolveHistoricalSkipLines } from "./history-skip.ts";
 import { classifyScanTarget, parseGlossary } from "./parser.ts";
 import { scanMarkdownContent, scanYamlTemplateContent } from "./text-scanners.ts";
 import {
@@ -44,17 +45,25 @@ export {
   type ScanTargetKind,
 };
 
-function scanByTargetKind(
+async function scanByTargetKind(
   targetKind: ScanTargetKind,
   filePath: string,
   content: string,
   glossary: ParsedGlossary,
-): readonly GlossaryViolation[] {
+  source: GlossaryCheckSource,
+): Promise<readonly GlossaryViolation[]> {
   switch (targetKind) {
     case "glossary":
       return scanMarkdownContent(filePath, content, glossary, glossary.avoidDefinitionLines);
-    case "markdown":
-      return scanMarkdownContent(filePath, content, glossary);
+    case "markdown": {
+      const skipLines = await resolveHistoricalSkipLines({
+        filePath,
+        headContent: content,
+        glossary,
+        source,
+      });
+      return scanMarkdownContent(filePath, content, glossary, skipLines);
+    }
     case "yaml_template":
       return scanYamlTemplateContent(filePath, content, glossary);
     case "html":
@@ -176,6 +185,37 @@ async function readTargetEntriesConcurrently(
   return outcomes;
 }
 
+async function scanTargetOutcomes(params: {
+  readonly targets: readonly ScanTargetEntry[];
+  readonly readOutcomes: readonly TargetReadOutcome[];
+  readonly glossary: ParsedGlossary;
+  readonly source: GlossaryCheckSource;
+  readonly violations: GlossaryViolation[];
+}): Promise<number> {
+  let checkedFileCount = 0;
+  for (let idx = 0; idx < params.targets.length; idx += 1) {
+    const target = params.targets[idx];
+    const readOutcome = params.readOutcomes[idx];
+    if (target === undefined || readOutcome === undefined) continue;
+    if (readOutcome.kind === "error") {
+      params.violations.push(readOutcome.violation);
+      continue;
+    }
+    if (readOutcome.kind === "missing") continue;
+    checkedFileCount += 1;
+    params.violations.push(
+      ...(await scanByTargetKind(
+        target.targetKind,
+        target.filePath,
+        readOutcome.text,
+        params.glossary,
+        params.source,
+      )),
+    );
+  }
+  return checkedFileCount;
+}
+
 export async function checkGlossary(
   source: GlossaryCheckSource,
 ): Promise<GlossaryCheckResult> {
@@ -211,22 +251,13 @@ export async function checkGlossary(
     loaded.text,
     source,
   );
-
-  let checkedFileCount = 0;
-  for (let idx = 0; idx < targets.length; idx += 1) {
-    const target = targets[idx];
-    const readOutcome = readOutcomes[idx];
-    if (target === undefined || readOutcome === undefined) continue;
-    if (readOutcome.kind === "error") {
-      violations.push(readOutcome.violation);
-      continue;
-    }
-    if (readOutcome.kind === "missing") continue;
-    checkedFileCount += 1;
-    violations.push(
-      ...scanByTargetKind(target.targetKind, target.filePath, readOutcome.text, glossary),
-    );
-  }
+  const checkedFileCount = await scanTargetOutcomes({
+    targets,
+    readOutcomes,
+    glossary,
+    source,
+    violations,
+  });
 
   return {
     ok: violations.length === 0,
@@ -245,6 +276,7 @@ export function createDefaultSource(
     glossaryPath,
     listRepoFiles: () => listGitWorkspaceFiles(cwd),
     readFileText: (filePath) => readRepoTrackedFileText(cwd, filePath, { fatalUtf8: true }),
+    readBaseFileText: createGitBaseFileReader(cwd),
   };
 }
 

@@ -17,25 +17,25 @@ import {
   type U10TerminalSpec,
 } from "./board-u10-project-cards-test-fixture.ts";
 
-// #647（界面重做 U10）验收测试（上）：钉住排序与两处图钉、项目默认收起（第 83 条，桌面与手机统一）。
+// #647（界面重做 U10）验收测试（上）：置顶排序与两处图钉、项目默认收起（第 83 条，桌面与手机统一）。
 //
 // 外部定位约定（不绑死私有 CSS 类名，沿用仓库已有语义/testid）：
 // - 项目块：`[data-testid="project-section-<id>"][data-project-name="<名>"]`
 // - 项目头折叠开关：`[data-testid="project-row-<id>"]`（或项目头）内的 `[aria-expanded]`
 // - 对话行：`[data-terminal-id="m1:<address>"]`
-// - 两处图钉图标判定：项目头和被钉住对话行内各自存在可见图钉元素，支持以下任意一种规范实现：
-//   1) `aria-label` / `title` 含「钉住 / 已钉住 / pin / pinned」；
-//   2) `data-testid` 含 `pin` 或带 `data-pin-icon`（且非未钉住态 `aria-pressed="false"`）；
+// - 两处图钉图标判定：项目头和被置顶对话行内各自存在可见图钉元素，支持以下任意一种规范实现：
+//   1) `aria-label` / `title` 含「置顶 / 已置顶 / pin / pinned」；
+//   2) `data-testid` 含 `pin` 或带 `data-pin-icon`（且非未置顶态 `aria-pressed="false"`）；
 //   3) 位于项目名 / 对话名右侧同一行的 `<svg>` 图标（非收起箭头、非等你标记）。
-// - 独立钉住分组 `[data-testid="pinned-section"]` 不应再存在。
+// - 独立置顶分组 `[data-testid="pinned-section"]` 不应再存在。
 
 const SIDEBAR_SCOPE = "aside.board-sidebar";
 const MOBILE_HOME_SCOPE = ".board-narrow-home";
 const MOBILE_DRAWER_SCOPE = '[data-testid="mobile-drawer-content"]';
 
 const LAYOUT_PATTERNS: LayoutMatchPatterns = {
-  pinWord: /钉住|pin/iu,
-  pinnedRow: /已钉住|取消钉住|pinned|unpin/iu,
+  pinWord: /置顶|pin/iu,
+  pinnedRow: /已置顶|取消置顶|pinned|unpin/iu,
   waitingBadge: /\d+\s*个等你|\d+\s*waiting/iu,
 };
 
@@ -73,7 +73,7 @@ async function readExpandSummary(
   return Object.fromEntries(layout.projects.map((p) => [p.projectName, { expanded: p.expanded, rows: p.visibleTerminalIds.length }]));
 }
 
-it("#647 验收 1（钉住不另分一组、按钉住先后排、两处图钉、项目第一行、默认点开）：3 个项目先钉第 2 个再钉第 3 个，顺序为 2、3、1，无 pinned-section，两处图钉可见且默认点开最早钉住对话", async () => {
+it("#647 验收 1（置顶不另分一组、按置顶先后排、两处图钉、项目第一行、默认点开）：3 个项目先钉第 2 个再钉第 3 个，顺序为 2、3、1，无 pinned-section，两处图钉可见且默认点开最早置顶对话", async () => {
   await withU10Board(THREE_PROJECT_PIN_SPECS, async ({ openDesktop }) => {
     const page = await openDesktop("zh-CN");
     await waitForBoardReady(page);
@@ -95,29 +95,29 @@ it("#647 验收 1（钉住不另分一组、按钉住先后排、两处图钉、
     const p3 = findProject(layout.projects, "p3-gamma");
     const p1 = findProject(layout.projects, "p1-alpha");
 
-    expect(p2.visibleTerminalIds[0], "p2-beta 中钉住的 beta-zebra 应排项目第一行").toBe("m1:t3");
-    expect(p3.visibleTerminalIds[0], "p3-gamma 中钉住的 gamma-zebra 应排项目第一行").toBe("m1:t5");
+    expect(p2.visibleTerminalIds[0], "p2-beta 中置顶的 beta-zebra 应排项目第一行").toBe("m1:t3");
+    expect(p3.visibleTerminalIds[0], "p3-gamma 中置顶的 gamma-zebra 应排项目第一行").toBe("m1:t5");
     expect(p2.hasProjectPinIcon, "p2-beta 项目名旁应有小图钉图标").toBe(true);
     expect(p3.hasProjectPinIcon, "p3-gamma 项目名旁应有小图钉图标").toBe(true);
-    expect(p1.hasProjectPinIcon, "未钉住的 p1-alpha 项目名旁不应有图钉图标").toBe(false);
+    expect(p1.hasProjectPinIcon, "未置顶的 p1-alpha 项目名旁不应有图钉图标").toBe(false);
     expect(p2.terminalPinIcons["m1:t3"], "beta-zebra 对话名字旁应有小图钉图标").toBe(true);
-    expect(p2.terminalPinIcons["m1:t2"], "未钉住的 beta-alpha 行不应显示图钉图标").toBe(false);
+    expect(p2.terminalPinIcons["m1:t2"], "未置顶的 beta-alpha 行不应显示图钉图标").toBe(false);
     expect(p3.terminalPinIcons["m1:t5"], "gamma-zebra 对话名字旁应有小图钉图标").toBe(true);
 
     const detail = await readOpenDetail(page);
-    expect(detail.kind, "打开看板默认点开最早钉住的 AI 对话").toBe("agent");
-    expect(detail.title ?? "", "默认点开的应是最早钉住的 beta-zebra").toContain("beta-zebra");
+    expect(detail.kind, "打开看板默认点开最早置顶的 AI 对话").toBe("agent");
+    expect(detail.title ?? "", "默认点开的应是最早置顶的 beta-zebra").toContain("beta-zebra");
   });
 });
 
-it("#647 验收 2（第 83 条 · 桌面端默认收起、收起态琥珀色等你、手动展开刷新持久化、AI 变等你不自动展开）：4 个项目钉住 1 个，打开只展开它", async () => {
+it("#647 验收 2（第 83 条 · 桌面端默认收起、收起态琥珀色等你、手动展开刷新持久化、AI 变等你不自动展开）：4 个项目置顶 1 个，打开只展开它", async () => {
   await withU10Board(buildFourProjectSpecs(true), async ({ core, openDesktop }) => {
     const page = await openDesktop("zh-CN");
     await waitForBoardReady(page);
     await waitOpenDetail(page, "agent", "pinned-lead");
 
     await expect
-      .poll(() => readExpandSummary(page, SIDEBAR_SCOPE), { message: "4 个项目里只有含钉住对话的 p1-pinned 展开，其余 3 个默认收起", timeout: 6_000 })
+      .poll(() => readExpandSummary(page, SIDEBAR_SCOPE), { message: "4 个项目里只有含置顶对话的 p1-pinned 展开，其余 3 个默认收起", timeout: 6_000 })
       .toEqual({
         "p1-pinned": { expanded: "true", rows: 2 },
         "p2-waiting": { expanded: "false", rows: 0 },
@@ -161,13 +161,13 @@ it("#647 验收 2（第 83 条 · 桌面端默认收起、收起态琥珀色等�
   });
 });
 
-it("#647 验收 2（第 83 条 · 手机 390×844 统一默认收起）：无钉住满屏列表不再全展开、手动展开刷新仍展开；有钉住抽屉内同样仅展开钉住项目", async () => {
+it("#647 验收 2（第 83 条 · 手机 390×844 统一默认收起）：无置顶满屏列表不再全展开、手动展开刷新仍展开；有置顶抽屉内同样仅展开置顶项目", async () => {
   await withU10Board(buildFourProjectSpecs(false), async ({ openMobile }) => {
     const page = await openMobile("zh-CN");
     await waitForBoardReady(page);
 
     await expect
-      .poll(() => readExpandSummary(page, MOBILE_HOME_SCOPE), { message: "手机 390×844 无钉住满屏列表下 4 个项目默认全部收起，不再全展开", timeout: 6_000 })
+      .poll(() => readExpandSummary(page, MOBILE_HOME_SCOPE), { message: "手机 390×844 无置顶满屏列表下 4 个项目默认全部收起，不再全展开", timeout: 6_000 })
       .toEqual({
         "p1-pinned": { expanded: "false", rows: 0 },
         "p2-waiting": { expanded: "false", rows: 0 },
@@ -197,7 +197,7 @@ it("#647 验收 2（第 83 条 · 手机 390×844 统一默认收起）：无钉
     await page.getByTestId("mobile-drawer-content").waitFor({ state: "visible", timeout: 6_000 });
 
     await expect
-      .poll(() => readExpandSummary(page, MOBILE_DRAWER_SCOPE), { message: "手机抽屉内同样只有含钉住/正在看对话的 p1-pinned 展开，其余收起", timeout: 6_000 })
+      .poll(() => readExpandSummary(page, MOBILE_DRAWER_SCOPE), { message: "手机抽屉内同样只有含置顶/正在看对话的 p1-pinned 展开，其余收起", timeout: 6_000 })
       .toEqual({
         "p1-pinned": { expanded: "true", rows: 2 },
         "p2-waiting": { expanded: "false", rows: 0 },

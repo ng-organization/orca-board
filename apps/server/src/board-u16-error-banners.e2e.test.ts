@@ -23,7 +23,7 @@ import {
 
 // #653 U16 验收测试（验收项 2：出错/限流细横幅、珊瑚红、点「知道了」消失、426 版本不符 + 验收项 3：#613 安全区与桌面不回归）。
 
-const PIN_PATTERN: Readonly<Record<U16Locale, RegExp>> = { "zh-CN": /^钉住$/u, en: /^Pin$/iu };
+const PIN_PATTERN: Readonly<Record<U16Locale, RegExp>> = { "zh-CN": /^置顶$/u, en: /^Pin$/iu };
 const DISMISS_LABEL: Readonly<Record<U16Locale, string>> = { "zh-CN": "知道了", en: "Dismiss" };
 const HAN_RE = /[\u4e00-\u9fff]/u;
 

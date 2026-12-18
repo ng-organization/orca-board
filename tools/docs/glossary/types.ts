@@ -45,6 +45,7 @@ export interface GlossaryCheckSource {
   readonly glossaryPath?: string;
   readonly listRepoFiles: () => Promise<readonly string[]>;
   readonly readFileText: (filePath: string) => Promise<string | null>;
+  readonly readBaseFileText?: (filePath: string) => Promise<string | null>;
 }
 
 export interface GlossaryCheckResult {

@@ -5,7 +5,7 @@ import {
 } from "./terminal-pin-test-fixture.ts";
 
 // #563 验收第 3、4 条：看板拿到的数据。`GET /api/agents` 和 `/api/events` 推送里，AI 和普通终端都带可选字段
-// pinnedAt（ISO 时间，从终端标签 orca.pinned 换算），没钉住的不带；标签在别处被改了跟着变；后台重启后从标签读回来。
+// pinnedAt（ISO 时间，从终端标签 orca.pinned 换算），没置顶的不带；标签在别处被改了跟着变；后台重启后从标签读回来。
 // 终端怎么摆见 terminal-pin-test-fixture.ts 开头。
 
 const PINNED_ELSEWHERE_MS = Date.parse("2026-12-01T08:30:15.123Z");
@@ -14,11 +14,11 @@ function withoutPin(labels: Readonly<Record<string, string>>): Record<string, st
   return Object.fromEntries(Object.entries(labels).filter(([key]) => key !== PIN_LABEL));
 }
 
-it("#563-3 GET /api/agents：钉住的 AI 和普通终端带 pinnedAt（跟接口返回的同一时间），没钉住的不带；取消后又不带了", async () => {
+it("#563-3 GET /api/agents：置顶的 AI 和普通终端带 pinnedAt（跟接口返回的同一时间），没置顶的不带；取消后又不带了", async () => {
   await withPinEnv({}, async ({ boot }) => {
     const server = await boot();
     const before = await waitListed(server, [AI, SHELL, OTHER_AI, REMOTE_AI]);
-    for (const id of [AI, SHELL, OTHER_AI, REMOTE_AI]) expect(pinOf(before.get(id)), `钉住前 ${id} 不带 pinnedAt`).toBe("absent");
+    for (const id of [AI, SHELL, OTHER_AI, REMOTE_AI]) expect(pinOf(before.get(id)), `置顶前 ${id} 不带 pinnedAt`).toBe("absent");
 
     const aiMs = pinnedMsIn(await pin(server, AI, true), AI);
     const shellMs = pinnedMsIn(await pin(server, SHELL, true), SHELL);
@@ -35,7 +35,7 @@ it("#563-3 GET /api/agents：钉住的 AI 和普通终端带 pinnedAt（跟接�
   });
 });
 
-it("#563-3 /events 推送：开着的推送里，钉住后 AI 和普通终端的更新带 pinnedAt，取消后的更新不带；一开始的快照里没钉的不带", async () => {
+it("#563-3 /events 推送：开着的推送里，置顶后 AI 和普通终端的更新带 pinnedAt，取消后的更新不带；一开始的快照里没置顶的不带", async () => {
   await withPinEnv({}, async ({ boot }) => {
     const server = await boot();
     await waitListed(server, [AI, SHELL, OTHER_AI]);
@@ -75,9 +75,9 @@ it("#563-3 标签在别处被改了（别的浏览器、命令行直接改 herdr
         await waitPushedPin(log, id, null);
       }
 
-      // 在看板上钉住后，又在别处取消：看板跟着变成没钉住。
+      // 在看板上置顶后，又在别处取消：看板跟着变成没置顶。
       const pinnedAgainMs = pinnedMsIn(await pin(server, AI, true), AI);
-      expect(pinnedAgainMs, "看板再次钉住 m1:t1 返回时间戳").toEqual(expect.any(Number));
+      expect(pinnedAgainMs, "看板再次置顶 m1:t1 返回时间戳").toEqual(expect.any(Number));
       await waitListedPin(server, AI, pinnedAgainMs);
       await waitPushedPin(log, AI, pinnedAgainMs);
       core.setLabelsElsewhere("t1", withoutPin(core.labelsOf("t1")));
@@ -125,7 +125,7 @@ it("#563-4 后台重启（全新的数据目录，只能从终端标签来）：
   });
 });
 
-it("#563-4 后台起来之前终端上就带着 orca.pinned（之前钉的）：起来后读到，pinnedAt 就是标签里的时间；空值当没钉住", async () => {
+it("#563-4 后台起来之前终端上就带着 orca.pinned（之前置顶的）：起来后读到，pinnedAt 就是标签里的时间；空值当没置顶", async () => {
   const labels = {
     t3: { [PIN_LABEL]: String(PINNED_ELSEWHERE_MS) },
     t2: { [PIN_LABEL]: String(PINNED_ELSEWHERE_MS + 1) },

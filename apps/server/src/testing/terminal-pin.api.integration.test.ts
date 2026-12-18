@@ -4,19 +4,19 @@ import {
   errorCode, labelMs, nonOwnerTokens, pin, pinOf, pinnedMsIn, waitClockPast, waitListed, withPinEnv,
 } from "./terminal-pin-test-fixture.ts";
 
-// #563 验收第 1、2、5 条：钉住接口 POST /terminals/{terminalId}/pin 本身。只从外面看：接口的返回和错误、
+// #563 验收第 1、2、5 条：置顶接口 POST /terminals/{terminalId}/pin 本身。只从外面看：接口的返回和错误、
 // 假 herdr-core 上终端的标签。终端怎么摆见 terminal-pin-test-fixture.ts 开头：m1:t1 是 AI、m1:t2 是普通终端、
 // m2:t1 是远端电脑 box2 上的 AI。
 
 const WAIT = { timeout: 3_000, interval: 25 } as const;
 
-it("#563-1 owner 调 POST /terminals/{terminalId}/pin：AI 和普通终端都能钉住、取消，返回正好是 { terminalId, pinnedAt }（钉住是 ISO 时间，取消是 null）", async () => {
+it("#563-1 owner 调 POST /terminals/{terminalId}/pin：AI 和普通终端都能置顶、取消，返回正好是 { terminalId, pinnedAt }（置顶是 ISO 时间，取消是 null）", async () => {
   await withPinEnv({}, async ({ boot }) => {
     const server = await boot();
     await waitListed(server, [AI, SHELL]);
     for (const id of [AI, SHELL]) {
       const pinnedMs = pinnedMsIn(await pin(server, id, true), id);
-      expect(pinnedMs, `${id} 钉住后返回的 pinnedAt 是时间`).toEqual(expect.any(Number));
+      expect(pinnedMs, `${id} 置顶后返回的 pinnedAt 是时间`).toEqual(expect.any(Number));
       expect(pinnedMsIn(await pin(server, id, false), id), `${id} 取消后返回的 pinnedAt 是 null`).toBeNull();
     }
   });
@@ -38,7 +38,7 @@ it("#563-1 #563-5 只有 owner 能调：AI 角色凭证、单干 AI 凭证都被
   });
 });
 
-it("#563-2 钉住后终端标签里有 orca.pinned（钉住那一刻的毫秒时间戳，返回的 pinnedAt 就是它）；取消后没有了或为空（AI 和普通终端一样）", async () => {
+it("#563-2 置顶后终端标签里有 orca.pinned（置顶那一刻的毫秒时间戳，返回的 pinnedAt 就是它）；取消后没有了或为空（AI 和普通终端一样）", async () => {
   await withPinEnv({}, async ({ core, boot }) => {
     const server = await boot();
     await waitListed(server, [AI, SHELL]);
@@ -60,7 +60,7 @@ it("#563-2 钉住后终端标签里有 orca.pinned（钉住那一刻的毫秒时
   });
 });
 
-it("#563-2 已钉住的再钉一次，不改原来的时间（标签和返回的 pinnedAt 都还是第一次的）", async () => {
+it("#563-2 已置顶的再置顶一次，不改原来的时间（标签和返回的 pinnedAt 都还是第一次的）", async () => {
   await withPinEnv({}, async ({ core, boot }) => {
     const server = await boot();
     await waitListed(server, [AI, SHELL]);
@@ -100,7 +100,7 @@ it("#563-5 不认识的终端返回 TERMINAL_NOT_FOUND，不写任何标签", as
   });
 });
 
-it("#563-5 远端电脑连不上（herdr-core 报那台电脑 unreachable）：返回 MACHINE_UNREACHABLE，不写标签，看板上也不算钉住", async () => {
+it("#563-5 远端电脑连不上（herdr-core 报那台电脑 unreachable）：返回 MACHINE_UNREACHABLE，不写标签，看板上也不算置顶", async () => {
   await withPinEnv({}, async ({ core, boot }) => {
     core.setMachineState(REMOTE_MACHINE, "unreachable");
     const server = await boot();
@@ -113,7 +113,7 @@ it("#563-5 远端电脑连不上（herdr-core 报那台电脑 unreachable）：�
   });
 });
 
-it("#563-5 远端电脑写标签时连不上（herdr-core 回 unavailable）：返回 MACHINE_UNREACHABLE，不写标签，看板上也不算钉住", async () => {
+it("#563-5 远端电脑写标签时连不上（herdr-core 回 unavailable）：返回 MACHINE_UNREACHABLE，不写标签，看板上也不算置顶", async () => {
   await withPinEnv({}, async ({ core, boot }) => {
     const server = await boot();
     await waitListed(server, [REMOTE_AI]);
