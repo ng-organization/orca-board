@@ -21,7 +21,6 @@ import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-
 import { MessageComposer } from "../composer/MessageComposer.tsx";
 import type { OwnerSendClient } from "../composer/owner-send-client.ts";
 import { ConversationHeaderBar } from "../header/ConversationHeaderBar.tsx";
-import { selectQueuedTrayItems } from "../session/conversation-queue-view.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { SessionSelector } from "../session/SessionSelector.tsx";
 import { useConversation } from "../session/use-conversation.ts";
@@ -241,7 +240,6 @@ function ConversationComposerDock(props: {
       agent={viewProps.agent}
       viewingPreviousSession={viewingPrevious}
       sessionSwitchBus={props.sessionSwitchBus}
-      queuedItems={viewingPrevious ? [] : selectQueuedTrayItems(conv.snapshot)}
       quotes={quotes.quotes}
       onRemoveQuote={quotes.onRemoveQuote}
       onQuotesSent={quotes.onQuotesSent}

@@ -20,7 +20,7 @@ const MIN_CONTRAST = 4.5;
 const MAX_BG_LUMINANCE = 0.05;
 const EXPECTED_BODY_FONT_PX = 16;
 const ROOT_FONT_PX = 16;
-const STATUSES = ["waiting", "working", "reply", "error", "idle", "unreported"] as const;
+const STATUSES = ["waiting", "working", "reply", "error", "done", "idle", "unreported"] as const;
 const TEXT_TOKENS = ["--color-text-primary", "--color-text-secondary", "--color-text-muted"] as const;
 const BG_TOKENS = ["--color-bg-page", "--color-bg-surface"] as const;
 
@@ -106,6 +106,17 @@ describe("#323 2 深色：取值表 tokens.css", () => {
     const ratio = contrastRatio(composite(tokenColor(tokens, fgName), background), background);
     expect(ratio, `${fgName}: ${tokenValue(tokens, fgName)}，${bgName}: ${tokenValue(tokens, bgName)}`).toBeGreaterThanOrEqual(MIN_CONTRAST);
   });
+
+  it.each(STATUSES.flatMap((status) => BG_TOKENS.map((bg) => [status, bg] as const)))(
+    "#698 --color-status-%s-fg 对 %s 的对比度不低于 4.5:1",
+    (status, bg) => {
+      const tokens = readTokens();
+      const fgName = `--color-status-${status}-fg`;
+      const background = backgroundColor(tokens, bg);
+      const ratio = contrastRatio(composite(tokenColor(tokens, fgName), background), background);
+      expect(ratio, `${fgName}: ${tokenValue(tokens, fgName)}，${bg}: ${tokenValue(tokens, bg)}`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    },
+  );
 });
 
 describe("#643 U6（决定第 78 条）：正文字号", () => {

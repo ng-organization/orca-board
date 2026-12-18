@@ -82,7 +82,7 @@ it("renders three-part subtitle with localized role and omits role separator whe
   expect(screen.getByTestId("conversation-header-meta").textContent).toBe("agy·Done");
 });
 
-it("collapses all three waiting sub-states to visible single word while keeping full aria-label/title and semantic colors", () => {
+it("collapses all three waiting sub-states to visible single word while coloring all six statuses semantically", () => {
   const waitingKinds = [
     { kind: "approval", zhFull: "等你 · 要批准", enFull: "Waiting · Approval" },
     { kind: "answer", zhFull: "等你 · 要回答", enFull: "Waiting · Answer" },
@@ -96,6 +96,8 @@ it("collapses all three waiting sub-states to visible single word while keeping 
     expect(group.textContent).toBe("等你");
     expect(group.getAttribute("title")).toBe(item.zhFull);
     expect(group.classList.contains("text-status-waiting-fg")).toBe(true);
+    expect(group.querySelector("svg")?.classList.contains("text-status-waiting-fg")).toBe(true);
+    expect(group.querySelector("svg")?.classList.contains("animate-spin")).toBe(false);
     unmount();
 
     const enRender = renderHeader({ locale: "en", agent });
@@ -105,13 +107,24 @@ it("collapses all three waiting sub-states to visible single word while keeping 
     enRender.unmount();
   }
 
-  const errRender = renderHeader({ agent: makeAgent({ status: "error", waitingKind: null }) });
-  expect(screen.getByRole("group", { name: "出错" }).classList.contains("text-status-error-fg")).toBe(true);
-  errRender.unmount();
+  const statusColorCases = [
+    { status: "working", label: "处理中", colorClass: "text-status-working-fg", spins: true },
+    { status: "new_reply", label: "待查看", colorClass: "text-status-reply-fg", spins: false },
+    { status: "error", label: "出错", colorClass: "text-status-error-fg", spins: false },
+    { status: "idle", label: "完成", colorClass: "text-status-done-fg", spins: false },
+    { status: "unreported", label: "未知", colorClass: "text-status-unreported-fg", spins: false },
+  ] as const;
 
-  const replyRender = renderHeader({ agent: makeAgent({ status: "new_reply", waitingKind: null }) });
-  expect(screen.getByRole("group", { name: "待查看" }).classList.contains("text-text-muted")).toBe(true);
-  replyRender.unmount();
+  for (const tc of statusColorCases) {
+    const view = renderHeader({ agent: makeAgent({ status: tc.status, waitingKind: null }) });
+    const group = screen.getByRole("group", { name: tc.label });
+    const svg = group.querySelector("svg");
+    expect(group.classList.contains(tc.colorClass)).toBe(true);
+    expect(svg?.classList.contains(tc.colorClass)).toBe(true);
+    expect(svg?.classList.contains("animate-spin")).toBe(tc.spins);
+    expect(svg?.classList.contains("motion-reduce:animate-none")).toBe(tc.spins);
+    view.unmount();
+  }
 });
 
 it("falls back to neutral muted status text and dot styles when disconnected", () => {
@@ -129,12 +142,20 @@ it("falls back to neutral muted status text and dot styles when disconnected", (
   expect(waitingGroup.querySelector("svg")?.classList.contains("text-status-waiting-fg")).toBe(false);
   expect(screen.getByTestId("mobile-drawer-waiting-dot").classList.contains("bg-text-muted")).toBe(true);
 
-  rerenderHeader({ locale: "zh-CN", agent: makeAgent({ status: "error", waitingKind: null }), isDisconnected: true });
-  const errorGroup = screen.getByRole("group", { name: "出错" });
-  expect(errorGroup.classList.contains("text-text-muted")).toBe(true);
-  expect(errorGroup.classList.contains("text-status-error-fg")).toBe(false);
-  expect(errorGroup.querySelector("svg")?.classList.contains("text-text-muted")).toBe(true);
-  expect(errorGroup.querySelector("svg")?.classList.contains("text-status-error-fg")).toBe(false);
+  for (const [status, label, colorClass] of [
+    ["working", "处理中", "text-status-working-fg"],
+    ["new_reply", "待查看", "text-status-reply-fg"],
+    ["error", "出错", "text-status-error-fg"],
+    ["idle", "完成", "text-status-done-fg"],
+    ["unreported", "未知", "text-status-unreported-fg"],
+  ] as const) {
+    rerenderHeader({ locale: "zh-CN", agent: makeAgent({ status, waitingKind: null }), isDisconnected: true });
+    const group = screen.getByRole("group", { name: label });
+    expect(group.classList.contains("text-text-muted")).toBe(true);
+    expect(group.classList.contains(colorClass)).toBe(false);
+    expect(group.querySelector("svg")?.classList.contains("text-text-muted")).toBe(true);
+    expect(group.querySelector("svg")?.classList.contains(colorClass)).toBe(false);
+  }
 });
 
 it("triggers terminal, sessions, and pin/unpin actions from the overflow menu", async () => {

@@ -60,6 +60,8 @@
   --color-status-reply-bg: #122a26;
   --color-status-error-fg: #f6897e;
   --color-status-error-bg: #331919;
+  --color-status-done-fg: #74d680;
+  --color-status-done-bg: #12291c;
   --color-status-idle-fg: #bcc0ca;
   --color-status-idle-bg: #22252d;
   --color-status-unreported-fg: #9da3b0;

@@ -122,6 +122,7 @@ function mountScrollHarness(store: ConversationStore) {
   Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => metrics.scrollHeight });
   return {
     scroller,
+    setClientHeight: (next: number) => { metrics.clientHeight = next; },
     setScrollHeight: (next: number) => { metrics.scrollHeight = next; },
     sync: () => { rerender(view()); },
   };
@@ -174,4 +175,46 @@ it("keeps scroll pinned to bottom on conversation_block_updated when at bottom a
   );
   sync();
   expect(scroller.scrollTop).toBe(40);
+});
+
+it("keeps scroll pinned to bottom on queue updates and when container height shrinks on mobile keyboard open", () => {
+  const resizeCallbacks: (() => void)[] = [];
+  const OriginalResizeObserver = globalThis.ResizeObserver;
+  class StubResizeObserver {
+    constructor(cb: ResizeObserverCallback) {
+      resizeCallbacks.push(() => { cb([], this); });
+    }
+    observe(): void { /* registered */ }
+    unobserve(): void { /* noop */ }
+    disconnect(): void { /* noop */ }
+  }
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: StubResizeObserver });
+  try {
+    const store = createSeededScrollStore();
+    const { scroller, setClientHeight, setScrollHeight, sync } = mountScrollHarness(store);
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+
+    setScrollHeight(680);
+    store.applyEvent(
+      ConversationEventSchema.parse({
+        kind: "conversation_queue_updated",
+        seq: 2,
+        serverTime: "2026-12-16T08:00:08.000Z",
+        agentId: "m1:t1",
+        sessionId: "sess-scroll",
+        queuedMessages: [{ id: "q-1", text: "手机排队消息", timestamp: "2026-12-16T08:00:08.000Z" }],
+      }),
+    );
+    sync();
+    expect(scroller.scrollTop).toBe(680);
+
+    scroller.scrollTop = 280;
+    setClientHeight(240);
+    fireEvent.scroll(scroller);
+    for (const cb of resizeCallbacks) cb();
+    expect(scroller.scrollTop).toBe(680);
+  } finally {
+    Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: OriginalResizeObserver });
+  }
 });

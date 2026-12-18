@@ -9,7 +9,6 @@ import {
 } from "react";
 import { formatAgentDisplayName, formatBoardApiError } from "../../agents/state/labels.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
-import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
 import { ComposerInputBar } from "./ComposerInputBar.tsx";
 import {
@@ -17,7 +16,6 @@ import {
   ComposerLockBanner,
   getComposerLockInfo,
 } from "./ComposerLockBanner.tsx";
-import { ComposerQueuedTray } from "./ComposerQueuedTray.tsx";
 import { ComposerQuoteStrip } from "./ComposerQuoteStrip.tsx";
 import {
   ComposerStopConfirmDialog,
@@ -39,7 +37,6 @@ export interface MessageComposerProps {
   readonly agent: AgentSummary | null;
   readonly viewingPreviousSession: boolean;
   readonly sessionSwitchBus?: EventTarget;
-  readonly queuedItems?: readonly QueuedTrayItem[];
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
@@ -115,7 +112,6 @@ function handleComposerDrop(
 function ComposerAboveBar(props: {
   readonly locale: Locale;
   readonly lockInfo: ReturnType<typeof getComposerLockInfo>;
-  readonly queuedItems: readonly QueuedTrayItem[];
   readonly quotes: readonly ComposerQuote[];
   readonly ctrl: ComposerController;
   readonly onRemoveQuote: (index: number) => void;
@@ -125,7 +121,6 @@ function ComposerAboveBar(props: {
   const isLocked = props.lockInfo !== null;
   return (
     <>
-      <ComposerQueuedTray locale={props.locale} items={props.queuedItems} />
       {props.lockInfo !== null ? (
         <ComposerLockBanner
           locale={props.locale}
@@ -183,7 +178,7 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
     >
       <div className="mx-auto flex w-full max-w-(--size-desktop-content-max) min-w-0 flex-col gap-1.5">
         <ComposerAboveBar
-          locale={locale} lockInfo={lockInfo} queuedItems={props.queuedItems ?? []} quotes={props.quotes} ctrl={ctrl}
+          locale={locale} lockInfo={lockInfo} quotes={props.quotes} ctrl={ctrl}
           onRemoveQuote={props.onRemoveQuote} onBackToCurrentSession={props.onBackToCurrentSession} onOpenTerminalFallback={props.onOpenTerminalFallback}
         />
         <ComposerInputBar

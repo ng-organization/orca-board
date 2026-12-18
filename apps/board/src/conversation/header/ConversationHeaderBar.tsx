@@ -31,9 +31,20 @@ export interface ConversationHeaderBarProps {
 
 function resolveStatusTextColorClass(status: AgentStatus, isDisconnected: boolean): string {
   if (isDisconnected) return "text-text-muted";
-  if (status === "waiting") return "text-status-waiting-fg";
-  if (status === "error") return "text-status-error-fg";
-  return "text-text-muted";
+  switch (status) {
+    case "working":
+      return "text-status-working-fg";
+    case "waiting":
+      return "text-status-waiting-fg";
+    case "new_reply":
+      return "text-status-reply-fg";
+    case "error":
+      return "text-status-error-fg";
+    case "idle":
+      return "text-status-done-fg";
+    case "unreported":
+      return "text-status-unreported-fg";
+  }
 }
 
 function resolveStatusDotColorClass(kind: SidebarStatusDotKind, isDisconnected: boolean): string {
@@ -48,7 +59,7 @@ function resolveStatusDotColorClass(kind: SidebarStatusDotKind, isDisconnected: 
     case "unseen":
       return "text-status-reply-fg";
     case "seen":
-      return "text-status-idle-fg";
+      return "text-status-done-fg";
     case "unreported":
       return "text-status-unreported-fg";
   }

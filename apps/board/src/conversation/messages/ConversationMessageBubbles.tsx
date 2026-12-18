@@ -10,10 +10,7 @@ import type {
 import { t, type Locale } from "@orca-board/i18n";
 import { useMutation } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
-import {
-  formatBoardApiError,
-  formatDeliveryStateLabel,
-} from "../../agents/state/labels.ts";
+import { formatBoardApiError, formatDeliveryStateLabel } from "../../agents/state/labels.ts";
 import {
   classifyApiError,
   type BoardApiClientBundle,
@@ -22,6 +19,7 @@ import {
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
+import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
 
 export interface BlockLoaderContext {
   readonly locale: Locale;
@@ -50,13 +48,11 @@ interface LoadedOutputState {
   readonly errorCode: BoardApiErrorCode | null;
 }
 
+const OWNER_BUBBLE_CLASS =
+  "max-w-(--size-owner-bubble-max-mobile) rounded-xl rounded-br-sm border-0 bg-bg-raised px-3 py-2 text-body leading-body text-text-primary md:max-w-(--size-owner-bubble-max-desktop)";
+
 function useTruncatedOutputLoader(props: TruncatedOutputLoaderProps) {
-  const [state, setState] = useState<LoadedOutputState>({
-    chunks: [],
-    hasMore: true,
-    nextCursor: null,
-    errorCode: null,
-  });
+  const [state, setState] = useState<LoadedOutputState>({ chunks: [], hasMore: true, nextCursor: null, errorCode: null });
   const loadMutation = useMutation({
     mutationFn: (cursor: ConversationCursor | null) =>
       props.apiBundle.client.conversations.getOutput({
@@ -66,12 +62,7 @@ function useTruncatedOutputLoader(props: TruncatedOutputLoaderProps) {
         ...(cursor !== null ? { cursor } : {}),
       }),
     onSuccess: (res) => {
-      setState((prev) => ({
-        chunks: [...prev.chunks, res.content],
-        hasMore: res.hasMore,
-        nextCursor: res.nextCursor,
-        errorCode: null,
-      }));
+      setState((prev) => ({ chunks: [...prev.chunks, res.content], hasMore: res.hasMore, nextCursor: res.nextCursor, errorCode: null }));
     },
     onError: (err: unknown) => {
       const code = classifyApiError(err);
@@ -104,18 +95,14 @@ function TruncatedOutputLoader(props: TruncatedOutputLoaderProps): ReactElement 
         </pre>
       ) : null}
       {state.errorCode !== null ? (
-        <p role="alert" className="m-0 text-caption text-danger-fg">
-          {formatBoardApiError(props.locale, state.errorCode)}
-        </p>
+        <p role="alert" className="m-0 text-caption text-danger-fg">{formatBoardApiError(props.locale, state.errorCode)}</p>
       ) : null}
       {state.hasMore ? (
         <button
           type="button"
           data-testid="load-full-output-button"
           disabled={loadMutation.isPending}
-          onClick={() => {
-            loadMutation.mutate(state.nextCursor);
-          }}
+          onClick={() => { loadMutation.mutate(state.nextCursor); }}
           className="self-start cursor-pointer appearance-none border-0 bg-transparent px-1 py-0.5 font-sans text-caption font-semibold text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50"
         >
           {buttonLabel}
@@ -136,50 +123,38 @@ export function OptionalTruncatedLoader(props: {
   if (!props.truncated || props.outputId === null) return null;
   return (
     <TruncatedOutputLoader
-      locale={props.ctx.locale}
-      apiBundle={props.ctx.apiBundle}
-      agentId={props.ctx.agentId}
-      sessionId={props.sessionId}
-      outputId={props.outputId}
+      locale={props.ctx.locale} apiBundle={props.ctx.apiBundle} agentId={props.ctx.agentId}
+      sessionId={props.sessionId} outputId={props.outputId}
       {...(props.testId !== undefined ? { testId: props.testId } : {})}
       {...(props.quotable !== undefined ? { quotable: props.quotable } : {})}
-      onUnauthorized={props.ctx.onUnauthorized}
-      onVersionMismatch={props.ctx.onVersionMismatch}
+      onUnauthorized={props.ctx.onUnauthorized} onVersionMismatch={props.ctx.onVersionMismatch}
     />
   );
 }
 
 function OwnerMessageFooter(props: {
   readonly locale: Locale;
-  readonly id: string;
-  readonly loadedSkill: string | undefined;
+  readonly loadedSkill?: string | undefined;
+  readonly loadedSkillTestId?: string | undefined;
   readonly imageCount: number;
   readonly delivery: MessageDeliveryState | undefined;
+  readonly deliveryTestId: string;
   readonly isLastOwnerMessage: boolean;
 }): ReactElement | null {
-  const { locale, id, loadedSkill, imageCount, delivery, isLastOwnerMessage } = props;
-  if (loadedSkill === undefined && imageCount === 0 && delivery === undefined) {
-    return null;
-  }
+  const { locale, loadedSkill, loadedSkillTestId, imageCount, delivery, deliveryTestId, isLastOwnerMessage } = props;
+  if (loadedSkill === undefined && imageCount === 0 && delivery === undefined) return null;
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 bg-transparent text-caption leading-tight text-text-muted">
       {loadedSkill !== undefined ? (
-        <span data-testid={`loaded-skill-${id}`} className="text-text-muted">
-          {t(locale, "conversation.loaded_skill", { skill: loadedSkill })}
-        </span>
+        <span data-testid={loadedSkillTestId} className="text-text-muted">{t(locale, "conversation.loaded_skill", { skill: loadedSkill })}</span>
       ) : null}
       {imageCount > 0 ? (
-        <span className="text-text-muted">
-          {t(locale, "conversation.owner_image_count", { count: imageCount })}
-        </span>
+        <span className="text-text-muted">{t(locale, "conversation.owner_image_count", { count: imageCount })}</span>
       ) : null}
       {delivery !== undefined ? (
         <span
-          data-testid={`delivery-badge-${id}`}
-          className={mergeClassNames(
-            "bg-transparent p-0 font-medium",
-            isLastOwnerMessage ? "text-accent" : "text-text-muted",
-          )}
+          data-testid={deliveryTestId}
+          className={mergeClassNames("bg-transparent p-0 font-medium", isLastOwnerMessage ? "text-accent" : "text-text-muted")}
         >
           {formatDeliveryStateLabel(locale, delivery)}
         </span>
@@ -198,33 +173,40 @@ export function OwnerMessageView(
   const { locale, block, resolvedDeliveryState, isLastOwnerMessage } = props;
   const delivery = resolvedDeliveryState ?? block.deliveryState;
   return (
-    <article
-      data-testid={`block-owner-${block.id}`}
-      className="relative flex w-full min-w-0 flex-col items-end gap-1"
-    >
-      <span className="sr-only top-0 left-0 m-0">
-        {t(locale, "conversation.role_owner")}
-      </span>
-      <div className="max-w-(--size-owner-bubble-max-mobile) rounded-xl rounded-br-sm border-0 bg-bg-raised px-3 py-2 text-body leading-body text-text-primary md:max-w-(--size-owner-bubble-max-desktop)">
+    <article data-testid={`block-owner-${block.id}`} className="relative flex w-full min-w-0 flex-col items-end gap-1">
+      <span className="sr-only top-0 left-0 m-0">{t(locale, "conversation.role_owner")}</span>
+      <div className={OWNER_BUBBLE_CLASS}>
         {block.text.length > 0 ? (
-          <p className="m-0 whitespace-pre-wrap break-words">
-            {t(locale, "conversation.raw_text", { text: block.text })}
-          </p>
+          <p className="m-0 whitespace-pre-wrap break-words">{t(locale, "conversation.raw_text", { text: block.text })}</p>
         ) : null}
-        <OptionalTruncatedLoader
-          ctx={props}
-          sessionId={block.sessionId}
-          truncated={block.truncated}
-          outputId={block.outputId}
-        />
+        <OptionalTruncatedLoader ctx={props} sessionId={block.sessionId} truncated={block.truncated} outputId={block.outputId} />
       </div>
       <OwnerMessageFooter
-        locale={locale}
-        id={block.id}
-        loadedSkill={block.loadedSkill}
-        imageCount={block.imageCount}
-        delivery={delivery}
+        locale={locale} loadedSkill={block.loadedSkill} loadedSkillTestId={`loaded-skill-${block.id}`}
+        imageCount={block.imageCount} delivery={delivery} deliveryTestId={`delivery-badge-${block.id}`}
         isLastOwnerMessage={isLastOwnerMessage}
+      />
+    </article>
+  );
+}
+
+export function QueuedOwnerMessageView(props: {
+  readonly locale: Locale;
+  readonly item: QueuedTrayItem;
+  readonly isLastOwnerMessage: boolean;
+}): ReactElement {
+  const { locale, item, isLastOwnerMessage } = props;
+  return (
+    <article data-testid={item.testId} className="relative flex w-full min-w-0 flex-col items-end gap-1">
+      <span className="sr-only top-0 left-0 m-0">{t(locale, "conversation.role_owner")}</span>
+      <div className={OWNER_BUBBLE_CLASS}>
+        {item.text.length > 0 ? (
+          <p className="m-0 whitespace-pre-wrap break-words">{t(locale, "conversation.raw_text", { text: item.text })}</p>
+        ) : null}
+      </div>
+      <OwnerMessageFooter
+        locale={locale} imageCount={item.imageCount} delivery={item.deliveryState}
+        deliveryTestId={item.badgeTestId} isLastOwnerMessage={isLastOwnerMessage}
       />
     </article>
   );
@@ -243,15 +225,11 @@ export function AssistantReplyView(
       data-quote-reply={onQuote !== undefined ? "true" : undefined}
       className="relative flex w-full min-w-0 flex-col items-start gap-1"
     >
-      <span className="sr-only top-0 left-0 m-0">
-        {t(locale, "conversation.role_assistant")}
-      </span>
+      <span className="sr-only top-0 left-0 m-0">{t(locale, "conversation.role_assistant")}</span>
       <div
         className={mergeClassNames(
           "w-full max-w-full min-w-0",
-          block.isError
-            ? "rounded-md border-l-2 border-solid border-danger-solid bg-danger-bg px-3 py-2"
-            : "border-0 bg-transparent p-0",
+          block.isError ? "rounded-md border-l-2 border-solid border-danger-solid bg-danger-bg px-3 py-2" : "border-0 bg-transparent p-0",
         )}
       >
         {block.truncated ? (
@@ -268,13 +246,7 @@ export function AssistantReplyView(
             content={t(locale, "conversation.raw_text", { text: block.text })}
           />
         </div>
-        <OptionalTruncatedLoader
-          ctx={props}
-          sessionId={block.sessionId}
-          truncated={block.truncated}
-          outputId={block.outputId}
-          quotable
-        />
+        <OptionalTruncatedLoader ctx={props} sessionId={block.sessionId} truncated={block.truncated} outputId={block.outputId} quotable />
       </div>
     </article>
   );

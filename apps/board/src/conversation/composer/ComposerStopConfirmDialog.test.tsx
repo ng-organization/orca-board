@@ -12,7 +12,6 @@ import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
-import { ComposerQueuedTray } from "./ComposerQueuedTray.tsx";
 import { MessageComposer } from "./MessageComposer.tsx";
 
 afterEach(cleanup);
@@ -120,30 +119,6 @@ function createStopTestHarness(params: {
   const view = render(build());
   return { interruptCalls, sessionSwitchBus, rerenderWith: (opts: StopHarnessOpts) => { view.rerender(build(opts)); } };
 }
-
-it("renders compact row for short queued text and stacked full-width card for 4-line mobile queued text", () => {
-  const { rerender } = render(
-    <ComposerQueuedTray
-      locale="zh-CN"
-      items={[{ key: "q-short", testId: "queued-short", badgeTestId: "badge-short", deliveryState: "queued", text: "顺便核对一下电脑端左栏常开时的正文宽度", imageCount: 0 }]}
-    />,
-  );
-  expect(screen.getByTestId("composer-queued-tray").className).toContain("max-h-56");
-  const shortCard = screen.getByTestId("queued-short");
-  expect(shortCard.className).toContain("items-center");
-  expect(shortCard.className).not.toContain("flex-col");
-
-  rerender(
-    <ComposerQueuedTray
-      locale="zh-CN"
-      items={[{ key: "q-multi", testId: "queued-multi", badgeTestId: "badge-multi", deliveryState: "queued", text: "多行排队说明：\n第一行检查手机宽度自动换行\n第二行保留 <title>内部标签</title>\n第三行按顺序落位\n第四行高度受控", imageCount: 2 }]}
-    />,
-  );
-  const multiCard = screen.getByTestId("queued-multi");
-  expect(multiCard.className).toContain("flex-col");
-  expect(multiCard.textContent).toContain("<title>内部标签</title>");
-  expect(multiCard.textContent).toContain("附 2 张图片");
-});
 
 it("keeps pending stop disabled across session switch, guards synchronous double-confirm, and yields to typing/sending", async () => {
   const user = userEvent.setup();

@@ -52,7 +52,12 @@ const ViewportSafeSchema = z.object({
 });
 
 const ColorTokensSchema = z.object({
-  waiting: z.string(), error: z.string(), working: z.string(), reply: z.string(), neutrals: z.array(z.string()),
+  waiting: z.string(),
+  error: z.string(),
+  working: z.string(),
+  reply: z.string(),
+  done: z.string(),
+  unreported: z.string(),
 });
 type ColorTokens = z.infer<typeof ColorTokensSchema>;
 
@@ -64,14 +69,14 @@ interface StatusCase {
   readonly expectedMeta: Readonly<Record<U5Locale, RegExp>>;
   readonly fullDetail: Readonly<Record<U5Locale, string>> | null;
   readonly forbiddenVisible: Readonly<Record<U5Locale, RegExp>> | null;
-  readonly colorKind: "waiting" | "error" | "neutral";
+  readonly colorKind: keyof ColorTokens;
 }
 
 const STATUS_CASES: readonly StatusCase[] = [
-  { id: "m1:t1", name: "liaison-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "处理中", en: "Processing" }, expectedMeta: { "zh-CN": /^对接\s*·\s*Claude Code\s*·\s*处理中$/u, en: /^Liaison\s*·\s*Claude Code\s*·\s*Processing$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "neutral" },
-  { id: "m1:t2", name: "reply-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "待查看", en: "To review" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*待查看$/u, en: /^Claude Code\s*·\s*To review$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "neutral" },
-  { id: "m1:t3", name: "idle-agy", provider: { "zh-CN": "agy", en: "agy" }, visibleWord: { "zh-CN": "完成", en: "Done" }, expectedMeta: { "zh-CN": /^agy\s*·\s*完成$/u, en: /^agy\s*·\s*Done$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "neutral" },
-  { id: "m1:t4", name: "unknown-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "未知", en: "Unknown" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*未知$/u, en: /^Claude Code\s*·\s*Unknown$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "neutral" },
+  { id: "m1:t1", name: "liaison-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "处理中", en: "Processing" }, expectedMeta: { "zh-CN": /^对接\s*·\s*Claude Code\s*·\s*处理中$/u, en: /^Liaison\s*·\s*Claude Code\s*·\s*Processing$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "working" },
+  { id: "m1:t2", name: "reply-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "待查看", en: "To review" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*待查看$/u, en: /^Claude Code\s*·\s*To review$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "reply" },
+  { id: "m1:t3", name: "idle-agy", provider: { "zh-CN": "agy", en: "agy" }, visibleWord: { "zh-CN": "完成", en: "Done" }, expectedMeta: { "zh-CN": /^agy\s*·\s*完成$/u, en: /^agy\s*·\s*Done$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "done" },
+  { id: "m1:t4", name: "unknown-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "未知", en: "Unknown" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*未知$/u, en: /^Claude Code\s*·\s*Unknown$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "unreported" },
   { id: "m1:t5", name: "wait-approve", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "等你", en: "Waiting" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*等你$/u, en: /^Claude Code\s*·\s*Waiting$/u }, fullDetail: { "zh-CN": "等你 · 要批准", en: "Waiting · Approval" }, forbiddenVisible: { "zh-CN": /要批准/u, en: /Approval/iu }, colorKind: "waiting" },
   { id: "m1:t6", name: "wait-answer", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "等你", en: "Waiting" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*等你$/u, en: /^Claude Code\s*·\s*Waiting$/u }, fullDetail: { "zh-CN": "等你 · 要回答", en: "Waiting · Answer" }, forbiddenVisible: { "zh-CN": /要回答/u, en: /Answer/iu }, colorKind: "waiting" },
   { id: "m1:t7", name: "wait-login", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "等你", en: "Waiting" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*等你$/u, en: /^Claude Code\s*·\s*Waiting$/u }, fullDetail: { "zh-CN": "等你 · 要登录", en: "Waiting · Login" }, forbiddenVisible: { "zh-CN": /要登录/u, en: /Login/iu }, colorKind: "waiting" },
@@ -79,13 +84,15 @@ const STATUS_CASES: readonly StatusCase[] = [
 ];
 
 async function readColorTokens(page: Page): Promise<ColorTokens> {
-  const [waiting, error, working, reply, muted, secondary, idle, unreported] = await Promise.all([
-    readTokenColor(page, "--color-status-waiting-fg"), readTokenColor(page, "--color-status-error-fg"),
-    readTokenColor(page, "--color-status-working-fg"), readTokenColor(page, "--color-status-reply-fg"),
-    readTokenColor(page, "--color-text-muted"), readTokenColor(page, "--color-text-secondary"),
-    readTokenColor(page, "--color-status-idle-fg"), readTokenColor(page, "--color-status-unreported-fg"),
+  const [waiting, error, working, reply, done, unreported] = await Promise.all([
+    readTokenColor(page, "--color-status-waiting-fg"),
+    readTokenColor(page, "--color-status-error-fg"),
+    readTokenColor(page, "--color-status-working-fg"),
+    readTokenColor(page, "--color-status-reply-fg"),
+    readTokenColor(page, "--color-status-done-fg"),
+    readTokenColor(page, "--color-status-unreported-fg"),
   ]);
-  return ColorTokensSchema.parse({ waiting, error, working, reply, neutrals: [muted, secondary, idle, unreported] });
+  return ColorTokensSchema.parse({ waiting, error, working, reply, done, unreported });
 }
 
 async function readHeaderSnapshot(page: Page, expectedTitle: string, statusWord: string, providerWord: string): Promise<HeaderSnapshot> {
@@ -137,11 +144,8 @@ function checkStatusColorIssue(
   snap: HeaderSnapshot,
   tokens: ColorTokens,
 ): string | null {
-  if (colorKind === "waiting") return snap.statusColor === tokens.waiting ? null : `${tag}: 等你颜色非琥珀色（${snap.statusColor} != ${tokens.waiting}）`;
-  if (colorKind === "error") return snap.statusColor === tokens.error ? null : `${tag}: 出错颜色非珊瑚红（${snap.statusColor} != ${tokens.error}）`;
-  const semantic = [tokens.waiting, tokens.error, tokens.working, tokens.reply];
-  const isNeutral = !semantic.includes(snap.statusColor) && [...tokens.neutrals, snap.providerColor].includes(snap.statusColor);
-  return isNeutral ? null : `${tag}: 非等你/出错状态应保持普通灰字，实测 ${snap.statusColor}`;
+  const expected = tokens[colorKind];
+  return snap.statusColor === expected ? null : `${tag}: 状态颜色不匹配 ${colorKind}（${snap.statusColor} != ${expected}）`;
 }
 
 function collectStatusIssues(tc: StatusCase, locale: U5Locale, snap: HeaderSnapshot, tokens: ColorTokens): string[] {
