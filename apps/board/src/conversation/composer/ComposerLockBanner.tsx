@@ -26,7 +26,7 @@ export interface ComposerLockInfo {
 }
 
 const LOGIN_UNSAFE_REASON_PATTERN =
-  /\b[a-z][a-z0-9+.-]{1,15}:\/\/|\b(?:token|code|secret|state|nonce)=[^\s&]+/iu;
+  /\b[a-z][a-z0-9+.-]{1,15}:\/\/|(?:^|[^a-z0-9])(?:[a-z0-9]*[_-])?(?:token|code|secret|state|nonce)=[^\s&]+/iu;
 
 function sanitizeLoginDetailText(raw: string | null | undefined): string | null {
   if (raw === null || raw === undefined) return null;
@@ -34,6 +34,23 @@ function sanitizeLoginDetailText(raw: string | null | undefined): string | null 
   if (cleaned.length === 0) return null;
   if (LOGIN_UNSAFE_REASON_PATTERN.test(cleaned) || hasUnscrubbedHomePath(cleaned)) return null;
   return cleaned;
+}
+
+function resolveLoginRawDetail(
+  agent: AgentSummary,
+  loginQuestion: PendingQuestion | null,
+): string | null {
+  if (loginQuestion?.login?.scope === "machine") {
+    return sanitizeLoginDetailText(loginQuestion.login.reason);
+  }
+  const questionReason = sanitizeLoginDetailText(loginQuestion?.login?.reason);
+  if (questionReason !== null) {
+    return questionReason;
+  }
+  if (agent.status === "waiting" && agent.waitingKind === "login") {
+    return sanitizeLoginDetailText(agent.activity);
+  }
+  return null;
 }
 
 function buildLoginLockInfo(
@@ -49,8 +66,7 @@ function buildLoginLockInfo(
     : t(locale, "questions.login_agent_notice", {
         machine: loginQuestion?.machineLabel ?? loginQuestion?.machineCode ?? agent.machineLabel ?? agent.machineCode,
       });
-  const rawDetail =
-    sanitizeLoginDetailText(loginQuestion?.login?.reason) ?? sanitizeLoginDetailText(agent.activity);
+  const rawDetail = resolveLoginRawDetail(agent, loginQuestion);
   return {
     kind: "login",
     reason,

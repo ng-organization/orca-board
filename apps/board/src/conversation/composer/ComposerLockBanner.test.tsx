@@ -44,7 +44,7 @@ function buildLoginQuestion(params: {
   readonly agentId: string | null;
   readonly machineCode?: string;
   readonly machineLabel?: string | null;
-  readonly reason?: string;
+  readonly reason?: string | null;
 }): PendingQuestion {
   const parsed = ListQuestionsOutputSchema.parse({
     serverTime: "2026-12-10T10:10:00.000Z", totalCount: 1, groups: [],
@@ -55,7 +55,7 @@ function buildLoginQuestion(params: {
       machineCode: params.machineCode ?? "m1", machineLabel: params.machineLabel ?? "dev-mac",
       projectId: "repo:1111111111111111", projectName: "orca-board", isWorkerRole: false,
       askedAt: "2026-12-10T10:00:00.000Z",
-      login: { scope: params.scope, reason: params.reason ?? "Token expired" },
+      login: { scope: params.scope, reason: params.reason === undefined ? "Token expired" : params.reason },
     }],
   });
   const first = parsed.questions[0];
@@ -89,7 +89,8 @@ it("covers all 5 U18 lock kinds, waiting fallbacks, post-deny unlock, priority o
   expect(machineLock?.showTerminalShortcut).toBe(true);
 
   const baseAgentLogin = buildLoginQuestion({ id: "q:login_unsafe", scope: "agent", agentId: "m1:t1", reason: "code=secret123" });
-  const scrubbedLock = getComposerLockInfo("en", buildAgent({ activity: "OAuth session expired" }), false, false, baseAgentLogin);
+  const waitingLoginAgent = buildAgent({ status: "waiting", waitingKind: "login", activity: "OAuth session expired" });
+  const scrubbedLock = getComposerLockInfo("en", waitingLoginAgent, false, false, baseAgentLogin);
   expect(scrubbedLock?.kind).toBe("login");
   expect(scrubbedLock?.reason).toContain("waiting for login");
   expect(scrubbedLock?.detail).toBe("OAuth session expired");
@@ -111,6 +112,29 @@ it("covers all 5 U18 lock kinds, waiting fallbacks, post-deny unlock, priority o
   expect(unreported?.kind).toBe("unreported");
   expect(unreported?.showTerminalShortcut).toBe(false);
   expect(unreported?.showCurrentSessionShortcut).toBe(false);
+});
+
+it("does not leak agent.activity for machine login or non-login agents, and scrubs underscore-prefixed credential keys", () => {
+  const machineNoReason = buildLoginQuestion({ id: "q:login_m1_null", scope: "machine", agentId: null, reason: null });
+  const workingAgent = buildAgent({ status: "working", activity: "Running tests" });
+  expect(getComposerLockInfo("zh-CN", workingAgent, false, false, machineNoReason)?.detail).toBeNull();
+  const waitingLogin = buildAgent({ status: "waiting", waitingKind: "login", activity: "CLI login required" });
+  expect(getComposerLockInfo("zh-CN", waitingLogin, false, false, machineNoReason)?.detail).toBeNull();
+
+  const agentNoReason = buildLoginQuestion({ id: "q:login_a1_null", scope: "agent", agentId: "m1:t1", reason: null });
+  expect(getComposerLockInfo("zh-CN", buildAgent({ status: "idle", activity: "Last task summary" }), false, false, agentNoReason)?.detail).toBeNull();
+  expect(getComposerLockInfo("zh-CN", buildAgent({ status: "waiting", waitingKind: "approval", activity: "pnpm deploy" }), false, false, agentNoReason)?.detail).toBeNull();
+  expect(getComposerLockInfo("zh-CN", waitingLogin, false)?.detail).toBe("CLI login required");
+  expect(getComposerLockInfo("zh-CN", waitingLogin, false, false, agentNoReason)?.detail).toBe("CLI login required");
+
+  for (const [idx, unsafe] of ["access_token=abc", "refresh_token=xyz", "id_token=jwt", "client_secret=s3cr3t", "auth_code=999"].entries()) {
+    const q = buildLoginQuestion({ id: `q:login_unsafe_${String(idx)}`, scope: "agent", agentId: "m1:t1", reason: `Auth failed: ${unsafe}` });
+    expect(getComposerLockInfo("en", buildAgent(), false, false, q)?.detail, unsafe).toBeNull();
+  }
+  for (const [idx, safe] of ["Token expired on office-mac", "OAuth refresh failed in CLI"].entries()) {
+    const q = buildLoginQuestion({ id: `q:login_safe_case_${String(idx)}`, scope: "agent", agentId: "m1:t1", reason: safe });
+    expect(getComposerLockInfo("en", buildAgent(), false, false, q)?.detail, safe).toBe(safe);
+  }
 });
 
 it("wires ComposerLockBanner actions and preserves disabled textarea on site-wide disconnect", async () => {

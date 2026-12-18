@@ -8,7 +8,6 @@ import {
   withQuestionsBoard,
   type BoardLocale,
 } from "./board-conversation-questions-test-fixture.ts";
-import { U18_CURRENT_REPLY } from "./board-u18-test-fixture.ts";
 
 // #432 验收标准 4，按 #645 U8 / #646 U9 / #654 U18 同步：
 // 对话流内已不再放 question-card，要登录的问题迁至底部锁住说明（composer-lock-banner）。
@@ -21,7 +20,6 @@ const TERMINAL_BUTTON_TEXT: Readonly<Record<BoardLocale, string>> = {
 it.each(["zh-CN", "en"] as const)(
   "#432 验收标准 4（按 #654 U18 同步）：桌面对话页底部登录锁住区无旧问题卡与输入框，说明含电脑标识、等宽原因与全宽终端按钮上下叠排且不溢出（%s）",
   async (locale) => {
-    expect(U18_CURRENT_REPLY.length).toBeGreaterThan(0);
     await withQuestionsBoard(locale, () => Promise.resolve(), async ({ page }) => {
       const view = await openConversation(page, LOGIN);
       await view.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
