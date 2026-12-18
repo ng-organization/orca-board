@@ -135,3 +135,38 @@ it("keeps queued bubbles at the end of conversation-blocks and settles them to r
   expect(screen.getByTestId("delivery-badge-b-u1").textContent).toBe("已读");
   expect(screen.getByTestId("delivery-badge-b-u1").classList.contains("text-accent")).toBe(true);
 });
+
+it("#655 U19：已发送与排队中用户气泡均把开头 > 引用块渲染为正文上方单行引用预览且不裸露 >", () => {
+  const store = createConversationStore();
+  store.applyInitialPage(GetConversationOutputSchema.parse({
+    agentId: "m1:t1", serverTime: "2026-12-16T08:00:05.000Z", conversationSeq: 1, hasPreviousSessions: false,
+    mode: "conversation", sessionId: "sess-698", isCurrentSession: true, olderCursor: null, hasMoreOlder: false,
+    blocks: [
+      makeOwnerPayload(
+        "b-quoted",
+        "> 历史引用第一行\n> 历史引用第二行\n\n确认这样改",
+        "2026-12-16T08:00:01.000Z",
+      ),
+    ],
+  }));
+  store.recordOutboundMessage({
+    messageId: OutboundMessageIdSchema.parse("msg:698000000099"),
+    text: "> ```\n> const limit = 24;\n> return limit;\n> ```\n\n排队里的代码引用回复",
+    imageCount: 0,
+    sentAt: "2026-12-16T08:00:06.000Z",
+    deliveryState: "queued",
+  });
+  renderListHarness(store);
+
+  const histBubble = screen.getByTestId("block-owner-b-quoted");
+  expect(histBubble.textContent).toContain("历史引用第一行");
+  expect(histBubble.textContent).not.toContain("历史引用第二行");
+  expect(histBubble.textContent).toContain("确认这样改");
+  expect(histBubble.textContent).not.toContain(">");
+
+  const queuedBubble = screen.getByTestId("outbound-msg-msg:698000000099");
+  expect(queuedBubble.textContent).toContain("const limit = 24;");
+  expect(queuedBubble.textContent).not.toContain("return limit;");
+  expect(queuedBubble.textContent).toContain("排队里的代码引用回复");
+  expect(queuedBubble.textContent).not.toContain(">");
+});

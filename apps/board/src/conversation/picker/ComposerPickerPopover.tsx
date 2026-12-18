@@ -29,6 +29,18 @@ export interface ComposerPickerPopoverProps<T> {
   ) => ReactElement;
 }
 
+const STATUS_ROW_CLASS =
+  "flex min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-caption leading-body text-text-muted";
+
+export const PICKER_HEAD_CLASS =
+  "flex shrink-0 items-center justify-between gap-2 border-b border-solid border-border-subtle px-3 py-1.5";
+
+export const PICKER_HEAD_TITLE_CLASS =
+  "min-w-0 truncate text-caption leading-tight font-semibold text-text-muted";
+
+export const PICKER_ACTION_BTN_CLASS =
+  "shrink-0 cursor-pointer appearance-none rounded-md border-0 bg-bg-subtle px-2 py-0.5 font-sans text-caption leading-tight font-medium text-text-secondary transition-colors hover:bg-bg-raised-hover hover:text-text-primary disabled:cursor-progress disabled:opacity-50";
+
 function scrollActiveOptionIntoView(
   listbox: HTMLDivElement,
   activeOptionId: string,
@@ -53,26 +65,33 @@ function ComposerPickerBody<T>(
   const { locale, status, listboxId, items, optionIds, activeIndex } = props;
   if (status === "loading" || status === "idle") {
     return (
-      <div className="composer-picker-status" role="status">
-        {t(locale, "conversation.composer_picker_loading")}
+      <div className={STATUS_ROW_CLASS} role="status">
+        <span
+          aria-hidden="true"
+          className="inline-block size-3 shrink-0 animate-spin rounded-full border-2 border-solid border-border-strong border-t-accent motion-reduce:animate-none"
+        />
+        <span>{t(locale, "conversation.composer_picker_loading")}</span>
       </div>
     );
   }
   if (status === "notice" && props.noticeLabel !== undefined && props.noticeLabel !== null) {
     return (
-      <div className="composer-picker-status" role="status">
-        {props.noticeLabel}
+      <div className={STATUS_ROW_CLASS} role="status">
+        <span>{props.noticeLabel}</span>
       </div>
     );
   }
   if (status === "error" && props.errorLabel !== undefined && props.errorLabel !== null) {
     return (
-      <div className="composer-picker-status composer-picker-status--error" role="alert">
-        <span className="composer-picker-error-text">{props.errorLabel}</span>
+      <div
+        className="flex min-w-0 items-center justify-between gap-2 rounded-lg px-2 py-2 text-caption leading-body text-danger-fg"
+        role="alert"
+      >
+        <span className="min-w-0 wrap-anywhere">{props.errorLabel}</span>
         {props.onRetry !== undefined && props.onRetry !== null ? (
           <button
             type="button"
-            className="composer-picker-action-button"
+            className={PICKER_ACTION_BTN_CLASS}
             onClick={props.onRetry}
           >
             {t(locale, "conversation.composer_picker_retry")}
@@ -83,8 +102,8 @@ function ComposerPickerBody<T>(
   }
   if (items.length === 0) {
     return (
-      <div className="composer-picker-status">
-        {props.emptyLabel}
+      <div className={STATUS_ROW_CLASS} role="status">
+        <span>{props.emptyLabel}</span>
       </div>
     );
   }
@@ -125,7 +144,7 @@ export function ComposerPickerPopover<T>(
 
   return (
     <div
-      className="composer-picker-panel"
+      className="absolute right-0 bottom-full left-0 z-20 mb-1.5 box-border flex max-w-full min-w-0 flex-col overflow-hidden rounded-xl border border-solid border-border-strong bg-bg-raised shadow-card"
       data-testid={props.testId}
       onMouseDown={(event) => {
         event.preventDefault();
@@ -137,7 +156,7 @@ export function ComposerPickerPopover<T>(
         id={props.listboxId}
         role="listbox"
         aria-label={props.listboxAriaLabel}
-        className="composer-picker-list"
+        className="relative flex max-h-(--size-picker-list-max-height) min-w-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain p-1.5"
       >
         <ComposerPickerBody
           locale={props.locale}

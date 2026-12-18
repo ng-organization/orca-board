@@ -149,6 +149,10 @@
   font-size: var(--font-size-body);
 }
 
+@utility safe-markdown-code-block {
+  margin: 0 0 var(--space-prose-paragraph);
+}
+
 .safe-markdown p,
 .safe-markdown ul,
 .safe-markdown ol,
@@ -157,6 +161,13 @@
 .safe-markdown-table-wrap,
 .safe-markdown hr {
   margin: 0 0 var(--space-prose-paragraph);
+}
+
+.safe-markdown-code-block pre,
+.safe-markdown-code-block pre.message-code-block {
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-none);
 }
 
 .safe-markdown > :first-child {

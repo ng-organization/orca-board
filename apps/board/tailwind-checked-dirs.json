@@ -6,6 +6,7 @@
   "conversation/composer",
   "conversation/header",
   "conversation/messages",
+  "conversation/picker",
   "conversation/pin",
   "conversation/rename",
   "conversation/session",
@@ -13,6 +14,7 @@
   "gh/issues",
   "pairing/devices",
   "pairing/exchange",
+  "shared/markdown",
   "terminals/screen",
   "terminals/tree"
 ]

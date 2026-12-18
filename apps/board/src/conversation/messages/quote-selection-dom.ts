@@ -34,6 +34,7 @@ const ASSISTANT_REPLY_SELECTOR = 'article[data-quote-reply="true"]';
 const ASSISTANT_TEXT_CONTENT_SELECTOR = '[data-quote-content="true"]';
 const CODE_BLOCK_SELECTOR = "pre.message-code-block";
 const SELECTION_GAP_PX = 8;
+const SELECTION_OFFSET_X_PX = 8;
 const VIEWPORT_MARGIN_PX = 8;
 const DEFAULT_BUTTON_WIDTH_PX = 76;
 const DEFAULT_BUTTON_HEIGHT_PX = 44;
@@ -113,15 +114,21 @@ export function extractReplyQuoteFromSelection(
   return text.length === 0 ? null : { quote: { text, fromCode }, range };
 }
 
+/**
+ * Resolves the anchor rect for the floating quote pill from the selection's last
+ * non-empty text line rect (Decision #83), falling back to range.getBoundingClientRect().
+ */
 export function getSelectionRect(range: Range): DOMRect {
-  const bounding = range.getBoundingClientRect();
-  if (bounding.width > 0 || bounding.height > 0) return bounding;
   const rects = range.getClientRects();
+  for (let i = rects.length - 1; i >= 0; i -= 1) {
+    const item = rects.item(i);
+    if (item !== null && item.width > 0 && item.height > 0) return item;
+  }
   for (let i = rects.length - 1; i >= 0; i -= 1) {
     const item = rects.item(i);
     if (item !== null && (item.width > 0 || item.height > 0)) return item;
   }
-  return bounding;
+  return range.getBoundingClientRect();
 }
 
 function getVisualViewport(): VisualViewport | null {
@@ -160,8 +167,7 @@ export function computeClampedQuotePosition(params: {
     return null;
   }
   const belowTop = selectionRect.bottom + SELECTION_GAP_PX;
-  const idealLeft =
-    selectionRect.left + selectionRect.width / 2 - buttonSize.width / 2;
+  const idealLeft = selectionRect.right + SELECTION_OFFSET_X_PX;
   const minTop = viewport.top + VIEWPORT_MARGIN_PX;
   const maxTop = Math.max(
     minTop,

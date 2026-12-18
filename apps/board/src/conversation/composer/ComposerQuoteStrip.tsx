@@ -1,7 +1,9 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import type { ComposerQuote } from "./composer-quote-format.ts";
+import {
+  extractQuotePreviewLine,
+  type ComposerQuote,
+} from "./composer-quote-format.ts";
 
 function QuoteRemoveIcon(): ReactElement {
   return (
@@ -19,26 +21,30 @@ function ComposerQuoteCard(props: {
   readonly onRemove: (index: number) => void;
 }): ReactElement {
   const { locale, quote, index, disabled, onRemove } = props;
+  const previewLine = extractQuotePreviewLine(quote.text);
   return (
     <div
-      className={mergeClassNames(
-        "flex w-full min-w-0 items-start gap-1.5 rounded-md border border-l-2 border-border-subtle border-l-accent-border py-1 pr-1.5 pl-2 text-text-secondary",
-        quote.fromCode ? "bg-terminal-bg" : "bg-bg-subtle",
-      )}
+      className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-solid border-border-subtle bg-bg-subtle py-1.5 pr-2 pl-3 text-text-secondary"
       data-testid={`composer-quote-${String(index)}`}
     >
+      <span
+        aria-hidden="true"
+        className="h-3.5 w-0.5 shrink-0 rounded-full bg-accent"
+      />
       <p
-        className={mergeClassNames(
-          "m-0 line-clamp-3 min-w-0 flex-1 text-caption leading-body whitespace-pre-wrap wrap-anywhere",
-          quote.fromCode ? "font-mono text-terminal-fg" : "font-sans",
-        )}
+        className="m-0 min-w-0 flex-1 truncate text-caption leading-tight"
         title={t(locale, "conversation.raw_text", { text: quote.text })}
       >
-        {t(locale, "conversation.raw_text", { text: quote.text })}
+        <span className="font-medium text-text-muted">
+          {t(locale, "conversation.composer_quote_prefix")}
+        </span>
+        <span className={quote.fromCode ? "font-mono text-text-primary" : "font-sans text-text-primary"}>
+          {t(locale, "conversation.raw_text", { text: previewLine })}
+        </span>
       </p>
       <button
         type="button"
-        className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-1 text-text-muted hover:bg-bg-raised-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45"
+        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-raised-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45"
         disabled={disabled}
         aria-label={t(locale, "conversation.composer_remove_quote_aria")}
         onClick={() => { onRemove(index); }}
@@ -65,7 +71,7 @@ export function ComposerQuoteStrip(props: {
   });
   return (
     <div
-      className="flex max-h-48 w-full min-w-0 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
+      className="flex max-h-36 w-full min-w-0 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
       data-testid="composer-quote-strip"
       role="region"
       aria-label={t(props.locale, "conversation.composer_quotes_aria")}

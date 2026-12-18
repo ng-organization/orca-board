@@ -187,6 +187,7 @@
   --size-note-max-width: 480px;
   --size-composer-btn: 32px;
   --size-composer-max-height: 180px;
+  --size-picker-list-max-height: min(224px, 42vh);
 
   /* QR code sizing (#573) */
   --size-qr-code: 200px;

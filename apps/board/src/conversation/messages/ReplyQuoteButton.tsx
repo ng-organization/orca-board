@@ -20,7 +20,7 @@ import {
   type ActiveQuoteState,
 } from "./quote-selection-dom.ts";
 
-export { computeClampedQuotePosition, trimCodeBlankEdgeLines };
+export { computeClampedQuotePosition, getSelectionRect, trimCodeBlankEdgeLines };
 
 export interface ReplyQuoteButtonProps {
   readonly locale: Locale;
@@ -29,6 +29,24 @@ export interface ReplyQuoteButtonProps {
 }
 
 const SELECTION_DEBOUNCE_MS = 150;
+
+function QuotePillIcon(): ReactElement {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="size-3.5 shrink-0 text-accent"
+    >
+      <path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z" />
+      <path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z" />
+    </svg>
+  );
+}
 
 function isTargetInsideButton(
   target: EventTarget | null,
@@ -203,9 +221,10 @@ export function ReplyQuoteButton(
         document.getSelection()?.removeAllRanges();
         handleUpdate(null);
       }}
-      className="fixed z-30 inline-flex min-h-(--size-quote-btn-min) min-w-(--size-quote-btn-min) cursor-pointer touch-manipulation appearance-none items-center justify-center rounded-full border border-solid border-border-strong bg-bg-raised px-3 py-1.5 font-sans text-caption leading-tight font-semibold whitespace-nowrap text-text-primary shadow-float select-none hover:border-accent-border hover:bg-bg-raised-hover hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      className="fixed z-30 inline-flex min-h-(--size-quote-btn-min) min-w-(--size-quote-btn-min) cursor-pointer touch-manipulation appearance-none items-center justify-center gap-1.5 rounded-full border border-solid border-border-strong bg-bg-raised px-3 py-1.5 font-sans text-caption leading-tight font-semibold whitespace-nowrap text-text-primary shadow-float select-none hover:border-accent-border hover:bg-bg-raised-hover hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
     >
-      {t(locale, "conversation.quote_selection")}
+      <QuotePillIcon />
+      <span>{t(locale, "conversation.quote_selection")}</span>
     </button>
   );
 }

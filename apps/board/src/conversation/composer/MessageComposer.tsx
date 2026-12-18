@@ -35,6 +35,7 @@ export interface MessageComposerProps {
   readonly apiBundle: BoardApiClientBundle;
   readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
+  readonly projectName?: string | null | undefined;
   readonly viewingPreviousSession: boolean;
   readonly isDisconnected?: boolean | undefined;
   readonly postDenyPrompt?: boolean;
@@ -188,7 +189,7 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
           onRemoveQuote={props.onRemoveQuote} onBackToCurrentSession={props.onBackToCurrentSession} onOpenTerminalFallback={props.onOpenTerminalFallback}
         />
         <ComposerInputBar
-          locale={locale} apiBundle={props.apiBundle} agent={agent} agentName={agentName}
+          locale={locale} apiBundle={props.apiBundle} agent={agent} agentName={agentName} projectName={props.projectName}
           isLocked={isInputBlocked} isDisconnected={isDisconnected} postDenyPrompt={postDenyPrompt}
           quotes={props.quotes} ctrl={ctrl} stop={stop} onSubmitMessage={submitMessage}
           onUnauthorized={props.onUnauthorized} onVersionMismatch={props.onVersionMismatch}

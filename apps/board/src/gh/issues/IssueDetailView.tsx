@@ -21,6 +21,7 @@ const SECTION_HEADING_CLASS = "m-0 text-caption leading-tight font-semibold text
 function IssueMarkdown(props: { readonly locale: Locale; readonly content: string; readonly isComment?: boolean }): ReactElement {
   return (
     <SafeMarkdown
+      locale={props.locale}
       className={props.isComment === true ? "issue-comment-markdown" : "issue-markdown"}
       content={formatCiTextValue(props.locale, props.content)}
     />
