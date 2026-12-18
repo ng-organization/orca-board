@@ -34,7 +34,7 @@ export const U18_DESKTOP: U18Viewport = { width: 1280, height: 800 };
 export const U18_SAFE_TOP_PX = 59;
 export const U18_SAFE_BOTTOM_PX = 34;
 export const U18_KEYBOARD_HEIGHT = 520;
-export const U18_CURRENT_REPLY = "U18_CURRENT_REPLY_READY";
+const U18_CURRENT_REPLY = "U18_CURRENT_REPLY_READY";
 export const U18_OLD_SESSION_REPLY = "U18_OLD_SESSION_1_REPLY";
 export const U18_MACHINE_LOGIN_REASON = "Machine SSO session expired on box2";
 
