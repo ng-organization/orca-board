@@ -12,7 +12,8 @@ const WORK_PREFIX = join(tmpdir(), "orca-glossary-base-");
 const ZERO_SHA = "0".repeat(40);
 const SAMPLE_BEFORE_SHA = "d".repeat(40);
 const MISSING_COMMIT_SHA = "deadbeef".repeat(5);
-const TEST_GITCONFIG = "[user]\n\tname = Glossary Base Test\n\temail = glossary-base@example.invalid\n";
+const TEST_GIT_USER_NAME = "Glossary Base Test";
+const TEST_GIT_USER_EMAIL = "glossary-base@example.invalid";
 const FAKE_PNPM_SCRIPT =
   "#!/usr/bin/env bash\n{ printf '%s\\x1f' \"$@\"; printf '\\x1e'; } >> \"$FAKE_PNPM_LOG\"\n";
 const GLOSSARY_FIXTURE = "# 词汇表\n\n## 在哪看、在哪跑\n\n**置顶**：\n把常看的对话排在看板最上面。\n_别说_：钉住\n";
@@ -57,11 +58,16 @@ afterAll(async () => {
 function buildCleanGitEnv(rootDir: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, val] of Object.entries(process.env)) {
-    if (!key.startsWith("GIT_")) env[key] = val;
+    if (!key.startsWith("GIT_") && key !== "XDG_CONFIG_HOME" && key !== "EDITOR" && key !== "VISUAL") {
+      env[key] = val;
+    }
   }
-  env["GIT_CONFIG_GLOBAL"] = join(rootDir, "gitconfig");
+  env["HOME"] = rootDir;
   env["GIT_CONFIG_NOSYSTEM"] = "1";
-  env["GIT_OPTIONAL_LOCKS"] = "0";
+  env["GIT_AUTHOR_NAME"] = TEST_GIT_USER_NAME;
+  env["GIT_AUTHOR_EMAIL"] = TEST_GIT_USER_EMAIL;
+  env["GIT_COMMITTER_NAME"] = TEST_GIT_USER_NAME;
+  env["GIT_COMMITTER_EMAIL"] = TEST_GIT_USER_EMAIL;
   return env;
 }
 
@@ -122,10 +128,7 @@ async function initGitSandbox(
   const rootDir = await mkdtemp(WORK_PREFIX);
   cleanupPool.push(rootDir);
   const repoDir = join(rootDir, "repo");
-  await Promise.all([
-    mkdir(repoDir, { recursive: true }),
-    writeFile(join(rootDir, "gitconfig"), TEST_GITCONFIG, "utf8"),
-  ]);
+  await mkdir(repoDir, { recursive: true });
   const box: GitSandbox = { rootDir, repoDir, env: buildCleanGitEnv(rootDir) };
   await execGit(box, ["init", "-q", "-b", "main"]);
   await writeTreeFiles(repoDir, initialFiles);
