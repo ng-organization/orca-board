@@ -143,8 +143,10 @@ it("scopes failure feedback per AI, keeps it when another AI succeeds, and hides
 
   await user.click(screen.getByTestId("question-allow-once-q:beta222222"));
   await waitFor(() => {
-    expect(screen.queryByTestId("question-card-q:beta222222")).toBeNull();
+    expect(screen.queryByTestId("approval-dock-q:beta222222")).toBeNull();
   });
+  expect(screen.getByTestId("approval-decision-q:beta222222").textContent).toContain("已批准：");
+  expect(screen.getByTestId("approval-decision-q:beta222222").textContent).toContain("pnpm beta");
   expect(screen.queryByTestId("conversation-questions")).toBeNull();
   expect(screen.queryByTestId("questions-feedback-banner")).toBeNull();
 

@@ -12,19 +12,19 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.worker_role_badge": "Worker role",
   "questions.agent_unknown": "Unlinked AI",
   "questions.raw_text": "{text}",
-  "questions.approval_tool_label": "Tool: {toolName}",
-  "questions.approval_command_label": "Command",
-  "questions.approval_input_label": "Parameters",
+  "questions.approval_region_aria": "Pending approval",
+  "questions.approval_default_prompt":
+    "Waiting for your approval to run {toolName}",
   "questions.approval_allow_once": "Allow once",
-  "questions.approval_allow_suggestion": "Allow & apply: {label}",
+  "questions.approval_allow_suggestion": "Allow & apply: {label} ({scope})",
+  "questions.approval_readonly_suggestion": "{label} ({scope})",
   "questions.approval_scope_session": "This session only",
   "questions.approval_scope_local": "Local settings",
-  "questions.approval_worker_scope_note":
-    "For worker roles, standing approvals apply to this session only and are never saved to settings files.",
-  "questions.approval_deny_reason_placeholder":
-    "Optional: reason or guidance for denying…",
-  "questions.approval_deny_reason_aria": "Reason for denying",
   "questions.approval_deny_button": "Deny",
+  "questions.approval_manual_notice":
+    "This AI was not started with orca run. Answer in its terminal",
+  "questions.decision_approved": "Approved: ",
+  "questions.decision_denied": "Denied: ",
   "questions.submitting": "Submitting…",
   "questions.ask_item_index": "Question #{index}",
   "questions.ask_multi_hint": "Select one or more",
@@ -45,7 +45,6 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
     "This AI is waiting for login. Complete login directly on machine {machine}. The board never enters passwords or forwards login links.",
   "questions.login_machine_notice":
     "Machine {machine} requires re-login. Complete login directly on that machine. The board never enters passwords or forwards login links.",
-  "questions.feedback_answered": "Answer submitted",
   "questions.feedback_already_answered":
     "This question was already answered elsewhere. The list has been refreshed.",
   "questions.feedback_withdrawn":

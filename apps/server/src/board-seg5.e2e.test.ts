@@ -28,7 +28,6 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-
 async function readHtmlOverflow(page: Page): Promise<number> {
   return z.number().parse(
     await page.locator("html").evaluate((rawEl: unknown) => {
@@ -57,9 +56,9 @@ async function verifyDoubleClickAndXssAndDeviceAuth(
   });
   expect(cliAttempt.status).toBe(403);
 
-  const card = page.getByTestId(`question-card-${approvalId}`);
-  await card.waitFor({ state: "visible" });
-  expect(await card.getByTestId("question-command-text").textContent()).toBe(SEG5_XSS_COMMAND);
+  const dock = page.getByTestId(`approval-dock-${approvalId}`);
+  await dock.waitFor({ state: "visible" });
+  expect(await dock.getByTestId("question-command-text").textContent()).toBe(SEG5_XSS_COMMAND);
   const xssTriggered = await page.evaluate(() => Boolean(Reflect.get(globalThis, "__seg5Xss")));
   expect(xssTriggered).toBe(false);
   expect(await page.getByText(/全部批准|Approve all/iu).count()).toBe(0);
@@ -85,7 +84,7 @@ async function verifyDoubleClickAndXssAndDeviceAuth(
   expect(waitRes.status).toBe("answered");
   expect(answerPostCount).toBe(1);
   await page.unroute(matchAnswer);
-  await card.waitFor({ state: "detached" });
+  await dock.waitFor({ state: "detached" });
 }
 
 async function verifyWithdrawnQuestionOnSubmit(
@@ -94,8 +93,8 @@ async function verifyWithdrawnQuestionOnSubmit(
   hookToken: string,
   withdrawnId: string,
 ): Promise<void> {
-  const card = page.getByTestId(`question-card-${withdrawnId}`);
-  await card.waitFor({ state: "visible" });
+  const dock = page.getByTestId(`approval-dock-${withdrawnId}`);
+  await dock.waitFor({ state: "visible" });
 
   let holdList = true;
   const listGate = Promise.withResolvers<undefined>();
@@ -117,7 +116,7 @@ async function verifyWithdrawnQuestionOnSubmit(
     .filter({ hasText: "已被撤回" })
     .waitFor({ state: "visible" });
   await page.unroute(matchList);
-  await card.waitFor({ state: "detached" });
+  await dock.waitFor({ state: "detached" });
 }
 
 async function pickSeg5AgentInMobileDrawer(page: Page, agentId: string): Promise<void> {
@@ -147,10 +146,10 @@ async function verifyMobileAskUserAndReadOnlyInConversations(
   await page.getByTestId(`question-card-${askId}`).waitFor({ state: "detached" });
 
   await pickSeg5AgentInMobileDrawer(page, "m1:t2");
-  const obsCard = page.getByTestId("question-card-q:obs_m1_t2");
-  await obsCard.waitFor({ state: "visible" });
-  expect(await obsCard.getByTestId("question-fallback-screen").textContent()).toBe("MANUAL_AGY_PROMPT\nAllow?");
-  expect(await obsCard.getByText("回终端答").count()).toBe(1);
+  const obsDock = page.getByTestId("approval-dock-q:obs_m1_t2");
+  await obsDock.waitFor({ state: "visible" });
+  expect(await obsDock.getByTestId("question-fallback-screen").textContent()).toBe("MANUAL_AGY_PROMPT\nAllow?");
+  expect(await obsDock.getByText("这个 AI 不是用 orca run 起的，请回终端答").count()).toBe(1);
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
   await pickSeg5AgentInMobileDrawer(page, "m1:t3");
@@ -161,7 +160,7 @@ async function verifyMobileAskUserAndReadOnlyInConversations(
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
   await pickSeg5AgentInMobileDrawer(page, "m1:t1");
-  await page.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
+  await page.getByTestId("approval-dock").waitFor({ state: "visible" });
   expect(await page.getByTestId("composer-go-questions-button").count()).toBe(0);
 }
 
@@ -176,7 +175,7 @@ async function verifyReconnectSyncAndPrivacy(
     kind: "approval",
     approval: { toolName: "Bash", summary: "Before drop", command: "echo BEFORE_DROP", inputPreview: null, suggestions: [] },
   });
-  await page.getByTestId(`question-card-${beforeId}`).waitFor({ state: "visible" });
+  await page.getByTestId(`approval-dock-${beforeId}`).waitFor({ state: "visible" });
 
   const dropGate = proxy.dropActiveSseAndGateNextReconnect();
   await page.getByTestId("offline-notice").waitFor({ state: "visible" });
@@ -195,7 +194,7 @@ async function verifyReconnectSyncAndPrivacy(
   dropGate.release();
   await page.getByTestId("offline-notice").waitFor({ state: "hidden" });
   await page.getByText("echo AFTER_RECONNECT").waitFor({ state: "visible" });
-  await page.getByTestId(`question-card-${beforeId}`).waitFor({ state: "detached" });
+  await page.getByTestId(`approval-dock-${beforeId}`).waitFor({ state: "detached" });
 
   const reconnectStreamText = proxy.getReconnectStreamText();
   expect(reconnectStreamText).not.toContain('"kind":"snapshot"');

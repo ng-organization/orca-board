@@ -14,7 +14,11 @@ import {
   updateAskFreeTextInDraft,
 } from "./ask-user-draft.ts";
 import { createBoardStore } from "../agents/state/board-store.ts";
-import { createQuestionStore } from "./question-store.ts";
+import {
+  createQuestionStore,
+  formatApprovalDecisionSummary,
+  selectEarliestPendingApproval,
+} from "./question-store.ts";
 
 function makeSampleList(): ListQuestionsOutput {
   const q1 = {
@@ -44,7 +48,7 @@ function makeSampleList(): ListQuestionsOutput {
   });
 }
 
-it("tracks in-memory questions, enforces per-question submit mutex, scopes feedback per agent, and wipes on clearAll", () => {
+it("tracks in-memory questions, per-agent decisions and post-deny state, scopes feedback per agent, and wipes on clearAll", () => {
   const store = createQuestionStore();
   const q1 = QuestionIdSchema.parse("q:aaa111222333");
   const q2 = QuestionIdSchema.parse("q:bbb444555666");
@@ -66,22 +70,32 @@ it("tracks in-memory questions, enforces per-question submit mutex, scopes feedb
   expect(store.getSnapshot().questions[0]?.id).toBe(q2);
 
   store.setFeedback({ kind: "already_answered", questionId: q1, agentId: "m1:t1" });
-  store.setFeedback({ kind: "answered", questionId: q2, agentId: "m1:t2" });
+  store.setFeedback({ kind: "withdrawn", questionId: q2, agentId: "m1:t2" });
   expect(store.getSnapshot().feedbackByAgent["m1:t1"]).toEqual({
     kind: "already_answered",
     questionId: q1,
     agentId: "m1:t1",
   });
   expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toEqual({
-    kind: "answered",
+    kind: "withdrawn",
     questionId: q2,
     agentId: "m1:t2",
   });
 
+  store.recordApprovalDecision("m1:t1", { id: q1, kind: "denied", summary: "pnpm test" });
+  store.setPostDenyPrompt("m1:t1", true);
+  expect(store.getSnapshot().decisionsByAgent["m1:t1"]).toEqual([
+    { id: q1, kind: "denied", summary: "pnpm test" },
+  ]);
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(true);
+
+  store.setPostDenyPrompt("m1:t1", false);
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
+
   store.dismissAgentFeedback("m1:t1");
   expect(store.getSnapshot().feedbackByAgent["m1:t1"]).toBeUndefined();
   expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toEqual({
-    kind: "answered",
+    kind: "withdrawn",
     questionId: q2,
     agentId: "m1:t2",
   });
@@ -93,6 +107,50 @@ it("tracks in-memory questions, enforces per-question submit mutex, scopes feedb
   expect(store.getSnapshot().questions).toHaveLength(0);
   expect(store.getSnapshot().errorCode).toBeNull();
   expect(store.getSnapshot().submittingIds.size).toBe(0);
+  expect(store.getSnapshot().decisionsByAgent).toEqual({});
+  expect(store.getSnapshot().postDenyByAgent).toEqual({});
+});
+
+it("selects earliest pending approval per agent and formats decision summary fallback", () => {
+  const parsed = ListQuestionsOutputSchema.parse({
+    serverTime: "2026-12-07T10:10:00.000Z",
+    totalCount: 3,
+    questions: [
+      {
+        id: "q:second222222", questionNumber: 3, source: "hook", answerableOnBoard: true,
+        kind: "approval", agentId: "m1:t1", agentName: "claude-a", provider: "claude_code",
+        machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
+        projectName: "alpha", isWorkerRole: false, askedAt: "2026-12-07T10:02:00.000Z",
+        approval: { toolName: "Write", summary: null, command: null, inputPreview: "notes.md", suggestions: [] },
+      },
+      {
+        id: "q:first1111111", questionNumber: 1, source: "hook", answerableOnBoard: true,
+        kind: "approval", agentId: "m1:t1", agentName: "claude-a", provider: "claude_code",
+        machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
+        projectName: "alpha", isWorkerRole: false, askedAt: "2026-12-07T10:01:00.000Z",
+        approval: { toolName: "Bash", summary: "Run lint", command: "pnpm lint", inputPreview: null, suggestions: [] },
+      },
+      {
+        id: "q:fallback3333", questionNumber: 4, source: "observed", answerableOnBoard: false,
+        kind: "approval", agentId: "m1:t9", agentName: "agy-b", provider: "agy",
+        machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
+        projectName: "alpha", isWorkerRole: false, askedAt: "2026-12-07T10:03:00.000Z",
+        approval: { toolName: "permission", summary: "Approve", command: null, inputPreview: null, suggestions: [] },
+      },
+    ],
+    groups: [],
+  });
+
+  const [qSecond, qFirst, qFallback] = parsed.questions;
+  if (qSecond === undefined || qFirst === undefined || qFallback === undefined) {
+    throw new Error("missing sample questions");
+  }
+  const earliest = selectEarliestPendingApproval(parsed.questions, "m1:t1");
+  expect(earliest?.id).toBe("q:first1111111");
+  expect(selectEarliestPendingApproval(parsed.questions, "m1:t8")).toBeNull();
+  expect(formatApprovalDecisionSummary(qFirst)).toBe("pnpm lint");
+  expect(formatApprovalDecisionSummary(qSecond)).toBe("notes.md");
+  expect(formatApprovalDecisionSummary(qFallback)).toBe("permission");
 });
 
 it("validates multi-question ask_user drafts for single-select, multi-select, and free text", () => {

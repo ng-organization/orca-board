@@ -29,12 +29,10 @@ export interface UseComposerControllerParams {
   readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly isLocked: boolean;
+  readonly postDenyUnlock?: boolean;
   readonly quotes: readonly ComposerQuote[];
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
-  readonly onMessageSent: (
-    output: SendAgentMessageOutput,
-    sentText: string,
-  ) => void;
+  readonly onMessageSent: (output: SendAgentMessageOutput, sentText: string) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -72,28 +70,18 @@ function useImageUploadMutation(params: {
   return useMutation({
     mutationFn: async (req: UploadImageRequest) => {
       const previewDataUrl = await readImageAsDataUrl(req.file);
-      params.setImages((prev) =>
-        prev.map((item) =>
-          item.localId === req.localId ? { ...item, previewDataUrl } : item,
-        ),
-      );
+      params.setImages((prev) => prev.map((item) => (item.localId === req.localId ? { ...item, previewDataUrl } : item)));
       const uploaded = await params.apiBundle.client.agents.uploadImage({
-        agentId: req.agentId,
-        expectedStatus: req.expectedStatus,
-        file: req.file,
+        agentId: req.agentId, expectedStatus: req.expectedStatus, file: req.file,
       });
       return { localId: req.localId, imageId: uploaded.imageId, isRetry: req.isRetry };
     },
     onSuccess: ({ localId, imageId, isRetry }) => {
       params.setImages((prev) => {
         const next = prev.map((item) =>
-          item.localId === localId
-            ? { ...item, status: "ready" as const, imageId, errorCode: null }
-            : item,
+          item.localId === localId ? { ...item, status: "ready" as const, imageId, errorCode: null } : item,
         );
-        if (isRetry && !next.some((item) => item.status === "error")) {
-          params.onError(null);
-        }
+        if (isRetry && !next.some((item) => item.status === "error")) params.onError(null);
         return next;
       });
     },
@@ -104,11 +92,7 @@ function useImageUploadMutation(params: {
       else {
         params.onError(code);
         params.setImages((prev) =>
-          prev.map((item) =>
-            item.localId === req.localId
-              ? { ...item, status: "error", errorCode: code }
-              : item,
-          ),
+          prev.map((item) => (item.localId === req.localId ? { ...item, status: "error", errorCode: code } : item)),
         );
       }
     },
@@ -156,17 +140,11 @@ function useImageUploadQueue(params: {
   const uploadMutation = useImageUploadMutation({ ...params, setImages });
 
   const retryItems = (
-    targets: readonly ComposerImageItem[],
-    agentId: AgentId,
-    expectedStatus: SendableAgentStatus,
+    targets: readonly ComposerImageItem[], agentId: AgentId, expectedStatus: SendableAgentStatus,
   ): void => {
     if (targets.length === 0) return;
     const retryIds = new Set(targets.map((item) => item.localId));
-    setImages((prev) =>
-      prev.map((item) =>
-        retryIds.has(item.localId) ? { ...item, status: "uploading", errorCode: null } : item,
-      ),
-    );
+    setImages((prev) => prev.map((item) => (retryIds.has(item.localId) ? { ...item, status: "uploading", errorCode: null } : item)));
     for (const item of targets) {
       uploadMutation.mutate({ localId: item.localId, agentId, expectedStatus, file: item.file, isRetry: true });
     }
@@ -191,9 +169,7 @@ function useImageUploadQueue(params: {
       setImages((prev) => {
         const removed = prev.find((item) => item.localId === localId);
         const next = prev.filter((item) => item.localId !== localId);
-        if (removed?.status === "error" && !next.some((item) => item.status === "error")) {
-          params.onError(null);
-        }
+        if (removed?.status === "error" && !next.some((item) => item.status === "error")) params.onError(null);
         return next;
       });
     },
@@ -203,11 +179,7 @@ function useImageUploadQueue(params: {
 
 function useSendMessageMutation(params: {
   readonly ownerSendClient: OwnerSendClient;
-  readonly onSuccess: (
-    output: SendAgentMessageOutput,
-    sentText: string,
-    sentQuotes: readonly ComposerQuote[],
-  ) => void;
+  readonly onSuccess: (output: SendAgentMessageOutput, sentText: string, sentQuotes: readonly ComposerQuote[]) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
   readonly onError: (code: BoardApiErrorCode) => void;
@@ -238,18 +210,25 @@ function useSendMessageMutation(params: {
   });
 }
 
+function resolveSendableStatus(
+  agent: AgentSummary | null, isLocked: boolean, postDenyUnlock: boolean,
+): SendableAgentStatus | null {
+  if (isLocked || agent === null) return null;
+  if (isAgentStatusSendable(agent.status)) return agent.status;
+  if (postDenyUnlock && agent.status === "waiting" && agent.waitingKind === "approval") return "working";
+  return null;
+}
+
 function deriveSubmitState(params: {
   readonly agent: AgentSummary | null;
   readonly isLocked: boolean;
+  readonly postDenyUnlock: boolean;
   readonly images: readonly ComposerImageItem[];
   readonly text: string;
   readonly quotes: readonly ComposerQuote[];
   readonly isSending: boolean;
 }) {
-  const sendableStatus: SendableAgentStatus | null =
-    !params.isLocked && params.agent !== null && isAgentStatusSendable(params.agent.status)
-      ? params.agent.status
-      : null;
+  const sendableStatus = resolveSendableStatus(params.agent, params.isLocked, params.postDenyUnlock);
   const hasUploading = params.images.some((item) => item.status === "uploading");
   const hasFailedImage = params.images.some((item) => item.status === "error");
   const readyImageIds = params.images
@@ -260,9 +239,7 @@ function deriveSubmitState(params: {
   return { sendableStatus, hasFailedImage, readyImageIds, canSubmit };
 }
 
-export function useComposerController(
-  params: UseComposerControllerParams,
-): ComposerController {
+export function useComposerController(params: UseComposerControllerParams): ComposerController {
   const { apiBundle, ownerSendClient, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
   const [text, setText] = useState<string>("");
   const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
@@ -282,21 +259,15 @@ export function useComposerController(
   });
   const sending = submitting || sendMutation.isPending;
   const { sendableStatus, hasFailedImage, readyImageIds, canSubmit } = deriveSubmitState({
-    agent, isLocked, images: uploadQueue.images, text, quotes, isSending: sending,
+    agent, isLocked, postDenyUnlock: params.postDenyUnlock === true, images: uploadQueue.images, text, quotes, isSending: sending,
   });
 
   return {
     text, setText, images: uploadQueue.images, hasFailedImage, sending,
     errorCode, canSubmit, removeImage: uploadQueue.removeImage,
-    addFiles: (files) => {
-      if (agent !== null && sendableStatus !== null) uploadQueue.enqueueFiles(files, agent.id, sendableStatus);
-    },
-    retryImage: (localId) => {
-      if (agent !== null && sendableStatus !== null && !sending) uploadQueue.retryImage(localId, agent.id, sendableStatus);
-    },
-    retryFailedImages: () => {
-      if (agent !== null && sendableStatus !== null && !sending) uploadQueue.retryAllFailed(agent.id, sendableStatus);
-    },
+    addFiles: (files) => { if (agent !== null && sendableStatus !== null) uploadQueue.enqueueFiles(files, agent.id, sendableStatus); },
+    retryImage: (localId) => { if (agent !== null && sendableStatus !== null && !sending) uploadQueue.retryImage(localId, agent.id, sendableStatus); },
+    retryFailedImages: () => { if (agent !== null && sendableStatus !== null && !sending) uploadQueue.retryAllFailed(agent.id, sendableStatus); },
     send: () => {
       if (!canSubmit || agent === null || sendableStatus === null) return;
       const sentQuotes = [...quotes];

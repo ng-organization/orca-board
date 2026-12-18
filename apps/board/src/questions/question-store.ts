@@ -8,7 +8,6 @@ import type { BoardApiErrorCode } from "../shared/api/api-client.ts";
 import { ObservableState } from "../shared/store/observable-store.ts";
 
 export type QuestionFeedbackNotice =
-  | { readonly kind: "answered"; readonly questionId: QuestionId; readonly agentId: AgentId | null }
   | { readonly kind: "already_answered"; readonly questionId: QuestionId; readonly agentId: AgentId | null }
   | { readonly kind: "withdrawn"; readonly questionId: QuestionId; readonly agentId: AgentId | null }
   | {
@@ -18,11 +17,19 @@ export type QuestionFeedbackNotice =
       readonly errorCode: BoardApiErrorCode;
     };
 
+export interface ApprovalDecisionRecord {
+  readonly id: QuestionId;
+  readonly kind: "approved" | "denied";
+  readonly summary: string;
+}
+
 export interface QuestionStoreSnapshot {
   readonly questions: readonly PendingQuestion[];
   readonly errorCode: BoardApiErrorCode | null;
   readonly submittingIds: ReadonlySet<QuestionId>;
   readonly feedbackByAgent: Readonly<Record<string, QuestionFeedbackNotice>>;
+  readonly decisionsByAgent: Readonly<Record<string, readonly ApprovalDecisionRecord[]>>;
+  readonly postDenyByAgent: Readonly<Record<string, boolean>>;
 }
 
 export interface QuestionStore {
@@ -35,29 +42,71 @@ export interface QuestionStore {
   removeQuestion(questionId: QuestionId): void;
   setFeedback(feedback: QuestionFeedbackNotice): void;
   dismissAgentFeedback(agentId: AgentId): void;
+  recordApprovalDecision(agentId: AgentId, record: ApprovalDecisionRecord): void;
+  setPostDenyPrompt(agentId: AgentId, active: boolean): void;
   clearAll(): void;
 }
 
 const EMPTY_SUBMITTING_IDS: ReadonlySet<QuestionId> = new Set();
 const EMPTY_FEEDBACK_BY_AGENT: Readonly<Record<string, QuestionFeedbackNotice>> = {};
+const EMPTY_DECISIONS_BY_AGENT: Readonly<Record<string, readonly ApprovalDecisionRecord[]>> = {};
+const EMPTY_POST_DENY_BY_AGENT: Readonly<Record<string, boolean>> = {};
 
 const EMPTY_SNAPSHOT: QuestionStoreSnapshot = {
   questions: [],
   errorCode: null,
   submittingIds: EMPTY_SUBMITTING_IDS,
   feedbackByAgent: EMPTY_FEEDBACK_BY_AGENT,
+  decisionsByAgent: EMPTY_DECISIONS_BY_AGENT,
+  postDenyByAgent: EMPTY_POST_DENY_BY_AGENT,
 };
 
-function omitFeedbackForAgent(
-  byAgent: Readonly<Record<string, QuestionFeedbackNotice>>,
-  agentId: AgentId,
-): Readonly<Record<string, QuestionFeedbackNotice>> {
-  if (byAgent[agentId] === undefined) return byAgent;
-  const next: Record<string, QuestionFeedbackNotice> = {};
-  for (const [key, value] of Object.entries(byAgent)) {
-    if (key !== agentId) next[key] = value;
+function omitKey<T>(
+  record: Readonly<Record<string, T>>,
+  targetKey: string,
+): Readonly<Record<string, T>> {
+  if (record[targetKey] === undefined) return record;
+  const next: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (key !== targetKey) next[key] = value;
   }
   return next;
+}
+
+export function formatApprovalDecisionSummary(question: PendingQuestion): string {
+  const detail = question.approval;
+  if (detail === undefined) return "";
+  const command = detail.command?.trim() ?? "";
+  if (command.length > 0) return command;
+  const preview = detail.inputPreview?.trim() ?? "";
+  if (preview.length > 0) return preview;
+  return detail.toolName;
+}
+
+export function selectEarliestPendingApproval(
+  questions: readonly PendingQuestion[],
+  agentId: AgentId,
+): PendingQuestion | null {
+  const candidates: Array<{ readonly question: PendingQuestion; readonly index: number }> = [];
+  for (const [index, question] of questions.entries()) {
+    if (question.agentId === agentId && question.kind === "approval" && question.approval !== undefined) {
+      candidates.push({ question, index });
+    }
+  }
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0]?.question ?? null;
+  candidates.sort((left, right) => {
+    const leftMs = Date.parse(left.question.askedAt);
+    const rightMs = Date.parse(right.question.askedAt);
+    if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+      return leftMs - rightMs;
+    }
+    if (left.question.questionNumber !== right.question.questionNumber) {
+      return left.question.questionNumber - right.question.questionNumber;
+    }
+    return left.index - right.index;
+  });
+  return candidates[0]?.question ?? null;
 }
 
 class QuestionStoreImpl
@@ -126,11 +175,34 @@ class QuestionStoreImpl
   }
 
   dismissAgentFeedback(agentId: AgentId): void {
-    const nextByAgent = omitFeedbackForAgent(this.snapshot.feedbackByAgent, agentId);
-    if (nextByAgent === this.snapshot.feedbackByAgent) {
+    const nextByAgent = omitKey(this.snapshot.feedbackByAgent, agentId);
+    if (nextByAgent === this.snapshot.feedbackByAgent) return;
+    this.setSnapshot({ ...this.snapshot, feedbackByAgent: nextByAgent });
+  }
+
+  recordApprovalDecision(agentId: AgentId, record: ApprovalDecisionRecord): void {
+    const existing = this.snapshot.decisionsByAgent[agentId] ?? [];
+    this.setSnapshot({
+      ...this.snapshot,
+      decisionsByAgent: {
+        ...this.snapshot.decisionsByAgent,
+        [agentId]: [...existing, record],
+      },
+    });
+  }
+
+  setPostDenyPrompt(agentId: AgentId, active: boolean): void {
+    if (active) {
+      if (this.snapshot.postDenyByAgent[agentId] === true) return;
+      this.setSnapshot({
+        ...this.snapshot,
+        postDenyByAgent: { ...this.snapshot.postDenyByAgent, [agentId]: true },
+      });
       return;
     }
-    this.setSnapshot({ ...this.snapshot, feedbackByAgent: nextByAgent });
+    const nextPostDeny = omitKey(this.snapshot.postDenyByAgent, agentId);
+    if (nextPostDeny === this.snapshot.postDenyByAgent) return;
+    this.setSnapshot({ ...this.snapshot, postDenyByAgent: nextPostDeny });
   }
 
   clearAll(): void {

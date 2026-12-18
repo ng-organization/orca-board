@@ -15,9 +15,8 @@ import {
 } from "./board-conversation-questions-test-fixture.ts";
 import { registerSeg5Question } from "./board-seg5-test-fixture.ts";
 
-// #430 验收标准 4（只显示自己的）、5（网页答不了的）。
-// 对话里的问题区用 data-testid="conversation-questions"：放在对话页（conversation-view）里，装着这个 AI 的题；
-// 这个 AI 没有题时整块不出现。
+// #430 验收标准 4（只显示自己的）、5（网页答不了的），按 #645 U8 同步：
+// 批准题改在底部批准区（data-testid="approval-dock-<id>"）展示，提问与登录题仍在对话流问题区（conversation-questions）。
 
 const ANSWER_CONTROLS =
   '[data-testid^="question-allow"], [data-testid^="question-deny"], [data-testid^="ask-option-"], [data-testid^="question-submit-ask-"]';
@@ -28,7 +27,13 @@ async function questionCardIds(view: Locator): Promise<readonly string[]> {
   return ids.map((id) => (id ?? "").slice("question-card-".length)).sort();
 }
 
-it("#430 验收标准 4（只显示自己的）：甲的对话只有甲的题、乙的对话只有乙的题；没有题的 AI 对话里没有问题区", async () => {
+async function approvalDockIds(view: Locator): Promise<readonly string[]> {
+  const docks = await view.locator('[data-testid^="approval-dock-"]').all();
+  const ids = await Promise.all(docks.map((dock) => dock.getAttribute("data-testid")));
+  return ids.map((id) => (id ?? "").slice("approval-dock-".length)).sort();
+}
+
+it("#430 验收标准 4（只显示自己的，按 #645 U8 同步）：甲的对话只有甲的底部批准区、乙的对话只有乙的提问卡片；没有题的 AI 对话里两者都不出现", async () => {
   let alphaId = "";
   let betaId = "";
   await withQuestionsBoard("zh-CN", async (server) => {
@@ -44,27 +49,30 @@ it("#430 验收标准 4（只显示自己的）：甲的对话只有甲的题、
     });
   }, async ({ page }) => {
     const alphaView = await openConversation(page, ALPHA);
-    await alphaView.getByTestId("conversation-questions").getByTestId(`question-card-${alphaId}`).waitFor({ state: "visible" });
-    expect(await questionCardIds(alphaView), "甲的对话里只有甲的题（没有乙的、也没有别的 AI 的）").toEqual([alphaId]);
+    await alphaView.getByTestId(`approval-dock-${alphaId}`).waitFor({ state: "visible" });
+    expect(await approvalDockIds(alphaView), "甲的对话里只有甲的底部批准区").toEqual([alphaId]);
+    expect(await questionCardIds(alphaView), "甲的对话流里没有批准卡片或乙的卡片").toEqual([]);
 
     const betaView = await openConversation(page, BETA);
     await betaView.getByTestId("conversation-questions").getByTestId(`question-card-${betaId}`).waitFor({ state: "visible" });
-    expect(await questionCardIds(betaView), "乙的对话里只有乙的题（没有甲的、也没有别的 AI 的）").toEqual([betaId]);
+    expect(await questionCardIds(betaView), "乙的对话里只有乙的提问卡").toEqual([betaId]);
+    expect(await approvalDockIds(betaView), "乙的对话里没有甲的底部批准区").toEqual([]);
 
     const quietView = await openConversation(page, QUIET);
     expect(await quietView.getByTestId("conversation-questions").count(), "没有题的 AI，对话里没有问题区").toBe(0);
+    expect(await approvalDockIds(quietView), "没有题的 AI，对话里没有底部批准区").toEqual([]);
     expect(await questionCardIds(quietView), "没有题的 AI，对话里没有题").toEqual([]);
   });
 });
 
-it("#430 验收标准 5（网页答不了的）：没装钩子的 AI 对话里显示回终端答的提示和终端画面、要登录的显示去电脑登录的提示，都没有允许、拒绝或选项可以点", async () => {
+it("#430 验收标准 5（网页答不了的，按 #645 U8 同步）：手动起的 AI 底部批准区显示回终端答提示与终端画面、要登录的显示去电脑登录提示，都没有允许、拒绝或选项可以点", async () => {
   await withQuestionsBoard("zh-CN", () => Promise.resolve(), async ({ page }) => {
     const manualView = await openConversation(page, MANUAL);
-    const manualCard = manualView.getByTestId("conversation-questions").getByTestId(`question-card-${MANUAL_QUESTION_ID}`);
-    await manualCard.waitFor({ state: "visible" });
-    expect(await manualCard.getByText("这个 AI 未挂载单次钩子，请回到对应终端直接批准或回答。").isVisible(), "显示回终端答的提示").toBe(true);
-    expect(await manualCard.getByText(MANUAL_SCREEN_MARK).isVisible(), "显示终端画面").toBe(true);
-    expect(await manualCard.locator(ANSWER_CONTROLS).count(), "没有允许、拒绝或选项可以点").toBe(0);
+    const manualDock = manualView.getByTestId(`approval-dock-${MANUAL_QUESTION_ID}`);
+    await manualDock.waitFor({ state: "visible" });
+    expect(await manualDock.getByText("这个 AI 不是用 orca run 起的，请回终端答").isVisible(), "显示回终端答的提示").toBe(true);
+    expect(await manualDock.getByText(MANUAL_SCREEN_MARK).isVisible(), "显示终端画面").toBe(true);
+    expect(await manualDock.locator(ANSWER_CONTROLS).count(), "没有允许、拒绝或选项可以点").toBe(0);
 
     const loginView = await openConversation(page, LOGIN);
     const loginCard = loginView.getByTestId("conversation-questions").getByTestId(`question-card-${LOGIN_QUESTION_ID}`);

@@ -6,8 +6,6 @@ import {
   BETA,
   LOGIN,
   LOGIN_QUESTION_ID,
-  MANUAL,
-  MANUAL_QUESTION_ID,
   issueHookToken,
   openConversation,
   withQuestionsBoard,
@@ -16,9 +14,8 @@ import {
 } from "./board-conversation-questions-test-fixture.ts";
 import { registerSeg5Question } from "./board-seg5-test-fixture.ts";
 
-// #432 验收标准 4（卡头）：原来在集中答页上测的卡头（#402 验收标准 2），搬到各 AI 自己的对话页上测，断言照原来的。
-// 四种卡各在提问的 AI 的对话里：甲的批准题、乙的选择题、agy-manual 的回终端答、claude-login 的去电脑登录。
-// 卡头 = 卡里装着等待时长、又不含卡身（命令、选项、终端画面、登录提示）的最大那个框。
+// #432 验收标准 4（卡头），按 #645 U8 同步：批准已迁入底部无卡头批准区，对话流问题卡片保留提问（ask_user）与去登录（login）。
+// 卡头 = 卡里装着等待时长、又不含卡身（选项、登录提示）的最大那个框。
 // 「同一行」按「卡头里每样东西都落在同一条横带上」判：最低的上沿仍高于最高的下沿。
 const EDGE_TOLERANCE_PX = 0.5;
 /** Every waiting time the board prints (dictionary `board.duration_*`). */
@@ -36,34 +33,33 @@ function describeItems(head: CardHead): string {
   return head.items.map((item) => `${item.what}@${item.top.toFixed(1)}–${item.bottom.toFixed(1)}`).join("，");
 }
 
-function cardsOf(approvalId: string, askId: string): readonly CardInConversation[] {
+function cardsOf(alphaAskId: string, betaAskId: string): readonly CardInConversation[] {
   const card = (ai: FixtureAi, id: string, bodyTestId: string): CardInConversation => ({
     ai, card: { id, agentName: ai.name, machine: LOCAL_MACHINE_CODE, bodyTestId },
   });
   return [
-    card(ALPHA, approvalId, "question-command-text"),
-    card(BETA, askId, `ask-option-${askId}-0-0`),
-    card(MANUAL, MANUAL_QUESTION_ID, "question-fallback-screen"),
+    card(ALPHA, alphaAskId, `ask-option-${alphaAskId}-0-0`),
+    card(BETA, betaAskId, `ask-option-${betaAskId}-0-0`),
     card(LOGIN, LOGIN_QUESTION_ID, `question-login-notice-${LOGIN_QUESTION_ID}`),
   ];
 }
 
 it.each(["zh-CN", "en"] as const)(
-  "#432 验收标准 4（卡头，原在集中答页上测）：对话页里批准、提问、回终端答、去登录四种卡，卡头元素同一行、有 AI 名和电脑、等待时长靠右不超过卡头右内边距（%s）",
+  "#432 验收标准 4（卡头，按 #645 U8 同步）：对话页里提问与去登录卡片，卡头元素同一行、有 AI 名和电脑、等待时长靠右不超过卡头右内边距（%s）",
   async (locale) => {
-    let approvalId = "";
-    let askId = "";
+    let alphaAskId = "";
+    let betaAskId = "";
     await withQuestionsBoard(locale, async (server) => {
-      approvalId = await registerSeg5Question(server, issueHookToken(server, ALPHA), {
-        source: "hook", kind: "approval",
-        approval: { toolName: "Bash", summary: "Run the style probe", command: "echo CARD_HEAD_432", inputPreview: null, suggestions: [] },
+      alphaAskId = await registerSeg5Question(server, issueHookToken(server, ALPHA), {
+        source: "hook", kind: "ask_user",
+        askUser: { items: [{ question: "Run the style probe?", multiSelect: false, allowFreeText: true, options: [{ label: "Yes" }, { label: "Skip" }] }] },
       });
-      askId = await registerSeg5Question(server, issueHookToken(server, BETA), {
+      betaAskId = await registerSeg5Question(server, issueHookToken(server, BETA), {
         source: "hook", kind: "ask_user",
         askUser: { items: [{ question: "Which rollout plan should we take?", multiSelect: false, allowFreeText: false, options: [{ label: "Ship behind a flag" }, { label: "Wait a week" }] }] },
       });
     }, async ({ page }) => {
-      for (const { ai, card } of cardsOf(approvalId, askId)) {
+      for (const { ai, card } of cardsOf(alphaAskId, betaAskId)) {
         const view = await openConversation(page, ai);
         await view.getByTestId(`question-card-${card.id}`).waitFor({ state: "visible" });
         await page.mouse.move(1279, 799);

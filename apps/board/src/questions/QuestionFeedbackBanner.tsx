@@ -1,15 +1,45 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../agents/state/labels.ts";
+import { mergeClassNames } from "../shared/shell/class-names.ts";
 import type { QuestionFeedbackNotice } from "./question-store.ts";
+
+export const CORAL_ERROR_STRIP_CLASS =
+  "flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-solid border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg";
+
+export const CORAL_ERROR_BUTTON_CLASS =
+  "shrink-0 cursor-pointer appearance-none rounded-md border border-solid border-danger-border bg-bg-surface px-2 py-1 font-sans text-caption leading-tight font-medium whitespace-nowrap text-danger-fg hover:bg-danger-bg";
+
+const NEUTRAL_FEEDBACK_STRIP_CLASS =
+  "flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-solid border-border-subtle bg-bg-subtle px-3 py-2 text-caption leading-body text-text-secondary";
+
+const NEUTRAL_FEEDBACK_BUTTON_CLASS =
+  "shrink-0 cursor-pointer appearance-none rounded-md border border-solid border-border-subtle bg-bg-raised px-2 py-1 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover";
+
+export function CoralErrorGlyph(): ReactElement {
+  return (
+    <svg
+      className="size-4 shrink-0 text-danger-fg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
 
 function formatFeedbackText(
   locale: Locale,
   feedback: QuestionFeedbackNotice,
 ): LocalizedText {
   switch (feedback.kind) {
-    case "answered":
-      return t(locale, "questions.feedback_answered");
     case "already_answered":
       return t(locale, "questions.feedback_already_answered");
     case "withdrawn":
@@ -17,14 +47,6 @@ function formatFeedbackText(
     case "error":
       return formatBoardApiError(locale, feedback.errorCode);
   }
-}
-
-function getFeedbackTone(
-  feedback: QuestionFeedbackNotice,
-): "info" | "warning" | "error" {
-  if (feedback.kind === "answered") return "info";
-  if (feedback.kind === "error") return "error";
-  return "warning";
 }
 
 export interface QuestionFeedbackBannerProps {
@@ -37,24 +59,28 @@ export function QuestionFeedbackBanner(
   props: QuestionFeedbackBannerProps,
 ): ReactElement {
   const { locale, feedback } = props;
-  const feedbackIsError = feedback.kind === "error";
+  const isError = feedback.kind === "error";
 
   return (
     <div
-      className={
-        feedbackIsError
-          ? "question-inline-error"
-          : `detail-notice detail-notice--${getFeedbackTone(feedback)}`
-      }
+      className={isError ? CORAL_ERROR_STRIP_CLASS : NEUTRAL_FEEDBACK_STRIP_CLASS}
       data-testid="questions-feedback-banner"
-      role={feedbackIsError ? "alert" : "status"}
+      role={isError ? "alert" : "status"}
     >
-      <span className={feedbackIsError ? "question-inline-error-text" : ""}>
-        {formatFeedbackText(locale, feedback)}
-      </span>
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {isError ? <CoralErrorGlyph /> : null}
+        <span
+          className={mergeClassNames(
+            "min-w-0 wrap-anywhere",
+            isError ? "text-danger-fg" : "text-text-secondary",
+          )}
+        >
+          {formatFeedbackText(locale, feedback)}
+        </span>
+      </div>
       <button
         type="button"
-        className="secondary-button"
+        className={isError ? CORAL_ERROR_BUTTON_CLASS : NEUTRAL_FEEDBACK_BUTTON_CLASS}
         data-testid="questions-feedback-dismiss"
         onClick={() => { props.onDismiss(); }}
       >

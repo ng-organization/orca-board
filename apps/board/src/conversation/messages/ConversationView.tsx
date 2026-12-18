@@ -7,13 +7,18 @@ import {
   type TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useCallback, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import {
   formatAgentDisplayName,
   formatBoardApiError,
   formatFallbackReasonLabel,
 } from "../../agents/state/labels.ts";
+import { ApprovalDockPanel } from "../../questions/ApprovalDockPanel.tsx";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
+import {
+  selectEarliestPendingApproval,
+  type ApprovalDecisionRecord,
+} from "../../questions/question-store.ts";
 import type { QuestionsController } from "../../questions/use-questions.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
@@ -72,6 +77,8 @@ function PreviousSessionHistoryBanner(props: {
   );
 }
 
+const EMPTY_DECISION_RECORDS: readonly ApprovalDecisionRecord[] = [];
+
 function ConversationStatusBanners(props: {
   readonly locale: Locale;
   readonly agentExited: boolean;
@@ -127,11 +134,15 @@ function ConversationStageBody(props: {
       />
     );
   }
+  const viewingPrevious = conv.viewingSessionId !== null;
+  const decisionRecords = viewingPrevious
+    ? EMPTY_DECISION_RECORDS
+    : (viewProps.questionsController.snapshot.decisionsByAgent[agentId] ?? EMPTY_DECISION_RECORDS);
   return (
     <ConversationMessageList
       key={conv.viewingSessionId ?? "current"} locale={locale} apiBundle={apiBundle}
-      agentId={agentId} agent={agent} viewingPreviousSession={conv.viewingSessionId !== null}
-      referenceNowMs={viewProps.referenceNowMs} snapshot={conv.snapshot}
+      agentId={agentId} agent={agent} viewingPreviousSession={viewingPrevious}
+      referenceNowMs={viewProps.referenceNowMs} snapshot={conv.snapshot} decisionRecords={decisionRecords}
       forceScrollBottomNonce={props.scrollNonce} onLoadOlder={conv.loadOlder}
       onOpenSession={props.selectSession} onOpenTerminalFallback={props.onOpenTerminal}
       onQuote={props.onQuote} onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
@@ -213,6 +224,7 @@ function ConversationPanels(props: {
 function ConversationComposerDock(props: {
   readonly viewProps: ConversationViewProps;
   readonly conv: ReturnType<typeof useConversation>;
+  readonly isTerminalScreen: boolean;
   readonly sessionSwitchBus: EventTarget;
   readonly quotes: ReturnType<typeof useAgentQuoteHandlers>;
   readonly onBackToCurrent: () => void;
@@ -221,14 +233,33 @@ function ConversationComposerDock(props: {
 }): ReactElement {
   const { viewProps, conv, quotes } = props;
   const viewingPrevious = conv.viewingSessionId !== null;
+  const { snapshot, submitAnswer, clearPostDenyPrompt } = viewProps.questionsController;
+  const activeApproval =
+    !viewingPrevious && !props.isTerminalScreen ? selectEarliestPendingApproval(snapshot.questions, viewProps.agentId) : null;
+
+  if (activeApproval !== null && activeApproval.approval !== undefined) {
+    return (
+      <ApprovalDockPanel
+        locale={viewProps.locale} question={activeApproval} detail={activeApproval.approval}
+        isSubmitting={snapshot.submittingIds.has(activeApproval.id)} quotes={quotes.quotes}
+        onRemoveQuote={quotes.onRemoveQuote} onSubmitAnswer={submitAnswer} onOpenTerminal={props.onOpenTerminal}
+      />
+    );
+  }
+
   return (
     <MessageComposer
       locale={viewProps.locale} apiBundle={viewProps.apiBundle} ownerSendClient={viewProps.ownerSendClient}
       agent={viewProps.agent} viewingPreviousSession={viewingPrevious} isDisconnected={viewProps.isDisconnected === true}
+      postDenyPrompt={snapshot.postDenyByAgent[viewProps.agentId] === true}
       sessionSwitchBus={props.sessionSwitchBus} quotes={quotes.quotes}
       onRemoveQuote={quotes.onRemoveQuote} onQuotesSent={quotes.onQuotesSent}
       onBackToCurrentSession={props.onBackToCurrent} onOpenTerminalFallback={props.onOpenTerminal}
-      onMessageSent={(output, sentText) => { conv.recordSentMessage(output, sentText); props.onBumpScroll(); }}
+      onMessageSent={(output, sentText) => {
+        clearPostDenyPrompt(viewProps.agentId);
+        conv.recordSentMessage(output, sentText);
+        props.onBumpScroll();
+      }}
       onUnauthorized={viewProps.onUnauthorized} onVersionMismatch={viewProps.onVersionMismatch}
     />
   );
@@ -254,6 +285,13 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const viewedSession = conv.viewingSessionId !== null
     ? (conv.sessions.find((s) => s.sessionId === conv.viewingSessionId) ?? null)
     : null;
+  const { clearPostDenyPrompt } = props.questionsController;
+  const decisionCount = props.questionsController.snapshot.decisionsByAgent[agentId]?.length ?? 0;
+
+  useEffect(() => {
+    return () => { clearPostDenyPrompt(agentId); };
+  }, [agentId, clearPostDenyPrompt]);
+
   const openTerminal = (): void => { conv.closeSessions(); setManualTerminalMode(true); };
   const closeSessionsToChat = (): void => {
     if (conv.viewingSessionId !== null) selectSession(null);
@@ -281,11 +319,11 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
         viewProps={props} conv={conv} selectSession={selectSession}
         showManualTerminal={showManualTerminal} showSessionsList={showSessionsList}
         fallbackTerminalId={fallbackTerminalId} viewedSession={viewedSession}
-        scrollNonce={scrollNonce} onOpenTerminal={openTerminal} onQuote={quotes.onQuote}
+        scrollNonce={scrollNonce + decisionCount} onOpenTerminal={openTerminal} onQuote={quotes.onQuote}
       />
       <div hidden={hideBottomDock} className={hideBottomDock ? "hidden" : "contents"}>
         <ConversationComposerDock
-          viewProps={props} conv={conv} sessionSwitchBus={sessionSwitchBus} quotes={quotes}
+          viewProps={props} conv={conv} isTerminalScreen={isShowingTerminal} sessionSwitchBus={sessionSwitchBus} quotes={quotes}
           onBackToCurrent={() => { selectSession(null); }} onOpenTerminal={openTerminal}
           onBumpScroll={() => { setScrollNonce((n) => n + 1); }}
         />

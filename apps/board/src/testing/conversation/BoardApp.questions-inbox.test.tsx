@@ -66,7 +66,7 @@ afterEach(() => {
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
-it("renders inline conversation questions, prevents approve-all, renders XSS payloads as text, and answers batch ask_user", async () => {
+it("renders bottom approval dock replacing composer, prevents approve-all, renders XSS payloads as text, and answers batch ask_user", async () => {
   const user = userEvent.setup();
   const state: FakeSeg5ServerState = {
     questions: makeDefaultSeg5Questions(),
@@ -76,16 +76,19 @@ it("renders inline conversation questions, prevents approve-all, renders XSS pay
   const { storage } = setupSeg5Board(state);
 
   await openSidebarAgent(user, "repo:1111111111111111", "m1:t1");
-  const approvalCard = await screen.findByTestId("question-card-q:approval111111");
+  const approvalDock = await screen.findByTestId("approval-dock-q:approval111111");
 
+  expect(screen.queryByTestId("question-card-q:approval111111")).toBeNull();
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+  expect(screen.queryByTestId("composer-lock-banner")).toBeNull();
   expect(screen.queryByText(/全部批准|Approve all/iu)).toBeNull();
 
-  const commandEl = within(approvalCard).getByTestId("question-command-text");
+  const commandEl = within(approvalDock).getByTestId("question-command-text");
   expect(commandEl.textContent).toBe(XSS_COMMAND_PAYLOAD);
   expect(commandEl.querySelector("script")).toBeNull();
   expect(commandEl.querySelector("img")).toBeNull();
 
-  expect(screen.getByTestId("question-worker-note-q:approval111111").textContent).toContain("本次会话");
+  expect(screen.getByTestId("question-allow-suggestion-q:approval111111-0").textContent).toContain("仅本次会话");
   expect(screen.queryByTestId("question-login-notice-q:login_machine_m2")).toBeNull();
 
   const askSubmit = screen.getByTestId("question-submit-ask-q:askuser222222");
@@ -117,9 +120,10 @@ it("renders inline conversation questions, prevents approve-all, renders XSS pay
   expect(storage.getItem("orca-board.questions")).toBeNull();
 
   await openSidebarAgent(user, "repo:2222222222222222", "m1:t2");
-  expect((await screen.findByTestId("question-observed-notice-q:obs_m1_t2")).textContent).toContain("回到对应终端");
+  expect((await screen.findByTestId("question-observed-notice-q:obs_m1_t2")).textContent).toContain("不是用 orca run 起的，请回终端答");
   expect(screen.getByTestId("question-fallback-screen").textContent).toBe("Prompt: Allow?");
   expect(screen.queryByTestId("question-allow-once-q:obs_m1_t2")).toBeNull();
+  expect(screen.getByTestId("approval-view-terminal-button").textContent).toContain("看终端画面");
   expect(screen.queryByTestId("question-login-notice-q:login_machine_m2")).toBeNull();
 
   await openSidebarAgent(user, "local:m2:3333333333333333", "m2:t3");
@@ -131,7 +135,8 @@ it("renders inline conversation questions, prevents approve-all, renders XSS pay
   expect(screen.getByTestId("question-login-notice-q:login_machine_m2").textContent).toContain("gpu-box");
 
   await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2"));
-  expect(screen.getByText("Answer in terminal")).toBeTruthy();
+  expect(screen.getByText(/not started with orca run/iu)).toBeTruthy();
+  expect(screen.getByTestId("approval-view-terminal-button").textContent).toContain("Terminal screen");
 });
 
 it("blocks duplicate clicks on the same question while submission is in flight", async () => {
@@ -157,7 +162,7 @@ it("blocks duplicate clicks on the same question while submission is in flight",
 
   answerGate.resolve(undefined);
   await waitFor(() => {
-    expect(screen.queryByTestId("question-card-q:approval111111")).toBeNull();
+    expect(screen.queryByTestId("approval-dock-q:approval111111")).toBeNull();
     expect(screen.queryByTestId("conversation-questions")).toBeNull();
   });
   expect(state.answerCalls).toHaveLength(1);
@@ -199,10 +204,10 @@ it("handles withdrawn 409/404 and 403 board-device errors gracefully and refresh
   await waitFor(() => {
     expect(screen.getByTestId("questions-feedback-banner").textContent).toContain("已被撤回");
   });
-  expect(screen.queryByTestId("question-card-q:approval111111")).toBeNull();
+  expect(screen.queryByTestId("approval-dock-q:approval111111")).toBeNull();
 });
 
-it("resyncs pending questions list on incremental SSE reconnect without snapshot and locks composer in conversation", async () => {
+it("resyncs pending questions list on incremental SSE reconnect without snapshot and replaces approval dock with ask_user card", async () => {
   const user = userEvent.setup();
   const initialQuestions = makeDefaultSeg5Questions();
   const state: FakeSeg5ServerState = {
@@ -213,9 +218,9 @@ it("resyncs pending questions list on incremental SSE reconnect without snapshot
   const { reconnectStream } = setupSeg5Board(state);
 
   await openSidebarAgent(user, "repo:1111111111111111", "m1:t1");
-  await screen.findByTestId("composer-lock-banner");
+  await screen.findByTestId("approval-dock-q:approval111111");
+  expect(screen.queryByTestId("composer-lock-banner")).toBeNull();
   expect(screen.queryByTestId("composer-go-questions-button")).toBeNull();
-  await screen.findByTestId("question-card-q:approval111111");
 
   state.questions = initialQuestions.slice(1, 2);
   reconnectStream.streams[0]?.close();
@@ -229,17 +234,23 @@ it("resyncs pending questions list on incremental SSE reconnect without snapshot
   });
 
   await waitFor(() => {
-    expect(screen.queryByTestId("question-card-q:approval111111")).toBeNull();
+    expect(screen.queryByTestId("approval-dock-q:approval111111")).toBeNull();
     expect(screen.getByTestId("question-card-q:askuser222222")).toBeTruthy();
+    expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
   });
 });
 
-it("submits approval with suggestion or denial reason while keeping question content out of storage", async () => {
+it("submits queued approvals one by one with suggestion or denial, restores composer with post-deny placeholder, and keeps question content out of storage", async () => {
   const user = userEvent.setup();
   const base = makeDefaultSeg5Questions().slice(0, 1);
   const first = base[0];
   if (first === undefined) throw new Error("missing fixture");
-  const second = { ...first, id: "q:approval999999" as const, questionNumber: 9 };
+  const second = {
+    ...first,
+    id: "q:approval999999" as const,
+    questionNumber: 9,
+    askedAt: "2026-12-07T10:02:00.000Z",
+  };
   const state: FakeSeg5ServerState = {
     questions: [first, second],
     listCalls: 0,
@@ -248,6 +259,7 @@ it("submits approval with suggestion or denial reason while keeping question con
   const { storage } = setupSeg5Board(state);
 
   await openSidebarAgent(user, "repo:1111111111111111", "m1:t1");
+  expect(screen.queryByTestId("approval-dock-q:approval999999")).toBeNull();
 
   await user.click(await screen.findByTestId("question-allow-suggestion-q:approval111111-0"));
   await waitFor(() => {
@@ -260,7 +272,7 @@ it("submits approval with suggestion or denial reason while keeping question con
     },
   });
 
-  await user.type(screen.getByTestId("question-deny-reason-q:approval999999"), "Use safe dir");
+  await screen.findByTestId("approval-dock-q:approval999999");
   await user.click(screen.getByTestId("question-deny-q:approval999999"));
   await waitFor(() => {
     expect(state.answerCalls).toHaveLength(2);
@@ -268,9 +280,15 @@ it("submits approval with suggestion or denial reason while keeping question con
   expect(state.answerCalls[1]).toEqual({
     questionId: "q:approval999999",
     body: {
-      answer: { kind: "approval", decision: "deny", message: "Use safe dir" },
+      answer: { kind: "approval", decision: "deny" },
     },
   });
+
+  const textarea = await screen.findByTestId("composer-textarea");
+  expect(textarea.hasAttribute("disabled")).toBe(false);
+  expect(textarea.getAttribute("placeholder")).toBe("告诉它该怎么做…");
+  expect(screen.getByTestId("approval-decision-q:approval111111").textContent).toContain("已批准：");
+  expect(screen.getByTestId("approval-decision-q:approval999999").textContent).toContain("已拒绝：");
   expect(storage.getItem("orca-board.owner-token")).toBe("tok-board-device");
   expect(window.location.hash).toBe("");
   expect(window.location.search).toBe("");
