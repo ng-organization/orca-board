@@ -33,6 +33,7 @@ it("#641 验收 1（合并类名）：自定义圆角、行高、阴影冲突时
 
   expect(mergeClassNames("leading-body", "leading-tight"), "行高分开传参后面的赢").toBe("leading-tight");
   expect(mergeClassNames("leading-body leading-tight"), "行高单串传参后面的赢").toBe("leading-tight");
+  expect(mergeClassNames("leading-body", "leading-prose")).toBe("leading-prose");
 
   expect(mergeClassNames("shadow-card", "shadow-float"), "阴影分开传参后面的赢").toBe("shadow-float");
   expect(mergeClassNames("shadow-card shadow-float"), "阴影单串传参后面的赢").toBe("shadow-float");
