@@ -75,6 +75,13 @@ function mockScrollerRect(rect: DOMRect): HTMLElement {
   return scroller;
 }
 
+function mockButtonRect(rect: DOMRect): HTMLButtonElement {
+  const button = screen.getByTestId("reply-quote-button");
+  if (!(button instanceof HTMLButtonElement)) throw new Error("expected button");
+  Object.defineProperty(button, "getBoundingClientRect", { configurable: true, value: () => rect });
+  return button;
+}
+
 const originalMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
 
 afterEach(() => {
@@ -121,7 +128,7 @@ it("#736 keeps the bar mounted when WebKit collapses selection on touchstart/poi
 
   render(<DockedQuoteHarness locale="en" onQuote={onQuote} />);
   selectAndFlush("code-block", 0);
-  const button = screen.getByTestId("reply-quote-button");
+  const button = mockButtonRect(new DOMRect(12, 600, 366, 44));
   expect(button.textContent).toContain("Quote selected text");
   expect(button.textContent).toContain("const value = 42;");
   expect(button.innerHTML).toContain("font-mono");
@@ -130,7 +137,9 @@ it("#736 keeps the bar mounted when WebKit collapses selection on touchstart/poi
     fireEvent.touchStart(button);
     fireEvent.pointerDown(button);
     collapseSelection();
-    vi.advanceTimersByTime(300);
+    fireEvent.touchEnd(button, { changedTouches: [{ clientX: 120, clientY: 620 }] });
+    fireEvent.pointerUp(button, { clientX: 120, clientY: 620 });
+    vi.advanceTimersByTime(50);
   });
   expect(screen.queryByTestId("reply-quote-button")).not.toBeNull();
   act(() => { fireEvent.click(button); });
@@ -206,7 +215,7 @@ it("#736 does not dismiss the docked bar when a 150ms debounce fires during a pr
   const onQuote = vi.fn<(quote: ComposerQuote) => void>();
   render(<DockedQuoteHarness locale="zh-CN" onQuote={onQuote} />);
   selectAndFlush("top-para", 0, 18);
-  const button = screen.getByTestId("reply-quote-button");
+  const button = mockButtonRect(new DOMRect(12, 600, 366, 44));
 
   const emptyText = document.createTextNode("   ");
   screen.getByTestId("top-para").appendChild(emptyText);
@@ -219,6 +228,9 @@ it("#736 does not dismiss the docked bar when a 150ms debounce fires during a pr
     fireEvent.touchStart(button);
     fireEvent.pointerDown(button);
     vi.advanceTimersByTime(200);
+    fireEvent.touchEnd(button, { changedTouches: [{ clientX: 120, clientY: 620 }] });
+    fireEvent.pointerUp(button, { clientX: 120, clientY: 620 });
+    vi.advanceTimersByTime(50);
   });
 
   expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
@@ -228,24 +240,44 @@ it("#736 does not dismiss the docked bar when a 150ms debounce fires during a pr
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
 });
 
-it("#736 releases the press lock and hides the bar on pointerup, touchend, and touchcancel without click", () => {
+it("#736 immediately releases the lock and hides the bar when sliding outside the button or on touchcancel", () => {
   vi.useFakeTimers();
   mockCoarsePointer(true);
   render(<DockedQuoteHarness locale="zh-CN" />);
 
   selectAndFlush("top-para", 0, 18);
-  let button = screen.getByTestId("reply-quote-button");
-  act(() => { fireEvent.touchStart(button); fireEvent.pointerDown(button); collapseSelection(); fireEvent.pointerUp(button); vi.advanceTimersByTime(10); });
+  let button = mockButtonRect(new DOMRect(12, 600, 366, 44));
+  act(() => { fireEvent.touchStart(button); fireEvent.pointerDown(button); collapseSelection(); fireEvent.pointerUp(button, { clientX: 120, clientY: 500 }); });
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
 
   selectAndFlush("top-para", 0, 18);
-  button = screen.getByTestId("reply-quote-button");
-  act(() => { fireEvent.touchStart(button); collapseSelection(); fireEvent.touchEnd(button); vi.advanceTimersByTime(10); });
+  button = mockButtonRect(new DOMRect(12, 600, 366, 44));
+  act(() => { fireEvent.touchStart(button); collapseSelection(); fireEvent.touchEnd(button, { changedTouches: [{ clientX: 390, clientY: 620 }] }); });
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
 
   selectAndFlush("top-para", 0, 18);
-  button = screen.getByTestId("reply-quote-button");
+  button = mockButtonRect(new DOMRect(12, 600, 366, 44));
   act(() => { fireEvent.touchStart(button); collapseSelection(); fireEvent.touchCancel(document); });
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
+});
+
+it("#736 holds the lock while waiting for click on inside release and auto-releases after the 400ms fallback", () => {
+  vi.useFakeTimers();
+  mockCoarsePointer(true);
+  render(<DockedQuoteHarness locale="zh-CN" />);
+
+  selectAndFlush("top-para", 0, 18);
+  let button = mockButtonRect(new DOMRect(12, 600, 366, 44));
+  act(() => { fireEvent.touchStart(button); fireEvent.pointerDown(button); collapseSelection(); fireEvent.pointerUp(button, { clientX: 120, clientY: 620 }); vi.advanceTimersByTime(350); });
+  expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
+  act(() => { vi.advanceTimersByTime(60); });
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
+
+  selectAndFlush("top-para", 0, 18);
+  button = mockButtonRect(new DOMRect(12, 600, 366, 44));
+  act(() => { fireEvent.touchStart(button); collapseSelection(); fireEvent.touchEnd(button, { changedTouches: [{ clientX: 120, clientY: 620 }] }); vi.advanceTimersByTime(350); });
+  expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
+  act(() => { vi.advanceTimersByTime(60); });
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
 });
 
@@ -255,10 +287,18 @@ it("#736 keeps the docked bar open when clicking bar padding and hides it on Esc
   render(<DockedQuoteHarness locale="zh-CN" />);
   selectAndFlush("top-para", 0, 18);
 
-  const bar = screen.getByTestId("reply-quote-bar");
-  act(() => { fireEvent.pointerDown(bar); fireEvent.mouseDown(bar); fireEvent.pointerUp(bar); fireEvent.mouseUp(bar); vi.advanceTimersByTime(10); });
+  let bar = screen.getByTestId("reply-quote-bar");
+  act(() => { fireEvent.pointerDown(bar); fireEvent.mouseDown(bar); fireEvent.pointerUp(bar); fireEvent.mouseUp(bar); vi.advanceTimersByTime(500); });
   expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
 
+  act(() => { fireEvent.pointerDown(bar); fireEvent.mouseDown(bar); collapseSelection(); vi.advanceTimersByTime(200); });
+  expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
+  act(() => { fireEvent.pointerUp(bar); fireEvent.mouseUp(bar); vi.advanceTimersByTime(450); });
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
+
+  selectAndFlush("top-para", 0, 18);
+  bar = screen.getByTestId("reply-quote-bar");
+  expect(bar).not.toBeNull();
   act(() => { fireEvent.keyDown(document, { key: "Escape" }); });
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
 });

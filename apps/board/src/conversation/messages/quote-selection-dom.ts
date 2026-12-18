@@ -171,13 +171,33 @@ export function subscribeCoarsePointer(onStoreChange: () => void): () => void {
   return () => undefined;
 }
 
-export function isTargetInsideQuoteControl(
-  target: EventTarget | null,
-  button: HTMLButtonElement | null,
-  bar: HTMLDivElement | null,
-): boolean {
+export function isTargetInsideQuoteControl(target: EventTarget | null, button: HTMLButtonElement | null, bar: HTMLDivElement | null): boolean {
   if (!(target instanceof Node)) return false;
   return (button !== null && button.contains(target)) || (bar !== null && bar.contains(target));
+}
+
+function readFiniteCoord(source: object, key: string): number | null {
+  const value: unknown = Reflect.get(source, key);
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function readReleasePoint(event: Event): { readonly x: number; readonly y: number } | null {
+  const touches: unknown = Reflect.get(event, "changedTouches");
+  const source: unknown = typeof touches === "object" && touches !== null ? Reflect.get(touches, "0") : event;
+  if (typeof source !== "object" || source === null) return null;
+  const x = readFiniteCoord(source, "clientX");
+  const y = readFiniteCoord(source, "clientY");
+  return x !== null && y !== null ? { x, y } : null;
+}
+
+export function isReleaseOutsideButton(event: Event, button: HTMLButtonElement | null, bar: HTMLDivElement | null): boolean {
+  if (event.type === "pointercancel" || event.type === "touchcancel") return true;
+  const rect = button?.getBoundingClientRect() ?? null;
+  const point = readReleasePoint(event);
+  if (rect !== null && rect.width > 0 && rect.height > 0 && point !== null) {
+    return point.x < rect.left || point.x > rect.right || point.y < rect.top || point.y > rect.bottom;
+  }
+  return !isTargetInsideQuoteControl(event.target, button, bar);
 }
 
 function computeDockedScrollDelta(params: {
@@ -248,39 +268,30 @@ export function createSyncScheduler(
   return { clear, schedule };
 }
 
-export function attachSelectionListeners(
-  scroller: HTMLDivElement | null,
-  handlers: SelectionHandlers,
-): () => void {
+export function attachSelectionListeners(scroller: HTMLDivElement | null, handlers: SelectionHandlers): () => void {
   const vv = getVisualViewport();
-  document.addEventListener("selectionchange", handlers.onSelectionChange);
-  document.addEventListener("mouseup", handlers.onMouseUp);
-  document.addEventListener("pointerdown", handlers.onOutsideDown);
-  document.addEventListener("mousedown", handlers.onOutsideDown);
-  document.addEventListener("pointerup", handlers.onRelease);
-  document.addEventListener("touchend", handlers.onRelease);
-  document.addEventListener("pointercancel", handlers.onRelease);
-  document.addEventListener("touchcancel", handlers.onRelease);
-  document.addEventListener("keydown", handlers.onKeyDown);
-  window.addEventListener("scroll", handlers.onReposition, { passive: true });
-  window.addEventListener("resize", handlers.onReposition, { passive: true });
-  scroller?.addEventListener("scroll", handlers.onReposition, { passive: true });
-  vv?.addEventListener("resize", handlers.onReposition);
-  vv?.addEventListener("scroll", handlers.onReposition);
-  return () => {
-    document.removeEventListener("selectionchange", handlers.onSelectionChange);
-    document.removeEventListener("mouseup", handlers.onMouseUp);
-    document.removeEventListener("pointerdown", handlers.onOutsideDown);
-    document.removeEventListener("mousedown", handlers.onOutsideDown);
-    document.removeEventListener("pointerup", handlers.onRelease);
-    document.removeEventListener("touchend", handlers.onRelease);
-    document.removeEventListener("pointercancel", handlers.onRelease);
-    document.removeEventListener("touchcancel", handlers.onRelease);
-    document.removeEventListener("keydown", handlers.onKeyDown);
-    window.removeEventListener("scroll", handlers.onReposition);
-    window.removeEventListener("resize", handlers.onReposition);
-    scroller?.removeEventListener("scroll", handlers.onReposition);
-    vv?.removeEventListener("resize", handlers.onReposition);
-    vv?.removeEventListener("scroll", handlers.onReposition);
+  const apply = (on: boolean): void => {
+    const doc = <K extends keyof DocumentEventMap>(type: K, listener: (ev: DocumentEventMap[K]) => void): void => {
+      if (on) document.addEventListener(type, listener);
+      else document.removeEventListener(type, listener);
+    };
+    const method = on ? "addEventListener" : "removeEventListener";
+    const opts = on ? { passive: true } : undefined;
+    doc("selectionchange", handlers.onSelectionChange);
+    doc("mouseup", handlers.onMouseUp);
+    doc("pointerdown", handlers.onOutsideDown);
+    doc("mousedown", handlers.onOutsideDown);
+    doc("pointerup", handlers.onRelease);
+    doc("touchend", handlers.onRelease);
+    doc("pointercancel", handlers.onRelease);
+    doc("touchcancel", handlers.onRelease);
+    doc("keydown", handlers.onKeyDown);
+    window[method]("scroll", handlers.onReposition, opts);
+    window[method]("resize", handlers.onReposition, opts);
+    scroller?.[method]("scroll", handlers.onReposition, opts);
+    vv?.[method]("resize", handlers.onReposition);
+    vv?.[method]("scroll", handlers.onReposition);
   };
+  apply(true);
+  return () => { apply(false); };
 }
