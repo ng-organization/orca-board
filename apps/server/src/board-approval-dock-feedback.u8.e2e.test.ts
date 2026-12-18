@@ -217,7 +217,7 @@ it("#645 U8 验收 4（手动起的 AI answerableOnBoard: false：占输入框�
     expect(await alphaView.getByTestId("terminal-screen-view").count(), "点击前尚未进入终端画面").toBe(0);
     expect(await page.getByTestId("composer-textarea").filter({ visible: true }).count(), "手动 AI 占输入框位置、找不到输入框").toBe(0);
     expect(await alphaView.locator('[data-testid^="question-card-"]').count(), "手动 AI 对话流里无旧批准卡片").toBe(0);
-    expect(await alphaView.getByText(MANUAL_CMD).isVisible(), "命令原文照显示").toBe(true);
+    expect(await alphaView.getByText(MANUAL_CMD, { exact: true }).isVisible(), "命令原文照显示").toBe(true);
     expect(await alphaView.getByText(MANUAL_SUGGESTION_LABEL).isVisible(), "只读建议照显示").toBe(true);
     expect(await alphaView.getByRole("button", { name: "允许这一次", exact: true }).count(), "没有「允许这一次」按钮").toBe(0);
     expect(await alphaView.getByRole("button", { name: "拒绝", exact: true }).count(), "没有「拒绝」按钮").toBe(0);
