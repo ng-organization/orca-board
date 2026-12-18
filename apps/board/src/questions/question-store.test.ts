@@ -82,14 +82,20 @@ it("tracks in-memory questions, per-agent decisions and post-deny state, scopes 
     agentId: "m1:t2",
   });
 
-  store.recordApprovalDecision("m1:t1", { id: q1, kind: "denied", summary: "pnpm test" });
-  store.setPostDenyPrompt("m1:t1", true);
+  store.recordApprovalDecision("m1:t1", {
+    id: q1,
+    kind: "denied",
+    summary: "pnpm test",
+    sessionId: null,
+    afterBlockId: null,
+  });
+  store.setPostDenyPrompt("m1:t1", q1);
   expect(store.getSnapshot().decisionsByAgent["m1:t1"]).toEqual([
-    { id: q1, kind: "denied", summary: "pnpm test" },
+    { id: q1, kind: "denied", summary: "pnpm test", sessionId: null, afterBlockId: null },
   ]);
-  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(true);
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(q1);
 
-  store.setPostDenyPrompt("m1:t1", false);
+  store.setPostDenyPrompt("m1:t1", null);
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
 
   store.dismissAgentFeedback("m1:t1");
@@ -230,4 +236,69 @@ it("bumps questionsSyncTrigger on questions_changed and SSE reconnect to connect
   board.setConnectionState("reconnecting");
   board.setConnectionState("connected");
   expect(board.getSnapshot().questionsSyncTrigger).toBe(4);
+});
+
+it("clears postDenyByAgent when queued or new approvals exist for the same agent and keeps it when other agents receive approvals", () => {
+  const store = createQuestionStore();
+  const q1 = QuestionIdSchema.parse("q:aaa111222333");
+  const q2 = QuestionIdSchema.parse("q:ccc777888999");
+  const qOtherAgent = QuestionIdSchema.parse("q:ddd000111222");
+
+  const makeApproval = (id: string, agentId: string, questionNumber: number) => ({
+    id,
+    questionNumber,
+    source: "hook" as const,
+    answerableOnBoard: true,
+    kind: "approval" as const,
+    agentId,
+    agentName: "claude-a",
+    provider: "claude_code" as const,
+    machineCode: "m1",
+    machineLabel: null,
+    projectId: "repo:1111111111111111",
+    projectName: "alpha",
+    isWorkerRole: false,
+    askedAt: "2026-12-07T10:00:00.000Z",
+    approval: { toolName: "Bash", summary: "Run tests", command: "pnpm test", inputPreview: null, suggestions: [] },
+  });
+
+  // Two queued approvals for m1:t1: denying q1 while q2 remains must not leave postDenyByAgent active.
+  store.replaceFromList(
+    ListQuestionsOutputSchema.parse({
+      serverTime: "2026-12-07T10:10:00.000Z",
+      totalCount: 2,
+      questions: [makeApproval(q1, "m1:t1", 1), makeApproval(q2, "m1:t1", 2)],
+      groups: [],
+    }),
+  );
+  store.removeQuestion(q1);
+  store.setPostDenyPrompt("m1:t1", q1);
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
+
+  // When no other approval is pending, denying q2 activates postDenyByAgent[m1:t1] = q2.
+  store.removeQuestion(q2);
+  store.setPostDenyPrompt("m1:t1", q2);
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(q2);
+
+  // An approval for a different agent does not clear m1:t1's postDenyByAgent.
+  store.replaceFromList(
+    ListQuestionsOutputSchema.parse({
+      serverTime: "2026-12-07T10:10:05.000Z",
+      totalCount: 1,
+      questions: [makeApproval(qOtherAgent, "m1:t2", 3)],
+      groups: [],
+    }),
+  );
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(q2);
+
+  // A new approval arriving for m1:t1 clears postDenyByAgent[m1:t1] immediately.
+  store.replaceFromList(
+    ListQuestionsOutputSchema.parse({
+      serverTime: "2026-12-07T10:10:10.000Z",
+      totalCount: 1,
+      questions: [makeApproval(q1, "m1:t1", 4)],
+      groups: [],
+    }),
+  );
+  expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
 });

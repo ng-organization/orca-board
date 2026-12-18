@@ -242,7 +242,14 @@ function ConversationComposerDock(props: {
       <ApprovalDockPanel
         locale={viewProps.locale} question={activeApproval} detail={activeApproval.approval}
         isSubmitting={snapshot.submittingIds.has(activeApproval.id)} quotes={quotes.quotes}
-        onRemoveQuote={quotes.onRemoveQuote} onSubmitAnswer={submitAnswer} onOpenTerminal={props.onOpenTerminal}
+        onRemoveQuote={quotes.onRemoveQuote}
+        onSubmitAnswer={(questionId, answer) => {
+          submitAnswer(questionId, answer, {
+            sessionId: conv.snapshot.sessionId,
+            afterBlockId: conv.snapshot.blocks.at(-1)?.id ?? null,
+          });
+        }}
+        onOpenTerminal={props.onOpenTerminal}
       />
     );
   }
@@ -251,7 +258,7 @@ function ConversationComposerDock(props: {
     <MessageComposer
       locale={viewProps.locale} apiBundle={viewProps.apiBundle} ownerSendClient={viewProps.ownerSendClient}
       agent={viewProps.agent} viewingPreviousSession={viewingPrevious} isDisconnected={viewProps.isDisconnected === true}
-      postDenyPrompt={snapshot.postDenyByAgent[viewProps.agentId] === true}
+      postDenyPrompt={!viewingPrevious && snapshot.postDenyByAgent[viewProps.agentId] !== undefined}
       sessionSwitchBus={props.sessionSwitchBus} quotes={quotes.quotes}
       onRemoveQuote={quotes.onRemoveQuote} onQuotesSent={quotes.onQuotesSent}
       onBackToCurrentSession={props.onBackToCurrent} onOpenTerminalFallback={props.onOpenTerminal}

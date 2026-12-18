@@ -8,15 +8,18 @@ import {
 import { useCallback, useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import {
   classifyApiError,
-  extractAlreadyResolvedStatus,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
 } from "../shared/api/api-client.ts";
 import {
-  formatApprovalDecisionSummary,
+  type ApprovalDecisionAnchor,
   type QuestionStore,
   type QuestionStoreSnapshot,
 } from "./question-store.ts";
+import {
+  dispatchSubmitAnswer,
+  type QuestionsRuntimeRefs,
+} from "./question-submit.ts";
 
 export interface UseQuestionsControllerParams {
   readonly token: string | null;
@@ -33,19 +36,11 @@ export interface QuestionsController {
   readonly submitAnswer: (
     questionId: QuestionId,
     answer: SubmitQuestionAnswerPayload,
+    approvalAnchor?: ApprovalDecisionAnchor,
   ) => void;
   readonly dismissAgentFeedback: (agentId: AgentId) => void;
   readonly dismissListError: () => void;
   readonly clearPostDenyPrompt: (agentId: AgentId) => void;
-}
-
-interface QuestionsRuntimeRefs {
-  token: string | null;
-  requestSeq: number;
-  inFlight: boolean;
-  queued: boolean;
-  onUnauthorized: () => void;
-  onVersionMismatch: () => void;
 }
 
 type FetchListOutcome =
@@ -117,119 +112,6 @@ async function drainRefreshLoop(
   }
 }
 
-type SubmitAnswerOutcome =
-  | { readonly ok: true }
-  | {
-      readonly ok: false;
-      readonly code: BoardApiErrorCode;
-      readonly resolvedStatus: "answered" | "cancelled" | null;
-    };
-
-async function submitAnswerSafe(
-  apiBundle: BoardApiClientBundle,
-  questionId: QuestionId,
-  answer: SubmitQuestionAnswerPayload,
-): Promise<SubmitAnswerOutcome> {
-  try {
-    await apiBundle.client.questions.answer({ questionId, answer });
-    return { ok: true };
-  } catch (err: unknown) {
-    return {
-      ok: false,
-      code: classifyApiError(err),
-      resolvedStatus: extractAlreadyResolvedStatus(err),
-    };
-  }
-}
-
-function applySubmitFailure(
-  outcome: Exclude<SubmitAnswerOutcome, { readonly ok: true }>,
-  questionId: QuestionId,
-  agentId: AgentId | null,
-  questionStore: QuestionStore,
-  triggerRefresh: () => void,
-  state: QuestionsRuntimeRefs,
-): void {
-  if (outcome.code === "UNAUTHORIZED") {
-    state.onUnauthorized();
-    return;
-  }
-  if (outcome.code === "CONTRACT_VERSION_MISMATCH") {
-    state.onVersionMismatch();
-    return;
-  }
-  if (outcome.code === "QUESTION_ALREADY_RESOLVED") {
-    questionStore.removeQuestion(questionId);
-    questionStore.setFeedback({
-      kind: outcome.resolvedStatus === "answered" ? "already_answered" : "withdrawn",
-      questionId,
-      agentId,
-    });
-    triggerRefresh();
-    return;
-  }
-  if (outcome.code === "QUESTION_NOT_FOUND") {
-    questionStore.removeQuestion(questionId);
-    questionStore.setFeedback({ kind: "withdrawn", questionId, agentId });
-    triggerRefresh();
-    return;
-  }
-  questionStore.setFeedback({
-    kind: "error",
-    questionId,
-    agentId,
-    errorCode: outcome.code,
-  });
-}
-
-function applySubmitSuccess(params: {
-  readonly questionStore: QuestionStore;
-  readonly questionId: QuestionId;
-  readonly agentId: AgentId | null;
-  readonly approvalSummary: string;
-  readonly answer: SubmitQuestionAnswerPayload;
-  readonly triggerRefresh: () => void;
-}): void {
-  const { questionStore, questionId, agentId, approvalSummary, answer, triggerRefresh } = params;
-  questionStore.removeQuestion(questionId);
-  if (agentId !== null) {
-    questionStore.dismissAgentFeedback(agentId);
-    if (answer.kind === "approval") {
-      questionStore.recordApprovalDecision(agentId, {
-        id: questionId,
-        kind: answer.decision === "allow" ? "approved" : "denied",
-        summary: approvalSummary,
-      });
-      questionStore.setPostDenyPrompt(agentId, answer.decision === "deny");
-    }
-  }
-  triggerRefresh();
-}
-
-async function executeSubmitAnswer(params: {
-  readonly apiBundle: BoardApiClientBundle;
-  readonly questionStore: QuestionStore;
-  readonly state: QuestionsRuntimeRefs;
-  readonly questionId: QuestionId;
-  readonly agentId: AgentId | null;
-  readonly approvalSummary: string;
-  readonly answer: SubmitQuestionAnswerPayload;
-  readonly triggerRefresh: () => void;
-}): Promise<void> {
-  const { apiBundle, questionStore, state, questionId, agentId, approvalSummary, answer, triggerRefresh } = params;
-  try {
-    const outcome = await submitAnswerSafe(apiBundle, questionId, answer);
-    if (state.token === null) return;
-    if (outcome.ok) {
-      applySubmitSuccess({ questionStore, questionId, agentId, approvalSummary, answer, triggerRefresh });
-      return;
-    }
-    applySubmitFailure(outcome, questionId, agentId, questionStore, triggerRefresh, state);
-  } finally {
-    questionStore.finishSubmitting(questionId);
-  }
-}
-
 function useQuestionsRefresh(
   apiBundle: BoardApiClientBundle,
   questionStore: QuestionStore,
@@ -258,12 +140,8 @@ export function useQuestionsController(
     () => questionStore.getSnapshot(),
   );
   const stateRef = useRef<QuestionsRuntimeRefs>({
-    token,
-    requestSeq: 0,
-    inFlight: false,
-    queued: false,
-    onUnauthorized: params.onUnauthorized,
-    onVersionMismatch: params.onVersionMismatch,
+    token, requestSeq: 0, inFlight: false, queued: false,
+    onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch,
   });
 
   useEffect(() => {
@@ -285,16 +163,14 @@ export function useQuestionsController(
   }, [token, questionsSyncTrigger, questionStore, refresh]);
 
   const submitAnswer = useCallback(
-    (questionId: QuestionId, answer: SubmitQuestionAnswerPayload): void => {
-      const state = stateRef.current;
-      if (state.token === null || !questionStore.beginSubmitting(questionId)) return;
-      const target = questionStore.getSnapshot().questions.find((q) => q.id === questionId) ?? null;
-      const agentId = target?.agentId ?? null;
-      const approvalSummary = target !== null ? formatApprovalDecisionSummary(target) : "";
-      executeSubmitAnswer({
-        apiBundle, questionStore, state, questionId, agentId, approvalSummary, answer, triggerRefresh: refresh,
-      }).catch((err: unknown) => {
-        questionStore.setFeedback({ kind: "error", questionId, agentId, errorCode: classifyApiError(err) });
+    (
+      questionId: QuestionId,
+      answer: SubmitQuestionAnswerPayload,
+      approvalAnchor: ApprovalDecisionAnchor = { sessionId: null, afterBlockId: null },
+    ): void => {
+      dispatchSubmitAnswer({
+        apiBundle, questionStore, state: stateRef.current,
+        questionId, answer, approvalAnchor, triggerRefresh: refresh,
       });
     },
     [apiBundle, questionStore, refresh],
@@ -306,7 +182,7 @@ export function useQuestionsController(
   );
   const dismissListError = useCallback((): void => { questionStore.setError(null); }, [questionStore]);
   const clearPostDenyPrompt = useCallback(
-    (agentId: AgentId): void => { questionStore.setPostDenyPrompt(agentId, false); },
+    (agentId: AgentId): void => { questionStore.setPostDenyPrompt(agentId, null); },
     [questionStore],
   );
 
