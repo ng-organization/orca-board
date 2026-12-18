@@ -10,6 +10,7 @@ import { SidebarBottomEntries, type BottomNavEntry } from "./agents/shell/Sideba
 import { SidebarHeader } from "./agents/shell/SidebarHeader.tsx";
 import { renderMainStageSubpage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
+import { useSwipeOpenDrawer } from "./agents/sidebar/use-swipe-open-drawer.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
 import { projectDisplayName } from "./agents/tree/ProjectRowHeader.tsx";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
@@ -260,17 +261,20 @@ function resolveCurrentVisibleAgentId(props: BoardMainViewProps): AgentId | null
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
   const closeDrawer = useCallback((): void => { setIsDrawerOpen(false); }, []);
+  const openDrawer = useCallback((): void => { setIsDrawerOpen(true); }, []);
   const sidebarRef = useRef<HTMLElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef, props.isWideViewport);
   const { subpages, navHandlers, listProps, handleOpenIssueAgent } = useMainListModel(props, closeDrawer, markPendingFocus);
   const activeIssue = subpages.selectedIssue;
   const canRenderDrawer = canOpenMobileDrawer(props, activeIssue !== null);
   if (!canRenderDrawer && isDrawerOpen) setIsDrawerOpen(false);
+  useSwipeOpenDrawer({ containerRef: stageRef, enabled: !props.isWideViewport && canRenderDrawer && !isDrawerOpen, onOpenDrawer: openDrawer });
   const currentAgentId = resolveCurrentVisibleAgentId(props);
   const hasOtherWaiting = useMemo(() => hasWaitingAgentOtherThan(props.snapshot.projects, currentAgentId), [currentAgentId, props.snapshot.projects]);
   const drawerController = useMemo<MobileDrawerController>(
-    () => ({ hasOtherWaitingAgent: hasOtherWaiting, isDisconnected: props.isDisconnected, onOpenDrawer: () => { setIsDrawerOpen(true); } }),
-    [hasOtherWaiting, props.isDisconnected],
+    () => ({ hasOtherWaitingAgent: hasOtherWaiting, isDisconnected: props.isDisconnected, onOpenDrawer: openDrawer }),
+    [hasOtherWaiting, openDrawer, props.isDisconnected],
   );
   const nonWorkspace = renderNonWorkspaceView(props, navHandlers);
   if (nonWorkspace !== null) return nonWorkspace;
@@ -287,7 +291,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     <MobileDrawerContext value={canRenderDrawer ? drawerController : null}>
       <div className="board-workspace" data-testid="board-workspace">
         {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
-        <div className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
+        <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
       </div>
       {canRenderDrawer ? (
         <BoardListDrawer

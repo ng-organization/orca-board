@@ -73,10 +73,7 @@ export function BoardListDrawer(props: BoardListDrawerProps): ReactElement {
         isDisconnected={props.isDisconnected}
         className="border-b border-border-subtle"
       />
-      <div
-        data-base-ui-swipe-ignore=""
-        className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-2 py-2"
-      >
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-2 py-2">
         {props.children}
       </div>
       <SidebarBottomEntries

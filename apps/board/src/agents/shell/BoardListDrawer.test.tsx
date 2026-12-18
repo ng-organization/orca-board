@@ -112,6 +112,7 @@ function MobileHeaderAndDrawerHarness(): ReactElement {
 afterEach(() => {
   vi.restoreAllMocks();
   cleanup();
+  document.body.innerHTML = "";
 });
 
 it("does not close ConversationMenu or steal its focus when drawer exit animation finishes unmounting", async () => {
@@ -238,4 +239,40 @@ it("resolves finalFocus decision across unclaimed, open-overlay, external-focus,
 
   externalBtn.focus();
   expect(resolveMobileDrawerFinalFocus(document)).toBe(false);
+});
+
+it("allows Base UI left-swipe dismissal directly from the scrollable drawer list body", async () => {
+  const user = userEvent.setup();
+  render(<MobileHeaderAndDrawerHarness />);
+
+  await user.click(screen.getByTestId("mobile-drawer-trigger"));
+  const drawer = await screen.findByTestId("mobile-drawer-content");
+  expect(drawer.querySelector("[data-base-ui-swipe-ignore]")).toBeNull();
+
+  const listItem = screen.getByTestId("agent-open-m1:t2");
+  Object.defineProperty(drawer, "offsetWidth", { configurable: true, value: 300 });
+  vi.spyOn(document, "elementFromPoint").mockReturnValue(listItem);
+
+  const fireTouch = (type: "touchstart" | "touchmove" | "touchend", x: number, timeMs: number): void => {
+    const pt = new Touch({ identifier: 1, target: listItem, clientX: x, clientY: 320 });
+    const ev = new TouchEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      touches: type === "touchend" ? [] : [pt],
+      changedTouches: [pt],
+    });
+    Object.defineProperty(ev, "timeStamp", { configurable: true, value: timeMs });
+    listItem.dispatchEvent(ev);
+  };
+
+  act(() => {
+    fireTouch("touchstart", 220, 1_000);
+    fireTouch("touchmove", 180, 1_020);
+    fireTouch("touchmove", 24, 1_060);
+    fireTouch("touchend", 24, 1_080);
+  });
+
+  await waitFor(() => {
+    expect(drawer.hasAttribute("data-closed") || !drawer.isConnected).toBe(true);
+  });
 });
