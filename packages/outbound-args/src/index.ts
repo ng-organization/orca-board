@@ -83,6 +83,7 @@ export {
   verifyCwdGitRemotesAgainstBoundRepo,
   type CwdRemoteCheckResult,
   type GitRemoteConfigEntry,
+  type ParseGitRemotesResult,
 } from "./gh/cwd-remote.ts";
 export { GENERATED_GH_NO_TEXT_WRITE_RULES } from "./gh/generated-no-text-write-rules.ts";
 export {

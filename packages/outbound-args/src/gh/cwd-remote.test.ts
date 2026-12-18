@@ -9,12 +9,14 @@ import {
 const BOUND = "fake-owner/fake-repo";
 const OTHER = "other-org/other-repo";
 
-it("parseGitRemoteVerboseAndGhResolved parses fetch/push lines, dotted names and merges gh-resolved", () => {
+it("parseGitRemoteVerboseAndGhResolved parses fetch/push lines, filter suffixes, empty URLs and merges gh-resolved", () => {
   const verbose = [
-    `origin\thttps://github.com/${BOUND}.git (fetch)`,
+    `origin\thttps://github.com/${BOUND}.git (fetch) [blob:none]`,
     `origin\tgit@github.com:${OTHER}.git (push)`,
-    `my.upstream\thttps://github.com/${OTHER}.git (fetch)`,
-    "malformed line",
+    `my.upstream\thttps://github.com/${OTHER}.git (fetch) [tree:0]`,
+    "empty-raw\t",
+    "empty-fetch\t (fetch)",
+    "empty-push\t (push) [blob:limit=1k]",
     "",
   ].join("\n");
   const ghResolved = [
@@ -27,26 +29,44 @@ it("parseGitRemoteVerboseAndGhResolved parses fetch/push lines, dotted names and
     "",
   ].join("\0");
 
-  expect(parseGitRemoteVerboseAndGhResolved(verbose, ghResolved)).toEqual([
-    {
-      name: "origin",
-      urls: [`https://github.com/${BOUND}.git`],
-      pushUrls: [`git@github.com:${OTHER}.git`],
-      ghResolved: ["base"],
-    },
-    {
-      name: "my.upstream",
-      urls: [`https://github.com/${OTHER}.git`],
-      pushUrls: [],
-      ghResolved: ["other"],
-    },
-    {
-      name: "ghost",
-      urls: [],
-      pushUrls: [],
-      ghResolved: ["base"],
-    },
-  ]);
+  expect(parseGitRemoteVerboseAndGhResolved(verbose, ghResolved)).toEqual({
+    ok: true,
+    remotes: [
+      {
+        name: "origin",
+        urls: [`https://github.com/${BOUND}.git`],
+        pushUrls: [`git@github.com:${OTHER}.git`],
+        ghResolved: ["base"],
+      },
+      {
+        name: "my.upstream",
+        urls: [`https://github.com/${OTHER}.git`],
+        pushUrls: [],
+        ghResolved: ["other"],
+      },
+      {
+        name: "ghost",
+        urls: [],
+        pushUrls: [],
+        ghResolved: ["base"],
+      },
+    ],
+  });
+});
+
+it("parseGitRemoteVerboseAndGhResolved fails closed on unrecognized non-empty git remote -v lines", () => {
+  const badOutputs = [
+    "malformed line",
+    `origin\thttps://github.com/${BOUND}.git (unknown)`,
+    `origin\thttps://github.com/${BOUND}.git`,
+    `origin\thttps://github.com/${BOUND}.git (fetch) trailing`,
+    `\thttps://github.com/${BOUND}.git (fetch)`,
+  ];
+  for (const verbose of badOutputs) {
+    expect(parseGitRemoteVerboseAndGhResolved(verbose, ""), verbose).toMatchObject({
+      ok: false,
+    });
+  }
 });
 
 it("verifyCwdGitRemotesAgainstBoundRepo handles zero remotes, matching forms, mismatches and invalid boundRepo", () => {

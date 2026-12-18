@@ -190,10 +190,13 @@ export async function checkCwdGitRemoteAgainstBoundRepo(params: {
     return formatCwdCheckError(params.summary, params.boundRepo, readRes.detail);
   }
 
-  const remotes = parseGitRemoteVerboseAndGhResolved(readRes.remoteVerbose, readRes.ghResolved);
+  const parsed = parseGitRemoteVerboseAndGhResolved(readRes.remoteVerbose, readRes.ghResolved);
+  if (!parsed.ok) {
+    return formatCwdCheckError(params.summary, params.boundRepo, parsed.detail);
+  }
   const verdict = verifyCwdGitRemotesAgainstBoundRepo({
     boundRepo: params.boundRepo,
-    remotes,
+    remotes: parsed.remotes,
   });
   return verdict.ok ? null : formatCwdRemoteFailure(params.summary, params.boundRepo, verdict);
 }
