@@ -163,10 +163,6 @@
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  font-size: var(--font-size-xl);
-  line-height: var(--leading-prose);
-  color: var(--color-prose-body);
-  text-autospace: normal;
   overflow-wrap: anywhere;
 }
 
