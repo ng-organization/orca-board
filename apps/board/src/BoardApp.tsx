@@ -268,7 +268,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           pairingView={buildPairingView(props, state, !isAuthenticated && !state.versionMismatch ? visibleAlerts.rawActiveError : null)}
           devicesView={buildDevicesView(props, state, alertsNode)} activeMainPage={state.activeMainPage}
           onOpenMainPage={nav.openMainPage} onCloseMainPage={nav.closeMainPage} onToggleLocale={props.onToggleLocale}
-          isDisconnected={state.isDisconnected} versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
+          isDisconnected={state.isDisconnected} isForegroundQuiet={isForegroundQuiet} versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
           alertsNode={isAuthenticated ? alertsNode : null} snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
           selection={state.selection} isAutoSelection={state.isAutoSelection}
           onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById} onMarkReadAgent={state.markRead}

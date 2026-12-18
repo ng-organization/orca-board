@@ -1,11 +1,33 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { BoardAlerts } from "./BoardAlerts.tsx";
+import { createBoardStore, type BoardStore } from "../state/board-store.ts";
+import {
+  BoardAlerts,
+  resolveVisibleBoardAlerts,
+  useForegroundQuietWindow,
+} from "./BoardAlerts.tsx";
 
 const HAN_RE = /\p{Script=Han}/u;
 
-afterEach(cleanup);
+function setDocumentVisibility(state: DocumentVisibilityState): void {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+  Object.defineProperty(document, "hidden", { configurable: true, value: state === "hidden" });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+function QuietProbe(props: { readonly sessionKey: string | null; readonly boardStore: BoardStore }): ReactElement {
+  const quiet = useForegroundQuietWindow(props);
+  return <div data-testid="quiet-state" data-quiet={quiet ? "true" : "false"} />;
+}
+
+afterEach(() => {
+  cleanup();
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  vi.useRealTimers();
+});
 
 it("returns null when healthy and renders localized offline slim banner with spinning ring when disconnected", () => {
   const { container, rerender } = render(
@@ -81,4 +103,70 @@ it("renders coral error slim banner with dismiss button and version mismatch sli
   expect(screen.queryByTestId("offline-notice")).toBeNull();
   expect(screen.queryByTestId("error-banner")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("suppresses only offline notice and stream storeError during quiet window without swallowing user-action bannerError", () => {
+  const streamOnlyQuiet = resolveVisibleBoardAlerts({
+    isAuthenticated: true,
+    disconnectedSinceMs: 130_000,
+    isForegroundQuiet: true,
+    bannerError: null,
+    storeError: "NETWORK_ERROR",
+  });
+  expect(streamOnlyQuiet.showOfflineNotice).toBe(false);
+  expect(streamOnlyQuiet.authenticatedError).toBeNull();
+
+  const userActionNetworkError = resolveVisibleBoardAlerts({
+    isAuthenticated: true,
+    disconnectedSinceMs: 130_000,
+    isForegroundQuiet: true,
+    bannerError: "NETWORK_ERROR",
+    storeError: "NETWORK_ERROR",
+  });
+  expect(userActionNetworkError.showOfflineNotice).toBe(false);
+  expect(userActionNetworkError.authenticatedError).toBe("NETWORK_ERROR");
+
+  const userActionRateLimit = resolveVisibleBoardAlerts({
+    isAuthenticated: true,
+    disconnectedSinceMs: 130_000,
+    isForegroundQuiet: true,
+    bannerError: "RATE_LIMITED",
+    storeError: "NETWORK_ERROR",
+  });
+  expect(userActionRateLimit.authenticatedError).toBe("RATE_LIMITED");
+});
+
+it("closes quiet window on fast reconnect and does not reopen it on adjacent pageshow", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-07T10:10:00.000Z"));
+  const store = createBoardStore();
+  store.setConnectionState("connected", Date.now());
+  render(<QuietProbe sessionKey="tok-1" boardStore={store} />);
+  expect(screen.getByTestId("quiet-state").getAttribute("data-quiet")).toBe("false");
+
+  act(() => {
+    setDocumentVisibility("hidden");
+    store.setConnectionState("reconnecting", Date.now());
+  });
+  act(() => {
+    setDocumentVisibility("visible");
+  });
+  expect(screen.getByTestId("quiet-state").getAttribute("data-quiet")).toBe("true");
+
+  act(() => {
+    store.setConnectionState("connected", Date.now());
+  });
+  expect(screen.getByTestId("quiet-state").getAttribute("data-quiet")).toBe("false");
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20);
+    window.dispatchEvent(new Event("pageshow"));
+  });
+  expect(screen.getByTestId("quiet-state").getAttribute("data-quiet")).toBe("false");
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+    window.dispatchEvent(new Event("pageshow"));
+  });
+  expect(screen.getByTestId("quiet-state").getAttribute("data-quiet")).toBe("false");
 });

@@ -242,11 +242,11 @@ async function consumeScreenStreamOnce(
   ctrl: StreamControllerState,
   outerSignal: AbortSignal,
   isReconnect: boolean,
+  progress: { receivedInit: boolean },
 ): Promise<ReconnectLoopOutcome> {
   const attemptController = new AbortController();
   const forwardAbort = (): void => { attemptController.abort(); };
   outerSignal.addEventListener("abort", forwardAbort, { once: true });
-  let receivedInit = false;
   const { input, dims } = buildWatchInput(options);
   const queued = ctrl.pendingDims;
   ctrl.pendingDims = null;
@@ -261,11 +261,11 @@ async function consumeScreenStreamOnce(
     for await (const rawEvent of stream) {
       if (isAborted(outerSignal)) return { action: "stop" };
       const ev = TerminalScreenStreamEventSchema.parse(rawEvent);
-      if (ev.kind === "init") receivedInit = true;
-      const done = dispatchScreenEvent(ev, options, attempt, ctrl, isReconnect, receivedInit);
+      if (ev.kind === "init") progress.receivedInit = true;
+      const done = dispatchScreenEvent(ev, options, attempt, ctrl, isReconnect, progress.receivedInit);
       if (done !== null) return done;
     }
-    return { action: "retry", resetBackoff: receivedInit };
+    return { action: "retry", resetBackoff: progress.receivedInit };
   } finally {
     attempt.closed = true;
     attempt.desiredDims = null;
@@ -281,8 +281,9 @@ async function runScreenAttempt(
   signal: AbortSignal,
   isReconnect: boolean,
 ): Promise<ReconnectLoopOutcome> {
+  const progress = { receivedInit: false };
   try {
-    const outcome = await consumeScreenStreamOnce(options, ctrl, signal, isReconnect);
+    const outcome = await consumeScreenStreamOnce(options, ctrl, signal, isReconnect, progress);
     return isAborted(signal) ? { action: "stop" } : outcome;
   } catch (err: unknown) {
     if (isAborted(signal)) return { action: "stop" };
@@ -290,7 +291,7 @@ async function runScreenAttempt(
     if (code === "UNAUTHORIZED") { options.onUnauthorized(); return { action: "stop" }; }
     if (code === "CONTRACT_VERSION_MISMATCH") { options.onVersionMismatch(); return { action: "stop" }; }
     if (code === "TERMINAL_NOT_FOUND") { options.onEnded("not_found"); return { action: "stop" }; }
-    return { action: "retry", resetBackoff: false };
+    return { action: "retry", resetBackoff: progress.receivedInit };
   }
 }
 

@@ -3,6 +3,8 @@ import { useEffect, useState, type ReactElement } from "react";
 import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import {
   FOREGROUND_RECONNECT_QUIET_MS,
+  isDocumentHidden,
+  subscribeDocumentVisibility,
   subscribeForegroundReturn,
 } from "../../shared/api/foreground-wake.ts";
 import type { BoardStore } from "../state/board-store.ts";
@@ -35,7 +37,13 @@ export function useForegroundQuietWindow(params: {
         timer = null;
       }
     };
+    let sawHidden = isDocumentHidden();
     let prevConnected = boardStore.getSnapshot().connectionState === "connected";
+    const unsubVis = subscribeDocumentVisibility((hidden) => {
+      if (hidden) {
+        sawHidden = true;
+      }
+    });
     const unsubStore = boardStore.subscribe(() => {
       const nowConnected = boardStore.getSnapshot().connectionState === "connected";
       if (!prevConnected && nowConnected) {
@@ -45,6 +53,12 @@ export function useForegroundQuietWindow(params: {
       prevConnected = nowConnected;
     });
     const unsubForeground = subscribeForegroundReturn(() => {
+      const isConnected = boardStore.getSnapshot().connectionState === "connected";
+      const shouldQuiet = sawHidden || !isConnected;
+      sawHidden = false;
+      if (!shouldQuiet) {
+        return;
+      }
       clearTimer();
       setQuietSessionKey(sessionKey);
       timer = globalThis.setTimeout(() => {
@@ -54,6 +68,7 @@ export function useForegroundQuietWindow(params: {
     });
     return () => {
       unsubForeground();
+      unsubVis();
       unsubStore();
       clearTimer();
     };
@@ -76,11 +91,9 @@ export function resolveVisibleBoardAlerts(params: {
   const hasDisconnectedNotice = params.disconnectedSinceMs !== null;
   const quiet = params.isAuthenticated && params.isForegroundQuiet;
   const showOfflineNotice = hasDisconnectedNotice && !quiet;
-  const visibleBannerError =
-    quiet && params.bannerError === "NETWORK_ERROR" ? null : params.bannerError;
   const visibleStoreError =
     hasDisconnectedNotice || quiet ? null : params.storeError;
-  const rawActiveError = visibleBannerError ?? visibleStoreError;
+  const rawActiveError = params.bannerError ?? visibleStoreError;
   return {
     showOfflineNotice,
     rawActiveError,

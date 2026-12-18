@@ -8,6 +8,7 @@ import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx
 import { selectEarliestPendingDockQuestion, type ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { QuestionsController } from "../../questions/use-questions.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { useForegroundNetworkErrorQuiet } from "../../shared/api/foreground-wake.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import { TerminalScreenView } from "../../terminals/screen/TerminalScreenView.tsx";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
@@ -31,6 +32,7 @@ export interface ConversationViewProps {
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
   readonly isDisconnected?: boolean | undefined;
+  readonly isForegroundQuiet?: boolean | undefined;
   readonly alertsNode?: ReactElement | null | undefined;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
@@ -157,6 +159,10 @@ type StageLayoutState = ReturnType<typeof useStageLayoutState>;
 
 function ConversationPanels(props: StagePanelProps): ReactElement {
   const { viewProps, conv, stage } = props;
+  const isNetworkQuiet = useForegroundNetworkErrorQuiet(
+    conv.snapshot.errorCode === "NETWORK_ERROR",
+    viewProps.isForegroundQuiet === true,
+  );
   if (stage.showSessionsList) {
     return (
       <SessionSelector
@@ -165,12 +171,13 @@ function ConversationPanels(props: StagePanelProps): ReactElement {
       />
     );
   }
+  const visibleErrorCode = isNetworkQuiet && conv.snapshot.errorCode === "NETWORK_ERROR" ? null : conv.snapshot.errorCode;
   return (
     <>
       {stage.showManualTerminal ? null : (
         <ConversationStatusBanners
           locale={viewProps.locale} agentExited={viewProps.agent === null} viewingPrevious={conv.viewingSessionId !== null}
-          viewedSession={stage.viewedSession} errorCode={conv.snapshot.errorCode}
+          viewedSession={stage.viewedSession} errorCode={visibleErrorCode}
         />
       )}
       <ConversationStageBody
@@ -180,7 +187,7 @@ function ConversationPanels(props: StagePanelProps): ReactElement {
       {stage.showManualTerminal ? null : (
         <ConversationQuestions
           locale={viewProps.locale} agentId={viewProps.agentId} machineCode={viewProps.agent?.machineCode ?? extractMachineCode(viewProps.agentId)}
-          controller={viewProps.questionsController} referenceNowMs={viewProps.referenceNowMs}
+          controller={viewProps.questionsController} referenceNowMs={viewProps.referenceNowMs} isForegroundQuiet={viewProps.isForegroundQuiet}
         />
       )}
     </>

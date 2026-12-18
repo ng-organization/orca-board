@@ -11,6 +11,7 @@ import {
   type BoardApiClientBundle,
   type BoardApiErrorCode,
 } from "../shared/api/api-client.ts";
+import { subscribeForegroundReturn } from "../shared/api/foreground-wake.ts";
 import {
   type ApprovalDecisionAnchor,
   type QuestionStore,
@@ -161,6 +162,15 @@ export function useQuestionsController(
     }
     if (questionsSyncTrigger > 0) refresh();
   }, [token, questionsSyncTrigger, questionStore, refresh]);
+
+  useEffect(() => {
+    if (token === null) return;
+    return subscribeForegroundReturn(() => {
+      if (questionStore.getSnapshot().errorCode === "NETWORK_ERROR") {
+        refresh();
+      }
+    });
+  }, [token, questionStore, refresh]);
 
   const submitAnswer = useCallback(
     (
