@@ -2,7 +2,7 @@ import type { AgentSummary, DeviceName, ExchangePairingInput, PlainTerminalSumma
 import { t, type Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
-import { BoardAlerts } from "./agents/alerts/BoardAlerts.tsx";
+import { BoardAlerts, resolveVisibleBoardAlerts, useForegroundQuietWindow } from "./agents/alerts/BoardAlerts.tsx";
 import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
@@ -243,12 +243,17 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     hasSelection: state.selection !== null, isDevicesOpen: state.activeMainPage === "devices", hasMainSubpageOpen,
   });
   const { shellRef, isKeyboardOpen } = useDetailShellViewport(hasDetailOpen);
-  const showOfflineNotice = state.disconnectedSinceMs !== null;
-  const rawActiveError = state.bannerError ?? (showOfflineNotice ? null : state.snapshot.errorCode);
+  const isForegroundQuiet = useForegroundQuietWindow({
+    sessionKey: !state.versionMismatch ? state.token : null, boardStore: props.session.boardStore,
+  });
+  const visibleAlerts = resolveVisibleBoardAlerts({
+    isAuthenticated, disconnectedSinceMs: state.disconnectedSinceMs, isForegroundQuiet,
+    bannerError: state.bannerError, storeError: state.snapshot.errorCode,
+  });
   const alertsNode = (
     <BoardAlerts
-      locale={props.locale} versionMismatch={state.versionMismatch} isOffline={showOfflineNotice}
-      activeError={isAuthenticated ? rawActiveError : null} rateLimitRetrySeconds={state.rateLimitRetrySeconds}
+      locale={props.locale} versionMismatch={state.versionMismatch} isOffline={visibleAlerts.showOfflineNotice}
+      activeError={visibleAlerts.authenticatedError} rateLimitRetrySeconds={state.rateLimitRetrySeconds}
       onDismissError={() => { state.setErrorState(null, null); props.session.boardStore.setError(null); }}
     />
   );
@@ -260,7 +265,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           locale={props.locale} apiBundle={props.session.apiBundle} ownerSendClient={props.session.ownerSendClient}
           conversationStreamAdapter={props.session.conversationStreamAdapter} terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
           questionsController={state.questionsController} quotesController={state.quotesController} isAuthenticated={isAuthenticated}
-          pairingView={buildPairingView(props, state, !isAuthenticated && !state.versionMismatch ? rawActiveError : null)}
+          pairingView={buildPairingView(props, state, !isAuthenticated && !state.versionMismatch ? visibleAlerts.rawActiveError : null)}
           devicesView={buildDevicesView(props, state, alertsNode)} activeMainPage={state.activeMainPage}
           onOpenMainPage={nav.openMainPage} onCloseMainPage={nav.closeMainPage} onToggleLocale={props.onToggleLocale}
           isDisconnected={state.isDisconnected} versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}

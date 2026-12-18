@@ -1,6 +1,11 @@
 import { t, type Locale } from "@orca-board/i18n";
-import type { ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import {
+  FOREGROUND_RECONNECT_QUIET_MS,
+  subscribeForegroundReturn,
+} from "../../shared/api/foreground-wake.ts";
+import type { BoardStore } from "../state/board-store.ts";
 import { formatBoardApiError } from "../state/labels.ts";
 
 export interface BoardAlertsProps {
@@ -10,6 +15,77 @@ export interface BoardAlertsProps {
   readonly activeError: BoardApiErrorCode | null;
   readonly rateLimitRetrySeconds?: number | null | undefined;
   readonly onDismissError: () => void;
+}
+
+export function useForegroundQuietWindow(params: {
+  readonly sessionKey: string | null;
+  readonly boardStore: BoardStore;
+}): boolean {
+  const [quietSessionKey, setQuietSessionKey] = useState<string | null>(null);
+  const { boardStore, sessionKey } = params;
+
+  useEffect(() => {
+    if (sessionKey === null) {
+      return;
+    }
+    let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
+    const clearTimer = (): void => {
+      if (timer !== null) {
+        globalThis.clearTimeout(timer);
+        timer = null;
+      }
+    };
+    let prevConnected = boardStore.getSnapshot().connectionState === "connected";
+    const unsubStore = boardStore.subscribe(() => {
+      const nowConnected = boardStore.getSnapshot().connectionState === "connected";
+      if (!prevConnected && nowConnected) {
+        clearTimer();
+        setQuietSessionKey(null);
+      }
+      prevConnected = nowConnected;
+    });
+    const unsubForeground = subscribeForegroundReturn(() => {
+      clearTimer();
+      setQuietSessionKey(sessionKey);
+      timer = globalThis.setTimeout(() => {
+        timer = null;
+        setQuietSessionKey(null);
+      }, FOREGROUND_RECONNECT_QUIET_MS);
+    });
+    return () => {
+      unsubForeground();
+      unsubStore();
+      clearTimer();
+    };
+  }, [boardStore, sessionKey]);
+
+  return sessionKey !== null && quietSessionKey === sessionKey;
+}
+
+export function resolveVisibleBoardAlerts(params: {
+  readonly isAuthenticated: boolean;
+  readonly disconnectedSinceMs: number | null;
+  readonly isForegroundQuiet: boolean;
+  readonly bannerError: BoardApiErrorCode | null;
+  readonly storeError: BoardApiErrorCode | null;
+}): {
+  readonly showOfflineNotice: boolean;
+  readonly rawActiveError: BoardApiErrorCode | null;
+  readonly authenticatedError: BoardApiErrorCode | null;
+} {
+  const hasDisconnectedNotice = params.disconnectedSinceMs !== null;
+  const quiet = params.isAuthenticated && params.isForegroundQuiet;
+  const showOfflineNotice = hasDisconnectedNotice && !quiet;
+  const visibleBannerError =
+    quiet && params.bannerError === "NETWORK_ERROR" ? null : params.bannerError;
+  const visibleStoreError =
+    hasDisconnectedNotice || quiet ? null : params.storeError;
+  const rawActiveError = visibleBannerError ?? visibleStoreError;
+  return {
+    showOfflineNotice,
+    rawActiveError,
+    authenticatedError: params.isAuthenticated ? rawActiveError : null,
+  };
 }
 
 const WARNING_SLIM_BANNER_CLASS =
