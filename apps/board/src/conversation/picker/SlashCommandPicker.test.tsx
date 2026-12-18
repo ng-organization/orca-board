@@ -314,3 +314,19 @@ it("uses stable command-name option ids and resets listbox scrollTop when filter
   expect(optTenAfter?.id).toBe(optTenBefore?.id);
   expect(listbox.scrollTop).toBe(0);
 });
+
+it("renders Skills & commands header title alongside Refresh button and triggers refresh=true", async () => {
+  const user = userEvent.setup();
+  const { calls } = renderComposer({ agent: makeAgent("claude_code") });
+  const textarea = screen.getByTestId("composer-textarea");
+
+  await user.type(textarea, "/");
+  await waitFor(() => {
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+  });
+  expect(screen.getByText("技能与命令")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "刷新" }));
+  await waitFor(() => {
+    expect(calls.some((call) => call.refresh)).toBe(true);
+  });
+});

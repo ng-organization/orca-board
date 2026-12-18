@@ -2,7 +2,13 @@ import type { SlashCommand } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
-import { ComposerPickerPopover } from "./ComposerPickerPopover.tsx";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import {
+  ComposerPickerPopover,
+  PICKER_ACTION_BTN_CLASS,
+  PICKER_HEAD_CLASS,
+  PICKER_HEAD_TITLE_CLASS,
+} from "./ComposerPickerPopover.tsx";
 import type {
   SlashCommandPickerState,
   SlashCommandsError,
@@ -43,28 +49,31 @@ const SlashCommandOption = memo(function SlashCommandOptionItem(
       id={id}
       role="option"
       aria-selected={active}
-      className={`composer-picker-option${active ? " composer-picker-option--active" : ""}`}
+      className={mergeClassNames(
+        "flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 transition-colors",
+        active ? "bg-bg-raised-hover" : "hover:bg-bg-hover",
+      )}
       onClick={() => {
         onSelect(command);
       }}
     >
-      <div className="slash-picker-option-head">
-        <span className="slash-picker-option-name">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="max-w-full shrink-0 truncate font-mono text-agent leading-tight font-semibold text-text-primary">
           {t(locale, "conversation.slash_command_name", { name: command.name })}
         </span>
         {command.argumentHint !== null && command.argumentHint.length > 0 ? (
-          <span className="slash-picker-option-args">
+          <span className="min-w-0 truncate font-mono text-caption leading-tight text-text-muted">
             {t(locale, "conversation.raw_text", { text: command.argumentHint })}
           </span>
         ) : null}
         {command.builtin ? (
-          <span className="slash-picker-builtin-badge">
+          <span className="shrink-0 rounded-full bg-bg-subtle px-2 py-0.5 text-caption leading-tight font-medium whitespace-nowrap text-text-muted">
             {t(locale, "conversation.slash_picker_builtin_badge")}
           </span>
         ) : null}
       </div>
       {command.description.length > 0 ? (
-        <span className="slash-picker-option-desc">
+        <span className="min-w-0 truncate text-caption leading-body text-text-secondary">
           {t(locale, "conversation.raw_text", { text: command.description })}
         </span>
       ) : null}
@@ -76,19 +85,23 @@ export function SlashCommandPicker(
   props: SlashCommandPickerProps,
 ): ReactElement | null {
   const { locale, picker } = props;
-  const header =
-    picker.status === "ready" ? (
-      <div className="composer-picker-header">
+  const header = (
+    <div className={PICKER_HEAD_CLASS}>
+      <span className={PICKER_HEAD_TITLE_CLASS}>
+        {t(locale, "conversation.slash_picker_title")}
+      </span>
+      {picker.status === "ready" ? (
         <button
           type="button"
-          className="composer-picker-action-button"
+          className={PICKER_ACTION_BTN_CLASS}
           disabled={picker.refreshing}
           onClick={picker.refresh}
         >
           {t(locale, "conversation.slash_picker_refresh")}
         </button>
-      </div>
-    ) : null;
+      ) : null}
+    </div>
+  );
 
   return (
     <ComposerPickerPopover

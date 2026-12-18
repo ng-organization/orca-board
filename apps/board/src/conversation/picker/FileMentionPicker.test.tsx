@@ -81,6 +81,7 @@ function createFakeFetch(
 
 function renderFileComposer(options: {
   readonly agent?: AgentSummary;
+  readonly projectName?: string | null;
   readonly locale?: "zh-CN" | "en";
   readonly strictMode?: boolean;
   readonly handler: (call: FilesFetchCall) => FilesReply | Promise<FilesReply>;
@@ -112,6 +113,7 @@ function renderFileComposer(options: {
           apiBundle={apiBundle}
           ownerSendClient={ownerSendClient}
           agent={agent}
+          projectName={options.projectName}
           viewingPreviousSession={false}
           quotes={[]}
           onRemoveQuote={() => undefined}
@@ -197,29 +199,37 @@ it("ignores stale responses when an earlier query resolves after a newer query",
   expect(screen.getByRole("option").textContent).toContain("ComposerBox.tsx");
 });
 
-it("switches to loading and blocks selecting stale results during debounce when query changes", async () => {
+it("retains previous ready results without flashing loading while next query is pending and keeps header project title", async () => {
   const user = userEvent.setup();
-  const pendingComp = new Promise<FilesReply>(() => undefined);
-  const { sent } = renderFileComposer({
+  let resolveComp: (reply: FilesReply) => void = () => undefined;
+  const pendingComp = new Promise<FilesReply>((resolve) => {
+    resolveComp = resolve;
+  });
+  renderFileComposer({
+    projectName: "orca-demo",
     handler: (call) =>
       call.query === "comp"
         ? pendingComp
-        : { root: "/work/repo", files: ["src/color.ts"] },
+        : { root: "/work/orca-demo", files: ["src/color.ts"] },
   });
   const textarea = screen.getByTestId("composer-textarea");
 
   await user.type(textarea, "@co");
   await waitFor(() => { expect(screen.getByRole("option").textContent).toContain("color.ts"); });
+  expect(screen.getByText("文件 · orca-demo")).toBeTruthy();
 
-  // Immediately after typing "mp", query mismatches the cached "@co" result:
-  // picker must show loading, expose no clickable options, and let Enter send "@comp" as-is.
+  // Decision #83: continuing to type within the same open session preserves the previous ready list
+  // without flashing back to "读取中…", then smoothly swaps in the new results once resolved.
   await user.type(textarea, "mp");
-  expect(screen.getByText("读取中…")).toBeTruthy();
-  expect(screen.queryAllByRole("option")).toEqual([]);
-  expect(textarea.getAttribute("aria-activedescendant")).toBeNull();
+  expect(screen.queryByText("读取中…")).toBeNull();
+  expect(screen.getByText("文件 · orca-demo")).toBeTruthy();
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  expect(screen.getByRole("option").textContent).toContain("color.ts");
 
-  await user.keyboard("{Enter}");
-  await waitFor(() => { expect(sent).toEqual(["@comp"]); });
+  resolveComp({ root: "/work/orca-demo", files: [] });
+  await waitFor(() => { expect(screen.getByText("没有匹配的文件")).toBeTruthy(); });
+  expect(screen.getByText("文件 · orca-demo")).toBeTruthy();
+  expect(screen.queryAllByRole("option")).toEqual([]);
 });
 
 it("preserves refresh=true on retry under React StrictMode double-invoked effects", async () => {

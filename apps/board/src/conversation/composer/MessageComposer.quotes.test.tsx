@@ -255,3 +255,22 @@ it("验收5-删除按钮的无障碍名随语言切换（中文词典有汉字�
   expect(HAN.test(zhName)).toBe(true);
   expect(zhName).not.toBe(enName);
 });
+
+it("#655 U19：单行引用小条显示「引用 · 」前缀与第一行非空原文，发送时仍发出完整多行引用块", async () => {
+  const user = userEvent.setup();
+  const multiLineQuote: Quote = {
+    text: "\n  第一行关键结论\n第二行详细补充不应折成多行展示",
+    fromCode: false,
+  };
+  const { sent } = renderComposer({ quotes: [multiLineQuote] });
+  const item = screen.getByTestId("composer-quote-0");
+  expect(item.textContent).toContain("引用 · ");
+  expect(item.textContent).toContain("第一行关键结论");
+  expect(item.textContent).not.toContain("第二行详细补充");
+
+  await user.type(screen.getByTestId("composer-textarea"), "按这个来");
+  await user.click(sendButton());
+  await waitFor(() => {
+    expect(sent).toEqual([">   第一行关键结论\n> 第二行详细补充不应折成多行展示\n\n按这个来"]);
+  });
+});

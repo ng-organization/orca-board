@@ -146,3 +146,14 @@ it("标准3：代码块里只选中空行时不出按钮", () => {
   fireMouseSelection(node.parentElement ?? document.body);
   expect(queryQuoteButton()).toBeNull();
 });
+
+it("#655 U19：代码块右上角点击「引用」直接把整块去首尾空行的代码传入 onQuote（fromCode=true）", () => {
+  const { onQuote } = renderList();
+  const codeQuoteBtn = screen.getByTestId("code-block-quote-button");
+  codeQuoteBtn.click();
+  expect(onQuote).toHaveBeenCalledTimes(1);
+  expect(onQuote).toHaveBeenCalledWith({
+    text: "  if (ready) {\n    run();\n  }",
+    fromCode: true,
+  });
+});

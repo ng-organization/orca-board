@@ -235,12 +235,12 @@ it("标准1：选中一段→点「引用」出预览；再引用第二段两段
   await expectQuoteCount(2);
   const content = region().textContent;
   expect(content.indexOf(A1_FIRST)).toBeGreaterThanOrEqual(0);
-  expect(content.indexOf("run();")).toBeGreaterThan(content.indexOf(A1_FIRST));
+  expect(content.indexOf("if (ready) {")).toBeGreaterThan(content.indexOf(A1_FIRST));
 
   await user.click(removeButtons()[0] ?? document.body);
   await expectQuoteCount(1);
   expect(region().textContent).not.toContain(A1_FIRST);
-  expect(region().textContent).toContain("run();");
+  expect(region().textContent).toContain("if (ready) {");
 
   await typeAndSend(user, "Please explain");
   await waitFor(() => { expect(server.sendBodies).toHaveLength(1); });

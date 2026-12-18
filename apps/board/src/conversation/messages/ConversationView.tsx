@@ -31,6 +31,7 @@ export interface ConversationViewProps {
   readonly referenceNowMs: number;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
+  readonly projectName?: string | null | undefined;
   readonly isDisconnected?: boolean | undefined;
   readonly isForegroundQuiet?: boolean | undefined;
   readonly alertsNode?: ReactElement | null | undefined;
@@ -237,7 +238,7 @@ function ConversationComposerDock(props: {
   return (
     <MessageComposer
       locale={viewProps.locale} apiBundle={viewProps.apiBundle} ownerSendClient={viewProps.ownerSendClient}
-      agent={viewProps.agent} viewingPreviousSession={viewingPrevious} isDisconnected={viewProps.isDisconnected === true}
+      agent={viewProps.agent} projectName={viewProps.projectName} viewingPreviousSession={viewingPrevious} isDisconnected={viewProps.isDisconnected === true}
       postDenyPrompt={!viewingPrevious && snapshot.postDenyByAgent[viewProps.agentId] !== undefined}
       sessionSwitchBus={props.sessionSwitchBus} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote} onQuotesSent={quotes.onQuotesSent}
       onBackToCurrentSession={props.onBackToCurrent} onOpenTerminalFallback={props.onOpenTerminal}

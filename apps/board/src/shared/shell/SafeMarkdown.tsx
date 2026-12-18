@@ -1,7 +1,8 @@
-import type { LocalizedText } from "@orca-board/i18n";
+import type { Locale, LocalizedText } from "@orca-board/i18n";
 import { useMemo, type ReactElement } from "react";
 import Markdown, { type Options as MarkdownOptions, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { MarkdownCodeBlock } from "../markdown/MarkdownCodeBlock.tsx";
 
 export interface HastTreeNode {
   type?: string;
@@ -21,25 +22,10 @@ type TableAlignment = "left" | "center" | "right";
 
 const ALLOWED_SCHEME_PREFIX = /^(?:https?:\/\/|mailto:)/iu;
 const BLOCKED_ELEMENT_TAGS: ReadonlySet<string> = new Set([
-  "audio",
-  "embed",
-  "iframe",
-  "image",
-  "object",
-  "picture",
-  "script",
-  "source",
-  "style",
-  "video",
+  "audio", "embed", "iframe", "image", "object", "picture", "script", "source", "style", "video",
 ]);
 const FORBIDDEN_ATTRIBUTE_NAMES: ReadonlySet<string> = new Set([
-  "align",
-  "href",
-  "src",
-  "srcset",
-  "style",
-  "xlink:href",
-  "xlinkhref",
+  "align", "href", "src", "srcset", "style", "xlink:href", "xlinkhref",
 ]);
 
 function hasAsciiControlChar(value: string): boolean {
@@ -208,13 +194,7 @@ function transformElementNode(node: HastTreeNode, context: SanitizeContext): rea
     if (!safeHref || context.insideAnchor) {
       return [{ type: "element", tagName: "span", properties: {}, children }];
     }
-    return [
-      {
-        ...node,
-        properties: { href: rawHref, target: "_blank", rel: "noopener noreferrer" },
-        children,
-      },
-    ];
+    return [{ ...node, properties: { href: rawHref, target: "_blank", rel: "noopener noreferrer" }, children }];
   }
   const sanitized: HastTreeNode = {
     ...node,
@@ -222,14 +202,7 @@ function transformElementNode(node: HastTreeNode, context: SanitizeContext): rea
     children: sanitizeChildList(node.children, { ...context, isRoot: false }),
   };
   if (tag === "table") {
-    return [
-      {
-        type: "element",
-        tagName: "div",
-        properties: { className: ["safe-markdown-table-wrap"] },
-        children: [sanitized],
-      },
-    ];
+    return [{ type: "element", tagName: "div", properties: { className: ["safe-markdown-table-wrap"] }, children: [sanitized] }];
   }
   return [sanitized];
 }
@@ -272,8 +245,10 @@ const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [remarkGfm
 
 export interface SafeMarkdownProps {
   readonly content: LocalizedText;
+  readonly locale?: Locale | undefined;
   readonly className?: string;
   readonly codeBlockClassName?: string;
+  readonly onQuoteCode?: ((codeText: string) => void) | undefined;
 }
 
 /**
@@ -282,10 +257,23 @@ export interface SafeMarkdownProps {
  * http/https/mailto link allowlist, and strips inline styles to satisfy CSP (ADR 0014).
  */
 export function SafeMarkdown(props: SafeMarkdownProps): ReactElement {
-  const { content, className, codeBlockClassName } = props;
+  const { content, locale = "zh-CN", className, codeBlockClassName, onQuoteCode } = props;
   const rehypePlugins = useMemo<NonNullable<MarkdownOptions["rehypePlugins"]>>(
     () => [createRehypeSafeMarkdown(codeBlockClassName)],
     [codeBlockClassName],
+  );
+  const components = useMemo<NonNullable<MarkdownOptions["components"]>>(
+    () => ({
+      pre: ({ node, className: preClassName }) => (
+        <MarkdownCodeBlock
+          locale={locale}
+          preClassName={preClassName}
+          preHastNode={node}
+          onQuoteCode={onQuoteCode}
+        />
+      ),
+    }),
+    [locale, onQuoteCode],
   );
   const wrapperClassName =
     className !== undefined && className.length > 0
@@ -297,6 +285,7 @@ export function SafeMarkdown(props: SafeMarkdownProps): ReactElement {
         remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={rehypePlugins}
         urlTransform={safeUrlTransform}
+        components={components}
       >
         {content}
       </Markdown>

@@ -23,6 +23,7 @@ export interface ComposerInputBarProps {
   readonly apiBundle: BoardApiClientBundle;
   readonly agent: AgentSummary | null;
   readonly agentName: string;
+  readonly projectName?: string | null | undefined;
   readonly isLocked: boolean;
   readonly isDisconnected?: boolean | undefined;
   readonly postDenyPrompt?: boolean;
@@ -261,7 +262,7 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
   return (
     <div className="relative z-20 w-full min-w-0">
       <SlashCommandPicker locale={locale} picker={pickers.slashPicker} />
-      <FileMentionPicker locale={locale} picker={pickers.filePicker} />
+      <FileMentionPicker locale={locale} picker={pickers.filePicker} projectName={props.projectName} />
       <div
         aria-disabled={isLocked ? "true" : undefined}
         className={mergeClassNames(

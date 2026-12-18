@@ -75,11 +75,10 @@ function positionSignature(el: HTMLElement): string {
 function mockSelectionRect(getRect: () => DOMRect): void {
   vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(() => getRect());
   vi.spyOn(Range.prototype, "getClientRects").mockImplementation(() => {
-    const list = document.createRange().getClientRects();
-    Object.defineProperty(list, "length", { configurable: true, get: () => 1 });
-    Object.defineProperty(list, 0, { configurable: true, get: getRect });
-    Object.defineProperty(list, "item", { configurable: true, value: (i: number) => (i === 0 ? getRect() : null) });
-    return list;
+    const rect = getRect();
+    return Object.assign([rect], {
+      item: (index: number) => (index === 0 ? rect : null),
+    });
   });
 }
 

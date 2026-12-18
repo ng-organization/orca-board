@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   computeClampedQuotePosition,
+  getSelectionRect,
   trimCodeBlankEdgeLines,
 } from "./ReplyQuoteButton.tsx";
 
@@ -23,24 +24,44 @@ describe("trimCodeBlankEdgeLines", () => {
   });
 });
 
+describe("getSelectionRect", () => {
+  it("returns the last non-empty client rect on multiline selection and skips trailing zero-width rect", () => {
+    const firstLine = new DOMRect(16, 180, 350, 22);
+    const lastLine = new DOMRect(16, 204, 112, 22);
+    const trailingCaret = new DOMRect(16, 228, 0, 22);
+    const rects = [firstLine, lastLine, trailingCaret];
+    const range = document.createRange();
+    Object.defineProperty(range, "getBoundingClientRect", {
+      value: () => new DOMRect(16, 180, 350, 70),
+    });
+    Object.defineProperty(range, "getClientRects", {
+      value: () => ({
+        length: rects.length,
+        item: (i: number) => rects[i] ?? null,
+      }),
+    });
+    expect(getSelectionRect(range)).toBe(lastLine);
+  });
+});
+
 const mobileViewport = { left: 0, top: 0, width: 390, height: 844 };
 const scrollerRect = new DOMRect(0, 56, 390, 680);
 const buttonSize = { width: 76, height: 44 };
 
 describe("computeClampedQuotePosition placement", () => {
-  it("places button below selection and centered horizontally on 390px mobile viewport", () => {
+  it("places button below and to the bottom-right of the last selected line on 390px mobile viewport", () => {
     const pos = computeClampedQuotePosition({
       selectionRect: new DOMRect(120, 200, 150, 24),
       scrollerRect,
       viewport: mobileViewport,
       buttonSize,
     });
-    expect(pos).toEqual({ top: 232, left: 157 });
+    expect(pos).toEqual({ top: 232, left: 278 });
   });
 
   it("clamps horizontal position inside viewport when selection touches left or right edge", () => {
     const leftEdge = computeClampedQuotePosition({
-      selectionRect: new DOMRect(0, 200, 20, 20),
+      selectionRect: new DOMRect(-20, 200, 10, 20),
       scrollerRect,
       viewport: mobileViewport,
       buttonSize,
@@ -63,7 +84,7 @@ describe("computeClampedQuotePosition placement", () => {
       viewport: mobileViewport,
       buttonSize,
     });
-    expect(nearBottom).toEqual({ top: 792, left: 122 });
+    expect(nearBottom).toEqual({ top: 792, left: 228 });
   });
 });
 
@@ -93,6 +114,6 @@ describe("computeClampedQuotePosition visibility and visualViewport", () => {
       viewport: { left: 0, top: 10, width: 390, height: 500 },
       buttonSize,
     });
-    expect(pos).toEqual({ top: 458, left: 122 });
+    expect(pos).toEqual({ top: 458, left: 228 });
   });
 });

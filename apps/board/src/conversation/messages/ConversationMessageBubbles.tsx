@@ -18,8 +18,12 @@ import {
 } from "../../shared/api/api-client.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
-import type { ComposerQuote } from "../composer/composer-quote-format.ts";
+import {
+  parseLeadingQuotedMessage,
+  type ComposerQuote,
+} from "../composer/composer-quote-format.ts";
 import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
+import { trimCodeBlankEdgeLines } from "./quote-selection-dom.ts";
 
 export interface BlockLoaderContext {
   readonly locale: Locale;
@@ -163,6 +167,50 @@ function OwnerMessageFooter(props: {
   );
 }
 
+function OwnerBubbleText(props: {
+  readonly locale: Locale;
+  readonly text: string;
+}): ReactElement | null {
+  const { locale, text } = props;
+  if (text.length === 0) return null;
+  const parsed = parseLeadingQuotedMessage(text);
+  if (parsed.quotes.length === 0) {
+    return (
+      <p className="m-0 whitespace-pre-wrap break-words">
+        {t(locale, "conversation.raw_text", { text })}
+      </p>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {parsed.quotes.map((quote, index) => (
+        <div
+          key={`${String(index)}:${quote.previewLine}`}
+          className="flex min-w-0 items-center gap-1.5"
+        >
+          <span
+            aria-hidden="true"
+            className="h-3.5 w-0.5 shrink-0 rounded-full bg-border-strong"
+          />
+          <span
+            className={mergeClassNames(
+              "min-w-0 flex-1 truncate text-caption leading-tight text-text-muted",
+              quote.fromCode && "font-mono",
+            )}
+          >
+            {t(locale, "conversation.raw_text", { text: quote.previewLine })}
+          </span>
+        </div>
+      ))}
+      {parsed.body.length > 0 ? (
+        <p className="m-0 whitespace-pre-wrap break-words">
+          {t(locale, "conversation.raw_text", { text: parsed.body })}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function OwnerMessageView(
   props: BlockLoaderContext & {
     readonly block: OwnerMessageBlock;
@@ -176,9 +224,7 @@ export function OwnerMessageView(
     <article data-testid={`block-owner-${block.id}`} className="relative flex w-full min-w-0 flex-col items-end gap-1">
       <span className="sr-only top-0 left-0 m-0">{t(locale, "conversation.role_owner")}</span>
       <div className={OWNER_BUBBLE_CLASS}>
-        {block.text.length > 0 ? (
-          <p className="m-0 whitespace-pre-wrap break-words">{t(locale, "conversation.raw_text", { text: block.text })}</p>
-        ) : null}
+        <OwnerBubbleText locale={locale} text={block.text} />
         <OptionalTruncatedLoader ctx={props} sessionId={block.sessionId} truncated={block.truncated} outputId={block.outputId} />
       </div>
       <OwnerMessageFooter
@@ -200,9 +246,7 @@ export function QueuedOwnerMessageView(props: {
     <article data-testid={item.testId} className="relative flex w-full min-w-0 flex-col items-end gap-1">
       <span className="sr-only top-0 left-0 m-0">{t(locale, "conversation.role_owner")}</span>
       <div className={OWNER_BUBBLE_CLASS}>
-        {item.text.length > 0 ? (
-          <p className="m-0 whitespace-pre-wrap break-words">{t(locale, "conversation.raw_text", { text: item.text })}</p>
-        ) : null}
+        <OwnerBubbleText locale={locale} text={item.text} />
       </div>
       <OwnerMessageFooter
         locale={locale} imageCount={item.imageCount} delivery={item.deliveryState}
@@ -219,6 +263,14 @@ export function AssistantReplyView(
   },
 ): ReactElement {
   const { locale, block, onQuote } = props;
+  const handleQuoteCode =
+    onQuote !== undefined
+      ? (codeText: string): void => {
+          const trimmed = trimCodeBlankEdgeLines(codeText);
+          if (trimmed.length > 0) onQuote({ text: trimmed, fromCode: true });
+        }
+      : undefined;
+
   return (
     <article
       data-testid={`block-assistant-${block.id}`}
@@ -241,8 +293,10 @@ export function AssistantReplyView(
         ) : null}
         <div data-quote-content="true" className="w-full min-w-0">
           <SafeMarkdown
+            locale={locale}
             codeBlockClassName="message-code-block"
             content={t(locale, "conversation.raw_text", { text: block.text })}
+            onQuoteCode={handleQuoteCode}
           />
         </div>
         <OptionalTruncatedLoader ctx={props} sessionId={block.sessionId} truncated={block.truncated} outputId={block.outputId} quotable />

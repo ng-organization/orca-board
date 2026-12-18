@@ -138,8 +138,14 @@ export function clearSelectionAndNotify(): void {
 
 export function queryQuoteButton(locale: Locale = "zh-CN"): HTMLElement | null {
   const values = locale === "zh-CN" ? ZH_VALUES : EN_VALUES;
+  const codeBlockAria =
+    locale === "zh-CN"
+      ? zhCnMessages["conversation.quote_code_block_aria"]
+      : enMessages["conversation.quote_code_block_aria"];
   const pattern = locale === "zh-CN" ? /引用/u : /quote/iu;
-  return screen.queryByRole("button", { name: (name) => values.has(name) && pattern.test(name) });
+  return screen.queryByRole("button", {
+    name: (name) => name !== codeBlockAria && values.has(name) && pattern.test(name),
+  });
 }
 
 export function getQuoteButton(locale: Locale = "zh-CN"): HTMLElement {

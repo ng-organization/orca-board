@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import {
+  extractQuotePreviewLine,
+  parseLeadingQuotedMessage,
+} from "./composer-quote-format.ts";
 
 // #515 验收测试：formatQuotedMessage 的发送格式（验收标准第 1 条）。
 // 小单只规定「composer/ 下新文件里导出」，没定文件名，所以按导出名在本目录里找。
@@ -86,5 +90,42 @@ describe("验收 1：formatQuotedMessage 的格式", () => {
     for (const text of ["", "x", "  hello\r\n", "> 已经是引用\n\n"]) {
       expect(format([], text)).toBe(text);
     }
+  });
+});
+
+describe("#655 U19：extractQuotePreviewLine 与 parseLeadingQuotedMessage", () => {
+  it("extractQuotePreviewLine 只取第一行非空内容", () => {
+    expect(extractQuotePreviewLine("\n  \n  first line  \nsecond line")).toBe("first line");
+    expect(extractQuotePreviewLine("   \n\t ")).toBe("");
+  });
+
+  it("解析单段与多段普通引用和 fenced 代码块引用，提取各自首行与后续正文", () => {
+    const formatted = format(
+      [plain("第一段首行\n第一段次行"), code("export function demo() {\n  return 1;\n}")],
+      "就这样改，顺便补测试",
+    );
+    expect(parseLeadingQuotedMessage(formatted)).toEqual({
+      quotes: [
+        { previewLine: "第一段首行", fromCode: false },
+        { previewLine: "export function demo() {", fromCode: true },
+      ],
+      body: "就这样改，顺便补测试",
+    });
+  });
+
+  it("支持 4 反引号代码块引用以及仅发引用无补话的消息", () => {
+    const onlyQuotes = format([code("```ts\nconst a = 1;\n```")], "");
+    expect(parseLeadingQuotedMessage(onlyQuotes)).toEqual({
+      quotes: [{ previewLine: "```ts", fromCode: true }],
+      body: "",
+    });
+  });
+
+  it("不误解析正文中间出现的 > 符号或无空行分隔的普通文本", () => {
+    const midGt = "# 不是标题\n- 不是列表\n> 不是引用";
+    expect(parseLeadingQuotedMessage(midGt)).toEqual({ quotes: [], body: midGt });
+
+    const noBlankSep = "> line1\nimmediate line2";
+    expect(parseLeadingQuotedMessage(noBlankSep)).toEqual({ quotes: [], body: noBlankSep });
   });
 });

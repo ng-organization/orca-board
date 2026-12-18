@@ -35,9 +35,13 @@ function StateCard(props: { readonly testId: string; readonly title?: LocalizedT
   );
 }
 
-function findAgentInProjects(projects: readonly ProjectGroup[], agentId: AgentId): AgentSummary | null {
-  for (const group of projects) for (const agent of group.agents) if (agent.id === agentId) return agent;
-  return null;
+function findAgentEntryInProjects(projects: readonly ProjectGroup[], agentId: AgentId) {
+  for (const group of projects) {
+    for (const agent of group.agents) {
+      if (agent.id === agentId) return { agent, projectName: group.kind === "other" ? null : group.name };
+    }
+  }
+  return { agent: null, projectName: null };
 }
 
 function findTerminalEntryInProjects(locale: Locale, projects: readonly ProjectGroup[], terminalId: TerminalId) {
@@ -100,6 +104,7 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
 function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly selection: BoardSelection }): ReactElement {
   const { main, selection } = props;
   if (selection.kind === "agent") {
+    const agentEntry = findAgentEntryInProjects(main.snapshot.projects, selection.agentId);
     return (
       <ConversationView
         key={selection.agentId} locale={main.locale} apiBundle={main.apiBundle}
@@ -109,7 +114,7 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
         isDisconnected={main.isDisconnected} isForegroundQuiet={main.isForegroundQuiet} alertsNode={main.alertsNode}
         {...(main.onTogglePin !== undefined ? { onTogglePin: main.onTogglePin } : {})}
         {...(main.onRenameAgent !== undefined ? { onRenameAgent: main.onRenameAgent } : {})}
-        agentId={selection.agentId} agent={findAgentInProjects(main.snapshot.projects, selection.agentId)}
+        agentId={selection.agentId} agent={agentEntry.agent} projectName={agentEntry.projectName}
         onBack={main.onClearSelection} onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
       />
     );
@@ -226,7 +231,7 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
   };
   const handleOpenIssueAgent = (agentId: AgentId): void => {
     closeDrawer(); props.onCloseMainPage(); subpages.setSelectedIssue(null);
-    const agent = findAgentInProjects(props.snapshot.projects, agentId);
+    const { agent } = findAgentEntryInProjects(props.snapshot.projects, agentId);
     if (agent !== null) handleSelectAgent(agent); else props.onSelectAgentId?.(agentId);
   };
   const openPage = (page: BottomNavEntry): void => { closeDrawer(); subpages.setSelectedIssue(null); props.onOpenMainPage(page); };

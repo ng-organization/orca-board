@@ -35,20 +35,13 @@ import {
 
 export type FileMentionError =
   | { readonly kind: "not_in_git_repo" }
-  | {
-      readonly kind: "unavailable";
-      readonly reason: Exclude<AgentFilesUnavailableReason, "not_in_git_repo">;
-    }
+  | { readonly kind: "unavailable"; readonly reason: Exclude<AgentFilesUnavailableReason, "not_in_git_repo"> }
   | { readonly kind: "api"; readonly code: BoardApiErrorCode };
 
 export interface FileMentionPickerState extends ComposerComboboxBinding {
-  readonly status: ComposerPickerStatus;
-  readonly files: readonly AgentFileEntry[];
-  readonly optionIds: readonly string[];
-  readonly activeIndex: number;
-  readonly error: FileMentionError | null;
-  readonly selectFile: (entry: AgentFileEntry) => void;
-  readonly retry: () => void;
+  readonly status: ComposerPickerStatus; readonly root: string | null; readonly files: readonly AgentFileEntry[];
+  readonly optionIds: readonly string[]; readonly activeIndex: number; readonly error: FileMentionError | null;
+  readonly selectFile: (entry: AgentFileEntry) => void; readonly retry: () => void;
 }
 
 export interface UseFileMentionPickerParams {
@@ -268,7 +261,10 @@ function deriveFilePickerView(
   readonly error: FileMentionError | null;
 } {
   if (!isOpen || agentId === null || query === null) return { status: "idle", root: null, files: EMPTY_FILES, error: null };
-  if (result === null || result.sessionId !== sessionId || result.agentId !== agentId || result.query !== query) {
+  if (result === null || result.sessionId !== sessionId || result.agentId !== agentId) {
+    return { status: "loading", root: null, files: EMPTY_FILES, error: null };
+  }
+  if (result.query !== query && result.status !== "ready") {
     return { status: "loading", root: null, files: EMPTY_FILES, error: null };
   }
   return { status: result.status, root: result.root, files: result.files, error: result.error };
@@ -318,7 +314,7 @@ export function useFileMentionPicker(
   }, [isComposingRef, isOpen, activeIndex, view.files, dismiss, setHighlightedIndex, selectFile]);
 
   return {
-    isSupported: agentId !== null, isOpen, status: view.status, files: view.files,
+    isSupported: agentId !== null, isOpen, status: view.status, root: view.root, files: view.files,
     optionIds, activeIndex, listboxId, activeOptionId, error: view.error,
     handleKeyDown, selectFile, retry: triggerRetry,
   };
