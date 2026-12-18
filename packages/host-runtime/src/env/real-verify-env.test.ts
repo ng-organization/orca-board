@@ -15,6 +15,9 @@ import {
   HC_SOCKET_ENV,
   HC_TERMINAL_SOCKET_ENV,
   MAX_HERDR_SOCKET_PATH_BYTES,
+  ORCA_BOARD_DIST_DIR_ENV,
+  ORCA_NO_BROWSER_ENV,
+  REAL_VERIFY_BOARD_DIST_SUBDIR,
   REAL_VERIFY_HC_STATE_SUBDIR,
   REAL_VERIFY_RUNTIME_DIR_PREFIX,
   REAL_VERIFY_RUNTIME_DIR_ROOT,
@@ -128,4 +131,16 @@ it("assigns a short per-instance XDG_RUNTIME_DIR when unset or inherited from an
     1000,
   );
   expect(preserved).toEqual({ dir: "/run/user/1000", owned: false });
+});
+
+it("pins the board build into the instance directory (ignoring an outer value) and disables the desktop browser", () => {
+  const instanceDir = "/virtual/cache/orca-board-verify/default";
+  for (const outerDist of [undefined, "/virtual/outer-worktree/apps/board/dist"]) {
+    const result = buildRealVerifyEnv(instanceDir, {
+      ...(outerDist !== undefined ? { [ORCA_BOARD_DIST_DIR_ENV]: outerDist } : {}),
+      [ORCA_NO_BROWSER_ENV]: "0",
+    });
+    expect(result[ORCA_BOARD_DIST_DIR_ENV]).toBe(`${instanceDir}/${REAL_VERIFY_BOARD_DIST_SUBDIR}`);
+    expect(result[ORCA_NO_BROWSER_ENV]).toBe("1");
+  }
 });

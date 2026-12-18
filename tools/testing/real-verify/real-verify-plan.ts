@@ -1,4 +1,4 @@
-import { dirname, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import {
   HC_SESSION_ENV,
   ORCA_DATA_DIR_ENV,
@@ -7,6 +7,7 @@ import {
   ORCA_PORT_ENV,
   ORCA_STATE_DIR_ENV,
   ORCA_URL_ENV,
+  REAL_VERIFY_BOARD_DIST_SUBDIR,
   buildRealVerifyEnv,
   deriveIsolatedPort,
   deriveIsolatedServiceIdentity,
@@ -32,6 +33,14 @@ export type ParsedVerifyArgv =
   | { readonly ok: true; readonly instanceName: string; readonly clean: boolean; readonly orcaArgs: readonly string[] }
   | { readonly ok: false; readonly reason: string };
 
+/** Environment variable that swaps in a stand-in server entry (tests); a stand-in serves no board, so none is built. */
+const ORCA_SERVER_ENTRY_ENV = "ORCA_SERVER_ENTRY";
+
+/** Commands that start the backend and therefore need the board front end built into the instance directory. */
+function startsBackend(orcaArgs: readonly string[]): boolean {
+  return orcaArgs[0] === "serve" || (orcaArgs[0] === "service" && orcaArgs[1] === "install");
+}
+
 export interface RealVerifyPlan {
   readonly instanceName: string;
   readonly verifyRoot: string;
@@ -43,6 +52,10 @@ export interface RealVerifyPlan {
   readonly ignoredOuterHcSession: string | null;
   readonly clean: boolean;
   readonly orcaArgs: readonly string[];
+  /** Where the board front end is built (inside `instanceDir`, so `--clean` removes it). */
+  readonly boardDistDir: string;
+  /** Whether this run must build the board front end into `boardDistDir` before starting the CLI. */
+  readonly buildsBoard: boolean;
   readonly verifyEnv: Readonly<Record<string, string | undefined>>;
 }
 
@@ -240,6 +253,7 @@ function assembleResolvedPlan(params: {
     };
   }
   const verifyEnv = buildRealVerifyEnv(instanceDir, params.env);
+  const boardDistDir = join(instanceDir, REAL_VERIFY_BOARD_DIST_SUBDIR);
   const runtimeDir = resolveRealVerifyRuntimeDir(instanceDir, params.env);
   const ownedRuntimeDir = runtimeDir.owned ? runtimeDir.dir : null;
   const hcSession = deriveRealVerifyHcSession(instanceDir);
@@ -272,6 +286,11 @@ function assembleResolvedPlan(params: {
       ignoredOuterHcSession,
       clean: params.clean,
       orcaArgs: params.orcaArgs,
+      boardDistDir,
+      buildsBoard:
+        !params.clean &&
+        startsBackend(params.orcaArgs) &&
+        readNonEmptyEnv(verifyEnv, ORCA_SERVER_ENTRY_ENV) === undefined,
       verifyEnv,
     },
   };

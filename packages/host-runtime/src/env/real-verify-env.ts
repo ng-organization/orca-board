@@ -19,6 +19,9 @@ export const HC_SOCKET_ENV = "HC_SOCKET";
 export const HC_TERMINAL_SOCKET_ENV = "HC_TERMINAL_SOCKET";
 export const ORCA_HC_BIN_ENV = "ORCA_HC_BIN";
 export const ORCA_TAILSCALE_BIN_ENV = "ORCA_TAILSCALE_BIN";
+export const ORCA_BOARD_DIST_DIR_ENV = "ORCA_BOARD_DIST_DIR";
+export const ORCA_NO_BROWSER_ENV = "ORCA_NO_BROWSER";
+export const REAL_VERIFY_BOARD_DIST_SUBDIR = "board-dist";
 export const REAL_VERIFY_HC_STATE_SUBDIR = "hc-state";
 export const REAL_VERIFY_RUNTIME_DIR_ROOT = "/tmp";
 export const REAL_VERIFY_RUNTIME_DIR_PREFIX = "ov-";
@@ -93,7 +96,9 @@ export function resolveRealVerifyRuntimeDir(
  * herdr-core's socket path stays under macOS's 103-byte limit), pins ORCA_HOME to the
  * isolated verification directory, pins HC_SESSION to an instance-derived session and
  * XDG_STATE_HOME into the instance directory so herdr-core state is cleaned with the
- * instance, strips external ORCA_DATA_DIR / ORCA_STATE_DIR / ORCA_LOG_DIR and
+ * instance, pins ORCA_BOARD_DIST_DIR to a board build inside the instance directory (so the
+ * outer value never leaks in and `--clean` removes the build), sets ORCA_NO_BROWSER so
+ * `orca open` never launches a desktop browser, strips external ORCA_DATA_DIR / ORCA_STATE_DIR / ORCA_LOG_DIR and
  * HC_SOCKET / HC_TERMINAL_SOCKET overrides, and always sets ORCA_ISOLATED_RUN itself
  * (never reading from process.env).
  */
@@ -117,5 +122,7 @@ export function buildRealVerifyEnv(
   next[HC_SESSION_ENV] = deriveRealVerifyHcSession(resolvedHome);
   next[XDG_STATE_HOME_ENV] = join(resolvedHome, REAL_VERIFY_HC_STATE_SUBDIR);
   next[XDG_RUNTIME_DIR_ENV] = resolveRealVerifyRuntimeDir(resolvedHome, env).dir;
+  next[ORCA_BOARD_DIST_DIR_ENV] = join(resolvedHome, REAL_VERIFY_BOARD_DIST_SUBDIR);
+  next[ORCA_NO_BROWSER_ENV] = "1";
   return next;
 }

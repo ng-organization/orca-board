@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { lstat, readlink, realpath, rm } from "node:fs/promises";
-import { dirname, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HC_SESSION_ENV } from "@orca-board/host-runtime";
+import { build as viteBuild } from "vite";
 import {
   assertSafeOwnedRuntimeDir,
   cleanSafeOwnedRuntimeDir,
@@ -17,6 +18,7 @@ import {
 } from "./real-verify-plan.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
+const BOARD_ROOT = resolve(REPO_ROOT, "apps", "board");
 const CLI_BIN_PATH = resolve(REPO_ROOT, "apps", "cli", "src", "bin.ts");
 const FORWARD_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
 
@@ -143,6 +145,20 @@ function spawnOrcaCli(
   });
 }
 
+/**
+ * Builds the board front end into the instance directory (never the work tree's `apps/board/dist`),
+ * with Vite's cache there too, so `--clean` removes everything this run wrote.
+ */
+async function buildBoardIntoInstance(plan: RealVerifyPlan): Promise<void> {
+  process.stderr.write(`[verify:real] building board front end into ${plan.boardDistDir}\n`);
+  await viteBuild({
+    root: BOARD_ROOT,
+    cacheDir: join(plan.instanceDir, ".vite-cache"),
+    logLevel: "silent",
+    build: { outDir: plan.boardDistDir, emptyOutDir: true },
+  });
+}
+
 function writeIgnoredHcSessionNotice(plan: RealVerifyPlan): void {
   if (plan.ignoredOuterHcSession !== null) {
     process.stderr.write(
@@ -225,6 +241,9 @@ async function runRealVerifyCli(
     `[verify:real] instance=${plan.instanceName} dir=${plan.instanceDir} port=${String(plan.port)} service=${plan.serviceName} session=${plan.hcSession}\n`,
   );
   writeIgnoredHcSessionNotice(plan);
+  if (plan.buildsBoard) {
+    await buildBoardIntoInstance(plan);
+  }
   return spawnOrcaCli(plan.orcaArgs, plan.verifyEnv);
 }
 

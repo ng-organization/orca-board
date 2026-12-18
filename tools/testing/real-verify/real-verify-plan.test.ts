@@ -24,6 +24,9 @@ import {
   deriveIsolatedServiceIdentity,
   deriveRealVerifyHcSession,
   deriveRealVerifyRuntimeDir,
+  ORCA_BOARD_DIST_DIR_ENV,
+  ORCA_NO_BROWSER_ENV,
+  REAL_VERIFY_BOARD_DIST_SUBDIR,
 } from "@orca-board/host-runtime";
 import { expect, it } from "vitest";
 import {
@@ -274,4 +277,22 @@ it("refuses non-colliding --orca-home, --name, --url, and ORCA_URL and points to
     expect(reason).toContain(item.source);
     expect(reason).toContain("--instance");
   }
+});
+
+it("builds the board into the instance directory for serve and service install only, never for a stand-in server or other commands", () => {
+  const instanceDir = "/virtual/cache/orca-board-verify/default";
+  const boardDistDir = join(instanceDir, REAL_VERIFY_BOARD_DIST_SUBDIR);
+  const outerDist = "/virtual/worktree/apps/board/dist";
+  const serve = unwrapPlan(planRealVerifyRun(["serve"], { ...SAFE_ENV, [ORCA_BOARD_DIST_DIR_ENV]: outerDist }));
+  expect(serve.boardDistDir).toBe(boardDistDir);
+  expect(serve.buildsBoard).toBe(true);
+  expect(serve.verifyEnv[ORCA_BOARD_DIST_DIR_ENV]).toBe(boardDistDir);
+  expect(serve.verifyEnv[ORCA_NO_BROWSER_ENV]).toBe("1");
+  expect(unwrapPlan(planRealVerifyRun(["service", "install"], SAFE_ENV)).buildsBoard).toBe(true);
+  expect(unwrapPlan(planRealVerifyRun(["open"], SAFE_ENV)).buildsBoard).toBe(false);
+  expect(unwrapPlan(planRealVerifyRun(["service", "status"], SAFE_ENV)).buildsBoard).toBe(false);
+  expect(unwrapPlan(planRealVerifyRun(["--clean"], SAFE_ENV)).buildsBoard).toBe(false);
+  expect(
+    unwrapPlan(planRealVerifyRun(["serve"], { ...SAFE_ENV, ORCA_SERVER_ENTRY: "/virtual/stub.js" })).buildsBoard,
+  ).toBe(false);
 });
