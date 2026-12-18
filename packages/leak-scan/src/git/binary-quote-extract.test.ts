@@ -64,3 +64,30 @@ it("keeps exact line numbers for valid NUL-free UTF-8 text (e.g. .gitattributes 
     { lineNumber: 4, text: "line four" },
   ]);
 });
+
+it("does not split binary quotes containing symbols, kana, fullwidth currency, or zero-width chars", () => {
+  const left = "整理旧笔记顺手把每个章节按";
+  const right = "主题分类再放回文件夹里面去";
+  const markers = ["※", "→", "あ", "カ", "￥", "\u200b", "\u200c", "\u200d"];
+
+  for (const marker of markers) {
+    const quote = `${left}${marker}${right}`;
+    const utf16Be = Buffer.from(quote, "utf16le");
+    utf16Be.swap16();
+    const embeddings = [
+      Buffer.concat([Buffer.from([0x00, 0x01]), Buffer.from(quote, "utf8"), Buffer.from([0x00])]),
+      Buffer.concat([Buffer.from([0xff, 0xc0]), Buffer.from(quote, "utf8"), Buffer.from([0xfe])]),
+      Buffer.concat([Buffer.alloc(2), Buffer.from(quote, "utf16le"), Buffer.alloc(2)]),
+      Buffer.concat([Buffer.alloc(3), utf16Be, Buffer.alloc(3)]),
+    ];
+    const matcher = createOwnerQuoteMatcher();
+    matcher.addOwnerMessage(quote);
+    for (const payload of embeddings) {
+      const joined = extractBinaryQuoteCandidateLines(payload)
+        .map((l) => l.text)
+        .join("\n");
+      expect(joined).toContain(quote);
+      expect(matcher.inspect(joined).matched).toBe(true);
+    }
+  }
+});
