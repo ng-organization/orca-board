@@ -39,6 +39,7 @@ interface RenderOptions {
   readonly quotes: readonly Quote[];
   readonly agent?: AgentSummary;
   readonly viewingPreviousSession?: boolean;
+  readonly isDisconnected?: boolean;
   readonly locale?: "zh-CN" | "en";
   readonly failSend?: boolean;
 }
@@ -78,6 +79,7 @@ function renderComposer(options: RenderOptions) {
         ownerSendClient={ownerSendClient}
         agent={options.agent ?? makeAgent()}
         viewingPreviousSession={options.viewingPreviousSession ?? false}
+        isDisconnected={options.isDisconnected === true}
         onBackToCurrentSession={() => undefined}
         onOpenTerminalFallback={() => undefined}
         onMessageSent={onMessageSent}
@@ -214,18 +216,33 @@ it("验收3-发送失败时不调 onQuotesSent，引用留着能重发", async (
 });
 
 it.each([
-  ["看旧会话", { viewingPreviousSession: true }],
+  ["看旧对话", { viewingPreviousSession: true }],
   ["AI 不可发（等批准）", { agent: makeAgent("waiting") }],
-] as const)("验收3-发话框锁住时（%s）引用预览照样显示，删除和发送不可用", async (label, lock) => {
+] as const)("验收3（按 #654 U18 同步）-发话框锁住时（%s）换成只读锁住说明不渲染输入栏，上方引用预览照样显示且删除不可用", async (label, lock) => {
   expect(label).not.toBe("");
   const user = userEvent.setup();
   const { onRemoveQuote, sent } = renderComposer({ quotes: QUOTES, ...lock });
   expect(screen.getAllByText("第一段引用的话").length).toBeGreaterThan(0);
   expect(screen.getAllByText("const answer = 42;").length).toBeGreaterThan(0);
+  expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+  expect(screen.queryByTestId("composer-send-button")).toBeNull();
   const remove = removeButtonOf("第一段引用的话");
   expect(remove).toHaveProperty("disabled", true);
   expect(removeButtonOf("const answer = 42;")).toHaveProperty("disabled", true);
+  await user.click(remove);
+  expect(onRemoveQuote).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
+});
+
+it("验收3（#653 U16 + #654 U18）-整站断网时保持置灰输入栏不出锁住说明，引用预览删除和发送均禁用", async () => {
+  const user = userEvent.setup();
+  const { onRemoveQuote, sent } = renderComposer({ quotes: QUOTES, isDisconnected: true });
+  expect(screen.queryByTestId("composer-lock-banner")).toBeNull();
+  expect(screen.getByTestId("composer-textarea")).toHaveProperty("disabled", true);
   expect(sendButton()).toHaveProperty("disabled", true);
+  const remove = removeButtonOf("第一段引用的话");
+  expect(remove).toHaveProperty("disabled", true);
   await user.click(remove);
   expect(onRemoveQuote).not.toHaveBeenCalled();
   expect(sent).toEqual([]);

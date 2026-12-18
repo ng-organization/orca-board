@@ -16,10 +16,7 @@ import type { ConversationStreamAdapter } from "../conversation/session/conversa
 import { createBrowserCredentialStore } from "../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../shared/api/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "../terminals/screen/terminal-screen-stream.ts";
-import {
-  QueueStream,
-  createMemoryStorage,
-} from "../testing/conversation/board-conversation-test-fixture.ts";
+import { QueueStream, createMemoryStorage } from "../testing/conversation/board-conversation-test-fixture.ts";
 import {
   ReconnectableBoardStream,
   createFakeSeg5Fetch,
@@ -31,16 +28,17 @@ interface LifecycleHarnessState extends FakeSeg5ServerState {
   sessionsByAgent?: Record<string, readonly unknown[]>;
 }
 
-function makeSnapshot(): Segment5BoardEvent {
+function makeSnapshot(status: "waiting" | "working" = "waiting", seq = 1): Segment5BoardEvent {
   return Segment5BoardEventSchema.parse({
-    kind: "snapshot", seq: 1, serverTime: "2026-12-10T10:10:00.000Z", reason: "initial",
+    kind: "snapshot", seq, serverTime: "2026-12-10T10:10:00.000Z", reason: seq === 1 ? "initial" : "resync",
     projects: [{
       kind: "remote_repo", id: "repo:1111111111111111", machineCode: null, name: "orca-board",
       agents: [{
         id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
         projectId: "repo:1111111111111111", name: "样式工人", parentTerminalId: null,
-        roleLabel: "工人", groupLabel: null, provider: "claude_code", status: "waiting",
-        waitingKind: "approval", statusSince: "2026-12-10T10:00:00.000Z", activity: "Run pnpm test", turnSeq: 1,
+        roleLabel: "工人", groupLabel: null, provider: "claude_code", status,
+        waitingKind: status === "waiting" ? "approval" : null,
+        statusSince: "2026-12-10T10:00:00.000Z", activity: "Run pnpm test", turnSeq: 1,
       }],
     }],
   });
@@ -147,7 +145,8 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   state.questions = [];
   state.nextAnswerError = { status: 409, code: "QUESTION_ALREADY_RESOLVED", data: { status: "answered" } };
   await user.click(screen.getByTestId("question-allow-once-q:hook_t1_02"));
-  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("给 样式工人 发话…");
+  expect(await screen.findByTestId("composer-lock-banner")).toBeTruthy();
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
   state.questions = [q3];
   pushQuestionsChanged(reconnectStream, "q:hook_t1_03");
@@ -160,6 +159,10 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   state.questions = [];
   state.nextAnswerError = { status: 404, code: "QUESTION_NOT_FOUND", data: {} };
   await user.click(screen.getByTestId("question-allow-once-q:hook_t1_01"));
+  expect(await screen.findByTestId("composer-lock-banner")).toBeTruthy();
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+
+  reconnectStream.streams[0]?.push(makeSnapshot("working", 2));
   expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("给 样式工人 发话…");
 });
 
@@ -169,8 +172,8 @@ it("does not leak post-deny placeholder into previous session read-only composer
     questions: [makeApproval("q:hook_t1_01", 1, "pnpm test")], listCalls: 0, answerCalls: [],
     sessionsByAgent: {
       "m1:t1": [
-        { sessionId: "sess-prev", order: 1, startedAt: "2026-12-10T09:00:00.000Z", lastActivityAt: "2026-12-10T09:30:00.000Z", title: "旧会话", isCurrent: false },
-        { sessionId: "sess-curr", order: 2, startedAt: "2026-12-10T10:00:00.000Z", lastActivityAt: "2026-12-10T10:05:00.000Z", title: "当前会话", isCurrent: true },
+        { sessionId: "sess-prev", order: 1, startedAt: "2026-12-10T09:00:00.000Z", lastActivityAt: "2026-12-10T09:30:00.000Z", title: "旧对话", isCurrent: false },
+        { sessionId: "sess-curr", order: 2, startedAt: "2026-12-10T10:00:00.000Z", lastActivityAt: "2026-12-10T10:05:00.000Z", title: "当前对话", isCurrent: true },
       ],
     },
     conversationByAgent: {
@@ -196,9 +199,13 @@ it("does not leak post-deny placeholder into previous session read-only composer
   await user.click(await screen.findByTestId("conversation-menu-sessions"));
   await user.click(await screen.findByTestId("session-item-sess-prev"));
   await screen.findByTestId("previous-session-banner");
-  const prevTextarea = await screen.findByTestId("composer-textarea");
-  expect(prevTextarea.hasAttribute("disabled")).toBe(true);
-  expect(prevTextarea.getAttribute("placeholder")).not.toBe("告诉它该怎么做…");
+  expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+
+  await user.click(screen.getByTestId("back-to-current-session-button"));
+  const restoredTextarea = await screen.findByTestId("composer-textarea");
+  expect(restoredTextarea.hasAttribute("disabled")).toBe(false);
+  expect(restoredTextarea.getAttribute("placeholder")).toBe("告诉它该怎么做…");
 });
 
 it("anchors approval decision record after its block when new messages arrive and hides it in new blank session", async () => {

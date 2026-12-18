@@ -151,8 +151,6 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
     "AI is waiting for your approval, so input is locked to avoid accidental confirmation. Handle it above or directly in the terminal.",
   "conversation.lock_waiting_answer":
     "AI is waiting for your answer, so input is locked. Answer it above or directly in the terminal.",
-  "conversation.lock_waiting_login":
-    "AI is waiting for login, so input is locked. Complete login in the terminal.",
   "conversation.lock_unreported":
     "This AI's status is unknown, so input is locked to avoid accidental confirmation. Send in the terminal or restart the AI to restore status reporting.",
   "conversation.lock_error":

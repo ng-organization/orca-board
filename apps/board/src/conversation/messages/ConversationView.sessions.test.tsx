@@ -217,7 +217,7 @@ it("returns from old session via header back to previous sessions and again via 
     expect(screen.getByTestId("block-assistant-s1-r1").textContent).toContain(SESS1_REPLY);
   });
   expect(screen.getByTestId("conversation-header-meta").textContent).toBe("第 1 次对话·只读");
-  expect(screen.getByTestId<HTMLTextAreaElement>("composer-textarea").disabled).toBe(true);
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
   expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
 
   const backToSessionsBtn = screen.getByTestId("conversation-subpage-back");

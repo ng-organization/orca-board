@@ -1,9 +1,5 @@
 /* Mobile (< 768px): zero horizontal overflow, stacked cards, full-bleed chat */
 @media (max-width: 767px) {
-  .question-card {
-    padding: var(--space-lg);
-  }
-
   /* Prevent iOS Safari auto-zoom on focus by keeping all typable controls and native selects >= 16px */
   :root:root input:not([type="button" i]):not([type="checkbox" i]):not([type="color" i]):not([type="file" i]):not([type="hidden" i]):not([type="image" i]):not([type="radio" i]):not([type="range" i]):not([type="reset" i]):not([type="submit" i]),
   :root:root textarea,
@@ -43,10 +39,6 @@
 
   .conversation-scroll {
     padding: var(--space-lg) var(--space-md);
-  }
-
-  .conversation-questions {
-    padding: var(--space-sm) var(--space-md) var(--space-xs);
   }
 
   .message-composer,

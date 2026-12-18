@@ -86,7 +86,7 @@ function renderComposer(options: RenderComposerOptions) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const buildTree = (agent: AgentSummary) => (
+  const buildTree = (agent: AgentSummary, isDisconnected = false) => (
     <QueryClientProvider client={queryClient}>
       <MessageComposer
         locale={options.locale ?? "zh-CN"}
@@ -94,6 +94,7 @@ function renderComposer(options: RenderComposerOptions) {
         ownerSendClient={ownerSendClient}
         agent={agent}
         viewingPreviousSession={false}
+        isDisconnected={isDisconnected}
         quotes={[]}
         onRemoveQuote={() => undefined}
         onQuotesSent={() => undefined}
@@ -109,8 +110,8 @@ function renderComposer(options: RenderComposerOptions) {
   return {
     calls,
     sent,
-    rerenderAgent: (nextAgent: AgentSummary) => {
-      rendered.rerender(buildTree(nextAgent));
+    rerenderAgent: (nextAgent: AgentSummary, isDisconnected = false) => {
+      rendered.rerender(buildTree(nextAgent, isDisconnected));
     },
   };
 }
@@ -127,7 +128,6 @@ it("does not intercept picker or send keys while IME composition is active", asy
   const initialActive = textarea.getAttribute("aria-activedescendant");
   expect(initialActive).not.toBeNull();
 
-  // During IME composition (compositionStart), navigation/selection/escape keys are ignored.
   fireEvent.compositionStart(textarea);
   for (const key of ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"]) {
     const notCanceled = fireEvent.keyDown(textarea, { key });
@@ -137,7 +137,6 @@ it("does not intercept picker or send keys while IME composition is active", asy
   expect(screen.getByRole("listbox")).toBeTruthy();
   expect(sent).toEqual([]);
 
-  // Also guard native KeyboardEvent.isComposing without compositionStart.
   fireEvent.compositionEnd(textarea);
   const composingEvent = new KeyboardEvent("keydown", {
     key: "Enter",
@@ -149,7 +148,6 @@ it("does not intercept picker or send keys while IME composition is active", asy
   expect(composingEvent.defaultPrevented).toBe(false);
   expect(screen.getByRole("listbox")).toBeTruthy();
 
-  // After composition ends, ArrowDown and Enter work normally.
   fireEvent.keyDown(textarea, { key: "ArrowDown" });
   expect(textarea.getAttribute("aria-activedescendant")).not.toBe(initialActive);
   fireEvent.keyDown(textarea, { key: "Enter" });
@@ -229,33 +227,34 @@ it("shows localized unavailable error and still allows sending with Enter", asyn
   });
 });
 
-it("resets stuck IME composition flag when composer is disabled or blurred without compositionend", async () => {
+it("resets stuck IME composition flag when composer is disabled, locked, or blurred without compositionend", async () => {
   const user = userEvent.setup();
-  const { sent, rerenderAgent } = renderComposer({
-    agent: makeAgent("claude_code", { id: "m1:t1", status: "idle" }),
-  });
+  const idleAgent = makeAgent("claude_code", { id: "m1:t1", status: "idle" });
+  const { sent, rerenderAgent } = renderComposer({ agent: idleAgent });
   const textarea = screen.getByTestId("composer-textarea");
 
   await user.type(textarea, "hello");
   fireEvent.compositionStart(textarea);
-  // Agent switches to waiting approval -> composer becomes locked/disabled before compositionend.
-  rerenderAgent(makeAgent("claude_code", { id: "m1:t1", status: "waiting" }));
-  rerenderAgent(makeAgent("claude_code", { id: "m1:t1", status: "idle" }));
-
+  rerenderAgent(idleAgent, true);
+  rerenderAgent(idleAgent, false);
   fireEvent.keyDown(textarea, { key: "Enter" });
-  await waitFor(() => {
-    expect(sent).toEqual(["hello"]);
-  });
+  await waitFor(() => { expect(sent).toEqual(["hello"]); });
 
-  // Also reset when textarea blurs mid-composition without compositionend.
-  await user.type(textarea, "world");
+  await user.type(textarea, "locked");
   fireEvent.compositionStart(textarea);
-  fireEvent.blur(textarea);
-  fireEvent.focus(textarea);
-  fireEvent.keyDown(textarea, { key: "Enter" });
-  await waitFor(() => {
-    expect(sent).toEqual(["hello", "world"]);
-  });
+  rerenderAgent(makeAgent("claude_code", { id: "m1:t1", status: "waiting" }));
+  expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
+  rerenderAgent(idleAgent);
+  const remounted = screen.getByTestId("composer-textarea");
+  fireEvent.keyDown(remounted, { key: "Enter" });
+  await waitFor(() => { expect(sent).toEqual(["hello", "locked"]); });
+
+  await user.type(remounted, "world");
+  fireEvent.compositionStart(remounted);
+  fireEvent.blur(remounted);
+  fireEvent.focus(remounted);
+  fireEvent.keyDown(remounted, { key: "Enter" });
+  await waitFor(() => { expect(sent).toEqual(["hello", "locked", "world"]); });
 });
 
 it("resets Escape-dismissed state when switching to another Claude agent", async () => {
@@ -273,7 +272,6 @@ it("resets Escape-dismissed state when switching to another Claude agent", async
   fireEvent.keyDown(textarea, { key: "Escape" });
   expect(screen.queryByRole("listbox")).toBeNull();
 
-  // Switch to another Claude agent while textarea still starts with "/".
   rerenderAgent(makeAgent("claude_code", { id: "m1:t3" }));
   await waitFor(() => {
     expect(screen.getByRole("listbox")).toBeTruthy();
@@ -301,7 +299,6 @@ it("uses stable command-name option ids and resets listbox scrollTop when filter
   expect(optTenBefore?.id).toBeTruthy();
   expect(optTenBefore?.id).toMatch(/^[^\s]+$/u);
 
-  // Simulate user scrolled down, then filter narrows list while highlight stays at index 0.
   listbox.scrollTop = 200;
   await user.type(textarea, "skill-01");
   await waitFor(() => {

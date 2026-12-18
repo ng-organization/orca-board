@@ -13,6 +13,5 @@
 @import "./conversation/messages/messages.css";
 @import "./terminals/screen/terminal-screen.css";
 @import "./shared/shell/narrow-tablet.css";
-@import "./questions/questions.css";
 @import "./agents/shell/shell-drawer.css";
 @import "./shared/shell/narrow-mobile.css";

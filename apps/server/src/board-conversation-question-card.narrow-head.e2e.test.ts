@@ -14,12 +14,12 @@ import {
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
-// #432 验收标准 4（窄屏卡头）：原来在集中答页上测的 360px 窄屏卡头（board-question-card-narrow-head），
-// 搬到对话页上测，断言照原来的：一台远程电脑（名字 120 字）上的 AI（名字 19 字）在等批准（没装钩子，回终端答），
-// 360×800 打开看板、点它那一行进它的对话，对话里它那张问题卡的卡头不横向溢出、AI 名保留可读宽度、长电脑名截断成省略号。
+// #432 验收标准 4（窄屏布局，按 #654 U18 同步）：
+// 一台远程电脑（名字 120 字）上的 AI（名字 19 字）处于等登录状态，360×800 窄屏打开它的对话页，
+// 验证对话流不再放旧问题卡，页头与底部登录锁住框均不横向溢出，长电脑名在底部锁住说明中正常折行且原因与终端按钮上下叠排。
 
 const BOARD_DIR = resolve(import.meta.dirname, "../../board");
-const LONG_AGENT_NAME = "claude-alpha-worker"; // 19 chars
+const LONG_AGENT_NAME = "claude-alpha-worker";
 const LONG_MACHINE_NAME = "remote-build-cluster-".padEnd(120, "x");
 const NARROW_VIEWPORT = { width: 360, height: 800 } as const;
 const MIN_AGENT_VISIBLE_WIDTH_PX = 48;
@@ -46,7 +46,6 @@ function fakeHcResults(projectDir: string): Record<string, unknown> {
   };
 }
 
-// A fake `hc connect`: answers the calls above at once and every other call with "method not found".
 function writeFakeHc(rootDir: string): string {
   const projectDir = join(rootDir, "proj-narrow");
   mkdirSync(projectDir, { recursive: true });
@@ -69,50 +68,58 @@ function writeFakeHc(rootDir: string): string {
   return bin;
 }
 
-
-const NarrowHeadSchema = z.object({
+const NarrowLoginLockSchema = z.object({
   htmlOverflowPx: z.number(),
-  headScrollWidth: z.number(),
-  headClientWidth: z.number(),
-  headRight: z.number(),
-  cardInnerRight: z.number(),
+  questionCardCount: z.number(),
+  composerTextareaCount: z.number(),
+  headerScrollWidth: z.number(),
+  headerClientWidth: z.number(),
   agentWidth: z.number(),
-  machineOverflowing: z.boolean(),
-  machineTextOverflow: z.string(),
-  machineTitle: z.string().nullable(),
-  machineText: z.string(),
-  lowestTop: z.number(),
-  highestBottom: z.number(),
+  lockScrollWidth: z.number(),
+  lockClientWidth: z.number(),
+  lockLeft: z.number(),
+  lockRight: z.number(),
+  noticeText: z.string(),
+  noticeBottom: z.number(),
+  reasonText: z.string(),
+  reasonTop: z.number(),
+  reasonBottom: z.number(),
+  buttonTop: z.number(),
 });
 
 const MEASURE_SCRIPT = `(() => {
-  const card = document.querySelector('[data-testid="conversation-view"] [data-testid^="question-card-"]');
-  const head = card?.querySelector(".question-card-header");
-  const agent = head?.querySelector(".question-agent-label");
-  const machine = head?.querySelector(".machine-tag");
-  if (!(card instanceof HTMLElement) || !(head instanceof HTMLElement) || !(agent instanceof HTMLElement) || !(machine instanceof HTMLElement)) {
-    throw new Error("missing card head elements on the conversation page");
+  const view = document.querySelector('[data-testid="conversation-view"]');
+  const header = view?.querySelector("header");
+  const agent = header?.querySelector("h2");
+  const lock = view?.querySelector('[data-testid="composer-lock-banner"]');
+  const paragraphs = lock ? Array.from(lock.querySelectorAll("p")) : [];
+  const button = lock?.querySelector("button");
+  if (!(view instanceof HTMLElement) || !(header instanceof HTMLElement) || !(agent instanceof HTMLElement) || !(lock instanceof HTMLElement) || paragraphs.length < 2 || !(button instanceof HTMLElement)) {
+    throw new Error("missing conversation header or login lock banner elements on the conversation page");
   }
-  const cardStyle = getComputedStyle(card);
-  const cardRect = card.getBoundingClientRect();
-  const childRects = Array.from(head.children).map((el) => el.getBoundingClientRect());
+  const [notice, reason] = paragraphs;
+  const lockRect = lock.getBoundingClientRect();
   return {
     htmlOverflowPx: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    headScrollWidth: head.scrollWidth,
-    headClientWidth: head.clientWidth,
-    headRight: head.getBoundingClientRect().right,
-    cardInnerRight: cardRect.right - (Number.parseFloat(cardStyle.borderRightWidth) || 0) - (Number.parseFloat(cardStyle.paddingRight) || 0),
+    questionCardCount: view.querySelectorAll('[data-testid^="question-card-"]').length,
+    composerTextareaCount: view.querySelectorAll('[data-testid="composer-textarea"]').length,
+    headerScrollWidth: header.scrollWidth,
+    headerClientWidth: header.clientWidth,
     agentWidth: agent.getBoundingClientRect().width,
-    machineOverflowing: machine.scrollWidth > machine.clientWidth,
-    machineTextOverflow: getComputedStyle(machine).textOverflow,
-    machineTitle: machine.getAttribute("title"),
-    machineText: machine.textContent ?? "",
-    lowestTop: Math.max(...childRects.map((r) => r.top)),
-    highestBottom: Math.min(...childRects.map((r) => r.bottom)),
+    lockScrollWidth: lock.scrollWidth,
+    lockClientWidth: lock.clientWidth,
+    lockLeft: lockRect.left,
+    lockRight: lockRect.right,
+    noticeText: notice.textContent?.trim() ?? "",
+    noticeBottom: notice.getBoundingClientRect().bottom,
+    reasonText: reason.textContent?.trim() ?? "",
+    reasonTop: reason.getBoundingClientRect().top,
+    reasonBottom: reason.getBoundingClientRect().bottom,
+    buttonTop: button.getBoundingClientRect().top,
   };
 })()`;
 
-async function openCardInConversation(browser: Browser, server: RunningServer, locale: "zh-CN" | "en"): Promise<Page> {
+async function openLoginConversation(browser: Browser, server: RunningServer, locale: "zh-CN" | "en"): Promise<Page> {
   const context = await browser.newContext({ viewport: NARROW_VIEWPORT, locale });
   context.setDefaultTimeout(8_000);
   const page = await context.newPage();
@@ -122,7 +129,7 @@ async function openCardInConversation(browser: Browser, server: RunningServer, l
   await page.locator('[data-testid^="agent-open-"]').filter({ visible: true }).first().click();
   const view = page.getByTestId("conversation-view");
   await view.getByRole("heading", { name: LONG_AGENT_NAME, exact: true }).waitFor({ state: "visible" });
-  await view.locator('[data-testid^="question-card-"]').first().waitFor({ state: "visible" });
+  await view.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
   return page;
 }
 
@@ -150,20 +157,23 @@ async function withNarrowBoard(run: (browser: Browser, server: RunningServer) =>
   }
 }
 
-it("#432 验收标准 4（窄屏卡头，原在集中答页上测）：360px 窄屏、长 AI 名与 120 字电脑名，对话页里的问题卡卡头不横向溢出、AI 名保留可读宽度、长电脑名截断成省略号", async () => {
+it("#432 验收标准 4（按 #654 U18 同步）：360px 窄屏、长 AI 名与 120 字电脑名，对话页页头与底部登录锁住区均不横向溢出、长电脑名正常折行展示且无旧登录卡", async () => {
   await withNarrowBoard(async (browser, server) => {
     for (const locale of ["zh-CN", "en"] as const) {
-      const page = await openCardInConversation(browser, server, locale);
-      const m = NarrowHeadSchema.parse(await page.evaluate(MEASURE_SCRIPT));
+      const page = await openLoginConversation(browser, server, locale);
+      const m = NarrowLoginLockSchema.parse(await page.evaluate(MEASURE_SCRIPT));
+      expect(m.questionCardCount, `${locale} 对话流内无旧问题卡`).toBe(0);
+      expect(m.composerTextareaCount, `${locale} 锁住时不渲染输入框`).toBe(0);
       expect(m.htmlOverflowPx, `${locale} 页面不横向溢出`).toBeLessThanOrEqual(TOLERANCE_PX);
-      expect(m.headScrollWidth, `${locale} 卡头内容不超出自身宽度`).toBeLessThanOrEqual(m.headClientWidth + TOLERANCE_PX);
-      expect(m.headRight, `${locale} 卡头不超出卡片内容右沿`).toBeLessThanOrEqual(m.cardInnerRight + TOLERANCE_PX);
-      expect(m.lowestTop, `${locale} 卡头元素同一行对齐`).toBeLessThan(m.highestBottom);
+      expect(m.headerScrollWidth, `${locale} 页头内容不超出自身宽度`).toBeLessThanOrEqual(m.headerClientWidth + TOLERANCE_PX);
       expect(m.agentWidth, `${locale} AI 名保留可见宽度 >= ${String(MIN_AGENT_VISIBLE_WIDTH_PX)}px`).toBeGreaterThanOrEqual(MIN_AGENT_VISIBLE_WIDTH_PX);
-      expect(m.machineOverflowing, `${locale} 长电脑名发生省略截断`).toBe(true);
-      expect(m.machineTextOverflow, `${locale} 长电脑名启用省略号`).toBe("ellipsis");
-      expect(m.machineTitle, `${locale} 截断电脑名提供完整 title`).toBe(LONG_MACHINE_NAME);
-      expect(m.machineText, `${locale} 截断电脑名保留完整读屏文字`).toBe(LONG_MACHINE_NAME);
+      expect(m.lockScrollWidth, `${locale} 底部登录锁住框不超出自身宽度`).toBeLessThanOrEqual(m.lockClientWidth + TOLERANCE_PX);
+      expect(m.lockLeft, `${locale} 底部登录锁住框左沿在视口内`).toBeGreaterThanOrEqual(0);
+      expect(m.lockRight, `${locale} 底部登录锁住框右沿不超出 360px 视口`).toBeLessThanOrEqual(NARROW_VIEWPORT.width + TOLERANCE_PX);
+      expect(m.noticeText, `${locale} 登录说明含完整 120 字电脑名`).toContain(LONG_MACHINE_NAME);
+      expect(m.reasonText, `${locale} 次行显示登录原因原文`).toBe("Waiting login");
+      expect(m.reasonTop, `${locale} 次行原因排在主句下方`).toBeGreaterThanOrEqual(m.noticeBottom - 2);
+      expect(m.buttonTop, `${locale} 终端按钮排在原因下方`).toBeGreaterThanOrEqual(m.reasonBottom - 2);
       await page.context().close();
     }
   });

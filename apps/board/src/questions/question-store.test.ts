@@ -19,6 +19,7 @@ import {
   formatApprovalDecisionSummary,
   selectEarliestPendingApproval,
   selectEarliestPendingDockQuestion,
+  selectEarliestPendingLoginQuestion,
 } from "./question-store.ts";
 
 function makeSampleList(): ListQuestionsOutput {
@@ -56,7 +57,6 @@ it("tracks in-memory questions, per-agent decisions and post-deny state, scopes 
 
   store.replaceFromList(makeSampleList());
   expect(store.getSnapshot().questions).toHaveLength(2);
-
   expect(store.beginSubmitting(q1)).toBe(true);
   expect(store.beginSubmitting(q1)).toBe(false);
   expect(store.beginSubmitting(q2)).toBe(true);
@@ -72,28 +72,12 @@ it("tracks in-memory questions, per-agent decisions and post-deny state, scopes 
 
   store.setFeedback({ kind: "already_answered", questionId: q1, agentId: "m1:t1" });
   store.setFeedback({ kind: "withdrawn", questionId: q2, agentId: "m1:t2" });
-  expect(store.getSnapshot().feedbackByAgent["m1:t1"]).toEqual({
-    kind: "already_answered",
-    questionId: q1,
-    agentId: "m1:t1",
-  });
-  expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toEqual({
-    kind: "withdrawn",
-    questionId: q2,
-    agentId: "m1:t2",
-  });
+  expect(store.getSnapshot().feedbackByAgent["m1:t1"]).toEqual({ kind: "already_answered", questionId: q1, agentId: "m1:t1" });
+  expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toEqual({ kind: "withdrawn", questionId: q2, agentId: "m1:t2" });
 
-  store.recordApprovalDecision("m1:t1", {
-    id: q1,
-    kind: "denied",
-    summary: "pnpm test",
-    sessionId: null,
-    afterBlockId: null,
-  });
+  store.recordApprovalDecision("m1:t1", { id: q1, kind: "denied", summary: "pnpm test", sessionId: null, afterBlockId: null });
   store.setPostDenyPrompt("m1:t1", q1);
-  expect(store.getSnapshot().decisionsByAgent["m1:t1"]).toEqual([
-    { id: q1, kind: "denied", summary: "pnpm test", sessionId: null, afterBlockId: null },
-  ]);
+  expect(store.getSnapshot().decisionsByAgent["m1:t1"]).toEqual([{ id: q1, kind: "denied", summary: "pnpm test", sessionId: null, afterBlockId: null }]);
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(q1);
 
   store.setPostDenyPrompt("m1:t1", null);
@@ -101,11 +85,7 @@ it("tracks in-memory questions, per-agent decisions and post-deny state, scopes 
 
   store.dismissAgentFeedback("m1:t1");
   expect(store.getSnapshot().feedbackByAgent["m1:t1"]).toBeUndefined();
-  expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toEqual({
-    kind: "withdrawn",
-    questionId: q2,
-    agentId: "m1:t2",
-  });
+  expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toEqual({ kind: "withdrawn", questionId: q2, agentId: "m1:t2" });
 
   store.dismissAgentFeedback("m1:t2");
   expect(store.getSnapshot().feedbackByAgent["m1:t2"]).toBeUndefined();
@@ -149,11 +129,8 @@ it("selects earliest pending approval per agent and formats decision summary fal
   });
 
   const [qSecond, qFirst, qFallback] = parsed.questions;
-  if (qSecond === undefined || qFirst === undefined || qFallback === undefined) {
-    throw new Error("missing sample questions");
-  }
-  const earliest = selectEarliestPendingApproval(parsed.questions, "m1:t1");
-  expect(earliest?.id).toBe("q:first1111111");
+  if (qSecond === undefined || qFirst === undefined || qFallback === undefined) throw new Error("missing sample questions");
+  expect(selectEarliestPendingApproval(parsed.questions, "m1:t1")?.id).toBe("q:first1111111");
   expect(selectEarliestPendingApproval(parsed.questions, "m1:t8")).toBeNull();
   expect(selectEarliestPendingDockQuestion(parsed.questions, "m1:t1")?.id).toBe("q:first1111111");
   expect(formatApprovalDecisionSummary(qFirst)).toBe("pnpm lint");
@@ -161,35 +138,30 @@ it("selects earliest pending approval per agent and formats decision summary fal
   expect(formatApprovalDecisionSummary(qFallback)).toBe("permission");
 });
 
-it("selects earliest pending dock question across approval and ask_user while ignoring login", () => {
+it("selects earliest pending dock question ignoring login, and prioritizes machine-wide login over single-AI login", () => {
   const base = { source: "hook", answerableOnBoard: true, agentId: "m1:t1", agentName: "claude-a", provider: "claude_code", machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111", projectName: "alpha", isWorkerRole: false } as const;
   const parsed = ListQuestionsOutputSchema.parse({
-    serverTime: "2026-12-07T10:10:00.000Z", totalCount: 3, groups: [],
+    serverTime: "2026-12-07T10:10:00.000Z", totalCount: 5, groups: [],
     questions: [
       { ...base, id: "q:login0000000", questionNumber: 1, source: "observed", answerableOnBoard: false, kind: "login", askedAt: "2026-12-07T10:00:00.000Z", login: { scope: "agent", reason: "Expired" } },
       { ...base, id: "q:approval2222", questionNumber: 3, kind: "approval", askedAt: "2026-12-07T10:02:00.000Z", approval: { toolName: "Bash", summary: "Run test", command: "pnpm test", inputPreview: null, suggestions: [] } },
       { ...base, id: "q:askuser11111", questionNumber: 2, kind: "ask_user", askedAt: "2026-12-07T10:01:00.000Z", askUser: { items: [{ question: "Mode?", multiSelect: false, allowFreeText: false, options: [{ label: "Fast" }] }] } },
+      { id: "q:login_m1_all", questionNumber: 4, source: "observed", answerableOnBoard: false, kind: "login", agentId: null, agentName: null, provider: null, machineCode: "m1", machineLabel: "dev-1", projectId: null, projectName: null, isWorkerRole: false, askedAt: "2026-12-07T10:03:00.000Z", login: { scope: "machine", reason: "Machine auth" } },
+      { id: "q:login_m2_all", questionNumber: 5, source: "observed", answerableOnBoard: false, kind: "login", agentId: null, agentName: null, provider: null, machineCode: "m2", machineLabel: "dev-2", projectId: null, projectName: null, isWorkerRole: false, askedAt: "2026-12-07T09:59:00.000Z", login: { scope: "machine", reason: "Other machine" } },
     ],
   });
   expect(selectEarliestPendingDockQuestion(parsed.questions, "m1:t1")?.id).toBe("q:askuser11111");
+  expect(selectEarliestPendingLoginQuestion(parsed.questions, "m1:t1", "m1")?.id).toBe("q:login_m1_all");
+  expect(selectEarliestPendingLoginQuestion(parsed.questions, "m1:t9", "m1")?.id).toBe("q:login_m1_all");
+  expect(selectEarliestPendingLoginQuestion(parsed.questions.filter((q) => q.id !== "q:login_m1_all"), "m1:t1", "m1")?.id).toBe("q:login0000000");
+  expect(selectEarliestPendingLoginQuestion(parsed.questions, "m3:t1", "m3")).toBeNull();
 });
 
 it("validates multi-question ask_user drafts for single-select, multi-select, and free text", () => {
   const items: readonly AskUserQuestionItem[] = [
-    {
-      question: "Pick database",
-      multiSelect: false,
-      allowFreeText: true,
-      options: [{ label: "SQLite" }, { label: "Postgres" }],
-    },
-    {
-      question: "Pick targets",
-      multiSelect: true,
-      allowFreeText: true,
-      options: [{ label: "Linux" }, { label: "macOS" }],
-    },
+    { question: "Pick database", multiSelect: false, allowFreeText: true, options: [{ label: "SQLite" }, { label: "Postgres" }] },
+    { question: "Pick targets", multiSelect: true, allowFreeText: true, options: [{ label: "Linux" }, { label: "macOS" }] },
   ];
-
   expect(countUnansweredAskItems(items, {})).toBe(2);
   expect(buildAskUserSubmitPayload(items, {})).toBeNull();
 
@@ -209,11 +181,7 @@ it("validates multi-question ask_user drafts for single-select, multi-select, an
     kind: "ask_user",
     answers: [
       { question: "Pick database", selectedLabels: [], freeText: "DuckDB" },
-      {
-        question: "Pick targets",
-        selectedLabels: ["Linux", "macOS"],
-        freeText: "BSD",
-      },
+      { question: "Pick targets", selectedLabels: ["Linux", "macOS"], freeText: "BSD" },
     ],
   });
 });
@@ -222,28 +190,14 @@ it("bumps questionsSyncTrigger on questions_changed and SSE reconnect to connect
   const board = createBoardStore();
   board.setConnectionState("connecting");
   expect(board.getSnapshot().questionsSyncTrigger).toBe(0);
-
   board.setConnectionState("connected");
   expect(board.getSnapshot().questionsSyncTrigger).toBe(1);
 
-  const snap = Segment5BoardEventSchema.parse({
-    kind: "snapshot",
-    seq: 3,
-    serverTime: "2026-12-07T10:10:00.000Z",
-    reason: "initial",
-    projects: [],
-  });
+  const snap = Segment5BoardEventSchema.parse({ kind: "snapshot", seq: 3, serverTime: "2026-12-07T10:10:00.000Z", reason: "initial", projects: [] });
   expect(board.applyEvent(snap)).toBe("applied");
   expect(board.getSnapshot().questionsSyncTrigger).toBe(2);
 
-  const changed = Segment5BoardEventSchema.parse({
-    kind: "questions_changed",
-    seq: 3,
-    serverTime: "2026-12-07T10:10:01.000Z",
-    pendingCount: 4,
-    changeKind: "registered",
-    questionId: "q:aaa111222333",
-  });
+  const changed = Segment5BoardEventSchema.parse({ kind: "questions_changed", seq: 3, serverTime: "2026-12-07T10:10:01.000Z", pendingCount: 4, changeKind: "registered", questionId: "q:aaa111222333" });
   expect(board.applyEvent(changed)).toBe("applied");
   expect(board.getSnapshot().lastAppliedDurableSeq).toBe(3);
   expect(board.getSnapshot().questionsSyncTrigger).toBe(3);
@@ -281,22 +235,18 @@ it("clears postDenyByAgent when queued or new approvals exist for the same agent
   const q2 = QuestionIdSchema.parse("q:ccc777888999");
   const qOtherAgent = QuestionIdSchema.parse("q:ddd000111222");
 
-  // Two queued approvals for m1:t1: denying q1 while q2 remains must not leave postDenyByAgent active.
   store.replaceFromList(parseQuestionsList([makeStoreApproval(q1, "m1:t1", 1), makeStoreApproval(q2, "m1:t1", 2)]));
   store.removeQuestion(q1);
   store.setPostDenyPrompt("m1:t1", q1);
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
 
-  // When no other approval is pending, denying q2 activates postDenyByAgent[m1:t1] = q2.
   store.removeQuestion(q2);
   store.setPostDenyPrompt("m1:t1", q2);
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(q2);
 
-  // An approval for a different agent does not clear m1:t1's postDenyByAgent.
   store.replaceFromList(parseQuestionsList([makeStoreApproval(qOtherAgent, "m1:t2", 3)], "2026-12-07T10:10:05.000Z"));
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBe(q2);
 
-  // A new approval arriving for m1:t1 clears postDenyByAgent[m1:t1] immediately.
   store.replaceFromList(parseQuestionsList([makeStoreApproval(q1, "m1:t1", 4)], "2026-12-07T10:10:10.000Z"));
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
 });
@@ -308,13 +258,11 @@ it("clears postDenyByAgent for approval + ask_user mixed queue and arriving ask_
   const qAskSameAgent = QuestionIdSchema.parse("q:ccc777888999");
   const qAskOtherAgent = QuestionIdSchema.parse("q:ddd000111222");
 
-  // Mixed queue (approval + ask_user): denying approval while ask_user remains must not set postDenyByAgent.
   store.replaceFromList(parseQuestionsList([makeStoreApproval(qApproval1, "m1:t1", 1), makeStoreAskUser(qAskSameAgent, "m1:t1", 2)]));
   store.removeQuestion(qApproval1);
   store.setPostDenyPrompt("m1:t1", qApproval1);
   expect(store.getSnapshot().postDenyByAgent["m1:t1"]).toBeUndefined();
 
-  // Denying sole approval activates postDenyByAgent; ask_user for another agent keeps it, ask_user for same agent clears it.
   store.replaceFromList(parseQuestionsList([makeStoreApproval(qApproval2, "m1:t1", 3)], "2026-12-07T10:10:01.000Z"));
   store.removeQuestion(qApproval2);
   store.setPostDenyPrompt("m1:t1", qApproval2);

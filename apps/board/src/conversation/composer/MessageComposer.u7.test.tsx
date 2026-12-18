@@ -223,14 +223,23 @@ it("switches the single right button across image-only attachments, typing, quot
 
   rerenderWith({ locale: "en", agent: makeAgent("working"), viewingPreviousSession: true });
   expect(screen.queryByTestId("stop-agent-button")).toBeNull();
-  expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(true);
+  expect(screen.queryByTestId("composer-send-button")).toBeNull();
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+  expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
 
-  for (const status of ["idle", "new_reply", "waiting", "error", "unreported"] as const) {
+  for (const status of ["idle", "new_reply"] as const) {
     rerenderWith({ locale: "en", agent: makeAgent(status) });
+    expect(screen.queryByTestId("composer-lock-banner")).toBeNull();
     expect(screen.queryByTestId("stop-agent-button")).toBeNull();
     expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(true);
   }
-  expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
+  for (const status of ["waiting", "error", "unreported"] as const) {
+    rerenderWith({ locale: "en", agent: makeAgent(status) });
+    expect(screen.queryByTestId("stop-agent-button")).toBeNull();
+    expect(screen.queryByTestId("composer-send-button")).toBeNull();
+    expect(screen.queryByTestId("composer-textarea")).toBeNull();
+    expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
+  }
 });
 
 it("opens bottom stop AlertDialog, cancels on Cancel/Escape, and renders/dismisses stop-error on failure", async () => {

@@ -145,10 +145,12 @@ it("keeps pending stop disabled across session switch, guards synchronous double
 
   sessionSwitchBus.dispatchEvent(new Event("switch"));
   rerenderWith({ viewingPreviousSession: true });
-  expect(screen.getByTestId<HTMLButtonElement>("stop-agent-button").disabled).toBe(true);
+  expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
+  expect(screen.queryByTestId("stop-agent-button")).toBeNull();
 
   sessionSwitchBus.dispatchEvent(new Event("switch"));
   rerenderWith({ viewingPreviousSession: false });
+  expect(screen.getByTestId<HTMLButtonElement>("stop-agent-button").disabled).toBe(true);
   expect(screen.getByTestId("stop-agent-button").textContent).toContain("叫停中");
 
   const textarea = screen.getByTestId<HTMLTextAreaElement>("composer-textarea");

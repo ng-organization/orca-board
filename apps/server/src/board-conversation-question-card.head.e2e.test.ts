@@ -1,71 +1,47 @@
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { expect, it } from "vitest";
-import { measureCardHead, type CardHead, type CardUnderTest } from "./board-conversation-question-card-test-fixture.ts";
+import { measureLoginLockBanner } from "./board-conversation-question-card-test-fixture.ts";
 import {
   LOGIN,
   LOGIN_QUESTION_ID,
   openConversation,
   withQuestionsBoard,
   type BoardLocale,
-  type FixtureAi,
 } from "./board-conversation-questions-test-fixture.ts";
+import { U18_CURRENT_REPLY } from "./board-u18-test-fixture.ts";
 
-// #432 验收标准 4（卡头），按 #645 U8 / #646 U9 同步：
-// 批准与选择题均已迁入底部无卡头面板，对话流问题卡片仅保留去登录（login）。
-// 卡头 = 卡里装着等待时长、又不含卡身（登录提示）的最大那个框。
-// 「同一行」按「卡头里每样东西都落在同一条横带上」判：最低的上沿仍高于最高的下沿。
-const EDGE_TOLERANCE_PX = 0.5;
-/** Every waiting time the board prints (dictionary `board.duration_*`). */
-const WAITING_TIME: Readonly<Record<BoardLocale, RegExp>> = {
-  "zh-CN": /不到 1 分钟|\d+ 天(?: \d+ 小时)?|\d+ 小时(?: \d+ 分钟)?|\d+ 分钟/u,
-  en: /< 1m|\d+d(?: \d+h)?|\d+h(?: \d+m)?|\d+m\b/u,
+// #432 验收标准 4，按 #645 U8 / #646 U9 / #654 U18 同步：
+// 对话流内已不再放 question-card，要登录的问题迁至底部锁住说明（composer-lock-banner）。
+// 验证桌面视口下：底部登录锁住说明不溢出、含电脑标识、等宽次行原因叠在主句下方、全宽「看终端画面」按钮叠在最下方。
+const TERMINAL_BUTTON_TEXT: Readonly<Record<BoardLocale, string>> = {
+  "zh-CN": "看终端画面",
+  en: "Terminal screen",
 };
 
-interface CardInConversation {
-  readonly ai: FixtureAi;
-  readonly card: CardUnderTest;
-}
-
-function describeItems(head: CardHead): string {
-  return head.items.map((item) => `${item.what}@${item.top.toFixed(1)}–${item.bottom.toFixed(1)}`).join("，");
-}
-
-function loginCards(): readonly CardInConversation[] {
-  return [
-    {
-      ai: LOGIN,
-      card: {
-        id: LOGIN_QUESTION_ID,
-        agentName: LOGIN.name,
-        machine: LOCAL_MACHINE_CODE,
-        bodyTestId: `question-login-notice-${LOGIN_QUESTION_ID}`,
-      },
-    },
-  ];
-}
-
 it.each(["zh-CN", "en"] as const)(
-  "#432 验收标准 4（卡头，按 #645 U8 / #646 U9 同步）：对话页里去登录卡片，卡头元素同一行、有 AI 名和电脑、等待时长靠右不超过卡头右内边距（%s）",
+  "#432 验收标准 4（按 #654 U18 同步）：桌面对话页底部登录锁住区无旧问题卡与输入框，说明含电脑标识、等宽原因与全宽终端按钮上下叠排且不溢出（%s）",
   async (locale) => {
+    expect(U18_CURRENT_REPLY.length).toBeGreaterThan(0);
     await withQuestionsBoard(locale, () => Promise.resolve(), async ({ page }) => {
-      for (const { ai, card } of loginCards()) {
-        const view = await openConversation(page, ai);
-        await view.getByTestId(`question-card-${card.id}`).waitFor({ state: "visible" });
-        await page.mouse.move(1279, 799);
-        const head = await measureCardHead(page, card, WAITING_TIME[locale]);
-        const where = `${locale} ${ai.name} 对话里的卡 ${card.id}`;
-        expect(head.text, `${where}：卡头里有 AI 名`).toContain(card.agentName);
-        expect(head.text, `${where}：卡头里有电脑`).toContain(card.machine);
+      const view = await openConversation(page, LOGIN);
+      await view.getByTestId("composer-lock-banner").waitFor({ state: "visible" });
+      expect(await view.getByTestId(`question-card-${LOGIN_QUESTION_ID}`).count()).toBe(0);
+      await page.mouse.move(1279, 799);
 
-        const lowestTop = Math.max(...head.items.map((item) => item.top));
-        const highestBottom = Math.min(...head.items.map((item) => item.bottom));
-        expect(lowestTop, `${where}：卡头里的元素在同一行（${describeItems(head)}）`).toBeLessThan(highestBottom);
-
-        const gap = head.headRight - head.headBorderRight - head.waitingTimeRight;
-        expect(gap, `${where}：等待时长没有伸出卡头`).toBeGreaterThanOrEqual(-EDGE_TOLERANCE_PX);
-        expect(gap, `${where}：等待时长右沿到卡头右沿 ${gap.toFixed(1)}px，不超过卡头右内边距 ${String(head.headPaddingRight)}px`)
-          .toBeLessThanOrEqual(head.headPaddingRight + EDGE_TOLERANCE_PX);
-      }
+      const lock = await measureLoginLockBanner(page);
+      const where = `${locale} ${LOGIN.name} 对话底部登录锁住区`;
+      expect(lock.questionCardCount, `${where}：对话流无旧问题卡`).toBe(0);
+      expect(lock.composerTextareaCount, `${where}：锁住时不渲染输入框`).toBe(0);
+      expect(lock.htmlOverflowPx, `${where}：页面无横向溢出`).toBeLessThanOrEqual(1);
+      expect(lock.bannerScrollWidth, `${where}：锁住框不横向溢出`).toBeLessThanOrEqual(lock.bannerClientWidth + 1);
+      expect(lock.noticeText, `${where}：主句包含电脑名`).toContain(LOCAL_MACHINE_CODE);
+      expect(lock.reasonText, `${where}：次行显示等宽原因原文`).toBe("Session expired");
+      expect(lock.reasonFontFamily.toLowerCase(), `${where}：原因原文用等宽字体`).toContain("mono");
+      expect(lock.reasonTop, `${where}：原因原文排在主句下方`).toBeGreaterThanOrEqual(lock.noticeBottom - 2);
+      expect(lock.reasonFontSize, `${where}：原因字号不大于主句`).toBeLessThanOrEqual(lock.noticeFontSize + 0.5);
+      expect(lock.buttonText, `${where}：显示看终端画面按钮`).toBe(TERMINAL_BUTTON_TEXT[locale]);
+      expect(lock.buttonTop, `${where}：操作按钮排在原因下方`).toBeGreaterThanOrEqual(lock.reasonBottom - 2);
+      expect(Math.abs(lock.buttonWidth - lock.innerContentWidth), `${where}：操作按钮占满锁住框内容宽`).toBeLessThanOrEqual(2);
     });
   },
 );

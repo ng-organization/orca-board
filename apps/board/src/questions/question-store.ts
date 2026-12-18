@@ -154,6 +154,31 @@ export function selectEarliestPendingDockQuestion(
   );
 }
 
+export function selectEarliestPendingLoginQuestion(
+  questions: readonly PendingQuestion[],
+  agentId: AgentId,
+  machineCode: string,
+): PendingQuestion | null {
+  const machineLogin = selectEarliestMatchingQuestion(
+    questions,
+    (question) =>
+      question.kind === "login" &&
+      question.login?.scope === "machine" &&
+      (question.agentId === agentId ||
+        (question.agentId === null &&
+          machineCode !== "" &&
+          question.machineCode === machineCode)),
+  );
+  if (machineLogin !== null) return machineLogin;
+  return selectEarliestMatchingQuestion(
+    questions,
+    (question) =>
+      question.kind === "login" &&
+      question.login !== undefined &&
+      question.agentId === agentId,
+  );
+}
+
 class QuestionStoreImpl
   extends ObservableState<QuestionStoreSnapshot>
   implements QuestionStore
