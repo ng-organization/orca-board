@@ -1,0 +1,140 @@
+import { inspectGhApiArgs } from "./api.ts";
+import { hasNonEmptyGhRepoEnv, resolveUsesCwdRepoPart } from "./cwd-remote.ts";
+import { inspectGhGistArgs } from "./gist.ts";
+import {
+  isApiEndpointRepoPlaceholder,
+  verifyGhApiBoundRepo,
+  verifyGhTargetRepo,
+  type ParsedGhRepoRef,
+} from "./repo.ts";
+import type { AnalyzeGhOptions, GhCommandDecision } from "./command-types.ts";
+
+export interface VerifiedTargetRepo {
+  readonly targetRepo?: ParsedGhRepoRef;
+  readonly targetRepoRaw?: string;
+}
+
+export function repoFields(repo: VerifiedTargetRepo): VerifiedTargetRepo {
+  return {
+    ...(repo.targetRepo !== undefined ? { targetRepo: repo.targetRepo } : {}),
+    ...(repo.targetRepoRaw !== undefined ? { targetRepoRaw: repo.targetRepoRaw } : {}),
+  };
+}
+
+export function checkRepoOrDeny(params: {
+  readonly rawRepos: readonly string[];
+  readonly auxiliaryRepos?: readonly string[];
+  readonly hostnames?: readonly string[];
+  readonly options: AnalyzeGhOptions | undefined;
+  readonly summary?: string;
+}):
+  | ({ readonly ok: true } & VerifiedTargetRepo)
+  | { readonly ok: false; readonly decision: GhCommandDecision } {
+  const checked = verifyGhTargetRepo({
+    rawRepos: params.rawRepos,
+    ...(params.auxiliaryRepos !== undefined ? { auxiliaryRepos: params.auxiliaryRepos } : {}),
+    ...(params.hostnames !== undefined ? { hostnames: params.hostnames } : {}),
+    ...(params.options?.env !== undefined ? { env: params.options.env } : {}),
+    ...(params.options?.boundRepo !== undefined ? { boundRepo: params.options.boundRepo } : {}),
+  });
+  if (!checked.ok) {
+    return {
+      ok: false,
+      decision: {
+        kind: "deny",
+        code: checked.code,
+        detail: checked.detail,
+        ...(params.summary !== undefined ? { summary: params.summary } : {}),
+        ...(checked.expected !== undefined ? { expectedRepo: checked.expected } : {}),
+        ...(checked.actual !== undefined ? { actualRepo: checked.actual } : {}),
+      },
+    };
+  }
+  const lastRaw = params.rawRepos[params.rawRepos.length - 1] ?? params.options?.env?.["GH_REPO"]?.trim();
+  return {
+    ok: true,
+    ...(checked.targetRepo !== undefined ? { targetRepo: checked.targetRepo } : {}),
+    ...(lastRaw !== undefined && lastRaw.length > 0 ? { targetRepoRaw: lastRaw } : {}),
+  };
+}
+
+export function evaluateApiCommand(
+  rest: readonly string[],
+  leadingRepos: readonly string[],
+  options: AnalyzeGhOptions | undefined,
+): GhCommandDecision {
+  const extracted = inspectGhApiArgs(rest);
+  const summary = extracted.summary.length > 0 ? extracted.summary : "gh api";
+  if (extracted.unrecognizedFlag !== undefined) {
+    return { kind: "deny", code: "unrecognized_flag", detail: extracted.unrecognizedFlag, summary };
+  }
+  const repoCheck = checkRepoOrDeny({ rawRepos: [...leadingRepos, ...extracted.rawRepos], options, summary });
+  if (!repoCheck.ok) return repoCheck.decision;
+
+  const apiBoundCheck = verifyGhApiBoundRepo({
+    endpoints: extracted.endpoints ?? [],
+    ...(extracted.hostname !== undefined ? { hostname: extracted.hostname } : {}),
+    ...(options?.env !== undefined ? { env: options.env } : {}),
+    ...(options?.boundRepo !== undefined ? { boundRepo: options.boundRepo } : {}),
+  });
+  if (!apiBoundCheck.ok) {
+    return {
+      kind: "deny",
+      code: apiBoundCheck.code,
+      detail: apiBoundCheck.detail,
+      summary,
+      ...(apiBoundCheck.expected !== undefined ? { expectedRepo: apiBoundCheck.expected } : {}),
+      ...(apiBoundCheck.actual !== undefined ? { actualRepo: apiBoundCheck.actual } : {}),
+    };
+  }
+  const cwdPart = resolveUsesCwdRepoPart({
+    group: "api",
+    action: "",
+    hasExplicitRepo: leadingRepos.length > 0 || extracted.rawRepos.length > 0 || hasNonEmptyGhRepoEnv(options?.env),
+    sawHelp: extracted.sawHelp === true,
+    requiresRepoContext: (extracted.endpoints ?? []).some(isApiEndpointRepoPlaceholder),
+  });
+  if (!extracted.isOutbound) {
+    return { kind: "passthrough", group: "api", action: "", restArgs: rest, ...repoFields(repoCheck), ...cwdPart };
+  }
+  return {
+    kind: "outbound",
+    group: "api",
+    action: "",
+    restArgs: rest,
+    summary: extracted.summary,
+    inlineTexts: extracted.inlineTexts,
+    fileRefs: extracted.fileRefs,
+    readsStdin: extracted.readsStdin,
+    ...repoFields(repoCheck),
+    ...cwdPart,
+  };
+}
+
+export function evaluateGistCommand(
+  action: "create" | "new" | "edit",
+  rest: readonly string[],
+  leadingRepos: readonly string[],
+  options: AnalyzeGhOptions | undefined,
+): GhCommandDecision {
+  const extracted = inspectGhGistArgs(action, rest, options?.stdinIsTTY ?? true);
+  const summary = `gh gist ${action}`;
+  if (extracted.unrecognizedFlag !== undefined) {
+    return { kind: "deny", code: "unrecognized_flag", detail: extracted.unrecognizedFlag, summary };
+  }
+  const repoCheck = checkRepoOrDeny({ rawRepos: leadingRepos, options, summary });
+  if (!repoCheck.ok) return repoCheck.decision;
+  if (!extracted.isOutbound) {
+    return { kind: "passthrough", group: "gist", action, restArgs: rest, ...repoFields(repoCheck) };
+  }
+  return {
+    kind: "outbound",
+    group: "gist",
+    action,
+    restArgs: rest,
+    summary: extracted.summary,
+    inlineTexts: extracted.inlineTexts,
+    fileRefs: extracted.fileRefs,
+    readsStdin: extracted.readsStdin,
+  };
+}

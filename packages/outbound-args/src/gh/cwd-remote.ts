@@ -14,7 +14,9 @@ export function resolveUsesCwdRepoPart(params: {
   readonly action: string;
   readonly hasExplicitRepo: boolean;
   readonly sawHelp: boolean;
+  readonly requiresRepoContext?: boolean;
 }): { readonly usesCwdRepo?: true } {
+  if (params.requiresRepoContext === false) return {};
   const nonRepo =
     GH_NON_REPO_CONTEXT_GROUPS.has(params.group) ||
     GH_NON_REPO_CONTEXT_SUBCOMMANDS.has(`${params.group}:${params.action}`);
@@ -38,35 +40,70 @@ export type CwdRemoteCheckResult =
       readonly actual?: string;
     };
 
-const REMOTE_CONFIG_KEY_RE = /^remote\.(.+)\.(url|pushurl|gh-resolved)$/iu;
+const REMOTE_VERBOSE_LINE_RE = /^([^\t]+)\t(.*) \((fetch|push)\)$/u;
+const GH_RESOLVED_KEY_RE = /^remote\.(.+)\.gh-resolved$/iu;
 
-function recordRemoteConfigRecord(
+interface MutableRemoteEntry {
+  readonly urls: string[];
+  readonly pushUrls: string[];
+  readonly ghResolved: string[];
+}
+
+function getOrCreateRemote(
+  byName: Map<string, MutableRemoteEntry>,
+  name: string,
+): MutableRemoteEntry {
+  const existing = byName.get(name);
+  if (existing !== undefined) return existing;
+  const created: MutableRemoteEntry = { urls: [], pushUrls: [], ghResolved: [] };
+  byName.set(name, created);
+  return created;
+}
+
+function recordVerboseRemoteLine(
+  line: string,
+  byName: Map<string, MutableRemoteEntry>,
+): void {
+  const match = REMOTE_VERBOSE_LINE_RE.exec(line);
+  if (match === null) return;
+  const name = match[1] ?? "";
+  const url = (match[2] ?? "").trim();
+  const kind = match[3];
+  if (name.length === 0 || url.length === 0) return;
+  const entry = getOrCreateRemote(byName, name);
+  if (kind === "fetch") entry.urls.push(url);
+  else if (kind === "push") entry.pushUrls.push(url);
+}
+
+function recordGhResolvedRecord(
   record: string,
-  byName: Map<string, { urls: string[]; pushUrls: string[]; ghResolved: string[] }>,
+  byName: Map<string, MutableRemoteEntry>,
 ): void {
   const nl = record.indexOf("\n");
   if (nl === -1) return;
   const value = record.slice(nl + 1).trim();
   if (value.length === 0) return;
-  const match = REMOTE_CONFIG_KEY_RE.exec(record.slice(0, nl));
+  const match = GH_RESOLVED_KEY_RE.exec(record.slice(0, nl));
   const name = match?.[1] ?? "";
   if (match === null || name.length === 0) return;
-  const field = (match[2] ?? "").toLowerCase();
-  const entry = byName.get(name) ?? { urls: [], pushUrls: [], ghResolved: [] };
-  if (!byName.has(name)) byName.set(name, entry);
-  if (field === "url") entry.urls.push(value);
-  else if (field === "pushurl") entry.pushUrls.push(value);
-  else if (field === "gh-resolved") entry.ghResolved.push(value);
+  getOrCreateRemote(byName, name).ghResolved.push(value);
 }
 
 /**
- * Parses NUL-delimited output of
- * `git config --get-regexp --null '^remote\..*\.(url|pushurl|gh-resolved)$'`.
+ * Merges `git remote -v` output (which applies `url.*.insteadOf` and
+ * `url.*.pushInsteadOf` rewrites identically to real `gh`) with NUL-delimited
+ * `git config --get-regexp --null '^remote\..*\.gh-resolved$'` output.
  */
-export function parseGitRemoteConfigNull(raw: string): readonly GitRemoteConfigEntry[] {
-  const byName = new Map<string, { urls: string[]; pushUrls: string[]; ghResolved: string[] }>();
-  for (const record of raw.split("\0")) {
-    if (record.length > 0) recordRemoteConfigRecord(record, byName);
+export function parseGitRemoteVerboseAndGhResolved(
+  remoteVerboseRaw: string,
+  ghResolvedRaw: string,
+): readonly GitRemoteConfigEntry[] {
+  const byName = new Map<string, MutableRemoteEntry>();
+  for (const rawLine of remoteVerboseRaw.split(/\r?\n/u)) {
+    if (rawLine.length > 0) recordVerboseRemoteLine(rawLine, byName);
+  }
+  for (const record of ghResolvedRaw.split("\0")) {
+    if (record.length > 0) recordGhResolvedRecord(record, byName);
   }
   return [...byName.entries()].map(([name, entry]) => ({
     name,

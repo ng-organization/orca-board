@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCliIfMain } from "./quality/check-shared.ts";
 import { analyzeGhArgs, type OutboundCommandPlan } from "./guard/outbound-github/gh-args.ts";
@@ -11,6 +10,7 @@ import {
   type OutboundTextPart,
   type RealGhResult,
 } from "./guard/outbound-github/gh-exec.ts";
+import { collectOutboundParts } from "./guard/outbound-github/gh-payload.ts";
 import {
   GH_WRAPPER_MARKERS,
   REINSTALL_SHIMS_HINT,
@@ -26,7 +26,6 @@ import type { OwnerQuoteGuardOutcome } from "./guard/owner-quote/owner-quote-gua
 import {
   checkPrivateConfigReadable,
   findRealBinary,
-  formatUnknownError,
   MAX_WRAPPER_DEPTH,
   readStreamToBuffer,
   resolvePrivateConfigPath,
@@ -52,6 +51,10 @@ export interface GuardDeps {
   readonly readFileBytes: (filePath: string) => Promise<Buffer>;
   readonly readGitFillMessages?: (baseBranch?: string) => Promise<string>;
   readonly checkPrivateConfigReadable: (filePath: string) => Promise<string | null>;
+  readonly checkCwdRemote?: (params: {
+    readonly boundRepo: string;
+    readonly summary: string;
+  }) => Promise<string | null>;
   readonly runGitleaksStdin: (params: {
     readonly input: Buffer;
     readonly mode: "default" | "private";
@@ -64,10 +67,6 @@ export interface GuardDeps {
     readonly targetRepo?: string;
     readonly localGitTarget?: string;
   }) => OwnerQuoteGuardOutcome | Promise<OwnerQuoteGuardOutcome>;
-  readonly checkCwdRemote?: (params: {
-    readonly boundRepo: string;
-    readonly summary: string;
-  }) => Promise<string | null>;
   readonly findRealGh: () => Promise<string | null>;
   readonly resolveRealGh?: () => Promise<AbsolutePathResult>;
   readonly execRealGh: (params: {
@@ -91,71 +90,23 @@ export async function findRealGhBinary(params: {
   });
 }
 
-async function collectOutboundParts(
-  plan: OutboundCommandPlan,
-  deps: GuardDeps,
-): Promise<
-  | { readonly ok: true; readonly parts: readonly OutboundTextPart[]; readonly stdinBytes: Buffer | null }
-  | { readonly ok: false; readonly reason: string }
-> {
-  const parts: OutboundTextPart[] = plan.inlineTexts.map((item) => ({ label: item.label, text: item.text }));
-
-  for (const ref of plan.fileRefs) {
-    const resolvedPath = isAbsolute(ref.pathText) ? ref.pathText : resolve(deps.cwd, ref.pathText);
-    const displayPath = formatPathForDisplay(ref.pathText, deps.env, deps.homeDir);
-    try {
-      const bytes = await deps.readFileBytes(resolvedPath);
-      parts.push({ label: `引用文件 ${displayPath}`, text: bytes.toString("utf8") });
-    } catch (err: unknown) {
-      return {
-        ok: false,
-        reason: `已拦下 ${plan.summary}：无法读取引用文件 ${displayPath}（${formatUnknownError(err)}），不能查就不发。`,
-      };
-    }
-  }
-
-  let stdinBytes: Buffer | null = null;
-  if (plan.readsStdin) {
-    try {
-      stdinBytes = await deps.readStdinBytes();
-    } catch (err: unknown) {
-      return {
-        ok: false,
-        reason: `已拦下 ${plan.summary}：无法读取标准输入（${formatUnknownError(err)}），不能查就不发。`,
-      };
-    }
-    parts.push({ label: "标准输入 (-)", text: stdinBytes.toString("utf8") });
-  }
-
-  if (plan.fillsFromGit === true) {
-    if (deps.readGitFillMessages === undefined) {
-      return {
-        ok: false,
-        reason: `已拦下 ${plan.summary}：使用了 --fill 但无法读取本地分支提交说明，不能查就不发。`,
-      };
-    }
-    try {
-      const fillText = await deps.readGitFillMessages(plan.baseBranch);
-      if (fillText.length > 0) parts.push({ label: "--fill 提交说明", text: fillText });
-    } catch (err: unknown) {
-      return {
-        ok: false,
-        reason: `已拦下 ${plan.summary}：无法读取 --fill 对应的提交说明（${formatUnknownError(err)}），不能查就不发。`,
-      };
-    }
-  }
-  return { ok: true, parts, stdinBytes };
-}
-
 async function verifyBoundCwdRemote(
   plan: OutboundCommandPlan,
   boundRepo: string | undefined,
   deps: GuardDeps,
 ): Promise<string | null> {
-  if (boundRepo === undefined || boundRepo.length === 0 || plan.usesCwdRepo !== true) return null;
-  return deps.checkCwdRemote !== undefined
-    ? deps.checkCwdRemote({ boundRepo, summary: plan.summary })
-    : checkCwdGitRemoteAgainstBoundRepo({ cwd: deps.cwd, env: deps.env, boundRepo, summary: plan.summary });
+  if (boundRepo === undefined || boundRepo.length === 0 || plan.usesCwdRepo !== true) {
+    return null;
+  }
+  if (deps.checkCwdRemote !== undefined) {
+    return deps.checkCwdRemote({ boundRepo, summary: plan.summary });
+  }
+  return checkCwdGitRemoteAgainstBoundRepo({
+    cwd: deps.cwd,
+    env: deps.env,
+    boundRepo,
+    summary: plan.summary,
+  });
 }
 
 export async function checkGhInvocation(
@@ -172,8 +123,17 @@ export async function checkGhInvocation(
   if (cwdDeny !== null) return { action: "deny", reason: cwdDeny };
   if (!plan.isOutbound) return { action: "allow", stdinBytes: null };
 
-  const privRes = requireAbsoluteEnvPath(deps.env, "ORCA_BOARD_PRIVATE_GITLEAKS", "本机私人词配置");
-  if (!privRes.ok) return { action: "deny", reason: `已拦下 ${plan.summary}：缺本机私人词配置（${privRes.reason}）。` };
+  const privRes = requireAbsoluteEnvPath(
+    deps.env,
+    "ORCA_BOARD_PRIVATE_GITLEAKS",
+    "本机私人词配置",
+  );
+  if (!privRes.ok) {
+    return {
+      action: "deny",
+      reason: `已拦下 ${plan.summary}：缺本机私人词配置（${privRes.reason}）。`,
+    };
+  }
   const privateConfigErr = await deps.checkPrivateConfigReadable(privRes.path);
   if (privateConfigErr !== null) {
     const shown = formatPathForDisplay(privRes.path, deps.env, deps.homeDir);
@@ -182,18 +142,29 @@ export async function checkGhInvocation(
       reason: `已拦下 ${plan.summary}：缺本机私人词配置（${shown}：${privateConfigErr}），无法检查隐私。请按 docs/privacy-words.md 配置后${REINSTALL_SHIMS_HINT}`,
     };
   }
+
   const collected = await collectOutboundParts(plan, deps);
   if (!collected.ok) return { action: "deny", reason: collected.reason };
+
   const resolvedTargetRepo = plan.targetRepo?.canonical ?? plan.targetRepoRaw;
   const denyReason = await runOutboundLeakAndQuoteChecks({
-    summary: plan.summary, args, parts: collected.parts, cwd: deps.cwd, env: deps.env, privateConfigPath: privRes.path,
+    summary: plan.summary,
+    args,
+    parts: collected.parts,
     ...(boundRepo !== undefined && boundRepo.length > 0 ? { boundRepo } : {}),
-    ...(resolvedTargetRepo !== undefined && resolvedTargetRepo.length > 0 ? { targetRepo: resolvedTargetRepo } : {}),
+    ...(resolvedTargetRepo !== undefined && resolvedTargetRepo.length > 0
+      ? { targetRepo: resolvedTargetRepo }
+      : {}),
+    cwd: deps.cwd,
+    env: deps.env,
     ...(deps.homeDir !== undefined ? { homeDir: deps.homeDir } : {}),
+    privateConfigPath: privRes.path,
     runGitleaksStdin: deps.runGitleaksStdin,
     ...(deps.checkOwnerQuotes !== undefined ? { checkOwnerQuotes: deps.checkOwnerQuotes } : {}),
   });
-  return denyReason !== null ? { action: "deny", reason: denyReason } : { action: "allow", stdinBytes: collected.stdinBytes };
+  return denyReason !== null
+    ? { action: "deny", reason: denyReason }
+    : { action: "allow", stdinBytes: collected.stdinBytes };
 }
 
 export async function runGhWrapper(
@@ -203,20 +174,43 @@ export async function runGhWrapper(
     process.stderr.write(text);
   },
 ): Promise<number> {
-  const depthCheck = checkWrapperDepthLimit({ env: deps.env, envVar: "ORCA_BOARD_GH_DEPTH", label: "防泄露替身", maxDepth: MAX_WRAPPER_DEPTH });
-  if (!depthCheck.ok) { writeStderr(`${depthCheck.reason}\n`); return 1; }
-  const integrityErr = await verifyRuntimeSnapshotIntegrity({ scriptPath: SELF_SCRIPT_PATH, env: deps.env });
-  if (integrityErr !== null) { writeStderr(`${integrityErr}\n`); return 1; }
+  const depthCheck = checkWrapperDepthLimit({
+    env: deps.env,
+    envVar: "ORCA_BOARD_GH_DEPTH",
+    label: "防泄露替身",
+    maxDepth: MAX_WRAPPER_DEPTH,
+  });
+  if (!depthCheck.ok) {
+    writeStderr(`${depthCheck.reason}\n`);
+    return 1;
+  }
+  const integrityErr = await verifyRuntimeSnapshotIntegrity({
+    scriptPath: SELF_SCRIPT_PATH,
+    env: deps.env,
+  });
+  if (integrityErr !== null) {
+    writeStderr(`${integrityErr}\n`);
+    return 1;
+  }
   const decision = await checkGhInvocation(args, deps);
-  if (decision.action === "deny") { writeStderr(`${decision.reason}\n`); return 1; }
+  if (decision.action === "deny") {
+    writeStderr(`${decision.reason}\n`);
+    return 1;
+  }
   let realGh: string;
   if (deps.resolveRealGh !== undefined) {
     const resolved = await deps.resolveRealGh();
-    if (!resolved.ok) { writeStderr(`${resolved.reason}\n`); return 127; }
+    if (!resolved.ok) {
+      writeStderr(`${resolved.reason}\n`);
+      return 127;
+    }
     realGh = resolved.path;
   } else {
     const found = await deps.findRealGh();
-    if (found === null) { writeStderr(`缺少有效的真 gh 绝对路径（ORCA_BOARD_REAL_GH）。${REINSTALL_SHIMS_HINT}\n`); return 127; }
+    if (found === null) {
+      writeStderr(`缺少有效的真 gh 绝对路径（ORCA_BOARD_REAL_GH）。${REINSTALL_SHIMS_HINT}\n`);
+      return 127;
+    }
     realGh = found;
   }
   const result = await deps.execRealGh({ binary: realGh, args, stdinBytes: decision.stdinBytes });
