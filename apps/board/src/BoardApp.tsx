@@ -259,7 +259,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   );
   return (
     <div ref={shellRef} className={formatBoardShellClassName({ detailOpen: hasDetailOpen, keyboardOpen: isKeyboardOpen, offline: state.isDisconnected })}>
-      <main className="board-main">
+      <main className="board-main flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col">
         {!isAuthenticated ? alertsNode : null}
         <BoardMainView
           locale={props.locale} apiBundle={props.session.apiBundle} ownerSendClient={props.session.ownerSendClient}

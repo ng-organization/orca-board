@@ -209,7 +209,7 @@ it("resets copied state unconditionally when clipboard rejects with null or thro
 });
 
 it("resets inner pre border and radius after .safe-markdown pre so issue detail code blocks do not render double borders", () => {
-  const css = readTextFile(new URL(`file://${import.meta.dirname}/../shell/detail-view.css`));
+  const css = readTextFile(new URL(`file://${import.meta.dirname}/safe-markdown.css`));
   expect(css).not.toMatch(/\.safe-markdown\s+pre\.message-code-block\s*\{/u);
   const basePreIdx = css.indexOf(".safe-markdown pre {");
   const wrappedPreIdx = css.indexOf(".safe-markdown .safe-markdown-code-block pre");

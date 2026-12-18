@@ -9,10 +9,6 @@ import {
   resolveCascadePropertyValue,
 } from "./standalone-dvh-test-fixture.ts";
 
-const BOARD_SHELL_CSS = readTextFile(new URL("../../shared/shell/board-shell.css", import.meta.url));
-const NARROW_TABLET_CSS = readTextFile(new URL("../../shared/shell/narrow-tablet.css", import.meta.url));
-const NARROW_MOBILE_CSS = readTextFile(new URL("../../shared/shell/narrow-mobile.css", import.meta.url));
-const SIDEBAR_ROWS_CSS = readTextFile(new URL("../../shared/shell/sidebar-rows.css", import.meta.url));
 const STYLES_CSS = readTextFile(new URL("../../styles.css", import.meta.url));
 const INDEX_HTML = readTextFile(new URL("../../../index.html", import.meta.url));
 const STANDALONE_MEDIA = "@media (display-mode: standalone), (display-mode: fullscreen)";
@@ -31,11 +27,11 @@ const NON_TEXT_INPUT_TYPES = [
 ] as const;
 
 function findMobileTypableRuleSelector(): string {
-  const parsed = parseCss(NARROW_MOBILE_CSS);
+  const parsed = parseCss(STYLES_CSS);
   const matches = parsed.declarations.filter(
     (d) =>
       d.property === "font-size" &&
-      d.value === "var(--font-size-xl)" &&
+      d.value === "var(--text-body)" &&
       d.atRules.includes("@media (max-width: 767px)"),
   );
   expect(matches).toHaveLength(1);
@@ -87,13 +83,12 @@ function buildExcludedProbes(doc: DomDoc): readonly [string, DomElement][] {
 }
 
 describe("#603 narrow-mobile typable control font-size guard", () => {
-  it("loads narrow-mobile.css last in styles.css and removes redundant question input overrides", () => {
-    const imports = parseCss(STYLES_CSS)
-      .atRules.filter((rule) => rule.prelude.startsWith("@import"))
-      .map((rule) => rule.prelude);
-    expect(imports.at(-1)).toBe('@import "./shared/shell/narrow-mobile.css"');
-    expect(NARROW_MOBILE_CSS).not.toContain(".question-text-input");
-    expect(NARROW_MOBILE_CSS).not.toContain(".question-textarea");
+  it("keeps @media (max-width: 767px) last in styles.css and removes redundant question input overrides", () => {
+    const mediaRules = parseCss(STYLES_CSS)
+      .atRules.filter((rule) => rule.prelude.startsWith("@media (max-width:"));
+    expect(mediaRules.at(-1)?.prelude).toBe("@media (max-width: 767px)");
+    expect(STYLES_CSS).not.toContain(".question-text-input");
+    expect(STYLES_CSS).not.toContain(".question-textarea");
   });
 
   it("matches all typable inputs, textareas, selects, and contenteditable elements while excluding non-text inputs", async () => {
@@ -143,7 +138,7 @@ describe("#603 narrow-mobile typable control font-size guard", () => {
 
 describe("#613 board-shell detail-open min-height reset", () => {
   it("resets .board-shell--detail-open min-height to 0 after .board-shell in default and standalone rules", () => {
-    const minHeights = parseCss(BOARD_SHELL_CSS).declarations.filter((d) => d.property === "min-height");
+    const minHeights = parseCss(STYLES_CSS).declarations.filter((d) => d.property === "min-height");
     const baseShell = minHeights.find((d) => d.selector === ".board-shell" && d.atRules.length === 0);
     const baseDetail = minHeights.find((d) => d.selector === ".board-shell--detail-open" && d.atRules.length === 0);
     const pwaShell = minHeights.find((d) => d.selector === ".board-shell" && d.atRules.includes(STANDALONE_MEDIA));
@@ -160,7 +155,7 @@ describe("#613 board-shell detail-open min-height reset", () => {
   });
 
   it("uses overflow-x: clip on .board-shell and .board-detail-stage so sticky overview elements are not trapped in an implicit scroll container", () => {
-    const declarations = parseCss(BOARD_SHELL_CSS).declarations;
+    const declarations = parseCss(STYLES_CSS).declarations;
     const shellOverflowX = declarations.find(
       (d) => d.selector === ".board-shell" && d.atRules.length === 0 && d.property === "overflow-x",
     );
@@ -178,7 +173,7 @@ describe("#613 board-shell detail-open min-height reset", () => {
 });
 
 describe("#641/#613 standalone 100vh guard for ShellDrawer and .board-sidebar", () => {
-  it("keeps ShellDrawer free of bare dvh and overrides every board-shell.css dvh rule (including .board-sidebar) to vh in standalone mode", () => {
+  it("keeps ShellDrawer free of bare dvh and overrides every styles.css dvh rule (including .board-sidebar) to vh in standalone mode", () => {
     const shellDrawerTsx = readTextFile(new URL("../../agents/shell/ShellDrawer.tsx", import.meta.url));
     const shellDrawerCss = readTextFile(new URL("../../agents/shell/shell-drawer.css", import.meta.url));
     expect(shellDrawerTsx).not.toMatch(/(?:^|[^A-Za-z])dvh\b/iu);
@@ -186,7 +181,7 @@ describe("#641/#613 standalone 100vh guard for ShellDrawer and .board-sidebar", 
     expect(shellDrawerTsx).toMatch(/\bh-full\b/u);
     expect(shellDrawerTsx).toMatch(/\bmax-h-full\b/u);
 
-    const declarations = parseCss(BOARD_SHELL_CSS).declarations;
+    const declarations = parseCss(STYLES_CSS).declarations;
     const baseSidebarMaxHeight = declarations.find(
       (d) => d.selector === ".board-sidebar" && d.atRules.length === 0 && d.property === "max-height",
     );
@@ -219,8 +214,7 @@ describe("#690 standalone 100vh guard across all board CSS and styles.css cascad
   it("requires every dvh declaration across apps/board/src/**/*.css to have a later standalone/fullscreen vh override preserving its media conditions", () => {
     const cssFiles = listFilesByExtension(new URL("../../", import.meta.url), ".css");
     const relativePaths = cssFiles.map((file) => file.relativePath);
-    expect(relativePaths).toContain("shared/shell/board-shell.css");
-    expect(relativePaths).toContain("shared/shell/narrow-mobile.css");
+    expect(relativePaths).toContain("styles.css");
 
     let totalBaseDvhCount = 0;
     const allViolations: string[] = [];
@@ -235,8 +229,8 @@ describe("#690 standalone 100vh guard across all board CSS and styles.css cascad
   });
 
   it("ensures styles.css cascade under < 768px standalone/fullscreen resolves .board-shell and .board-shell--detail-open to vh without leaking to >= 768px", () => {
-    const narrowMobileDecls = parseCss(NARROW_MOBILE_CSS).declarations;
-    const mobileShellDvhProps = narrowMobileDecls
+    const stylesDecls = parseCss(STYLES_CSS).declarations;
+    const mobileShellDvhProps = stylesDecls
       .filter(
         (d) =>
           d.selector === ".board-shell" &&
@@ -248,11 +242,7 @@ describe("#690 standalone 100vh guard across all board CSS and styles.css cascad
     expect(mobileShellDvhProps).toEqual(["height", "max-height"]);
 
     const cascade = loadStylesCascadeDeclarations(STYLES_CSS, new URL("../../styles.css", import.meta.url));
-    const importOrder = [...new Set(cascade.map((entry) => entry.filePath))];
-    expect(importOrder.indexOf("./shared/shell/board-shell.css")).toBeGreaterThanOrEqual(0);
-    expect(importOrder.indexOf("./shared/shell/narrow-mobile.css")).toBeGreaterThan(
-      importOrder.indexOf("./shared/shell/board-shell.css"),
-    );
+    expect(cascade.some((entry) => entry.filePath === "./styles.css")).toBe(true);
 
     for (const displayMode of ["standalone", "fullscreen"] as const) {
       const mobileCtx = { viewportWidthPx: 390, displayMode };
@@ -274,7 +264,7 @@ describe("#690 standalone 100vh guard across all board CSS and styles.css cascad
 
 describe("#647 mobile empty-state centering and scroll container guard", () => {
   it("makes .board-narrow-home-body a scrollable flex column so BoardEmptyState my-auto centers vertically", () => {
-    const declarations = parseCss(SIDEBAR_ROWS_CSS).declarations;
+    const declarations = parseCss(STYLES_CSS).declarations;
     const findProp = (selector: string, property: string): string | undefined =>
       declarations.find((d) => d.selector === selector && d.atRules.length === 0 && d.property === property)?.value;
 
@@ -286,7 +276,7 @@ describe("#647 mobile empty-state centering and scroll container guard", () => {
 
 describe("#652 mobile locked-shell scroll container guard for DevicesView and PairingPage", () => {
   it("gives .board-detail-stage flex: 1 below 1024px and makes DevicesView and PairingPage root containers scrollable flex children", () => {
-    const tabletDeclarations = parseCss(NARROW_TABLET_CSS).declarations.filter((d) =>
+    const tabletDeclarations = parseCss(STYLES_CSS).declarations.filter((d) =>
       d.atRules.includes("@media (max-width: 1023px)"),
     );
     const stageFlex = tabletDeclarations.find((d) => d.selector === ".board-detail-stage" && d.property === "flex");

@@ -144,26 +144,28 @@ it("#637 1：四个目录下每个子目录中直接放置的非测试文件数�
   expect(overcrowded).toEqual([]);
 });
 
-it("#637 2：gh/ 恰好拆成工单与 CI 两块子目录，且 U14 迁移后 CI 已移除 ci.css", () => {
+it("#637 2：gh/ 恰好拆成工单与 CI 两块子目录，且 U14/U17 迁移后都不再保留独立 css", () => {
   const ghRoot = join(BOARD_SRC_DIR, "gh");
   const { dirs } = listDirectEntries(ghRoot);
   expect(dirs, "gh/ 下应恰好拆成工单与 CI 两块子目录").toHaveLength(2);
 
   const issuesDirs = dirs.filter((dirName) => {
     const dirAbs = join(ghRoot, dirName);
-    return (
-      findFileByName(dirAbs, "SidebarIssuesPage.tsx") !== undefined &&
-      findFileByName(dirAbs, "issues.css") !== undefined
-    );
+    return findFileByName(dirAbs, "SidebarIssuesPage.tsx") !== undefined;
   });
   const ciDirs = dirs.filter((dirName) => {
     const dirAbs = join(ghRoot, dirName);
     return findFileByName(dirAbs, "SidebarCiPage.tsx") !== undefined;
   });
 
-  expect(issuesDirs, "gh/ 下应恰好有 1 个包含 SidebarIssuesPage.tsx 与 issues.css 的工单子目录").toHaveLength(1);
+  expect(issuesDirs, "gh/ 下应恰好有 1 个包含 SidebarIssuesPage.tsx 的工单子目录").toHaveLength(1);
   expect(ciDirs, "gh/ 下应恰好有 1 个包含 SidebarCiPage.tsx 的 CI 子目录").toHaveLength(1);
   expect(issuesDirs[0], "工单与 CI 必须是两个不同的子目录").not.toBe(ciDirs[0]);
+
+  const issuesDirName = issuesDirs[0];
+  const issuesCssPath =
+    issuesDirName === undefined ? undefined : findFileByName(join(ghRoot, issuesDirName), "issues.css");
+  expect(issuesCssPath, "U17 删旧 CSS 后工单子目录不再保留 issues.css").toBeUndefined();
 
   const ciDirName = ciDirs[0];
   const ciCssPath =

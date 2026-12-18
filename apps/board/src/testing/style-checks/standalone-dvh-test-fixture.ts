@@ -276,6 +276,9 @@ export function loadStylesCascadeDeclarations(
       entries.push({ filePath: importRelPath, declaration });
     }
   }
+  for (const declaration of parseCss(stylesCss).declarations) {
+    entries.push({ filePath: "./styles.css", declaration });
+  }
   return entries;
 }
 

@@ -69,7 +69,7 @@ function AgentRenameButton(props: {
   return (
     <button
       type="button" tabIndex={-1}
-      className="agent-rename-button inline-flex size-6 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-sm border-0 bg-bg-raised p-0 text-text-secondary hover:bg-bg-raised-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent"
+      className="relative inline-flex size-6 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-sm border-0 bg-bg-raised p-0 text-text-secondary hover:bg-bg-raised-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent"
       data-testid={`agent-rename-${props.agent.id}`}
       aria-label={t(props.locale, "board.rename_agent_aria", { name: props.displayName })}
       title={t(props.locale, "board.rename_agent_title")}
@@ -132,7 +132,7 @@ function AgentRowInlineIcons(props: {
     <>
       <TreeGuides guides={props.guides} />
       {props.useUnseenSpacer ? (
-        <span className="agent-cell--status-spacer mt-2 mr-1 inline-block size-4 shrink-0 self-start" aria-hidden="true" />
+        <span className="agent-cell--status-spacer pointer-events-auto mt-2 mr-1 inline-block size-4 shrink-0 self-start" aria-hidden="true" />
       ) : (
         <span className="mr-1 flex shrink-0 items-start pt-2">
           <SidebarStatusDot locale={props.locale} kind={props.dotKind} name={props.displayName} />

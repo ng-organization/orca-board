@@ -129,33 +129,18 @@
 :root {
   color-scheme: dark;
 
-  /* Legacy typography scale kept during Tailwind migration (ADR 0025 constraint 6) */
-  --font-size-xs: 11px;
-  --font-size-sm: 12px;
-  --font-size-body: 13px;
-  --font-size-md: 14px;
-  --font-size-lg: 15px;
-  --font-size-xl: 16px;
-  --font-size-2xl: 17px;
-  --line-height-tight: 1.2;
-  --line-height-body: 1.4;
   --font-weight-prose-strong: 650;
 
-  /* Legacy spacing scale & safe-area root variables (adapted from herdr-app gpui-base SpacingTokens) */
-  --space-px: 1px;
-  --space-2xs: 2px;
-  --space-xs: 4px;
-  --space-sm: 6px;
-  --space-md: 8px;
-  --space-lg: 12px;
-  --space-xl: 16px;
-  --space-2xl: 24px;
-  --space-3xl: 32px;
-  --space-prose-paragraph: 14px;
-  --space-prose-list-indent: 24px;
-  --space-prose-list-item: 8px;
+  /* Safe-area root variables (#613) */
   --space-safe-top: env(safe-area-inset-top, 0px);
   --space-safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Component-specific typography sizes kept for zero visual regression after retiring legacy --font-size-* */
+  --size-tag-font: 11px;
+  --size-badge-font: 12px;
+  --size-terminal-font: 12px;
+  --size-prose-code-font: 12px;
+  --size-prose-h3-font: 14px;
 
   /* Border & tree geometry (guide slot/stroke adapted from herdr-app agents.js 9px+4px & 1.5px, scaled for dense <=24px rows) */
   --size-border-width: 1px;
