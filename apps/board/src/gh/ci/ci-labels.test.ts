@@ -1,7 +1,13 @@
-import { GITHUB_UNAVAILABLE_REASONS, type CiProject } from "@orca-board/contract";
+import {
+  GITHUB_UNAVAILABLE_REASONS,
+  type CiActiveRun,
+  type CiJob,
+  type CiProject,
+} from "@orca-board/contract";
 import { enMessages, zhCnMessages } from "@orca-board/i18n";
 import { expect, it } from "vitest";
 import {
+  CI_STUCK_QUEUED_THRESHOLD_MS,
   aggregateCiRunners,
   computeCiHeaderCounts,
   formatCiConclusionLabel,
@@ -12,6 +18,7 @@ import {
   formatJobRunnerLabel,
   formatRunnerKindLabel,
   formatWorkflowName,
+  partitionQueuedCiRuns,
 } from "./ci-labels.ts";
 
 const NOW_MS = Date.parse("2026-12-07T10:10:00.000Z");
@@ -31,6 +38,32 @@ function sampleProject(
     completed: [],
     runners,
     error,
+  };
+}
+
+function queuedRunStub(
+  id: number,
+  startedAt: string,
+  jobStatuses: readonly string[] = [],
+  jobsError: CiActiveRun["jobsError"] = null,
+): CiActiveRun {
+  const jobs: CiJob[] = jobStatuses.map((status, idx) => ({
+    id: id * 100 + idx,
+    name: `task-${String(idx)}`,
+    status,
+    runnerKind: "unassigned",
+    runnerName: null,
+    htmlUrl: `/runs/${String(id)}/job/${String(idx)}`,
+  }));
+  return {
+    id,
+    workflowName: `wf-${String(id)}`,
+    branch: "main",
+    event: "push",
+    startedAt,
+    htmlUrl: `/runs/${String(id)}`,
+    jobs,
+    jobsError,
   };
 }
 
@@ -125,4 +158,40 @@ it("deduplicates runners by name across projects and formats singular/plural CI 
   expect(formatCiHeaderSummary("en", { projectCount: 2, runnerCount: 0 })).toBe(
     "2 projects · 0 self-hosted runners",
   );
+});
+
+it("partitions queued runs strictly over 24h without started jobs into stuck while preserving order", () => {
+  const hourMs = 60 * 60 * 1000;
+  const isoBefore = (deltaMs: number): string => new Date(NOW_MS - deltaMs).toISOString();
+
+  const stuckNoJobs25h = queuedRunStub(1, isoBefore(25 * hourMs), []);
+  const exact24h = queuedRunStub(2, isoBefore(CI_STUCK_QUEUED_THRESHOLD_MS), []);
+  const recent23h = queuedRunStub(3, isoBefore(23 * hourMs), []);
+  const badStartedAt = queuedRunStub(4, "invalid-date", []);
+  const jobsError25h = queuedRunStub(5, isoBefore(25 * hourMs), [], "timeout");
+  const inProgressJob25h = queuedRunStub(6, isoBefore(25 * hourMs), ["queued", "in_progress"]);
+  const completedJob25h = queuedRunStub(7, isoBefore(25 * hourMs), ["completed"]);
+  const stuckUnstartedJobs25h = queuedRunStub(8, isoBefore(25 * hourMs), [
+    "queued",
+    " Waiting ",
+    "PENDING",
+    "requested",
+  ]);
+
+  const result = partitionQueuedCiRuns(
+    [
+      stuckNoJobs25h,
+      exact24h,
+      recent23h,
+      badStartedAt,
+      jobsError25h,
+      inProgressJob25h,
+      completedJob25h,
+      stuckUnstartedJobs25h,
+    ],
+    NOW_MS,
+  );
+
+  expect(result.stuck.map((r) => r.id)).toEqual([1, 8]);
+  expect(result.queued.map((r) => r.id)).toEqual([2, 3, 4, 5, 6, 7]);
 });

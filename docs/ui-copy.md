@@ -44,7 +44,7 @@
 | 移除已配对设备 | `撤掉` / `确认撤掉` / `撤掉中…` | `Revoke` / `Confirm revoke` / `Revoking…` | 跨看板、命令工具、报错统一，不用 `撤销` |
 | 置顶对话或终端 | `置顶` / `取消置顶` | `Pin` / `Unpin` | 交办人定词（决定第 75、93 条） |
 | 叫停运行中的 AI | `叫停` / `确认叫停` / `叫停中…` | `Stop` / `Confirm stop` / `Stopping…` | 发送停止按键，不杀进程 |
-| CI 运行分组 | `排队中` / `运行中` / `最近完成` | `Queued` / `In progress` / `Recently completed` | 不用 `正在跑`、`最近跑完` |
+| CI 运行分组 | `排队中` / `运行中` / `最近完成` / `卡住` | `Queued` / `In progress` / `Recently completed` / `Stuck` | 不用 `正在跑`、`最近跑完` |
 | 重新获取配对码 | `重新生成配对码` | `Regenerate code` | 动词加对象，不用 `再来一个` |
 | AI 列表表头 | `AI` / `来源` / `状态` / `时长` / `动态` | `AI` / `Provider` / `Status` / `Duration` / `Activity` | 统一用名词，不用口语问句 |
 | 称呼交办人 | `你` | `You` | 不用 `您` |

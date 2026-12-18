@@ -1,5 +1,6 @@
 import {
   GITHUB_UNAVAILABLE_REASON_I18N_KEYS,
+  type CiActiveRun,
   type CiProject,
   type CiRunConclusion,
   type CiRunner,
@@ -10,6 +11,14 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { formatStatusDuration } from "../../shared/store/duration.ts";
 
 const MS_PER_MINUTE = 60_000;
+export const CI_STUCK_QUEUED_THRESHOLD_MS = 24 * 60 * 60 * 1000;
+
+const UNSTARTED_CI_JOB_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "waiting",
+  "pending",
+  "requested",
+]);
 
 export const GH_ACTION_BUTTON_CLASS =
   "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-bg-raised px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-primary no-underline transition-colors hover:border-border-strong hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
@@ -22,6 +31,41 @@ export interface CiHeaderCounts {
 export interface AggregatedCiRunners {
   readonly items: readonly CiRunner[];
   readonly unavailableReasons: readonly GithubUnavailableReason[];
+}
+
+export interface PartitionedQueuedCiRuns {
+  readonly queued: readonly CiActiveRun[];
+  readonly stuck: readonly CiActiveRun[];
+}
+
+function isStuckQueuedCiRun(
+  run: CiActiveRun,
+  referenceNowMs: number,
+): boolean {
+  if (run.jobsError !== null) return false;
+  const startedMs = Date.parse(run.startedAt);
+  if (!Number.isFinite(startedMs)) return false;
+  if (referenceNowMs - startedMs <= CI_STUCK_QUEUED_THRESHOLD_MS) return false;
+  return run.jobs.every((job) =>
+    UNSTARTED_CI_JOB_STATUSES.has(job.status.trim().toLowerCase()),
+  );
+}
+
+/** Splits queued CI runs into normal queued runs and runs stuck > 24h without any started job. */
+export function partitionQueuedCiRuns(
+  runs: readonly CiActiveRun[],
+  referenceNowMs: number,
+): PartitionedQueuedCiRuns {
+  const queued: CiActiveRun[] = [];
+  const stuck: CiActiveRun[] = [];
+  for (const run of runs) {
+    if (isStuckQueuedCiRun(run, referenceNowMs)) {
+      stuck.push(run);
+    } else {
+      queued.push(run);
+    }
+  }
+  return { queued, stuck };
 }
 
 function runnerPriority(runner: CiRunner): number {

@@ -17,6 +17,7 @@ import {
   formatGithubErrorLabel,
   formatJobRunnerLabel,
   formatWorkflowName,
+  partitionQueuedCiRuns,
 } from "./ci-labels.ts";
 
 const RUNNER_KIND_TEXT_CLASS: Readonly<Record<CiRunnerKind, string>> = {
@@ -180,13 +181,19 @@ function CiProjectRuns(props: {
   readonly referenceNowMs: number;
 }): ReactElement {
   const { locale, project, referenceNowMs } = props;
-  if (project.queued.length === 0 && project.inProgress.length === 0 && project.completed.length === 0) {
+  const { queued, stuck } = partitionQueuedCiRuns(project.queued, referenceNowMs);
+  if (
+    queued.length === 0 &&
+    project.inProgress.length === 0 &&
+    project.completed.length === 0 &&
+    stuck.length === 0
+  ) {
     return <p className="m-0 px-1 py-1 text-caption leading-body text-text-muted">{t(locale, "board.ci_no_runs")}</p>;
   }
   return (
     <>
-      <CiRunGroup locale={locale} heading={t(locale, "board.ci_group_queued")} count={project.queued.length}>
-        {project.queued.map((run) => (
+      <CiRunGroup locale={locale} heading={t(locale, "board.ci_group_queued")} count={queued.length}>
+        {queued.map((run) => (
           <CiActiveRunRow
             key={run.id} locale={locale} run={run} referenceNowMs={referenceNowMs}
             dotClassName="bg-status-waiting-fg" showJobs={false}
@@ -206,11 +213,19 @@ function CiProjectRuns(props: {
           <CiCompletedRunRow key={run.id} locale={locale} run={run} referenceNowMs={referenceNowMs} />
         ))}
       </CiRunGroup>
+      <CiRunGroup locale={locale} heading={t(locale, "board.ci_group_stuck")} count={stuck.length}>
+        {stuck.map((run) => (
+          <CiActiveRunRow
+            key={run.id} locale={locale} run={run} referenceNowMs={referenceNowMs}
+            dotClassName="bg-status-unreported-fg" showJobs={false}
+          />
+        ))}
+      </CiRunGroup>
     </>
   );
 }
 
-/** Renders one GitHub project's CI runs grouped strictly into queued, in progress, and recently completed. */
+/** Renders one GitHub project's CI runs grouped into queued, in progress, recently completed, and stuck. */
 export function CiProjectCard(props: {
   readonly locale: Locale;
   readonly project: CiProject;

@@ -114,6 +114,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.ci_group_queued": "Queued",
   "board.ci_group_in_progress": "In progress",
   "board.ci_group_completed": "Recently completed",
+  "board.ci_group_stuck": "Stuck",
   "board.ci_workflow_unnamed": "Unnamed workflow",
   "board.ci_started_ago": "{duration} ago",
   "board.ci_started_just_now": "Just now",
