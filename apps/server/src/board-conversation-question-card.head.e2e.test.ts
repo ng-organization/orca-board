@@ -2,20 +2,17 @@ import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { measureCardHead, type CardHead, type CardUnderTest } from "./board-conversation-question-card-test-fixture.ts";
 import {
-  ALPHA,
-  BETA,
   LOGIN,
   LOGIN_QUESTION_ID,
-  issueHookToken,
   openConversation,
   withQuestionsBoard,
   type BoardLocale,
   type FixtureAi,
 } from "./board-conversation-questions-test-fixture.ts";
-import { registerSeg5Question } from "./board-seg5-test-fixture.ts";
 
-// #432 验收标准 4（卡头），按 #645 U8 同步：批准已迁入底部无卡头批准区，对话流问题卡片保留提问（ask_user）与去登录（login）。
-// 卡头 = 卡里装着等待时长、又不含卡身（选项、登录提示）的最大那个框。
+// #432 验收标准 4（卡头），按 #645 U8 / #646 U9 同步：
+// 批准与选择题均已迁入底部无卡头面板，对话流问题卡片仅保留去登录（login）。
+// 卡头 = 卡里装着等待时长、又不含卡身（登录提示）的最大那个框。
 // 「同一行」按「卡头里每样东西都落在同一条横带上」判：最低的上沿仍高于最高的下沿。
 const EDGE_TOLERANCE_PX = 0.5;
 /** Every waiting time the board prints (dictionary `board.duration_*`). */
@@ -33,33 +30,25 @@ function describeItems(head: CardHead): string {
   return head.items.map((item) => `${item.what}@${item.top.toFixed(1)}–${item.bottom.toFixed(1)}`).join("，");
 }
 
-function cardsOf(alphaAskId: string, betaAskId: string): readonly CardInConversation[] {
-  const card = (ai: FixtureAi, id: string, bodyTestId: string): CardInConversation => ({
-    ai, card: { id, agentName: ai.name, machine: LOCAL_MACHINE_CODE, bodyTestId },
-  });
+function loginCards(): readonly CardInConversation[] {
   return [
-    card(ALPHA, alphaAskId, `ask-option-${alphaAskId}-0-0`),
-    card(BETA, betaAskId, `ask-option-${betaAskId}-0-0`),
-    card(LOGIN, LOGIN_QUESTION_ID, `question-login-notice-${LOGIN_QUESTION_ID}`),
+    {
+      ai: LOGIN,
+      card: {
+        id: LOGIN_QUESTION_ID,
+        agentName: LOGIN.name,
+        machine: LOCAL_MACHINE_CODE,
+        bodyTestId: `question-login-notice-${LOGIN_QUESTION_ID}`,
+      },
+    },
   ];
 }
 
 it.each(["zh-CN", "en"] as const)(
-  "#432 验收标准 4（卡头，按 #645 U8 同步）：对话页里提问与去登录卡片，卡头元素同一行、有 AI 名和电脑、等待时长靠右不超过卡头右内边距（%s）",
+  "#432 验收标准 4（卡头，按 #645 U8 / #646 U9 同步）：对话页里去登录卡片，卡头元素同一行、有 AI 名和电脑、等待时长靠右不超过卡头右内边距（%s）",
   async (locale) => {
-    let alphaAskId = "";
-    let betaAskId = "";
-    await withQuestionsBoard(locale, async (server) => {
-      alphaAskId = await registerSeg5Question(server, issueHookToken(server, ALPHA), {
-        source: "hook", kind: "ask_user",
-        askUser: { items: [{ question: "Run the style probe?", multiSelect: false, allowFreeText: true, options: [{ label: "Yes" }, { label: "Skip" }] }] },
-      });
-      betaAskId = await registerSeg5Question(server, issueHookToken(server, BETA), {
-        source: "hook", kind: "ask_user",
-        askUser: { items: [{ question: "Which rollout plan should we take?", multiSelect: false, allowFreeText: false, options: [{ label: "Ship behind a flag" }, { label: "Wait a week" }] }] },
-      });
-    }, async ({ page }) => {
-      for (const { ai, card } of cardsOf(alphaAskId, betaAskId)) {
+    await withQuestionsBoard(locale, () => Promise.resolve(), async ({ page }) => {
+      for (const { ai, card } of loginCards()) {
         const view = await openConversation(page, ai);
         await view.getByTestId(`question-card-${card.id}`).waitFor({ state: "visible" });
         await page.mouse.move(1279, 799);

@@ -1,0 +1,236 @@
+// @vitest-environment happy-dom
+import {
+  ListQuestionsOutputSchema,
+  Segment5BoardEventSchema,
+  type ConversationEvent,
+  type PendingQuestion,
+  type Segment5BoardEvent,
+  type TerminalScreenStreamEvent,
+} from "@orca-board/contract";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, expect, it } from "vitest";
+import { BoardApp } from "../BoardApp.tsx";
+import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
+import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
+import { createBrowserCredentialStore } from "../pairing/shell/auth.ts";
+import { createBoardApiClient } from "../shared/api/api-client.ts";
+import type { TerminalScreenStreamAdapter } from "../terminals/screen/terminal-screen-stream.ts";
+import {
+  QueueStream,
+  createMemoryStorage,
+  encodeUtf8Base64,
+} from "../testing/conversation/board-conversation-test-fixture.ts";
+import {
+  ReconnectableBoardStream,
+  createFakeSeg5Fetch,
+  type FakeSeg5ServerState,
+} from "../testing/conversation/board-questions-test-fixture.ts";
+
+function makeU9Snapshot(): Segment5BoardEvent {
+  return Segment5BoardEventSchema.parse({
+    kind: "snapshot",
+    seq: 1,
+    serverTime: "2026-12-10T10:10:00.000Z",
+    reason: "initial",
+    projects: [
+      {
+        kind: "remote_repo",
+        id: "repo:1111111111111111",
+        machineCode: null,
+        name: "orca-board",
+        agents: [
+          {
+            id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+            projectId: "repo:1111111111111111", name: "前端负责人", parentTerminalId: null,
+            roleLabel: "负责人", groupLabel: null, provider: "claude_code", status: "waiting",
+            waitingKind: "answer", statusSince: "2026-12-10T10:00:00.000Z", activity: "Ask refresh strategy", turnSeq: 1,
+          },
+          {
+            id: "m1:t2", terminalId: "m1:t2", machineCode: "m1", machineLabel: null,
+            projectId: "repo:1111111111111111", name: "手动助手", parentTerminalId: null,
+            roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting",
+            waitingKind: "answer", statusSince: "2026-12-10T10:01:00.000Z", activity: "Manual ask", turnSeq: 1,
+          },
+        ],
+      },
+    ],
+  });
+}
+
+function makeAskQuestions(): PendingQuestion[] {
+  return ListQuestionsOutputSchema.parse({
+    serverTime: "2026-12-10T10:10:00.000Z", totalCount: 3, groups: [],
+    questions: [
+      {
+        id: "q:ask_t1_two", questionNumber: 1, source: "hook", answerableOnBoard: true,
+        kind: "ask_user", agentId: "m1:t1", agentName: "前端负责人", provider: "claude_code",
+        machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
+        projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:00:00.000Z",
+        askUser: {
+          items: [
+            {
+              question: "工单页默认怎么刷新？", multiSelect: false, allowFreeText: true,
+              options: [{ label: "进页面拉一次", recommended: true, description: "省流量" }, { label: "每 60 秒自动拉" }],
+            },
+            {
+              question: "CI 异常亮点的条件？", multiSelect: true, allowFreeText: true,
+              options: [{ label: "主分支失败", recommended: true }, { label: "机器掉线" }],
+            },
+          ],
+        },
+      },
+      {
+        id: "q:ask_t1_single", questionNumber: 2, source: "hook", answerableOnBoard: true,
+        kind: "ask_user", agentId: "m1:t1", agentName: "前端负责人", provider: "claude_code",
+        machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
+        projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:02:00.000Z",
+        askUser: {
+          items: [{ question: "缓存清理策略？", multiSelect: false, allowFreeText: true, options: [{ label: "只清过期索引", recommended: true }, { label: "清空全部" }] }],
+        },
+      },
+      {
+        id: "q:obs_t2_ask", questionNumber: 3, source: "observed", answerableOnBoard: false,
+        kind: "ask_user", agentId: "m1:t2", agentName: "手动助手", provider: "claude_code",
+        machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
+        projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:03:00.000Z",
+        observedFallbackScreen: "Select check to skip:\n> 1. None",
+        askUser: {
+          items: [{ question: "发布前跳过哪项检查？", multiSelect: false, allowFreeText: true, options: [{ label: "不跳过", recommended: true }, { label: "跳过产物校验" }] }],
+        },
+      },
+    ],
+  }).questions.slice();
+}
+
+function renderU9Board(state: FakeSeg5ServerState, initialLocale: "zh-CN" | "en" = "zh-CN") {
+  const credentialStore = createBrowserCredentialStore(createMemoryStorage());
+  credentialStore.write("tok-board-device");
+  const reconnectStream = new ReconnectableBoardStream();
+  const convStream = new QueueStream<ConversationEvent>();
+  const screenStream = new QueueStream<TerminalScreenStreamEvent>();
+  const base = { baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(), fetch: createFakeSeg5Fetch(state) };
+  const convAdapter: ConversationStreamAdapter = {
+    subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)),
+  };
+  const screenAdapter: TerminalScreenStreamAdapter = {
+    watchScreen: (...args) => Promise.resolve(screenStream.toIterable(args[1].signal)),
+  };
+  render(
+    <BoardApp
+      apiBundle={createBoardApiClient(base)}
+      ownerSendClient={createOwnerSendClient(base)}
+      eventStreamAdapter={reconnectStream.createAdapter()}
+      conversationStreamAdapter={convAdapter}
+      terminalScreenStreamAdapter={screenAdapter}
+      credentialStore={credentialStore}
+      initialLocale={initialLocale}
+      now={() => Date.parse("2026-12-10T10:10:00.000Z")}
+      locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
+    />,
+  );
+  reconnectStream.streams[0]?.push(makeU9Snapshot());
+  return { screenStream };
+}
+
+async function openProjectAndAgent(user: ReturnType<typeof userEvent.setup>, agentId: string): Promise<void> {
+  const sidebar = await screen.findByTestId("sidebar-project-list");
+  const toggle = (await within(sidebar).findByTestId("project-row-repo:1111111111111111")).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await user.click(toggle);
+  await user.click(within(sidebar).getByTestId(`agent-open-${agentId}`));
+}
+
+afterEach(() => {
+  cleanup();
+  globalThis.localStorage.removeItem("orca-board.expanded-projects");
+});
+
+it("navigates two-step ask_user dock, preserves drafts on Previous, advances to queued single-select free-text question, and restores composer", async () => {
+  const user = userEvent.setup();
+  const state: FakeSeg5ServerState = { questions: makeAskQuestions(), listCalls: 0, answerCalls: [] };
+  renderU9Board(state);
+
+  await openProjectAndAgent(user, "m1:t1");
+  const firstDock = await screen.findByTestId("ask-user-dock-q:ask_t1_two");
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+  expect(screen.queryByTestId("composer-lock-banner")).toBeNull();
+  expect(screen.queryByTestId("conversation-questions")).toBeNull();
+  expect(within(firstDock).getByText("第 1 题 / 共 2 题")).toBeTruthy();
+  expect(within(firstDock).getByText("推荐")).toBeTruthy();
+  expect(within(firstDock).getByText("省流量")).toBeTruthy();
+
+  const nextBtn = within(firstDock).getByTestId("question-next-ask-q:ask_t1_two");
+  expect(nextBtn.hasAttribute("disabled")).toBe(true);
+  await user.click(within(firstDock).getByText("每 60 秒自动拉"));
+  expect(nextBtn.hasAttribute("disabled")).toBe(false);
+  await user.click(nextBtn);
+
+  expect(within(firstDock).getByText("第 2 题 / 共 2 题")).toBeTruthy();
+  expect(within(firstDock).getByText("可多选")).toBeTruthy();
+  await user.click(within(firstDock).getByTestId("question-prev-ask-q:ask_t1_two"));
+  expect(within(firstDock).getByTestId("ask-option-q:ask_t1_two-0-1").getAttribute("data-selected")).toBe("true");
+  await user.click(within(firstDock).getByTestId("question-next-ask-q:ask_t1_two"));
+
+  await user.click(within(firstDock).getByText("主分支失败"));
+  await user.click(within(firstDock).getByText("机器掉线"));
+  await user.click(within(firstDock).getByText("主分支失败"));
+  await user.type(within(firstDock).getByTestId("ask-freetext-q:ask_t1_two-1"), "发布超时");
+  await user.click(within(firstDock).getByTestId("question-submit-ask-q:ask_t1_two"));
+
+  const secondDock = await screen.findByTestId("ask-user-dock-q:ask_t1_single");
+  expect(within(secondDock).getByText("第 1 题 / 共 1 题")).toBeTruthy();
+  await user.click(within(secondDock).getByText("只清过期索引"));
+  await user.type(within(secondDock).getByTestId("ask-freetext-q:ask_t1_single-0"), "只保留三天");
+  expect(within(secondDock).getByTestId("ask-option-q:ask_t1_single-0-0").getAttribute("data-selected")).toBe("false");
+  await user.click(within(secondDock).getByTestId("question-submit-ask-q:ask_t1_single"));
+
+  await waitFor(() => {
+    expect(state.answerCalls).toEqual([
+      {
+        questionId: "q:ask_t1_two",
+        body: {
+          answer: {
+            kind: "ask_user",
+            answers: [
+              { question: "工单页默认怎么刷新？", selectedLabels: ["每 60 秒自动拉"] },
+              { question: "CI 异常亮点的条件？", selectedLabels: ["机器掉线"], freeText: "发布超时" },
+            ],
+          },
+        },
+      },
+      {
+        questionId: "q:ask_t1_single",
+        body: {
+          answer: {
+            kind: "ask_user",
+            answers: [{ question: "缓存清理策略？", selectedLabels: [], freeText: "只保留三天" }],
+          },
+        },
+      },
+    ]);
+  });
+  await screen.findByTestId("composer-textarea");
+});
+
+it("renders read-only options, terminal notice, and opens read-only terminal screen for manual AI ask_user", async () => {
+  const user = userEvent.setup();
+  const state: FakeSeg5ServerState = { questions: makeAskQuestions(), listCalls: 0, answerCalls: [] };
+  const { screenStream } = renderU9Board(state, "en");
+
+  await openProjectAndAgent(user, "m1:t2");
+  const manualDock = await screen.findByTestId("ask-user-dock-q:obs_t2_ask");
+  expect(within(manualDock).getByText("Question 1 of 1")).toBeTruthy();
+  expect(within(manualDock).getByText("Recommended")).toBeTruthy();
+  expect(within(manualDock).getByTestId("question-fallback-screen").textContent).toContain("Select check to skip");
+  expect(within(manualDock).getByTestId("question-observed-notice-q:obs_t2_ask").textContent).toContain("not started with orca run");
+  expect(within(manualDock).queryByRole("textbox")).toBeNull();
+  expect(within(manualDock).queryByTestId("question-submit-ask-q:obs_t2_ask")).toBeNull();
+
+  await user.click(within(manualDock).getByTestId("ask-view-terminal-button"));
+  screenStream.push({ kind: "init", cols: 80, rows: 24 });
+  screenStream.push({ kind: "output", data: encodeUtf8Base64("MANUAL_ASK_SCREEN\r\n") });
+  await waitFor(() => {
+    expect(screen.getByTestId("terminal-live-screen").textContent).toContain("MANUAL_ASK_SCREEN");
+  });
+  expect(state.answerCalls).toEqual([]);
+});

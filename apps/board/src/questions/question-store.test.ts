@@ -18,6 +18,7 @@ import {
   createQuestionStore,
   formatApprovalDecisionSummary,
   selectEarliestPendingApproval,
+  selectEarliestPendingDockQuestion,
 } from "./question-store.ts";
 
 function makeSampleList(): ListQuestionsOutput {
@@ -154,9 +155,23 @@ it("selects earliest pending approval per agent and formats decision summary fal
   const earliest = selectEarliestPendingApproval(parsed.questions, "m1:t1");
   expect(earliest?.id).toBe("q:first1111111");
   expect(selectEarliestPendingApproval(parsed.questions, "m1:t8")).toBeNull();
+  expect(selectEarliestPendingDockQuestion(parsed.questions, "m1:t1")?.id).toBe("q:first1111111");
   expect(formatApprovalDecisionSummary(qFirst)).toBe("pnpm lint");
   expect(formatApprovalDecisionSummary(qSecond)).toBe("notes.md");
   expect(formatApprovalDecisionSummary(qFallback)).toBe("permission");
+});
+
+it("selects earliest pending dock question across approval and ask_user while ignoring login", () => {
+  const base = { source: "hook", answerableOnBoard: true, agentId: "m1:t1", agentName: "claude-a", provider: "claude_code", machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111", projectName: "alpha", isWorkerRole: false } as const;
+  const parsed = ListQuestionsOutputSchema.parse({
+    serverTime: "2026-12-07T10:10:00.000Z", totalCount: 3, groups: [],
+    questions: [
+      { ...base, id: "q:login0000000", questionNumber: 1, source: "observed", answerableOnBoard: false, kind: "login", askedAt: "2026-12-07T10:00:00.000Z", login: { scope: "agent", reason: "Expired" } },
+      { ...base, id: "q:approval2222", questionNumber: 3, kind: "approval", askedAt: "2026-12-07T10:02:00.000Z", approval: { toolName: "Bash", summary: "Run test", command: "pnpm test", inputPreview: null, suggestions: [] } },
+      { ...base, id: "q:askuser11111", questionNumber: 2, kind: "ask_user", askedAt: "2026-12-07T10:01:00.000Z", askUser: { items: [{ question: "Mode?", multiSelect: false, allowFreeText: false, options: [{ label: "Fast" }] }] } },
+    ],
+  });
+  expect(selectEarliestPendingDockQuestion(parsed.questions, "m1:t1")?.id).toBe("q:askuser11111");
 });
 
 it("validates multi-question ask_user drafts for single-select, multi-select, and free text", () => {

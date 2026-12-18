@@ -26,11 +26,10 @@ function belongsToInlineConversationCards(
   agentId: AgentId,
   machineCode: string,
 ): boolean {
-  if (question.kind === "approval") return false;
+  if (question.kind === "approval" || question.kind === "ask_user") return false;
   if (question.agentId === agentId) return true;
   return (
     question.agentId === null &&
-    question.kind === "login" &&
     question.login?.scope === "machine" &&
     machineCode !== "" &&
     question.machineCode === machineCode
@@ -108,8 +107,6 @@ export function ConversationQuestions(
                 locale={locale}
                 question={question}
                 referenceNowMs={referenceNowMs}
-                isSubmitting={snapshot.submittingIds.has(question.id)}
-                onSubmitAnswer={controller.submitAnswer}
               />
             ))}
           </div>

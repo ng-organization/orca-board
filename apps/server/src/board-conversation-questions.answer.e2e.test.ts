@@ -13,7 +13,7 @@ import {
 import { registerSeg5Question, waitSeg5QuestionOnce } from "./board-seg5-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 
-// #430 验收标准 1、2（按 #645 U8 同步：批准题改由底部批准区替换发话框就地答，选择题仍在对话流卡片就地答）。
+// #430 验收标准 1、2（按 #645 U8 / #646 U9 同步：批准题与选择题均由底部就地面板替换发话框作答）。
 
 const APPROVAL = {
   source: "hook",
@@ -108,35 +108,42 @@ it("#430 验收标准 1（批准题就地答·拒绝，按 #645 U8 底部批准�
   });
 });
 
-it("#430 验收标准 2（一次问 2 道）：两道的选项都显示；只答 1 道发不出去；两道都选了点一次就发出，两道的选择都在；发完题消失", async () => {
+it("#430 验收标准 2（一次问 2 题，按 #646 U9 底部逐题就地答同步）：底部答题区逐题显示选项；只答 1 题发不出去；两题都选了点一次就发出，两题的选择都在；发完恢复输入框", async () => {
   let questionId = "";
   await withQuestionsBoard("zh-CN", async (server) => {
     questionId = await registerSeg5Question(server, issueHookToken(server, BETA), ASK_TWO);
   }, async ({ page, server }) => {
     const posts = recordAnswerPosts(page);
     const view = await openConversation(page, BETA);
-    const card = view.getByTestId(`question-card-${questionId}`);
-    await card.waitFor({ state: "visible" });
-    for (const [itemIndex, item] of [BRANCH_ITEM, CHECKS_ITEM].entries()) {
-      expect(await card.getByText(item.question).isVisible(), `第 ${String(itemIndex + 1)} 道的题目显示`).toBe(true);
-      for (const optIndex of item.options.keys()) {
-        const option = card.getByTestId(`ask-option-${questionId}-${String(itemIndex)}-${String(optIndex)}`);
-        expect(await option.isVisible(), `第 ${String(itemIndex + 1)} 道的第 ${String(optIndex + 1)} 个选项显示`).toBe(true);
-      }
-    }
+    const dock = view.getByTestId(`ask-user-dock-${questionId}`);
+    await dock.waitFor({ state: "visible" });
+    expect(await page.getByTestId("composer-textarea").count(), "待回答问题时底部答题区占输入框位置").toBe(0);
 
-    const submit = card.getByTestId(`question-submit-ask-${questionId}`);
-    await card.getByTestId(`ask-option-${questionId}-0-1`).click();
-    expect(await submit.isDisabled(), "只答第 1 道时提交按钮按不下").toBe(true);
+    expect(await dock.getByText(BRANCH_ITEM.question).isVisible(), "第 1 题的题目显示").toBe(true);
+    for (const optIndex of BRANCH_ITEM.options.keys()) {
+      expect(await dock.getByTestId(`ask-option-${questionId}-0-${String(optIndex)}`).isVisible(), `第 1 题选项 ${String(optIndex + 1)} 显示`).toBe(true);
+    }
+    const next = dock.getByTestId(`question-next-ask-${questionId}`);
+    expect(await next.isDisabled(), "第 1 题未选时下一题按钮禁用").toBe(true);
+    await dock.getByTestId(`ask-option-${questionId}-0-1`).click();
+    await next.click();
+
+    expect(await dock.getByText(CHECKS_ITEM.question).isVisible(), "第 2 题的题目显示").toBe(true);
+    for (const optIndex of CHECKS_ITEM.options.keys()) {
+      expect(await dock.getByTestId(`ask-option-${questionId}-1-${String(optIndex)}`).isVisible(), `第 2 题选项 ${String(optIndex + 1)} 显示`).toBe(true);
+    }
+    const submit = dock.getByTestId(`question-submit-ask-${questionId}`);
+    expect(await submit.isDisabled(), "只答第 1 题时提交按钮按不下").toBe(true);
     await submit.click({ force: true });
 
-    await card.getByTestId(`ask-option-${questionId}-1-0`).click();
-    await card.getByTestId(`ask-option-${questionId}-1-1`).click();
-    expect(await submit.isDisabled(), "两道都选了以后提交按钮能按").toBe(false);
+    await dock.getByTestId(`ask-option-${questionId}-1-0`).click();
+    await dock.getByTestId(`ask-option-${questionId}-1-1`).click();
+    expect(await submit.isDisabled(), "两题都选了以后提交按钮能按").toBe(false);
     const hookWait = waitSeg5QuestionOnce(server, issueHookToken(server, BETA), questionId);
     await submit.click();
     const result = await hookWait;
-    await card.waitFor({ state: "detached" });
+    await dock.waitFor({ state: "detached" });
+    await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
 
     const expectedAnswer = {
       kind: "ask_user",
@@ -145,8 +152,8 @@ it("#430 验收标准 2（一次问 2 道）：两道的选项都显示；只答
         { question: CHECKS_ITEM.question, selectedLabels: ["lint", "e2e"] },
       ],
     };
-    expect(result, "后台收到的答案里两道的选择都在").toMatchObject({ status: "answered", answer: expectedAnswer });
-    expect(posts, "只答 1 道时没发出任何请求；两道都选了点一次只发出一次，两道的选择都在").toEqual([
+    expect(result, "后台收到的答案里两题的选择都在").toMatchObject({ status: "answered", answer: expectedAnswer });
+    expect(posts, "只答 1 题时没发出任何请求；两题都选了点一次只发出一次，两题的选择都在").toEqual([
       { questionId, body: { answer: expectedAnswer } },
     ]);
     await expectStillOnConversation(page, BETA);

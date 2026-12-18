@@ -66,6 +66,22 @@ afterEach(() => {
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
+async function answerQueuedAskUserInSeg5Dock(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const askDock = await screen.findByTestId("ask-user-dock-q:askuser222222");
+  const askNext = within(askDock).getByTestId("question-next-ask-q:askuser222222");
+  expect(askNext.hasAttribute("disabled")).toBe(true);
+  await user.click(within(askDock).getByTestId("ask-option-q:askuser222222-0-0"));
+  expect(askNext.hasAttribute("disabled")).toBe(false);
+  await user.click(askNext);
+
+  const askSubmit = within(askDock).getByTestId("question-submit-ask-q:askuser222222");
+  expect(askSubmit.hasAttribute("disabled")).toBe(true);
+  await user.click(within(askDock).getByTestId("ask-option-q:askuser222222-1-0"));
+  await user.type(within(askDock).getByTestId("ask-freetext-q:askuser222222-1"), "FreeBSD");
+  expect(askSubmit.hasAttribute("disabled")).toBe(false);
+  await user.click(askSubmit);
+}
+
 it("renders bottom approval dock replacing composer, prevents approve-all, renders XSS payloads as text, and answers batch ask_user", async () => {
   const user = userEvent.setup();
   const state: FakeSeg5ServerState = {
@@ -90,22 +106,15 @@ it("renders bottom approval dock replacing composer, prevents approve-all, rende
 
   expect(screen.getByTestId("question-allow-suggestion-q:approval111111-0").textContent).toContain("仅本次会话");
   expect(screen.queryByTestId("question-login-notice-q:login_machine_m2")).toBeNull();
+  expect(screen.queryByTestId("ask-user-dock-q:askuser222222")).toBeNull();
+  expect(screen.queryByTestId("question-card-q:askuser222222")).toBeNull();
 
-  const askSubmit = screen.getByTestId("question-submit-ask-q:askuser222222");
-  expect(askSubmit.hasAttribute("disabled")).toBe(true);
-
-  await user.click(screen.getByTestId("ask-option-q:askuser222222-0-0"));
-  expect(askSubmit.hasAttribute("disabled")).toBe(true);
-
-  await user.click(screen.getByTestId("ask-option-q:askuser222222-1-0"));
-  await user.type(screen.getByTestId("ask-freetext-q:askuser222222-1"), "FreeBSD");
-  expect(askSubmit.hasAttribute("disabled")).toBe(false);
-
-  await user.click(askSubmit);
+  await user.click(screen.getByTestId("question-allow-once-q:approval111111"));
+  await answerQueuedAskUserInSeg5Dock(user);
   await waitFor(() => {
-    expect(state.answerCalls).toHaveLength(1);
+    expect(state.answerCalls).toHaveLength(2);
   });
-  expect(state.answerCalls[0]).toEqual({
+  expect(state.answerCalls[1]).toEqual({
     questionId: "q:askuser222222",
     body: {
       answer: {
@@ -207,7 +216,7 @@ it("handles withdrawn 409/404 and 403 board-device errors gracefully and refresh
   expect(screen.queryByTestId("approval-dock-q:approval111111")).toBeNull();
 });
 
-it("resyncs pending questions list on incremental SSE reconnect without snapshot and replaces approval dock with ask_user card", async () => {
+it("resyncs pending questions list on incremental SSE reconnect without snapshot and replaces approval dock with ask_user dock", async () => {
   const user = userEvent.setup();
   const initialQuestions = makeDefaultSeg5Questions();
   const state: FakeSeg5ServerState = {
@@ -235,8 +244,9 @@ it("resyncs pending questions list on incremental SSE reconnect without snapshot
 
   await waitFor(() => {
     expect(screen.queryByTestId("approval-dock-q:approval111111")).toBeNull();
-    expect(screen.getByTestId("question-card-q:askuser222222")).toBeTruthy();
-    expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
+    expect(screen.getByTestId("ask-user-dock-q:askuser222222")).toBeTruthy();
+    expect(screen.queryByTestId("question-card-q:askuser222222")).toBeNull();
+    expect(screen.queryByTestId("composer-lock-banner")).toBeNull();
   });
 });
 
