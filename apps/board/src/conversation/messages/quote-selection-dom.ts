@@ -1,26 +1,9 @@
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 
-export interface QuoteButtonPosition {
-  readonly top: number;
-  readonly left: number;
-}
-
-export interface QuoteButtonSize {
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface ViewportBounds {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface ActiveQuoteState {
-  readonly quote: ComposerQuote;
-  readonly position: QuoteButtonPosition;
-}
+export interface QuoteButtonPosition { readonly top: number; readonly left: number }
+export interface QuoteButtonSize { readonly width: number; readonly height: number }
+export interface ViewportBounds { readonly left: number; readonly top: number; readonly width: number; readonly height: number }
+export interface ActiveQuoteState { readonly quote: ComposerQuote; readonly position: QuoteButtonPosition }
 
 export interface SelectionHandlers {
   readonly onSelectionChange: () => void;
@@ -38,14 +21,10 @@ const CODE_BLOCK_SELECTOR = "pre.message-code-block";
 const SELECTION_GAP_PX = 8;
 const SELECTION_OFFSET_X_PX = 8;
 const VIEWPORT_MARGIN_PX = 8;
-const DEFAULT_BUTTON_WIDTH_PX = 76;
-const DEFAULT_BUTTON_HEIGHT_PX = 44;
+const DOCKED_SCROLL_MARGIN_PX = 8;
+const DEFAULT_BUTTON_SIZE: QuoteButtonSize = { width: 76, height: 44 };
 
-function resolveBoundaryElement(
-  node: Node,
-  offset: number,
-  isEnd: boolean,
-): Element | null {
+function resolveBoundaryElement(node: Node, offset: number, isEnd: boolean): Element | null {
   if (!(node instanceof Element)) return node.parentElement;
   const childIndex = isEnd ? offset - 1 : offset;
   if (childIndex >= 0 && childIndex < node.childNodes.length) {
@@ -58,9 +37,7 @@ function resolveBoundaryElement(
 export function trimCodeBlankEdgeLines(raw: string): string {
   const lines = raw.replace(/\r\n?/gu, "\n").split("\n");
   let start = 0;
-  while (start < lines.length && (lines[start]?.trim().length ?? 0) === 0) {
-    start += 1;
-  }
+  while (start < lines.length && (lines[start]?.trim().length ?? 0) === 0) start += 1;
   let end = lines.length - 1;
   while (end >= start && (lines[end]?.trim().length ?? 0) === 0) end -= 1;
   return start > end ? "" : lines.slice(start, end + 1).join("\n");
@@ -70,15 +47,10 @@ function findSingleAssistantReplyElements(
   range: Range,
   container: HTMLElement,
 ): { readonly startEl: Element; readonly endEl: Element } | null {
-  const startEl = resolveBoundaryElement(
-    range.startContainer,
-    range.startOffset,
-    false,
-  );
+  const startEl = resolveBoundaryElement(range.startContainer, range.startOffset, false);
   const endEl = resolveBoundaryElement(range.endContainer, range.endOffset, true);
   if (
-    startEl === null ||
-    endEl === null ||
+    startEl === null || endEl === null ||
     startEl.closest(ASSISTANT_TEXT_CONTENT_SELECTOR) === null ||
     endEl.closest(ASSISTANT_TEXT_CONTENT_SELECTOR) === null
   ) {
@@ -86,13 +58,7 @@ function findSingleAssistantReplyElements(
   }
   const startReply = startEl.closest(ASSISTANT_REPLY_SELECTOR);
   const endReply = endEl.closest(ASSISTANT_REPLY_SELECTOR);
-  if (
-    startReply === null ||
-    startReply !== endReply ||
-    !container.contains(startReply)
-  ) {
-    return null;
-  }
+  if (startReply === null || startReply !== endReply || !container.contains(startReply)) return null;
   return { startEl, endEl };
 }
 
@@ -100,14 +66,11 @@ export function extractReplyQuoteFromSelection(
   selection: Selection | null,
   container: HTMLElement,
 ): { readonly quote: ComposerQuote; readonly range: Range } | null {
-  if (selection === null || selection.isCollapsed || selection.rangeCount === 0) {
-    return null;
-  }
+  if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
   if (range.collapsed) return null;
   const elements = findSingleAssistantReplyElements(range, container);
   if (elements === null) return null;
-
   const startCode = elements.startEl.closest(CODE_BLOCK_SELECTOR);
   const endCode = elements.endEl.closest(CODE_BLOCK_SELECTOR);
   const fromCode = startCode !== null && startCode === endCode;
@@ -116,10 +79,7 @@ export function extractReplyQuoteFromSelection(
   return text.length === 0 ? null : { quote: { text, fromCode }, range };
 }
 
-/**
- * Resolves the anchor rect for the floating quote pill from the selection's last
- * non-empty text line rect (Decision #83), falling back to range.getBoundingClientRect().
- */
+/** Resolves the anchor rect from the last non-empty text line rect (Decision #83). */
 export function getSelectionRect(range: Range): DOMRect {
   const rects = range.getClientRects();
   for (let i = rects.length - 1; i >= 0; i -= 1) {
@@ -151,6 +111,12 @@ export function readViewportBounds(): ViewportBounds {
   return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
 }
 
+function clampAxis(ideal: number, size: number, origin: number, span: number): number {
+  const min = origin + VIEWPORT_MARGIN_PX;
+  const max = Math.max(min, origin + span - size - VIEWPORT_MARGIN_PX);
+  return Math.round(span > 0 ? Math.min(Math.max(min, ideal), max) : Math.max(0, ideal));
+}
+
 export function computeClampedQuotePosition(params: {
   readonly selectionRect: DOMRect;
   readonly scrollerRect: DOMRect;
@@ -161,62 +127,82 @@ export function computeClampedQuotePosition(params: {
   const hasRealScroller = scrollerRect.width > 0 && scrollerRect.height > 0;
   const hasRealSelection = selectionRect.width > 0 || selectionRect.height > 0;
   if (
-    hasRealScroller &&
-    hasRealSelection &&
-    (selectionRect.bottom <= scrollerRect.top ||
-      selectionRect.top >= scrollerRect.bottom)
+    hasRealScroller && hasRealSelection &&
+    (selectionRect.bottom <= scrollerRect.top || selectionRect.top >= scrollerRect.bottom)
   ) {
     return null;
   }
   const belowTop = selectionRect.bottom + SELECTION_GAP_PX;
   const idealLeft = selectionRect.right + SELECTION_OFFSET_X_PX;
-  const minTop = viewport.top + VIEWPORT_MARGIN_PX;
-  const maxTop = Math.max(
-    minTop,
-    viewport.top + viewport.height - buttonSize.height - VIEWPORT_MARGIN_PX,
-  );
-  const top =
-    viewport.height > 0
-      ? Math.min(Math.max(minTop, belowTop), maxTop)
-      : belowTop;
-  const minLeft = viewport.left + VIEWPORT_MARGIN_PX;
-  const maxLeft = Math.max(
-    minLeft,
-    viewport.left + viewport.width - buttonSize.width - VIEWPORT_MARGIN_PX,
-  );
-  const left =
-    viewport.width > 0
-      ? Math.min(Math.max(minLeft, idealLeft), maxLeft)
-      : Math.max(0, idealLeft);
-  return { top: Math.round(top), left: Math.round(left) };
+  return {
+    top: viewport.height > 0 ? clampAxis(belowTop, buttonSize.height, viewport.top, viewport.height) : Math.round(belowTop),
+    left: clampAxis(idealLeft, buttonSize.width, viewport.left, viewport.width),
+  };
 }
 
 function readButtonSize(button: HTMLButtonElement | null): QuoteButtonSize {
   if (button !== null) {
     const rect = button.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      return { width: rect.width, height: rect.height };
-    }
+    if (rect.width > 0 && rect.height > 0) return { width: rect.width, height: rect.height };
   }
-  return { width: DEFAULT_BUTTON_WIDTH_PX, height: DEFAULT_BUTTON_HEIGHT_PX };
+  return DEFAULT_BUTTON_SIZE;
 }
 
 export function readIsCoarsePointer(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
   return window.matchMedia(COARSE_POINTER_QUERY).matches;
 }
 
 export function subscribeCoarsePointer(onStoreChange: () => void): () => void {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return () => undefined;
-  }
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => undefined;
   const mql = window.matchMedia(COARSE_POINTER_QUERY);
-  mql.addEventListener("change", onStoreChange);
-  return () => {
-    mql.removeEventListener("change", onStoreChange);
-  };
+  if (typeof mql.addEventListener === "function") {
+    mql.addEventListener("change", onStoreChange);
+    return () => { mql.removeEventListener("change", onStoreChange); };
+  }
+  const addLegacy: unknown = Reflect.get(mql, "addListener");
+  const removeLegacy: unknown = Reflect.get(mql, "removeListener");
+  if (typeof addLegacy === "function") {
+    Reflect.apply(addLegacy, mql, [onStoreChange]);
+    return () => {
+      if (typeof removeLegacy === "function") Reflect.apply(removeLegacy, mql, [onStoreChange]);
+    };
+  }
+  return () => undefined;
+}
+
+export function isTargetInsideQuoteControl(
+  target: EventTarget | null,
+  button: HTMLButtonElement | null,
+  bar: HTMLDivElement | null,
+): boolean {
+  if (!(target instanceof Node)) return false;
+  return (button !== null && button.contains(target)) || (bar !== null && bar.contains(target));
+}
+
+function computeDockedScrollDelta(params: {
+  readonly selectionRect: DOMRect;
+  readonly selectionTop: number;
+  readonly scrollerRect: DOMRect;
+}): number {
+  const { selectionRect, selectionTop, scrollerRect } = params;
+  if (scrollerRect.width <= 0 || scrollerRect.height <= 0) return 0;
+  if (selectionRect.width <= 0 && selectionRect.height <= 0) return 0;
+  const overflowBottom = selectionRect.bottom - (scrollerRect.bottom - DOCKED_SCROLL_MARGIN_PX);
+  if (overflowBottom <= 0) return 0;
+  const maxDelta = Math.max(0, Math.floor(selectionTop - scrollerRect.top - DOCKED_SCROLL_MARGIN_PX));
+  return Math.min(Math.ceil(overflowBottom), maxDelta);
+}
+
+export function scrollSelectionIntoDockedView(scroller: HTMLDivElement): void {
+  const extracted = extractReplyQuoteFromSelection(document.getSelection(), scroller);
+  if (extracted === null) return;
+  const selectionRect = getSelectionRect(extracted.range);
+  const fullRect = extracted.range.getBoundingClientRect();
+  const hasFullRect = fullRect.width > 0 || fullRect.height > 0;
+  const selectionTop = hasFullRect ? Math.min(selectionRect.top, fullRect.top) : selectionRect.top;
+  const delta = computeDockedScrollDelta({ selectionRect, selectionTop, scrollerRect: scroller.getBoundingClientRect() });
+  if (delta > 0) scroller.scrollTop += delta;
 }
 
 export function evaluateSelectionQuote(
@@ -225,10 +211,7 @@ export function evaluateSelectionQuote(
   docked = false,
 ): ActiveQuoteState | null {
   if (scroller === null) return null;
-  const extracted = extractReplyQuoteFromSelection(
-    document.getSelection(),
-    scroller,
-  );
+  const extracted = extractReplyQuoteFromSelection(document.getSelection(), scroller);
   if (extracted === null) return null;
   if (docked) return { quote: extracted.quote, position: { top: 0, left: 0 } };
   const position = computeClampedQuotePosition({
@@ -238,6 +221,31 @@ export function evaluateSelectionQuote(
     buttonSize: readButtonSize(button),
   });
   return position === null ? null : { quote: extracted.quote, position };
+}
+
+export function createSyncScheduler(
+  runSync: () => void,
+  deferWhilePressing: () => boolean,
+): { readonly clear: () => void; readonly schedule: (delayMs: number) => void } {
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  let dueAt: number | null = null;
+  const clear = (): void => {
+    if (timerId !== null) clearTimeout(timerId);
+    timerId = null;
+    dueAt = null;
+  };
+  const schedule = (delayMs: number): void => {
+    const nextDue = Date.now() + delayMs;
+    if (timerId !== null && dueAt !== null && dueAt <= nextDue) return;
+    clear();
+    dueAt = nextDue;
+    timerId = setTimeout(() => {
+      timerId = null;
+      dueAt = null;
+      if (!deferWhilePressing()) runSync();
+    }, delayMs);
+  };
+  return { clear, schedule };
 }
 
 export function attachSelectionListeners(

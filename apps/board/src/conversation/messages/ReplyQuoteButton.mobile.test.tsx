@@ -8,11 +8,7 @@ import { ReplyQuoteButton } from "./ReplyQuoteButton.tsx";
 
 const CODE_BLOCK_CLASS = "message-code-block";
 
-interface CoarseMediaMock {
-  readonly setMatches: (next: boolean) => void;
-}
-
-function mockCoarsePointer(initial: boolean): CoarseMediaMock {
+function mockCoarsePointer(initial: boolean): { readonly setMatches: (next: boolean) => void } {
   let matches = initial;
   const listeners = new Set<() => void>();
   Object.defineProperty(window, "matchMedia", {
@@ -20,26 +16,14 @@ function mockCoarsePointer(initial: boolean): CoarseMediaMock {
     value: (query: string) => ({
       matches: query === "(pointer: coarse)" ? matches : false,
       media: query,
-      addEventListener: (event: string, cb: () => void) => {
-        if (event === "change") listeners.add(cb);
-      },
-      removeEventListener: (event: string, cb: () => void) => {
-        if (event === "change") listeners.delete(cb);
-      },
+      addEventListener: (event: string, cb: () => void) => { if (event === "change") listeners.add(cb); },
+      removeEventListener: (event: string, cb: () => void) => { if (event === "change") listeners.delete(cb); },
     }),
   });
-  return {
-    setMatches: (next: boolean) => {
-      matches = next;
-      for (const cb of listeners) cb();
-    },
-  };
+  return { setMatches: (next) => { matches = next; for (const cb of listeners) cb(); } };
 }
 
-function DockedQuoteHarness(props: {
-  readonly locale?: Locale;
-  readonly onQuote?: (quote: ComposerQuote) => void;
-}): ReactElement {
+function DockedQuoteHarness(props: { readonly locale?: Locale; readonly onQuote?: (quote: ComposerQuote) => void }): ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   return (
     <div className="conversation-scroll-wrap">
@@ -54,17 +38,13 @@ function DockedQuoteHarness(props: {
           </div>
         </article>
       </div>
-      <ReplyQuoteButton
-        locale={props.locale ?? "zh-CN"}
-        scrollRef={scrollRef}
-        onQuote={props.onQuote ?? (() => undefined)}
-      />
+      <ReplyQuoteButton locale={props.locale ?? "zh-CN"} scrollRef={scrollRef} onQuote={props.onQuote ?? (() => undefined)} />
     </div>
   );
 }
 
-function selectElementText(el: HTMLElement, start: number, end?: number): void {
-  const node = el.firstChild;
+function selectAndFlush(testId: string, start: number, end?: number): void {
+  const node = screen.getByTestId(testId).firstChild;
   if (!(node instanceof Text)) throw new Error("missing text node");
   const sel = document.getSelection();
   if (sel === null) throw new Error("missing selection");
@@ -73,6 +53,12 @@ function selectElementText(el: HTMLElement, start: number, end?: number): void {
   range.setStart(node, start);
   range.setEnd(node, end ?? node.data.length);
   sel.addRange(range);
+  act(() => { document.dispatchEvent(new Event("selectionchange")); vi.advanceTimersByTime(200); });
+}
+
+function collapseSelection(): void {
+  document.getSelection()?.removeAllRanges();
+  document.dispatchEvent(new Event("selectionchange"));
 }
 
 function mockSelectionRect(getRect: () => DOMRect): void {
@@ -83,6 +69,12 @@ function mockSelectionRect(getRect: () => DOMRect): void {
   });
 }
 
+function mockScrollerRect(rect: DOMRect): HTMLElement {
+  const scroller = screen.getByTestId("conversation-scroll");
+  Object.defineProperty(scroller, "getBoundingClientRect", { value: () => rect });
+  return scroller;
+}
+
 const originalMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
 
 afterEach(() => {
@@ -90,9 +82,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  if (originalMatchMedia !== undefined) {
-    Object.defineProperty(window, "matchMedia", originalMatchMedia);
-  }
+  if (originalMatchMedia !== undefined) Object.defineProperty(window, "matchMedia", originalMatchMedia);
 });
 
 it("#736 renders a docked bar outside the scroller with constant position on coarse pointer", () => {
@@ -102,32 +92,22 @@ it("#736 renders a docked bar outside the scroller with constant position on coa
   mockSelectionRect(() => activeRect);
 
   render(<DockedQuoteHarness locale="zh-CN" />);
-  const scroller = screen.getByTestId("conversation-scroll");
-  Object.defineProperty(scroller, "getBoundingClientRect", { value: () => new DOMRect(0, 56, 390, 680) });
-
-  selectElementText(screen.getByTestId("top-para"), 0, 24);
-  act(() => {
-    document.dispatchEvent(new Event("selectionchange"));
-    vi.advanceTimersByTime(200);
-  });
+  const scroller = mockScrollerRect(new DOMRect(0, 56, 390, 680));
+  selectAndFlush("top-para", 0, 24);
 
   const bar = screen.getByTestId("reply-quote-bar");
   const button = screen.getByTestId("reply-quote-button");
   expect(scroller.contains(bar)).toBe(false);
   expect(bar.className).toContain("shrink-0");
   expect(button.className).not.toContain("fixed");
+  expect(button.getAttribute("aria-label")).toBeNull();
   expect(button.style.top).toBe("");
   expect(button.style.left).toBe("");
   expect(button.textContent).toContain("引用所选文字");
   expect(button.textContent).toContain("Top reply sentence for q");
 
   activeRect = new DOMRect(20, 560, 200, 22);
-  selectElementText(screen.getByTestId("bottom-para"), 0, 26);
-  act(() => {
-    document.dispatchEvent(new Event("selectionchange"));
-    vi.advanceTimersByTime(200);
-  });
-
+  selectAndFlush("bottom-para", 0, 26);
   const updatedButton = screen.getByTestId("reply-quote-button");
   expect(updatedButton.style.top).toBe("");
   expect(updatedButton.style.left).toBe("");
@@ -140,12 +120,7 @@ it("#736 keeps the bar mounted when WebKit collapses selection on touchstart/poi
   const onQuote = vi.fn<(quote: ComposerQuote) => void>();
 
   render(<DockedQuoteHarness locale="en" onQuote={onQuote} />);
-  selectElementText(screen.getByTestId("code-block"), 0);
-  act(() => {
-    document.dispatchEvent(new Event("selectionchange"));
-    vi.advanceTimersByTime(200);
-  });
-
+  selectAndFlush("code-block", 0);
   const button = screen.getByTestId("reply-quote-button");
   expect(button.textContent).toContain("Quote selected text");
   expect(button.textContent).toContain("const value = 42;");
@@ -154,16 +129,11 @@ it("#736 keeps the bar mounted when WebKit collapses selection on touchstart/poi
   act(() => {
     fireEvent.touchStart(button);
     fireEvent.pointerDown(button);
-    document.getSelection()?.removeAllRanges();
-    document.dispatchEvent(new Event("selectionchange"));
+    collapseSelection();
     vi.advanceTimersByTime(300);
   });
-
   expect(screen.queryByTestId("reply-quote-button")).not.toBeNull();
-  act(() => {
-    fireEvent.click(button);
-  });
-
+  act(() => { fireEvent.click(button); });
   expect(onQuote).toHaveBeenCalledTimes(1);
   expect(onQuote).toHaveBeenCalledWith({ text: "  const value = 42;\n  return value;", fromCode: true });
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
@@ -172,22 +142,10 @@ it("#736 keeps the bar mounted when WebKit collapses selection on touchstart/poi
 it("#736 hides the docked bar when selection collapses outside a press and unlocks after pointercancel", () => {
   vi.useFakeTimers();
   mockCoarsePointer(true);
-
   render(<DockedQuoteHarness locale="zh-CN" />);
-  selectElementText(screen.getByTestId("top-para"), 0, 18);
-  act(() => {
-    document.dispatchEvent(new Event("selectionchange"));
-    vi.advanceTimersByTime(200);
-  });
+  selectAndFlush("top-para", 0, 18);
   const button = screen.getByTestId("reply-quote-button");
-
-  act(() => {
-    fireEvent.touchStart(button);
-    fireEvent.pointerCancel(document);
-    document.getSelection()?.removeAllRanges();
-    document.dispatchEvent(new Event("selectionchange"));
-  });
-
+  act(() => { fireEvent.touchStart(button); fireEvent.pointerCancel(document); collapseSelection(); });
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
 });
 
@@ -197,18 +155,9 @@ it("#736 falls back to floating mode when matchMedia is unavailable even on narr
   Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
   Object.defineProperty(window, "matchMedia", { configurable: true, value: undefined });
   mockSelectionRect(() => new DOMRect(40, 200, 120, 22));
-
   render(<DockedQuoteHarness locale="zh-CN" />);
-  Object.defineProperty(screen.getByTestId("conversation-scroll"), "getBoundingClientRect", {
-    value: () => new DOMRect(0, 56, 390, 680),
-  });
-
-  selectElementText(screen.getByTestId("top-para"), 0, 16);
-  act(() => {
-    document.dispatchEvent(new Event("selectionchange"));
-    vi.advanceTimersByTime(200);
-  });
-
+  mockScrollerRect(new DOMRect(0, 56, 390, 680));
+  selectAndFlush("top-para", 0, 16);
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
   const button = screen.getByTestId("reply-quote-button");
   expect(button.className).toContain("fixed");
@@ -219,29 +168,120 @@ it("#736 switches between floating pill and docked bar when matchMedia change fi
   vi.useFakeTimers();
   const media = mockCoarsePointer(false);
   mockSelectionRect(() => new DOMRect(40, 200, 120, 22));
-
   render(<DockedQuoteHarness locale="zh-CN" />);
-  Object.defineProperty(screen.getByTestId("conversation-scroll"), "getBoundingClientRect", {
-    value: () => new DOMRect(0, 56, 390, 680),
-  });
-
-  selectElementText(screen.getByTestId("top-para"), 0, 16);
-  act(() => {
-    document.dispatchEvent(new Event("selectionchange"));
-    vi.advanceTimersByTime(200);
-  });
+  mockScrollerRect(new DOMRect(0, 56, 390, 680));
+  selectAndFlush("top-para", 0, 16);
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
   expect(screen.getByTestId("reply-quote-button").className).toContain("fixed");
 
-  act(() => {
-    media.setMatches(true);
-  });
+  act(() => { media.setMatches(true); });
   expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
   expect(screen.getByTestId("reply-quote-button").className).not.toContain("fixed");
 
-  act(() => {
-    media.setMatches(false);
-  });
+  act(() => { media.setMatches(false); });
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
   expect(screen.getByTestId("reply-quote-button").className).toContain("fixed");
+});
+
+it("#736 scrolls the scroller when the docked bar would cover a selection near the bottom without clipping the top", () => {
+  vi.useFakeTimers();
+  mockCoarsePointer(true);
+  let activeRect = new DOMRect(20, 620, 180, 22);
+  mockSelectionRect(() => activeRect);
+  render(<DockedQuoteHarness locale="zh-CN" />);
+  const scroller = mockScrollerRect(new DOMRect(0, 56, 390, 580));
+  scroller.scrollTop = 100;
+
+  selectAndFlush("bottom-para", 0, 26);
+  expect(scroller.scrollTop).toBe(114);
+
+  activeRect = new DOMRect(20, 66, 200, 620);
+  selectAndFlush("top-para", 0, 24);
+  expect(scroller.scrollTop).toBe(116);
+});
+
+it("#736 does not dismiss the docked bar when a 150ms debounce fires during a press and still fires onQuote", () => {
+  vi.useFakeTimers();
+  mockCoarsePointer(true);
+  const onQuote = vi.fn<(quote: ComposerQuote) => void>();
+  render(<DockedQuoteHarness locale="zh-CN" onQuote={onQuote} />);
+  selectAndFlush("top-para", 0, 18);
+  const button = screen.getByTestId("reply-quote-button");
+
+  const emptyText = document.createTextNode("   ");
+  screen.getByTestId("top-para").appendChild(emptyText);
+  act(() => {
+    const sel = document.getSelection();
+    if (sel === null || sel.rangeCount === 0) throw new Error("missing selection");
+    sel.getRangeAt(0).setStart(emptyText, 0);
+    sel.getRangeAt(0).setEnd(emptyText, 3);
+    document.dispatchEvent(new Event("selectionchange"));
+    fireEvent.touchStart(button);
+    fireEvent.pointerDown(button);
+    vi.advanceTimersByTime(200);
+  });
+
+  expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
+  act(() => { fireEvent.click(button); });
+  expect(onQuote).toHaveBeenCalledTimes(1);
+  expect(onQuote).toHaveBeenCalledWith({ text: "Top reply sentence", fromCode: false });
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
+});
+
+it("#736 releases the press lock and hides the bar on pointerup, touchend, and touchcancel without click", () => {
+  vi.useFakeTimers();
+  mockCoarsePointer(true);
+  render(<DockedQuoteHarness locale="zh-CN" />);
+
+  selectAndFlush("top-para", 0, 18);
+  let button = screen.getByTestId("reply-quote-button");
+  act(() => { fireEvent.touchStart(button); fireEvent.pointerDown(button); collapseSelection(); fireEvent.pointerUp(button); vi.advanceTimersByTime(10); });
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
+
+  selectAndFlush("top-para", 0, 18);
+  button = screen.getByTestId("reply-quote-button");
+  act(() => { fireEvent.touchStart(button); collapseSelection(); fireEvent.touchEnd(button); vi.advanceTimersByTime(10); });
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
+
+  selectAndFlush("top-para", 0, 18);
+  button = screen.getByTestId("reply-quote-button");
+  act(() => { fireEvent.touchStart(button); collapseSelection(); fireEvent.touchCancel(document); });
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
+});
+
+it("#736 keeps the docked bar open when clicking bar padding and hides it on Escape", () => {
+  vi.useFakeTimers();
+  mockCoarsePointer(true);
+  render(<DockedQuoteHarness locale="zh-CN" />);
+  selectAndFlush("top-para", 0, 18);
+
+  const bar = screen.getByTestId("reply-quote-bar");
+  act(() => { fireEvent.pointerDown(bar); fireEvent.mouseDown(bar); fireEvent.pointerUp(bar); fireEvent.mouseUp(bar); vi.advanceTimersByTime(10); });
+  expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
+
+  act(() => { fireEvent.keyDown(document, { key: "Escape" }); });
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
+});
+
+it("#736 falls back to legacy addListener/removeListener when addEventListener is missing", () => {
+  vi.useFakeTimers();
+  let matches = false;
+  const legacyListeners = new Set<() => void>();
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (query: string) => ({
+      matches: query === "(pointer: coarse)" ? matches : false,
+      media: query,
+      addListener: (cb: () => void) => { legacyListeners.add(cb); },
+      removeListener: (cb: () => void) => { legacyListeners.delete(cb); },
+    }),
+  });
+  mockSelectionRect(() => new DOMRect(40, 200, 120, 22));
+  render(<DockedQuoteHarness locale="zh-CN" />);
+  mockScrollerRect(new DOMRect(0, 56, 390, 680));
+  selectAndFlush("top-para", 0, 16);
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
+
+  act(() => { matches = true; for (const cb of legacyListeners) cb(); });
+  expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
 });

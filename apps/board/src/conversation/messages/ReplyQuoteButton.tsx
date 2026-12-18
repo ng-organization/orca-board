@@ -14,14 +14,18 @@ import { extractQuotePreviewLine, type ComposerQuote } from "../composer/compose
 import {
   attachSelectionListeners,
   computeClampedQuotePosition,
+  createSyncScheduler,
   evaluateSelectionQuote,
   extractReplyQuoteFromSelection,
   getSelectionRect,
+  isTargetInsideQuoteControl,
   readIsCoarsePointer,
   readViewportBounds,
+  scrollSelectionIntoDockedView,
   subscribeCoarsePointer,
   trimCodeBlankEdgeLines,
   type ActiveQuoteState,
+  type SelectionHandlers,
 } from "./quote-selection-dom.ts";
 
 export { computeClampedQuotePosition, getSelectionRect, trimCodeBlankEdgeLines };
@@ -54,95 +58,94 @@ function QuotePillIcon(): ReactElement {
   );
 }
 
-function isInsideButton(target: EventTarget | null, button: HTMLButtonElement | null): boolean {
-  return button !== null && target instanceof Node && button.contains(target);
-}
-
-interface SelectionListenerParams {
-  readonly enabled: boolean;
-  readonly docked: boolean;
+interface QuoteControlRefs {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  readonly barRef: RefObject<HTMLDivElement | null>;
   readonly activeRef: RefObject<boolean>;
   readonly pressingRef: RefObject<boolean>;
-  readonly onUpdate: (next: ActiveQuoteState | null) => void;
+  readonly releaseTimerRef: RefObject<ReturnType<typeof setTimeout> | null>;
 }
 
-function createSelectionHandlers(
-  params: Omit<SelectionListenerParams, "enabled">,
-  clearTimer: () => void,
-  scheduleSync: (delayMs: number) => void,
-) {
-  const { docked, scrollRef, buttonRef, activeRef, pressingRef, onUpdate } = params;
+function clearTimerRef(ref: RefObject<ReturnType<typeof setTimeout> | null>): void {
+  if (ref.current !== null) clearTimeout(ref.current);
+  ref.current = null;
+}
+
+function bindSelectionSync(
+  refs: QuoteControlRefs,
+  docked: boolean,
+  onUpdate: (next: ActiveQuoteState | null) => void,
+): { readonly handlers: SelectionHandlers; readonly cleanup: () => void } {
+  let resyncAfterRelease = false;
+  const syncNow = (): void => {
+    onUpdate(evaluateSelectionQuote(refs.scrollRef.current, refs.buttonRef.current, docked));
+  };
+  const scheduler = createSyncScheduler(syncNow, () => {
+    if (!refs.pressingRef.current) return false;
+    resyncAfterRelease = true;
+    return true;
+  });
+  const isInside = (target: EventTarget | null): boolean =>
+    isTargetInsideQuoteControl(target, refs.buttonRef.current, refs.barRef.current);
   const resetAndHide = (): void => {
-    pressingRef.current = false;
-    clearTimer();
+    refs.pressingRef.current = false;
+    clearTimerRef(refs.releaseTimerRef);
+    resyncAfterRelease = false;
+    scheduler.clear();
     onUpdate(null);
   };
-  return {
+  const releaseAndSync = (): void => {
+    clearTimerRef(refs.releaseTimerRef);
+    const shouldSync = refs.pressingRef.current || resyncAfterRelease;
+    refs.pressingRef.current = false;
+    resyncAfterRelease = false;
+    if (!shouldSync) return;
+    scheduler.clear();
+    syncNow();
+  };
+  const handlers: SelectionHandlers = {
     onSelectionChange: () => {
       const sel = document.getSelection();
       if (sel === null || sel.isCollapsed || sel.rangeCount === 0) {
-        if (!pressingRef.current) resetAndHide();
+        if (refs.pressingRef.current) resyncAfterRelease = true;
+        else resetAndHide();
       } else {
-        scheduleSync(SELECTION_DEBOUNCE_MS);
+        scheduler.schedule(SELECTION_DEBOUNCE_MS);
       }
     },
-    onMouseUp: (event: MouseEvent) => {
-      if (!isInsideButton(event.target, buttonRef.current)) scheduleSync(0);
-    },
-    onOutsideDown: (event: Event) => {
-      if (!isInsideButton(event.target, buttonRef.current)) resetAndHide();
-    },
-    onRelease: (event: Event) => {
-      if (event.type === "pointercancel" || event.type === "touchcancel" || !isInsideButton(event.target, buttonRef.current)) {
-        pressingRef.current = false;
+    onMouseUp: (event) => { if (!isInside(event.target)) scheduler.schedule(0); },
+    onOutsideDown: (event) => { if (!isInside(event.target)) resetAndHide(); },
+    onRelease: (event) => {
+      if (event.type === "pointercancel" || event.type === "touchcancel" || !isInside(event.target)) {
+        releaseAndSync();
+        return;
       }
+      if (!refs.pressingRef.current) return;
+      clearTimerRef(refs.releaseTimerRef);
+      refs.releaseTimerRef.current = setTimeout(() => { refs.releaseTimerRef.current = null; releaseAndSync(); }, 0);
     },
-    onKeyDown: (event: KeyboardEvent) => {
-      if (event.key === "Escape") resetAndHide();
-    },
+    onKeyDown: (event) => { if (event.key === "Escape") resetAndHide(); },
     onReposition: () => {
-      if (!docked && activeRef.current) {
-        onUpdate(evaluateSelectionQuote(scrollRef.current, buttonRef.current, false));
-      }
+      if (!docked && refs.activeRef.current) onUpdate(evaluateSelectionQuote(refs.scrollRef.current, refs.buttonRef.current, false));
     },
   };
+  return { handlers, cleanup: () => { scheduler.clear(); clearTimerRef(refs.releaseTimerRef); } };
 }
 
-function useSelectionListeners(params: SelectionListenerParams): void {
-  const { enabled, docked, scrollRef, buttonRef, activeRef, pressingRef, onUpdate } = params;
+function useSelectionListeners(
+  enabled: boolean,
+  docked: boolean,
+  refs: QuoteControlRefs,
+  onUpdate: (next: ActiveQuoteState | null) => void,
+): void {
+  const { scrollRef, buttonRef, barRef, activeRef, pressingRef, releaseTimerRef } = refs;
   useEffect(() => {
     if (!enabled) return;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    let scheduledDueAt: number | null = null;
-    const clearTimer = (): void => {
-      if (timerId !== null) clearTimeout(timerId);
-      timerId = null;
-      scheduledDueAt = null;
-    };
-    const scheduleSync = (delayMs: number): void => {
-      const nextDueAt = Date.now() + delayMs;
-      if (timerId !== null && scheduledDueAt !== null && scheduledDueAt <= nextDueAt) return;
-      clearTimer();
-      scheduledDueAt = nextDueAt;
-      timerId = setTimeout(() => {
-        timerId = null;
-        scheduledDueAt = null;
-        onUpdate(evaluateSelectionQuote(scrollRef.current, buttonRef.current, docked));
-      }, delayMs);
-    };
-    const handlers = createSelectionHandlers(
-      { docked, scrollRef, buttonRef, activeRef, pressingRef, onUpdate },
-      clearTimer,
-      scheduleSync,
-    );
-    const detach = attachSelectionListeners(scrollRef.current, handlers);
-    return () => {
-      clearTimer();
-      detach();
-    };
-  }, [activeRef, buttonRef, docked, enabled, onUpdate, pressingRef, scrollRef]);
+    const sync = bindSelectionSync({ scrollRef, buttonRef, barRef, activeRef, pressingRef, releaseTimerRef }, docked, onUpdate);
+    const detach = attachSelectionListeners(scrollRef.current, sync.handlers);
+    return () => { sync.cleanup(); detach(); };
+  }, [activeRef, barRef, buttonRef, docked, enabled, onUpdate, pressingRef, releaseTimerRef, scrollRef]);
 }
 
 function useButtonViewportClamp(
@@ -152,10 +155,10 @@ function useButtonViewportClamp(
   buttonRef: RefObject<HTMLButtonElement | null>,
 ): void {
   useLayoutEffect(() => {
-    if (!enabled) return;
+    if (!enabled || active === null) return;
     const button = buttonRef.current;
     const scroller = scrollRef.current;
-    if (active === null || button === null || scroller === null) return;
+    if (button === null || scroller === null) return;
     const btnRect = button.getBoundingClientRect();
     if (btnRect.width <= 0 || btnRect.height <= 0) return;
     const extracted = extractReplyQuoteFromSelection(document.getSelection(), scroller);
@@ -176,24 +179,28 @@ interface QuoteButtonViewProps {
   readonly locale: Locale;
   readonly active: ActiveQuoteState;
   readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  readonly barRef: RefObject<HTMLDivElement | null>;
   readonly onTouchStart: () => void;
   readonly onPreserveSelection: (event: { preventDefault: () => void; stopPropagation: () => void }) => void;
   readonly onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }
 
 function DockedQuoteBar(props: QuoteButtonViewProps): ReactElement {
-  const { locale, active, buttonRef, onTouchStart, onPreserveSelection, onClick } = props;
+  const { locale, active, buttonRef, barRef, onTouchStart, onPreserveSelection, onClick } = props;
   const previewLine = extractQuotePreviewLine(active.quote.text);
   return (
     <div
+      ref={barRef}
       data-testid="reply-quote-bar"
+      onTouchStart={onTouchStart}
+      onPointerDown={onPreserveSelection}
+      onMouseDown={onPreserveSelection}
       className="flex w-full shrink-0 items-center border-t border-solid border-border-subtle bg-bg-surface px-3 py-1.5"
     >
       <button
         ref={buttonRef}
         type="button"
         data-testid="reply-quote-button"
-        aria-label={t(locale, "conversation.quote_selection_aria")}
         onTouchStart={onTouchStart}
         onPointerDown={onPreserveSelection}
         onMouseDown={onPreserveSelection}
@@ -237,32 +244,33 @@ export function ReplyQuoteButton(props: ReplyQuoteButtonProps): ReactElement | n
   const { locale, scrollRef, onQuote } = props;
   const isCoarsePointer = useSyncExternalStore(subscribeCoarsePointer, readIsCoarsePointer, () => false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const [active, setActive] = useState<ActiveQuoteState | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<boolean>(false);
   const pressingRef = useRef<boolean>(false);
+  const releaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [active, setActive] = useState<ActiveQuoteState | null>(null);
 
   const handleUpdate = useCallback((next: ActiveQuoteState | null): void => {
     activeRef.current = next !== null;
-    if (next === null) pressingRef.current = false;
+    if (next === null) {
+      pressingRef.current = false;
+      clearTimerRef(releaseTimerRef);
+    }
     setActive(next);
   }, []);
 
-  useSelectionListeners({
-    enabled: onQuote !== undefined,
-    docked: isCoarsePointer,
-    scrollRef,
-    buttonRef,
-    activeRef,
-    pressingRef,
-    onUpdate: handleUpdate,
-  });
+  useSelectionListeners(onQuote !== undefined, isCoarsePointer, {
+    scrollRef, buttonRef, barRef, activeRef, pressingRef, releaseTimerRef,
+  }, handleUpdate);
+  useLayoutEffect(() => {
+    if (onQuote === undefined || !isCoarsePointer || active === null || scrollRef.current === null) return;
+    scrollSelectionIntoDockedView(scrollRef.current);
+  }, [active, isCoarsePointer, onQuote, scrollRef]);
   useButtonViewportClamp(onQuote !== undefined && !isCoarsePointer, active, scrollRef, buttonRef);
 
   if (onQuote === undefined || active === null) return null;
   const viewProps: QuoteButtonViewProps = {
-    locale,
-    active,
-    buttonRef,
+    locale, active, buttonRef, barRef,
     onTouchStart: () => { pressingRef.current = true; },
     onPreserveSelection: (event) => {
       pressingRef.current = true;
@@ -272,6 +280,7 @@ export function ReplyQuoteButton(props: ReplyQuoteButtonProps): ReactElement | n
     onClick: (event) => {
       event.stopPropagation();
       pressingRef.current = false;
+      clearTimerRef(releaseTimerRef);
       onQuote(active.quote);
       document.getSelection()?.removeAllRanges();
       handleUpdate(null);
