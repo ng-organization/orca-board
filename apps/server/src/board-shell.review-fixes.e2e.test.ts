@@ -97,7 +97,47 @@ function writeRelay(dir: string, port: number): string {
   return path;
 }
 
-it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目列表变空，草稿字不丢失", async () => {
+interface RemountCheckResult {
+  readonly draftBeforeExit: string;
+  readonly markedBeforeExit: boolean;
+  readonly lockBannerVisible: boolean;
+  readonly textareaCount: number;
+  readonly sameConversationView: boolean;
+  readonly sameMessageComposer: boolean;
+}
+
+async function runExitWithoutRemountProbe(page: Page, core: FakeHerdrCore, address: string): Promise<RemountCheckResult> {
+  const textarea = page.getByTestId("composer-textarea");
+  await textarea.waitFor({ state: "visible", timeout: 5_000 });
+  await textarea.fill("unsent draft text");
+  const draftBeforeExit = await textarea.inputValue();
+  const markedBeforeExit = z.boolean().parse(await page.evaluate(`(() => {
+    const view = document.querySelector('[data-testid="conversation-view"]');
+    const composer = document.querySelector('[data-testid="message-composer"]');
+    globalThis[Symbol.for("orcaRemountProbe398")] = { view, composer };
+    return view !== null && composer !== null;
+  })()`));
+
+  core.exit(address, 0);
+  await page.getByTestId("conversation-view").getByTestId("agent-exited-notice").waitFor({ state: "visible", timeout: 8_000 });
+  await page.getByTestId("composer-lock-banner").waitFor({ state: "visible", timeout: 5_000 });
+  const lockBannerVisible = await page.getByTestId("composer-lock-banner").isVisible();
+  const textareaCount = await textarea.count();
+  const identity = z.object({ sameConversationView: z.boolean(), sameMessageComposer: z.boolean() }).parse(
+    await page.evaluate(`(() => {
+      const saved = globalThis[Symbol.for("orcaRemountProbe398")];
+      const view = document.querySelector('[data-testid="conversation-view"]');
+      const composer = document.querySelector('[data-testid="message-composer"]');
+      return {
+        sameConversationView: Boolean(saved && view !== null && saved.view === view),
+        sameMessageComposer: Boolean(saved && composer !== null && saved.composer === composer),
+      };
+    })()`),
+  );
+  return { draftBeforeExit, markedBeforeExit, lockBannerVisible, textareaCount, ...identity };
+}
+
+it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目列表变空，详情与发话框不卸载重挂且切换为只读锁定说明", async () => {
   const dir = mkdtempSync(join(tmpdir(), "orca-shell-remount-"));
   const workDir = join(dir, "alpha-repo");
   mkdirSync(workDir, { recursive: true });
@@ -115,16 +155,11 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
     tap = await HerdrCoreTap.start(core.port, looks);
     const relayBin = writeRelay(dir, tap.port);
     server = await bootWithBoardClock((now) => startServer({
-      boardDistDir: distDir, now,
-      sessionLocator: EMPTY_SESSION,
+      boardDistDir: distDir, now, sessionLocator: EMPTY_SESSION,
       configOptions: {
         env: {
-          ORCA_HOME: join(dir, "orca-home"),
-          ORCA_PORT: "0",
-          ORCA_HC_BIN: relayBin,
-          HC_SESSION: "isolated-board-shell-remount-398",
-          XDG_RUNTIME_DIR: join(dir, "xdg-rt"),
-          XDG_DATA_HOME: join(dir, "xdg-data"),
+          ORCA_HOME: join(dir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: relayBin,
+          HC_SESSION: "isolated-board-shell-remount-398", XDG_RUNTIME_DIR: join(dir, "xdg-rt"), XDG_DATA_HOME: join(dir, "xdg-data"),
         },
         homeDir: "/home/dev",
       },
@@ -136,16 +171,15 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
     await page.getByTestId("sidebar-project-list").waitFor({ state: "visible", timeout: 8_000 });
     await expandCollapsedProjects(page);
-
     await page.getByTestId("sidebar-project-list").getByText(solo.name, { exact: true }).first().click();
-    const textarea = page.getByTestId("composer-textarea");
-    await textarea.waitFor({ state: "visible", timeout: 5_000 });
-    await textarea.fill("unsent draft text");
 
-    core.exit(solo.address, 0);
-    await page.getByTestId("conversation-view").getByTestId("agent-exited-notice").waitFor({ state: "visible", timeout: 8_000 });
-
-    expect(await textarea.inputValue(), "唯一的 AI 退出导致项目列表变空后，发话框草稿仍在").toBe("unsent draft text");
+    const res = await runExitWithoutRemountProbe(page, core, solo.address);
+    expect(res.draftBeforeExit, "退出前草稿已写入发话框").toBe("unsent draft text");
+    expect(res.markedBeforeExit, "退出前已标记 conversation-view 与 message-composer 节点引用").toBe(true);
+    expect(res.lockBannerVisible, "唯一的 AI 退出后底部切换为只读锁定说明").toBe(true);
+    expect(res.textareaCount, "唯一的 AI 退出后不再渲染输入框").toBe(0);
+    expect(res.sameConversationView, "项目列表变空后 conversation-view 仍为同一 DOM 节点实例").toBe(true);
+    expect(res.sameMessageComposer, "项目列表变空后 message-composer 仍为同一 DOM 节点实例").toBe(true);
     await context.close();
   } finally {
     if (browser !== null) await browser.close();
