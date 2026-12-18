@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import {
-  parseGitRemoteConfigNull,
+  parseGitRemoteVerboseAndGhResolved,
   verifyCwdGitRemotesAgainstBoundRepo,
   type CwdRemoteCheckResult,
 } from "@orca-board/outbound-args";
@@ -9,7 +9,7 @@ import { GIT_WRAPPER_MARKERS, resolvePinnedRealBinary } from "../git-push/shim-c
 import { findRealBinary } from "../scan/fs-binary.ts";
 import { captureCommand, formatUnknownError } from "../scan/types.ts";
 
-const REMOTE_CONFIG_REGEXP = "^remote\\..*\\.(url|pushurl|gh-resolved)$";
+const GH_RESOLVED_REGEXP = "^remote\\..*\\.gh-resolved$";
 
 function hasGitEnvOverride(env: Readonly<Record<string, string | undefined>>): boolean {
   for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) {
@@ -97,10 +97,58 @@ function formatCwdCheckError(summary: string, boundRepo: string, detail: string)
   return `${prefix}：无法核对当前目录的 git 远端是否与绑定仓库（${boundRepo}）一致（${detail}），拒绝放行。`;
 }
 
+async function readGitRemoteVerboseAndGhResolved(
+  gitBin: string,
+  cwd: string,
+  gitEnv: Readonly<Record<string, string | undefined>>,
+): Promise<
+  | { readonly ok: true; readonly remoteVerbose: string; readonly ghResolved: string }
+  | { readonly ok: false; readonly detail: string }
+> {
+  let remoteRes: Awaited<ReturnType<typeof captureCommand>>;
+  try {
+    remoteRes = await captureCommand(gitBin, ["remote", "-v"], cwd, gitEnv);
+  } catch (err: unknown) {
+    return { ok: false, detail: formatUnknownError(err) };
+  }
+  if (remoteRes.exitCode !== 0) {
+    const trimmed = remoteRes.stderr.trim();
+    return {
+      ok: false,
+      detail: trimmed.length > 0 ? trimmed : `git remote -v 退出码 ${String(remoteRes.exitCode)}`,
+    };
+  }
+
+  let cfgRes: Awaited<ReturnType<typeof captureCommand>>;
+  try {
+    cfgRes = await captureCommand(
+      gitBin,
+      ["config", "--get-regexp", "--null", GH_RESOLVED_REGEXP],
+      cwd,
+      gitEnv,
+    );
+  } catch (err: unknown) {
+    return { ok: false, detail: formatUnknownError(err) };
+  }
+  if (cfgRes.exitCode === 1) {
+    return { ok: true, remoteVerbose: remoteRes.stdout, ghResolved: "" };
+  }
+  if (cfgRes.exitCode !== 0) {
+    const trimmed = cfgRes.stderr.trim();
+    return {
+      ok: false,
+      detail: trimmed.length > 0 ? trimmed : `git config 退出码 ${String(cfgRes.exitCode)}`,
+    };
+  }
+  return { ok: true, remoteVerbose: remoteRes.stdout, ghResolved: cfgRes.stdout };
+}
+
 /**
  * Checks whether the current directory's git remote configuration matches
- * `boundRepo`. Intentionally preserves `GIT_DIR`, `GIT_WORK_TREE`, and
- * `GIT_COMMON_DIR` so the check observes the exact same repository as real `gh`.
+ * `boundRepo`. Reads remote URLs via `git remote -v` so `url.*.insteadOf` /
+ * `url.*.pushInsteadOf` rewrites are evaluated identically to real `gh`, sets
+ * `LC_ALL=C` for stable English diagnostics/labels, and intentionally preserves
+ * `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_COMMON_DIR`.
  *
  * Returns a Chinese deny reason string if blocked, or `null` if allowed.
  */
@@ -116,9 +164,11 @@ export async function checkCwdGitRemoteAgainstBoundRepo(params: {
   }
   if (gitRes.gitBin === null) return null;
 
+  const gitEnv: Record<string, string | undefined> = { ...params.env, LC_ALL: "C" };
+
   let revParse: Awaited<ReturnType<typeof captureCommand>>;
   try {
-    revParse = await captureCommand(gitRes.gitBin, ["rev-parse", "--git-dir"], params.cwd, params.env);
+    revParse = await captureCommand(gitRes.gitBin, ["rev-parse", "--git-dir"], params.cwd, gitEnv);
   } catch (err: unknown) {
     return formatCwdCheckError(params.summary, params.boundRepo, formatUnknownError(err));
   }
@@ -135,25 +185,12 @@ export async function checkCwdGitRemoteAgainstBoundRepo(params: {
     return formatCwdCheckError(params.summary, params.boundRepo, detail);
   }
 
-  let cfgRes: Awaited<ReturnType<typeof captureCommand>>;
-  try {
-    cfgRes = await captureCommand(
-      gitRes.gitBin,
-      ["config", "--get-regexp", "--null", REMOTE_CONFIG_REGEXP],
-      params.cwd,
-      params.env,
-    );
-  } catch (err: unknown) {
-    return formatCwdCheckError(params.summary, params.boundRepo, formatUnknownError(err));
-  }
-  if (cfgRes.exitCode === 1) return null;
-  if (cfgRes.exitCode !== 0) {
-    const trimmed = cfgRes.stderr.trim();
-    const detail = trimmed.length > 0 ? trimmed : `git config 退出码 ${String(cfgRes.exitCode)}`;
-    return formatCwdCheckError(params.summary, params.boundRepo, detail);
+  const readRes = await readGitRemoteVerboseAndGhResolved(gitRes.gitBin, params.cwd, gitEnv);
+  if (!readRes.ok) {
+    return formatCwdCheckError(params.summary, params.boundRepo, readRes.detail);
   }
 
-  const remotes = parseGitRemoteConfigNull(cfgRes.stdout);
+  const remotes = parseGitRemoteVerboseAndGhResolved(readRes.remoteVerbose, readRes.ghResolved);
   const verdict = verifyCwdGitRemotesAgainstBoundRepo({
     boundRepo: params.boundRepo,
     remotes,

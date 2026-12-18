@@ -2,31 +2,36 @@ import { expect, it } from "vitest";
 import {
   analyzeGhCommand,
   isApiEndpointRepoPlaceholder,
-  parseGitRemoteConfigNull,
+  parseGitRemoteVerboseAndGhResolved,
   verifyCwdGitRemotesAgainstBoundRepo,
 } from "../index.ts";
 
 const BOUND = "fake-owner/fake-repo";
 const OTHER = "other-org/other-repo";
 
-it("parseGitRemoteConfigNull parses url, pushurl, gh-resolved and dotted remote names", () => {
-  const raw = [
-    `remote.origin.url\nhttps://github.com/${BOUND}.git`,
-    `remote.origin.pushurl\ngit@github.com:${BOUND}.git`,
+it("parseGitRemoteVerboseAndGhResolved parses fetch/push lines, dotted names and merges gh-resolved", () => {
+  const verbose = [
+    `origin\thttps://github.com/${BOUND}.git (fetch)`,
+    `origin\tgit@github.com:${OTHER}.git (push)`,
+    `my.upstream\thttps://github.com/${OTHER}.git (fetch)`,
+    "malformed line",
+    "",
+  ].join("\n");
+  const ghResolved = [
     "remote.origin.gh-resolved\nbase",
-    `remote.my.upstream.url\nhttps://github.com/${OTHER}.git`,
     "remote.my.upstream.gh-resolved\nother",
-    "remote.empty.url\n   ",
+    "remote.ghost.gh-resolved\nbase",
+    "remote.empty.gh-resolved\n   ",
     "ignored.key\nvalue",
     "malformed-no-newline",
     "",
   ].join("\0");
 
-  expect(parseGitRemoteConfigNull(raw)).toEqual([
+  expect(parseGitRemoteVerboseAndGhResolved(verbose, ghResolved)).toEqual([
     {
       name: "origin",
       urls: [`https://github.com/${BOUND}.git`],
-      pushUrls: [`git@github.com:${BOUND}.git`],
+      pushUrls: [`git@github.com:${OTHER}.git`],
       ghResolved: ["base"],
     },
     {
@@ -34,6 +39,12 @@ it("parseGitRemoteConfigNull parses url, pushurl, gh-resolved and dotted remote 
       urls: [`https://github.com/${OTHER}.git`],
       pushUrls: [],
       ghResolved: ["other"],
+    },
+    {
+      name: "ghost",
+      urls: [],
+      pushUrls: [],
+      ghResolved: ["base"],
     },
   ]);
 });

@@ -79,7 +79,7 @@ export {
   type ParsedGhRepoRef,
 } from "./gh/repo.ts";
 export {
-  parseGitRemoteConfigNull,
+  parseGitRemoteVerboseAndGhResolved,
   verifyCwdGitRemotesAgainstBoundRepo,
   type CwdRemoteCheckResult,
   type GitRemoteConfigEntry,
