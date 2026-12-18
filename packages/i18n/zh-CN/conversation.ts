@@ -12,6 +12,7 @@ export const zhCnConversation = {
   "conversation.loading_older": "正在加载更早内容…",
   "conversation.jump_to_latest": "有新消息",
   "conversation.quote_selection": "引用",
+  "conversation.quote_selected_text": "引用所选文字",
   "conversation.quote_selection_aria": "引用选中内容",
   "conversation.quote_code_block_aria": "引用代码块",
   "conversation.copy_code": "复制",

@@ -26,10 +26,12 @@ export interface SelectionHandlers {
   readonly onSelectionChange: () => void;
   readonly onMouseUp: (event: MouseEvent) => void;
   readonly onOutsideDown: (event: Event) => void;
+  readonly onRelease: (event: Event) => void;
   readonly onKeyDown: (event: KeyboardEvent) => void;
   readonly onReposition: () => void;
 }
 
+const COARSE_POINTER_QUERY = "(pointer: coarse)";
 const ASSISTANT_REPLY_SELECTOR = 'article[data-quote-reply="true"]';
 const ASSISTANT_TEXT_CONTENT_SELECTOR = '[data-quote-content="true"]';
 const CODE_BLOCK_SELECTOR = "pre.message-code-block";
@@ -199,9 +201,28 @@ function readButtonSize(button: HTMLButtonElement | null): QuoteButtonSize {
   return { width: DEFAULT_BUTTON_WIDTH_PX, height: DEFAULT_BUTTON_HEIGHT_PX };
 }
 
+export function readIsCoarsePointer(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia(COARSE_POINTER_QUERY).matches;
+}
+
+export function subscribeCoarsePointer(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => undefined;
+  }
+  const mql = window.matchMedia(COARSE_POINTER_QUERY);
+  mql.addEventListener("change", onStoreChange);
+  return () => {
+    mql.removeEventListener("change", onStoreChange);
+  };
+}
+
 export function evaluateSelectionQuote(
   scroller: HTMLDivElement | null,
   button: HTMLButtonElement | null,
+  docked = false,
 ): ActiveQuoteState | null {
   if (scroller === null) return null;
   const extracted = extractReplyQuoteFromSelection(
@@ -209,6 +230,7 @@ export function evaluateSelectionQuote(
     scroller,
   );
   if (extracted === null) return null;
+  if (docked) return { quote: extracted.quote, position: { top: 0, left: 0 } };
   const position = computeClampedQuotePosition({
     selectionRect: getSelectionRect(extracted.range),
     scrollerRect: scroller.getBoundingClientRect(),
@@ -227,6 +249,10 @@ export function attachSelectionListeners(
   document.addEventListener("mouseup", handlers.onMouseUp);
   document.addEventListener("pointerdown", handlers.onOutsideDown);
   document.addEventListener("mousedown", handlers.onOutsideDown);
+  document.addEventListener("pointerup", handlers.onRelease);
+  document.addEventListener("touchend", handlers.onRelease);
+  document.addEventListener("pointercancel", handlers.onRelease);
+  document.addEventListener("touchcancel", handlers.onRelease);
   document.addEventListener("keydown", handlers.onKeyDown);
   window.addEventListener("scroll", handlers.onReposition, { passive: true });
   window.addEventListener("resize", handlers.onReposition, { passive: true });
@@ -238,6 +264,10 @@ export function attachSelectionListeners(
     document.removeEventListener("mouseup", handlers.onMouseUp);
     document.removeEventListener("pointerdown", handlers.onOutsideDown);
     document.removeEventListener("mousedown", handlers.onOutsideDown);
+    document.removeEventListener("pointerup", handlers.onRelease);
+    document.removeEventListener("touchend", handlers.onRelease);
+    document.removeEventListener("pointercancel", handlers.onRelease);
+    document.removeEventListener("touchcancel", handlers.onRelease);
     document.removeEventListener("keydown", handlers.onKeyDown);
     window.removeEventListener("scroll", handlers.onReposition);
     window.removeEventListener("resize", handlers.onReposition);
