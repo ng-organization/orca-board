@@ -12,7 +12,7 @@ import {
 } from "./board-u19-test-fixture.ts";
 
 // #736：iPhone 上选中 AI 回复里的字后，贴着选区悬浮的引用按钮会被 iOS 自带的「拷贝 / 粘贴」菜单盖住。
-// 照第 97 条：触屏（`(pointer: coarse)` 为真）不再贴着选区，改在底部输入框正上方、消息滚动区外面固定出一条引用操作条；
+// 照决定第 97 条：触屏（`(pointer: coarse)` 为真）不再贴着选区，改在底部输入框正上方、消息滚动区外面固定出一条引用操作条；
 // 桌面鼠标选字照旧悬浮在选区末行右下方；代码块旁的「引用」在触屏下照常可点。
 // CI 只装了 Chromium，这里用 390×844 + hasTouch + isMobile 的 Chromium 上下文模拟触屏手机，`(pointer: coarse)` 与 WebKit iPhone 13 一致。
 
