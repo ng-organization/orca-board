@@ -82,6 +82,22 @@ async function answerQueuedAskUserInSeg5Dock(user: ReturnType<typeof userEvent.s
   await user.click(askSubmit);
 }
 
+async function verifyRemoteMachineLoginLock(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await openSidebarAgent(user, "local:m2:3333333333333333", "m2:t3");
+  const lockBanner = await screen.findByTestId("composer-lock-banner");
+  expect(lockBanner.textContent).toContain("gpu-box");
+  expect(lockBanner.textContent).toContain("Session expired on remote");
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+  expect(screen.queryByTestId("conversation-questions")).toBeNull();
+  expect(screen.queryByTestId("question-card-q:login_machine_m2")).toBeNull();
+  expect(screen.queryByTestId("question-login-notice-q:login_machine_m2")).toBeNull();
+  expect(within(lockBanner).getByRole("button", { name: "看终端画面" })).toBeTruthy();
+
+  await user.click(screen.getByTestId("locale-toggle"));
+  expect(screen.getByTestId("composer-lock-banner").textContent).toContain("Machine gpu-box requires re-login");
+  expect(within(screen.getByTestId("composer-lock-banner")).getByRole("button", { name: "Terminal screen" })).toBeTruthy();
+}
+
 it("renders bottom approval dock replacing composer, prevents approve-all, renders XSS payloads as text, and answers batch ask_user", async () => {
   const user = userEvent.setup();
   const state: FakeSeg5ServerState = {
@@ -111,9 +127,7 @@ it("renders bottom approval dock replacing composer, prevents approve-all, rende
 
   await user.click(screen.getByTestId("question-allow-once-q:approval111111"));
   await answerQueuedAskUserInSeg5Dock(user);
-  await waitFor(() => {
-    expect(state.answerCalls).toHaveLength(2);
-  });
+  await waitFor(() => { expect(state.answerCalls).toHaveLength(2); });
   expect(state.answerCalls[1]).toEqual({
     questionId: "q:askuser222222",
     body: {
@@ -135,13 +149,7 @@ it("renders bottom approval dock replacing composer, prevents approve-all, rende
   expect(screen.getByTestId("approval-view-terminal-button").textContent).toContain("看终端画面");
   expect(screen.queryByTestId("question-login-notice-q:login_machine_m2")).toBeNull();
 
-  await openSidebarAgent(user, "local:m2:3333333333333333", "m2:t3");
-  expect((await screen.findByTestId("question-login-notice-q:login_machine_m2")).textContent).toContain("gpu-box");
-  expect(within(screen.getByTestId("question-card-q:login_machine_m2")).queryAllByRole("button")).toEqual([]);
-
-  await user.click(screen.getByTestId("locale-toggle"));
-  expect(screen.getByText("Log in on machine")).toBeTruthy();
-  expect(screen.getByTestId("question-login-notice-q:login_machine_m2").textContent).toContain("gpu-box");
+  await verifyRemoteMachineLoginLock(user);
 
   await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2"));
   expect(screen.getByText(/not started with orca run/iu)).toBeTruthy();

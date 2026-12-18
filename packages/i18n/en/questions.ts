@@ -3,11 +3,6 @@ import type { zhCnQuestions } from "../zh-CN/questions.ts";
 
 export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.refresh_button": "Refresh",
-  "questions.number_label": "Question #{number}",
-  "questions.kind_login": "Login",
-  "questions.source_login_only_badge": "Log in on machine",
-  "questions.worker_role_badge": "Worker role",
-  "questions.agent_unknown": "Unlinked AI",
   "questions.raw_text": "{text}",
   "questions.approval_region_aria": "Pending approval",
   "questions.approval_default_prompt":

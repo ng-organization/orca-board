@@ -7,7 +7,7 @@ import {
   type Segment5BoardEvent,
   type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { BoardApp } from "../BoardApp.tsx";
@@ -16,45 +16,31 @@ import type { ConversationStreamAdapter } from "../conversation/session/conversa
 import { createBrowserCredentialStore } from "../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../shared/api/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "../terminals/screen/terminal-screen-stream.ts";
-import {
-  QueueStream,
-  createMemoryStorage,
-  encodeUtf8Base64,
-} from "../testing/conversation/board-conversation-test-fixture.ts";
-import {
-  ReconnectableBoardStream,
-  createFakeSeg5Fetch,
-  type FakeSeg5ServerState,
-} from "../testing/conversation/board-questions-test-fixture.ts";
+import { QueueStream, createMemoryStorage, encodeUtf8Base64 } from "../testing/conversation/board-conversation-test-fixture.ts";
+import { ReconnectableBoardStream, createFakeSeg5Fetch, type FakeSeg5ServerState } from "../testing/conversation/board-questions-test-fixture.ts";
+import { AskUserDockPanel } from "./AskUserDockPanel.tsx";
 
-function makeU9Snapshot(): Segment5BoardEvent {
+function makeU9Snapshot(t1Status: "waiting" | "working" = "waiting", seq = 1): Segment5BoardEvent {
   return Segment5BoardEventSchema.parse({
-    kind: "snapshot",
-    seq: 1,
-    serverTime: "2026-12-10T10:10:00.000Z",
-    reason: "initial",
-    projects: [
-      {
-        kind: "remote_repo",
-        id: "repo:1111111111111111",
-        machineCode: null,
-        name: "orca-board",
-        agents: [
-          {
-            id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
-            projectId: "repo:1111111111111111", name: "前端负责人", parentTerminalId: null,
-            roleLabel: "负责人", groupLabel: null, provider: "claude_code", status: "waiting",
-            waitingKind: "answer", statusSince: "2026-12-10T10:00:00.000Z", activity: "Ask refresh strategy", turnSeq: 1,
-          },
-          {
-            id: "m1:t2", terminalId: "m1:t2", machineCode: "m1", machineLabel: null,
-            projectId: "repo:1111111111111111", name: "手动助手", parentTerminalId: null,
-            roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting",
-            waitingKind: "answer", statusSince: "2026-12-10T10:01:00.000Z", activity: "Manual ask", turnSeq: 1,
-          },
-        ],
-      },
-    ],
+    kind: "snapshot", seq, serverTime: "2026-12-10T10:10:00.000Z", reason: seq === 1 ? "initial" : "resync",
+    projects: [{
+      kind: "remote_repo", id: "repo:1111111111111111", machineCode: null, name: "orca-board",
+      agents: [
+        {
+          id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
+          projectId: "repo:1111111111111111", name: "组内负责人", parentTerminalId: null,
+          roleLabel: "负责人", groupLabel: null, provider: "claude_code", status: t1Status,
+          waitingKind: t1Status === "waiting" ? "answer" : null,
+          statusSince: "2026-12-10T10:00:00.000Z", activity: "Ask refresh strategy", turnSeq: 1,
+        },
+        {
+          id: "m1:t2", terminalId: "m1:t2", machineCode: "m1", machineLabel: null,
+          projectId: "repo:1111111111111111", name: "手动助手", parentTerminalId: null,
+          roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting",
+          waitingKind: "answer", statusSince: "2026-12-10T10:01:00.000Z", activity: "Manual ask", turnSeq: 1,
+        },
+      ],
+    }],
   });
 }
 
@@ -63,41 +49,28 @@ function makeAskQuestions(): PendingQuestion[] {
     serverTime: "2026-12-10T10:10:00.000Z", totalCount: 3, groups: [],
     questions: [
       {
-        id: "q:ask_t1_two", questionNumber: 1, source: "hook", answerableOnBoard: true,
-        kind: "ask_user", agentId: "m1:t1", agentName: "前端负责人", provider: "claude_code",
-        machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
-        projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:00:00.000Z",
+        id: "q:ask_t1_two", questionNumber: 1, source: "hook", answerableOnBoard: true, kind: "ask_user",
+        agentId: "m1:t1", agentName: "组内负责人", provider: "claude_code", machineCode: "m1", machineLabel: null,
+        projectId: "repo:1111111111111111", projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:00:00.000Z",
         askUser: {
           items: [
-            {
-              question: "工单页默认怎么刷新？", multiSelect: false, allowFreeText: true,
-              options: [{ label: "进页面拉一次", recommended: true, description: "省流量" }, { label: "每 60 秒自动拉" }],
-            },
-            {
-              question: "CI 异常亮点的条件？", multiSelect: true, allowFreeText: true,
-              options: [{ label: "主分支失败", recommended: true }, { label: "机器掉线" }],
-            },
+            { question: "工单页默认怎么刷新？", multiSelect: false, allowFreeText: true, options: [{ label: "进页面拉一次", recommended: true, description: "省流量" }, { label: "每 60 秒自动拉" }] },
+            { question: "CI 异常亮点的条件？", multiSelect: true, allowFreeText: true, options: [{ label: "主分支失败", recommended: true }, { label: "机器掉线" }] },
           ],
         },
       },
       {
-        id: "q:ask_t1_single", questionNumber: 2, source: "hook", answerableOnBoard: true,
-        kind: "ask_user", agentId: "m1:t1", agentName: "前端负责人", provider: "claude_code",
-        machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
-        projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:02:00.000Z",
-        askUser: {
-          items: [{ question: "缓存清理策略？", multiSelect: false, allowFreeText: true, options: [{ label: "只清过期索引", recommended: true }, { label: "清空全部" }] }],
-        },
+        id: "q:ask_t1_single", questionNumber: 2, source: "hook", answerableOnBoard: true, kind: "ask_user",
+        agentId: "m1:t1", agentName: "组内负责人", provider: "claude_code", machineCode: "m1", machineLabel: null,
+        projectId: "repo:1111111111111111", projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:02:00.000Z",
+        askUser: { items: [{ question: "缓存清理策略？", multiSelect: false, allowFreeText: true, options: [{ label: "只清过期索引", recommended: true }, { label: "清空全部" }] }] },
       },
       {
-        id: "q:obs_t2_ask", questionNumber: 3, source: "observed", answerableOnBoard: false,
-        kind: "ask_user", agentId: "m1:t2", agentName: "手动助手", provider: "claude_code",
-        machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
-        projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:03:00.000Z",
+        id: "q:obs_t2_ask", questionNumber: 3, source: "observed", answerableOnBoard: false, kind: "ask_user",
+        agentId: "m1:t2", agentName: "手动助手", provider: "claude_code", machineCode: "m1", machineLabel: null,
+        projectId: "repo:1111111111111111", projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:03:00.000Z",
         observedFallbackScreen: "Select check to skip:\n> 1. None",
-        askUser: {
-          items: [{ question: "发布前跳过哪项检查？", multiSelect: false, allowFreeText: true, options: [{ label: "不跳过", recommended: true }, { label: "跳过产物校验" }] }],
-        },
+        askUser: { items: [{ question: "发布前跳过哪项检查？", multiSelect: false, allowFreeText: true, options: [{ label: "不跳过", recommended: true }, { label: "跳过产物校验" }] }] },
       },
     ],
   }).questions.slice();
@@ -110,27 +83,19 @@ function renderU9Board(state: FakeSeg5ServerState, initialLocale: "zh-CN" | "en"
   const convStream = new QueueStream<ConversationEvent>();
   const screenStream = new QueueStream<TerminalScreenStreamEvent>();
   const base = { baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(), fetch: createFakeSeg5Fetch(state) };
-  const convAdapter: ConversationStreamAdapter = {
-    subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)),
-  };
-  const screenAdapter: TerminalScreenStreamAdapter = {
-    watchScreen: (...args) => Promise.resolve(screenStream.toIterable(args[1].signal)),
-  };
+  const convAdapter: ConversationStreamAdapter = { subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)) };
+  const screenAdapter: TerminalScreenStreamAdapter = { watchScreen: (...args) => Promise.resolve(screenStream.toIterable(args[1].signal)) };
   render(
     <BoardApp
-      apiBundle={createBoardApiClient(base)}
-      ownerSendClient={createOwnerSendClient(base)}
-      eventStreamAdapter={reconnectStream.createAdapter()}
-      conversationStreamAdapter={convAdapter}
-      terminalScreenStreamAdapter={screenAdapter}
-      credentialStore={credentialStore}
-      initialLocale={initialLocale}
-      now={() => Date.parse("2026-12-10T10:10:00.000Z")}
+      apiBundle={createBoardApiClient(base)} ownerSendClient={createOwnerSendClient(base)}
+      eventStreamAdapter={reconnectStream.createAdapter()} conversationStreamAdapter={convAdapter}
+      terminalScreenStreamAdapter={screenAdapter} credentialStore={credentialStore}
+      initialLocale={initialLocale} now={() => Date.parse("2026-12-10T10:10:00.000Z")}
       locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
     />,
   );
   reconnectStream.streams[0]?.push(makeU9Snapshot());
-  return { screenStream };
+  return { reconnectStream, screenStream };
 }
 
 async function openProjectAndAgent(user: ReturnType<typeof userEvent.setup>, agentId: string): Promise<void> {
@@ -148,7 +113,7 @@ afterEach(() => {
 it("navigates two-step ask_user dock, preserves drafts on Previous, advances to queued single-select free-text question, and restores composer", async () => {
   const user = userEvent.setup();
   const state: FakeSeg5ServerState = { questions: makeAskQuestions(), listCalls: 0, answerCalls: [] };
-  renderU9Board(state);
+  const { reconnectStream } = renderU9Board(state);
 
   await openProjectAndAgent(user, "m1:t1");
   const firstDock = await screen.findByTestId("ask-user-dock-q:ask_t1_two");
@@ -188,27 +153,16 @@ it("navigates two-step ask_user dock, preserves drafts on Previous, advances to 
     expect(state.answerCalls).toEqual([
       {
         questionId: "q:ask_t1_two",
-        body: {
-          answer: {
-            kind: "ask_user",
-            answers: [
-              { question: "工单页默认怎么刷新？", selectedLabels: ["每 60 秒自动拉"] },
-              { question: "CI 异常亮点的条件？", selectedLabels: ["机器掉线"], freeText: "发布超时" },
-            ],
-          },
-        },
+        body: { answer: { kind: "ask_user", answers: [{ question: "工单页默认怎么刷新？", selectedLabels: ["每 60 秒自动拉"] }, { question: "CI 异常亮点的条件？", selectedLabels: ["机器掉线"], freeText: "发布超时" }] } },
       },
       {
         questionId: "q:ask_t1_single",
-        body: {
-          answer: {
-            kind: "ask_user",
-            answers: [{ question: "缓存清理策略？", selectedLabels: [], freeText: "只保留三天" }],
-          },
-        },
+        body: { answer: { kind: "ask_user", answers: [{ question: "缓存清理策略？", selectedLabels: [], freeText: "只保留三天" }] } },
       },
     ]);
   });
+  expect(await screen.findByTestId("composer-lock-banner")).toBeTruthy();
+  reconnectStream.streams[0]?.push(makeU9Snapshot("working", 2));
   await screen.findByTestId("composer-textarea");
 });
 
@@ -229,9 +183,7 @@ it("renders read-only options, terminal notice, and opens read-only terminal scr
   await user.click(within(manualDock).getByTestId("ask-view-terminal-button"));
   screenStream.push({ kind: "init", cols: 80, rows: 24 });
   screenStream.push({ kind: "output", data: encodeUtf8Base64("MANUAL_ASK_SCREEN\r\n") });
-  await waitFor(() => {
-    expect(screen.getByTestId("terminal-live-screen").textContent).toContain("MANUAL_ASK_SCREEN");
-  });
+  await waitFor(() => { expect(screen.getByTestId("terminal-live-screen").textContent).toContain("MANUAL_ASK_SCREEN"); });
   expect(state.answerCalls).toEqual([]);
 });
 
@@ -245,14 +197,8 @@ function makeMultiManualAskQuestions(): PendingQuestion[] {
       isWorkerRole: false, askedAt: "2026-12-10T10:00:00.000Z", observedFallbackScreen: "Select strategy:\n> 1. Safe",
       askUser: {
         items: [
-          {
-            question: "默认策略选哪个？", multiSelect: false, allowFreeText: true,
-            options: [{ label: "保守策略", recommended: true, description: "先验证" }, { label: "激进策略" }],
-          },
-          {
-            question: "要通知哪些渠道？", multiSelect: true, allowFreeText: false,
-            options: [{ label: "飞书告警", recommended: true }, { label: "邮件日报" }],
-          },
+          { question: "默认策略选哪个？", multiSelect: false, allowFreeText: true, options: [{ label: "保守策略", recommended: true, description: "先验证" }, { label: "激进策略" }] },
+          { question: "要提醒哪些渠道？", multiSelect: true, allowFreeText: false, options: [{ label: "飞书告警", recommended: true }, { label: "邮件日报" }] },
         ],
       },
     }],
@@ -266,7 +212,7 @@ it("renders all questions and options read-only in a scrollable region for multi
 
   await openProjectAndAgent(user, "m1:t2");
   const manualDock = await screen.findByTestId("ask-user-dock-q:obs_t2_multi");
-  for (const text of ["第 1 题 / 共 2 题", "第 2 题 / 共 2 题", "可多选", "默认策略选哪个？", "保守策略", "先验证", "激进策略", "要通知哪些渠道？", "飞书告警", "邮件日报"]) {
+  for (const text of ["第 1 题 / 共 2 题", "第 2 题 / 共 2 题", "可多选", "默认策略选哪个？", "保守策略", "先验证", "激进策略", "要提醒哪些渠道？", "飞书告警", "邮件日报"]) {
     expect(within(manualDock).getByText(text)).toBeTruthy();
   }
   expect(within(manualDock).getAllByText("推荐")).toHaveLength(2);
@@ -279,8 +225,61 @@ it("renders all questions and options read-only in a scrollable region for multi
   await user.click(within(manualDock).getByTestId("ask-view-terminal-button"));
   screenStream.push({ kind: "init", cols: 80, rows: 24 });
   screenStream.push({ kind: "output", data: encodeUtf8Base64("MANUAL_MULTI_ASK\r\n") });
-  await waitFor(() => {
-    expect(screen.getByTestId("terminal-live-screen").textContent).toContain("MANUAL_MULTI_ASK");
-  });
+  await waitFor(() => { expect(screen.getByTestId("terminal-live-screen").textContent).toContain("MANUAL_MULTI_ASK"); });
   expect(state.answerCalls).toEqual([]);
+});
+
+it("#654 U18: keeps long-option list shrinkable (min-h-0) and scrolls focused Other input into view on visualViewport resize", () => {
+  const vvTarget = new EventTarget();
+  const prevVv = window.visualViewport;
+  Object.defineProperty(window, "visualViewport", {
+    configurable: true,
+    value: Object.assign(vvTarget, { width: 390, height: 520, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1, onresize: null, onscroll: null }),
+  });
+  try {
+    const longQuestion = ListQuestionsOutputSchema.parse({
+      serverTime: "2026-12-10T10:10:00.000Z", totalCount: 1, groups: [],
+      questions: [{
+        id: "q:long_opts", questionNumber: 1, source: "hook", answerableOnBoard: true, kind: "ask_user",
+        agentId: "m1:t1", agentName: "组内负责人", provider: "claude_code", machineCode: "m1", machineLabel: null,
+        projectId: "repo:1111111111111111", projectName: "orca-board", isWorkerRole: false, askedAt: "2026-12-10T10:00:00.000Z",
+        askUser: {
+          items: [{
+            question: "选择部署方案？", multiSelect: false, allowFreeText: true,
+            options: [0, 1, 2, 3, 4, 5].map((i) => ({ label: `方案 ${String(i + 1)}`, description: `详细说明条目 ${String(i + 1)}` })),
+          }],
+        },
+      }],
+    }).questions[0];
+    if (longQuestion?.askUser === undefined) throw new Error("missing long question");
+
+    render(
+      <AskUserDockPanel
+        locale="zh-CN" question={longQuestion} detail={longQuestion.askUser} isSubmitting={false}
+        quotes={[]} onRemoveQuote={() => undefined} onSubmitAnswer={() => undefined} onOpenTerminal={() => undefined}
+      />,
+    );
+    const otherInput = screen.getByTestId("ask-freetext-q:long_opts-0");
+    const otherRow = otherInput.closest("label");
+    const listContainer = otherRow?.parentElement ?? null;
+    if (!(otherRow instanceof HTMLElement) || !(listContainer instanceof HTMLElement)) throw new Error("missing option row or list");
+    expect(listContainer.className).toContain("min-h-0");
+    expect(listContainer.className).toContain("overflow-y-auto");
+
+    let containerHeight = 360;
+    Object.defineProperty(listContainer, "clientHeight", { configurable: true, get: () => containerHeight });
+    Object.defineProperty(listContainer, "scrollHeight", { configurable: true, value: 360 });
+    listContainer.scrollTop = 0;
+    listContainer.getBoundingClientRect = () => new DOMRect(0, 260, 358, containerHeight);
+    otherRow.getBoundingClientRect = () => new DOMRect(0, 440 - listContainer.scrollTop, 358, 40);
+
+    otherInput.focus();
+    expect(listContainer.scrollTop).toBe(0);
+
+    containerHeight = 120;
+    act(() => { vvTarget.dispatchEvent(new Event("resize")); });
+    expect(listContainer.scrollTop).toBe(100);
+  } finally {
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: prevVv });
+  }
 });

@@ -25,7 +25,7 @@ export interface ApprovalDockPanelProps {
 }
 
 const CODE_PRE_CLASS =
-  "m-0 max-h-(--size-code-pre-max-height) w-full max-w-full min-w-0 overflow-x-auto overflow-y-auto rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-caption leading-body whitespace-pre text-terminal-fg";
+  "m-0 max-h-(--size-code-pre-max-height) min-h-0 w-full max-w-full min-w-0 overflow-x-auto overflow-y-auto rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-caption leading-body whitespace-pre text-terminal-fg";
 
 function TerminalGlyph(): ReactElement {
   return (
@@ -57,7 +57,7 @@ export function DockManualTerminalNotice(props: {
 }): ReactElement {
   const { locale, questionId, buttonTestId, onOpenTerminal } = props;
   return (
-    <div className="flex w-full min-w-0 flex-col gap-2">
+    <div className="flex w-full min-w-0 shrink-0 flex-col gap-2">
       <p className="m-0 text-caption leading-body wrap-anywhere text-text-secondary" data-testid={`question-observed-notice-${questionId}`} role="status">
         {t(locale, "questions.approval_manual_notice")}
       </p>
@@ -86,11 +86,11 @@ export function DockPanelShell(props: {
 }): ReactElement {
   return (
     <div className="message-composer" data-testid={props.dockTestId}>
-      <div className="mx-auto flex w-full max-w-(--size-desktop-content-max) min-w-0 flex-col gap-1.5">
+      <div className="mx-auto flex w-full max-w-(--size-desktop-content-max) min-h-0 min-w-0 flex-col gap-1.5">
         <ComposerQuoteStrip locale={props.locale} quotes={props.quotes} disabled={props.isSubmitting} onRemoveQuote={props.onRemoveQuote} />
         <section
           className={mergeClassNames(
-            "flex w-full min-w-0 flex-col rounded-composer border border-solid border-border-subtle bg-bg-surface px-4 py-3 shadow-card",
+            "flex min-h-0 w-full min-w-0 flex-col rounded-composer border border-solid border-border-subtle bg-bg-surface px-4 py-3 shadow-card",
             props.gapClassName ?? "gap-3",
           )}
           data-testid={props.panelTestId}
@@ -127,7 +127,7 @@ function ApprovalPromptHeader(props: {
     : t(locale, "questions.approval_default_prompt", { toolName: detail.toolName });
 
   return (
-    <div className="flex min-w-0 items-start gap-2">
+    <div className="flex min-w-0 shrink-0 items-start gap-2">
       <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-status-waiting-fg" />
       <p className="m-0 min-w-0 flex-1 text-agent leading-body wrap-anywhere text-text-primary">{explanation}</p>
     </div>
@@ -146,7 +146,7 @@ function ApprovalCommandBlocks(props: {
   if (!hasCommand && !showInputPreview && fallbackScreen === null) return null;
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-2">
+    <div className="flex min-h-0 w-full min-w-0 flex-col gap-2 overflow-y-auto">
       {detail.command !== null ? (
         <pre className={CODE_PRE_CLASS} data-testid="question-command-text">
           {t(locale, "questions.raw_text", { text: detail.command })}
@@ -179,7 +179,7 @@ function ApprovalActionStack(props: {
 }): ReactElement {
   const { locale, question, detail, isSubmitting, onSubmit } = props;
   return (
-    <div className="flex w-full min-w-0 flex-col gap-2">
+    <div className="flex w-full min-w-0 shrink-0 flex-col gap-2">
       <button
         type="button" data-testid={`question-allow-once-${question.id}`} disabled={isSubmitting}
         onClick={() => { onSubmit({ kind: "approval", decision: "allow" }); }}
@@ -216,7 +216,7 @@ function ApprovalManualControls(props: {
 }): ReactElement {
   const { locale, question, detail, onOpenTerminal } = props;
   return (
-    <div className="flex w-full min-w-0 flex-col gap-2">
+    <div className="flex w-full min-w-0 shrink-0 flex-col gap-2">
       {detail.suggestions.length > 0 ? (
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-caption font-medium text-text-muted">{t(locale, "questions.observed_options_readonly_label")}</span>

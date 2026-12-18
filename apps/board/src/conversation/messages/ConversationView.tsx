@@ -1,11 +1,23 @@
-import { extractMachineCode, type AgentId, type AgentSummary, type ConversationSessionId, type ConversationSessionSummary, type TerminalId } from "@orca-board/contract";
+import {
+  extractMachineCode,
+  isAgentMachineReachable,
+  type AgentId,
+  type AgentSummary,
+  type ConversationSessionId,
+  type ConversationSessionSummary,
+  type TerminalId,
+} from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { formatAgentDisplayName, formatBoardApiError, formatFallbackReasonLabel } from "../../agents/state/labels.ts";
 import { ApprovalDockPanel } from "../../questions/ApprovalDockPanel.tsx";
 import { AskUserDockPanel } from "../../questions/AskUserDockPanel.tsx";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
-import { selectEarliestPendingDockQuestion, type ApprovalDecisionRecord } from "../../questions/question-store.ts";
+import {
+  selectEarliestPendingDockQuestion,
+  selectEarliestPendingLoginQuestion,
+  type ApprovalDecisionRecord,
+} from "../../questions/question-store.ts";
 import type { QuestionsController } from "../../questions/use-questions.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { useForegroundNetworkErrorQuiet } from "../../shared/api/foreground-wake.ts";
@@ -141,11 +153,7 @@ function useAgentQuoteHandlers(agentId: AgentId, quotesController: QuoteDraftsCo
 
 const EMPTY_DECISION_RECORDS: readonly ApprovalDecisionRecord[] = [];
 
-function useStageLayoutState(
-  agent: AgentSummary | null,
-  conv: ReturnType<typeof useConversation>,
-  manualTerminalMode: boolean,
-) {
+function useStageLayoutState(agent: AgentSummary | null, conv: ReturnType<typeof useConversation>, manualTerminalMode: boolean) {
   const [lastTerminalId, setLastTerminalId] = useState<TerminalId | null>(agent?.terminalId ?? null);
   if (agent !== null && agent.terminalId !== lastTerminalId) setLastTerminalId(agent.terminalId);
   const fallbackTerminalId = conv.snapshot.fallbackTerminalId ?? agent?.terminalId ?? lastTerminalId;
@@ -160,10 +168,7 @@ type StageLayoutState = ReturnType<typeof useStageLayoutState>;
 
 function ConversationPanels(props: StagePanelProps): ReactElement {
   const { viewProps, conv, stage } = props;
-  const isNetworkQuiet = useForegroundNetworkErrorQuiet(
-    conv.snapshot.errorCode === "NETWORK_ERROR",
-    viewProps.isForegroundQuiet === true,
-  );
+  const isNetworkQuiet = useForegroundNetworkErrorQuiet(conv.snapshot.errorCode === "NETWORK_ERROR", viewProps.isForegroundQuiet === true);
   if (stage.showSessionsList) {
     return (
       <SessionSelector
@@ -186,13 +191,21 @@ function ConversationPanels(props: StagePanelProps): ReactElement {
         scrollNonce={props.scrollNonce} onOpenTerminal={props.onOpenTerminal} onQuote={props.onQuote}
       />
       {stage.showManualTerminal ? null : (
-        <ConversationQuestions
-          locale={viewProps.locale} agentId={viewProps.agentId} machineCode={viewProps.agent?.machineCode ?? extractMachineCode(viewProps.agentId)}
-          controller={viewProps.questionsController} referenceNowMs={viewProps.referenceNowMs} isForegroundQuiet={viewProps.isForegroundQuiet}
-        />
+        <ConversationQuestions locale={viewProps.locale} agentId={viewProps.agentId} controller={viewProps.questionsController} isForegroundQuiet={viewProps.isForegroundQuiet} />
       )}
     </>
   );
+}
+
+function canRenderInteractiveQuestionDock(
+  viewingPrevious: boolean,
+  isTerminalScreen: boolean,
+  agent: AgentSummary | null,
+  hasLoginQuestion: boolean,
+): boolean {
+  if (viewingPrevious || isTerminalScreen || hasLoginQuestion) return false;
+  if (agent === null || agent.status === "error" || !isAgentMachineReachable(agent)) return false;
+  return !(agent.status === "waiting" && agent.waitingKind === "login");
 }
 
 function ConversationComposerDock(props: {
@@ -208,15 +221,15 @@ function ConversationComposerDock(props: {
   const { viewProps, conv, quotes } = props;
   const viewingPrevious = conv.viewingSessionId !== null;
   const { snapshot, submitAnswer, clearPostDenyPrompt } = viewProps.questionsController;
-  const activeQuestion = !viewingPrevious && !props.isTerminalScreen
-    ? selectEarliestPendingDockQuestion(snapshot.questions, viewProps.agentId)
-    : null;
+  const machineCode = viewProps.agent?.machineCode ?? extractMachineCode(viewProps.agentId);
+  const loginQuestion = selectEarliestPendingLoginQuestion(snapshot.questions, viewProps.agentId, machineCode);
+  const activeQuestion = canRenderInteractiveQuestionDock(viewingPrevious, props.isTerminalScreen, viewProps.agent, loginQuestion !== null)
+    ? selectEarliestPendingDockQuestion(snapshot.questions, viewProps.agentId) : null;
 
   if (activeQuestion?.kind === "approval" && activeQuestion.approval !== undefined) {
     return (
       <ApprovalDockPanel
-        key={activeQuestion.id}
-        locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.approval}
+        key={activeQuestion.id} locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.approval}
         isSubmitting={snapshot.submittingIds.has(activeQuestion.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
         onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer, { sessionId: conv.snapshot.sessionId, afterBlockId: conv.snapshot.blocks.at(-1)?.id ?? null }); }}
         onOpenTerminal={props.onOpenTerminal}
@@ -226,11 +239,9 @@ function ConversationComposerDock(props: {
   if (activeQuestion?.kind === "ask_user" && activeQuestion.askUser !== undefined) {
     return (
       <AskUserDockPanel
-        key={activeQuestion.id}
-        locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.askUser}
+        key={activeQuestion.id} locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.askUser}
         isSubmitting={snapshot.submittingIds.has(activeQuestion.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
-        onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer); }}
-        onOpenTerminal={props.onOpenTerminal}
+        onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer); }} onOpenTerminal={props.onOpenTerminal}
       />
     );
   }
@@ -238,7 +249,8 @@ function ConversationComposerDock(props: {
   return (
     <MessageComposer
       locale={viewProps.locale} apiBundle={viewProps.apiBundle} ownerSendClient={viewProps.ownerSendClient}
-      agent={viewProps.agent} projectName={viewProps.projectName} viewingPreviousSession={viewingPrevious} isDisconnected={viewProps.isDisconnected === true}
+      agent={viewProps.agent} projectName={viewProps.projectName} viewingPreviousSession={viewingPrevious}
+      isDisconnected={viewProps.isDisconnected === true} loginQuestion={loginQuestion}
       postDenyPrompt={!viewingPrevious && snapshot.postDenyByAgent[viewProps.agentId] !== undefined}
       sessionSwitchBus={props.sessionSwitchBus} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote} onQuotesSent={quotes.onQuotesSent}
       onBackToCurrentSession={props.onBackToCurrent} onOpenTerminalFallback={props.onOpenTerminal}
@@ -252,18 +264,14 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const { locale, apiBundle, agentId, agent, onUnauthorized, onVersionMismatch } = props;
   const [manualTerminalMode, setManualTerminalMode] = useState<boolean>(false);
   const [scrollNonce, setScrollNonce] = useState<number>(0);
-  const conv = useConversation({
-    agentId, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter, onUnauthorized, onVersionMismatch,
-  });
+  const conv = useConversation({ agentId, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter, onUnauthorized, onVersionMismatch });
   const { sessionSwitchBus, selectSession } = useSessionSwitch(conv.selectSession);
   const quotes = useAgentQuoteHandlers(agentId, props.quotesController);
   const stage = useStageLayoutState(agent, conv, manualTerminalMode);
   const { clearPostDenyPrompt } = props.questionsController;
   const decisionCount = props.questionsController.snapshot.decisionsByAgent[agentId]?.length ?? 0;
 
-  useEffect(() => {
-    return () => { clearPostDenyPrompt(agentId); };
-  }, [agentId, clearPostDenyPrompt]);
+  useEffect(() => () => { clearPostDenyPrompt(agentId); }, [agentId, clearPostDenyPrompt]);
 
   const openTerminal = (): void => { conv.closeSessions(); setManualTerminalMode(true); };
   const closeSessionsToChat = (): void => {
@@ -272,26 +280,19 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   };
 
   return (
-    <section
-      className={stage.isShowingTerminal ? "conversation-view conversation-view--terminal" : "conversation-view"}
-      data-testid="conversation-view"
-    >
+    <section className={stage.isShowingTerminal ? "conversation-view conversation-view--terminal" : "conversation-view"} data-testid="conversation-view">
       <ConversationHeaderBar
         locale={locale} agent={agent} isDisconnected={props.isDisconnected === true}
         manualTerminalMode={stage.showManualTerminal} sessionsOpen={stage.showSessionsList}
         viewingPreviousSession={conv.viewingSessionId !== null ? { order: stage.viewedSession?.order ?? null } : null}
         onToggleSessions={conv.toggleSessions} onCloseSessions={closeSessionsToChat}
-        onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }}
-        onBackFromPreviousSession={conv.openSessions}
+        onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }} onBackFromPreviousSession={conv.openSessions}
         {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
         {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
       />
       {props.alertsNode ?? null}
-      <ConversationPanels
-        viewProps={props} conv={conv} stage={stage} selectSession={selectSession}
-        scrollNonce={scrollNonce + decisionCount} onOpenTerminal={openTerminal} onQuote={quotes.onQuote}
-      />
-      <div hidden={stage.hideBottomDock} className={stage.hideBottomDock ? "hidden" : "shrink-0"}>
+      <ConversationPanels viewProps={props} conv={conv} stage={stage} selectSession={selectSession} scrollNonce={scrollNonce + decisionCount} onOpenTerminal={openTerminal} onQuote={quotes.onQuote} />
+      <div hidden={stage.hideBottomDock} className={stage.hideBottomDock ? "hidden" : "flex min-h-0 flex-col"}>
         <ConversationComposerDock
           viewProps={props} conv={conv} isTerminalScreen={stage.isShowingTerminal} sessionSwitchBus={sessionSwitchBus}
           quotes={quotes} onBackToCurrent={() => { selectSession(null); }} onOpenTerminal={openTerminal}

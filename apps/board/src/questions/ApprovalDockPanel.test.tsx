@@ -34,12 +34,12 @@ interface U8HarnessState extends FakeSeg5ServerState {
   failQuestionsList: boolean;
 }
 
-function makeSnapshot(): Segment5BoardEvent {
+function makeSnapshot(t1Status: "waiting" | "working" = "waiting", seq = 1): Segment5BoardEvent {
   return Segment5BoardEventSchema.parse({
     kind: "snapshot",
-    seq: 1,
+    seq,
     serverTime: "2026-12-10T10:10:00.000Z",
-    reason: "initial",
+    reason: seq === 1 ? "initial" : "resync",
     projects: [
       {
         kind: "remote_repo",
@@ -50,8 +50,9 @@ function makeSnapshot(): Segment5BoardEvent {
           {
             id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
             projectId: "repo:1111111111111111", name: "样式工人", parentTerminalId: null,
-            roleLabel: "工人", groupLabel: null, provider: "claude_code", status: "waiting",
-            waitingKind: "approval", statusSince: "2026-12-10T10:00:00.000Z", activity: "Run pnpm test", turnSeq: 1,
+            roleLabel: "工人", groupLabel: null, provider: "claude_code", status: t1Status,
+            waitingKind: t1Status === "waiting" ? "approval" : null,
+            statusSince: "2026-12-10T10:00:00.000Z", activity: "Run pnpm test", turnSeq: 1,
           },
           {
             id: "m1:t2", terminalId: "m1:t2", machineCode: "m1", machineLabel: null,
@@ -126,8 +127,7 @@ function renderU8Board(state: U8HarnessState) {
   const reconnectStream = new ReconnectableBoardStream();
   const convStream = new QueueStream<ConversationEvent>();
   const screenStream = new QueueStream<TerminalScreenStreamEvent>();
-  const fetchFn = createU8Fetch(state);
-  const base = { baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(), fetch: fetchFn };
+  const base = { baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(), fetch: createU8Fetch(state) };
   const convAdapter: ConversationStreamAdapter = {
     subscribeConversation: (...args) => Promise.resolve(convStream.toIterable(args[1].signal)),
   };
@@ -148,7 +148,7 @@ function renderU8Board(state: U8HarnessState) {
     />,
   );
   reconnectStream.streams[0]?.push(makeSnapshot());
-  return { screenStream };
+  return { reconnectStream, screenStream };
 }
 
 async function openProjectAndAgent(user: ReturnType<typeof userEvent.setup>, agentId: string): Promise<void> {
@@ -168,7 +168,7 @@ it("unlocks composer immediately after deny even while agent status is still wai
   const state: U8HarnessState = {
     questions: makeApprovalQuestions(), listCalls: 0, answerCalls: [], sentMessages: [], failQuestionsList: false,
   };
-  renderU8Board(state);
+  const { reconnectStream } = renderU8Board(state);
 
   await openProjectAndAgent(user, "m1:t1");
   await screen.findByTestId("approval-dock-q:hook_t1_01");
@@ -188,7 +188,11 @@ it("unlocks composer immediately after deny even while agent status is still wai
   await waitFor(() => {
     expect(state.sentMessages).toEqual([{ agentId: "m1:t1", text: "改跑单测文件" }]);
   });
-  expect(screen.getByTestId("composer-textarea").getAttribute("placeholder")).toBe("给 样式工人 发话…");
+  expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+
+  reconnectStream.streams[0]?.push(makeSnapshot("working", 2));
+  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("给 样式工人 发话…");
 });
 
 it("resets post-deny placeholder when switching to another AI and opens terminal screen from manual AI approval dock", async () => {
@@ -196,7 +200,7 @@ it("resets post-deny placeholder when switching to another AI and opens terminal
   const state: U8HarnessState = {
     questions: makeApprovalQuestions(), listCalls: 0, answerCalls: [], sentMessages: [], failQuestionsList: false,
   };
-  const { screenStream } = renderU8Board(state);
+  const { reconnectStream, screenStream } = renderU8Board(state);
 
   await openProjectAndAgent(user, "m1:t1");
   await user.click(await screen.findByTestId("question-deny-q:hook_t1_01"));
@@ -218,6 +222,9 @@ it("resets post-deny placeholder when switching to another AI and opens terminal
   });
 
   await openProjectAndAgent(user, "m1:t1");
+  expect(await screen.findByTestId("composer-lock-banner")).toBeTruthy();
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+  reconnectStream.streams[0]?.push(makeSnapshot("working", 2));
   const backTextarea = await screen.findByTestId("composer-textarea");
   expect(backTextarea.getAttribute("placeholder")).not.toBe("告诉它该怎么做…");
   expect(screen.getByTestId("approval-decision-q:hook_t1_01").textContent).toContain("已拒绝：");

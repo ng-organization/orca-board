@@ -1,10 +1,9 @@
-import type { AgentId, PendingQuestion } from "@orca-board/contract";
+import type { AgentId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../agents/state/labels.ts";
 import type { BoardApiErrorCode } from "../shared/api/api-client.ts";
 import { useForegroundNetworkErrorQuiet } from "../shared/api/foreground-wake.ts";
-import { QuestionCard } from "./QuestionCard.tsx";
 import {
   CORAL_ERROR_BUTTON_CLASS,
   CORAL_ERROR_STRIP_CLASS,
@@ -17,25 +16,8 @@ import type { QuestionsController } from "./use-questions.ts";
 export interface ConversationQuestionsProps {
   readonly locale: Locale;
   readonly agentId: AgentId;
-  readonly machineCode: string;
   readonly controller: QuestionsController;
-  readonly referenceNowMs: number;
   readonly isForegroundQuiet?: boolean | undefined;
-}
-
-function belongsToInlineConversationCards(
-  question: PendingQuestion,
-  agentId: AgentId,
-  machineCode: string,
-): boolean {
-  if (question.kind === "approval" || question.kind === "ask_user") return false;
-  if (question.agentId === agentId) return true;
-  return (
-    question.agentId === null &&
-    question.login?.scope === "machine" &&
-    machineCode !== "" &&
-    question.machineCode === machineCode
-  );
 }
 
 function ConversationQuestionFeedback(props: {
@@ -85,7 +67,7 @@ function ConversationQuestionFeedback(props: {
 export function ConversationQuestions(
   props: ConversationQuestionsProps,
 ): ReactElement | null {
-  const { locale, agentId, machineCode, controller, referenceNowMs } = props;
+  const { locale, agentId, controller } = props;
   const { snapshot } = controller;
   const isNetworkQuiet = useForegroundNetworkErrorQuiet(
     snapshot.errorCode === "NETWORK_ERROR",
@@ -93,41 +75,22 @@ export function ConversationQuestions(
   );
   const visibleErrorCode =
     isNetworkQuiet && snapshot.errorCode === "NETWORK_ERROR" ? null : snapshot.errorCode;
-  const agentQuestions = snapshot.questions.filter((q) =>
-    belongsToInlineConversationCards(q, agentId, machineCode),
-  );
   const rawFeedback = snapshot.feedbackByAgent[agentId] ?? null;
   const agentFeedback =
     rawFeedback !== null && rawFeedback.agentId === agentId ? rawFeedback : null;
 
-  if (agentQuestions.length === 0 && agentFeedback === null && visibleErrorCode === null) {
+  if (agentFeedback === null && visibleErrorCode === null) {
     return null;
   }
 
   return (
-    <>
-      {agentQuestions.length > 0 ? (
-        <div className="conversation-questions" data-testid="conversation-questions">
-          <div className="conversation-questions-inner">
-            {agentQuestions.map((question) => (
-              <QuestionCard
-                key={question.id}
-                locale={locale}
-                question={question}
-                referenceNowMs={referenceNowMs}
-              />
-            ))}
-          </div>
-        </div>
-      ) : null}
-      <ConversationQuestionFeedback
-        locale={locale}
-        errorCode={visibleErrorCode}
-        agentFeedback={agentFeedback}
-        onRefresh={controller.refresh}
-        onDismissError={controller.dismissListError}
-        onDismissFeedback={() => { controller.dismissAgentFeedback(agentId); }}
-      />
-    </>
+    <ConversationQuestionFeedback
+      locale={locale}
+      errorCode={visibleErrorCode}
+      agentFeedback={agentFeedback}
+      onRefresh={controller.refresh}
+      onDismissError={controller.dismissListError}
+      onDismissFeedback={() => { controller.dismissAgentFeedback(agentId); }}
+    />
   );
 }

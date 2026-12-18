@@ -1,6 +1,6 @@
 import type { AskUserOption, AskUserQuestionDetail, AskUserQuestionItem, PendingQuestion, QuestionId, SubmitQuestionAnswerPayload } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
 import type { ComposerQuote } from "../conversation/composer/composer-quote-format.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { DockFallbackScreenPre, DockManualTerminalNotice, DockPanelShell } from "./ApprovalDockPanel.tsx";
@@ -29,6 +29,38 @@ function ensureOptionRowVisible(container: HTMLElement | null, target: HTMLEleme
   } else if (rowRect.bottom > containerRect.bottom) {
     container.scrollTop += rowRect.bottom - containerRect.bottom;
   }
+}
+
+function useKeepFocusedOptionVisibleOnResize(listRef: RefObject<HTMLDivElement | null>, stepIndex: number): void {
+  useEffect(() => {
+    const container = listRef.current;
+    if (container === null) return;
+    let rafId: number | null = null;
+    const syncActiveRow = (): void => {
+      const el = listRef.current;
+      if (el === null) return;
+      const active = el.ownerDocument.activeElement;
+      if (active instanceof HTMLElement && el.contains(active)) {
+        ensureOptionRowVisible(el, active);
+      }
+    };
+    const onViewportResize = (): void => {
+      syncActiveRow();
+      if (typeof requestAnimationFrame === "function") {
+        if (rafId !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => { rafId = null; syncActiveRow(); });
+      }
+    };
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(syncActiveRow) : null;
+    observer?.observe(container);
+    const vv = typeof window !== "undefined" ? (window.visualViewport ?? null) : null;
+    vv?.addEventListener("resize", onViewportResize);
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      vv?.removeEventListener("resize", onViewportResize);
+    };
+  }, [listRef, stepIndex]);
 }
 
 interface OptionControlIndicatorProps { readonly multiSelect: boolean; readonly checked: boolean }
@@ -69,7 +101,7 @@ function AskOptionBody({ locale, option }: { readonly locale: Locale; readonly o
 
 function AskTopBar(props: { readonly locale: Locale; readonly stepIndex: number; readonly totalSteps: number; readonly multiSelect: boolean }): ReactElement {
   return (
-    <div className="flex min-w-0 items-center justify-between gap-2">
+    <div className="flex min-w-0 shrink-0 items-center justify-between gap-2">
       <span className="inline-flex min-w-0 items-center gap-2 text-caption leading-tight font-semibold text-text-muted">
         <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-status-waiting-fg" />
         <span>{t(props.locale, "questions.ask_progress", { current: props.stepIndex + 1, total: props.totalSteps })}</span>
@@ -125,7 +157,7 @@ function AskQuestionHeader(props: { readonly locale: Locale; readonly stepIndex:
   return (
     <>
       <AskTopBar locale={props.locale} stepIndex={props.stepIndex} totalSteps={props.totalSteps} multiSelect={props.item.multiSelect} />
-      <p className="m-0 min-w-0 text-agent leading-body font-semibold wrap-anywhere text-text-primary">{t(props.locale, "questions.raw_text", { text: props.item.question })}</p>
+      <p className="m-0 min-w-0 shrink-0 text-agent leading-body font-semibold wrap-anywhere text-text-primary">{t(props.locale, "questions.raw_text", { text: props.item.question })}</p>
     </>
   );
 }
@@ -136,8 +168,9 @@ function AskAnswerableOptionList(props: {
 }): ReactElement {
   const { locale, questionId, stepIndex, item, draft, disabled } = props;
   const listRef = useRef<HTMLDivElement | null>(null);
+  useKeepFocusedOptionVisibleOnResize(listRef, stepIndex);
   return (
-    <div key={stepIndex} ref={listRef} className="flex max-h-(--size-code-pre-max-height) w-full min-w-0 flex-col gap-1 overflow-y-auto overscroll-y-contain">
+    <div key={stepIndex} ref={listRef} className="flex max-h-(--size-code-pre-max-height) min-h-0 w-full min-w-0 flex-col gap-1 overflow-y-auto overscroll-y-contain">
       {item.options.map((opt, optIndex) => (
         <AskRegularOptionRow
           key={`${String(stepIndex)}-${String(optIndex)}-${opt.label}`} locale={locale} questionId={questionId}
@@ -159,7 +192,7 @@ function AskAnswerableOptionList(props: {
 function AskReadOnlyOptionList(props: { readonly locale: Locale; readonly stepIndex: number; readonly item: AskUserQuestionItem; readonly scrollable: boolean }): ReactElement | null {
   if (props.item.options.length === 0) return null;
   return (
-    <ul className={mergeClassNames("m-0 flex w-full min-w-0 list-none flex-col gap-1 p-0", props.scrollable ? "max-h-(--size-code-pre-max-height) overflow-y-auto overscroll-y-contain" : undefined)}>
+    <ul className={mergeClassNames("m-0 flex w-full min-w-0 list-none flex-col gap-1 p-0", props.scrollable ? "max-h-(--size-code-pre-max-height) min-h-0 overflow-y-auto overscroll-y-contain" : undefined)}>
       {props.item.options.map((opt, optIndex) => (
         <li key={`${String(props.stepIndex)}-${String(optIndex)}-${opt.label}`} className="flex w-full min-w-0 items-start gap-2 rounded-xl px-3 py-1.5 text-agent leading-body text-text-secondary">
           <OptionControlIndicator multiSelect={props.item.multiSelect} checked={false} />
@@ -182,7 +215,7 @@ function AskReadOnlySection(props: { readonly locale: Locale; readonly items: re
     );
   }
   return (
-    <div className="flex max-h-(--size-code-pre-max-height) w-full min-w-0 flex-col gap-3 overflow-y-auto overscroll-y-contain">
+    <div className="flex max-h-(--size-code-pre-max-height) min-h-0 w-full min-w-0 flex-col gap-3 overflow-y-auto overscroll-y-contain">
       {props.items.map((item, itemIndex) => (
         <div key={`${String(itemIndex)}-${item.question}`} className="flex w-full min-w-0 flex-col gap-1.5">
           <AskQuestionHeader locale={props.locale} stepIndex={itemIndex} totalSteps={props.items.length} item={item} />
@@ -202,7 +235,7 @@ function AskNavigationFooter(props: {
   const primaryDisabled = isLastStep ? isSubmitting || props.unansweredCount > 0 : isSubmitting || !props.isCurrentAnswered;
   const primaryLabel = isLastStep ? (isSubmitting ? t(locale, "questions.submitting") : t(locale, "questions.ask_submit_button")) : t(locale, "questions.ask_next_button");
   return (
-    <div className="flex w-full min-w-0 items-center gap-2">
+    <div className="flex w-full min-w-0 shrink-0 items-center gap-2">
       {stepIndex > 0 ? (
         <button type="button" data-testid={`question-prev-ask-${questionId}`} disabled={isSubmitting} onClick={props.onPrev} className="inline-flex min-h-10 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-transparent px-3 py-2 text-center font-sans text-caption leading-tight font-medium text-text-muted transition-colors hover:bg-bg-subtle hover:text-text-secondary disabled:cursor-not-allowed disabled:opacity-50">
           {t(locale, "questions.ask_prev_button")}

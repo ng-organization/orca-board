@@ -159,10 +159,13 @@ async function verifyMobileAskUserAndReadOnlyInConversations(
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
   await pickSeg5AgentInMobileDrawer(page, "m1:t3");
-  const loginCard = page.getByTestId("question-card-q:login_m1_t3");
-  await loginCard.waitFor({ state: "visible" });
-  expect(await loginCard.getByText("去电脑登录").count()).toBe(1);
-  expect(await loginCard.getByTestId("question-fallback-screen").count()).toBe(0);
+  const loginBanner = page.getByTestId("composer-lock-banner");
+  await loginBanner.waitFor({ state: "visible" });
+  expect(await page.locator('[data-testid^="question-card-"]').count()).toBe(0);
+  expect(await page.getByTestId("composer-textarea").count()).toBe(0);
+  expect(await loginBanner.textContent()).toContain("正在等登录");
+  expect(await loginBanner.getByRole("button", { name: "看终端画面" }).isVisible()).toBe(true);
+  expect(await loginBanner.getByTestId("question-fallback-screen").count()).toBe(0);
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
   await pickSeg5AgentInMobileDrawer(page, "m1:t1");

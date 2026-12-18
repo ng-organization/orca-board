@@ -127,8 +127,6 @@ export const zhCnConversation = {
     "AI 正在等你批准，发话框已锁住以免误按。请在上方作答或回到终端操作。",
   "conversation.lock_waiting_answer":
     "AI 正在等你回答问题，发话框已锁住。请在上方作答或回到终端回答。",
-  "conversation.lock_waiting_login":
-    "AI 正在等你登录，发话框已锁住，请回到终端完成登录。",
   "conversation.lock_unreported":
     "这个 AI 当前状态未知，无法判断是否在等你，发话框已锁住。请去终端发话，或重开这个 AI 恢复报状态。",
   "conversation.lock_error": "这个 AI 已出错或退出，不能再发话。",

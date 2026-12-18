@@ -4,11 +4,6 @@
  */
 export const zhCnQuestions = {
   "questions.refresh_button": "刷新",
-  "questions.number_label": "第 {number} 题",
-  "questions.kind_login": "要登录",
-  "questions.source_login_only_badge": "去电脑登录",
-  "questions.worker_role_badge": "工人角色",
-  "questions.agent_unknown": "未关联 AI",
   "questions.raw_text": "{text}",
   "questions.approval_region_aria": "待批准操作",
   "questions.approval_default_prompt": "等你批准执行 {toolName}",

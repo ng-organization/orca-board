@@ -152,7 +152,8 @@ it("renders collapsed thinking/tools, shows line diff, loads truncated output, p
   await waitFor(() => {
     expect(screen.getByText("Previous session answer")).toBeTruthy();
   });
-  expect(screen.getByTestId("composer-textarea").hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
+  expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
 
   await user.click(screen.getByTestId("back-to-current-session-button"));
   await waitFor(() => {
@@ -257,11 +258,11 @@ it("locks composer with guidance for waiting and unreported agents", async () =>
   });
   expect(screen.getByTestId("composer-lock-banner").textContent).toContain("等你批准");
   expect(screen.getByTestId("composer-lock-banner").textContent).toContain("Approve rm -rf tmp");
-  expect(screen.getByTestId("composer-textarea").hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
   await user.click(screen.getByTestId("agent-open-m1:t3"));
   await waitFor(() => {
     expect(screen.getByTestId("composer-lock-banner").textContent).toContain("未知");
   });
-  expect(screen.getByTestId("composer-textarea").hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByTestId("composer-textarea")).toBeNull();
 });

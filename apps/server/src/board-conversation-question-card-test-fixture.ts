@@ -55,77 +55,65 @@ async function runInPage(page: Page, body: string): Promise<unknown> {
   return page.evaluate(`(() => {${IN_PAGE}\n${body}\n})()`);
 }
 
-export interface CardUnderTest {
-  readonly id: string;
-  readonly agentName: string;
-  readonly machine: string;
-  /** data-testid of something that is surely in the card's body (below its head). */
-  readonly bodyTestId: string;
-}
-
-const HeadItemSchema = z.object({ what: z.string(), top: z.number(), bottom: z.number() });
-const CardHeadSchema = z.object({
-  waitingTimeRight: z.number(), headRight: z.number(), headBorderRight: z.number(), headPaddingRight: z.number(),
-  items: z.array(HeadItemSchema), text: z.string(),
+const LoginLockBannerSchema = z.object({
+  htmlOverflowPx: z.number(),
+  questionCardCount: z.number(),
+  composerTextareaCount: z.number(),
+  bannerScrollWidth: z.number(),
+  bannerClientWidth: z.number(),
+  innerContentWidth: z.number(),
+  noticeText: z.string(),
+  noticeBottom: z.number(),
+  noticeFontSize: z.number(),
+  reasonText: z.string(),
+  reasonTop: z.number(),
+  reasonBottom: z.number(),
+  reasonFontSize: z.number(),
+  reasonFontFamily: z.string(),
+  buttonText: z.string(),
+  buttonTop: z.number(),
+  buttonWidth: z.number(),
 });
-export type CardHead = z.infer<typeof CardHeadSchema>;
+export type LoginLockBannerLook = z.infer<typeof LoginLockBannerSchema>;
 
 /**
- * The head of card `question-card-<id>`: the largest box in the card holding its one shown waiting time and
- * nothing of its body. Items: every shown line of text in the head, plus every shown mark without text
- * (svg, img, a painted or bordered box, a ::before glyph). The waiting time's right edge is its glyphs'
- * right edge plus its own box's right padding and border (a pill counts by its outline).
+ * Measures the bottom login lock banner (`composer-lock-banner`) on the conversation page (#654 U18):
+ * verifies inline question cards and `composer-textarea` are absent, and returns geometry for the notice line,
+ * secondary monospace reason line, and full-width terminal screen button.
  */
-export async function measureCardHead(page: Page, card: CardUnderTest, waitingTime: RegExp): Promise<CardHead> {
-  return CardHeadSchema.parse(await runInPage(page, `
-    const card = find(${JSON.stringify(`question-card-${card.id}`)});
-    const body = find(${JSON.stringify(card.bodyTestId)}, card);
-    const pattern = new RegExp(${JSON.stringify(waitingTime.source)}, "u");
-    const matches = [];
-    const allText = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
-    for (let node = allText.nextNode(); node !== null; node = allText.nextNode()) {
-      const found = node.parentElement !== null && seen(node.parentElement) ? pattern.exec(node.data) : null;
-      if (found !== null) matches.push({ node, from: found.index, to: found.index + found[0].length });
+export async function measureLoginLockBanner(page: Page): Promise<LoginLockBannerLook> {
+  return LoginLockBannerSchema.parse(await runInPage(page, `
+    const banner = find("composer-lock-banner");
+    const paragraphs = [...banner.querySelectorAll("p")].filter(seen);
+    const button = [...banner.querySelectorAll("button")].find(seen) ?? null;
+    if (paragraphs.length < 2 || button === null) {
+      throw new Error("expected login lock banner with notice paragraph, reason paragraph, and terminal button");
     }
-    if (matches.length !== 1) throw new Error("card ${card.id}: expected one shown waiting time, found " + matches.length);
-    const waiting = matches[0];
-    const host = waiting.node.parentElement;
-    if (host.contains(body)) throw new Error("card ${card.id}: the waiting time is inside the card body");
-    let head = host;
-    while (head.parentElement !== null && head.parentElement !== card && !head.parentElement.contains(body)) head = head.parentElement;
-
-    const items = [];
-    const headText = document.createTreeWalker(head, NodeFilter.SHOW_TEXT);
-    for (let node = headText.nextNode(); node !== null; node = headText.nextNode()) {
-      if (node.data.trim() === "" || node.parentElement === null || !seen(node.parentElement)) continue;
-      const lines = document.createRange();
-      lines.selectNodeContents(node);
-      for (const r of lines.getClientRects()) if (r.width >= 1 && r.height >= 1) items.push({ what: node.data.trim(), top: r.top, bottom: r.bottom });
-    }
-    for (const el of head.querySelectorAll("*")) {
-      const svgRoot = el.closest("svg");
-      if ((svgRoot !== null && svgRoot !== el) || el.textContent.trim() !== "" || !seen(el)) continue;
-      const st = getComputedStyle(el);
-      const mark = svgRoot === el || el.tagName === "IMG" || !unpainted(st) || num(st.borderTopWidth) + num(st.borderBottomWidth) > 0
-        || getComputedStyle(el, "::before").content.startsWith('"');
-      const r = el.getBoundingClientRect();
-      if (mark) items.push({ what: "<" + el.tagName.toLowerCase() + ">", top: r.top, bottom: r.bottom });
-    }
-
-    const glyphs = document.createRange();
-    glyphs.setStart(waiting.node, waiting.from);
-    glyphs.setEnd(waiting.node, waiting.to);
-    const rects = Array.from(glyphs.getClientRects());
-    const hostStyle = getComputedStyle(host);
-    const glyphRight = rects[rects.length - 1].right + num(hostStyle.paddingRight) + num(hostStyle.borderRightWidth);
-    const headStyle = getComputedStyle(head);
+    const [noticeEl, reasonEl] = paragraphs;
+    const bannerStyle = getComputedStyle(banner);
+    const noticeStyle = getComputedStyle(noticeEl);
+    const reasonStyle = getComputedStyle(reasonEl);
+    const noticeRect = noticeEl.getBoundingClientRect();
+    const reasonRect = reasonEl.getBoundingClientRect();
+    const buttonRect = button.getBoundingClientRect();
     return {
-      text: words(head).map((w) => w.text).join(" "),
-      items,
-      headRight: head.getBoundingClientRect().right,
-      headBorderRight: num(headStyle.borderRightWidth),
-      headPaddingRight: num(headStyle.paddingRight),
-      waitingTimeRight: Math.min(host.getBoundingClientRect().right, glyphRight),
+      htmlOverflowPx: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      questionCardCount: page.querySelectorAll('[data-testid^="question-card-"]').length,
+      composerTextareaCount: page.querySelectorAll('[data-testid="composer-textarea"]').length,
+      bannerScrollWidth: banner.scrollWidth,
+      bannerClientWidth: banner.clientWidth,
+      innerContentWidth: banner.clientWidth - num(bannerStyle.paddingLeft) - num(bannerStyle.paddingRight),
+      noticeText: noticeEl.textContent?.trim() ?? "",
+      noticeBottom: noticeRect.bottom,
+      noticeFontSize: num(noticeStyle.fontSize),
+      reasonText: reasonEl.textContent?.trim() ?? "",
+      reasonTop: reasonRect.top,
+      reasonBottom: reasonRect.bottom,
+      reasonFontSize: num(reasonStyle.fontSize),
+      reasonFontFamily: reasonStyle.fontFamily,
+      buttonText: button.textContent?.trim() ?? "",
+      buttonTop: buttonRect.top,
+      buttonWidth: buttonRect.width,
     };
   `));
 }

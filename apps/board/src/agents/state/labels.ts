@@ -18,15 +18,15 @@ import {
 } from "../../terminals/tree/TerminalTreeParts.tsx";
 
 /** The parts any place that shows a conversation's name needs; the dictionary joins them. */
-export interface AgentNameParts {
+interface AgentNameParts {
   readonly name: string;
   readonly customName?: string | null | undefined;
   readonly defaultFolderName?: string | null | undefined;
   readonly provider: AgentProvider | null;
 }
 
-/** The one way a conversation's name is shown: left column, page head, question card, read-aloud text. */
-export function formatAgentNameParts(locale: Locale, parts: AgentNameParts): string {
+/** The one way a conversation's name is shown: left column, page head, read-aloud text. */
+function formatAgentNameParts(locale: Locale, parts: AgentNameParts): string {
   if (parts.customName !== undefined && parts.customName !== null) {
     return parts.customName;
   }
