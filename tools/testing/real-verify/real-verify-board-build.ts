@@ -6,7 +6,7 @@ import { join, relative, sep } from "node:path";
 const FINGERPRINT_DIRS: readonly string[] = ["apps/board", "packages/contract", "packages/i18n"];
 const FINGERPRINT_FILES: readonly string[] = ["pnpm-lock.yaml"];
 const SKIPPED_DIR_NAMES: ReadonlySet<string> = new Set(["node_modules", "dist", ".vite-cache"]);
-export const BOARD_FINGERPRINT_FILE = ".build-fingerprint";
+const BOARD_FINGERPRINT_FILE = ".build-fingerprint";
 
 async function collectFiles(dir: string, out: string[]): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true });
