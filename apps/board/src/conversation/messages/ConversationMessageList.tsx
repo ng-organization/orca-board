@@ -4,7 +4,7 @@ import type {
   ConversationSessionId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useMemo, useRef, type ReactElement } from "react";
+import { Fragment, useMemo, useRef, type ReactElement } from "react";
 import type { ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { ActivityTraceGroup } from "../activity/ActivityTraceGroup.tsx";
@@ -18,8 +18,13 @@ import type { ComposerQuote } from "../composer/composer-quote-format.ts";
 import { selectQueuedTrayItems, type QueuedTrayItem } from "../session/conversation-queue-view.ts";
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
+import { ApprovalDecisionRecordRow } from "./ApprovalDecisionRecordRow.tsx";
 import { ConversationBlockItem } from "./ConversationBlocks.tsx";
 import { QueuedOwnerMessageView } from "./ConversationMessageBubbles.tsx";
+import {
+  groupDecisionRecordsByAnchor,
+  type AnchoredDecisionBuckets,
+} from "./decision-record-anchoring.ts";
 import { ReplyQuoteButton } from "./ReplyQuoteButton.tsx";
 import { useConversationScroll } from "./use-conversation-scroll.ts";
 
@@ -81,62 +86,6 @@ function ConversationEmptyState(props: { readonly locale: Locale }): ReactElemen
   );
 }
 
-function ApprovalDecisionRecordRow(props: {
-  readonly locale: Locale;
-  readonly record: ApprovalDecisionRecord;
-}): ReactElement {
-  const { locale, record } = props;
-  const isApproved = record.kind === "approved";
-  const prefix = isApproved
-    ? t(locale, "questions.decision_approved")
-    : t(locale, "questions.decision_denied");
-
-  return (
-    <div
-      className="flex max-w-full min-w-0 items-center gap-1.5 px-0.5 py-0.5 text-caption leading-body text-text-muted"
-      data-testid={`approval-decision-${record.id}`}
-    >
-      {isApproved ? (
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="shrink-0 text-text-muted"
-          aria-hidden="true"
-        >
-          <polyline points="20 6 9 17 4 12" />
-        </svg>
-      ) : (
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="shrink-0 text-text-muted"
-          aria-hidden="true"
-        >
-          <path d="M18 6L6 18M6 6l12 12" />
-        </svg>
-      )}
-      <span className="min-w-0 truncate text-text-muted">
-        {prefix}
-        <code className="font-mono text-caption text-text-muted">
-          {t(locale, "questions.raw_text", { text: record.summary })}
-        </code>
-      </span>
-    </div>
-  );
-}
-
 function GroupedItemSlot(props: {
   readonly item: GroupedConversationItem;
   readonly listProps: ConversationMessageListProps;
@@ -165,6 +114,36 @@ function GroupedItemSlot(props: {
   );
 }
 
+function AnchoredConversationItems(props: {
+  readonly locale: Locale;
+  readonly items: readonly GroupedConversationItem[];
+  readonly buckets: AnchoredDecisionBuckets;
+  readonly listProps: ConversationMessageListProps;
+  readonly lastOwnerBlockId: string | null;
+}): ReactElement {
+  const { locale, items, buckets, listProps, lastOwnerBlockId } = props;
+  return (
+    <>
+      {buckets.leading.map((record) => (
+        <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />
+      ))}
+      {items.map((item, idx) => (
+        <Fragment key={item.slotId}>
+          <div data-block-id={item.slotId} className="flex w-full min-w-0 flex-col">
+            <GroupedItemSlot item={item} listProps={listProps} lastOwnerBlockId={lastOwnerBlockId} />
+          </div>
+          {buckets.afterItemByIndex.get(idx)?.map((record) => (
+            <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />
+          ))}
+        </Fragment>
+      ))}
+      {buckets.trailing.map((record) => (
+        <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />
+      ))}
+    </>
+  );
+}
+
 function ConversationMessageContent(
   props: ConversationMessageListProps & {
     readonly queuedItems: readonly QueuedTrayItem[];
@@ -179,6 +158,10 @@ function ConversationMessageContent(
     () => groupConversationBlocks(snapshot.blocks, { absorbTrailingRunningTools: isWorking }),
     [isWorking, snapshot.blocks],
   );
+  const decisionBuckets = useMemo(
+    () => groupDecisionRecordsByAnchor(grouped.items, decisionRecords),
+    [grouped.items, decisionRecords],
+  );
   if (snapshot.mode === "loading") {
     return (
       <p data-testid="conversation-loading" className="my-6 text-center text-caption text-text-muted">
@@ -192,14 +175,13 @@ function ConversationMessageContent(
   const lastOwnerBlockId = findLastOwnerBlockId(snapshot, queuedItems.length > 0);
   return (
     <div data-testid="conversation-blocks" className="mx-auto flex w-full max-w-(--size-desktop-content-max) flex-col gap-3">
-      {grouped.items.map((item) => (
-        <div key={item.slotId} data-block-id={item.slotId} className="flex w-full min-w-0 flex-col">
-          <GroupedItemSlot item={item} listProps={props} lastOwnerBlockId={lastOwnerBlockId} />
-        </div>
-      ))}
-      {decisionRecords.map((record) => (
-        <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />
-      ))}
+      <AnchoredConversationItems
+        locale={locale}
+        items={grouped.items}
+        buckets={decisionBuckets}
+        listProps={props}
+        lastOwnerBlockId={lastOwnerBlockId}
+      />
       <LiveActivityBar
         locale={locale} agent={agent} viewingPreviousSession={viewingPrevious}
         trailingRunningTool={grouped.trailingRunningTool}
@@ -252,9 +234,12 @@ export function ConversationMessageList(props: ConversationMessageListProps): Re
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const viewingPrevious = props.viewingPreviousSession === true;
   const isWorking = !viewingPrevious && props.agent?.status === "working";
-  const decisionRecords = viewingPrevious
-    ? EMPTY_DECISION_RECORDS
-    : (props.decisionRecords ?? EMPTY_DECISION_RECORDS);
+  const decisionRecords = useMemo(() => {
+    if (viewingPrevious || props.decisionRecords === undefined || props.decisionRecords.length === 0) {
+      return EMPTY_DECISION_RECORDS;
+    }
+    return props.decisionRecords.filter((record) => record.sessionId === snapshot.sessionId);
+  }, [props.decisionRecords, snapshot.sessionId, viewingPrevious]);
   const queuedItems = useMemo(
     () => (viewingPrevious ? [] : selectQueuedTrayItems(snapshot)),
     [snapshot, viewingPrevious],

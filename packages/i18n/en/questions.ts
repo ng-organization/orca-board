@@ -22,7 +22,7 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.approval_scope_local": "Local settings",
   "questions.approval_deny_button": "Deny",
   "questions.approval_manual_notice":
-    "This AI was not started with orca run. Answer in its terminal",
+    "This AI was not started with orca run. Answer in its terminal.",
   "questions.decision_approved": "Approved: ",
   "questions.decision_denied": "Denied: ",
   "questions.submitting": "Submitting…",

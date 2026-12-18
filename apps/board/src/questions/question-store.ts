@@ -1,5 +1,6 @@
 import type {
   AgentId,
+  ConversationSessionId,
   ListQuestionsOutput,
   PendingQuestion,
   QuestionId,
@@ -17,7 +18,12 @@ export type QuestionFeedbackNotice =
       readonly errorCode: BoardApiErrorCode;
     };
 
-export interface ApprovalDecisionRecord {
+export interface ApprovalDecisionAnchor {
+  readonly sessionId: ConversationSessionId | null;
+  readonly afterBlockId: string | null;
+}
+
+export interface ApprovalDecisionRecord extends ApprovalDecisionAnchor {
   readonly id: QuestionId;
   readonly kind: "approved" | "denied";
   readonly summary: string;
@@ -29,7 +35,7 @@ export interface QuestionStoreSnapshot {
   readonly submittingIds: ReadonlySet<QuestionId>;
   readonly feedbackByAgent: Readonly<Record<string, QuestionFeedbackNotice>>;
   readonly decisionsByAgent: Readonly<Record<string, readonly ApprovalDecisionRecord[]>>;
-  readonly postDenyByAgent: Readonly<Record<string, boolean>>;
+  readonly postDenyByAgent: Readonly<Record<string, QuestionId>>;
 }
 
 export interface QuestionStore {
@@ -43,14 +49,14 @@ export interface QuestionStore {
   setFeedback(feedback: QuestionFeedbackNotice): void;
   dismissAgentFeedback(agentId: AgentId): void;
   recordApprovalDecision(agentId: AgentId, record: ApprovalDecisionRecord): void;
-  setPostDenyPrompt(agentId: AgentId, active: boolean): void;
+  setPostDenyPrompt(agentId: AgentId, deniedQuestionId: QuestionId | null): void;
   clearAll(): void;
 }
 
 const EMPTY_SUBMITTING_IDS: ReadonlySet<QuestionId> = new Set();
 const EMPTY_FEEDBACK_BY_AGENT: Readonly<Record<string, QuestionFeedbackNotice>> = {};
 const EMPTY_DECISIONS_BY_AGENT: Readonly<Record<string, readonly ApprovalDecisionRecord[]>> = {};
-const EMPTY_POST_DENY_BY_AGENT: Readonly<Record<string, boolean>> = {};
+const EMPTY_POST_DENY_BY_AGENT: Readonly<Record<string, QuestionId>> = {};
 
 const EMPTY_SNAPSHOT: QuestionStoreSnapshot = {
   questions: [],
@@ -60,6 +66,16 @@ const EMPTY_SNAPSHOT: QuestionStoreSnapshot = {
   decisionsByAgent: EMPTY_DECISIONS_BY_AGENT,
   postDenyByAgent: EMPTY_POST_DENY_BY_AGENT,
 };
+
+function hasOtherPendingApproval(
+  questions: readonly PendingQuestion[],
+  agentId: string,
+  excludedQuestionId: QuestionId,
+): boolean {
+  return questions.some(
+    (q) => q.agentId === agentId && q.kind === "approval" && q.id !== excludedQuestionId,
+  );
+}
 
 function omitKey<T>(
   record: Readonly<Record<string, T>>,
@@ -120,10 +136,17 @@ class QuestionStoreImpl
   }
 
   replaceFromList(output: ListQuestionsOutput): void {
+    let nextPostDeny = this.snapshot.postDenyByAgent;
+    for (const [agentId, deniedQuestionId] of Object.entries(this.snapshot.postDenyByAgent)) {
+      if (hasOtherPendingApproval(output.questions, agentId, deniedQuestionId)) {
+        nextPostDeny = omitKey(nextPostDeny, agentId);
+      }
+    }
     this.setSnapshot({
       ...this.snapshot,
       questions: output.questions,
       errorCode: null,
+      postDenyByAgent: nextPostDeny,
     });
   }
 
@@ -191,12 +214,15 @@ class QuestionStoreImpl
     });
   }
 
-  setPostDenyPrompt(agentId: AgentId, active: boolean): void {
-    if (active) {
-      if (this.snapshot.postDenyByAgent[agentId] === true) return;
+  setPostDenyPrompt(agentId: AgentId, deniedQuestionId: QuestionId | null): void {
+    if (
+      deniedQuestionId !== null &&
+      !hasOtherPendingApproval(this.snapshot.questions, agentId, deniedQuestionId)
+    ) {
+      if (this.snapshot.postDenyByAgent[agentId] === deniedQuestionId) return;
       this.setSnapshot({
         ...this.snapshot,
-        postDenyByAgent: { ...this.snapshot.postDenyByAgent, [agentId]: true },
+        postDenyByAgent: { ...this.snapshot.postDenyByAgent, [agentId]: deniedQuestionId },
       });
       return;
     }
