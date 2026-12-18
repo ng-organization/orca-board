@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // 验收测试：#516（引用回复 #471 2/3：AI 回复里选中文字浮出「引用」按钮）标准 1–3。
 // 标准 4–6 见 ConversationMessageList.quote-dismiss.test.tsx；测不了的部分写在那个文件末尾。
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   OWNER_TEXT,
@@ -150,7 +150,7 @@ it("标准3：代码块里只选中空行时不出按钮", () => {
 it("#655 U19：代码块右上角点击「引用」直接把整块去首尾空行的代码传入 onQuote（fromCode=true）", () => {
   const { onQuote } = renderList();
   const codeQuoteBtn = screen.getByTestId("code-block-quote-button");
-  codeQuoteBtn.click();
+  fireEvent.click(codeQuoteBtn);
   expect(onQuote).toHaveBeenCalledTimes(1);
   expect(onQuote).toHaveBeenCalledWith({
     text: "  if (ready) {\n    run();\n  }",

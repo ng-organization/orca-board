@@ -109,16 +109,28 @@ function useSelectionListeners(params: {
   useEffect(() => {
     if (!enabled) return;
     let timerId: ReturnType<typeof setTimeout> | null = null;
+    let scheduledDueAt: number | null = null;
     const clearTimer = (): void => {
       if (timerId !== null) {
         clearTimeout(timerId);
         timerId = null;
       }
+      scheduledDueAt = null;
     };
     const scheduleSync = (delayMs: number): void => {
+      const nextDueAt = Date.now() + delayMs;
+      if (
+        timerId !== null &&
+        scheduledDueAt !== null &&
+        scheduledDueAt <= nextDueAt
+      ) {
+        return;
+      }
       clearTimer();
+      scheduledDueAt = nextDueAt;
       timerId = setTimeout(() => {
         timerId = null;
+        scheduledDueAt = null;
         onUpdate(evaluateSelectionQuote(scrollRef.current, buttonRef.current));
       }, delayMs);
     };

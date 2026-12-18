@@ -9,7 +9,7 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useMutation } from "@tanstack/react-query";
-import { useState, type ReactElement } from "react";
+import { useCallback, useState, type ReactElement } from "react";
 import { formatBoardApiError, formatDeliveryStateLabel } from "../../agents/state/labels.ts";
 import {
   classifyApiError,
@@ -263,13 +263,15 @@ export function AssistantReplyView(
   },
 ): ReactElement {
   const { locale, block, onQuote } = props;
-  const handleQuoteCode =
-    onQuote !== undefined
-      ? (codeText: string): void => {
-          const trimmed = trimCodeBlankEdgeLines(codeText);
-          if (trimmed.length > 0) onQuote({ text: trimmed, fromCode: true });
-        }
-      : undefined;
+  const quoteCodeCallback = useCallback(
+    (codeText: string): void => {
+      if (onQuote === undefined) return;
+      const trimmed = trimCodeBlankEdgeLines(codeText);
+      if (trimmed.length > 0) onQuote({ text: trimmed, fromCode: true });
+    },
+    [onQuote],
+  );
+  const handleQuoteCode = onQuote !== undefined ? quoteCodeCallback : undefined;
 
   return (
     <article

@@ -140,30 +140,45 @@ function useCodeCopyController(codeText: string): {
   readonly copy: () => void;
 } {
   const [copied, setCopied] = useState<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const clearTimer = (): void => {
+    if (resetTimerRef.current !== null) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+  };
+
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (resetTimerRef.current !== null) clearTimeout(resetTimerRef.current);
+      mountedRef.current = false;
+      clearTimer();
     };
   }, []);
+
+  const resetCopiedOnFailure = (): void => {
+    if (!mountedRef.current) return;
+    clearTimer();
+    setCopied(false);
+  };
 
   const copy = (): void => {
     const writeClipboard = readClipboardWriter();
     if (writeClipboard === null) return;
-    writeClipboard(codeText).then(
-      () => {
+    Promise.resolve()
+      .then(() => writeClipboard(codeText))
+      .then(() => {
+        if (!mountedRef.current) return;
         setCopied(true);
-        if (resetTimerRef.current !== null) clearTimeout(resetTimerRef.current);
+        clearTimer();
         resetTimerRef.current = setTimeout(() => {
           resetTimerRef.current = null;
-          setCopied(false);
+          if (mountedRef.current) setCopied(false);
         }, COPIED_RESET_MS);
-      },
-      (err: unknown) => {
-        if (err instanceof Error || err !== null) setCopied(false);
-      },
-    );
+      })
+      .catch(resetCopiedOnFailure);
   };
 
   return { copied, copy };

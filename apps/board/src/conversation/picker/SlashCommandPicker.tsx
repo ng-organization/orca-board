@@ -58,7 +58,7 @@ const SlashCommandOption = memo(function SlashCommandOptionItem(
       }}
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <span className="max-w-full shrink-0 truncate font-mono text-agent leading-tight font-semibold text-text-primary">
+        <span className="min-w-0 shrink truncate font-mono text-agent leading-tight font-semibold text-text-primary">
           {t(locale, "conversation.slash_command_name", { name: command.name })}
         </span>
         {command.argumentHint !== null && command.argumentHint.length > 0 ? (
