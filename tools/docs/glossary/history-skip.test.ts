@@ -228,8 +228,9 @@ it("parseGlossaryCliArgs 支持 --base / --base= / --，并拒绝缺值、重复
 it("resolveExplicitGlossaryBase 静态拒绝空值、空白、全 0 SHA 与以 - 开头的值且绝不回退到 merge-base", async () => {
   const emptyCases = [["--base", ""], ["--base="], ["--base", "   "], ["--base", "\t\n"]] as const;
   for (const argv of emptyCases) {
-    const { base = "" } = parseGlossaryCliArgs(argv);
-    await expect(resolveExplicitGlossaryBase(".", base)).rejects.toThrow(
+    const parsed = parseGlossaryCliArgs(argv);
+    expect(parsed.base).toBeTypeOf("string");
+    await expect(resolveExplicitGlossaryBase(".", String(parsed.base))).rejects.toThrow(
       /不能为空.*拒绝回退到 merge-base/u,
     );
   }
@@ -241,8 +242,9 @@ it("resolveExplicitGlossaryBase 静态拒绝空值、空白、全 0 SHA 与以 -
     ["--base", `  ${ZERO_SHA_40}  `],
   ] as const;
   for (const argv of zeroCases) {
-    const { base = "" } = parseGlossaryCliArgs(argv);
-    await expect(resolveExplicitGlossaryBase(".", base)).rejects.toThrow(
+    const parsed = parseGlossaryCliArgs(argv);
+    expect(parsed.base).toBeTypeOf("string");
+    await expect(resolveExplicitGlossaryBase(".", String(parsed.base))).rejects.toThrow(
       /全 0 提交哈希.*拒绝回退到 merge-base/u,
     );
   }
@@ -254,7 +256,8 @@ it("resolveExplicitGlossaryBase 静态拒绝空值、空白、全 0 SHA 与以 -
     ["--base", " -q "],
   ] as const;
   for (const argv of dashCases) {
-    const { base = "" } = parseGlossaryCliArgs(argv);
-    await expect(resolveExplicitGlossaryBase(".", base)).rejects.toThrow(/不能以 "-" 开头/u);
+    const parsed = parseGlossaryCliArgs(argv);
+    expect(parsed.base).toBeTypeOf("string");
+    await expect(resolveExplicitGlossaryBase(".", String(parsed.base))).rejects.toThrow(/不能以 "-" 开头/u);
   }
 });
