@@ -16,7 +16,7 @@ const PROBE_CLASSES = [
 
 const FORBIDDEN_SELECTORS = [".bg-red-500", ".text-2xl", ".rounded-2xl", ".shadow-2xl"] as const;
 
-// 与 apps/board/src/shared/shared.token-values-kept.test.ts 的 ORIGINAL_VALUES 同一批 95 个旧记号。
+// 与 apps/board/src/testing/style-checks/shared.token-values-kept.test.ts 保留的原有记号一致（#656 U17 已删三组退役旧名）。
 const ORIGINAL_95_ROWS = [
   "--color-bg-page=#101114|--color-bg-surface=#17191d|--color-bg-subtle=#1d2026|--color-bg-raised=#232730|--color-bg-raised-hover=#323846|--color-bg-hover=#232730|--color-bg-selected=#1a3868|--color-border-subtle=#2a2e37",
   "--color-border-strong=#3a404d|--color-border-waiting=#d99b38|--color-text-primary=#eeeeef|--color-text-secondary=#bcc0ca|--color-text-muted=#9da3b0|--color-text-on-accent=#0e1014|--color-accent=#76a8ff|--color-accent-strong=#5b93f7",
@@ -27,8 +27,7 @@ const ORIGINAL_95_ROWS = [
   "--color-terminal-ansi-1=#e06c75|--color-terminal-ansi-2=#73c991|--color-terminal-ansi-3=#e5c07b|--color-terminal-ansi-4=#61afef|--color-terminal-ansi-5=#c678dd|--color-terminal-ansi-6=#56b6c2|--color-terminal-ansi-7=#d2d4d9|--color-terminal-ansi-8=#5c6370",
   "--color-terminal-ansi-9=#f4878f|--color-terminal-ansi-10=#8fe0aa|--color-terminal-ansi-11=#f2d394|--color-terminal-ansi-12=#85c7ff|--color-terminal-ansi-13=#da99ed|--color-terminal-ansi-14=#7ad3de|--color-terminal-ansi-15=#f4f5f7|--color-shadow=rgba(0, 0, 0, 0.45)",
   '--font-sans=-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif|--font-mono=ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-  "--font-size-xs=11px|--font-size-sm=12px|--font-size-body=13px|--font-size-md=14px|--font-size-lg=15px|--font-size-xl=16px|--line-height-tight=1.2|--line-height-body=1.4|--space-px=1px|--space-2xs=2px|--space-xs=4px|--space-sm=6px|--space-md=8px",
-  "--space-lg=12px|--space-xl=16px|--space-2xl=24px|--space-3xl=32px|--space-safe-bottom=env(safe-area-inset-bottom, 0px)|--radius-none=0px|--radius-sm=3px|--radius-md=6px|--radius-lg=8px|--radius-full=9999px",
+  "--space-safe-bottom=env(safe-area-inset-bottom, 0px)|--radius-none=0px|--radius-sm=3px|--radius-md=6px|--radius-lg=8px|--radius-full=9999px",
   "--size-border-width=1px|--size-tree-guide-width=12px|--size-tree-guide-stroke=1px|--size-label-tag-min-width=18px|--size-label-tag-max-width=84px|--size-status-dot-slot=16px|--size-status-dot=12px",
 ] as const;
 
@@ -304,9 +303,9 @@ it("#634 验收 1（主题测试）：经唯一配置编出看板 CSS，生成�
   expect(allSelectors.has(".bg-bg-page"), "主题编译应生成 .bg-bg-page").toBe(true);
 });
 
-it("#634 验收 2（产物守护）：生产构建 CSS 保留 95 个旧记号名，各恰好一份且值不变", async () => {
+it("#634 验收 2（产物守护）：生产构建 CSS 保留未退役的 78 个原有记号名，各恰好一份且值不变", async () => {
   const expected = parseTokenTable();
-  expect(expected.length, "旧记号清单应恰好 95 个").toBe(95);
+  expect(expected.length, "保留记号清单应恰好 78 个").toBe(78);
 
   const rootDecls = collectUnconditionalRootDecls(parseBuiltCss(await buildBoardProductionCss()));
   const actual = Object.fromEntries(

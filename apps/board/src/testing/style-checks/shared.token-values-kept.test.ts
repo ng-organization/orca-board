@@ -69,23 +69,6 @@ const ORIGINAL_VALUES: Readonly<Record<string, string>> = {
   "--color-shadow": "rgba(0, 0, 0, 0.45)",
   "--font-sans": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
   "--font-mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-  "--font-size-xs": "11px",
-  "--font-size-sm": "12px",
-  "--font-size-body": "13px",
-  "--font-size-md": "14px",
-  "--font-size-lg": "15px",
-  "--font-size-xl": "16px",
-  "--line-height-tight": "1.2",
-  "--line-height-body": "1.4",
-  "--space-px": "1px",
-  "--space-2xs": "2px",
-  "--space-xs": "4px",
-  "--space-sm": "6px",
-  "--space-md": "8px",
-  "--space-lg": "12px",
-  "--space-xl": "16px",
-  "--space-2xl": "24px",
-  "--space-3xl": "32px",
   "--space-safe-bottom": "env(safe-area-inset-bottom, 0px)",
   "--radius-none": "0px",
   "--radius-sm": "3px",
@@ -106,7 +89,7 @@ function isTopLevelTokenDecl(selector: string, atRules: readonly string[]): bool
   return selector === "" && atRules.length === 1 && /^@theme(?:\s+static)?$/u.test(atRules[0] ?? "");
 }
 
-it("#397 验收 2：tokens.css 原有的 95 个取值，名字一个不少、值一个没变", () => {
+it("#397 验收 2：tokens.css 保留的原有取值（#656 U17 已删三组退役旧名），名字一个不少、值一个没变", () => {
   const css = readTextFile(new URL("../../shared/tokens.css", import.meta.url));
   const now = new Map(
     parseCss(css)

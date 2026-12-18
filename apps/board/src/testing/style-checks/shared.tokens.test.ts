@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readTextFileIfExists } from "./board-files-test-fixture.ts";
+import { readTextFile, readTextFileIfExists } from "./board-files-test-fixture.ts";
 import {
   composite,
   contrastRatio,
@@ -146,10 +146,18 @@ describe("#703（决定第 87 条）：AI 回复和工单正文排版记号", ()
 
   it("#703 正文行高 1.7、加粗字重 650、段距 14px、列表左缩进 24px、列表项间距 8px", () => {
     const tokens = readTokens();
+    const spacingPx = toPx(tokenValue(tokens, "--spacing"));
+    const mdCss = parseCss(readTextFile(new URL("../../shared/markdown/safe-markdown.css", import.meta.url)));
+    const findMdDecl = (selector: string, property: string): string | undefined =>
+      mdCss.declarations.find((d) => d.selector.split(",").map((s) => s.trim()).includes(selector) && d.property === property)?.value;
+    const evalSpacingPx = (expr: string | undefined): number => {
+      const m = /^calc\(var\(--spacing\)\s*\*\s*([\d.]+)\)$/u.exec(expr ?? "");
+      return m !== null ? spacingPx * Number(m[1]) : Number.NaN;
+    };
     expect(Number(tokenValue(tokens, "--leading-prose"))).toBe(1.7);
     expect(Number(tokenValue(tokens, "--font-weight-prose-strong"))).toBe(650);
-    expect(toPx(tokenValue(tokens, "--space-prose-paragraph"))).toBe(14);
-    expect(toPx(tokenValue(tokens, "--space-prose-list-indent"))).toBe(24);
-    expect(toPx(tokenValue(tokens, "--space-prose-list-item"))).toBe(8);
+    expect(evalSpacingPx((findMdDecl(".safe-markdown p", "margin") ?? "").replace(/^0\s+0\s+/u, ""))).toBe(14);
+    expect(evalSpacingPx(findMdDecl(".safe-markdown ul", "padding-left"))).toBe(24);
+    expect(evalSpacingPx(findMdDecl(".safe-markdown li + li", "margin-top"))).toBe(8);
   });
 });

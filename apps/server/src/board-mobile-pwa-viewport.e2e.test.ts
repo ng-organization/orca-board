@@ -28,8 +28,6 @@ const ORIGINAL_95_TOKENS: Readonly<Record<string, string>> = {
   "--color-terminal-ansi-12": "#85c7ff", "--color-terminal-ansi-13": "#da99ed", "--color-terminal-ansi-14": "#7ad3de", "--color-terminal-ansi-15": "#f4f5f7", "--color-shadow": "rgba(0, 0, 0, 0.45)",
   "--font-sans": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
   "--font-mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-  "--font-size-xs": "11px", "--font-size-sm": "12px", "--font-size-body": "13px", "--font-size-md": "14px", "--font-size-lg": "15px", "--font-size-xl": "16px", "--line-height-tight": "1.2", "--line-height-body": "1.4",
-  "--space-px": "1px", "--space-2xs": "2px", "--space-xs": "4px", "--space-sm": "6px", "--space-md": "8px", "--space-lg": "12px", "--space-xl": "16px", "--space-2xl": "24px", "--space-3xl": "32px",
   "--space-safe-bottom": "env(safe-area-inset-bottom, 0px)", "--radius-none": "0px", "--radius-sm": "3px", "--radius-md": "6px", "--radius-lg": "8px", "--radius-full": "9999px",
   "--size-border-width": "1px", "--size-tree-guide-width": "12px", "--size-tree-guide-stroke": "1px", "--size-label-tag-min-width": "18px", "--size-label-tag-max-width": "84px", "--size-status-dot-slot": "16px", "--size-status-dot": "12px",
 };
@@ -169,10 +167,10 @@ async function setMockVisualViewport(page: Page, height: number, offsetTop: numb
   await settleFrames(page);
 }
 
-it("#613 验收第 1 条（安全区取值表与可注入）：tokens.css 保留原有 95 个取值并新增 --space-safe-top，根变量覆盖能驱动顶部与底部安全区", async () => {
+it("#613 验收第 1 条（安全区取值表与可注入）：tokens.css 保留未退役的原有取值（#656 U17 已删三组旧名）并保留 --space-safe-top，根变量覆盖能驱动顶部与底部安全区", async () => {
   const tokens = parseRootCustomProperties(readFileSync(TOKENS_CSS_PATH, "utf8"));
   const kept = Object.fromEntries(Object.keys(ORIGINAL_95_TOKENS).map((name) => [name, tokens.get(name)]));
-  expect.soft(kept, "tokens.css 保留原有 95 个取值不变").toEqual(ORIGINAL_95_TOKENS);
+  expect.soft(kept, "tokens.css 保留未退役的原有取值不变").toEqual(ORIGINAL_95_TOKENS);
   expect.soft(normalizeEnv(tokens.get("--space-safe-top") ?? ""), "tokens.css 新增 --space-safe-top").toBe("env(safe-area-inset-top, 0px)");
   expect.soft(normalizeEnv(tokens.get("--space-safe-bottom") ?? ""), "tokens.css 保留 --space-safe-bottom").toBe("env(safe-area-inset-bottom, 0px)");
 

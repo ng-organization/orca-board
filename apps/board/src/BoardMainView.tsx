@@ -22,6 +22,7 @@ import type { ConversationStreamAdapter } from "./conversation/session/conversat
 import { IssueDetailView } from "./gh/issues/IssueDetailView.tsx";
 import type { QuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiClientBundle } from "./shared/api/api-client.ts";
+import { mergeClassNames } from "./shared/shell/class-names.ts";
 import { PlainTerminalDetailView } from "./terminals/screen/TerminalScreenView.tsx";
 import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-screen-stream.ts";
 
@@ -29,9 +30,15 @@ export type BoardSelection = WorkspaceSelection;
 
 function StateCard(props: { readonly testId: string; readonly title?: LocalizedText; readonly body: LocalizedText; readonly quiet?: boolean }): ReactElement {
   return (
-    <section className={`state-card${props.quiet === true ? " state-card--quiet" : ""}`} data-testid={props.testId}>
-      {props.title !== undefined ? <h2 className="state-card-title">{props.title}</h2> : null}
-      <p className="state-card-body">{props.body}</p>
+    <section
+      className={mergeClassNames(
+        "mx-auto my-8 w-full max-w-(--size-note-max-width) px-6 py-8 text-center",
+        props.quiet === true ? "rounded-none border-0 bg-transparent" : "rounded-lg border border-border-subtle bg-bg-surface",
+      )}
+      data-testid={props.testId}
+    >
+      {props.title !== undefined ? <h2 className="m-0 mb-2 text-body font-semibold">{props.title}</h2> : null}
+      <p className="m-0 text-text-secondary">{props.body}</p>
     </section>
   );
 }
@@ -137,7 +144,7 @@ function NarrowListChrome(props: {
 }): ReactElement {
   const { main, navHandlers } = props;
   return (
-    <div className="board-narrow-home">
+    <div className="board-narrow-home flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col justify-between gap-2">
       {props.hideHeader === true ? null : (
         <div className="flex w-full min-w-0 shrink-0 flex-col">
           <SidebarHeader locale={main.locale} waitingAgentCount={main.snapshot.waitingAgentCount} isDisconnected={main.isDisconnected} />
@@ -208,7 +215,7 @@ function DesktopSidebar(props: {
   return (
     <aside ref={sidebarRef} className="board-sidebar">
       <SidebarHeader locale={main.locale} waitingAgentCount={main.snapshot.waitingAgentCount} isDisconnected={main.isDisconnected} />
-      <div className="board-sidebar-scroll">{renderListColumnBody(main, listProps, true)}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{renderListColumnBody(main, listProps, true)}</div>
       <SidebarBottomEntries
         locale={main.locale} activeEntry={main.activeMainPage}
         onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi}

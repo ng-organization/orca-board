@@ -25,11 +25,11 @@ const TREE_GUIDE_CLASS: Readonly<Record<TreeGuide, string>> = {
 };
 
 const FAMILY_ICON_CLASS: Readonly<Record<TerminalFamily, string>> = {
-  claude_code: "terminal-family-icon terminal-family-icon--claude_code",
-  agy: "terminal-family-icon terminal-family-icon--agy",
-  codex: "terminal-family-icon terminal-family-icon--codex",
-  other: "terminal-family-icon terminal-family-icon--other",
-  plain: "terminal-family-icon terminal-family-icon--plain",
+  claude_code: "block size-(--size-sidebar-family-icon) shrink-0 text-family-claude",
+  agy: "block size-(--size-sidebar-family-icon) shrink-0 text-family-agy",
+  codex: "block size-(--size-sidebar-family-icon) shrink-0 text-family-codex",
+  other: "block size-(--size-sidebar-family-icon) shrink-0 text-family-other",
+  plain: "block size-(--size-sidebar-family-icon) shrink-0 text-family-plain",
 };
 
 const STATUS_DOT_CLASS: Readonly<Record<SidebarStatusDotKind, string>> = {
@@ -42,12 +42,12 @@ const STATUS_DOT_CLASS: Readonly<Record<SidebarStatusDotKind, string>> = {
 };
 
 const STATUS_BADGE_CLASS: Readonly<Record<AgentStatus, string>> = {
-  waiting: "status-badge status-badge--waiting",
-  working: "status-badge status-badge--working",
-  new_reply: "status-badge status-badge--new_reply",
-  error: "status-badge status-badge--error",
-  idle: "status-badge status-badge--idle",
-  unreported: "status-badge status-badge--unreported",
+  waiting: "status-badge text-status-waiting-fg",
+  working: "status-badge text-status-working-fg",
+  new_reply: "status-badge text-status-reply-fg",
+  error: "status-badge text-status-error-fg",
+  idle: "status-badge text-status-idle-fg",
+  unreported: "status-badge text-status-unreported-fg",
 };
 
 const DIRECT_TEAM_ROLES = new Set<KnownTeamRoleKey>(["liaison", "dispatcher", "lead", "reviewer", "verifier"]);
@@ -80,7 +80,7 @@ export interface TreeGuidesProps {
 export function TreeGuides(props: TreeGuidesProps): ReactElement | null {
   if (props.guides.length === 0) return null;
   return (
-    <span className="tree-guides" aria-hidden="true">
+    <span className="tree-guides inline-flex shrink-0 items-stretch self-stretch" aria-hidden="true">
       {props.guides.map((guide, index) => (
         <span key={`slot-${String(index)}-${guide}`} className={TREE_GUIDE_CLASS[guide]} />
       ))}
@@ -251,7 +251,7 @@ export function StatusDotIcon(props: StatusDotIconProps): ReactElement {
   return (
     <svg
       className={mergeClassNames(
-        props.className ?? "status-dot-icon",
+        props.className ?? "block size-(--size-status-dot) shrink-0",
         props.kind === "working" && "animate-spin motion-reduce:animate-none",
       )}
       viewBox="0 0 12 12"

@@ -139,9 +139,9 @@ const FontProbeSchema = z.object({ token: z.string(), tokenPx: z.number(), bodyP
 
 async function readBodyFont(page: Page): Promise<z.infer<typeof FontProbeSchema>> {
   const raw: unknown = await page.evaluate(`(() => {
-    const token = getComputedStyle(document.documentElement).getPropertyValue("--font-size-body").trim();
+    const token = getComputedStyle(document.documentElement).getPropertyValue("--text-caption").trim();
     const probe = document.createElement("span");
-    probe.style.fontSize = "var(--font-size-body)";
+    probe.style.fontSize = "var(--text-caption)";
     document.documentElement.appendChild(probe);
     const tokenPx = Number.parseFloat(getComputedStyle(probe).fontSize);
     probe.remove();
@@ -167,7 +167,7 @@ afterEach(() => {
   }
 });
 
-it("#323 3（决定第 78、81、83 条）1280×800 打开看板：单行终端高度 <= 44px、双行活动说明 AI 行高度 <= 64px；body 字号用 --font-size-body 且 <= 13px", async () => {
+it("#323 3（决定第 78、81、83 条）1280×800 打开看板：单行终端高度 <= 44px、双行活动说明 AI 行高度 <= 64px；body 字号用 --text-caption 且 <= 13px", async () => {
   const server = await startDenseBoard();
   let browser: Browser | null = null;
   try {
@@ -197,8 +197,8 @@ it("#323 3（决定第 78、81、83 条）1280×800 打开看板：单行终端�
       .filter((r) => !(r.height <= MAX_TWO_LINE_ROW_HEIGHT_PX));
     expect.soft(tooTallSingle, `单行高度应不超过 ${String(MAX_SINGLE_LINE_ROW_HEIGHT_PX)}px`).toEqual([]);
     expect.soft(tooTallTwoLine, `双行活动行高度应不超过 ${String(MAX_TWO_LINE_ROW_HEIGHT_PX)}px`).toEqual([]);
-    expect.soft(font.token, "取值表里要有 --font-size-body").not.toBe("");
-    expect.soft(font.bodyPx, "body 的字号应等于 --font-size-body").toBe(font.tokenPx);
+    expect.soft(font.token, "取值表里要有 --text-caption").not.toBe("");
+    expect.soft(font.bodyPx, "body 的字号应等于 --text-caption").toBe(font.tokenPx);
     expect.soft(font.bodyPx, "body 字号应不大于 13px").toBeLessThanOrEqual(MAX_BODY_FONT_PX);
   } finally {
     if (browser !== null) await browser.close();

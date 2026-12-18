@@ -1,95 +1,7 @@
-@utility conversation-view {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-@utility conversation-view--terminal {
-  max-width: 100%;
-}
-
-.main-subpage-view {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-none);
-  overflow: hidden;
-}
-
-.main-subpage-view[hidden] {
-  display: none;
-}
-
-.main-subpage-scroll {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  max-width: 100%;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior-y: contain;
-  padding-bottom: calc(var(--space-md) + var(--space-safe-bottom));
-}
-
-@media (min-width: 1024px) {
-  .board-detail-stage > .conversation-view:not(.conversation-view--terminal),
-  .board-detail-stage > .main-subpage-view {
-    max-width: var(--size-desktop-content-max);
-    margin-left: auto;
-    margin-right: auto;
-  }
-}
-
-.detail-header {
-  position: relative;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  flex-wrap: nowrap;
-  min-width: 0;
-  max-width: 100%;
-  padding: var(--space-sm) var(--space-lg);
-  background: var(--color-bg-page);
-  border-bottom: var(--size-border-width) solid var(--color-border-subtle);
-  flex-shrink: 0;
-}
-
-.detail-header-left {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  flex: 1 1 auto;
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-
-.detail-title {
-  margin: 0;
-  font-size: var(--font-size-lg);
-  font-weight: 650;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
 /* Shared untrusted Markdown typography & horizontal-overflow guards (issues & AI replies) */
 @layer base {
   :where(.safe-markdown) {
-    font-size: var(--font-size-xl);
+    font-size: var(--text-body);
     line-height: var(--leading-prose);
     color: var(--color-prose-body);
     text-autospace: normal;
@@ -120,33 +32,33 @@
 .safe-markdown h4,
 .safe-markdown h5,
 .safe-markdown h6 {
-  margin: var(--space-md) 0 var(--space-xs);
+  margin: calc(var(--spacing) * 2) 0 var(--spacing);
   color: var(--color-text-primary);
   font-weight: 650;
-  line-height: var(--line-height-tight);
+  line-height: var(--leading-tight);
   overflow-wrap: anywhere;
 }
 
 .safe-markdown h1 {
-  font-size: var(--font-size-xl);
+  font-size: var(--text-body);
 }
 
 .safe-markdown h2 {
-  font-size: var(--font-size-lg);
+  font-size: var(--text-agent);
 }
 
 .safe-markdown h3 {
-  font-size: var(--font-size-md);
+  font-size: var(--size-prose-h3-font);
 }
 
 .safe-markdown h4,
 .safe-markdown h5,
 .safe-markdown h6 {
-  font-size: var(--font-size-body);
+  font-size: var(--text-caption);
 }
 
 @utility safe-markdown-code-block {
-  margin: 0 0 var(--space-prose-paragraph);
+  margin: 0 0 calc(var(--spacing) * 3.5);
 }
 
 .safe-markdown p,
@@ -156,7 +68,7 @@
 .safe-markdown pre,
 .safe-markdown-table-wrap,
 .safe-markdown hr {
-  margin: 0 0 var(--space-prose-paragraph);
+  margin: 0 0 calc(var(--spacing) * 3.5);
 }
 
 .safe-markdown > :first-child {
@@ -169,7 +81,7 @@
 
 .safe-markdown ul,
 .safe-markdown ol {
-  padding-left: var(--space-prose-list-indent);
+  padding-left: calc(var(--spacing) * 6);
 }
 
 .safe-markdown ul {
@@ -187,16 +99,16 @@
 
 .safe-markdown ul.contains-task-list {
   list-style: none;
-  padding-left: var(--space-xs);
+  padding-left: var(--spacing);
 }
 
 .safe-markdown li + li {
-  margin-top: var(--space-prose-list-item);
+  margin-top: calc(var(--spacing) * 2);
 }
 
 .safe-markdown li > ul,
 .safe-markdown li > ol {
-  margin-top: var(--space-prose-list-item);
+  margin-top: calc(var(--spacing) * 2);
   margin-bottom: 0;
 }
 
@@ -205,7 +117,7 @@
 }
 
 .safe-markdown li.task-list-item > input[type="checkbox"] {
-  margin: 0 var(--space-sm) 0 0;
+  margin: 0 calc(var(--spacing) * 1.5) 0 0;
   vertical-align: middle;
   accent-color: var(--color-accent);
 }
@@ -229,8 +141,8 @@
 
 .safe-markdown code {
   font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  padding: var(--space-2xs) var(--space-xs);
+  font-size: var(--size-prose-code-font);
+  padding: calc(var(--spacing) * 0.5) var(--spacing);
   border-radius: var(--radius-sm);
   background: var(--color-bg-raised);
   color: var(--color-text-primary);
@@ -241,13 +153,13 @@
   box-sizing: border-box;
   max-width: 100%;
   overflow-x: auto;
-  padding: var(--space-md) var(--space-lg);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   border: var(--size-border-width) solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-terminal-bg);
   color: var(--color-terminal-fg);
   font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
+  font-size: var(--size-prose-code-font);
 }
 
 .safe-markdown .safe-markdown-code-block pre,
@@ -269,7 +181,7 @@
 }
 
 .safe-markdown blockquote {
-  padding: var(--space-xs) var(--space-md);
+  padding: var(--spacing) calc(var(--spacing) * 2);
   border-left: 2px solid var(--color-border-strong);
   color: var(--color-text-secondary);
 }
@@ -294,10 +206,10 @@
 
 .safe-markdown th,
 .safe-markdown td {
-  padding: var(--space-xs) var(--space-md);
+  padding: var(--spacing) calc(var(--spacing) * 2);
   border: var(--size-border-width) solid var(--color-border-subtle);
   text-align: left;
-  font-size: var(--font-size-sm);
+  font-size: var(--size-prose-code-font);
   overflow-wrap: normal;
   word-break: normal;
 }
@@ -315,4 +227,24 @@
 .safe-markdown th[data-align="right"],
 .safe-markdown td[data-align="right"] {
   text-align: right;
+}
+
+@utility issue-markdown {
+  color: var(--color-prose-body);
+}
+
+.safe-markdown.issue-markdown {
+  font-size: var(--text-body);
+  line-height: var(--leading-prose);
+  color: var(--color-prose-body);
+}
+
+@utility issue-comment-markdown {
+  color: var(--color-prose-body);
+}
+
+.safe-markdown.issue-comment-markdown {
+  font-size: var(--text-agent);
+  line-height: var(--leading-prose);
+  color: var(--color-prose-body);
 }
