@@ -103,10 +103,6 @@
   overflow-wrap: anywhere;
 }
 
-.safe-markdown pre.message-code-block {
-  border-radius: var(--radius-lg);
-}
-
 .safe-markdown strong,
 .safe-markdown b {
   font-weight: var(--font-weight-prose-strong);
@@ -161,13 +157,6 @@
 .safe-markdown-table-wrap,
 .safe-markdown hr {
   margin: 0 0 var(--space-prose-paragraph);
-}
-
-.safe-markdown-code-block pre,
-.safe-markdown-code-block pre.message-code-block {
-  margin: 0;
-  border: 0;
-  border-radius: var(--radius-none);
 }
 
 .safe-markdown > :first-child {
@@ -259,6 +248,13 @@
   color: var(--color-terminal-fg);
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
+}
+
+.safe-markdown .safe-markdown-code-block pre,
+.safe-markdown-code-block pre {
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-none);
 }
 
 .safe-markdown pre code {

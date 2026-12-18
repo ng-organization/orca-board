@@ -1,5 +1,5 @@
 import type { Locale, LocalizedText } from "@orca-board/i18n";
-import { useMemo, type ReactElement } from "react";
+import { createContext, use, useMemo, type ReactElement } from "react";
 import Markdown, { type Options as MarkdownOptions, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MarkdownCodeBlock } from "../markdown/MarkdownCodeBlock.tsx";
@@ -243,6 +243,23 @@ export function createRehypeSafeMarkdown(
 
 const REMARK_PLUGINS: NonNullable<MarkdownOptions["remarkPlugins"]> = [remarkGfm];
 
+interface SafeMarkdownCodeContextValue {
+  readonly locale: Locale;
+  readonly onQuoteCode: ((codeText: string) => void) | undefined;
+}
+
+const SafeMarkdownCodeContext = createContext<SafeMarkdownCodeContextValue>({
+  locale: "zh-CN",
+  onQuoteCode: undefined,
+});
+
+function SafeMarkdownPre(props: { readonly node?: unknown; readonly className?: string | undefined }): ReactElement {
+  const { locale, onQuoteCode } = use(SafeMarkdownCodeContext);
+  return <MarkdownCodeBlock locale={locale} preClassName={props.className} preHastNode={props.node} onQuoteCode={onQuoteCode} />;
+}
+
+const MARKDOWN_COMPONENTS: NonNullable<MarkdownOptions["components"]> = { pre: SafeMarkdownPre };
+
 export interface SafeMarkdownProps {
   readonly content: LocalizedText;
   readonly locale?: Locale | undefined;
@@ -258,37 +275,16 @@ export interface SafeMarkdownProps {
  */
 export function SafeMarkdown(props: SafeMarkdownProps): ReactElement {
   const { content, locale = "zh-CN", className, codeBlockClassName, onQuoteCode } = props;
-  const rehypePlugins = useMemo<NonNullable<MarkdownOptions["rehypePlugins"]>>(
-    () => [createRehypeSafeMarkdown(codeBlockClassName)],
-    [codeBlockClassName],
-  );
-  const components = useMemo<NonNullable<MarkdownOptions["components"]>>(
-    () => ({
-      pre: ({ node, className: preClassName }) => (
-        <MarkdownCodeBlock
-          locale={locale}
-          preClassName={preClassName}
-          preHastNode={node}
-          onQuoteCode={onQuoteCode}
-        />
-      ),
-    }),
-    [locale, onQuoteCode],
-  );
-  const wrapperClassName =
-    className !== undefined && className.length > 0
-      ? `safe-markdown ${className}`
-      : "safe-markdown";
+  const rehypePlugins = useMemo<NonNullable<MarkdownOptions["rehypePlugins"]>>(() => [createRehypeSafeMarkdown(codeBlockClassName)], [codeBlockClassName]);
+  const codeContextValue = useMemo<SafeMarkdownCodeContextValue>(() => ({ locale, onQuoteCode }), [locale, onQuoteCode]);
+  const wrapperClassName = className !== undefined && className.length > 0 ? `safe-markdown ${className}` : "safe-markdown";
   return (
-    <div className={wrapperClassName}>
-      <Markdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={rehypePlugins}
-        urlTransform={safeUrlTransform}
-        components={components}
-      >
-        {content}
-      </Markdown>
-    </div>
+    <SafeMarkdownCodeContext value={codeContextValue}>
+      <div className={wrapperClassName}>
+        <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} urlTransform={safeUrlTransform} components={MARKDOWN_COMPONENTS}>
+          {content}
+        </Markdown>
+      </div>
+    </SafeMarkdownCodeContext>
   );
 }

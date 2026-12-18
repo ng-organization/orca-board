@@ -128,4 +128,25 @@ describe("#655 U19：extractQuotePreviewLine 与 parseLeadingQuotedMessage", () 
     const noBlankSep = "> line1\nimmediate line2";
     expect(parseLeadingQuotedMessage(noBlankSep)).toEqual({ quotes: [], body: noBlankSep });
   });
+
+  it("严格只认「>」或「> 」，不把 >= / >100 / >>> 等比较符或 REPL 提示符误吃为引用", () => {
+    for (const bodyOnly of [">= 10\n\n原因说明", ">100", ">>> a\n>>> b\n\n结果"]) {
+      expect(parseLeadingQuotedMessage(bodyOnly)).toEqual({ quotes: [], body: bodyOnly });
+    }
+    expect(parseLeadingQuotedMessage("> 引用首行\n\n>= 10\n\n补充")).toEqual({
+      quotes: [{ previewLine: "引用首行", fromCode: false }],
+      body: ">= 10\n\n补充",
+    });
+  });
+
+  it("正常解析嵌套「> > line」、含空行「>」的多行引用以及孤立 CR 换行", () => {
+    expect(parseLeadingQuotedMessage("> > nested quote\n\n回复正文")).toEqual({
+      quotes: [{ previewLine: "> nested quote", fromCode: false }],
+      body: "回复正文",
+    });
+    expect(parseLeadingQuotedMessage("> 第一段首行\r>\r> 第一段末行\r\r第二段正文")).toEqual({
+      quotes: [{ previewLine: "第一段首行", fromCode: false }],
+      body: "第二段正文",
+    });
+  });
 });

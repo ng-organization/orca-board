@@ -17,10 +17,7 @@ afterEach(() => {
   cleanup();
 });
 
-function makeAgent(
-  provider: "claude_code" | "agy",
-  id: "m1:t1" | "m1:t2" = "m1:t1",
-): AgentSummary {
+function makeAgent(provider: "claude_code" | "agy", id: "m1:t1" | "m1:t2" = "m1:t1"): AgentSummary {
   return AgentSummarySchema.parse({
     id, terminalId: id, machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
     name: provider === "claude_code" ? "claude-dev" : `agy-${id}`,
@@ -29,11 +26,7 @@ function makeAgent(
   });
 }
 
-interface FilesFetchCall {
-  readonly query: string;
-  readonly refresh: boolean;
-}
-
+interface FilesFetchCall { readonly query: string; readonly refresh: boolean; }
 type FilesReply =
   | { readonly root: string; readonly files: readonly string[] }
   | { readonly unavailable: AgentFilesUnavailableReason };
@@ -80,17 +73,14 @@ function createFakeFetch(
 }
 
 function renderFileComposer(options: {
-  readonly agent?: AgentSummary;
-  readonly projectName?: string | null;
-  readonly locale?: "zh-CN" | "en";
-  readonly strictMode?: boolean;
+  readonly agent?: AgentSummary; readonly projectName?: string | null;
+  readonly locale?: "zh-CN" | "en"; readonly strictMode?: boolean;
   readonly handler: (call: FilesFetchCall) => FilesReply | Promise<FilesReply>;
 }) {
   const calls: FilesFetchCall[] = [];
   const sent: string[] = [];
   const apiBundle = createBoardApiClient({
-    baseUrl: "http://127.0.0.1:47130",
-    getToken: () => "tok-owner",
+    baseUrl: "http://127.0.0.1:47130", getToken: () => "tok-owner",
     fetch: createFakeFetch(options.handler, calls),
   });
   const ownerSendClient: OwnerSendClient = {
@@ -109,20 +99,11 @@ function renderFileComposer(options: {
     const inner = (
       <QueryClientProvider client={queryClient}>
         <MessageComposer
-          locale={options.locale ?? "zh-CN"}
-          apiBundle={apiBundle}
-          ownerSendClient={ownerSendClient}
-          agent={agent}
-          projectName={options.projectName}
-          viewingPreviousSession={false}
-          quotes={[]}
-          onRemoveQuote={() => undefined}
-          onQuotesSent={() => undefined}
-          onBackToCurrentSession={() => undefined}
-          onOpenTerminalFallback={() => undefined}
-          onMessageSent={() => undefined}
-          onUnauthorized={() => undefined}
-          onVersionMismatch={() => undefined}
+          locale={options.locale ?? "zh-CN"} apiBundle={apiBundle} ownerSendClient={ownerSendClient}
+          agent={agent} projectName={options.projectName} viewingPreviousSession={false} quotes={[]}
+          onRemoveQuote={() => undefined} onQuotesSent={() => undefined}
+          onBackToCurrentSession={() => undefined} onOpenTerminalFallback={() => undefined}
+          onMessageSent={() => undefined} onUnauthorized={() => undefined} onVersionMismatch={() => undefined}
         />
       </QueryClientProvider>
     );
@@ -161,10 +142,7 @@ it("does not intercept file picker navigation or selection keys during IME compo
 
 it("shows dedicated not-in-git-repo message without retry button and still allows sending", async () => {
   const user = userEvent.setup();
-  const { sent } = renderFileComposer({
-    locale: "zh-CN",
-    handler: () => ({ unavailable: "not_in_git_repo" }),
-  });
+  const { sent } = renderFileComposer({ locale: "zh-CN", handler: () => ({ unavailable: "not_in_git_repo" }) });
   const textarea = screen.getByTestId("composer-textarea");
 
   await user.type(textarea, "@");
@@ -181,10 +159,7 @@ it("ignores stale responses when an earlier query resolves after a newer query",
   const stalePromise = new Promise<FilesReply>((resolve) => { resolveStale = resolve; });
 
   renderFileComposer({
-    handler: (call) =>
-      call.query === ""
-        ? stalePromise
-        : { root: "/work/repo", files: ["src/components/ComposerBox.tsx"] },
+    handler: (call) => call.query === "" ? stalePromise : { root: "/work/repo", files: ["src/components/ComposerBox.tsx"] },
   });
   const textarea = screen.getByTestId("composer-textarea");
 
@@ -199,18 +174,19 @@ it("ignores stale responses when an earlier query resolves after a newer query",
   expect(screen.getByRole("option").textContent).toContain("ComposerBox.tsx");
 });
 
-it("retains previous ready results without flashing loading while next query is pending and keeps header project title", async () => {
+it("retains previous ready results without flashing loading while next query is pending, blocks stale Enter/Tab selection, and selects new match once resolved", async () => {
   const user = userEvent.setup();
   let resolveComp: (reply: FilesReply) => void = () => undefined;
-  const pendingComp = new Promise<FilesReply>((resolve) => {
-    resolveComp = resolve;
-  });
-  renderFileComposer({
+  const pendingComp = new Promise<FilesReply>((resolve) => { resolveComp = resolve; });
+  let resolveEmpty: (reply: FilesReply) => void = () => undefined;
+  const pendingEmpty = new Promise<FilesReply>((resolve) => { resolveEmpty = resolve; });
+  const { sent } = renderFileComposer({
     projectName: "orca-demo",
-    handler: (call) =>
-      call.query === "comp"
-        ? pendingComp
-        : { root: "/work/orca-demo", files: ["src/color.ts"] },
+    handler: (call) => {
+      if (call.query === "comp") return pendingComp;
+      if (call.query === "compz") return pendingEmpty;
+      return { root: "/work/orca-demo", files: ["src/color.ts"] };
+    },
   });
   const textarea = screen.getByTestId("composer-textarea");
 
@@ -218,29 +194,43 @@ it("retains previous ready results without flashing loading while next query is 
   await waitFor(() => { expect(screen.getByRole("option").textContent).toContain("color.ts"); });
   expect(screen.getByText("文件 · orca-demo")).toBeTruthy();
 
-  // Decision #83: continuing to type within the same open session preserves the previous ready list
-  // without flashing back to "读取中…", then smoothly swaps in the new results once resolved.
   await user.type(textarea, "mp");
   expect(screen.queryByText("读取中…")).toBeNull();
   expect(screen.getByText("文件 · orca-demo")).toBeTruthy();
   expect(screen.getAllByRole("option")).toHaveLength(1);
   expect(screen.getByRole("option").textContent).toContain("color.ts");
+  expect(textarea.getAttribute("aria-activedescendant")).toBeNull();
 
-  resolveComp({ root: "/work/orca-demo", files: [] });
+  fireEvent.keyDown(textarea, { key: "Tab" });
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  expect(textarea instanceof HTMLTextAreaElement ? textarea.value : "").toBe("@comp");
+  expect(sent).toEqual([]);
+
+  resolveComp({ root: "/work/orca-demo", files: ["src/components/ComposerBox.tsx"] });
+  await waitFor(() => { expect(screen.getByRole("option").textContent).toContain("ComposerBox.tsx"); });
+  expect(textarea.getAttribute("aria-activedescendant")).not.toBeNull();
+
+  await user.type(textarea, "z");
+  expect(screen.queryByText("读取中…")).toBeNull();
+  resolveEmpty({ root: "/work/orca-demo", files: [] });
   await waitFor(() => { expect(screen.getByText("没有匹配的文件")).toBeTruthy(); });
   expect(screen.getByText("文件 · orca-demo")).toBeTruthy();
   expect(screen.queryAllByRole("option")).toEqual([]);
+
+  await user.keyboard("{Backspace}");
+  await waitFor(() => { expect(screen.getByRole("option").textContent).toContain("ComposerBox.tsx"); });
+  await waitFor(() => { expect(textarea.getAttribute("aria-activedescendant")).not.toBeNull(); });
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  await waitFor(() => { expect(screen.queryByRole("listbox")).toBeNull(); });
+  expect(textarea instanceof HTMLTextAreaElement ? textarea.value : "").toBe("/work/orca-demo/src/components/ComposerBox.tsx ");
+  expect(sent).toEqual([]);
 });
 
 it("preserves refresh=true on retry under React StrictMode double-invoked effects", async () => {
   const user = userEvent.setup();
   const { calls } = renderFileComposer({
-    locale: "en",
-    strictMode: true,
-    handler: (call) =>
-      call.refresh
-        ? { root: "/work/repo", files: ["README.md"] }
-        : { unavailable: "git_command_failed" },
+    locale: "en", strictMode: true,
+    handler: (call) => call.refresh ? { root: "/work/repo", files: ["README.md"] } : { unavailable: "git_command_failed" },
   });
   const textarea = screen.getByTestId("composer-textarea");
 
@@ -276,8 +266,7 @@ it("disables composer synchronously on Enter without waiting for async mutation 
   let resolveSend: () => void = () => undefined;
   const sendGate = new Promise<void>((resolve) => { resolveSend = resolve; });
   const apiBundle = createBoardApiClient({
-    baseUrl: "http://127.0.0.1:47130",
-    getToken: () => "tok-owner",
+    baseUrl: "http://127.0.0.1:47130", getToken: () => "tok-owner",
     fetch: createFakeFetch(() => ({ unavailable: "not_in_git_repo" }), []),
   });
   const ownerSendClient: OwnerSendClient = {
@@ -289,9 +278,7 @@ it("disables composer synchronously on Enter without waiting for async mutation 
       };
     },
   };
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MessageComposer
@@ -310,7 +297,5 @@ it("disables composer synchronously on Enter without waiting for async mutation 
   fireEvent.keyDown(textarea, { key: "Enter" });
   expect(textarea instanceof HTMLTextAreaElement ? textarea.disabled : false).toBe(true);
   resolveSend();
-  await waitFor(() => {
-    expect(textarea instanceof HTMLTextAreaElement ? textarea.disabled : true).toBe(false);
-  });
+  await waitFor(() => { expect(textarea instanceof HTMLTextAreaElement ? textarea.disabled : true).toBe(false); });
 });

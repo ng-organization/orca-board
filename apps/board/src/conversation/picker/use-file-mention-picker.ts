@@ -6,13 +6,7 @@ import type {
   ListAgentFilesOutput,
 } from "@orca-board/contract";
 import {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
+  useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent,
 } from "react";
 import {
   classifyApiError,
@@ -45,17 +39,12 @@ export interface FileMentionPickerState extends ComposerComboboxBinding {
 }
 
 export interface UseFileMentionPickerParams {
-  readonly apiBundle: BoardApiClientBundle;
-  readonly agent: AgentSummary | null;
-  readonly isLocked: boolean;
-  readonly sending: boolean;
-  readonly text: string;
-  readonly selectionStart: number;
-  readonly selectionEnd: number;
+  readonly apiBundle: BoardApiClientBundle; readonly agent: AgentSummary | null;
+  readonly isLocked: boolean; readonly sending: boolean; readonly text: string;
+  readonly selectionStart: number; readonly selectionEnd: number;
   readonly isComposingRef: React.RefObject<boolean>;
   readonly onApplySelection: (nextText: string, nextCursor: number) => void;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
+  readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
 interface AuthCallbacks {
@@ -70,17 +59,21 @@ interface FileMentionSession {
 }
 
 interface FileFetchResult {
-  readonly sessionId: number;
-  readonly agentId: AgentId;
-  readonly query: string;
-  readonly status: "ready" | "notice" | "error";
-  readonly root: string | null;
-  readonly files: readonly AgentFileEntry[];
-  readonly error: FileMentionError | null;
+  readonly sessionId: number; readonly agentId: AgentId; readonly query: string;
+  readonly status: "ready" | "notice" | "error"; readonly root: string | null;
+  readonly files: readonly AgentFileEntry[]; readonly error: FileMentionError | null;
+}
+
+interface FilePickerView {
+  readonly status: ComposerPickerStatus; readonly root: string | null;
+  readonly files: readonly AgentFileEntry[]; readonly error: FileMentionError | null;
+  readonly isStale: boolean;
 }
 
 const EMPTY_FILES: readonly AgentFileEntry[] = [];
 const FILE_QUERY_DEBOUNCE_MS = 80;
+const IDLE_VIEW: FilePickerView = { status: "idle", root: null, files: EMPTY_FILES, error: null, isStale: false };
+const LOADING_VIEW: FilePickerView = { status: "loading", root: null, files: EMPTY_FILES, error: null, isStale: false };
 
 function classifyFilesError(err: unknown): FileMentionError {
   const code = classifyApiError(err);
@@ -93,11 +86,7 @@ function classifyFilesError(err: unknown): FileMentionError {
 }
 
 function buildErrorResult(
-  sessionId: number,
-  agentId: AgentId,
-  query: string,
-  err: unknown,
-  callbacks: AuthCallbacks,
+  sessionId: number, agentId: AgentId, query: string, err: unknown, callbacks: AuthCallbacks,
 ): FileFetchResult {
   const code = classifyApiError(err);
   if (code === "UNAUTHORIZED") callbacks.onUnauthorized();
@@ -110,28 +99,16 @@ function buildErrorResult(
 }
 
 function buildReadyResult(
-  sessionId: number,
-  agentId: AgentId,
-  query: string,
-  output: ListAgentFilesOutput,
+  sessionId: number, agentId: AgentId, query: string, output: ListAgentFilesOutput,
 ): FileFetchResult {
-  return {
-    sessionId, agentId, query, status: "ready",
-    root: output.root, files: output.files, error: null,
-  };
+  return { sessionId, agentId, query, status: "ready", root: output.root, files: output.files, error: null };
 }
 
 function startAgentFilesRequest(params: {
-  readonly apiBundle: BoardApiClientBundle;
-  readonly agentId: AgentId;
-  readonly query: string;
-  readonly refresh: boolean;
-  readonly sessionId: number;
-  readonly seq: number;
-  readonly requestSeqRef: React.RefObject<number>;
-  readonly settledSessionRef: React.RefObject<number>;
-  readonly signal: AbortSignal;
-  readonly callbacksRef: React.RefObject<AuthCallbacks>;
+  readonly apiBundle: BoardApiClientBundle; readonly agentId: AgentId; readonly query: string;
+  readonly refresh: boolean; readonly sessionId: number; readonly seq: number;
+  readonly requestSeqRef: React.RefObject<number>; readonly settledSessionRef: React.RefObject<number>;
+  readonly signal: AbortSignal; readonly callbacksRef: React.RefObject<AuthCallbacks>;
   readonly setResult: React.Dispatch<React.SetStateAction<FileFetchResult | null>>;
 }): void {
   const { apiBundle, agentId, query, refresh, sessionId, seq, requestSeqRef, signal } = params;
@@ -153,28 +130,20 @@ function startAgentFilesRequest(params: {
 }
 
 function useFileMentionFetch(params: {
-  readonly apiBundle: BoardApiClientBundle;
-  readonly agentId: AgentId | null;
-  readonly isOpen: boolean;
-  readonly query: string | null;
-  readonly session: FileMentionSession;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
+  readonly apiBundle: BoardApiClientBundle; readonly agentId: AgentId | null;
+  readonly isOpen: boolean; readonly query: string | null; readonly session: FileMentionSession;
+  readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }): FileFetchResult | null {
   const { apiBundle, agentId, isOpen, query, session } = params;
   const [result, setResult] = useState<FileFetchResult | null>(null);
   const callbacksRef = useRef<AuthCallbacks>({
-    onUnauthorized: params.onUnauthorized,
-    onVersionMismatch: params.onVersionMismatch,
+    onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch,
   });
   const requestSeqRef = useRef<number>(0);
   const settledSessionRef = useRef<number>(-1);
 
   useEffect(() => {
-    callbacksRef.current = {
-      onUnauthorized: params.onUnauthorized,
-      onVersionMismatch: params.onVersionMismatch,
-    };
+    callbacksRef.current = { onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch };
   }, [params.onUnauthorized, params.onVersionMismatch]);
 
   useEffect(() => {
@@ -208,20 +177,9 @@ function useFileMentionFetch(params: {
   return result;
 }
 
-function useFileMentionOpenState(
-  agentId: AgentId | null,
-  trigger: FileMentionTrigger | null,
-): {
-  readonly isOpen: boolean;
-  readonly session: FileMentionSession;
-  readonly dismiss: () => void;
-  readonly triggerRetry: () => void;
-} {
+function useFileMentionOpenState(agentId: AgentId | null, trigger: FileMentionTrigger | null) {
   const [dismissed, setDismissed] = useState<{ readonly agentId: AgentId; readonly start: number } | null>(null);
-  if (
-    dismissed !== null &&
-    (trigger === null || dismissed.agentId !== agentId || dismissed.start !== trigger.start)
-  ) {
+  if (dismissed !== null && (trigger === null || dismissed.agentId !== agentId || dismissed.start !== trigger.start)) {
     setDismissed(null);
   }
   const isDismissed =
@@ -249,40 +207,34 @@ function useFileMentionOpenState(
 }
 
 function deriveFilePickerView(
-  isOpen: boolean,
-  agentId: AgentId | null,
-  query: string | null,
-  sessionId: number,
-  result: FileFetchResult | null,
-): {
-  readonly status: ComposerPickerStatus;
-  readonly root: string | null;
-  readonly files: readonly AgentFileEntry[];
-  readonly error: FileMentionError | null;
-} {
-  if (!isOpen || agentId === null || query === null) return { status: "idle", root: null, files: EMPTY_FILES, error: null };
-  if (result === null || result.sessionId !== sessionId || result.agentId !== agentId) {
-    return { status: "loading", root: null, files: EMPTY_FILES, error: null };
-  }
-  if (result.query !== query && result.status !== "ready") {
-    return { status: "loading", root: null, files: EMPTY_FILES, error: null };
-  }
-  return { status: result.status, root: result.root, files: result.files, error: result.error };
+  isOpen: boolean, agentId: AgentId | null, query: string | null, sessionId: number, result: FileFetchResult | null,
+): FilePickerView {
+  if (!isOpen || agentId === null || query === null) return IDLE_VIEW;
+  if (result === null || result.sessionId !== sessionId || result.agentId !== agentId) return LOADING_VIEW;
+  const isStale = result.query !== query;
+  if (isStale && result.status !== "ready") return LOADING_VIEW;
+  return { status: result.status, root: result.root, files: result.files, error: result.error, isStale };
 }
 
-export function useFileMentionPicker(
-  params: UseFileMentionPickerParams,
-): FileMentionPickerState {
-  const {
-    apiBundle, agent, isLocked, sending, text,
-    selectionStart, selectionEnd, isComposingRef, onApplySelection,
-  } = params;
+function consumeStalePickerKey(event: KeyboardEvent<HTMLTextAreaElement>, onDismiss: () => void): boolean {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    onDismiss();
+    return true;
+  }
+  if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
+    event.preventDefault();
+    return true;
+  }
+  return false;
+}
+
+export function useFileMentionPicker(params: UseFileMentionPickerParams): FileMentionPickerState {
+  const { apiBundle, agent, isLocked, sending, text, selectionStart, selectionEnd, isComposingRef, onApplySelection } = params;
   const listboxId = `${useId()}-file-listbox`;
   const agentId: AgentId | null = agent !== null ? agent.id : null;
   const trigger =
-    agentId !== null && !isLocked && !sending
-      ? extractFileMentionTrigger(text, selectionStart, selectionEnd)
-      : null;
+    agentId !== null && !isLocked && !sending ? extractFileMentionTrigger(text, selectionStart, selectionEnd) : null;
 
   const { isOpen, session, dismiss, triggerRetry } = useFileMentionOpenState(agentId, trigger);
   const query = trigger !== null ? trigger.query : null;
@@ -295,7 +247,7 @@ export function useFileMentionPicker(
   const optionIds = useMemo(() => buildFileOptionIds(listboxId, view.files), [listboxId, view.files]);
   const filterKey = `${query ?? ""}\0${String(view.files.length)}\0${view.files[0]?.path ?? ""}`;
   const { activeIndex, setHighlightedIndex } = usePickerHighlight(
-    filterKey, view.files.length, isOpen, view.status === "ready",
+    filterKey, view.files.length, isOpen, view.status === "ready" && !view.isStale,
   );
   const activeOptionId = activeIndex >= 0 ? (optionIds[activeIndex] ?? null) : null;
 
@@ -307,11 +259,12 @@ export function useFileMentionPicker(
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (event.nativeEvent.isComposing || isComposingRef.current) return false;
+    if (isOpen && view.isStale && view.files.length > 0) return consumeStalePickerKey(event, dismiss);
     return handlePickerKeyNavigation({
       event, isOpen, activeIndex, items: view.files,
       onDismiss: dismiss, onMoveHighlight: setHighlightedIndex, onSelect: selectFile,
     });
-  }, [isComposingRef, isOpen, activeIndex, view.files, dismiss, setHighlightedIndex, selectFile]);
+  }, [isComposingRef, isOpen, view.isStale, view.files, activeIndex, dismiss, setHighlightedIndex, selectFile]);
 
   return {
     isSupported: agentId !== null, isOpen, status: view.status, root: view.root, files: view.files,

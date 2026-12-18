@@ -135,8 +135,9 @@ export function formatQuotedMessage(
 }
 
 function stripQuoteLinePrefix(line: string): string | null {
-  if (!line.startsWith(">")) return null;
-  return line.startsWith("> ") ? line.slice(2) : line.slice(1);
+  if (line === ">") return "";
+  if (line.startsWith("> ")) return line.slice(2);
+  return null;
 }
 
 function parseSingleQuoteBlockLines(innerLines: readonly string[]): ParsedLeadingQuote | null {
@@ -179,26 +180,15 @@ function readNextQuoteBlockAt(
  */
 export function parseLeadingQuotedMessage(rawText: string): ParsedQuotedOwnerText {
   if (!rawText.startsWith(">")) return { quotes: [], body: rawText };
-  const lines = rawText.replace(/\r\n/gu, "\n").split("\n");
+  const lines = rawText.replace(/\r\n?/gu, "\n").split("\n");
   const quotes: ParsedLeadingQuote[] = [];
   let cursor = 0;
 
-  for (;;) {
+  while (cursor < lines.length) {
     const parsedBlock = readNextQuoteBlockAt(lines, cursor);
     if (parsedBlock === null) break;
     quotes.push(parsedBlock.quote);
-    cursor = parsedBlock.endIndex;
-    if (cursor >= lines.length) {
-      return { quotes, body: "" };
-    }
-    if (cursor + 1 < lines.length && (lines[cursor + 1] ?? "").startsWith(">")) {
-      const peekNext = readNextQuoteBlockAt(lines, cursor + 1);
-      if (peekNext !== null) {
-        cursor += 1;
-        continue;
-      }
-    }
-    return { quotes, body: lines.slice(cursor + 1).join("\n") };
+    cursor = parsedBlock.endIndex + 1;
   }
 
   return quotes.length > 0
