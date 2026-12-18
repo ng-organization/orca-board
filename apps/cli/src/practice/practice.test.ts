@@ -27,7 +27,8 @@ describe("practice paths and isolation guards", () => {
     const iso = buildPracticeIsolationEnv(root);
     expect(iso.hcSession.startsWith(PRACTICE_SESSION_PREFIX)).toBe(true);
     expect(iso.orcaHome).toBe(`${root}/orca-home`);
-    expect(iso.orcaPort).toBeGreaterThanOrEqual(48000);
+    expect(iso.orcaPort).toBeGreaterThanOrEqual(15000);
+    expect(iso.orcaPort).toBeLessThan(30000);
 
     const hcEnv = buildIsolatedHcEnv(iso, {
       PATH: "/usr/bin",

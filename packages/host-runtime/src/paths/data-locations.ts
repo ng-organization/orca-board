@@ -27,7 +27,7 @@ export const LOCK_FILE_NAME = "server.lock";
 const APP_DIR_NAME = "orca-board";
 const SHIMS_APP_DIR_NAME = "orca-board-shims";
 const LEGACY_SHIMS_SUBDIR_NAME = "shims";
-const ISOLATED_PORT_BASE = 48000;
+const ISOLATED_PORT_BASE = 15000;
 const ISOLATED_PORT_RANGE = 15000;
 
 export type RuntimeDirKind = "config" | "data" | "state";

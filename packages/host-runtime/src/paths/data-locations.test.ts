@@ -83,7 +83,7 @@ it("handles blank --orca-home override, trims spaces, and resolves relative path
   expect(normalizeOrcaHome("   ", { ORCA_HOME: "/iso/a" })).toBe("/iso/a");
   expect(normalizeOrcaHome(" /iso/b ", {})).toBe("/iso/b");
   expect(normalizeOrcaHome(" rel-iso ", {})).toBe(resolve("rel-iso"));
-  expect(deriveIsolatedPort("/iso/b")).toBe(58743);
+  expect(deriveIsolatedPort("/iso/b")).toBe(25743);
   expect(deriveIsolatedPort(" /iso/b ")).toBe(deriveIsolatedPort("/iso/b"));
 
   const relDirs = resolveRuntimePaths({

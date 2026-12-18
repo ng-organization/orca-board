@@ -9,8 +9,8 @@ import { ConfigValidationError, loadServerConfig } from "./config.ts";
 // ---- 期望表开始（两边逐字相同） ----
 const HOME_A = "/orca-acceptance/home";
 const XDG_ABS = "/orca-acceptance/xdg-config";
-const ISO_A_PORT = 52887;
-const ISO_B_PORT = 58743;
+const ISO_A_PORT = 19887;
+const ISO_B_PORT = 25743;
 
 interface LocationExpectation {
   readonly isolated: boolean;
