@@ -1,6 +1,14 @@
 import { ArgvSchema } from "../git/argv.ts";
-import { checkRepoOrDeny, evaluateApiCommand, evaluateGistCommand, repoFields } from "./command-special.ts";
-import type { AnalyzeGhOptions, GhCommandDecision, GhDenyCode, GhOutboundPlan } from "./command-types.ts";
+import {
+  checkRepoOrDeny,
+  evaluateApiCommand,
+  evaluateGistCommand,
+  repoFields,
+  type AnalyzeGhOptions,
+  type GhCommandDecision,
+  type GhDenyCode,
+  type GhOutboundPlan,
+} from "./command-special.ts";
 import { hasNonEmptyGhRepoEnv, resolveUsesCwdRepoPart } from "./cwd-remote.ts";
 import {
   GH_NO_TEXT_WRITE_SUBCOMMANDS,
