@@ -3,8 +3,12 @@ import { checkGlossary, parseGlossaryCliArgs } from "./check-glossary.ts";
 import {
   computeAdrHistoricalSkipLines,
   computeDecisionsHistoricalSkipLines,
+  resolveExplicitGlossaryBase,
 } from "./history-skip.ts";
 import { createMemoryGlossarySource } from "./test-fixture.ts";
+
+const ZERO_SHA_40 = "0".repeat(40);
+const ZERO_SHA_64 = "0".repeat(64);
 
 const PIN_GLOSSARY = [
   "# 词汇表",
@@ -207,12 +211,50 @@ it("基准缺失或读取失败时安全退回全量检查，且行号计算辅�
   ]);
 });
 
-it("parseGlossaryCliArgs 支持 --base / --base= / --，拒绝重复参数、缺值与未知参数", () => {
+it("parseGlossaryCliArgs 支持 --base / --base= / --，并拒绝缺值、重复 --base 与未知参数", () => {
   expect(parseGlossaryCliArgs([])).toEqual({});
   expect(parseGlossaryCliArgs(["--"])).toEqual({});
   expect(parseGlossaryCliArgs(["--base", "abc1234"])).toEqual({ base: "abc1234" });
   expect(parseGlossaryCliArgs(["--", "--base=abc1234"])).toEqual({ base: "abc1234" });
+  expect(parseGlossaryCliArgs(["--base", "abc1234", "--"])).toEqual({ base: "abc1234" });
   expect(() => parseGlossaryCliArgs(["--base"])).toThrow(/缺少取值/u);
-  expect(() => parseGlossaryCliArgs(["--base", "a", "--base", "b"])).toThrow(/重复传入/u);
-  expect(() => parseGlossaryCliArgs(["--unknown"])).toThrow(/未识别参数/u);
+  expect(() => parseGlossaryCliArgs(["--base", "HEAD", "--base", "HEAD"])).toThrow(/重复传入/u);
+  expect(() => parseGlossaryCliArgs(["--base=a", "--base", "b"])).toThrow(/重复传入/u);
+  expect(() => parseGlossaryCliArgs(["--base", "a", "--base=b"])).toThrow(/重复传入/u);
+  expect(() => parseGlossaryCliArgs(["--unknown-flag"])).toThrow(/未识别参数/u);
+  expect(() => parseGlossaryCliArgs(["positional"])).toThrow(/未识别参数/u);
+});
+
+it("resolveExplicitGlossaryBase 静态拒绝空值、空白、全 0 SHA 与以 - 开头的值且绝不回退到 merge-base", async () => {
+  const emptyCases = [["--base", ""], ["--base="], ["--base", "   "], ["--base", "\t\n"]] as const;
+  for (const argv of emptyCases) {
+    const { base = "" } = parseGlossaryCliArgs(argv);
+    await expect(resolveExplicitGlossaryBase(".", base)).rejects.toThrow(
+      /不能为空.*拒绝回退到 merge-base/u,
+    );
+  }
+
+  const zeroCases = [
+    ["--base", ZERO_SHA_40],
+    [`--base=${ZERO_SHA_40}`],
+    ["--base", ZERO_SHA_64],
+    ["--base", `  ${ZERO_SHA_40}  `],
+  ] as const;
+  for (const argv of zeroCases) {
+    const { base = "" } = parseGlossaryCliArgs(argv);
+    await expect(resolveExplicitGlossaryBase(".", base)).rejects.toThrow(
+      /全 0 提交哈希.*拒绝回退到 merge-base/u,
+    );
+  }
+
+  const dashCases = [
+    ["--base", "-n"],
+    ["--base=--help"],
+    ["--base", "--"],
+    ["--base", " -q "],
+  ] as const;
+  for (const argv of dashCases) {
+    const { base = "" } = parseGlossaryCliArgs(argv);
+    await expect(resolveExplicitGlossaryBase(".", base)).rejects.toThrow(/不能以 "-" 开头/u);
+  }
 });
