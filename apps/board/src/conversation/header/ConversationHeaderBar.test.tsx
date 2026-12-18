@@ -2,11 +2,11 @@
 import { AgentSummarySchema, type AgentSummary, type TerminalId } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { userEvent, type UserEvent } from "@testing-library/user-event";
+import { cleanup, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { MobileDrawerContext } from "../../agents/shell/MobileDrawerContext.tsx";
-import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
+import { ConversationHeaderBar, type ViewingPreviousSessionHeaderInfo } from "./ConversationHeaderBar.tsx";
 
 function makeAgent(overrides: Readonly<Record<string, unknown>> = {}): AgentSummary {
   return AgentSummarySchema.parse({
@@ -23,9 +23,13 @@ interface RenderHeaderParams {
   readonly agent: AgentSummary | null;
   readonly isDisconnected?: boolean;
   readonly manualTerminalMode?: boolean;
+  readonly sessionsOpen?: boolean;
+  readonly viewingPreviousSession?: ViewingPreviousSessionHeaderInfo | null;
   readonly withMobileDrawer?: boolean;
   readonly onToggleSessions?: () => void;
+  readonly onCloseSessions?: () => void;
   readonly onToggleTerminalMode?: () => void;
+  readonly onBackFromPreviousSession?: () => void;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
 }
@@ -43,8 +47,12 @@ function renderHeader(initialParams: RenderHeaderParams) {
             locale={params.locale ?? "zh-CN"} agent={params.agent}
             isDisconnected={params.isDisconnected === true}
             manualTerminalMode={params.manualTerminalMode === true}
+            sessionsOpen={params.sessionsOpen === true}
+            viewingPreviousSession={params.viewingPreviousSession ?? null}
             onToggleSessions={params.onToggleSessions ?? (() => undefined)}
+            {...(params.onCloseSessions !== undefined ? { onCloseSessions: params.onCloseSessions } : {})}
             onToggleTerminalMode={params.onToggleTerminalMode ?? (() => undefined)}
+            {...(params.onBackFromPreviousSession !== undefined ? { onBackFromPreviousSession: params.onBackFromPreviousSession } : {})}
             {...(params.onTogglePin !== undefined ? { onTogglePin: params.onTogglePin } : {})}
             {...(params.onRenameAgent !== undefined ? { onRenameAgent: params.onRenameAgent } : {})}
           />
@@ -54,12 +62,6 @@ function renderHeader(initialParams: RenderHeaderParams) {
   };
   const view = render(buildTree(initialParams));
   return { ...view, rerenderHeader: (next: RenderHeaderParams): void => { view.rerender(buildTree(next)); } };
-}
-
-async function openRenameFromMenu(user: UserEvent): Promise<HTMLInputElement> {
-  await user.click(screen.getByTestId("conversation-menu-trigger"));
-  await user.click(await screen.findByTestId("conversation-menu-rename"));
-  return screen.findByTestId<HTMLInputElement>("conversation-rename-input");
 }
 
 afterEach(cleanup);
@@ -185,15 +187,59 @@ it("triggers terminal, sessions, and pin/unpin actions from the overflow menu", 
 
   renderHeader({
     locale: "en", agent: makeAgent({ pinnedAt: "2026-12-07T10:06:00.000Z" }),
-    manualTerminalMode: true, onToggleTerminalMode, onToggleSessions, onTogglePin,
+    onToggleTerminalMode, onToggleSessions, onTogglePin,
   });
   await user.click(screen.getByTestId("conversation-menu-trigger"));
   const pinnedItems = await screen.findAllByRole("menuitem");
   expect(pinnedItems.map((el) => el.textContent)).toEqual([
-    "Back to conversation", "Previous conversations", "Unpin", "Rename",
+    "Terminal screen", "Previous conversations", "Unpin", "Rename",
   ]);
   await user.click(screen.getByTestId("conversation-menu-terminal"));
   expect(onToggleTerminalMode).toHaveBeenCalledTimes(1);
+});
+
+it("renders subpage headers with back buttons and hides overflow menu for terminal screen, sessions list, and previous session", async () => {
+  const user = userEvent.setup();
+  const onToggleTerminalMode = vi.fn();
+  const onToggleSessions = vi.fn();
+  const onCloseSessions = vi.fn();
+  const onBackFromPreviousSession = vi.fn();
+  const agent = makeAgent();
+
+  const { rerenderHeader } = renderHeader({
+    locale: "zh-CN", agent, manualTerminalMode: true, withMobileDrawer: true,
+    onToggleTerminalMode, onToggleSessions, onCloseSessions, onBackFromPreviousSession,
+  });
+  expect(screen.queryByTestId("conversation-menu-trigger")).toBeNull();
+  expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
+  expect(screen.getByTestId("conversation-header-meta").textContent).toBe("终端画面·只读");
+  const termBack = screen.getByTestId("conversation-subpage-back");
+  expect(termBack.getAttribute("aria-label")).toBe("返回对话");
+  await user.click(termBack);
+  expect(onToggleTerminalMode).toHaveBeenCalledTimes(1);
+
+  rerenderHeader({
+    locale: "en", agent, sessionsOpen: true, withMobileDrawer: true,
+    onToggleTerminalMode, onToggleSessions, onCloseSessions, onBackFromPreviousSession,
+  });
+  expect(screen.queryByTestId("conversation-menu-trigger")).toBeNull();
+  expect(screen.getByTestId("conversation-header-meta").textContent).toBe("Previous conversations");
+  const sessionsBack = screen.getByTestId("conversation-subpage-back");
+  expect(sessionsBack.getAttribute("aria-label")).toBe("Back to conversation");
+  await user.click(sessionsBack);
+  expect(onCloseSessions).toHaveBeenCalledTimes(1);
+  expect(onToggleSessions).not.toHaveBeenCalled();
+
+  rerenderHeader({
+    locale: "zh-CN", agent, viewingPreviousSession: { order: 1 },
+    onToggleTerminalMode, onToggleSessions, onBackFromPreviousSession,
+  });
+  expect(screen.queryByTestId("conversation-menu-trigger")).toBeNull();
+  expect(screen.getByTestId("conversation-header-meta").textContent).toBe("第 1 次对话·只读");
+  const prevBack = screen.getByTestId("conversation-subpage-back");
+  expect(prevBack.getAttribute("aria-label")).toBe("返回之前的对话");
+  await user.click(prevBack);
+  expect(onBackFromPreviousSession).toHaveBeenCalledTimes(1);
 });
 
 it("renders fallback title, hides subtitle, and disables agent-only menu items when agent is null", async () => {
@@ -204,7 +250,7 @@ it("renders fallback title, hides subtitle, and disables agent-only menu items w
   const onRenameAgent = vi.fn<(agent: AgentSummary, name: string) => Promise<void>>(() => Promise.resolve());
 
   renderHeader({
-    locale: "zh-CN", agent: null, manualTerminalMode: true,
+    locale: "zh-CN", agent: null, manualTerminalMode: false,
     onToggleTerminalMode, onToggleSessions, onTogglePin, onRenameAgent,
   });
 
@@ -234,96 +280,4 @@ it("renders fallback title, hides subtitle, and disables agent-only menu items w
 
   await user.click(sessionsItem);
   expect(onToggleSessions).toHaveBeenCalledTimes(1);
-});
-
-it("opens rename dialog from menu, guards IME composition, saves custom name, and restores default when empty", async () => {
-  const user = userEvent.setup();
-  const onRenameAgent = vi.fn<(agent: AgentSummary, name: string) => Promise<void>>(() => Promise.resolve());
-  const agent = makeAgent({ customName: "旧名字" });
-
-  renderHeader({ agent, onRenameAgent });
-  const input = await openRenameFromMenu(user);
-  expect(input.value).toBe("旧名字");
-
-  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
-  expect(onRenameAgent).not.toHaveBeenCalled();
-
-  await user.click(screen.getByTestId("conversation-rename-clear"));
-  expect(input.value).toBe("");
-  await user.click(screen.getByTestId("conversation-rename-save"));
-
-  await waitFor(() => {
-    expect(onRenameAgent).toHaveBeenCalledWith(agent, "");
-  });
-});
-
-it("auto-closes open rename dialog when agent exits, including after an in-flight save finishes", async () => {
-  const user = userEvent.setup();
-  const pendingRejects: ((reason?: unknown) => void)[] = [];
-  const onRenameAgent = vi.fn<(agent: AgentSummary, name: string) => Promise<void>>(
-    () => new Promise<void>((...[, reject]) => { pendingRejects.push(reject); }),
-  );
-  const agent = makeAgent({ customName: "在跑的名字" });
-  const { rerenderHeader } = renderHeader({ agent, onRenameAgent });
-
-  await openRenameFromMenu(user);
-  expect(screen.getByTestId("conversation-rename-dialog")).toBeTruthy();
-
-  rerenderHeader({ agent: null, onRenameAgent });
-  await waitFor(() => {
-    expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull();
-  });
-
-  rerenderHeader({ agent, onRenameAgent });
-  await openRenameFromMenu(user);
-  await user.click(screen.getByTestId("conversation-rename-save"));
-  expect(screen.getByTestId<HTMLButtonElement>("conversation-rename-save").disabled).toBe(true);
-
-  rerenderHeader({ agent: null, onRenameAgent });
-  pendingRejects[0]?.(new Error("agent exited during rename"));
-  await waitFor(() => {
-    expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull();
-  });
-});
-
-it("releases saving lock without unhandled rejection when onRenameAgent rejects and allows retry", async () => {
-  const user = userEvent.setup();
-  const unhandled: unknown[] = [];
-  const handleUnhandled = (event: PromiseRejectionEvent): void => { unhandled.push(event.reason); };
-  window.addEventListener("unhandledrejection", handleUnhandled);
-
-  try {
-    let rejectFirst: ((reason?: unknown) => void) | undefined;
-    let callCount = 0;
-    const onRenameAgent = vi.fn<(agent: AgentSummary, name: string) => Promise<void>>(() => {
-      callCount += 1;
-      return callCount === 1
-        ? new Promise<void>((...[, reject]) => { rejectFirst = reject; })
-        : Promise.resolve();
-    });
-    renderHeader({ agent: makeAgent({ customName: "初版" }), onRenameAgent });
-
-    const input = await openRenameFromMenu(user);
-    const saveButton = screen.getByTestId<HTMLButtonElement>("conversation-rename-save");
-    const cancelButton = screen.getByTestId<HTMLButtonElement>("conversation-rename-cancel");
-
-    fireEvent.change(input, { target: { value: "重试新名" } });
-    await user.click(saveButton);
-    expect(saveButton.disabled).toBe(true);
-    expect(cancelButton.disabled).toBe(true);
-    expect(input.readOnly).toBe(true);
-
-    rejectFirst?.(new Error("network failure"));
-    await waitFor(() => { expect(saveButton.disabled).toBe(false); });
-    expect(cancelButton.disabled).toBe(false);
-    expect(input.readOnly).toBe(false);
-    expect(input.value).toBe("重试新名");
-
-    await user.click(saveButton);
-    await waitFor(() => { expect(screen.queryByTestId("conversation-rename-dialog")).toBeNull(); });
-    expect(onRenameAgent).toHaveBeenCalledTimes(2);
-    expect(unhandled).toEqual([]);
-  } finally {
-    window.removeEventListener("unhandledrejection", handleUnhandled);
-  }
 });

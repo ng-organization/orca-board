@@ -55,17 +55,6 @@
   font-weight: 600;
 }
 
-.readonly-pill {
-  flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  padding: var(--space-px) var(--space-sm);
-  border-radius: var(--radius-md);
-  font-family: var(--font-mono);
-  white-space: nowrap;
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-}
-
 @utility status-badge {
   display: inline-flex;
   align-items: center;

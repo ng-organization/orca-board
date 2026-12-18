@@ -10,7 +10,6 @@
 @import "./shared/shell/disclosure-chevron.css";
 @import "./terminals/tree/plain-terminals.css";
 @import "./shared/shell/detail-view.css";
-@import "./conversation/session/session.css";
 @import "./conversation/messages/messages.css";
 @import "./terminals/screen/terminal-screen.css";
 @import "./conversation/picker/composer-picker.css";

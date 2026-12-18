@@ -7,9 +7,11 @@
   "conversation/messages",
   "conversation/pin",
   "conversation/rename",
+  "conversation/session",
   "gh/ci",
   "gh/issues",
   "pairing/devices",
   "pairing/exchange",
+  "terminals/screen",
   "terminals/tree"
 ]

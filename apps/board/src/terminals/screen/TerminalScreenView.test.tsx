@@ -236,9 +236,10 @@ it("ignores ResizeObserver callbacks with unchanged outer box so remote resizes 
     });
 
     expect(resizeCalls).toHaveLength(0);
-    expect(view.container.querySelector(".terminal-dimensions")?.textContent).toBe(
-      t("en", "conversation.terminal_dimensions", { cols: 140, rows: 45 }),
-    );
+    expect(view.container.querySelector(".terminal-dimensions")).toBeNull();
+    const liveScreenEl = view.getByTestId("terminal-live-screen");
+    expect(liveScreenEl.style.width).toBe("140ch");
+    expect(liveScreenEl.querySelectorAll(".terminal-live-row")).toHaveLength(45);
 
     await act(async () => {
       box.offsetWidth = 1224;

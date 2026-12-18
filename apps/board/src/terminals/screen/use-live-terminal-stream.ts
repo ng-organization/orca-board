@@ -8,7 +8,7 @@ import {
 } from "./terminal-screen-stream.ts";
 import { createXtermDomRenderer, type XtermDomRenderer } from "./xterm-dom-renderer.ts";
 
-export interface ScreenDimensions {
+interface ScreenDimensions {
   readonly cols: number;
   readonly rows: number;
 }

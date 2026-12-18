@@ -98,6 +98,13 @@ async function ensureListShown(page: Page): Promise<void> {
   const closing = page.locator('[role="dialog"][data-closed], [role="dialog"][data-ending-style]');
   if ((await closing.count()) > 0) await waitDrawerClosed(page);
   if ((await visibleDialogCount(page)) === 0) {
+    const subpageBack = page.getByTestId("conversation-subpage-back");
+    for (let step = 0; step < 2 && (await subpageBack.isVisible()); step += 1) {
+      await subpageBack.click();
+    }
+    if ((await subpageBack.count()) > 0) {
+      await subpageBack.waitFor({ state: "hidden", timeout: 5_000 });
+    }
     const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
     if (await trigger.isVisible()) {
       await trigger.click();

@@ -105,6 +105,7 @@ export function ComposerLockBanner(props: {
         {props.lockInfo.showCurrentSessionShortcut ? (
           <button
             type="button"
+            data-testid="back-to-current-session-button"
             className={LOCK_SHORTCUT_BUTTON_CLASS}
             onClick={props.onBackToCurrentSession}
           >

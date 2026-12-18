@@ -7,13 +7,7 @@ import type {
   SendAgentMessageOutput,
 } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   classifyApiError,
   type BoardApiClientBundle,
@@ -51,12 +45,11 @@ export interface UseConversationResult {
   readonly sessionsLoading: boolean;
   readonly sessionsError: BoardApiErrorCode | null;
   readonly toggleSessions: () => void;
+  readonly openSessions: () => void;
+  readonly closeSessions: () => void;
   readonly selectSession: (sessionId: ConversationSessionId | null) => void;
   readonly loadOlder: (callbacks?: LoadOlderCallbacks) => void;
-  readonly recordSentMessage: (
-    output: SendAgentMessageOutput,
-    sentText: string,
-  ) => void;
+  readonly recordSentMessage: (output: SendAgentMessageOutput, sentText: string) => void;
 }
 
 const DEFAULT_PAGE_LIMIT = 50;
@@ -73,11 +66,7 @@ async function fetchPageSafe(
 ): Promise<FetchPageResult> {
   try {
     const page = await apiBundle.client.conversations.get(
-      {
-        agentId,
-        limit: DEFAULT_PAGE_LIMIT,
-        ...(sessionId !== null ? { sessionId } : {}),
-      },
+      { agentId, limit: DEFAULT_PAGE_LIMIT, ...(sessionId !== null ? { sessionId } : {}) },
       { signal },
     );
     return { ok: true, page };
@@ -96,11 +85,8 @@ function applyFetchPageResult(
 ): boolean {
   if (res.ok) {
     if (!signal.aborted) {
-      if (syncReason === "reconnect" || syncReason === "resync") {
-        store.applyResyncedPage(res.page);
-      } else {
-        store.applyInitialPage(res.page);
-      }
+      if (syncReason === "reconnect" || syncReason === "resync") store.applyResyncedPage(res.page);
+      else store.applyInitialPage(res.page);
     }
     return !signal.aborted;
   }
@@ -111,53 +97,116 @@ function applyFetchPageResult(
   return false;
 }
 
+type FetchSessionsResult =
+  | { readonly ok: true; readonly sessions: readonly ConversationSessionSummary[] }
+  | { readonly ok: false; readonly aborted: boolean; readonly code: BoardApiErrorCode | null };
+
+async function fetchSessionsSafe(
+  apiBundle: BoardApiClientBundle,
+  agentId: AgentId,
+  signal: AbortSignal,
+  handleApiError: (err: unknown) => BoardApiErrorCode | null,
+): Promise<FetchSessionsResult> {
+  try {
+    const res = await apiBundle.client.conversations.listSessions({ agentId }, { signal });
+    return { ok: true, sessions: res.sessions };
+  } catch (err: unknown) {
+    if (signal.aborted) return { ok: false, aborted: true, code: null };
+    return { ok: false, aborted: false, code: handleApiError(err) };
+  }
+}
+
+interface SessionsCacheState {
+  readonly agentId: AgentId | null;
+  readonly items: readonly ConversationSessionSummary[];
+  readonly loading: boolean;
+  readonly error: BoardApiErrorCode | null;
+}
+
+const INITIAL_SESSIONS_CACHE: SessionsCacheState = { agentId: null, items: [], loading: false, error: null };
+
+function useSessionsListLoader(
+  agentId: AgentId,
+  apiBundle: BoardApiClientBundle,
+  handleApiError: (err: unknown) => BoardApiErrorCode | null,
+) {
+  const [cache, setCache] = useState<SessionsCacheState>(INITIAL_SESSIONS_CACHE);
+  const cacheRef = useRef<{ agentId: AgentId | null; items: readonly ConversationSessionSummary[] }>({ agentId: null, items: [] });
+  const activeAgentRef = useRef<AgentId>(agentId);
+  const requestSeqRef = useRef<number>(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    activeAgentRef.current = agentId;
+    return () => { requestSeqRef.current += 1; abortRef.current?.abort(); abortRef.current = null; };
+  }, [agentId]);
+
+  const fetchSessions = useCallback((): void => {
+    const targetAgentId = agentId;
+    activeAgentRef.current = targetAgentId;
+    requestSeqRef.current += 1;
+    const seq = requestSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setCache((prev) => ({ agentId: targetAgentId, items: prev.agentId === targetAgentId ? prev.items : [], loading: true, error: null }));
+
+    fetchSessionsSafe(apiBundle, targetAgentId, controller.signal, handleApiError)
+      .then((res) => {
+        if (controller.signal.aborted || requestSeqRef.current !== seq || activeAgentRef.current !== targetAgentId) return;
+        if (res.ok) {
+          cacheRef.current = { agentId: targetAgentId, items: res.sessions };
+          setCache({ agentId: targetAgentId, items: res.sessions, loading: false, error: null });
+        } else if (!res.aborted) {
+          setCache((prev) => ({ agentId: targetAgentId, items: prev.agentId === targetAgentId ? prev.items : [], loading: false, error: res.code }));
+        }
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted && requestSeqRef.current === seq && activeAgentRef.current === targetAgentId) {
+          const code = handleApiError(err);
+          setCache((prev) => ({ agentId: targetAgentId, items: prev.agentId === targetAgentId ? prev.items : [], loading: false, error: code }));
+        }
+      });
+  }, [agentId, apiBundle, handleApiError]);
+
+  const hasCachedSession = useCallback(
+    (sessionId: ConversationSessionId): boolean =>
+      cacheRef.current.agentId === agentId && cacheRef.current.items.some((s) => s.sessionId === sessionId),
+    [agentId],
+  );
+  const match = cache.agentId === agentId;
+  return {
+    sessions: match ? cache.items : [], sessionsLoading: match && cache.loading,
+    sessionsError: match ? cache.error : null, fetchSessions, hasCachedSession,
+  };
+}
+
 function useSessionsDrawer(
   agentId: AgentId,
   apiBundle: BoardApiClientBundle,
   handleApiError: (err: unknown) => BoardApiErrorCode | null,
 ) {
-  const [viewingSessionId, setViewingSessionId] =
-    useState<ConversationSessionId | null>(null);
+  const [viewingSessionId, setViewingSessionId] = useState<ConversationSessionId | null>(null);
   const [sessionsOpen, setSessionsOpen] = useState<boolean>(false);
-  const [sessions, setSessions] = useState<readonly ConversationSessionSummary[]>([]);
-  const [sessionsError, setSessionsError] = useState<BoardApiErrorCode | null>(null);
+  const { sessions, sessionsLoading, sessionsError, fetchSessions, hasCachedSession } = useSessionsListLoader(
+    agentId, apiBundle, handleApiError,
+  );
 
-  const listMutation = useMutation({
-    mutationFn: () => apiBundle.client.conversations.listSessions({ agentId }),
-    onSuccess: (res) => {
-      setSessions(res.sessions);
-      setSessionsError(null);
-    },
-    onError: (err: unknown) => {
-      const code = handleApiError(err);
-      if (code !== null) setSessionsError(code);
-    },
-  });
-
+  const openSessions = useCallback((): void => { setSessionsOpen(true); fetchSessions(); }, [fetchSessions]);
+  const closeSessions = useCallback((): void => { setSessionsOpen(false); }, []);
   const toggleSessions = useCallback((): void => {
-    setSessionsOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setSessionsError(null);
-        listMutation.mutate();
-      }
-      return next;
-    });
-  }, [listMutation]);
-
+    if (sessionsOpen) setSessionsOpen(false);
+    else { setSessionsOpen(true); fetchSessions(); }
+  }, [fetchSessions, sessionsOpen]);
   const selectSession = useCallback((sessionId: ConversationSessionId | null): void => {
     setViewingSessionId(sessionId);
     setSessionsOpen(false);
-  }, []);
+    if (sessionId !== null && !hasCachedSession(sessionId)) fetchSessions();
+  }, [fetchSessions, hasCachedSession]);
 
   return {
-    viewingSessionId,
-    sessionsOpen,
-    sessions,
-    sessionsLoading: listMutation.isPending,
-    sessionsError,
-    toggleSessions,
-    selectSession,
+    viewingSessionId, sessionsOpen, sessions, sessionsLoading, sessionsError,
+    toggleSessions, openSessions, closeSessions, selectSession,
   };
 }
 
@@ -167,54 +216,30 @@ function useConversationLifecycle(params: {
   readonly apiBundle: BoardApiClientBundle;
   readonly adapter: ConversationStreamAdapter;
   readonly store: ConversationStore;
-  readonly authRef: React.RefObject<{
-    readonly onUnauthorized: () => void;
-    readonly onVersionMismatch: () => void;
-  }>;
+  readonly authRef: React.RefObject<{ readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void }>;
 }): void {
   const { agentId, viewingSessionId, apiBundle, adapter, store, authRef } = params;
   useEffect(() => {
     store.reset();
     const controller = new AbortController();
     if (viewingSessionId !== null) {
-      const loadPrevious = async (): Promise<void> => {
-        const res = await fetchPageSafe(apiBundle, agentId, viewingSessionId, controller.signal);
-        applyFetchPageResult(res, controller.signal, store, authRef.current, "initial");
-      };
-      loadPrevious().catch((err: unknown) => {
-        if (!controller.signal.aborted) store.setError(classifyApiError(err));
-      });
-      return () => {
-        controller.abort();
-      };
+      fetchPageSafe(apiBundle, agentId, viewingSessionId, controller.signal)
+        .then((res) => { applyFetchPageResult(res, controller.signal, store, authRef.current, "initial"); })
+        .catch((err: unknown) => { if (!controller.signal.aborted) store.setError(classifyApiError(err)); });
+      return () => { controller.abort(); };
     }
     const streamHandle = startConversationEventStream({
-      agentId,
-      adapter,
-      store,
+      agentId, adapter, store,
       onReloadRequired: async (reason) => {
-        const page = await apiBundle.client.conversations.get(
-          { agentId, limit: DEFAULT_PAGE_LIMIT },
-          { signal: controller.signal },
-        );
+        const page = await apiBundle.client.conversations.get({ agentId, limit: DEFAULT_PAGE_LIMIT }, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        if (reason === "reconnect" || reason === "resync") {
-          store.applyResyncedPage(page);
-        } else {
-          store.applyInitialPage(page);
-        }
+        if (reason === "reconnect" || reason === "resync") store.applyResyncedPage(page);
+        else store.applyInitialPage(page);
       },
-      onUnauthorized: () => {
-        authRef.current.onUnauthorized();
-      },
-      onVersionMismatch: () => {
-        authRef.current.onVersionMismatch();
-      },
+      onUnauthorized: () => { authRef.current.onUnauthorized(); },
+      onVersionMismatch: () => { authRef.current.onVersionMismatch(); },
     });
-    return () => {
-      controller.abort();
-      streamHandle.stop();
-    };
+    return () => { controller.abort(); streamHandle.stop(); };
   }, [agentId, viewingSessionId, apiBundle, adapter, store, authRef]);
 }
 
@@ -233,9 +258,7 @@ function useLoadOlderAction(params: {
       readonly callbacks: LoadOlderCallbacks | undefined;
     }) =>
       apiBundle.client.conversations.get({
-        agentId,
-        limit: DEFAULT_PAGE_LIMIT,
-        beforeCursor: req.cursor,
+        agentId, limit: DEFAULT_PAGE_LIMIT, beforeCursor: req.cursor,
         ...(req.sessionId !== null ? { sessionId: req.sessionId } : {}),
       }),
     onSuccess: (page, req) => {
@@ -251,38 +274,23 @@ function useLoadOlderAction(params: {
     },
   });
 
-  return useCallback(
-    (callbacks?: LoadOlderCallbacks): void => {
-      const cur = store.getSnapshot();
-      if (cur.loadingOlder || !cur.hasMoreOlder || cur.olderCursor === null) {
-        callbacks?.onSettled?.(false);
-        return;
-      }
-      store.setLoadingOlder(true);
-      olderMutation.mutate({
-        cursor: cur.olderCursor,
-        sessionId: viewingSessionId,
-        callbacks,
-      });
-    },
-    [olderMutation, store, viewingSessionId],
-  );
+  return useCallback((callbacks?: LoadOlderCallbacks): void => {
+    const cur = store.getSnapshot();
+    if (cur.loadingOlder || !cur.hasMoreOlder || cur.olderCursor === null) {
+      callbacks?.onSettled?.(false);
+      return;
+    }
+    store.setLoadingOlder(true);
+    olderMutation.mutate({ cursor: cur.olderCursor, sessionId: viewingSessionId, callbacks });
+  }, [olderMutation, store, viewingSessionId]);
 }
 
-export function useConversation(
-  params: UseConversationParams,
-): UseConversationResult {
+export function useConversation(params: UseConversationParams): UseConversationResult {
   const { agentId, apiBundle, conversationStreamAdapter } = params;
   const [store] = useState<ConversationStore>(() => createConversationStore());
-  const authRef = useRef({
-    onUnauthorized: params.onUnauthorized,
-    onVersionMismatch: params.onVersionMismatch,
-  });
+  const authRef = useRef({ onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch });
   useEffect(() => {
-    authRef.current = {
-      onUnauthorized: params.onUnauthorized,
-      onVersionMismatch: params.onVersionMismatch,
-    };
+    authRef.current = { onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch };
   });
 
   const handleApiError = useCallback((err: unknown): BoardApiErrorCode | null => {
@@ -297,10 +305,7 @@ export function useConversation(
     agentId, viewingSessionId: sessionState.viewingSessionId, apiBundle,
     adapter: conversationStreamAdapter, store, authRef,
   });
-  const snapshot = useSyncExternalStore(
-    (listener) => store.subscribe(listener),
-    () => store.getSnapshot(),
-  );
+  const snapshot = useSyncExternalStore((listener) => store.subscribe(listener), () => store.getSnapshot());
   const loadOlder = useLoadOlderAction({
     agentId, apiBundle, store, viewingSessionId: sessionState.viewingSessionId, handleApiError,
   });

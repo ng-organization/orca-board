@@ -206,6 +206,8 @@ it("#642 验收（菜单四项联动与双语切换）：钉住变取消钉住�
     await zhPage.locator('[role="menu"] [role="menuitem"]').filter({ hasText: /^之前的对话$/u }).first().click();
     await waitForMenuClosed(zhPage);
     await zhPage.getByTestId("sessions-drawer").waitFor({ state: "visible", timeout: 5_000 });
+    await zhPage.getByTestId("conversation-subpage-back").click();
+    await zhPage.getByTestId("sessions-drawer").waitFor({ state: "hidden", timeout: 5_000 });
 
     await openMenuAndReadItems(zhPage);
     await zhPage.locator('[role="menu"] [role="menuitem"]').filter({ hasText: /^终端画面$/u }).first().click();

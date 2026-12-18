@@ -9,7 +9,6 @@ export interface ConversationMenuProps {
   readonly ref?: Ref<HTMLButtonElement>;
   readonly locale: Locale;
   readonly agent: AgentSummary | null;
-  readonly manualTerminalMode: boolean;
   readonly onToggleTerminalMode: () => void;
   readonly onToggleSessions: () => void;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
@@ -89,7 +88,6 @@ function ConversationMenuRow(props: {
 function ConversationMenuItems(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary | null;
-  readonly manualTerminalMode: boolean;
   readonly canRename: boolean;
   readonly onToggleTerminalMode: () => void;
   readonly onToggleSessions: () => void;
@@ -98,17 +96,13 @@ function ConversationMenuItems(props: {
 }): ReactElement {
   const { locale, agent, onTogglePin } = props;
   const isPinned = agent?.pinnedAt !== undefined;
-  const terminalLabel =
-    agent !== null && props.manualTerminalMode
-      ? t(locale, "conversation.back_to_chat")
-      : t(locale, "conversation.menu_terminal_screen");
   const pinLabel = isPinned ? t(locale, "board.unpin_item_title") : t(locale, "board.pin_item_title");
 
   return (
     <>
       <ConversationMenuRow
         testId="conversation-menu-terminal"
-        label={terminalLabel}
+        label={t(locale, "conversation.menu_terminal_screen")}
         icon={<TerminalMenuIcon />}
         disabled={agent === null}
         onSelect={props.onToggleTerminalMode}
@@ -142,7 +136,7 @@ function ConversationMenuItems(props: {
 
 export function ConversationMenu(props: ConversationMenuProps): ReactElement {
   const {
-    ref, locale, agent, manualTerminalMode, canRename,
+    ref, locale, agent, canRename,
     onToggleTerminalMode, onToggleSessions, onTogglePin, onOpenRename,
   } = props;
   const openingRenameRef = useRef<boolean>(false);
@@ -181,7 +175,6 @@ export function ConversationMenu(props: ConversationMenuProps): ReactElement {
             <ConversationMenuItems
               locale={locale}
               agent={agent}
-              manualTerminalMode={manualTerminalMode}
               canRename={canRename}
               onToggleTerminalMode={onToggleTerminalMode}
               onToggleSessions={onToggleSessions}

@@ -23,14 +23,14 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.rename_empty_hint": "Leave empty to restore default name",
   "conversation.rename_cancel": "Cancel",
   "conversation.rename_save": "Save",
-  "conversation.sessions_title": "Sessions for this AI",
-  "conversation.sessions_loading": "Loading sessions…",
-  "conversation.sessions_empty": "No recorded sessions",
-  "conversation.session_item_label": "Session #{order}",
+  "conversation.sessions_loading": "Loading previous conversations…",
+  "conversation.sessions_empty": "No previous conversations",
+  "conversation.session_item_label": "Conversation #{order}",
   "conversation.session_current_badge": "Current",
-  "conversation.viewing_previous_banner":
-    "Viewing a previous session (read-only)",
-  "conversation.back_to_current_session": "Back to current session",
+  "conversation.back_to_previous_sessions": "Back to previous conversations",
+  "conversation.previous_session_history_banner": "{time} · History",
+  "conversation.viewing_previous_banner": "History · Read-only",
+  "conversation.back_to_current_session": "Back to current conversation",
   "conversation.fallback_unreadable":
     "Conversation format could not be parsed; showing read-only terminal screen.",
   "conversation.fallback_unsupported":
@@ -104,8 +104,8 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.live_processing": "Processing",
   "conversation.live_duration_seconds": { other: "{count}s" },
   "conversation.divider_compacted": "Earlier conversation compacted",
-  "conversation.divider_session_switched": "Switched to a new session",
-  "conversation.view_previous_session": "View previous session",
+  "conversation.divider_session_switched": "Switched to a new conversation",
+  "conversation.view_previous_session": "View previous conversation",
   "conversation.unreadable_notice": {
     one: "{count} unreadable segment; view in terminal",
     other: "{count} unreadable segments; view in terminal",
@@ -151,7 +151,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.lock_unreachable":
     "The machine running this AI is unreachable right now.",
   "conversation.lock_previous_session":
-    "Viewing a previous session. Switch back to the current session to send messages.",
+    "Viewing a previous conversation (read-only). Switch back to the current conversation to send messages.",
   "conversation.stop_button": "Stop",
   "conversation.stop_confirm_title": "Stop {name}?",
   "conversation.stop_confirm_body":
@@ -164,8 +164,6 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.stop_outcome_timed_out":
     "Stop key sent; timed out waiting for AI to settle.",
   "conversation.error_marker": "▲",
-  "conversation.terminal_readonly_badge": "Read-only screen",
-  "conversation.terminal_dimensions": "{cols} × {rows}",
   "conversation.terminal_loading": "Loading terminal screen…",
   "conversation.terminal_reconnecting": "Disconnected, reconnecting…",
   "conversation.terminal_exited": "This terminal has exited",
