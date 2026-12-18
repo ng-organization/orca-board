@@ -11,6 +11,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.loading_older": "Loading earlier messages…",
   "conversation.jump_to_latest": "New messages",
   "conversation.quote_selection": "Quote",
+  "conversation.quote_selected_text": "Quote selected text",
   "conversation.quote_selection_aria": "Quote selection",
   "conversation.quote_code_block_aria": "Quote code block",
   "conversation.copy_code": "Copy",
