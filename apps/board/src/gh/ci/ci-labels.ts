@@ -43,6 +43,7 @@ function isStuckQueuedCiRun(
   referenceNowMs: number,
 ): boolean {
   if (run.jobsError !== null) return false;
+  if (!Number.isFinite(referenceNowMs)) return false;
   const startedMs = Date.parse(run.startedAt);
   if (!Number.isFinite(startedMs)) return false;
   if (referenceNowMs - startedMs <= CI_STUCK_QUEUED_THRESHOLD_MS) return false;
