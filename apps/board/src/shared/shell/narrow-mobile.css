@@ -12,11 +12,6 @@
     font-size: var(--font-size-xl);
   }
 
-  .ask-submit-footer {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
   .board-shell {
     min-height: 0;
     height: 100dvh;

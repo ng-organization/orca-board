@@ -15,8 +15,8 @@ import {
 } from "./board-conversation-questions-test-fixture.ts";
 import { registerSeg5Question } from "./board-seg5-test-fixture.ts";
 
-// #430 验收标准 4（只显示自己的）、5（网页答不了的），按 #645 U8 同步：
-// 批准题改在底部批准区（data-testid="approval-dock-<id>"）展示，提问与登录题仍在对话流问题区（conversation-questions）。
+// #430 验收标准 4（只显示自己的）、5（网页答不了的），按 #645 U8 / #646 U9 同步：
+// 批准题与选择题均在各自对话底部区域（approval-dock-<id> / ask-user-dock-<id>）展示，登录题仍在对话流问题区（conversation-questions）。
 
 const ANSWER_CONTROLS =
   '[data-testid^="question-allow"], [data-testid^="question-deny"], [data-testid^="ask-option-"], [data-testid^="question-submit-ask-"]';
@@ -33,7 +33,13 @@ async function approvalDockIds(view: Locator): Promise<readonly string[]> {
   return ids.map((id) => (id ?? "").slice("approval-dock-".length)).sort();
 }
 
-it("#430 验收标准 4（只显示自己的，按 #645 U8 同步）：甲的对话只有甲的底部批准区、乙的对话只有乙的提问卡片；没有题的 AI 对话里两者都不出现", async () => {
+async function askUserDockIds(view: Locator): Promise<readonly string[]> {
+  const docks = await view.locator('[data-testid^="ask-user-dock-"]').all();
+  const ids = await Promise.all(docks.map((dock) => dock.getAttribute("data-testid")));
+  return ids.map((id) => (id ?? "").slice("ask-user-dock-".length)).sort();
+}
+
+it("#430 验收标准 4（只显示自己的，按 #645 U8 / #646 U9 同步）：甲的对话只有甲的底部批准区、乙的对话只有乙的底部答题区；没有题的 AI 对话里两者都不出现", async () => {
   let alphaId = "";
   let betaId = "";
   await withQuestionsBoard("zh-CN", async (server) => {
@@ -51,16 +57,19 @@ it("#430 验收标准 4（只显示自己的，按 #645 U8 同步）：甲的对
     const alphaView = await openConversation(page, ALPHA);
     await alphaView.getByTestId(`approval-dock-${alphaId}`).waitFor({ state: "visible" });
     expect(await approvalDockIds(alphaView), "甲的对话里只有甲的底部批准区").toEqual([alphaId]);
-    expect(await questionCardIds(alphaView), "甲的对话流里没有批准卡片或乙的卡片").toEqual([]);
+    expect(await askUserDockIds(alphaView), "甲的对话里没有乙的底部答题区").toEqual([]);
+    expect(await questionCardIds(alphaView), "甲的对话流里没有旧问题卡片").toEqual([]);
 
     const betaView = await openConversation(page, BETA);
-    await betaView.getByTestId("conversation-questions").getByTestId(`question-card-${betaId}`).waitFor({ state: "visible" });
-    expect(await questionCardIds(betaView), "乙的对话里只有乙的提问卡").toEqual([betaId]);
+    await betaView.getByTestId(`ask-user-dock-${betaId}`).waitFor({ state: "visible" });
+    expect(await askUserDockIds(betaView), "乙的对话里只有乙的底部答题区").toEqual([betaId]);
     expect(await approvalDockIds(betaView), "乙的对话里没有甲的底部批准区").toEqual([]);
+    expect(await questionCardIds(betaView), "乙的对话流里没有旧问题卡片").toEqual([]);
 
     const quietView = await openConversation(page, QUIET);
     expect(await quietView.getByTestId("conversation-questions").count(), "没有题的 AI，对话里没有问题区").toBe(0);
     expect(await approvalDockIds(quietView), "没有题的 AI，对话里没有底部批准区").toEqual([]);
+    expect(await askUserDockIds(quietView), "没有题的 AI，对话里没有底部答题区").toEqual([]);
     expect(await questionCardIds(quietView), "没有题的 AI，对话里没有题").toEqual([]);
   });
 });

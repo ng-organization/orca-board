@@ -1,4 +1,4 @@
-/* Pending questions (ask_user / login) inline in conversation */
+/* Pending login notices inline in conversation */
 .question-card {
   display: flex;
   flex-direction: column;
@@ -7,10 +7,6 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-surface);
-}
-
-.question-card--readonly {
-  background: var(--color-bg-subtle);
 }
 
 .question-card-header {
@@ -86,12 +82,6 @@
   color: var(--color-text-muted);
 }
 
-.question-kind-label--approval,
-.question-kind-label--ask_user {
-  color: var(--color-status-waiting-fg);
-  font-weight: 600;
-}
-
 .question-kind-label--login {
   color: var(--color-danger-fg);
   font-weight: 600;
@@ -103,15 +93,6 @@
 
 .question-mode-label--worker {
   color: var(--color-status-working-fg);
-}
-
-.question-observed-banner {
-  padding: var(--space-md) var(--space-lg);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  border: 1px solid var(--color-border-subtle);
-  font-size: var(--font-size-body);
 }
 
 .question-login-notice {
@@ -132,182 +113,6 @@
   margin-top: var(--space-sm);
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
-}
-
-.question-body,
-.question-code-section,
-.ask-items-stack,
-.ask-item-block,
-.ask-options-list,
-.ask-freetext-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-  min-width: 0;
-}
-
-.question-section-label {
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-
-.question-terminal-pre {
-  margin: 0;
-  padding: var(--space-md) var(--space-lg);
-  border-radius: var(--radius-md);
-  background: var(--color-terminal-bg);
-  color: var(--color-terminal-fg);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-body);
-  white-space: pre;
-  overflow-x: auto;
-  max-height: 260px;
-}
-
-.question-textarea {
-  flex: 1;
-  min-width: 0;
-  width: 100%;
-  padding: var(--space-md) var(--space-lg);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-strong);
-  background: var(--color-bg-page);
-  color: var(--color-text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--font-size-md);
-  line-height: var(--line-height-body);
-}
-
-.ask-item-block {
-  padding: var(--space-md) var(--space-lg);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-}
-
-.ask-item-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  flex-wrap: wrap;
-}
-
-.ask-item-index,
-.ask-item-tag,
-.ask-item-mode {
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  padding: var(--space-px) var(--space-sm);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-raised);
-  color: var(--color-text-secondary);
-}
-
-.ask-item-question {
-  margin: var(--space-xs) 0 0;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  overflow-wrap: anywhere;
-}
-
-.ask-option-button,
-.ask-option-readonly {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-xs);
-  width: 100%;
-  padding: var(--space-md) var(--space-lg);
-  border-radius: var(--radius-md);
-  border: 0;
-  background: var(--color-bg-raised);
-  color: var(--color-text-primary);
-  text-align: left;
-  font-family: var(--font-sans);
-  font-size: var(--font-size-body);
-}
-
-.ask-option-button {
-  cursor: pointer;
-}
-
-.ask-option-button--recommended,
-.ask-option-readonly--recommended {
-  background: var(--color-accent-bg);
-  border: 1px solid var(--color-accent-border);
-}
-
-.ask-option-button:hover:not(:disabled):not(.ask-option-button--selected):not(.ask-option-button--recommended) {
-  background: var(--color-bg-raised-hover);
-}
-
-.ask-option-button--recommended:hover:not(:disabled):not(.ask-option-button--selected) {
-  background: var(--color-accent-bg-hover);
-  border-color: var(--color-accent);
-}
-
-.ask-option-button--recommended:hover:not(:disabled):not(.ask-option-button--selected) .ask-recommended-badge,
-.ask-option-button--recommended.ask-option-button--selected .ask-recommended-badge {
-  background: var(--color-accent-bg);
-}
-
-.ask-option-button--selected {
-  background: var(--color-bg-selected);
-  box-shadow: inset 0 0 0 1px var(--color-accent);
-}
-
-.ask-option-button--recommended.ask-option-button--selected {
-  border-color: var(--color-accent);
-}
-
-.ask-option-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  width: 100%;
-  gap: var(--space-md);
-  flex-wrap: nowrap;
-}
-
-.ask-option-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.ask-recommended-badge {
-  margin-left: auto;
-  flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  padding: var(--space-px) var(--space-sm);
-  border-radius: var(--radius-full);
-  border: 1px solid var(--color-accent-border);
-  background: var(--color-accent-bg-hover);
-  color: var(--color-accent);
-}
-
-.ask-option-desc {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.ask-submit-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-md);
-  flex-wrap: wrap;
-}
-
-.ask-incomplete-hint {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
 }
 
 .conversation-questions {

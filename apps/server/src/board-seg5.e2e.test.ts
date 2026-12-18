@@ -133,17 +133,23 @@ async function verifyMobileAskUserAndReadOnlyInConversations(
   page: Page, server: RunningServer, hookToken: string, askId: string,
 ): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
+  const askDock = page.getByTestId(`ask-user-dock-${askId}`);
+  await askDock.waitFor({ state: "visible" });
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
   const askWait = waitSeg5QuestionOnce(server, hookToken, askId);
+  const nextBtn = page.getByTestId(`question-next-ask-${askId}`);
+  expect(await nextBtn.isDisabled()).toBe(true);
+  await page.getByTestId(`ask-option-${askId}-0-0`).click();
+  expect(await nextBtn.isDisabled()).toBe(false);
+  await nextBtn.click();
   const submitBtn = page.getByTestId(`question-submit-ask-${askId}`);
   expect(await submitBtn.isDisabled()).toBe(true);
-  await page.getByTestId(`ask-option-${askId}-0-0`).click();
   await page.getByTestId(`ask-option-${askId}-1-1`).click();
   await page.getByTestId(`ask-freetext-${askId}-1`).fill("PRIVATE_DRAFT_TOKEN_90");
   expect(await submitBtn.isDisabled()).toBe(false);
   await submitBtn.click();
   expect((await askWait).status).toBe("answered");
-  await page.getByTestId(`question-card-${askId}`).waitFor({ state: "detached" });
+  await askDock.waitFor({ state: "detached" });
 
   await pickSeg5AgentInMobileDrawer(page, "m1:t2");
   const obsDock = page.getByTestId("approval-dock-q:obs_m1_t2");

@@ -3,8 +3,9 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { formatAgentDisplayName, formatBoardApiError, formatFallbackReasonLabel } from "../../agents/state/labels.ts";
 import { ApprovalDockPanel } from "../../questions/ApprovalDockPanel.tsx";
+import { AskUserDockPanel } from "../../questions/AskUserDockPanel.tsx";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
-import { selectEarliestPendingApproval, type ApprovalDecisionRecord } from "../../questions/question-store.ts";
+import { selectEarliestPendingDockQuestion, type ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { QuestionsController } from "../../questions/use-questions.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
@@ -199,14 +200,28 @@ function ConversationComposerDock(props: {
   const { viewProps, conv, quotes } = props;
   const viewingPrevious = conv.viewingSessionId !== null;
   const { snapshot, submitAnswer, clearPostDenyPrompt } = viewProps.questionsController;
-  const activeApproval = !viewingPrevious && !props.isTerminalScreen ? selectEarliestPendingApproval(snapshot.questions, viewProps.agentId) : null;
+  const activeQuestion = !viewingPrevious && !props.isTerminalScreen
+    ? selectEarliestPendingDockQuestion(snapshot.questions, viewProps.agentId)
+    : null;
 
-  if (activeApproval !== null && activeApproval.approval !== undefined) {
+  if (activeQuestion?.kind === "approval" && activeQuestion.approval !== undefined) {
     return (
       <ApprovalDockPanel
-        locale={viewProps.locale} question={activeApproval} detail={activeApproval.approval}
-        isSubmitting={snapshot.submittingIds.has(activeApproval.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
+        key={activeQuestion.id}
+        locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.approval}
+        isSubmitting={snapshot.submittingIds.has(activeQuestion.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
         onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer, { sessionId: conv.snapshot.sessionId, afterBlockId: conv.snapshot.blocks.at(-1)?.id ?? null }); }}
+        onOpenTerminal={props.onOpenTerminal}
+      />
+    );
+  }
+  if (activeQuestion?.kind === "ask_user" && activeQuestion.askUser !== undefined) {
+    return (
+      <AskUserDockPanel
+        key={activeQuestion.id}
+        locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.askUser}
+        isSubmitting={snapshot.submittingIds.has(activeQuestion.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
+        onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer); }}
         onOpenTerminal={props.onOpenTerminal}
       />
     );

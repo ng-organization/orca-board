@@ -1,0 +1,304 @@
+import type { AskUserOption, AskUserQuestionDetail, AskUserQuestionItem, PendingQuestion, QuestionId, SubmitQuestionAnswerPayload } from "@orca-board/contract";
+import { t, type Locale } from "@orca-board/i18n";
+import { useRef, useState, type ReactElement } from "react";
+import type { ComposerQuote } from "../conversation/composer/composer-quote-format.ts";
+import { mergeClassNames } from "../shared/shell/class-names.ts";
+import { DockFallbackScreenPre, DockManualTerminalNotice, DockPanelShell } from "./ApprovalDockPanel.tsx";
+import {
+  EMPTY_ASK_DRAFT, buildAskUserSubmitPayload, countUnansweredAskItems,
+  isAskDraftAnswered, toggleAskOptionInDraft, updateAskFreeTextInDraft, type AskItemDraft,
+} from "./ask-user-draft.ts";
+
+export interface AskUserDockPanelProps {
+  readonly locale: Locale;
+  readonly question: PendingQuestion;
+  readonly detail: AskUserQuestionDetail;
+  readonly isSubmitting: boolean;
+  readonly quotes: readonly ComposerQuote[];
+  readonly onRemoveQuote: (index: number) => void;
+  readonly onSubmitAnswer: (questionId: QuestionId, answer: SubmitQuestionAnswerPayload) => void;
+  readonly onOpenTerminal: () => void;
+}
+
+function ensureOptionRowVisible(container: HTMLElement | null, target: HTMLElement): void {
+  if (container === null || container.scrollHeight <= container.clientHeight) return;
+  const containerRect = container.getBoundingClientRect();
+  const rowRect = (target.closest("label") ?? target).getBoundingClientRect();
+  if (rowRect.top < containerRect.top) {
+    container.scrollTop -= containerRect.top - rowRect.top;
+  } else if (rowRect.bottom > containerRect.bottom) {
+    container.scrollTop += rowRect.bottom - containerRect.bottom;
+  }
+}
+
+function OptionControlIndicator(props: { readonly multiSelect: boolean; readonly checked: boolean }): ReactElement {
+  if (!props.multiSelect) {
+    return (
+      <span
+        aria-hidden="true"
+        className={mergeClassNames(
+          "mt-1 inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-solid",
+          props.checked ? "border-text-primary" : "border-border-strong",
+        )}
+      >
+        {props.checked ? <span className="size-2 rounded-full bg-text-primary" /> : null}
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className={mergeClassNames(
+        "mt-1 inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-solid",
+        props.checked ? "border-text-primary bg-text-primary text-text-on-accent" : "border-border-strong bg-transparent text-transparent",
+      )}
+    >
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points="20 6 9 17 4 12" />
+      </svg>
+    </span>
+  );
+}
+
+function AskOptionBody(props: { readonly locale: Locale; readonly option: AskUserOption }): ReactElement {
+  const { locale, option } = props;
+  return (
+    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span className="min-w-0 wrap-anywhere">{t(locale, "questions.raw_text", { text: option.label })}</span>
+        {option.recommended === true ? (
+          <span className="inline-flex shrink-0 items-center rounded-full bg-bg-raised px-2 py-0.5 text-caption leading-tight font-medium text-text-primary">
+            {t(locale, "questions.ask_recommended_badge")}
+          </span>
+        ) : null}
+      </span>
+      {option.description !== undefined && option.description.length > 0 ? (
+        <span className="text-caption leading-tight wrap-anywhere text-text-muted">
+          {t(locale, "questions.raw_text", { text: option.description })}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function AskTopBar(props: {
+  readonly locale: Locale;
+  readonly stepIndex: number;
+  readonly totalSteps: number;
+  readonly multiSelect: boolean;
+}): ReactElement {
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-2">
+      <span className="inline-flex min-w-0 items-center gap-2 text-caption leading-tight font-semibold text-text-muted">
+        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-status-waiting-fg" />
+        <span>{t(props.locale, "questions.ask_progress", { current: props.stepIndex + 1, total: props.totalSteps })}</span>
+      </span>
+      {props.multiSelect ? (
+        <span className="shrink-0 text-caption leading-tight text-text-muted">{t(props.locale, "questions.ask_multi_hint")}</span>
+      ) : null}
+    </div>
+  );
+}
+
+function AskRegularOptionRow(props: {
+  readonly locale: Locale;
+  readonly questionId: QuestionId;
+  readonly stepIndex: number;
+  readonly optIndex: number;
+  readonly option: AskUserOption;
+  readonly multiSelect: boolean;
+  readonly selected: boolean;
+  readonly disabled: boolean;
+  readonly onToggle: () => void;
+}): ReactElement {
+  const { locale, questionId, stepIndex, optIndex, option, multiSelect, selected, disabled } = props;
+  return (
+    <label
+      data-testid={`ask-option-${questionId}-${String(stepIndex)}-${String(optIndex)}`}
+      data-selected={selected ? "true" : "false"}
+      className={mergeClassNames(
+        "flex w-full min-w-0 items-start gap-2 rounded-xl border-0 px-3 py-1.5 text-agent leading-body",
+        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+        selected ? "bg-bg-selected text-text-primary" : "bg-transparent text-text-secondary hover:bg-bg-subtle",
+      )}
+    >
+      <input
+        type={multiSelect ? "checkbox" : "radio"} name={`ask-option-group-${questionId}-${String(stepIndex)}`}
+        className="sr-only" checked={selected} disabled={disabled} onChange={props.onToggle}
+      />
+      <OptionControlIndicator multiSelect={multiSelect} checked={selected} />
+      <AskOptionBody locale={locale} option={option} />
+    </label>
+  );
+}
+
+function AskOtherOptionRow(props: {
+  readonly locale: Locale;
+  readonly freeTextId: string;
+  readonly multiSelect: boolean;
+  readonly value: string;
+  readonly disabled: boolean;
+  readonly onFocusInput: (target: HTMLInputElement) => void;
+  readonly onChange: (nextText: string) => void;
+}): ReactElement {
+  const { locale, freeTextId, multiSelect, value, disabled } = props;
+  const hasFreeText = value.trim().length > 0;
+  return (
+    <label
+      htmlFor={freeTextId}
+      data-selected={hasFreeText ? "true" : "false"}
+      className={mergeClassNames(
+        "flex w-full min-w-0 items-center gap-2 rounded-xl border-0 px-3 py-1.5 text-agent leading-body",
+        disabled ? "cursor-not-allowed opacity-50" : "cursor-text",
+        hasFreeText ? "bg-bg-selected text-text-primary" : "bg-transparent text-text-secondary hover:bg-bg-subtle",
+      )}
+    >
+      <OptionControlIndicator multiSelect={multiSelect} checked={hasFreeText} />
+      <span className="shrink-0 text-agent text-text-secondary">{t(locale, "questions.ask_other_label")}</span>
+      <input
+        id={freeTextId} type="text" data-testid={freeTextId} value={value} disabled={disabled}
+        placeholder={t(locale, "questions.ask_other_placeholder")} aria-label={t(locale, "questions.ask_other_input_aria")}
+        className="min-w-0 flex-1 border-0 border-b border-solid border-border-subtle bg-transparent px-0 py-0.5 font-sans text-body leading-tight text-text-primary outline-none placeholder:text-text-muted focus:border-border-strong disabled:cursor-not-allowed"
+        onFocus={(e) => { props.onFocusInput(e.currentTarget); }}
+        onChange={(e) => { props.onChange(e.currentTarget.value); }}
+      />
+    </label>
+  );
+}
+
+function AskAnswerableOptionList(props: {
+  readonly locale: Locale;
+  readonly questionId: QuestionId;
+  readonly stepIndex: number;
+  readonly item: AskUserQuestionItem;
+  readonly draft: AskItemDraft;
+  readonly disabled: boolean;
+  readonly onToggleOption: (label: string) => void;
+  readonly onChangeFreeText: (nextText: string) => void;
+}): ReactElement {
+  const { locale, questionId, stepIndex, item, draft, disabled } = props;
+  const listRef = useRef<HTMLDivElement | null>(null);
+  return (
+    <div ref={listRef} className="flex max-h-(--size-code-pre-max-height) w-full min-w-0 flex-col gap-1 overflow-y-auto overscroll-y-contain">
+      {item.options.map((opt, optIndex) => (
+        <AskRegularOptionRow
+          key={`${String(stepIndex)}-${opt.label}`} locale={locale} questionId={questionId}
+          stepIndex={stepIndex} optIndex={optIndex} option={opt} multiSelect={item.multiSelect}
+          selected={draft.selectedLabels.includes(opt.label)} disabled={disabled}
+          onToggle={() => { props.onToggleOption(opt.label); }}
+        />
+      ))}
+      {item.allowFreeText ? (
+        <AskOtherOptionRow
+          locale={locale} freeTextId={`ask-freetext-${questionId}-${String(stepIndex)}`}
+          multiSelect={item.multiSelect} value={draft.freeText} disabled={disabled}
+          onFocusInput={(el) => { ensureOptionRowVisible(listRef.current, el); }}
+          onChange={props.onChangeFreeText}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function AskReadOnlyOptionList(props: {
+  readonly locale: Locale;
+  readonly stepIndex: number;
+  readonly item: AskUserQuestionItem;
+}): ReactElement | null {
+  if (props.item.options.length === 0) return null;
+  return (
+    <ul className="m-0 flex max-h-(--size-code-pre-max-height) w-full min-w-0 list-none flex-col gap-1 overflow-y-auto overscroll-y-contain p-0">
+      {props.item.options.map((opt) => (
+        <li key={`${String(props.stepIndex)}-${opt.label}`} className="flex w-full min-w-0 items-start gap-2 rounded-xl px-3 py-1.5 text-agent leading-body text-text-secondary">
+          <OptionControlIndicator multiSelect={props.item.multiSelect} checked={false} />
+          <AskOptionBody locale={props.locale} option={opt} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function AskNavigationFooter(props: {
+  readonly locale: Locale;
+  readonly questionId: QuestionId;
+  readonly stepIndex: number;
+  readonly isLastStep: boolean;
+  readonly isCurrentAnswered: boolean;
+  readonly unansweredCount: number;
+  readonly isSubmitting: boolean;
+  readonly onPrev: () => void;
+  readonly onNext: () => void;
+  readonly onSubmit: () => void;
+}): ReactElement {
+  const { locale, questionId, stepIndex, isLastStep, isSubmitting } = props;
+  const primaryDisabled = isLastStep ? isSubmitting || props.unansweredCount > 0 : isSubmitting || !props.isCurrentAnswered;
+  const primaryLabel = isLastStep
+    ? isSubmitting ? t(locale, "questions.submitting") : t(locale, "questions.ask_submit_button")
+    : t(locale, "questions.ask_next_button");
+  return (
+    <div className="flex w-full min-w-0 items-center gap-2">
+      {stepIndex > 0 ? (
+        <button
+          type="button" data-testid={`question-prev-ask-${questionId}`} disabled={isSubmitting} onClick={props.onPrev}
+          className="inline-flex min-h-10 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-transparent px-3 py-2 text-center font-sans text-caption leading-tight font-medium text-text-muted transition-colors hover:bg-bg-subtle hover:text-text-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {t(locale, "questions.ask_prev_button")}
+        </button>
+      ) : null}
+      <button
+        type="button" data-testid={isLastStep ? `question-submit-ask-${questionId}` : `question-next-ask-${questionId}`}
+        disabled={primaryDisabled} onClick={isLastStep ? props.onSubmit : props.onNext}
+        className="inline-flex min-h-10 flex-1 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-text-primary px-3 py-2 text-center font-sans text-caption leading-tight font-semibold text-text-on-accent transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {primaryLabel}
+      </button>
+    </div>
+  );
+}
+
+export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | null {
+  const { locale, question, detail, isSubmitting } = props;
+  const [rawStepIndex, setRawStepIndex] = useState<number>(0);
+  const [drafts, setDrafts] = useState<Readonly<Record<number, AskItemDraft>>>({});
+  const totalSteps = detail.items.length;
+  const stepIndex = totalSteps > 0 ? Math.min(rawStepIndex, totalSteps - 1) : 0;
+  const currentItem = detail.items[stepIndex];
+  if (currentItem === undefined) return null;
+  const currentDraft = drafts[stepIndex] ?? EMPTY_ASK_DRAFT;
+
+  return (
+    <DockPanelShell
+      locale={locale} dockTestId="ask-user-dock" panelTestId={`ask-user-dock-${question.id}`}
+      answerable={question.answerableOnBoard} ariaLabel={t(locale, "questions.ask_region_aria")}
+      isSubmitting={isSubmitting} quotes={props.quotes} onRemoveQuote={props.onRemoveQuote} gapClassName="gap-2"
+    >
+      <AskTopBar locale={locale} stepIndex={stepIndex} totalSteps={totalSteps} multiSelect={currentItem.multiSelect} />
+      <p className="m-0 min-w-0 text-agent leading-body font-semibold wrap-anywhere text-text-primary">
+        {t(locale, "questions.raw_text", { text: currentItem.question })}
+      </p>
+      {question.answerableOnBoard ? (
+        <>
+          <AskAnswerableOptionList
+            locale={locale} questionId={question.id} stepIndex={stepIndex} item={currentItem}
+            draft={currentDraft} disabled={isSubmitting}
+            onToggleOption={(label) => { setDrafts((prev) => ({ ...prev, [stepIndex]: toggleAskOptionInDraft(prev[stepIndex] ?? EMPTY_ASK_DRAFT, label, currentItem.multiSelect) })); }}
+            onChangeFreeText={(nextText) => { setDrafts((prev) => ({ ...prev, [stepIndex]: updateAskFreeTextInDraft(prev[stepIndex] ?? EMPTY_ASK_DRAFT, nextText, currentItem.multiSelect) })); }}
+          />
+          <AskNavigationFooter
+            locale={locale} questionId={question.id} stepIndex={stepIndex} isLastStep={stepIndex >= totalSteps - 1}
+            isCurrentAnswered={isAskDraftAnswered(currentDraft)} unansweredCount={countUnansweredAskItems(detail.items, drafts)} isSubmitting={isSubmitting}
+            onPrev={() => { setRawStepIndex((idx) => Math.max(0, idx - 1)); }}
+            onNext={() => { setRawStepIndex((idx) => Math.min(totalSteps - 1, idx + 1)); }}
+            onSubmit={() => { const payload = buildAskUserSubmitPayload(detail.items, drafts); if (payload !== null) props.onSubmitAnswer(question.id, payload); }}
+          />
+        </>
+      ) : (
+        <>
+          <AskReadOnlyOptionList locale={locale} stepIndex={stepIndex} item={currentItem} />
+          <DockFallbackScreenPre locale={locale} fallbackScreen={question.observedFallbackScreen ?? null} />
+          <DockManualTerminalNotice locale={locale} questionId={question.id} buttonTestId="ask-view-terminal-button" onOpenTerminal={props.onOpenTerminal} />
+        </>
+      )}
+    </DockPanelShell>
+  );
+}

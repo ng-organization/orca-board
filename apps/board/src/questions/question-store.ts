@@ -99,13 +99,13 @@ export function formatApprovalDecisionSummary(question: PendingQuestion): string
   return detail.toolName;
 }
 
-export function selectEarliestPendingApproval(
+function selectEarliestMatchingQuestion(
   questions: readonly PendingQuestion[],
-  agentId: AgentId,
+  predicate: (question: PendingQuestion) => boolean,
 ): PendingQuestion | null {
   const candidates: Array<{ readonly question: PendingQuestion; readonly index: number }> = [];
   for (const [index, question] of questions.entries()) {
-    if (question.agentId === agentId && question.kind === "approval" && question.approval !== undefined) {
+    if (predicate(question)) {
       candidates.push({ question, index });
     }
   }
@@ -123,6 +123,32 @@ export function selectEarliestPendingApproval(
     return left.index - right.index;
   });
   return candidates[0]?.question ?? null;
+}
+
+export function selectEarliestPendingApproval(
+  questions: readonly PendingQuestion[],
+  agentId: AgentId,
+): PendingQuestion | null {
+  return selectEarliestMatchingQuestion(
+    questions,
+    (question) =>
+      question.agentId === agentId &&
+      question.kind === "approval" &&
+      question.approval !== undefined,
+  );
+}
+
+export function selectEarliestPendingDockQuestion(
+  questions: readonly PendingQuestion[],
+  agentId: AgentId,
+): PendingQuestion | null {
+  return selectEarliestMatchingQuestion(
+    questions,
+    (question) =>
+      question.agentId === agentId &&
+      ((question.kind === "approval" && question.approval !== undefined) ||
+        (question.kind === "ask_user" && question.askUser !== undefined)),
+  );
 }
 
 class QuestionStoreImpl

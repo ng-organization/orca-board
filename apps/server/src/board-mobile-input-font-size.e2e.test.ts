@@ -3,7 +3,7 @@ import type { Locator, Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { boxesOverlap, readComposerGeometry, settleFrames, withComposerBoard } from "./board-composer-test-fixture.ts";
-import { ALPHA, issueHookToken, openConversation as openQuestionConversation, withQuestionsBoard } from "./board-conversation-questions-test-fixture.ts";
+import { ALPHA, BETA, issueHookToken, openConversation as openQuestionConversation, withQuestionsBoard } from "./board-conversation-questions-test-fixture.ts";
 import { openSignedInBoard, seedNamedDevice } from "./board-devices-page-test-fixture.ts";
 import { openDevicePage, withPairingBoard } from "./board-pairing-page-test-fixture.ts";
 import { registerSeg5Question } from "./board-seg5-test-fixture.ts";
@@ -129,31 +129,35 @@ async function readComposerBoxState(page: Page): Promise<z.infer<typeof Composer
   })()`));
 }
 
-it("验收第 1 条：390×844 与 360×740 对话页（含拒绝批准后恢复的发话框、测量框、自由回答框）所有可打字框字号 ≥ 16px", async () => {
-  let approvalId = "";
-  let askId = "";
+it("验收第 1 条：390×844 与 360×740 对话页（拒绝批准后恢复的发话框/测量框及底部答题区「其他」输入框）所有可打字框字号 ≥ 16px", async () => {
+  let approvalId = "", askId = "";
   await withQuestionsBoard("zh-CN", async (server) => {
-    const token = issueHookToken(server, ALPHA);
-    approvalId = await registerSeg5Question(server, token, APPROVAL_QUESTION);
-    askId = await registerSeg5Question(server, token, FREE_TEXT_ASK_QUESTION);
+    approvalId = await registerSeg5Question(server, issueHookToken(server, ALPHA), APPROVAL_QUESTION);
+    askId = await registerSeg5Question(server, issueHookToken(server, BETA), FREE_TEXT_ASK_QUESTION);
   }, async ({ page }) => {
     await openQuestionConversation(page, ALPHA);
     const denyBtn = page.getByTestId(`question-deny-${approvalId}`);
     await denyBtn.waitFor({ state: "visible" });
     await denyBtn.click();
-    const askSelector = `[data-testid="ask-freetext-${askId}-0"]`;
     await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
-    await page.locator(askSelector).waitFor({ state: "visible" });
-
     for (const viewport of [MOBILE_390, MOBILE_360]) {
       await page.setViewportSize(viewport);
       const tag = `${String(viewport.width)}×${String(viewport.height)}`;
       expect.soft(await readFontSize(page, '[data-testid="composer-textarea"]'), `${tag} 发话框 ≥ 16px`).toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
       expect.soft(await readFontSize(page, ".composer-textarea--measure"), `${tag} 发话框测量框 ≥ 16px`).toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
-      expect.soft(await readFontSize(page, askSelector), `${tag} 自由回答文本框 ≥ 16px`).toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
       const all = await scanTypableFontSizes(page);
-      expect(all.length, `${tag} 至少检出 3 个可打字框`).toBeGreaterThanOrEqual(3);
-      expect(smallControls(all), `${tag} 对话页存在字号 < 16px 的可打字框`).toEqual([]);
+      expect(all.length, `${tag} 发话态至少检出 2 个可打字框`).toBeGreaterThanOrEqual(2);
+      expect(smallControls(all), `${tag} 发话态存在字号 < 16px 的可打字框`).toEqual([]);
+    }
+    await page.setViewportSize(DESKTOP);
+    await openQuestionConversation(page, BETA);
+    const askSelector = `[data-testid="ask-freetext-${askId}-0"]`;
+    await page.locator(askSelector).waitFor({ state: "visible" });
+    for (const viewport of [MOBILE_390, MOBILE_360]) {
+      await page.setViewportSize(viewport);
+      const tag = `${String(viewport.width)}×${String(viewport.height)}`;
+      expect.soft(await readFontSize(page, askSelector), `${tag} 底部答题区「其他」输入框 ≥ 16px`).toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
+      expect(smallControls(await scanTypableFontSizes(page)), `${tag} 答题态存在字号 < 16px 的可打字框`).toEqual([]);
     }
   });
 });

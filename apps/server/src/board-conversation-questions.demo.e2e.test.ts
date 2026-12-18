@@ -41,13 +41,14 @@ it("#430 验收标准 3（演示场景）：甲 1 道批准 + 乙一次问 2 道
     await approvalDock.waitFor({ state: "detached" });
 
     const betaView = await openConversation(page, BETA);
-    const askCard = betaView.getByTestId(`question-card-${askId}`);
-    await askCard.waitFor({ state: "visible" });
-    await askCard.getByTestId(`ask-option-${askId}-0-0`).click();
-    await askCard.getByTestId(`ask-option-${askId}-1-1`).click();
+    const askDock = betaView.getByTestId(`ask-user-dock-${askId}`);
+    await askDock.waitFor({ state: "visible" });
+    await askDock.getByTestId(`ask-option-${askId}-0-0`).click();
+    await askDock.getByTestId(`question-next-ask-${askId}`).click();
+    await askDock.getByTestId(`ask-option-${askId}-1-1`).click();
     const betaWait = waitSeg5QuestionOnce(server, issueHookToken(server, BETA), askId);
-    await askCard.getByTestId(`question-submit-ask-${askId}`).click();
-    expect(await betaWait, "乙的 2 道在乙的对话里一起答完").toMatchObject({
+    await askDock.getByTestId(`question-submit-ask-${askId}`).click();
+    expect(await betaWait, "乙的 2 题在乙的对话底部就地答完").toMatchObject({
       status: "answered",
       answer: {
         kind: "ask_user",
@@ -57,7 +58,7 @@ it("#430 验收标准 3（演示场景）：甲 1 道批准 + 乙一次问 2 道
         ],
       },
     });
-    await askCard.waitFor({ state: "detached" });
+    await askDock.waitFor({ state: "detached" });
 
     expect(await inboxWasEverShown(page), "集中答页从打开看板起一次都没出现过").toBe(false);
     expect(await page.getByTestId("conversation-view").isVisible(), "答完还在对话页").toBe(true);

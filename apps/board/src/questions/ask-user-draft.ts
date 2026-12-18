@@ -14,7 +14,7 @@ export const EMPTY_ASK_DRAFT: AskItemDraft = {
   freeText: "",
 };
 
-function isAskDraftAnswered(draft: AskItemDraft): boolean {
+export function isAskDraftAnswered(draft: AskItemDraft): boolean {
   return draft.selectedLabels.length > 0 || draft.freeText.trim().length > 0;
 }
 
