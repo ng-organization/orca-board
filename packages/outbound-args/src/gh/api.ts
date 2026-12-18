@@ -16,6 +16,7 @@ export interface RawGhOutboundExtract {
   readonly rawRepos: readonly string[];
   readonly endpoints?: readonly string[];
   readonly hostname?: string;
+  readonly sawHelp?: boolean;
   readonly unrecognizedFlag?: string;
 }
 
@@ -156,11 +157,12 @@ function stepApiLongFlag(
 
 function finalizeApiExtract(state: ApiScanState): RawGhOutboundExtract {
   const hostPart = state.hostname !== undefined ? { hostname: state.hostname } : {};
+  const helpPart = state.sawStandaloneHelp ? { sawHelp: true } : {};
   if (state.unrecognizedFlag !== undefined) {
     return {
       isOutbound: false, summary: "gh api", inlineTexts: [], fileRefs: [],
       readsStdin: false, rawRepos: [], endpoints: state.endpoints,
-      ...hostPart, unrecognizedFlag: state.unrecognizedFlag,
+      ...hostPart, ...helpPart, unrecognizedFlag: state.unrecognizedFlag,
     };
   }
   const effectiveMethod =
@@ -172,7 +174,7 @@ function finalizeApiExtract(state: ApiScanState): RawGhOutboundExtract {
   if (!isWrite && !state.hasHeader && !hasQueryEndpoint) {
     return {
       isOutbound: false, summary: "", inlineTexts: [], fileRefs: [],
-      readsStdin: false, rawRepos: [], endpoints: state.endpoints, ...hostPart,
+      readsStdin: false, rawRepos: [], endpoints: state.endpoints, ...hostPart, ...helpPart,
     };
   }
   return {
@@ -187,6 +189,7 @@ function finalizeApiExtract(state: ApiScanState): RawGhOutboundExtract {
     rawRepos: [],
     endpoints: state.endpoints,
     ...hostPart,
+    ...helpPart,
   };
 }
 

@@ -28,6 +28,7 @@ export interface OutboundCommandPlan {
   readonly baseBranch?: string;
   readonly targetRepo?: ParsedGhRepoRef;
   readonly targetRepoRaw?: string;
+  readonly usesCwdRepo?: boolean;
   readonly denied?: {
     readonly code: GhDenyCode;
     readonly reason: string;
@@ -99,6 +100,7 @@ export function analyzeGhArgs(
       readsStdin: false,
       ...(decision.targetRepo !== undefined ? { targetRepo: decision.targetRepo } : {}),
       ...(decision.targetRepoRaw !== undefined ? { targetRepoRaw: decision.targetRepoRaw } : {}),
+      ...(decision.usesCwdRepo === true ? { usesCwdRepo: true } : {}),
     };
   }
   return {
@@ -117,5 +119,6 @@ export function analyzeGhArgs(
     ...(decision.baseBranch !== undefined ? { baseBranch: decision.baseBranch } : {}),
     ...(decision.targetRepo !== undefined ? { targetRepo: decision.targetRepo } : {}),
     ...(decision.targetRepoRaw !== undefined ? { targetRepoRaw: decision.targetRepoRaw } : {}),
+    ...(decision.usesCwdRepo === true ? { usesCwdRepo: true } : {}),
   };
 }

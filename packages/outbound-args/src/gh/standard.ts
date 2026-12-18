@@ -25,6 +25,7 @@ export interface StandardRuleScanOutput {
   readonly fillsFromGit: boolean;
   readonly baseBranch?: string;
   readonly isOutbound: boolean;
+  readonly sawHelp?: boolean;
   readonly unrecognizedFlag?: string;
 }
 
@@ -243,7 +244,8 @@ export function scanStandardGhRule(
   }
   const hasPayload =
     state.inlineTexts.length > 0 || state.fileRefs.length > 0 || state.readsStdin || state.fillsFromGit;
-  const isOutbound = !(state.sawStandaloneHelp && !hasPayload) && (!rule.requireFlagMatch || state.matchedAny);
+  const isHelpOnly = state.sawStandaloneHelp && !hasPayload;
+  const isOutbound = !isHelpOnly && (!rule.requireFlagMatch || state.matchedAny);
   return {
     inlineTexts: state.inlineTexts,
     fileRefs: state.fileRefs,
@@ -253,6 +255,7 @@ export function scanStandardGhRule(
     fillsFromGit: state.fillsFromGit,
     ...(state.baseBranch !== undefined ? { baseBranch: state.baseBranch } : {}),
     isOutbound,
+    ...(isHelpOnly ? { sawHelp: true } : {}),
     ...(state.unrecognizedFlag !== undefined ? { unrecognizedFlag: state.unrecognizedFlag } : {}),
   };
 }

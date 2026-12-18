@@ -239,6 +239,36 @@ function hasUnsafeApiPath(rawPath: string, cleanPath: string): boolean {
   );
 }
 
+function matchApiEndpointRepo(path: string): {
+  readonly epOwner: string;
+  readonly epRepo: string;
+  readonly isPlaceholder: boolean;
+} | null {
+  const cleanPath = path.replace(/^\/+/u, "").replace(/[?#].*$/u, "");
+  const repoMatch = hasUnsafeApiPath(path, cleanPath)
+    ? null
+    : /^repos\/([^/]+)\/([^/]+)(?:\/|$)/iu.exec(cleanPath);
+  if (repoMatch === null) return null;
+  const epOwner = (repoMatch[1] ?? "").toLowerCase();
+  const epRepo = (repoMatch[2] ?? "").toLowerCase();
+  const isPlaceholder =
+    (epOwner === ":owner" || epOwner === "{owner}") &&
+    (epRepo === ":repo" || epRepo === "{repo}");
+  return { epOwner, epRepo, isPlaceholder };
+}
+
+/**
+ * Returns `true` when a `gh api` endpoint uses `:owner/:repo` or
+ * `{owner}/{repo}` placeholders and therefore depends on the current
+ * directory's git remote.
+ */
+export function isApiEndpointRepoPlaceholder(endpoint: string): boolean {
+  let path = endpoint.trim();
+  const fullUrl = /^https?:\/\/([^/?#\s]+)(\/[^?#\s]*)?/iu.exec(path);
+  if (fullUrl !== null) path = fullUrl[2] ?? "";
+  return matchApiEndpointRepo(path)?.isPlaceholder === true;
+}
+
 function verifySingleApiEndpoint(
   endpoint: string,
   defaultHost: string,
@@ -255,20 +285,13 @@ function verifySingleApiEndpoint(
     return { ok: false, code: "repo_mismatch", detail: `${host} !== ${bound.host}`, expected: bound.canonical, actual: host };
   }
   const cleanPath = path.replace(/^\/+/u, "").replace(/[?#].*$/u, "");
-  const repoMatch = hasUnsafeApiPath(path, cleanPath)
-    ? null
-    : /^repos\/([^/]+)\/([^/]+)(?:\/|$)/iu.exec(cleanPath);
-  if (repoMatch === null) {
+  const matched = matchApiEndpointRepo(path);
+  if (matched === null) {
     return { ok: false, code: "repo_mismatch", detail: endpoint, expected: bound.canonical, actual: cleanPath.length > 0 ? cleanPath : endpoint };
   }
-  const epOwner = (repoMatch[1] ?? "").toLowerCase();
-  const epRepo = (repoMatch[2] ?? "").toLowerCase();
-  const isPlaceholder =
-    (epOwner === ":owner" || epOwner === "{owner}") &&
-    (epRepo === ":repo" || epRepo === "{repo}");
-  if (isPlaceholder) return { ok: true, targetRepo: bound };
-  if (epOwner !== bound.owner || epRepo !== bound.repo) {
-    const actual = `${bound.host}/${epOwner}/${epRepo}`;
+  if (matched.isPlaceholder) return { ok: true, targetRepo: bound };
+  if (matched.epOwner !== bound.owner || matched.epRepo !== bound.repo) {
+    const actual = `${bound.host}/${matched.epOwner}/${matched.epRepo}`;
     return { ok: false, code: "repo_mismatch", detail: `${actual} !== ${bound.canonical}`, expected: bound.canonical, actual };
   }
   return { ok: true, targetRepo: bound };
