@@ -1,5 +1,5 @@
-import type { ApprovalDecisionRecord } from "../../questions/question-store.ts";
-import type { GroupedConversationItem } from "../activity/activity-grouping.ts";
+import type { GroupedConversationItem } from "../conversation/activity/activity-grouping.ts";
+import type { ApprovalDecisionRecord } from "./question-store.ts";
 
 export interface AnchoredDecisionBuckets {
   readonly leading: readonly ApprovalDecisionRecord[];
