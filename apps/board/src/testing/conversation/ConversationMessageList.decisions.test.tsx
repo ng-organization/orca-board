@@ -11,8 +11,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
-import { createConversationStore, type ConversationStoreSnapshot } from "../session/conversation-store.ts";
-import { ConversationMessageList } from "./ConversationMessageList.tsx";
+import { createConversationStore, type ConversationStoreSnapshot } from "../../conversation/session/conversation-store.ts";
+import { ConversationMessageList } from "../../conversation/messages/ConversationMessageList.tsx";
 
 afterEach(cleanup);
 
