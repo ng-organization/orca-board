@@ -40,25 +40,32 @@ export interface ParsedQueueHeadRef {
 export interface EvaluateMergeGroupInput {
   readonly client: GitHubApiClientOptions;
   readonly headRef: string;
-  readonly baseRef?: string;
+  readonly baseRef: string;
 }
 
 function stripRefsHeadsPrefix(ref: string): string {
   const trimmed = ref.trim();
   return trimmed.startsWith(REFS_HEADS_PREFIX)
-    ? trimmed.slice(REFS_HEADS_PREFIX.length)
+    ? trimmed.slice(REFS_HEADS_PREFIX.length).trim()
     : trimmed;
 }
 
 /**
  * 严格解析 GitHub Merge Queue 临时分支 head_ref（如 refs/heads/gh-readonly-queue/main/pr-751-<hex>）。
- * 必须锚定该格式、恰好包含 1 个正整数 pr-<num>；若传入 baseRef，则目标分支必须完全一致。
+ * 必须锚定该格式、恰好包含 1 个正整数 pr-<num>，且目标分支必须与必填的非空 baseRef 完全一致。
  * 任一校验不通过均按 fail-closed 抛错。
  */
 export function parseQueueHeadRef(
   headRef: string,
-  baseRef?: string,
+  baseRef: string,
 ): ParsedQueueHeadRef {
+  const normalizedBase = stripRefsHeadsPrefix(baseRef);
+  if (normalizedBase.length === 0) {
+    throw new Error(
+      "合并队列 base_ref 为空；必须提供非空的目标分支名，已按 fail-closed 拒绝放行。",
+    );
+  }
+
   const trimmed = headRef.trim();
   const prTokens = trimmed.match(ANY_PR_TOKEN_RE) ?? [];
   if (prTokens.length > 1) {
@@ -81,8 +88,7 @@ export function parseQueueHeadRef(
     );
   }
 
-  const normalizedBase = baseRef === undefined ? "" : stripRefsHeadsPrefix(baseRef);
-  if (normalizedBase.length > 0 && branch !== normalizedBase) {
+  if (branch !== normalizedBase) {
     throw new Error(
       `合并队列 head_ref 目标分支（"${branch}"）与 merge_group.base_ref（"${normalizedBase}"）不一致；已按 fail-closed 拒绝放行。`,
     );
@@ -101,7 +107,7 @@ export function assertMergeQueueAllGreen(
   const mergeQueueRules = rules.filter((rule) => rule.type === "merge_queue");
   if (mergeQueueRules.length === 0) {
     throw new Error(
-      `分支 ${branch} 未启用 merge_queue 规则；合并队列守卫要求必须启用 merge_queue 且 grouping_strategy 为 ALLGREEN，已按 fail-closed 拒绝放行。`,
+      `分支 ${branch} 未在 Repository Ruleset 中检测到目标分支的 merge_queue 规则（必须通过 Repository Ruleset 配置 merge_queue 且 grouping_strategy=ALLGREEN，经典分支保护里的队列设置无法通过该接口校验）；已按 fail-closed 拒绝放行。`,
     );
   }
   for (const rule of mergeQueueRules) {
