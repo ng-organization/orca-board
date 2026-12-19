@@ -68,6 +68,34 @@ it("acquires exclusive upgrade.lock with 0600 permissions, blocks live holder wi
   expect(existsSync(lockPath)).toBe(false);
 });
 
+it("does not let a stale release remove a replacement lock with the same pid and startedAt", async () => {
+  const stateDir = makeStateDir();
+  const lockPath = resolveUpgradeLockPath(stateDir);
+  const first = await acquireUpgradeLock({
+    stateDir,
+    pid: 1001,
+    nowIso: "2026-12-19T00:00:00.000Z",
+    isProcessAlive: () => false,
+  });
+  expect(first.ok).toBe(true);
+  if (!first.ok) throw new Error("expected first lock");
+
+  const replacement = await acquireUpgradeLock({
+    stateDir,
+    pid: 1001,
+    nowIso: "2026-12-19T00:00:00.000Z",
+    isProcessAlive: () => false,
+  });
+  expect(replacement.ok).toBe(true);
+  if (!replacement.ok) throw new Error("expected replacement lock");
+
+  first.release();
+  expect(existsSync(lockPath)).toBe(true);
+
+  replacement.release();
+  expect(existsSync(lockPath)).toBe(false);
+});
+
 it("atomically writes, reads, and clears upgrade-state.json with 0600 permissions", async () => {
   const stateDir = makeStateDir();
   expect(hasUpgradeStateFile(stateDir)).toBe(false);
