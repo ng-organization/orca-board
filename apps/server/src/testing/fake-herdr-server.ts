@@ -1,41 +1,18 @@
 import { rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
+import { FramedHelloResultSchema, HERDR_FRAME_DATA, HerdrFramedParser, encodeHerdrFrame } from "../adapters/herdr-framed-protocol.ts";
+import { FakeHerdrAttachManager } from "./fake-herdr-attach.ts";
 import {
-  FramedHelloResultSchema,
-  HERDR_FRAME_AUTOMATIC_INPUT,
-  HERDR_FRAME_CLOSE,
-  HERDR_FRAME_DATA,
-  HERDR_FRAME_RESIZE,
-  HerdrFramedParser,
-  decodeHerdrResizePayload,
-  encodeHerdrFrame,
-  encodeHerdrResizePayload,
-  type HerdrDecodedFrame,
-} from "../adapters/herdr-framed-protocol.ts";
-import {
-  errorFromThrown,
-  isPromiseLike,
-  parseRpcText,
-  rpcErr,
-  rpcOk,
-  writeFakeHcRelay,
-  writeRpcMessage,
-  type FakeClientState,
-  type FakeHerdrMachineSpec,
-  type FakeHerdrServerHandle,
-  type FakeHerdrServerOptions,
-  type FakeHerdrTerminalSpec,
-  type FakeRpcMethodHandler,
-  type RpcOutcome,
-  type RpcRequest,
+  copyFakeHcRelay, errorFromThrown, isPromiseLike, parseRpcText, rpcErr, rpcOk, writeFakeHcRelay, writeRpcMessage,
+  type FakeClientState, type FakeHerdrAttachRecord, type FakeHerdrMachineSpec, type FakeHerdrServerHandle,
+  type FakeHerdrServerOptions, type FakeHerdrTerminalSpec, type FakeRpcMethodHandler, type RpcOutcome, type RpcRequest,
 } from "./fake-herdr-protocol.ts";
 import { FakeHerdrState } from "./fake-herdr-state.ts";
+import { FakeHerdrLabelCore } from "./fake-herdr-wire.ts";
 
+export { FakeHerdrLabelCore };
 export type {
-  FakeHerdrMachineSpec,
-  FakeHerdrServerHandle,
-  FakeHerdrServerOptions,
-  FakeHerdrTerminalSpec,
+  FakeHerdrAttachRecord, FakeHerdrMachineSpec, FakeHerdrServerHandle, FakeHerdrServerOptions, FakeHerdrTerminalSpec,
 };
 
 type EnableFramedFn = (client: FakeClientState, leftover: Buffer) => void;
@@ -46,61 +23,9 @@ function shouldEnableFramed(client: FakeClientState, method: string, outcome: Rp
   return parsed.success && parsed.data.framed === true;
 }
 
-function broadcastResize(
-  clients: ReadonlySet<FakeClientState>,
-  terminalId: string,
-  cols: number,
-  rows: number,
-): void {
-  const payload = encodeHerdrResizePayload(cols, rows);
-  for (const client of clients) {
-    if (client.socket.destroyed) continue;
-    for (const [channel, binding] of client.attaches.entries()) {
-      if (binding.terminalId === terminalId && binding.resizeNotifications) {
-        client.socket.write(encodeHerdrFrame(channel, HERDR_FRAME_RESIZE, payload));
-      }
-    }
-  }
-}
-
-function handleAttachFrame(
-  state: FakeHerdrState,
-  options: FakeHerdrServerOptions,
-  clients: ReadonlySet<FakeClientState>,
-  client: FakeClientState,
-  frame: HerdrDecodedFrame,
-): void {
-  const binding = client.attaches.get(frame.channel);
-  if (binding === undefined) return;
-  const { terminalId } = binding;
-  if (frame.kind === HERDR_FRAME_DATA || frame.kind === HERDR_FRAME_AUTOMATIC_INPUT) {
-    options.onAttachInput?.(terminalId, new Uint8Array(frame.payload));
-    return;
-  }
-  if (frame.kind === HERDR_FRAME_RESIZE) {
-    if (binding.observe) return;
-    const dims = decodeHerdrResizePayload(frame.payload);
-    if (dims !== null) {
-      state.updateTerminalSize(terminalId, dims.cols, dims.rows);
-      options.onAttachResize?.(terminalId, dims.cols, dims.rows);
-      broadcastResize(clients, terminalId, dims.cols, dims.rows);
-    }
-    return;
-  }
-  if (frame.kind === HERDR_FRAME_CLOSE) {
-    client.attaches.delete(frame.channel);
-    if (!client.socket.destroyed) {
-      client.socket.write(encodeHerdrFrame(frame.channel, HERDR_FRAME_CLOSE, Buffer.alloc(0)));
-    }
-  }
-}
-
 function finalizeRpc(
-  state: FakeHerdrState,
-  client: FakeClientState,
-  req: RpcRequest,
-  outcome: RpcOutcome,
-  enableFramedMode: EnableFramedFn,
+  state: FakeHerdrState, options: FakeHerdrServerOptions, client: FakeClientState,
+  req: RpcRequest, outcome: RpcOutcome, enableFramedMode: EnableFramedFn,
 ): void {
   writeRpcMessage(client, req.id, outcome);
   if (shouldEnableFramed(client, req.method, outcome, state.allowFramed)) {
@@ -109,11 +34,11 @@ function finalizeRpc(
     enableFramedMode(client, leftover);
   }
   if (outcome.ok && outcome.after !== undefined) outcome.after();
+  options.onProtocolStep?.();
 }
 
 function invokeOverride(
-  override: FakeRpcMethodHandler,
-  params: unknown,
+  override: FakeRpcMethodHandler, params: unknown,
 ): { readonly sync: true; readonly outcome: RpcOutcome } | { readonly sync: false; readonly promise: PromiseLike<unknown> } {
   try {
     const returned = override(params);
@@ -124,25 +49,23 @@ function invokeOverride(
 }
 
 function dispatchRpc(
-  state: FakeHerdrState,
-  client: FakeClientState,
-  req: RpcRequest,
-  enableFramedMode: EnableFramedFn,
+  state: FakeHerdrState, options: FakeHerdrServerOptions, client: FakeClientState,
+  req: RpcRequest, enableFramedMode: EnableFramedFn,
 ): void {
   state.recordCall(req.method, req.params);
   const override = state.getHandler(req.method);
   if (override === undefined) {
-    finalizeRpc(state, client, req, state.dispatchDefault(client, req.method, req.params), enableFramedMode);
+    finalizeRpc(state, options, client, req, state.dispatchDefault(client, req.method, req.params), enableFramedMode);
     return;
   }
   const invocation = invokeOverride(override, req.params);
   if (invocation.sync) {
-    finalizeRpc(state, client, req, invocation.outcome, enableFramedMode);
+    finalizeRpc(state, options, client, req, invocation.outcome, enableFramedMode);
     return;
   }
   Promise.resolve(invocation.promise).then(
-    (resolved) => { finalizeRpc(state, client, req, rpcOk(resolved), enableFramedMode); },
-    (err: unknown) => { finalizeRpc(state, client, req, { ok: false, error: errorFromThrown(err) }, enableFramedMode); },
+    (resolved) => { finalizeRpc(state, options, client, req, rpcOk(resolved), enableFramedMode); },
+    (err: unknown) => { finalizeRpc(state, options, client, req, { ok: false, error: errorFromThrown(err) }, enableFramedMode); },
   );
 }
 
@@ -152,11 +75,8 @@ function eventTerminalOf(event: unknown): string | null {
 }
 
 function createFramedParser(
-  state: FakeHerdrState,
-  options: FakeHerdrServerOptions,
-  clients: ReadonlySet<FakeClientState>,
-  client: FakeClientState,
-  enableFramedMode: EnableFramedFn,
+  state: FakeHerdrState, attachManager: FakeHerdrAttachManager, options: FakeHerdrServerOptions,
+  client: FakeClientState, enableFramedMode: EnableFramedFn,
 ): HerdrFramedParser {
   const parser = new HerdrFramedParser({
     onHelloLine: () => undefined,
@@ -167,25 +87,20 @@ function createFramedParser(
           writeRpcMessage(client, null, rpcErr(-32700, `parse_error: ${parsed.reason}`));
           return;
         }
-        dispatchRpc(state, client, parsed.request, enableFramedMode);
+        dispatchRpc(state, options, client, parsed.request, enableFramedMode);
         return;
       }
-      handleAttachFrame(state, options, clients, client, frame);
+      attachManager.handleFrame(client, frame);
     },
-    onProtocolError: () => {
-      client.socket.destroy();
-    },
+    onProtocolError: () => { client.socket.destroy(); },
   });
-  // Advance past the initial hello line state already completed over newline JSON-RPC.
   parser.push(Buffer.from("\n", "utf8"));
   return parser;
 }
 
 function consumeLineChunk(
-  state: FakeHerdrState,
-  client: FakeClientState,
-  chunk: Buffer,
-  enableFramedMode: EnableFramedFn,
+  state: FakeHerdrState, options: FakeHerdrServerOptions, client: FakeClientState,
+  chunk: Buffer, enableFramedMode: EnableFramedFn,
 ): void {
   client.lineBuffer = Buffer.concat([client.lineBuffer, chunk]);
   for (;;) {
@@ -200,14 +115,12 @@ function consumeLineChunk(
       writeRpcMessage(client, null, rpcErr(-32700, `parse_error: ${parsed.reason}`));
       continue;
     }
-    dispatchRpc(state, client, parsed.request, enableFramedMode);
+    dispatchRpc(state, options, client, parsed.request, enableFramedMode);
   }
 }
 
 function broadcastEvent(
-  state: FakeHerdrState,
-  clients: ReadonlySet<FakeClientState>,
-  event: unknown,
+  state: FakeHerdrState, options: FakeHerdrServerOptions, clients: ReadonlySet<FakeClientState>, event: unknown,
 ): void {
   const sequenced = state.advanceEventSeq(event);
   const terminal = eventTerminalOf(sequenced);
@@ -221,27 +134,12 @@ function broadcastEvent(
       client.socket.write(line);
     }
   }
-}
-
-function broadcastScreenOutput(
-  clients: ReadonlySet<FakeClientState>,
-  terminalId: string,
-  data: Uint8Array | string,
-): void {
-  const payload = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data);
-  for (const client of clients) {
-    if (client.socket.destroyed) continue;
-    for (const [channel, binding] of client.attaches.entries()) {
-      if (binding.terminalId === terminalId) {
-        client.socket.write(encodeHerdrFrame(channel, HERDR_FRAME_DATA, payload));
-      }
-    }
-  }
+  options.onProtocolStep?.();
 }
 
 function createClientState(socket: Socket): FakeClientState {
   return {
-    socket, attaches: new Map(), framed: false, lineBuffer: Buffer.alloc(0),
+    socket, framed: false, lineBuffer: Buffer.alloc(0),
     frameParser: null, subscribed: false, subChannel: null, subTerminal: null, nextChannel: 1,
   };
 }
@@ -250,7 +148,7 @@ function closeNetServer(server: Server): Promise<void> {
   return new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
 }
 
-async function listenAndWriteRelay(server: Server): Promise<{ readonly dir: string; readonly bin: string }> {
+async function listenAndWriteRelay(server: Server): Promise<{ readonly dir: string; readonly bin: string; readonly port: number }> {
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => { server.removeListener("error", reject); resolve(); });
@@ -268,41 +166,78 @@ async function listenAndWriteRelay(server: Server): Promise<{ readonly dir: stri
   }
 }
 
-export async function startFakeHerdrServer(
-  options: FakeHerdrServerOptions = {},
-): Promise<FakeHerdrServerHandle> {
-  const clients = new Set<FakeClientState>();
-  const state = new FakeHerdrState(options, {
-    onResizeNotify: (terminalId, cols, rows) => { broadcastResize(clients, terminalId, cols, rows); },
-  });
+interface RuntimeContext {
+  readonly options: FakeHerdrServerOptions;
+  readonly clients: Set<FakeClientState>;
+  readonly noConnWaiters: Set<() => void>;
+  readonly state: FakeHerdrState;
+  readonly attachManager: FakeHerdrAttachManager;
+}
+
+function wireServerConnections(ctx: RuntimeContext): Server {
+  const flushWaiters = (): void => {
+    if (ctx.clients.size > 0) return;
+    for (const waiter of ctx.noConnWaiters) waiter();
+    ctx.noConnWaiters.clear();
+  };
   const enableFramedMode: EnableFramedFn = (client, leftover) => {
     client.framed = true;
-    client.frameParser = createFramedParser(state, options, clients, client, enableFramedMode);
+    client.frameParser = createFramedParser(ctx.state, ctx.attachManager, ctx.options, client, enableFramedMode);
     if (leftover.length > 0) client.frameParser.push(leftover);
   };
-  const server = createServer((socket) => {
+  return createServer((socket) => {
     const client = createClientState(socket);
-    clients.add(client);
+    ctx.clients.add(client);
     socket.on("data", (chunk: Buffer) => {
       if (client.framed) client.frameParser?.push(chunk);
-      else consumeLineChunk(state, client, chunk, enableFramedMode);
+      else consumeLineChunk(ctx.state, ctx.options, client, chunk, enableFramedMode);
     });
     socket.on("error", () => { socket.destroy(); });
-    socket.on("close", () => { clients.delete(client); });
+    socket.on("close", () => {
+      ctx.clients.delete(client);
+      ctx.attachManager.onClientClosed(client);
+      flushWaiters();
+      ctx.options.onProtocolStep?.();
+    });
   });
-  const relay = await listenAndWriteRelay(server);
+}
+
+function buildServerHandle(
+  ctx: RuntimeContext, server: Server, relay: { readonly dir: string; readonly bin: string; readonly port: number },
+): FakeHerdrServerHandle {
   const disconnectAll = (): void => {
-    for (const client of [...clients]) client.socket.destroy();
-    clients.clear();
+    for (const client of [...ctx.clients]) client.socket.destroy();
+    ctx.clients.clear();
+    for (const waiter of ctx.noConnWaiters) waiter();
+    ctx.noConnWaiters.clear();
   };
   let closePromise: Promise<void> | null = null;
   return {
     hcBin: relay.bin,
-    emitEvent: (event) => { broadcastEvent(state, clients, event); },
-    emitScreenOutput: (terminalId, data) => { broadcastScreenOutput(clients, terminalId, data); },
+    port: relay.port,
+    writeRelayIn: (dir, filename) => copyFakeHcRelay(relay.bin, dir, filename),
+    connectionCount: () => ctx.clients.size,
+    waitForNoConnections: () => (
+      ctx.clients.size === 0 ? Promise.resolve() : new Promise<void>((resolve) => { ctx.noConnWaiters.add(resolve); })
+    ),
+    emitEvent: (event) => { broadcastEvent(ctx.state, ctx.options, ctx.clients, event); },
+    emitScreenOutput: (terminalId, data) => { ctx.attachManager.enqueueScreenOutput(terminalId, data); },
     disconnectAll,
-    setHandler: (method, handler) => { state.setHandler(method, handler); },
-    getCalls: () => state.getCalls(),
+    setHandler: (method, handler) => { ctx.state.setHandler(method, handler); },
+    getCalls: () => ctx.state.getCalls(),
+    readTerminalLabels: (address) => ctx.state.readTerminalLabels(address),
+    readTerminalSize: (address) => ctx.state.readTerminalSize(address),
+    replaceTerminals: (specs) => { ctx.state.replaceTerminals(specs); },
+    upsertTerminal: (spec, emitCreated) => ctx.state.upsertTerminal(spec, emitCreated),
+    patchTerminal: (address, patch) => ctx.state.patchTerminal(address, patch),
+    setTerminalLabels: (address, labels, emitEvt) => { ctx.state.setTerminalLabels(address, labels, emitEvt); },
+    resizeTerminal: (address, cols, rows) => { ctx.state.resizeTerminal(address, cols, rows); },
+    exitTerminal: (address, exitCode) => { ctx.state.exitTerminal(address, exitCode); },
+    removeTerminal: (address, emitRemoved) => { ctx.state.removeTerminal(address, emitRemoved); },
+    getMachineState: (name) => ctx.state.getMachineState(name),
+    setMachineState: (name, state) => { ctx.state.setMachineState(name, state); },
+    setTerminalFrozen: (address, frozen) => { ctx.attachManager.setFrozen(address, frozen); },
+    getAttaches: (address) => ctx.attachManager.getAttaches(address),
     close(): Promise<void> {
       closePromise ??= (async (): Promise<void> => {
         disconnectAll();
@@ -312,4 +247,26 @@ export async function startFakeHerdrServer(
       return closePromise;
     },
   };
+}
+
+export async function startFakeHerdrServer(
+  options: FakeHerdrServerOptions = {},
+): Promise<FakeHerdrServerHandle> {
+  const clients = new Set<FakeClientState>();
+  const noConnWaiters = new Set<() => void>();
+  let attachRef: FakeHerdrAttachManager | null = null;
+  const state = new FakeHerdrState(options, {
+    onEmitEvent: (event) => { broadcastEvent(state, options, clients, event); },
+    onResizeBroadcast: (terminalId, cols, rows) => { attachRef?.broadcastResize(terminalId, cols, rows); },
+  });
+  const attachManager = new FakeHerdrAttachManager(options, {
+    onTerminalResized: (terminalId, cols, rows, fromClientFrame) => { state.applyResize(terminalId, cols, rows, fromClientFrame); },
+    onStep: () => { options.onProtocolStep?.(); },
+  });
+  attachRef = attachManager;
+  state.bindAttachManager(attachManager);
+  const ctx: RuntimeContext = { options, clients, noConnWaiters, state, attachManager };
+  const server = wireServerConnections(ctx);
+  const relay = await listenAndWriteRelay(server);
+  return buildServerHandle(ctx, server, relay);
 }

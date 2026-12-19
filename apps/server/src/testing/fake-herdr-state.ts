@@ -1,42 +1,30 @@
 import { fakeHcExecWireResult } from "../adapters/herdr-exec-test-fixture.ts";
+import type { HerdrMachineState } from "../adapters/herdr-types.ts";
+import type { FakeHerdrAttachManager } from "./fake-herdr-attach.ts";
 import {
   AttachParamsSchema,
   LabelParamsSchema,
   ResizeParamsSchema,
   RunParamsSchema,
   asParamsRecord,
-  assertValidDimension,
   rpcErr,
   rpcOk,
-  sendResizeFrame,
   type FakeClientState,
   type FakeHerdrCallRecord,
-  type FakeHerdrMachineSpec,
   type FakeHerdrServerOptions,
   type FakeHerdrTerminalSpec,
   type FakeRpcMethodHandler,
+  type FakeTerminalPatch,
+  type RpcErrorBody,
   type RpcOutcome,
 } from "./fake-herdr-protocol.ts";
+import {
+  FakeHerdrStore,
+  applyTerminalPatch,
+  buildTerminalFromSpec,
+  toTerminalWire,
+} from "./fake-herdr-wire.ts";
 
-interface MutableTerminal {
-  readonly address: string;
-  readonly name: string | null;
-  readonly argv: string[];
-  readonly cwd: string;
-  readonly createdMs: number;
-  readonly pid: number;
-  readonly screen: string;
-  labels: Record<string, string>;
-  state: "live" | "finished";
-  finishedMs: number | null;
-  cols: number;
-  rows: number;
-  turn: number;
-}
-
-const DEFAULT_COLS = 80;
-const DEFAULT_ROWS = 24;
-const BASE_CREATED_MS = Date.parse("2026-12-10T09:00:00.000Z");
 const SUPPORTED_METHODS = [
   "hello", "events.subscribe", "terminal.list", "machine.list",
   "terminal.get", "terminal.read", "terminal.send", "terminal.interrupt",
@@ -44,281 +32,250 @@ const SUPPORTED_METHODS = [
   "terminal.attach", "machine.exec",
 ] as const;
 
-function buildTerminal(input: {
-  readonly address: string;
-  readonly name: string | null;
-  readonly argv?: readonly string[];
-  readonly cwd?: string;
-  readonly createdMs: number;
-  readonly pid: number;
-  readonly screen?: string;
-  readonly labels?: Readonly<Record<string, string>>;
-  readonly cols?: number;
-  readonly rows?: number;
-}): MutableTerminal {
-  return {
-    address: input.address,
-    name: input.name,
-    argv: [...(input.argv ?? ["zsh"])],
-    cwd: input.cwd ?? process.cwd(),
-    createdMs: input.createdMs,
-    pid: input.pid,
-    screen: input.screen ?? "",
-    labels: { ...(input.labels ?? {}) },
-    state: "live",
-    finishedMs: null,
-    cols: input.cols ?? DEFAULT_COLS,
-    rows: input.rows ?? DEFAULT_ROWS,
-    turn: 0,
-  };
-}
-
-function toTerminalWire(t: MutableTerminal): Record<string, unknown> {
-  return {
-    address: t.address, name: t.name, parent: null, labels: { ...t.labels },
-    argv: [...t.argv], cwd: t.cwd, state: t.state, created_ms: t.createdMs,
-    finished_ms: t.finishedMs, exit_code: null, signal: null, reason: null,
-    pid: t.pid, title: "", cols: t.cols, rows: t.rows, turn: t.turn,
-    reported: false, status: null, status_ms: null,
-  };
-}
-const toMachineWire = (m: FakeHerdrMachineSpec): Record<string, unknown> => ({
-  name: m.name, target: "ssh", id: `${m.name}-id`, host: `${m.name}.invalid`,
-  session: null, version: "0.1.23", state: m.state ?? "connected", since_ms: null, why: null,
-});
-
 const notFound = (): RpcOutcome => rpcErr(-32000, "not_found", { kind: "not_found" });
 const invalidParams = (): RpcOutcome => rpcErr(-32602, "invalid_params", { kind: "invalid_params" });
 
-export interface FakeStateCallbacks {
-  readonly onResizeNotify?: (terminalId: string, cols: number, rows: number) => void;
+interface StateCallbacks {
+  readonly onEmitEvent: (event: unknown) => void;
+  readonly onResizeBroadcast: (terminalId: string, cols: number, rows: number) => void;
 }
 
 export class FakeHerdrState {
   readonly allowFramed: boolean;
-  private readonly terminals = new Map<string, MutableTerminal>();
-  private readonly machines: readonly FakeHerdrMachineSpec[];
+  private readonly options: FakeHerdrServerOptions;
+  private readonly callbacks: StateCallbacks;
+  private readonly store: FakeHerdrStore;
   private readonly handlers = new Map<string, FakeRpcMethodHandler>();
   private readonly calls: FakeHerdrCallRecord[] = [];
-  private readonly onResizeNotify: ((terminalId: string, cols: number, rows: number) => void) | undefined;
-  private seq = 0;
-  private nextTerminalNum = 1;
+  private attachManager: FakeHerdrAttachManager | null = null;
 
-  constructor(options: FakeHerdrServerOptions, callbacks: FakeStateCallbacks = {}) {
+  constructor(options: FakeHerdrServerOptions, callbacks: StateCallbacks) {
+    this.options = options;
+    this.callbacks = callbacks;
     this.allowFramed = options.framed === true;
-    this.machines = options.machines ?? [];
-    this.onResizeNotify = callbacks.onResizeNotify;
-    for (const [index, spec] of (options.terminals ?? []).entries()) {
-      this.terminals.set(spec.address, this.fromSpec(spec, index));
-    }
+    this.store = new FakeHerdrStore({
+      terminals: options.terminals,
+      machines: options.machines,
+      stripPrefix: options.stripAttachMachinePrefix === true,
+      matchByName: options.matchTerminalByName === true,
+    });
     for (const [method, handler] of Object.entries(options.handlers ?? {})) {
       this.handlers.set(method, handler);
     }
   }
 
-  private fromSpec(spec: FakeHerdrTerminalSpec, index: number): MutableTerminal {
-    const cols = assertValidDimension(spec.cols, "cols");
-    const rows = assertValidDimension(spec.rows, "rows");
-    return buildTerminal({
-      address: spec.address,
-      name: spec.name ?? null,
-      createdMs: BASE_CREATED_MS + index,
-      pid: 10_000 + index,
-      ...(spec.screen !== undefined ? { screen: spec.screen } : {}),
-      ...(spec.labels !== undefined ? { labels: spec.labels } : {}),
-      ...(cols !== undefined ? { cols } : {}),
-      ...(rows !== undefined ? { rows } : {}),
-    });
-  }
-
-  recordCall(method: string, params: unknown): void {
-    this.calls.push({ method, params });
-  }
-
-  getCalls(): readonly FakeHerdrCallRecord[] {
-    return [...this.calls];
-  }
-
-  getHandler(method: string): FakeRpcMethodHandler | undefined {
-    return this.handlers.get(method);
-  }
-
+  bindAttachManager(manager: FakeHerdrAttachManager): void { this.attachManager = manager; }
+  recordCall(method: string, params: unknown): void { this.calls.push({ method, params }); }
+  getCalls(): readonly FakeHerdrCallRecord[] { return [...this.calls]; }
+  getHandler(method: string): FakeRpcMethodHandler | undefined { return this.handlers.get(method); }
   setHandler(method: string, handler: FakeRpcMethodHandler | undefined): void {
     if (handler === undefined) this.handlers.delete(method);
     else this.handlers.set(method, handler);
   }
 
-  updateTerminalSize(address: string, cols: number, rows: number): void {
-    const terminal = this.terminals.get(address);
+  readTerminalLabels(address: string): Readonly<Record<string, string>> {
+    return { ...this.store.mustGetTerminal(address).labels };
+  }
+
+  readTerminalSize(address: string): { readonly cols: number; readonly rows: number } {
+    const t = this.store.mustGetTerminal(address);
+    return { cols: t.cols, rows: t.rows };
+  }
+
+  replaceTerminals(specs: readonly FakeHerdrTerminalSpec[]): void { this.store.replaceTerminals(specs); }
+
+  upsertTerminal(spec: FakeHerdrTerminalSpec, emitCreated = false): Record<string, unknown> {
+    const created = buildTerminalFromSpec(spec, this.store.terminals.size);
+    this.store.terminals.set(spec.address, created);
+    const wire = toTerminalWire(created);
+    if (emitCreated) this.callbacks.onEmitEvent({ type: "created", terminal: spec.address, data: wire });
+    return wire;
+  }
+
+  patchTerminal(address: string, patch: FakeTerminalPatch): Record<string, unknown> {
+    const terminal = this.store.mustGetTerminal(address);
+    applyTerminalPatch(terminal, patch);
+    return toTerminalWire(terminal);
+  }
+
+  setTerminalLabels(address: string, labels: Readonly<Record<string, string>>, emitLabelsEvent = false): void {
+    const terminal = this.store.mustGetTerminal(address);
+    terminal.labels = { ...labels };
+    if (emitLabelsEvent) {
+      this.callbacks.onEmitEvent({ type: "labels", terminal: address, data: { labels: { ...terminal.labels } } });
+    }
+  }
+
+  applyResize(address: string, cols: number, rows: number, fromClientFrame: boolean): void {
+    const terminal = this.store.terminals.get(address);
     if (terminal === undefined) return;
     terminal.cols = cols;
     terminal.rows = rows;
+    if (fromClientFrame) this.options.onAttachResize?.(address, cols, rows);
+    this.callbacks.onResizeBroadcast(address, cols, rows);
+    if (this.options.emitSizeEventOnResize === true) {
+      this.callbacks.onEmitEvent({ type: "size", terminal: address, data: { cols, rows } });
+    }
   }
 
-  advanceEventSeq(event: unknown): unknown {
-    if (typeof event === "object" && event !== null && "seq" in event && typeof event.seq === "number" && Number.isInteger(event.seq) && event.seq >= 0) {
-      this.seq = Math.max(this.seq + 1, event.seq);
-      return event;
-    }
-    this.seq += 1;
-    if (typeof event === "object" && event !== null) {
-      return { ...event, seq: this.seq };
-    }
-    return event;
+  resizeTerminal(address: string, cols: number, rows: number): void {
+    this.store.mustGetTerminal(address);
+    this.applyResize(address, cols, rows, false);
   }
+
+  exitTerminal(address: string, exitCode: number): void {
+    const terminal = this.store.mustGetTerminal(address);
+    const finishedMs = Date.now();
+    Object.assign(terminal, { state: "finished", finishedMs, exitCode, reason: "exited" });
+    const reason = { exit_code: exitCode, finished_ms: finishedMs, reason: "exited", signal: null };
+    this.attachManager?.closeTerminalAttaches(address, Buffer.from(JSON.stringify(reason), "utf8"));
+    this.callbacks.onEmitEvent({ type: "finished", terminal: address, data: reason });
+  }
+
+  removeTerminal(address: string, emitRemoved = false): void {
+    this.store.mustGetTerminal(address);
+    this.store.terminals.delete(address);
+    if (emitRemoved) this.callbacks.onEmitEvent({ type: "removed", terminal: address, data: {} });
+  }
+
+  getMachineState(name: string): HerdrMachineState | undefined { return this.store.getMachineState(name); }
+  setMachineState(name: string, state: HerdrMachineState): void { this.store.setMachineState(name, state); }
+  advanceEventSeq(event: unknown): unknown { return this.store.advanceEventSeq(event); }
 
   dispatchDefault(client: FakeClientState, method: string, params: unknown): RpcOutcome {
     const r = asParamsRecord(params);
     switch (method) {
       case "hello": return this.handleHello(r);
       case "events.subscribe": return this.handleSubscribe(client, r);
-      case "terminal.list": return rpcOk({ terminals: this.listTerminals(), hidden_finished: 0, machines: this.listMachines() });
-      case "machine.list": return rpcOk({ machines: this.listMachines() });
+      case "terminal.list":
+        this.options.onMachineListServed?.();
+        return rpcOk({ terminals: this.store.listTerminals(), hidden_finished: 0, machines: this.store.listMachines() });
+      case "machine.list":
+        this.options.onMachineListServed?.();
+        return rpcOk({ machines: this.store.listMachines() });
       case "terminal.get": return this.handleGet(r["terminal"]);
       case "terminal.read": return this.handleRead(r["terminal"]);
       case "terminal.send": return this.handleSend(r["terminal"]);
-      case "terminal.interrupt": return this.handleInterrupt(r["terminal"]);
+      case "terminal.interrupt":
+        return this.store.lookup(r["terminal"]) === undefined ? notFound() : rpcOk({ outcome: "interrupted", key: "ctrl+c" });
       case "terminal.run": return this.handleRun(r);
       case "terminal.kill": return this.handleKill(r["terminal"]);
       case "terminal.resize": return this.handleResize(r);
       case "terminal.label": return this.handleLabel(r);
       case "terminal.attach": return this.handleAttach(client, r);
-      case "machine.exec": return rpcOk(fakeHcExecWireResult());
+      case "machine.exec":
+        return rpcOk(
+          this.options.defaultExecExitCode === undefined
+            ? fakeHcExecWireResult()
+            : fakeHcExecWireResult({ code: this.options.defaultExecExitCode }),
+        );
       default: return rpcErr(-32601, `unknown method "${method}"`, { kind: "unknown_method" });
     }
   }
 
-  private listTerminals(): Record<string, unknown>[] {
-    return [...this.terminals.values()].map(toTerminalWire);
-  }
-
-  private listMachines(): Record<string, unknown>[] {
-    return this.machines.map(toMachineWire);
-  }
-
-  private lookup(target: unknown): MutableTerminal | undefined {
-    return typeof target === "string" ? this.terminals.get(target) : undefined;
-  }
-
-  private allocateAddress(): string {
-    while (this.terminals.has(`t${String(this.nextTerminalNum)}`)) this.nextTerminalNum += 1;
-    const address = `t${String(this.nextTerminalNum)}`;
-    this.nextTerminalNum += 1;
-    return address;
-  }
-
   private handleHello(params: Readonly<Record<string, unknown>>): RpcOutcome {
     return rpcOk({
-      core: { id: "fake-herdr-core", name: "fake-herdr-core" },
+      core: this.options.coreInfo ?? { id: "fake-herdr-core", name: "fake-herdr-core" },
       framed: this.allowFramed && params["framed"] === true,
-      version: "0.1.23",
-      generation: 1,
+      version: "0.1.23", generation: 1,
       features: ["framed", "attach", "events", "resize_notifications"],
       methods: SUPPORTED_METHODS,
     });
   }
 
   private handleSubscribe(client: FakeClientState, params: Readonly<Record<string, unknown>>): RpcOutcome {
-    const only = typeof params["terminal"] === "string" ? params["terminal"] : null;
-    if (only !== null && !this.terminals.has(only)) return notFound();
+    const hasFilter = typeof params["terminal"] === "string";
+    const matched = hasFilter ? this.store.lookup(params["terminal"]) : undefined;
+    if (hasFilter && matched === undefined) return notFound();
+    const only = matched?.address ?? null;
     const channel = client.framed ? client.nextChannel++ : null;
-    client.subscribed = true;
-    client.subChannel = channel;
-    client.subTerminal = only;
-    const terminals = this.listTerminals().filter((item) => only === null || item["address"] === only);
-    return rpcOk({ seq: this.seq, terminals, channel });
+    Object.assign(client, { subscribed: true, subChannel: channel, subTerminal: only });
+    const terminals = this.store.listTerminals().filter((item) => only === null || item["address"] === only);
+    return rpcOk({ seq: this.store.seq, terminals, channel });
   }
 
   private handleGet(target: unknown): RpcOutcome {
-    const terminal = this.lookup(target);
-    return terminal === undefined ? notFound() : rpcOk(toTerminalWire(terminal));
+    const t = this.store.lookup(target);
+    return t === undefined ? notFound() : rpcOk(toTerminalWire(t));
   }
 
   private handleRead(target: unknown): RpcOutcome {
-    const terminal = this.lookup(target);
-    return terminal === undefined ? notFound() : rpcOk({ text: terminal.screen, complete: true, how: "screen", why: null });
+    const t = this.store.lookup(target);
+    return t === undefined ? notFound() : rpcOk({ text: t.screen, complete: true, how: "screen", why: null });
   }
 
   private handleSend(target: unknown): RpcOutcome {
-    const terminal = this.lookup(target);
-    if (terminal === undefined) return notFound();
-    terminal.turn += 1;
-    return rpcOk({ started: true, status: "ok", turn: terminal.turn });
-  }
-
-  private handleInterrupt(target: unknown): RpcOutcome {
-    return this.lookup(target) === undefined ? notFound() : rpcOk({ outcome: "interrupted", key: "ctrl+c" });
+    const t = this.store.lookup(target);
+    if (t === undefined) return notFound();
+    t.turn += 1;
+    return rpcOk({ started: true, status: "ok", turn: t.turn });
   }
 
   private handleRun(params: Readonly<Record<string, unknown>>): RpcOutcome {
     const parsed = RunParamsSchema.safeParse(params);
-    if (!parsed.success) return invalidParams();
-    const address = this.allocateAddress();
-    const created = buildTerminal({
-      address,
-      name: parsed.data.name ?? null,
-      createdMs: Date.now(),
-      pid: 20_000 + this.nextTerminalNum,
-      ...(parsed.data.argv !== undefined ? { argv: parsed.data.argv } : {}),
-      ...(parsed.data.cwd !== undefined ? { cwd: parsed.data.cwd } : {}),
-      ...(parsed.data.labels !== undefined ? { labels: parsed.data.labels } : {}),
-    });
-    this.terminals.set(address, created);
-    return rpcOk(toTerminalWire(created));
+    return parsed.success ? rpcOk(toTerminalWire(this.store.allocateRunTerminal(parsed.data))) : invalidParams();
   }
 
   private handleKill(target: unknown): RpcOutcome {
-    const terminal = this.lookup(target);
-    if (terminal === undefined) return notFound();
-    terminal.state = "finished";
-    terminal.finishedMs = Date.now();
-    return rpcOk(toTerminalWire(terminal));
+    const t = this.store.lookup(target);
+    if (t === undefined) return notFound();
+    t.state = "finished";
+    t.finishedMs = Date.now();
+    return rpcOk(toTerminalWire(t));
   }
 
   private handleResize(params: Readonly<Record<string, unknown>>): RpcOutcome {
     const parsed = ResizeParamsSchema.safeParse(params);
     if (!parsed.success) return invalidParams();
-    const terminal = this.lookup(parsed.data.terminal);
-    if (terminal === undefined) return notFound();
-    terminal.cols = parsed.data.cols;
-    terminal.rows = parsed.data.rows;
-    const { address, cols, rows } = terminal;
-    return rpcOk(toTerminalWire(terminal), () => { this.onResizeNotify?.(address, cols, rows); });
+    const t = this.store.lookup(parsed.data.terminal);
+    if (t === undefined) return notFound();
+    t.cols = parsed.data.cols;
+    t.rows = parsed.data.rows;
+    const { address, cols, rows } = t;
+    return rpcOk(toTerminalWire(t), () => { this.applyResize(address, cols, rows, false); });
   }
 
   private handleLabel(params: Readonly<Record<string, unknown>>): RpcOutcome {
     const parsed = LabelParamsSchema.safeParse(params);
     if (!parsed.success) return invalidParams();
-    const terminal = this.lookup(parsed.data.terminal);
-    if (terminal === undefined) return notFound();
-    for (const [key, value] of Object.entries(parsed.data.labels)) {
-      if (value === "") Reflect.deleteProperty(terminal.labels, key);
-      else terminal.labels[key] = value;
+    const hookError: RpcErrorBody | null = this.options.onLabelCall?.({
+      terminal: parsed.data.terminal, labels: { ...parsed.data.labels },
+    }) ?? null;
+    if (hookError !== null) return { ok: false, error: hookError };
+    const t = this.store.lookup(parsed.data.terminal);
+    if (t === undefined) return notFound();
+    for (const [k, v] of Object.entries(parsed.data.labels)) {
+      if (v === "") Reflect.deleteProperty(t.labels, k);
+      else t.labels[k] = v;
     }
-    return rpcOk(toTerminalWire(terminal));
+    const after = this.options.emitLabelsOnWrite === true
+      ? (): void => { this.callbacks.onEmitEvent({ type: "labels", terminal: t.address, data: { labels: { ...t.labels } } }); }
+      : undefined;
+    return rpcOk(toTerminalWire(t), after);
   }
 
   private handleAttach(client: FakeClientState, params: Readonly<Record<string, unknown>>): RpcOutcome {
     if (!client.framed) return rpcErr(-32000, "usage", { kind: "usage" });
     const parsed = AttachParamsSchema.safeParse(params);
     if (!parsed.success) return invalidParams();
-    const terminal = this.lookup(parsed.data.terminal);
-    if (terminal === undefined) return notFound();
+    const t = this.store.lookup(parsed.data.terminal);
+    if (t === undefined) return notFound();
+    if (t.state === "finished") return rpcErr(-32000, `${t.address} has finished`, { kind: "finished" });
     const observe = parsed.data.observe === true;
     const resized = !observe && parsed.data.cols !== undefined && parsed.data.rows !== undefined
-      && (parsed.data.cols !== terminal.cols || parsed.data.rows !== terminal.rows);
+      && (parsed.data.cols !== t.cols || parsed.data.rows !== t.rows);
     if (resized && parsed.data.cols !== undefined && parsed.data.rows !== undefined) {
-      terminal.cols = parsed.data.cols;
-      terminal.rows = parsed.data.rows;
+      t.cols = parsed.data.cols;
+      t.rows = parsed.data.rows;
     }
-    const channel = client.nextChannel;
-    client.nextChannel += 1;
+    const channel = client.nextChannel++;
     const resizeNotifications = parsed.data.resize_notifications === true;
-    client.attaches.set(channel, { terminalId: terminal.address, resizeNotifications, observe });
-    const { address, cols, rows } = terminal;
-    const after = resized
-      ? (): void => { this.onResizeNotify?.(address, cols, rows); }
-      : resizeNotifications ? (): void => { sendResizeFrame(client, channel, cols, rows); } : undefined;
-    return rpcOk({ channel, resize_notifications: resizeNotifications, automatic_input: true, terminal: toTerminalWire(terminal) }, after);
+    const after = this.attachManager?.openAttach({
+      client, channel, terminalId: t.address, rawParams: params, observe, resizeNotifications,
+      cols: !observe && parsed.data.cols !== undefined ? parsed.data.cols : t.cols,
+      rows: !observe && parsed.data.rows !== undefined ? parsed.data.rows : t.rows,
+      resized,
+    });
+    return rpcOk({ channel, resize_notifications: resizeNotifications, automatic_input: true, terminal: toTerminalWire(t) }, after);
   }
 }
