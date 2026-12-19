@@ -302,7 +302,8 @@ it("[AC-2 schema_version 4 -> 5] rebuilds an untouched legacy v4 cache and then 
   simulateLegacyV4Cache(cacheDir);
   expect(matched(root, cacheDir, enqQuote)).toBe(true);
   expect(matched(root, cacheDir, attQuote)).toBe(true);
-  expect(readSchemaVersion(cacheDir)).toBe("5");
+  // #368 bumped cache schema version from 5 to 6 (added root_hash / exclude_hash columns).
+  expect(readSchemaVersion(cacheDir)).toBe("6");
 });
 
 it("[AC-4] fixtures in this file are self-made and carry no local home path, user name or host name", () => {

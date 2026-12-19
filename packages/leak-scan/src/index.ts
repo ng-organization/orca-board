@@ -1,6 +1,6 @@
 export {
   decodeBytesToScanLines,
-  decodeOutboundTextBytes,
+  decodeOutboundTextCandidates,
   detectBinaryBytes,
   detectTextEncoding,
   isValidUtf8Bytes,

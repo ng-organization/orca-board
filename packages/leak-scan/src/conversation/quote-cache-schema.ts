@@ -20,7 +20,7 @@ import { emptyOwnerQuoteExcludeList } from "./exclude-list.ts";
 
 export const CACHE_DB_FILENAME = "owner-quote.sqlite";
 
-const CACHE_SCHEMA_VERSION = "5";
+const CACHE_SCHEMA_VERSION = "6";
 const EXCLUDE_HASH_HEX_RE = /^[0-9a-f]{64}$/u;
 
 export const REQUIRED_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = {

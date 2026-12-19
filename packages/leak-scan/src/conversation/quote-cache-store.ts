@@ -296,10 +296,12 @@ export function collectStaleRows(
   cached: ReadonlyMap<string, StoredFileRow>,
   seenHashes: ReadonlySet<string>,
   activeRootHashes: ReadonlySet<string>,
+  excludeDigestHex: string,
 ): readonly StoredFileRow[] {
   const out: StoredFileRow[] = [];
   for (const [hashHex, row] of cached.entries()) {
-    if (activeRootHashes.has(row.rootHashHex) && !seenHashes.has(hashHex)) {
+    const isActive = activeRootHashes.has(row.rootHashHex);
+    if (isActive ? !seenHashes.has(hashHex) : row.excludeHashHex !== excludeDigestHex) {
       out.push(row);
     }
   }

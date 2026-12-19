@@ -96,7 +96,7 @@ it("preserves cached records across A -> B -> A switches while pruning files del
   writeClaudeQuote(join(home, ".claude"), "s-home", quoteHome);
   writeClaudeQuote(accA, "s-a1", quoteA);
   const fileADeleted = writeClaudeQuote(accA, "s-a2", quoteADeleted);
-  const fileB = writeClaudeQuote(accB, "s-b1", quoteB);
+  writeClaudeQuote(accB, "s-b1", quoteB);
 
   const rootsA = resolveDefaultOwnerQuoteRoots({ ...baseEnv, CLAUDE_CONFIG_DIR: accA });
   const rootsB = resolveDefaultOwnerQuoteRoots({ ...baseEnv, CLAUDE_CONFIG_DIR: accB });
@@ -117,6 +117,32 @@ it("preserves cached records across A -> B -> A switches while pruning files del
   rmSync(fileADeleted);
   updateOwnerQuoteCache({ roots: rootsA, cacheDir });
   expect(checkTextAgainstOwnerQuoteCache({ roots: rootsA, cacheDir, text: quoteADeleted }).matched).toBe(false);
-  expect(fileB.length).toBeGreaterThan(0);
   expect(updateOwnerQuoteCache({ roots: rootsB, cacheDir }).bytesRead).toBe(0);
+});
+
+it("prunes cached rows from inactive CLAUDE_CONFIG_DIR once exclude list changes while keeping active home quotes", () => {
+  const work = makeTempDir("oq-inactive-exclude-");
+  const home = join(work, "home");
+  const altDir = join(work, "claude-alt");
+  const cacheDir = join(work, "cache");
+  const excludeFile = join(work, "exclude.txt");
+  const baseEnv = { HOME: home, XDG_DATA_HOME: join(work, "xdg-data") };
+
+  const quoteHome = "默认目录保留原话：所有新加的配置字段在读取失败时都必须明确报错而不是悄悄跳过";
+  const quoteB = "备用目录待排除原话：这份会话随后会被写进排除清单，切换回默认目录后必须立刻失效";
+
+  writeClaudeQuote(join(home, ".claude"), "s-home", quoteHome);
+  writeClaudeQuote(altDir, "s-b", quoteB);
+
+  const rootsWithAlt = resolveDefaultOwnerQuoteRoots({ ...baseEnv, CLAUDE_CONFIG_DIR: altDir });
+  const rootsHomeOnly = resolveDefaultOwnerQuoteRoots(baseEnv);
+
+  updateOwnerQuoteCache({ roots: rootsWithAlt, cacheDir, excludeFile });
+  expect(checkTextAgainstOwnerQuoteCache({ roots: rootsWithAlt, cacheDir, excludeFile, text: quoteB }).matched).toBe(true);
+
+  writeFileSync(excludeFile, "session s-b\n", "utf8");
+  updateOwnerQuoteCache({ roots: rootsHomeOnly, cacheDir, excludeFile });
+
+  expect(checkTextAgainstOwnerQuoteCache({ roots: rootsHomeOnly, cacheDir, excludeFile, text: quoteB }).matched).toBe(false);
+  expect(checkTextAgainstOwnerQuoteCache({ roots: rootsHomeOnly, cacheDir, excludeFile, text: quoteHome }).matched).toBe(true);
 });

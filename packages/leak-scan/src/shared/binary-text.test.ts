@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decodeOutboundTextBytes } from "./binary-text.ts";
+import { decodeOutboundTextCandidates } from "./binary-text.ts";
 
 function encodeUtf16Be(text: string): Buffer {
   const copy = Buffer.from(text, "utf16le");
@@ -26,71 +26,97 @@ const SAMPLES = [
   },
 ] as const;
 
-it.each(SAMPLES)("decodes UTF-16 LE with BOM ($label)", ({ text }) => {
+it.each(SAMPLES)("includes decoded UTF-16 LE with BOM ($label)", ({ text }) => {
   const bytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
-  expect(decodeOutboundTextBytes(bytes)).toBe(text);
+  expect(decodeOutboundTextCandidates(bytes)).toContain(text);
 });
 
-it.each(SAMPLES)("decodes UTF-16 LE without BOM ($label)", ({ text }) => {
+it.each(SAMPLES)("includes decoded UTF-16 LE without BOM ($label)", ({ text }) => {
   const bytes = Buffer.from(text, "utf16le");
-  expect(decodeOutboundTextBytes(bytes)).toBe(text);
+  expect(decodeOutboundTextCandidates(bytes)).toContain(text);
 });
 
-it.each(SAMPLES)("decodes UTF-16 BE with BOM ($label)", ({ text }) => {
+it.each(SAMPLES)("includes decoded UTF-16 BE with BOM ($label)", ({ text }) => {
   const bytes = Buffer.concat([Buffer.from([0xfe, 0xff]), encodeUtf16Be(text)]);
-  expect(decodeOutboundTextBytes(bytes)).toBe(text);
+  expect(decodeOutboundTextCandidates(bytes)).toContain(text);
 });
 
-it.each(SAMPLES)("decodes UTF-16 BE without BOM ($label)", ({ text }) => {
+it.each(SAMPLES)("includes decoded UTF-16 BE without BOM ($label)", ({ text }) => {
   const bytes = encodeUtf16Be(text);
-  expect(decodeOutboundTextBytes(bytes)).toBe(text);
+  expect(decodeOutboundTextCandidates(bytes)).toContain(text);
 });
 
-it("preserves standard UTF-8 and strips UTF-8 BOM without misclassifying short ASCII", () => {
+it("keeps clean UTF-8 as a single view and strips UTF-8 BOM without misclassifying short ASCII", () => {
   for (const sample of SAMPLES) {
-    expect(decodeOutboundTextBytes(Buffer.from(sample.text, "utf8"))).toBe(sample.text);
+    expect(decodeOutboundTextCandidates(Buffer.from(sample.text, "utf8"))).toEqual([sample.text]);
     const withUtf8Bom = Buffer.concat([
       Buffer.from([0xef, 0xbb, 0xbf]),
       Buffer.from(sample.text, "utf8"),
     ]);
-    expect(decodeOutboundTextBytes(withUtf8Bom)).toBe(sample.text);
+    expect(decodeOutboundTextCandidates(withUtf8Bom)).toEqual([sample.text]);
   }
-  expect(decodeOutboundTextBytes(Buffer.from("N-", "utf8"))).toBe("N-");
-  expect(decodeOutboundTextBytes(Buffer.from("-N", "utf8"))).toBe("-N");
+  expect(decodeOutboundTextCandidates(Buffer.from("N-", "utf8"))).toEqual(["N-"]);
+  expect(decodeOutboundTextCandidates(Buffer.from("-N", "utf8"))).toEqual(["-N"]);
 });
 
 it("handles empty, very short, and odd-byte buffers safely without throwing", () => {
-  expect(decodeOutboundTextBytes(Buffer.alloc(0))).toBe("");
-  expect(decodeOutboundTextBytes(new Uint8Array([0x61]))).toBe("a");
-  expect(decodeOutboundTextBytes(Buffer.from([0xff, 0xfe]))).toBe("");
-  expect(decodeOutboundTextBytes(Buffer.from([0xfe, 0xff]))).toBe("");
-  expect(decodeOutboundTextBytes(Buffer.from([0x61, 0x00]))).toBe("a");
-  expect(decodeOutboundTextBytes(Buffer.from([0x00, 0x61]))).toBe("a");
+  expect(decodeOutboundTextCandidates(Buffer.alloc(0))).toEqual([]);
+  expect(decodeOutboundTextCandidates(new Uint8Array([0x61]))).toEqual(["a"]);
+  expect(decodeOutboundTextCandidates(Buffer.from([0x61, 0x00]))).toContain("a");
+  expect(decodeOutboundTextCandidates(Buffer.from([0x00, 0x61]))).toContain("a");
 
   const oddLeBom = Buffer.concat([
     Buffer.from([0xff, 0xfe]),
     Buffer.from("hello", "utf16le"),
     Buffer.from([0x7f]),
   ]);
-  expect(decodeOutboundTextBytes(oddLeBom)).toBe("hello");
+  expect(decodeOutboundTextCandidates(oddLeBom)).toContain("hello");
 
   const oddBeBom = Buffer.concat([
     Buffer.from([0xfe, 0xff]),
     encodeUtf16Be("hello"),
     Buffer.from([0x7f]),
   ]);
-  expect(decodeOutboundTextBytes(oddBeBom)).toBe("hello");
+  expect(decodeOutboundTextCandidates(oddBeBom)).toContain("hello");
 
   const oddNoBomBe = Buffer.concat([encodeUtf16Be("status: clean"), Buffer.from([0x00])]);
-  expect(decodeOutboundTextBytes(oddNoBomBe)).toBe("status: clean");
+  expect(decodeOutboundTextCandidates(oddNoBomBe)).toContain("status: clean");
 });
 
-it("does not misclassify binary headers or zero-padded binary data as UTF-16 text", () => {
+it("retains UTF-8 view when C0 control characters appear alongside private words or quotes", () => {
+  const quote = "导出的对账单文件名里要带上月份和账户尾号，不要直接覆盖旧文件";
+  const utf8WithCtrl = `note\vdeploy acmecorp\x1bplan ${quote}`;
+  expect(decodeOutboundTextCandidates(Buffer.from(utf8WithCtrl, "utf8"))).toContain(utf8WithCtrl);
+
+  const withBomAndCtrl = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    Buffer.from(utf8WithCtrl, "utf8"),
+  ]);
+  expect(decodeOutboundTextCandidates(withBomAndCtrl)).toContain(utf8WithCtrl);
+});
+
+it("includes UTF-16 LE/BE views for BOM-less UTF-16 containing ANSI codes, Greek, Korean, or Russian", () => {
+  const quote = "导出的对账单文件名里要带上月份和账户尾号，不要直接覆盖旧文件";
+  const mixedSamples = [
+    `\x1b[31m${quote}\x1b[0m`,
+    `Ελληνικά ${quote} τέλος`,
+    `한국어안내 ${quote} 완료`,
+    `Привет ${quote} готово`,
+  ];
+  for (const text of mixedSamples) {
+    expect(decodeOutboundTextCandidates(Buffer.from(text, "utf16le"))).toContain(text);
+    expect(decodeOutboundTextCandidates(encodeUtf16Be(text))).toContain(text);
+  }
+});
+
+it("retains UTF-8 view and deduplicates candidates on binary buffers", () => {
   const pngAndZeroes = Buffer.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
     0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00,
     0xd8, 0x01, 0xe0, 0x10, 0xff, 0xff, 0x00, 0x00,
   ]);
-  expect(decodeOutboundTextBytes(pngAndZeroes)).toBe(pngAndZeroes.toString("utf8"));
+  const candidates = decodeOutboundTextCandidates(pngAndZeroes);
+  expect(candidates).toContain(pngAndZeroes.toString("utf8"));
+  expect(new Set(candidates).size).toBe(candidates.length);
 });

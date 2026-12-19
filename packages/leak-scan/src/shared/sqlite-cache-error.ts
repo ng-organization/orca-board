@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, closeSync, fchmodSync, mkdirSync, openSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -218,7 +219,7 @@ export function removeDbFiles(dbPath: string): void {
 
 const DB_SIDECAR_SUFFIXES = ["", "-wal", "-shm", "-journal"] as const;
 
-function canonicalizePathForCompare(targetPath: string): string {
+function canonicalizePathForCompare(targetPath: string, failClosed = false): string {
   const abs = resolve(targetPath);
   const tail: string[] = [];
   let current = abs;
@@ -227,14 +228,32 @@ function canonicalizePathForCompare(targetPath: string): string {
       const resolved = realpathSync(current);
       return tail.length === 0 ? resolved : join(resolved, ...tail);
     } catch (err: unknown) {
-      const code = getErrorCode(err);
-      if (code !== "ENOENT" && code !== "ENOTDIR") return abs;
+      if (!isMissingTranscriptPathError(err) && failClosed) throw toTranscriptUnreadableError(err);
+      if (!isMissingTranscriptPathError(err)) return abs;
       const parent = dirname(current);
       if (parent === current) return abs;
       tail.unshift(basename(current));
       current = parent;
     }
   }
+}
+
+export function hashCanonicalPathSha256(filePath: string): Buffer {
+  return createHash("sha256").update(filePath, "utf8").digest();
+}
+
+export function canonicalizeWithExistingAncestor(rawPath: string): string {
+  return canonicalizePathForCompare(rawPath, true);
+}
+
+export function collectCanonicalRootHashes(roots: readonly string[]): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const rawRoot of roots) {
+    const trimmed = rawRoot.trim();
+    if (trimmed.length === 0) continue;
+    out.add(hashCanonicalPathSha256(canonicalizeWithExistingAncestor(trimmed)).toString("hex"));
+  }
+  return out;
 }
 
 function statIfExists(filePath: string): { readonly dev: bigint; readonly ino: bigint } | null {
