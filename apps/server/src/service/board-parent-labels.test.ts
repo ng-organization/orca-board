@@ -167,8 +167,8 @@ it("resolves bare remote parent, unique hostname, name/id precedence over host, 
       resolvePrefixMachineCode: (p) => registry.resolveMachineCodeForParentPrefix(p),
     });
 
-  // Bare tN on a remote machine belongs to the same remote machine
-  expect(resolve("t7", betaCode)).toBe(`${betaCode}:t7`);
+  // Bare tN on a remote machine refers to the controller core (m1) in herdr-core 0.1.23
+  expect(resolve("t7", betaCode)).toBe("m1:t7");
   // Unique hostname match (cross-machine and same-machine)
   expect(resolve("host-alpha/t4", betaCode)).toBe(`${alphaCode}:t4`);
   expect(resolve("host-alpha/t4", LOCAL_MACHINE_CODE)).toBe(`${alphaCode}:t4`);
@@ -233,8 +233,9 @@ it("resolves bare remote parent, hostname parent, localCore parent, emoji groupL
     [
       makeRecord("t1", true, { labels: { role: "lead", group: `${"g".repeat(119)}😀` } }),
       makeRecord("box/t4", true, { parent: "local-host-name/t1" }),
-      makeRecord("box/t5", false, { parent: "t4" }),
+      makeRecord("box/t5", false, { parent: "box/t4" }),
       makeRecord("box/t6", true, { parent: "box-hostname/t4" }),
+      makeRecord("box/t7", true, { parent: "t1" }),
       crashedChild,
     ],
     [remoteMachine],
@@ -252,6 +253,7 @@ it("resolves bare remote parent, hostname parent, localCore parent, emoji groupL
   expect(boxT4?.parentTerminalId).toBe("m1:t1");
   expect(plains.find((t) => t.id === `${String(boxCode)}:t5`)?.parentTerminalId).toBe(`${String(boxCode)}:t4`);
   expect(agents.find((a) => a.id === `${String(boxCode)}:t6`)?.parentTerminalId).toBe(`${String(boxCode)}:t4`);
+  expect(agents.find((a) => a.id === `${String(boxCode)}:t7`)?.parentTerminalId).toBe("m1:t1");
   expect(agents.find((a) => a.id === "m1:t1")?.groupLabel).toBe("g".repeat(119));
   expect(agents.find((a) => a.id === "m1:t9")).toMatchObject({
     status: "error", parentTerminalId: "m1:t1", roleLabel: "builder", groupLabel: "team-a",

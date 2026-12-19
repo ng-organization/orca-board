@@ -1,6 +1,9 @@
 import {
   AgentIdSchema,
   OTHER_PROJECT_SUMMARY,
+  extractMachineCode,
+  isOrcaWorkGroupLabel,
+  isProjectCompatibleWithMachine,
   type AgentId,
   type AgentSummary,
   type MachineCode,
@@ -13,11 +16,16 @@ import type { PublishedEntry } from "./board-machine-registry.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import type { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
 
+const ORCA_GROUP_KEY_PREFIX = "orca:";
+
 function buildGroupKey(
   terminalId: TerminalId,
   groupLabel: string | null,
 ): string | null {
   if (groupLabel === null || groupLabel.length === 0) return null;
+  if (isOrcaWorkGroupLabel(groupLabel)) {
+    return `${ORCA_GROUP_KEY_PREFIX}${groupLabel}`;
+  }
   const colonIdx = terminalId.indexOf(":");
   const machineCode = colonIdx > 0 ? terminalId.slice(0, colonIdx) : "";
   return `${machineCode}:${groupLabel}`;
@@ -26,11 +34,13 @@ function buildGroupKey(
 function pickGroupProject(
   members: ReadonlySet<TerminalId>,
   ownProjects: ReadonlyMap<TerminalId, ProjectSummary>,
+  remoteRepoOnly: boolean,
 ): ProjectSummary | null {
   const counts = new Map<string, { readonly project: ProjectSummary; count: number }>();
   for (const tid of members) {
     const own = ownProjects.get(tid);
     if (own === undefined || own.kind === "other") continue;
+    if (remoteRepoOnly && own.kind !== "remote_repo") continue;
     const existing = counts.get(own.id);
     if (existing === undefined) {
       counts.set(own.id, { project: own, count: 1 });
@@ -79,7 +89,12 @@ export function resolveEffectiveProject(params: {
       params.groupKeys,
       params.groupProjects,
     );
-    if (groupProject !== undefined) return groupProject;
+    if (
+      groupProject !== undefined &&
+      isProjectCompatibleWithMachine(groupProject.id, extractMachineCode(params.terminalId))
+    ) {
+      return groupProject;
+    }
     if (own.kind !== "other") return own;
     current = params.parentTerminalIds.get(current) ?? null;
   }
@@ -102,7 +117,11 @@ export class ProjectLineageTracker {
       this.groupProjects.delete(groupKey);
       return;
     }
-    const winner = pickGroupProject(members, this.ownProjects);
+    const winner = pickGroupProject(
+      members,
+      this.ownProjects,
+      groupKey.startsWith(ORCA_GROUP_KEY_PREFIX),
+    );
     if (winner !== null) {
       this.lastGroupProjects.set(groupKey, winner);
       this.groupProjects.set(groupKey, winner);

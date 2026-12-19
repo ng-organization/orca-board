@@ -2,7 +2,9 @@ import {
   MachineCodeSchema,
   OTHER_PROJECT_SUMMARY,
   TerminalIdSchema,
+  deriveLocalProjectId,
   deriveRemoteProjectId,
+  isOrcaWorkGroupLabel,
   type ProjectSummary,
   type TerminalId,
 } from "@orca-board/contract";
@@ -99,4 +101,34 @@ it("isolates groups by machineCode and cleans up machine groups on deleteForMach
   lineage.set(tid("m2:t3"), OTHER_PROJECT_SUMMARY, null, "g1");
   expect(lineage.resolve(tid("m2:t3"))).toEqual(OTHER_PROJECT_SUMMARY);
   expect(lineage.resolve(tid("m1:t1"))).toEqual(REPO_A);
+});
+
+it("merges valid orca work group labels across machines using remote_repo only and retains until all members leave", () => {
+  expect(isOrcaWorkGroupLabel("wg-746-abc123")).toBe(true);
+  expect(isOrcaWorkGroupLabel("wg-746-abc12")).toBe(false);
+  expect(isOrcaWorkGroupLabel("wg-746-ABC123")).toBe(false);
+  expect(isOrcaWorkGroupLabel("side")).toBe(false);
+
+  const m2 = MachineCodeSchema.parse("m2");
+  const localM2: ProjectSummary = {
+    kind: "local",
+    id: deriveLocalProjectId(m2, "/work/local"),
+    machineCode: m2,
+    name: "local",
+  };
+  const lineage = new ProjectLineageTracker();
+  lineage.set(tid("m1:t1"), OTHER_PROJECT_SUMMARY, null, "wg-746-abc123");
+  lineage.set(tid("m2:t1"), localM2, null, "wg-746-abc123");
+  lineage.set(tid("m2:t2"), REPO_A, null, "wg-746-abc123");
+
+  expect(lineage.resolve(tid("m1:t1"))).toEqual(REPO_A);
+  expect(lineage.resolve(tid("m2:t1"))).toEqual(REPO_A);
+  expect(lineage.resolve(tid("m2:t2"))).toEqual(REPO_A);
+
+  lineage.deleteForMachine(m2);
+  expect(lineage.resolve(tid("m1:t1"))).toEqual(REPO_A);
+
+  lineage.delete(tid("m1:t1"));
+  lineage.set(tid("m1:t2"), OTHER_PROJECT_SUMMARY, null, "wg-746-abc123");
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(OTHER_PROJECT_SUMMARY);
 });

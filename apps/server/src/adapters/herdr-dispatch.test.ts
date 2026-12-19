@@ -43,8 +43,16 @@ function makeFakeConnection(
   return { conn, closeSpy };
 }
 
-it("denies terminal.send, terminal.run, and terminal.keys on non-dispatch connections by default", () => {
-  for (const method of ["terminal.send", "terminal.run", "terminal.keys"]) {
+it("denies write dispatch methods on non-dispatch connections by default while allowing read-only methods", () => {
+  for (const method of [
+    "terminal.send",
+    "terminal.run",
+    "terminal.keys",
+    "terminal.kill",
+    "terminal.rm",
+    "doc.set",
+    "file.write",
+  ]) {
     expect(() => {
       assertHerdrRpcMethodAllowed(method, false);
     }).toThrow(HerdrDispatchDeniedError);
@@ -52,7 +60,16 @@ it("denies terminal.send, terminal.run, and terminal.keys on non-dispatch connec
       assertHerdrRpcMethodAllowed(method, true);
     }).not.toThrow();
   }
-  for (const allowed of ["terminal.list", "terminal.read", "terminal.put", "terminal.interrupt", "machine.exec"]) {
+  for (const allowed of [
+    "terminal.list",
+    "terminal.read",
+    "terminal.put",
+    "terminal.interrupt",
+    "terminal.wait",
+    "doc.get",
+    "file.read",
+    "machine.exec",
+  ]) {
     expect(() => {
       assertHerdrRpcMethodAllowed(allowed, false);
     }).not.toThrow();
@@ -94,10 +111,14 @@ it("createHerdrDispatch routes sendToTerminal and runTerminal on dedicated conne
   expect(closeSpies[1]).toHaveBeenCalledTimes(1);
 });
 
-it("createDeniedHerdrDispatch rejects sendToTerminal and runTerminal without touching herdr-core", async () => {
+it("createDeniedHerdrDispatch rejects all dispatch methods without touching herdr-core", async () => {
   const denied = createDeniedHerdrDispatch("stub_only");
   await expect(denied.sendToTerminal({ terminal: "t1", text: "hi" })).rejects.toThrow(HerdrDispatchDeniedError);
   await expect(denied.runTerminal({ argv: ["claude"] })).rejects.toThrow(HerdrDispatchDeniedError);
+  await expect(denied.killTerminal?.({ terminal: "t1" })).rejects.toThrow(HerdrDispatchDeniedError);
+  await expect(denied.removeTerminal?.({ terminal: "t1" })).rejects.toThrow(HerdrDispatchDeniedError);
+  await expect(denied.setDoc?.({ name: "doc", value: {}, version: 0 })).rejects.toThrow(HerdrDispatchDeniedError);
+  await expect(denied.writeFile?.({ path: "/tmp/a", dataBase64: "YQ==" })).rejects.toThrow(HerdrDispatchDeniedError);
 });
 
 it("blocks AI launchers, herdr binaries, and account-pool spawn subcommands while allowing quota queries", () => {

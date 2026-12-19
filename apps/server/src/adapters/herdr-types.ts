@@ -1,4 +1,12 @@
 import { z } from "zod";
+import type {
+  HerdrDocGetParams,
+  HerdrDocGetResult,
+  HerdrFileReadParams,
+  HerdrFileReadResult,
+  HerdrWaitParams,
+  HerdrWaitResult,
+} from "./herdr-cross-machine-types.ts";
 
 const HerdrStatusSchema = z.object({
   state: z.enum(["idle", "working", "done", "blocked", "error"]),
@@ -133,6 +141,7 @@ export const HerdrEventNotificationParamsSchema = z.object({
   seq: z.number().int().nonnegative(),
   type: z.string().min(1),
   terminal: z.string().min(1).optional(),
+  machine: z.string().min(1).optional(),
   data: z.unknown(),
 });
 
@@ -193,6 +202,7 @@ export interface HerdrFactEvent {
   readonly seq: number;
   readonly type: string;
   readonly terminal: string | null;
+  readonly machine?: string;
   readonly data: unknown;
 }
 
@@ -220,6 +230,9 @@ export interface HerdrRunParams {
   readonly name?: string;
   readonly labels?: Readonly<Record<string, string>>;
   readonly env?: Readonly<Record<string, string>>;
+  readonly caller?: string;
+  readonly parent?: string;
+  readonly keep?: boolean;
   readonly noParent?: boolean;
   readonly outliveParent?: boolean;
   readonly noNotify?: boolean;
@@ -294,6 +307,9 @@ export interface HerdrClientPort {
   attachTerminalObserve?(params: HerdrAttachObserveParams): Promise<HerdrAttachSession>;
   syncFramedTerminal?(terminal: string, session?: HerdrAttachSession): Promise<HerdrFramedTerminalSyncResult>;
   setTerminalLabels?(params: HerdrSetTerminalLabelsParams): Promise<HerdrTerminal>;
+  getDoc?(params: HerdrDocGetParams): Promise<HerdrDocGetResult>;
+  readFile?(params: HerdrFileReadParams): Promise<HerdrFileReadResult>;
+  waitTerminal?(params: HerdrWaitParams): Promise<HerdrWaitResult>;
   isConnected(): boolean;
   close(): Promise<void>;
 }
