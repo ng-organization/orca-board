@@ -186,23 +186,22 @@ function renderAgyAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
 
 function renderCodexAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   const { input, agentName, preset, bundle } = ctx;
-  const cliArgs: string[] = ["--model", input.role.model, "--cd", input.cwd];
+  const instructions = `${bundle.commonRules}\n\n${bundle.roleCharter}`;
+  const cliArgs: string[] = [
+    "--model", input.role.model, "--cd", input.cwd,
+    "--sandbox", preset.codex.sandbox,
+    "--ask-for-approval", preset.codex.askForApproval,
+    "--config", `developer_instructions=${JSON.stringify(instructions)}`,
+  ];
   const settingsObj: Record<string, unknown> = {
-    role: input.role.id,
-    toolPolicy: preset.toolPolicy,
-    model: input.role.model,
+    role: input.role.id, toolPolicy: preset.toolPolicy, model: input.role.model,
+    sandbox: preset.codex.sandbox, askForApproval: preset.codex.askForApproval,
     statusReporting: input.program.statusReporting,
   };
   return {
     ...baseResult(ctx),
     command: ["codex", ...cliArgs],
-    files: [
-      {
-        relativePath: `.codex/agents/${agentName}.md`,
-        content: buildPlainRoleMarkdown(agentName, input.role.summary, bundle),
-        mode: 0o600,
-      },
-    ],
+    files: [{ relativePath: `.codex/agents/${agentName}.md`, content: buildPlainRoleMarkdown(agentName, input.role.summary, bundle), mode: 0o600 }],
     settingsJson: `${JSON.stringify(settingsObj, null, 2)}\n`,
     cliArgs,
     providerEnv: {},

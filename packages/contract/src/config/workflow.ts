@@ -55,6 +55,33 @@ export const WorkflowNodeSchema = z.strictObject({
 });
 export type WorkflowNode = z.infer<typeof WorkflowNodeSchema>;
 
+export const ReportContractEntrySchema = z.strictObject({
+  id: ReportKindSchema,
+  requiredFields: z.array(z.string().min(1).max(64)).min(1),
+});
+export type ReportContractEntry = z.infer<typeof ReportContractEntrySchema>;
+
+function checkWorkflowHandoffs(
+  nodes: readonly WorkflowNode[],
+  nodeIds: ReadonlySet<string>,
+  ctx: z.RefinementCtx,
+): void {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (node === undefined) continue;
+    for (let j = 0; j < node.handoffTo.length; j += 1) {
+      const target = node.handoffTo[j];
+      if (target !== undefined && !nodeIds.has(target)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [i, "handoffTo", j],
+          message: `workflow node "${node.id}" hands off to unknown node "${target}"`,
+        });
+      }
+    }
+  }
+}
+
 export const WorkflowTableSchema = z
   .array(WorkflowNodeSchema)
   .min(1)
@@ -81,6 +108,7 @@ export const WorkflowTableSchema = z
       seenIds.add(node.id);
       seenOrders.add(node.order);
     }
+    checkWorkflowHandoffs(nodes, seenIds, ctx);
   });
 export type WorkflowTable = z.infer<typeof WorkflowTableSchema>;
 

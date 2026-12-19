@@ -16,6 +16,7 @@ export {
 export type {
   AgyRolePermissionPolicy,
   ClaudeRolePermissionPolicy,
+  CodexRolePermissionPolicy,
   RenderRoleAssetsInput,
   RenderedRoleFile,
   RenderedRoleLaunchAssets,

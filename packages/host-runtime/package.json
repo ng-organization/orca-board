@@ -7,10 +7,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@orca-board/contract": "workspace:*",
     "smol-toml": "catalog:"
   },
   "devDependencies": {
-    "@orca-board/contract": "workspace:*",
     "zod": "catalog:"
   }
 }

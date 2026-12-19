@@ -1,27 +1,17 @@
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import type {
-  AiProgramTable,
-  RoleTable,
-  WorkflowTable,
-} from "@orca-board/contract";
+import type { AiProgramTable, RoleTable, WorkflowTable } from "@orca-board/contract";
 import { parse as parseToml, TomlError } from "smol-toml";
 import type { z } from "zod";
 import {
-  applyRoleEnvOverrides,
-  canonicalJson,
-  convertRowKeysToCamel,
-  locateIssueSource,
-  mapIssuePathToTomlPath,
-  mergeKeyedSection,
-  normalizeKeyedSection,
-  type OrchestrationPathLookup,
+  SectionNormalizeError, applyRoleEnvOverrides, canonicalJson, convertRowKeysToCamel,
+  locateIssueSource, mapIssuePathToTomlPath, mergeKeyedSection, normalizeKeyedSection,
+  type MergedFieldOrigin, type OrchestrationPathLookup,
 } from "./orchestration-merge.ts";
+import { findTomlPathLine } from "./toml-merge.ts";
 
-export const ORCHESTRATION_DEFAULTS_TOML_PATH = resolve(
-  import.meta.dirname,
-  "orchestration-tables.toml",
-);
+export const ORCHESTRATION_DEFAULTS_TOML_PATH = resolve(import.meta.dirname, "orchestration-tables.toml");
+const ALLOWED_TOP_LEVEL_SECTIONS: ReadonlySet<string> = new Set(["roles", "ai_programs", "workflow", "report_contracts"]);
 
 export interface OrchestrationConfigIssue {
   readonly source: string;
@@ -33,18 +23,12 @@ export interface OrchestrationConfigIssue {
 
 export class OrchestrationConfigError extends Error {
   readonly issues: readonly OrchestrationConfigIssue[];
-
   constructor(issues: readonly OrchestrationConfigIssue[]) {
-    const summary = issues
-      .map((issue) => {
-        const loc =
-          issue.line !== null
-            ? `${issue.source}:${String(issue.line)}`
-            : issue.source;
-        const field = issue.path.length > 0 ? ` (${issue.path})` : "";
-        return `${loc}${field}: ${issue.message}. Hint: ${issue.hint}`;
-      })
-      .join("\n");
+    const summary = issues.map((issue) => {
+      const loc = issue.line !== null ? `${issue.source}:${String(issue.line)}` : issue.source;
+      const field = issue.path.length > 0 ? ` (${issue.path})` : "";
+      return `${loc}${field}: ${issue.message}. Hint: ${issue.hint}`;
+    }).join("\n");
     super(`Invalid orchestration configuration:\n${summary}`);
     this.name = "OrchestrationConfigError";
     this.issues = issues;
@@ -67,123 +51,143 @@ export interface LoadedOrchestrationConfig {
 
 function readOptionalFile(filePath: string): string | null {
   const stat = statSync(filePath, { throwIfNoEntry: false });
-  return stat === undefined ? null : readFileSync(filePath, "utf8");
+  if (stat === undefined) return null;
+  if (stat.isDirectory()) {
+    throw new OrchestrationConfigError([{
+      source: filePath, line: null, path: "",
+      message: `Expected a TOML file, but "${filePath}" is a directory`,
+      hint: "Pass the path to an orchestration TOML file instead of a directory.",
+    }]);
+  }
+  return readFileSync(filePath, "utf8");
 }
 
-function parseTomlOrThrow(
-  source: string,
-  tomlText: string,
-): Record<string, unknown> {
+function parseTomlOrThrow(source: string, tomlText: string): Record<string, unknown> {
   try {
     return parseToml(tomlText);
   } catch (err: unknown) {
     if (err instanceof TomlError) {
-      throw new OrchestrationConfigError([
-        {
-          source,
-          line: err.line,
-          path: "",
-          message: err.message,
-          hint: "Fix the TOML syntax error on the indicated line.",
-        },
-      ]);
+      throw new OrchestrationConfigError([{
+        source, line: err.line, path: "", message: err.message,
+        hint: "Fix the TOML syntax error on the indicated line.",
+      }]);
     }
     throw err;
   }
 }
 
+function findTopLevelKeyLine(tomlText: string, key: string): number | null {
+  const lines = tomlText.split(/\r?\n/u);
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      const inner = trimmed.replace(/^\[+/u, "").replace(/\]+$/u, "").trim();
+      const firstSeg = inner.split(".")[0]?.trim();
+      if (firstSeg === key) return i + 1;
+    } else if (trimmed.includes("=")) {
+      const assignKey = trimmed.slice(0, trimmed.indexOf("=")).trim();
+      if (assignKey === key) return i + 1;
+    }
+  }
+  return findTomlPathLine(tomlText, [key]);
+}
+
+function assertKnownTopLevelSections(doc: Readonly<Record<string, unknown>>, source: string, tomlText: string): void {
+  const unknown = Object.keys(doc).filter((key) => !ALLOWED_TOP_LEVEL_SECTIONS.has(key));
+  if (unknown.length === 0) return;
+  throw new OrchestrationConfigError(unknown.map((key) => ({
+    source, line: findTopLevelKeyLine(tomlText, key), path: key,
+    message: `Unknown top-level section "${key}"`,
+    hint: `Allowed sections are: ${[...ALLOWED_TOP_LEVEL_SECTIONS].join(", ")}.`,
+  })));
+}
+
 function hintForIssue(issue: z.core.$ZodIssue, pathText: string): string {
   if (pathText.endsWith(".machine")) {
-    return 'Keep liaison and roles with can_spawn_children = true pinned to machine = "m1".';
+    return issue.message.includes("cannot be pinned to remote machine")
+      ? 'Keep liaison and roles with can_spawn_children = true pinned to machine = "m1".'
+      : 'Set machine to "m1" or a valid herdr-core machine identifier.';
   }
-  if (pathText.endsWith(".model")) {
-    return "Specify a fixed model id instead of an empty string or alias like latest/auto/default.";
-  }
-  if (pathText.endsWith(".account_alias")) {
-    return "Use a semantic account alias starting with a letter instead of a numeric account index.";
-  }
-  if (pathText.endsWith(".ai_program")) {
-    return "Ensure ai_program matches an id defined under [ai_programs.<id>].";
-  }
-  if (issue.code === "unrecognized_keys") {
-    return `Remove unknown keys (${issue.keys.join(", ")}) or check field spelling.`;
-  }
+  if (pathText.endsWith(".model")) return "Specify a fixed model id instead of an empty string or floating alias (e.g. latest/auto/default/*-latest/opus).";
+  if (pathText.endsWith(".account_alias")) return "Use a semantic account alias starting with a letter instead of a numeric account index.";
+  if (pathText.endsWith(".ai_program")) return "Ensure ai_program matches an id defined under [ai_programs.<id>].";
+  if (issue.code === "unrecognized_keys") return `Remove unknown keys (${issue.keys.join(", ")}) or check field spelling.`;
   return "Check the expected field type and constraints against orchestration-tables.toml.";
 }
 
-function buildZodIssues(
-  issues: readonly z.core.$ZodIssue[],
-  lookup: OrchestrationPathLookup,
-): OrchestrationConfigIssue[] {
+function buildZodIssues(issues: readonly z.core.$ZodIssue[], lookup: OrchestrationPathLookup): OrchestrationConfigIssue[] {
   return issues.map((issue) => {
-    const rawPath =
-      issue.code === "unrecognized_keys" && issue.keys[0] !== undefined
-        ? [...issue.path, issue.keys[0]]
-        : issue.path;
+    const rawPath = issue.code === "unrecognized_keys" && issue.keys[0] !== undefined ? [...issue.path, issue.keys[0]] : issue.path;
     const tomlPath = mapIssuePathToTomlPath(rawPath, lookup.idsBySection);
     const pathText = tomlPath.join(".");
     const { source, line } = locateIssueSource(tomlPath, lookup);
-    return {
-      source,
-      line,
-      path: pathText,
-      message: issue.message,
-      hint: hintForIssue(issue, pathText),
-    };
+    return { source, line, path: pathText, message: issue.message, hint: hintForIssue(issue, pathText) };
   });
 }
 
-function resolveOverrideInput(options?: LoadOrchestrationConfigOptions): {
-  readonly source: string | null;
-  readonly text: string | null;
-} {
-  if (options?.localOverrideToml !== undefined) {
-    return {
-      source: options.localOverridePath ?? "orchestration.toml",
-      text: options.localOverrideToml,
-    };
-  }
+function resolveOverrideInput(options?: LoadOrchestrationConfigOptions): { readonly source: string | null; readonly text: string | null } {
+  if (options?.localOverrideToml !== undefined) return { source: options.localOverridePath ?? "orchestration.toml", text: options.localOverrideToml };
   if (options?.localOverridePath !== undefined) {
     const text = readOptionalFile(options.localOverridePath);
-    return {
-      source: text !== null ? options.localOverridePath : null,
-      text,
-    };
+    return { source: text !== null ? options.localOverridePath : null, text };
   }
   return { source: null, text: null };
 }
 
-function buildSectionRows(
-  baseRaw: unknown,
-  overrideRaw: unknown,
-  sectionName: string,
-): Record<string, Record<string, unknown>> {
+function mergeSectionOrThrow(
+  sectionName: string, baseRaw: unknown, overrideRaw: unknown,
+  overrideSource: string | null, overrideText: string | null, defaultsText: string,
+): ReturnType<typeof mergeKeyedSection> {
   try {
-    const base = normalizeKeyedSection(baseRaw, sectionName);
-    const override = normalizeKeyedSection(overrideRaw, sectionName);
-    return mergeKeyedSection(base, override);
+    return mergeKeyedSection(sectionName, normalizeKeyedSection(baseRaw, sectionName), normalizeKeyedSection(overrideRaw, sectionName));
   } catch (err: unknown) {
+    const path = err instanceof SectionNormalizeError ? err.path : [sectionName];
     const message = err instanceof Error ? err.message : String(err);
-    throw new OrchestrationConfigError([
-      {
-        source: "orchestration.toml",
-        line: null,
-        path: sectionName,
-        message,
-        hint: `Use [${sectionName}.<id>] tables (or [[${sectionName}]] with id = "...").`,
-      },
-    ]);
+    const source = overrideSource ?? "orchestration-tables.toml";
+    throw new OrchestrationConfigError([{
+      source, line: findTomlPathLine(overrideText ?? defaultsText, path), path: path.join("."), message,
+      hint: `Use [${sectionName}.<id>] tables (or [[${sectionName}]] with unique id = "...").`,
+    }]);
   }
 }
 
-function rowsToArray(
-  rows: Readonly<Record<string, Record<string, unknown>>>,
-): { readonly ids: readonly string[]; readonly items: Record<string, unknown>[] } {
+function rowsToArray(rows: Readonly<Record<string, Record<string, unknown>>>): { readonly ids: readonly string[]; readonly items: Record<string, unknown>[] } {
   const entries = Object.entries(rows);
-  return {
-    ids: entries.map(([id]) => id),
-    items: entries.map(([id, row]) => convertRowKeysToCamel(id, row)),
-  };
+  return { ids: entries.map(([id]) => id), items: entries.map(([id, row]) => convertRowKeysToCamel(id, row)) };
+}
+
+function collectOrigins(sections: readonly ReadonlyMap<string, MergedFieldOrigin>[]): Map<string, MergedFieldOrigin> {
+  const merged = new Map<string, MergedFieldOrigin>();
+  for (const map of sections) {
+    for (const [key, origin] of map) merged.set(key, origin);
+  }
+  return merged;
+}
+
+function validateReportContracts(
+  rows: Readonly<Record<string, Record<string, unknown>>>,
+  reportKinds: readonly string[],
+  schema: z.ZodType,
+  lookup: OrchestrationPathLookup,
+): void {
+  const list = rowsToArray(rows);
+  const issues: OrchestrationConfigIssue[] = [];
+  for (let i = 0; i < list.items.length; i += 1) {
+    const res = schema.safeParse(list.items[i]);
+    if (!res.success) {
+      issues.push(...buildZodIssues(res.error.issues.map((item) => ({ ...item, path: ["reportContracts", i, ...item.path] })), lookup));
+    }
+  }
+  for (const kind of reportKinds) {
+    if (rows[kind] === undefined) {
+      issues.push({
+        source: "orchestration-tables.toml", line: null, path: `report_contracts.${kind}`,
+        message: `Missing required report contract "${kind}"`,
+        hint: `Keep report contracts for: ${reportKinds.join(", ")}.`,
+      });
+    }
+  }
+  if (issues.length > 0) throw new OrchestrationConfigError(issues);
 }
 
 /**
@@ -192,63 +196,37 @@ function rowsToArray(
  * 2. Optional local override TOML (`localOverrideToml` or `localOverridePath`)
  * 3. Environment variable single-field overrides (`ORCA_ROLE_<ROLE>_*`)
  */
-export async function loadOrchestrationConfig(
-  options?: LoadOrchestrationConfigOptions,
-): Promise<LoadedOrchestrationConfig> {
-  const { OrchestrationTablesSchema, REPORT_KINDS, sha256Hex } = await import(
-    "@orca-board/contract"
-  );
+export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigOptions): Promise<LoadedOrchestrationConfig> {
+  const { OrchestrationTablesSchema, REPORT_KINDS, ReportContractEntrySchema, sha256Hex } = await import("@orca-board/contract");
   const defaultsText = readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
   const defaultsDoc = parseTomlOrThrow("orchestration-tables.toml", defaultsText);
+  assertKnownTopLevelSections(defaultsDoc, "orchestration-tables.toml", defaultsText);
   const override = resolveOverrideInput(options);
-  const overrideDoc =
-    override.text !== null && override.text.trim().length > 0
-      ? parseTomlOrThrow(override.source ?? "orchestration.toml", override.text)
-      : {};
+  const overrideDoc = override.text !== null && override.text.trim().length > 0
+    ? parseTomlOrThrow(override.source ?? "orchestration.toml", override.text)
+    : {};
+  if (override.text !== null) assertKnownTopLevelSections(overrideDoc, override.source ?? "orchestration.toml", override.text);
 
-  const roleRows = buildSectionRows(defaultsDoc["roles"], overrideDoc["roles"], "roles");
-  const programRows = buildSectionRows(
-    defaultsDoc["ai_programs"],
-    overrideDoc["ai_programs"],
-    "ai_programs",
-  );
-  const workflowRows = buildSectionRows(
-    defaultsDoc["workflow"],
-    overrideDoc["workflow"],
-    "workflow",
-  );
-  const envOverrides = applyRoleEnvOverrides(roleRows, options?.env ?? {});
+  const roleMerged = mergeSectionOrThrow("roles", defaultsDoc["roles"], overrideDoc["roles"], override.source, override.text, defaultsText);
+  const progMerged = mergeSectionOrThrow("ai_programs", defaultsDoc["ai_programs"], overrideDoc["ai_programs"], override.source, override.text, defaultsText);
+  const flowMerged = mergeSectionOrThrow("workflow", defaultsDoc["workflow"], overrideDoc["workflow"], override.source, override.text, defaultsText);
+  const contractMerged = mergeSectionOrThrow("report_contracts", defaultsDoc["report_contracts"], overrideDoc["report_contracts"], override.source, override.text, defaultsText);
+  const envOverrides = applyRoleEnvOverrides(roleMerged.rows, options?.env ?? {});
 
-  const rolesList = rowsToArray(roleRows);
-  const programsList = rowsToArray(programRows);
-  const workflowList = rowsToArray(workflowRows);
-  const candidate = {
-    roles: rolesList.items,
-    aiPrograms: programsList.items,
-    workflow: workflowList.items,
-    reportKinds: [...REPORT_KINDS],
+  const rolesList = rowsToArray(roleMerged.rows);
+  const programsList = rowsToArray(progMerged.rows);
+  const workflowList = rowsToArray(flowMerged.rows);
+  const contractsList = rowsToArray(contractMerged.rows);
+  const lookup: OrchestrationPathLookup = {
+    idsBySection: { roles: rolesList.ids, aiPrograms: programsList.ids, workflow: workflowList.ids, reportContracts: contractsList.ids },
+    fieldOrigins: collectOrigins([roleMerged.fieldOrigins, progMerged.fieldOrigins, flowMerged.fieldOrigins, contractMerged.fieldOrigins]),
+    envOverrides, overrideSource: override.source, overrideToml: override.text, defaultsToml: defaultsText,
   };
 
-  const parsed = OrchestrationTablesSchema.safeParse(candidate);
-  if (!parsed.success) {
-    throw new OrchestrationConfigError(
-      buildZodIssues(parsed.error.issues, {
-        idsBySection: {
-          roles: rolesList.ids,
-          aiPrograms: programsList.ids,
-          workflow: workflowList.ids,
-        },
-        envOverrides,
-        overrideSource: override.source,
-        overrideToml: override.text,
-        defaultsToml: defaultsText,
-      }),
-    );
-  }
-
-  const version = sha256Hex(canonicalJson(parsed.data));
-  return {
-    version,
-    ...parsed.data,
-  };
+  validateReportContracts(contractMerged.rows, REPORT_KINDS, ReportContractEntrySchema, lookup);
+  const parsed = OrchestrationTablesSchema.safeParse({
+    roles: rolesList.items, aiPrograms: programsList.items, workflow: workflowList.items, reportKinds: [...REPORT_KINDS],
+  });
+  if (!parsed.success) throw new OrchestrationConfigError(buildZodIssues(parsed.error.issues, lookup));
+  return { version: sha256Hex(canonicalJson(parsed.data)), ...parsed.data };
 }

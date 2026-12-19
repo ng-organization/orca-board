@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import {
+  AiProgramTableSchema,
+  FixedModelIdSchema,
+  OrchestrationTablesSchema,
+  RoleTableSchema,
+  WorkflowTableSchema,
+  inferProjectMergeMethod,
+  resolveModelVendor,
+  type AiProgramEntry,
+  type RoleEntry,
+  type WorkflowNode,
+} from "../index.ts";
+
+function makeProgram(id: string, extra: Partial<AiProgramEntry> = {}): AiProgramEntry {
+  return {
+    id,
+    mode: "cli",
+    defaultMachine: "m1",
+    adapter: "builtin:claude_code",
+    modelVendorRules: { claude: "anthropic", gemini: "google", gpt: "openai", o: "openai" },
+    statusReporting: "osc7501",
+    ...extra,
+  };
+}
+
+function makeRole(id: string, extra: Partial<RoleEntry> = {}): RoleEntry {
+  return {
+    id,
+    layer: 2,
+    displayName: `${id} role`,
+    summary: `Acts as ${id}.`,
+    invocation: "cli",
+    aiProgram: "claude_code",
+    model: "claude-opus-5-5",
+    canSpawnChildren: false,
+    mustDifferVendorFrom: [],
+    escalateQuestionsToParent: false,
+    toolPolicy: "read_only",
+    ...extra,
+  };
+}
+
+function makeNode(id: string, order: number, extra: Partial<WorkflowNode> = {}): WorkflowNode {
+  return {
+    id,
+    order,
+    ownerRole: "liaison",
+    inputs: [],
+    outputs: [],
+    handoffTo: [],
+    checks: [],
+    ...extra,
+  };
+}
+
+describe("FixedModelIdSchema floating alias rejection", () => {
+  it.each([
+    "",
+    "latest",
+    "auto",
+    "default",
+    "gemini-flash-latest",
+    "claude-3-5-sonnet-latest",
+    "chatgpt-4o-latest",
+    "claude-sonnet:latest",
+    "opus",
+    "sonnet",
+    "haiku",
+    "flash",
+    "pro",
+    "mini",
+    "nano",
+  ])("rejects ambiguous or floating model id %j", (model) => {
+    expect(FixedModelIdSchema.safeParse(model).success).toBe(false);
+  });
+
+  it.each([
+    "claude-opus-5-5",
+    "gemini-4-neon-high",
+    "gemini-helium-high",
+    "o3-mini",
+    "gpt-5.5-codex",
+  ])("accepts pinned model id %j", (model) => {
+    expect(FixedModelIdSchema.safeParse(model).success).toBe(true);
+  });
+});
+
+describe("table integrity invariants", () => {
+  it("rejects mustDifferVendorFrom self-reference and unknown role reference", () => {
+    const selfRef = RoleTableSchema.safeParse([
+      makeRole("liaison", { layer: 1 }),
+      makeRole("reviewer", { mustDifferVendorFrom: ["reviewer"] }),
+    ]);
+    expect(selfRef.success).toBe(false);
+
+    const unknownRef = RoleTableSchema.safeParse([
+      makeRole("liaison", { layer: 1 }),
+      makeRole("reviewer", { mustDifferVendorFrom: ["ghost"] }),
+    ]);
+    expect(unknownRef.success).toBe(false);
+  });
+
+  it("rejects duplicate ids across all three tables and duplicate workflow orders", () => {
+    expect(
+      RoleTableSchema.safeParse([makeRole("liaison", { layer: 1 }), makeRole("liaison", { layer: 1 })]).success,
+    ).toBe(false);
+    expect(
+      AiProgramTableSchema.safeParse([makeProgram("agy"), makeProgram("agy")]).success,
+    ).toBe(false);
+    expect(
+      WorkflowTableSchema.safeParse([makeNode("step_a", 1), makeNode("step_a", 2)]).success,
+    ).toBe(false);
+    expect(
+      WorkflowTableSchema.safeParse([makeNode("step_a", 1), makeNode("step_b", 1)]).success,
+    ).toBe(false);
+  });
+
+  it("rejects workflow handoffTo pointing to an unknown node id", () => {
+    const res = WorkflowTableSchema.safeParse([
+      makeNode("open_issue", 1, { handoffTo: ["missing_node"] }),
+    ]);
+    expect(res.success).toBe(false);
+  });
+
+  it("rejects role invocation mismatched with aiProgram mode", () => {
+    const res = OrchestrationTablesSchema.safeParse({
+      roles: [makeRole("liaison", { layer: 1, invocation: "gemini_app", aiProgram: "claude_code" })],
+      aiPrograms: [makeProgram("claude_code")],
+      workflow: [makeNode("open_issue", 1)],
+      reportKinds: ["done", "decide", "stuck"],
+    });
+    expect(res.success).toBe(false);
+  });
+});
+
+describe("resolveModelVendor and inferProjectMergeMethod edge cases", () => {
+  it("enforces word boundary for single-letter vendor prefix o", () => {
+    const program = makeProgram("codex");
+    expect(resolveModelVendor("o3", program)).toBe("openai");
+    expect(resolveModelVendor("o4-mini", program)).toBe("openai");
+    expect(resolveModelVendor("opus-4", program)).toBeNull();
+  });
+
+  it("returns explicit error for invalid merge override or repo allowing none", () => {
+    const squashOnly = { allowRebaseMerge: false, allowSquashMerge: true, allowMergeCommit: false };
+    const noneAllowed = { allowRebaseMerge: false, allowSquashMerge: false, allowMergeCommit: false };
+
+    const invalid = inferProjectMergeMethod(squashOnly, "fast-forward");
+    expect(invalid.ok).toBe(false);
+
+    const noMethod = inferProjectMergeMethod(noneAllowed);
+    expect(noMethod.ok).toBe(false);
+
+    expect(inferProjectMergeMethod(squashOnly, "squash")).toEqual({ ok: true, method: "squash" });
+  });
+});
