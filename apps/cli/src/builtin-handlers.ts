@@ -4,8 +4,9 @@ import type { GlobalCliFlags } from "./api-definition/arg-router.ts";
 import type { CliFetchFn } from "./shared/client.ts";
 import { DEFAULT_PORT, readNonEmptyEnv, type ResolveCliConfigResult, type ResolvedCliConfig } from "./config/config.ts";
 import {
-  executeDeviceListCommand, executeDeviceRevokeCommand, formatDeviceHelp,
-  formatDeviceLsHelp, formatDeviceRevokeHelp, parseDeviceCommandArgs,
+  executeDeviceCheckCommand, executeDeviceListCommand, executeDeviceRevokeCommand,
+  formatDeviceCheckHelp, formatDeviceHelp, formatDeviceLsHelp, formatDeviceRevokeHelp,
+  parseDeviceCommandArgs,
 } from "./pairing/device-command.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./shared/exit-codes.ts";
 import type { CliFailure, CliTranslator } from "./shared/messages.ts";
@@ -230,14 +231,11 @@ export async function handlePairCommand(
 }
 
 export async function handleDeviceCommand(
-  args: readonly string[],
-  globals: GlobalCliFlags,
-  contractVersion: string,
-  ctx: BuiltinHandlerContext,
+  args: readonly string[], globals: GlobalCliFlags, contractVersion: string, ctx: BuiltinHandlerContext,
 ): Promise<CliExitCode> {
   const parsed = parseDeviceCommandArgs(args, ctx.translator);
   if (!parsed.ok) return ctx.emitFailure(parsed.failure);
-  if (parsed.kind === "help" || (globals.help && parsed.kind !== "ls" && parsed.kind !== "revoke")) {
+  if (parsed.kind === "help") {
     ctx.writeStdout(formatDeviceHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
@@ -249,18 +247,20 @@ export async function handleDeviceCommand(
     ctx.writeStdout(formatDeviceRevokeHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
   }
-  if (parsed.kind === "ls") {
-    return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts) => {
-      const out = await executeDeviceListCommand({ ...opts, env: ctx.env });
-      return out.ok ? { ok: true, data: out.output } : out;
-    });
+  if (parsed.kind === "check_help" || (globals.help && parsed.kind === "check")) {
+    ctx.writeStdout(formatDeviceCheckHelp(contractVersion, ctx.translator));
+    return CLI_EXIT_CODES.OK;
   }
   return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts) => {
-    const out = await executeDeviceRevokeCommand({
-      ...opts,
-      env: ctx.env,
-      deviceId: parsed.deviceId,
-    });
+    if (parsed.kind === "ls") {
+      const out = await executeDeviceListCommand({ ...opts, env: ctx.env });
+      return out.ok ? { ok: true, data: out.output } : out;
+    }
+    if (parsed.kind === "check") {
+      const out = await executeDeviceCheckCommand({ ...opts, env: ctx.env, machine: parsed.machine });
+      return out.ok ? { ok: true, data: out.output } : out;
+    }
+    const out = await executeDeviceRevokeCommand({ ...opts, env: ctx.env, deviceId: parsed.deviceId });
     return out.ok ? { ok: true, data: out.output } : out;
   });
 }

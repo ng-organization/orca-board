@@ -53,16 +53,35 @@ function createSampleRichRouter() {
 
 it("generates only exposeToAiCli=true procedures from contract and excludes hidden ones", () => {
   const commands = generateCliCommands(contract, { aliases: DEFAULT_CLI_ALIASES });
-  expect(commands.map((c) => c.keyPath)).toEqual(["agents.list"]);
+  expect(commands.map((c) => c.keyPath)).toEqual([
+    "agents.list",
+    "slots.acquire",
+    "slots.list",
+    "slots.release",
+    "workGroups.checkDevice",
+    "workGroups.disband",
+    "workGroups.get",
+    "workGroups.list",
+    "workGroups.report",
+    "workGroups.spawn",
+    "workGroups.start",
+    "workGroups.wait",
+  ]);
   const listCmd = commands[0];
   expect(listCmd?.commandPath).toEqual(["agents", "list"]);
   expect(listCmd?.aliases).toEqual([["ls"]]);
   expect(listCmd?.method).toBe("GET");
   expect(listCmd?.httpPath).toBe("/agents");
 
+  const startCmd = commands.find((c) => c.keyPath === "workGroups.start");
+  expect(startCmd?.aliases).toEqual([["work-group", "start"]]);
+
   const rootHelp = formatRootHelp(commands, CONTRACT_VERSION);
   expect(rootHelp).toContain("agents list");
   expect(rootHelp).toContain("ls");
+  expect(rootHelp).toContain("work-groups start");
+  expect(rootHelp).toContain("work-group start");
+  expect(rootHelp).toContain("slots acquire");
   expect(rootHelp).toContain("open");
   expect(rootHelp).toContain("serve");
   expect(rootHelp).not.toContain("mark-read");
@@ -96,8 +115,6 @@ it("routes canonical generated command and alias while rejecting non-exposed pro
     ["pairing", "exchange"],
     ["devices", "list"],
     ["devices", "revoke"],
-    ["work-groups", "start"],
-    ["slots", "acquire"],
   ]) {
     const blocked = routeCliArgv(hidden, commands);
     expect(blocked.ok).toBe(false);

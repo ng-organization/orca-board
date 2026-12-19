@@ -129,12 +129,12 @@ function buildRawPayload(
   return { ok: true, payload };
 }
 
-function validateProcedureInput(
-  schema: z.ZodType,
-  payload: Record<string, unknown>,
+export function validateProcedureInput<T>(
+  schema: z.ZodType<T>,
+  payload: unknown,
   translator?: CliTranslator,
 ):
-  | { readonly ok: true; readonly data: unknown }
+  | { readonly ok: true; readonly data: T }
   | { readonly ok: false; readonly failure: CliFailure } {
   const validated = schema.safeParse(payload);
   if (validated.success) {

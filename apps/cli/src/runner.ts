@@ -24,6 +24,7 @@ import {
 } from "./shared/owner-copy-guard.ts";
 import { executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./agents/run-command.ts";
 import { createDefaultCliDeps, type CliRuntimeDeps } from "./runtime-deps.ts";
+import { executeWorkGroupReportCommand, validateWorkGroupReportInput } from "./work-groups/report-command.ts";
 
 export { createDefaultCliDeps, type CliRuntimeDeps };
 
@@ -214,6 +215,13 @@ async function handleGeneratedCommand(
   if (parsed.help || globals.help) {
     deps.writeStdout(formatCommandHelp(command, contractVersion, deps.translator));
     return CLI_EXIT_CODES.OK;
+  }
+  if (command.keyPath === "workGroups.report") {
+    const validated = validateWorkGroupReportInput(parsed.input, deps.translator);
+    if (!validated.ok) return emitFailure(deps, validated.failure);
+    return runAuthenticatedAction(deps, globals, parsed, contractVersion, (opts) =>
+      executeWorkGroupReportCommand({ ...opts, env: deps.env, rawInput: validated.data }),
+    );
   }
   return runAuthenticatedAction(deps, globals, parsed, contractVersion, (opts) => {
     const targetRouter =

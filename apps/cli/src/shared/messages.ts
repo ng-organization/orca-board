@@ -14,6 +14,10 @@ import {
 } from "@orca-board/i18n";
 import { mapErrorCodeToExitCode, type CliExitCode } from "./exit-codes.ts";
 import { RELEASE_I18N_KEYS } from "./release-i18n-keys.ts";
+import {
+  WORK_GROUP_I18N_KEYS,
+  WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS,
+} from "./work-group-i18n-keys.ts";
 
 export const CLI_DETAIL_I18N_KEYS = {
   USAGE_HEADER: "cli.help.usage_header",
@@ -56,6 +60,7 @@ export const CLI_DETAIL_I18N_KEYS = {
   COMMAND_SERVE_SUMMARY: "cli.help.command.serve",
   COMMAND_SERVICE_SUMMARY: "cli.help.command.service",
   ...RELEASE_I18N_KEYS,
+  ...WORK_GROUP_I18N_KEYS,
   COMMAND_PAIR_SUMMARY: "cli.help.command.pair",
   COMMAND_DEVICE_SUMMARY: "cli.help.command.device",
   COMMAND_DEVICE_LS_SUMMARY: "cli.help.command.device.ls",
@@ -156,6 +161,7 @@ export const PROCEDURE_SUMMARY_I18N_KEYS: Readonly<
   "questions.register": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_REGISTER_SUMMARY,
   "questions.wait": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_WAIT_SUMMARY,
   "questions.cancel": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_CANCEL_SUMMARY,
+  ...WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS,
 };
 
 const PLACEHOLDER_PATTERN = /\{([A-Za-z][A-Za-z0-9_]*)\}/gu;
