@@ -19,8 +19,10 @@ import {
   UNSUPPORTED_IMAGE_TYPE_ERROR,
 } from "./conversation-errors.ts";
 import { PlainTerminalSummarySchema, ReadTerminalScreenInputSchema, ReadTerminalScreenOutputSchema } from "../terminals/terminals.ts";
+import { BOARD_DEVICE_CREDENTIAL_REQUIRED_ERROR } from "../questions/question-errors.ts";
 import {
   ResizeTerminalScreenInputSchema, ResizeTerminalScreenOutputSchema,
+  SendTerminalScreenInputSchema, SendTerminalScreenOutputSchema,
   TerminalScreenStreamEventSchema, WatchTerminalScreenInputSchema,
 } from "../terminals/terminal-screen-stream.ts";
 import { computeContractVersion } from "../api-definition/version.ts";
@@ -154,9 +156,9 @@ export const readTerminalScreenProcedure = defineProcedure({
 export const watchTerminalScreenProcedure = defineProcedure({
   method: "GET",
   path: "/terminals/{terminalId}/screen/stream",
-  summary: "Stream live read-only terminal screen output over SSE",
+  summary: "Stream live terminal screen output over SSE",
   description:
-    "Owner-only read-only SSE stream backed by herdr-core terminal.attach. When cols and rows are provided together, attaches with those dimensions, returns an opaque streamId in the init event for live resize updates via terminals.resizeScreen, and detaches on disconnect so herdr-core restores prior dimensions; when omitted, attaches in observe mode without changing terminal dimensions. Emits init first, followed by base64 raw output bytes, resize updates, and end when the terminal exits or the stream closes. Never writes input to the terminal.",
+    "Owner-only SSE stream backed by herdr-core terminal.attach. When cols and rows are provided together, attaches interactively with those dimensions, returns an opaque streamId in the init event for live resize updates via terminals.resizeScreen and raw terminal input via terminals.sendScreenInput, and detaches on disconnect so herdr-core restores prior dimensions; when omitted, attaches in observe mode without changing terminal dimensions. Emits init first, followed by base64 raw output bytes, resize updates, and end when the terminal exits or the stream closes.",
   tags: ["terminals"],
   access: OWNER_ONLY_ACCESS,
   cli: { exposeToAiCli: false },
@@ -168,7 +170,7 @@ export const watchTerminalScreenProcedure = defineProcedure({
 export const resizeTerminalScreenProcedure = defineProcedure({
   method: "POST",
   path: "/terminals/{terminalId}/screen/resize",
-  summary: "Resize an active read-only terminal screen stream",
+  summary: "Resize an active terminal screen stream",
   description:
     "Owner-only endpoint that resizes an active non-observe terminal screen stream identified by streamId on path terminalId to cols by rows without writing input to the terminal. Returns 404 TERMINAL_NOT_FOUND if the terminal or streamId is unknown, already closed, or bound to another terminal.",
   tags: ["terminals"],
@@ -178,6 +180,20 @@ export const resizeTerminalScreenProcedure = defineProcedure({
   .errors(TERMINAL_SCREEN_ERRORS)
   .input(ResizeTerminalScreenInputSchema)
   .output(ResizeTerminalScreenOutputSchema);
+
+export const sendTerminalScreenInputProcedure = defineProcedure({
+  method: "POST",
+  path: "/terminals/{terminalId}/screen/input",
+  summary: "Write raw terminal input bytes to an active interactive screen stream",
+  description:
+    "Owner-only paired-board-device endpoint that writes UTF-8 / VT100 bytes directly as a HERDR_FRAME_DATA frame on the active interactive terminal.attach stream identified by streamId on path terminalId (never calling terminal.send or terminal.keys RPCs and never sending AUTOMATIC_INPUT frames). Strictly requires an owner credential issued to a paired board device (rejects owner CLI disk/env credentials with 403 BOARD_DEVICE_CREDENTIAL_REQUIRED), and returns 404 TERMINAL_NOT_FOUND if the terminal or streamId is unknown, already closed, or bound to another terminal or device.",
+  tags: ["terminals"],
+  access: OWNER_ONLY_ACCESS,
+  cli: { exposeToAiCli: false },
+})
+  .errors({ ...BOARD_DEVICE_CREDENTIAL_REQUIRED_ERROR, ...TERMINAL_SCREEN_ERRORS })
+  .input(SendTerminalScreenInputSchema)
+  .output(SendTerminalScreenOutputSchema);
 
 /**
  * Segment 3 conversation, messaging, interrupt, and plain-terminal sub-contract
@@ -199,6 +215,7 @@ export const segment3Contract = {
   terminals: {
     readScreen: readTerminalScreenProcedure,
     resizeScreen: resizeTerminalScreenProcedure,
+    sendScreenInput: sendTerminalScreenInputProcedure,
     watchScreen: watchTerminalScreenProcedure,
   },
 } as const;
@@ -232,6 +249,8 @@ export const SEGMENT3_COMMON_SCHEMAS = {
   ReadTerminalScreenOutput: { schema: ReadTerminalScreenOutputSchema },
   ResizeTerminalScreenInput: { schema: ResizeTerminalScreenInputSchema },
   ResizeTerminalScreenOutput: { schema: ResizeTerminalScreenOutputSchema },
+  SendTerminalScreenInput: { schema: SendTerminalScreenInputSchema },
+  SendTerminalScreenOutput: { schema: SendTerminalScreenOutputSchema },
   WatchTerminalScreenInput: { schema: WatchTerminalScreenInputSchema },
   TerminalScreenStreamEvent: { schema: TerminalScreenStreamEventSchema },
 } as const;

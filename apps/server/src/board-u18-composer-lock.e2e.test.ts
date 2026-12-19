@@ -49,8 +49,8 @@ async function assertLoginLockAndTerminal(
     await view.getByTestId("terminal-screen-view").waitFor({ state: "visible", timeout: 5_000 });
     expect.soft(
       await view.getByTestId("terminal-live-screen").getAttribute("aria-readonly"),
-      `${options.tag}: 点击「看终端画面」后进入只读终端画面`,
-    ).toBe("true");
+      `${options.tag}: 点击「看终端画面」后进入可输入终端画面`,
+    ).toBeNull();
   }
 }
 

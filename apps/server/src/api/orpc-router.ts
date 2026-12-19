@@ -15,8 +15,9 @@ import type { QuotaService } from "../service/quota-service.ts";
 import { throwIssuesServiceError } from "./issues-handlers.ts";
 import { createContractAuthMiddleware, type ApiLogger, type RequestContext } from "./orpc-shared.ts";
 import {
-  buildOrpcError, requireService, throwAgentActionError, throwConversationError,
-  throwPinTerminalError, throwReadTerminalError, throwRenameAgentError, wrapConversationEventStream,
+  buildOrpcError, dispatchTerminalScreenInput, requireService, throwAgentActionError,
+  throwConversationError, throwPinTerminalError, throwReadTerminalError, throwRenameAgentError,
+  wrapConversationEventStream,
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
 
@@ -236,6 +237,9 @@ function buildTerminalHandlers(guarded: GuardedImplementer, options: CreateOrpcR
       if (!res.ok) throwReadTerminalError(res);
       return res.output;
     }),
+    sendScreenInput: guarded.terminals.sendScreenInput.handler(({ input, context }) =>
+      dispatchTerminalScreenInput(options.boardService, requireAuth(context.auth), input),
+    ),
     pin: guarded.terminals.pin.handler(async ({ input }) => {
       if (options.boardService.pinTerminal === undefined) throwPinTerminalError({ ok: false, code: "BACKEND_UNAVAILABLE" });
       const res = await options.boardService.pinTerminal(input.terminalId, input.pinned);

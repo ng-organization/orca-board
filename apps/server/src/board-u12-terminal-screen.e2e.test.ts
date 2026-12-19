@@ -27,8 +27,8 @@ const MENU_TERMINAL_PATTERN: Readonly<Record<U5Locale, RegExp>> = {
 };
 
 const EXPECTED_SUBTITLE: Readonly<Record<U5Locale, RegExp>> = {
-  "zh-CN": /^终端画面\s*·\s*只读$/u,
-  en: /^Terminal screen\s*·\s*Read-only$/iu,
+  "zh-CN": /^终端画面$/u,
+  en: /^Terminal screen$/iu,
 };
 
 const BACK_LABEL_RE: Readonly<Record<U5Locale, RegExp>> = {

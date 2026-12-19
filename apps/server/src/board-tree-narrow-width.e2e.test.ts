@@ -267,7 +267,7 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t14"] button.plain-terminal-row').click();
   const termView = page.getByTestId("terminal-screen-view");
   await termView.waitFor({ state: "visible" });
-  const expectedPlainMeta = locale === "zh-CN" ? "其他·普通终端·只读" : "Other·Plain terminal·Read-only";
+  const expectedPlainMeta = locale === "zh-CN" ? "其他·普通终端" : "Other·Plain terminal";
   await expect.poll(() => termView.getByTestId("plain-terminal-header-meta").textContent()).toBe(expectedPlainMeta);
   await expect.poll(() => termView.locator('[data-label-key="role"]').count()).toBe(0);
   await expect.poll(() => termView.locator('[data-label-key="group"]').count()).toBe(0);

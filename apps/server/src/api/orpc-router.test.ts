@@ -32,6 +32,7 @@ const TERM_ID = TerminalIdSchema.parse("m1:t3");
 interface AttachProbe {
   handlers: HerdrAttachStreamHandlers | null;
   resizes: Array<{ readonly cols: number; readonly rows: number }>;
+  inputs: Buffer[];
   closed: boolean;
 }
 
@@ -55,13 +56,18 @@ function buildWatchHerdrFixture(createdMs: number) {
     execOnMachine: () => Promise.resolve(fakeHcExecResult()),
     attachTerminalObserve: (params) => {
       const interactive = params.cols !== undefined && params.rows !== undefined;
-      const entry: AttachProbe = { handlers: null, resizes: [], closed: false };
+      const entry: AttachProbe = { handlers: null, resizes: [], inputs: [], closed: false };
       attaches.add(entry);
       const sess: HerdrAttachSession = {
         cols: interactive ? params.cols : 120, rows: interactive ? params.rows : 40, state: "live",
         bind: (h) => { entry.handlers = h; },
         sendCredit: () => undefined,
-        ...(interactive ? { sendResize: (cols: number, rows: number) => { entry.resizes.push({ cols, rows }); } } : {}),
+        ...(interactive
+          ? {
+              sendResize: (cols: number, rows: number) => { entry.resizes.push({ cols, rows }); },
+              sendInput: (data: Buffer) => { entry.inputs.push(Buffer.from(data)); },
+            }
+          : {}),
         close: () => { entry.closed = true; attaches.delete(entry); },
       };
       return Promise.resolve(sess);
@@ -294,6 +300,14 @@ it("routes sized watchScreen, resizeScreen, cross-device streamId isolation, her
     const localOwnerCtx: RequestContext = { ...h.context, authorizationHeader: `Bearer ${h.authService.ensureOwnerToken()}` };
     await expect(call(h.router.terminals.resizeScreen, { terminalId: TERM_ID, streamId, cols: 70, rows: 24 }, { context: otherDeviceCtx })).rejects.toThrow("TERMINAL_NOT_FOUND");
     await expect(call(h.router.terminals.resizeScreen, { terminalId: TERM_ID, streamId, cols: 70, rows: 24 }, { context: localOwnerCtx })).rejects.toThrow("TERMINAL_NOT_FOUND");
+    await expect(call(h.router.terminals.sendScreenInput, { terminalId: TERM_ID, streamId, data: "ls\r" }, { context: localOwnerCtx })).rejects.toThrow("BOARD_DEVICE_CREDENTIAL_REQUIRED");
+    await expect(call(h.router.terminals.sendScreenInput, { terminalId: TERM_ID, streamId, data: "ls\r" }, { context: otherDeviceCtx })).rejects.toThrow("TERMINAL_NOT_FOUND");
+    await expect(call(h.router.terminals.sendScreenInput, { terminalId: TerminalIdSchema.parse("m1:t999"), streamId, data: "ls\r" }, { context: h.context })).rejects.toThrow("TERMINAL_NOT_FOUND");
+
+    const sentOut = await call(h.router.terminals.sendScreenInput, { terminalId: TERM_ID, streamId, data: "你好\x1b[A\r" }, { context: h.context });
+    expect(sentOut).toEqual({ bytes: Buffer.byteLength("你好\x1b[A\r", "utf8") });
+    const probe = [...h.attaches][0];
+    expect(Buffer.concat(probe?.inputs ?? []).toString("utf8")).toBe("你好\x1b[A\r");
 
     const out = await call(h.router.terminals.resizeScreen, { terminalId: TERM_ID, streamId, cols: 64, rows: 28 }, { context: h.context });
     expect(out).toEqual({ cols: 64, rows: 28 });
@@ -304,6 +318,7 @@ it("routes sized watchScreen, resizeScreen, cross-device streamId isolation, her
 
     await stream.return(undefined);
     await expect(call(h.router.terminals.resizeScreen, { terminalId: TERM_ID, streamId, cols: 70, rows: 24 }, { context: h.context })).rejects.toThrow("TERMINAL_NOT_FOUND");
+    await expect(call(h.router.terminals.sendScreenInput, { terminalId: TERM_ID, streamId, data: "x" }, { context: h.context })).rejects.toThrow("TERMINAL_NOT_FOUND");
   } finally {
     await h.cleanup();
   }

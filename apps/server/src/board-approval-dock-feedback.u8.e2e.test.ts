@@ -225,7 +225,7 @@ it("#645 U8 验收 4（手动起的 AI answerableOnBoard: false：占输入框�
 
     await alphaView.getByRole("button", { name: "看终端画面" }).click();
     await alphaView.getByTestId("terminal-screen-view").waitFor({ state: "visible" });
-    expect(await alphaView.getByTestId("terminal-live-screen").getAttribute("aria-readonly"), "打开的是只读终端画面").toBe("true");
+    expect(await alphaView.getByTestId("terminal-live-screen").getAttribute("aria-readonly"), "打开的是可输入终端画面").toBeNull();
   });
 });
 

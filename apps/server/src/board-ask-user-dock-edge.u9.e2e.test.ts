@@ -277,7 +277,8 @@ it("#646 U9 验收 4（手动起的 AI answerableOnBoard: false：底部答题�
     expect(await terminalBtn.isVisible(), "手动 AI 显示「看终端画面」按钮").toBe(true);
     await terminalBtn.click();
     await view.getByTestId("terminal-screen-view").waitFor({ state: "visible" });
-    expect(await view.getByTestId("terminal-live-screen").getAttribute("aria-readonly"), "点击「看终端画面」后切入只读终端画面").toBe("true");
+    expect(await view.getByTestId("terminal-live-screen").getAttribute("aria-readonly"), "点击「看终端画面」后切入可输入终端画面").toBeNull();
+    expect(await view.getByTestId("terminal-input-proxy").count(), "终端画面挂载输入代理").toBe(1);
     expect(posts, "手动 AI 过程未向后台提交作答请求").toEqual([]);
   });
 });

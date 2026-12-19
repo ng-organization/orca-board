@@ -85,7 +85,10 @@ it("renders plain terminal header with project subtitle, hides command/role nois
 
   expect(screen.getByTestId("mobile-drawer-trigger")).toBeTruthy();
   expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("dev-shell");
-  expect(screen.getByTestId("plain-terminal-header-meta").textContent).toBe("u12-proj·普通终端·只读");
+  expect(screen.getByTestId("plain-terminal-header-meta").textContent).toBe("u12-proj·普通终端");
+  expect(screen.getByTestId("terminal-live-screen").getAttribute("aria-readonly")).toBeNull();
+  expect(screen.getByTestId("terminal-input-proxy")).toBeTruthy();
+  expect(screen.getByTestId("terminal-key-bar")).toBeTruthy();
 
   const trigger = screen.getByTestId("plain-terminal-menu-trigger");
   expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
@@ -113,7 +116,7 @@ it("renders plain terminal header with project subtitle, hides command/role nois
   );
 
   expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
-  expect(screen.getByTestId("plain-terminal-header-meta").textContent).toBe("Plain terminal·Read-only");
+  expect(screen.getByTestId("plain-terminal-header-meta").textContent).toBe("Plain terminal");
   await user.click(screen.getByTestId("plain-terminal-menu-trigger"));
   const enItems = await screen.findAllByRole("menuitem");
   expect(enItems.map((el) => el.textContent)).toEqual(["Unpin"]);

@@ -1,15 +1,18 @@
 import {
   TerminalScreenStreamEventSchema, type ResizeTerminalScreenInput, type ResizeTerminalScreenOutput,
-  type TerminalId, type TerminalScreenStreamEvent, type WatchTerminalScreenInput,
+  type SendTerminalScreenInput, type SendTerminalScreenOutput, type TerminalId,
+  type TerminalScreenStreamEvent, type WatchTerminalScreenInput,
 } from "@orca-board/contract";
 import { classifyApiError, type BoardApiErrorCode, type BoardContractClient } from "../../shared/api/api-client.ts";
 import { startAbortableReconnectLoop, type ReconnectLoopOutcome } from "../../shared/api/reconnect-stream.ts";
+import { createTerminalAttemptInputQueue, type TerminalAttemptInputQueue } from "../input/terminal-input-queue.ts";
 
 export interface TerminalScreenStreamDimensions { readonly cols: number; readonly rows: number }
 
 export interface TerminalScreenStreamAdapter {
-  watchScreen(input: WatchTerminalScreenInput, options: { readonly signal: AbortSignal }): Promise<AsyncIterable<TerminalScreenStreamEvent>>;
-  resizeScreen?(input: ResizeTerminalScreenInput, options?: { readonly signal?: AbortSignal }): Promise<ResizeTerminalScreenOutput>;
+  readonly watchScreen: (input: WatchTerminalScreenInput, options: { readonly signal: AbortSignal }) => Promise<AsyncIterable<TerminalScreenStreamEvent>>;
+  readonly resizeScreen?: (input: ResizeTerminalScreenInput, options?: { readonly signal?: AbortSignal }) => Promise<ResizeTerminalScreenOutput>;
+  readonly sendScreenInput?: (input: SendTerminalScreenInput, options?: { readonly signal?: AbortSignal }) => Promise<SendTerminalScreenOutput>;
 }
 
 export interface TerminalScreenStreamOptions {
@@ -32,6 +35,7 @@ export interface TerminalScreenStreamHandle {
   readonly stop: () => void;
   readonly done: Promise<void>;
   readonly requestResize: (cols: number, rows: number) => void;
+  readonly sendInput: (data: string) => void;
 }
 
 const DEFAULT_INITIAL_BACKOFF_MS = 200;
@@ -41,6 +45,7 @@ const MAX_TERMINAL_DIMENSION = 65_535;
 
 interface AttemptResizeState {
   readonly signal: AbortSignal;
+  readonly inputQueue: TerminalAttemptInputQueue;
   activeStreamId: string | null;
   lastSentDims: TerminalScreenStreamDimensions | null;
   desiredDims: TerminalScreenStreamDimensions | null;
@@ -73,10 +78,8 @@ function sameDims(a: TerminalScreenStreamDimensions | null, b: TerminalScreenStr
 export function createOrpcTerminalScreenStreamAdapter(client: BoardContractClient): TerminalScreenStreamAdapter {
   return {
     watchScreen: (input, options) => client.terminals.watchScreen(input, { signal: options.signal }),
-    resizeScreen: (input, options) => client.terminals.resizeScreen(
-      input,
-      options?.signal !== undefined ? { signal: options.signal } : undefined,
-    ),
+    resizeScreen: (input, options) => client.terminals.resizeScreen(input, options?.signal !== undefined ? { signal: options.signal } : undefined),
+    sendScreenInput: (input, options) => client.terminals.sendScreenInput(input, options?.signal !== undefined ? { signal: options.signal } : undefined),
   };
 }
 
@@ -84,43 +87,26 @@ function stopOnFatalResizeError(ctrl: StreamControllerState, attempt: AttemptRes
   ctrl.stopped = true;
   ctrl.pendingDims = null;
   attempt.desiredDims = null;
+  attempt.inputQueue.close();
   ctrl.stopLoop?.();
 }
 
 function handleAttemptResizeFailure(
-  attempt: AttemptResizeState,
-  ctrl: StreamControllerState,
-  options: TerminalScreenStreamOptions,
-  aborted: boolean,
-  code: BoardApiErrorCode | null,
+  attempt: AttemptResizeState, ctrl: StreamControllerState, options: TerminalScreenStreamOptions, aborted: boolean, code: BoardApiErrorCode | null,
 ): boolean {
   if (!isAttemptActive(attempt, ctrl) || aborted) return false;
-  if (code === "UNAUTHORIZED") {
-    stopOnFatalResizeError(ctrl, attempt);
-    options.onUnauthorized();
-    return false;
-  }
-  if (code === "CONTRACT_VERSION_MISMATCH") {
-    stopOnFatalResizeError(ctrl, attempt);
-    options.onVersionMismatch();
-    return false;
-  }
+  if (code === "UNAUTHORIZED") { stopOnFatalResizeError(ctrl, attempt); options.onUnauthorized(); return false; }
+  if (code === "CONTRACT_VERSION_MISMATCH") { stopOnFatalResizeError(ctrl, attempt); options.onVersionMismatch(); return false; }
   attempt.lastSentDims = null;
   return attempt.desiredDims !== null;
 }
 
 async function callResizeSafe(
-  options: TerminalScreenStreamOptions,
-  streamId: string,
-  target: TerminalScreenStreamDimensions,
-  signal: AbortSignal,
+  options: TerminalScreenStreamOptions, streamId: string, target: TerminalScreenStreamDimensions, signal: AbortSignal,
 ): Promise<ResizeCallOutcome> {
   if (options.adapter.resizeScreen === undefined) return { ok: false, aborted: true, code: null };
   try {
-    const output = await options.adapter.resizeScreen(
-      { terminalId: options.terminalId, streamId, cols: target.cols, rows: target.rows },
-      { signal },
-    );
+    const output = await options.adapter.resizeScreen({ terminalId: options.terminalId, streamId, cols: target.cols, rows: target.rows }, { signal });
     return { ok: true, output };
   } catch (err: unknown) {
     const aborted = isAborted(signal);
@@ -129,12 +115,7 @@ async function callResizeSafe(
 }
 
 function applyResizeOutcome(
-  attempt: AttemptResizeState,
-  ctrl: StreamControllerState,
-  options: TerminalScreenStreamOptions,
-  streamId: string,
-  target: TerminalScreenStreamDimensions,
-  res: ResizeCallOutcome,
+  attempt: AttemptResizeState, ctrl: StreamControllerState, options: TerminalScreenStreamOptions, streamId: string, target: TerminalScreenStreamDimensions, res: ResizeCallOutcome,
 ): boolean {
   if (!res.ok) return handleAttemptResizeFailure(attempt, ctrl, options, res.aborted, res.code);
   if (isAttemptActive(attempt, ctrl) && attempt.activeStreamId === streamId && sameDims(attempt.lastSentDims, target)) {
@@ -143,11 +124,7 @@ function applyResizeOutcome(
   return true;
 }
 
-async function drainResizeQueue(
-  attempt: AttemptResizeState,
-  ctrl: StreamControllerState,
-  options: TerminalScreenStreamOptions,
-): Promise<void> {
+async function drainResizeQueue(attempt: AttemptResizeState, ctrl: StreamControllerState, options: TerminalScreenStreamOptions): Promise<void> {
   try {
     while (isAttemptActive(attempt, ctrl) && attempt.activeStreamId !== null && attempt.desiredDims !== null) {
       const target = attempt.desiredDims;
@@ -163,11 +140,7 @@ async function drainResizeQueue(
   }
 }
 
-function triggerResizeDrain(
-  attempt: AttemptResizeState,
-  ctrl: StreamControllerState,
-  options: TerminalScreenStreamOptions,
-): void {
+function triggerResizeDrain(attempt: AttemptResizeState, ctrl: StreamControllerState, options: TerminalScreenStreamOptions): void {
   if (attempt.draining || !isAttemptActive(attempt, ctrl)) return;
   attempt.draining = true;
   drainResizeQueue(attempt, ctrl, options).catch((err: unknown) => {
@@ -176,12 +149,7 @@ function triggerResizeDrain(
   });
 }
 
-function enqueueResizeRequest(
-  ctrl: StreamControllerState,
-  options: TerminalScreenStreamOptions,
-  cols: number,
-  rows: number,
-): void {
+function enqueueResizeRequest(ctrl: StreamControllerState, options: TerminalScreenStreamOptions, cols: number, rows: number): void {
   if (ctrl.stopped || options.adapter.resizeScreen === undefined || !isValidDim(cols) || !isValidDim(rows)) return;
   const next: TerminalScreenStreamDimensions = { cols, rows };
   const attempt = ctrl.currentAttempt;
@@ -193,17 +161,13 @@ function enqueueResizeRequest(
 }
 
 function dispatchScreenEvent(
-  ev: TerminalScreenStreamEvent,
-  options: TerminalScreenStreamOptions,
-  attempt: AttemptResizeState,
-  ctrl: StreamControllerState,
-  isReconnect: boolean,
-  receivedInit: boolean,
+  ev: TerminalScreenStreamEvent, options: TerminalScreenStreamOptions, attempt: AttemptResizeState, ctrl: StreamControllerState, isReconnect: boolean, receivedInit: boolean,
 ): ReconnectLoopOutcome | null {
   switch (ev.kind) {
     case "init":
       attempt.lastSentDims = { cols: ev.cols, rows: ev.rows };
       attempt.activeStreamId = ev.streamId !== undefined && ev.streamId.length > 0 ? ev.streamId : null;
+      attempt.inputQueue.bindStreamId(attempt.activeStreamId);
       options.onInit(ev.cols, ev.rows, isReconnect, ev.streamId);
       if (attempt.activeStreamId !== null && attempt.desiredDims !== null) {
         if (sameDims(attempt.desiredDims, attempt.lastSentDims)) attempt.desiredDims = null;
@@ -217,32 +181,46 @@ function dispatchScreenEvent(
       options.onResize(ev.cols, ev.rows);
       return null;
     case "end":
+      attempt.inputQueue.close();
       if (ev.reason === DISCONNECTED_END_REASON) return { action: "retry", resetBackoff: receivedInit };
       options.onEnded(ev.reason);
       return { action: "stop" };
   }
 }
 
-function buildWatchInput(options: TerminalScreenStreamOptions): {
-  readonly input: WatchTerminalScreenInput;
-  readonly dims: TerminalScreenStreamDimensions | null;
-} {
+function buildWatchInput(options: TerminalScreenStreamOptions): { readonly input: WatchTerminalScreenInput; readonly dims: TerminalScreenStreamDimensions | null } {
   const raw = options.getDimensions?.() ?? null;
   if (raw !== null && isValidDim(raw.cols) && isValidDim(raw.rows)) {
-    return {
-      input: { terminalId: options.terminalId, cols: raw.cols, rows: raw.rows },
-      dims: { cols: raw.cols, rows: raw.rows },
-    };
+    return { input: { terminalId: options.terminalId, cols: raw.cols, rows: raw.rows }, dims: { cols: raw.cols, rows: raw.rows } };
   }
   return { input: { terminalId: options.terminalId }, dims: null };
 }
 
+function createAttemptState(options: TerminalScreenStreamOptions, ctrl: StreamControllerState, signal: AbortSignal, dims: TerminalScreenStreamDimensions | null, queued: TerminalScreenStreamDimensions | null): AttemptResizeState {
+  const hasSendInput = options.adapter.sendScreenInput !== undefined;
+  const attempt: AttemptResizeState = {
+    signal,
+    inputQueue: createTerminalAttemptInputQueue(signal, {
+      terminalId: options.terminalId,
+      ...(hasSendInput
+        ? {
+            sendScreenInput: (inp, opts) =>
+              options.adapter.sendScreenInput !== undefined
+                ? options.adapter.sendScreenInput(inp, opts)
+                : Promise.resolve({ bytes: 0 }),
+          }
+        : {}),
+      onUnauthorized: options.onUnauthorized,
+      onVersionMismatch: options.onVersionMismatch,
+      onFatalStop: () => { stopOnFatalResizeError(ctrl, attempt); },
+    }),
+    activeStreamId: null, lastSentDims: dims, desiredDims: dims !== null ? null : queued, draining: false, closed: false,
+  };
+  return attempt;
+}
+
 async function consumeScreenStreamOnce(
-  options: TerminalScreenStreamOptions,
-  ctrl: StreamControllerState,
-  outerSignal: AbortSignal,
-  isReconnect: boolean,
-  progress: { receivedInit: boolean },
+  options: TerminalScreenStreamOptions, ctrl: StreamControllerState, outerSignal: AbortSignal, isReconnect: boolean, progress: { receivedInit: boolean },
 ): Promise<ReconnectLoopOutcome> {
   const attemptController = new AbortController();
   const forwardAbort = (): void => { attemptController.abort(); };
@@ -250,10 +228,7 @@ async function consumeScreenStreamOnce(
   const { input, dims } = buildWatchInput(options);
   const queued = ctrl.pendingDims;
   ctrl.pendingDims = null;
-  const attempt: AttemptResizeState = {
-    signal: attemptController.signal, activeStreamId: null, lastSentDims: dims,
-    desiredDims: dims !== null ? null : queued, draining: false, closed: false,
-  };
+  const attempt = createAttemptState(options, ctrl, attemptController.signal, dims, queued);
   ctrl.currentAttempt = attempt;
   try {
     const stream = await options.adapter.watchScreen(input, { signal: attemptController.signal });
@@ -269,6 +244,7 @@ async function consumeScreenStreamOnce(
   } finally {
     attempt.closed = true;
     attempt.desiredDims = null;
+    attempt.inputQueue.close();
     if (ctrl.currentAttempt === attempt) ctrl.currentAttempt = null;
     attemptController.abort();
     outerSignal.removeEventListener("abort", forwardAbort);
@@ -276,10 +252,7 @@ async function consumeScreenStreamOnce(
 }
 
 async function runScreenAttempt(
-  options: TerminalScreenStreamOptions,
-  ctrl: StreamControllerState,
-  signal: AbortSignal,
-  isReconnect: boolean,
+  options: TerminalScreenStreamOptions, ctrl: StreamControllerState, signal: AbortSignal, isReconnect: boolean,
 ): Promise<ReconnectLoopOutcome> {
   const progress = { receivedInit: false };
   try {
@@ -312,11 +285,17 @@ export function startTerminalScreenStream(options: TerminalScreenStreamOptions):
       if (ctrl.currentAttempt !== null) {
         ctrl.currentAttempt.closed = true;
         ctrl.currentAttempt.desiredDims = null;
+        ctrl.currentAttempt.inputQueue.close();
         ctrl.currentAttempt = null;
       }
       loop.stop();
     },
     done: loop.done,
     requestResize(cols: number, rows: number): void { enqueueResizeRequest(ctrl, options, cols, rows); },
+    sendInput(data: string): void {
+      if (!ctrl.stopped && data.length > 0 && ctrl.currentAttempt !== null && !ctrl.currentAttempt.closed) {
+        ctrl.currentAttempt.inputQueue.enqueue(data);
+      }
+    },
   };
 }

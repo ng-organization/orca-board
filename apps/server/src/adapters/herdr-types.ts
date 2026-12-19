@@ -297,6 +297,7 @@ export interface HerdrAttachSession {
   bind(handlers: HerdrAttachStreamHandlers): void;
   sendCredit(bytes: number): void;
   sendResize?(cols: number, rows: number): void;
+  sendInput?(data: Buffer): void;
   close(): void;
 }
 
