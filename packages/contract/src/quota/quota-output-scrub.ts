@@ -1,6 +1,7 @@
 import {
   scrubAccount,
   scrubNullableReasonField,
+  scrubSchemaField,
 } from "./quota-account-scrub.ts";
 import {
   containsEmailLikeText,
@@ -11,7 +12,12 @@ import {
   scrubRequiredStringField,
   type EmailScrubTracker,
 } from "./quota-email-scrub.ts";
-import type { ListQuotaOutput, QuotaProviderGroup } from "./quota-schemas.ts";
+import {
+  QuotaProviderSchema,
+  QuotaStatusSchema,
+  type ListQuotaOutput,
+  type QuotaProviderGroup,
+} from "./quota-schemas.ts";
 
 export { containsEmailLikeText, replaceEmailLikeSubstrings };
 
@@ -47,8 +53,20 @@ function scrubProviderGroup(
 ): QuotaProviderGroup {
   scanUnexpectedPropertiesForEmails(group, KNOWN_GROUP_KEYS, basePath, tracker);
   return {
-    provider: group.provider,
-    status: group.status,
+    provider: scrubSchemaField(
+      group.provider,
+      QuotaProviderSchema,
+      "claude_code",
+      `${basePath}.provider`,
+      tracker,
+    ),
+    status: scrubSchemaField(
+      group.status,
+      QuotaStatusSchema,
+      "unavailable",
+      `${basePath}.status`,
+      tracker,
+    ),
     unavailableReason: scrubNullableReasonField(
       group.unavailableReason,
       `${basePath}.unavailableReason`,
@@ -56,36 +74,14 @@ function scrubProviderGroup(
     ),
     ...(group.stale !== undefined ? { stale: group.stale } : {}),
     ...(group.refreshErrorReason !== undefined
-      ? {
-          refreshErrorReason: scrubNullableReasonField(
-            group.refreshErrorReason,
-            `${basePath}.refreshErrorReason`,
-            tracker,
-          ),
-        }
+      ? { refreshErrorReason: scrubNullableReasonField(group.refreshErrorReason, `${basePath}.refreshErrorReason`, tracker) }
       : {}),
-    dataUpdatedAt: scrubNullableStringField(
-      group.dataUpdatedAt,
-      `${basePath}.dataUpdatedAt`,
-      tracker,
-    ),
+    dataUpdatedAt: scrubNullableStringField(group.dataUpdatedAt, `${basePath}.dataUpdatedAt`, tracker),
     ...(group.lastKnownAt !== undefined
-      ? {
-          lastKnownAt: scrubNullableStringField(
-            group.lastKnownAt,
-            `${basePath}.lastKnownAt`,
-            tracker,
-          ),
-        }
+      ? { lastKnownAt: scrubNullableStringField(group.lastKnownAt, `${basePath}.lastKnownAt`, tracker) }
       : {}),
     ...(group.retryAt !== undefined
-      ? {
-          retryAt: scrubNullableStringField(
-            group.retryAt,
-            `${basePath}.retryAt`,
-            tracker,
-          ),
-        }
+      ? { retryAt: scrubNullableStringField(group.retryAt, `${basePath}.retryAt`, tracker) }
       : {}),
     accounts: group.accounts.map((account, idx) =>
       scrubAccount(account, `${basePath}.accounts[${String(idx)}]`, tracker),
