@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -136,7 +136,7 @@ it("Review3 #1: /clear BEFORE sendMessage (capturePreSendWatermark persists new 
     locate: () => { firstLocateDone(); return Promise.resolve(active); },
     sendToTerminal: () => {
       // AI writes opening turn to cl-s3 right when sendToTerminal runs
-      writeFileSync(
+      appendFileSync(
         f3,
         `${JSON.stringify({ type: "user", message: { content: "first after clear" } })}\n${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "reply after clear" }] } })}\n`,
         "utf8",
@@ -204,7 +204,7 @@ it("Review3 #2: tail consuming USER_INPUT BEFORE sendToTerminal resolves still e
     },
     sendToTerminal: async () => {
       // Simulate real herdr-core: PTY writes USER_INPUT & pushes status=working BEFORE terminal.send RPC returns!
-      writeFileSync(file, `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>fast echo</USER_REQUEST>" })}\n`, "utf8");
+      appendFileSync(file, `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>fast echo</USER_REQUEST>" })}\n`, "utf8");
       active = {
         kind: "located",
         session: { provider: "agy", sessionId: ConversationSessionIdSchema.parse("agy-race-1"), filePath: file, fullFilePath: null, fileExists: true },

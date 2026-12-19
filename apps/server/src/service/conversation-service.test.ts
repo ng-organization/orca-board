@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -277,9 +277,9 @@ it("tails on demand only while subscribed, confirms delivery read, detects rotat
   if (!sub.ok) throw new Error("expected subscription");
   const iter = sub.stream[Symbol.asyncIterator]();
 
-  writeFileSync(
+  appendFileSync(
     f1,
-    `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "old msg" })}\n${JSON.stringify({ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>fix tests\n/tmp/img1.png</USER_REQUEST>" })}\n`,
+    `${JSON.stringify({ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>fix tests\n/tmp/img1.png</USER_REQUEST>" })}\n`,
     "utf8",
   );
   h.emitLifecycle({ kind: "updated", agentId: AGENT_1, status: "working", turnSeq: 2 });
@@ -297,7 +297,7 @@ it("tails on demand only while subscribed, confirms delivery read, detects rotat
   const rotEv = await iter.next();
   expect(rotEv).toMatchObject({ done: false, value: { kind: "conversation_reset", reason: "file_rotated" } });
 
-  writeFileSync(f2, `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "after clear" })}\n`, "utf8");
+  appendFileSync(f2, `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "after clear" })}\n`, "utf8");
   activeSession = { provider: "agy", sessionId: ConversationSessionIdSchema.parse("s2"), filePath: f2, fullFilePath: null, fileExists: true };
   h.emitLifecycle({ kind: "updated", agentId: AGENT_1, status: "idle", turnSeq: 4 });
   const swEv = await iter.next();
