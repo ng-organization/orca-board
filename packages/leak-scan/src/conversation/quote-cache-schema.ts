@@ -7,15 +7,13 @@ import {
 } from "../shared/shingle-hash.ts";
 import {
   computeTargetBloomBytes,
-  hasRequiredSchema,
-  isQuickCheckOk,
-  listTableNames,
   parseNonNegIntMeta,
   readBloomState,
   repairBloomInTxIfNeeded,
   toBuffer,
   toSafeNumber,
 } from "../shared/sqlite-bloom.ts";
+import { hasRequiredSchema, isQuickCheckOk, listTableNames } from "../shared/sqlite-integrity.ts";
 import { isCorruptSqliteError, isSqliteSchemaError } from "../shared/sqlite-cache-error.ts";
 import type { ReadInspectResult } from "../shared/sqlite-wal-open.ts";
 import { emptyOwnerQuoteExcludeList } from "./exclude-list.ts";
@@ -25,7 +23,7 @@ export const CACHE_DB_FILENAME = "owner-quote.sqlite";
 const CACHE_SCHEMA_VERSION = "5";
 const EXCLUDE_HASH_HEX_RE = /^[0-9a-f]{64}$/u;
 
-const REQUIRED_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+export const REQUIRED_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   meta: ["key", "value"],
   files: [
     "file_id", "path_hash", "format", "dev", "ino", "size",

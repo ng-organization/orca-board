@@ -73,36 +73,6 @@ export function computeBloomSha256(bloom: Uint8Array): Buffer {
   return createHash("sha256").update(bloom).digest();
 }
 
-export function listTableNames(db: DatabaseSync): readonly unknown[] {
-  return db
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-    .all()
-    .map((row) => row["name"]);
-}
-
-export function isQuickCheckOk(db: DatabaseSync): boolean {
-  const quick = db.prepare("PRAGMA quick_check(1)").all();
-  return quick.length === 1 && quick[0]?.["quick_check"] === "ok";
-}
-
-export function hasRequiredSchema(
-  db: DatabaseSync,
-  tables: readonly unknown[],
-  requiredColumns: Readonly<Record<string, readonly string[]>>,
-): boolean {
-  for (const [tableName, expectedCols] of Object.entries(requiredColumns)) {
-    if (!tables.includes(tableName)) return false;
-    const actualCols = new Set(
-      db
-        .prepare(`PRAGMA table_info(${tableName})`)
-        .all()
-        .map((row) => row["name"]),
-    );
-    if (!expectedCols.every((col) => actualCols.has(col))) return false;
-  }
-  return true;
-}
-
 export function readBloomState(
   db: DatabaseSync,
 ): { readonly bloom: Uint8Array | null; readonly bloomCorrupt: boolean } {

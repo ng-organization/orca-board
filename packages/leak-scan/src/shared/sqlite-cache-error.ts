@@ -1,4 +1,5 @@
-import { chmodSync, closeSync, fchmodSync, mkdirSync, openSync, statSync } from "node:fs";
+import { chmodSync, closeSync, fchmodSync, mkdirSync, openSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   RESET_LOCK_FILENAME,
   cleanupStaleHolderFiles,
@@ -212,6 +213,57 @@ export function ensureDbFileCreatedPrivate(dbPath: string): void {
 export function removeDbFiles(dbPath: string): void {
   for (const suffix of ["-wal", "-shm", "-journal", ""]) {
     removeFileQuietly(`${dbPath}${suffix}`);
+  }
+}
+
+const DB_SIDECAR_SUFFIXES = ["", "-wal", "-shm", "-journal"] as const;
+
+function canonicalizePathForCompare(targetPath: string): string {
+  const abs = resolve(targetPath);
+  const tail: string[] = [];
+  let current = abs;
+  for (;;) {
+    try {
+      const resolved = realpathSync(current);
+      return tail.length === 0 ? resolved : join(resolved, ...tail);
+    } catch (err: unknown) {
+      const code = getErrorCode(err);
+      if (code !== "ENOENT" && code !== "ENOTDIR") return abs;
+      const parent = dirname(current);
+      if (parent === current) return abs;
+      tail.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
+
+function statIfExists(filePath: string): { readonly dev: bigint; readonly ino: bigint } | null {
+  try {
+    const st = statSync(filePath, { bigint: true });
+    return { dev: st.dev, ino: st.ino };
+  } catch (err: unknown) {
+    const code = getErrorCode(err);
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    if (!(err instanceof Error)) throw err;
+    return null;
+  }
+}
+
+export function assertPathOutsideDbFiles(
+  targetPath: string,
+  dbBasePath: string,
+  reasonCode: string,
+): void {
+  for (const suffix of DB_SIDECAR_SUFFIXES) {
+    const dbFile = `${dbBasePath}${suffix}`;
+    if (canonicalizePathForCompare(targetPath) === canonicalizePathForCompare(dbFile)) {
+      throw new OwnerQuoteCacheError("invalid_options", reasonCode);
+    }
+    const statA = statIfExists(targetPath);
+    const statB = statIfExists(dbFile);
+    if (statA !== null && statB !== null && statA.dev === statB.dev && statA.ino === statB.ino) {
+      throw new OwnerQuoteCacheError("invalid_options", reasonCode);
+    }
   }
 }
 

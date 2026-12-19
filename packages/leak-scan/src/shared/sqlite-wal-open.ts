@@ -65,7 +65,7 @@ export function rollbackQuietly(db: DatabaseSync | undefined): void {
   }
 }
 
-function closeDbQuietly(db: DatabaseSync | undefined): void {
+export function closeDbQuietly(db: DatabaseSync | undefined): void {
   if (db === undefined) return;
   try {
     db.close();
@@ -157,16 +157,6 @@ function attemptOpenSqliteDb<T>(params: SqliteOpenSpec<T>): OpenAttempt<T> {
   }
 }
 
-/**
- * Opens and validates a SQLite cache database, resetting and recreating it
- * under an exclusive reset file lock ONLY when SQLite reports genuine file or
- * schema corruption (`isCorruptSqliteError` or failed schema/meta validation).
- *
- * Safety contract: transient lock contention (`SQLITE_BUSY` / `SQLITE_LOCKED`)
- * or filesystem permission errors MUST NEVER be treated as database corruption
- * and MUST NEVER delete the live database; they propagate fail-closed via
- * `toCacheIoError` with active lock-holder attribution.
- */
 export interface BloomMetaLike {
   readonly writeGen: number;
   readonly postingCount: number;
@@ -272,6 +262,16 @@ export function syncBloomOffLock<TMeta extends BloomMetaLike, TSnapshot>(
   return null;
 }
 
+/**
+ * Opens and validates a SQLite cache database, resetting and recreating it
+ * under an exclusive reset file lock ONLY when SQLite reports genuine file or
+ * schema corruption (`isCorruptSqliteError` or failed schema/meta validation).
+ *
+ * Safety contract: transient lock contention (`SQLITE_BUSY` / `SQLITE_LOCKED`)
+ * or filesystem permission errors MUST NEVER be treated as database corruption
+ * and MUST NEVER delete the live database; they propagate fail-closed via
+ * `toCacheIoError` with active lock-holder attribution.
+ */
 export function openOrResetSqliteDb<T>(params: {
   readonly dbPath: string;
   readonly lockFileName?: string;
