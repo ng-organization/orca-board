@@ -2,8 +2,8 @@ import { join } from "node:path";
 import {
   APP_DIR_NAME,
   normalizeOrcaHome,
+  readAbsoluteEnvPath,
   resolveEffectiveHomeDir,
-  resolveOptionalAbsDir,
   resolveShimsInstallDir,
   resolveXdgDataHome,
   type ResolveAccountConfigDirOptions,
@@ -54,7 +54,7 @@ export function resolveInstallPaths(
     orcaHomeRoot !== null
       ? join(orcaHomeRoot, "install")
       : join(resolveXdgDataHome(accountOpts), APP_DIR_NAME);
-  const installRoot = resolveOptionalAbsDir(env, ORCA_INSTALL_ROOT_ENV, defaultInstallRoot);
+  const installRoot = readAbsoluteEnvPath(env, ORCA_INSTALL_ROOT_ENV) ?? defaultInstallRoot;
   const binDir =
     orcaHomeRoot !== null
       ? join(orcaHomeRoot, "bin")

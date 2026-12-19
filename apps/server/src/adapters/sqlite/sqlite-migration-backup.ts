@@ -12,7 +12,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
@@ -142,6 +142,10 @@ function readProtectedBackupPaths(stateDir: string | undefined): ProtectedBackup
     const parsed = parseJson(raw, UpgradeStateSchema);
     const paths = new Set<string>();
     if (typeof parsed.backupPath === "string") {
+      if (!isAbsolute(parsed.backupPath)) {
+        // Fail-safe: relative backupPath in upgrade-state.json is invalid; skip pruning.
+        return { ok: false };
+      }
       paths.add(resolve(parsed.backupPath));
       paths.add(resolveCanonicalSafe(parsed.backupPath));
     }
@@ -176,12 +180,21 @@ function listMigrationBackups(backupsDir: string, names: readonly string[]): Mig
       continue;
     }
     const fullPath = join(backupsDir, name);
+    let mtimeMs: number;
+    try {
+      mtimeMs = statSync(fullPath).mtimeMs;
+    } catch (err: unknown) {
+      if (isMissingError(err)) {
+        continue;
+      }
+      throw err;
+    }
     entries.push({
       name,
       fullPath,
       stamp: match[1],
       suffix: match[2] !== undefined ? Number.parseInt(match[2], 10) : 0,
-      mtimeMs: statSync(fullPath).mtimeMs,
+      mtimeMs,
     });
   }
   return entries.sort(compareNewestFirst);
