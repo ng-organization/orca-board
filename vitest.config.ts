@@ -41,6 +41,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "e2e",
+          globalSetup: ["tools/testing/headless-browser/board-prebuilt-global-setup.ts"],
           include: [
             "apps/**/*.e2e.test.{ts,tsx}",
             "packages/**/*.e2e.test.{ts,tsx}",
