@@ -1,5 +1,7 @@
 import { enMessages } from "../en/index.ts";
+import { enShellRecovery } from "../en/shell_recovery.ts";
 import { zhCnMessages } from "../zh-CN/index.ts";
+import { zhCnShellRecovery } from "../zh-CN/shell_recovery.ts";
 import {
   createTranslator,
   extractPlaceholderNames,
@@ -45,11 +47,13 @@ export {
   createTranslator,
   defineTranslation,
   enMessages,
+  enShellRecovery,
   extractPlaceholderNames,
   formatDate,
   formatNumber,
   formatRelativeTime,
   zhCnMessages,
+  zhCnShellRecovery,
   type EntryPlaceholders,
   type ExactTranslation,
   type ExtractPlaceholders,

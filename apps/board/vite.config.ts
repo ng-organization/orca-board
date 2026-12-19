@@ -8,6 +8,26 @@ const BOARD_DIR = import.meta.dirname;
 const SW_ENTRY = resolve(BOARD_DIR, "src/pairing/shell/service-worker.ts");
 const BOOT_FALLBACK_ENTRY = resolve(BOARD_DIR, "src/pairing/shell/boot-fallback.ts");
 const TOKENS_CSS_PATH = resolve(BOARD_DIR, "src/shared/tokens.css");
+const I18N_ZH_SHELL_RECOVERY = resolve(BOARD_DIR, "../../packages/i18n/zh-CN/shell_recovery.ts");
+const I18N_EN_SHELL_RECOVERY = resolve(BOARD_DIR, "../../packages/i18n/en/shell_recovery.ts");
+const VIRTUAL_SHELL_I18N = "\0virtual:shell-recovery-i18n";
+
+function shellRecoveryOnlyI18nPlugin(): Plugin {
+  return {
+    name: "orca-board-shell-recovery-i18n-only",
+    enforce: "pre",
+    resolveId(id) {
+      return id === "@orca-board/i18n" ? VIRTUAL_SHELL_I18N : null;
+    },
+    load(id) {
+      if (id !== VIRTUAL_SHELL_I18N) return null;
+      return [
+        `export { zhCnShellRecovery } from ${JSON.stringify(I18N_ZH_SHELL_RECOVERY)};`,
+        `export { enShellRecovery } from ${JSON.stringify(I18N_EN_SHELL_RECOVERY)};`,
+      ].join("\n");
+    },
+  };
+}
 
 function readTokenValues(): ReadonlyMap<string, string> {
   const source = readFileSync(TOKENS_CSS_PATH, "utf8");
@@ -67,6 +87,7 @@ async function buildStandaloneScript(outDir: string, entry: string, globalName: 
     configFile: false,
     root: BOARD_DIR,
     logLevel: "silent",
+    plugins: [shellRecoveryOnlyI18nPlugin()],
     build: {
       outDir,
       emptyOutDir: false,
