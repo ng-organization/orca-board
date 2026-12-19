@@ -1,4 +1,4 @@
-import { t } from "@orca-board/i18n";
+import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
 
 const ROOT_ID = "orca-board-root";
 const FALLBACK_ID = "orca-board-boot-fallback";
@@ -6,6 +6,7 @@ const LOCALE_KEY = "orca-board.locale";
 const SHELL_CACHE_PREFIX = "orca-board-shell:";
 const BOOT_TIMEOUT_MS = 10_000;
 const RUNTIME_ERROR_GRACE_MS = 50;
+const CACHE_CLEAR_TIMEOUT_MS = 3_000;
 
 type FallbackLocale = "zh-CN" | "en";
 
@@ -31,14 +32,14 @@ interface FallbackState {
 
 const COPY: Readonly<Record<FallbackLocale, FallbackCopy>> = {
   "zh-CN": {
-    heading: t("zh-CN", "shell_recovery.boot_heading"),
-    body: t("zh-CN", "shell_recovery.boot_body"),
-    action: t("zh-CN", "shell_recovery.reload_action"),
+    heading: zhCnShellRecovery["shell_recovery.boot_heading"],
+    body: zhCnShellRecovery["shell_recovery.boot_body"],
+    action: zhCnShellRecovery["shell_recovery.reload_action"],
   },
   en: {
-    heading: t("en", "shell_recovery.boot_heading"),
-    body: t("en", "shell_recovery.boot_body"),
-    action: t("en", "shell_recovery.reload_action"),
+    heading: enShellRecovery["shell_recovery.boot_heading"],
+    body: enShellRecovery["shell_recovery.boot_body"],
+    action: enShellRecovery["shell_recovery.reload_action"],
   },
 };
 
@@ -136,16 +137,24 @@ function triggerReload(state: FallbackState, button: HTMLButtonElement): void {
   if (state.reloading) return;
   state.reloading = true;
   button.disabled = true;
+  let navigated = false;
+  const navigate = (): void => {
+    if (navigated) return;
+    navigated = true;
+    window.clearTimeout(timer);
+    window.location.reload();
+  };
+  const timer = window.setTimeout(navigate, CACHE_CLEAR_TIMEOUT_MS);
   clearShellCachesOnly().then(
     (result) => {
       if (!result.ok && result.reason !== null) {
         button.dataset["cacheClearError"] = result.reason;
       }
-      window.location.reload();
+      navigate();
     },
     (err: unknown) => {
       button.dataset["cacheClearError"] = formatError(err);
-      window.location.reload();
+      navigate();
     },
   );
 }

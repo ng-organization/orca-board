@@ -1,5 +1,5 @@
 import { CONTRACT_VERSION } from "@orca-board/contract";
-import { t } from "@orca-board/i18n";
+import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
 import {
   SHELL_CACHE_PREFIX, buildShellCacheName, classifyShellRequest,
   discoverHtmlShellAssets, extractCssAssetUrls, extractManifestIconUrls,
@@ -27,14 +27,19 @@ interface StagedShellBundle { readonly activeUrls: ReadonlySet<string>; readonly
 const SW_ERROR_PAGE_CSP = "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 function buildSwErrorPageHtml(): string {
-  const heading = `${t("zh-CN", "shell_recovery.sw_heading")} / ${t("en", "shell_recovery.sw_heading")}`;
-  const body = `${t("zh-CN", "shell_recovery.sw_body")} / ${t("en", "shell_recovery.sw_body")}`;
-  const action = `${t("zh-CN", "shell_recovery.reload_action")} / ${t("en", "shell_recovery.reload_action")}`;
+  const heading = `${zhCnShellRecovery["shell_recovery.sw_heading"]} / ${enShellRecovery["shell_recovery.sw_heading"]}`;
+  const body = `${zhCnShellRecovery["shell_recovery.sw_body"]} / ${enShellRecovery["shell_recovery.sw_body"]}`;
+  const action = `${zhCnShellRecovery["shell_recovery.reload_action"]} / ${enShellRecovery["shell_recovery.reload_action"]}`;
   return [
     '<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" />',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
-    '<meta name="color-scheme" content="dark" /><title>orca-board</title></head><body><main>',
-    `<h1>${heading}</h1><p>${body}</p><a href="/">` + action + `</a></main></body></html>`,
+    '<meta name="color-scheme" content="dark" /><title>orca-board</title>',
+    '<link rel="stylesheet" href="/boot-fallback.css" /></head><body>',
+    '<main class="boot-fallback" role="alert"><div class="boot-fallback-card">',
+    `<h1 class="boot-fallback-title">${heading}</h1>`,
+    `<p class="boot-fallback-body">${body}</p>`,
+    `<div class="boot-fallback-actions"><a class="boot-fallback-btn" href="/">` + action + `</a></div>`,
+    `</div></main></body></html>`,
   ].join("");
 }
 

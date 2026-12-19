@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BoardApp, type BoardAppProps } from "./BoardApp.tsx";
+import { BoardErrorBoundary } from "./pairing/shell/BoardErrorBoundary.tsx";
 import { startBoardServiceWorkerRegistration } from "./pairing/shell/register-service-worker.ts";
 
 export const BOARD_ROOT_ELEMENT_ID = "orca-board-root";
@@ -24,16 +25,6 @@ function syncDocumentThemeColor(): void {
   meta.setAttribute("content", pageBg);
 }
 
-function dismissBootFallback(): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  const dismiss: unknown = Reflect.get(window, "__ORCA_BOOT_FALLBACK_DISMISS__");
-  if (typeof dismiss === "function") {
-    Reflect.apply(dismiss, window, []);
-  }
-}
-
 export function mountBoardApp(
   container: HTMLElement,
   props: BoardAppProps = {},
@@ -43,9 +34,10 @@ export function mountBoardApp(
   const root = createRoot(container);
   root.render(
     <StrictMode>
-      <BoardApp {...props} />
+      <BoardErrorBoundary>
+        <BoardApp {...props} />
+      </BoardErrorBoundary>
     </StrictMode>,
   );
-  dismissBootFallback();
   return root;
 }
