@@ -87,11 +87,10 @@ function resolvePlainTerminalRowDisplay(
   isSidebar: boolean,
   suppressGroupLabel: boolean,
 ) {
-  const readonlyText = t(locale, "board.plain_terminal_readonly");
   const familyText = formatTerminalFamilyLabel(locale, "plain");
   const rowLabels = resolveTreeRowLabels(locale, terminal.roleLabel, terminal.groupLabel, suppressGroupLabel || isSidebar);
-  const rowTitle = formatSidebarRowTitle(locale, familyText, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel);
-  const ariaLabel = formatSidebarRowAriaLabel(locale, terminal.name, familyText, readonlyText, rowLabels.roleLabel, rowLabels.groupLabel);
+  const rowTitle = formatSidebarRowTitle(locale, familyText, null, rowLabels.roleLabel, rowLabels.groupLabel);
+  const ariaLabel = formatSidebarRowAriaLabel(locale, terminal.name, familyText, null, rowLabels.roleLabel, rowLabels.groupLabel);
   return { rowLabels, rowTitle, ariaLabel };
 }
 

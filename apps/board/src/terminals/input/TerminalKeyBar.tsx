@@ -1,19 +1,23 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { MouseEvent, ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import {
+  encodeArrowKey,
+  type ArrowKeyDirection,
+  type TerminalInputModes,
+} from "./terminal-key-encoding.ts";
 
 export interface TerminalKeyBarProps {
   readonly locale: Locale;
   readonly ctrlActive: boolean;
   readonly safeBottom: boolean;
+  readonly getModes?: () => TerminalInputModes;
   readonly onToggleCtrl: () => void;
   readonly onPressKey: (bytes: string) => void;
   readonly onRefocusInput: () => void;
 }
 
-type ArrowDirection = "up" | "down" | "left" | "right";
-
-const ARROW_POINTS: Readonly<Record<ArrowDirection, string>> = {
+const ARROW_POINTS: Readonly<Record<ArrowKeyDirection, string>> = {
   up: "6 15 12 9 18 15",
   down: "6 9 12 15 18 9",
   left: "15 18 9 12 15 6",
@@ -21,18 +25,17 @@ const ARROW_POINTS: Readonly<Record<ArrowDirection, string>> = {
 };
 
 const ARROW_SPECS: ReadonlyArray<{
-  readonly dir: ArrowDirection;
-  readonly bytes: string;
+  readonly dir: ArrowKeyDirection;
   readonly ariaKey:
     | "conversation.terminal_key_up_aria"
     | "conversation.terminal_key_down_aria"
     | "conversation.terminal_key_left_aria"
     | "conversation.terminal_key_right_aria";
 }> = [
-  { dir: "up", bytes: "\x1b[A", ariaKey: "conversation.terminal_key_up_aria" },
-  { dir: "down", bytes: "\x1b[B", ariaKey: "conversation.terminal_key_down_aria" },
-  { dir: "left", bytes: "\x1b[D", ariaKey: "conversation.terminal_key_left_aria" },
-  { dir: "right", bytes: "\x1b[C", ariaKey: "conversation.terminal_key_right_aria" },
+  { dir: "up", ariaKey: "conversation.terminal_key_up_aria" },
+  { dir: "down", ariaKey: "conversation.terminal_key_down_aria" },
+  { dir: "left", ariaKey: "conversation.terminal_key_left_aria" },
+  { dir: "right", ariaKey: "conversation.terminal_key_right_aria" },
 ];
 
 const DIGIT_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"] as const;
@@ -46,7 +49,7 @@ const KEY_BUTTON_DEFAULT_CLASS =
 const KEY_BUTTON_ACTIVE_CLASS =
   "border-accent-border bg-accent-bg text-accent hover:bg-accent-bg-hover";
 
-function ArrowIcon(props: { readonly direction: ArrowDirection }): ReactElement {
+function ArrowIcon(props: { readonly direction: ArrowKeyDirection }): ReactElement {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="size-4 shrink-0">
       <polyline
@@ -92,8 +95,11 @@ function KeyButton(props: {
 }
 
 export function TerminalKeyBar(props: TerminalKeyBarProps): ReactElement {
-  const { locale, ctrlActive, safeBottom, onToggleCtrl, onPressKey, onRefocusInput } = props;
+  const { locale, ctrlActive, safeBottom, getModes, onToggleCtrl, onPressKey, onRefocusInput } = props;
   const fireKey = (bytes: string): void => { onPressKey(bytes); onRefocusInput(); };
+  const fireArrow = (dir: ArrowKeyDirection): void => {
+    fireKey(encodeArrowKey(dir, getModes?.().applicationCursorKeysMode === true));
+  };
   const fireCtrl = (): void => { onToggleCtrl(); onRefocusInput(); };
 
   return (
@@ -118,7 +124,7 @@ export function TerminalKeyBar(props: TerminalKeyBarProps): ReactElement {
           {t(locale, "conversation.terminal_key_ctrl")}
         </KeyButton>
         {ARROW_SPECS.map((spec) => (
-          <KeyButton key={spec.dir} testId={`terminal-key-${spec.dir}`} ariaLabel={t(locale, spec.ariaKey)} onActivate={() => { fireKey(spec.bytes); }}>
+          <KeyButton key={spec.dir} testId={`terminal-key-${spec.dir}`} ariaLabel={t(locale, spec.ariaKey)} onActivate={() => { fireArrow(spec.dir); }}>
             <ArrowIcon direction={spec.dir} />
           </KeyButton>
         ))}

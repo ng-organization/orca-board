@@ -29,18 +29,26 @@ type SendCallOutcome =
   | { readonly ok: true }
   | { readonly ok: false; readonly aborted: boolean; readonly code: BoardApiErrorCode | null };
 
+export const MAX_PENDING_TERMINAL_INPUT_BYTES = 256 * 1024;
+
 const textEncoder = new TextEncoder();
 
-function splitUtf8Chunks(text: string, maxBytes: number): string[] {
+interface QueuedInputChunk {
+  readonly text: string;
+  readonly bytes: number;
+}
+
+function splitUtf8Chunks(text: string, maxBytes: number): QueuedInputChunk[] {
   if (text.length === 0) return [];
-  if (textEncoder.encode(text).byteLength <= maxBytes) return [text];
-  const chunks: string[] = [];
+  const totalBytes = textEncoder.encode(text).byteLength;
+  if (totalBytes <= maxBytes) return [{ text, bytes: totalBytes }];
+  const chunks: QueuedInputChunk[] = [];
   let current = "";
   let currentBytes = 0;
   for (const codePoint of text) {
     const cpBytes = textEncoder.encode(codePoint).byteLength;
     if (currentBytes + cpBytes > maxBytes && current.length > 0) {
-      chunks.push(current);
+      chunks.push({ text: current, bytes: currentBytes });
       current = codePoint;
       currentBytes = cpBytes;
     } else {
@@ -48,23 +56,24 @@ function splitUtf8Chunks(text: string, maxBytes: number): string[] {
       currentBytes += cpBytes;
     }
   }
-  if (current.length > 0) chunks.push(current);
+  if (current.length > 0) chunks.push({ text: current, bytes: currentBytes });
   return chunks;
 }
 
-function takeNextBatch(queue: string[], maxBytes: number): string | null {
-  const first = queue.shift();
+function takeNextBatch(state: QueueRuntimeState, maxBytes: number): string | null {
+  const first = state.queue.shift();
   if (first === undefined) return null;
-  let combined = first;
-  let combinedBytes = textEncoder.encode(first).byteLength;
-  while (queue.length > 0) {
-    const peek = queue[0];
+  state.queuedBytes -= first.bytes;
+  let combined = first.text;
+  let combinedBytes = first.bytes;
+  while (state.queue.length > 0) {
+    const peek = state.queue[0];
     if (peek === undefined) break;
-    const peekBytes = textEncoder.encode(peek).byteLength;
-    if (combinedBytes + peekBytes > maxBytes) break;
-    queue.shift();
-    combined += peek;
-    combinedBytes += peekBytes;
+    if (combinedBytes + peek.bytes > maxBytes) break;
+    state.queue.shift();
+    state.queuedBytes -= peek.bytes;
+    combined += peek.text;
+    combinedBytes += peek.bytes;
   }
   return combined;
 }
@@ -88,10 +97,16 @@ async function callSendInputSafe(
 interface QueueRuntimeState {
   readonly signal: AbortSignal;
   readonly options: TerminalInputSenderOptions;
-  readonly queue: string[];
+  readonly queue: QueuedInputChunk[];
+  queuedBytes: number;
   activeStreamId: string | null;
   draining: boolean;
   closed: boolean;
+}
+
+function clearQueue(state: QueueRuntimeState): void {
+  state.queue.length = 0;
+  state.queuedBytes = 0;
 }
 
 function handleSendFailure(state: QueueRuntimeState, res: SendCallOutcome): boolean {
@@ -99,14 +114,14 @@ function handleSendFailure(state: QueueRuntimeState, res: SendCallOutcome): bool
   if (state.closed || res.aborted || state.signal.aborted) return false;
   if (res.code === "UNAUTHORIZED") {
     state.closed = true;
-    state.queue.length = 0;
+    clearQueue(state);
     state.options.onFatalStop();
     state.options.onUnauthorized();
     return false;
   }
   if (res.code === "CONTRACT_VERSION_MISMATCH") {
     state.closed = true;
-    state.queue.length = 0;
+    clearQueue(state);
     state.options.onFatalStop();
     state.options.onVersionMismatch();
     return false;
@@ -117,7 +132,7 @@ function handleSendFailure(state: QueueRuntimeState, res: SendCallOutcome): bool
 async function drainInputQueue(state: QueueRuntimeState): Promise<void> {
   try {
     while (!state.closed && !state.signal.aborted && state.activeStreamId !== null) {
-      const batch = takeNextBatch(state.queue, MAX_TERMINAL_SCREEN_INPUT_BYTES);
+      const batch = takeNextBatch(state, MAX_TERMINAL_SCREEN_INPUT_BYTES);
       if (batch === null) return;
       const res = await callSendInputSafe(state.options, state.activeStreamId, batch, state.signal);
       if (!handleSendFailure(state, res)) return;
@@ -152,6 +167,7 @@ export function createTerminalAttemptInputQueue(
     signal,
     options,
     queue: [],
+    queuedBytes: 0,
     activeStreamId: null,
     draining: false,
     closed: false,
@@ -167,13 +183,17 @@ export function createTerminalAttemptInputQueue(
         return;
       }
       for (const chunk of splitUtf8Chunks(data, MAX_TERMINAL_SCREEN_INPUT_BYTES)) {
+        if (state.activeStreamId === null && state.queuedBytes + chunk.bytes > MAX_PENDING_TERMINAL_INPUT_BYTES) {
+          break;
+        }
         state.queue.push(chunk);
+        state.queuedBytes += chunk.bytes;
       }
       triggerInputDrain(state);
     },
     close(): void {
       state.closed = true;
-      state.queue.length = 0;
+      clearQueue(state);
     },
   };
 }

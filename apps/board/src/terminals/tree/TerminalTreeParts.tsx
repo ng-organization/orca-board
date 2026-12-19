@@ -200,11 +200,16 @@ export function formatSidebarRowAriaLabel(
   locale: Locale,
   name: string,
   familyText: LocalizedText,
-  statusText: LocalizedText,
+  statusText: LocalizedText | null,
   roleLabel: string | null,
   groupLabel: string | null,
 ): LocalizedText {
   const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
+  if (statusText === null) {
+    return labels !== null
+      ? t(locale, "board.sidebar_plain_row_with_labels_aria", { name, family: familyText, labels })
+      : t(locale, "board.sidebar_plain_row_aria", { name, family: familyText });
+  }
   if (labels !== null) {
     return t(locale, "board.sidebar_row_with_labels_aria", { name, family: familyText, status: statusText, labels });
   }
@@ -214,11 +219,16 @@ export function formatSidebarRowAriaLabel(
 export function formatSidebarRowTitle(
   locale: Locale,
   familyText: LocalizedText,
-  statusText: LocalizedText,
+  statusText: LocalizedText | null,
   roleLabel: string | null,
   groupLabel: string | null,
 ): LocalizedText {
   const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
+  if (statusText === null) {
+    return labels !== null
+      ? t(locale, "board.sidebar_plain_title_with_labels", { family: familyText, labels })
+      : familyText;
+  }
   if (labels !== null) {
     return t(locale, "board.sidebar_title_with_labels", { family: familyText, status: statusText, labels });
   }

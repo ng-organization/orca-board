@@ -1,11 +1,16 @@
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal, type IBufferCell, type IBufferLine } from "@xterm/headless";
+import {
+  DEFAULT_TERMINAL_INPUT_MODES,
+  type TerminalInputModes,
+} from "../input/terminal-key-encoding.ts";
 import { resolveCellStyle, type ResolvedCellStyle } from "./terminal-colors.ts";
 
 export interface XtermDomRenderer {
   resetAndResize(cols: number, rows: number): void;
   resize(cols: number, rows: number): void;
   writeBase64(base64Data: string): void;
+  getModes(): TerminalInputModes;
   dispose(): void;
 }
 
@@ -227,6 +232,21 @@ function handleViewportWheel(state: RendererState, ev: WheelEvent): void {
   scheduleViewportPaint(state);
 }
 
+function disposeRenderer(state: RendererState, onWheel: (ev: WheelEvent) => void): void {
+  if (state.disposed) return;
+  state.disposed = true;
+  state.pendingOps.length = 0;
+  if (state.rafHandle !== null && typeof globalThis.cancelAnimationFrame === "function") {
+    globalThis.cancelAnimationFrame(state.rafHandle);
+    state.rafHandle = null;
+  }
+  state.container.removeEventListener("wheel", onWheel);
+  state.container.replaceChildren();
+  state.rowEls.length = 0;
+  state.signatures.length = 0;
+  state.term.dispose();
+}
+
 export function createXtermDomRenderer(container: HTMLElement): XtermDomRenderer {
   const term = new Terminal({
     cols: 80,
@@ -268,19 +288,15 @@ export function createXtermDomRenderer(container: HTMLElement): XtermDomRenderer
       state.pendingOps.push({ kind: "write", bytes: decodeBase64ToBytes(base64Data) });
       drainPendingOps(state);
     },
+    getModes(): TerminalInputModes {
+      if (state.disposed) return DEFAULT_TERMINAL_INPUT_MODES;
+      return {
+        bracketedPasteMode: state.term.modes.bracketedPasteMode,
+        applicationCursorKeysMode: state.term.modes.applicationCursorKeysMode,
+      };
+    },
     dispose(): void {
-      if (state.disposed) return;
-      state.disposed = true;
-      state.pendingOps.length = 0;
-      if (state.rafHandle !== null && typeof globalThis.cancelAnimationFrame === "function") {
-        globalThis.cancelAnimationFrame(state.rafHandle);
-        state.rafHandle = null;
-      }
-      state.container.removeEventListener("wheel", onWheel);
-      state.container.replaceChildren();
-      state.rowEls.length = 0;
-      state.signatures.length = 0;
-      state.term.dispose();
+      disposeRenderer(state, onWheel);
     },
   };
 }

@@ -2,12 +2,26 @@ import { parseJson } from "@orca-board/contract";
 import type { z } from "zod";
 import { HerdrFramedChannelRouter } from "./herdr-framed-channels.ts";
 import {
-  FramedAttachResultSchema, FramedHelloResultSchema, FramedRpcMessageSchema, FramedTerminalPingSchema,
-  HERDR_FRAME_AUTOMATIC_INPUT, HERDR_FRAME_CLOSE, HERDR_FRAME_CREDIT, HERDR_FRAME_DATA, HERDR_FRAME_RESIZE,
-  HerdrFramedParser, encodeHerdrCreditPayload, encodeHerdrFrame, encodeHerdrResizePayload, type HerdrDecodedFrame,
+  FramedAttachResultSchema,
+  FramedHelloResultSchema,
+  FramedRpcMessageSchema,
+  FramedTerminalPingSchema,
+  HERDR_FRAME_CLOSE,
+  HERDR_FRAME_CREDIT,
+  HERDR_FRAME_DATA,
+  HERDR_FRAME_RESIZE,
+  HerdrFramedParser,
+  assertAllowedReadOnlyFrame,
+  encodeHerdrCreditPayload,
+  encodeHerdrFrame,
+  encodeHerdrResizePayload,
+  type HerdrDecodedFrame,
 } from "./herdr-framed-protocol.ts";
 import type {
-  HerdrAttachObserveParams, HerdrAttachParams, HerdrAttachSession, HerdrFramedTerminalSyncResult,
+  HerdrAttachObserveParams,
+  HerdrAttachParams,
+  HerdrAttachSession,
+  HerdrFramedTerminalSyncResult,
 } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 
@@ -75,8 +89,15 @@ export class HerdrFramedClient {
       onStderr: (text) => { this.options.logger.debug("herdr_framed_stderr", { text }); },
       onDisconnect: (reason) => { this.handleDisconnect(reason); },
     });
-    this.helloTimer = setTimeout(() => { this.handleDisconnect("hello_timeout"); }, RPC_CALL_TIMEOUT_MS);
-    const helloLine = JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello", params: { framed: true } });
+    this.helloTimer = setTimeout(() => {
+      this.handleDisconnect("hello_timeout");
+    }, RPC_CALL_TIMEOUT_MS);
+    const helloLine = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 0,
+      method: "hello",
+      params: { framed: true },
+    });
     this.transport.write(`${helloLine}\n`);
   }
 
@@ -106,7 +127,9 @@ export class HerdrFramedClient {
     try {
       const msg = parseJson(line, FramedRpcMessageSchema);
       if (msg.error !== undefined) {
-        this.settleHello(this.options.createRpcError(msg.error.code, msg.error.message, msg.error.data));
+        this.settleHello(
+          this.options.createRpcError(msg.error.code, msg.error.message, msg.error.data),
+        );
         this.handleDisconnect("hello_error");
         return;
       }
@@ -140,7 +163,9 @@ export class HerdrFramedClient {
       this.pending.delete(msg.id);
       clearTimeout(entry.timer);
       if (msg.error !== undefined) {
-        entry.reject(this.options.createRpcError(msg.error.code, msg.error.message, msg.error.data));
+        entry.reject(
+          this.options.createRpcError(msg.error.code, msg.error.message, msg.error.data),
+        );
         return;
       }
       entry.resolve(msg.result);
@@ -167,10 +192,7 @@ export class HerdrFramedClient {
   }
 
   private sendFrame(channel: number, kind: number, payload: Buffer): void {
-    if (channel !== 0 && kind !== HERDR_FRAME_CREDIT && kind !== HERDR_FRAME_CLOSE && kind !== HERDR_FRAME_RESIZE) {
-      const label = kind === HERDR_FRAME_DATA ? "DATA" : kind === HERDR_FRAME_AUTOMATIC_INPUT ? "AUTOMATIC_INPUT" : String(kind);
-      throw new Error(`Read-only guard: forbidden outbound frame kind ${label} on attach channel ${String(channel)}`);
-    }
+    assertAllowedReadOnlyFrame(channel, kind);
     if (!this.closed) {
       this.transport.write(encodeHerdrFrame(channel, kind, payload));
     }
@@ -206,7 +228,10 @@ export class HerdrFramedClient {
     if (this.closed) throw new Error("herdr framed client is closed");
     const id = this.nextId;
     this.nextId += 1;
-    const payload = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }), "utf8");
+    const payload = Buffer.from(
+      JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      "utf8",
+    );
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);

@@ -162,3 +162,39 @@ it("lets outer scroll container scroll up to top before intercepting wheel for s
     outer.remove();
   }
 });
+
+it("exposes bracketedPasteMode and applicationCursorKeysMode via getModes and resets after dispose", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const renderer = createXtermDomRenderer(container);
+  try {
+    expect(renderer.getModes()).toEqual({
+      bracketedPasteMode: false,
+      applicationCursorKeysMode: false,
+    });
+
+    renderer.writeBase64(toBase64("\x1b[?2004h\x1b[?1h"));
+    await waitFor(() => {
+      expect(renderer.getModes()).toEqual({
+        bracketedPasteMode: true,
+        applicationCursorKeysMode: true,
+      });
+    });
+
+    renderer.writeBase64(toBase64("\x1b[?2004l\x1b[?1l"));
+    await waitFor(() => {
+      expect(renderer.getModes()).toEqual({
+        bracketedPasteMode: false,
+        applicationCursorKeysMode: false,
+      });
+    });
+  } finally {
+    renderer.dispose();
+    container.remove();
+  }
+
+  expect(renderer.getModes()).toEqual({
+    bracketedPasteMode: false,
+    applicationCursorKeysMode: false,
+  });
+});

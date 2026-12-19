@@ -1,12 +1,14 @@
 import { expect, it } from "vitest";
 import {
   applyStickyCtrlToText,
+  encodeArrowKey,
   encodeBeforeInputType,
   encodeCtrlCharacter,
+  encodePastedText,
   encodeTerminalKeyDown,
 } from "./terminal-key-encoding.ts";
 
-it("encodes Ctrl+letter and standard VT100 Ctrl symbol bytes", () => {
+it("encodes Ctrl+letter and standard VT100 Ctrl symbol bytes and rejects non-ASCII letters", () => {
   expect(encodeCtrlCharacter("a")).toBe("\x01");
   expect(encodeCtrlCharacter("c")).toBe("\x03");
   expect(encodeCtrlCharacter("C")).toBe("\x03");
@@ -19,6 +21,10 @@ it("encodes Ctrl+letter and standard VT100 Ctrl symbol bytes", () => {
   expect(encodeCtrlCharacter("@")).toBe("\x00");
   expect(encodeCtrlCharacter("1")).toBeNull();
   expect(encodeCtrlCharacter("ab")).toBeNull();
+  expect(encodeCtrlCharacter("ß")).toBeNull();
+  expect(encodeCtrlCharacter("ı")).toBeNull();
+  expect(encodeCtrlCharacter("ſ")).toBeNull();
+  expect(encodeCtrlCharacter("K")).toBeNull();
 });
 
 it("applies sticky Ctrl only to the leading controllable character and reports consumption", () => {
@@ -28,7 +34,7 @@ it("applies sticky Ctrl only to the leading controllable character and reports c
   expect(applyStickyCtrlToText("c", false)).toEqual({ encoded: "c", consumedStickyCtrl: false });
 });
 
-it("encodes physical navigation, editing, and Ctrl shortcuts into VT100 sequences", () => {
+it("encodes physical navigation, editing, Shift+Tab, application cursor arrows, and Ctrl shortcuts", () => {
   const base = { ctrlKey: false, altKey: false, metaKey: false, isComposing: false, stickyCtrl: false } as const;
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["Enter", "\r"],
@@ -47,6 +53,36 @@ it("encodes physical navigation, editing, and Ctrl shortcuts into VT100 sequence
       consumedStickyCtrl: false,
     });
   }
+  expect(encodeTerminalKeyDown({ ...base, key: "Tab", shiftKey: true })).toEqual({
+    kind: "send",
+    data: "\x1b[Z",
+    consumedStickyCtrl: false,
+  });
+  expect(encodeArrowKey("up", true)).toBe("\x1bOA");
+  expect(encodeArrowKey("down", true)).toBe("\x1bOB");
+  expect(encodeArrowKey("right", true)).toBe("\x1bOC");
+  expect(encodeArrowKey("left", true)).toBe("\x1bOD");
+  expect(encodeArrowKey("up", false)).toBe("\x1b[A");
+  expect(encodeTerminalKeyDown({ ...base, key: "ArrowUp", applicationCursorKeysMode: true })).toEqual({
+    kind: "send",
+    data: "\x1bOA",
+    consumedStickyCtrl: false,
+  });
+  expect(encodeTerminalKeyDown({ ...base, key: "ArrowDown", applicationCursorKeysMode: true })).toEqual({
+    kind: "send",
+    data: "\x1bOB",
+    consumedStickyCtrl: false,
+  });
+  expect(encodeTerminalKeyDown({ ...base, key: "ArrowRight", applicationCursorKeysMode: true })).toEqual({
+    kind: "send",
+    data: "\x1bOC",
+    consumedStickyCtrl: false,
+  });
+  expect(encodeTerminalKeyDown({ ...base, key: "ArrowLeft", applicationCursorKeysMode: true })).toEqual({
+    kind: "send",
+    data: "\x1bOD",
+    consumedStickyCtrl: false,
+  });
   expect(encodeTerminalKeyDown({ ...base, key: "c", ctrlKey: true })).toEqual({
     kind: "send",
     data: "\x03",
@@ -59,12 +95,24 @@ it("encodes physical navigation, editing, and Ctrl shortcuts into VT100 sequence
   });
 });
 
-it("passes through printable letters, IME composition, and Ctrl/Meta+V native paste shortcuts", () => {
+it("passes through printable letters, IME composition, Safari keyCode 229, Process key, and Ctrl/Meta+V", () => {
   const base = { ctrlKey: false, altKey: false, metaKey: false, isComposing: false, stickyCtrl: false } as const;
   expect(encodeTerminalKeyDown({ ...base, key: "c" })).toEqual({ kind: "passthrough" });
   expect(encodeTerminalKeyDown({ ...base, key: "v", ctrlKey: true })).toEqual({ kind: "passthrough" });
   expect(encodeTerminalKeyDown({ ...base, key: "V", metaKey: true })).toEqual({ kind: "passthrough" });
   expect(encodeTerminalKeyDown({ ...base, key: "Enter", isComposing: true })).toEqual({ kind: "passthrough" });
+  expect(encodeTerminalKeyDown({ ...base, key: "Enter", isComposing: false, keyCode: 229 })).toEqual({
+    kind: "passthrough",
+  });
+  expect(encodeTerminalKeyDown({ ...base, key: "Process", isComposing: false })).toEqual({
+    kind: "passthrough",
+  });
+});
+
+it("normalizes pasted line endings and wraps/sanitizes bracketed paste mode", () => {
+  expect(encodePastedText("line1\r\nline2\nline3", false)).toBe("line1\rline2\rline3");
+  expect(encodePastedText("line1\r\nline2\nline3", true)).toBe("\x1b[200~line1\rline2\rline3\x1b[201~");
+  expect(encodePastedText("a\x1b[201~bad\x1b[200~b\nend", true)).toBe("\x1b[200~abadb\rend\x1b[201~");
 });
 
 it("maps soft-keyboard beforeinput deletion and newline types outside IME composition", () => {
