@@ -34,6 +34,19 @@ export function getQuotaProviderDotClass(provider: QuotaProvider): string {
   }
 }
 
+const QUOTA_UNAVAILABLE_REASON_SHORT_I18N_KEYS = {
+  not_configured: "quota.reason_short_not_configured",
+  command_not_found: "quota.reason_short_command_not_found",
+  not_logged_in: "quota.reason_short_not_logged_in",
+  login_expired: "quota.reason_short_login_expired",
+  rate_limited: "quota.reason_short_rate_limited",
+  free_plan: "quota.reason_short_free_plan",
+  timeout: "quota.reason_short_timeout",
+  parse_error: "quota.reason_short_parse_error",
+  command_failed: "quota.reason_short_command_failed",
+  no_data: "quota.reason_short_no_data",
+} as const satisfies Readonly<Record<QuotaUnavailableReason, `quota.reason_short_${string}`>>;
+
 export function formatQuotaUnavailableReason(
   locale: Locale,
   reason: QuotaUnavailableReason,
@@ -41,26 +54,37 @@ export function formatQuotaUnavailableReason(
   return t(locale, QUOTA_UNAVAILABLE_REASON_I18N_KEYS[reason]);
 }
 
+export function formatQuotaUnavailableShortReason(
+  locale: Locale,
+  reason: QuotaUnavailableReason,
+): LocalizedText {
+  return t(locale, QUOTA_UNAVAILABLE_REASON_SHORT_I18N_KEYS[reason]);
+}
+
+export function floorQuotaPct(usedPct: number): number {
+  return Math.max(0, Math.min(100, Math.floor(usedPct)));
+}
+
 export function formatQuotaAccountLabel(locale: Locale, account: QuotaAccount): LocalizedText {
   if (account.slotNumber !== null) {
     if (account.shortName !== null && account.shortName.trim().length > 0) {
-      return t(locale, "board.quota_account_label_named", {
+      return t(locale, "quota.account_label_named", {
         slot: account.slotNumber,
         name: account.shortName.trim(),
       });
     }
-    return t(locale, "board.quota_account_label_slot", { slot: account.slotNumber });
+    return t(locale, "quota.account_label_slot", { slot: account.slotNumber });
   }
   if (account.accountId === "default") {
-    return t(locale, "board.quota_account_label_default");
+    return t(locale, "quota.account_label_default");
   }
   if (account.shortName !== null && account.shortName.trim().length > 0) {
-    return t(locale, "board.quota_account_label_named", {
+    return t(locale, "quota.account_label_named", {
       slot: account.accountId,
       name: account.shortName.trim(),
     });
   }
-  return t(locale, "board.quota_account_label_slot", { slot: account.accountId });
+  return t(locale, "quota.account_label_slot", { slot: account.accountId });
 }
 
 function getLocalDateParts(ms: number): {
@@ -100,11 +124,11 @@ export function formatQuotaResetLabel(
   referenceNowMs: number,
 ): LocalizedText {
   if (resetsAt === null) {
-    return t(locale, "board.quota_window_no_reset");
+    return t(locale, "quota.window_no_reset");
   }
   const ms = Date.parse(resetsAt);
   if (!Number.isFinite(ms)) {
-    return t(locale, "board.quota_window_no_reset");
+    return t(locale, "quota.window_no_reset");
   }
   const target = getLocalDateParts(ms);
   const now = getLocalDateParts(referenceNowMs);
@@ -112,10 +136,10 @@ export function formatQuotaResetLabel(
   const isSameDay =
     target.year === now.year && target.month === now.month && target.day === now.day;
   if (isSameDay) {
-    return t(locale, "board.quota_window_reset_at", { time: clock });
+    return t(locale, "quota.window_reset_at", { time: clock });
   }
   const dateLabel = `${String(target.month).padStart(2, "0")}/${String(target.day).padStart(2, "0")}`;
-  return t(locale, "board.quota_window_reset_date_at", { date: dateLabel, time: clock });
+  return t(locale, "quota.window_reset_date_at", { date: dateLabel, time: clock });
 }
 
 export function formatQuotaHeaderSummary(
@@ -123,11 +147,11 @@ export function formatQuotaHeaderSummary(
   data: ListQuotaOutput,
 ): LocalizedText {
   const totalAccounts = data.providers.reduce((sum, group) => sum + group.accounts.length, 0);
-  const accounts = t(locale, "board.quota_header_account_count", { count: totalAccounts });
+  const accounts = t(locale, "quota.header_account_count", { count: totalAccounts });
   const clock = formatLocalClock(data.fetchedAt);
   if (clock === null) return accounts;
-  const updated = t(locale, "board.quota_header_updated", { time: clock });
-  return t(locale, "board.quota_header_summary", { accounts, updated });
+  const updated = t(locale, "quota.header_updated", { time: clock });
+  return t(locale, "quota.header_summary", { accounts, updated });
 }
 
 export function formatQuotaStaleBanner(
@@ -136,13 +160,13 @@ export function formatQuotaStaleBanner(
 ): LocalizedText {
   const provider = formatQuotaProviderName(locale, group.provider);
   const reasonKey = group.refreshErrorReason ?? group.unavailableReason ?? "command_failed";
-  const reason = formatQuotaUnavailableReason(locale, reasonKey);
+  const reason = formatQuotaUnavailableShortReason(locale, reasonKey);
   const sourceIso = group.lastKnownAt ?? group.dataUpdatedAt;
   const clock = sourceIso !== null ? formatLocalClock(sourceIso) : null;
   if (clock === null) {
-    return t(locale, "board.quota_stale_banner_no_time", { provider, reason });
+    return t(locale, "quota.stale_banner_no_time", { provider, reason });
   }
-  return t(locale, "board.quota_stale_banner", { provider, reason, time: clock });
+  return t(locale, "quota.stale_banner", { provider, reason, time: clock });
 }
 
 export function formatQuotaExtraPoolLabel(
@@ -150,10 +174,10 @@ export function formatQuotaExtraPoolLabel(
   pool: QuotaExtraPool,
 ): LocalizedText {
   if (pool.poolKey === QUOTA_THIRD_PARTY_POOL_KEY) {
-    return t(locale, "board.quota_extra_pool_third_party");
+    return t(locale, "quota.extra_pool_third_party");
   }
   const text = pool.label !== null && pool.label !== undefined ? pool.label : pool.poolKey;
-  return t(locale, "board.quota_text_value", { value: text });
+  return t(locale, "quota.text_value", { value: text });
 }
 
 export function formatQuotaCompactWindowValue(
@@ -162,13 +186,13 @@ export function formatQuotaCompactWindowValue(
 ): LocalizedText {
   switch (window.status) {
     case "measured":
-      return t(locale, "board.quota_window_pct", { pct: Math.round(window.usedPct) });
+      return t(locale, "quota.window_pct", { pct: floorQuotaPct(window.usedPct) });
     case "unlimited":
-      return t(locale, "board.quota_window_unlimited");
+      return t(locale, "quota.window_unlimited");
     case "not_reported":
-      return t(locale, "board.quota_window_not_reported");
+      return t(locale, "quota.window_not_reported");
     case "unavailable":
-      return t(locale, "board.quota_account_unavailable");
+      return t(locale, "quota.account_unavailable");
   }
 }
 
@@ -185,10 +209,10 @@ export function formatQuotaRefreshButtonLabel(
   cooldownSeconds: number,
 ): LocalizedText {
   if (isRefreshing) {
-    return t(locale, "board.quota_refreshing");
+    return t(locale, "quota.refreshing");
   }
   if (cooldownSeconds > 0) {
-    return t(locale, "board.quota_refresh_cooldown", { seconds: cooldownSeconds });
+    return t(locale, "quota.refresh_cooldown", { seconds: cooldownSeconds });
   }
-  return t(locale, "board.quota_refresh");
+  return t(locale, "quota.refresh");
 }

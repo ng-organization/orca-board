@@ -9,6 +9,7 @@ import { subscribeForegroundReturn } from "../shared/api/foreground-wake.ts";
 
 export interface UseQuotaListParams {
   readonly apiBundle: BoardApiClientBundle;
+  readonly serverTimeOffsetMs?: number;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -46,10 +47,11 @@ interface QuotaFetchCallbacks {
 async function fetchQuotaSafe(
   apiBundle: BoardApiClientBundle,
   manualRefresh: boolean,
+  signal: AbortSignal,
 ): Promise<QuotaFetchOutcome> {
   try {
     const parsed = ListQuotaOutputSchema.safeParse(
-      await apiBundle.client.quota.list(manualRefresh ? { refresh: true } : {}),
+      await apiBundle.client.quota.list(manualRefresh ? { refresh: true } : {}, { signal }),
     );
     return parsed.success ? { ok: true, data: parsed.data } : { ok: false, code: "INTERNAL_ERROR" };
   } catch (err: unknown) {
@@ -92,21 +94,26 @@ function applyQuotaFailure(prev: QuotaListState, code: BoardApiErrorCode, silent
   return { status: "error", errorCode: code, isRefreshing: false };
 }
 
-function useCooldownTicker(nextManualRefreshAt: string | null): number {
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const active = computeCooldownSeconds(nextManualRefreshAt, nowMs) > 0;
+function useCooldownTicker(
+  nextManualRefreshAt: string | null,
+  nowMs: number,
+  serverTimeOffsetMs: number,
+  onTick: (nextNowMs: number) => void,
+): number {
+  const effectiveNowMs = nowMs + serverTimeOffsetMs;
+  const active = computeCooldownSeconds(nextManualRefreshAt, effectiveNowMs) > 0;
 
   useEffect(() => {
     if (!active) return;
     const timer = globalThis.setInterval(() => {
-      setNowMs(Date.now());
+      onTick(Date.now());
     }, 1000);
     return () => {
       globalThis.clearInterval(timer);
     };
-  }, [active]);
+  }, [active, onTick]);
 
-  return computeCooldownSeconds(nextManualRefreshAt, nowMs);
+  return computeCooldownSeconds(nextManualRefreshAt, effectiveNowMs);
 }
 
 interface QuotaLoadRequest {
@@ -138,14 +145,20 @@ function dispatchQuotaOutcome(
   setState((prev) => applyQuotaFailure(prev, outcome.code, silent));
 }
 
+interface InFlightQuotaRequest {
+  readonly manualRefresh: boolean;
+  readonly controller: AbortController;
+}
+
 function useQuotaLoadTrigger(params: {
   readonly apiBundle: BoardApiClientBundle;
   readonly callbacksRef: RefObject<QuotaFetchCallbacks>;
   readonly latestDataRef: RefObject<ListQuotaOutput | null>;
+  readonly setCooldownNowMs: (ms: number) => void;
   readonly setState: (updater: QuotaListState | ((prev: QuotaListState) => QuotaListState)) => void;
 }): (req: QuotaLoadRequest) => void {
-  const { apiBundle, callbacksRef, latestDataRef, setState } = params;
-  const inFlightRef = useRef<boolean>(false);
+  const { apiBundle, callbacksRef, latestDataRef, setCooldownNowMs, setState } = params;
+  const inFlightRef = useRef<InFlightQuotaRequest | null>(null);
   const requestSeqRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(true);
 
@@ -153,55 +166,73 @@ function useQuotaLoadTrigger(params: {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      inFlightRef.current?.controller.abort();
+      inFlightRef.current = null;
     };
   }, []);
 
   return useCallback(
     (req: QuotaLoadRequest): void => {
-      if (inFlightRef.current) return;
-      inFlightRef.current = true;
+      const current = inFlightRef.current;
+      if (current !== null) {
+        if (!req.manualRefresh || current.manualRefresh) return;
+        current.controller.abort();
+      }
+      const controller = new AbortController();
       const seq = requestSeqRef.current + 1;
       requestSeqRef.current = seq;
+      inFlightRef.current = { manualRefresh: req.manualRefresh, controller };
       if (req.markRefreshing) setState(markStateRefreshing);
 
       const applyOutcome = (outcome: QuotaFetchOutcome): void => {
-        inFlightRef.current = false;
+        if (requestSeqRef.current === seq) inFlightRef.current = null;
         if (!mountedRef.current || requestSeqRef.current !== seq) return;
+        setCooldownNowMs(Date.now());
         dispatchQuotaOutcome(outcome, req.silent, callbacksRef.current, (data) => {
           latestDataRef.current = data;
         }, setState);
       };
 
-      fetchQuotaSafe(apiBundle, req.manualRefresh).then(
+      fetchQuotaSafe(apiBundle, req.manualRefresh, controller.signal).then(
         applyOutcome,
         (err: unknown) => {
           applyOutcome({ ok: false, code: classifyApiError(err) });
         },
       );
     },
-    [apiBundle, callbacksRef, latestDataRef, setState],
+    [apiBundle, callbacksRef, latestDataRef, setCooldownNowMs, setState],
   );
 }
 
 export function useQuotaList(params: UseQuotaListParams): QuotaListController {
+  const serverTimeOffsetMs = params.serverTimeOffsetMs ?? 0;
   const [state, setState] = useState<QuotaListState>({ status: "loading" });
+  const [cooldownNowMs, setCooldownNowMs] = useState<number>(() => Date.now());
   const latestDataRef = useRef<ListQuotaOutput | null>(null);
+  const serverTimeOffsetRef = useRef<number>(serverTimeOffsetMs);
   const callbacksRef = useRef<QuotaFetchCallbacks>({
     onUnauthorized: params.onUnauthorized,
     onVersionMismatch: params.onVersionMismatch,
   });
 
   useEffect(() => {
+    serverTimeOffsetRef.current = serverTimeOffsetMs;
     callbacksRef.current.onUnauthorized = params.onUnauthorized;
     callbacksRef.current.onVersionMismatch = params.onVersionMismatch;
   });
 
   const nextManualRefreshAt = state.status === "ready" ? state.data.nextManualRefreshAt : null;
-  const cooldownSeconds = useCooldownTicker(nextManualRefreshAt);
+  const cooldownSeconds = useCooldownTicker(
+    nextManualRefreshAt,
+    cooldownNowMs,
+    serverTimeOffsetMs,
+    setCooldownNowMs,
+  );
   const runLoad = useQuotaLoadTrigger({
     apiBundle: params.apiBundle,
     callbacksRef,
     latestDataRef,
+    setCooldownNowMs,
     setState,
   });
 
@@ -212,13 +243,17 @@ export function useQuotaList(params: UseQuotaListParams): QuotaListController {
   useEffect(() => {
     return subscribeForegroundReturn(() => {
       const current = latestDataRef.current;
-      if (current === null || !isQuotaCacheExpired(current, Date.now())) return;
+      const effectiveNowMs = Date.now() + serverTimeOffsetRef.current;
+      if (current === null || !isQuotaCacheExpired(current, effectiveNowMs)) return;
       runLoad({ manualRefresh: false, silent: true, markRefreshing: false });
     });
   }, [runLoad]);
 
   const refresh = useCallback((): void => {
-    if (computeCooldownSeconds(latestDataRef.current?.nextManualRefreshAt ?? null, Date.now()) > 0) {
+    const localNowMs = Date.now();
+    const effectiveNowMs = localNowMs + serverTimeOffsetRef.current;
+    if (computeCooldownSeconds(latestDataRef.current?.nextManualRefreshAt ?? null, effectiveNowMs) > 0) {
+      setCooldownNowMs(localNowMs);
       return;
     }
     runLoad({ manualRefresh: true, silent: false, markRefreshing: true });

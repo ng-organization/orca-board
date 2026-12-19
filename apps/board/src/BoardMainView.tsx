@@ -185,7 +185,7 @@ function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesContro
   if (props.devicesView !== undefined && props.devicesView !== null) return props.devicesView;
   const subpageNode = renderMainStageSubpage({
     activeMainPage: props.activeMainPage, locale: props.locale, projects: props.snapshot.projects,
-    apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs, subpages, issueDetailNode,
+    apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs, serverTimeOffsetMs: props.snapshot.serverTimeOffsetMs, subpages, issueDetailNode,
     alertsNode: props.alertsNode, onVersionMismatch: props.onVersionMismatch,
   });
   if (subpageNode !== null) return subpageNode;

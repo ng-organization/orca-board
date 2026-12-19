@@ -14,7 +14,7 @@ export interface QuotaPageProps {
 
 function QuotaLoadingSkeleton(props: { readonly locale: Locale }): ReactElement {
   return (
-    <div role="status" aria-label={t(props.locale, "board.quota_loading")} className="flex flex-col gap-3">
+    <div role="status" aria-label={t(props.locale, "quota.loading")} className="flex flex-col gap-3">
       {[0, 1].map((idx) => (
         <div key={idx} className="flex animate-pulse flex-col gap-3 rounded-xl bg-bg-surface p-3">
           <div className="h-4 w-28 rounded-md bg-bg-raised" />
@@ -51,7 +51,7 @@ function QuotaErrorAlert(props: {
         onClick={props.onRetry}
         className="inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-strong bg-bg-raised px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {t(props.locale, "board.quota_retry")}
+        {t(props.locale, "quota.retry")}
       </button>
     </div>
   );
@@ -93,7 +93,7 @@ function QuotaReadyBody(props: {
 
       {state.data.providers.length === 0 ? (
         <p className="m-0 px-1 py-3 text-body leading-body text-text-muted">
-          {t(locale, "board.quota_empty")}
+          {t(locale, "quota.empty")}
         </p>
       ) : (
         <div className="flex w-full min-w-0 flex-col gap-3">

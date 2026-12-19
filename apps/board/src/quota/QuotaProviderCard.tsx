@@ -5,7 +5,7 @@ import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { QuotaAccountRow } from "./QuotaAccountRow.tsx";
 import {
   formatQuotaProviderName,
-  formatQuotaUnavailableReason,
+  formatQuotaUnavailableShortReason,
   getQuotaProviderDotClass,
 } from "./quota-labels.ts";
 
@@ -20,16 +20,16 @@ function NotConfiguredHint(props: {
   readonly provider: QuotaProviderGroup["provider"];
 }): ReactElement {
   const { locale, provider } = props;
-  const section = t(locale, "board.quota_config_section", { provider });
-  const key = t(locale, "board.quota_config_key");
+  const section = t(locale, "quota.config_section", { provider });
+  const key = t(locale, "quota.config_key");
 
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-bg-subtle px-3 py-2">
       <p className="m-0 text-agent leading-tight font-medium text-text-secondary">
-        {t(locale, "board.quota_provider_not_configured")}
+        {t(locale, "quota.provider_not_configured")}
       </p>
       <p className="m-0 text-caption leading-body wrap-anywhere text-text-muted">
-        {t(locale, "board.quota_provider_not_configured_hint", { section, key })}
+        {t(locale, "quota.provider_not_configured_hint", { section, key })}
       </p>
     </div>
   );
@@ -40,15 +40,15 @@ function ProviderUnavailableBox(props: {
   readonly group: QuotaProviderGroup;
 }): ReactElement {
   const { locale, group } = props;
-  const reason = group.unavailableReason ?? "command_failed";
+  const reason = group.unavailableReason ?? "no_data";
   if (reason === "not_configured") {
     return <NotConfiguredHint locale={locale} provider={group.provider} />;
   }
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-bg-subtle px-3 py-2">
       <p className="m-0 text-agent leading-tight font-medium text-text-secondary">
-        {t(locale, "board.quota_provider_unavailable", {
-          reason: formatQuotaUnavailableReason(locale, reason),
+        {t(locale, "quota.provider_unavailable", {
+          reason: formatQuotaUnavailableShortReason(locale, reason),
         })}
       </p>
     </div>
@@ -76,7 +76,7 @@ export function QuotaProviderCard(props: QuotaProviderCardProps): ReactElement {
         </div>
         {hasAccounts ? (
           <span className="shrink-0 text-caption leading-tight text-text-muted tabular-nums">
-            {t(locale, "board.quota_provider_count", { count: group.accounts.length })}
+            {t(locale, "quota.provider_count", { count: group.accounts.length })}
           </span>
         ) : null}
       </div>
@@ -84,9 +84,9 @@ export function QuotaProviderCard(props: QuotaProviderCardProps): ReactElement {
       {hasAccounts ? (
         <div className="flex flex-col">
           <div className="hidden pb-1 text-caption leading-tight text-text-muted lg:grid lg:grid-cols-3 lg:gap-4">
-            <span>{t(locale, "board.quota_col_account")}</span>
-            <span>{t(locale, "board.quota_window_five_hour")}</span>
-            <span>{t(locale, "board.quota_window_seven_day")}</span>
+            <span>{t(locale, "quota.col_account")}</span>
+            <span>{t(locale, "quota.window_five_hour")}</span>
+            <span>{t(locale, "quota.window_seven_day")}</span>
           </div>
           {group.accounts.map((account) => (
             <QuotaAccountRow

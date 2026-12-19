@@ -8,6 +8,7 @@ import {
   formatQuotaCompactWindowValue,
   formatQuotaExtraPoolLabel,
   formatQuotaUnavailableReason,
+  formatQuotaUnavailableShortReason,
   isAccountExhausted,
 } from "./quota-labels.ts";
 
@@ -27,22 +28,22 @@ function AccountBadges(props: { readonly locale: Locale; readonly account: Quota
     <div className="flex flex-wrap items-center gap-1">
       {account.active ? (
         <span className="inline-flex shrink-0 items-center rounded-md bg-accent-bg px-1.5 py-0.5 text-caption leading-tight font-medium whitespace-nowrap text-accent">
-          {t(locale, "board.quota_account_active")}
+          {t(locale, "quota.account_active")}
         </span>
       ) : null}
       {account.planLabel !== null ? (
         <span className="inline-flex shrink-0 items-center rounded-md bg-bg-raised px-1.5 py-0.5 text-caption leading-tight font-medium whitespace-nowrap text-text-secondary">
-          {t(locale, "board.quota_account_plan", { plan: account.planLabel })}
+          {t(locale, "quota.account_plan", { plan: account.planLabel })}
         </span>
       ) : null}
       {exhausted ? (
         <span className="inline-flex shrink-0 items-center rounded-md bg-danger-bg px-1.5 py-0.5 text-caption leading-tight font-semibold whitespace-nowrap text-danger-fg">
-          {t(locale, "board.quota_account_exhausted")}
+          {t(locale, "quota.account_exhausted")}
         </span>
       ) : null}
       {account.disabled ? (
         <span className="inline-flex shrink-0 items-center rounded-md bg-bg-raised px-1.5 py-0.5 text-caption leading-tight font-medium whitespace-nowrap text-text-muted">
-          {t(locale, "board.quota_account_disabled")}
+          {t(locale, "quota.account_disabled")}
         </span>
       ) : null}
     </div>
@@ -51,20 +52,20 @@ function AccountBadges(props: { readonly locale: Locale; readonly account: Quota
 
 function ExtraPoolRow(props: { readonly locale: Locale; readonly pool: QuotaExtraPool }): ReactElement {
   const { locale, pool } = props;
-  const fiveHour = t(locale, "board.quota_extra_pool_window", {
-    label: t(locale, "board.quota_window_five_hour"),
+  const fiveHour = t(locale, "quota.extra_pool_window", {
+    label: t(locale, "quota.window_five_hour"),
     value: formatQuotaCompactWindowValue(locale, pool.fiveHour),
   });
-  const sevenDay = t(locale, "board.quota_extra_pool_window", {
-    label: t(locale, "board.quota_window_seven_day"),
+  const sevenDay = t(locale, "quota.extra_pool_window", {
+    label: t(locale, "quota.window_seven_day"),
     value: formatQuotaCompactWindowValue(locale, pool.sevenDay),
   });
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-bg-subtle px-2 py-1 text-caption leading-tight text-text-secondary tabular-nums">
-      <span className="text-text-muted">{formatQuotaExtraPoolLabel(locale, pool)}</span>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md bg-bg-subtle px-2 py-1 text-caption leading-tight text-text-secondary tabular-nums">
+      <span className="min-w-0 wrap-anywhere text-text-muted">{formatQuotaExtraPoolLabel(locale, pool)}</span>
       <span className="whitespace-nowrap">
-        {t(locale, "board.quota_extra_pool_pair", { fiveHour, sevenDay })}
+        {t(locale, "quota.extra_pool_pair", { fiveHour, sevenDay })}
       </span>
     </div>
   );
@@ -81,14 +82,16 @@ function UnavailableAccountBody(props: {
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-bg-subtle px-3 py-2 lg:col-span-2">
       <p className="m-0 text-caption leading-tight font-medium text-text-secondary">
-        {t(locale, "board.quota_account_unavailable")}
+        {t(locale, "quota.account_unavailable_with_reason", {
+          reason: formatQuotaUnavailableShortReason(locale, reason),
+        })}
       </p>
       <p className="m-0 text-caption leading-body text-text-muted">
         {formatQuotaUnavailableReason(locale, reason)}
       </p>
       {lastKnownClock !== null ? (
         <p className="m-0 text-caption leading-tight text-text-muted tabular-nums">
-          {t(locale, "board.quota_last_known_at", { time: lastKnownClock })}
+          {t(locale, "quota.last_known_at", { time: lastKnownClock })}
         </p>
       ) : null}
     </div>
@@ -114,14 +117,14 @@ export function QuotaAccountRow(props: QuotaAccountRowProps): ReactElement {
           <div className="grid grid-cols-2 gap-3 lg:col-span-2 lg:gap-4">
             <QuotaWindowCell
               locale={locale}
-              label={t(locale, "board.quota_window_five_hour")}
+              label={t(locale, "quota.window_five_hour")}
               window={account.fiveHour}
               referenceNowMs={referenceNowMs}
               hideMobileLabel
             />
             <QuotaWindowCell
               locale={locale}
-              label={t(locale, "board.quota_window_seven_day")}
+              label={t(locale, "quota.window_seven_day")}
               window={account.sevenDay}
               referenceNowMs={referenceNowMs}
               hideMobileLabel
