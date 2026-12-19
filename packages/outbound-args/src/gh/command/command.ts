@@ -69,6 +69,7 @@ function evaluateStandardRule(params: {
     readsStdin: scanned.readsStdin,
     ...(scanned.fillsFromGit ? { fillsFromGit: true } : {}),
     ...(scanned.baseBranch !== undefined ? { baseBranch: scanned.baseBranch } : {}),
+    ...(scanned.headBranch !== undefined ? { headBranch: scanned.headBranch } : {}),
     ...repoFields(repoCheck),
     ...cwdPart,
   };

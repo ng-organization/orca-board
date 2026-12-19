@@ -5,12 +5,13 @@ import { runCliIfMain } from "./quality/check-shared.ts";
 import { analyzeGhArgs, type OutboundCommandPlan } from "./guard/outbound-github/gh-args.ts";
 import { checkCwdGitRemoteAgainstBoundRepo } from "./guard/outbound-github/gh-cwd-remote.ts";
 import {
-  readLocalGitFillMessages,
+  createPinnedGitleaksStdinRunner,
   runOutboundLeakAndQuoteChecks,
   spawnRealGhProcess,
   type OutboundTextPart,
   type RealGhResult,
 } from "./guard/outbound-github/gh-exec.ts";
+import { readLocalGitFillMessages } from "./guard/outbound-github/gh-git-fill.ts";
 import { collectOutboundParts } from "./guard/outbound-github/gh-payload.ts";
 import {
   GH_WRAPPER_MARKERS,
@@ -18,7 +19,6 @@ import {
   checkWrapperDepthLimit,
   formatPathForDisplay,
   requireAbsoluteEnvPath,
-  resolvePinnedGitleaksBin,
   resolvePinnedRealBinary,
   type AbsolutePathResult,
 } from "./guard/git-push/shim-config.ts";
@@ -30,7 +30,6 @@ import {
   MAX_WRAPPER_DEPTH,
   readStreamToBuffer,
   resolvePrivateConfigPath,
-  runGitleaksStdin,
   type GitleaksScanOutcome,
 } from "./guard-shared.ts";
 
@@ -51,7 +50,7 @@ export interface GuardDeps {
   readonly stdinIsTTY: boolean;
   readonly readStdinBytes: () => Promise<Buffer>;
   readonly readFileBytes: (filePath: string) => Promise<Buffer>;
-  readonly readGitFillMessages?: (baseBranch?: string) => Promise<string>;
+  readonly readGitFillMessages?: (baseBranch?: string, headBranch?: string) => Promise<string>;
   readonly checkPrivateConfigReadable: (filePath: string) => Promise<string | null>;
   readonly checkCwdRemote?: (params: {
     readonly boundRepo: string;
@@ -256,7 +255,6 @@ export function createDefaultDeps(options?: {
   const env = options?.env ?? process.env;
   const resolvedCwd = options?.cwd ?? process.cwd();
   const stdinIsTTY = options?.stdinIsTTY ?? process.stdin.isTTY;
-  const gitleaksBinOverride = options?.gitleaksBin;
 
   const resolvePinnedGh = (): Promise<AbsolutePathResult> =>
     resolvePinnedRealBinary({
@@ -275,28 +273,16 @@ export function createDefaultDeps(options?: {
     stdinIsTTY,
     readStdinBytes: () => readStreamToBuffer(process.stdin),
     readFileBytes: (filePath) => readFile(filePath),
-    readGitFillMessages: (baseBranch) =>
-      readLocalGitFillMessages({ cwd: resolvedCwd, env, ...(baseBranch !== undefined ? { baseBranch } : {}) }),
+    readGitFillMessages: (baseBranch, headBranch) =>
+      readLocalGitFillMessages({
+        cwd: resolvedCwd,
+        env,
+        ...(baseBranch !== undefined ? { baseBranch } : {}),
+        ...(headBranch !== undefined ? { headBranch } : {}),
+      }),
     checkPrivateConfigReadable,
     checkCwdRemote: (params) => checkCwdGitRemoteAgainstBoundRepo({ cwd: resolvedCwd, env, ...params }),
-    runGitleaksStdin: async (params) => {
-      const resolved = await resolvePinnedGitleaksBin({
-        env,
-        ...(gitleaksBinOverride !== undefined ? { overrideBin: gitleaksBinOverride } : {}),
-      });
-      if (!resolved.ok) {
-        return resolved.kind === "missing_binary"
-          ? { kind: "missing_binary" }
-          : { kind: "error", message: resolved.reason };
-      }
-      return runGitleaksStdin({
-        input: params.input,
-        mode: params.mode,
-        env,
-        gitleaksBin: resolved.bin,
-        ...(params.configPath !== undefined ? { configPath: params.configPath } : {}),
-      });
-    },
+    runGitleaksStdin: createPinnedGitleaksStdinRunner(env, options?.gitleaksBin),
     resolveRealGh: resolvePinnedGh,
     findRealGh: async () => {
       const res = await resolvePinnedGh();

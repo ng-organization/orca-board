@@ -34,6 +34,7 @@ export interface SubcommandRule {
   readonly fileFlag?: FlagSpec;
   readonly supportsFill?: boolean;
   readonly supportsAttach?: boolean;
+  readonly supportsRecover?: boolean;
   readonly positionalFilesAfterFirst?: boolean;
   readonly positionalUrlRepoMode?: PositionalUrlRepoMode;
   readonly otherValueLong?: readonly string[];
@@ -54,9 +55,10 @@ const ISSUE_CREATE_RULE: SubcommandRule = {
   textFlags: TITLE_BODY_TEXT_FLAGS,
   fileFlag: BODY_FILE_FLAG,
   supportsAttach: true,
+  supportsRecover: true,
   otherValueLong: [
     "--repo", "--assignee", "--blocked-by", "--blocking", "--label",
-    "--milestone", "--parent", "--project", "--recover", "--template", "--type",
+    "--milestone", "--parent", "--project", "--template", "--type",
   ],
   otherValueShort: ["R", "a", "l", "m", "p", "T"],
   boolLong: ["--editor", "--web"],
@@ -98,9 +100,10 @@ const PR_CREATE_RULE: SubcommandRule = {
   fileFlag: BODY_FILE_FLAG,
   supportsFill: true,
   supportsAttach: true,
+  supportsRecover: true,
   otherValueLong: [
     "--repo", "--assignee", "--base", "--head", "--label",
-    "--milestone", "--project", "--recover", "--reviewer", "--template",
+    "--milestone", "--project", "--reviewer", "--template",
   ],
   otherValueShort: ["R", "a", "B", "H", "l", "m", "p", "r", "T"],
   boolLong: [

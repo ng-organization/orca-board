@@ -66,6 +66,22 @@ function parseCombinedRawDiffZ(output: string): readonly CombinedRawDiffEntry[] 
   return out;
 }
 
+function isNewlyIntroducedPathEntry(entry: CombinedRawDiffEntry): boolean {
+  if (entry.path.length === 0 || /^D+$/u.test(entry.status)) return false;
+  return entry.oldShas.length > 0 && entry.oldShas.every(isZeroSha);
+}
+
+function shouldDecodeFallbackBlob(
+  entry: CombinedRawDiffEntry,
+  filesWithTextHunk: ReadonlySet<string>,
+  seenPaths: ReadonlySet<string>,
+): boolean {
+  if (filesWithTextHunk.has(entry.path) || seenPaths.has(entry.path)) return false;
+  if (/^D+$/u.test(entry.status) || entry.newMode === "160000") return false;
+  if (isZeroSha(entry.newSha) || entry.newSha.length < 40) return false;
+  return !entry.oldShas.includes(entry.newSha);
+}
+
 export function collectFilesWithTextHunks(diffStdout: string): ReadonlySet<string> {
   const withHunk = new Set<string>();
   let currentFile: string | null = null;
@@ -110,6 +126,7 @@ export async function appendBinaryFallbackFiles(params: {
   readonly sha: string;
   readonly filesWithTextHunk: ReadonlySet<string>;
   readonly files: PrePushAddedFile[];
+  readonly addedPaths?: string[];
 }): Promise<string | null> {
   const rawRes = await runGitTextOrError(
     params.ctx,
@@ -131,17 +148,14 @@ export async function appendBinaryFallbackFiles(params: {
   );
   if (!rawRes.ok) return rawRes.message;
 
+  const seenAddedPaths = new Set(params.addedPaths ?? []);
   const seenPaths = new Set(params.files.map((f) => f.path));
   for (const entry of parseCombinedRawDiffZ(rawRes.stdout)) {
-    if (
-      params.filesWithTextHunk.has(entry.path) ||
-      seenPaths.has(entry.path) ||
-      /^D+$/u.test(entry.status) ||
-      entry.newMode === "160000" ||
-      isZeroSha(entry.newSha) ||
-      entry.newSha.length < 40 ||
-      entry.oldShas.includes(entry.newSha)
-    ) {
+    if (params.addedPaths !== undefined && isNewlyIntroducedPathEntry(entry) && !seenAddedPaths.has(entry.path)) {
+      seenAddedPaths.add(entry.path);
+      params.addedPaths.push(entry.path);
+    }
+    if (!shouldDecodeFallbackBlob(entry, params.filesWithTextHunk, seenPaths)) {
       continue;
     }
     const blobRes = await captureReadOnlyGitBuffer(
@@ -179,7 +193,7 @@ export async function extractBareBlobObject(params: {
     return formatGitFailure("git cat-file blob", blobRes.exitCode, blobRes.stderr);
   }
   const lines = decodeBlobToAddedLines(blobRes.stdout);
-  if (lines.length > 0) {
+  if (lines.length > 0 || (params.path !== undefined && params.path.length > 0)) {
     params.blobs.push({
       sha: params.blobSha,
       shortSha: params.blobSha.slice(0, 8),

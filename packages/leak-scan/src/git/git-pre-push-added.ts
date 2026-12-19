@@ -23,13 +23,21 @@ export interface PrePushAddedCommit {
   readonly shortSha: string;
   readonly message: string;
   readonly files: readonly PrePushAddedFile[];
+  readonly addedPaths?: readonly string[];
 }
 
 export interface PrePushAddedTag {
   readonly sha: string;
   readonly shortSha: string;
   readonly refToken: string;
+  readonly tagName?: string;
   readonly message: string;
+}
+
+export interface PrePushAddedRef {
+  readonly kind: "branch" | "tag" | "other";
+  readonly name: string;
+  readonly refToken: string;
 }
 
 export type ExtractPrePushAddedOutcome =
@@ -38,12 +46,37 @@ export type ExtractPrePushAddedOutcome =
       readonly commits: readonly PrePushAddedCommit[];
       readonly tags: readonly PrePushAddedTag[];
       readonly blobs: readonly PrePushAddedBlob[];
+      readonly refs: readonly PrePushAddedRef[];
     }
   | { readonly ok: false; readonly message: string };
+
+const TAG_NAME_HEADER_RE = /^tag (.+)$/mu;
 
 function extractAnnotatedTagBody(rawTag: string): string {
   const sepIdx = rawTag.indexOf("\n\n");
   return sepIdx === -1 ? "" : rawTag.slice(sepIdx + 2);
+}
+
+function extractAnnotatedTagName(rawTag: string): string {
+  const sepIdx = rawTag.indexOf("\n\n");
+  const header = sepIdx === -1 ? rawTag : rawTag.slice(0, sepIdx);
+  return TAG_NAME_HEADER_RE.exec(header)?.[1]?.trim() ?? "";
+}
+
+function classifyPushedRemoteRef(remoteRef: string): PrePushAddedRef | null {
+  const trimmed = remoteRef.trim();
+  if (trimmed.length === 0) return null;
+  const refToken = formatRefToken(trimmed);
+  if (trimmed.startsWith("refs/heads/")) {
+    const name = trimmed.slice("refs/heads/".length);
+    return name.length > 0 ? { kind: "branch", name, refToken } : null;
+  }
+  if (trimmed.startsWith("refs/tags/")) {
+    const name = trimmed.slice("refs/tags/".length);
+    return name.length > 0 ? { kind: "tag", name, refToken } : null;
+  }
+  const name = trimmed.startsWith("refs/") ? trimmed.slice("refs/".length) : trimmed;
+  return name.length > 0 ? { kind: "other", name, refToken } : null;
 }
 
 function peelUpdateTags(params: {
@@ -62,11 +95,13 @@ function peelUpdateTags(params: {
     seenTagShas: params.seenTags,
     onTag: (tagSha, rawTag) => {
       const message = extractAnnotatedTagBody(rawTag);
-      if (message.trim().length > 0) {
+      const tagName = extractAnnotatedTagName(rawTag);
+      if (message.trim().length > 0 || tagName.length > 0) {
         params.tags.push({
           sha: tagSha,
           shortSha: tagSha.slice(0, 8),
           refToken: params.refToken,
+          ...(tagName.length > 0 ? { tagName } : {}),
           message,
         });
       }
@@ -104,17 +139,19 @@ async function extractCommitAddedContent(
   if (!diffRes.ok) return diffRes;
 
   const files: PrePushAddedFile[] = [...parseAddedFilesFromDiff(diffRes.stdout)];
+  const addedPaths: string[] = [];
   const binaryErr = await appendBinaryFallbackFiles({
     ctx,
     sha,
     filesWithTextHunk: collectFilesWithTextHunks(diffRes.stdout),
     files,
+    addedPaths,
   });
   if (binaryErr !== null) return { ok: false, message: binaryErr };
 
   return {
     ok: true,
-    commit: { sha, shortSha: sha.slice(0, 8), message: msgRes.stdout, files },
+    commit: { sha, shortSha: sha.slice(0, 8), message: msgRes.stdout, files, addedPaths },
   };
 }
 
@@ -151,12 +188,21 @@ async function processSingleAddedUpdate(params: {
   readonly seenCommits: Set<string>;
   readonly seenTags: Set<string>;
   readonly seenObjects: Set<string>;
+  readonly seenRemoteRefs: Set<string>;
   readonly commits: PrePushAddedCommit[];
   readonly tags: PrePushAddedTag[];
   readonly blobs: PrePushAddedBlob[];
+  readonly refs: PrePushAddedRef[];
 }): Promise<string | null> {
   const { ctx, update } = params;
   if (isZeroSha(update.localSha)) return null;
+
+  if (!params.seenRemoteRefs.has(update.remoteRef)) {
+    params.seenRemoteRefs.add(update.remoteRef);
+    const classifiedRef = classifyPushedRemoteRef(update.remoteRef);
+    if (classifiedRef !== null) params.refs.push(classifiedRef);
+  }
+
   const refToken = formatRefToken(update.localRef);
   const peeled = await peelUpdateTags({
     ctx,
@@ -194,9 +240,9 @@ async function processSingleAddedUpdate(params: {
 }
 
 /**
- * Extracts newly pushed commit messages, newly added diff lines (with
- * multi-encoding fallback for `-diff`/NUL/UTF-16 blobs), annotated tag bodies,
- * and pushed blob/tree targets for a git pre-push hook.
+ * Extracts newly pushed commit messages, added/renamed file paths, newly added
+ * diff lines (with multi-encoding fallback for `-diff`/NUL/UTF-16 blobs),
+ * annotated tag names/bodies, pushed ref names, and bare blob/tree targets.
  */
 export async function extractPrePushAddedTexts(params: {
   readonly updates: readonly PrePushUpdate[];
@@ -216,10 +262,12 @@ export async function extractPrePushAddedTexts(params: {
   const commits: PrePushAddedCommit[] = [];
   const tags: PrePushAddedTag[] = [];
   const blobs: PrePushAddedBlob[] = [];
+  const refs: PrePushAddedRef[] = [];
   const seenRanges = new Set<string>();
   const seenCommits = new Set<string>();
   const seenTags = new Set<string>();
   const seenObjects = new Set<string>();
+  const seenRemoteRefs = new Set<string>();
 
   for (const update of params.updates) {
     const err = await processSingleAddedUpdate({
@@ -231,11 +279,13 @@ export async function extractPrePushAddedTexts(params: {
       seenCommits,
       seenTags,
       seenObjects,
+      seenRemoteRefs,
       commits,
       tags,
       blobs,
+      refs,
     });
     if (err !== null) return { ok: false, message: err };
   }
-  return { ok: true, commits, tags, blobs };
+  return { ok: true, commits, tags, blobs, refs };
 }

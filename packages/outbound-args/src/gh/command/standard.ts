@@ -24,6 +24,7 @@ export interface StandardRuleScanOutput {
   readonly readsStdin: boolean;
   readonly fillsFromGit: boolean;
   readonly baseBranch?: string;
+  readonly headBranch?: string;
   readonly isOutbound: boolean;
   readonly sawHelp?: boolean;
   readonly unrecognizedFlag?: string;
@@ -43,6 +44,7 @@ interface StandardScanState {
   matchedAny: boolean;
   fillsFromGit: boolean;
   baseBranch: string | undefined;
+  headBranch: string | undefined;
   sawStandaloneHelp: boolean;
   unrecognizedFlag: string | undefined;
 }
@@ -106,6 +108,14 @@ function stepStandardLongFlag(
     const attachMatch = matchValueFlag(args, index, ["--attach"], []);
     if (attachMatch !== null) { recordAttachValue(attachMatch.value, state); return attachMatch.nextIndex; }
   }
+  if (rule.supportsRecover === true) {
+    const recoverMatch = matchValueFlag(args, index, ["--recover"], []);
+    if (recoverMatch !== null) {
+      state.matchedAny = true;
+      state.fileRefs.push({ kind: "flag", label: "--recover", pathText: recoverMatch.value });
+      return recoverMatch.nextIndex;
+    }
+  }
   const textOrFile = stepStandardTextOrFileLongFlag(args, index, rule, state);
   if (textOrFile !== null) return textOrFile;
   if (rule.otherValueLong !== undefined) {
@@ -115,6 +125,17 @@ function stepStandardLongFlag(
   if (matchBooleanLongFlag(arg, state.boolLongSet)) return index + 1;
   state.unrecognizedFlag ??= arg;
   return index + 1;
+}
+
+function applyOtherShortFlag(
+  ch: string,
+  val: string,
+  rule: SubcommandRule,
+  state: StandardScanState,
+): void {
+  if (rule.supportsFill !== true) return;
+  if (ch === "B" && val.length > 0) state.baseBranch = val;
+  if (ch === "H") state.headBranch = val;
 }
 
 function applyShortClusterChar(params: {
@@ -146,7 +167,7 @@ function applyShortClusterChar(params: {
   }
   if (state.otherShortSet.has(ch)) {
     const tail = extractShortClusterTail(args, index, arg, pos);
-    if (rule.supportsFill === true && ch === "B" && tail.value.length > 0) state.baseBranch = tail.value;
+    applyOtherShortFlag(ch, tail.value, rule, state);
     return tail.nextIdx;
   }
   if (rule.supportsFill === true && ch === "f") { state.fillsFromGit = true; state.matchedAny = true; return null; }
@@ -173,6 +194,30 @@ function stepStandardShortCluster(
   return index + 1;
 }
 
+function stepFillSpecificArg(
+  args: readonly string[],
+  index: number,
+  arg: string,
+  state: StandardScanState,
+): number | null {
+  if (FILL_LONG_FLAGS.has(arg)) {
+    state.fillsFromGit = true;
+    state.matchedAny = true;
+    return index + 1;
+  }
+  const baseMatch = matchValueFlag(args, index, ["--base"], ["B"]);
+  if (baseMatch !== null) {
+    if (baseMatch.value.length > 0) state.baseBranch = baseMatch.value;
+    return baseMatch.nextIndex;
+  }
+  const headMatch = matchValueFlag(args, index, ["--head"], ["H"]);
+  if (headMatch !== null) {
+    state.headBranch = headMatch.value;
+    return headMatch.nextIndex;
+  }
+  return null;
+}
+
 function stepStandardArg(
   args: readonly string[],
   index: number,
@@ -182,12 +227,8 @@ function stepStandardArg(
 ): number {
   if (arg === "--help" || arg === "-h") { state.sawStandaloneHelp = true; return index + 1; }
   if (rule.supportsFill === true) {
-    if (FILL_LONG_FLAGS.has(arg)) { state.fillsFromGit = true; state.matchedAny = true; return index + 1; }
-    const baseMatch = matchValueFlag(args, index, ["--base"], ["B"]);
-    if (baseMatch !== null) {
-      if (baseMatch.value.length > 0) state.baseBranch = baseMatch.value;
-      return baseMatch.nextIndex;
-    }
+    const fillNext = stepFillSpecificArg(args, index, arg, state);
+    if (fillNext !== null) return fillNext;
   }
   if (arg.startsWith("--")) return stepStandardLongFlag(args, index, arg, rule, state);
   if (arg.startsWith("-") && arg.length >= 2) return stepStandardShortCluster(args, index, arg, rule, state);
@@ -227,7 +268,8 @@ export function scanStandardGhRule(
     boolLongSet: new Set([...(rule.boolLong ?? []), "--help"]),
     boolShortSet: new Set(rule.boolShort ?? []),
     readsStdin: false, matchedAny: false, fillsFromGit: false,
-    baseBranch: undefined, sawStandaloneHelp: false, unrecognizedFlag: undefined,
+    baseBranch: undefined, headBranch: undefined,
+    sawStandaloneHelp: false, unrecognizedFlag: undefined,
   };
   scanArgsWithDoubleDash(
     rest,
@@ -254,6 +296,7 @@ export function scanStandardGhRule(
     readsStdin: state.readsStdin,
     fillsFromGit: state.fillsFromGit,
     ...(state.baseBranch !== undefined ? { baseBranch: state.baseBranch } : {}),
+    ...(state.headBranch !== undefined ? { headBranch: state.headBranch } : {}),
     isOutbound,
     ...(isHelpOnly ? { sawHelp: true } : {}),
     ...(state.unrecognizedFlag !== undefined ? { unrecognizedFlag: state.unrecognizedFlag } : {}),

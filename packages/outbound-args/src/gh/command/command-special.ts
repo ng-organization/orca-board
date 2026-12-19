@@ -29,6 +29,7 @@ export interface GhOutboundPlan {
   readonly readsStdin: boolean;
   readonly fillsFromGit?: boolean;
   readonly baseBranch?: string;
+  readonly headBranch?: string;
   readonly targetRepo?: ParsedGhRepoRef;
   readonly targetRepoRaw?: string;
   readonly usesCwdRepo?: boolean;

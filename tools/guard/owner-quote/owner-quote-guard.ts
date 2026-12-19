@@ -5,8 +5,6 @@ import {
   resolveDefaultOwnerQuoteExcludeFile,
   resolveDefaultOwnerQuoteRoots,
   type OwnerQuoteCheckResult,
-  type PrePushAddedBlob,
-  type PrePushAddedCommit,
   type PrePushUpdate,
 } from "@orca-board/leak-scan";
 import {
@@ -15,8 +13,12 @@ import {
   scanWithOptionalPublicMainSession,
 } from "./owner-quote-public-main.ts";
 import {
+  collectGitPushQuoteFindings,
   findMatchedLineRanges,
   formatLineRangeLabel,
+  hasAnyGitAddedQuoteHit,
+  isGitPushSubjectsEmpty,
+  type GitPushAddedSubjects,
   type NumberedLine,
 } from "./owner-quote-line-ranges.ts";
 import {
@@ -33,9 +35,11 @@ import {
 
 export {
   OWNER_QUOTE_PASS_ENV,
+  collectGitPushQuoteFindings,
   findMatchedLineRanges,
   formatOwnerQuoteGuardFailure,
   formatSafeOwnerQuoteError,
+  hasAnyGitAddedQuoteHit,
   type OwnerQuoteGuardOutcome,
 };
 
@@ -54,62 +58,6 @@ function resolveOwnerQuoteEnv(
   return env;
 }
 
-function collectCommitQuoteFindings(
-  commit: PrePushAddedCommit,
-  checkText: (text: string) => OwnerQuoteCheckResult,
-  findings: string[],
-): void {
-  if (commit.message.trim().length > 0 && checkText(commit.message).matched) {
-    findings.push(`- 提交 ${commit.shortSha} 的提交说明`);
-  }
-  for (const file of commit.files) {
-    const ranges = findMatchedLineRanges(file.addedLines, checkText);
-    for (const range of ranges) {
-      findings.push(`- 提交 ${commit.shortSha}，文件 ${file.path} ${formatLineRangeLabel(range)}`);
-    }
-  }
-}
-
-function collectBlobQuoteFindings(
-  blobs: readonly PrePushAddedBlob[],
-  checkText: (text: string) => OwnerQuoteCheckResult,
-  findings: string[],
-): void {
-  for (const blob of blobs) {
-    const ranges = findMatchedLineRanges(blob.lines, checkText);
-    for (const range of ranges) {
-      const target =
-        blob.path !== undefined
-          ? `对象 ${blob.shortSha}（${blob.refToken}），文件 ${blob.path}`
-          : `对象 ${blob.shortSha}（${blob.refToken}）`;
-      findings.push(`- ${target} ${formatLineRangeLabel(range)}`);
-    }
-  }
-}
-
-function commitHasQuoteHit(
-  commit: PrePushAddedCommit,
-  checkText: (text: string) => OwnerQuoteCheckResult,
-): boolean {
-  if (commit.message.trim().length > 0 && checkText(commit.message).matched) return true;
-  return commit.files.some(
-    (file) => file.addedLines.length > 0 && checkText(file.addedLines.map((l) => l.text).join("\n")).matched,
-  );
-}
-
-function hasAnyGitAddedQuoteHit(
-  commits: readonly PrePushAddedCommit[],
-  tags: readonly { readonly message: string }[],
-  blobs: readonly PrePushAddedBlob[],
-  checkText: (text: string) => OwnerQuoteCheckResult,
-): boolean {
-  return (
-    commits.some((c) => commitHasQuoteHit(c, checkText)) ||
-    tags.some((tag) => checkText(tag.message).matched) ||
-    blobs.some((b) => b.lines.length > 0 && checkText(b.lines.map((l) => l.text).join("\n")).matched)
-  );
-}
-
 function scanGitAddedTextsInSession(params: {
   readonly roots: readonly string[];
   readonly cacheDir: string;
@@ -119,25 +67,15 @@ function scanGitAddedTextsInSession(params: {
   readonly gitBin: string;
   readonly cwd: string;
   readonly gitEnv: Readonly<Record<string, string | undefined>>;
-  readonly commits: readonly PrePushAddedCommit[];
-  readonly tags: readonly { readonly shortSha: string; readonly refToken: string; readonly message: string }[];
-  readonly blobs: readonly PrePushAddedBlob[];
+  readonly subjects: GitPushAddedSubjects;
 }): Promise<readonly string[]> {
   return scanWithOptionalPublicMainSession({
     roots: params.roots,
     cacheDir: params.cacheDir,
     excludeFile: params.excludeFile,
-    hasQuoteHit: (checkText) => hasAnyGitAddedQuoteHit(params.commits, params.tags, params.blobs, checkText),
+    hasQuoteHit: (checkText) => hasAnyGitAddedQuoteHit(params.subjects, checkText),
     openPublicMain: () => openPushPublicMainSessionIfNeeded(params),
-    collectFindings: (checkText) => {
-      const findings: string[] = [];
-      for (const commit of params.commits) collectCommitQuoteFindings(commit, checkText, findings);
-      for (const tag of params.tags) {
-        if (checkText(tag.message).matched) findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的说明`);
-      }
-      collectBlobQuoteFindings(params.blobs, checkText, findings);
-      return findings;
-    },
+    collectFindings: (checkText) => collectGitPushQuoteFindings(params.subjects, checkText),
   });
 }
 
@@ -157,7 +95,7 @@ function finalizeFindingsOutcome(params: {
 }
 
 /**
- * 在 git pre-push 阶段检查本次推送新带出去的提交说明、新增改动行和附注标签是否含交办人原话。
+ * 在 git pre-push 阶段检查本次推送新带出去的提交说明、新增/重命名文件路径、新增改动行、分支名、标签名和附注标签是否含交办人原话。
  */
 export async function checkGitPushOwnerQuotes(params: {
   readonly updates: readonly PrePushUpdate[];
@@ -193,9 +131,7 @@ export async function checkGitPushOwnerQuotes(params: {
     if (!added.ok) {
       return { kind: "error", message: `提取新增内容失败（${added.message}），不能查就不推。` };
     }
-    if (added.commits.length === 0 && added.tags.length === 0 && added.blobs.length === 0) {
-      return { kind: "clean" };
-    }
+    if (isGitPushSubjectsEmpty(added)) return { kind: "clean" };
 
     const findings = await scanGitAddedTextsInSession({
       roots: resolveDefaultOwnerQuoteRoots(effectiveEnv),
@@ -206,9 +142,7 @@ export async function checkGitPushOwnerQuotes(params: {
       gitBin: params.gitBin,
       cwd: params.cwd,
       gitEnv: params.gitEnv,
-      commits: added.commits,
-      tags: added.tags,
-      blobs: added.blobs,
+      subjects: added,
     });
     return finalizeFindingsOutcome({
       findings,
