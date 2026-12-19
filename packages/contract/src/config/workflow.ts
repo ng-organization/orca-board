@@ -55,12 +55,6 @@ export const WorkflowNodeSchema = z.strictObject({
 });
 export type WorkflowNode = z.infer<typeof WorkflowNodeSchema>;
 
-export const ReportContractEntrySchema = z.strictObject({
-  id: ReportKindSchema,
-  requiredFields: z.array(z.string().min(1).max(64)).min(1),
-});
-export type ReportContractEntry = z.infer<typeof ReportContractEntrySchema>;
-
 function checkWorkflowHandoffs(
   nodes: readonly WorkflowNode[],
   nodeIds: ReadonlySet<string>,

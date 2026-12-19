@@ -214,8 +214,12 @@ describe("renderRoleLaunchAssets verifier tool permissions", () => {
   });
 });
 
+function hasAdjacentFlagPair(args: readonly string[], flag: string, value: string): boolean {
+  return args.some((item, idx) => item === flag && args[idx + 1] === value);
+}
+
 describe("renderRoleLaunchAssets codex adapter", () => {
-  it("maps tool policies to codex sandbox/approval flags and passes charter via developer_instructions", () => {
+  it("maps tool policies to codex sandbox/approval flag pairs and passes charter via developer_instructions", () => {
     const codex = makeProgram("codex", "builtin:codex", "cli");
     const codexWorker = renderRoleLaunchAssets({
       role: makeRole("worker", codex, "gpt-5.5-codex", { toolPolicy: "worker" }),
@@ -224,11 +228,10 @@ describe("renderRoleLaunchAssets codex adapter", () => {
       settingsFilePath: "/private/codex-role/settings.json",
       cwd: "/workspace/repo",
     });
-    expect(codexWorker.cliArgs).toContain("gpt-5.5-codex");
-    expect(codexWorker.cliArgs).toEqual(
-      expect.arrayContaining(["--sandbox", "workspace-write", "--ask-for-approval", "never", "--config"]),
-    );
-    expect(codexWorker.cliArgs.some((arg) => arg.startsWith("developer_instructions=") && arg.includes("# Worker Charter"))).toBe(true);
+    expect(hasAdjacentFlagPair(codexWorker.cliArgs, "--model", "gpt-5.5-codex")).toBe(true);
+    expect(hasAdjacentFlagPair(codexWorker.cliArgs, "--sandbox", "danger-full-access")).toBe(true);
+    expect(hasAdjacentFlagPair(codexWorker.cliArgs, "--ask-for-approval", "never")).toBe(true);
+    expect(codexWorker.cliArgs.some((arg, idx) => arg === "--config" && (codexWorker.cliArgs[idx + 1]?.startsWith("developer_instructions=") ?? false) && (codexWorker.cliArgs[idx + 1]?.includes("# Worker Charter") ?? false))).toBe(true);
     expect(codexWorker.statusReporting).toBe("osc7501");
 
     const codexReadOnly = renderRoleLaunchAssets({
@@ -238,9 +241,8 @@ describe("renderRoleLaunchAssets codex adapter", () => {
       settingsFilePath: "/private/codex-ro/settings.json",
       cwd: "/workspace/repo",
     });
-    expect(codexReadOnly.cliArgs).toEqual(
-      expect.arrayContaining(["--sandbox", "read-only", "--ask-for-approval", "on-request"]),
-    );
+    expect(hasAdjacentFlagPair(codexReadOnly.cliArgs, "--sandbox", "read-only")).toBe(true);
+    expect(hasAdjacentFlagPair(codexReadOnly.cliArgs, "--ask-for-approval", "on-request")).toBe(true);
 
     const codexVerifier = renderRoleLaunchAssets({
       role: makeRole("verifier", codex, "gpt-5.5-codex", { layer: 1, toolPolicy: "verifier" }),
@@ -249,9 +251,8 @@ describe("renderRoleLaunchAssets codex adapter", () => {
       settingsFilePath: "/private/codex-ver/settings.json",
       cwd: "/workspace/repo",
     });
-    expect(codexVerifier.cliArgs).toEqual(
-      expect.arrayContaining(["--sandbox", "workspace-write", "--ask-for-approval", "on-request"]),
-    );
+    expect(hasAdjacentFlagPair(codexVerifier.cliArgs, "--sandbox", "workspace-write")).toBe(true);
+    expect(hasAdjacentFlagPair(codexVerifier.cliArgs, "--ask-for-approval", "on-request")).toBe(true);
   });
 });
 

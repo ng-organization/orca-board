@@ -26,7 +26,7 @@ export interface AgyRolePermissionPolicy {
 }
 
 export interface CodexRolePermissionPolicy {
-  readonly sandbox: "read-only" | "workspace-write";
+  readonly sandbox: "read-only" | "workspace-write" | "danger-full-access";
   readonly askForApproval: "on-request" | "never";
 }
 
