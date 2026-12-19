@@ -1,12 +1,15 @@
-# 每次推送和 PR 在 GitHub 自带测试机上跑类型检查、代码检查、测试、目录骨架与边界检查、过渡做法记号检查、ADR 格式检查与词汇表禁用词检查，并核对装依赖后钩子已自动启用。
+# 每次 main 推送、PR 和合并队列（merge_group）在 GitHub 自带测试机上跑类型检查、代码检查、测试、目录骨架与边界检查、过渡做法记号检查、ADR 格式检查与词汇表禁用词检查，并核对装依赖后钩子已自动启用。
 # PR 额外按 ADR 0012 执行：防改松守卫（普通 PR 禁碰受保护文件与 package.json scripts，并用主干检查配置和 tools/ 审；check-adjustment 单用 PR 新配置审全仓）及 bug 单旧代码失败回归测试验证。
+# push 仅限 main 分支，避免每个 PR 分支推送重复跑两遍全仓检查；merge_group 使用 github.event.merge_group.base_sha 作为 check:decisions / check:glossary 比较基准。
 # 本地 pnpm run check 与本工作流调用同一批经 tools/run-with-ci-env.ts 注入 CI=true GITHUB_ACTIONS=true 的脚本，请勿为了本地方便去掉环境变量包装（见 Issue #60）。
 name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  merge_group:
 
 permissions:
   contents: read
@@ -72,9 +75,12 @@ jobs:
           GIT_REF: ${{ github.ref }}
           PR_MERGE_BASE_SHA: ${{ steps.pr_guard.outputs.merge_base_sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then
             pnpm run check:decisions --base "$PR_MERGE_BASE_SHA"
+          elif [ "$EVENT_NAME" = "merge_group" ]; then
+            pnpm run check:decisions --base "$MERGE_GROUP_BASE_SHA"
           elif [ "$EVENT_NAME" = "push" ] && [ "$GIT_REF" = "refs/heads/main" ]; then
             pnpm run check:decisions --base "$PUSH_BEFORE_SHA"
           else
@@ -113,8 +119,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           GIT_REF: ${{ github.ref }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          if [ "$EVENT_NAME" = "push" ] && [ "$GIT_REF" = "refs/heads/main" ]; then
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            pnpm run check:glossary --base "$MERGE_GROUP_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$GIT_REF" = "refs/heads/main" ]; then
             pnpm run check:glossary --base "$PUSH_BEFORE_SHA"
           else
             pnpm run check:glossary
