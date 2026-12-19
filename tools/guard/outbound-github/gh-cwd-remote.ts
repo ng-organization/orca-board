@@ -3,6 +3,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import {
   parseGitRemoteVerboseAndGhResolved,
   verifyCwdGitRemotesAgainstBoundRepo,
+  type BoundRepoAliasesInput,
   type CwdRemoteCheckResult,
 } from "@orca-board/outbound-args";
 import { GIT_WRAPPER_MARKERS, resolvePinnedRealBinary } from "../git-push/shim-config.ts";
@@ -87,9 +88,9 @@ function formatCwdRemoteFailure(
   }
   const expected = result.expected ?? boundRepo;
   if (result.actual !== undefined) {
-    return `${prefix}：当前目录的 git 远端（${result.actual}）与当前绑定仓库（${expected}）不一致，拒绝跨仓操作。请显式传 -R ${expected} 或在绑定仓库目录执行。`;
+    return `${prefix}：当前目录的 git 远端（${result.actual}）与当前绑定仓库（${expected}）不一致，拒绝跨仓操作。请显式传 -R ${boundRepo} 或在绑定仓库目录执行。`;
   }
-  return `${prefix}：当前目录的 git 远端与当前绑定仓库（${expected}）不一致（${result.detail}），拒绝操作。请显式传 -R ${expected} 或在绑定仓库目录执行。`;
+  return `${prefix}：当前目录的 git 远端与当前绑定仓库（${expected}）不一致（${result.detail}），拒绝操作。请显式传 -R ${boundRepo} 或在绑定仓库目录执行。`;
 }
 
 function formatCwdCheckError(summary: string, boundRepo: string, detail: string): string {
@@ -156,6 +157,7 @@ export async function checkCwdGitRemoteAgainstBoundRepo(params: {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly boundRepo: string;
+  readonly boundRepoAliases?: BoundRepoAliasesInput;
   readonly summary: string;
 }): Promise<string | null> {
   const gitRes = await resolveRealGitForCwdCheck(params.cwd, params.env);
@@ -196,6 +198,7 @@ export async function checkCwdGitRemoteAgainstBoundRepo(params: {
   }
   const verdict = verifyCwdGitRemotesAgainstBoundRepo({
     boundRepo: params.boundRepo,
+    ...(params.boundRepoAliases !== undefined ? { boundRepoAliases: params.boundRepoAliases } : {}),
     remotes: parsed.remotes,
   });
   return verdict.ok ? null : formatCwdRemoteFailure(params.summary, params.boundRepo, verdict);

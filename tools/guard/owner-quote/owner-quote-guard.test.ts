@@ -18,6 +18,7 @@ import {
   formatSafeOwnerQuoteError,
 } from "./owner-quote-guard.ts";
 import { runOutboundLeakAndQuoteChecks } from "../outbound-github/gh-exec.ts";
+import { selectGhCandidateRemoteNames } from "./owner-quote-public-main.ts";
 
 let tempDir: string;
 
@@ -248,4 +249,56 @@ it("审查二轮 #3：原话库 SQLite 写库出错时按原话库故障拦下�
   expect(outcome.message).not.toContain("对话文件或目录无法读取");
   expect(outcome.message).not.toContain(homeDir);
   expect(outcome.message).not.toContain(xdgCache);
+});
+
+it("selectGhCandidateRemoteNames 在配置了绑定仓库曾用地址时双向匹配远端，不扩大到等价集合外仓库", () => {
+  const newRepo = "fake-new-org/fake-repo";
+  const oldRepo = "fake-old-org/fake-repo";
+  const oldOrigin = [{ name: "origin", url: `https://github.com/${oldRepo}.git` }];
+  const newOrigin = [{ name: "origin", url: `git@github.com:${newRepo}.git` }];
+
+  // Target is new address while local remote is old address.
+  expect(
+    selectGhCandidateRemoteNames(oldOrigin, newRepo, undefined, {
+      boundRepo: newRepo,
+      boundRepoAliases: oldRepo,
+    }),
+  ).toEqual(["origin"]);
+
+  // Reverse: target is old address while local remote is new address.
+  expect(
+    selectGhCandidateRemoteNames(newOrigin, oldRepo, undefined, {
+      boundRepo: newRepo,
+      boundRepoAliases: oldRepo,
+    }),
+  ).toEqual(["origin"]);
+
+  // Exact match remote is ordered ahead of alias remote.
+  expect(
+    selectGhCandidateRemoteNames(
+      [
+        { name: "origin", url: `https://github.com/${oldRepo}.git` },
+        { name: "upstream", url: `https://github.com/${newRepo}.git` },
+      ],
+      newRepo,
+      undefined,
+      { boundRepo: newRepo, boundRepoAliases: oldRepo },
+    ),
+  ).toEqual(["upstream", "origin"]);
+
+  // Target outside equivalence set must not match bound remotes.
+  expect(
+    selectGhCandidateRemoteNames(oldOrigin, "other-org/other-repo", undefined, {
+      boundRepo: newRepo,
+      boundRepoAliases: oldRepo,
+    }),
+  ).toEqual([]);
+
+  // Invalid alias must not expand matches.
+  expect(
+    selectGhCandidateRemoteNames(oldOrigin, newRepo, undefined, {
+      boundRepo: newRepo,
+      boundRepoAliases: `${oldRepo},bad-alias`,
+    }),
+  ).toEqual([]);
 });

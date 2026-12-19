@@ -110,7 +110,7 @@ async function resolveLocalEvalContext(
   const offlineIssuesJson = values.get("issue-labels-json");
   if (offlineBody !== undefined && offlineIssuesJson !== undefined) {
     const repo = parseGitHubRepoSlug(
-      values.get("repo") ?? "ng-technology-llc/orca-board",
+      values.get("repo") ?? "ng-organization/orca-board",
     );
     const nums = extractClosingIssueNumbers(offlineBody, repo);
     return {

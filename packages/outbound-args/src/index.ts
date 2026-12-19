@@ -70,11 +70,19 @@ export {
   type ResolveGitCommandOptions,
 } from "./git/command.ts";
 export {
+  parseBoundRepoAliases,
+  resolveBoundRepoSet,
+  verifyGhApiBoundRepo,
+  verifyGhTargetRepo,
+  type BoundRepoAliasesInput,
+  type BoundRepoAliasesResult,
+  type BoundRepoSet,
+  type BoundRepoSetResult,
+} from "./shared/bound-repo.ts";
+export {
   extractGhRepoFromResourceUrl,
   isApiEndpointRepoPlaceholder,
   parseGhRepoRef,
-  verifyGhApiBoundRepo,
-  verifyGhTargetRepo,
   type GhRepoCheckResult,
   type ParsedGhRepoRef,
 } from "./gh/repo.ts";

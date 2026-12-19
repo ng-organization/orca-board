@@ -11,7 +11,12 @@ import {
   type PublicMainPostingLookup,
   type PublicMainSession,
 } from "@orca-board/leak-scan";
-import { isGitRemoteUrlLike, parseGhRepoRef } from "@orca-board/outbound-args";
+import {
+  isGitRemoteUrlLike,
+  parseGhRepoRef,
+  resolveBoundRepoSet,
+  type BoundRepoAliasesInput,
+} from "@orca-board/outbound-args";
 
 function isNamedPushRemote(remoteName: string, remoteUrl: string): boolean {
   const name = remoteName.trim();
@@ -51,10 +56,39 @@ export async function openPushPublicMainSessionIfNeeded(params: {
   });
 }
 
-function selectGhCandidateRemoteNames(
+function expandEquivalentCanonicals(
+  targetCanonical: string,
+  options?: {
+    readonly boundRepo?: string;
+    readonly boundRepoAliases?: BoundRepoAliasesInput;
+  },
+): ReadonlySet<string> {
+  const equivalent = new Set<string>([targetCanonical]);
+  const boundRepo = options?.boundRepo?.trim();
+  if (boundRepo === undefined || boundRepo.length === 0) return equivalent;
+  const resolved = resolveBoundRepoSet(boundRepo, options?.boundRepoAliases);
+  if (!resolved.ok || !resolved.set.canonicals.has(targetCanonical)) return equivalent;
+  for (const canonical of resolved.set.canonicals) equivalent.add(canonical);
+  return equivalent;
+}
+
+function preferOrigin(a: string, b: string): number {
+  return a === "origin" ? -1 : b === "origin" ? 1 : 0;
+}
+
+/**
+ * 为 `gh` 外发命令挑选指向目标仓库的本地远端名；配置了 `boundRepo` 与
+ * `boundRepoAliases` 且目标仓库属于该等价集合时，同时匹配曾用旧地址/新地址对应的远端，
+ * 优先精确匹配目标地址，同级内优先 `origin`。
+ */
+export function selectGhCandidateRemoteNames(
   remotes: readonly { readonly name: string; readonly url: string }[],
   targetRepo: string | undefined,
   ghHost: string | undefined,
+  options?: {
+    readonly boundRepo?: string;
+    readonly boundRepoAliases?: BoundRepoAliasesInput;
+  },
 ): readonly string[] {
   const trimmedTarget = targetRepo?.trim() ?? "";
   if (trimmedTarget.length === 0) {
@@ -67,10 +101,18 @@ function selectGhCandidateRemoteNames(
       : trimmedTarget;
   const parsedTarget = parseGhRepoRef(normalizedInput);
   if (parsedTarget === null) return [];
-  const matching = remotes
-    .filter((r) => parseGhRepoRef(r.url)?.canonical === parsedTarget.canonical)
-    .map((r) => r.name);
-  return [...matching].sort((a, b) => (a === "origin" ? -1 : b === "origin" ? 1 : 0));
+
+  const equivalentCanonicals = expandEquivalentCanonicals(parsedTarget.canonical, options);
+  const exact: string[] = [];
+  const aliased: string[] = [];
+  for (const remote of remotes) {
+    const remoteCanonical = parseGhRepoRef(remote.url)?.canonical;
+    if (remoteCanonical === parsedTarget.canonical) exact.push(remote.name);
+    else if (remoteCanonical !== undefined && equivalentCanonicals.has(remoteCanonical)) {
+      aliased.push(remote.name);
+    }
+  }
+  return [...exact.sort(preferOrigin), ...aliased.sort(preferOrigin)];
 }
 
 /**
@@ -95,6 +137,14 @@ export async function openGhPublicMainSessionIfNeeded(params: {
     listed.remotes,
     params.targetRepo,
     params.env["GH_HOST"],
+    {
+      ...(params.env["ORCA_BOARD_BOUND_REPO"] !== undefined
+        ? { boundRepo: params.env["ORCA_BOARD_BOUND_REPO"] }
+        : {}),
+      ...(params.env["ORCA_BOARD_BOUND_REPO_ALIASES"] !== undefined
+        ? { boundRepoAliases: params.env["ORCA_BOARD_BOUND_REPO_ALIASES"] }
+        : {}),
+    },
   );
   for (const remoteName of candidates) {
     const tree = await resolveRemoteMainTree({
