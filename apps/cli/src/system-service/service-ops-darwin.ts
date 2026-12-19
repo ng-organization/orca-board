@@ -185,7 +185,9 @@ async function bootoutAltDarwinDomain(
   if (uid === null) return { ok: true, altDomain: "", previousPid: null };
   const altDomain = fallbackToUserDomain ? "gui/uid".replace("uid", String(uid)) : `user/${String(uid)}`;
   const altProbe = await ctx.adapter.runCommand("launchctl", ["print", altDomain], LAUNCHCTL_TIMEOUT_MS);
-  if (altProbe.spawnErrorCode === "ENOENT") return formatManagerCommandError(`launchctl print ${altDomain}`, altProbe, "launchctl not found");
+  if (altProbe.timedOut || altProbe.spawnErrorCode !== null || (altProbe.exitCode !== 0 && !isNotLoadedLaunchctlPrint(altProbe))) {
+    return formatManagerCommandError(`launchctl print ${altDomain}`, altProbe, "launchctl not found");
+  }
   if (altProbe.exitCode !== 0) return { ok: true, altDomain, previousPid: null };
   const alt = await bootoutIfLoaded(ctx, `${altDomain}/${label}`);
   return alt.ok ? { ok: true, altDomain, previousPid: alt.previousPid } : alt;
