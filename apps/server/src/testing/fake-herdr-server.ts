@@ -1,16 +1,17 @@
-import { rmSync } from "node:fs";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { FramedHelloResultSchema, HERDR_FRAME_DATA, HerdrFramedParser, encodeHerdrFrame } from "../adapters/herdr-framed-protocol.ts";
 import { FakeHerdrAttachManager } from "./fake-herdr-attach.ts";
 import {
-  copyFakeHcRelay, errorFromThrown, isPromiseLike, parseRpcText, rpcErr, rpcOk, writeFakeHcRelay, writeRpcMessage,
+  copyFakeHcRelay, errorFromThrown, isPromiseLike, parseRpcText, rpcErr, rpcOk,
+  writeDeferredFakeHcRelay, writeFakeHcRelay, writeRpcMessage,
   type FakeClientState, type FakeHerdrAttachRecord, type FakeHerdrMachineSpec, type FakeHerdrServerHandle,
   type FakeHerdrServerOptions, type FakeHerdrTerminalSpec, type FakeRpcMethodHandler, type RpcOutcome, type RpcRequest,
 } from "./fake-herdr-protocol.ts";
 import { FakeHerdrState } from "./fake-herdr-state.ts";
-import { FakeHerdrLabelCore } from "./fake-herdr-wire.ts";
+import { FakeHerdrLabelCore, wireTerminalToSpec } from "./fake-herdr-wire.ts";
 
-export { FakeHerdrLabelCore };
+export { FakeHerdrLabelCore, wireTerminalToSpec, writeDeferredFakeHcRelay, writeFakeHcRelay };
 export type {
   FakeHerdrAttachRecord, FakeHerdrMachineSpec, FakeHerdrServerHandle, FakeHerdrServerOptions, FakeHerdrTerminalSpec,
 };
@@ -148,18 +149,28 @@ function closeNetServer(server: Server): Promise<void> {
   return new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
 }
 
-async function listenAndWriteRelay(server: Server): Promise<{ readonly dir: string; readonly bin: string; readonly port: number }> {
+async function listenAndWriteRelay(
+  server: Server,
+  options: FakeHerdrServerOptions,
+): Promise<{ readonly dir: string; readonly bin: string; readonly port: number }> {
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => { server.removeListener("error", reject); resolve(); });
   });
+  if (options.unrefServer === true) server.unref();
   const addr = server.address();
   if (addr === null || typeof addr === "string") {
     await closeNetServer(server);
     throw new Error("fake herdr-core did not bind a loopback TCP port");
   }
   try {
-    return writeFakeHcRelay(addr.port);
+    const relay = writeFakeHcRelay(addr.port);
+    if (options.portFile !== undefined) {
+      const tmp = `${options.portFile}.tmp`;
+      writeFileSync(tmp, `${String(addr.port)}\n`, "utf8");
+      renameSync(tmp, options.portFile);
+    }
+    return relay;
   } catch (err: unknown) {
     await closeNetServer(server);
     throw err;
@@ -267,6 +278,6 @@ export async function startFakeHerdrServer(
   state.bindAttachManager(attachManager);
   const ctx: RuntimeContext = { options, clients, noConnWaiters, state, attachManager };
   const server = wireServerConnections(ctx);
-  const relay = await listenAndWriteRelay(server);
+  const relay = await listenAndWriteRelay(server, options);
   return buildServerHandle(ctx, server, relay);
 }

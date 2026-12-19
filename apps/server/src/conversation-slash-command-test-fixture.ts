@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
 import { z } from "zod";
@@ -8,19 +8,13 @@ import {
   bootWithDistCleanup,
   resolvePrebuiltBoardDist,
 } from "./board-browser-test-fixture.ts";
+import { attachFakeHerdrCleanup } from "./board-composer-slash-picker-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
-
-// #448 fixture: Claude Code conversation files holding slash-command records, written the way Claude Code 2.1.332
-// writes them (measured by the lead on 12-10, see #425): a command record
-// `<command-message>grilling</command-message>\n<command-name>/grilling</command-name>` (plus
-// `\n<command-args>…</command-args>` when the command has arguments), followed right away by an `isMeta` record whose
-// text starts with `Base directory for this skill:` and carries the skill's body. Built-in commands like `/clear`
-// use the older order (`<command-name>` first, indented, empty `<command-args>`). Everything is fake: the skill path
-// lives under `/home/example`, and every text that must never reach the board carries a `_448` marker.
-//
-// A fake `hc connect` (newline JSON-RPC) lists one live Claude Code terminal per fixture AI. Its `terminal.send`
-// writes what Claude Code would write into that AI's conversation file: a command record (and, for a known skill,
-// the skill-load record) when the text starts with "/", otherwise a plain owner record.
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 export type ClaudeRecord = Readonly<Record<string, unknown>>;
 
@@ -28,6 +22,7 @@ export const SKILL_BASE_DIR = "/home/example/.claude/skills";
 export const SKILL_BODY_MARK = "SKILL_BODY_448";
 /** Skills the fake Claude Code "has installed": sending `/<name>` loads it. */
 const INSTALLED_SKILLS = ["grilling"];
+const SendParamsSchema = z.object({ terminal: z.string(), text: z.string() });
 
 const at = (second: number): string => new Date(Date.parse("2026-12-10T08:00:00.000Z") + second * 1_000).toISOString();
 
@@ -84,75 +79,65 @@ interface PlacedAi extends FixtureAi {
   readonly convFile: string;
 }
 
-function terminalOf(ai: PlacedAi, index: number): Record<string, unknown> {
+function toPlacedTerminalSpec(ai: PlacedAi, index: number): FakeHerdrTerminalSpec {
   const created = Date.parse("2026-12-10T07:59:00.000Z") + index * 1_000;
-  // Sending checks the AI's process is alive, so every fake terminal points at this test process.
   const pid = process.pid;
   return {
-    address: ai.address, name: ai.name, labels: {}, parent: null, argv: ["claude"], cwd: ai.cwd, state: "live",
-    created_ms: created, status_ms: created + 500, title: "", turn: 1, reported: true, pid,
+    address: ai.address,
+    name: ai.name,
+    argv: ["claude"],
+    cwd: ai.cwd,
+    createdMs: created,
+    statusMs: created + 500,
+    turn: 1,
+    reported: true,
+    pid,
     status: { state: "working", app: "claude-code" },
     foreground: { pid, name: "claude", argv: ["claude"], cwd: ai.cwd },
+    screen: "SCREEN_448",
   };
 }
 
-// `terminals`, `convFiles` (address -> file) and `skills` are defined by the lines written in front of this body.
-const FAKE_HC_BODY = `
-const write = (file, record) => appendFileSync(file, JSON.stringify(record) + "\\n");
-const stamp = () => new Date().toISOString();
-const sendToConversation = (params) => {
-  const file = convFiles[params.terminal];
-  if (file === undefined) return { error: { code: -32602, message: "no such terminal", data: { kind: "not_found" } } };
-  const text = String(params.text);
-  const command = /^\\/(\\S+)(?:\\s+([\\s\\S]*))?$/u.exec(text);
-  if (command === null) {
-    write(file, { type: "user", timestamp: stamp(), message: { role: "user", content: text } });
+function sendSlashToConversation(
+  convFiles: ReadonlyMap<string, string>,
+  skills: ReadonlyMap<string, string>,
+  rawParams: unknown,
+): { readonly started: boolean; readonly status: string; readonly turn: number } {
+  const parsed = SendParamsSchema.safeParse(rawParams);
+  const file = parsed.success ? convFiles.get(parsed.data.terminal) : undefined;
+  if (!parsed.success || file === undefined) {
+    throw Object.assign(new Error("no such terminal"), { code: -32602, data: { kind: "not_found" } });
+  }
+  const append = (record: ClaudeRecord): void => {
+    appendFileSync(file, `${JSON.stringify(record)}\n`, "utf8");
+  };
+  const stamp = new Date().toISOString();
+  const cmdMatch = /^\/(\S+)(?:\s+([\s\S]*))?$/u.exec(parsed.data.text);
+  if (cmdMatch === null) {
+    append({ type: "user", timestamp: stamp, message: { role: "user", content: parsed.data.text } });
   } else {
-    const [, name, args] = command;
-    const head = "<command-message>" + name + "</command-message>\\n<command-name>/" + name + "</command-name>";
-    const content = args === undefined ? head : head + "\\n<command-args>" + args + "</command-args>";
-    write(file, { type: "user", timestamp: stamp(), message: { role: "user", content } });
-    if (skills[name] !== undefined) {
-      write(file, { type: "user", isMeta: true, timestamp: stamp(), message: { role: "user", content: [{ type: "text", text: skills[name] }] } });
+    const [, name = "", args] = cmdMatch;
+    append({ type: "user", timestamp: stamp, message: { role: "user", content: commandText(name, args) } });
+    const skillBody = skills.get(name);
+    if (skillBody !== undefined) {
+      append({ type: "user", isMeta: true, timestamp: stamp, message: { role: "user", content: [{ type: "text", text: skillBody }] } });
     }
   }
-  return { result: { started: true, status: "working", turn: 2 } };
-};
-const answers = {
-  hello: () => ({ result: { core: { id: "local-core", name: "local-host" } } }),
-  "events.subscribe": () => ({ result: { seq: 1, terminals } }),
-  "terminal.list": () => ({ result: { terminals, hidden_finished: 0, machines: [] } }),
-  "machine.list": () => ({ result: { machines: [] } }),
-  "terminal.read": () => ({ result: { text: "SCREEN_448", complete: true, how: "screen", why: null } }),
-  "terminal.send": (params) => sendToConversation(params),
-};
-createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() === "") return;
-  const req = JSON.parse(line);
-  const answer = answers[req.method];
-  const payload = answer === undefined
-    ? { error: { code: -32601, message: "unknown method", data: { kind: "unknown_method" } } }
-    : answer(req.params ?? {});
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, ...payload }) + "\\n");
-});
-`;
-
-function writeFakeHc(rootDir: string, ais: readonly PlacedAi[]): string {
-  const bin = join(rootDir, "fake-hc-slash-command-448");
-  const skills = Object.fromEntries(INSTALLED_SKILLS.map((name) => [name, skillLoadText(name)]));
-  const head = [
-    "#!/usr/bin/env node",
-    'import { appendFileSync } from "node:fs";',
-    'import { createInterface } from "node:readline";',
-    'if (process.argv[2] !== "connect") process.exit(2);',
-    `const terminals = ${JSON.stringify(ais.map((ai, i) => terminalOf(ai, i)))};`,
-    `const convFiles = ${JSON.stringify(Object.fromEntries(ais.map((ai) => [ai.address, ai.convFile])))};`,
-    `const skills = ${JSON.stringify(skills)};`,
-  ];
-  writeFileSync(bin, `${head.join("\n")}\n${FAKE_HC_BODY}`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(bin, 0o755);
-  return bin;
+  return { started: true, status: "working", turn: 2 };
 }
+
+function startSlashFakeHerdr(ais: readonly PlacedAi[]): Promise<FakeHerdrServerHandle> {
+  const convFiles = new Map(ais.map((ai) => [ai.address, ai.convFile] as const));
+  const skills = new Map(INSTALLED_SKILLS.map((name) => [name, skillLoadText(name)] as const));
+  return startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: ais.map((ai, i) => toPlacedTerminalSpec(ai, i)),
+    handlers: {
+      "terminal.send": (raw) => sendSlashToConversation(convFiles, skills, raw),
+    },
+  });
+}
+
 
 function locatorFor(ais: readonly PlacedAi[]): SessionLocatorPort {
   return {
@@ -190,19 +175,21 @@ export async function startSlashCommandServer(
     writeConversation(convFile, ai.records);
     return { ...ai, agentId: `m1:${ai.address}`, cwd, convFile };
   });
+  const fakeHerdr = await startSlashFakeHerdr(placed);
   const env = {
-    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, placed),
+    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: fakeHerdr.hcBin,
     HC_SESSION: "isolated-slash-command-448", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  if (options?.withBoard === true) {
-    const server = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
-      bootWithBoardClock((now) => startServer({ configOptions: { env }, sessionLocator: locatorFor(placed), now, boardDistDir })));
-    return { server };
+  try {
+    const server = options?.withBoard === true
+      ? await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+        bootWithBoardClock((now) => startServer({ configOptions: { env }, sessionLocator: locatorFor(placed), now, boardDistDir })))
+      : await bootWithBoardClock((now) => startServer({ configOptions: { env }, sessionLocator: locatorFor(placed), now }));
+    return { server: attachFakeHerdrCleanup(server, fakeHerdr) };
+  } catch (err: unknown) {
+    await fakeHerdr.close();
+    throw err;
   }
-  const server = await bootWithBoardClock((now) => startServer({
-    configOptions: { env }, sessionLocator: locatorFor(placed), now,
-  }));
-  return { server };
 }
 
 function ownerHeaders(server: RunningServer, json: boolean): Record<string, string> {
@@ -242,16 +229,12 @@ const BlocksSchema = z.array(z.record(z.string(), z.unknown()));
 type ConversationEvent = z.infer<typeof EventSchema>;
 
 interface DeliveryOutcome {
-  /** The `conversation_delivery_updated` event that turned the message read, if one came. */
   readonly readUpdate: ConversationEvent | undefined;
-  /** The latest version of the block that event points at, as the events carried it. */
   readonly matchedBlock: ConversationEvent | undefined;
-  /** Kinds of every event received so far, for failure messages. */
   readonly kinds: readonly string[];
 }
 
 export interface ConversationEvents {
-  /** Reads events until the message `messageId` is reported read, or `timeoutMs` passes. */
   readonly waitForRead: (messageId: string, timeoutMs: number) => Promise<DeliveryOutcome>;
   readonly close: () => void;
 }

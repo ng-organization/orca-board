@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Locator, Page } from "playwright-core";
@@ -11,6 +11,7 @@ import {
 import { HerdrCoreTap, NetworkCut, type AgentLook } from "./board-live-terminal-tap-test-fixture.ts";
 import { startServer, type RunningServer, type StartServerOptions } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
+import { writeFakeHcRelay } from "./testing/fake-herdr-server.ts";
 
 // One isolated board for the live-terminal browser tests: a prebuilt board, a real backend with its own
 // ORCA_HOME and HC_SESSION, the fake herdr-core behind a recording tap, and the browser reaching the backend
@@ -40,15 +41,6 @@ export interface LiveBoard {
   /** Stops the backend, runs `whileDown`, then starts a new backend on the same data and sends the page's traffic to it. */
   restartBackend(whileDown: () => void): Promise<void>;
 }
-
-function writeRelay(dir: string, port: number): string {
-  const path = join(dir, "hc-relay");
-  const body = `import { connect } from "node:net"; const s = connect(${String(port)}, "127.0.0.1"); process.stdin.pipe(s); s.pipe(process.stdout);`
-    + " s.on(\"error\", () => process.exit(1)); s.on(\"close\", () => process.exit(0)); process.stdin.on(\"end\", () => s.end());";
-  writeFileSync(path, `#!/usr/bin/env node\n${body}\n`, { encoding: "utf8", mode: 0o755 });
-  return path;
-}
-
 
 function serverOptions(dir: string, relay: string, dist: string): StartServerOptions {
   return {
@@ -86,7 +78,7 @@ export async function withLiveBoard(locale: BoardLocale, run: (board: LiveBoard)
   try {
     core = await FakeHerdrCore.start(workDir, [SHELL, CLAUDE, FALLBACK]);
     tap = await HerdrCoreTap.start(core.port, LOOKS);
-    const options = serverOptions(dir, writeRelay(dir, tap.port), dist.distDir);
+    const options = serverOptions(dir, writeFakeHcRelay(tap.port, dir, "hc-relay").bin, dist.distDir);
     let activeServer = await bootWithBoardClock((now) => startServer({ ...options, now }), options.now);
     server = activeServer;
     const activeNet = await NetworkCut.start(activeServer.port);

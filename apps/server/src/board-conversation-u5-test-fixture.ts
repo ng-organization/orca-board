@@ -1,12 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server, type Socket } from "node:net";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
+import { ConversationSessionIdSchema } from "@orca-board/contract";
 import type { BrowserContext, Locator, Page } from "playwright-core";
-import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import type { HerdrStatus } from "./adapters/herdr-types.ts";
 import {
   bootWithBoardClock,
   bootWithDistCleanup,
@@ -17,6 +16,11 @@ import {
   type ScopedBoardContexts,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 export type U5Locale = "zh-CN" | "en";
 export type U5HcState = "working" | "done" | "idle" | "unreported" | "permission" | "question" | "auth" | "error";
@@ -44,61 +48,45 @@ export const U5_NAME_LABEL_KEY = "orca.name";
 
 const BORN_MS = Date.parse("2026-12-10T09:00:00.000Z");
 const SESSION_ID = "sess-u5-642";
-const METHODS = ["hello", "events.subscribe", "terminal.list", "machine.list", "terminal.get", "terminal.read", "terminal.attach", "terminal.label"];
-const RequestSchema = z.object({ id: z.union([z.number(), z.string()]).optional(), method: z.string(), params: z.record(z.string(), z.unknown()).optional() });
-const LabelParamsSchema = z.object({ terminal: z.string(), labels: z.record(z.string(), z.string()) });
 
-interface HeldTerminal {
-  readonly spec: U5TerminalSpec;
-  readonly cwd: string;
-  readonly pid: number;
-  readonly born: number;
-  labels: Record<string, string>;
-}
-
-interface TcpClient { readonly socket: Socket; inbox: Buffer; framed: boolean; listening: boolean }
-
-function buildStatusFields(state: U5HcState, app: string): Record<string, unknown> {
+function buildU5Status(
+  state: U5HcState,
+  app: string,
+): { readonly turn: number; readonly reported: boolean; readonly status: HerdrStatus | null } {
   if (state === "unreported") return { turn: 0, reported: false, status: null };
-  if (state === "permission" || state === "question" || state === "auth") return { turn: 1, reported: true, status: { state: "blocked", kind: state, app } };
+  if (state === "permission" || state === "question" || state === "auth") {
+    return { turn: 1, reported: true, status: { state: "blocked", kind: state, app } };
+  }
   return { turn: 1, reported: true, status: { state, app } };
 }
 
-function toWireTerminal(held: HeldTerminal): Record<string, unknown> {
-  const provider = held.spec.provider ?? "claude-code";
+function toU5TerminalSpec(spec: U5TerminalSpec, idx: number, rootDir: string): FakeHerdrTerminalSpec {
+  const provider = spec.provider ?? "claude-code";
   const bin = provider === "agy" ? "agy" : "claude";
+  const cwd = join(rootDir, spec.project);
+  mkdirSync(cwd, { recursive: true });
+  const pid = 18_000 + idx;
+  const born = BORN_MS + idx * 1_000;
   return {
-    ...buildStatusFields(held.spec.state, provider),
-    address: held.spec.address, name: held.spec.name, parent: null, labels: { ...held.labels },
-    cwd: held.cwd, argv: [bin], state: "live", title: "", pid: held.pid, created_ms: held.born, status_ms: held.born + 30_000,
-    foreground: { pid: held.pid, name: bin, argv: [bin], cwd: held.cwd },
+    ...buildU5Status(spec.state, provider),
+    address: spec.address,
+    name: spec.name,
+    cwd,
+    argv: [bin],
+    pid,
+    createdMs: born,
+    statusMs: born + 30_000,
+    labels: { ...(spec.labels ?? {}) },
+    screen: U5_SCREEN_TEXT,
+    foreground: { pid, name: bin, argv: [bin], cwd },
   };
 }
 
-function writeFrame(socket: Socket, channel: number, kind: number, body: Buffer): void {
-  if (socket.destroyed) return;
-  const head = Buffer.alloc(9);
-  head.writeUInt32LE(channel, 0);
-  head.writeUInt8(kind, 4);
-  head.writeUInt32LE(body.length, 5);
-  socket.write(Buffer.concat([head, body]));
-}
-
 export class FakeU5Core {
-  private readonly held = new Map<string, HeldTerminal>();
-  private readonly clients = new Set<TcpClient>();
-  private readonly listener: Server;
-  private port = 0;
-  private seq = 1;
-  private lastChannel = 0;
+  private readonly handle: FakeHerdrServerHandle;
 
-  private constructor(specs: readonly U5TerminalSpec[], rootDir: string) {
-    specs.forEach((spec, idx) => {
-      const cwd = join(rootDir, spec.project);
-      mkdirSync(cwd, { recursive: true });
-      this.held.set(spec.address, { spec, cwd, pid: 18_000 + idx, born: BORN_MS + idx * 1_000, labels: { ...(spec.labels ?? {}) } });
-    });
-    this.listener = createServer((socket) => { this.attachSocket(socket); });
+  private constructor(handle: FakeHerdrServerHandle) {
+    this.handle = handle;
   }
 
   static async start(specs: readonly U5TerminalSpec[], rootDir: string): Promise<FakeU5Core> {
@@ -107,121 +95,26 @@ export class FakeU5Core {
       mkdirSync(dir, { recursive: true });
       execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
     }
-    const core = new FakeU5Core(specs, rootDir);
-    await new Promise<void>((done) => { core.listener.listen(0, "127.0.0.1", done); });
-    const bound = core.listener.address();
-    if (bound === null || typeof bound === "string") throw new Error("fake U5 core missing TCP port");
-    core.port = bound.port;
-    return core;
-  }
-
-  relayIn(dir: string): string {
-    const binPath = join(dir, "fake-hc-u5-relay");
-    const body = `#!/usr/bin/env node\nimport { connect } from "node:net";\nconst s = connect({ host: "127.0.0.1", port: ${String(this.port)} });\n`
-      + "process.stdin.pipe(s).pipe(process.stdout);\ns.on('close', () => process.exit(0));\ns.on('error', () => process.exit(1));\n";
-    writeFileSync(binPath, body, { encoding: "utf8", mode: 0o755 });
-    chmodSync(binPath, 0o755);
-    return binPath;
+    const handle = await startFakeHerdrServer({
+      framed: true,
+      coreInfo: { id: "u5-core", name: "u5-host" },
+      emitLabelsOnWrite: true,
+      terminals: specs.map((spec, idx) => toU5TerminalSpec(spec, idx, rootDir)),
+      initialAttachOutput: () => `${U5_SCREEN_TEXT}\r\n`,
+    });
+    return new FakeU5Core(handle);
   }
 
   labelsOf(address: string): Readonly<Record<string, string>> {
-    const held = this.held.get(address);
-    if (held === undefined) throw new Error(`unknown terminal ${address}`);
-    return { ...held.labels };
+    return this.handle.readTerminalLabels(address);
   }
 
   async close(): Promise<void> {
-    for (const client of this.clients) client.socket.destroy();
-    await new Promise<void>((done) => { this.listener.close(() => { done(); }); });
+    await this.handle.close();
   }
 
-  private attachSocket(socket: Socket): void {
-    const client: TcpClient = { socket, inbox: Buffer.alloc(0), framed: false, listening: false };
-    this.clients.add(client);
-    socket.on("data", (chunk: Buffer) => { this.onData(client, chunk); });
-    socket.on("error", () => { socket.destroy(); });
-    socket.on("close", () => { this.clients.delete(client); });
-  }
-
-  private onData(client: TcpClient, chunk: Buffer): void {
-    client.inbox = Buffer.concat([client.inbox, chunk]);
-    while (!client.framed) {
-      const nl = client.inbox.indexOf(10);
-      if (nl < 0) return;
-      const line = client.inbox.subarray(0, nl).toString("utf8").trim();
-      client.inbox = client.inbox.subarray(nl + 1);
-      if (line.length > 0) this.handleRequest(client, parseJson(line, RequestSchema));
-    }
-    while (client.inbox.length >= 9) {
-      const len = client.inbox.readUInt32LE(5);
-      if (client.inbox.length < 9 + len) return;
-      const [channel, kind, body] = [client.inbox.readUInt32LE(0), client.inbox.readUInt8(4), client.inbox.subarray(9, 9 + len)];
-      client.inbox = client.inbox.subarray(9 + len);
-      if (channel === 0 && kind === 0) this.handleRequest(client, parseJson(body.toString("utf8"), RequestSchema));
-      else if (kind === 2) writeFrame(client.socket, channel, 2, Buffer.alloc(0));
-    }
-  }
-
-  private sendReply(client: TcpClient, id: string | number | undefined, payload: Record<string, unknown>): void {
-    if (id === undefined || client.socket.destroyed) return;
-    const json = JSON.stringify({ jsonrpc: "2.0", id, ...payload });
-    if (client.framed) writeFrame(client.socket, 0, 0, Buffer.from(json, "utf8"));
-    else client.socket.write(`${json}\n`);
-  }
-
-  private handleRequest(client: TcpClient, req: z.infer<typeof RequestSchema>): void {
-    const params = req.params ?? {};
-    if (req.method === "hello") {
-      const wantsFramed = params["framed"] === true;
-      this.sendReply(client, req.id, {
-        result: { core: { id: "u5-core", name: "u5-host" }, framed: wantsFramed, version: "0.1.23", generation: 1, features: ["framed", "attach", "resize_notifications"], methods: METHODS },
-      });
-      if (wantsFramed) client.framed = true;
-      return;
-    }
-    if (req.method === "terminal.attach") {
-      const target = typeof params["terminal"] === "string" ? this.held.get(params["terminal"]) : undefined;
-      const record = target !== undefined ? toWireTerminal(target) : {};
-      this.lastChannel += 1;
-      const ch = this.lastChannel;
-      this.sendReply(client, req.id, { result: { channel: ch, resize_notifications: true, automatic_input: true, terminal: { ...record, cols: 80, rows: 24 } } });
-      writeFrame(client.socket, ch, 0, Buffer.from(`${U5_SCREEN_TEXT}\r\n`, "utf8"));
-      return;
-    }
-    this.sendReply(client, req.id, this.dispatchSimple(client, req.method, params));
-  }
-
-  private dispatchSimple(client: TcpClient, method: string, params: Readonly<Record<string, unknown>>): Record<string, unknown> {
-    const terminals = [...this.held.values()].map(toWireTerminal);
-    if (method === "events.subscribe") { client.listening = true; return { result: { seq: this.seq, terminals, channel: null } }; }
-    if (method === "terminal.list") return { result: { terminals, hidden_finished: 0, machines: [] } };
-    if (method === "machine.list") return { result: { machines: [] } };
-    if (method === "terminal.read") return { result: { text: U5_SCREEN_TEXT, complete: true, how: "screen", why: null } };
-    if (method === "terminal.get") {
-      const held = typeof params["terminal"] === "string" ? this.held.get(params["terminal"]) : undefined;
-      return held !== undefined ? { result: toWireTerminal(held) } : { error: { code: -32000, message: "not_found" } };
-    }
-    if (method === "terminal.label") return this.applyLabel(params);
-    return { error: { code: -32601, message: "unknown method" } };
-  }
-
-  private applyLabel(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
-    const parsed = LabelParamsSchema.safeParse(params);
-    if (!parsed.success) return { error: { code: -32602, message: "invalid_params" } };
-    const held = this.held.get(parsed.data.terminal);
-    if (held === undefined) return { error: { code: -32000, message: "not_found" } };
-    for (const [k, v] of Object.entries(parsed.data.labels)) {
-      if (v === "") Reflect.deleteProperty(held.labels, k);
-      else held.labels[k] = v;
-    }
-    queueMicrotask(() => { this.broadcastLabels(parsed.data.terminal, { ...held.labels }); });
-    return { result: toWireTerminal(held) };
-  }
-
-  private broadcastLabels(terminal: string, labels: Record<string, string>): void {
-    this.seq += 1;
-    const line = `${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: this.seq, type: "labels", terminal, data: { labels } } })}\n`;
-    for (const client of this.clients) if (client.listening && !client.socket.destroyed) client.socket.write(line);
+  relayIn(dir: string): string {
+    return this.handle.writeRelayIn(dir, "fake-hc-u5-relay");
   }
 }
 

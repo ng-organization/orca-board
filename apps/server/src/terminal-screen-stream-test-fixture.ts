@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,23 +21,11 @@ export async function withScreenStreamEnv(specs: readonly FakeTerminalSpec[], ru
   const workDir = join(dir, "work");
   mkdirSync(workDir, { recursive: true });
   const core = await FakeHerdrCore.start(workDir, specs);
-  const relay = join(dir, "fake-hc-relay");
-  const script = [
-    "#!/usr/bin/env node",
-    'import { connect } from "node:net";',
-    `const socket = connect(${String(core.port)}, "127.0.0.1");`,
-    "process.stdin.pipe(socket);",
-    "socket.pipe(process.stdout);",
-    "socket.on('error', () => process.exit(1));",
-    "socket.on('close', () => process.exit(0));",
-    "process.stdin.on('end', () => socket.end());",
-  ].join("\n");
-  writeFileSync(relay, `${script}\n`, { encoding: "utf8", mode: 0o755 });
   let server: RunningServer | null = null;
   try {
     server = await startServer({
       configOptions: {
-        env: { ORCA_HOME: join(dir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: relay, HC_SESSION: "orca-screen-stream-test", XDG_RUNTIME_DIR: join(dir, "xdg-rt"), XDG_DATA_HOME: join(dir, "xdg-data") },
+        env: { ORCA_HOME: join(dir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: core.hcBin, HC_SESSION: "orca-screen-stream-test", XDG_RUNTIME_DIR: join(dir, "xdg-rt"), XDG_DATA_HOME: join(dir, "xdg-data") },
         homeDir: "/home/dev",
       },
     });

@@ -8,23 +8,18 @@ import {
 import { expandAllCollapsed } from "./board-terminal-tree-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 import { z } from "zod";
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
-// #472 browser fixture: #461's "standard set" (liaison Q, dispatcher S, base B, groups g1/g2 with lead, worker,
-// reviewer, verifier, and an unlabelled AI X under W1) built from herdr-core records in project alpha-repo, plus
-// two more top-level AIs (claude, agy), one top-level plain terminal and a second project beta-repo with one AI.
-// The board is opened by clicking `opener-ai` in the overview; then every collapsed place of the left column is
-// opened and the mouse is parked. Everything is read from outside:
-// - left column `aside.board-sidebar`, project block `[data-project-name]`, project row `[data-testid^="project-row-"]`;
-// - a row is a `[role="treeitem"]` (terminal rows carry `data-terminal-id`); its own box stops at a nested treeitem;
-// - a row's "name" is its own visible text node equal to the terminal name / project name, or holding the group
-//   name (g1, g2) as a word; else its first own visible text (the "plain terminals (N)" toggle);
-// - tree lines are drawn in #461's `.tree-guide` slots (the element and its ::before / ::after, or svg strokes inside).
 export const ALPHA = "alpha-repo";
 export const BETA = "beta-repo";
 const OPENER = "opener-ai";
@@ -64,7 +59,6 @@ const LOOK_TERMINALS: readonly LookTerminal[] = [
   { address: "t40", name: "beta-ai", kind: "claude", project: BETA, parent: null },
 ];
 
-/** Terminal id on the board (`m1:<address>`) -> name; base B is left out (it must not show). */
 const NAMES_BY_ID: Readonly<Record<string, string>> = Object.fromEntries(
   LOOK_TERMINALS.filter((s) => s.labels?.["role"] !== "base").map((s) => [`m1:${s.address}`, s.name]),
 );
@@ -72,51 +66,46 @@ export const AI_NAMES: ReadonlySet<string> = new Set(LOOK_TERMINALS.filter((s) =
 export const PLAIN_NAMES: ReadonlySet<string> = new Set(["loose-tty"]);
 export const GROUP_NAMES = ["g1", "g2"] as const;
 
-/** #461 issue, acceptance 1: layer of each row of the standard set (group rows by group name). */
 export const STANDARD_LAYERS: Readonly<Record<string, number>> = {
   "liaison-q": 1, "dispatch-s": 2, g1: 3, g2: 3, "lead-1": 4, "lead-2": 4,
   "worker-1": 5, "review-1": 5, "verify-1": 5, "worker-2": 5, "review-2": 5, "verify-2": 5, "helper-x": 6,
 };
 
-function hcRecord(rootDir: string, spec: LookTerminal, index: number): Record<string, unknown> {
+function toLookTerminalSpec(rootDir: string, spec: LookTerminal, index: number): FakeHerdrTerminalSpec {
   const cwd = join(rootDir, spec.project);
   const created = Date.parse("2026-12-10T09:00:00.000Z") + index * 1_000;
   const program = { claude: "claude", agy: "antigravity", shell: "bash" }[spec.kind];
   const ai = spec.kind !== "shell";
   return {
-    address: spec.address, name: spec.name, labels: spec.labels ?? {}, parent: spec.parent, cwd, state: "live", title: "",
-    created_ms: created, status_ms: ai ? created + 60_000 : null, pid: 6_000 + index, argv: [program], turn: ai ? 1 : 0, reported: ai,
+    address: spec.address,
+    name: spec.name,
+    labels: spec.labels ?? {},
+    parent: spec.parent,
+    cwd,
+    createdMs: created,
+    statusMs: ai ? created + 60_000 : null,
+    pid: 6_000 + index,
+    argv: [program],
+    turn: ai ? 1 : 0,
+    reported: ai,
     status: ai ? { state: "idle", app: spec.kind === "agy" ? "antigravity" : "claude-code" } : null,
     foreground: { pid: 6_500 + index, name: program, argv: [program], cwd },
+    screen: "TREE_LOOK_472_SCREEN",
   };
 }
 
-// The fake core answers `hello` too, so the server does not wait out the handshake timeout.
-const fakeHcSource = (records: readonly Record<string, unknown>[]): string => `#!/usr/bin/env node
-import { createInterface } from "node:readline";
-const terminals = ${JSON.stringify(records)};
-const results = {
-  hello: { core: { id: "tree-look-472-core", name: "tree-look-472-host" } },
-  "events.subscribe": { seq: 1, terminals },
-  "terminal.list": { terminals, hidden_finished: 0, machines: [] },
-  "machine.list": { machines: [] },
-  "terminal.read": { text: "TREE_LOOK_472_SCREEN", complete: true, how: "screen", why: null },
-};
-createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() === "") return;
-  const request = JSON.parse(line);
-  if (request.method in results) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: results[request.method] }) + "\\n");
-});
-`;
-
-async function startLookServer(rootDir: string): Promise<RunningServer> {
+async function startLookFakeHerdr(rootDir: string): Promise<FakeHerdrServerHandle> {
   for (const project of [ALPHA, BETA]) {
     mkdirSync(join(rootDir, project));
     execFileSync("git", ["init", "-q", join(rootDir, project)], { stdio: "ignore" });
   }
-  const hcBin = join(rootDir, "fake-hc-tree-look-472");
-  writeFileSync(hcBin, fakeHcSource(LOOK_TERMINALS.map((spec, index) => hcRecord(rootDir, spec, index))), "utf8");
-  chmodSync(hcBin, 0o755);
+  return startFakeHerdrServer({
+    coreInfo: { id: "tree-look-472-core", name: "tree-look-472-host" },
+    terminals: LOOK_TERMINALS.map((spec, index) => toLookTerminalSpec(rootDir, spec, index)),
+  });
+}
+
+async function startLookServer(rootDir: string, hcBin: string): Promise<RunningServer> {
   const env = {
     ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-tree-look-e2e-472",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),
@@ -144,15 +133,18 @@ async function openLookPage(context: BrowserContext, server: RunningServer): Pro
 /** Opens the board on the #472 scenario (zh-CN, dark color scheme, 1280x800), opens every collapsed place, parks the mouse. */
 export async function withLookBoard(run: (board: { readonly page: Page; readonly sidebar: Locator }) => Promise<void>): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-tree-look-472-"));
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
   let server: RunningServer | null = null;
   try {
-    const running = await startLookServer(rootDir);
+    fakeHerdr = await startLookFakeHerdr(rootDir);
+    const running = await startLookServer(rootDir, fakeHerdr.hcBin);
     server = running;
     await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN", colorScheme: "dark" }, async (context) => {
       await run(await openLookPage(context, running));
     });
   } finally {
     if (server !== null) await server.stop();
+    await fakeHerdr?.close();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }
@@ -220,8 +212,6 @@ export async function readTreeLook(page: Page): Promise<readonly LookBlock[]> {
   return z.array(LookBlockSchema).parse(await page.evaluate(`(${READ_LOOK})(${JSON.stringify(arg)})`));
 }
 
-// Height-shaping declarations (height, min-height, line-height, ...) that apply to a row of the left column or to
-// an own element covering at least half the row's height, written with a raw non-zero length instead of a token.
 const READ_RAW_ROW_HEIGHTS = `() => {
   const PROPS = ["height", "min-height", "max-height", "line-height", "block-size", "min-block-size"];
   const RAW = /(?:^|[^\\w.-])([+-]?(?:\\d+\\.?\\d*|\\.\\d+))(px|rem|em|pt|pc|cm|mm|in|q|ch|ex|lh|rlh|vh|vw|svh|lvh|dvh|vmin|vmax)(?![\\w-])/gi;

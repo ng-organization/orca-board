@@ -1,10 +1,11 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import type { HerdrStatus } from "./adapters/herdr-types.ts";
 import {
   bootWithBoardClock,
   bootWithDistCleanup,
@@ -14,13 +15,12 @@ import {
 } from "./board-browser-test-fixture.ts";
 import { expandAllCollapsed } from "./board-terminal-tree-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
-// #386 browser fixture: a fake herdr-core whose terminals carry every status the board knows, one project
-// (`demo-repo`, local machine m1), the board opened in a real browser. Everything is read from outside:
-// - a left-column row is `aside.board-sidebar [role="treeitem"][data-terminal-id="m1:<address>"]` (#352 contract);
-// - its status dot is the `[data-status-dot]` element inside that row (value waiting / working / unseen / seen);
-// - `agents.markRead` calls are the board's `POST .../agents/<agentId>/read` requests, recorded in order;
-// - agent ids come from the server's own `GET /api/agents`.
 const MARK_READ_PATH = /\/agents\/([^/]+)\/read$/u;
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 
@@ -50,68 +50,46 @@ export interface DotBoard {
 
 export const terminalId = (address: string): string => `m1:${address}`;
 
-function hcStatusFields(status: HcStatus): Record<string, unknown> {
+function hcStatusFields(status: HcStatus): { readonly turn: number; readonly reported: boolean; readonly status: HerdrStatus | null } {
   const app = "claude-code";
   if (status === "shell" || status === "unreported") return { turn: 0, reported: false, status: null };
   if (status === "blocked") return { turn: 1, reported: true, status: { state: "blocked", kind: "permission", app } };
   return { turn: 1, reported: true, status: { state: status, app } };
 }
 
-function buildHcRecord(workDir: string, spec: DotTerminal, index: number): Record<string, unknown> {
+function toDotTerminalSpec(workDir: string, spec: DotTerminal, index: number): FakeHerdrTerminalSpec {
   const createdMs = Date.parse("2026-12-09T09:00:00.000Z") + index * 1_000;
   const program = spec.status === "shell" ? "bash" : "claude";
   return {
-    address: spec.address, name: spec.name, labels: spec.labels ?? {}, parent: spec.parent ?? null,
-    cwd: workDir, state: "live", created_ms: createdMs, status_ms: createdMs + 60_000, title: "",
-    pid: 3_000 + index, argv: [program], foreground: { pid: 4_000 + index, name: program, argv: [program], cwd: workDir },
     ...hcStatusFields(spec.status),
+    address: spec.address,
+    name: spec.name,
+    labels: spec.labels ?? {},
+    parent: spec.parent ?? null,
+    cwd: workDir,
+    createdMs,
+    statusMs: createdMs + 60_000,
+    pid: 3_000 + index,
+    argv: [program],
+    foreground: { pid: 4_000 + index, name: program, argv: [program], cwd: workDir },
+    screen: "DOTS_386_SCREEN",
   };
 }
 
-// `terminal.label` behaves like herdr-core's (merge, `key=` with an empty value removes), so a backend that
-// writes `herdr.seen` gets an answer; other unknown methods stay unanswered, as in the #352 fixtures. Only
-// `hc connect` (JSON-RPC on stdin/stdout) is faked; any other way of running it fails at once instead of hanging.
-function writeFakeHc(rootDir: string, records: readonly Record<string, unknown>[]): string {
-  const binPath = join(rootDir, "fake-hc-status-dots");
-  const script = [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    "if (process.argv[2] !== 'connect') { process.stderr.write('fake hc: only `connect` is supported\\n'); process.exit(2); }",
-    `const terminals = ${JSON.stringify(records)};`,
-    "const out = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');",
-    "const relabel = (target, labels) => {",
-    "  const found = terminals.find((t) => t.address === target || target.endsWith('/' + t.address) || t.name === target);",
-    "  if (found === undefined) return null;",
-    "  const next = { ...found.labels };",
-    "  for (const [k, v] of Object.entries(labels ?? {})) { if (v === '') delete next[k]; else next[k] = String(v); }",
-    "  found.labels = next;",
-    "  return found;",
-    "};",
-    "createInterface({ input: process.stdin }).on('line', (line) => {",
-    "  if (!line.trim()) return;",
-    "  const { id, method, params } = JSON.parse(line);",
-    "  if (method === 'hello') return out({ id, result: { core: { id: 'local-core', name: 'local-host' } } });",
-    "  if (method === 'events.subscribe') return out({ id, result: { seq: 1, terminals } });",
-    "  if (method === 'terminal.list') return out({ id, result: { terminals, hidden_finished: 0, machines: [] } });",
-    "  if (method === 'machine.list') return out({ id, result: { machines: [] } });",
-    "  if (method === 'terminal.read') return out({ id, result: { text: 'DOTS_386_SCREEN', complete: true, how: 'screen', why: null } });",
-    "  if (method !== 'terminal.label') return;",
-    "  const found = relabel(String(params?.terminal ?? ''), params?.labels);",
-    "  if (found === null) return out({ id, error: { code: -32000, message: 'not_found', data: { kind: 'not_found' } } });",
-    "  return out({ id, result: found });",
-    "});",
-  ].join("\n");
-  writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
-}
-
-async function startDotServer(rootDir: string, terminals: readonly DotTerminal[]): Promise<RunningServer> {
+async function startDotFakeHerdr(rootDir: string, terminals: readonly DotTerminal[]): Promise<FakeHerdrServerHandle> {
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
-  const fakeHcBin = writeFakeHc(rootDir, terminals.map((spec, index) => buildHcRecord(workDir, spec, index)));
+  return startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    matchTerminalByName: true,
+    stripAttachMachinePrefix: true,
+    terminals: terminals.map((spec, index) => toDotTerminalSpec(workDir, spec, index)),
+  });
+}
+
+async function startDotServer(rootDir: string, hcBin: string): Promise<RunningServer> {
   const env = {
-    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: fakeHcBin, HC_SESSION: "isolated-board-dots-e2e-386",
+    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-dots-e2e-386",
     XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
   return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
@@ -174,9 +152,11 @@ export async function withDotBoard(
   run: (board: DotBoard, locale: BoardLocale) => Promise<void>,
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-dots-386-"));
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
   let server: RunningServer | null = null;
   try {
-    server = await startDotServer(rootDir, terminals);
+    fakeHerdr = await startDotFakeHerdr(rootDir, terminals);
+    server = await startDotServer(rootDir, fakeHerdr.hcBin);
     const running = server;
     const agentIds = await listAgentIds(running);
     for (const locale of options.locales) {
@@ -194,6 +174,7 @@ export async function withDotBoard(
     }
   } finally {
     if (server !== null) await server.stop();
+    await fakeHerdr?.close();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }

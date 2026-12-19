@@ -34,6 +34,7 @@ export interface FakeHerdrTerminalSpec {
   readonly exitCode?: number | null;
   readonly reason?: string | null;
   readonly pid?: number;
+  readonly title?: string;
   readonly turn?: number;
   readonly reported?: boolean;
   readonly status?: HerdrStatus | null;
@@ -83,6 +84,8 @@ interface FakeHerdrBehaviorOptions {
   readonly matchTerminalByName?: boolean;
   readonly stripAttachMachinePrefix?: boolean;
   readonly restoreSizeOnDetach?: { readonly cols: number; readonly rows: number };
+  readonly portFile?: string;
+  readonly unrefServer?: boolean;
 }
 
 interface FakeHerdrHookOptions {
@@ -260,9 +263,13 @@ export function sendResizeFrame(client: FakeClientState, channel: number, cols: 
   }
 }
 
-export function writeFakeHcRelay(port: number): { readonly dir: string; readonly bin: string; readonly port: number } {
-  const dir = mkdtempSync(join(tmpdir(), "orca-fake-herdr-"));
-  const bin = join(dir, "hc");
+export function writeFakeHcRelay(
+  port: number,
+  targetDir?: string,
+  filename = "hc",
+): { readonly dir: string; readonly bin: string; readonly port: number } {
+  const dir = targetDir ?? mkdtempSync(join(tmpdir(), "orca-fake-herdr-"));
+  const bin = join(dir, filename);
   const script = [
     "#!/usr/bin/env node",
     'const { connect } = require("node:net");',
@@ -279,6 +286,42 @@ export function writeFakeHcRelay(port: number): { readonly dir: string; readonly
   writeFileSync(bin, script, { encoding: "utf8", mode: 0o755 });
   chmodSync(bin, 0o755);
   return { dir, bin, port };
+}
+
+export function writeDeferredFakeHcRelay(
+  targetDir: string,
+  filename = "hc",
+): { readonly bin: string; readonly portFile: string } {
+  const bin = join(targetDir, filename);
+  const portFile = join(targetDir, `.${filename}.port`);
+  const script = [
+    "#!/usr/bin/env node",
+    'const { existsSync, readFileSync, unwatchFile, watchFile } = require("node:fs");',
+    'const { connect } = require("node:net");',
+    `const portFile = ${JSON.stringify(portFile)};`,
+    "const finish = (code, socket) => { if (socket) socket.destroy(); process.exit(code); };",
+    "const openPort = (port) => {",
+    '  const socket = connect({ host: "127.0.0.1", port });',
+    '  process.stdin.on("error", () => finish(0, socket));',
+    '  process.stdout.on("error", () => finish(0, socket));',
+    '  socket.on("error", () => finish(1, socket));',
+    '  socket.on("close", () => process.exit(0));',
+    "  process.stdin.pipe(socket);",
+    "  socket.pipe(process.stdout);",
+    "};",
+    "const tryOpen = () => {",
+    '  const port = existsSync(portFile) ? Number.parseInt(readFileSync(portFile, "utf8").trim(), 10) : NaN;',
+    "  if (!Number.isInteger(port) || port <= 0) return false;",
+    "  unwatchFile(portFile);",
+    "  openPort(port);",
+    "  return true;",
+    "};",
+    "if (!tryOpen()) watchFile(portFile, { interval: 10 }, () => { tryOpen(); });",
+    "",
+  ].join("\n");
+  writeFileSync(bin, script, { encoding: "utf8", mode: 0o755 });
+  chmodSync(bin, 0o755);
+  return { bin, portFile };
 }
 
 export function copyFakeHcRelay(sourceBin: string, dir: string, filename = "hc-relay"): string {

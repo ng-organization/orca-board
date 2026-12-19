@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,6 +10,7 @@ import type { Locator, Page } from "playwright-core";
 import { z } from "zod";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import type { HerdrStatus } from "./adapters/herdr-types.ts";
 import {
   bootWithBoardClock,
   bootWithDistCleanup,
@@ -18,6 +19,11 @@ import {
   resolvePrebuiltBoardDist,
   withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 // #430 browser fixture: one board with five AIs on the local machine (m1), read from outside by test ids.
 // - alpha, beta, quiet: Claude Code AIs, each with a short conversation file whose last AI reply carries a mark.
@@ -39,7 +45,7 @@ interface FakeTerminal {
   readonly address: string;
   readonly pid: number;
   readonly program: "claude" | "agy";
-  readonly status: Readonly<Record<string, string>>;
+  readonly status: HerdrStatus;
 }
 
 export const ALPHA: FixtureAi = { agentId: "m1:t1", name: "claude-alpha", lastReply: "ALPHA_LAST_REPLY_430" };
@@ -67,13 +73,22 @@ const TERMINALS: readonly FakeTerminal[] = [
   },
 ];
 
-function terminalRecords(workDir: string): readonly Record<string, unknown>[] {
+function buildTerminalSpecs(workDir: string): readonly FakeHerdrTerminalSpec[] {
   const created = Date.parse("2026-12-10T07:59:00.000Z");
+  const screen = `\u001b[33m${MANUAL_SCREEN_MARK}\u001b[0m Allow agy to edit notes.md?\n> 1. Yes  2. No`;
   return TERMINALS.map((term, index) => ({
-    address: term.address, name: term.ai.name, labels: {}, parent: null, argv: [term.program], cwd: workDir,
-    state: "live", created_ms: created + index * 1_000, status_ms: created + 60_000, title: "", turn: 1,
-    reported: true, pid: term.pid, status: term.status,
+    address: term.address,
+    name: term.ai.name,
+    argv: [term.program],
+    cwd: workDir,
+    createdMs: created + index * 1_000,
+    statusMs: created + 60_000,
+    turn: 1,
+    reported: true,
+    pid: term.pid,
+    status: term.status,
     foreground: { pid: term.pid, name: term.program, argv: [term.program], cwd: workDir },
+    screen,
   }));
 }
 
@@ -85,37 +100,6 @@ function conversationText(ai: FixtureAi, lastReply: string): string {
     { type: "assistant", timestamp: at(3), message: { content: [{ type: "text", text: `${lastReply} the fix is ready to run.` }] } },
   ];
   return `${records.map((record) => JSON.stringify(record)).join("\n")}\n`;
-}
-
-// A fake `hc`: newline JSON-RPC only. It reports the five terminals and answers every screen read with the
-// manual AI's prompt; anything else gets an "unknown method" error right away.
-function writeFakeHc(rootDir: string, workDir: string): string {
-  const bin = join(rootDir, "fake-hc-conversation-questions");
-  const screen = `\u001b[33m${MANUAL_SCREEN_MARK}\u001b[0m Allow agy to edit notes.md?\n> 1. Yes  2. No`;
-  const lines = [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    `const terminals = ${JSON.stringify(terminalRecords(workDir))};`,
-    `const screen = ${JSON.stringify(screen)};`,
-    "const handlers = new Map([",
-    "  ['events.subscribe', () => ({ seq: 1, terminals })],",
-    "  ['terminal.list', () => ({ terminals, hidden_finished: 0, machines: [] })],",
-    "  ['machine.list', () => ({ machines: [] })],",
-    "  ['terminal.read', () => ({ text: screen, complete: true, how: 'screen', why: null })],",
-    "]);",
-    "createInterface({ input: process.stdin }).on('line', (line) => {",
-    "  if (line.trim() === '') return;",
-    "  const req = JSON.parse(line);",
-    "  const handler = handlers.get(req.method);",
-    "  const body = handler !== undefined",
-    "    ? { result: handler() }",
-    "    : { error: { code: -32601, message: 'unknown method', data: { kind: 'unknown_method' } } };",
-    "  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: req.id, ...body })}\\n`);",
-    "});",
-  ];
-  writeFileSync(bin, `${lines.join("\n")}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(bin, 0o755);
-  return bin;
 }
 
 function writeConversationFiles(rootDir: string): SessionLocatorPort {
@@ -174,12 +158,9 @@ export async function openConversation(page: Page, ai: FixtureAi): Promise<Locat
   return view;
 }
 
-
-async function startBoardServer(rootDir: string): Promise<RunningServer> {
-  const workDir = join(rootDir, "demo-repo");
-  mkdirSync(workDir, { recursive: true });
+async function startBoardServer(rootDir: string, hcBin: string): Promise<RunningServer> {
   const env = {
-    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, workDir),
+    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin,
     HC_SESSION: "isolated-board-conversation-questions-e2e-430",
     XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
@@ -205,9 +186,13 @@ export async function withQuestionsBoard(
   run: (board: QuestionsBoard) => Promise<void>,
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-conversation-questions-430-"));
+  const workDir = join(rootDir, "demo-repo");
+  mkdirSync(workDir, { recursive: true });
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
   let server: RunningServer | null = null;
   try {
-    const running = await startBoardServer(rootDir);
+    fakeHerdr = await startFakeHerdrServer({ terminals: buildTerminalSpecs(workDir) });
+    const running = await startBoardServer(rootDir, fakeHerdr.hcBin);
     server = running;
     await prepare(running);
     await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale }, async (context) => {
@@ -220,6 +205,7 @@ export async function withQuestionsBoard(
     });
   } finally {
     if (server !== null) await server.stop();
+    await fakeHerdr?.close();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }
