@@ -100,7 +100,7 @@ export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.setup.adopt_reason.start_failed": "failed to start new service: {detail}",
   "cli.setup.adopt_reason.backup_failed": "failed during backup or service switch: {detail}",
   "cli.setup.adopt_reason.checkout_not_git": "not a git checkout",
-  "cli.setup.adopt_reason.checkout_dirty": "working tree is not clean",
+  "cli.setup.adopt_reason.checkout_dirty": "git worktree has uncommitted changes",
   "cli.setup.adopt_reason.checkout_not_ancestor": "HEAD is not an ancestor of origin/main",
   "cli.setup.adopt_reason.checkout_sha_failed": "failed to read HEAD sha",
   "cli.doctor.receipt_valid": "Receipt valid ({method} {version})",

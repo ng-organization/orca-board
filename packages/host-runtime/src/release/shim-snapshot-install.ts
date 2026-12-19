@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
 import { verifyShimManifestJson } from "./dependency-checks.ts";
@@ -29,10 +29,17 @@ async function isExecutableNonShim(candidate: string): Promise<boolean> {
   try {
     const info = statSync(candidate);
     if (!info.isFile() || (info.mode & 0o111) === 0) return false;
-    const head = (await readFile(candidate)).subarray(0, 4096);
-    if (head.includes(0)) return true;
-    const text = head.toString("utf8");
-    return !SHIM_SELF_MARKERS.some((marker) => text.includes(marker));
+    const handle = await open(candidate, "r");
+    try {
+      const buf = Buffer.alloc(4096);
+      const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+      const head = buf.subarray(0, bytesRead);
+      if (head.includes(0)) return true;
+      const text = head.toString("utf8");
+      return !SHIM_SELF_MARKERS.some((marker) => text.includes(marker));
+    } finally {
+      await handle.close();
+    }
   } catch (err: unknown) {
     if (isExpectedFsErr(err)) return false;
     throw err;

@@ -100,7 +100,7 @@ export const zhCnCli = {
   "cli.setup.adopt_reason.start_failed": "启动新服务失败：{detail}",
   "cli.setup.adopt_reason.backup_failed": "备份或写入服务文件失败：{detail}",
   "cli.setup.adopt_reason.checkout_not_git": "不是 git 检出目录",
-  "cli.setup.adopt_reason.checkout_dirty": "工作树不干净",
+  "cli.setup.adopt_reason.checkout_dirty": "git 工作树有未提交改动",
   "cli.setup.adopt_reason.checkout_not_ancestor": "HEAD 不在 origin/main 祖先链上",
   "cli.setup.adopt_reason.checkout_sha_failed": "读取 HEAD 提交哈希失败",
   "cli.doctor.receipt_valid": "安装收据有效（{method} {version}）",
