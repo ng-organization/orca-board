@@ -272,7 +272,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
       <main className="board-main flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col">
         {!isAuthenticated ? alertsNode : null}
         <BoardMainView
-          locale={props.locale} apiBundle={props.session.apiBundle} ownerSendClient={props.session.ownerSendClient}
+          locale={props.locale} apiBundle={props.session.apiBundle}
           conversationStreamAdapter={props.session.conversationStreamAdapter} terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
           questionsController={state.questionsController} quotesController={state.quotesController} isAuthenticated={isAuthenticated}
           pairingView={buildPairingView(props, state, !isAuthenticated && !state.versionMismatch ? visibleAlerts.rawActiveError : null)}

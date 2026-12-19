@@ -25,7 +25,6 @@ import type { TerminalScreenStreamAdapter } from "../../terminals/screen/termina
 import { TerminalScreenView } from "../../terminals/screen/TerminalScreenView.tsx";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
-import type { OwnerSendClient } from "../composer/owner-send-client.ts";
 import { ConversationHeaderBar } from "../header/ConversationHeaderBar.tsx";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { SessionSelector, formatSessionStartedAt } from "../session/SessionSelector.tsx";
@@ -35,7 +34,6 @@ import { ConversationMessageList } from "./ConversationMessageList.tsx";
 export interface ConversationViewProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
-  readonly ownerSendClient: OwnerSendClient;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController;
@@ -250,7 +248,7 @@ function ConversationComposerDock(props: {
 
   return (
     <MessageComposer
-      locale={viewProps.locale} apiBundle={viewProps.apiBundle} ownerSendClient={viewProps.ownerSendClient}
+      locale={viewProps.locale} apiBundle={viewProps.apiBundle}
       agent={viewProps.agent} projectName={viewProps.projectName} viewingPreviousSession={viewingPrevious}
       isDisconnected={viewProps.isDisconnected === true} loginQuestion={loginQuestion}
       postDenyPrompt={!viewingPrevious && snapshot.postDenyByAgent[viewProps.agentId] !== undefined}

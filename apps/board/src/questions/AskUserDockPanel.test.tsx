@@ -11,7 +11,6 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { BoardApp } from "../BoardApp.tsx";
-import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
 import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../shared/api/api-client.ts";
@@ -87,7 +86,7 @@ function renderU9Board(state: FakeSeg5ServerState, initialLocale: "zh-CN" | "en"
   const screenAdapter: TerminalScreenStreamAdapter = { watchScreen: (...args) => Promise.resolve(screenStream.toIterable(args[1].signal)) };
   render(
     <BoardApp
-      apiBundle={createBoardApiClient(base)} ownerSendClient={createOwnerSendClient(base)}
+      apiBundle={createBoardApiClient(base)}
       eventStreamAdapter={reconnectStream.createAdapter()} conversationStreamAdapter={convAdapter}
       terminalScreenStreamAdapter={screenAdapter} credentialStore={credentialStore}
       initialLocale={initialLocale} now={() => Date.parse("2026-12-10T10:10:00.000Z")}

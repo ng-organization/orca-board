@@ -12,7 +12,6 @@ import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
-import { createOwnerSendClient } from "../../conversation/composer/owner-send-client.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 import {
   QueueStream,
@@ -35,11 +34,6 @@ function setupBoardForFixes(fakeState: FakeSeg3State) {
     getToken: () => credentialStore.read(),
     fetch: fakeFetch,
   });
-  const ownerSendClient = createOwnerSendClient({
-    baseUrl: "http://127.0.0.1:47130",
-    getToken: () => credentialStore.read(),
-    fetch: fakeFetch,
-  });
   const eventAdapter: EventStreamAdapter = {
     subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)),
   };
@@ -52,7 +46,6 @@ function setupBoardForFixes(fakeState: FakeSeg3State) {
   render(
     <BoardApp
       apiBundle={apiBundle}
-      ownerSendClient={ownerSendClient}
       eventStreamAdapter={eventAdapter}
       conversationStreamAdapter={convAdapter}
       terminalScreenStreamAdapter={screenAdapter}

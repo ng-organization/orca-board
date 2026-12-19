@@ -9,7 +9,6 @@ import { z } from "zod";
 import { createBoardApiClient, type BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
 import { MessageComposer } from "./MessageComposer.tsx";
-import type { OwnerSendClient } from "./owner-send-client.ts";
 
 afterEach(cleanup);
 
@@ -60,6 +59,13 @@ function createU7ApiBundle(initial: HarnessOptions, interruptPayloads: unknown[]
           mimeType: "image/png", sizeBytes: 4, expiresAt: "2026-12-10T10:00:00.000Z",
         });
       }
+      if (req.method === "POST" && path.endsWith("/messages")) {
+        const body = parseJson(await req.text(), z.looseObject({ imageIds: z.array(z.string()).optional() }));
+        return jsonRes({
+          messageId: "msg:111122223333", agentId: "m1:t1", deliveryState: "queued",
+          sentAt: "2026-12-10T09:00:30.000Z", imageCount: body.imageIds?.length ?? 0,
+        });
+      }
       if (req.method === "POST" && path.endsWith("/interrupt")) {
         interruptPayloads.push(parseJson(await req.text(), z.unknown()));
         if (initial.holdInterrupt !== undefined) await initial.holdInterrupt;
@@ -84,18 +90,11 @@ function renderU7Composer(initial: HarnessOptions = {}) {
   const sessionSwitchBus = new EventTarget();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const apiBundle = createU7ApiBundle(initial, interruptPayloads);
-  const ownerSendClient: OwnerSendClient = {
-    sendMessage: (req) =>
-      Promise.resolve({
-        messageId: "msg:111122223333", agentId: req.agentId, deliveryState: "queued",
-        sentAt: "2026-12-10T09:00:30.000Z", imageCount: req.imageIds?.length ?? 0,
-      }),
-  };
 
   const build = (opts: HarnessOptions) => (
     <QueryClientProvider client={queryClient}>
       <MessageComposer
-        locale={opts.locale ?? "zh-CN"} apiBundle={apiBundle} ownerSendClient={ownerSendClient}
+        locale={opts.locale ?? "zh-CN"} apiBundle={apiBundle}
         agent={opts.agent === undefined ? makeAgent("working") : opts.agent}
         viewingPreviousSession={opts.viewingPreviousSession === true}
         sessionSwitchBus={sessionSwitchBus} quotes={opts.quotes ?? []}

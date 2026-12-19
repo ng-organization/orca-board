@@ -20,7 +20,6 @@ import { ReconnectableBoardStream, createFakeSeg5Fetch, type FakeSeg5ServerState
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { ComposerLockBanner, getComposerLockInfo } from "./ComposerLockBanner.tsx";
 import { MessageComposer } from "./MessageComposer.tsx";
-import { createOwnerSendClient } from "./owner-send-client.ts";
 
 afterEach(() => {
   cleanup();
@@ -161,7 +160,7 @@ it("wires ComposerLockBanner actions and preserves disabled textarea on site-wid
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MessageComposer
-        locale="zh-CN" apiBundle={createBoardApiClient(base)} ownerSendClient={createOwnerSendClient(base)}
+        locale="zh-CN" apiBundle={createBoardApiClient(base)}
         agent={buildAgent()} viewingPreviousSession={false} isDisconnected
         quotes={[]} onRemoveQuote={() => undefined} onQuotesSent={() => undefined}
         onBackToCurrentSession={() => undefined} onOpenTerminalFallback={() => undefined}
@@ -228,7 +227,7 @@ it("overrides approval/ask_user docks when machine is unreachable and locks only
 
   render(
     <BoardApp
-      apiBundle={createBoardApiClient(base)} ownerSendClient={createOwnerSendClient(base)}
+      apiBundle={createBoardApiClient(base)}
       eventStreamAdapter={reconnectStream.createAdapter()} conversationStreamAdapter={convAdapter}
       credentialStore={credentialStore} initialLocale="zh-CN" now={() => Date.parse("2026-12-10T10:10:00.000Z")}
       locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}

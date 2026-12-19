@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {
   AgentSummarySchema,
+  parseJson,
   type AgentFilesUnavailableReason,
   type AgentSummary,
 } from "@orca-board/contract";
@@ -9,9 +10,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { userEvent } from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
-import type { OwnerSendClient } from "../composer/owner-send-client.ts";
 
 afterEach(() => {
   cleanup();
@@ -53,11 +54,26 @@ function makeFilesResponse(reply: FilesReply): Response {
 function createFakeFetch(
   handler: (call: FilesFetchCall) => FilesReply | Promise<FilesReply>,
   calls: FilesFetchCall[],
+  sendOpts?: { readonly sent?: string[]; readonly sendGate?: Promise<void> },
 ): typeof globalThis.fetch {
   return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
     const url = new URL(req.url);
-    if (url.pathname.endsWith("/slash-commands")) {
+    const path = decodeURIComponent(url.pathname);
+    const msgMatch = /^\/api\/agents\/([^/]+)\/messages$/u.exec(path);
+    if (req.method === "POST" && msgMatch !== null) {
+      const body = parseJson(await req.text(), z.looseObject({ text: z.string() }));
+      sendOpts?.sent?.push(body.text);
+      if (sendOpts?.sendGate !== undefined) await sendOpts.sendGate;
+      return new Response(
+        JSON.stringify({
+          messageId: "msg:001122334455", agentId: msgMatch[1] ?? "m1:t1",
+          deliveryState: "delivered", sentAt: "2026-12-11T09:00:01.000Z", imageCount: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (path.endsWith("/slash-commands")) {
       return new Response(
         JSON.stringify({ supported: true, commands: [], fetchedAt: "2026-12-11T09:00:00.000Z" }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -81,17 +97,8 @@ function renderFileComposer(options: {
   const sent: string[] = [];
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130", getToken: () => "tok-owner",
-    fetch: createFakeFetch(options.handler, calls),
+    fetch: createFakeFetch(options.handler, calls, { sent }),
   });
-  const ownerSendClient: OwnerSendClient = {
-    sendMessage: (input) => {
-      sent.push(input.text);
-      return Promise.resolve({
-        messageId: "msg:001122334455", agentId: input.agentId,
-        deliveryState: "delivered", sentAt: "2026-12-11T09:00:01.000Z", imageCount: 0,
-      });
-    },
-  };
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -99,7 +106,7 @@ function renderFileComposer(options: {
     const inner = (
       <QueryClientProvider client={queryClient}>
         <MessageComposer
-          locale={options.locale ?? "zh-CN"} apiBundle={apiBundle} ownerSendClient={ownerSendClient}
+          locale={options.locale ?? "zh-CN"} apiBundle={apiBundle}
           agent={agent} projectName={options.projectName} viewingPreviousSession={false} quotes={[]}
           onRemoveQuote={() => undefined} onQuotesSent={() => undefined}
           onBackToCurrentSession={() => undefined} onOpenTerminalFallback={() => undefined}
@@ -267,22 +274,13 @@ it("disables composer synchronously on Enter without waiting for async mutation 
   const sendGate = new Promise<void>((resolve) => { resolveSend = resolve; });
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130", getToken: () => "tok-owner",
-    fetch: createFakeFetch(() => ({ unavailable: "not_in_git_repo" }), []),
+    fetch: createFakeFetch(() => ({ unavailable: "not_in_git_repo" }), [], { sendGate }),
   });
-  const ownerSendClient: OwnerSendClient = {
-    sendMessage: async (input) => {
-      await sendGate;
-      return {
-        messageId: "msg:001122334455", agentId: input.agentId,
-        deliveryState: "delivered", sentAt: "2026-12-11T09:00:01.000Z", imageCount: 0,
-      };
-    },
-  };
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MessageComposer
-        locale="zh-CN" apiBundle={apiBundle} ownerSendClient={ownerSendClient}
+        locale="zh-CN" apiBundle={apiBundle}
         agent={makeAgent("agy")} viewingPreviousSession={false} quotes={[]}
         onRemoveQuote={() => undefined} onQuotesSent={() => undefined}
         onBackToCurrentSession={() => undefined} onOpenTerminalFallback={() => undefined}

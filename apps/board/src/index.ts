@@ -67,10 +67,6 @@ export {
   toggleLocale,
 } from "./pairing/shell/locale.ts";
 export {
-  createOwnerSendClient,
-  type OwnerSendClient,
-} from "./conversation/composer/owner-send-client.ts";
-export {
   createQuestionStore,
   type QuestionFeedbackNotice,
   type QuestionStore,

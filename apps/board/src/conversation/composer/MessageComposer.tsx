@@ -18,13 +18,11 @@ import {
   type StopAgentController,
 } from "./ComposerStopConfirmDialog.tsx";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
-import type { OwnerSendClient } from "./owner-send-client.ts";
 import { useComposerController, type ComposerController } from "./use-composer.ts";
 
 export interface MessageComposerProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
-  readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly projectName?: string | null | undefined;
   readonly viewingPreviousSession: boolean;
@@ -115,7 +113,7 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
   const isInputBlocked = lockInfo !== null || isDisconnected;
   const agentName = agent !== null ? formatAgentDisplayName(locale, agent) : "";
   const ctrl = useComposerController({
-    apiBundle: props.apiBundle, ownerSendClient: props.ownerSendClient, agent,
+    apiBundle: props.apiBundle, agent,
     isLocked: isInputBlocked, postDenyUnlock: postDenyPrompt, quotes: props.quotes,
     onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,

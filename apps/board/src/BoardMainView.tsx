@@ -16,7 +16,6 @@ import { projectDisplayName } from "./agents/tree/ProjectRowHeader.tsx";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
-import type { OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import type { ConversationStreamAdapter } from "./conversation/session/conversation-stream.ts";
 import { IssueDetailView } from "./gh/issues/IssueDetailView.tsx";
@@ -60,7 +59,7 @@ function findTerminalEntryInProjects(locale: Locale, projects: readonly ProjectG
 }
 
 export interface BoardMainViewProps {
-  readonly locale: Locale; readonly apiBundle: BoardApiClientBundle; readonly ownerSendClient: OwnerSendClient;
+  readonly locale: Locale; readonly apiBundle: BoardApiClientBundle;
   readonly conversationStreamAdapter: ConversationStreamAdapter; readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
   readonly isAuthenticated: boolean; readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
@@ -117,7 +116,7 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
     return (
       <ConversationView
         key={selection.agentId} locale={main.locale} apiBundle={main.apiBundle}
-        ownerSendClient={main.ownerSendClient} conversationStreamAdapter={main.conversationStreamAdapter}
+        conversationStreamAdapter={main.conversationStreamAdapter}
         terminalScreenStreamAdapter={main.terminalScreenStreamAdapter} questionsController={main.questionsController}
         quotesController={main.quotesController} referenceNowMs={main.referenceNowMs}
         isDisconnected={main.isDisconnected} isForegroundQuiet={main.isForegroundQuiet} alertsNode={main.alertsNode}
