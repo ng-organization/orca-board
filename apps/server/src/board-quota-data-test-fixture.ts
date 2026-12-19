@@ -22,14 +22,34 @@ function isoAt(offsetMs: number, baseMs: number = QUOTA_BASE_MS): string {
   return new Date(baseMs + offsetMs).toISOString();
 }
 
-/** Regex source for the "H:MM" / "HH:MM" wall clock of base + offset in QUOTA_TIME_ZONE. */
-export function localClockPattern(offsetMs: number): string {
+interface ZonedDateTimeParts {
+  readonly year: string;
+  readonly month: string;
+  readonly day: string;
+  readonly hour: string;
+  readonly minute: string;
+}
+
+function zonedDateTimeParts(ms: number): ZonedDateTimeParts {
   const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: QUOTA_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(new Date(QUOTA_BASE_MS + offsetMs));
-  const hour = parts.find((part) => part.type === "hour")?.value ?? "";
-  const minute = parts.find((part) => part.type === "minute")?.value ?? "";
-  return hour.startsWith("0") ? `(?<!\\d)0?${hour.slice(1)}:${minute}` : `(?<!\\d)${hour}:${minute}`;
+    timeZone: QUOTA_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const part = (type: Intl.DateTimeFormatPartTypes): string => parts.find((item) => item.type === type)?.value ?? "";
+  return { year: part("year"), month: part("month"), day: part("day"), hour: part("hour"), minute: part("minute") };
+}
+
+/**
+ * Regex source for the "H:MM" / "HH:MM" wall clock of base + offset in QUOTA_TIME_ZONE.
+ * When the target falls on a different calendar day than QUOTA_BASE_MS, allow the target's optional MM/DD prefix
+ * because whitespace stripping turns "12/20 00:15" into "12/2000:15", while a midnight load/render race may still
+ * omit the date. Keep (?<!\d) before the whole date+time so wrong hours or dates never match.
+ */
+export function localClockPattern(offsetMs: number): string {
+  const base = zonedDateTimeParts(QUOTA_BASE_MS);
+  const target = zonedDateTimeParts(QUOTA_BASE_MS + offsetMs);
+  const clock = target.hour.startsWith("0") ? `0?${target.hour.slice(1)}:${target.minute}` : `${target.hour}:${target.minute}`;
+  const isSameDay = target.year === base.year && target.month === base.month && target.day === base.day;
+  return isSameDay ? `(?<!\\d)${clock}` : `(?<!\\d)(?:${target.month}/${target.day})?${clock}`;
 }
 
 export interface PlantedPrivacy {
