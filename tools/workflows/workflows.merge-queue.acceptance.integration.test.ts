@@ -55,6 +55,9 @@ const OnMapSchema = z.record(z.string(), z.unknown());
 const PushFilterSchema = z
   .object({ branches: z.array(z.string()).optional(), "branches-ignore": z.array(z.string()).optional() })
   .nullable();
+const RawNeedsSchema = z.object({ needs: z.union([z.string(), z.array(z.string())]).optional() });
+const RawJobsSchema = z.object({ jobs: z.record(z.string(), RawNeedsSchema) });
+const TEST_PROJECTS = ["unit", "integration", "e2e"] as const;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -122,20 +125,54 @@ function baseArgOf(call: readonly string[], script: string): string | null {
   return idx >= 0 ? (rest[idx + 1] ?? null) : null;
 }
 
-/** 在 merge_group 下真跑 ci.yml check job 里调用该脚本的步骤，收集它收到的 --base。 */
+function needsOfJob(wf: LoadedWorkflow, jobId: string): readonly string[] {
+  const parsed = RawJobsSchema.safeParse(wf.root);
+  const raw = parsed.success ? parsed.data.jobs[jobId]?.needs : undefined;
+  if (raw === undefined) return [];
+  return typeof raw === "string" ? [raw] : raw;
+}
+
+function reachableJobsFromCheck(wf: LoadedWorkflow): { problems: string[]; jobs: WorkflowJob[] } {
+  const matched = Object.entries(wf.workflow.jobs).filter(([id, job]) => (job.name ?? id) === "check");
+  const checkEntry = matched[0];
+  if (matched.length !== 1 || checkEntry === undefined) {
+    return { problems: [`${wf.path} 里检查名为 check 的 job 应正好 1 个，实际 ${String(matched.length)} 个`], jobs: [] };
+  }
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  const jobs: WorkflowJob[] = [];
+  const queue = [checkEntry[0]];
+  for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const job = wf.workflow.jobs[id];
+    if (job === undefined) problems.push(`${wf.path} 的 needs 引用了不存在的 job ${id}`);
+    else if (!conditionUnderMergeGroup(job.if, true)) problems.push(`job ${id} 在 merge_group 下被 if 跳过（跳过的必过检查会被当成通过）`);
+    else if (conditionUnderMergeGroup(job["continue-on-error"], false)) problems.push(`job ${id} 设了 continue-on-error，失败也算过`);
+    else { jobs.push(job); queue.push(...needsOfJob(wf, id)); }
+  }
+  return { problems, jobs };
+}
+
+function testProjectCoverageProblems(jobs: readonly WorkflowJob[]): string[] {
+  const runs = jobs.flatMap((j) => j.steps.filter((s) => invokesScript(s.run, "test") && conditionUnderMergeGroup(s.if, true) && !conditionUnderMergeGroup(s["continue-on-error"], false)));
+  if (runs.some((s) => !/--project(?:=|\s+)/u.test(s.run ?? ""))) return [];
+  return TEST_PROJECTS.filter((p) => !runs.some((s) => new RegExp(`--project(?:=|\\s+)${p}(?=$|[\\s;&|)"'])`, "u").test(s.run ?? ""))).map((p) => `pnpm run test 未覆盖 project ${p}`);
+}
+
+/** 在 merge_group 下真跑 ci.yml check 及其上游 job 里调用该脚本的步骤，收集它收到的 --base。 */
 function basesUnderMergeGroup(script: string): { failures: string[]; bases: (string | null)[] } {
   const ci = loadWorkflow(CI);
-  const job = findJobsByCheckName(ci, "check")[0];
-  if (job === undefined) return { failures: ["ci.yml 没有检查名为 check 的 job"], bases: [] };
-  const failures: string[] = [];
+  const { problems, jobs } = reachableJobsFromCheck(ci);
+  if (jobs.length === 0) return { failures: problems, bases: [] };
+  const failures: string[] = [...problems];
   const bases: (string | null)[] = [];
-  const steps = job.steps.filter((s) => invokesScript(s.run, script) && conditionUnderMergeGroup(s.if, true));
-  for (const step of steps) {
-    const result = runStepUnderMergeGroup(ci, job, step);
-    if (result.exitCode !== 0) {
-      failures.push(`步骤「${step.name ?? script}」在 merge_group 下退出码 ${String(result.exitCode)}：${result.stderr}`);
+  for (const job of jobs) {
+    for (const step of job.steps.filter((s) => invokesScript(s.run, script) && conditionUnderMergeGroup(s.if, true))) {
+      const result = runStepUnderMergeGroup(ci, job, step);
+      if (result.exitCode !== 0) failures.push(`步骤「${step.name ?? script}」在 merge_group 下退出码 ${String(result.exitCode)}：${result.stderr}`);
+      bases.push(...result.calls.filter((c) => c.includes(script)).map((c) => baseArgOf(c, script)));
     }
-    bases.push(...result.calls.filter((c) => c.includes(script)).map((c) => baseArgOf(c, script)));
   }
   return { failures, bases };
 }
@@ -214,10 +251,13 @@ describe("#751 验收标准 1：合并队列触发，且不为每个 PR 多跑�
 describe("#751 验收标准 2：必过的 check、gitleaks、guard 在合并队列里照跑，检查不放松", () => {
   it("ci.yml 的 check 在 merge_group 下照跑原有 16 项检查，一项不少、不被跳过、失败不放过", () => {
     const ci = loadWorkflow(CI);
-    const { problems, job } = requiredJob(ci, "check");
+    const { problems } = requiredJob(ci, "check");
+    const reachable = reachableJobsFromCheck(ci);
+    problems.push(...reachable.problems);
     for (const script of REQUIRED_CI_SCRIPTS) {
-      problems.push(...activeStepProblems(job, ` pnpm run ${script} `, (s) => invokesScript(s.run, script)));
+      problems.push(...activeStepProblems({ steps: reachable.jobs.flatMap((j) => j.steps) }, ` pnpm run ${script} `, (s) => invokesScript(s.run, script)));
     }
+    problems.push(...testProjectCoverageProblems(reachable.jobs));
     expect(problems).toEqual([]);
   });
 
