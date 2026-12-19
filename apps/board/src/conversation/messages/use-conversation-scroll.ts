@@ -71,6 +71,18 @@ function scrollElementToBottom(
   onScrolledChange(el.scrollTop > 0);
 }
 
+function hasActiveSelectionInContainer(container: HTMLElement): boolean {
+  const sel = document.getSelection();
+  if (sel === null || sel.isCollapsed || sel.rangeCount === 0) return false;
+  if (sel.toString().trim().length === 0) return false;
+  const range = sel.getRangeAt(0);
+  return (
+    container.contains(range.commonAncestorContainer) ||
+    container.contains(range.startContainer) ||
+    container.contains(range.endContainer)
+  );
+}
+
 function useStickyBottomOnResize(params: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly nearBottomRef: RefObject<boolean>;
@@ -90,7 +102,8 @@ function useStickyBottomOnResize(params: {
       const nextHeight = el.clientHeight;
       if (nextHeight > 0 && (nextHeight !== prevHeight || nextWidth !== prevWidth)) {
         lastClientHeightRef.current = nextHeight;
-        if (initialScrolledRef.current && nearBottomRef.current) {
+        // #817: avoid pulling text out from under an active selection when docked controls resize the scroller.
+        if (!hasActiveSelectionInContainer(el) && initialScrolledRef.current && nearBottomRef.current) {
           scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, onScrolledChange);
         }
         prevWidth = nextWidth;
