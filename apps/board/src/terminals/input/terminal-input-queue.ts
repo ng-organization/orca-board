@@ -38,9 +38,8 @@ interface QueuedInputChunk {
   readonly bytes: number;
 }
 
-function splitUtf8Chunks(text: string, maxBytes: number): QueuedInputChunk[] {
+function splitUtf8Chunks(text: string, maxBytes: number, totalBytes: number): QueuedInputChunk[] {
   if (text.length === 0) return [];
-  const totalBytes = textEncoder.encode(text).byteLength;
   if (totalBytes <= maxBytes) return [{ text, bytes: totalBytes }];
   const chunks: QueuedInputChunk[] = [];
   let current = "";
@@ -182,10 +181,11 @@ export function createTerminalAttemptInputQueue(
       if (state.closed || signal.aborted || options.sendScreenInput === undefined || data.length === 0) {
         return;
       }
-      for (const chunk of splitUtf8Chunks(data, MAX_TERMINAL_SCREEN_INPUT_BYTES)) {
-        if (state.activeStreamId === null && state.queuedBytes + chunk.bytes > MAX_PENDING_TERMINAL_INPUT_BYTES) {
-          break;
-        }
+      const incomingBytes = textEncoder.encode(data).byteLength;
+      if (state.activeStreamId === null && state.queuedBytes + incomingBytes > MAX_PENDING_TERMINAL_INPUT_BYTES) {
+        return;
+      }
+      for (const chunk of splitUtf8Chunks(data, MAX_TERMINAL_SCREEN_INPUT_BYTES, incomingBytes)) {
         state.queue.push(chunk);
         state.queuedBytes += chunk.bytes;
       }

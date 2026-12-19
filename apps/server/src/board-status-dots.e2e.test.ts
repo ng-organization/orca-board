@@ -32,11 +32,12 @@ const EXPECTED_DOTS: Readonly<Record<string, readonly string[]>> = {
   [terminalId("t7")]: ["seen"],
 };
 
-// 整页总览里显示的状态文字（现有中英文文案），普通终端是「只读」。
+// 整页总览里显示的状态文字（现有中英文文案）；普通终端已支持直接输入，读屏念「普通终端 / Plain terminal」，不再带「只读」。
 const FULL_STATUS_TEXT: Readonly<Record<BoardLocale, Readonly<Record<string, string>>>> = {
-  "zh-CN": { t1: "等你 · 要批准", t2: "出错", t3: "处理中", t4: "待查看", t5: "完成", t6: "未知", t7: "只读" },
-  en: { t1: "Waiting · Approval", t2: "Error", t3: "Processing", t4: "To review", t5: "Done", t6: "Unknown", t7: "Read-only" },
+  "zh-CN": { t1: "等你 · 要批准", t2: "出错", t3: "处理中", t4: "待查看", t5: "完成", t6: "未知", t7: "普通终端" },
+  en: { t1: "Waiting · Approval", t2: "Error", t3: "Processing", t4: "To review", t5: "Done", t6: "Unknown", t7: "Plain terminal" },
 };
+const READ_ONLY_WORD: Readonly<Record<BoardLocale, string>> = { "zh-CN": "只读", en: "Read-only" };
 
 // 左栏行里不该看得到的字：所有状态文字（含另两种「等你」）和「只读」。比较时不分大小写；终端名都避开了这些词。
 const STATUS_WORDS: Readonly<Record<BoardLocale, readonly string[]>> = {
@@ -123,13 +124,20 @@ async function rowsMissingStatusInName(board: DotBoard, locale: BoardLocale): Pr
       missing.push(`${terminal.name}：左栏没有这一行`);
       continue;
     }
+    if (terminal.address === "t7") {
+      const ariaName = (await row.ariaSnapshot()).split("\n")[0] ?? "";
+      if (ariaName.toLowerCase().includes(READ_ONLY_WORD[locale].toLowerCase())) {
+        missing.push(`${terminal.name} 不应再带「${READ_ONLY_WORD[locale]}」，读屏读到：${ariaName}`);
+        continue;
+      }
+    }
     if ((await row.and(board.page.getByRole("treeitem", { name: text })).count()) === 1) continue;
     missing.push(`${terminal.name} 缺「${text}」，读屏读到：${(await row.ariaSnapshot()).split("\n")[0] ?? ""}`);
   }
   return missing;
 }
 
-it("#386 标准 2 读屏：中、英文各一遍，左栏每一行的可读名字里有它的完整状态文字（跟总览一样），普通终端有「只读」", async () => {
+it("#386 标准 2 读屏：中、英文各一遍，左栏每一行的可读名字里有它的完整状态文字（跟总览一样），普通终端念「普通终端 / Plain terminal」且不再带「只读」", async () => {
   await withDotBoard(STATUS_TERMINALS, { locales: BOTH_LOCALES, openByName: OPEN_BY }, async (board, locale) => {
     await expect.poll(() => rowsMissingStatusInName(board, locale), {
       message: `${locale}：每一行（treeitem）的可读名字里含完整状态文字`,

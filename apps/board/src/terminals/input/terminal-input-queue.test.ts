@@ -105,7 +105,7 @@ it("splits oversized multi-byte UTF-8 payloads on code-point boundaries and stop
   expect(sent).toHaveLength(2);
 });
 
-it("caps pre-streamId pending buffer at MAX_PENDING_TERMINAL_INPUT_BYTES", async () => {
+it("drops an entire oversized pre-streamId entry instead of truncating half of a bracketed paste while keeping fitting entries intact", async () => {
   const ac = new AbortController();
   const sent: string[] = [];
 
@@ -120,19 +120,24 @@ it("caps pre-streamId pending buffer at MAX_PENDING_TERMINAL_INPUT_BYTES", async
     onFatalStop: vi.fn(),
   });
 
-  const oversized = "a".repeat(MAX_PENDING_TERMINAL_INPUT_BYTES + 10_000);
-  queue.enqueue(oversized);
+  const fitsPrefix = "a".repeat(MAX_PENDING_TERMINAL_INPUT_BYTES - 100);
+  queue.enqueue(fitsPrefix);
+  const oversizedPaste = `\x1b[200~${"x".repeat(MAX_PENDING_TERMINAL_INPUT_BYTES)}\x1b[201~`;
+  queue.enqueue(oversizedPaste);
+  const fitsTail = "SENTINEL";
+  queue.enqueue(fitsTail);
   expect(sent).toHaveLength(0);
 
   queue.bindStreamId("s-cap");
-  queue.enqueue("SENTINEL");
   await vi.waitFor(() => {
-    expect(sent.join("").endsWith("SENTINEL")).toBe(true);
+    expect(sent.join("").endsWith(fitsTail)).toBe(true);
   });
 
   const combined = sent.join("");
-  const payloadSent = combined.slice(0, -"SENTINEL".length);
-  const totalSentBytes = new TextEncoder().encode(payloadSent).byteLength;
-  expect(totalSentBytes).toBeGreaterThan(0);
-  expect(totalSentBytes).toBeLessThanOrEqual(MAX_PENDING_TERMINAL_INPUT_BYTES);
+  expect(combined).toBe(`${fitsPrefix}${fitsTail}`);
+  expect(combined).not.toContain("\x1b[200~");
+  expect(combined).not.toContain("\x1b[201~");
+  expect(new TextEncoder().encode(combined).byteLength).toBeLessThanOrEqual(
+    MAX_PENDING_TERMINAL_INPUT_BYTES,
+  );
 });
