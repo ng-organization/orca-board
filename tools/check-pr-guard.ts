@@ -12,11 +12,13 @@ import {
 } from "./ci-guards/pr-policy/base-config-sync.ts";
 import { resolveEffectiveBaseRef } from "./ci-guards/pr-policy/effective-base.ts";
 import { parseFlagArgs, requirePositiveIntFlag } from "./ci-guards/pr-policy/cli-args.ts";
-import { fetchApiFieldDiffs } from "./ci-guards/github/github-actions-api.ts";
+import {
+  evaluateMergeGroupViaApi,
+  evaluatePullRequestViaApi,
+} from "./ci-guards/pr-policy/merge-group-guard.ts";
 import {
   fetchIssueDetails,
   fetchPullRequestDetails,
-  fetchPullRequestFiles,
   type GitHubApiClientOptions,
 } from "./ci-guards/github/github-api.ts";
 import {
@@ -187,33 +189,45 @@ async function runEvaluateApi(
   const creds = await resolveGitHubCredentialsAndRepo(cwd);
   const client: GitHubApiClientOptions = { repo: creds.repo, token: creds.token };
 
-  const pr = await fetchPullRequestDetails(client, prNumber);
-  const issueNumbers = extractClosingIssueNumbers(pr.body, creds.repo);
-  const [linkedIssues, filesRes] = await Promise.all([
-    Promise.all(issueNumbers.map((num) => fetchIssueDetails(client, num))),
-    fetchPullRequestFiles(client, prNumber, pr.changedFilesCount),
-  ]);
-  const { packageJsonDiffs, pnpmWorkspaceDiff } = await fetchApiFieldDiffs({
-    client,
-    baseSha: pr.baseSha,
-    headSha: pr.headSha,
-    filesRes,
-  });
-
-  const evaluation = evaluatePrPolicy({
-    linkedIssues,
-    changedFiles: filesRes.changedFiles,
-    packageJsonDiffs,
-    pnpmWorkspaceDiff,
-    prMerged: pr.merged,
-  });
+  const { baseSha, evaluation } = await evaluatePullRequestViaApi(client, prNumber);
   await writeGitHubOutputs({
     mode: evaluation.mode,
     is_bug: String(evaluation.isBug),
-    base_sha: pr.baseSha,
+    base_sha: baseSha,
     linked_issues: evaluation.linkedIssueNumbers.join(","),
   });
   printEvaluationReport(evaluation, "主干信任根 PR 防改松守卫");
+}
+
+async function runEvaluateMergeGroup(
+  values: ReadonlyMap<string, string>,
+): Promise<void> {
+  const cwd = values.get("cwd") ?? process.cwd();
+  const headRef = values.get("head-ref") ?? process.env["MERGE_GROUP_HEAD_REF"] ?? "";
+  const baseSha = values.get("base-sha") ?? process.env["MERGE_GROUP_BASE_SHA"] ?? "";
+  const headSha = values.get("head-sha") ?? process.env["MERGE_GROUP_HEAD_SHA"] ?? "";
+  const creds = await resolveGitHubCredentialsAndRepo(cwd);
+  const client: GitHubApiClientOptions = { repo: creds.repo, token: creds.token };
+
+  const groupResult = await evaluateMergeGroupViaApi({
+    client,
+    headRef,
+    baseSha,
+    headSha,
+  });
+  for (const item of groupResult.results) {
+    printEvaluationReport(
+      item.evaluation,
+      `合并队列信任根 PR 防改松守卫（PR #${String(item.prNumber)}）`,
+    );
+  }
+  if (!groupResult.ok) {
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(
+    `合并队列信任根校验全部通过：共核对 ${String(groupResult.prNumbers.length)} 个 PR（${groupResult.prNumbers.map((n) => `#${String(n)}`).join("、")}）。\n`,
+  );
 }
 
 async function runSyncBaseConfig(
@@ -242,12 +256,15 @@ async function runCli(): Promise<void> {
     case "evaluate-api":
       await runEvaluateApi(values);
       return;
+    case "evaluate-merge-group":
+      await runEvaluateMergeGroup(values);
+      return;
     case "sync-base-config":
       await runSyncBaseConfig(values);
       return;
     default:
       throw new Error(
-        `用法：node tools/check-pr-guard.ts <evaluate-local|evaluate-api|sync-base-config> ...（收到 "${subcommand}"）`,
+        `用法：node tools/check-pr-guard.ts <evaluate-local|evaluate-api|evaluate-merge-group|sync-base-config> ...（收到 "${subcommand}"）`,
       );
   }
 }
