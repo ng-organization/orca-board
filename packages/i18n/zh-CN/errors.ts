@@ -72,10 +72,10 @@ export const zhCnErrors = {
   "errors.quota.command_not_found": "本机找不到额度查询命令，请确认命令已安装并在 PATH 中后刷新。",
   "errors.quota.not_logged_in": "当前账号尚未登录，请先完成登录后刷新。",
   "errors.quota.login_expired": "当前账号登录已过期，请重新登录后刷新。",
-  "errors.quota.rate_limited": "额度查询请求过于频繁，请稍后重试。",
+  "errors.quota.rate_limited": "额度查询请求过于频繁，请稍后刷新。",
   "errors.quota.free_plan": "免费方案不提供用量额度数据。",
-  "errors.quota.timeout": "读取额度超时，请检查网络或命令耗时后重试。",
+  "errors.quota.timeout": "读取额度超时，请检查网络或命令耗时后刷新。",
   "errors.quota.parse_error": "额度查询命令返回的数据格式无法解析，请检查命令版本与输出。",
-  "errors.quota.command_failed": "额度查询命令执行失败，请稍后重试。",
+  "errors.quota.command_failed": "额度查询命令执行失败，请稍后刷新。",
   "errors.quota.no_data": "暂无可用的额度数据，请稍后刷新。",
 } as const;

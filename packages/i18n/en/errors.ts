@@ -70,10 +70,10 @@ export const enErrors = defineTranslation<typeof zhCnErrors>()({
   "errors.quota.command_not_found": "Quota query command was not found on this machine; install it or check PATH, then refresh.",
   "errors.quota.not_logged_in": "Account is not logged in; sign in first and refresh.",
   "errors.quota.login_expired": "Account login has expired; sign in again and refresh.",
-  "errors.quota.rate_limited": "Quota queries are temporarily rate-limited; try again shortly.",
+  "errors.quota.rate_limited": "Quota queries are temporarily rate-limited; refresh shortly.",
   "errors.quota.free_plan": "Quota usage data is not available on the Free plan.",
-  "errors.quota.timeout": "Reading quota timed out; check your network or command latency and try again.",
+  "errors.quota.timeout": "Reading quota timed out; check your network or command latency and refresh.",
   "errors.quota.parse_error": "Failed to parse output from the quota query command; check the command version and output format.",
-  "errors.quota.command_failed": "Quota query command failed; try again later.",
+  "errors.quota.command_failed": "Quota query command failed; refresh later.",
   "errors.quota.no_data": "No quota data is currently available; refresh later.",
 });

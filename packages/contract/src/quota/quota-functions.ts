@@ -9,8 +9,30 @@ export const QUOTA_HIGH_USAGE_THRESHOLD_PCT = 80;
 export const QUOTA_EXHAUSTED_USAGE_THRESHOLD_PCT = 100;
 export const QUOTA_THIRD_PARTY_POOL_KEY = "third_party";
 
-const GOOGLE_FIRST_PARTY_MODEL_PATTERN =
-  /^(?:google\/)?(?:gemini|gemma|learnlm)(?:[-_./]|$)/iu;
+const FIRST_PARTY_MODEL_TOKENS: ReadonlySet<string> = new Set([
+  "gemini",
+  "gemma",
+  "learnlm",
+  "palm",
+  "imagen",
+  "veo",
+]);
+
+const THIRD_PARTY_MODEL_TOKENS: ReadonlySet<string> = new Set([
+  "claude",
+  "anthropic",
+  "opus",
+  "sonnet",
+  "haiku",
+  "gpt",
+  "chatgpt",
+  "openai",
+  "o1",
+  "o3",
+  "o4",
+]);
+
+const COMPACT_THIRD_PARTY_PREFIX_PATTERN = /^(?:claude|gpt|chatgpt)\d/u;
 
 export interface SelectedQuotaWindows {
   readonly poolKey: string | null;
@@ -35,18 +57,30 @@ export function classifyQuotaUsageLevel(window: QuotaWindow): QuotaUsageLevel {
   return "normal";
 }
 
-function isThirdPartyModelForAgy(normalizedModel: string): boolean {
-  return (
-    normalizedModel.length > 0 &&
-    !GOOGLE_FIRST_PARTY_MODEL_PATTERN.test(normalizedModel)
+function isExplicitThirdPartyModel(normalizedModel: string): boolean {
+  const tokens = normalizedModel
+    .split(/[^a-z0-9]+/u)
+    .filter((token) => token.length > 0);
+  if (tokens.length === 0) {
+    return false;
+  }
+  if (tokens.some((token) => FIRST_PARTY_MODEL_TOKENS.has(token))) {
+    return false;
+  }
+  return tokens.some(
+    (token) =>
+      THIRD_PARTY_MODEL_TOKENS.has(token) ||
+      COMPACT_THIRD_PARTY_PREFIX_PATTERN.test(token),
   );
 }
 
 /**
  * Selects the quota window pair governing `modelName` on `account`.
- * Matches an exact poolKey first, then `poolKey === "third_party"` for
- * non-Gemini third-party models (e.g. Claude or GPT in agy), falling back to
- * the account's primary `fiveHour` and `sevenDay` windows.
+ * Matches an exact `poolKey` first; otherwise selects `poolKey === "third_party"`
+ * only when `modelName` explicitly identifies a known third-party model family
+ * (Claude/Anthropic/Opus/Sonnet/Haiku or GPT/ChatGPT/OpenAI/O1/O3/O4), falling
+ * back to the account's primary `fiveHour` and `sevenDay` windows for all other
+ * names (including Gemini variants, `"auto"`, or unknown models).
  */
 export function selectAccountQuotaWindowsForModel(
   account: Pick<QuotaAccount, "fiveHour" | "sevenDay" | "extraPools">,
@@ -64,7 +98,7 @@ export function selectAccountQuotaWindowsForModel(
         sevenDay: directMatch.sevenDay,
       };
     }
-    if (isThirdPartyModelForAgy(normalized)) {
+    if (isExplicitThirdPartyModel(normalized)) {
       const thirdPartyPool = account.extraPools.find(
         (pool) => pool.poolKey === QUOTA_THIRD_PARTY_POOL_KEY,
       );

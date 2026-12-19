@@ -6,7 +6,11 @@ import {
   QUOTA_PLAN_LABELS,
   QuotaAccountSchema,
   QuotaExtraPoolSchema,
+  QuotaProviderGroupSchema,
   classifyQuotaUsageLevel,
+  containsEmailLikeText,
+  listQuotaProcedure,
+  replaceEmailLikeSubstrings,
   scrubEmailFromQuotaOutput,
   selectAccountQuotaWindowsForModel,
   type ListQuotaOutput,
@@ -37,8 +41,9 @@ function makeAccount(overrides: Partial<QuotaAccount> = {}): QuotaAccount {
   };
 }
 
-it("computes a stable QUOTA_CONTRACT_VERSION and accepts optional refresh input", () => {
+it("computes a stable QUOTA_CONTRACT_VERSION without declaring HTTP 429 RATE_LIMITED", () => {
   expect(QUOTA_CONTRACT_VERSION.length).toBeGreaterThan(0);
+  expect("RATE_LIMITED" in listQuotaProcedure["~orpc"].errorMap).toBe(false);
   expect(ListQuotaInputSchema.safeParse({}).success).toBe(true);
   expect(ListQuotaInputSchema.safeParse({ refresh: true }).success).toBe(true);
   expect(ListQuotaInputSchema.safeParse({ refresh: "yes" }).success).toBe(false);
@@ -58,6 +63,24 @@ it("accepts all whitelisted plan labels and default accountId while rejecting un
   ).toBe(false);
 });
 
+it("handles 40000-character adversarial email inputs in linear time (< 50ms) without ReDoS", () => {
+  const longLocalWithTrailingAt = `${"a".repeat(40_000)}@`;
+  const longDomainWithoutDot = `a@${"b".repeat(40_000)}`;
+  const longBrokenDoubleDot = `a@b..${"c".repeat(40_000)}`;
+  const start = performance.now();
+  expect(containsEmailLikeText(longLocalWithTrailingAt)).toBe(false);
+  expect(containsEmailLikeText(longDomainWithoutDot)).toBe(false);
+  expect(containsEmailLikeText(longBrokenDoubleDot)).toBe(false);
+  expect(replaceEmailLikeSubstrings(longLocalWithTrailingAt, "<redacted>")).toBe(
+    longLocalWithTrailingAt,
+  );
+  expect(
+    QuotaAccountSchema.safeParse({ ...makeAccount(), shortName: longLocalWithTrailingAt }).success,
+  ).toBe(false);
+  const elapsedMs = performance.now() - start;
+  expect(elapsedMs).toBeLessThan(50);
+});
+
 it("classifies non-measured quota windows as normal", () => {
   const nonMeasured: readonly QuotaWindow[] = [
     { status: "unlimited" },
@@ -69,56 +92,110 @@ it("classifies non-measured quota windows as normal", () => {
   }
 });
 
-it("matches direct poolKey or falls back on empty model name in selectAccountQuotaWindowsForModel", () => {
-  const pool = QuotaExtraPoolSchema.parse({
+it("selects exact poolKey or third_party pool only for explicit third-party model families", () => {
+  const customPool = QuotaExtraPoolSchema.parse({
     poolKey: "custom-model",
     label: "Custom Pool",
     fiveHour: { status: "measured", usedPct: 91, resetsAt: RESET_TS },
     sevenDay: { status: "measured", usedPct: 55, resetsAt: RESET_TS },
   });
-  const account = makeAccount({ extraPools: [pool] });
+  const thirdPartyPool = QuotaExtraPoolSchema.parse({
+    poolKey: "third_party",
+    label: "Third-Party",
+    fiveHour: { status: "measured", usedPct: 64, resetsAt: RESET_TS },
+    sevenDay: { status: "measured", usedPct: 88, resetsAt: RESET_TS },
+  });
+  const account = makeAccount({ extraPools: [customPool, thirdPartyPool] });
+
   expect(selectAccountQuotaWindowsForModel(account, "custom-model")).toEqual({
     poolKey: "custom-model",
-    fiveHour: pool.fiveHour,
-    sevenDay: pool.sevenDay,
+    fiveHour: customPool.fiveHour,
+    sevenDay: customPool.sevenDay,
   });
-  expect(selectAccountQuotaWindowsForModel(account, null)).toEqual({
-    poolKey: null,
-    fiveHour: account.fiveHour,
-    sevenDay: account.sevenDay,
-  });
+
+  const explicitThirdPartyModels = [
+    "claude-sonnet-4-5",
+    "Claude Opus 4.6 (Thinking)",
+    "anthropic/claude-haiku-4-5",
+    "opus-4",
+    "sonnet-4.5",
+    "haiku-3.5",
+    "gpt-oss-120b",
+    "GPT-4o",
+    "gpt4o",
+    "chatgpt-4o-latest",
+    "openai/gpt-4.1",
+    "o1",
+    "o1-pro",
+    "o3-mini",
+    "o4-mini",
+  ];
+  for (const modelName of explicitThirdPartyModels) {
+    expect(selectAccountQuotaWindowsForModel(account, modelName), modelName).toEqual({
+      poolKey: "third_party",
+      fiveHour: thirdPartyPool.fiveHour,
+      sevenDay: thirdPartyPool.sevenDay,
+    });
+  }
 });
 
-it("scrubs emails inside extraPools and never includes raw email addresses in scrubbedPaths", () => {
+it("falls back to primary windows for Gemini variants, auto, empty, or unknown model names", () => {
+  const thirdPartyPool = QuotaExtraPoolSchema.parse({
+    poolKey: "third_party",
+    fiveHour: { status: "measured", usedPct: 64, resetsAt: RESET_TS },
+    sevenDay: { status: "measured", usedPct: 88, resetsAt: RESET_TS },
+  });
+  const account = makeAccount({ extraPools: [thirdPartyPool] });
+  const fallbackModels: readonly (string | null | undefined)[] = [
+    "Gemini 3 Pro (High)",
+    "models/gemini-3-pro",
+    "gemini-3-pro-high",
+    "google/gemma-3-27b",
+    "auto",
+    "default",
+    "unknown-experimental-v2",
+    "",
+    null,
+    undefined,
+  ];
+  for (const modelName of fallbackModels) {
+    expect(selectAccountQuotaWindowsForModel(account, modelName), String(modelName)).toEqual({
+      poolKey: null,
+      fiveHour: account.fiveHour,
+      sevenDay: account.sevenDay,
+    });
+  }
+});
+
+it("supports optional stale and refreshErrorReason on QuotaProviderGroupSchema", () => {
+  const staleGroup = {
+    provider: "agy" as const,
+    status: "ok" as const,
+    unavailableReason: null,
+    stale: true,
+    refreshErrorReason: "timeout" as const,
+    dataUpdatedAt: TS,
+    lastKnownAt: TS,
+    retryAt: RESET_TS,
+    accounts: [makeAccount({ accountId: "1", slotNumber: 1 })],
+  };
+  expect(QuotaProviderGroupSchema.safeParse(staleGroup).success).toBe(true);
   const cleanOutput: ListQuotaOutput = {
-    providers: [
-      {
-        provider: "claude_code",
-        status: "ok",
-        unavailableReason: null,
-        dataUpdatedAt: TS,
-        accounts: [
-          makeAccount({
-            accountId: "1",
-            slotNumber: 1,
-            extraPools: [
-              {
-                poolKey: "third_party",
-                label: "Third-Party",
-                fiveHour: { status: "unlimited" },
-                sevenDay: { status: "not_reported" },
-              },
-            ],
-          }),
-        ],
-      },
-    ],
+    providers: [staleGroup],
     fetchedAt: TS,
     cacheTtlSeconds: 180,
     nextManualRefreshAt: null,
   };
   expect(ListQuotaOutputSchema.safeParse(cleanOutput).success).toBe(true);
+  expect(scrubEmailFromQuotaOutput(cleanOutput)).toEqual({
+    output: cleanOutput,
+    scrubbed: false,
+    hitCount: 0,
+    scrubbedPaths: [],
+  });
+});
 
+it("scrubs emails inside extraPools and never includes raw email addresses in scrubbedPaths", () => {
   const dirtyPool: QuotaAccount["extraPools"][number] = {
     poolKey: "third_party",
     label: "leak sample@example.test label",
@@ -126,16 +203,20 @@ it("scrubs emails inside extraPools and never includes raw email addresses in sc
     sevenDay: { status: "not_reported" },
   };
   const dirtyOutput: ListQuotaOutput = {
-    ...cleanOutput,
     providers: [
       {
         provider: "claude_code",
         status: "ok",
         unavailableReason: null,
+        stale: true,
+        refreshErrorReason: "command_failed",
         dataUpdatedAt: TS,
         accounts: [makeAccount({ accountId: "1", slotNumber: 1, extraPools: [dirtyPool] })],
       },
     ],
+    fetchedAt: TS,
+    cacheTtlSeconds: 180,
+    nextManualRefreshAt: null,
   };
   const res = scrubEmailFromQuotaOutput(dirtyOutput);
   expect(res.scrubbed).toBe(true);

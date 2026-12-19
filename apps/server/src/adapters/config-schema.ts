@@ -13,6 +13,8 @@ import {
   type QuotaProvider,
 } from "@orca-board/contract";
 import {
+  ORCA_DEFAULT_LOCALE_ENV,
+  ORCA_PORT_ENV,
   findTomlPathLine,
   mergeConfigRecords as mergeRawConfigObjects,
 } from "@orca-board/host-runtime";
@@ -30,6 +32,7 @@ const QUOTA_MIN_REFRESH_INTERVAL_MIN_SECONDS = 5;
 const QUOTA_MIN_REFRESH_INTERVAL_MAX_SECONDS = 300;
 const QUOTA_TIMEOUT_MIN_SECONDS = 3;
 const QUOTA_TIMEOUT_MAX_SECONDS = 60;
+const MAX_ACCOUNT_SHORT_NAME_LENGTH = 80;
 
 const QUOTA_CONFIG_DEFAULTS = {
   cache_ttl_seconds: 180,
@@ -37,7 +40,7 @@ const QUOTA_CONFIG_DEFAULTS = {
   timeout_seconds: 30,
 } as const;
 
-export const QUOTA_RANGE_HINTS: Readonly<Record<string, string>> = {
+const QUOTA_RANGE_HINTS: Readonly<Record<string, string>> = {
   "quota.cache_ttl_seconds": `Set quota.cache_ttl_seconds to an integer between ${String(QUOTA_CACHE_TTL_MIN_SECONDS)} and ${String(QUOTA_CACHE_TTL_MAX_SECONDS)} (default: ${String(QUOTA_CONFIG_DEFAULTS.cache_ttl_seconds)}).`,
   "quota.min_refresh_interval_seconds": `Set quota.min_refresh_interval_seconds to an integer between ${String(QUOTA_MIN_REFRESH_INTERVAL_MIN_SECONDS)} and ${String(QUOTA_MIN_REFRESH_INTERVAL_MAX_SECONDS)} (default: ${String(QUOTA_CONFIG_DEFAULTS.min_refresh_interval_seconds)}).`,
   "quota.timeout_seconds": `Set quota.timeout_seconds to an integer between ${String(QUOTA_TIMEOUT_MIN_SECONDS)} and ${String(QUOTA_TIMEOUT_MAX_SECONDS)} (default: ${String(QUOTA_CONFIG_DEFAULTS.timeout_seconds)}).`,
@@ -93,9 +96,11 @@ const ProvidersSectionSchema = z.strictObject({
 const AccountShortNameKeySchema = z
   .string()
   .min(1)
-  .max(80)
+  .max(MAX_ACCOUNT_SHORT_NAME_LENGTH)
   .refine(
-    (name) => name.trim() === name && !containsEmailLikeText(name),
+    (name) =>
+      name.length > MAX_ACCOUNT_SHORT_NAME_LENGTH ||
+      (name.trim() === name && !containsEmailLikeText(name)),
     "Account short name must be a non-empty trimmed string without email addresses",
   );
 
@@ -115,10 +120,13 @@ const ProviderAccountShortNamesSchema = z
     for (const [shortName, accountNumber] of Object.entries(table)) {
       const existing = firstShortNameByNumber.get(accountNumber);
       if (existing !== undefined) {
+        const safeExisting = containsEmailLikeText(existing)
+          ? "<redacted-key>"
+          : existing;
         ctx.addIssue({
           code: "custom",
           path: [shortName],
-          message: `Duplicate account number "${accountNumber}" (already mapped by short name "${existing}")`,
+          message: `Duplicate account number "${accountNumber}" (already mapped by short name "${safeExisting}")`,
         });
       } else {
         firstShortNameByNumber.set(accountNumber, shortName);
@@ -183,15 +191,73 @@ export const PartialOverrideConfigSchema = z.strictObject({
   ...REMOVED_CONFIG_SECTION_SCHEMAS,
 });
 
+export function formatSafeConfigIssuePath(
+  path: readonly PropertyKey[],
+): string {
+  return path
+    .map((segment) => {
+      const text = String(segment);
+      return containsEmailLikeText(text) ? "<redacted-key>" : text;
+    })
+    .join(".");
+}
+
+export function hintForConfigZodIssue(
+  issue: z.core.$ZodIssue,
+  pathText: string,
+): string {
+  if (pathText === "server.host") {
+    return 'Set server.host = "127.0.0.1" (binding to non-loopback interfaces is prohibited).';
+  }
+  if (pathText === "server.port") {
+    return `Set server.port to an integer between 0 and 65535 (or use ${ORCA_PORT_ENV}).`;
+  }
+  if (pathText === "board.default_locale") {
+    return `Set board.default_locale to "zh-CN" or "en", or omit it to fall back to browser language (override via ${ORCA_DEFAULT_LOCALE_ENV}).`;
+  }
+  const quotaHint = QUOTA_RANGE_HINTS[pathText];
+  if (quotaHint !== undefined) {
+    return quotaHint;
+  }
+  if (pathText.startsWith("accounts.")) {
+    return 'Map each non-email short name under [accounts.<machineId>.<provider>] to a unique positive integer string such as "1".';
+  }
+  if (issue.code === "unrecognized_keys") {
+    if (
+      pathText.startsWith("providers.") &&
+      issue.keys.includes("account_names")
+    ) {
+      return "Move account short names out of [providers.*] into [accounts.<machineId>.<provider>] (for example [accounts.m1.agy]).";
+    }
+    const safeKeys = issue.keys.map((key) =>
+      containsEmailLikeText(key) ? "<redacted-key>" : key,
+    );
+    return `Remove unknown keys (${safeKeys.join(", ")}) or check spelling against defaults.toml.`;
+  }
+  return "Check the expected type and allowed range in defaults.toml.";
+}
+
 interface ServerAccountsCarrier {
   readonly accounts: AccountsConfigMap;
   readonly ownerTokenOverride: string | null;
+}
+
+function readOwnRecordProperty(record: unknown, key: string): unknown {
+  if (
+    typeof record !== "object" ||
+    record === null ||
+    !Object.hasOwn(record, key)
+  ) {
+    return undefined;
+  }
+  return Object.getOwnPropertyDescriptor(record, key)?.value;
 }
 
 function isServerAccountsCarrier(
   input: AccountsConfigMap | ServerAccountsCarrier,
 ): input is ServerAccountsCarrier {
   return (
+    Object.hasOwn(input, "ownerTokenOverride") &&
     "ownerTokenOverride" in input &&
     (typeof input.ownerTokenOverride === "string" ||
       input.ownerTokenOverride === null)
@@ -206,9 +272,20 @@ function extractAccountsMap(
     : accountsOrConfig;
 }
 
+function lookupProviderAccountTable(
+  accountsOrConfig: AccountsConfigMap | ServerAccountsCarrier,
+  machineId: string,
+  provider: QuotaProvider,
+): unknown {
+  const accounts = extractAccountsMap(accountsOrConfig);
+  const machineEntry = readOwnRecordProperty(accounts, machineId);
+  return readOwnRecordProperty(machineEntry, provider);
+}
+
 /**
  * Forward lookup: resolves an owner-configured account short name to its
  * positive integer account number string on `(machineId, provider)`.
+ * Guards every lookup level with `Object.hasOwn` to reject prototype keys.
  */
 export function resolveAccountNumberByShortName(
   accountsOrConfig: AccountsConfigMap | ServerAccountsCarrier,
@@ -216,8 +293,13 @@ export function resolveAccountNumberByShortName(
   provider: QuotaProvider,
   shortName: string,
 ): string | null {
-  const accounts = extractAccountsMap(accountsOrConfig);
-  return accounts[machineId]?.[provider]?.[shortName] ?? null;
+  const providerTable = lookupProviderAccountTable(
+    accountsOrConfig,
+    machineId,
+    provider,
+  );
+  const value = readOwnRecordProperty(providerTable, shortName);
+  return typeof value === "string" ? value : null;
 }
 
 /**
@@ -230,13 +312,19 @@ export function resolveAccountShortNameByNumber(
   provider: QuotaProvider,
   accountNumber: string,
 ): string | null {
-  const accounts = extractAccountsMap(accountsOrConfig);
-  const table = accounts[machineId]?.[provider];
-  if (table === undefined) {
+  if (typeof accountNumber !== "string") {
     return null;
   }
-  for (const [shortName, mappedNumber] of Object.entries(table)) {
-    if (mappedNumber === accountNumber) {
+  const providerTable = lookupProviderAccountTable(
+    accountsOrConfig,
+    machineId,
+    provider,
+  );
+  if (typeof providerTable !== "object" || providerTable === null) {
+    return null;
+  }
+  for (const [shortName, mappedNumber] of Object.entries(providerTable)) {
+    if (typeof mappedNumber === "string" && mappedNumber === accountNumber) {
       return shortName;
     }
   }
