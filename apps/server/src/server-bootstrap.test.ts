@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   DEFAULT_GITHUB_CLI_TIMEOUT_MS,
   MAX_GITHUB_CLI_TIMEOUT_MS,
@@ -10,12 +10,36 @@ import {
 } from "./adapters/github-cli.ts";
 import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { startServer } from "./index.ts";
-import { createGithubCiRuntime } from "./server-bootstrap.ts";
+import { createGithubCiRuntime, resolveBoardStaticReader } from "./server-bootstrap.ts";
 import type { BoardService } from "./service/board-service.ts";
 
+const checkedBoardDirs = vi.hoisted((): { active: boolean; paths: string[] } => ({ active: false, paths: [] }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    existsSync: (target: Parameters<typeof actual.existsSync>[0]) => {
+      if (checkedBoardDirs.active) {
+        if (typeof target === "string") checkedBoardDirs.paths.push(target);
+        return false;
+      }
+      return actual.existsSync(target);
+    },
+  };
+});
+
+const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
 const tempDirs: string[] = [];
 
+beforeEach(() => {
+  checkedBoardDirs.active = false;
+  checkedBoardDirs.paths = [];
+});
+
 afterEach(() => {
+  checkedBoardDirs.active = false;
+  vi.unstubAllEnvs();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -130,4 +154,39 @@ it("rejects invalid githubCliTimeoutMs in createGithubCiRuntime and startServer 
 
   expect(factory).not.toHaveBeenCalled();
   expect(existsSync(orcaHome)).toBe(false);
+});
+
+it("resolves boardDistDir with explicit option > ORCA_BOARD_DIST_DIR > default apps/board/dist fallback", () => {
+  checkedBoardDirs.active = true;
+  const checkedDirs = checkedBoardDirs.paths;
+
+  expect(resolveBoardStaticReader({ configOptions: { env: {} } })).toBeUndefined();
+  expect(checkedDirs.at(-1)).toBe(DEFAULT_BOARD_DIST_DIR);
+
+  expect(resolveBoardStaticReader({ configOptions: { env: { ORCA_BOARD_DIST_DIR: "   " } } })).toBeUndefined();
+  expect(checkedDirs.at(-1)).toBe(DEFAULT_BOARD_DIST_DIR);
+
+  vi.stubEnv("ORCA_BOARD_DIST_DIR", "");
+  expect(resolveBoardStaticReader()).toBeUndefined();
+  expect(checkedDirs.at(-1)).toBe(DEFAULT_BOARD_DIST_DIR);
+
+  expect(resolveBoardStaticReader({ configOptions: { env: { ORCA_BOARD_DIST_DIR: " /env/board-dist " } } })).toBeUndefined();
+  expect(checkedDirs.at(-1)).toBe("/env/board-dist");
+
+  expect(
+    resolveBoardStaticReader({
+      boardDistDir: " /opt/board-dist ",
+      configOptions: { env: { ORCA_BOARD_DIST_DIR: "/env/board-dist" } },
+    }),
+  ).toBeUndefined();
+  expect(checkedDirs.at(-1)).toBe("/opt/board-dist");
+
+  const countBeforeBlank = checkedDirs.length;
+  expect(
+    resolveBoardStaticReader({
+      boardDistDir: "   ",
+      configOptions: { env: { ORCA_BOARD_DIST_DIR: "/env/board-dist" } },
+    }),
+  ).toBeUndefined();
+  expect(checkedDirs.length).toBe(countBeforeBlank);
 });
