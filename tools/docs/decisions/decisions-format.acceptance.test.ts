@@ -1,6 +1,7 @@
 // #218 验收预写：第 1–6 条（纯函数 checkDecisions：规则 1–5 与现有文件），另带第 8 条「基准上没有文件」的纯函数一例。
 // 夹具以真的 docs/decisions.md 为底：现有标注（第 12、27、41、43 条）原文从真文件里取；
 // 新条编号接在真文件最后一条后面（N1、N2），清单以后加条也不用改测试。只断言到「哪一条 / 哪一行、哪条规则、改法非空」。
+// #753（check-adjustment）改第 3 条：「同意推荐」也能取代旧条，被取代的旧条照样按规则 4、5 查标注。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -206,15 +207,76 @@ it("第 2 条（规则 2）通过：字数按 Unicode 字符数算，含一个�
   expect(withBody(`𠀀${"字".repeat(248)}。`)).toEqual([]);
 });
 
-// ---- 第 3 条：规则 3（同意推荐只能不取代）----
+// ---- 第 3 条：规则 3（#753 起同意推荐也能取代旧条；被取代的旧条照样要带标注，规则 4、5 照查）----
 
-it("第 3 条（规则 3）失败：［同意推荐｜取代第 12 条］", () => {
-  const head = append(mapEntry(REAL, 12, (l) => annotate(l, seg(N1))), tagged(N1, "同意推荐｜取代第 12 条"));
-  expect(verdict(check(REAL, head), 3, { entries: [N1] })).toBe("ok");
+function recommendSupersedes(...targets: readonly number[]): string {
+  return tagged(N1, `同意推荐｜取代第 ${targets.map(String).join("、")} 条`);
+}
+
+function rule3Violations(result: readonly Violation[]): readonly Violation[] {
+  return result.filter((v) => v.rule === 3);
+}
+
+it("第 3 条（规则 3）通过：［同意推荐｜取代第 12 条］，第 12 条末尾加了「；已被第 N 条改写」", () => {
+  const head = append(mapEntry(REAL, 12, (l) => annotate(l, seg(N1))), recommendSupersedes(12));
+  expect(check(REAL, head)).toEqual([]);
+});
+
+it("第 3 条（规则 3）通过：［同意推荐｜取代第 12、45 条］，两条同时加了标注", () => {
+  const annotated = mapEntry(mapEntry(REAL, 12, (l) => annotate(l, seg(N1))), 45, (l) => annotate(l, seg(N1)));
+  expect(check(REAL, append(annotated, recommendSupersedes(12, 45)))).toEqual([]);
+});
+
+it("第 3 条（规则 3）通过：［同意推荐｜取代］没标注的旧条，旧条加了「（已被第 N 条改写）」", () => {
+  expect(hasAnnotation(entryLine(REAL, PLAIN))).toBe(false);
+  const head = append(mapEntry(REAL, PLAIN, (l) => annotate(l, seg(N1))), recommendSupersedes(PLAIN));
+  expect(check(REAL, head)).toEqual([]);
 });
 
 it("第 3 条（规则 3）通过：［同意推荐｜不取代］", () => {
   expect(check(REAL, append(REAL, tagged(N1, "同意推荐｜不取代")))).toEqual([]);
+});
+
+it("第 3 条（规则 5）失败：［同意推荐｜取代第 41 条］，第 41 条没加标注（不报规则 3）", () => {
+  const result = check(REAL, append(REAL, recommendSupersedes(41)));
+  expect(verdict(result, 5, { entries: [N1, 41] })).toBe("ok");
+  expect(rule3Violations(result)).toEqual([]);
+});
+
+it("第 3 条（规则 5）失败：［同意推荐｜取代第 12、45 条］，只给第 12 条加了标注、第 45 条没加（不报规则 3）", () => {
+  const head = append(mapEntry(REAL, 12, (l) => annotate(l, seg(N1))), recommendSupersedes(12, 45));
+  const result = check(REAL, head);
+  expect(verdict(result, 5, { entries: [N1, 45] })).toBe("ok");
+  expect(rule3Violations(result)).toEqual([]);
+});
+
+it("第 3 条（规则 5）失败：［同意推荐｜取代］一条不存在的（不报规则 3）", () => {
+  const result = check(REAL, append(REAL, recommendSupersedes(999)));
+  expect(verdict(result, 5, { entries: [N1] })).toBe("ok");
+  expect(rule3Violations(result)).toEqual([]);
+});
+
+it.each([
+  { which: "自己", lines: [annotate(recommendSupersedes(N1), seg(N1))] },
+  { which: "后面的一条", lines: [recommendSupersedes(N2), annotate(tagged(N2, "交办人打字｜不取代"), seg(N1))] },
+])("第 3 条（规则 5）失败：［同意推荐｜取代］编号不小于自己的（$which，对方已带标注；不报规则 3）", ({ lines }) => {
+  const result = check(REAL, append(REAL, ...lines));
+  expect(verdict(result, 5, { entries: [N1] })).toBe("ok");
+  expect(rule3Violations(result)).toEqual([]);
+});
+
+it("第 3 条（规则 4）失败：［同意推荐｜取代］旧条，加标注的同时改了旧条正文（不报规则 3）", () => {
+  const annotated = mapEntry(REAL, PLAIN, (l) => changeOneChar(annotate(l, seg(N1))));
+  const result = check(REAL, append(annotated, recommendSupersedes(PLAIN)));
+  expect(verdict(result, 4, { entries: [PLAIN] })).toBe("ok");
+  expect(rule3Violations(result)).toEqual([]);
+});
+
+it("第 3 条（规则 4）失败：［同意推荐｜取代第 12 条］，第 12 条删掉一段原有标注再加新标注（不报规则 3）", () => {
+  const head = append(mapEntry(REAL, 12, (l) => annotate(dropLastSegment(l), seg(N1))), recommendSupersedes(12));
+  const result = check(REAL, head);
+  expect(verdict(result, 4, { entries: [12] })).toBe("ok");
+  expect(rule3Violations(result)).toEqual([]);
 });
 
 // ---- 第 4 条：规则 4（旧条不删不改，只许加标注）----
