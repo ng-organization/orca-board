@@ -42,9 +42,24 @@ interface QuotaRunTracker {
   disposed: boolean;
 }
 
-function sendGroupSignal(pid: number | undefined, signal: NodeJS.Signals): void {
+function processGroupHasMembers(pid: number | undefined): boolean {
+  if (pid === undefined || pid <= 0) return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (err: unknown) {
+    const code = err instanceof Error && "code" in err ? err.code : undefined;
+    return code === "EPERM";
+  }
+}
+
+function sendGroupSignal(
+  pid: number | undefined,
+  signal: NodeJS.Signals,
+  groupOnly = false,
+): void {
   if (pid === undefined || pid <= 0) return;
-  const targets = [-pid, pid];
+  const targets = groupOnly ? [-pid] : [-pid, pid];
   for (const target of targets) {
     try {
       process.kill(target, signal);
@@ -130,6 +145,96 @@ function trySpawnQuotaChild(
   }
 }
 
+function attachStdoutTracker(params: {
+  readonly child: ReturnType<typeof spawn>;
+  readonly tracker: QuotaRunTracker;
+  readonly maxStdoutBytes: number;
+  readonly isSettled: () => boolean;
+  readonly onOverflow: () => void;
+}): void {
+  const { child, tracker, maxStdoutBytes, isSettled, onOverflow } = params;
+  child.stdout?.on("data", (chunk: Buffer) => {
+    if (tracker.overflow || isSettled()) return;
+    if (tracker.stdoutBytes + chunk.length > maxStdoutBytes) {
+      tracker.overflow = true;
+      onOverflow();
+      return;
+    }
+    tracker.chunks.push(chunk);
+    tracker.stdoutBytes += chunk.length;
+  });
+}
+
+interface QuotaTerminationController {
+  readonly isSettled: () => boolean;
+  readonly complete: (result: QuotaCommandResult) => void;
+  readonly escalate: (fallback: QuotaCommandFailure) => void;
+  readonly handleClose: (outcome: QuotaCommandResult) => void;
+  readonly armTimeout: (timeoutMs: number, onTimeout: () => QuotaCommandFailure) => void;
+}
+
+function createTerminationController(params: {
+  readonly pid: number | undefined;
+  readonly onDisposeCleanup: () => void;
+  readonly resolveResult: (result: QuotaCommandResult) => void;
+}): QuotaTerminationController {
+  const { pid, onDisposeCleanup, resolveResult } = params;
+  const timers: NodeJS.Timeout[] = [];
+  let sigkillTimer: NodeJS.Timeout | null = null;
+  let pendingCloseResult: QuotaCommandResult | null = null;
+  let childClosed = false;
+  let settled = false;
+  let killing = false;
+  let sigkillSent = false;
+
+  const clearTimerList = (): void => {
+    for (const timer of timers) clearTimeout(timer);
+    timers.length = 0;
+  };
+  const complete = (result: QuotaCommandResult): void => {
+    if (settled) return;
+    settled = true;
+    onDisposeCleanup();
+    clearTimerList();
+    if (sigkillTimer !== null && (!killing || sigkillSent || !processGroupHasMembers(pid))) {
+      clearTimeout(sigkillTimer);
+      sigkillTimer = null;
+    }
+    resolveResult(result);
+  };
+  const escalate = (fallback: QuotaCommandFailure): void => {
+    if (killing || settled) return;
+    killing = true;
+    clearTimerList();
+    sendGroupSignal(pid, "SIGTERM");
+    sigkillTimer = setTimeout(() => {
+      sigkillTimer = null;
+      sigkillSent = true;
+      sendGroupSignal(pid, "SIGKILL", childClosed);
+      if (pendingCloseResult !== null) { complete(pendingCloseResult); return; }
+      const settle = setTimeout(() => { complete(fallback); }, QUOTA_POST_KILL_SETTLE_MS);
+      settle.unref();
+      timers.push(settle);
+    }, QUOTA_SIGKILL_GRACE_MS);
+    sigkillTimer.unref();
+  };
+  return {
+    isSettled: () => settled,
+    complete,
+    escalate,
+    handleClose: (outcome) => {
+      childClosed = true;
+      if (killing && !sigkillSent && processGroupHasMembers(pid)) { pendingCloseResult = outcome; return; }
+      complete(outcome);
+    },
+    armTimeout: (timeoutMs, onTimeout) => {
+      const timeout = setTimeout(() => { escalate(onTimeout()); }, Math.max(1, timeoutMs));
+      timeout.unref();
+      timers.push(timeout);
+    },
+  };
+}
+
 function attachQuotaExecution(params: {
   readonly child: ReturnType<typeof spawn>;
   readonly options: RunQuotaCommandOptions;
@@ -139,54 +244,32 @@ function attachQuotaExecution(params: {
 }): void {
   const { child, options, maxStdoutBytes, startedMs, resolveResult } = params;
   const tracker: QuotaRunTracker = { chunks: [], stdoutBytes: 0, overflow: false, timedOut: false, disposed: false };
-  const timers: NodeJS.Timeout[] = [];
-  let settled = false;
-  let killing = false;
-
-  const addTimer = (callback: () => void, delayMs: number): void => {
-    const timer = setTimeout(callback, delayMs);
-    timer.unref();
-    timers.push(timer);
-  };
-  const complete = (result: QuotaCommandResult): void => {
-    if (settled) return;
-    settled = true;
-    options.activeCancels?.delete(cancelForDispose);
-    for (const timer of timers) clearTimeout(timer);
-    resolveResult(result);
-  };
-  const escalateTermination = (fallback: QuotaCommandFailure): void => {
-    if (killing || settled) return;
-    killing = true;
-    sendGroupSignal(child.pid, "SIGTERM");
-    addTimer(() => {
-      sendGroupSignal(child.pid, "SIGKILL");
-      addTimer(() => { complete(fallback); }, QUOTA_POST_KILL_SETTLE_MS);
-    }, QUOTA_SIGKILL_GRACE_MS);
-  };
   const cancelForDispose = (): void => {
     tracker.disposed = true;
-    escalateTermination(buildFailureResult("command_failed", "disposed", null, tracker.stdoutBytes, startedMs));
+    controller.escalate(buildFailureResult("command_failed", "disposed", null, tracker.stdoutBytes, startedMs));
   };
+  const controller = createTerminationController({
+    pid: child.pid,
+    onDisposeCleanup: () => { options.activeCancels?.delete(cancelForDispose); },
+    resolveResult,
+  });
 
   options.activeCancels?.add(cancelForDispose);
-  addTimer(() => {
+  controller.armTimeout(options.timeoutMs, () => {
     tracker.timedOut = true;
-    escalateTermination(buildFailureResult("timeout", "timeout", null, tracker.stdoutBytes, startedMs));
-  }, Math.max(1, options.timeoutMs));
-
-  child.stdout?.on("data", (chunk: Buffer) => {
-    if (tracker.overflow || settled) return;
-    if (tracker.stdoutBytes + chunk.length > maxStdoutBytes) {
-      tracker.overflow = true;
-      escalateTermination(buildFailureResult("command_failed", "stdout_overflow", null, tracker.stdoutBytes, startedMs));
-      return;
-    }
-    tracker.chunks.push(chunk);
-    tracker.stdoutBytes += chunk.length;
+    return buildFailureResult("timeout", "timeout", null, tracker.stdoutBytes, startedMs);
   });
-  child.on("error", (err: NodeJS.ErrnoException) => { complete(buildSpawnFailure(err, startedMs)); });
-  child.on("close", (code) => { complete(resolveCloseOutcome(tracker, code, startedMs)); });
+  attachStdoutTracker({
+    child,
+    tracker,
+    maxStdoutBytes,
+    isSettled: controller.isSettled,
+    onOverflow: () => {
+      controller.escalate(buildFailureResult("command_failed", "stdout_overflow", null, tracker.stdoutBytes, startedMs));
+    },
+  });
+  child.on("error", (err: NodeJS.ErrnoException) => { controller.complete(buildSpawnFailure(err, startedMs)); });
+  child.on("close", (code) => { controller.handleClose(resolveCloseOutcome(tracker, code, startedMs)); });
 }
 
 /**
