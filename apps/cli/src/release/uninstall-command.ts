@@ -28,9 +28,12 @@ const MANAGED_INSTALL_ENTRIES: readonly string[] = [
 ];
 
 async function teardownPortTailscaleServe(params: {
-  readonly orcaPort: number; readonly tailscaleBin: string;
-  readonly env: Readonly<Record<string, string | undefined>>; readonly extraHomeDirs: readonly string[];
-  readonly runTailscaleCommand: TailscaleCommandRunner; readonly adapter: ServicePlatformAdapter;
+  readonly orcaPort: number;
+  readonly tailscaleBin: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly extraHomeDirs: readonly string[];
+  readonly runTailscaleCommand: TailscaleCommandRunner;
+  readonly adapter: ServicePlatformAdapter;
   readonly translator: CliTranslator;
 }): Promise<readonly string[]> {
   const serveOut = await params.runTailscaleCommand(["serve", "status", "--json"]);

@@ -1,8 +1,21 @@
 import { z } from "zod";
 import { GitCommitShaSchema, Sha256HexSchema } from "../shared/collaboration-identifiers.ts";
 import { sha256Hex } from "../shared/sha256.ts";
+import {
+  CheckoutReleaseVersionSchema,
+  formatCheckoutTagMismatch,
+  isValidCheckoutMetadataTag,
+} from "./release-checkout.ts";
 
-export const RELEASE_TARGETS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"] as const;
+export { CheckoutReleaseVersionSchema };
+
+export const RELEASE_TARGETS = [
+  "linux-x64",
+  "linux-arm64",
+  "darwin-arm64",
+  "darwin-x64",
+] as const;
+
 export type ReleaseTarget = (typeof RELEASE_TARGETS)[number];
 
 export const RELEASE_MANIFEST_SCHEMA_VERSION = 1 as const;
@@ -14,18 +27,19 @@ export const RELEASE_MANIFEST_FILENAME = "release-manifest.json";
 export const RELEASE_SIGNATURE_FILENAME = "release-manifest.sig.json";
 export const RELEASE_CHECKSUMS_FILENAME = "SHA256SUMS.txt";
 export const RELEASE_METADATA_FILENAME = "release-metadata.json";
-export const RELEASE_PUBLIC_KEY_REPO_PATH = "apps/cli/src/release/release-signing.pub.pem";
+export const RELEASE_PUBLIC_KEY_REPO_PATH =
+  "apps/cli/src/release/release-signing.pub.pem";
 export const RELEASE_REPOSITORY = "ng-organization/orca-board";
 
-const SEMVER_CORE_RE = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;
-const RELEASE_TAG_RE = /^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;
-const CHECKOUT_RELEASE_VERSION_RE = /^checkout-[0-9a-f]{6,40}$/u;
+const SEMVER_CORE_RE =
+  /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;
+const RELEASE_TAG_RE =
+  /^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;
 const RELEASE_BUILD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$/u;
 const ED25519_SIG_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/u;
 
 export const ReleaseTargetSchema = z.enum(RELEASE_TARGETS);
 export const ReleaseVersionSchema = z.string().regex(SEMVER_CORE_RE);
-export const CheckoutReleaseVersionSchema = z.string().regex(CHECKOUT_RELEASE_VERSION_RE);
 export const InstalledReleaseVersionSchema = z.union([
   ReleaseVersionSchema,
   CheckoutReleaseVersionSchema,
@@ -33,7 +47,9 @@ export const InstalledReleaseVersionSchema = z.union([
 export const ReleaseTagSchema = z.string().regex(RELEASE_TAG_RE);
 export const ReleaseSeqSchema = z.number().int().min(1).max(MAX_RELEASE_SEQ);
 export const ReleaseBuildIdSchema = z.string().regex(RELEASE_BUILD_ID_RE);
-export const Ed25519SignatureBase64Schema = z.string().regex(ED25519_SIG_BASE64_RE);
+export const Ed25519SignatureBase64Schema = z
+  .string()
+  .regex(ED25519_SIG_BASE64_RE);
 
 export interface HealthBuildMetadata {
   readonly buildId: string | null;
@@ -42,13 +58,12 @@ export interface HealthBuildMetadata {
 }
 
 const BOARD_SCRIPT_TAG_RE = /<script\b([^>]*)>/giu;
-const BOARD_SCRIPT_SRC_ATTR_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/iu;
+const BOARD_SCRIPT_SRC_ATTR_RE =
+  /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/iu;
 
 function normalizeLocalBoardAssetPath(rawSrc: string): string | null {
   const trimmed = rawSrc.trim();
-  if (trimmed.length === 0 || trimmed.startsWith("//")) {
-    return null;
-  }
+  if (trimmed.length === 0 || trimmed.startsWith("//")) return null;
   const withoutHash = trimmed.split("#", 1)[0] ?? "";
   const withoutQuery = withoutHash.split("?", 1)[0] ?? "";
   if (withoutQuery.startsWith("/")) {
@@ -66,9 +81,7 @@ export function extractBoardScriptPaths(indexHtml: string): readonly string[] {
     const attrs = tagMatch[1] ?? "";
     const srcMatch = BOARD_SCRIPT_SRC_ATTR_RE.exec(attrs);
     const rawSrc = srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3];
-    if (rawSrc === undefined) {
-      continue;
-    }
+    if (rawSrc === undefined) continue;
     const normalized = normalizeLocalBoardAssetPath(rawSrc);
     if (normalized !== null) {
       paths.add(normalized);
@@ -81,10 +94,9 @@ export function deriveBoardBuildId(
   indexHtml: string,
   entryScriptContents: readonly string[] = [],
 ): string | null {
-  if (indexHtml.trim().length === 0) {
-    return null;
-  }
-  return `dist-${sha256Hex([indexHtml, ...entryScriptContents].join("\0")).slice(0, 12)}`;
+  if (indexHtml.trim().length === 0) return null;
+  const material = [indexHtml, ...entryScriptContents].join("\0");
+  return `dist-${sha256Hex(material).slice(0, 12)}`;
 }
 
 export const ReleaseArtifactEntrySchema = z.strictObject({
@@ -97,7 +109,10 @@ export const ReleaseArtifactEntrySchema = z.strictObject({
 
 export type ReleaseArtifactEntry = z.infer<typeof ReleaseArtifactEntrySchema>;
 
-export function formatReleaseArchiveFilename(version: string, target: ReleaseTarget): string {
+export function formatReleaseArchiveFilename(
+  version: string,
+  target: ReleaseTarget,
+): string {
   const validVersion = ReleaseVersionSchema.parse(version);
   return `orca-board-v${validVersion}-${target}.tar.gz`;
 }
@@ -217,11 +232,11 @@ const CheckoutInstalledReleaseMetadataSchema = z
     buildId: ReleaseBuildIdSchema,
   })
   .superRefine((data, ctx) => {
-    if (typeof data.tag === "string" && data.tag !== data.version) {
+    if (!isValidCheckoutMetadataTag(data) && typeof data.tag === "string") {
       ctx.addIssue({
         code: "custom",
         path: ["tag"],
-        message: `Checkout metadata tag "${data.tag}" must match "${data.version}" or be null.`,
+        message: formatCheckoutTagMismatch(data.tag, data.version),
       });
     }
   });
@@ -231,7 +246,9 @@ export const InstalledReleaseMetadataSchema = z.union([
   CheckoutInstalledReleaseMetadataSchema,
 ]);
 
-export type InstalledReleaseMetadata = z.infer<typeof InstalledReleaseMetadataSchema>;
+export type InstalledReleaseMetadata = z.infer<
+  typeof InstalledReleaseMetadataSchema
+>;
 
 function targetOrderIndex(target: ReleaseTarget): number {
   return RELEASE_TARGETS.indexOf(target);
@@ -261,7 +278,9 @@ export function serializeReleaseManifest(manifest: ReleaseManifest): string {
   return `${JSON.stringify(canonical, null, 2)}\n`;
 }
 
-export function serializeReleaseSignatureFile(signature: ReleaseSignatureFile): string {
+export function serializeReleaseSignatureFile(
+  signature: ReleaseSignatureFile,
+): string {
   const valid = ReleaseSignatureFileSchema.parse(signature);
   const canonical: ReleaseSignatureFile = {
     schemaVersion: valid.schemaVersion,
@@ -274,7 +293,9 @@ export function serializeReleaseSignatureFile(signature: ReleaseSignatureFile): 
   return `${JSON.stringify(canonical, null, 2)}\n`;
 }
 
-export function buildReleaseSigningPayload(canonicalManifestText: string): string {
+export function buildReleaseSigningPayload(
+  canonicalManifestText: string,
+): string {
   return `${RELEASE_SIGNING_DOMAIN}\n${canonicalManifestText}`;
 }
 
@@ -291,7 +312,10 @@ export function parseReleaseTagToVersion(tag: string): string | null {
   return parsed.success ? parsed.data.slice(1) : null;
 }
 
-export function resolveReleaseTarget(platform: string, arch: string): ReleaseTarget | null {
+export function resolveReleaseTarget(
+  platform: string,
+  arch: string,
+): ReleaseTarget | null {
   if (platform === "linux" && arch === "x64") return "linux-x64";
   if (platform === "linux" && arch === "arm64") return "linux-arm64";
   if (platform === "darwin" && arch === "arm64") return "darwin-arm64";

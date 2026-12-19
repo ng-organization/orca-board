@@ -161,128 +161,127 @@ export {
   type ResolvedTailscaleCommand,
   type TailscaleCommandSource,
 } from "./paths/tailscale-bin.ts";
-export { computeFileSha256AndSize, type FileSha256AndSize } from "./files/file-hash.ts";
 export {
-  findExecutableOnPath,
-  findMissingManagedEntriesInVersionDir,
-  fsyncFileOrDir,
-  isExecutableRegularFile,
-  restoreFileBytesRemovingSqliteSidecars,
-  safeRealpath,
-  writeLauncherWrapperAtomic,
-  writeSudoHelperScript,
-} from "./files/atomic-fs.ts";
+  computeFileSha256AndSize,
+  type FileSha256AndSize,
+} from "./files/file-hash.ts";
 export {
-  executeUpgradeResumeCoordinator,
-  type ResumeCoordinatorOutcome,
-  type SharedUpgradeRuntimeHooks,
-} from "./files/upgrade-resume-coordinator.ts";
-export {
-  executeStagedUpgradeCoordinator,
-  type StagedCandidateDescriptor,
-  type StagedUpgradeCoordinatorOutcome,
-  type StagedUpgradeCoordinatorParams,
-} from "./files/upgrade-coordinators.ts";
-export {
-  applyRollbackSwitchWithCallbacks, evaluateUpgradePreconditions,
-  readConfirmedResumeState,
-  runAllUpgradePreflights, switchAndVerifyResumeTarget,
-  type CombinedPreflightOutcome, type UpgradePreconditionCheckOutcome,
-} from "./files/upgrade-flow.ts";
-export {
-  createInitialPostStopProgress, runLockedManualRollbackSequence,
-  runPostStopUpgradeSequence, runPreviousReleaseRecoverySequence,
-  validatePreLockManualRollback,
-  type LockedRollbackSequenceOutcome, type PostStopUpgradeProgress,
-  type PreLockRollbackCheckOutcome, type PreviousReleaseRecoveryOutcome,
-  type PreviousReleaseRecoveryParams,
-} from "./files/upgrade-state-machine.ts";
-export {
-  parseUninstallCliFlags, parseUpgradeCliFlags, resolveUpgradeInvocation, validateUpgradeModeSelection,
-  type ParseUninstallFlagsOutcome, type ParseUpgradeFlagsOutcome,
-  type ParsedUninstallCliFlags, type ParsedUpgradeCliFlags, type ResolvedUpgradeInvocation,
-} from "./paths/release-cli-flags.ts";
-export {
-  createTarEntryInspector, createTarStreamParser, inspectTarBuffer,
-  type InspectedTarEntry, type TarEntryInspector, type TarInspectErrorCode,
-  type TarInspectFailure, type TarInspectResult, type TarParseEvent,
-  type TarParseStepResult, type TarStreamParser,
+  createTarEntryInspector,
+  createTarStreamParser,
+  inspectTarBuffer,
+  type InspectedTarEntry,
+  type TarEntryInspector,
+  type TarInspectErrorCode,
+  type TarInspectFailure,
+  type TarInspectResult,
+  type TarParseEvent,
+  type TarParseStepResult,
+  type TarStreamParser,
 } from "./tar/tar-inspect.ts";
 export {
-  encodeTarArchiveBuffer, encodeTarEndOfArchive, encodeTarEntryHeader, encodeTarPadding,
-  type TarWriteBufferEntry, type TarWriteEntryHeader,
+  encodeTarArchiveBuffer,
+  encodeTarEndOfArchive,
+  encodeTarEntryHeader,
+  encodeTarPadding,
+  type TarWriteBufferEntry,
+  type TarWriteEntryHeader,
 } from "./tar/tar-write.ts";
 export {
-  TarGzExtractError, cleanupExtractedDestination, extractTarGzToEmptyDir,
-  inspectTarGzFile, replaceSymlinkAtomic,
-  type ExtractTarGzResult, type TarGzExtractErrorCode, type TarGzExtractFailure,
+  TarGzExtractError,
+  cleanupExtractedDestination,
+  extractTarGzToEmptyDir,
+  inspectTarGzFile,
+  replaceSymlinkAtomic,
+  type ExtractTarGzResult,
+  type TarGzExtractErrorCode,
+  type TarGzExtractFailure,
 } from "./tar/tar-gz-fs.ts";
-export { snapshotTarGzFile, type SnapshotTarGzResult, type TarSnapshotEntry } from "./tar/tar-gz-snapshot.ts";
 export {
-  detectExternalPackageManager, readInstallReceipt, resolveInstallReceiptPath,
-  writeInstallReceiptAtomic, type ReadInstallReceiptResult,
+  snapshotTarGzFile,
+  type SnapshotTarGzResult,
+  type TarSnapshotEntry,
+} from "./tar/tar-gz-snapshot.ts";
+export {
+  detectExternalPackageManager,
+  readInstallReceipt,
+  resolveInstallReceiptPath,
+  writeInstallReceiptAtomic,
+  type ReadInstallReceiptResult,
 } from "./release/install-receipt.ts";
 export {
-  MIN_HC_VERSION, MIN_HC_VERSION_TEXT, PINNED_GITLEAKS_VERSION, SHIM_BINS,
-  SHIM_DIGEST_PATTERN, SUPPORTED_SQLITE_SCHEMA_VERSION,
-  checkGitleaksVersionOutput, evaluateHcVersionOutput, extractShimExecLine,
-  extractShimSnapshotDir, isAtLeastMinHcVersion, matchSingleQuotedVar,
-  normalizeToolVersion, parseSemverTuple, pathReferencesVersionsDir,
-  validateShimLauncherContent, verifyShimManifestJson,
-  type HcVersionEvaluation, type ParsedShimLauncherInfo,
+  MIN_HC_VERSION,
+  MIN_HC_VERSION_TEXT,
+  PINNED_GITLEAKS_VERSION,
+  SHIM_BINS,
+  SHIM_DIGEST_PATTERN,
+  SUPPORTED_SQLITE_SCHEMA_VERSION,
+  checkGitleaksVersionOutput,
+  evaluateHcVersionOutput,
+  extractShimExecLine,
+  extractShimSnapshotDir,
+  isAtLeastMinHcVersion,
+  matchSingleQuotedVar,
+  normalizeToolVersion,
+  parseSemverTuple,
+  pathReferencesVersionsDir,
+  validateShimLauncherContent,
+  verifyShimManifestJson,
+  type HcVersionEvaluation,
+  type ParsedShimLauncherInfo,
 } from "./release/dependency-checks.ts";
 export {
-  REQUIRED_SNAPSHOT_FILES, computeSnapshotDigest, lockSnapshotReadonly,
-  unlockTreeWritable, verifySnapshotReadonlyPermissions,
-  type SnapshotDigestResult, type SnapshotIntegrityMessages,
+  REQUIRED_SNAPSHOT_FILES,
+  computeSnapshotDigest,
+  lockSnapshotReadonly,
+  unlockTreeWritable,
+  verifySnapshotReadonlyPermissions,
+  type SnapshotDigestResult,
+  type SnapshotIntegrityMessages,
 } from "./release/shim-snapshot-integrity.ts";
 export {
-  assertSafePathValue, assertValidShebangBinary, renderGhLauncherScript,
-  renderGitLauncherScript, shellSingleQuote,
-  type GhLauncherMessages, type GitLauncherFastPathPolicy, type GitLauncherMessages,
-  type LauncherRenderParams, type PathValidationMessages, type ShebangValidationMessages,
+  assertSafePathValue,
+  assertValidShebangBinary,
+  renderGhLauncherScript,
+  renderGitLauncherScript,
+  shellSingleQuote,
+  type GhLauncherMessages,
+  type GitLauncherFastPathPolicy,
+  type GitLauncherMessages,
+  type LauncherRenderParams,
+  type PathValidationMessages,
+  type ShebangValidationMessages,
 } from "./release/shim-launcher-render.ts";
 export {
   installShimsFromSnapshot,
-  type InstallShimsFromSnapshotOptions, type InstallShimsFromSnapshotResult,
+  type InstallShimsFromSnapshotOptions,
+  type InstallShimsFromSnapshotResult,
 } from "./release/shim-snapshot-install.ts";
 export {
-  applyMissingConfigTomlEntries, patchConfigTomlPaths, type ConfigPathEntry,
+  applyMissingConfigTomlEntries,
+  patchConfigTomlPaths,
+  type ConfigPathEntry,
 } from "./release/config-toml-patch.ts";
+export * from "./files/atomic-fs.ts";
+export * from "./files/upgrade-coordinators.ts";
+export * from "./files/upgrade-resume-coordinator.ts";
+export * from "./files/upgrade-state-machine.ts";
 export {
-  collectProtectedLeakGuardPaths, collectUninstallTargetPreviewPaths, isExactProtectedPath,
-  isManagedOrcaLauncherFile, isSameOrParentOfProtectedPath, purgeNonProtectedDataHoldingLock,
-  removeManagedInstallEntries, removeTreePreservingProtectedPaths,
-} from "./leak-guard/protected-paths.ts";
-export {
-  UPGRADE_LOCK_FILE_NAME, UPGRADE_STATE_FILE_NAME, acquireUpgradeLock, clearUpgradeState,
-  hasUpgradeStateFile, readUpgradeState, resolveUpgradeLockPath, resolveUpgradeStatePath,
-  writeUpgradeStateAtomic, type AcquireUpgradeLockResult, type ReadUpgradeStateResult,
-  type UpgradeLockRecord, type UpgradeStateRecord,
-} from "./release/upgrade-lock-state.ts";
-export {
-  UPGRADE_BACKUP_KEEP_COUNT, compareStampedBackupsNewestFirst, formatSqliteBackupTimestamp,
-  moveStagedVersionIntoVersionsAtomic, pickPreRollbackBackupName, pickUpgradeBeforeBackupName,
-  rotateUpgradeBeforeBackups, writeAtomicSqliteBackupFile, type StampedBackupSortEntry,
-} from "./release/upgrade-backup-rotation.ts";
-export {
-  commitVerifiedUpgradeDiskState, diffOrchestrationTableModels, extractOrchestrationRoleModels,
-  formatOrchestrationModelDiffDetail, planOldVersionCleanup, preparePostStopBackupAndVersionMove,
-  pruneOldVersionDirectories, scanShimReferencedVersionIds, type OldVersionCleanupPlan,
-  type OrchestrationModelRoleChange, type OrchestrationTableModelDiff,
-} from "./release/upgrade-table-diff.ts";
-export {
-  buildTailscaleServeOffArgs, parseTailscaleServeTargetsForPort, teardownMatchingTailscaleServeTargets,
-  type ParseTailscaleServeTargetsResult, type TailscaleServeMountTarget,
-} from "./release/uninstall-tailscale-serve.ts";
-export {
-  runBundledConfigAndOrchPrecheck, runBundledNodeSmokePrecheck,
-  runBundledSqliteMigrationPrecheck, validateLocalOrchestrationOverrideInProcess,
-  type ConfigPrecheckDelegationResult, type MigrationPrecheckResult,
-  type NodeSmokePrecheckResult, type PrecheckCommandRunner, type PrecheckExecResult,
-} from "./release/upgrade-precheck.ts";
-export {
-  STATE_LOCK_BASENAME_SET, buildAdoptRollbackReceipt, buildVerifiedUpgradeReceipt,
-  buildVersionRollbackReceipt, computeHighestOfficialReleaseSeq, readCurrentLinkVersionId,
-  resolvePrevalidatedRollbackPlan, type ManualRollbackPlan, type RollbackPlanErrorReason,
-} from "./release/upgrade-runtime.ts";
+  applyRollbackSwitchWithCallbacks,
+  evaluateUpgradePreconditions,
+  readConfirmedResumeState,
+  runAllUpgradePreflights,
+  switchAndVerifyResumeTarget,
+  type CombinedPreflightOutcome,
+  type UpgradePreconditionCheckOutcome,
+} from "./files/upgrade-flow.ts";
+export * from "./leak-guard/protected-paths.ts";
+export * from "./leak-guard/shim-refresh.ts";
+export * from "./paths/release-cli-flags.ts";
+export * from "./tar/release-archive.ts";
+export * from "./files/checkout-metadata.ts";
+export * from "./release/upgrade-lock-state.ts";
+export * from "./release/upgrade-backup-rotation.ts";
+export * from "./release/upgrade-table-diff.ts";
+export * from "./release/uninstall-tailscale-serve.ts";
+export * from "./release/upgrade-precheck.ts";
+export * from "./release/upgrade-runtime.ts";

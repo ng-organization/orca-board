@@ -6,7 +6,6 @@ import {
   GitCommitShaSchema,
   InstalledReleaseMetadataSchema,
   RELEASE_METADATA_FILENAME,
-  ReleaseVersionSchema,
   formatReleaseArchiveFilename,
   parseJson,
   resolveReleaseTarget,
@@ -15,7 +14,8 @@ import {
   assertNotOwnerCopyInIsolatedRun,
   findMissingManagedEntriesInVersionDir,
   fsyncFileOrDir,
-  normalizeToolVersion,
+  isMatchingCheckoutMetadataJson,
+  probeBundledNodeVersion,
   replaceSymlinkAtomic,
   restoreFileBytesRemovingSqliteSidecars,
   writeLauncherWrapperAtomic,
@@ -100,7 +100,11 @@ export async function validateGitCheckout(
   if (status.exitCode !== 0 || status.stdout.trim().length > 0) {
     return { ok: false, code: "dirty", detail: "working tree is not clean" };
   }
-  const anc = await adapter.runCommand("git", ["-C", checkoutPath, "merge-base", "--is-ancestor", "HEAD", "origin/main"], 5_000);
+  const anc = await adapter.runCommand(
+    "git",
+    ["-C", checkoutPath, "merge-base", "--is-ancestor", "HEAD", "origin/main"],
+    5_000,
+  );
   if (anc.exitCode !== 0) {
     return { ok: false, code: "not_ancestor", detail: "HEAD is not an ancestor of origin/main" };
   }
@@ -123,11 +127,25 @@ async function defaultCheckoutBuilder(
   const fullSha =
     params.commitSha ??
     (await adapter.runCommand("git", ["-C", params.checkoutPath, "rev-parse", "HEAD"], 5_000)).stdout.trim();
-  if (!GitCommitShaSchema.safeParse(fullSha).success) return { ok: false, detail: "failed to read full HEAD commit sha" };
+  if (!GitCommitShaSchema.safeParse(fullSha).success) {
+    return { ok: false, detail: "failed to read full HEAD commit sha" };
+  }
   const stagingOut = join(params.installRoot, "staging", `${params.versionId}-pack-${randomBytes(3).toString("hex")}`);
   mkdirSync(stagingOut, { recursive: true, mode: 0o700 });
   try {
-    const pkgArgs = [pkgScript, "--tag", `v${CHECKOUT_PACK_VERSION}`, "--commit", fullSha, "--seq", "1", "--out-dir", stagingOut, "--local-node-bin", adapter.execPath];
+    const pkgArgs = [
+      pkgScript,
+      "--tag",
+      `v${CHECKOUT_PACK_VERSION}`,
+      "--commit",
+      fullSha,
+      "--seq",
+      "1",
+      "--out-dir",
+      stagingOut,
+      "--local-node-bin",
+      adapter.execPath,
+    ];
     const res = await adapter.runCommand(adapter.execPath, pkgArgs, 120_000);
     if (res.exitCode !== 0) {
       const errOut = res.stderr.trim();
@@ -144,26 +162,6 @@ async function defaultCheckoutBuilder(
   } finally {
     rmSync(stagingOut, { recursive: true, force: true });
   }
-}
-
-async function resolveRealBundledNodeVersion(
-  versionDir: string,
-  existingNodeVer: string | undefined,
-  adapter: ServicePlatformAdapter,
-): Promise<string> {
-  if (existingNodeVer !== undefined) {
-    const norm = normalizeToolVersion(existingNodeVer);
-    if (ReleaseVersionSchema.safeParse(norm).success) return norm;
-  }
-  const nodeBin = join(versionDir, "bin", "node");
-  if (existsSync(nodeBin)) {
-    const probed = await adapter.runCommand(nodeBin, ["--version"], 5_000);
-    if (probed.spawnErrorCode === null && !probed.timedOut && probed.exitCode === 0) {
-      const norm = normalizeToolVersion(probed.stdout);
-      if (ReleaseVersionSchema.safeParse(norm).success) return norm;
-    }
-  }
-  return normalizeToolVersion(process.versions.node);
 }
 
 async function writeVerifiedCheckoutMetadata(params: {
@@ -185,13 +183,19 @@ async function writeVerifiedCheckoutMetadata(params: {
   if (existsSync(metaPath)) {
     try {
       const raw = readFileSync(metaPath, "utf8");
-      if (InstalledReleaseMetadataSchema.safeParse(parseJson(raw, z.unknown())).success) return { ok: true };
+      if (isMatchingCheckoutMetadataJson(raw, params)) {
+        return { ok: true };
+      }
       existing = parseJson(raw, ReleaseMetaLooseSchema);
     } catch (err: unknown) {
       if (!(err instanceof SyntaxError || err instanceof z.ZodError)) throw err;
     }
   }
-  const nodeVersion = await resolveRealBundledNodeVersion(params.versionDir, existing.nodeVersion, params.adapter);
+  const nodeVersion = await probeBundledNodeVersion(
+    params.versionDir,
+    existing.nodeVersion,
+    (bin, args, timeoutMs) => params.adapter.runCommand(bin, args, timeoutMs),
+  );
   const metadata = InstalledReleaseMetadataSchema.parse({
     schemaVersion: 1,
     version: params.versionId,
