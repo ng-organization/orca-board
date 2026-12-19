@@ -136,6 +136,7 @@ it("adopt --from-checkout aborts when stop fails without writing receipt after a
         const cmd = `${bin} ${args.join(" ")}`;
         if (cmd.includes("is-inside-work-tree")) return Promise.resolve(okCmd("true\n"));
         if (cmd.includes("rev-parse --short=12")) return Promise.resolve(okCmd("deadbeef1234\n"));
+        if (cmd.includes("rev-parse HEAD")) return Promise.resolve(okCmd(`deadbeef1234${"a".repeat(28)}\n`));
         if (cmd.includes("systemctl --user show")) return Promise.resolve(okCmd("LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=777\nUnitFileState=enabled\nExecMainStatus=0\n"));
         if (cmd.includes("systemctl --user stop")) return Promise.resolve({ exitCode: 1, stdout: "", stderr: "stop denied", timedOut: false, spawnErrorCode: null });
         return Promise.resolve(okCmd());

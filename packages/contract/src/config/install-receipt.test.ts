@@ -20,6 +20,7 @@ it("accepts optional adopt backup fields and nullable releaseSeq for checkout", 
     releaseSeq: null,
     buildId: "build-checkout-1",
     installedAt: "2026-12-19T00:00:00.000Z",
+    lastOfficialReleaseSeq: 9,
     previousVersion: "0.8.0",
     previousServiceBackup: "/state/adopt-backup/2026-12-19",
     previousBackupPath: "/data/backups/upgrade-before-adopt.sqlite",
@@ -27,6 +28,7 @@ it("accepts optional adopt backup fields and nullable releaseSeq for checkout", 
     launcherPath: "/home/dev/.local/bin/orca",
   });
   expect(receipt.releaseSeq).toBeNull();
+  expect(receipt.lastOfficialReleaseSeq).toBe(9);
   expect(receipt.previousServiceBackup).toBe("/state/adopt-backup/2026-12-19");
 });
 

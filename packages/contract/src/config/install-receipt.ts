@@ -19,6 +19,7 @@ export const InstallReceiptSchema = z.strictObject({
   releaseSeq: z.number().int().positive().nullable(),
   buildId: z.string().min(1),
   installedAt: z.iso.datetime(),
+  lastOfficialReleaseSeq: z.number().int().positive().optional(),
   previousVersion: z.string().min(1).optional(),
   previousServiceBackup: z.string().min(1).optional(),
   previousBackupPath: z.string().min(1).optional(),

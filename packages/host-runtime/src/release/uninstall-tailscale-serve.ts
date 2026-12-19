@@ -115,3 +115,32 @@ export async function parseTailscaleServeTargetsForPort(
     return { ok: false, reason: `Invalid tailscale serve JSON: ${detail}` };
   }
 }
+
+export async function teardownMatchingTailscaleServeTargets(params: {
+  readonly serveStatusJson: string;
+  readonly orcaPort: number;
+  readonly tailscaleBin: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly runOffCommand: (
+    bin: string,
+    args: readonly string[],
+    env: Readonly<Record<string, string | undefined>>,
+  ) => Promise<boolean>;
+}): Promise<
+  | { readonly ok: true; readonly failedCommands: readonly string[] }
+  | { readonly ok: false; readonly reason: string }
+> {
+  const parsed = await parseTailscaleServeTargetsForPort(params.serveStatusJson, params.orcaPort);
+  if (!parsed.ok) return parsed;
+  if (parsed.targets.length === 0) return { ok: true, failedCommands: [] };
+  const { resolveTailscaleCommand } = await import("../paths/tailscale-bin.ts");
+  const resolvedTs = resolveTailscaleCommand({ bin: params.tailscaleBin, env: params.env });
+  const failedCommands: string[] = [];
+  for (const target of parsed.targets) {
+    const succeeded = await params.runOffCommand(resolvedTs.bin, target.offArgs, resolvedTs.env);
+    if (!succeeded) {
+      failedCommands.push(`tailscale ${target.offArgs.join(" ")}`);
+    }
+  }
+  return { ok: true, failedCommands };
+}

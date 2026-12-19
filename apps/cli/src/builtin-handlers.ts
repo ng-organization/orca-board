@@ -10,7 +10,12 @@ import {
 } from "./pairing/device-command.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./shared/exit-codes.ts";
 import type { CliFailure, CliTranslator } from "./shared/messages.ts";
-import { executeOpenCommand, formatOpenHelp, parseOpenCommandArgs, type BrowserOpener } from "./pairing/open-command.ts";
+import {
+  executeOpenCommand,
+  formatOpenHelp,
+  parseOpenCommandArgs,
+  type BrowserOpener,
+} from "./pairing/open-command.ts";
 import {
   checkPairTtyGuard,
   executePairCommand,
@@ -56,6 +61,9 @@ export interface BuiltinHandlerContext {
   readonly homeDir: string;
   readonly realHomeDir: string;
   readonly writeStdout: (text: string) => void;
+  readonly writeStderr: (text: string) => void;
+  readonly isInteractiveTty: boolean;
+  readonly confirmPrompt: (message: string) => Promise<boolean>;
   readonly fileExists: (filePath: string) => Promise<boolean>;
   readonly openBrowser: BrowserOpener;
   readonly launchServer: ServerLauncher;

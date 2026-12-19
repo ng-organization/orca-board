@@ -17,8 +17,17 @@ export interface GlobalCliFlags {
 }
 
 export type BuiltinCommandName =
-  | "open" | "serve" | "service" | "pair" | "device" | "tailscale"
-  | "run" | "setup" | "doctor" | "upgrade" | "uninstall";
+  | "open"
+  | "serve"
+  | "service"
+  | "pair"
+  | "device"
+  | "tailscale"
+  | "run"
+  | "setup"
+  | "doctor"
+  | "upgrade"
+  | "uninstall";
 
 export type MatchedCommand =
   | { readonly kind: "root_help" }
@@ -120,13 +129,22 @@ function consumeGlobalPrefix(
 ):
   | { readonly ok: true; readonly globals: GlobalCliFlags; readonly rest: readonly string[] }
   | { readonly ok: false; readonly failure: CliFailure } {
-  const state: GlobalPrefixState = { help: false, version: false, url: undefined, orcaHome: undefined };
+  const state: GlobalPrefixState = {
+    help: false,
+    version: false,
+    url: undefined,
+    orcaHome: undefined,
+  };
   let idx = 0;
   while (idx < argv.length) {
     const token = argv[idx];
-    if (token === undefined || !token.startsWith("-")) break;
+    if (token === undefined || !token.startsWith("-")) {
+      break;
+    }
     const result = consumeSingleGlobalFlag(argv, idx, state, translator);
-    if (!result.ok) return result;
+    if (!result.ok) {
+      return result;
+    }
     idx += result.step;
   }
   return {
@@ -142,9 +160,13 @@ function consumeGlobalPrefix(
 }
 
 function matchPathPrefix(tokens: readonly string[], target: readonly string[]): boolean {
-  if (tokens.length < target.length) return false;
+  if (tokens.length < target.length) {
+    return false;
+  }
   for (let i = 0; i < target.length; i += 1) {
-    if (tokens[i] !== target[i]) return false;
+    if (tokens[i] !== target[i]) {
+      return false;
+    }
   }
   return true;
 }
@@ -167,10 +189,17 @@ function findGeneratedCommandMatch(
 
 function isBuiltinName(value: string): value is BuiltinCommandName {
   return (
-    value === "open" || value === "serve" || value === "service" ||
-    value === "pair" || value === "device" || value === "tailscale" ||
-    value === "run" || value === "setup" || value === "doctor" ||
-    value === "upgrade" || value === "uninstall"
+    value === "open" ||
+    value === "serve" ||
+    value === "service" ||
+    value === "pair" ||
+    value === "device" ||
+    value === "tailscale" ||
+    value === "run" ||
+    value === "setup" ||
+    value === "doctor" ||
+    value === "upgrade" ||
+    value === "uninstall"
   );
 }
 
@@ -180,18 +209,34 @@ export function routeCliArgv(
   translator?: CliTranslator,
 ): RouteArgvResult {
   const prefix = consumeGlobalPrefix(argv, translator);
-  if (!prefix.ok) return prefix;
+  if (!prefix.ok) {
+    return prefix;
+  }
   const { globals, rest } = prefix;
-  if (globals.version && rest.length === 0) return { ok: true, match: { kind: "version" } };
-  if (globals.help && rest.length === 0) return { ok: true, match: { kind: "root_help" } };
+  if (globals.version && rest.length === 0) {
+    return { ok: true, match: { kind: "version" } };
+  }
+  if (globals.help && rest.length === 0) {
+    return { ok: true, match: { kind: "root_help" } };
+  }
   const first = rest[0];
-  if (first === undefined || first === "help") return { ok: true, match: { kind: "root_help" } };
+  if (first === undefined || first === "help") {
+    return { ok: true, match: { kind: "root_help" } };
+  }
   if (isBuiltinName(first)) {
     return { ok: true, match: { kind: "builtin", name: first, args: rest.slice(1), globals } };
   }
   const matched = findGeneratedCommandMatch(rest, commands);
   if (matched !== null) {
-    return { ok: true, match: { kind: "generated", command: matched.command, args: rest.slice(matched.consumed), globals } };
+    return {
+      ok: true,
+      match: {
+        kind: "generated",
+        command: matched.command,
+        args: rest.slice(matched.consumed),
+        globals,
+      },
+    };
   }
   const nonFlags = rest.filter((t) => !t.startsWith("-")).join(" ");
   const unknownName = nonFlags.length > 0 ? nonFlags : first;
@@ -209,10 +254,14 @@ export function parseStrictStringFlags(
   translator?: CliTranslator,
 ): ParsedStrictFlagsResult {
   const options: ParseArgsOptionsConfig = { help: { type: "boolean", short: "h" } };
-  for (const name of flagNames) options[name] = { type: "string" };
+  for (const name of flagNames) {
+    options[name] = { type: "string" };
+  }
   try {
     const parsed = parseArgs({ args: [...args], options, strict: true, allowPositionals: false });
-    if (parsed.values["help"] === true) return { ok: true, help: true };
+    if (parsed.values["help"] === true) {
+      return { ok: true, help: true };
+    }
     const values: Record<string, string | undefined> = {};
     for (const name of flagNames) {
       const val = parsed.values[name];

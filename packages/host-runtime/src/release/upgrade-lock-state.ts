@@ -9,15 +9,26 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { InstallMethod, InstallReceipt } from "@orca-board/contract";
+import {
+  createOwnedLockReleaseCallback,
+  isFsErrnoCode,
+  readRawLockSnapshot,
+  syncDirectoryFd,
+  tryAtomicallyReplaceStalePidLock,
+  tryCreateExclusivePidLock,
+  type ObservedRawFileLock,
+} from "../files/exclusive-pid-lock.ts";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
 
 export const UPGRADE_LOCK_FILE_NAME = "upgrade.lock";
 export const UPGRADE_STATE_FILE_NAME = "upgrade-state.json";
+
+const DEFAULT_MAX_LOCK_ATTEMPTS = 8;
+const DEFAULT_CORRUPT_LOCK_GRACE_MS = 40;
 
 export interface UpgradeLockRecord {
   readonly pid: number;
@@ -54,20 +65,12 @@ export type AcquireUpgradeLockResult =
 
 export type ReadUpgradeStateResult =
   | { readonly ok: true; readonly path: string; readonly state: UpgradeStateRecord }
-  | { readonly ok: false; readonly kind: "missing" | "invalid"; readonly path: string; readonly detail: string };
-
-function isErrnoCode(err: unknown, code: string): boolean {
-  return err instanceof Error && "code" in err && err.code === code;
-}
-
-function syncDirectory(dirPath: string): void {
-  const fd = openSync(dirPath, "r");
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
+  | {
+      readonly ok: false;
+      readonly kind: "missing" | "invalid";
+      readonly path: string;
+      readonly detail: string;
+    };
 
 export function resolveUpgradeLockPath(stateDir: string): string {
   return join(stateDir, UPGRADE_LOCK_FILE_NAME);
@@ -81,42 +84,18 @@ export function hasUpgradeStateFile(stateDir: string): boolean {
   return existsSync(resolveUpgradeStatePath(stateDir));
 }
 
-interface OwnedLock {
-  readonly ino: number;
-  readonly payload: string;
-}
-
-function tryCreateExclusiveLock(lockPath: string, pid: number, startedAt: string): OwnedLock | null {
-  const lockId = randomBytes(16).toString("hex");
-  const payload = `${JSON.stringify({ pid, startedAt, lockId })}\n`;
-  let fd: number | null = null;
+async function parseObservedLock(rawLock: ObservedRawFileLock): Promise<UpgradeLockRecord | null> {
+  if (rawLock.raw.trim().length === 0) return null;
+  const [{ parseJson }, { z }] = await Promise.all([
+    import("@orca-board/contract"),
+    import("zod"),
+  ]);
+  const LockSchema = z.looseObject({
+    pid: z.number().int().positive(),
+    startedAt: z.string().min(1),
+  });
   try {
-    fd = openSync(lockPath, "wx", 0o600);
-    writeSync(fd, payload, 0, "utf8");
-    fsyncSync(fd);
-    closeSync(fd);
-    fd = null;
-    syncDirectory(dirname(lockPath));
-    return { ino: statSync(lockPath).ino, payload };
-  } catch (err: unknown) {
-    if (fd !== null) closeSync(fd);
-    if (isErrnoCode(err, "EEXIST")) return null;
-    throw err;
-  }
-}
-
-async function readExistingLock(lockPath: string): Promise<UpgradeLockRecord | null> {
-  let raw: string;
-  try {
-    raw = readFileSync(lockPath, "utf8");
-  } catch (err: unknown) {
-    if (isErrnoCode(err, "ENOENT")) return null;
-    throw err;
-  }
-  const [{ parseJson }, { z }] = await Promise.all([import("@orca-board/contract"), import("zod")]);
-  const LockSchema = z.looseObject({ pid: z.number().int().positive(), startedAt: z.string().min(1) });
-  try {
-    const parsed = parseJson(raw, LockSchema);
+    const parsed = parseJson(rawLock.raw, LockSchema);
     return { pid: parsed.pid, startedAt: parsed.startedAt };
   } catch (err: unknown) {
     if (err instanceof Error) return null;
@@ -124,20 +103,75 @@ async function readExistingLock(lockPath: string): Promise<UpgradeLockRecord | n
   }
 }
 
-function createLockReleaseCallback(lockPath: string, owned: OwnedLock): () => void {
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    try {
-      // Compare both inode and exact payload (with unique lockId): Linux ext4/tmpfs
-      // frequently reuses an unlinked file's inode on the very next open(O_CREAT).
-      if (statSync(lockPath).ino === owned.ino && readFileSync(lockPath, "utf8") === owned.payload) {
-        rmSync(lockPath, { force: true });
-      }
-    } catch (err: unknown) {
-      if (!isErrnoCode(err, "ENOENT")) throw err;
-    }
+async function inspectExistingLockWithGrace(
+  lockPath: string,
+  graceMs: number,
+): Promise<{ readonly observed: ObservedRawFileLock; readonly parsed: UpgradeLockRecord | null } | null> {
+  let observed = readRawLockSnapshot(lockPath);
+  if (observed === null) return null;
+  let parsed = await parseObservedLock(observed);
+  if (parsed === null && graceMs > 0 && Date.now() - observed.mtimeMs < graceMs) {
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, graceMs);
+    });
+    observed = readRawLockSnapshot(lockPath);
+    if (observed === null) return null;
+    parsed = await parseObservedLock(observed);
+  }
+  return { observed, parsed };
+}
+
+async function tryAcquireOrReclaimOnce(params: {
+  readonly lockPath: string;
+  readonly ownerPid: number;
+  readonly startedAt: string;
+  readonly graceMs: number;
+  readonly isProcessAlive: (pid: number) => boolean | Promise<boolean>;
+}): Promise<{ readonly done: true; readonly result: AcquireUpgradeLockResult } | { readonly done: false }> {
+  const exclusive = tryCreateExclusivePidLock(params.lockPath, params.ownerPid, params.startedAt);
+  if (exclusive !== null) {
+    return {
+      done: true,
+      result: {
+        ok: true,
+        lockPath: params.lockPath,
+        pid: params.ownerPid,
+        reclaimedDeadPid: null,
+        release: createOwnedLockReleaseCallback(params.lockPath, exclusive),
+      },
+    };
+  }
+  const inspected = await inspectExistingLockWithGrace(params.lockPath, params.graceMs);
+  if (inspected === null) return { done: false };
+  if (inspected.parsed !== null && (await params.isProcessAlive(inspected.parsed.pid))) {
+    return {
+      done: true,
+      result: {
+        ok: false,
+        lockPath: params.lockPath,
+        holderPid: inspected.parsed.pid,
+        startedAt: inspected.parsed.startedAt,
+      },
+    };
+  }
+  const replaced = await tryAtomicallyReplaceStalePidLock({
+    lockPath: params.lockPath,
+    lockFileName: UPGRADE_LOCK_FILE_NAME,
+    observed: inspected.observed,
+    ownerPid: params.ownerPid,
+    startedAt: params.startedAt,
+    isProcessAlive: params.isProcessAlive,
+  });
+  if (replaced === null) return { done: false };
+  return {
+    done: true,
+    result: {
+      ok: true,
+      lockPath: params.lockPath,
+      pid: params.ownerPid,
+      reclaimedDeadPid: inspected.parsed?.pid ?? null,
+      release: createOwnedLockReleaseCallback(params.lockPath, replaced),
+    },
   };
 }
 
@@ -146,40 +180,43 @@ export async function acquireUpgradeLock(options: {
   readonly isProcessAlive: (pid: number) => boolean | Promise<boolean>;
   readonly pid?: number;
   readonly nowIso?: string;
+  readonly corruptGraceMs?: number;
 }): Promise<AcquireUpgradeLockResult> {
   const lockPath = resolveUpgradeLockPath(options.stateDir);
   assertNotOwnerCopyInIsolatedRun({ dirs: [options.stateDir], files: [lockPath] });
   mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
   const ownerPid = options.pid ?? process.pid;
   const startedAt = options.nowIso ?? new Date().toISOString();
+  const graceMs = options.corruptGraceMs ?? DEFAULT_CORRUPT_LOCK_GRACE_MS;
 
-  const firstLock = tryCreateExclusiveLock(lockPath, ownerPid, startedAt);
-  if (firstLock !== null) {
-    return { ok: true, lockPath, pid: ownerPid, reclaimedDeadPid: null, release: createLockReleaseCallback(lockPath, firstLock) };
+  for (let attempt = 0; attempt < DEFAULT_MAX_LOCK_ATTEMPTS; attempt += 1) {
+    const step = await tryAcquireOrReclaimOnce({
+      lockPath,
+      ownerPid,
+      startedAt,
+      graceMs,
+      isProcessAlive: options.isProcessAlive,
+    });
+    if (step.done) return step.result;
   }
-
-  const existing = await readExistingLock(lockPath);
-  if (existing === null) {
-    return { ok: false, lockPath, holderPid: null, startedAt: null };
-  }
-  if (await options.isProcessAlive(existing.pid)) {
-    return { ok: false, lockPath, holderPid: existing.pid, startedAt: existing.startedAt };
-  }
-
-  rmSync(lockPath, { force: true });
-  const retryLock = tryCreateExclusiveLock(lockPath, ownerPid, startedAt);
-  if (retryLock !== null) {
-    return { ok: true, lockPath, pid: ownerPid, reclaimedDeadPid: existing.pid, release: createLockReleaseCallback(lockPath, retryLock) };
-  }
-  const raced = await readExistingLock(lockPath);
-  return { ok: false, lockPath, holderPid: raced?.pid ?? null, startedAt: raced?.startedAt ?? null };
+  const last = readRawLockSnapshot(lockPath);
+  const lastParsed = last !== null ? await parseObservedLock(last) : null;
+  return {
+    ok: false,
+    lockPath,
+    holderPid: lastParsed?.pid ?? null,
+    startedAt: lastParsed?.startedAt ?? null,
+  };
 }
 
 export function writeUpgradeStateAtomic(stateDir: string, state: UpgradeStateRecord): string {
   const statePath = resolveUpgradeStatePath(stateDir);
   assertNotOwnerCopyInIsolatedRun({ dirs: [stateDir], files: [statePath] });
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const tmpPath = join(stateDir, `.${UPGRADE_STATE_FILE_NAME}.${randomBytes(5).toString("hex")}.tmp`);
+  const tmpPath = join(
+    stateDir,
+    `.${UPGRADE_STATE_FILE_NAME}.${randomBytes(5).toString("hex")}.tmp`,
+  );
   const payload = `${JSON.stringify(state, null, 2)}\n`;
   let fd: number | null = null;
   try {
@@ -190,7 +227,7 @@ export function writeUpgradeStateAtomic(stateDir: string, state: UpgradeStateRec
     fd = null;
     chmodSync(tmpPath, 0o600);
     renameSync(tmpPath, statePath);
-    syncDirectory(stateDir);
+    syncDirectoryFd(stateDir);
     return statePath;
   } catch (err: unknown) {
     if (fd !== null) closeSync(fd);
@@ -199,17 +236,10 @@ export function writeUpgradeStateAtomic(stateDir: string, state: UpgradeStateRec
   }
 }
 
-export async function readUpgradeState(stateDir: string): Promise<ReadUpgradeStateResult> {
-  const statePath = resolveUpgradeStatePath(stateDir);
-  let raw: string;
-  try {
-    raw = readFileSync(statePath, "utf8");
-  } catch (err: unknown) {
-    if (isErrnoCode(err, "ENOENT")) {
-      return { ok: false, kind: "missing", path: statePath, detail: `${UPGRADE_STATE_FILE_NAME} not found` };
-    }
-    return { ok: false, kind: "invalid", path: statePath, detail: err instanceof Error ? err.message : String(err) };
-  }
+async function parseUpgradeStatePayload(
+  raw: string,
+  statePath: string,
+): Promise<ReadUpgradeStateResult> {
   const [{ InstallMethodSchema, InstallReceiptSchema, parseJson }, { z }] = await Promise.all([
     import("@orca-board/contract"),
     import("zod"),
@@ -228,22 +258,50 @@ export async function readUpgradeState(stateDir: string): Promise<ReadUpgradeSta
   });
   try {
     const p = parseJson(raw, StateSchema);
-    const state: UpgradeStateRecord = {
-      phase: p.phase,
-      fromVersion: p.fromVersion,
-      toVersion: p.toVersion,
-      ...(p.toReleaseSeq !== undefined ? { toReleaseSeq: p.toReleaseSeq } : {}),
-      ...(p.toBuildId !== undefined ? { toBuildId: p.toBuildId } : {}),
-      ...(p.installMethod !== undefined ? { installMethod: p.installMethod } : {}),
-      ...(p.backupPath !== undefined ? { backupPath: p.backupPath } : {}),
-      ...(p.previousPid !== undefined ? { previousPid: p.previousPid } : {}),
-      ...(p.previousReceipt !== undefined ? { previousReceipt: p.previousReceipt } : {}),
-      ...(p.startedAt !== undefined ? { startedAt: p.startedAt } : {}),
+    return {
+      ok: true,
+      path: statePath,
+      state: {
+        phase: p.phase,
+        fromVersion: p.fromVersion,
+        toVersion: p.toVersion,
+        ...(p.toReleaseSeq !== undefined ? { toReleaseSeq: p.toReleaseSeq } : {}),
+        ...(p.toBuildId !== undefined ? { toBuildId: p.toBuildId } : {}),
+        ...(p.installMethod !== undefined ? { installMethod: p.installMethod } : {}),
+        ...(p.backupPath !== undefined ? { backupPath: p.backupPath } : {}),
+        ...(p.previousPid !== undefined ? { previousPid: p.previousPid } : {}),
+        ...(p.previousReceipt !== undefined ? { previousReceipt: p.previousReceipt } : {}),
+        ...(p.startedAt !== undefined ? { startedAt: p.startedAt } : {}),
+      },
     };
-    return { ok: true, path: statePath, state };
   } catch (err: unknown) {
-    return { ok: false, kind: "invalid", path: statePath, detail: err instanceof Error ? err.message : String(err) };
+    return {
+      ok: false,
+      kind: "invalid",
+      path: statePath,
+      detail: err instanceof Error ? err.message : String(err),
+    };
   }
+}
+
+export async function readUpgradeState(stateDir: string): Promise<ReadUpgradeStateResult> {
+  const statePath = resolveUpgradeStatePath(stateDir);
+  let raw: string;
+  try {
+    raw = readFileSync(statePath, "utf8");
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      kind: isFsErrnoCode(err, "ENOENT") ? "missing" : "invalid",
+      path: statePath,
+      detail: isFsErrnoCode(err, "ENOENT")
+        ? `${UPGRADE_STATE_FILE_NAME} not found`
+        : err instanceof Error
+          ? err.message
+          : String(err),
+    };
+  }
+  return parseUpgradeStatePayload(raw, statePath);
 }
 
 export function clearUpgradeState(stateDir: string): void {

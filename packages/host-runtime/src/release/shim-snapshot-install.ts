@@ -1,7 +1,25 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { chmod, copyFile, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import {
+  buildShimManifestWithNodeVersion,
+  copyFileAtomicIfChanged,
+  fsyncDirectoryPath,
+  installRuntimeNodeAtomic,
+  resolveShimRuntimeNodeVersion,
+  writeFileAtomicIfChanged,
+} from "../leak-guard/shim-runtime-node.ts";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
 import { verifyShimManifestJson } from "./dependency-checks.ts";
 import {
@@ -10,10 +28,7 @@ import {
   type GitLauncherFastPathPolicy,
   type LauncherRenderParams,
 } from "./shim-launcher-render.ts";
-import {
-  computeSnapshotDigest,
-  unlockTreeWritable,
-} from "./shim-snapshot-integrity.ts";
+import { computeSnapshotDigest, unlockTreeWritable } from "./shim-snapshot-integrity.ts";
 
 const SHIM_SELF_MARKERS: readonly string[] = [
   "ORCA_BOARD_SHIM_DIGEST=",
@@ -22,7 +37,11 @@ const SHIM_SELF_MARKERS: readonly string[] = [
 ];
 
 function isExpectedFsErr(err: unknown): boolean {
-  return err instanceof Error && "code" in err && (err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EACCES");
+  return (
+    err instanceof Error &&
+    "code" in err &&
+    (err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EACCES")
+  );
 }
 
 async function isExecutableNonShim(candidate: string): Promise<boolean> {
@@ -73,57 +92,57 @@ function resolveBashBinary(pathText?: string): string {
   return "/bin/bash";
 }
 
-async function writeFileAtomicIfChanged(filePath: string, content: string, mode: number): Promise<boolean> {
-  if (existsSync(filePath)) {
-    const existing = await readFile(filePath, "utf8");
-    const existingMode = (await stat(filePath)).mode & 0o777;
-    if (existing === content && existingMode === mode) return false;
+function resolveSourceNodeCandidate(options: InstallShimsFromSnapshotOptions): string {
+  if (options.nodeSourcePath !== undefined && options.nodeSourcePath !== null) {
+    return options.nodeSourcePath;
   }
-  await mkdir(dirname(filePath), { recursive: true, mode: 0o755 });
-  const tmpPath = `${filePath}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmpPath, content, { encoding: "utf8", mode });
-  await chmod(tmpPath, mode);
-  await rename(tmpPath, filePath);
-  return true;
+  const siblingVersionNode = join(dirname(dirname(options.snapshotSourceDir)), "bin", "node");
+  if (existsSync(siblingVersionNode)) return siblingVersionNode;
+  return join(options.installRoot, "current", "bin", "node");
 }
 
-async function copyFileAtomicIfChanged(srcPath: string, destPath: string, mode: number): Promise<boolean> {
-  const srcBytes = await readFile(srcPath);
-  if (existsSync(destPath)) {
-    const existing = await readFile(destPath);
-    const existingMode = (await stat(destPath)).mode & 0o777;
-    if (existing.equals(srcBytes) && existingMode === mode) return false;
-  }
-  await mkdir(dirname(destPath), { recursive: true, mode: 0o755 });
-  const tmpPath = `${destPath}.${randomBytes(4).toString("hex")}.tmp`;
-  await copyFile(srcPath, tmpPath);
-  await chmod(tmpPath, mode);
-  await rename(tmpPath, destPath);
-  return true;
-}
-
-async function copySnapshotAtomic(params: {
+async function stageAndCommitSnapshotAtomic(params: {
   readonly sourceDir: string;
   readonly releaseDir: string;
   readonly shimsDir: string;
   readonly version: string;
   readonly files: readonly string[];
-}): Promise<void> {
-  const stagingDir = join(params.shimsDir, "releases", `.staging-${params.version}-${randomBytes(4).toString("hex")}`);
+  readonly manifestText: string;
+}): Promise<{ readonly digest: string; readonly changed: boolean }> {
+  const rand = randomBytes(4).toString("hex");
+  const stagingDir = join(params.shimsDir, "releases", `.staging-${params.version}-${rand}`);
   try {
     for (const rel of params.files) {
       const dest = join(stagingDir, rel);
       await mkdir(dirname(dest), { recursive: true, mode: 0o755 });
-      await copyFile(join(params.sourceDir, rel), dest);
+      if (rel === "manifest.json") await writeFile(dest, params.manifestText, "utf8");
+      else await copyFile(join(params.sourceDir, rel), dest);
       await chmod(dest, rel === "git-push-hooks/pre-push" ? 0o555 : 0o444);
     }
+    const stagedDigest = await computeSnapshotDigest(stagingDir);
+    if (!stagedDigest.ok) throw new Error(`Staged shim snapshot invalid: ${stagedDigest.reason}`);
+    const existing = existsSync(params.releaseDir) ? await computeSnapshotDigest(params.releaseDir) : null;
+    if (existing?.ok === true && existing.digest === stagedDigest.digest) {
+      await unlockTreeWritable(stagingDir);
+      await rm(stagingDir, { recursive: true, force: true });
+      return { digest: stagedDigest.digest, changed: false };
+    }
     if (existsSync(params.releaseDir)) {
-      const trashDir = join(params.shimsDir, "releases", `.trash-${params.version}-${randomBytes(4).toString("hex")}`);
+      const trashDir = join(params.shimsDir, "releases", `.trash-${params.version}-${rand}`);
       await rename(params.releaseDir, trashDir);
+      try {
+        await rename(stagingDir, params.releaseDir);
+      } catch (err: unknown) {
+        await rename(trashDir, params.releaseDir);
+        throw err;
+      }
       await unlockTreeWritable(trashDir);
       await rm(trashDir, { recursive: true, force: true });
+    } else {
+      await rename(stagingDir, params.releaseDir);
     }
-    await rename(stagingDir, params.releaseDir);
+    await fsyncDirectoryPath(join(params.shimsDir, "releases"));
+    return { digest: stagedDigest.digest, changed: true };
   } catch (err: unknown) {
     await unlockTreeWritable(stagingDir);
     await rm(stagingDir, { recursive: true, force: true });
@@ -140,10 +159,15 @@ export interface InstallShimsFromSnapshotOptions {
   readonly privateConfigPath: string;
   readonly fastPathPolicy: GitLauncherFastPathPolicy;
   readonly envPath?: string;
+  readonly nodeSourcePath?: string | null;
+  readonly nodeVersion?: string | null;
+  readonly probeNodeVersion?: (nodePath: string) => Promise<string | null>;
+  readonly forceCopyNode?: boolean;
 }
 
 export interface InstallShimsFromSnapshotResult {
   readonly version: string;
+  readonly nodeVersion: string;
   readonly digest: string;
   readonly releaseDir: string;
   readonly gitShimPath: string;
@@ -153,42 +177,79 @@ export interface InstallShimsFromSnapshotResult {
   readonly changed: boolean;
 }
 
+async function prepareRuntimeNodeAndManifest(
+  options: InstallShimsFromSnapshotOptions,
+  rawManifest: string,
+): Promise<{ readonly realSrcNode: string; readonly nodeVersion: string; readonly manifestText: string }> {
+  const nodeSourceCandidate = resolveSourceNodeCandidate(options);
+  if (!existsSync(nodeSourceCandidate)) {
+    throw new Error(`Bundled node binary not found for shim runtime: ${nodeSourceCandidate}`);
+  }
+  const realSrcNode = await realpath(nodeSourceCandidate);
+  const nodeVersion = await resolveShimRuntimeNodeVersion({
+    ...(options.nodeVersion !== undefined ? { explicitNodeVersion: options.nodeVersion } : {}),
+    snapshotSourceDir: options.snapshotSourceDir,
+    installRoot: options.installRoot,
+    realSrcNode,
+    ...(options.probeNodeVersion !== undefined ? { probeNodeVersion: options.probeNodeVersion } : {}),
+  });
+  const manifestText = await buildShimManifestWithNodeVersion(rawManifest, nodeVersion);
+  return { realSrcNode, nodeVersion, manifestText };
+}
+
+async function renderAndWriteShimLaunchers(params: {
+  readonly version: string;
+  readonly digest: string;
+  readonly releaseDir: string;
+  readonly nodeBinPath: string;
+  readonly gitleaksPath: string;
+  readonly gitShimPath: string;
+  readonly ghShimPath: string;
+  readonly options: InstallShimsFromSnapshotOptions;
+}): Promise<boolean> {
+  const renderParams: LauncherRenderParams = {
+    version: params.version,
+    digest: params.digest,
+    bashBin: resolveBashBinary(params.options.envPath),
+    nodeBin: params.nodeBinPath,
+    realGit: await resolveRealSystemBinary("git", params.options.binDir, params.options.envPath),
+    realGh: await resolveRealSystemBinary("gh", params.options.binDir, params.options.envPath),
+    gitleaksBin: params.gitleaksPath,
+    privateConfig: params.options.privateConfigPath,
+    gitShimPath: params.gitShimPath,
+    ghShimPath: params.ghShimPath,
+    releaseDir: params.releaseDir,
+  };
+  const gitText = renderGitLauncherScript(renderParams, params.options.fastPathPolicy);
+  const gitChanged = await writeFileAtomicIfChanged(params.gitShimPath, gitText, 0o755);
+  const ghChanged = await writeFileAtomicIfChanged(params.ghShimPath, renderGhLauncherScript(renderParams), 0o755);
+  return gitChanged || ghChanged;
+}
+
 export async function installShimsFromSnapshot(
   options: InstallShimsFromSnapshotOptions,
 ): Promise<InstallShimsFromSnapshotResult> {
-  const gitShimPath = join(options.binDir, "git");
-  const ghShimPath = join(options.binDir, "gh");
-  const gitleaksPath = join(options.shimsDir, "bin", "gitleaks");
-  assertNotOwnerCopyInIsolatedRun({ dirs: [options.shimsDir], files: [gitShimPath, ghShimPath, gitleaksPath] });
+  const [gitShimPath, ghShimPath] = [join(options.binDir, "git"), join(options.binDir, "gh")];
+  const [gitleaksPath, runtimeDir] = [join(options.shimsDir, "bin", "gitleaks"), join(options.shimsDir, "runtime")];
+  const nodeBinPath = join(runtimeDir, "node");
+  assertNotOwnerCopyInIsolatedRun({ dirs: [options.shimsDir, runtimeDir], files: [gitShimPath, ghShimPath, gitleaksPath, nodeBinPath] });
 
-  const digestRes = await computeSnapshotDigest(options.snapshotSourceDir);
-  if (!digestRes.ok) throw new Error(`Shim snapshot invalid: ${digestRes.reason}`);
-  const manifestRes = await verifyShimManifestJson(await readFile(join(options.snapshotSourceDir, "manifest.json"), "utf8"));
+  const srcDigestRes = await computeSnapshotDigest(options.snapshotSourceDir);
+  if (!srcDigestRes.ok) throw new Error(`Shim snapshot invalid: ${srcDigestRes.reason}`);
+  const rawManifest = await readFile(join(options.snapshotSourceDir, "manifest.json"), "utf8");
+  const manifestRes = await verifyShimManifestJson(rawManifest);
   if (!manifestRes.ok) throw new Error(`Shim snapshot manifest.json invalid: ${manifestRes.reason}`);
 
+  const { realSrcNode, nodeVersion, manifestText } = await prepareRuntimeNodeAndManifest(options, rawManifest);
   const releaseDir = join(options.shimsDir, "releases", manifestRes.version);
-  const nodeBinPath = join(options.installRoot, "current", "bin", "node");
-  let changed = false;
-
-  const existingDigest = existsSync(releaseDir) ? await computeSnapshotDigest(releaseDir) : null;
-  if (existingDigest === null || !existingDigest.ok || existingDigest.digest !== digestRes.digest) {
-    await copySnapshotAtomic({ sourceDir: options.snapshotSourceDir, releaseDir, shimsDir: options.shimsDir, version: manifestRes.version, files: digestRes.files });
-    changed = true;
-  }
+  const snapOutcome = await stageAndCommitSnapshotAtomic({
+    sourceDir: options.snapshotSourceDir, releaseDir, shimsDir: options.shimsDir,
+    version: manifestRes.version, files: srcDigestRes.files, manifestText,
+  });
+  let changed = (await installRuntimeNodeAtomic({ realSrcNode, runtimeNodePath: nodeBinPath, forceCopy: options.forceCopyNode === true })) || snapOutcome.changed;
   if (options.gitleaksSourcePath !== null && existsSync(options.gitleaksSourcePath)) {
     changed = (await copyFileAtomicIfChanged(options.gitleaksSourcePath, gitleaksPath, 0o755)) || changed;
   }
-
-  const params: LauncherRenderParams = {
-    version: manifestRes.version, digest: digestRes.digest,
-    bashBin: resolveBashBinary(options.envPath), nodeBin: nodeBinPath,
-    realGit: await resolveRealSystemBinary("git", options.binDir, options.envPath),
-    realGh: await resolveRealSystemBinary("gh", options.binDir, options.envPath),
-    gitleaksBin: gitleaksPath, privateConfig: options.privateConfigPath,
-    gitShimPath, ghShimPath, releaseDir,
-  };
-  changed = (await writeFileAtomicIfChanged(gitShimPath, renderGitLauncherScript(params, options.fastPathPolicy), 0o755)) || changed;
-  changed = (await writeFileAtomicIfChanged(ghShimPath, renderGhLauncherScript(params), 0o755)) || changed;
-
-  return { version: manifestRes.version, digest: digestRes.digest, releaseDir, gitShimPath, ghShimPath, gitleaksPath, nodeBinPath, changed };
+  changed = (await renderAndWriteShimLaunchers({ version: manifestRes.version, digest: snapOutcome.digest, releaseDir, nodeBinPath, gitleaksPath, gitShimPath, ghShimPath, options })) || changed;
+  return { version: manifestRes.version, nodeVersion, digest: snapOutcome.digest, releaseDir, gitShimPath, ghShimPath, gitleaksPath, nodeBinPath, changed };
 }
