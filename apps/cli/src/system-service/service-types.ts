@@ -231,17 +231,38 @@ async function probeProcessAlive(
   return null;
 }
 
+export async function pollUntil(params: {
+  readonly adapter: ServicePlatformAdapter;
+  readonly deadlineMs: number;
+  readonly intervalMs?: number;
+  readonly check: () => Promise<boolean>;
+}): Promise<boolean> {
+  const intervalMs = params.intervalMs ?? 100;
+  for (;;) {
+    if (await params.check()) return true;
+    if (params.adapter.nowMs() >= params.deadlineMs) return false;
+    await params.adapter.sleep(intervalMs);
+  }
+}
+
+export function buildStopTimeoutError(command: string, detail: string): ServiceOpError {
+  return { ok: false, errorKind: "command_failed", command, detail };
+}
+
+export function buildPidExitTimeoutError(command: string, pid: number, timeoutMs: number): ServiceOpError {
+  return buildStopTimeoutError(command, `previous process pid ${String(pid)} did not exit within ${String(timeoutMs)}ms`);
+}
+
 export async function waitUntilProcessExited(params: {
   readonly adapter: ServicePlatformAdapter;
   readonly pid: number;
   readonly deadlineMs: number;
 }): Promise<boolean> {
-  for (;;) {
-    const alive = await probeProcessAlive(params.adapter, params.pid);
-    if (alive !== true) return true;
-    if (params.adapter.nowMs() >= params.deadlineMs) return false;
-    await params.adapter.sleep(100);
-  }
+  return pollUntil({
+    adapter: params.adapter,
+    deadlineMs: params.deadlineMs,
+    check: async () => (await probeProcessAlive(params.adapter, params.pid)) !== true,
+  });
 }
 
 export function buildMutationOutput(params: {
