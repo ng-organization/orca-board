@@ -17,7 +17,7 @@
 
 - **星形拓扑与主控机角色固定**：
   - `herdr-core` 的多机连接是星形：只有主控机（看板后台所连的本机核心，执行过 `hc machine add`）看得见全部设备；`hello.core` 仅允许拨入方（主控机）的终端作为远端终端的父终端。
-  - 因此**底座、`liaison`（对接）、`dispatcher`（调度）、`lead`（负责人）及角色表中声明 `can_spawn_children = true` 的任何角色，一律固定在主控机（`m1`）运行**。三层配置校验时硬拒绝把这类角色覆写到远端设备（也不继承其 AI 程序的远端 `default_machine`），报错说明原因。
+  - 因此**底座、`liaison`（对接），以及在角色表中声明 `can_spawn_children = true` 的任何角色（仓库默认角色表中为 `dispatcher`（调度）、`lead`（负责人）），一律固定在主控机（`m1`）运行**；代码只认底座、`liaison`（对接）及 `can_spawn_children = true` 属性，不按角色名硬编码其他角色（与下文第 2 节一致）。三层配置校验时硬拒绝把这类角色覆写到远端设备（也不继承其 AI 程序的远端 `default_machine`），报错说明原因。
 - **一套接口、主控机单写源（决定第 15、25、69 条）**：
   - 工作组全部操作（`start`、`spawn`、`report`、`wait`、`list`、`disband`、名额 `acquire`/`release`、`device check`）定义在 `packages/contract`，由主控机后台提供服务并驱动 `orca` 命令，看板与 AI 共用；不建状态机中枢，后台重启后直接从 `herdr-core` 终端标签与文档重建状态。
 - **状态分层落在 `herdr-core`（对齐现有标签键）**：
@@ -30,14 +30,14 @@
     - `oin-<groupId>`：汇报收件箱，只保留未读条目与最近 50 条的紧凑摘要及外部链接（`{ id, seq, time, from, role, kind, summary, links }`），长正文与测试证据放 GitHub PR / 工单评论，避免触及 `doc.set` 1 MiB 上限。
     - `orca-slots`：单一原子并发名额与排队文档（避免把 32 位机器 `id` 拼进文档名导致超出 32 字符上限），内部按作用域键涵盖两层独立约束——① 决定第 94 条④「同一项目最多同时几个」；② 独占资源上限（如 Gemini App 按「设备 ID + App（+ 账号）」上限为 1）。不预先做优先级档位（第 94 条④未要求，按「出过事再加」）。
 - **名额回收与设备离线保护**：
-  - 自动回收名额的唯一条件：**持有者所在设备在 `machine.list` 中状态为 `connected`，且该持有者终端已 `finished` 或 `removed`**。
+  - 自动回收名额的唯一条件：**持有者所在设备为主控机本机（`m1`，`machine.list` 只列添加进来的远端设备、不含本机，故主控机本机终端视同 `connected`）或在 `machine.list` 中状态为 `connected`，且该持有者终端已 `finished` 或 `removed`**。
   - 当持有者所在设备处于 `unreachable` / `connecting` / `needs_login` 时（`terminal.list` 不返回离线设备终端），**严禁自动释放名额**；保留占用并在看板醒目标注「设备离线占用」，仅允许负责人或交办人确认后手动释放，防止重连后把第二件活塞进单名额资源（如 Gemini App）。
 - **跨设备父子终端与断线实测结论**：
   - 后台跨设备起子终端时，调用 `terminal.run` 传 `on: "<设备名>"` 与 `caller: "<主控机父终端地址>"`，**绝不传 `parent`**（实测 `on` + 显式 `parent` 只在远端查找报 `not_found`/`machine_unknown`，而 `on` + `caller` 原生建立跨机父子链，且 `wait --children any` 对远端退出和 OSC 7501 状态变化均即时唤醒）。
   - **断线保活实测结论（隔离 `HC_SESSION` 实测，见 #746 补测评论）**：强杀主控机与远端间的 SSH 连接并保持链路断开 12 秒（`state: "unreachable"`），未传 `outlive_parent` 的远端子终端**保持 `live` 不被误杀**；断线期间远端向自身终端贴标签成功；重连后主控机立即同步到离线期间所写标签且父子关系完整，之后显式杀掉主控机父终端仍正常触发远端子终端 `finished (killed)`。注：本次补测仅覆盖 12 秒断链；M1c 真机验证阶段须补测主控机休眠/断链 10 分钟以上的情形，若更长时间断链会导致远端子终端被收掉，则改为远端角色统一传 `outlive_parent: true` 并由主控机后台在工作组解散时统一清理（有「每小步推送分支」兜底，切换成本极低）。
 - **往上报两步防丢 + 离线对账**：
   - 远端角色调用 `orca` 往上报时分两步：① **先调本机 `herdr-core` 给自身终端贴标签**（`orca.report`、`orca.report.seq`、`orca.report.ref`），只走本机 socket，主机休眠、后台重启或 Tailscale 断线时照样写得进；② **再经主控机 Tailscale HTTPS 接口**把结构化汇报写入主控机 `oin-<groupId>` 并触发 `terminal.send` 叫醒上级。
-  - 主控机后台订阅 `events.subscribe`（含断线重连与后台重启后的全量快照），比对远端终端的 `orca.report.seq` 与 `owg-<groupId>` 里记录的 `deliveredReportSeq`，发现未送达序号即幂等补写入收件箱并叫醒上级，保证断线与主机休眠均不丢汇报。
+  - 主控机后台订阅 `events.subscribe`（含断线重连与后台重启后的全量快照），比对远端终端的 `orca.report.seq` 与 `owg-<groupId>` 里记录的 `deliveredReportSeq`，发现未送达序号即幂等补写入收件箱并叫醒上级。终端标签存最新一次上报，断线期间若连报多次，对账补回最新一条（实操中角色报 `done`/`decide`/`stuck` 后即停下等回复，不连报）。
 - **远端如何调用 `orca`**：
   - 主控机后台为每个角色实例签发绑定 `workGroupId` 与 `roleInstanceId` 的 bearer 凭证（决定第 25 条），经 `herdr-core` `file.write`（模式 `0600`）写入目标设备的角色私有临时目录，同时投放一份与当前 `CONTRACT_VERSION` 对齐的单文件轻量 `orca` 命令行客户端并注入该终端 `PATH`、`ORCA_API_URL`、`ORCA_TOKEN_FILE`；角色终端退出时自动吊销凭证并清理临时目录。这样远端设备无需预先全局安装 `orca`，契约版本始终一致。
 - **代码只经 Git 远端流转与掉线接续**：
@@ -57,12 +57,12 @@
    - 仓库默认表定义两层角色（第一层：`liaison`、`dispatcher`、`verifier`；第二层：`lead`、`worker`、`reviewer`），本机配置可自由增删角色。
    - **代码只硬编码识别 `liaison`（对接）**；移除 `packages/contract` 中第 69 条前遗留的旧角色枚举，改校验角色标识符格式并由角色表解析属性（层、章程、调用方式、AI 程序、固定模型编号、账号短名、目标设备覆写、`can_spawn_children`、`must_differ_vendor_from`、`escalate_questions_to_parent`、并发上限）。
 3. **AI 程序表（决定第 94 条③⑤⑥）**：
-   - 每条 AI 程序声明：`id`、`mode`（`cli` | `gemini_app`）、`default_machine`（设备代号/机器 `id` 或 `m1`）、`adapter`（`builtin:claude_code`、`builtin:agy`、`builtin:codex`、`builtin:gemini_app` 或 `custom`）、启动命令模板、`model_check` 核对命令、`model_vendor` 映射规则。`custom` 按启动命令拉起并在看板显示状态「未知」。
+   - 每条 AI 程序声明：`id`、`mode`（`cli` | `gemini_app`）、`default_machine`（`m1` 或 `herdr-core` 机器 `id`，不随 `hc machine rename` 失效）、`adapter`（`builtin:claude_code`、`builtin:agy`、`builtin:codex`、`builtin:gemini_app` 或 `custom`）、启动命令模板、`model_check` 核对命令、`model_vendor` 映射规则。`custom` 按启动命令拉起并在看板显示状态「未知」。
    - **模型硬核对（决定第 94 条⑤）**：表里写固定模型编号；起角色前在**目标设备**上核对可用模型列表（带短时缓存），查不到或编号不在列表中即停下报错，不自动猜或静默降级。
    - **「不同家」按模型厂商判定（决定第 94 条⑥）**：只比较模型所属厂商（如 `anthropic`、`google`、`openai`），与使用哪个 AI 程序无关。只装一家模型厂商时照第 50 条③退到同家不同模型并在工作组元数据与看板醒目标出；装了两家而不同家暂不可用时等待或报错，不静默降为同家。
 4. **账号短名与设备 `id` 绑定（#746 目标）**：
    - 角色表只写语义短名（如 `claude-ultra`、`agy-helium`），不写设备局部数字编号（不同设备上同一批账号的本地编号可能不同）。
-   - `~/.config/orca-board/` 本机配置按 `herdr-core` 机器 `id`（或 `m1`，不随 `hc machine rename` 失效）映射账号短名到该设备的账号工具薄适配参数（照第 54 条思路不并入 `cswap`/`agy-swap` 本身）；无换号工具的设备直接使用默认账号。
+   - `~/.config/orca-board/` 本机配置按 `herdr-core` 机器 `id`（或 `m1`，不随 `hc machine rename` 失效）映射账号短名到该设备的账号工具薄适配参数（照第 54 条思路不并入 `cswap`/`agy-swap` 本身；第 54 条已被第 69 条改写，此处仅沿用其薄适配思路）；无换号工具的设备直接使用默认账号。
 
 ### 3. 派活前目标设备安全与环境核对（#746 目标）
 
