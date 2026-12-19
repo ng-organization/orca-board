@@ -81,7 +81,8 @@ export function parseBoundRepoAliases(raw: BoundRepoAliasesInput): BoundRepoAlia
 
 /**
  * Resolves `boundRepo` and optional `boundRepoAliases` into a normalized
- * equivalence set. Fails closed if the primary repo or any alias is invalid.
+ * equivalence set. Fails closed if the primary repo or any alias is invalid,
+ * or if any alias uses a different host than the primary repo.
  */
 export function resolveBoundRepoSet(
   boundRepo: string,
@@ -97,6 +98,12 @@ export function resolveBoundRepoSet(
   const canonicals = new Set<string>();
   pushUniqueRepo(entries, canonicals, primary);
   for (const alias of aliasesRes.aliases) {
+    if (alias.host !== primary.host) {
+      return {
+        ok: false,
+        detail: `alias host ${alias.host} does not match bound repo host ${primary.host}: ${alias.canonical}`,
+      };
+    }
     pushUniqueRepo(entries, canonicals, alias);
   }
   const hosts = new Set(entries.map((entry) => entry.host));
@@ -158,16 +165,8 @@ function verifyAuxiliaryReposAgainstBoundSet(
   for (const raw of auxiliaryRepos) {
     const parsedList = parseGhRepoRefForHosts(raw, effectiveHosts);
     if (parsedList === null) return { ok: false, code: "invalid_target_repo", detail: raw };
-    const mismatch = parsedList.find((ref) => !boundSet.canonicals.has(ref.canonical));
-    if (mismatch !== undefined) {
-      return {
-        ok: false,
-        code: "repo_mismatch",
-        detail: `${mismatch.canonical} !== ${boundSet.expectedLabel}`,
-        expected: boundSet.expectedLabel,
-        actual: mismatch.canonical,
-      };
-    }
+    const mismatch = checkRefsMatchBoundSet(parsedList, boundSet);
+    if (mismatch !== null) return mismatch;
   }
   return null;
 }

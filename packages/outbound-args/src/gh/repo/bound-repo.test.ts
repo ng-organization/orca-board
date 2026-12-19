@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
 import {
-  analyzeGhCommand,
   parseBoundRepoAliases,
   resolveBoundRepoSet,
   verifyGhApiBoundRepo,
@@ -143,8 +142,8 @@ it("verifyGhTargetRepo validates hosts, invalid aliases, and preserves unbound c
     verifyGhTargetRepo({
       rawRepos: [],
       env: { GH_HOST: "ghe.example.com" },
-      boundRepo: NEW,
-      boundRepoAliases: `ghe.example.com/${OLD}`,
+      boundRepo: `ghe.example.com/${NEW}`,
+      boundRepoAliases: [`ghe.example.com/${OLD}`, `https://ghe.example.com/other-alias/fake-repo.git`],
     }),
   ).toMatchObject({ ok: true });
   expect(
@@ -162,59 +161,6 @@ it("verifyGhTargetRepo validates hosts, invalid aliases, and preserves unbound c
   });
 });
 
-it("verifyGhTargetRepo resolves shorthand targets against GH_HOST and all --hostname flags", () => {
-  const crossHostAliases = `ghe.example.com/${OLD}`;
-  expect(
-    verifyGhTargetRepo({
-      rawRepos: [NEW],
-      env: { GH_HOST: "ghe.example.com" },
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-    }),
-  ).toMatchObject({ ok: false, code: "repo_mismatch" });
-  expect(
-    verifyGhTargetRepo({
-      rawRepos: [],
-      env: { GH_REPO: NEW, GH_HOST: "ghe.example.com" },
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-    }),
-  ).toMatchObject({ ok: false, code: "repo_mismatch" });
-  expect(
-    verifyGhTargetRepo({
-      rawRepos: [NEW],
-      hostnames: ["ghe.example.com"],
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-    }),
-  ).toMatchObject({ ok: false, code: "repo_mismatch" });
-  expect(
-    verifyGhTargetRepo({
-      rawRepos: [NEW],
-      hostnames: ["github.com", "ghe.example.com"],
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-    }),
-  ).toMatchObject({ ok: false, code: "repo_mismatch" });
-  expect(
-    verifyGhTargetRepo({
-      rawRepos: [NEW],
-      hostnames: ["ghe.example.com"],
-      env: { GH_HOST: "github.com" },
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-    }),
-  ).toMatchObject({ ok: false, code: "repo_mismatch" });
-  expect(
-    verifyGhTargetRepo({
-      rawRepos: [OLD],
-      env: { GH_HOST: "ghe.example.com" },
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-    }),
-  ).toMatchObject({ ok: true, targetRepo: { canonical: `ghe.example.com/${OLD}` } });
-});
-
 it("verifyGhTargetRepo and verifyGhApiBoundRepo reject boundRepoAliases when boundRepo is unset", () => {
   expect(
     verifyGhTargetRepo({ rawRepos: [NEW], boundRepoAliases: OLD }),
@@ -228,46 +174,6 @@ it("verifyGhTargetRepo and verifyGhApiBoundRepo reject boundRepoAliases when bou
   // Empty or whitespace-only aliases leave unbound behavior enabled.
   expect(verifyGhTargetRepo({ rawRepos: [NEW], boundRepoAliases: "   " })).toMatchObject({ ok: true });
   expect(verifyGhApiBoundRepo({ endpoints: [`repos/${NEW}/pulls`], boundRepoAliases: "" })).toMatchObject({ ok: true });
-});
-
-it("analyzeGhCommand rejects cross-host shorthand targets and multiple --hostname bypasses", () => {
-  const crossHostAliases = `ghe.example.com/${OLD}`;
-  expect(
-    analyzeGhCommand(["issue", "comment", "1", "-R", NEW, "-b", "hello"], {
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-      env: { GH_HOST: "ghe.example.com" },
-    }),
-  ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
-
-  expect(
-    analyzeGhCommand(["issue", "comment", "1", "-b", "hello"], {
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-      env: { GH_HOST: "ghe.example.com", GH_REPO: NEW },
-    }),
-  ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
-
-  expect(
-    analyzeGhCommand(
-      ["api", "--hostname", "ghe.example.com", "--hostname", "github.com", `repos/${NEW}/pulls`],
-      { boundRepo: NEW, boundRepoAliases: crossHostAliases },
-    ),
-  ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
-
-  expect(
-    analyzeGhCommand(["api", "--hostname", "ghe.example.com", `repos/${OLD}/pulls`], {
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-    }),
-  ).toMatchObject({ kind: "passthrough" });
-
-  expect(
-    analyzeGhCommand(["-R", NEW, "api", "--hostname", "ghe.example.com", `repos/${OLD}/pulls`], {
-      boundRepo: NEW,
-      boundRepoAliases: crossHostAliases,
-    }),
-  ).toMatchObject({ kind: "deny", code: "repo_mismatch" });
 });
 
 it("verifyGhApiBoundRepo matches endpoints within equivalence set and blocks outside/cross-host/invalid aliases", () => {
@@ -303,7 +209,7 @@ it("verifyGhApiBoundRepo matches endpoints within equivalence set and blocks out
       endpoints: [`repos/${NEW}/pulls`],
       hostname: "ghe.example.com",
       boundRepo: NEW,
-      boundRepoAliases: `ghe.example.com/${OLD}`,
+      boundRepoAliases: OLD,
     }),
   ).toMatchObject({ ok: false, code: "repo_mismatch" });
   expect(
@@ -311,9 +217,18 @@ it("verifyGhApiBoundRepo matches endpoints within equivalence set and blocks out
       endpoints: [`repos/${NEW}/pulls`],
       hostnames: ["ghe.example.com", "github.com"],
       boundRepo: NEW,
-      boundRepoAliases: `ghe.example.com/${OLD}`,
+      boundRepoAliases: OLD,
     }),
   ).toMatchObject({ ok: false, code: "repo_mismatch" });
+
+  // Cross-host alias itself is a configuration error.
+  expect(
+    verifyGhApiBoundRepo({
+      endpoints: [`repos/${NEW}/pulls`],
+      boundRepo: NEW,
+      boundRepoAliases: `ghe.example.com/${OLD}`,
+    }),
+  ).toMatchObject({ ok: false, code: "invalid_target_repo" });
 
   expect(
     verifyGhApiBoundRepo({
