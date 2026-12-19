@@ -299,3 +299,22 @@ it("macOS stop and restart target user/<uid> when plist declares Background even
   expect(parseJson(stopRes.stdout, z.object({ domain: z.string(), previousPid: z.number() }))).toEqual({ domain: "user/501", previousPid: 5101 });
   expect(plainStop.cmds).toContain(`bootout user/501/${label}`);
 });
+
+it.each(["timed_out", "spawn_error", "nonzero_exit"] as const)(
+  "macOS stop fails instead of returning already-stopped when alternate domain probe fails (%s)",
+  async (failure) => {
+    const adapter: ServicePlatformAdapter = {
+      platform: "darwin", execPath: "/opt/homebrew/bin/node", getUid: () => 501,
+      runCommand: (...[, args]) => {
+        if (args[0] === "print" && args[1] === "gui/501") return Promise.resolve(printed("domain ok\n"));
+        if (args[0] === "print" && args[1] === "user/501") return Promise.resolve(transientFailureResult(failure));
+        return Promise.resolve({ ...OK_RUN, exitCode: 113, stderr: "Could not find service" });
+      },
+      ...memoryFileOps(), fetchImpl: () => healthResponse(null), sleep: () => Promise.resolve(), nowMs: () => 1_700_000_000_000,
+    };
+    const res = await runService("darwin", adapter, ["stop"]);
+    expect(res.exitCode).not.toBe(CLI_EXIT_CODES.OK);
+    expect(res.stdout).not.toContain("already-stopped");
+    expect(res.stderr.trim()).not.toBe("");
+  },
+);
