@@ -1,8 +1,3 @@
-import {
-  HERDR_FRAME_RESIZE,
-  encodeHerdrFrame,
-  encodeHerdrResizePayload,
-} from "../adapters/herdr-framed-protocol.ts";
 import { fakeHcExecWireResult } from "../adapters/herdr-exec-test-fixture.ts";
 import {
   AttachParamsSchema,
@@ -10,8 +5,10 @@ import {
   ResizeParamsSchema,
   RunParamsSchema,
   asParamsRecord,
+  assertValidDimension,
   rpcErr,
   rpcOk,
+  sendResizeFrame,
   type FakeClientState,
   type FakeHerdrCallRecord,
   type FakeHerdrMachineSpec,
@@ -120,6 +117,8 @@ export class FakeHerdrState {
   }
 
   private fromSpec(spec: FakeHerdrTerminalSpec, index: number): MutableTerminal {
+    const cols = assertValidDimension(spec.cols, "cols");
+    const rows = assertValidDimension(spec.rows, "rows");
     return buildTerminal({
       address: spec.address,
       name: spec.name ?? null,
@@ -127,8 +126,8 @@ export class FakeHerdrState {
       pid: 10_000 + index,
       ...(spec.screen !== undefined ? { screen: spec.screen } : {}),
       ...(spec.labels !== undefined ? { labels: spec.labels } : {}),
-      ...(spec.cols !== undefined ? { cols: spec.cols } : {}),
-      ...(spec.rows !== undefined ? { rows: spec.rows } : {}),
+      ...(cols !== undefined ? { cols } : {}),
+      ...(rows !== undefined ? { rows } : {}),
     });
   }
 
@@ -305,20 +304,21 @@ export class FakeHerdrState {
     if (!parsed.success) return invalidParams();
     const terminal = this.lookup(parsed.data.terminal);
     if (terminal === undefined) return notFound();
-    if (parsed.data.observe !== true && parsed.data.cols !== undefined && parsed.data.rows !== undefined) {
+    const observe = parsed.data.observe === true;
+    const resized = !observe && parsed.data.cols !== undefined && parsed.data.rows !== undefined
+      && (parsed.data.cols !== terminal.cols || parsed.data.rows !== terminal.rows);
+    if (resized && parsed.data.cols !== undefined && parsed.data.rows !== undefined) {
       terminal.cols = parsed.data.cols;
       terminal.rows = parsed.data.rows;
     }
     const channel = client.nextChannel;
     client.nextChannel += 1;
     const resizeNotifications = parsed.data.resize_notifications === true;
-    client.attaches.set(channel, { terminalId: terminal.address, resizeNotifications });
-    const { cols, rows } = terminal;
-    const after = resizeNotifications
-      ? (): void => {
-          if (!client.socket.destroyed) client.socket.write(encodeHerdrFrame(channel, HERDR_FRAME_RESIZE, encodeHerdrResizePayload(cols, rows)));
-        }
-      : undefined;
+    client.attaches.set(channel, { terminalId: terminal.address, resizeNotifications, observe });
+    const { address, cols, rows } = terminal;
+    const after = resized
+      ? (): void => { this.onResizeNotify?.(address, cols, rows); }
+      : resizeNotifications ? (): void => { sendResizeFrame(client, channel, cols, rows); } : undefined;
     return rpcOk({ channel, resize_notifications: resizeNotifications, automatic_input: true, terminal: toTerminalWire(terminal) }, after);
   }
 }

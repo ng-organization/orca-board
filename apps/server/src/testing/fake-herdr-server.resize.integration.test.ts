@@ -44,7 +44,9 @@ it("sends an initial RESIZE frame after attach and broadcasts RESIZE on terminal
   });
   await vi.waitFor(() => {
     expect(secondResizes).toContainEqual([110, 35]);
+    expect(firstResizes).toContainEqual([110, 35]);
   }, { timeout: RPC_TIMEOUT_MS });
+  expect(secondResizes).toEqual([[110, 35]]);
 
   secondSession?.sendResize?.(120, 40);
   await vi.waitFor(() => {
