@@ -12,7 +12,7 @@
   - 安装脚本会在安装时从系统可信路径发现真 `git`、真 `gh`、`bash`、`node`、`gitleaks` 和本机私人词配置的绝对路径（不继承调用方的 `ORCA_BOARD_REAL_*` 环境变量，跳过相对路径段，核对属主为 root 或当前账号且无 other 或共享组写权限，并对 `git`、`gh`、`bash`、`node`、`gitleaks` 做版本/检出探针校验），全部写死进启动文件，启动文件与快照钩子的 shebang 也写死为真实 `bash` 绝对路径。
     - 组可写目录（如 `0775`）的信任边界在 Linux 与 macOS 一致——只放行「只有 `root` 和当前账号能写」的路径：Linux 经 `/etc/group` 与 `/etc/passwd` 确认当前账号独占私有组（UPG）或 `root:root`；macOS 经 `/usr/bin/dscl` 与 `/usr/bin/plutil` 从本地目录服务核对目标组（含 Homebrew 的 `admin` 以及 `gid=0` 的 `wheel`）的所有可写成员（含直接成员、`GroupMembers` UUID、主组是该组的账号以及递归展开的 `NestedGroups`，同时校验实际生效的 `SearchPath` 与 `SearchPolicy` 仅含 `/Local/Default`、不含 `everyone`/`localaccounts` 等系统动态计算组），确认仅含 `root` 与当前账号时放行，包含其他账号、存在异常重复或查不清时一律拒绝并写明目录与组名。
   - 别的项目跑测试时换掉 `HOME`（例如指向空临时目录）或把 `PATH` 收窄到只剩替身目录，非推送命令仍照常执行，推送仍按写死的路径正常检查。
-  - 启动文件缺了任何一项必需的绝对路径（`ORCA_BOARD_REAL_GIT`、`ORCA_BOARD_NODE_BIN`、`ORCA_BOARD_GITLEAKS_BIN`、`ORCA_BOARD_PRIVATE_GITLEAKS`）时，替身直接报错并提示重装，不会悄悄退回按 `HOME` 或 `PATH` 推导。
+  - 启动文件缺了任何一项必需的绝对路径（`ORCA_BOARD_REAL_GIT`、`ORCA_BOARD_REAL_GH`、`ORCA_BOARD_NODE_BIN`、`ORCA_BOARD_GITLEAKS_BIN`、`ORCA_BOARD_PRIVATE_GITLEAKS`）时，替身直接报错并提示重装，不会悄悄退回按 `HOME` 或 `PATH` 推导；显式给出的 `ORCA_BOARD_REAL_GIT` 或 `ORCA_BOARD_REAL_GH` 无效、不可执行、指向替身自身、属主不可信或存在 `other`/共享组写权限时（包括裸跑 `tools/check-git-push.ts`），同样直接报错并提示重装。
 - **版本化只读快照与完整性校验**：
   - 安装脚本把检查脚本和它们的依赖（`zod` 等）打包成仅依赖 Node 内置模块的独立产物，写入账号级带版本的独立目录（默认 `${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/releases/<版本>/`，不跟 `ORCA_HOME` 走），收紧全部文件与目录为只读（`0444`/`0555`），把整个快照目录的完整 SHA-256 摘要写死进启动文件（`ORCA_BOARD_SHIM_DIGEST`），再原子更新启动文件与 `current` 软链。
   - 进入 Node 检查时实时核对快照全目录 SHA-256，快照被改动或损坏会立即拦下并提示重装；重新运行安装脚本会核对已有同名快照的内容哈希与只读权限，发现异常时原子替换为干净快照。

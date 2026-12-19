@@ -1,13 +1,20 @@
 import { spawn } from "node:child_process";
+import { realpath } from "node:fs/promises";
 import { sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args";
 import type { PrePushUpdate, ScanVirtualFile } from "@orca-board/leak-scan";
-import { REINSTALL_SHIMS_HINT } from "./shim-config.ts";
+import { stripInjectedHooksPathParam } from "./git-push-args.ts";
+import { REINSTALL_SHIMS_HINT, stripShimInternalEnv } from "./shim-config.ts";
 import {
   checkGitPushOwnerQuotes,
   formatOwnerQuoteGuardFailure,
 } from "../owner-quote/owner-quote-guard.ts";
+import { isExecutableFile } from "../scan/fs-binary.ts";
 import { scanVirtualFilesWithGitleaks } from "../scan/virtual-scan.ts";
-import { DEFAULT_GIT_GITLEAKS_TIMEOUT_MS, type LinesScanResult } from "../scan/types.ts";
+import {
+  DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
+  isIgnorableFsProbeError,
+  type LinesScanResult,
+} from "../scan/types.ts";
 
 export function createGitAliasConfigLookup(
   realGit: string,
@@ -121,4 +128,38 @@ export function spawnInherited(
       child.stdin.end(stdinBytes);
     }
   });
+}
+
+export async function chainRepoPrePushHook(params: {
+  readonly hookArgs: readonly string[];
+  readonly stdinBytes: Buffer;
+  readonly hookScriptPath: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly cwd: string;
+}): Promise<number> {
+  if (params.env["ORCA_BOARD_PUSH_SKIP_REPO_HOOK"] === "1") return 0;
+
+  const origHook = params.env["ORCA_BOARD_ORIG_PRE_PUSH_HOOK"]?.trim();
+  if (origHook === undefined || origHook.length === 0) return 0;
+  if (!(await isExecutableFile(origHook))) return 0;
+
+  try {
+    if ((await realpath(origHook)) === (await realpath(params.hookScriptPath))) return 0;
+  } catch (err: unknown) {
+    if (isIgnorableFsProbeError(err)) return 0;
+    throw err;
+  }
+
+  const cleanEnv = stripShimInternalEnv(params.env);
+  const injectedDir = params.env["ORCA_BOARD_INJECTED_HOOKS_DIR"];
+  if (injectedDir !== undefined && injectedDir.length > 0) {
+    const restored = stripInjectedHooksPathParam(cleanEnv["GIT_CONFIG_PARAMETERS"], injectedDir);
+    if (restored === undefined) delete cleanEnv["GIT_CONFIG_PARAMETERS"];
+    else cleanEnv["GIT_CONFIG_PARAMETERS"] = restored;
+  }
+  delete cleanEnv["ORCA_BOARD_ORIG_PRE_PUSH_HOOK"];
+  delete cleanEnv["ORCA_BOARD_INJECTED_HOOKS_DIR"];
+  delete cleanEnv["ORCA_BOARD_PUSH_SKIP_REPO_HOOK"];
+
+  return spawnInherited(origHook, params.hookArgs, params.cwd, cleanEnv, params.stdinBytes);
 }

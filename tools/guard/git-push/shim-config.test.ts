@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { PathTrustPolicy } from "../install-shims/shim-probes.ts";
+import type { PathTrustPolicy } from "../scan/path-trust.ts";
 import {
   GH_WRAPPER_MARKERS,
   GIT_WRAPPER_MARKERS,
@@ -183,37 +183,37 @@ it("标准3：相对路径、不存在、目录、不可执行、替身脚本与
   }
 });
 
-it("标准4：合法 0755 与软链放行且不触发组查询；指向 0777 目标的软链被拒", async () => {
+it("标准4：合法 0755 与软链放行；指向 0777 目标的软链被拒", async () => {
   const realGh = join(tempDir, "gh-ok");
   await writeScript(realGh, "#!/bin/sh\nexit 0\n", 0o755);
   const owner = await fileOwner(realGh);
-  let groupLookupCalls = 0;
-  const countingPolicy = makePolicy({
+  let groupCallbackCalls = 0;
+  const policy = makePolicy({
     currentUid: owner.uid,
     currentGid: owner.gid,
     isExclusiveUserPrivateGroup: () => {
-      groupLookupCalls += 1;
+      groupCallbackCalls += 1;
       return false;
     },
     lookupGroupMembers: () => {
-      groupLookupCalls += 1;
+      groupCallbackCalls += 1;
       return { ok: true, groupName: "never", members: [] };
     },
   });
 
   const resolvedGh = await realpath(realGh);
   expect(
-    await resolvePinnedTrustedGhPaths({ ORCA_BOARD_REAL_GH: realGh }, { trustPolicy: countingPolicy }),
+    await resolvePinnedTrustedGhPaths({ ORCA_BOARD_REAL_GH: realGh }, { trustPolicy: policy }),
   ).toEqual({
     ok: true,
     paths: resolvedGh === realGh ? [realGh] : [realGh, resolvedGh],
   });
-  expect(groupLookupCalls).toBe(0);
+  expect(groupCallbackCalls).toBe(0);
 
   const linkGh = join(tempDir, "gh-link");
   await symlink(realGh, linkGh);
   expect(
-    await resolvePinnedTrustedGhPaths({ ORCA_BOARD_REAL_GH: linkGh }, { trustPolicy: countingPolicy }),
+    await resolvePinnedTrustedGhPaths({ ORCA_BOARD_REAL_GH: linkGh }, { trustPolicy: policy }),
   ).toEqual({ ok: true, paths: [linkGh, resolvedGh] });
 
   const badTarget = join(tempDir, "gh-target-0777");
@@ -222,9 +222,9 @@ it("标准4：合法 0755 与软链放行且不触发组查询；指向 0777 目
   await symlink(badTarget, badLink);
   const badLinkRes = await resolvePinnedTrustedGhPaths(
     { ORCA_BOARD_REAL_GH: badLink },
-    { trustPolicy: countingPolicy },
+    { trustPolicy: policy },
   );
   expect(badLinkRes.ok).toBe(false);
   expect(deniedReason(badLinkRes)).toContain("other 写权限");
-  expect(groupLookupCalls).toBe(0);
+  expect(groupCallbackCalls).toBe(0);
 });
