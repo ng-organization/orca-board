@@ -1,3 +1,8 @@
+import {
+  HERDR_FRAME_RESIZE,
+  encodeHerdrFrame,
+  encodeHerdrResizePayload,
+} from "../adapters/herdr-framed-protocol.ts";
 import { fakeHcExecWireResult } from "../adapters/herdr-exec-test-fixture.ts";
 import {
   AttachParamsSchema,
@@ -80,17 +85,17 @@ function toTerminalWire(t: MutableTerminal): Record<string, unknown> {
     reported: false, status: null, status_ms: null,
   };
 }
-
-function toMachineWire(machine: FakeHerdrMachineSpec): Record<string, unknown> {
-  return {
-    name: machine.name, target: "ssh", id: `${machine.name}-id`,
-    host: `${machine.name}.invalid`, session: null, version: "0.1.23",
-    state: machine.state ?? "connected", since_ms: null, why: null,
-  };
-}
+const toMachineWire = (m: FakeHerdrMachineSpec): Record<string, unknown> => ({
+  name: m.name, target: "ssh", id: `${m.name}-id`, host: `${m.name}.invalid`,
+  session: null, version: "0.1.23", state: m.state ?? "connected", since_ms: null, why: null,
+});
 
 const notFound = (): RpcOutcome => rpcErr(-32000, "not_found", { kind: "not_found" });
 const invalidParams = (): RpcOutcome => rpcErr(-32602, "invalid_params", { kind: "invalid_params" });
+
+export interface FakeStateCallbacks {
+  readonly onResizeNotify?: (terminalId: string, cols: number, rows: number) => void;
+}
 
 export class FakeHerdrState {
   readonly allowFramed: boolean;
@@ -98,12 +103,14 @@ export class FakeHerdrState {
   private readonly machines: readonly FakeHerdrMachineSpec[];
   private readonly handlers = new Map<string, FakeRpcMethodHandler>();
   private readonly calls: FakeHerdrCallRecord[] = [];
+  private readonly onResizeNotify: ((terminalId: string, cols: number, rows: number) => void) | undefined;
   private seq = 0;
   private nextTerminalNum = 1;
 
-  constructor(options: FakeHerdrServerOptions) {
+  constructor(options: FakeHerdrServerOptions, callbacks: FakeStateCallbacks = {}) {
     this.allowFramed = options.framed === true;
     this.machines = options.machines ?? [];
+    this.onResizeNotify = callbacks.onResizeNotify;
     for (const [index, spec] of (options.terminals ?? []).entries()) {
       this.terminals.set(spec.address, this.fromSpec(spec, index));
     }
@@ -149,39 +156,36 @@ export class FakeHerdrState {
     terminal.rows = rows;
   }
 
+  advanceEventSeq(event: unknown): unknown {
+    if (typeof event === "object" && event !== null && "seq" in event && typeof event.seq === "number" && Number.isInteger(event.seq) && event.seq >= 0) {
+      this.seq = Math.max(this.seq + 1, event.seq);
+      return event;
+    }
+    this.seq += 1;
+    if (typeof event === "object" && event !== null) {
+      return { ...event, seq: this.seq };
+    }
+    return event;
+  }
+
   dispatchDefault(client: FakeClientState, method: string, params: unknown): RpcOutcome {
-    const record = asParamsRecord(params);
+    const r = asParamsRecord(params);
     switch (method) {
-      case "hello":
-        return this.handleHello(record);
-      case "events.subscribe":
-        return this.handleSubscribe(client, record);
-      case "terminal.list":
-        return rpcOk({ terminals: this.listTerminals(), hidden_finished: 0, machines: this.listMachines() });
-      case "machine.list":
-        return rpcOk({ machines: this.listMachines() });
-      case "terminal.get":
-        return this.handleGet(record["terminal"]);
-      case "terminal.read":
-        return this.handleRead(record["terminal"]);
-      case "terminal.send":
-        return this.handleSend(record["terminal"]);
-      case "terminal.interrupt":
-        return this.handleInterrupt(record["terminal"]);
-      case "terminal.run":
-        return this.handleRun(record);
-      case "terminal.kill":
-        return this.handleKill(record["terminal"]);
-      case "terminal.resize":
-        return this.handleResize(record);
-      case "terminal.label":
-        return this.handleLabel(record);
-      case "terminal.attach":
-        return this.handleAttach(client, record);
-      case "machine.exec":
-        return rpcOk(fakeHcExecWireResult());
-      default:
-        return rpcErr(-32601, `unknown method "${method}"`, { kind: "unknown_method" });
+      case "hello": return this.handleHello(r);
+      case "events.subscribe": return this.handleSubscribe(client, r);
+      case "terminal.list": return rpcOk({ terminals: this.listTerminals(), hidden_finished: 0, machines: this.listMachines() });
+      case "machine.list": return rpcOk({ machines: this.listMachines() });
+      case "terminal.get": return this.handleGet(r["terminal"]);
+      case "terminal.read": return this.handleRead(r["terminal"]);
+      case "terminal.send": return this.handleSend(r["terminal"]);
+      case "terminal.interrupt": return this.handleInterrupt(r["terminal"]);
+      case "terminal.run": return this.handleRun(r);
+      case "terminal.kill": return this.handleKill(r["terminal"]);
+      case "terminal.resize": return this.handleResize(r);
+      case "terminal.label": return this.handleLabel(r);
+      case "terminal.attach": return this.handleAttach(client, r);
+      case "machine.exec": return rpcOk(fakeHcExecWireResult());
+      default: return rpcErr(-32601, `unknown method "${method}"`, { kind: "unknown_method" });
     }
   }
 
@@ -279,7 +283,8 @@ export class FakeHerdrState {
     if (terminal === undefined) return notFound();
     terminal.cols = parsed.data.cols;
     terminal.rows = parsed.data.rows;
-    return rpcOk(toTerminalWire(terminal));
+    const { address, cols, rows } = terminal;
+    return rpcOk(toTerminalWire(terminal), () => { this.onResizeNotify?.(address, cols, rows); });
   }
 
   private handleLabel(params: Readonly<Record<string, unknown>>): RpcOutcome {
@@ -306,12 +311,14 @@ export class FakeHerdrState {
     }
     const channel = client.nextChannel;
     client.nextChannel += 1;
-    client.attaches.set(channel, terminal.address);
-    return rpcOk({
-      channel,
-      resize_notifications: parsed.data.resize_notifications === true,
-      automatic_input: true,
-      terminal: toTerminalWire(terminal),
-    });
+    const resizeNotifications = parsed.data.resize_notifications === true;
+    client.attaches.set(channel, { terminalId: terminal.address, resizeNotifications });
+    const { cols, rows } = terminal;
+    const after = resizeNotifications
+      ? (): void => {
+          if (!client.socket.destroyed) client.socket.write(encodeHerdrFrame(channel, HERDR_FRAME_RESIZE, encodeHerdrResizePayload(cols, rows)));
+        }
+      : undefined;
+    return rpcOk({ channel, resize_notifications: resizeNotifications, automatic_input: true, terminal: toTerminalWire(terminal) }, after);
   }
 }

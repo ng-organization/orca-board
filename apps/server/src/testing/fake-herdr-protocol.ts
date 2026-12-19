@@ -62,13 +62,18 @@ export interface RpcErrorBody {
   readonly data?: unknown;
 }
 
+interface FakeAttachBinding {
+  readonly terminalId: string;
+  readonly resizeNotifications: boolean;
+}
+
 export type RpcOutcome =
-  | { readonly ok: true; readonly result: unknown }
+  | { readonly ok: true; readonly result: unknown; readonly after?: () => void }
   | { readonly ok: false; readonly error: RpcErrorBody };
 
 export interface FakeClientState {
   readonly socket: Socket;
-  readonly attaches: Map<number, string>;
+  readonly attaches: Map<number, FakeAttachBinding>;
   framed: boolean;
   lineBuffer: Buffer;
   frameParser: HerdrFramedParser | null;
@@ -129,8 +134,8 @@ export function asParamsRecord(params: unknown): Record<string, unknown> {
   return parsed.success ? { ...parsed.data } : {};
 }
 
-export function rpcOk(result: unknown): RpcOutcome {
-  return { ok: true, result };
+export function rpcOk(result: unknown, after?: () => void): RpcOutcome {
+  return after === undefined ? { ok: true, result } : { ok: true, result, after };
 }
 
 export function rpcErr(code: number, message: string, data?: unknown): RpcOutcome {
@@ -177,7 +182,7 @@ export function writeRpcMessage(
 ): void {
   if (id === undefined || client.socket.destroyed) return;
   const envelope = outcome.ok
-    ? { jsonrpc: "2.0", id, result: outcome.result }
+    ? { jsonrpc: "2.0", id, result: outcome.result === undefined ? null : outcome.result }
     : { jsonrpc: "2.0", id, error: outcome.error };
   const body = JSON.stringify(envelope);
   if (client.framed) {
