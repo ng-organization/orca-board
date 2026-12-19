@@ -1,7 +1,12 @@
 import {
+  AgentIdSchema,
   BoardEventSchema,
+  LOCAL_MACHINE_CODE,
   ListAgentsOutputSchema,
   RemoteRepoProjectIdSchema,
+  TerminalIdSchema,
+  deriveRemoteProjectId,
+  resolveRemoteAliases,
   type AgentSummary,
   type PlainTerminalSummary,
   type ProjectSummary,
@@ -19,6 +24,7 @@ import type {
 import { createNoopLogger } from "../adapters/logger.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts";
+import { createBoardRuntimeState, removeAgentFromBoard } from "./board-agent-publishing.ts";
 import { createBoardService } from "./board-service.ts";
 import { createBoardEventBus } from "./event-bus.ts";
 
@@ -230,5 +236,69 @@ it("syncs waiting agents and SQLite-restored crash entries when machine poll or 
   expect(restartMembers.terminals.get("m2:t3")).toMatchObject({ machineReachable: false });
 
   await restartFixture.service.stop();
+  store.close();
+});
+
+it("remaps persisted old remote_repo projectId to canonical id in removeAgentFromBoard (#794)", () => {
+  const aliasRes = resolveRemoteAliases({
+    "https://github.com/org-old/legacy-repo.git": "https://github.com/org-new/canonical-repo.git",
+  });
+  expect(aliasRes.ok).toBe(true);
+  if (!aliasRes.ok) return;
+  const oldProjectId = deriveRemoteProjectId("https://github.com/org-old/legacy-repo");
+  const newProjectId = deriveRemoteProjectId("https://github.com/org-new/canonical-repo");
+  expect(oldProjectId).not.toBeNull();
+  expect(newProjectId).not.toBeNull();
+  if (oldProjectId === null || newProjectId === null) return;
+
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const agentId = AgentIdSchema.parse(`${LOCAL_MACHINE_CODE}:t-old`);
+  const terminalId = TerminalIdSchema.parse(agentId);
+  const now = () => new Date(BASE_MS + 60_000);
+  store.upsertAgentRecord({
+    agentId,
+    terminalId,
+    machineCode: LOCAL_MACHINE_CODE,
+    provider: "claude_code",
+    crashedAt: null,
+    crashExpiresAt: null,
+    lastProjectId: oldProjectId,
+    lastProjectKind: "remote_repo",
+    lastProjectName: "legacy-repo",
+    lastName: "old-agent",
+    updatedAt: now().toISOString(),
+  });
+
+  const eventBus = createBoardEventBus({ store, retentionMaxEvents: 50, retentionMaxHours: 24, now });
+  const state = createBoardRuntimeState(
+    {
+      herdrClient: new StubReachabilityHerdrClient(),
+      projectResolver: {
+        resolveProject: () => Promise.resolve({ kind: "remote_repo", id: newProjectId, machineCode: null, name: "canonical-repo" }),
+        lookupRemoteRepo: () => Promise.resolve(null),
+        clearCache: () => undefined,
+      },
+      store,
+      eventBus,
+      logger: createNoopLogger(),
+      activityThrottleMs: 100,
+      crashedAgentRetentionHours: 24,
+      machinePollIntervalMs: 60_000,
+      remoteAliases: aliasRes.aliases,
+      now,
+    },
+    {
+      onClearGraceExpire: () => undefined,
+      syncAndGetMachineInfo: () => Promise.resolve(null),
+      syncOtherProjects: () => undefined,
+      pruneExpiredCrashes: () => undefined,
+    },
+  );
+
+  removeAgentFromBoard(state, agentId, true);
+  const removedEvents = store.listBoardEventsAfter(0).filter((ev) => ev.kind === "agent_removed");
+  expect(removedEvents).toHaveLength(1);
+  expect(removedEvents[0]).toMatchObject({ kind: "agent_removed", agentId, projectId: newProjectId });
+  expect(store.getAgentRecord(agentId)).toBeNull();
   store.close();
 });

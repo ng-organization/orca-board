@@ -2,7 +2,7 @@ import {
   LOCAL_MACHINE_CODE,
   OTHER_PROJECT_ID,
   OTHER_PROJECT_SUMMARY,
-  RemoteRepoProjectIdSchema,
+  resolveRemoteProjectAlias,
   type AgentId,
   type AgentProvider,
   type AgentSummary,
@@ -95,13 +95,16 @@ export function buildRestoredProject(
     record.lastProjectKind === "remote_repo" &&
     record.lastProjectId.startsWith("repo:")
   ) {
-    const parsedId = RemoteRepoProjectIdSchema.safeParse(record.lastProjectId);
-    const aliasTarget = parsedId.success ? remoteProjectAliases?.get(parsedId.data) : undefined;
+    const resolved = resolveRemoteProjectAlias(
+      record.lastProjectId,
+      record.lastProjectName,
+      remoteProjectAliases,
+    );
     return {
       kind: "remote_repo",
-      id: aliasTarget?.id ?? record.lastProjectId,
+      id: resolved.projectId ?? record.lastProjectId,
       machineCode: null,
-      name: aliasTarget?.name ?? record.lastProjectName,
+      name: resolved.projectName ?? record.lastProjectName,
     };
   }
   if (

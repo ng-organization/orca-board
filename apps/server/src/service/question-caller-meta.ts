@@ -1,20 +1,21 @@
-import type {
-  AgentId,
-  AnswerQuestionInput,
-  AnswerQuestionOutput,
-  CancelQuestionInput,
-  CancelQuestionOutput,
-  Identity,
-  ListQuestionsOutput,
-  ObservedFreeTextReason,
-  ObservedScreenMismatchReason,
-  PendingQuestion,
-  QuestionId,
-  RegisterQuestionInput,
-  RegisterQuestionOutput,
-  RoleIdentity,
-  WaitQuestionInput,
-  WaitQuestionOutput,
+import {
+  resolveRemoteProjectAlias,
+  type AgentId,
+  type AnswerQuestionInput,
+  type AnswerQuestionOutput,
+  type CancelQuestionInput,
+  type CancelQuestionOutput,
+  type Identity,
+  type ListQuestionsOutput,
+  type ObservedFreeTextReason,
+  type ObservedScreenMismatchReason,
+  type PendingQuestion,
+  type QuestionId,
+  type RegisterQuestionInput,
+  type RegisterQuestionOutput,
+  type RoleIdentity,
+  type WaitQuestionInput,
+  type WaitQuestionOutput,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -158,7 +159,12 @@ function resolveStandaloneMetadata(
   }
   const runtime = boardService.getAgentRuntime(identity.agentId);
   const persisted = runtime === null ? store.getAgentRecord(identity.agentId) : null;
-  const knownProjectId = runtime?.summary.projectId ?? persisted?.lastProjectId ?? null;
+  const persistedProject = resolveRemoteProjectAlias(
+    persisted?.lastProjectId ?? null,
+    persisted?.lastProjectName ?? null,
+    boardService.getRemoteProjectAliases?.(),
+  );
+  const knownProjectId = runtime?.summary.projectId ?? persistedProject.projectId;
   if (
     knownProjectId !== null &&
     input.projectId !== undefined &&
@@ -175,7 +181,7 @@ function resolveStandaloneMetadata(
     machineCode: identity.machineCode,
     machineLabel: runtime?.summary.machineLabel ?? null,
     projectId: knownProjectId ?? input.projectId ?? null,
-    projectName: runtime?.project.name ?? persisted?.lastProjectName ?? null,
+    projectName: runtime?.project.name ?? persistedProject.projectName,
     isWorkerRole: auth.isWorkerRole === true || terminalIsWorker || input.isWorkerRole === true,
     runtimeIsWaiting: runtime?.summary.status === "waiting",
     runtimeStatusSince: runtime?.summary.statusSince ?? null,

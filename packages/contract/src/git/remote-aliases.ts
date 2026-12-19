@@ -1,4 +1,8 @@
-import type { RemoteRepoProjectId } from "../shared/identifiers.ts";
+import {
+  RemoteRepoProjectIdSchema,
+  type ProjectId,
+  type RemoteRepoProjectId,
+} from "../shared/identifiers.ts";
 import {
   deriveRemoteProjectIdFromNormalized,
   normalizeGitRemoteUrl,
@@ -271,4 +275,25 @@ export function buildRemoteProjectAliasTargets(
     });
   }
   return targets;
+}
+
+/**
+ * Resolves a persisted `repo:...` project ID (and optional display name)
+ * through `remoteProjectAliases`. Non-remote IDs, null IDs, and unaliased IDs
+ * pass through unchanged.
+ */
+export function resolveRemoteProjectAlias(
+  projectId: ProjectId | null,
+  projectName: string | null,
+  remoteProjectAliases?: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>,
+): { readonly projectId: ProjectId | null; readonly projectName: string | null } {
+  if (projectId === null || !projectId.startsWith("repo:")) {
+    return { projectId, projectName };
+  }
+  const parsed = RemoteRepoProjectIdSchema.safeParse(projectId);
+  const target = parsed.success ? remoteProjectAliases?.get(parsed.data) : undefined;
+  if (target === undefined) {
+    return { projectId, projectName };
+  }
+  return { projectId: target.id, projectName: target.name };
 }

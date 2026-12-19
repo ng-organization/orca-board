@@ -69,3 +69,10 @@ export function mergeFileConfigWithAliases(params: {
   }
   return { ok: true, mergedWithFile, remoteAliases: resolved.aliases };
 }
+
+export function hintForRemoteAliasesPath(pathText: string): string | null {
+  if (pathText === "projects.remote_aliases" || pathText.startsWith("projects.remote_aliases.")) {
+    return "Map valid git remote URLs to canonical replacement URLs without self-loops or cycles (HTTPS, HTTP, SSH, SCP-style, or git://).";
+  }
+  return null;
+}

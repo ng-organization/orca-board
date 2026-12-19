@@ -218,9 +218,6 @@ export function hintForConfigZodIssue(
   if (pathText === "board.default_locale") {
     return `Set board.default_locale to "zh-CN" or "en", or omit it to fall back to browser language (override via ${ORCA_DEFAULT_LOCALE_ENV}).`;
   }
-  if (pathText === "projects.remote_aliases" || pathText.startsWith("projects.remote_aliases.")) {
-    return "Map valid git remote URLs to canonical replacement URLs without self-loops or cycles (HTTPS, HTTP, SSH, SCP-style, or git://).";
-  }
   const quotaHint = QUOTA_RANGE_HINTS[pathText];
   if (quotaHint !== undefined) {
     return quotaHint;

@@ -1,9 +1,12 @@
 import { expect, it } from "vitest";
 import {
+  LOCAL_MACHINE_CODE,
+  ProjectIdSchema,
   buildRemoteProjectAliasTargets,
   deriveRemoteProjectId,
   mergeAndResolveRemoteAliases,
   resolveRemoteAliases,
+  resolveRemoteProjectAlias,
 } from "../index.ts";
 
 it("flattens acyclic alias chains to the final canonical target", () => {
@@ -77,4 +80,38 @@ it("rejects self-loops, override-induced self-loops, and conflicting duplicate n
     "git@github.com:org-a/repo.git": "https://github.com/org-c/repo",
   });
   expect(conflict.ok).toBe(false);
+});
+
+it("resolves aliased remote project IDs and passes through null, local, and unaliased IDs", () => {
+  const resolvedAliases = resolveRemoteAliases({
+    "https://github.com/org-a/old-repo.git": "https://github.com/org-b/new-repo.git",
+  });
+  expect(resolvedAliases.ok).toBe(true);
+  if (!resolvedAliases.ok) return;
+  const targets = buildRemoteProjectAliasTargets(resolvedAliases.aliases);
+  const oldId = deriveRemoteProjectId("https://github.com/org-a/old-repo");
+  const newId = deriveRemoteProjectId("https://github.com/org-b/new-repo");
+  const otherRemoteId = deriveRemoteProjectId("https://github.com/org-c/other-repo");
+  const localId = ProjectIdSchema.parse(`local:${LOCAL_MACHINE_CODE}:0123456789abcdef`);
+  expect(oldId).not.toBeNull();
+  expect(newId).not.toBeNull();
+  expect(otherRemoteId).not.toBeNull();
+  if (oldId === null || newId === null || otherRemoteId === null) return;
+
+  expect(resolveRemoteProjectAlias(oldId, "old-repo", targets)).toEqual({
+    projectId: newId,
+    projectName: "new-repo",
+  });
+  expect(resolveRemoteProjectAlias(otherRemoteId, "other-repo", targets)).toEqual({
+    projectId: otherRemoteId,
+    projectName: "other-repo",
+  });
+  expect(resolveRemoteProjectAlias(localId, "local-dir", targets)).toEqual({
+    projectId: localId,
+    projectName: "local-dir",
+  });
+  expect(resolveRemoteProjectAlias(null, null, targets)).toEqual({
+    projectId: null,
+    projectName: null,
+  });
 });
