@@ -169,6 +169,10 @@ class BoardServiceImpl implements BoardService {
     return this.state.machines.list();
   }
 
+  getLocalCoreId(): string | null {
+    return this.state.machines.getLocalCoreId();
+  }
+
   async pollMachinesOnce(): Promise<void> {
     await this.enqueueWork(async () => {
       if (!(await syncMachinesFromHerdrOnBoard(this.state, true))) return;

@@ -8,6 +8,7 @@ import {
   workGroupRosterDocName,
 } from "@orca-board/contract";
 import { loadOrchestrationConfig } from "@orca-board/host-runtime";
+import { updateOwnerQuoteCache } from "@orca-board/leak-scan";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
@@ -40,6 +41,7 @@ afterEach(async () => {
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   extraCleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });
+  updateOwnerQuoteCache({ cacheDir: join(dir, ".cache", "orca-board", "owner-quote"), roots: [] });
   return dir;
 }
 

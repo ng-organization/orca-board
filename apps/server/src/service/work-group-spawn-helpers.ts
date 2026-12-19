@@ -1,6 +1,7 @@
 import {
   LOCAL_MACHINE_CODE,
   SlotScopeSchema,
+  type AccountBindingEntry,
   type AgentId,
   type AiProgramEntry,
   type Identity,
@@ -18,6 +19,8 @@ import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import type { GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
+import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import { acquireSlotInDoc, releaseGroupHoldersInDoc, type SlotDeps } from "./work-group-slots.ts";
 import type { SpawnPreCheckOutcome, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import type { StagedRoleAssets } from "./work-group-staging.ts";
@@ -37,6 +40,10 @@ export interface SpawnWorkGroupDeps {
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly workflow: readonly WorkflowNode[];
+  readonly accountBindings: readonly AccountBindingEntry[];
+  readonly localCoreId: string | null;
+  readonly geminiPreflight: GeminiAppPreflightChecker;
+  readonly quoteSync?: WorkGroupQuoteSync;
   readonly getApiBaseUrl: () => string;
   readonly getRemoteApiBaseUrl?: () => string | null;
   readonly allowInsecureRemoteSpawnUrl?: boolean;

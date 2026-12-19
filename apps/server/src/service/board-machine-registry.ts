@@ -95,6 +95,10 @@ export class MachineRegistry {
     }
   }
 
+  getLocalCoreId(): string | null {
+    return this.localCore?.id ?? null;
+  }
+
   private upsertMachine(
     machine: HerdrMachineView,
     nowIso: string,

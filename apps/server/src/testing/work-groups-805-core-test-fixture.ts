@@ -139,7 +139,13 @@ export class FakeWorkGroupCore {
   async snapshot(source: "initial" | "reconnect"): Promise<void> {
     if (this.handlers === null) return;
     this.seq += 1;
-    await this.handlers.onSnapshot({ source, seq: this.seq, terminals: this.visible(true), machines: this.machines() });
+    await this.handlers.onSnapshot({
+      source,
+      seq: this.seq,
+      terminals: this.visible(true),
+      machines: this.machines(),
+      localCore: { id: "hub-core-id", name: "hub-core" },
+    });
   }
 
   private async emit(type: string, address: string, data: unknown): Promise<void> {

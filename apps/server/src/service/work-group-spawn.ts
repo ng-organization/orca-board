@@ -1,42 +1,29 @@
 import { randomBytes } from "node:crypto";
 import {
-  LOCAL_MACHINE_CODE,
-  WorkGroupRosterDocSchema,
-  workGroupRosterDocName,
-  type AgentId,
-  type RoleIdentity,
-  type SpawnWorkGroupInput,
-  type SpawnWorkGroupOutput,
-  type WorkGroupRosterDoc,
+  LOCAL_MACHINE_CODE, WorkGroupRosterDocSchema, workGroupRosterDocName,
+  type AgentId, type RoleIdentity, type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
+import type { HerdrListResult } from "../adapters/herdr-types.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
-import { checkSpawnWorkGroupAccess, type WorkGroupResult } from "./work-group-access.ts";
+import { checkSpawnWorkGroupAccess, type WorkGroupResult, type WorkGroupServiceError } from "./work-group-access.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { resolveSpawnWorkflowNode } from "./work-group-node-checks.ts";
 import { mergeLiveGroupMembers, registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
 import { rebindSlotHolderInDoc, type SlotDeps } from "./work-group-slots.ts";
 import {
-  runSpawnPreChecks,
-  validateSpawnRoleAndTarget,
-  type SpawnPreCheckOutcome,
-  type ValidatedRoleAndTarget,
+  runSpawnPreChecks, validateSpawnRoleAndTarget, type SpawnPreCheckOutcome, type ValidatedRoleAndTarget,
 } from "./work-group-spawn-checks.ts";
 import {
-  buildSlotReservations,
-  buildSpawnTerminalEnv,
-  buildSpawnTerminalLabels,
-  provisionOptionalWorktree,
-  reserveSlotsForPendingSpawn,
-  resolveSpawnDisplayName,
-  type SpawnWorkGroupDeps,
+  buildSpawnTerminalEnv, buildSpawnTerminalLabels, provisionOptionalWorktree,
+  reserveSlotsForPendingSpawn, resolveSpawnDisplayName, type SpawnWorkGroupDeps,
 } from "./work-group-spawn-helpers.ts";
 import {
-  buildAndValidateSpawnIdentity,
-  emptyRollbackState,
-  resolveSpawnBackendUrl,
-  rollbackFailedSpawn,
-  type SpawnRollbackState,
+  buildAndValidateSpawnIdentity, emptyRollbackState, resolveSpawnBackendUrl, rollbackFailedSpawn, type SpawnRollbackState,
 } from "./work-group-spawn-rollback.ts";
+import {
+  GEMINI_APP_RUNNER_FILENAME, applyAccountBindingToCommand, buildEffectiveSlotReservations,
+  buildGeminiAppRunnerScript, selectAndValidateGeminiTarget, validateRoleAccountBinding,
+} from "./work-group-spawn-wiring.ts";
 import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
 import { buildMachineLookupFromViews, resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
@@ -148,7 +135,6 @@ interface LaunchParams {
   readonly identity: RoleIdentity;
   readonly preChecks: SpawnPreCheckOutcome;
   readonly backendUrl: string;
-  readonly worktreeCreated: boolean;
   readonly machineCtx: MachineLookupContext;
 }
 
@@ -161,6 +147,17 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
     isLocal: target.isLocal,
     role,
     program,
+    wrapCliCommand: (command) =>
+      applyAccountBindingToCommand({
+        command,
+        role,
+        targetMachineCoreId: target.hcMachineId,
+        targetMachineName: target.hcMachineName,
+        accountBindings: params.deps.accountBindings,
+      }),
+    ...(program.mode === "gemini_app"
+      ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } }
+      : {}),
     token: preparedToken,
     backendUrl: params.backendUrl,
     cwd: params.input.worktree?.worktreePath ?? "/tmp",
@@ -182,19 +179,26 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
 
 async function launchAndCommitRole(params: LaunchParams): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
   const slotDeps: SlotDeps = { herdrClient: params.deps.herdrClient, herdrDispatch: params.deps.herdrDispatch };
-  const slotSpecs = buildSlotReservations(params.roster, params.validated.role, params.input.slotScopes);
+  const slotSpecs = buildEffectiveSlotReservations({
+    roster: params.roster,
+    validated: params.validated,
+    extraScopes: params.input.slotScopes,
+  });
   const pendingHolder = `${LOCAL_MACHINE_CODE}:t_pending_${randomBytes(6).toString("hex")}`;
-  const rollbackState = emptyRollbackState(params.worktreeCreated);
+  const rollbackState = emptyRollbackState(false);
   const wtOpt = params.input.worktree !== undefined ? { worktree: params.input.worktree } : {};
   params.deps.activePendingSlotHolders.add(pendingHolder);
   try {
     if (slotSpecs.length > 0) {
       const reserved = await reserveSlotsForPendingSpawn(slotDeps, slotSpecs, pendingHolder, params.machineCtx);
-      if (!reserved.ok) {
-        await rollbackFailedSpawn({ deps: params.deps, validated: params.validated, ...wtOpt, state: rollbackState, slotSpecs: [], pendingHolder, machineCtx: params.machineCtx });
-        return reserved;
-      }
+      if (!reserved.ok) return reserved;
     }
+    const wtRes = await provisionOptionalWorktree(params.deps, params.validated.target.hcMachineName, params.input.worktree);
+    if (!wtRes.ok) {
+      await rollbackFailedSpawn({ deps: params.deps, validated: params.validated, ...wtOpt, state: rollbackState, slotSpecs, pendingHolder, machineCtx: params.machineCtx });
+      return wtRes;
+    }
+    rollbackState.worktreeCreated = wtRes.created;
     const preparedToken = params.deps.authService?.generateSecretToken() ?? "";
     const { staged, terminal } = await stageAndRunRole(params, rollbackState, preparedToken);
     const output = await commitSpawnedRole({
@@ -208,6 +212,34 @@ async function launchAndCommitRole(params: LaunchParams): Promise<WorkGroupResul
   } finally {
     params.deps.activePendingSlotHolders.delete(pendingHolder);
   }
+}
+
+async function resolveModeAndAccountTarget(
+  deps: SpawnWorkGroupDeps,
+  input: SpawnWorkGroupInput,
+  initial: ValidatedRoleAndTarget,
+  listed: HerdrListResult,
+): Promise<{ readonly ok: true; readonly value: ValidatedRoleAndTarget } | WorkGroupServiceError> {
+  if (initial.program.mode === "gemini_app") {
+    return selectAndValidateGeminiTarget({
+      input,
+      validated: initial,
+      machines: listed.machines,
+      accountBindings: deps.accountBindings,
+      localCoreId: deps.localCoreId,
+      geminiPreflight: deps.geminiPreflight,
+      boardService: deps.boardService,
+      store: deps.store,
+      nowIso: deps.nowIso,
+    });
+  }
+  const bindingRes = validateRoleAccountBinding({
+    role: initial.role,
+    program: initial.program,
+    target: initial.target,
+    accountBindings: deps.accountBindings,
+  });
+  return bindingRes.ok ? { ok: true, value: initial } : bindingRes;
 }
 
 export async function spawnWorkGroupRole(
@@ -235,32 +267,45 @@ export async function spawnWorkGroupRole(
   const machineCtx = buildMachineLookupFromViews({
     boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso: deps.nowIso,
   });
-  const validatedRes = validateSpawnRoleAndTarget({
+  const initialRes = validateSpawnRoleAndTarget({
     input, roles, aiPrograms, machines: listed.machines,
-    boardService: deps.boardService, store: deps.store, nowIso: deps.nowIso,
+    boardService: deps.boardService, store: deps.store, nowIso: deps.nowIso, localCoreId: deps.localCoreId,
   });
-  if (!validatedRes.ok) return validatedRes;
+  if (!initialRes.ok) return initialRes;
 
-  const identityRes = buildAndValidateSpawnIdentity({ input, roster: rosterDoc.value, validated: validatedRes.value });
+  const targetRes = await resolveModeAndAccountTarget(deps, input, initialRes.value, listed);
+  if (!targetRes.ok) return targetRes;
+  const validated = targetRes.value;
+
+  const identityRes = buildAndValidateSpawnIdentity({ input, roster: rosterDoc.value, validated });
   if (!identityRes.ok) return identityRes;
 
-  const backendUrlRes = resolveSpawnBackendUrl(deps, validatedRes.value.target.isLocal);
+  const backendUrlRes = resolveSpawnBackendUrl(deps, validated.target.isLocal);
   if (!backendUrlRes.ok) return backendUrlRes;
+
+  if (!validated.target.isLocal && deps.quoteSync !== undefined) {
+    const quoteRes = await deps.quoteSync.ensureMachineQuoteSnapshot(validated.target.hcMachineName);
+    if (!quoteRes.ok) {
+      return {
+        ok: false,
+        code: "INVALID_INPUT",
+        field: "machine",
+        message: `Refusing remote spawn on "${validated.target.hcMachineName}" because owner quote snapshot sync failed: ${quoteRes.reason}`,
+      };
+    }
+  }
 
   const mergedRoster = mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx);
   const preChecksRes = await runSpawnPreChecks({
-    herdrClient: deps.herdrClient, validated: validatedRes.value, mergedRoster,
+    herdrClient: deps.herdrClient, validated, mergedRoster,
     terminals: listed.terminals, roles, aiPrograms, machineCtx, logger: deps.logger,
     ...(nodeRes.node !== undefined ? { workflowNode: nodeRes.node } : {}),
     ...(input.pretests !== undefined ? { pretests: input.pretests } : {}),
   });
   if (!preChecksRes.ok) return preChecksRes;
 
-  const wtRes = await provisionOptionalWorktree(deps, validatedRes.value.target.hcMachineName, input.worktree);
-  if (!wtRes.ok) return wtRes;
-
   return launchAndCommitRole({
-    deps, input, roster: rosterDoc.value, validated: validatedRes.value, identity: identityRes.identity,
-    preChecks: preChecksRes.value, backendUrl: backendUrlRes.url, worktreeCreated: wtRes.created, machineCtx,
+    deps, input, roster: rosterDoc.value, validated, identity: identityRes.identity,
+    preChecks: preChecksRes.value, backendUrl: backendUrlRes.url, machineCtx,
   });
 }

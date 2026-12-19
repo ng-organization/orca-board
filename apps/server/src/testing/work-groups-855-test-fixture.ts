@@ -48,7 +48,25 @@ export interface SpawnConfig {
 }
 
 export function bootSpawn(h: SpawnHarness, config: SpawnConfig = {}): Promise<Booted> {
-  const toml = ['[ai_programs.agy]', 'model_check_command = ["agy", "models", "--plain"]', config.agy ?? "", config.roles ?? ""].join("\n");
+  const defaultBindings = [
+    "[[account_bindings]]",
+    `machine_id = "${REMOTE_ID}"`,
+    'account_alias = "agy-helium"',
+    'adapter = "agy_swap"',
+    'account_ref = "1"',
+    "[[account_bindings]]",
+    'machine_id = "hub-core-id"',
+    'account_alias = "agy-helium"',
+    'adapter = "agy_swap"',
+    'account_ref = "1"',
+  ].join("\n");
+  const toml = [
+    "[ai_programs.agy]",
+    'model_check_command = ["agy", "models", "--plain"]',
+    config.agy ?? "",
+    config.roles ?? "",
+    defaultBindings,
+  ].join("\n");
   return boot(h, `${toml}\n`, h.spawn);
 }
 
