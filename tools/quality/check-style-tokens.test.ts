@@ -73,6 +73,7 @@ describe("style-tokens 字号 CSS 规则", () => {
     expect(checkCssDeclaration("a.css", 1, "font", "italic 600 var(--text-caption)/1.4 var(--font-mono)")).toEqual([]);
 
     const badFontSize = checkCssDeclaration("a.css", 2, "font-size", "var(--text-caption, 12px)");
+    expect(badFontSize.map((v) => v.value)).toEqual(["var(--text-caption, 12px)"]);
     expect(badFontSize[0]?.message).toContain("--text-*");
     expect(badFontSize[0]?.message).not.toContain("--font-size-");
 
@@ -81,11 +82,11 @@ describe("style-tokens 字号 CSS 规则", () => {
     expect(staleFontSize[0]?.message).toContain("--text-*");
 
     const badShorthand = checkCssDeclaration("a.css", 3, "font", "bold 14px sans-serif");
-    expect(badShorthand[0]?.value).toBe("14px");
+    expect(badShorthand.map((v) => v.value)).toEqual(["14px"]);
     expect(badShorthand[0]?.message).toContain("--text-*");
     expect(checkCssDeclaration("a.css", 4, "font", "caption")).toHaveLength(1);
-    expect(checkCssDeclaration("a.css", 5, "font", "var(--font-weight-bold) 12px sans-serif")[0]?.value).toBe("12px");
-    expect(checkCssDeclaration("a.css", 6, "font", "var(--font-style) 600 13px serif")[0]?.value).toBe("13px");
+    expect(checkCssDeclaration("a.css", 5, "font", "var(--font-weight-bold) 12px sans-serif").map((v) => v.value)).toEqual(["12px"]);
+    expect(checkCssDeclaration("a.css", 6, "font", "var(--font-style) 600 13px serif").map((v) => v.value)).toEqual(["13px"]);
     expect(checkCssDeclaration("a.css", 7, "font", "var(--font-weight-bold) var(--text-caption) sans-serif")).toEqual([]);
     expect(checkCssDeclaration("a.css", 8, "font", "var(--text-caption) var(--font-mono, monospace)")).toEqual([]);
 
@@ -94,7 +95,7 @@ describe("style-tokens 字号 CSS 规则", () => {
     expect(staleShorthandVar[0]?.message).toContain("--text-*");
 
     const badSizeVarWithFamilyVar = checkCssDeclaration("a.css", 10, "font", "var(--text-caption, 12px) var(--font-mono, monospace)");
-    expect(badSizeVarWithFamilyVar[0]?.value).toBe("var(--text-caption, 12px)");
+    expect(badSizeVarWithFamilyVar.map((v) => v.value)).toEqual(["var(--text-caption, 12px)"]);
   });
 });
 
@@ -108,6 +109,7 @@ describe("style-tokens 间距 CSS 规则", () => {
       "  column-gap: unset;",
       "  margin-left: calc(-1 * var(--spacing));",
       "  padding-top: calc((var(--spacing) + var(--space-safe-top)) / 2);",
+      "  gap: calc(0.5 * var(--spacing));",
       "  padding-bottom: var(--space-safe-bottom);",
       "}",
     ].join("\n");
