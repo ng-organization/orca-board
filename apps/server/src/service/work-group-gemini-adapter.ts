@@ -208,8 +208,36 @@ export function geminiAppSlotScope(machineId: string, accountAlias?: string): st
   return `resource:${machineId}:${GEMINI_APP_NAME}`;
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function toError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+async function rollbackProjectSlot(
+  slots: GeminiAppSlotPort,
+  projectScope: string,
+  holder: string,
+  acquireErr: unknown,
+): Promise<never> {
+  try {
+    await slots.release({ scope: projectScope, holder });
+  } catch (rollbackErr: unknown) {
+    throw new AggregateError(
+      [acquireErr, rollbackErr],
+      `Failed to acquire resource slot and roll back "${projectScope}" for "${holder}": ${errorMessage(acquireErr)}; rollback: ${errorMessage(rollbackErr)}`,
+      { cause: rollbackErr },
+    );
+  }
+  throw toError(acquireErr);
+}
+
 /**
- * Acquires both the project-level slot and the single-capacity Gemini App resource slot.
+ * Acquires the project-level slot first and only acquires the single-capacity
+ * Gemini App resource slot once the project slot is held. Rolls back the
+ * project slot if acquiring the resource slot throws.
  */
 export async function acquireGeminiAppSlots(
   slots: GeminiAppSlotPort,
@@ -222,26 +250,52 @@ export async function acquireGeminiAppSlots(
     holder: input.holder,
     ...(input.projectLimit !== undefined ? { limit: input.projectLimit } : {}),
   });
-  const resourceRes = await slots.acquire({
-    scope: resourceScope,
-    holder: input.holder,
-    limit: DEFAULT_RESOURCE_LIMIT,
-  });
-  const acquired = projectRes.status === "acquired" && resourceRes.status === "acquired";
-  return { status: acquired ? "acquired" : "queued" };
+  if (projectRes.status !== "acquired") {
+    return { status: "queued" };
+  }
+  try {
+    const resourceRes = await slots.acquire({
+      scope: resourceScope,
+      holder: input.holder,
+      limit: DEFAULT_RESOURCE_LIMIT,
+    });
+    return { status: resourceRes.status === "acquired" ? "acquired" : "queued" };
+  } catch (err: unknown) {
+    return rollbackProjectSlot(slots, projectScope, input.holder, err);
+  }
 }
 
 /**
- * Releases both the Gemini App resource slot and the project-level slot.
+ * Attempts to release both the Gemini App resource slot and the project-level
+ * slot, surfacing any release error(s) after both attempts complete.
  */
 export async function releaseGeminiAppSlots(
   slots: GeminiAppSlotPort,
   input: GeminiAppSlotReleaseInput,
 ): Promise<void> {
-  const projectScope = `project:${input.projectId}`;
-  const resourceScope = geminiAppSlotScope(input.machineId, input.accountAlias);
-  await slots.release({ scope: resourceScope, holder: input.holder });
-  await slots.release({ scope: projectScope, holder: input.holder });
+  const scopes = [
+    geminiAppSlotScope(input.machineId, input.accountAlias),
+    `project:${input.projectId}`,
+  ];
+  const errors: unknown[] = [];
+  for (const scope of scopes) {
+    try {
+      await slots.release({ scope, holder: input.holder });
+    } catch (err: unknown) {
+      errors.push(err);
+    }
+  }
+  const firstError = errors[0];
+  if (errors.length === 1 && firstError !== undefined) {
+    throw toError(firstError);
+  }
+  if (errors.length > 1) {
+    const detail = errors.map(errorMessage).join("; ");
+    throw new AggregateError(
+      errors,
+      `Failed to release Gemini App slots for "${input.holder}": ${detail}`,
+    );
+  }
 }
 
 function summarizeDeviceFailure(result: GeminiAppPreflightResult): string {

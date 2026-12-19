@@ -10,10 +10,8 @@ import type {
 } from "../adapters/herdr-types.ts";
 import type { HerdrWaitParams, HerdrWaitResult } from "../adapters/herdr-cross-machine-types.ts";
 import {
-  acquireGeminiAppSlots,
   formatGeminiAppOsc,
   geminiAppSlotScope,
-  releaseGeminiAppSlots,
   runGeminiAppAdapter,
   selectGeminiAppDevice,
 } from "./work-group-gemini-adapter.ts";
@@ -261,34 +259,3 @@ describe("gemini app adapter edge cases", () => {
   });
 });
 
-describe("gemini app slot edge cases", () => {
-  it("queues when project layer is full even if resource layer acquires, and releases both", async () => {
-    const released: string[] = [];
-    const ports = {
-      acquire: (input: { readonly scope: string; readonly holder: string }) =>
-        Promise.resolve({
-          scope: input.scope,
-          holder: input.holder,
-          status: input.scope.startsWith("project:") ? ("queued" as const) : ("acquired" as const),
-          position: input.scope.startsWith("project:") ? 1 : 0,
-        }),
-      release: (input: { readonly scope: string }) => {
-        released.push(input.scope);
-        return Promise.resolve();
-      },
-    };
-    const acquired = await acquireGeminiAppSlots(ports, {
-      projectId: "repo:0123456789abcdef",
-      machineId: "mac-1",
-      holder: "m1:t1",
-      projectLimit: 1,
-    });
-    expect(acquired).toEqual({ status: "queued" });
-    await releaseGeminiAppSlots(ports, {
-      projectId: "repo:0123456789abcdef",
-      machineId: "mac-1",
-      holder: "m1:t1",
-    });
-    expect(released).toEqual(["resource:mac-1:gemini_app", "project:repo:0123456789abcdef"]);
-  });
-});

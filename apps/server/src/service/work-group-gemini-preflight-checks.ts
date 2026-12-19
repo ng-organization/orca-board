@@ -1,15 +1,18 @@
 import { LOCAL_MACHINE_CODE, parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import { execFailureDetail, runDeviceExec } from "./work-group-device-check-shims.ts";
+import {
+  AGENT_DESKTOP_BIN,
+  errorDetail,
+  probePath,
+  type GeminiAppCheckId,
+  type GeminiAppCheckItem,
+  type GeminiAppDependency,
+  type GeminiAppPreflightDeps,
+  type HomeDirResult,
+} from "./work-group-gemini-preflight-deps.ts";
 
 const PREFLIGHT_WAIT_TIMEOUT_SECONDS = 15;
-const SKILL_NAME = "gemini-task-worker";
-const AGENT_DESKTOP_BIN = "agent-desktop";
-const SKILL_REL_PATH = `.agents/skills/${SKILL_NAME}`;
-const LOCAL_BIN_REL_PATH = `.local/bin/${AGENT_DESKTOP_BIN}`;
-
 const LOCKED_PLIST_PATTERN = /<key>CGSSessionScreenIsLocked<\/key>\s*<true\s*\/>/iu;
 const LOCKED_TEXT_PATTERN = /"CGSSessionScreenIsLocked"\s*=\s*(?:Yes|true|1)\b/iu;
 
@@ -23,29 +26,6 @@ const AgentDesktopPayloadSchema = z.object({
     })
     .optional(),
 });
-
-export type GeminiAppCheckId = "macos" | "gemini_app" | "accessibility" | "screen_unlocked";
-type GeminiAppCheckStatus = "pass" | "fail" | "not_applicable";
-export type GeminiAppDependency = typeof SKILL_NAME | typeof AGENT_DESKTOP_BIN;
-
-export interface GeminiAppCheckItem {
-  readonly id: GeminiAppCheckId;
-  readonly status: GeminiAppCheckStatus;
-  readonly message: string;
-  readonly guidanceSteps?: readonly string[];
-}
-
-export interface GeminiAppConsentStore {
-  hasAnswered(machine: string): boolean;
-  recordAnswer(machine: string, consent: boolean): void;
-}
-
-export interface GeminiAppPreflightDeps {
-  readonly client: Pick<HerdrClientPort, "execOnMachine" | "waitTerminal" | "readTerminalScreen">;
-  readonly dispatch: Pick<HerdrDispatchPort, "runTerminal"> & Partial<HerdrDispatchPort>;
-  readonly isGeminiLoggedIn: (input: { readonly machine: string }) => Promise<boolean>;
-  readonly consentStore?: GeminiAppConsentStore;
-}
 
 const GEMINI_INSTALL_GUIDANCE: readonly string[] = [
   "Install Gemini App manually into /Applications/Gemini.app (or ~/Applications/Gemini.app) on the macOS device.",
@@ -76,28 +56,12 @@ const NON_MACOS_GUIDANCE: readonly string[] = [
   "Ensure the macOS device has Gemini App installed, signed in, unlocked, and Accessibility granted to Herdr Core.app.",
 ];
 
-function errorDetail(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 function failItem(
   id: GeminiAppCheckId,
   message: string,
   guidanceSteps: readonly string[],
 ): GeminiAppCheckItem {
   return { id, status: "fail", message, guidanceSteps };
-}
-
-export async function resolveHomeDir(
-  client: GeminiAppPreflightDeps["client"],
-  machine: string,
-): Promise<string> {
-  const res = await runDeviceExec(client, machine, ["printenv", "HOME"]);
-  if (res.ok && res.result.code === 0) {
-    const home = res.result.stdout.toString("utf8").trim();
-    if (home.length > 0) return home.replace(/\/+$/u, "");
-  }
-  return "~";
 }
 
 export function buildNotApplicable(id: GeminiAppCheckId, osName: string): GeminiAppCheckItem {
@@ -126,15 +90,27 @@ export async function checkMacOs(
 export async function checkGeminiApp(
   deps: GeminiAppPreflightDeps,
   machine: string,
-  home: string,
+  homeResult: HomeDirResult,
 ): Promise<GeminiAppCheckItem> {
-  const systemApp = await runDeviceExec(deps.client, machine, ["test", "-d", "/Applications/Gemini.app"]);
-  const appProbe =
-    systemApp.ok && systemApp.result.code === 0
-      ? systemApp
-      : await runDeviceExec(deps.client, machine, ["test", "-d", `${home}/Applications/Gemini.app`]);
-  if (!appProbe.ok || appProbe.result.code !== 0) {
-    return failItem("gemini_app", `Gemini.app is not installed on "${machine}".`, GEMINI_INSTALL_GUIDANCE);
+  const systemProbe = await probePath(deps.client, machine, "-d", "/Applications/Gemini.app");
+  if (systemProbe.status === "error") {
+    return failItem("gemini_app", `Failed to probe Gemini.app on "${machine}": ${systemProbe.reason}`, GEMINI_INSTALL_GUIDANCE);
+  }
+  if (systemProbe.status === "absent") {
+    if (!homeResult.ok) {
+      return failItem(
+        "gemini_app",
+        `Gemini.app was not found in /Applications and HOME could not be resolved on "${machine}": ${homeResult.reason}`,
+        GEMINI_INSTALL_GUIDANCE,
+      );
+    }
+    const homeProbe = await probePath(deps.client, machine, "-d", `${homeResult.path}/Applications/Gemini.app`);
+    if (homeProbe.status === "error") {
+      return failItem("gemini_app", `Failed to probe Gemini.app on "${machine}": ${homeProbe.reason}`, GEMINI_INSTALL_GUIDANCE);
+    }
+    if (homeProbe.status === "absent") {
+      return failItem("gemini_app", `Gemini.app is not installed on "${machine}".`, GEMINI_INSTALL_GUIDANCE);
+    }
   }
   let loggedIn: boolean;
   try {
@@ -166,22 +142,24 @@ async function cleanupProbeTerminal(
   dispatch: GeminiAppPreflightDeps["dispatch"],
   address: string,
 ): Promise<string | null> {
-  const errors: string[] = [];
+  const warnings: string[] = [];
   if (dispatch.killTerminal !== undefined) {
     try {
       await dispatch.killTerminal({ terminal: address });
     } catch (err: unknown) {
-      errors.push(`kill: ${errorDetail(err)}`);
+      warnings.push(`kill: ${errorDetail(err)}`);
     }
   }
-  if (dispatch.removeTerminal !== undefined) {
+  if (dispatch.removeTerminal === undefined) {
+    warnings.push(`remove: dispatch port has no removeTerminal for probe terminal "${address}"`);
+  } else {
     try {
       await dispatch.removeTerminal({ terminal: address });
     } catch (err: unknown) {
-      errors.push(`remove: ${errorDetail(err)}`);
+      warnings.push(`remove: ${errorDetail(err)}`);
     }
   }
-  return errors.length > 0 ? errors.join("; ") : null;
+  return warnings.length > 0 ? warnings.join("; ") : null;
 }
 
 function withCleanupWarning(item: GeminiAppCheckItem, warning: string | null): GeminiAppCheckItem {
@@ -198,6 +176,13 @@ async function runFreshAxProbe(
     return failItem("accessibility", `Herdr client on "${machine}" cannot wait/read a fresh terminal.`, AX_PERMISSION_GUIDANCE);
   }
   const waited = await deps.client.waitTerminal({ terminal: address, timeout: PREFLIGHT_WAIT_TIMEOUT_SECONDS });
+  if (!waited.ended) {
+    return failItem(
+      "accessibility",
+      `Fresh terminal Accessibility check timed out on "${machine}" (${waited.reason}).`,
+      AX_PERMISSION_GUIDANCE,
+    );
+  }
   const screen = await deps.client.readTerminalScreen({ terminal: address });
   if (waited.exit_code !== 0) {
     return failItem("accessibility", `Fresh terminal Accessibility check failed on "${machine}" (exit code ${String(waited.exit_code ?? "null")}).`, AX_PERMISSION_GUIDANCE);
@@ -254,44 +239,18 @@ export async function checkScreenUnlocked(
   return { id: "screen_unlocked", status: "pass", message: `Screen is unlocked on "${machine}".` };
 }
 
-export async function probeMissingDependencies(
-  client: GeminiAppPreflightDeps["client"],
-  machine: string,
-  home: string,
-): Promise<readonly GeminiAppDependency[]> {
-  const missing: GeminiAppDependency[] = [];
-  const skillRes = await runDeviceExec(client, machine, ["test", "-d", `${home}/${SKILL_REL_PATH}`]);
-  if (!skillRes.ok || skillRes.result.code !== 0) missing.push(SKILL_NAME);
-  const whichRes = await runDeviceExec(client, machine, ["which", AGENT_DESKTOP_BIN]);
-  if (!whichRes.ok || whichRes.result.code !== 0) {
-    const localRes = await runDeviceExec(client, machine, ["test", "-x", `${home}/${LOCAL_BIN_REL_PATH}`]);
-    if (!localRes.ok || localRes.result.code !== 0) missing.push(AGENT_DESKTOP_BIN);
-  }
-  return missing;
-}
-
-export async function installDependencyToHome(
-  client: GeminiAppPreflightDeps["client"],
-  machine: string,
-  home: string,
-  dep: GeminiAppDependency,
-): Promise<boolean> {
-  const argv =
-    dep === SKILL_NAME
-      ? ["mkdir", "-p", `${home}/${SKILL_REL_PATH}`]
-      : ["npm", "install", "-g", "--prefix", `${home}/.local`, AGENT_DESKTOP_BIN];
-  const res = await runDeviceExec(client, machine, argv);
-  return res.ok && res.result.code === 0;
-}
-
 export function summarizePreflightFailure(
   machine: string,
   checks: readonly GeminiAppCheckItem[],
   missingDependencies: readonly GeminiAppDependency[],
+  probeErrors: readonly string[],
 ): string {
   const parts = checks.filter((item) => item.status === "fail").map((item) => `${item.id}: ${item.message}`);
   if (missingDependencies.length > 0) {
     parts.push(`missingDependencies: ${missingDependencies.join(", ")}`);
+  }
+  if (probeErrors.length > 0) {
+    parts.push(`probeErrors: ${probeErrors.join("; ")}`);
   }
   return `Gemini App preflight failed on "${machine}": ${parts.join("; ")}`;
 }
