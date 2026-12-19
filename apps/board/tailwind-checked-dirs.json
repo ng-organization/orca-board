@@ -16,6 +16,7 @@
   "pairing/exchange",
   "questions",
   "shared/markdown",
+  "terminals/input",
   "terminals/screen",
   "terminals/tree"
 ]

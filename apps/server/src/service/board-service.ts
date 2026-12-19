@@ -17,13 +17,17 @@ import {
   type AgentLifecycleEvent, type AgentLifecycleListener, type AgentRuntimeTarget,
   type BoardService, type BoardServiceOptions, type MarkReadResult, type PinTerminalResult,
   type ReadTerminalScreenResult, type RenameAgentResult, type ResizeTerminalScreenResult,
-  type TerminalRuntimeTarget,
+  type SendTerminalScreenInputResult, type TerminalRuntimeTarget,
 } from "./board-terminal-screen.ts";
 import { executeRenameAgent } from "./board-agent-rename.ts";
 import { executePinTerminal } from "./board-terminal-pin.ts";
 import { buildDecoratedOwnerProjects } from "./plain-terminal-registry.ts";
 import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
-import { TerminalScreenStreamRegistry, executeResizeTerminalScreen } from "./terminal-screen-stream-registry.ts";
+import {
+  TerminalScreenStreamRegistry,
+  executeResizeTerminalScreen,
+  executeSendTerminalScreenInput,
+} from "./terminal-screen-stream-registry.ts";
 
 export type {
   AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, BoardService,
@@ -254,6 +258,21 @@ class BoardServiceImpl implements BoardService {
       deviceId: deviceId ?? null,
       registry: this.screenStreams, herdrClient: this.state.options.herdrClient,
     });
+  }
+
+  sendTerminalScreenInput(
+    terminalId: TerminalId, streamId: string, data: string, deviceId?: DeviceId | null,
+  ): Promise<SendTerminalScreenInputResult> {
+    return Promise.resolve(
+      executeSendTerminalScreenInput({
+        target: this.getTerminalRuntime(terminalId),
+        terminalId,
+        streamId,
+        data,
+        deviceId: deviceId ?? null,
+        registry: this.screenStreams,
+      }),
+    );
   }
 }
 

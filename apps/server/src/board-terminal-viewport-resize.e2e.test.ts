@@ -289,11 +289,12 @@ it("第 5 条：锁屏/页面隐藏后还原 148×40 且恢复可见自动重连
   });
 });
 
-it("第 6 条：正常接上模式下在画面内点击、打字、回车、Ctrl+C、方向键、输入法上屏、粘贴，零输入类 RPC 且零 DATA/AUTOMATIC_INPUT 帧", async () => {
+it("第 6 条（随 #765 同步）：正常接上模式下在画面内点击、打字、回车、Ctrl+C、方向键、输入法上屏、粘贴，仅走附着通道 DATA(kind=0) 帧，零输入类 RPC 且零 AUTOMATIC_INPUT(kind=6) 帧", async () => {
   await withResizeBoard(async ({ core, tap, openScreen }) => {
     const { page } = await openScreen(MOBILE_VP);
     const mark = tap.mark();
     expect(await openShellAndWaitMobile(core, page, "vt625-guard-ready")).toBe(true);
+    expect(forbiddenInputSince(tap, mark), "未打字时零输入帧与零输入 RPC").toEqual([]);
     await liveScreen(page).click();
     await page.keyboard.type("echo vt625-typed");
     await page.keyboard.press("Enter");
@@ -301,10 +302,11 @@ it("第 6 条：正常接上模式下在画面内点击、打字、回车、Ctrl
     await page.keyboard.press("ArrowUp");
     await page.keyboard.insertText("vt625-ime-text");
     await page.evaluate(PASTE_SCRIPT);
-    expect(await holdsFor(() => forbiddenInputSince(tap, mark).length === 0, 800)).toBe(true);
+    expect(await eventually(() => forbiddenInputSince(tap, mark).some((e) => e.startsWith("frame kind=0 ")), 2000)).toBe(true);
+    expect(await holdsFor(() => forbiddenInputSince(tap, mark).every((e) => e.startsWith("frame kind=0 ")), 400)).toBe(true);
     await leaveMobileTerminalViaDrawer(page);
     expect(await eventually(() => isDesktopSize(core, SHELL_SPEC.address), 2000)).toBe(true);
-    expect(forbiddenInputSince(tap, mark)).toEqual([]);
+    expect(forbiddenInputSince(tap, mark).filter((e) => !e.startsWith("frame kind=0 "))).toEqual([]);
   });
 });
 

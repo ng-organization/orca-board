@@ -36,8 +36,8 @@ import {
 // #649 U12 验收测试（验收项 3 普通终端页 + 验收项 4 共用验收：#613 安全区与 1280×800 桌面不回归）。
 
 const PLAIN_SUBTITLE_RE: Readonly<Record<U5Locale, RegExp>> = {
-  "zh-CN": new RegExp(`^${U12_PROJECT}\\s*·\\s*普通终端\\s*·\\s*只读$`, "u"),
-  en: new RegExp(`^${U12_PROJECT}\\s*·\\s*Plain terminal\\s*·\\s*Read-only$`, "iu"),
+  "zh-CN": new RegExp(`^${U12_PROJECT}\\s*·\\s*普通终端$`, "u"),
+  en: new RegExp(`^${U12_PROJECT}\\s*·\\s*Plain terminal$`, "iu"),
 };
 
 const PIN_LABEL: Readonly<Record<U5Locale, string>> = { "zh-CN": "置顶", en: "Pin" };

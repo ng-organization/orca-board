@@ -212,7 +212,7 @@ it("renders subpage headers with back buttons and hides overflow menu for termin
   });
   expect(screen.queryByTestId("conversation-menu-trigger")).toBeNull();
   expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
-  expect(screen.getByTestId("conversation-header-meta").textContent).toBe("终端画面·只读");
+  expect(screen.getByTestId("conversation-header-meta").textContent).toBe("终端画面");
   const termBack = screen.getByTestId("conversation-subpage-back");
   expect(termBack.getAttribute("aria-label")).toBe("返回对话");
   await user.click(termBack);

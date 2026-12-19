@@ -22,10 +22,13 @@ import {
 } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import type { WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
-import type { ResizeTerminalScreenResult } from "./terminal-screen-stream-registry.ts";
+import type {
+  ResizeTerminalScreenResult,
+  SendTerminalScreenInputResult,
+} from "./terminal-screen-stream-registry.ts";
 import type { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
 
-export type { ResizeTerminalScreenResult };
+export type { ResizeTerminalScreenResult, SendTerminalScreenInputResult };
 
 export interface BoardServiceOptions {
   readonly herdrClient: HerdrClientPort;
@@ -90,6 +93,12 @@ export interface BoardService {
     rows: number,
     deviceId?: DeviceId | null,
   ): Promise<ResizeTerminalScreenResult>;
+  sendTerminalScreenInput?(
+    terminalId: TerminalId,
+    streamId: string,
+    data: string,
+    deviceId?: DeviceId | null,
+  ): Promise<SendTerminalScreenInputResult>;
 }
 
 export interface AgentRuntimeTarget {

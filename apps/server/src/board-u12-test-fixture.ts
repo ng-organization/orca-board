@@ -280,5 +280,5 @@ export async function readViewportBounds(page: Page): Promise<z.infer<typeof Vie
 }
 
 export async function hasVisibleComposerInput(page: Page): Promise<boolean> {
-  return (await page.locator('[data-testid="composer-textarea"], textarea').filter({ visible: true }).count()) > 0;
+  return (await page.locator('[data-testid="composer-textarea"], textarea:not([data-testid="terminal-input-proxy"])').filter({ visible: true }).count()) > 0;
 }

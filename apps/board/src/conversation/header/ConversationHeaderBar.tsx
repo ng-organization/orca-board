@@ -227,7 +227,7 @@ function resolveHeaderChrome(
     return {
       surfaceClass: "bg-terminal-bg",
       leftControl: <HeaderBackButton label={t(locale, "conversation.back_to_chat")} onClick={props.onToggleTerminalMode} />,
-      subtitle: <SubpageSubtitleRow locale={locale} primary={t(locale, "conversation.menu_terminal_screen")} readonlyBadge />,
+      subtitle: <SubpageSubtitleRow locale={locale} primary={t(locale, "conversation.menu_terminal_screen")} />,
       showMenu: false,
     };
   }

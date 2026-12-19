@@ -37,11 +37,11 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.viewing_previous_banner": "History · Read-only",
   "conversation.back_to_current_session": "Back to current conversation",
   "conversation.fallback_unreadable":
-    "Conversation format could not be parsed; showing read-only terminal screen.",
+    "Conversation format could not be parsed; showing terminal screen.",
   "conversation.fallback_unsupported":
-    "Conversation parsing is not supported for this AI; showing read-only terminal screen.",
+    "Conversation parsing is not supported for this AI; showing terminal screen.",
   "conversation.fallback_unavailable":
-    "Conversation file is unavailable; showing read-only terminal screen.",
+    "Conversation file is unavailable; showing terminal screen.",
   "conversation.role_owner": "You",
   "conversation.role_assistant": "AI",
   "conversation.raw_text": "{text}",
@@ -175,6 +175,22 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.terminal_loading": "Loading terminal screen…",
   "conversation.terminal_reconnecting": "Disconnected, reconnecting…",
   "conversation.terminal_exited": "This terminal has exited",
+  "conversation.terminal_input_aria": "Terminal input",
+  "conversation.terminal_key_bar_aria": "Terminal shortcut keys",
+  "conversation.terminal_key_esc": "Esc",
+  "conversation.terminal_key_esc_aria": "Send Esc",
+  "conversation.terminal_key_tab": "Tab",
+  "conversation.terminal_key_tab_aria": "Send Tab",
+  "conversation.terminal_key_ctrl": "Ctrl",
+  "conversation.terminal_key_ctrl_aria": "Toggle Ctrl modifier",
+  "conversation.terminal_key_up_aria": "Up arrow",
+  "conversation.terminal_key_down_aria": "Down arrow",
+  "conversation.terminal_key_left_aria": "Left arrow",
+  "conversation.terminal_key_right_aria": "Right arrow",
+  "conversation.terminal_key_enter": "Enter",
+  "conversation.terminal_key_enter_aria": "Send Enter",
+  "conversation.terminal_key_digit": "{digit}",
+  "conversation.terminal_key_digit_aria": "Type {digit}",
   "conversation.error_terminal_not_ready":
     "Terminal is still starting up; retry sending shortly.",
   "conversation.error_status_not_sendable":

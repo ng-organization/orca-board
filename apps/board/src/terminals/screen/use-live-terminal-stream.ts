@@ -1,5 +1,5 @@
 import type { TerminalId } from "@orca-board/contract";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { measureTerminalContainerGrid } from "../viewport/terminal-viewport-size.ts";
 import {
   startTerminalScreenStream,
@@ -18,9 +18,17 @@ export interface LiveTerminalState {
   readonly dimensions: ScreenDimensions | null;
   readonly reconnecting: boolean;
   readonly ended: boolean;
+  readonly sendInput: (data: string) => void;
 }
 
-const INITIAL_LIVE_STATE: LiveTerminalState = {
+interface LiveTerminalViewStatus {
+  readonly initialized: boolean;
+  readonly dimensions: ScreenDimensions | null;
+  readonly reconnecting: boolean;
+  readonly ended: boolean;
+}
+
+const INITIAL_LIVE_STATUS: LiveTerminalViewStatus = {
   initialized: false,
   dimensions: null,
   reconnecting: false,
@@ -47,10 +55,7 @@ function readContainerOuterBox(bodyEl: HTMLDivElement): ContainerOuterBox {
   const offsetWidth = Math.round(bodyEl.offsetWidth);
   const offsetHeight = Math.round(bodyEl.offsetHeight);
   if (offsetWidth === 0 && offsetHeight === 0) {
-    return {
-      width: Math.round(bodyEl.clientWidth),
-      height: Math.round(bodyEl.clientHeight),
-    };
+    return { width: Math.round(bodyEl.clientWidth), height: Math.round(bodyEl.clientHeight) };
   }
   return { width: offsetWidth, height: offsetHeight };
 }
@@ -64,9 +69,7 @@ function sameGridDimensions(a: ScreenDimensions | null, b: ScreenDimensions): bo
 }
 
 function measureAndRecordSessionGrid(
-  ctrl: StreamSessionController,
-  bodyEl: HTMLDivElement,
-  containerEl: HTMLDivElement,
+  ctrl: StreamSessionController, bodyEl: HTMLDivElement, containerEl: HTMLDivElement,
 ): ScreenDimensions | null {
   ctrl.lastBox = readContainerOuterBox(bodyEl);
   const dims = measureTerminalContainerGrid(bodyEl, containerEl);
@@ -99,48 +102,38 @@ function openSessionStream(params: {
   readonly renderer: XtermDomRenderer;
   readonly terminalId: TerminalId;
   readonly adapter: TerminalScreenStreamAdapter;
-  readonly setState: React.Dispatch<React.SetStateAction<LiveTerminalState>>;
-  readonly callbacksRef: React.RefObject<{
-    readonly onUnauthorized: () => void;
-    readonly onVersionMismatch: () => void;
-  }>;
+  readonly setStatus: React.Dispatch<React.SetStateAction<LiveTerminalViewStatus>>;
+  readonly callbacksRef: React.RefObject<{ readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void }>;
 }): void {
-  const { ctrl, doc, bodyEl, containerEl, renderer, terminalId, adapter, setState, callbacksRef } = params;
-  if (ctrl.disposed || ctrl.ended || ctrl.activeHandle !== null || doc.visibilityState === "hidden") {
-    return;
-  }
+  const { ctrl, doc, bodyEl, containerEl, renderer, terminalId, adapter, setStatus, callbacksRef } = params;
+  if (ctrl.disposed || ctrl.ended || ctrl.activeHandle !== null || doc.visibilityState === "hidden") return;
   ctrl.lastBox = null;
   ctrl.lastMeasuredGrid = null;
   ctrl.activeHandle = startTerminalScreenStream({
-    terminalId,
-    adapter,
+    terminalId, adapter,
     getDimensions: () => measureAndRecordSessionGrid(ctrl, bodyEl, containerEl),
     onInit: (cols, rows) => {
       renderer.resetAndResize(cols, rows);
-      setState({ initialized: true, dimensions: { cols, rows }, reconnecting: false, ended: false });
+      setStatus({ initialized: true, dimensions: { cols, rows }, reconnecting: false, ended: false });
     },
     onOutput: (base64Data) => { renderer.writeBase64(base64Data); },
     onResize: (cols, rows) => {
       renderer.resize(cols, rows);
-      setState((prev) => ({ ...prev, dimensions: { cols, rows } }));
+      setStatus((prev) => ({ ...prev, dimensions: { cols, rows } }));
     },
     onEnded: () => {
       clearSessionResizeTimer(ctrl);
       ctrl.ended = true;
       ctrl.activeHandle = null;
-      setState((prev) => ({ ...prev, reconnecting: false, ended: true }));
+      setStatus((prev) => ({ ...prev, reconnecting: false, ended: true }));
     },
-    onReconnecting: () => { setState((prev) => ({ ...prev, reconnecting: true })); },
+    onReconnecting: () => { setStatus((prev) => ({ ...prev, reconnecting: true })); },
     onUnauthorized: () => { callbacksRef.current.onUnauthorized(); },
     onVersionMismatch: () => { callbacksRef.current.onVersionMismatch(); },
   });
 }
 
-function scheduleSessionResize(
-  ctrl: StreamSessionController,
-  bodyEl: HTMLDivElement,
-  containerEl: HTMLDivElement,
-): void {
+function scheduleSessionResize(ctrl: StreamSessionController, bodyEl: HTMLDivElement, containerEl: HTMLDivElement): void {
   if (ctrl.disposed || ctrl.ended || ctrl.activeHandle === null) return;
   const nextBox = readContainerOuterBox(bodyEl);
   if (sameOuterBox(ctrl.lastBox, nextBox)) return;
@@ -157,6 +150,32 @@ function scheduleSessionResize(
   }, RESIZE_DEBOUNCE_MS);
 }
 
+function bindLiveStreamListeners(params: {
+  readonly doc: Document;
+  readonly bodyEl: HTMLDivElement;
+  readonly open: () => void;
+  readonly stop: () => void;
+  readonly onResizeTrigger: () => void;
+}): () => void {
+  const { doc, bodyEl, open, stop, onResizeTrigger } = params;
+  const win = doc.defaultView;
+  const onVisibilityChange = (): void => { if (doc.visibilityState === "hidden") stop(); else open(); };
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(onResizeTrigger) : null;
+  open();
+  observer?.observe(bodyEl);
+  doc.addEventListener("visibilitychange", onVisibilityChange);
+  win?.addEventListener("pagehide", stop);
+  win?.addEventListener("pageshow", open);
+  win?.addEventListener("resize", onResizeTrigger);
+  return (): void => {
+    observer?.disconnect();
+    doc.removeEventListener("visibilitychange", onVisibilityChange);
+    win?.removeEventListener("pagehide", stop);
+    win?.removeEventListener("pageshow", open);
+    win?.removeEventListener("resize", onResizeTrigger);
+  };
+}
+
 export function useLiveTerminalStream(params: {
   readonly bodyRef: React.RefObject<HTMLDivElement | null>;
   readonly containerRef: React.RefObject<HTMLDivElement | null>;
@@ -165,55 +184,47 @@ export function useLiveTerminalStream(params: {
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }): LiveTerminalState {
-  const [state, setState] = useState<LiveTerminalState>(INITIAL_LIVE_STATE);
+  const [status, setStatus] = useState<LiveTerminalViewStatus>(INITIAL_LIVE_STATUS);
   const { bodyRef, containerRef, terminalId, adapter, onUnauthorized, onVersionMismatch } = params;
   const callbacksRef = useRef({ onUnauthorized, onVersionMismatch });
+  const ctrlRef = useRef<StreamSessionController | null>(null);
 
   useEffect(() => {
     callbacksRef.current = { onUnauthorized, onVersionMismatch };
   }, [onUnauthorized, onVersionMismatch]);
 
+  const sendInput = useCallback((data: string): void => {
+    const ctrl = ctrlRef.current;
+    if (ctrl !== null && !ctrl.disposed && !ctrl.ended && ctrl.activeHandle !== null) {
+      ctrl.activeHandle.sendInput(data);
+    }
+  }, []);
+
   useEffect(() => {
     const bodyEl = bodyRef.current;
     const containerEl = containerRef.current;
     if (bodyEl === null || containerEl === null) return undefined;
-    setState(INITIAL_LIVE_STATE);
+    setStatus(INITIAL_LIVE_STATUS);
     const doc = bodyEl.ownerDocument;
-    const win = doc.defaultView;
     const renderer = createXtermDomRenderer(containerEl);
     const ctrl: StreamSessionController = {
       disposed: false, ended: false, activeHandle: null, resizeTimer: null, lastBox: null, lastMeasuredGrid: null,
     };
-    const open = (): void => {
-      openSessionStream({
-        ctrl, doc, bodyEl, containerEl, renderer, terminalId, adapter, setState, callbacksRef,
-      });
-    };
-    const stop = (): void => { stopSessionStream(ctrl); };
-    const onResizeTrigger = (): void => { scheduleSessionResize(ctrl, bodyEl, containerEl); };
-    const onVisibilityChange = (): void => {
-      if (doc.visibilityState === "hidden") stop();
-      else open();
-    };
-    const observer =
-      typeof ResizeObserver === "function" ? new ResizeObserver(onResizeTrigger) : null;
-    open();
-    observer?.observe(bodyEl);
-    doc.addEventListener("visibilitychange", onVisibilityChange);
-    win?.addEventListener("pagehide", stop);
-    win?.addEventListener("pageshow", open);
-    win?.addEventListener("resize", onResizeTrigger);
+    ctrlRef.current = ctrl;
+    const unbind = bindLiveStreamListeners({
+      doc, bodyEl,
+      open: () => { openSessionStream({ ctrl, doc, bodyEl, containerEl, renderer, terminalId, adapter, setStatus, callbacksRef }); },
+      stop: () => { stopSessionStream(ctrl); },
+      onResizeTrigger: () => { scheduleSessionResize(ctrl, bodyEl, containerEl); },
+    });
     return (): void => {
       ctrl.disposed = true;
-      stop();
-      observer?.disconnect();
-      doc.removeEventListener("visibilitychange", onVisibilityChange);
-      win?.removeEventListener("pagehide", stop);
-      win?.removeEventListener("pageshow", open);
-      win?.removeEventListener("resize", onResizeTrigger);
+      if (ctrlRef.current === ctrl) ctrlRef.current = null;
+      stopSessionStream(ctrl);
+      unbind();
       renderer.dispose();
     };
   }, [bodyRef, containerRef, terminalId, adapter]);
 
-  return state;
+  return { ...status, sendInput };
 }

@@ -3,6 +3,7 @@ import {
   type DeviceId,
   type MachineCode,
   type ResizeTerminalScreenOutput,
+  type SendTerminalScreenOutput,
   type TerminalId,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
@@ -32,6 +33,11 @@ export interface ActiveTerminalScreenStreamEntry {
 
 export type ResizeTerminalScreenResult =
   | { readonly ok: true; readonly output: ResizeTerminalScreenOutput }
+  | { readonly ok: false; readonly code: "TERMINAL_NOT_FOUND"; readonly terminalId: TerminalId }
+  | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode };
+
+export type SendTerminalScreenInputResult =
+  | { readonly ok: true; readonly output: SendTerminalScreenOutput }
   | { readonly ok: false; readonly code: "TERMINAL_NOT_FOUND"; readonly terminalId: TerminalId }
   | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode };
 
@@ -151,4 +157,45 @@ export async function executeResizeTerminalScreen(params: {
   const rows = synced?.rows ?? params.rows;
   params.registry.notifyTerminalSize(entry.hcAddress, cols, rows);
   return { ok: true, output: { cols, rows } };
+}
+
+export function executeSendTerminalScreenInput(params: {
+  readonly target: ResizeWatchTarget | null;
+  readonly terminalId: TerminalId;
+  readonly streamId: string;
+  readonly data: string;
+  readonly deviceId: DeviceId | null;
+  readonly registry: TerminalScreenStreamRegistry;
+}): SendTerminalScreenInputResult {
+  const { target, terminalId } = params;
+  const entry = params.registry.get(params.streamId);
+  if (
+    params.deviceId === null ||
+    entry === undefined ||
+    entry.terminalId !== terminalId ||
+    entry.deviceId !== params.deviceId
+  ) {
+    return { ok: false, code: "TERMINAL_NOT_FOUND", terminalId };
+  }
+  if (target === null || target.hcAddress === null || target.terminal?.state === "finished") {
+    closeAndUnregisterEntry(params.registry, entry);
+    return { ok: false, code: "TERMINAL_NOT_FOUND", terminalId };
+  }
+  const { machineCode, machineConnected } = target.machineInfo;
+  if ((machineCode !== LOCAL_MACHINE_CODE && !machineConnected) || entry.session.sendInput === undefined) {
+    return { ok: false, code: "MACHINE_UNREACHABLE", machineCode };
+  }
+  const payload = Buffer.from(params.data, "utf8");
+  try {
+    entry.session.sendInput(payload);
+  } catch (err: unknown) {
+    const wasActive = isActiveRegistryEntry(params.registry, params.streamId, entry);
+    closeAndUnregisterEntry(params.registry, entry);
+    const kind = extractHerdrRpcErrorKind(err);
+    if (!wasActive || kind === "not_found" || kind === "finished") {
+      return { ok: false, code: "TERMINAL_NOT_FOUND", terminalId };
+    }
+    return { ok: false, code: "MACHINE_UNREACHABLE", machineCode };
+  }
+  return { ok: true, output: { bytes: payload.length } };
 }

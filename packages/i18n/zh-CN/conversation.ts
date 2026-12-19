@@ -38,11 +38,11 @@ export const zhCnConversation = {
   "conversation.viewing_previous_banner": "历史记录 · 只读",
   "conversation.back_to_current_session": "回到当前对话",
   "conversation.fallback_unreadable":
-    "这段对话格式当前看不懂，已退回只读终端画面。",
+    "这段对话格式当前看不懂，已退回终端画面。",
   "conversation.fallback_unsupported":
-    "这类 AI 暂不支持解析对话文件，已退回只读终端画面。",
+    "这类 AI 暂不支持解析对话文件，已退回终端画面。",
   "conversation.fallback_unavailable":
-    "对话文件当前不可用，已退回只读终端画面。",
+    "对话文件当前不可用，已退回终端画面。",
   "conversation.role_owner": "你",
   "conversation.role_assistant": "AI",
   "conversation.raw_text": "{text}",
@@ -147,6 +147,22 @@ export const zhCnConversation = {
   "conversation.terminal_loading": "正在读取终端画面…",
   "conversation.terminal_reconnecting": "连接已断开，正在重连…",
   "conversation.terminal_exited": "这个终端已退出",
+  "conversation.terminal_input_aria": "终端输入",
+  "conversation.terminal_key_bar_aria": "终端常用按键",
+  "conversation.terminal_key_esc": "Esc",
+  "conversation.terminal_key_esc_aria": "发送 Esc",
+  "conversation.terminal_key_tab": "Tab",
+  "conversation.terminal_key_tab_aria": "发送 Tab",
+  "conversation.terminal_key_ctrl": "Ctrl",
+  "conversation.terminal_key_ctrl_aria": "切换 Ctrl 组合键",
+  "conversation.terminal_key_up_aria": "上方向键",
+  "conversation.terminal_key_down_aria": "下方向键",
+  "conversation.terminal_key_left_aria": "左方向键",
+  "conversation.terminal_key_right_aria": "右方向键",
+  "conversation.terminal_key_enter": "Enter",
+  "conversation.terminal_key_enter_aria": "发送回车",
+  "conversation.terminal_key_digit": "{digit}",
+  "conversation.terminal_key_digit_aria": "输入 {digit}",
   "conversation.error_terminal_not_ready":
     "终端刚启动还没稳住，请稍后重试发送。",
   "conversation.error_status_not_sendable":

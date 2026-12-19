@@ -1,10 +1,14 @@
 import {
   MAX_IMAGE_UPLOAD_BYTES,
   type ConversationEvent,
+  type SendTerminalScreenInput,
+  type SendTerminalScreenOutput,
 } from "@orca-board/contract";
 import { ORPCError, ValidationError, withEventMeta } from "@orpc/server";
 import type { AgentActionError } from "../service/agent-action-service.ts";
+import type { AuthenticatedCredential } from "../service/auth-service.ts";
 import type {
+  BoardService,
   PinTerminalResult,
   ReadTerminalScreenResult,
   RenameAgentResult,
@@ -180,4 +184,33 @@ export async function* wrapConversationEventStream(
   for await (const event of stream) {
     yield withEventMeta(event, { id: String(event.seq) });
   }
+}
+
+export async function dispatchTerminalScreenInput(
+  boardService: BoardService,
+  auth: AuthenticatedCredential,
+  input: SendTerminalScreenInput,
+): Promise<SendTerminalScreenOutput> {
+  if (auth.origin !== "board_device" || auth.deviceId === undefined || auth.deviceId === null) {
+    throw buildOrpcError(
+      "BOARD_DEVICE_CREDENTIAL_REQUIRED",
+      403,
+      { procedure: "terminals.sendScreenInput" },
+      false,
+      "use_paired_board_device",
+    );
+  }
+  if (boardService.sendTerminalScreenInput === undefined) {
+    throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+  }
+  const res = await boardService.sendTerminalScreenInput(
+    input.terminalId,
+    input.streamId,
+    input.data,
+    auth.deviceId,
+  );
+  if (!res.ok) {
+    throwReadTerminalError(res);
+  }
+  return res.output;
 }

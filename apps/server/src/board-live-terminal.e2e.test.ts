@@ -128,7 +128,7 @@ it("第 3 条：herdr-core 那边把尺寸改成 140×45、再改成 90×30，�
   });
 });
 
-it("第 4 条：在画面里点一下再打字、回车、Ctrl+C、方向键、输入法上屏、粘贴，终端收不到任何输入（后台发给 herdr-core 的没有发话、按键、粘贴类请求，也没有往终端写数据或自动输入的帧）", async () => {
+it("第 4 条（随 #765 同步）：在画面里点一下再打字、回车、Ctrl+C、方向键、输入法上屏、粘贴，字节经附着通道 DATA 帧（kind=0）发出，绝不发发话/按键类 RPC 或自动输入帧（AUTOMATIC_INPUT，kind=6）", async () => {
   await withLiveBoard("zh-CN", async (board) => {
     const { page, tap } = board;
     await openShellLive(board, "vt328-input-ready");
@@ -140,11 +140,12 @@ it("第 4 条：在画面里点一下再打字、回车、Ctrl+C、方向键、�
     await page.keyboard.press("ArrowUp");
     await page.keyboard.insertText("vt328-inserted");
     await page.evaluate(PASTE_SCRIPT);
-    expect(await holdsFor(() => tap.inputSince(mark).length === 0, 800)).toBe(true);
+    expect(await eventually(() => tap.inputSince(mark).some((e) => e.startsWith("frame kind=0 ")), 2000)).toBe(true);
+    expect(await holdsFor(() => tap.inputSince(mark).every((e) => e.startsWith("frame kind=0 ")), 400)).toBe(true);
     await page.getByTestId("devices-open-button").click();
     await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
     await eventually(() => attachesClosed(board, SHELL.address), 1500);
-    expect(tap.inputSince(mark)).toEqual([]);
+    expect(tap.inputSince(mark).filter((e) => !e.startsWith("frame kind=0 "))).toEqual([]);
   });
 });
 

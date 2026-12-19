@@ -54,6 +54,37 @@ export type ResizeTerminalScreenOutput = z.infer<
   typeof ResizeTerminalScreenOutputSchema
 >;
 
+export const MAX_TERMINAL_SCREEN_INPUT_BYTES = 65536;
+
+export const SendTerminalScreenInputSchema = z
+  .strictObject({
+    terminalId: TerminalIdSchema,
+    streamId: z.string().min(1),
+    data: z.string().min(1).max(MAX_TERMINAL_SCREEN_INPUT_BYTES),
+  })
+  .superRefine((input, ctx) => {
+    if (
+      new TextEncoder().encode(input.data).byteLength >
+      MAX_TERMINAL_SCREEN_INPUT_BYTES
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["data"],
+        message: `data must not exceed ${String(MAX_TERMINAL_SCREEN_INPUT_BYTES)} UTF-8 bytes`,
+      });
+    }
+  });
+export type SendTerminalScreenInput = z.infer<
+  typeof SendTerminalScreenInputSchema
+>;
+
+export const SendTerminalScreenOutputSchema = z.strictObject({
+  bytes: z.number().int().nonnegative(),
+});
+export type SendTerminalScreenOutput = z.infer<
+  typeof SendTerminalScreenOutputSchema
+>;
+
 export const TerminalScreenInitEventSchema = z.strictObject({
   kind: z.literal("init"),
   cols: TerminalDimensionSchema,

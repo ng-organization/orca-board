@@ -15,6 +15,33 @@ interface BufferedFrame {
   readonly payload: Buffer;
 }
 
+function buildInteractiveAttachWriters(params: {
+  readonly channel: number;
+  readonly ensureOpen: () => void;
+  readonly sendResize?: (channel: number, cols: number, rows: number) => void;
+  readonly sendInput?: (channel: number, data: Buffer) => void;
+}): Pick<HerdrAttachSession, "sendResize" | "sendInput"> {
+  const { channel, ensureOpen, sendResize, sendInput } = params;
+  return {
+    ...(sendResize !== undefined
+      ? {
+          sendResize: (cols: number, rows: number): void => {
+            ensureOpen();
+            sendResize(channel, cols, rows);
+          },
+        }
+      : {}),
+    ...(sendInput !== undefined
+      ? {
+          sendInput: (data: Buffer): void => {
+            ensureOpen();
+            if (data.length > 0) sendInput(channel, data);
+          },
+        }
+      : {}),
+  };
+}
+
 export class HerdrFramedChannelRouter {
   private readonly streams = new Map<number, HerdrAttachStreamHandlers>();
   private readonly earlyFrames = new Map<number, BufferedFrame[]>();
@@ -97,12 +124,17 @@ export class HerdrFramedChannelRouter {
     readonly isConnectionClosed: () => boolean;
     readonly sendCredit: (channel: number, bytes: number) => void;
     readonly sendResize?: (channel: number, cols: number, rows: number) => void;
+    readonly sendInput?: (channel: number, data: Buffer) => void;
     readonly sendClose: (channel: number) => void;
   }): HerdrAttachSession {
     let bound = false;
     let sessionClosed = false;
     let remoteClosed = false;
-    const { sendResize } = params;
+    const ensureOpen = (): void => {
+      if (sessionClosed || remoteClosed || params.isConnectionClosed()) {
+        throw new Error("herdr attach session is closed");
+      }
+    };
     return {
       cols: params.cols,
       rows: params.rows,
@@ -115,10 +147,7 @@ export class HerdrFramedChannelRouter {
           {
             onData: handlers.onData,
             onResize: handlers.onResize,
-            onClose: (reason) => {
-              remoteClosed = true;
-              handlers.onClose(reason);
-            },
+            onClose: (reason) => { remoteClosed = true; handlers.onClose(reason); },
           },
           params.isConnectionClosed(),
         );
@@ -127,16 +156,12 @@ export class HerdrFramedChannelRouter {
       sendCredit: (bytes: number): void => {
         if (!sessionClosed && !remoteClosed) params.sendCredit(params.channel, bytes);
       },
-      ...(sendResize !== undefined
-        ? {
-            sendResize: (cols: number, rows: number): void => {
-              if (sessionClosed || remoteClosed || params.isConnectionClosed()) {
-                throw new Error("herdr attach session is closed");
-              }
-              sendResize(params.channel, cols, rows);
-            },
-          }
-        : {}),
+      ...buildInteractiveAttachWriters({
+        channel: params.channel,
+        ensureOpen,
+        ...(params.sendResize !== undefined ? { sendResize: params.sendResize } : {}),
+        ...(params.sendInput !== undefined ? { sendInput: params.sendInput } : {}),
+      }),
       close: (): void => {
         if (sessionClosed) return;
         sessionClosed = true;
