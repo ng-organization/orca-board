@@ -1,16 +1,13 @@
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import { type Locator, type Page } from "playwright-core";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { bootWithBoardClock, mintBoardPairingCode, resolvePrebuiltBoardDist, withBoardBrowserContext } from "./board-browser-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
-import { startServer } from "./index.ts";
+import { startServer, type RunningServer } from "./index.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -267,49 +264,40 @@ afterEach(() => {
 
 it("verifies Segment 3 chat, SSE reconnect, upload retry, diff, scroll anchoring, plain terminals, and mobile flows", async () => {
   const rootDir = makeTempDir("orca-board-seg3-e2e-");
-  const distDir = join(rootDir, "board-dist");
   const fixture = createSeg3E2eFixture(rootDir);
-  await viteBuild({
-    root: BOARD_DIR,
-    logLevel: "silent",
-    build: { outDir: distDir, emptyOutDir: true },
-  });
-
-  const server = await bootWithBoardClock((now) => startServer({
-    boardDistDir: distDir, now,
-    configOptions: {
-      env: {
-        ORCA_HOME: fixture.orcaHome,
-        ORCA_PORT: "0",
-        ORCA_HC_BIN: fixture.fakeHcBin,
-        HC_SESSION: "isolated-board-seg3-e2e-82",
-        XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
-        XDG_DATA_HOME: join(rootDir, "xdg-data"),
-      },
-    },
-    sessionLocator: fixture.sessionLocator,
-  }));
-
-  let browser: Browser | null = null;
+  const dist = await resolvePrebuiltBoardDist();
+  let server: RunningServer | null = null;
   try {
-    const code = await mintBoardPairingCode(server);
-    const executablePath = resolveBoardBrowserExecutable({
-      bundledExecutablePath: chromium.executablePath(),
-    });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
-    const page = await context.newPage();
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
-    expect(page.url()).toBe(`${server.baseUrl}/`);
+    const runningServer = await bootWithBoardClock((now) => startServer({
+      boardDistDir: dist.distDir, now,
+      configOptions: {
+        env: {
+          ORCA_HOME: fixture.orcaHome,
+          ORCA_PORT: "0",
+          ORCA_HC_BIN: fixture.fakeHcBin,
+          HC_SESSION: "isolated-board-seg3-e2e-82",
+          XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
+          XDG_DATA_HOME: join(rootDir, "xdg-data"),
+        },
+      },
+      sessionLocator: fixture.sessionLocator,
+    }));
+    server = runningServer;
+    const code = await mintBoardPairingCode(runningServer);
+    await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" }, async (context) => {
+      const page = await context.newPage();
+      await page.goto(`${runningServer.baseUrl}/#code=${encodeURIComponent(code)}`);
+      await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
+      expect(page.url()).toBe(`${runningServer.baseUrl}/`);
 
-    await verifyPlainTerminalFlow(page);
-    await verifySseReconnectAndChatBlocks(page, fixture.convFile);
-    await verifyDiffTruncationAndScrollPreservation(page);
-    await verifySendImageRetryDeliveryAndInterrupt(page);
-    await verifyLocksAndMobileFlows(page);
+      await verifyPlainTerminalFlow(page);
+      await verifySseReconnectAndChatBlocks(page, fixture.convFile);
+      await verifyDiffTruncationAndScrollPreservation(page);
+      await verifySendImageRetryDeliveryAndInterrupt(page);
+      await verifyLocksAndMobileFlows(page);
+    });
   } finally {
-    if (browser !== null) await browser.close();
-    await server.stop();
+    if (server !== null) await server.stop();
+    await dist.cleanup();
   }
 });

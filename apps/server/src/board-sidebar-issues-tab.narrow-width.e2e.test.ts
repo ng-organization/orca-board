@@ -1,18 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import { type Locator, type Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -21,7 +20,6 @@ import { startServer, type RunningServer } from "./index.ts";
 // 各有一个 AI。标签怎么找：页面上看得见的 role="tab"、名字是「工单」；首页上看不到时，先从整页列表点开一个 AI 再找
 // （两种进法都算能切到）。工单页是 `data-testid="sidebar-issues-page"`。筛选控件可以是原生 <select>，也可以是
 // role=combobox / listbox / radiogroup，点项目名选中。
-const BOARD_ROOT = resolve(import.meta.dirname, "../../board");
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const NARROW = { width: 390, height: 844 } as const;
 const FIRST_CREATED_MS = Date.parse("2026-12-09T09:00:00.000Z");
@@ -75,7 +73,7 @@ async function writeFakeCore(rootDir: string): Promise<string> {
   return binPath;
 }
 
-async function startIssuesTabServer(rootDir: string): Promise<RunningServer> {
+async function startIssuesTabServer(rootDir: string, boardDist: string): Promise<RunningServer> {
   for (const spec of DIRS) {
     const dir = join(rootDir, spec.dir);
     await mkdir(dir, { recursive: true });
@@ -83,8 +81,6 @@ async function startIssuesTabServer(rootDir: string): Promise<RunningServer> {
     if (spec.origin !== null) execFileSync("git", ["-C", dir, "remote", "add", "origin", spec.origin], { stdio: "ignore" });
   }
   const fakeCore = await writeFakeCore(rootDir);
-  const boardDist = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_ROOT, logLevel: "silent", build: { emptyOutDir: true, outDir: boardDist } });
   const env = {
     ORCA_HC_BIN: fakeCore, ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0",
     HC_SESSION: "isolated-board-issues-tab-e2e-532",
@@ -159,7 +155,9 @@ it("#532 第 6 条（按 #648 U11 更新）：手机宽度 390px 下能从底部
   const rootDir = await mkdtemp(join(tmpdir(), "orca-board-issues-tab-532-"));
   const cleanups: (() => Promise<void>)[] = [() => rm(rootDir, { recursive: true, force: true })];
   try {
-    const server = await startIssuesTabServer(rootDir);
+    const dist = await resolvePrebuiltBoardDist();
+    cleanups.unshift(() => dist.cleanup());
+    const server = await startIssuesTabServer(rootDir, dist.distDir);
     cleanups.unshift(() => server.stop());
     const projects = parseJson(await asOwner(server, "GET", "/api/agents"), ProjectsSchema).projects;
     const remote = projects.filter((p) => p.kind === "remote_repo").map((p) => p.name);
@@ -167,34 +165,31 @@ it("#532 第 6 条（按 #648 U11 更新）：手机宽度 390px 下能从底部
     const target = remote[1] ?? "";
 
     const code = await mintBoardPairingCode(server);
-    const browser = await chromium.launch({
-      args: [...CHROMIUM_LAUNCH_ARGS], headless: true,
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
+    await withBoardBrowserContext({ locale: "zh-CN", viewport: NARROW }, async (context) => {
+      const page = await context.newPage();
+      await page.goto(new URL(`/#code=${encodeURIComponent(code)}`, server.baseUrl).href);
+
+      await openMobileIssuesEntry(page);
+      const issuesPage = page.getByTestId("sidebar-issues-page");
+      await issuesPage.waitFor({ state: "visible", timeout: 5_000 });
+      await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 5_000 });
+
+      await chooseProject(issuesPage, target);
+      await expect.poll(() => selectedProject(issuesPage), { message: `390px 宽下用筛选控件选中「${target}」`, timeout: 5_000 }).toBe(target);
+      await expect(issuesPage.isVisible(), "选完工单页还在").resolves.toBe(true);
+
+      const measured = OverflowSchema.parse(await page.evaluate(`(() => {
+        const el = document.querySelector('[data-testid="sidebar-issues-page"]');
+        const box = el.getBoundingClientRect();
+        return {
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          pageRight: box.right, pageLeft: box.left,
+        };
+      })()`));
+      expect(measured.pageOverflow, "390px 宽整页没有横向滚动").toBeLessThanOrEqual(0);
+      expect(measured.pageLeft, "工单页左边不出屏").toBeGreaterThanOrEqual(-0.5);
+      expect(measured.pageRight, "工单页右边不出屏").toBeLessThanOrEqual(NARROW.width + 0.5);
     });
-    cleanups.unshift(() => browser.close());
-    const page = await browser.newPage({ locale: "zh-CN", viewport: NARROW });
-    await page.goto(new URL(`/#code=${encodeURIComponent(code)}`, server.baseUrl).href);
-
-    await openMobileIssuesEntry(page);
-    const issuesPage = page.getByTestId("sidebar-issues-page");
-    await issuesPage.waitFor({ state: "visible", timeout: 5_000 });
-    await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 5_000 });
-
-    await chooseProject(issuesPage, target);
-    await expect.poll(() => selectedProject(issuesPage), { message: `390px 宽下用筛选控件选中「${target}」`, timeout: 5_000 }).toBe(target);
-    await expect(issuesPage.isVisible(), "选完工单页还在").resolves.toBe(true);
-
-    const measured = OverflowSchema.parse(await page.evaluate(`(() => {
-      const el = document.querySelector('[data-testid="sidebar-issues-page"]');
-      const box = el.getBoundingClientRect();
-      return {
-        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        pageRight: box.right, pageLeft: box.left,
-      };
-    })()`));
-    expect(measured.pageOverflow, "390px 宽整页没有横向滚动").toBeLessThanOrEqual(0);
-    expect(measured.pageLeft, "工单页左边不出屏").toBeGreaterThanOrEqual(-0.5);
-    expect(measured.pageRight, "工单页右边不出屏").toBeLessThanOrEqual(NARROW.width + 0.5);
   } finally {
     for (const cleanup of cleanups) await cleanup();
   }

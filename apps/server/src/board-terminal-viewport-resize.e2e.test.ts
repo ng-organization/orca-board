@@ -3,9 +3,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import { type BrowserContext, type Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -13,14 +12,13 @@ import {
   HerdrFramedParser, encodeHerdrFrame,
 } from "./adapters/herdr-framed-protocol.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable,
+  bootWithBoardClock, getSharedBoardBrowser, mintBoardPairingCode, resolvePrebuiltBoardDist, type ResolvedBoardDist,
 } from "./board-browser-test-fixture.ts";
 import { HerdrCoreTap, NetworkCut, type AgentLook } from "./board-live-terminal-tap-test-fixture.ts";
 import { eventually, holdsFor, liveScreen, waitScreenShows } from "./board-live-terminal-test-fixture.ts";
 import { startServer } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const DESKTOP_SIZE = { cols: 148, rows: 40 } as const;
 const SHELL_SPEC = { address: "t1", name: "vt625-shell", cols: 148, rows: 40 } as const;
 const CLAUDE_SPEC = { address: "t2", name: "vt625-claude", cols: 148, rows: 40 } as const;
@@ -49,22 +47,16 @@ interface ResizeBoardEnv {
   readonly openScreen: (viewport: Viewport) => Promise<{ readonly page: Page; readonly context: BrowserContext }>;
 }
 
-let sharedDistDir = "";
-let sharedBrowser: Browser | null = null;
+let sharedDist: ResolvedBoardDist | null = null;
 
 beforeAll(async () => {
-  sharedDistDir = mkdtempSync(join(tmpdir(), "orca-vt625-dist-"));
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: sharedDistDir, emptyOutDir: true } });
-  sharedBrowser = await chromium.launch({
-    executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-    headless: true,
-    args: [...CHROMIUM_LAUNCH_ARGS],
-  });
+  sharedDist = await resolvePrebuiltBoardDist();
 });
 
 afterAll(async () => {
-  if (sharedBrowser !== null) await sharedBrowser.close();
-  if (sharedDistDir.length > 0) rmSync(sharedDistDir, { recursive: true, force: true });
+  const dist = sharedDist;
+  sharedDist = null;
+  if (dist !== null) await dist.cleanup();
 });
 
 function writeRelay(dir: string, port: number): string {
@@ -101,8 +93,9 @@ async function connectFakeDesktopViewer(port: number, addresses: readonly string
 }
 
 async function withResizeBoard(run: (env: ResizeBoardEnv) => Promise<void>): Promise<void> {
-  if (sharedBrowser === null) throw new Error("shared browser not initialized");
-  const browser = sharedBrowser;
+  if (sharedDist === null) throw new Error("board dist not initialized");
+  const distDir = sharedDist.distDir;
+  const shared = await getSharedBoardBrowser();
   const dir = mkdtempSync(join(tmpdir(), "orca-vt625-"));
   const workDir = join(dir, "work");
   mkdirSync(workDir, { recursive: true });
@@ -110,7 +103,7 @@ async function withResizeBoard(run: (env: ResizeBoardEnv) => Promise<void>): Pro
   const desktop = await connectFakeDesktopViewer(core.port, [SHELL_SPEC.address, CLAUDE_SPEC.address]);
   const tap = await HerdrCoreTap.start(core.port, AGENT_LOOKS);
   const server = await bootWithBoardClock((now) => startServer({
-    boardDistDir: sharedDistDir,
+    boardDistDir: distDir,
     sessionLocator: { locate: () => Promise.resolve({ kind: "empty" }) },
     configOptions: {
       env: {
@@ -124,7 +117,7 @@ async function withResizeBoard(run: (env: ResizeBoardEnv) => Promise<void>): Pro
   const net = await NetworkCut.start(server.port);
   const contexts: BrowserContext[] = [];
   const openScreen = async (viewport: Viewport): Promise<{ readonly page: Page; readonly context: BrowserContext }> => {
-    const context = await browser.newContext({ viewport, deviceScaleFactor: 1, locale: "zh-CN" });
+    const context = await shared.newContext({ viewport, deviceScaleFactor: 1, locale: "zh-CN" });
     contexts.push(context);
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${String(net.port)}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);

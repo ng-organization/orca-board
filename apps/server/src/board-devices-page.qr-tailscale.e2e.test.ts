@@ -4,11 +4,10 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, formatPairingShortCode, parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type Locator, type Page, type Response } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { type Locator, type Page, type Response } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { bootWithBoardClock, getSharedBoardBrowser, mintBoardPairingCode, resolvePrebuiltBoardDist, type ResolvedBoardDist } from "./board-browser-test-fixture.ts";
 import { findExternalRequestUrls } from "./board-devices-page-test-fixture.ts";
 import { decodeRenderedQr, findVisibleQrCandidates } from "./board-devices-qr-decode-test-fixture.ts";
 import { openDevicePage } from "./board-pairing-page-test-fixture.ts";
@@ -18,7 +17,6 @@ import { api, createStubHerdrClient } from "./device-pairing-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #640 验收测试：加新设备二维码改用后台认出的 ts.net HTTPS 地址，未认出时不出码并说明。
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const CLI_BIN = resolve(import.meta.dirname, "../../cli/src/bin.ts");
 const TEST_DNS_HOST = "m1.tailnet.example";
 const TEST_DNS_NAME = `${TEST_DNS_HOST}.`;
@@ -64,16 +62,10 @@ interface TestServerHandle {
 }
 
 const cleanups: Array<() => Promise<void> | void> = [];
-let sharedRootDir = "";
-let sharedBoardDistDir = "";
-let sharedBrowser: Browser | null = null;
+let sharedDist: ResolvedBoardDist | null = null;
 
 beforeAll(async () => {
-  sharedRootDir = mkdtempSync(join(tmpdir(), "orca-qr-ts-640-shared-"));
-  sharedBoardDistDir = join(sharedRootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: sharedBoardDistDir, emptyOutDir: true } });
-  const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-  sharedBrowser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
+  sharedDist = await resolvePrebuiltBoardDist();
 });
 
 afterEach(async () => {
@@ -81,8 +73,9 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  if (sharedBrowser !== null) await sharedBrowser.close();
-  if (sharedRootDir.length > 0) rmSync(sharedRootDir, { recursive: true, force: true });
+  const dist = sharedDist;
+  sharedDist = null;
+  if (dist !== null) await dist.cleanup();
 });
 
 function buildFakeTailscaleScript(scenario: FakeTailscaleScenario, portFile: string, callsFile: string): string {
@@ -137,9 +130,10 @@ async function startTailscaleServer(scenario: FakeTailscaleScenario, withBoard: 
     HC_SESSION: "isolated-qr-tailscale-640",
     XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
+  if (withBoard && sharedDist === null) throw new Error("board dist not initialized");
   const server = await bootWithBoardClock(
     (now) => startServer({
-      boardDistDir: withBoard ? sharedBoardDistDir : minDist,
+      boardDistDir: withBoard ? (sharedDist?.distDir ?? minDist) : minDist,
       ...(fixture !== null ? { sessionLocator: fixture.sessionLocator } : { herdrClient: createStubHerdrClient() }),
       now, configOptions: { env, homeDir: orcaHome },
     }),
@@ -218,8 +212,8 @@ async function openAddDeviceFromLoopback(server: RunningServer, locale: "zh-CN" 
   readonly page: Page; readonly panel: Locator; readonly created: RawCreatePairing;
   readonly requestUrls: () => readonly string[]; readonly close: () => Promise<void>;
 }> {
-  if (sharedBrowser === null) throw new Error("sharedBrowser not initialized");
-  const handle = await openDevicePage(sharedBrowser, "desktop_chrome", { locale });
+  const shared = await getSharedBoardBrowser();
+  const handle = await openDevicePage(shared, "desktop_chrome", { locale });
   const requestUrls: string[] = [];
   const pairings: RawCreatePairing[] = [];
   const pendingReads: Promise<void>[] = [];

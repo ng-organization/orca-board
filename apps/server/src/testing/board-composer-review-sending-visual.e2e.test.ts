@@ -2,10 +2,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { runInThisContext } from "node:vm";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { build as viteBuild, parseSync, transformWithOxc } from "vite";
+import { type Page } from "playwright-core";
+import { parseSync, transformWithOxc } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, resolveBoardBrowserExecutable } from "../board-browser-test-fixture.ts";
+import { bootWithBoardClock, expandCollapsedProjects, resolvePrebuiltBoardDist, type ResolvedBoardDist, withBoardBrowserContext } from "../board-browser-test-fixture.ts";
 import { mintBoardLoginCode } from "../board-composer-review-test-fixture.ts";
 import { createSeg3E2eFixture } from "../board-seg3-test-fixture.ts";
 import { startServer } from "../index.ts";
@@ -20,7 +20,6 @@ import { startServer } from "../index.ts";
 
 const SERVER_SRC_DIR = resolve(import.meta.dirname, "..");
 const REVIEW_E2E_PATH = join(SERVER_SRC_DIR, "board-composer-review.e2e.test.ts");
-const BOARD_DIR = resolve(SERVER_SRC_DIR, "../../board");
 const TARGET = "verifySendingVisualState";
 const SEND_BUTTON = '[data-testid="composer-send-button"]';
 const SENDING_LABEL = "发送中…";
@@ -31,8 +30,7 @@ type Verify = (page: Page) => Promise<void>;
 interface AstNode { readonly type: string; readonly start: number; readonly end: number; readonly [key: string]: unknown; }
 interface ImportRef { readonly source: string; readonly imported: string; }
 
-let distDir = "";
-let browser: Browser | null = null;
+let sharedDist: ResolvedBoardDist | null = null;
 let verifySendingVisualState: Verify | null = null;
 
 const isNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && "type" in v && typeof v.type === "string";
@@ -110,7 +108,8 @@ async function loadVerifySendingVisualState(): Promise<Verify> {
 }
 
 async function withSlowSendTransitionBoard(extraCss: string, fn: (page: Page) => Promise<void>): Promise<void> {
-  if (browser === null) throw new Error("browser not initialized");
+  if (sharedDist === null) throw new Error("board dist not initialized");
+  const distDir = sharedDist.distDir;
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-sending-visual-"));
   try {
     const fixture = createSeg3E2eFixture(rootDir);
@@ -124,27 +123,27 @@ async function withSlowSendTransitionBoard(extraCss: string, fn: (page: Page) =>
       },
       sessionLocator: fixture.sessionLocator,
     }));
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
     try {
-      const page = await context.newPage();
-      const pageErrors: string[] = [];
-      page.on("pageerror", (err) => { pageErrors.push(err.message); });
-      await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
-      const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
-      await list.waitFor({ state: "visible" });
-      await expandCollapsedProjects(list);
-      await list.getByTestId("agent-open-m1:t1").click();
-      await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
-      // 看板 CSP 不许内联 <style>：用 CSSOM 挂一张构造样式表，不放宽 CSP。
-      await page.evaluate(`(() => {
-        const sheet = new CSSStyleSheet();
-        sheet.replaceSync(${JSON.stringify(`${SLOW_SEND_TRANSITION_CSS}\n${extraCss}`)});
-        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-      })()`);
-      await fn(page);
-      expect(pageErrors).toEqual([]);
+      await withBoardBrowserContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" }, async (context) => {
+        const page = await context.newPage();
+        const pageErrors: string[] = [];
+        page.on("pageerror", (err) => { pageErrors.push(err.message); });
+        await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
+        const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+        await list.waitFor({ state: "visible" });
+        await expandCollapsedProjects(list);
+        await list.getByTestId("agent-open-m1:t1").click();
+        await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
+        // 看板 CSP 不许内联 <style>：用 CSSOM 挂一张构造样式表，不放宽 CSP。
+        await page.evaluate(`(() => {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(${JSON.stringify(`${SLOW_SEND_TRANSITION_CSS}\n${extraCss}`)});
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        })()`);
+        await fn(page);
+        expect(pageErrors).toEqual([]);
+      });
     } finally {
-      await context.close();
       await server.stop();
     }
   } finally {
@@ -153,20 +152,14 @@ async function withSlowSendTransitionBoard(extraCss: string, fn: (page: Page) =>
 }
 
 beforeAll(async () => {
-  distDir = mkdtempSync(join(tmpdir(), "orca-board-sending-visual-dist-"));
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-  browser = await chromium.launch({
-    executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-    headless: true, args: [...CHROMIUM_LAUNCH_ARGS],
-  });
+  sharedDist = await resolvePrebuiltBoardDist();
   verifySendingVisualState = await loadVerifySendingVisualState();
 });
 
 afterAll(async () => {
-  const [b, d] = [browser, distDir];
-  [browser, distDir] = [null, ""];
-  try { if (b !== null) await b.close(); }
-  finally { if (d !== "") rmSync(d, { recursive: true, force: true }); }
+  const dist = sharedDist;
+  sharedDist = null;
+  if (dist !== null) await dist.cleanup();
 });
 
 it("[AC-2][AC-3] 发送按钮颜色过渡被拉长（先停 600ms 再走 600ms）时，原样的 verifySendingVisualState 仍然通过", async () => {

@@ -1,24 +1,21 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import { type Locator, type Page } from "playwright-core";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #323 3（行高口径按决定第 78、81、83 条更新）：按 1280×800 打开看板，展开项目卡并选中一项后左栏 aside.board-sidebar 里：
 // 单行终端（普通终端行与无第二行说明的空着 AI 行）高度不超过 44px；带第二行活动说明或未知提示的 AI 行高度受控不超过 64px；
 // 正文 body 的字号就是 --font-size-body，且不大于 13px。
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
 const MAX_SINGLE_LINE_ROW_HEIGHT_PX = 44;
 const MAX_TWO_LINE_ROW_HEIGHT_PX = 64;
 const MAX_BODY_FONT_PX = 13;
@@ -87,13 +84,11 @@ function writeFakeHc(rootDir: string, workDir: string): string {
   return binPath;
 }
 
-async function startDenseBoard(): Promise<RunningServer> {
+async function startDenseBoard(distDir: string): Promise<RunningServer> {
   const rootDir = makeTempDir("orca-board-dense-rows-e2e-");
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
-  const distDir = join(rootDir, "board-dist");
   const fakeHcBin = writeFakeHc(rootDir, workDir);
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   return bootWithBoardClock((now) => startServer({
     boardDistDir: distDir, now,
     configOptions: {
@@ -168,40 +163,42 @@ afterEach(() => {
 });
 
 it("#323 3（决定第 78、81、83 条）1280×800 打开看板：单行终端高度 <= 44px、双行活动说明 AI 行高度 <= 64px；body 字号用 --text-caption 且 <= 13px", async () => {
-  const server = await startDenseBoard();
-  let browser: Browser | null = null;
+  const dist = await resolvePrebuiltBoardDist();
+  let server: RunningServer | null = null;
   try {
-    const code = await mintBoardPairingCode(server);
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" })).newPage();
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
-    await list.waitFor({ state: "visible" });
-    const projectToggle = list.locator('[data-testid^="project-row-"] [aria-expanded="false"]').first();
-    if ((await projectToggle.count()) > 0) await projectToggle.click();
+    const runningServer = await startDenseBoard(dist.distDir);
+    server = runningServer;
+    const code = await mintBoardPairingCode(runningServer);
+    await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" }, async (context) => {
+      const page = await context.newPage();
+      await page.goto(`${runningServer.baseUrl}/#code=${encodeURIComponent(code)}`);
+      const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+      await list.waitFor({ state: "visible" });
+      const projectToggle = list.locator('[data-testid^="project-row-"] [aria-expanded="false"]').first();
+      if ((await projectToggle.count()) > 0) await projectToggle.click();
 
-    await list.getByRole("button", { name: "打开 claude-working 的对话" }).click();
-    const withConversationOpen = await measureSidebar(page);
-    await page.locator('aside.board-sidebar [data-testid^="plain-terminal-row-"] button.plain-terminal-row').first().click();
-    await page.getByTestId("terminal-live-screen").filter({ hasText: "DENSE_ROWS_SCREEN" }).waitFor({ state: "visible" });
-    const withTerminalOpen = await measureSidebar(page);
-    const font = await readBodyFont(page);
+      await list.getByRole("button", { name: "打开 claude-working 的对话" }).click();
+      const withConversationOpen = await measureSidebar(page);
+      await page.locator('aside.board-sidebar [data-testid^="plain-terminal-row-"] button.plain-terminal-row').first().click();
+      await page.getByTestId("terminal-live-screen").filter({ hasText: "DENSE_ROWS_SCREEN" }).waitFor({ state: "visible" });
+      const withTerminalOpen = await measureSidebar(page);
+      const font = await readBodyFont(page);
 
-    expect([withConversationOpen.ai.length, withConversationOpen.plain.length]).toEqual([AI_ROW_COUNT, PLAIN_ROW_COUNT]);
-    const tooTallSingle = [withConversationOpen, withTerminalOpen]
-      .flatMap((m) => [...m.plain, ...m.ai.filter((r) => r.row.endsWith("t5"))])
-      .filter((r) => !(r.height <= MAX_SINGLE_LINE_ROW_HEIGHT_PX));
-    const tooTallTwoLine = [withConversationOpen, withTerminalOpen]
-      .flatMap((m) => m.ai)
-      .filter((r) => !(r.height <= MAX_TWO_LINE_ROW_HEIGHT_PX));
-    expect.soft(tooTallSingle, `单行高度应不超过 ${String(MAX_SINGLE_LINE_ROW_HEIGHT_PX)}px`).toEqual([]);
-    expect.soft(tooTallTwoLine, `双行活动行高度应不超过 ${String(MAX_TWO_LINE_ROW_HEIGHT_PX)}px`).toEqual([]);
-    expect.soft(font.token, "取值表里要有 --text-caption").not.toBe("");
-    expect.soft(font.bodyPx, "body 的字号应等于 --text-caption").toBe(font.tokenPx);
-    expect.soft(font.bodyPx, "body 字号应不大于 13px").toBeLessThanOrEqual(MAX_BODY_FONT_PX);
+      expect([withConversationOpen.ai.length, withConversationOpen.plain.length]).toEqual([AI_ROW_COUNT, PLAIN_ROW_COUNT]);
+      const tooTallSingle = [withConversationOpen, withTerminalOpen]
+        .flatMap((m) => [...m.plain, ...m.ai.filter((r) => r.row.endsWith("t5"))])
+        .filter((r) => !(r.height <= MAX_SINGLE_LINE_ROW_HEIGHT_PX));
+      const tooTallTwoLine = [withConversationOpen, withTerminalOpen]
+        .flatMap((m) => m.ai)
+        .filter((r) => !(r.height <= MAX_TWO_LINE_ROW_HEIGHT_PX));
+      expect.soft(tooTallSingle, `单行高度应不超过 ${String(MAX_SINGLE_LINE_ROW_HEIGHT_PX)}px`).toEqual([]);
+      expect.soft(tooTallTwoLine, `双行活动行高度应不超过 ${String(MAX_TWO_LINE_ROW_HEIGHT_PX)}px`).toEqual([]);
+      expect.soft(font.token, "取值表里要有 --text-caption").not.toBe("");
+      expect.soft(font.bodyPx, "body 的字号应等于 --text-caption").toBe(font.tokenPx);
+      expect.soft(font.bodyPx, "body 字号应不大于 13px").toBeLessThanOrEqual(MAX_BODY_FONT_PX);
+    });
   } finally {
-    if (browser !== null) await browser.close();
-    await server.stop();
+    if (server !== null) await server.stop();
+    await dist.cleanup();
   }
 });

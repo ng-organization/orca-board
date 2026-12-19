@@ -1,14 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { type BrowserContext, type Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   expandCollapsedProjects,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { inPage } from "./board-conversation-style-measure-test-fixture.ts";
 import {
@@ -59,9 +58,8 @@ interface SlashBoard {
   readonly server: RunningServer;
 }
 
-async function openConversation(browser: Browser, server: RunningServer, locale: BoardLocale): Promise<Page> {
+async function openConversation(context: BrowserContext, server: RunningServer): Promise<Page> {
   const code = await mintBoardPairingCode(server);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale });
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
@@ -71,21 +69,18 @@ async function openConversation(browser: Browser, server: RunningServer, locale:
   return page;
 }
 
-/** Builds the board, starts an isolated backend and a browser, and opens the AI's conversation in `locale`. */
+/** Starts an isolated backend and opens the AI's conversation in `locale` using a shared browser context. */
 async function withSlashBoard(locale: BoardLocale, run: (board: SlashBoard) => Promise<void>): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-slash-command-448-"));
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
   try {
-    server = (await startSlashCommandServer(rootDir, [{ address: "t1", name: AGENT_NAME, records: RECORDS }], { withBoard: true })).server;
-    browser = await chromium.launch({
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS],
+    const runningServer = (await startSlashCommandServer(rootDir, [{ address: "t1", name: AGENT_NAME, records: RECORDS }], { withBoard: true })).server;
+    server = runningServer;
+    await withBoardBrowserContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale }, async (context) => {
+      const page = await openConversation(context, runningServer);
+      await run({ page, server: runningServer });
     });
-    const page = await openConversation(browser, server, locale);
-    await run({ page, server });
-    await page.context().close();
   } finally {
-    if (browser !== null) await browser.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }

@@ -1,23 +1,21 @@
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { type BrowserContext, type Page } from "playwright-core";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
   expandCollapsedProjects,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const MOBILE_390 = { width: 390, height: 844 } as const;
 const AGENT_ID = "m1:t1";
 const SESSION_ID = "sess-queue-mobile-1";
@@ -83,7 +81,7 @@ function writeFakeHc(rootDir: string, workDir: string): string {
   return binPath;
 }
 
-async function startMobileQueueServer(rootDir: string): Promise<{ readonly server: RunningServer; readonly convFile: string }> {
+async function startMobileQueueServer(rootDir: string, boardDist: string): Promise<{ readonly server: RunningServer; readonly convFile: string }> {
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
   const convFile = join(rootDir, `${SESSION_ID}.jsonl`);
@@ -98,8 +96,6 @@ async function startMobileQueueServer(rootDir: string): Promise<{ readonly serve
       session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse(SESSION_ID), filePath: convFile, fullFilePath: null, fileExists: true },
     }),
   };
-  const boardDist = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: boardDist, emptyOutDir: true } });
   const server = await bootWithBoardClock((now) => startServer({
     boardDistDir: boardDist, now, sessionLocator,
     configOptions: {
@@ -112,8 +108,7 @@ async function startMobileQueueServer(rootDir: string): Promise<{ readonly serve
   return { server, convFile };
 }
 
-async function openMobileConversation(browser: Browser, server: RunningServer): Promise<Page> {
-  const context = await browser.newContext({ viewport: { ...MOBILE_390 }, locale: "zh-CN" });
+async function openMobileConversation(context: BrowserContext, server: RunningServer): Promise<Page> {
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const code = await mintBoardPairingCode(server);
@@ -224,52 +219,58 @@ afterEach(() => {
 
 it("[AC-5] 390×844 手机宽下排队中多行消息以右侧气泡排在对话最后、跨设备同步、读到后按真实位置落位改写已读", async () => {
   const rootDir = makeTempDir();
-  const { server, convFile } = await startMobileQueueServer(rootDir);
-  let browser: Browser | null = null;
+  const dist = await resolvePrebuiltBoardDist();
+  let server: RunningServer | null = null;
   try {
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
+    const started = await startMobileQueueServer(rootDir, dist.distDir);
+    server = started.server;
+    const { convFile } = started;
+    const runningServer = started.server;
+    const ctxOpts = { viewport: { ...MOBILE_390 }, locale: "zh-CN" };
+    await withBoardBrowserContext(ctxOpts, async (ctx1) => {
+      const page1 = await openMobileConversation(ctx1, runningServer);
+      await page1.getByTestId("composer-textarea").fill(PLAIN_MULTILINE);
+      await Promise.all([
+        page1.waitForResponse((res) => decodeURIComponent(new URL(res.url()).pathname) === `/api/agents/${AGENT_ID}/messages` && res.ok()),
+        page1.getByTestId("composer-send-button").click(),
+      ]);
 
-    const page1 = await openMobileConversation(browser, server);
-    await page1.getByTestId("composer-textarea").fill(PLAIN_MULTILINE);
-    await Promise.all([
-      page1.waitForResponse((res) => decodeURIComponent(new URL(res.url()).pathname) === `/api/agents/${AGENT_ID}/messages` && res.ok()),
-      page1.getByTestId("composer-send-button").click(),
-    ]);
+      appendJsonl(convFile, [
+        { type: "queue-operation", operation: "enqueue", timestamp: "2026-12-10T09:01:01.000Z", sessionId: CLAUDE_SID, content: "<task-notification><task-id>bg-9</task-id></task-notification>" },
+        { type: "queue-operation", operation: "enqueue", timestamp: "2026-12-10T09:01:02.000Z", sessionId: CLAUDE_SID, content: CLAUDE_PASTED_PROMPT },
+        { type: "assistant", timestamp: "2026-12-10T09:01:03.000Z", sessionId: CLAUDE_SID, isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: "AI 仍在处理上一步任务" }] } },
+      ]);
+      await page1.getByText("AI 仍在处理上一步任务").waitFor({ state: "visible" });
+      const queuedOrder = ["AI 仍在处理上一步任务", MULTILINE_PREFIX];
+      const queuedProbe1 = await probeMobileQueueLayout(page1, MULTILINE_PREFIX, queuedOrder);
+      assertQueuedMobileProbe(queuedProbe1, "本机手机页(排队中)");
+      expect(queuedProbe1.inQueuedBubbleCount).toBe(1);
 
-    appendJsonl(convFile, [
-      { type: "queue-operation", operation: "enqueue", timestamp: "2026-12-10T09:01:01.000Z", sessionId: CLAUDE_SID, content: "<task-notification><task-id>bg-9</task-id></task-notification>" },
-      { type: "queue-operation", operation: "enqueue", timestamp: "2026-12-10T09:01:02.000Z", sessionId: CLAUDE_SID, content: CLAUDE_PASTED_PROMPT },
-      { type: "assistant", timestamp: "2026-12-10T09:01:03.000Z", sessionId: CLAUDE_SID, isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: "AI 仍在处理上一步任务" }] } },
-    ]);
-    await page1.getByText("AI 仍在处理上一步任务").waitFor({ state: "visible" });
-    const queuedOrder = ["AI 仍在处理上一步任务", MULTILINE_PREFIX];
-    const queuedProbe1 = await probeMobileQueueLayout(page1, MULTILINE_PREFIX, queuedOrder);
-    assertQueuedMobileProbe(queuedProbe1, "本机手机页(排队中)");
-    expect(queuedProbe1.inQueuedBubbleCount).toBe(1);
+      await withBoardBrowserContext(ctxOpts, async (ctx2) => {
+        const page2 = await openMobileConversation(ctx2, runningServer);
+        await page2.getByText("AI 仍在处理上一步任务").waitFor({ state: "visible" });
+        const queuedProbe2 = await probeMobileQueueLayout(page2, MULTILINE_PREFIX, queuedOrder);
+        assertQueuedMobileProbe(queuedProbe2, "新配对手机页(排队中)");
 
-    const page2 = await openMobileConversation(browser, server);
-    await page2.getByText("AI 仍在处理上一步任务").waitFor({ state: "visible" });
-    const queuedProbe2 = await probeMobileQueueLayout(page2, MULTILINE_PREFIX, queuedOrder);
-    assertQueuedMobileProbe(queuedProbe2, "新配对手机页(排队中)");
+        appendJsonl(convFile, [
+          { type: "queue-operation", operation: "remove", reason: "absorbed_mid_turn", content: CLAUDE_PASTED_PROMPT, timestamp: "2026-12-10T09:01:05.000Z", sessionId: CLAUDE_SID },
+          { type: "attachment", timestamp: "2026-12-10T09:01:05.100Z", isSidechain: false, sessionId: CLAUDE_SID, attachment: { type: "queued_command", prompt: CLAUDE_PASTED_PROMPT, origin: { kind: "human" }, commandMode: "prompt", timestamp: "2026-12-10T09:01:02.000Z" } },
+          { type: "assistant", timestamp: "2026-12-10T09:01:06.000Z", sessionId: CLAUDE_SID, isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: "已读到排队消息并完成处理" }] } },
+        ]);
+        await page1.getByText("已读到排队消息并完成处理").waitFor({ state: "visible" });
+        await page2.getByText("已读到排队消息并完成处理").waitFor({ state: "visible" });
 
-    appendJsonl(convFile, [
-      { type: "queue-operation", operation: "remove", reason: "absorbed_mid_turn", content: CLAUDE_PASTED_PROMPT, timestamp: "2026-12-10T09:01:05.000Z", sessionId: CLAUDE_SID },
-      { type: "attachment", timestamp: "2026-12-10T09:01:05.100Z", isSidechain: false, sessionId: CLAUDE_SID, attachment: { type: "queued_command", prompt: CLAUDE_PASTED_PROMPT, origin: { kind: "human" }, commandMode: "prompt", timestamp: "2026-12-10T09:01:02.000Z" } },
-      { type: "assistant", timestamp: "2026-12-10T09:01:06.000Z", sessionId: CLAUDE_SID, isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: "已读到排队消息并完成处理" }] } },
-    ]);
-    await page1.getByText("已读到排队消息并完成处理").waitFor({ state: "visible" });
-    await page2.getByText("已读到排队消息并完成处理").waitFor({ state: "visible" });
-
-    const ordered = ["AI 仍在处理上一步任务", MULTILINE_PREFIX, "已读到排队消息并完成处理"];
-    const settledProbe1 = await probeMobileQueueLayout(page1, MULTILINE_PREFIX, ordered);
-    const settledProbe2 = await probeMobileQueueLayout(page2, MULTILINE_PREFIX, ordered);
-    assertSettledMobileProbe(settledProbe1, "本机手机页(读到后)");
-    assertSettledMobileProbe(settledProbe2, "新配对手机页(读到后)");
-    expect(settledProbe1.inSettledBlocksCount).toBe(1);
-    expect(settledProbe2.inSettledBlocksCount).toBe(1);
+        const ordered = ["AI 仍在处理上一步任务", MULTILINE_PREFIX, "已读到排队消息并完成处理"];
+        const settledProbe1 = await probeMobileQueueLayout(page1, MULTILINE_PREFIX, ordered);
+        const settledProbe2 = await probeMobileQueueLayout(page2, MULTILINE_PREFIX, ordered);
+        assertSettledMobileProbe(settledProbe1, "本机手机页(读到后)");
+        assertSettledMobileProbe(settledProbe2, "新配对手机页(读到后)");
+        expect(settledProbe1.inSettledBlocksCount).toBe(1);
+        expect(settledProbe2.inSettledBlocksCount).toBe(1);
+      });
+    });
   } finally {
-    if (browser !== null) await browser.close();
-    await server.stop();
+    if (server !== null) await server.stop();
+    await dist.cleanup();
   }
 });
