@@ -1,11 +1,15 @@
 import {
   AgentIdSchema,
+  RemoteRepoProjectIdSchema,
   TerminalIdSchema,
+  buildRemoteProjectAliasTargets,
   type AgentId,
   type AgentProvider,
   type AgentSummary,
   type MachineCode,
   type ProjectSummary,
+  type RemoteProjectAliasTarget,
+  type RemoteRepoProjectId,
   type TerminalId,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
@@ -53,6 +57,7 @@ export interface BoardRuntimeState {
   readonly activitiesByAgentId: Map<AgentId, string | null>;
   readonly conversationSeqByAgentId: Map<AgentId, number>;
   readonly projectsById: Map<string, ProjectSummary>;
+  readonly remoteProjectAliases: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>;
   readonly preRestartAgentIds: Set<AgentId>;
   readonly lifecycleListeners: Set<AgentLifecycleListener>;
   readonly recognizeProvider: (terminal: HerdrTerminal, agentId: AgentId) => AgentProvider | null;
@@ -67,6 +72,7 @@ const DEFAULT_STATUS_CLEAR_GRACE_MS = 1000;
 function restoreLineageAndCrashes(
   store: BoardServiceOptions["store"],
   nowIso: string,
+  remoteProjectAliases: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>,
 ): {
   readonly projectsById: Map<string, ProjectSummary>;
   readonly publishedByAgentId: Map<AgentId, PublishedEntry>;
@@ -78,7 +84,7 @@ function restoreLineageAndCrashes(
   const lineage = new ProjectLineageTracker();
   const preRestartAgentIds = new Set<AgentId>();
   for (const rec of store.listAgentRecords()) preRestartAgentIds.add(rec.agentId);
-  for (const restored of loadActiveCrashEntries(store, nowIso)) {
+  for (const restored of loadActiveCrashEntries(store, nowIso, remoteProjectAliases)) {
     projectsById.set(restored.entry.project.id, restored.entry.project);
     publishedByAgentId.set(restored.agentId, restored.entry);
     lineage.set(
@@ -117,7 +123,8 @@ export function createBoardRuntimeState(
   const now = options.now ?? (() => new Date());
   const machines = new MachineRegistry(options.store);
   const terminalsByAddress = new Map<string, HerdrTerminal>();
-  const restored = restoreLineageAndCrashes(options.store, now().toISOString());
+  const remoteProjectAliases = buildRemoteProjectAliasTargets(options.remoteAliases);
+  const restored = restoreLineageAndCrashes(options.store, now().toISOString(), remoteProjectAliases);
   const recognizeProvider = (terminal: HerdrTerminal, agentId: AgentId) =>
     recognizeAgentProvider({
       terminal,
@@ -131,6 +138,7 @@ export function createBoardRuntimeState(
     now,
     machines,
     terminalsByAddress,
+    remoteProjectAliases,
     ...restored,
     statusClearTracker: createStatusClearTracker({
       graceMs: options.statusClearGraceMs ?? DEFAULT_STATUS_CLEAR_GRACE_MS,
@@ -230,7 +238,16 @@ export function removeAgentFromBoard(
   const persisted = state.options.store.getAgentRecord(agentId);
   if (deletePersisted) state.options.store.deleteAgentRecord(agentId);
   if (existing !== undefined) state.publishedByAgentId.delete(agentId);
-  const projectId = existing?.summary.projectId ?? persisted?.lastProjectId ?? null;
+  const rawPersistedId = persisted?.lastProjectId ?? null;
+  const parsedPersistedRemote =
+    rawPersistedId !== null && rawPersistedId.startsWith("repo:")
+      ? RemoteRepoProjectIdSchema.safeParse(rawPersistedId)
+      : null;
+  const remappedPersistedId =
+    parsedPersistedRemote?.success === true
+      ? (state.remoteProjectAliases.get(parsedPersistedRemote.data)?.id ?? rawPersistedId)
+      : rawPersistedId;
+  const projectId = existing?.summary.projectId ?? remappedPersistedId;
   if (projectId !== null && (existing !== undefined || persisted !== null)) {
     state.eventBus.publishDurable({
       kind: "agent_removed",

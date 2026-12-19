@@ -145,8 +145,10 @@ export {
   ORIGIN_REMOTE_NAME,
   deriveLocalProjectId,
   deriveRemoteProjectId,
+  deriveRemoteProjectIdFromNormalized,
   normalizeGitRemoteUrl,
 } from "./agents/remote-url.ts";
+export * from "./agents/remote-aliases.ts";
 export {
   AgentSummarySchema,
   ListAgentsOutputSchema,

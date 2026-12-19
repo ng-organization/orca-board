@@ -21,7 +21,7 @@ export const RELEASE_CHECKSUMS_FILENAME = "SHA256SUMS.txt";
 export const RELEASE_METADATA_FILENAME = "release-metadata.json";
 export const RELEASE_PUBLIC_KEY_REPO_PATH =
   "apps/cli/src/release/release-signing.pub.pem";
-export const RELEASE_REPOSITORY = "ng-technology-llc/orca-board";
+export const RELEASE_REPOSITORY = "ng-organization/orca-board";
 
 const SEMVER_CORE_RE =
   /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;

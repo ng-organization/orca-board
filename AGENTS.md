@@ -22,7 +22,7 @@
 
 ### Issue tracker
 
-工单记在 GitHub Issues（公开仓库 ng-technology-llc/orca-board），用 `gh` 操作。See `docs/agents/issue-tracker.md`.
+工单记在 GitHub Issues（公开仓库 ng-organization/orca-board），用 `gh` 操作。See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

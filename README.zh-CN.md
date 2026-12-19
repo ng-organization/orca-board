@@ -43,7 +43,7 @@ openssl pkey -pubin -in apps/cli/src/release/release-signing.pub.pem -outform DE
 将得到的 64 位十六进制指纹与 `release-manifest.sig.json` 中的 `keyFingerprint` 以及官方 GitHub Releases 页面公布的指纹逐字比对。装了 GitHub CLI（`gh`）的人还可以额外核对构建来源证明：
 
 ```bash
-gh attestation verify orca-board-v<version>-<target>.tar.gz --repo ng-technology-llc/orca-board
+gh attestation verify orca-board-v<version>-<target>.tar.gz --repo ng-organization/orca-board
 ```
 
 ### 盖章钥匙丢失或泄露怎么办
