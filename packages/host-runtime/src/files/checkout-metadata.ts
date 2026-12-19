@@ -1,12 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import {
-  InstalledReleaseMetadataSchema,
-  ReleaseVersionSchema,
-  parseJson,
-} from "@orca-board/contract";
-import { z } from "zod";
 import { normalizeToolVersion } from "../release/dependency-checks.ts";
+
+const SEMVER_CORE_RE = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;
 
 export interface CheckoutNodeProbeResult {
   readonly exitCode: number | null;
@@ -26,7 +22,7 @@ export async function probeBundledNodeVersion(
 ): Promise<string> {
   if (existingNodeVer !== undefined) {
     const norm = normalizeToolVersion(existingNodeVer);
-    if (ReleaseVersionSchema.safeParse(norm).success) {
+    if (SEMVER_CORE_RE.test(norm)) {
       return norm;
     }
   }
@@ -36,7 +32,7 @@ export async function probeBundledNodeVersion(
     const ok = probed.spawnErrorCode === null && !probed.timedOut && probed.exitCode === 0;
     if (ok) {
       const norm = normalizeToolVersion(probed.stdout);
-      if (ReleaseVersionSchema.safeParse(norm).success) {
+      if (SEMVER_CORE_RE.test(norm)) {
         return norm;
       }
     }
@@ -44,10 +40,14 @@ export async function probeBundledNodeVersion(
   return normalizeToolVersion(process.versions.node);
 }
 
-export function isMatchingCheckoutMetadataJson(
+export async function isMatchingCheckoutMetadataJson(
   rawJson: string,
   expected: { readonly versionId: string; readonly commitSha: string },
-): boolean {
+): Promise<boolean> {
+  const [{ InstalledReleaseMetadataSchema, parseJson }, { z }] = await Promise.all([
+    import("@orca-board/contract"),
+    import("zod"),
+  ]);
   const parsed = InstalledReleaseMetadataSchema.safeParse(parseJson(rawJson, z.unknown()));
   return (
     parsed.success &&

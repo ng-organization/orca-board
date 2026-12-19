@@ -183,7 +183,7 @@ async function writeVerifiedCheckoutMetadata(params: {
   if (existsSync(metaPath)) {
     try {
       const raw = readFileSync(metaPath, "utf8");
-      if (isMatchingCheckoutMetadataJson(raw, params)) {
+      if (await isMatchingCheckoutMetadataJson(raw, params)) {
         return { ok: true };
       }
       existing = parseJson(raw, ReleaseMetaLooseSchema);
