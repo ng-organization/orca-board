@@ -144,7 +144,6 @@ function IssuesReadyGroups(props: {
 }): ReactElement {
   const { locale, projectId, groups, truncated, selectedIssue, onSelectIssue } = props;
   const orderedGroups = orderIssueGroups(groups);
-  const totalCount = orderedGroups.reduce((sum, group) => sum + group.issues.length, 0);
   return (
     <div className="flex w-full max-w-full min-w-0 flex-col gap-2">
       {truncated ? (
@@ -152,18 +151,12 @@ function IssuesReadyGroups(props: {
           {t(locale, "board.issues_truncated")}
         </p>
       ) : null}
-      {totalCount === 0 ? (
-        <p className="m-0 rounded-xl bg-bg-subtle px-3 py-3 text-caption leading-body text-text-muted">
-          {t(locale, "board.issues_empty")}
-        </p>
-      ) : (
-        orderedGroups.map((group) => (
-          <IssueGroupSection
-            key={group.key} locale={locale} projectId={projectId} group={group}
-            selectedIssue={selectedIssue} onSelectIssue={onSelectIssue}
-          />
-        ))
-      )}
+      {orderedGroups.map((group) => (
+        <IssueGroupSection
+          key={group.key} locale={locale} projectId={projectId} group={group}
+          selectedIssue={selectedIssue} onSelectIssue={onSelectIssue}
+        />
+      ))}
     </div>
   );
 }
