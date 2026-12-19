@@ -9,15 +9,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
-import { chromium, type Browser } from "playwright-core";
-import { build as viteBuild } from "vite";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { resolvePrebuiltBoardDist, withBoardBrowserContext } from "./board-browser-test-fixture.ts";
 import { createStubHerdrClient } from "./device-pairing-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const CLI_BIN = resolve(import.meta.dirname, "../../cli/src/bin.ts");
 
 const OpenOutputSchema = z.looseObject({ url: z.string(), ttlSeconds: z.number() });
@@ -29,14 +26,14 @@ afterEach(async () => {
 });
 
 async function startBoardServer(root: string): Promise<RunningServer> {
-  const distDir = join(root, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  const dist = await resolvePrebuiltBoardDist();
+  cleanups.push(() => dist.cleanup());
   const orcaHome = join(root, "server-home");
   mkdirSync(orcaHome, { recursive: true, mode: 0o700 });
   const server = await startServer({
     configOptions: { env: { ORCA_HOME: orcaHome, ORCA_PORT: "0" }, homeDir: orcaHome },
     herdrClient: createStubHerdrClient(),
-    boardDistDir: distDir,
+    boardDistDir: dist.distDir,
   });
   cleanups.push(() => server.stop());
   return server;
@@ -98,19 +95,18 @@ it("第 6 条：`orca open` 对真后台交出带 #code= 的地址，看板用�
     expect(existsSync(openedLog) ? readFileSync(openedLog, "utf8").trim() : "").toBe(output.url);
   }, { timeout: 2_000, interval: 25 });
 
-  const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-  const browser: Browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-  cleanups.push(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: "en" });
-  const apiCalls: Array<{ readonly path: string; readonly status: number }> = [];
-  page.on("response", (response) => {
-    const { pathname } = new URL(response.url());
-    if (pathname.startsWith("/api/")) apiCalls.push({ path: pathname, status: response.status() });
+  await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale: "en" }, async (context) => {
+    const page = await context.newPage();
+    const apiCalls: Array<{ readonly path: string; readonly status: number }> = [];
+    page.on("response", (response) => {
+      const { pathname } = new URL(response.url());
+      if (pathname.startsWith("/api/")) apiCalls.push({ path: pathname, status: response.status() });
+    });
+
+    await page.goto(output.url);
+    await page.locator('[data-testid="project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+
+    expect(apiCalls).toContainEqual({ path: "/api/pairing/exchange", status: 200 });
+    expect(apiCalls.filter((call) => call.path.startsWith("/api/auth/"))).toEqual([]);
   });
-
-  await page.goto(output.url);
-  await page.locator('[data-testid="project-list"], [data-testid="board-empty"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
-
-  expect(apiCalls).toContainEqual({ path: "/api/pairing/exchange", status: 200 });
-  expect(apiCalls.filter((call) => call.path.startsWith("/api/auth/"))).toEqual([]);
 });

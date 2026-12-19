@@ -3,12 +3,11 @@
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { parseJson } from "@orca-board/contract";
 import { ORCA_HC_BIN_ENV, readNonEmptyEnv } from "@orca-board/host-runtime";
-import { chromium, type Browser } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { type BrowserContext } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -17,17 +16,16 @@ import {
   encodeHerdrFrame,
 } from "./adapters/herdr-framed-protocol.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
   expandCollapsedProjects,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { eventually, waitScreenShows } from "./board-live-terminal-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { waitUntil } from "./terminal-screen-stream-test-fixture.ts";
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const TERMINAL_NAME = "vt625-real";
 const DESKTOP_SIZE = { cols: 148, rows: 40 } as const;
 const MOBILE_VIEWPORT = { width: 390, height: 844 } as const;
@@ -173,58 +171,53 @@ class RealHcDesktopViewer {
 }
 
 async function verifyMobileResizeOnRealCore(
-  browser: Browser,
+  context: BrowserContext,
   server: RunningServer,
   viewer: RealHcDesktopViewer,
 ): Promise<void> {
-  const context = await browser.newContext({ viewport: MOBILE_VIEWPORT, deviceScaleFactor: 1, locale: "zh-CN" });
-  try {
-    const page = await context.newPage();
-    const code = await mintBoardPairingCode(server);
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    const list = page.getByTestId("project-list");
-    await list.waitFor({ state: "visible" });
-    await expandCollapsedProjects(list);
-    const toggle = list.locator('[data-testid^="plain-terminals-toggle-"]').first();
-    await toggle.waitFor({ state: "visible" });
-    if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-    await list.getByRole("button", { name: `查看终端 ${TERMINAL_NAME} 的画面` }).click();
-    await waitScreenShows(page, "vt625-real-ready", 5000);
+  const page = await context.newPage();
+  const code = await mintBoardPairingCode(server);
+  await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
+  const list = page.getByTestId("project-list");
+  await list.waitFor({ state: "visible" });
+  await expandCollapsedProjects(list);
+  const toggle = list.locator('[data-testid^="plain-terminals-toggle-"]').first();
+  await toggle.waitFor({ state: "visible" });
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await list.getByRole("button", { name: `查看终端 ${TERMINAL_NAME} 的画面` }).click();
+  await waitScreenShows(page, "vt625-real-ready", 5000);
 
-    const narrowed = await eventually(
-      () => viewer.latestSize !== null && viewer.latestSize.cols >= 20 && viewer.latestSize.cols <= 65,
-      2500,
-    );
-    const mobileSize = await viewer.getSize();
-    if (!narrowed || mobileSize.cols < 20 || mobileSize.cols > 65 || mobileSize.cols >= DESKTOP_SIZE.cols) {
-      throw new Error(`Expected mobile cols in [20, 65] on real herdr-core, got ${String(mobileSize.cols)}x${String(mobileSize.rows)}`);
-    }
+  const narrowed = await eventually(
+    () => viewer.latestSize !== null && viewer.latestSize.cols >= 20 && viewer.latestSize.cols <= 65,
+    2500,
+  );
+  const mobileSize = await viewer.getSize();
+  if (!narrowed || mobileSize.cols < 20 || mobileSize.cols > 65 || mobileSize.cols >= DESKTOP_SIZE.cols) {
+    throw new Error(`Expected mobile cols in [20, 65] on real herdr-core, got ${String(mobileSize.cols)}x${String(mobileSize.rows)}`);
+  }
 
-    const rawOverflow: unknown = await page.evaluate(
-      "({ doc: document.documentElement.scrollWidth, body: document.body.scrollWidth, inner: window.innerWidth })",
-    );
-    const overflow = OverflowSchema.parse(rawOverflow);
-    if (overflow.doc > overflow.inner || overflow.body > overflow.inner) {
-      throw new Error(`Horizontal overflow at 390x844: doc=${String(overflow.doc)} body=${String(overflow.body)} inner=${String(overflow.inner)}`);
-    }
+  const rawOverflow: unknown = await page.evaluate(
+    "({ doc: document.documentElement.scrollWidth, body: document.body.scrollWidth, inner: window.innerWidth })",
+  );
+  const overflow = OverflowSchema.parse(rawOverflow);
+  if (overflow.doc > overflow.inner || overflow.body > overflow.inner) {
+    throw new Error(`Horizontal overflow at 390x844: doc=${String(overflow.doc)} body=${String(overflow.body)} inner=${String(overflow.inner)}`);
+  }
 
-    const trigger = page.getByTestId("mobile-drawer-trigger");
-    await trigger.waitFor({ state: "visible" });
-    await trigger.click();
-    const drawer = page.getByTestId("mobile-drawer-content");
-    await drawer.waitFor({ state: "visible" });
-    await drawer.getByTestId("devices-open-button").click();
-    await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
-    const restored = await eventually(
-      () => viewer.latestSize?.cols === DESKTOP_SIZE.cols && viewer.latestSize.rows === DESKTOP_SIZE.rows,
-      2500,
-    );
-    const afterClose = await viewer.getSize();
-    if (!restored || afterClose.cols !== DESKTOP_SIZE.cols || afterClose.rows !== DESKTOP_SIZE.rows) {
-      throw new Error(`Expected restore to ${String(DESKTOP_SIZE.cols)}x${String(DESKTOP_SIZE.rows)}, got ${String(afterClose.cols)}x${String(afterClose.rows)}`);
-    }
-  } finally {
-    await context.close();
+  const trigger = page.getByTestId("mobile-drawer-trigger");
+  await trigger.waitFor({ state: "visible" });
+  await trigger.click();
+  const drawer = page.getByTestId("mobile-drawer-content");
+  await drawer.waitFor({ state: "visible" });
+  await drawer.getByTestId("devices-open-button").click();
+  await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
+  const restored = await eventually(
+    () => viewer.latestSize?.cols === DESKTOP_SIZE.cols && viewer.latestSize.rows === DESKTOP_SIZE.rows,
+    2500,
+  );
+  const afterClose = await viewer.getSize();
+  if (!restored || afterClose.cols !== DESKTOP_SIZE.cols || afterClose.rows !== DESKTOP_SIZE.rows) {
+    throw new Error(`Expected restore to ${String(DESKTOP_SIZE.cols)}x${String(DESKTOP_SIZE.rows)}, got ${String(afterClose.cols)}x${String(afterClose.rows)}`);
   }
 }
 
@@ -233,15 +226,13 @@ async function runRealHerdrBrowserFlow(hcBin: string): Promise<"real_herdr_core"
   const runtimeDir = mkdtempSync("/tmp/ov-625-");
   const rootDir = mkdtempSync(join("/tmp", `orca-625-${tag}-`));
   const workDir = join(rootDir, "work");
-  const distDir = join(rootDir, "board-dist");
   mkdirSync(workDir, { recursive: true });
   const hcEnv = buildIsolatedHcEnv(runtimeDir, rootDir, `orca-625-${tag}`);
+  const dist = await resolvePrebuiltBoardDist();
   let server: RunningServer | null = null;
   let viewer: RealHcDesktopViewer | null = null;
-  let browser: Browser | null = null;
 
   try {
-    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const runRes = spawnSync(
       hcBin,
       ["run", "--bg", "--name", TERMINAL_NAME, "--cwd", workDir, "--", "sh", "-c", "printf 'vt625-real-ready\\n'; sleep 60"],
@@ -250,32 +241,31 @@ async function runRealHerdrBrowserFlow(hcBin: string): Promise<"real_herdr_core"
     if (runRes.status !== 0) throw new Error(`hc run failed: ${runRes.stderr}`);
     const address = parseJson(runRes.stdout, RunOutputSchema).address;
 
-    viewer = new RealHcDesktopViewer(hcBin, hcEnv, address);
-    await viewer.attachDesktop(DESKTOP_SIZE.cols, DESKTOP_SIZE.rows);
-    const initial = await viewer.getSize();
+    const activeViewer = new RealHcDesktopViewer(hcBin, hcEnv, address);
+    viewer = activeViewer;
+    await activeViewer.attachDesktop(DESKTOP_SIZE.cols, DESKTOP_SIZE.rows);
+    const initial = await activeViewer.getSize();
     if (initial.cols !== DESKTOP_SIZE.cols || initial.rows !== DESKTOP_SIZE.rows) {
       throw new Error(`Expected desktop viewer initial 148x40, got ${String(initial.cols)}x${String(initial.rows)}`);
     }
 
-    server = await bootWithBoardClock((now) => startServer({
-      boardDistDir: distDir,
+    const runningServer = await bootWithBoardClock((now) => startServer({
+      boardDistDir: dist.distDir,
       configOptions: {
         env: { ...hcEnv, ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin },
         homeDir: hcEnv["HOME"] ?? rootDir,
       },
       now,
     }));
-    browser = await chromium.launch({
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-      headless: true,
-      args: [...CHROMIUM_LAUNCH_ARGS],
+    server = runningServer;
+    await withBoardBrowserContext({ viewport: MOBILE_VIEWPORT, deviceScaleFactor: 1, locale: "zh-CN" }, async (context) => {
+      await verifyMobileResizeOnRealCore(context, runningServer, activeViewer);
     });
-    await verifyMobileResizeOnRealCore(browser, server, viewer);
     return "real_herdr_core";
   } finally {
-    await browser?.close();
     viewer?.close();
     await server?.stop();
+    await dist.cleanup();
     spawnSync(hcBin, ["server", "stop"], { env: hcEnv, stdio: "ignore", timeout: 3000 });
     rmSync(runtimeDir, { recursive: true, force: true });
     rmSync(rootDir, { recursive: true, force: true });

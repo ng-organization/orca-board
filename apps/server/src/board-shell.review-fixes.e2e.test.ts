@@ -1,16 +1,15 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import { type Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
   expandCollapsedProjects,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { HerdrCoreTap, type AgentLook } from "./board-live-terminal-tap-test-fixture.ts";
 import {
@@ -24,7 +23,6 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const LONG_NAME = "shell-topbar-detail-header-long-name-398";
 const EMPTY_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 
@@ -141,21 +139,20 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
   const dir = mkdtempSync(join(tmpdir(), "orca-shell-remount-"));
   const workDir = join(dir, "alpha-repo");
   mkdirSync(workDir, { recursive: true });
-  const distDir = join(dir, "board-dist");
+  const dist = await resolvePrebuiltBoardDist();
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
   let core: FakeHerdrCore | null = null;
   let tap: HerdrCoreTap | null = null;
 
   try {
-    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const solo = { address: "t1", name: "solo-claude", cols: 100, rows: 30 } as const;
-    core = await FakeHerdrCore.start(workDir, [solo]);
+    const fakeCore = await FakeHerdrCore.start(workDir, [solo]);
+    core = fakeCore;
     const looks = new Map<string, AgentLook>([[solo.address, { pid: 4102, app: "claude-code", command: "claude" }]]);
-    tap = await HerdrCoreTap.start(core.port, looks);
+    tap = await HerdrCoreTap.start(fakeCore.port, looks);
     const relayBin = writeRelay(dir, tap.port);
-    server = await bootWithBoardClock((now) => startServer({
-      boardDistDir: distDir, now, sessionLocator: EMPTY_SESSION,
+    const runningServer = await bootWithBoardClock((now) => startServer({
+      boardDistDir: dist.distDir, now, sessionLocator: EMPTY_SESSION,
       configOptions: {
         env: {
           ORCA_HOME: join(dir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: relayBin,
@@ -164,26 +161,25 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
         homeDir: "/home/dev",
       },
     }));
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
-    const page = await context.newPage();
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-    await page.getByTestId("sidebar-project-list").waitFor({ state: "visible", timeout: 8_000 });
-    await expandCollapsedProjects(page);
-    await page.getByTestId("sidebar-project-list").getByText(solo.name, { exact: true }).first().click();
+    server = runningServer;
+    await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" }, async (context) => {
+      const page = await context.newPage();
+      await page.goto(`${runningServer.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(runningServer))}`);
+      await page.getByTestId("sidebar-project-list").waitFor({ state: "visible", timeout: 8_000 });
+      await expandCollapsedProjects(page);
+      await page.getByTestId("sidebar-project-list").getByText(solo.name, { exact: true }).first().click();
 
-    const res = await runExitWithoutRemountProbe(page, core, solo.address);
-    expect(res.draftBeforeExit, "退出前草稿已写入发话框").toBe("unsent draft text");
-    expect(res.markedBeforeExit, "退出前已标记 conversation-view 与 message-composer 节点引用").toBe(true);
-    expect(res.lockBannerVisible, "唯一的 AI 退出后底部切换为只读锁定说明").toBe(true);
-    expect(res.textareaCount, "唯一的 AI 退出后不再渲染输入框").toBe(0);
-    expect(res.sameConversationView, "项目列表变空后 conversation-view 仍为同一 DOM 节点实例").toBe(true);
-    expect(res.sameMessageComposer, "项目列表变空后 message-composer 仍为同一 DOM 节点实例").toBe(true);
-    await context.close();
+      const res = await runExitWithoutRemountProbe(page, fakeCore, solo.address);
+      expect(res.draftBeforeExit, "退出前草稿已写入发话框").toBe("unsent draft text");
+      expect(res.markedBeforeExit, "退出前已标记 conversation-view 与 message-composer 节点引用").toBe(true);
+      expect(res.lockBannerVisible, "唯一的 AI 退出后底部切换为只读锁定说明").toBe(true);
+      expect(res.textareaCount, "唯一的 AI 退出后不再渲染输入框").toBe(0);
+      expect(res.sameConversationView, "项目列表变空后 conversation-view 仍为同一 DOM 节点实例").toBe(true);
+      expect(res.sameMessageComposer, "项目列表变空后 message-composer 仍为同一 DOM 节点实例").toBe(true);
+    });
   } finally {
-    if (browser !== null) await browser.close();
     if (server !== null) await server.stop();
+    await dist.cleanup();
     if (tap !== null) await tap.close();
     if (core !== null) await core.close();
     rmSync(dir, { recursive: true, force: true });

@@ -1,21 +1,19 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type ClientRequest, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { type Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { build as viteBuild } from "vite";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientHandlers, HerdrClientPort, HerdrTerminal } from "./adapters/herdr-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolvePrebuiltBoardDist, type ResolvedBoardDist, withBoardBrowserContext } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #672 验收测试（第 1–4 条）：iPhone 独立窗口键盘开着时状态变化、追加消息、提示行消失、断线重连与 100vh 场景下的输入框定位稳定性。
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const MOBILE = { width: 390, height: 844 } as const;
 const SAFE_TOP_PX = 59, SAFE_BOTTOM_PX = 34, KEYBOARD_HEIGHT = 520, KEYBOARD_BOTTOM_OFFSET = MOBILE.height - KEYBOARD_HEIGHT;
 const AGENT_NAME = "claude-kb", INITIAL_REPLY_MARK = "KB_672_INITIAL_REPLY";
@@ -34,18 +32,16 @@ interface KeyboardBoardHarness {
   readonly page: Page; readonly appendAiReply: (text: string) => void;
   readonly transitionStatus: (state: "working" | "done") => Promise<void>; readonly setStreamOffline: (offline: boolean) => void;
 }
-let sharedBuildRoot = "", sharedBoardDist = "", sharedBrowser: Browser | null = null;
+let sharedDist: ResolvedBoardDist | null = null;
 
 beforeAll(async () => {
-  sharedBuildRoot = mkdtempSync(join(tmpdir(), "orca-board-keyboard-672-dist-"));
-  sharedBoardDist = join(sharedBuildRoot, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: sharedBoardDist, emptyOutDir: true } });
-  sharedBrowser = await chromium.launch({ executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
+  sharedDist = await resolvePrebuiltBoardDist();
 });
 
 afterAll(async () => {
-  if (sharedBrowser !== null) await sharedBrowser.close();
-  if (sharedBuildRoot !== "") rmSync(sharedBuildRoot, { recursive: true, force: true });
+  const dist = sharedDist;
+  sharedDist = null;
+  if (dist !== null) await dist.cleanup();
 });
 
 function buildInitialConversation(): string {
@@ -110,7 +106,8 @@ async function createStreamProxy(targetBaseUrl: string): Promise<{
 }
 
 async function withKeyboardBoard(run: (harness: KeyboardBoardHarness) => Promise<void>): Promise<void> {
-  if (sharedBrowser === null) throw new Error("shared browser not initialized");
+  if (sharedDist === null) throw new Error("board dist not initialized");
+  const distDir = sharedDist.distDir;
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-keyboard-672-"));
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
@@ -124,28 +121,30 @@ async function withKeyboardBoard(run: (harness: KeyboardBoardHarness) => Promise
   };
   let server: RunningServer | null = null;
   let proxy: Awaited<ReturnType<typeof createStreamProxy>> | null = null;
-  const context = await sharedBrowser.newContext({ viewport: { ...MOBILE }, deviceScaleFactor: 1, locale: "zh-CN" });
   try {
     const env = { ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", HC_SESSION: "isolated-board-keyboard-e2e-672", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data") };
-    server = await bootWithBoardClock((now) => startServer({ boardDistDir: sharedBoardDist, configOptions: { env }, herdrClient: herdr.client, sessionLocator, now }));
-    proxy = await createStreamProxy(server.baseUrl);
-    const page = await context.newPage();
-    await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-    await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
-    await expandCollapsedProjects(page);
-    await page.getByText(AGENT_NAME, { exact: true }).first().click();
-    await page.getByTestId("conversation-view").getByText(INITIAL_REPLY_MARK).waitFor({ state: "visible", timeout: 8_000 });
-    await page.evaluate(`(() => { document.documentElement.style.setProperty("--space-safe-top", "${String(SAFE_TOP_PX)}px"); document.documentElement.style.setProperty("--space-safe-bottom", "${String(SAFE_BOTTOM_PX)}px"); })()`);
-    await settleFrames(page);
-    let replyCount = 0;
-    const appendAiReply = (text: string): void => {
-      replyCount += 1;
-      const ts = new Date(Date.parse("2026-12-16T08:01:00.000Z") + replyCount * 1_000).toISOString();
-      appendFileSync(convFile, `${JSON.stringify({ type: "assistant", timestamp: ts, message: { content: [{ type: "text", text }] } })}\n`, "utf8");
-    };
-    await run({ page, appendAiReply, transitionStatus: herdr.transitionStatus, setStreamOffline: proxy.setOffline });
+    const runningServer = await bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, herdrClient: herdr.client, sessionLocator, now }));
+    server = runningServer;
+    const runningProxy = await createStreamProxy(runningServer.baseUrl);
+    proxy = runningProxy;
+    await withBoardBrowserContext({ viewport: { ...MOBILE }, deviceScaleFactor: 1, locale: "zh-CN" }, async (context) => {
+      const page = await context.newPage();
+      await page.goto(`${runningProxy.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(runningServer))}`);
+      await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
+      await expandCollapsedProjects(page);
+      await page.getByText(AGENT_NAME, { exact: true }).first().click();
+      await page.getByTestId("conversation-view").getByText(INITIAL_REPLY_MARK).waitFor({ state: "visible", timeout: 8_000 });
+      await page.evaluate(`(() => { document.documentElement.style.setProperty("--space-safe-top", "${String(SAFE_TOP_PX)}px"); document.documentElement.style.setProperty("--space-safe-bottom", "${String(SAFE_BOTTOM_PX)}px"); })()`);
+      await settleFrames(page);
+      let replyCount = 0;
+      const appendAiReply = (text: string): void => {
+        replyCount += 1;
+        const ts = new Date(Date.parse("2026-12-16T08:01:00.000Z") + replyCount * 1_000).toISOString();
+        appendFileSync(convFile, `${JSON.stringify({ type: "assistant", timestamp: ts, message: { content: [{ type: "text", text }] } })}\n`, "utf8");
+      };
+      await run({ page, appendAiReply, transitionStatus: herdr.transitionStatus, setStreamOffline: runningProxy.setOffline });
+    });
   } finally {
-    await context.close();
     if (proxy !== null) await proxy.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });

@@ -1,18 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import { type Locator, type Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -20,7 +19,6 @@ import { startServer, type RunningServer } from "./index.ts";
 // 打开那次运行）。看板：两个带 GitHub origin 的仓库（remote_repo），各有一个 AI。`ci.list`（GET /api/ci）在浏览器里拦下来，
 // 回造好的数据（假仓库名、假机器名）；github.com 的页也拦下来回一页空白，不出网。
 // 标签怎么找：看得见的 role="tab"、名字「CI」；首页上看不到时先从整页列表点开一个 AI 再找。运行行是 href 等于 html_url 的链接。
-const BOARD_ROOT = resolve(import.meta.dirname, "../../board");
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const NARROW = { width: 360, height: 800 } as const;
 const FIRST_CREATED_MS = Date.parse("2026-12-09T09:00:00.000Z");
@@ -71,7 +69,7 @@ async function writeFakeCore(rootDir: string): Promise<string> {
   return binPath;
 }
 
-async function startCiTabServer(rootDir: string): Promise<RunningServer> {
+async function startCiTabServer(rootDir: string, boardDist: string): Promise<RunningServer> {
   for (const spec of DIRS) {
     const dir = join(rootDir, spec.dir);
     await mkdir(dir, { recursive: true });
@@ -79,8 +77,6 @@ async function startCiTabServer(rootDir: string): Promise<RunningServer> {
     execFileSync("git", ["-C", dir, "remote", "add", "origin", spec.origin], { stdio: "ignore" });
   }
   const fakeCore = await writeFakeCore(rootDir);
-  const boardDist = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_ROOT, logLevel: "silent", build: { emptyOutDir: true, outDir: boardDist } });
   const env = {
     ORCA_HC_BIN: fakeCore, ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0",
     HC_SESSION: "isolated-board-ci-tab-e2e-546",
@@ -159,7 +155,9 @@ it("#546 第 13 条：手机宽度 360px 下 CI 页整页没有横向滚动，�
   const rootDir = await mkdtemp(join(tmpdir(), "orca-board-ci-tab-546-"));
   const cleanups: (() => Promise<void>)[] = [() => rm(rootDir, { recursive: true, force: true })];
   try {
-    const server = await startCiTabServer(rootDir);
+    const dist = await resolvePrebuiltBoardDist();
+    cleanups.unshift(() => dist.cleanup());
+    const server = await startCiTabServer(rootDir, dist.distDir);
     cleanups.unshift(() => server.stop());
     const projects = parseJson(await asOwner(server, "GET", "/api/agents"), ProjectsSchema).projects;
     const remote = projects.filter((p) => p.kind === "remote_repo");
@@ -168,43 +166,39 @@ it("#546 第 13 条：手机宽度 360px 下 CI 页整页没有横向滚动，�
     const target = runUrl(remote[0]?.name ?? "", 1_002);
 
     const code = await mintBoardPairingCode(server);
-    const browser = await chromium.launch({
-      args: [...CHROMIUM_LAUNCH_ARGS], headless: true,
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
+    await withBoardBrowserContext({ locale: "zh-CN", viewport: NARROW }, async (context) => {
+      await context.route((url) => url.pathname === `${API_PREFIX}/ci`, async (route) => {
+        const projectId = new URL(route.request().url()).searchParams.get("projectId");
+        const body = { projects: projectId === null ? ciProjects : ciProjects.filter((p) => p["projectId"] === projectId) };
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+      });
+      await context.route("https://github.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>run</title>" }));
+      const page = await context.newPage();
+      await page.goto(new URL(`/#code=${encodeURIComponent(code)}`, server.baseUrl).href);
+
+      await openMobileCiEntry(page);
+      await page.getByTestId("sidebar-ci-page").waitFor({ state: "visible", timeout: 5_000 });
+      const link = page.locator(`a[href="${target}"]`).first();
+      await link.waitFor({ state: "visible", timeout: 5_000 });
+
+      const measured = MeasuredSchema.parse(await page.evaluate(`(() => {
+        const el = Array.from(document.querySelectorAll("a[href]")).find((a) => a.getAttribute("href") === ${JSON.stringify(target)});
+        const box = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 10));
+        return {
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          link: { left: box.left, right: box.right, height: box.height, hitIsLink: hit !== null && el.contains(hit) },
+        };
+      })()`));
+      expect(measured.pageOverflow, "360px 宽整页没有横向滚动").toBeLessThanOrEqual(0);
+      expect(measured.link.left, "运行行左边不出屏").toBeGreaterThanOrEqual(-0.5);
+      expect(measured.link.right, "运行行右边不出屏").toBeLessThanOrEqual(NARROW.width + 0.5);
+      expect(measured.link.hitIsLink, "运行行没被别的东西盖住").toBe(true);
+
+      const [popup] = await Promise.all([context.waitForEvent("page", { timeout: 5_000 }), link.click()]);
+      await popup.waitForLoadState("domcontentloaded");
+      expect(popup.url(), "点运行行在新标签页打开那次运行").toBe(target);
     });
-    cleanups.unshift(() => browser.close());
-    const context = await browser.newContext({ locale: "zh-CN", viewport: NARROW });
-    await context.route((url) => url.pathname === `${API_PREFIX}/ci`, async (route) => {
-      const projectId = new URL(route.request().url()).searchParams.get("projectId");
-      const body = { projects: projectId === null ? ciProjects : ciProjects.filter((p) => p["projectId"] === projectId) };
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
-    });
-    await context.route("https://github.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>run</title>" }));
-    const page = await context.newPage();
-    await page.goto(new URL(`/#code=${encodeURIComponent(code)}`, server.baseUrl).href);
-
-    await openMobileCiEntry(page);
-    await page.getByTestId("sidebar-ci-page").waitFor({ state: "visible", timeout: 5_000 });
-    const link = page.locator(`a[href="${target}"]`).first();
-    await link.waitFor({ state: "visible", timeout: 5_000 });
-
-    const measured = MeasuredSchema.parse(await page.evaluate(`(() => {
-      const el = Array.from(document.querySelectorAll("a[href]")).find((a) => a.getAttribute("href") === ${JSON.stringify(target)});
-      const box = el.getBoundingClientRect();
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 10));
-      return {
-        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        link: { left: box.left, right: box.right, height: box.height, hitIsLink: hit !== null && el.contains(hit) },
-      };
-    })()`));
-    expect(measured.pageOverflow, "360px 宽整页没有横向滚动").toBeLessThanOrEqual(0);
-    expect(measured.link.left, "运行行左边不出屏").toBeGreaterThanOrEqual(-0.5);
-    expect(measured.link.right, "运行行右边不出屏").toBeLessThanOrEqual(NARROW.width + 0.5);
-    expect(measured.link.hitIsLink, "运行行没被别的东西盖住").toBe(true);
-
-    const [popup] = await Promise.all([context.waitForEvent("page", { timeout: 5_000 }), link.click()]);
-    await popup.waitForLoadState("domcontentloaded");
-    expect(popup.url(), "点运行行在新标签页打开那次运行").toBe(target);
   } finally {
     for (const cleanup of cleanups) await cleanup();
   }

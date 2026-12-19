@@ -1,20 +1,17 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type Page, type Route } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { type Page, type Route } from "playwright-core";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { bootWithBoardClock, expandCollapsedProjects, resolvePrebuiltBoardDist, type ResolvedBoardDist, withBoardBrowserContext } from "./board-browser-test-fixture.ts";
 import { mintBoardLoginCode } from "./board-composer-review-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
 import { startServer } from "./index.ts";
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const tempDirs: string[] = [];
-let sharedDistDir = "";
-let sharedBrowser: Browser | null = null;
+let sharedDist: ResolvedBoardDist | null = null;
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -42,11 +39,12 @@ async function runWithBoard(
   sessionName: string,
   fn: (page: Page) => Promise<void>,
 ): Promise<void> {
-  if (sharedBrowser === null) throw new Error("browser not initialized");
+  if (sharedDist === null) throw new Error("board dist not initialized");
+  const distDir = sharedDist.distDir;
   const rootDir = makeTempDir(prefix);
   const fixture = createSeg3E2eFixture(rootDir);
   const server = await bootWithBoardClock((now) => startServer({
-    boardDistDir: sharedDistDir, now,
+    boardDistDir: distDir, now,
     configOptions: {
       env: {
         ORCA_HOME: fixture.orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fixture.fakeHcBin,
@@ -55,17 +53,20 @@ async function runWithBoard(
     },
     sessionLocator: fixture.sessionLocator,
   }));
-  const context = await sharedBrowser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
-  const page = await context.newPage();
   try {
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
-    await expandCollapsedProjects(page);
-    await page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
-    await page.getByText("History message #55").waitFor({ state: "visible" });
-    await fn(page);
+    await withBoardBrowserContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" }, async (context) => {
+      const page = await context.newPage();
+      try {
+        await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardLoginCode(server))}`);
+        await expandCollapsedProjects(page);
+        await page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
+        await page.getByText("History message #55").waitFor({ state: "visible" });
+        await fn(page);
+      } finally {
+        await page.unrouteAll({ behavior: "ignoreErrors" });
+      }
+    });
   } finally {
-    await page.unrouteAll({ behavior: "ignoreErrors" });
-    await context.close();
     await server.stop();
   }
 }
@@ -121,18 +122,13 @@ async function installSessionMockRoutes(page: Page): Promise<void> {
 }
 
 beforeAll(async () => {
-  sharedDistDir = mkdtempSync(join(tmpdir(), "orca-board-interrupt-review-dist-"));
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: sharedDistDir, emptyOutDir: true } });
-  sharedBrowser = await chromium.launch({
-    executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-    headless: true,
-    args: [...CHROMIUM_LAUNCH_ARGS],
-  });
+  sharedDist = await resolvePrebuiltBoardDist();
 });
 
 afterAll(async () => {
-  if (sharedBrowser !== null) await sharedBrowser.close();
-  if (sharedDistDir !== "") rmSync(sharedDistDir, { recursive: true, force: true });
+  const dist = sharedDist;
+  sharedDist = null;
+  if (dist !== null) await dist.cleanup();
 });
 
 afterEach(() => {

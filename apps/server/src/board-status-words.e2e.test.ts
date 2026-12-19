@@ -1,19 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { type Locator, type Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
   expandCollapsedProjects,
+  getSharedBoardBrowser,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  type ResolvedBoardDist,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -52,7 +52,6 @@ const OLD_WORDS: Readonly<Record<Locale, RegExp>> = {
   en: /\b(?:working|new reply|idle|unreported)\b/iu,
 };
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const PROJECT = "words-repo";
 const EMPTY_SESSIONS: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const MARK_READ_URL = /\/agents\/[^/]+\/read(?:\?|$)/u;
@@ -101,7 +100,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
 let rootDir = "";
 let server: RunningServer | null = null;
-let browser: Browser | null = null;
+let sharedDist: ResolvedBoardDist | null = null;
 
 beforeAll(async () => {
   rootDir = mkdtempSync(join(tmpdir(), "orca-board-status-words-458-"));
@@ -109,33 +108,31 @@ beforeAll(async () => {
   mkdirSync(projectDir, { recursive: true });
   execFileSync("git", ["init", "-q", projectDir], { stdio: "ignore" });
   const hcBin = writeFakeHc(rootDir, AIS.map((ai, index) => hcRecord(projectDir, ai, index)));
-  const distDir = join(rootDir, "dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
+  sharedDist = await resolvePrebuiltBoardDist();
   const env = {
     ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-status-words-e2e-458",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),
   };
+  const distDir = sharedDist.distDir;
   server = await bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSIONS, now }));
-  browser = await chromium.launch({
-    executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-    headless: true, args: [...CHROMIUM_LAUNCH_ARGS],
-  });
 });
 
 afterAll(async () => {
-  if (browser !== null) await browser.close();
+  const dist = sharedDist;
+  sharedDist = null;
   if (server !== null) await server.stop();
+  if (dist !== null) await dist.cleanup();
   if (rootDir !== "") rmSync(rootDir, { recursive: true, force: true });
 });
 
-function running(): { readonly server: RunningServer; readonly browser: Browser } {
-  if (server === null || browser === null) throw new Error("server or browser did not start");
-  return { server, browser };
+function running(): RunningServer {
+  if (server === null) throw new Error("server did not start");
+  return server;
 }
 
 async function ownerCall(method: "GET" | "POST", path: string): Promise<string> {
-  const res = await fetch(`${running().server.baseUrl}${path}`, {
-    method, headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${running().server.ownerToken}` },
+  const res = await fetch(`${running().baseUrl}${path}`, {
+    method, headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${running().ownerToken}` },
   });
   if (res.status !== 200) throw new Error(`${method} ${path} failed with ${String(res.status)}`);
   return res.text();
@@ -171,11 +168,12 @@ async function hasLeftColumn(page: Page): Promise<boolean> {
 
 /** Opens the board in `locale` with the left column showing and every collapsed place in it opened. */
 async function openBoard(locale: Locale): Promise<Page> {
-  const context = await running().browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
+  const shared = await getSharedBoardBrowser();
+  const context = await shared.newContext({ viewport: { width: 1280, height: 800 }, locale });
   const page = await context.newPage();
   await page.route(MARK_READ_URL, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
-  const code = await mintBoardPairingCode(running().server);
-  await page.goto(`${running().server.baseUrl}/#code=${encodeURIComponent(code)}`);
+  const code = await mintBoardPairingCode(running());
+  await page.goto(`${running().baseUrl}/#code=${encodeURIComponent(code)}`);
   await expandCollapsedProjects(page);
   if (!(await hasLeftColumn(page))) {
     await expandAll(page.locator("body"));

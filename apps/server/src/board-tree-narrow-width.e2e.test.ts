@@ -1,13 +1,12 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import { type Page } from "playwright-core";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolveBoardBrowserExecutable,
+  bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolvePrebuiltBoardDist, withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -19,8 +18,6 @@ import { startServer, type RunningServer } from "./index.ts";
 // order (status unclipped -> name >= 48px or full -> role tag shrinks with ellipsis
 // then hides while keeping tooltip and aria-label -> no mark-read button),
 // continuous guide lines, and single-line row height <= 44px.
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
 const SIDEBAR_WIDTHS_PX = [300, 360] as const;
 const MIN_LONG_NAME_WIDTH_PX = 48;
 const MAX_ROW_HEIGHT_PX = 64;
@@ -128,13 +125,11 @@ function writeFakeHc(rootDir: string, workDir: string): string {
   return binPath;
 }
 
-async function startNarrowBoard(): Promise<RunningServer> {
+async function startNarrowBoard(distDir: string): Promise<RunningServer> {
   const rootDir = makeTempDir("orca-board-narrow-tree-");
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
   const fakeHcBin = writeFakeHc(rootDir, workDir);
-  const distDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   return bootWithBoardClock((now) => startServer({
     boardDistDir: distDir, now,
     configOptions: {
@@ -281,28 +276,27 @@ afterEach(() => {
 });
 
 it("#352 300px/360px 中英文左栏按让位顺序显示状态、名字、标签（缩略/隐藏仍保留悬停与读屏），无已读按钮，树线连续，对话页头可见 role、普通终端详情显示项目/普通终端/只读且无 role/group", async () => {
-  const server = await startNarrowBoard();
-  let browser: Browser | null = null;
+  const dist = await resolvePrebuiltBoardDist();
+  let server: RunningServer | null = null;
   try {
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-
+    const runningServer = await startNarrowBoard(dist.distDir);
+    server = runningServer;
     const verifiedLocales: string[] = [];
     for (const locale of ["zh-CN", "en"] as const) {
-      const code = await mintBoardPairingCode(server);
-      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
-      const page = await context.newPage();
-      await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-      await expandCollapsedProjects(page.getByTestId("sidebar-project-list"));
-      await page.getByTestId("sidebar-project-list").getByText("lead-claude", { exact: true }).first().click();
-      await page.locator("aside.board-sidebar").waitFor({ state: "visible" });
-      await verifyLocaleLayout(page, locale);
-      verifiedLocales.push(locale);
-      await context.close();
+      const code = await mintBoardPairingCode(runningServer);
+      await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale }, async (context) => {
+        const page = await context.newPage();
+        await page.goto(`${runningServer.baseUrl}/#code=${encodeURIComponent(code)}`);
+        await expandCollapsedProjects(page.getByTestId("sidebar-project-list"));
+        await page.getByTestId("sidebar-project-list").getByText("lead-claude", { exact: true }).first().click();
+        await page.locator("aside.board-sidebar").waitFor({ state: "visible" });
+        await verifyLocaleLayout(page, locale);
+        verifiedLocales.push(locale);
+      });
     }
     expect(verifiedLocales).toEqual(["zh-CN", "en"]);
   } finally {
-    if (browser !== null) await browser.close();
-    await server.stop();
+    if (server !== null) await server.stop();
+    await dist.cleanup();
   }
 });
