@@ -121,11 +121,13 @@ class QuotaServiceImpl implements QuotaService {
 
   private shouldUseCache(nowMs: number, refreshRequested: boolean): boolean {
     if (this.cachedSnapshot === null) return false;
+    const ttlMs = this.quotaConfig.cache_ttl_seconds * 1_000;
+    const withinTtl = nowMs - this.cachedSnapshot.cachedAtMs < ttlMs;
+    if (!withinTtl) return false;
     if (refreshRequested) {
       return this.computeNextManualRefreshAt(nowMs) !== null;
     }
-    const ttlMs = this.quotaConfig.cache_ttl_seconds * 1_000;
-    return nowMs - this.cachedSnapshot.cachedAtMs < ttlMs;
+    return true;
   }
 
   private buildFailureOutcome(provider: QuotaProvider, reason: QuotaUnavailableReason): ProviderFetchOutcome {
@@ -219,6 +221,23 @@ class QuotaServiceImpl implements QuotaService {
   async listQuota(input?: ListQuotaInput): Promise<ListQuotaOutput> {
     const refreshRequested = input?.refresh === true;
     const nowMs = this.now().getTime();
+    if (this.disposed) {
+      const providers =
+        this.cachedSnapshot !== null
+          ? this.cachedSnapshot.providers
+          : QUOTA_PROVIDERS.map((provider) => unavailableGroup(provider, "command_failed"));
+      const fetchedAt =
+        this.cachedSnapshot !== null
+          ? this.cachedSnapshot.fetchedAt
+          : new Date(nowMs).toISOString();
+      return buildFinalOutput({
+        providers,
+        fetchedAt,
+        cacheTtlSeconds: this.quotaConfig.cache_ttl_seconds,
+        nextManualRefreshAt: this.computeNextManualRefreshAt(nowMs),
+        logger: this.logger,
+      });
+    }
     if (this.shouldUseCache(nowMs, refreshRequested) && this.cachedSnapshot !== null) {
       return buildFinalOutput({
         providers: this.cachedSnapshot.providers,
