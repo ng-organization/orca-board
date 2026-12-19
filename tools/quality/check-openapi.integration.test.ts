@@ -2,7 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { baseProcedure } from "@orca-board/contract";
+import {
+  baseProcedure,
+  contract,
+  listContractProcedures,
+} from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -16,7 +20,10 @@ describe("checkOpenApi git repository integration", () => {
   it("verifies real git repo tracking, writeOpenApiSpec, and drift end-to-end", async () => {
     const realRepoCheck = await checkOpenApi(createDefaultSource(process.cwd()));
     expect(realRepoCheck.ok).toBe(true);
-    expect(realRepoCheck.procedureCount).toBe(7);
+    expect(realRepoCheck.procedureCount).toBe(
+      listContractProcedures(contract).length,
+    );
+    expect(realRepoCheck.procedureCount).toBeGreaterThanOrEqual(7);
 
     const brokenRouter = {
       leaky: baseProcedure

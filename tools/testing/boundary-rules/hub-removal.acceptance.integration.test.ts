@@ -46,7 +46,7 @@ const REMOVED_PATHS = [
   "apps/server/src/service/front-gate/merge-gate",
   "apps/server/src/adapters/front-gate/front-gate-merge-port.ts",
   "packages/contract/src/hub",
-  "packages/contract/src/work-groups",
+  // packages/contract/src/work-groups 已按 ADR 0026（#746 / #791）重建为非中枢工作组契约目录，因此移出禁令清单（#820）。
   "packages/contract/src/roles",
   "tools/hub-boundary",
   "tools/eslint-rules/hub",
