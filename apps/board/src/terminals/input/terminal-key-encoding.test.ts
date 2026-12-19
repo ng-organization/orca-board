@@ -142,6 +142,8 @@ it("normalizes pasted line endings and wraps/sanitizes bracketed paste mode", ()
   expect(nestedBypass).toBe("\x1b[200~saferm -rf ~\r\x1b[201~");
   expect(nestedBypass.indexOf("\x1b[201~")).toBe(nestedBypass.length - "\x1b[201~".length);
   expect(nestedBypass.slice("\x1b[200~".length, -"\x1b[201~".length)).not.toContain("\x1b");
+
+  expect(encodePastedText("a\x1b[Ab", true)).toBe("\x1b[200~a[Ab\x1b[201~");
 });
 
 it("maps soft-keyboard beforeinput deletion and newline types outside IME composition", () => {

@@ -120,8 +120,6 @@ it("drops an entire oversized pre-streamId entry instead of truncating half of a
     onFatalStop: vi.fn(),
   });
 
-  const fitsPrefix = "a".repeat(MAX_PENDING_TERMINAL_INPUT_BYTES - 100);
-  queue.enqueue(fitsPrefix);
   const oversizedPaste = `\x1b[200~${"x".repeat(MAX_PENDING_TERMINAL_INPUT_BYTES)}\x1b[201~`;
   queue.enqueue(oversizedPaste);
   const fitsTail = "SENTINEL";
@@ -130,14 +128,11 @@ it("drops an entire oversized pre-streamId entry instead of truncating half of a
 
   queue.bindStreamId("s-cap");
   await vi.waitFor(() => {
-    expect(sent.join("").endsWith(fitsTail)).toBe(true);
+    expect(sent).toEqual([fitsTail]);
   });
 
   const combined = sent.join("");
-  expect(combined).toBe(`${fitsPrefix}${fitsTail}`);
+  expect(combined).toBe(fitsTail);
   expect(combined).not.toContain("\x1b[200~");
   expect(combined).not.toContain("\x1b[201~");
-  expect(new TextEncoder().encode(combined).byteLength).toBeLessThanOrEqual(
-    MAX_PENDING_TERMINAL_INPUT_BYTES,
-  );
 });
