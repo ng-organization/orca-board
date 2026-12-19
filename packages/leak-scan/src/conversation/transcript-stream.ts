@@ -24,14 +24,10 @@ const NEWLINE_BYTE = 0x0a;
 
 const CLAUDE_TYPE_USER_COMPACT = Buffer.from('"type":"user"', "utf8");
 const CLAUDE_TYPE_USER_SPACED = Buffer.from('"type": "user"', "utf8");
-const CLAUDE_TYPE_QUEUE_OP_COMPACT = Buffer.from('"type":"queue-operation"', "utf8");
-const CLAUDE_TYPE_QUEUE_OP_SPACED = Buffer.from('"type": "queue-operation"', "utf8");
-const CLAUDE_OP_ENQUEUE_COMPACT = Buffer.from('"operation":"enqueue"', "utf8");
-const CLAUDE_OP_ENQUEUE_SPACED = Buffer.from('"operation": "enqueue"', "utf8");
-const CLAUDE_TYPE_ATTACHMENT_COMPACT = Buffer.from('"type":"attachment"', "utf8");
-const CLAUDE_TYPE_ATTACHMENT_SPACED = Buffer.from('"type": "attachment"', "utf8");
-const CLAUDE_ATT_QUEUED_COMPACT = Buffer.from('"type":"queued_command"', "utf8");
-const CLAUDE_ATT_QUEUED_SPACED = Buffer.from('"type": "queued_command"', "utf8");
+const CLAUDE_QUEUE_OP_MARKER = Buffer.from('"queue-operation"', "utf8");
+const CLAUDE_ENQUEUE_MARKER = Buffer.from("enqueue", "utf8");
+const CLAUDE_ATTACHMENT_MARKER = Buffer.from('"attachment"', "utf8");
+const CLAUDE_QUEUED_CMD_MARKER = Buffer.from("queued_command", "utf8");
 const CLAUDE_TOOL_RESULT_MARKER = Buffer.from('"tool_result"', "utf8");
 const CLAUDE_CONTENT_TOOL_ARR_1 = Buffer.from('"content":[{"type":"tool_result"', "utf8");
 const CLAUDE_CONTENT_TOOL_ARR_2 = Buffer.from('"content":[{"tool_use_id"', "utf8");
@@ -98,15 +94,9 @@ function containsEither(line: Buffer, compact: Buffer, spaced: Buffer): boolean 
 }
 
 function mayContainClaudeQueuedMessageLine(line: Buffer): boolean {
-  if (
-    containsEither(line, CLAUDE_TYPE_QUEUE_OP_COMPACT, CLAUDE_TYPE_QUEUE_OP_SPACED) &&
-    containsEither(line, CLAUDE_OP_ENQUEUE_COMPACT, CLAUDE_OP_ENQUEUE_SPACED)
-  ) {
-    return true;
-  }
   return (
-    containsEither(line, CLAUDE_TYPE_ATTACHMENT_COMPACT, CLAUDE_TYPE_ATTACHMENT_SPACED) &&
-    containsEither(line, CLAUDE_ATT_QUEUED_COMPACT, CLAUDE_ATT_QUEUED_SPACED)
+    (line.indexOf(CLAUDE_QUEUE_OP_MARKER) !== -1 && line.indexOf(CLAUDE_ENQUEUE_MARKER) !== -1) ||
+    (line.indexOf(CLAUDE_ATTACHMENT_MARKER) !== -1 && line.indexOf(CLAUDE_QUEUED_CMD_MARKER) !== -1)
   );
 }
 
