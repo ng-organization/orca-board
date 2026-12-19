@@ -9,11 +9,10 @@ import {
   EVENT_KINDS,
   GLOSSARY_TERMS,
   IDENTITY_KINDS,
+  LIAISON_ROLE_ID,
   PROJECT_KINDS,
   PUBLIC_BOARD_SHELL_ASSETS,
-  ROLE_KINDS,
   WAITING_KINDS,
-  WORK_GROUP_ROLE_KINDS,
 } from "../index.ts";
 
 const EXPECTED_GLOSSARY_PAIRS: Readonly<Record<string, string>> = {
@@ -69,8 +68,7 @@ describe("GLOSSARY.md alignment", () => {
       ...WAITING_KINDS,
       ...AGENT_PROVIDERS,
       ...IDENTITY_KINDS,
-      ...ROLE_KINDS,
-      ...WORK_GROUP_ROLE_KINDS,
+      LIAISON_ROLE_ID,
       ...EVENT_KINDS,
       ...PROJECT_KINDS,
       ...PUBLIC_BOARD_SHELL_ASSETS,

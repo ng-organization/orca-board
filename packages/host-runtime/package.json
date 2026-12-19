@@ -6,6 +6,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "dependencies": {
+    "smol-toml": "catalog:"
+  },
   "devDependencies": {
     "@orca-board/contract": "workspace:*",
     "zod": "catalog:"

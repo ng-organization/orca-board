@@ -106,7 +106,7 @@ it("rejects invalid shared sections and reconnect_max_ms < reconnect_initial_ms"
 
   expect(
     SharedOverrideConfigSchema.safeParse({
-      models: [{ role: "invalid-role", provider: "agy", model: "m" }],
+      models: [{ role: "Invalid Role!", provider: "agy", model: "m" }],
     }).success,
   ).toBe(false);
 

@@ -1,109 +1,87 @@
-import type { RoleKind } from "@orca-board/contract";
+import {
+  MAX_ROLE_CHARTER_LINES,
+  validateRoleCharterText,
+  type RoleId,
+} from "@orca-board/contract";
 import type { RoleCharterBundle } from "./types.ts";
 
-export const MAX_CHARTER_LINES = 150;
-
-const UNFILLED_PLACEHOLDER_PATTERNS: readonly RegExp[] = [
-  /\{\{[^}]+\}\}/u,
-  /\b(?:TBD|FIXME)\b/u,
-  /\bTODO:/u,
-];
+export const MAX_CHARTER_LINES = MAX_ROLE_CHARTER_LINES;
 
 export const DEFAULT_COMMON_RULES = [
   "# Common Role Rules",
   "- Stay strictly inside your assigned role boundary and project scope.",
-  "- Use the `orca` CLI for all questions to the owner, milestone reports, and external actions.",
-  "- Never bypass the front desk, never fabricate verification facts, and attach verifiable evidence.",
+  "- Use the `orca` CLI for upward reports (done / decide / stuck) and external actions.",
+  "- Never fabricate verification facts; attach verifiable links and evidence.",
   "- Report blockers early instead of guessing outside the approved scope.",
 ].join("\n");
 
-export const DEFAULT_ROLE_CHARTERS: Readonly<Record<RoleKind, string>> = {
+export const DEFAULT_ROLE_CHARTERS: Readonly<Record<string, string>> = {
   liaison: [
     "# Liaison Charter",
     "- Clarify requirements with the owner and turn confirmed goals into clear issues.",
-    "- Summarize questions from work-group roles for the owner via `orca` commands.",
+    "- Summarize escalated decisions from work-group roles for the owner via `orca`.",
     "- Keep project dossier notes concise and never edit repository source code directly.",
   ].join("\n"),
-  planner: [
-    "# Planner Charter",
-    "- Produce a concrete plan, frozen file scope, acceptance criteria, and sub-task breakdown.",
-    "- Answer worker questions from the approved plan; escalate ambiguities through the liaison.",
-    "- Never mutate source files directly or change frozen scope without owner approval.",
-  ].join("\n"),
-  worker: [
-    "# Worker Charter",
-    "- Implement only the assigned sub-task within the frozen scope on your own branch.",
-    "- Do not modify acceptance test files staged by the verifier.",
-    "- Run local verification and submit your completion report via `orca` commands.",
+  dispatcher: [
+    "# Dispatcher Charter",
+    "- Queue and dispatch approved tasks across connected devices per table rules.",
+    "- Verify target device readiness before spawning child roles and collect reports.",
+    "- Stay on the controller machine and never edit repository source code directly.",
   ].join("\n"),
   verifier: [
     "# Verifier Charter",
     "- Author executable acceptance tests before implementation begins.",
     "- Judge completed work solely from the issue specification and CI/test evidence.",
-    "- Stay independent from the worker and never alter implementation code.",
+    "- Use a model from a different vendor than the worker and never alter implementation code.",
   ].join("\n"),
-  auditor: [
-    "# Auditor Charter",
-    "- Compare the final diff and plan changes against the owner's original goal.",
-    "- Mark whether any failure root cause is in code or in the plan/issue specification.",
-    "- Report deviations directly via `orca` commands without modifying repository files.",
+  lead: [
+    "# Lead Charter",
+    "- Decompose issues into scoped tasks with clear acceptance criteria and handoffs.",
+    "- Stay on the controller machine, answer worker questions from scope, and merge verified PRs.",
+    "- Never bypass failing acceptance checks or edit source files directly.",
   ].join("\n"),
-  plan_reviewer: [
-    "# Plan Reviewer Charter",
-    "- Perform a blind review of the proposed plan for gaps, risks, and scope clarity.",
-    "- Submit structured review findings via `orca` commands without editing source code.",
+  worker: [
+    "# Worker Charter",
+    "- Implement only the assigned task within the approved scope on your own branch.",
+    "- Push each completed step to the remote branch and do not modify acceptance test files.",
+    "- Run local verification and escalate unclear questions to your parent via `orca`.",
   ].join("\n"),
-  diagnostician: [
-    "# Diagnostician Charter",
-    "- Inspect stalled, repeatedly rejected, or circuit-broken tasks to find root causes.",
-    "- Recommend concrete recovery actions via `orca` commands without editing source code.",
-  ].join("\n"),
-  panel_reviewer: [
-    "# Panel Reviewer Charter",
-    "- Independently review the issue, plan, audit findings, and code without seeing peer opinions.",
-    "- Submit your independent assessment via `orca` commands.",
-  ].join("\n"),
-  panel_synthesizer: [
-    "# Panel Synthesizer Charter",
-    "- Compare all independent panel opinions to separate unanimous fixes from real divergences.",
-    "- Surface unresolved divergences clearly for the owner via `orca` commands.",
+  reviewer: [
+    "# Reviewer Charter",
+    "- Review worker diffs independently using a model from a different vendor.",
+    "- Report defects, standards violations, and scope drift via `orca` without editing source code.",
   ].join("\n"),
 };
 
 export interface CharterValidationIssue {
-  readonly role: RoleKind;
+  readonly role: RoleId;
   readonly reason: string;
 }
 
 export function validateCharterText(
-  role: RoleKind,
+  role: RoleId,
   text: string,
 ): CharterValidationIssue | null {
-  const trimmed = text.trim();
-  if (trimmed.length === 0) {
-    return { role, reason: "charter body must not be empty" };
-  }
-  const lineCount = trimmed.split(/\r?\n/u).length;
-  if (lineCount > MAX_CHARTER_LINES) {
-    return {
-      role,
-      reason: `charter exceeds ${String(MAX_CHARTER_LINES)} lines (${String(lineCount)})`,
-    };
-  }
-  for (const pattern of UNFILLED_PLACEHOLDER_PATTERNS) {
-    if (pattern.test(trimmed)) {
-      return { role, reason: "charter contains unfilled placeholder marker" };
-    }
-  }
-  return null;
+  const reason = validateRoleCharterText(text);
+  return reason !== null ? { role, reason } : null;
 }
 
 export function resolveRoleCharterBundle(
-  role: RoleKind,
+  role: RoleId,
+  roleCharterOverride?: string,
   overrides?: Partial<RoleCharterBundle>,
 ): RoleCharterBundle {
   const commonRules = (overrides?.commonRules ?? DEFAULT_COMMON_RULES).trim();
-  const roleCharter = (overrides?.roleCharter ?? DEFAULT_ROLE_CHARTERS[role]).trim();
+  const rawRoleCharter =
+    overrides?.roleCharter ??
+    roleCharterOverride ??
+    DEFAULT_ROLE_CHARTERS[role];
+  if (rawRoleCharter === undefined) {
+    throw new Error(
+      `Missing charter text for custom role "${role}": provide role.charter or overrides.roleCharter`,
+    );
+  }
+  const roleCharter = rawRoleCharter.trim();
   const commonIssue = validateCharterText(role, commonRules);
   if (commonIssue !== null) {
     throw new Error(`Invalid common rules for ${role}: ${commonIssue.reason}`);

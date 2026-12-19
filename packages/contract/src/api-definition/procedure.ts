@@ -11,11 +11,11 @@ import { COMMON_ERRORS } from "./errors.ts";
 import type { Identity } from "../shared/identity.ts";
 import {
   IdentityKindSchema,
-  RoleKindSchema,
+  RoleIdSchema,
   SendableAgentStatusSchema,
   type AgentStatus,
   type IdentityKind,
-  type RoleKind,
+  type RoleId,
 } from "../shared/vocabulary.ts";
 
 export const BearerAccessSchema = z
@@ -29,7 +29,7 @@ export const BearerAccessSchema = z
         "allowedIdentities must not contain duplicates",
       ),
     allowedRoles: z
-      .array(RoleKindSchema)
+      .array(RoleIdSchema)
       .min(1)
       .refine(
         (items) => new Set(items).size === items.length,
@@ -63,7 +63,7 @@ export type ProcedureAccess =
   | {
       readonly auth: "bearer";
       readonly allowedIdentities: readonly [IdentityKind, ...IdentityKind[]];
-      readonly allowedRoles?: readonly [RoleKind, ...RoleKind[]];
+      readonly allowedRoles?: readonly [RoleId, ...RoleId[]];
     }
   | {
       readonly auth: "one_time_code";

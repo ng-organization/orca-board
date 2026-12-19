@@ -88,7 +88,7 @@ describe("PR #103 review regression: issue 2a (conversation scope)", () => {
     ).toBe(false);
     expect(
       BearerAccessSchema.safeParse({
-        auth: "bearer", allowedIdentities: ["owner"], allowedRoles: ["planner"],
+        auth: "bearer", allowedIdentities: ["owner"], allowedRoles: ["worker"],
       }).success,
     ).toBe(false);
   });

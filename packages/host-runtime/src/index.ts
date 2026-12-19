@@ -14,6 +14,14 @@ export {
 } from "./config/port.ts";
 export { findTomlPathLine, mergeConfigRecords } from "./config/toml-merge.ts";
 export {
+  ORCHESTRATION_DEFAULTS_TOML_PATH,
+  OrchestrationConfigError,
+  loadOrchestrationConfig,
+  type LoadOrchestrationConfigOptions,
+  type LoadedOrchestrationConfig,
+  type OrchestrationConfigIssue,
+} from "./config/orchestration-config.ts";
+export {
   extractAgyOwnerMessageFromStep,
   extractClaudeConversationOwnerFromContent,
   extractClaudeOwnerMessageFromRecord,

@@ -1,0 +1,192 @@
+# Default orchestration tables bundled with @orca-board/host-runtime.
+# Zero-config baseline: no local paths, real machine names, emails, or numeric accounts.
+# Never edit this file in place; override values in ~/.config/orca-board/orchestration.toml.
+
+[report_contracts.done]
+required_fields = ["summary", "links", "evidence"]
+
+[report_contracts.decide]
+required_fields = ["question", "options", "recommendation", "reason"]
+
+[report_contracts.stuck]
+required_fields = ["where", "tried", "needs"]
+
+[ai_programs.claude_code]
+mode = "cli"
+default_machine = "m1"
+adapter = "builtin:claude_code"
+status_reporting = "osc7501"
+model_vendor_rules = { claude = "anthropic", gemini = "google", gpt = "openai", o = "openai" }
+
+[ai_programs.agy]
+mode = "cli"
+default_machine = "m1"
+adapter = "builtin:agy"
+status_reporting = "osc7501"
+model_vendor_rules = { claude = "anthropic", gemini = "google", gpt = "openai", o = "openai" }
+
+[ai_programs.codex]
+mode = "cli"
+default_machine = "m1"
+adapter = "builtin:codex"
+status_reporting = "osc7501"
+model_vendor_rules = { claude = "anthropic", gemini = "google", gpt = "openai", o = "openai" }
+
+[ai_programs.gemini_app]
+mode = "gemini_app"
+default_machine = "m1"
+adapter = "builtin:gemini_app"
+status_reporting = "unknown"
+model_vendor_rules = { gemini = "google" }
+
+[roles.liaison]
+layer = 1
+display_name = "Liaison"
+summary = "Clarifies requirements with the owner, opens issues, and delivers completed results."
+invocation = "cli"
+ai_program = "claude_code"
+model = "claude-opus-5-5"
+can_spawn_children = false
+must_differ_vendor_from = []
+escalate_questions_to_parent = false
+tool_policy = "read_only"
+
+[roles.dispatcher]
+layer = 1
+display_name = "Dispatcher"
+summary = "Dispatches queued tasks across devices and collects completion reports."
+invocation = "cli"
+ai_program = "claude_code"
+model = "claude-opus-5-5"
+can_spawn_children = true
+must_differ_vendor_from = []
+escalate_questions_to_parent = false
+tool_policy = "read_only"
+
+[roles.verifier]
+layer = 1
+display_name = "Verifier"
+summary = "Authors executable acceptance tests and judges delivery evidence independently."
+invocation = "cli"
+ai_program = "agy"
+model = "gemini-4-neon-high"
+can_spawn_children = false
+must_differ_vendor_from = ["worker"]
+escalate_questions_to_parent = false
+tool_policy = "verifier"
+
+[roles.lead]
+layer = 2
+display_name = "Lead"
+summary = "Decomposes issues into tasks, coordinates workers and reviewers, and merges verified work."
+invocation = "cli"
+ai_program = "claude_code"
+model = "claude-opus-5-5"
+can_spawn_children = true
+must_differ_vendor_from = []
+escalate_questions_to_parent = false
+tool_policy = "read_only"
+
+[roles.worker]
+layer = 2
+display_name = "Worker"
+summary = "Implements a single assigned task on its own branch and runs verification."
+invocation = "cli"
+ai_program = "codex"
+model = "gpt-5.5-codex"
+can_spawn_children = false
+must_differ_vendor_from = []
+escalate_questions_to_parent = true
+tool_policy = "worker"
+
+[roles.reviewer]
+layer = 2
+display_name = "Reviewer"
+summary = "Reviews worker changes using a model from a different vendor."
+invocation = "cli"
+ai_program = "agy"
+model = "gemini-4-neon-high"
+can_spawn_children = false
+must_differ_vendor_from = ["worker"]
+escalate_questions_to_parent = false
+tool_policy = "read_only"
+
+[workflow.open_issue]
+order = 1
+owner_role = "liaison"
+inputs = ["owner_goal"]
+outputs = ["issue"]
+handoff_to = ["decompose"]
+checks = []
+
+[workflow.decompose]
+order = 2
+owner_role = "lead"
+inputs = ["issue"]
+outputs = ["subtasks"]
+handoff_to = ["write_tests"]
+checks = []
+
+[workflow.write_tests]
+order = 3
+owner_role = "verifier"
+inputs = ["issue", "subtasks"]
+outputs = ["acceptance_tests"]
+handoff_to = ["dispatch"]
+checks = ["model_id_available"]
+
+[workflow.dispatch]
+order = 4
+owner_role = "dispatcher"
+inputs = ["subtasks", "acceptance_tests"]
+outputs = ["worker_assignments"]
+handoff_to = ["implement"]
+checks = ["model_id_available"]
+
+[workflow.implement]
+order = 5
+owner_role = "worker"
+inputs = ["worker_assignments", "acceptance_tests"]
+outputs = ["branch_pr"]
+handoff_to = ["review"]
+checks = ["pretests_unchanged"]
+
+[workflow.review]
+order = 6
+owner_role = "reviewer"
+inputs = ["branch_pr"]
+outputs = ["review_report"]
+handoff_to = ["judge"]
+checks = ["vendor_differs_from_worker"]
+
+[workflow.judge]
+order = 7
+owner_role = "verifier"
+inputs = ["branch_pr", "acceptance_tests", "review_report"]
+outputs = ["verdict"]
+handoff_to = ["merge"]
+checks = ["pretests_unchanged", "vendor_differs_from_worker"]
+
+[workflow.merge]
+order = 8
+owner_role = "lead"
+inputs = ["branch_pr", "verdict"]
+outputs = ["merged_commit"]
+handoff_to = ["collect"]
+checks = ["merge_method_allowed"]
+
+[workflow.collect]
+order = 9
+owner_role = "dispatcher"
+inputs = ["merged_commit"]
+outputs = ["group_summary"]
+handoff_to = ["deliver"]
+checks = []
+
+[workflow.deliver]
+order = 10
+owner_role = "liaison"
+inputs = ["group_summary"]
+outputs = ["owner_delivery"]
+handoff_to = []
+checks = []

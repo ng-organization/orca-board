@@ -29,7 +29,7 @@ export const CONVERSATION_OUTPUT_MAX_BYTES = 524_288;
  * ADR 0010, ADR 0015, decisions #47): conversation content is not masked for
  * secrets, so non-owner callers (`role` and `standalone_agent`) are strictly
  * limited to `self_only` and may never read other work groups, liaison,
- * verifier/auditor, or owner-launched agents by `projectId`.
+ * verifier/reviewer, or owner-launched agents by `projectId`.
  */
 export const CONVERSATION_READ_ACCESS_POLICY = {
   ownerScope: "all",

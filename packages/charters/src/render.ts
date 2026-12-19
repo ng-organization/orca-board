@@ -1,24 +1,22 @@
-import type { RoleKind } from "@orca-board/contract";
+import type { RoleId } from "@orca-board/contract";
 import { resolveRoleCharterBundle } from "./defaults.ts";
-import { getRoleToolPolicy } from "./policies.ts";
+import { getToolPolicyPreset } from "./policies.ts";
 import type {
   RenderRoleAssetsInput,
   RenderedRoleLaunchAssets,
+  RoleCharterBundle,
+  ToolPolicyPreset,
 } from "./types.ts";
 
 const AGY_EMBEDDED_EFFORT_PATTERN =
   /(?:\((?:minimal|low|medium|high|max)\)|(?:^|[-_\s])(?:minimal|low|medium|high|max))$/iu;
-
-export const AGY_ROLE_DIR_PREFIX = "zzzz-orca-role-";
-
-export const CLAUDE_ROLE_DIR_PREFIX = "orca-role-";
 
 export const CLAUDE_NO_TELEMETRY_ENV: Readonly<Record<string, string>> = {
   DISABLE_TELEMETRY: "1",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 };
 
-export function buildRoleAgentName(role: RoleKind): string {
+export function buildRoleAgentName(role: RoleId): string {
   return `orca-${role.replaceAll("_", "-")}`;
 }
 
@@ -30,19 +28,11 @@ export function hasEmbeddedAgyEffortTier(model: string): boolean {
   return AGY_EMBEDDED_EFFORT_PATTERN.test(model.trim());
 }
 
-function yamlString(value: string): string {
-  return JSON.stringify(value);
-}
-
 function formatYamlStringList(key: string, items: readonly string[]): string {
   if (items.length === 0) {
     return `${key}: []`;
   }
-  return `${key}:\n${items.map((item) => `  - ${yamlString(item)}`).join("\n")}`;
-}
-
-function buildCombinedPromptBody(commonRules: string, roleCharter: string): string {
-  return `${commonRules}\n\n${roleCharter}\n`;
+  return `${key}:\n${items.map((item) => `  - ${JSON.stringify(item)}`).join("\n")}`;
 }
 
 function buildAgentMarkdown(params: {
@@ -50,39 +40,59 @@ function buildAgentMarkdown(params: {
   readonly description: string;
   readonly tools: readonly string[];
   readonly disallowedTools?: readonly string[];
-  readonly commonRules: string;
-  readonly roleCharter: string;
+  readonly bundle: RoleCharterBundle;
 }): string {
   const disallowed = params.disallowedTools ?? [];
   const frontmatter = [
     "---",
-    `name: ${yamlString(params.agentName)}`,
-    `description: ${yamlString(params.description)}`,
+    `name: ${JSON.stringify(params.agentName)}`,
+    `description: ${JSON.stringify(params.description)}`,
     formatYamlStringList("tools", params.tools),
-    ...(disallowed.length > 0 ? [formatYamlStringList("disallowedTools", disallowed)] : []),
+    ...(disallowed.length > 0
+      ? [formatYamlStringList("disallowedTools", disallowed)]
+      : []),
     "---",
   ].join("\n");
-  return `${frontmatter}\n\n${buildCombinedPromptBody(params.commonRules, params.roleCharter)}`;
+  return `${frontmatter}\n\n${params.bundle.commonRules}\n\n${params.bundle.roleCharter}\n`;
 }
 
-function renderClaudeRoleAssets(
-  input: RenderRoleAssetsInput,
-): RenderedRoleLaunchAssets {
-  const policy = getRoleToolPolicy(input.role);
-  const bundle = resolveRoleCharterBundle(input.role, input.charter);
-  const agentName = buildRoleAgentName(input.role);
-  const agentFileContent = buildAgentMarkdown({
-    agentName,
-    description: policy.description,
-    tools: policy.claude.tools,
-    disallowedTools: policy.claude.disallowedTools,
-    commonRules: bundle.commonRules,
-    roleCharter: bundle.roleCharter,
-  });
+function buildPlainRoleMarkdown(
+  agentName: string,
+  summary: string,
+  bundle: RoleCharterBundle,
+): string {
+  return `<!-- role: ${agentName} -->\n<!-- summary: ${summary} -->\n\n${bundle.commonRules}\n\n${bundle.roleCharter}\n`;
+}
+
+interface RenderContext {
+  readonly input: RenderRoleAssetsInput;
+  readonly agentName: string;
+  readonly preset: ToolPolicyPreset;
+  readonly bundle: RoleCharterBundle;
+}
+
+function baseResult(
+  ctx: RenderContext,
+  overrideStatus?: "osc7501" | "unknown",
+): Omit<
+  RenderedRoleLaunchAssets,
+  "command" | "files" | "settingsJson" | "cliArgs" | "providerEnv"
+> {
+  return {
+    roleId: ctx.input.role.id,
+    programId: ctx.input.program.id,
+    adapter: ctx.input.program.adapter,
+    statusReporting: overrideStatus ?? ctx.input.program.statusReporting,
+    agentName: ctx.agentName,
+  };
+}
+
+function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
+  const { input, agentName, preset, bundle } = ctx;
   const settingsObj: Record<string, unknown> = {
     permissions: {
-      allow: [...policy.claude.allow],
-      deny: [...policy.claude.deny],
+      allow: [...preset.claude.allow],
+      deny: [...preset.claude.deny],
     },
     ...(input.claudeHooks !== undefined ? { hooks: input.claudeHooks } : {}),
   };
@@ -92,20 +102,26 @@ function renderClaudeRoleAssets(
     "--agent",
     agentName,
     "--model",
-    input.model,
+    input.role.model,
     ...(input.effort !== undefined ? ["--effort", input.effort] : []),
     "--permission-mode",
-    policy.claude.permissionMode,
+    preset.claude.permissionMode,
     "--settings",
     input.settingsFilePath,
   ];
   return {
-    provider: "claude_code",
-    agentName,
+    ...baseResult(ctx),
+    command: ["claude", ...cliArgs],
     files: [
       {
         relativePath: `.claude/agents/${agentName}.md`,
-        content: agentFileContent,
+        content: buildAgentMarkdown({
+          agentName,
+          description: input.role.summary,
+          tools: preset.claude.tools,
+          disallowedTools: preset.claude.disallowedTools,
+          bundle,
+        }),
         mode: 0o600,
       },
     ],
@@ -115,33 +131,22 @@ function renderClaudeRoleAssets(
   };
 }
 
-function renderAgyRoleAssets(
-  input: RenderRoleAssetsInput,
-): RenderedRoleLaunchAssets {
-  const policy = getRoleToolPolicy(input.role);
-  const bundle = resolveRoleCharterBundle(input.role, input.charter);
-  const agentName = buildRoleAgentName(input.role);
-  const agentFileContent = buildAgentMarkdown({
-    agentName,
-    description: policy.description,
-    tools: policy.agy.tools,
-    commonRules: bundle.commonRules,
-    roleCharter: bundle.roleCharter,
-  });
+function renderAgyAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
+  const { input, agentName, preset, bundle } = ctx;
   // Spike #108: never emit deprecated `enableTelemetry` in agy --settings.
   const settingsObj: Record<string, unknown> = {
     permissions: {
-      allow: [...policy.agy.allow],
-      deny: [...policy.agy.deny],
+      allow: [...preset.agy.allow],
+      deny: [...preset.agy.deny],
     },
-    agentMode: policy.agy.agentMode,
-    toolPermission: policy.agy.toolPermission,
+    agentMode: preset.agy.agentMode,
+    toolPermission: preset.agy.toolPermission,
     enableTerminalSandbox: false,
     trustedWorkspaces: [input.cwd],
     ...(input.agyHooks !== undefined ? { hooks: input.agyHooks } : {}),
   };
   const effortArg =
-    input.effort !== undefined && !hasEmbeddedAgyEffortTier(input.model)
+    input.effort !== undefined && !hasEmbeddedAgyEffortTier(input.role.model)
       ? ["--effort", input.effort]
       : [];
   const cliArgs: string[] = [
@@ -150,19 +155,26 @@ function renderAgyRoleAssets(
     "--agent",
     agentName,
     "--model",
-    input.model,
+    input.role.model,
     ...effortArg,
     "--settings",
     input.settingsFilePath,
-    ...(input.logFilePath !== undefined ? ["--log-file", input.logFilePath] : []),
+    ...(input.logFilePath !== undefined
+      ? ["--log-file", input.logFilePath]
+      : []),
   ];
   return {
-    provider: "agy",
-    agentName,
+    ...baseResult(ctx),
+    command: ["agy", ...cliArgs],
     files: [
       {
         relativePath: `.agents/agents/${agentName}/agent.md`,
-        content: agentFileContent,
+        content: buildAgentMarkdown({
+          agentName,
+          description: input.role.summary,
+          tools: preset.agy.tools,
+          bundle,
+        }),
         mode: 0o600,
       },
     ],
@@ -172,10 +184,112 @@ function renderAgyRoleAssets(
   };
 }
 
+function renderCodexAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
+  const { input, agentName, preset, bundle } = ctx;
+  const cliArgs: string[] = ["--model", input.role.model, "--cd", input.cwd];
+  const settingsObj: Record<string, unknown> = {
+    role: input.role.id,
+    toolPolicy: preset.toolPolicy,
+    model: input.role.model,
+    statusReporting: input.program.statusReporting,
+  };
+  return {
+    ...baseResult(ctx),
+    command: ["codex", ...cliArgs],
+    files: [
+      {
+        relativePath: `.codex/agents/${agentName}.md`,
+        content: buildPlainRoleMarkdown(agentName, input.role.summary, bundle),
+        mode: 0o600,
+      },
+    ],
+    settingsJson: `${JSON.stringify(settingsObj, null, 2)}\n`,
+    cliArgs,
+    providerEnv: {},
+  };
+}
+
+function renderGeminiAppAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
+  const { input, agentName, preset, bundle } = ctx;
+  const settingsObj: Record<string, unknown> = {
+    mode: "gemini_app",
+    role: input.role.id,
+    toolPolicy: preset.toolPolicy,
+    statusReporting: "unknown",
+  };
+  return {
+    ...baseResult(ctx, "unknown"),
+    command: [],
+    files: [
+      {
+        relativePath: `gemini-app/${agentName}.md`,
+        content: buildPlainRoleMarkdown(agentName, input.role.summary, bundle),
+        mode: 0o600,
+      },
+    ],
+    settingsJson: `${JSON.stringify(settingsObj, null, 2)}\n`,
+    cliArgs: [],
+    providerEnv: {},
+  };
+}
+
+function renderCustomAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
+  const { input, agentName, preset, bundle } = ctx;
+  const template = input.program.command;
+  if (template === undefined || template.length === 0) {
+    throw new Error(
+      `Custom AI program "${input.program.id}" requires a non-empty command template`,
+    );
+  }
+  const command = template.map((part) =>
+    part.replaceAll("{model}", input.role.model),
+  );
+  const settingsObj: Record<string, unknown> = {
+    role: input.role.id,
+    adapter: "custom",
+    toolPolicy: preset.toolPolicy,
+    command,
+    statusReporting: "unknown",
+  };
+  return {
+    ...baseResult(ctx, "unknown"),
+    command,
+    files: [
+      {
+        relativePath: `custom/${agentName}.md`,
+        content: buildPlainRoleMarkdown(agentName, input.role.summary, bundle),
+        mode: 0o600,
+      },
+    ],
+    settingsJson: `${JSON.stringify(settingsObj, null, 2)}\n`,
+    cliArgs: command.slice(1),
+    providerEnv: {},
+  };
+}
+
 export function renderRoleLaunchAssets(
   input: RenderRoleAssetsInput,
 ): RenderedRoleLaunchAssets {
-  return input.provider === "claude_code"
-    ? renderClaudeRoleAssets(input)
-    : renderAgyRoleAssets(input);
+  const ctx: RenderContext = {
+    input,
+    agentName: buildRoleAgentName(input.role.id),
+    preset: getToolPolicyPreset(input.role.toolPolicy),
+    bundle: resolveRoleCharterBundle(
+      input.role.id,
+      input.role.charter,
+      input.charter,
+    ),
+  };
+  switch (input.program.adapter) {
+    case "builtin:claude_code":
+      return renderClaudeAssets(ctx);
+    case "builtin:agy":
+      return renderAgyAssets(ctx);
+    case "builtin:codex":
+      return renderCodexAssets(ctx);
+    case "builtin:gemini_app":
+      return renderGeminiAppAssets(ctx);
+    case "custom":
+      return renderCustomAssets(ctx);
+  }
 }

@@ -95,17 +95,8 @@
                     "const": "role"
                   },
                   "role": {
-                    "enum": [
-                      "planner",
-                      "worker",
-                      "verifier",
-                      "auditor",
-                      "plan_reviewer",
-                      "diagnostician",
-                      "panel_reviewer",
-                      "panel_synthesizer"
-                    ],
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$"
                   },
                   "machineCode": {
                     "type": "string",

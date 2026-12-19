@@ -1,4 +1,8 @@
-import { ROLE_KINDS, parseJson } from "@orca-board/contract";
+import {
+  parseJson,
+  type AiProgramEntry,
+  type RoleEntry,
+} from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -13,31 +17,87 @@ import {
 
 const SettingsDocSchema = z.record(z.string(), z.unknown());
 
+const BUILTIN_ROLES = [
+  "liaison",
+  "dispatcher",
+  "verifier",
+  "lead",
+  "worker",
+  "reviewer",
+] as const;
+
+function makeProgram(
+  id: string,
+  adapter: AiProgramEntry["adapter"],
+  mode: AiProgramEntry["mode"],
+  extra: Partial<AiProgramEntry> = {},
+): AiProgramEntry {
+  return {
+    id,
+    mode,
+    defaultMachine: "m1",
+    adapter,
+    modelVendorRules: { claude: "anthropic", gemini: "google", gpt: "openai" },
+    statusReporting:
+      adapter === "custom" || adapter === "builtin:gemini_app"
+        ? "unknown"
+        : "osc7501",
+    ...extra,
+  };
+}
+
+function makeRole(
+  id: string,
+  program: AiProgramEntry,
+  model: string,
+  extra: Partial<RoleEntry> = {},
+): RoleEntry {
+  return {
+    id,
+    layer: 2,
+    displayName: `${id} role`,
+    summary: `Acts as ${id}.`,
+    invocation: program.mode,
+    aiProgram: program.id,
+    model,
+    canSpawnChildren: false,
+    mustDifferVendorFrom: [],
+    escalateQuestionsToParent: false,
+    toolPolicy: "read_only",
+    ...extra,
+  };
+}
+
 describe("packages/charters validation and Claude rendering", () => {
   it("validates all built-in role charters within the 150-line limit without placeholders", () => {
-    expect(validateCharterText("planner", DEFAULT_COMMON_RULES)).toBeNull();
-    for (const role of ROLE_KINDS) {
-      expect(validateCharterText(role, DEFAULT_ROLE_CHARTERS[role])).toBeNull();
+    expect(validateCharterText("lead", DEFAULT_COMMON_RULES)).toBeNull();
+    for (const role of BUILTIN_ROLES) {
+      const charter = DEFAULT_ROLE_CHARTERS[role];
+      expect(charter).toBeDefined();
+      expect(validateCharterText(role, charter ?? "")).toBeNull();
     }
     const tooLong = Array<string>(MAX_CHARTER_LINES + 1).fill("line").join("\n");
     expect(validateCharterText("worker", tooLong)?.reason).toContain("150");
     expect(validateCharterText("worker", "Finish {{placeholder}}")?.reason).toContain("placeholder");
   });
 
-  it("renders Claude Code role definition with read-only tools for planner and CLI model/effort/settings", () => {
+  it("renders Claude Code role definition with read-only tools for lead and CLI model/effort/settings", () => {
+    const program = makeProgram("claude_code", "builtin:claude_code", "cli");
+    const role = makeRole("lead", program, "claude-opus-5-5", {
+      canSpawnChildren: true,
+    });
     const assets = renderRoleLaunchAssets({
-      provider: "claude_code",
-      role: "planner",
-      model: "claude-opus-5-5",
+      role,
+      program,
       effort: "high",
       roleDirPath: "/private/orca-role-1",
       settingsFilePath: "/private/orca-role-1/settings.json",
       cwd: "/workspace/repo",
     });
-    expect(assets.agentName).toBe(buildRoleAgentName("planner"));
-    expect(assets.files[0]?.relativePath).toBe(".claude/agents/orca-planner.md");
+    expect(assets.agentName).toBe(buildRoleAgentName("lead"));
+    expect(assets.files[0]?.relativePath).toBe(".claude/agents/orca-lead.md");
     expect(assets.files[0]?.content).toContain("disallowedTools:");
-    expect(assets.files[0]?.content).toContain("# Planner Charter");
+    expect(assets.files[0]?.content).toContain("# Lead Charter");
     expect(assets.cliArgs).toContain("--effort");
     expect(assets.cliArgs).toContain("--permission-mode");
     expect(assets.providerEnv).toEqual({
@@ -58,10 +118,13 @@ describe("packages/charters agy rendering", () => {
     expect(hasEmbeddedAgyEffortTier("gemini-4-neon-low")).toBe(true);
     expect(hasEmbeddedAgyEffortTier("Gemini 4 Neon")).toBe(false);
 
+    const program = makeProgram("agy", "builtin:agy", "cli");
+    const role = makeRole("worker", program, "Gemini 4 Neon (High)", {
+      toolPolicy: "worker",
+    });
     const assets = renderRoleLaunchAssets({
-      provider: "agy",
-      role: "worker",
-      model: "Gemini 4 Neon (High)",
+      role,
+      program,
       effort: "high",
       roleDirPath: "/private/zzzz-orca-role-1",
       settingsFilePath: "/private/zzzz-orca-role-1/settings.json",
@@ -79,10 +142,11 @@ describe("packages/charters agy rendering", () => {
   });
 
   it("passes --effort to agy only when model label has no embedded tier", () => {
+    const program = makeProgram("agy", "builtin:agy", "cli");
+    const role = makeRole("reviewer", program, "Gemini 4 Carbon");
     const assets = renderRoleLaunchAssets({
-      provider: "agy",
-      role: "auditor",
-      model: "Gemini 4 Carbon",
+      role,
+      program,
       effort: "high",
       roleDirPath: "/private/zzzz-orca-role-2",
       settingsFilePath: "/private/zzzz-orca-role-2/settings.json",
@@ -97,17 +161,19 @@ describe("packages/charters agy rendering", () => {
 
 describe("renderRoleLaunchAssets verifier tool permissions", () => {
   it("allows verifier to write acceptance tests in unattended agy and claude modes while denying git push", () => {
+    const agyProgram = makeProgram("agy", "builtin:agy", "cli");
     const agyVerifier = renderRoleLaunchAssets({
-      provider: "agy",
-      role: "verifier",
-      model: "Gemini 4 Carbon (High)",
+      role: makeRole("verifier", agyProgram, "Gemini 4 Carbon (High)", {
+        layer: 1,
+        toolPolicy: "verifier",
+      }),
+      program: agyProgram,
       roleDirPath: "/private/zzzz-orca-role-3",
       settingsFilePath: "/private/zzzz-orca-role-3/settings.json",
       cwd: "/workspace/repo",
     });
     const agySettings = parseJson(agyVerifier.settingsJson, SettingsDocSchema);
-    const agyPerms = agySettings["permissions"];
-    expect(agyPerms).toEqual({
+    expect(agySettings["permissions"]).toEqual({
       allow: [
         "write_file",
         "edit_file",
@@ -119,10 +185,13 @@ describe("renderRoleLaunchAssets verifier tool permissions", () => {
     });
     expect(agySettings["toolPermission"]).toBe("request-review");
 
+    const claudeProgram = makeProgram("claude_code", "builtin:claude_code", "cli");
     const claudeVerifier = renderRoleLaunchAssets({
-      provider: "claude_code",
-      role: "verifier",
-      model: "claude-opus-5-5",
+      role: makeRole("verifier", claudeProgram, "claude-opus-5-5", {
+        layer: 1,
+        toolPolicy: "verifier",
+      }),
+      program: claudeProgram,
       effort: "high",
       roleDirPath: "/private/orca-role-3",
       settingsFilePath: "/private/orca-role-3/settings.json",
@@ -142,5 +211,45 @@ describe("renderRoleLaunchAssets verifier tool permissions", () => {
       ],
       deny: ["Bash(git push*)"],
     });
+  });
+});
+
+describe("renderRoleLaunchAssets codex, gemini_app, and custom adapters", () => {
+  it("renders codex, gemini_app, and custom command templates with unknown status", () => {
+    const codex = makeProgram("codex", "builtin:codex", "cli");
+    const codexAssets = renderRoleLaunchAssets({
+      role: makeRole("worker", codex, "gpt-5.5-codex", { toolPolicy: "worker" }),
+      program: codex,
+      roleDirPath: "/private/codex-role",
+      settingsFilePath: "/private/codex-role/settings.json",
+      cwd: "/workspace/repo",
+    });
+    expect(codexAssets.cliArgs).toContain("gpt-5.5-codex");
+    expect(codexAssets.statusReporting).toBe("osc7501");
+
+    const geminiApp = makeProgram("gemini_app", "builtin:gemini_app", "gemini_app");
+    const geminiAssets = renderRoleLaunchAssets({
+      role: makeRole("reviewer", geminiApp, "gemini-4-neon-high"),
+      program: geminiApp,
+      roleDirPath: "/private/gemini-role",
+      settingsFilePath: "/private/gemini-role/settings.json",
+      cwd: "/workspace/repo",
+    });
+    expect(geminiAssets.statusReporting).toBe("unknown");
+
+    const custom = makeProgram("my_tool", "custom", "cli", {
+      command: ["my-tool", "--model", "{model}"],
+    });
+    const customAssets = renderRoleLaunchAssets({
+      role: makeRole("security_reviewer", custom, "acme-coder-1", {
+        charter: "# Security Reviewer\n- Check every diff.",
+      }),
+      program: custom,
+      roleDirPath: "/private/custom-role",
+      settingsFilePath: "/private/custom-role/settings.json",
+      cwd: "/workspace/repo",
+    });
+    expect(customAssets.command).toEqual(["my-tool", "--model", "acme-coder-1"]);
+    expect(customAssets.statusReporting).toBe("unknown");
   });
 });

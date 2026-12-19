@@ -6,11 +6,9 @@ export {
   validateCharterText,
   type CharterValidationIssue,
 } from "./defaults.ts";
-export { ROLE_TOOL_POLICIES, getRoleToolPolicy } from "./policies.ts";
+export { TOOL_POLICY_PRESETS, getToolPolicyPreset } from "./policies.ts";
 export {
-  AGY_ROLE_DIR_PREFIX,
   CLAUDE_NO_TELEMETRY_ENV,
-  CLAUDE_ROLE_DIR_PREFIX,
   buildRoleAgentName,
   hasEmbeddedAgyEffortTier,
   renderRoleLaunchAssets,
@@ -23,6 +21,5 @@ export type {
   RenderedRoleLaunchAssets,
   RoleCharterBundle,
   RoleEffortLevel,
-  RoleToolPolicy,
-  SupportedRoleProvider,
+  ToolPolicyPreset,
 } from "./types.ts";

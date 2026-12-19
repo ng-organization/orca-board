@@ -622,6 +622,10 @@ importers:
         version: 4.6.7
 
   packages/host-runtime:
+    dependencies:
+      smol-toml:
+        specifier: 'catalog:'
+        version: 1.9.1
     devDependencies:
       '@orca-board/contract':
         specifier: workspace:*
