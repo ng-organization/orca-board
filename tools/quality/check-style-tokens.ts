@@ -230,7 +230,7 @@ function createDisallowedCssFileViolation(relPath: string): StyleTokenViolation 
     file: relPath,
     line: 1,
     value: relPath,
-    message: `禁止在 ${BOARD_SRC_PREFIX} 下新增白名单以外的样式文件 "${relPath}"；请改用 Tailwind 工具类与 ${TOKENS_FILE_REL} 中的主题记号（仅允许保留白名单内的 5 份 .css）。`,
+    message: `禁止在 ${BOARD_SRC_PREFIX} 下新增白名单以外的样式文件 "${relPath}"；请改用 Tailwind 工具类与 ${TOKENS_FILE_REL} 中的主题记号（仅允许保留白名单内的 ${String(ALLOWED_BOARD_SRC_CSS_FILES.size)} 份 .css）。`,
   };
 }
 

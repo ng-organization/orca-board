@@ -37,7 +37,6 @@ interface BrowserNode {
   };
 }
 
-
 export async function setSafeAreaInsets(page: Page, topPx: number, bottomPx: number): Promise<void> {
   await page.evaluate(`(() => {
     const s = document.documentElement.style;

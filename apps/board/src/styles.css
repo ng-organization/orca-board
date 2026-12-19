@@ -25,6 +25,7 @@ body:has(.board-shell--detail-open) {
   overscroll-behavior: none;
 }
 
+/* Register the 7 shell classes for Tailwind v4 linting; real rules stay unlayered below to preserve #603/#613/#690 cascade */
 @utility board-shell { min-width: 0; }
 @utility board-main { min-width: 0; }
 @utility board-workspace { min-width: 0; }
