@@ -2,7 +2,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 import { extractClaudeOwnerMessageFromRecord } from "@orca-board/host-runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -307,7 +306,7 @@ it("[AC-2 schema_version 4 -> 5] rebuilds an untouched legacy v4 cache and then 
 });
 
 it("[AC-4] fixtures in this file are self-made and carry no local home path, user name or host name", () => {
-  const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
+  const source = readFileSync(join(import.meta.dirname, "conversation.queued-records.acceptance.test.ts"), "utf8");
   const localValues = [homedir(), userInfo().username, hostname()].filter((value) => value.length >= 3);
   for (const value of localValues) {
     expect(source.includes(value)).toBe(false);
