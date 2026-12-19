@@ -71,12 +71,15 @@ function pickGroupProject(
   members: ReadonlySet<TerminalId>,
   ownProjects: ReadonlyMap<TerminalId, ProjectSummary>,
   preferRemoteRepo: boolean,
+  lastProject: ProjectSummary | undefined,
 ): ProjectSummary | null {
   if (preferRemoteRepo) {
     const remoteWinner = pickBestProject(countCandidateProjects(members, ownProjects, true));
     if (remoteWinner !== null) return remoteWinner;
+    // Once an orca group has resolved to a remote_repo, local fallbacks must not overwrite it.
+    if (lastProject?.kind === "remote_repo") return lastProject;
   }
-  return pickBestProject(countCandidateProjects(members, ownProjects, false));
+  return pickBestProject(countCandidateProjects(members, ownProjects, false)) ?? lastProject ?? null;
 }
 
 function lookupMemberGroupProject(
@@ -144,18 +147,14 @@ export class ProjectLineageTracker {
       members,
       this.ownProjects,
       groupKey.startsWith(ORCA_GROUP_KEY_PREFIX),
+      this.lastGroupProjects.get(groupKey),
     );
     if (winner !== null) {
       this.lastGroupProjects.set(groupKey, winner);
       this.groupProjects.set(groupKey, winner);
       return;
     }
-    const last = this.lastGroupProjects.get(groupKey);
-    if (last !== undefined) {
-      this.groupProjects.set(groupKey, last);
-    } else {
-      this.groupProjects.delete(groupKey);
-    }
+    this.groupProjects.delete(groupKey);
   }
 
   set(

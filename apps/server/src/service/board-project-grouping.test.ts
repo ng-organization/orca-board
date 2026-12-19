@@ -150,3 +150,31 @@ it("falls back to local repo for single-machine orca work group while keeping ot
   expect(lineage.resolve(tid("m1:t2"))).toEqual(localM1);
   expect(lineage.resolve(tid("m2:t4"))).toEqual(OTHER_PROJECT_SUMMARY);
 });
+
+it("retains recognized remote_repo for an orca work group even when a local-repo member remains and the remote_repo member temporarily leaves", () => {
+  const m1 = MachineCodeSchema.parse("m1");
+  const localM1: ProjectSummary = {
+    kind: "local",
+    id: deriveLocalProjectId(m1, "/work/local-only"),
+    machineCode: m1,
+    name: "local-only",
+  };
+  const lineage = new ProjectLineageTracker();
+  lineage.set(tid("m1:t1"), localM1, null, "wg-746-ret001");
+  lineage.set(tid("m2:t4"), REPO_A, null, "wg-746-ret001");
+  expect(lineage.resolve(tid("m1:t1"))).toEqual(REPO_A);
+  expect(lineage.resolve(tid("m2:t4"))).toEqual(REPO_A);
+
+  lineage.set(tid("m2:t4"), OTHER_PROJECT_SUMMARY, null, "wg-746-ret001");
+  expect(lineage.resolve(tid("m1:t1"))).toEqual(REPO_A);
+  expect(lineage.resolve(tid("m2:t4"))).toEqual(REPO_A);
+
+  // Also stays on REPO_A when the remote_repo member exits while local member stays
+  lineage.delete(tid("m2:t4"));
+  expect(lineage.resolve(tid("m1:t1"))).toEqual(REPO_A);
+
+  // Only resets after every member leaves the group
+  lineage.delete(tid("m1:t1"));
+  lineage.set(tid("m1:t2"), localM1, null, "wg-746-ret001");
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(localM1);
+});
