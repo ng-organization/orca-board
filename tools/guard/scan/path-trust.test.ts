@@ -142,6 +142,7 @@ it("checkAncestors=true 时，多个 0775 层级复用同一次 loadPolicy 结�
     },
   });
   expect(loadCalls).toBe(1);
-  // 外层系统临时目录可能为 1777（如 /tmp），这里只断言同一次校验内 loadPolicy 最多被调用一次。
+  // 外层系统临时目录可能为 1777（如 /tmp），这里只断言同一次校验内 loadPolicy 最多被调用一次，且不误报组权限问题。
   expect(err === null || /other 写权限|父目录/u.test(err)).toBe(true);
+  expect(err ?? "").not.toMatch(/共享用户组|无法确认独占/u);
 });
