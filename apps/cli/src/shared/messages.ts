@@ -66,6 +66,8 @@ export const CLI_DETAIL_I18N_KEYS = {
   SERVICE_NOT_INSTALLED: "cli.error.service_not_installed",
   SERVICE_MANAGER_UNAVAILABLE: "cli.error.service_manager_unavailable",
   SERVICE_NOT_READY: "cli.error.service_not_ready",
+  SERVICE_EXITED: "cli.error.service_exited",
+  SERVICE_STILL_STARTING: "cli.error.service_still_starting",
   SERVICE_COMMAND_FAILED: "cli.error.service_command_failed",
   PAIR_REQUIRES_TTY: "cli.error.pair_requires_tty",
   TAILSCALE_NOT_READY: "cli.error.tailscale_not_ready",
