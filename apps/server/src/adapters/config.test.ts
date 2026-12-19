@@ -213,3 +213,24 @@ it("validates [[models]] roles against effective orchestration role table", () =
   });
   expect(loaded.models[0]?.role).toBe("security_reviewer");
 });
+
+it("redacts credential-bearing URLs in cross-layer remote_aliases errors", () => {
+  const userToml = [
+    "[projects.remote_aliases]",
+    '"https://alice:tok_secret_987@github.com/ng-organization/orca-board.git" = "https://github.com/ng-technology-llc/orca-board.git"',
+  ].join("\n");
+  let caught: unknown;
+  try {
+    loadServerConfig({
+      env: { ORCA_HOME: "/tmp/orca-alias-redact" },
+      readFileText: () => userToml,
+    });
+  } catch (err: unknown) {
+    caught = err;
+  }
+  expect(caught).toBeInstanceOf(ConfigValidationError);
+  const err = caught instanceof ConfigValidationError ? caught : null;
+  expect(err?.message).not.toContain("tok_secret_987");
+  expect(err?.message).not.toContain("alice:tok_secret_987@");
+  expect(err?.issues[0]?.path).toBe("projects.remote_aliases.<redacted-key>");
+});

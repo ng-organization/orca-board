@@ -1,13 +1,13 @@
 import {
-  mergeAndResolveRemoteAliases,
-  type RemoteAliasLayer,
+  replaceEmailLikeSubstrings,
+  resolveLayeredProjectsAliases,
   type RemoteAliases,
 } from "@orca-board/contract";
 import {
   findTomlPathLine,
   mergeConfigRecords as mergeRawConfigObjects,
 } from "@orca-board/host-runtime";
-import { RawConfigSchema } from "./config-schema.ts";
+import { formatSafeConfigIssuePath } from "./config-schema.ts";
 
 export type MergeFileConfigOutcome =
   | {
@@ -34,16 +34,10 @@ export function mergeFileConfigWithAliases(params: {
   readonly overrideFile: string;
   readonly overrideText: string | null;
 }): MergeFileConfigOutcome {
-  const layers: RemoteAliasLayer[] = [];
-  const defaultSection = RawConfigSchema.shape.projects.safeParse(params.defaultsObj["projects"]);
-  if (defaultSection.success && defaultSection.data?.remote_aliases !== undefined) {
-    layers.push({ source: "defaults.toml", entries: defaultSection.data.remote_aliases });
-  }
-  const overrideSection = RawConfigSchema.shape.projects.safeParse(params.overrideObj["projects"]);
-  if (overrideSection.success && overrideSection.data?.remote_aliases !== undefined) {
-    layers.push({ source: params.overrideFile, entries: overrideSection.data.remote_aliases });
-  }
-  const resolved = mergeAndResolveRemoteAliases(layers);
+  const resolved = resolveLayeredProjectsAliases([
+    { source: "defaults.toml", config: params.defaultsObj },
+    { source: params.overrideFile, config: params.overrideObj },
+  ]);
   if (!resolved.ok) {
     return {
       ok: false,
@@ -56,8 +50,12 @@ export function mergeFileConfigWithAliases(params: {
           source: issue.source,
           line: findTomlPathLine(text, ["projects", "remote_aliases", issue.key]),
           column: null,
-          path: `projects.remote_aliases.${issue.key}`,
-          message: issue.message,
+          path: formatSafeConfigIssuePath([
+            "projects",
+            "remote_aliases",
+            issue.key,
+          ]),
+          message: replaceEmailLikeSubstrings(issue.message, "<redacted-key>"),
           hint: issue.hint,
         };
       }),
