@@ -1,7 +1,7 @@
-import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import {
   closeBoardWindow,
@@ -12,6 +12,7 @@ import {
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
+import { startFakeHerdrServer, type FakeHerdrServerHandle } from "./testing/fake-herdr-server.ts";
 
 // #698 验收测试（决定第 86 条）：排队的话改成右侧无边框气泡排在对话最后、气泡下写「排队中」、
 // 删掉输入框上方排队小卡、AI 继续输出时仍保持在最后、390×844 模拟键盘弹起仍在可见区、
@@ -68,39 +69,29 @@ function appendJsonl(filePath: string, records: readonly Readonly<Record<string,
   appendFileSync(filePath, `${records.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
 }
 
-function writeWorkingFakeHc(rootDir: string, workDir: string): string {
+const fakeHerdrHandles: FakeHerdrServerHandle[] = [];
+
+afterEach(async () => {
+  while (fakeHerdrHandles.length > 0) await fakeHerdrHandles.pop()?.close();
+});
+
+async function startWorkingFakeHc(workDir: string): Promise<FakeHerdrServerHandle> {
   const now = Date.parse("2026-12-10T09:00:00.000Z");
-  const terminal = {
-    address: "t1", name: "queue-bubble-worker", labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
-    created_ms: now, status_ms: now + 1_000, title: "", turn: 1, reported: true, pid: process.pid,
-    status: { state: "working", app: "claude-code", msg: "Running checks" },
-    foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
-  };
-  const source = [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    'if (process.argv[2] !== "connect") process.exit(2);',
-    `const terminals = [${JSON.stringify(terminal)}];`,
-    "const answers = {",
-    '  "hello": () => ({ core: { id: "q698-core", name: "q698-host" } }),',
-    '  "events.subscribe": () => ({ seq: 1, terminals }),',
-    '  "terminal.list": () => ({ terminals, hidden_finished: 0, machines: [] }),',
-    '  "machine.list": () => ({ machines: [] }),',
-    '  "terminal.read": () => ({ text: "Q698_SCREEN", complete: true, how: "screen", why: null }),',
-    '  "terminal.send": () => ({ started: false, status: "working", turn: 1 }),',
-    '  "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }),',
-    "};",
-    'createInterface({ input: process.stdin }).on("line", (line) => {',
-    '  if (line.trim() === "") return;',
-    "  const req = JSON.parse(line);",
-    "  const fn = answers[req.method];",
-    '  if (fn !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: fn(req.params) }) + "\\n");',
-    "});",
-  ].join("\n");
-  const binPath = join(rootDir, "fake-hc-queue-698");
-  writeFileSync(binPath, `${source}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+  const handle = await startFakeHerdrServer({
+    coreInfo: { id: "q698-core", name: "q698-host" },
+    terminals: [{
+      address: "t1", name: "queue-bubble-worker", labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
+      createdMs: now, statusMs: now + 1_000, turn: 1, reported: true, pid: process.pid, screen: "Q698_SCREEN",
+      status: { state: "working", app: "claude-code", msg: "Running checks" },
+      foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
+    }],
+    handlers: {
+      "terminal.send": () => ({ started: false, status: "working", turn: 1 }),
+      "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }),
+    },
+  });
+  fakeHerdrHandles.push(handle);
+  return handle;
 }
 
 function seedConversationFile(convFile: string): void {
@@ -247,8 +238,9 @@ it("#698 决定第 86 条：排队的话以右侧无边框气泡排在最后并�
     mkdirSync(workDir, { recursive: true });
     convFile = join(rootDir, "sess-queue-698.jsonl");
     seedConversationFile(convFile);
+    const fakeHerdr = await startWorkingFakeHc(workDir);
     return startBoardServer(rootDir, {
-      hcBin: writeWorkingFakeHc(rootDir, workDir), convFile,
+      hcBin: fakeHerdr.hcBin, convFile,
       sessionId: "sess-queue-698", hcSession: "isolated-queue-698-e2e",
     });
   }, async (server, browser) => {

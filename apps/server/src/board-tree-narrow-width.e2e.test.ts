@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Page } from "playwright-core";
@@ -9,6 +9,11 @@ import {
   bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolvePrebuiltBoardDist, withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 // #352 acceptance criterion 3 (updated for #472, #642 U5, and #649 U12: sidebar
 // rows are single-line >=34px / <=44px and omit group tags, conversation headers
@@ -22,6 +27,7 @@ const SIDEBAR_WIDTHS_PX = [300, 360] as const;
 const MIN_LONG_NAME_WIDTH_PX = 48;
 const MAX_ROW_HEIGHT_PX = 64;
 const tempDirs: string[] = [];
+const fakeHerdrHandles: FakeHerdrServerHandle[] = [];
 
 const EMPTY_SESSION_LOCATOR: SessionLocatorPort = {
   locate: () => Promise.resolve({ kind: "empty" }),
@@ -68,24 +74,24 @@ function makeAiRecord(
     readonly labels: Readonly<Record<string, string>>;
     readonly state: "idle" | "done" | "waiting";
   },
-): Record<string, unknown> {
+): FakeHerdrTerminalSpec {
   const createdMs = Date.parse("2026-12-09T09:00:00.000Z");
   const status =
     spec.state === "waiting"
-      ? { state: "blocked", kind: "permission", app: "claude-code", msg: "Approve edit" }
+      ? { state: "blocked" as const, kind: "permission" as const, app: "claude-code", msg: "Approve edit" }
       : spec.state === "done"
-        ? { state: "done", app: "claude-code", msg: "Ready for review" }
-        : { state: "idle", app: "claude-code" };
+        ? { state: "done" as const, app: "claude-code", msg: "Ready for review" }
+        : { state: "idle" as const, app: "claude-code" };
   return {
     address: spec.address, name: spec.name, parent: spec.parent, labels: spec.labels,
-    cwd: workDir, state: "live", created_ms: createdMs + spec.offset * 1_000,
-    status_ms: createdMs + spec.offset * 1_000 + 60_000, turn: 1, reported: true,
-    title: "", pid: 3_000 + spec.offset, argv: ["claude"], status,
+    cwd: workDir, state: "live", createdMs: createdMs + spec.offset * 1_000,
+    statusMs: createdMs + spec.offset * 1_000 + 60_000, turn: 1, reported: true,
+    pid: 3_000 + spec.offset, argv: ["claude"], status, screen: "NARROW_TREE_SCREEN",
     foreground: { pid: 4_000 + spec.offset, name: "claude", argv: ["claude"], cwd: workDir },
   };
 }
 
-function buildNarrowTreeTerminals(workDir: string): readonly Record<string, unknown>[] {
+function buildNarrowTreeTerminals(workDir: string): readonly FakeHerdrTerminalSpec[] {
   const createdMs = Date.parse("2026-12-09T09:00:00.000Z");
   return [
     makeAiRecord(workDir, { address: "t1", name: "lead-claude", parent: null, offset: 1, labels: {}, state: "idle" }),
@@ -95,48 +101,30 @@ function buildNarrowTreeTerminals(workDir: string): readonly Record<string, unkn
     makeAiRecord(workDir, { address: "t5", name: "ai", parent: "t2", offset: 5, labels: { role: "coder", group: "squad-b" }, state: "waiting" }),
     {
       address: "t14", name: "ops-shell", parent: "t1", labels: { role: "runner", group: "ops-team" },
-      cwd: workDir, state: "live", created_ms: createdMs + 14_000, status_ms: createdMs + 74_000,
-      turn: 0, reported: false, title: "ops", pid: 3_014, argv: ["bash"],
+      cwd: workDir, state: "live", createdMs: createdMs + 14_000, statusMs: createdMs + 74_000,
+      turn: 0, reported: false, pid: 3_014, argv: ["bash"], screen: "NARROW_TREE_SCREEN",
       foreground: { pid: 4_014, name: "bash", argv: ["bash"], cwd: workDir },
     },
     makeAiRecord(workDir, { address: "t15", name: "hosted-claude", parent: "t14", offset: 15, labels: {}, state: "idle" }),
   ];
 }
 
-function writeFakeHc(rootDir: string, workDir: string): string {
-  const binPath = join(rootDir, "fake-hc-narrow-tree");
-  const script = [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    `const terminals = ${JSON.stringify(buildNarrowTreeTerminals(workDir))};`,
-    "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
-    "createInterface({ input: process.stdin }).on('line', (line) => {",
-    "  if (!line.trim()) return;",
-    "  const { id, method } = JSON.parse(line);",
-    "  if (method === 'hello') return send({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } });",
-    "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
-    "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
-    "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
-    "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'NARROW_TREE_SCREEN', complete: true, how: 'screen', why: null } });",
-    "});",
-  ].join("\n");
-  writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
-}
-
 async function startNarrowBoard(distDir: string): Promise<RunningServer> {
   const rootDir = makeTempDir("orca-board-narrow-tree-");
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
-  const fakeHcBin = writeFakeHc(rootDir, workDir);
+  const fakeHerdr = await startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: buildNarrowTreeTerminals(workDir),
+  });
+  fakeHerdrHandles.push(fakeHerdr);
   return bootWithBoardClock((now) => startServer({
     boardDistDir: distDir, now,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"),
         ORCA_PORT: "0",
-        ORCA_HC_BIN: fakeHcBin,
+        ORCA_HC_BIN: fakeHerdr.hcBin,
         HC_SESSION: "isolated-board-narrow-tree-e2e",
         XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
         XDG_DATA_HOME: join(rootDir, "xdg-data"),
@@ -268,7 +256,8 @@ async function verifyLocaleLayout(page: Page, locale: "zh-CN" | "en"): Promise<v
   await expect.poll(() => termView.locator('[data-label-key="group"]').count()).toBe(0);
 }
 
-afterEach(() => {
+afterEach(async () => {
+  while (fakeHerdrHandles.length > 0) await fakeHerdrHandles.pop()?.close();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });

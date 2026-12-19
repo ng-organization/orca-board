@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
@@ -16,6 +16,11 @@ import {
   withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 // #458（#422 第 3 步，照决定第 74 条）状态换叫法，在真浏览器里从外面看。
 // 假 herdr-core 在一个仓库里摆出六种状态的 AI（等你分要批准、要回答、要登录三个），看板 1280×800、中英文各开一遍。
@@ -56,61 +61,40 @@ const PROJECT = "words-repo";
 const EMPTY_SESSIONS: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const MARK_READ_URL = /\/agents\/[^/]+\/read(?:\?|$)/u;
 
-function hcStatus(state: HcState): Record<string, unknown> {
+function hcStatus(state: HcState): Pick<FakeHerdrTerminalSpec, "turn" | "reported" | "status"> {
   const app = "claude-code";
   if (state === "unreported") return { turn: 0, reported: false, status: null };
   if (state === "permission" || state === "question" || state === "auth") return { turn: 1, reported: true, status: { state: "blocked", kind: state, app } };
   return { turn: 1, reported: true, status: { state, app } };
 }
 
-function hcRecord(cwd: string, ai: Ai, index: number): Record<string, unknown> {
+function hcRecord(cwd: string, ai: Ai, index: number): FakeHerdrTerminalSpec {
   const created = Date.parse("2026-12-10T08:00:00.000Z") + index * 1_000;
   const pid = 7_000 + index;
   return {
-    ...hcStatus(ai.hc), address: `t${String(index + 1)}`, name: ai.name, labels: {}, parent: null, title: "", state: "live",
+    ...hcStatus(ai.hc), address: `t${String(index + 1)}`, name: ai.name, labels: {}, parent: null, state: "live",
     cwd, argv: ["claude"], pid, foreground: { pid: pid + 100, name: "claude", argv: ["claude"], cwd },
-    created_ms: created, status_ms: created + 30_000,
+    createdMs: created, statusMs: created + 30_000, screen: "WORDS_458_SCREEN",
   };
-}
-
-// Only `hc connect` (newline JSON-RPC over stdin/stdout) is faked; anything else exits at once.
-function writeFakeHc(rootDir: string, records: readonly Record<string, unknown>[]): string {
-  const binPath = join(rootDir, "fake-hc-status-words");
-  writeFileSync(binPath, `#!/usr/bin/env node
-import { createInterface } from "node:readline";
-if (process.argv[2] !== "connect") { process.stderr.write("fake hc (#458): connect only\\n"); process.exit(2); }
-const terminals = ${JSON.stringify(records)};
-const answers = {
-  "hello": () => ({ core: { id: "words-458-core", name: "words-458-host" } }),
-  "events.subscribe": () => ({ seq: 1, terminals }),
-  "terminal.list": () => ({ terminals, hidden_finished: 0, machines: [] }),
-  "machine.list": () => ({ machines: [] }),
-  "terminal.read": () => ({ text: "WORDS_458_SCREEN", complete: true, how: "screen", why: null }),
-};
-createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() === "") return;
-  const request = JSON.parse(line);
-  const answer = answers[request.method];
-  if (answer !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: answer() }) + "\\n");
-});
-`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
 }
 
 let rootDir = "";
 let server: RunningServer | null = null;
 let sharedDist: ResolvedBoardDist | null = null;
+let fakeHerdr: FakeHerdrServerHandle | null = null;
 
 beforeAll(async () => {
   rootDir = mkdtempSync(join(tmpdir(), "orca-board-status-words-458-"));
   const projectDir = join(rootDir, PROJECT);
   mkdirSync(projectDir, { recursive: true });
   execFileSync("git", ["init", "-q", projectDir], { stdio: "ignore" });
-  const hcBin = writeFakeHc(rootDir, AIS.map((ai, index) => hcRecord(projectDir, ai, index)));
+  fakeHerdr = await startFakeHerdrServer({
+    coreInfo: { id: "words-458-core", name: "words-458-host" },
+    terminals: AIS.map((ai, index) => hcRecord(projectDir, ai, index)),
+  });
   sharedDist = await resolvePrebuiltBoardDist();
   const env = {
-    ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-status-words-e2e-458",
+    ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: fakeHerdr.hcBin, HC_SESSION: "isolated-board-status-words-e2e-458",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),
   };
   const distDir = sharedDist.distDir;
@@ -119,8 +103,11 @@ beforeAll(async () => {
 
 afterAll(async () => {
   const dist = sharedDist;
+  const fake = fakeHerdr;
   sharedDist = null;
+  fakeHerdr = null;
   if (server !== null) await server.stop();
+  if (fake !== null) await fake.close();
   if (dist !== null) await dist.cleanup();
   if (rootDir !== "") rmSync(rootDir, { recursive: true, force: true });
 });

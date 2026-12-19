@@ -19,6 +19,7 @@ import { REMOTE_PROCESS_CHECK_SH, parseRemoteProcessCheckBuffer } from "./adapte
 import { REMOTE_LOCATE_PY } from "./adapters/session-locator-remote.ts";
 import { isInteractiveBareShell } from "./service/agent-recognition.ts";
 import { startServer } from "./index.ts";
+import { startFakeHerdrServer, type FakeHerdrServerHandle } from "./testing/fake-herdr-server.ts";
 import { readLinuxProcessStartTicks } from "./testing/host-process-inspection-test-fixture.ts";
 
 const tempDirs: string[] = [];
@@ -49,49 +50,33 @@ function makeNoPythonPath(dir: string): string {
   return binDir;
 }
 
-function writeFakeHcForMatrix(dir: string, workDir: string, livePid: number, deadPid: number): string {
-  const binPath = join(dir, "fake-hc-matrix");
-  const terms = [
-    {
-      address: "t1", name: "a1", labels: {}, argv: ["claude"], cwd: workDir, state: "live",
-      created_ms: Date.parse("2026-12-06T10:00:00.000Z"), title: "", turn: 1, reported: true, pid: livePid,
-      status: { state: "done", app: "claude-code" }, status_ms: Date.parse("2026-12-06T10:00:01.000Z"),
-      foreground: { pid: livePid, name: "claude", argv: ["claude"], cwd: workDir },
+async function startFakeHcForMatrix(workDir: string, livePid: number, deadPid: number): Promise<FakeHerdrServerHandle> {
+  return startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: [
+      {
+        address: "t1", name: "a1", labels: {}, argv: ["claude"], cwd: workDir, state: "live",
+        createdMs: Date.parse("2026-12-06T10:00:00.000Z"), turn: 1, reported: true, pid: livePid, screen: "OK",
+        status: { state: "done", app: "claude-code" }, statusMs: Date.parse("2026-12-06T10:00:01.000Z"),
+        foreground: { pid: livePid, name: "claude", argv: ["claude"], cwd: workDir },
+      },
+      {
+        address: "t2", name: "a2-crashed", labels: {}, argv: ["bash"], cwd: workDir, state: "live",
+        createdMs: Date.parse("2026-12-06T10:00:02.000Z"), turn: 1, reported: true, pid: livePid, screen: "OK",
+        status: { state: "done", app: "claude-code" }, statusMs: Date.parse("2026-12-06T10:00:03.000Z"),
+        foreground: { pid: deadPid, name: "claude", argv: ["claude"], cwd: workDir },
+      },
+      {
+        address: "t3", name: "plain", labels: {}, argv: ["zsh"], cwd: workDir, state: "live",
+        createdMs: Date.parse("2026-12-06T10:00:04.000Z"), turn: 0, screen: "OK",
+        reported: false, pid: livePid, status: null,
+        foreground: { pid: livePid, name: "/usr/bin/top", argv: ["top"], cwd: workDir },
+      },
+    ],
+    handlers: {
+      "terminal.send": () => ({ started: true, status: "working", turn: 2 }),
     },
-    {
-      address: "t2", name: "a2-crashed", labels: {}, argv: ["bash"], cwd: workDir, state: "live",
-      created_ms: Date.parse("2026-12-06T10:00:02.000Z"), title: "", turn: 1, reported: true, pid: livePid,
-      status: { state: "done", app: "claude-code" }, status_ms: Date.parse("2026-12-06T10:00:03.000Z"),
-      foreground: { pid: deadPid, name: "claude", argv: ["claude"], cwd: workDir },
-    },
-    {
-      address: "t3", name: "plain", labels: {}, argv: ["zsh"], cwd: workDir, state: "live",
-      created_ms: Date.parse("2026-12-06T10:00:04.000Z"), title: "zsh /opt/custom-home/work", turn: 0,
-      reported: false, pid: livePid, status: null,
-      foreground: { pid: livePid, name: "/usr/bin/top", argv: ["top"], cwd: workDir },
-    },
-  ];
-  const script = [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    `const terminals = ${JSON.stringify(terms)};`,
-    "const send = (o) => process.stdout.write(JSON.stringify(o) + '\\n');",
-    "const rl = createInterface({ input: process.stdin });",
-    "let subscribed = false;",
-    "rl.on('line', (ln) => {",
-    "  if (!ln.trim() || subscribed) return;",
-    "  const { id, method } = JSON.parse(ln);",
-    "  if (method === 'events.subscribe') { subscribed = true; return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }); }",
-    "  if (method === 'hello') return send({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } });",
-    "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
-    "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
-    "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'OK', complete: true, how: 'screen', why: null } });",
-    "  if (method === 'terminal.send') return send({ jsonrpc: '2.0', id, result: { started: true, status: 'working', turn: 2 } });",
-    "});",
-  ].join("\n");
-  writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+  });
 }
 
 function headersFor(token?: string, json = false): Record<string, string> {
@@ -256,7 +241,7 @@ it("Review #1/#6/#7: enforces HTTP auth matrix, default HOME scrubbing, and bloc
 
   const transcript = join(dir, "s1.jsonl");
   writeFileSync(transcript, `${JSON.stringify({ type: "user", message: { content: "hi /opt/custom-home/secret.txt" } })}\n`, "utf8");
-  const fakeHc = writeFakeHcForMatrix(dir, workDir, process.pid, deadPid);
+  const fakeHerdr = await startFakeHcForMatrix(workDir, process.pid, deadPid);
   const locator: SessionLocatorPort = {
     locate: (t) => Promise.resolve(
       t.foregroundPid === process.pid
@@ -265,19 +250,20 @@ it("Review #1/#6/#7: enforces HTTP auth matrix, default HOME scrubbing, and bloc
     ),
   };
 
-  const server = await startServer({
-    configOptions: {
-      env: {
-        HOME: "/opt/custom-home",
-        ORCA_HOME: join(dir, "orca-home"),
-        ORCA_PORT: "0",
-        ORCA_HC_BIN: fakeHc,
-        HC_SESSION: "orca-matrix-isolated",
-      },
-    },
-    sessionLocator: locator,
-  });
+  let server: Awaited<ReturnType<typeof startServer>> | null = null;
   try {
+    server = await startServer({
+      configOptions: {
+        env: {
+          HOME: "/opt/custom-home",
+          ORCA_HOME: join(dir, "orca-home"),
+          ORCA_PORT: "0",
+          ORCA_HC_BIN: fakeHerdr.hcBin,
+          HC_SESSION: "orca-matrix-isolated",
+        },
+      },
+      sessionLocator: locator,
+    });
     // 1. Unauthenticated -> 401
     expect((await fetch(`${server.baseUrl}/api/agents/m1%3At1/conversation`, { headers: headersFor() })).status).toBe(401);
 
@@ -313,6 +299,7 @@ it("Review #1/#6/#7: enforces HTTP auth matrix, default HOME scrubbing, and bloc
     expect((await fetch(`${server.baseUrl}/api/agents/m1%3At1/messages`, { method: "POST", headers: headersFor(saToken, true), body: JSON.stringify({ expectedStatus: "new_reply", text: "x" }) })).status).toBe(403);
     expect((await fetch(`${server.baseUrl}/api/terminals/m1%3At3/screen`, { headers: headersFor(saToken) })).status).toBe(403);
   } finally {
-    await server.stop();
+    if (server !== null) await server.stop();
+    await fakeHerdr.close();
   }
 });

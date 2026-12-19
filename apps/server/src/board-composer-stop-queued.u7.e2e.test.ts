@@ -1,14 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseJson } from "@orca-board/contract";
 import type { Browser, Locator, Page } from "playwright-core";
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { closeBoardWindow, freshLoginUrl, startBoardServer, withServerAndBrowser } from "./board-composer-slash-picker-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
 import { boxOf, readLeftColumnBox } from "./board-shell-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
+import { startFakeHerdrServer, type FakeHerdrServerHandle } from "./testing/fake-herdr-server.ts";
 
 // #644 U7 + #698 决定第 86 条验收测试（底部叫停确认 AlertDialog、排队消息末尾右侧气泡、#613 手机安全区与键盘弹起、电脑 1280×800 不回归）。
 const MOBILE = { width: 390, height: 844 } as const;
@@ -26,7 +26,11 @@ const SEND_PATH_RE = /^\/api\/agents\/[^/]+\/messages$/u;
 const BoxSchema = z.object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number(), width: z.number(), height: z.number() });
 const SideButtonSchema = z.object({ index: z.number(), side: z.enum(["left", "right"]), name: z.string(), disabled: z.boolean() });
 const InterruptPayloadSchema = z.object({ confirmed: z.boolean().optional() });
-const HcLogSchema = z.object({ method: z.string() });
+const fakeHerdrHandles: FakeHerdrServerHandle[] = [];
+
+afterEach(async () => {
+  while (fakeHerdrHandles.length > 0) await fakeHerdrHandles.pop()?.close();
+});
 const MobileQueuedMetricsSchema = z.object({
   innerHeight: z.number(), scrollHeight: z.number(), scrollWidth: z.number(), clientWidth: z.number(), scrollY: z.number(),
   headerTop: z.number(), headerBottom: z.number(), composerTop: z.number(), lastBottom: z.number(),
@@ -45,44 +49,37 @@ function buildConversationLines(): string {
   return `${lines.join("\n")}\n`;
 }
 
-function writeLoggingFakeHc(rootDir: string, workDir: string, callLog: string): string {
+async function startLoggingFakeHc(workDir: string): Promise<FakeHerdrServerHandle> {
   const now = Date.parse("2026-12-10T09:00:00.000Z");
-  const terminal = {
-    address: "t1", name: AGENT_NAME, labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
-    created_ms: now, status_ms: now + 1_000, title: "", turn: 1, reported: true, pid: process.pid,
-    status: { state: "working", app: "claude-code" }, foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
-  };
-  const source = [
-    "#!/usr/bin/env node", 'import { appendFileSync } from "node:fs";', 'import { createInterface } from "node:readline";',
-    'if (process.argv[2] !== "connect") process.exit(2);', `const terminals = [${JSON.stringify(terminal)}];`,
-    `const log = (method) => appendFileSync(${JSON.stringify(callLog)}, JSON.stringify({ method }) + "\\n");`,
-    'const answers = { "hello": () => ({ core: { id: "u7-core", name: "u7-host" } }), "events.subscribe": () => ({ seq: 1, terminals }),',
-    '  "terminal.list": () => ({ terminals, hidden_finished: 0, machines: [] }), "machine.list": () => ({ machines: [] }),',
-    '  "terminal.read": () => ({ text: "U7_SCREEN", complete: true, how: "screen", why: null }),',
-    '  "terminal.send": () => { log("terminal.send"); return { started: false, status: "working", turn: 1 }; },',
-    '  "terminal.interrupt": () => { log("terminal.interrupt"); return { outcome: "stopped", key: "ctrl-c" }; } };',
-    'createInterface({ input: process.stdin }).on("line", (line) => {',
-    '  if (line.trim() === "") return; const req = JSON.parse(line); const fn = answers[req.method];',
-    '  if (fn !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: fn(req.params) }) + "\\n"); });',
-  ].join("\n");
-  const binPath = join(rootDir, "fake-hc-u7-stop-queued");
-  writeFileSync(binPath, `${source}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+  const handle = await startFakeHerdrServer({
+    coreInfo: { id: "u7-core", name: "u7-host" },
+    terminals: [{
+      address: "t1", name: AGENT_NAME, labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
+      createdMs: now, statusMs: now + 1_000, turn: 1, reported: true, pid: process.pid, screen: "U7_SCREEN",
+      status: { state: "working", app: "claude-code" }, foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
+    }],
+    handlers: {
+      "terminal.send": () => ({ started: false, status: "working", turn: 1 }),
+      "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }),
+    },
+  });
+  fakeHerdrHandles.push(handle);
+  return handle;
 }
 
-function countHcInterrupts(callLog: string): number {
-  if (!existsSync(callLog)) return 0;
-  return readFileSync(callLog, "utf8").split("\n").filter((l) => l.trim() !== "")
-    .map((l) => parseJson(l, HcLogSchema)).filter((e) => e.method === "terminal.interrupt").length;
+function countHcInterrupts(fakeHerdr: FakeHerdrServerHandle | null): number {
+  if (fakeHerdr === null) return 0;
+  return fakeHerdr.getCalls().filter((c) => c.method === "terminal.interrupt").length;
 }
 
-async function bootStopQueuedServer(rootDir: string, callLog: string): Promise<RunningServer> {
+async function bootStopQueuedServer(rootDir: string, onFakeHerdr?: (handle: FakeHerdrServerHandle) => void): Promise<RunningServer> {
   const workDir = join(rootDir, "u7-repo");
   mkdirSync(workDir, { recursive: true });
   const convFile = join(rootDir, "sess-u7-stop-queued.jsonl");
   writeFileSync(convFile, buildConversationLines(), "utf8");
-  return startBoardServer(rootDir, { hcBin: writeLoggingFakeHc(rootDir, workDir, callLog), convFile, sessionId: "sess-u7-stop-queued", hcSession: "isolated-u7-stop-queued-e2e" });
+  const fakeHerdr = await startLoggingFakeHc(workDir);
+  onFakeHerdr?.(fakeHerdr);
+  return startBoardServer(rootDir, { hcBin: fakeHerdr.hcBin, convFile, sessionId: "sess-u7-stop-queued", hcSession: "isolated-u7-stop-queued-e2e" });
 }
 
 async function openTrackedPage(browser: Browser, server: RunningServer, viewport: { readonly width: number; readonly height: number }) {
@@ -257,11 +254,10 @@ async function verifyDesktopNoRegression(page: Page): Promise<void> {
 }
 
 it("#644 U7 验收 3（底部叫停确认 AlertDialog）：点停止键从底部弹出，取消与 Esc 不发请求，确认只发一次 confirmed: true", async () => {
-  let callLog = "";
-  await withServerAndBrowser("orca-u7-stop-", (rootDir) => {
-    callLog = join(rootDir, "hc-calls.jsonl");
-    return bootStopQueuedServer(rootDir, callLog);
-  }, async (server, browser) => {
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
+  await withServerAndBrowser("orca-u7-stop-", (rootDir) => bootStopQueuedServer(rootDir, (handle) => {
+    fakeHerdr = handle;
+  }), async (server, browser) => {
     const { page, interruptBodies } = await openTrackedPage(browser, server, MOBILE);
     try {
       const stopBtn = await composerSideButton(page, "right");
@@ -284,14 +280,14 @@ it("#644 U7 验收 3（底部叫停确认 AlertDialog）：点停止键从底部
       await cancelBtn.click();
       await expect.poll(() => page.locator('[role="alertdialog"]').filter({ visible: true }).count(), { timeout: 3_000 }).toBe(0);
       await settleFrames(page);
-      expect([interruptBodies.length, countHcInterrupts(callLog)], "点取消不发叫停请求").toEqual([0, 0]);
+      expect([interruptBodies.length, countHcInterrupts(fakeHerdr)], "点取消不发叫停请求").toEqual([0, 0]);
 
       await (await composerSideButton(page, "right")).locator.click();
       await dialog.waitFor({ state: "visible", timeout: 3_000 });
       await page.keyboard.press("Escape");
       await expect.poll(() => page.locator('[role="alertdialog"]').filter({ visible: true }).count(), { timeout: 3_000 }).toBe(0);
       await settleFrames(page);
-      expect([interruptBodies.length, countHcInterrupts(callLog)], "按 Esc 不发叫停请求").toEqual([0, 0]);
+      expect([interruptBodies.length, countHcInterrupts(fakeHerdr)], "按 Esc 不发叫停请求").toEqual([0, 0]);
 
       await (await composerSideButton(page, "right")).locator.click();
       await dialog.waitFor({ state: "visible", timeout: 3_000 });
@@ -299,7 +295,7 @@ it("#644 U7 验收 3（底部叫停确认 AlertDialog）：点停止键从底部
       await expect.poll(() => page.locator('[role="alertdialog"]').filter({ visible: true }).count(), { timeout: 3_000 }).toBe(0);
       await expect.poll(() => interruptBodies.length, { message: "点「确认叫停」发一次请求", timeout: 3_000 }).toBe(1);
       expect(interruptBodies[0]?.confirmed, "叫停请求携带 confirmed: true").toBe(true);
-      await expect.poll(() => countHcInterrupts(callLog), { message: "终端只收到一次叫停", timeout: 3_000 }).toBe(1);
+      await expect.poll(() => countHcInterrupts(fakeHerdr), { message: "终端只收到一次叫停", timeout: 3_000 }).toBe(1);
       await settleFrames(page);
       expect(interruptBodies.length, "无重复叫停请求").toBe(1);
     } finally {
@@ -309,7 +305,7 @@ it("#644 U7 验收 3（底部叫停确认 AlertDialog）：点停止键从底部
 });
 
 it("#644 U7 + #698 验收 4（排队消息末尾右侧气泡 + #613 手机安全区与键盘弹起 + 电脑 1280×800 不回归）", async () => {
-  await withServerAndBrowser("orca-u7-queued-", (rootDir) => bootStopQueuedServer(rootDir, join(rootDir, "hc-calls.jsonl")), async (server, browser) => {
+  await withServerAndBrowser("orca-u7-queued-", (rootDir) => bootStopQueuedServer(rootDir), async (server, browser) => {
     const mobile = await openTrackedPage(browser, server, MOBILE);
     try { await verifyMobileQueuedAndKeyboard(mobile.page); } finally { await closeBoardWindow({ context: mobile.page.context() }); }
     const desktop = await openTrackedPage(browser, server, DESKTOP);
