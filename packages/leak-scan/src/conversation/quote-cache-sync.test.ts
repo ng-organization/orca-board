@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -45,6 +45,14 @@ function writeClaudeTranscript(
   return filePath;
 }
 
+function isQuoteMatched(store: QuoteCacheStore, text: string): boolean {
+  return inspectTextWithPostingLookup({
+    text,
+    lookupPostings: (key, pass) =>
+      store.queryPostings(hashShingleToInt64(key, store.seed), pass),
+  }).matched;
+}
+
 function bumpAllFileMtimesInDb(dbPath: string): void {
   const peerDb = new DatabaseSync(dbPath);
   try {
@@ -89,15 +97,46 @@ it("re-checks live file rows so concurrent appends and newly created files survi
   try {
     expect(syncResult).toEqual({ files: 2, bytesRead: 0 });
     expect(reader.listFiles().size).toBe(2);
-    const hits = [quoteA, quoteB, quoteC, quoteD].map(
-      (quote) =>
-        inspectTextWithPostingLookup({
-          text: quote,
-          lookupPostings: (key, pass) =>
-            reader.queryPostings(hashShingleToInt64(key, reader.seed), pass),
-        }).matched,
-    );
+    const hits = [quoteA, quoteB, quoteC, quoteD].map((quote) => isQuoteMatched(reader, quote));
     expect(hits).toEqual([true, true, true, true]);
+  } finally {
+    reader.close();
+  }
+});
+
+it("snapshots DB files before scanning disk so newly ingested files are not pruned", () => {
+  const dir = makeTempDir("oq-sync-snapshot-order-");
+  const claudeRoot = join(dir, "claude");
+  const cacheDir = join(dir, "cache");
+  const quoteA = "第一份基础原话：同步前已经写入索引库的会话记录在后续更新中应当继续保留";
+  const quoteB = "第一份追加原话：旧会话追加新内容会触发完整同步流程来检验快照与扫盘顺序";
+  const quoteNew = "全新会话原话：先读库快照再扫盘可以避免并发刚入库的新文件被误判为已删除";
+  const s1 = writeClaudeTranscript(claudeRoot, "s1", [quoteA]);
+  updateOwnerQuoteCache({ roots: [claudeRoot], cacheDir });
+  appendFileSync(s1, toUserJsonlLine(quoteB));
+
+  const store = QuoteCacheStore.open(cacheDir, { busyTimeoutMs: 5_000 });
+  const origListFiles = store.listFiles.bind(store);
+  let listFilesCalls = 0;
+  store.listFiles = () => {
+    listFilesCalls += 1;
+    // Inject on the initial snapshot read inside runSingleSyncPass, before origListFiles().
+    if (listFilesCalls === 1) {
+      writeClaudeTranscript(claudeRoot, "s2", [quoteNew]);
+      updateOwnerQuoteCache({ roots: [claudeRoot], cacheDir });
+    }
+    return origListFiles();
+  };
+  try {
+    syncStoreWithRoots(store, [claudeRoot], DEFAULT_OWNER_QUOTE_SHINGLE_K);
+  } finally {
+    store.close();
+  }
+
+  const reader = QuoteCacheStore.open(cacheDir, { busyTimeoutMs: 5_000 });
+  try {
+    expect(reader.listFiles().size).toBe(2);
+    expect(isQuoteMatched(reader, quoteNew)).toBe(true);
   } finally {
     reader.close();
   }
@@ -132,13 +171,12 @@ it("reconciles under short write lock when >6 optimistic passes keep hitting con
   expect(injectedConflicts).toBeGreaterThan(6);
   expect(syncResult.files).toBe(1);
   expect(syncResult.bytesRead).toBeGreaterThan(0);
-  expect(
-    checkTextAgainstOwnerQuoteCache({
-      roots: [claudeRoot],
-      cacheDir,
-      text: `复述：${freshQuote}`,
-    }).matched,
-  ).toBe(true);
+  const reader = QuoteCacheStore.open(cacheDir, { busyTimeoutMs: 5_000 });
+  try {
+    expect(isQuoteMatched(reader, `复述：${freshQuote}`)).toBe(true);
+  } finally {
+    reader.close();
+  }
 });
 
 it("fails closed with SQLITE_BUSY when >6 passes leave more files than fallback lock budget", () => {
@@ -205,17 +243,26 @@ it("prunes multiple disappeared files in merged 4-file micro-batches and yields 
 
   const waiterPath = join(
     cacheDir,
-    `.${CACHE_DB_FILENAME}.holder.${String(process.ppid)}.wait01.1`,
+    `.${CACHE_DB_FILENAME}.holder.999999999.dead0001.1`,
   );
-  writeFileSync(waiterPath, "", { mode: 0o600 });
 
   const store = QuoteCacheStore.open(cacheDir, { busyTimeoutMs: 5_000 });
+  const origBeginWrite = store.beginWrite.bind(store);
   const origCommitWrite = store.commitWrite.bind(store);
   const remainingAfterEachCommit: number[] = [];
+  let waiterExistedBeforeSecondBatch: boolean | null = null;
+  store.beginWrite = (op): void => {
+    if (remainingAfterEachCommit.length === 1) {
+      waiterExistedBeforeSecondBatch = existsSync(waiterPath);
+    }
+    origBeginWrite(op);
+  };
   store.commitWrite = (opts): void => {
     origCommitWrite(opts);
     remainingAfterEachCommit.push(store.listFiles().size);
-    if (remainingAfterEachCommit.length === 1) rmSync(waiterPath, { force: true });
+    if (remainingAfterEachCommit.length === 1) {
+      writeFileSync(waiterPath, "", { mode: 0o600 });
+    }
   };
   try {
     expect(syncStoreWithRoots(store, [claudeRoot], DEFAULT_OWNER_QUOTE_SHINGLE_K).files).toBe(1);
@@ -224,6 +271,7 @@ it("prunes multiple disappeared files in merged 4-file micro-batches and yields 
     store.close();
   }
 
+  expect(waiterExistedBeforeSecondBatch).toBe(false);
   expect(remainingAfterEachCommit).toEqual([6, 2, 1]);
   expect(
     checkTextAgainstOwnerQuoteCache({ roots: [claudeRoot], cacheDir, text: keptQuote }).matched,
