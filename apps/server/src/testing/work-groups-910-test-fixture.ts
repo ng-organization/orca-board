@@ -23,7 +23,8 @@ export const AGY_MODELS = '[ai_programs.agy]\nmodel_check_command = ["agy", "mod
 
 const QUOTE_INDEX_SQL = [
   "CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;",
-  "CREATE TABLE files (file_id INTEGER PRIMARY KEY AUTOINCREMENT, path_hash BLOB NOT NULL UNIQUE, format INTEGER NOT NULL,",
+  "CREATE TABLE files (file_id INTEGER PRIMARY KEY AUTOINCREMENT, path_hash BLOB NOT NULL UNIQUE,",
+  "  root_hash BLOB NOT NULL, exclude_hash BLOB NOT NULL, format INTEGER NOT NULL,",
   "  dev INTEGER NOT NULL, ino INTEGER NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, offset INTEGER NOT NULL,",
   "  head_len INTEGER NOT NULL, head_hash BLOB NOT NULL, role_state INTEGER NOT NULL DEFAULT 0, excluded INTEGER NOT NULL DEFAULT 0);",
   "CREATE TABLE docs (doc_id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, at_ms INTEGER NOT NULL, has_ts INTEGER NOT NULL DEFAULT 0);",
@@ -40,12 +41,15 @@ function writeQuoteIndex(cacheHome: string): void {
   try {
     db.exec(QUOTE_INDEX_SQL);
     const meta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
-    meta.run("schema_version", Buffer.from("5", "utf8"));
+    const excludeHash = randomBytes(32);
+    meta.run("schema_version", Buffer.from("6", "utf8"));
     meta.run("hash_key", randomBytes(16));
     meta.run("posting_count", Buffer.from("1", "utf8"));
+    meta.run("exclude_hash", Buffer.from(excludeHash.toString("hex"), "utf8"));
     meta.run("write_gen", Buffer.from("0", "utf8"));
-    db.prepare("INSERT INTO files (path_hash, format, dev, ino, size, mtime_ns, offset, head_len, head_hash) VALUES (?, 1, 7, 42, 10, 1, 10, 4, ?)")
-      .run(randomBytes(32), randomBytes(32));
+    db.prepare(
+      "INSERT INTO files (path_hash, root_hash, exclude_hash, format, dev, ino, size, mtime_ns, offset, head_len, head_hash) VALUES (?, ?, ?, 1, 7, 42, 10, 1, 10, 4, ?)",
+    ).run(randomBytes(32), randomBytes(32), excludeHash, randomBytes(32));
     db.prepare("INSERT INTO docs (file_id, at_ms, has_ts) VALUES (1, 1766000000000, 1)").run();
     db.prepare("INSERT INTO postings (hash, pass, doc_id, pos) VALUES (?, 0, 1, 0)").run(1234567890123n);
   } finally {
