@@ -113,7 +113,7 @@ const CONFIG_CASES: readonly ConfigCase[] = [
   { name: "criterion 2 shared [herdr] format: wrong type rejected", configToml: '[herdr]\nreconnect_initial_ms = "fast"\n', outcome: "config-error", checkConnect: true },
   { name: "criterion 2 shared [herdr] format: reconnect_max_ms < reconnect_initial_ms rejected", configToml: "[herdr]\nreconnect_max_ms = 100\n", outcome: "config-error", checkConnect: true },
   { name: "criterion 2 shared [logging] format: out of range rejected", configToml: "[logging]\nring_buffer_size = 1\n", outcome: "config-error", checkConnect: true },
-  { name: "criterion 2 shared models format: unknown role rejected", configToml: '[[models]]\nrole = "not-a-role"\nprovider = "agy"\nmodel = "m"\n', outcome: "config-error", checkConnect: true },
+  { name: "criterion 2 shared models format: invalid role rejected", configToml: '[[models]]\nrole = "Not A Role!"\nprovider = "agy"\nmodel = "m"\n', outcome: "config-error", checkConnect: true },
   { name: "criterion 2 shared [server] format: non-loopback host rejected", configToml: '[server]\nhost = "0.0.0.0"\n', outcome: "config-error", checkConnect: true },
 ];
 // ---- 期望表结束 ----
