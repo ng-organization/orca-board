@@ -1,10 +1,5 @@
 import { dirname, join } from "node:path";
-import {
-  API_PREFIX,
-  resolveLayeredProjectsAliases,
-  sanitizeConfigErrorText,
-  sanitizeConfigKeySegment,
-} from "@orca-board/contract";
+import { API_PREFIX } from "@orca-board/contract";
 import {
   DEFAULT_TAILSCALE_BIN, DEFAULTS_TOML_PATH, ORCA_PORT_ENV, ORCA_TAILSCALE_BIN_ENV,
   ORCHESTRATION_OVERRIDE_FILE_NAME, resolveEffectiveOrchestrationRoleIds,
@@ -21,12 +16,12 @@ import {
 } from "../shared/paths.ts";
 import {
   CliMergedTomlSchema, CliOverrideTomlSchema, buildConfigFailure, findTomlFieldLine,
-  mergeConfigRecords, parseTomlLayer, validateTomlSchema,
+  mergeConfigRecords, mergeLayeredProjectsAliases, parseTomlLayer, validateTomlSchema,
 } from "./toml-config.ts";
 
 export {
   CONFIG_FILE_NAME, DEFAULT_API_PREFIX, DEFAULT_PORT, LOOPBACK_HOST, OWNER_CREDENTIAL_FILE_NAME,
-  deriveIsolatedPort, readNonEmptyEnv, resolveCliPaths, type CliPaths,
+  deriveIsolatedPort, mergeLayeredProjectsAliases, readNonEmptyEnv, resolveCliPaths, type CliPaths,
 };
 
 export interface ResolvedCliConfig {
@@ -135,83 +130,6 @@ async function validateConfiguredModelRoles(
     }
   }
   return null;
-}
-
-function buildRemoteAliasFailure(params: {
-  readonly issue: { readonly source: string; readonly key: string; readonly message: string; readonly hint: string } | undefined;
-  readonly defaultsText: string;
-  readonly overrideText: string | null;
-  readonly translator?: CliTranslator;
-}): CliFailure {
-  const source = params.issue?.source ?? CONFIG_FILE_NAME;
-  const text = source === "defaults.toml" ? params.defaultsText : (params.overrideText ?? "");
-  const safeKey =
-    params.issue === undefined ? "" : sanitizeConfigKeySegment(params.issue.key);
-  return buildConfigFailure({
-    source,
-    line:
-      params.issue !== undefined
-        ? findTomlFieldLine(text, ["projects", "remote_aliases", params.issue.key])
-        : null,
-    field:
-      safeKey.length > 0
-        ? `projects.remote_aliases.${safeKey}`
-        : "projects.remote_aliases",
-    reason: sanitizeConfigErrorText(
-      params.issue?.message ?? "Invalid remote alias mapping",
-    ),
-    hint:
-      params.issue?.hint ??
-      "Remove or update entries in [projects.remote_aliases] so aliases are valid and acyclic.",
-    ...(params.translator !== undefined ? { translator: params.translator } : {}),
-  });
-}
-
-export function mergeLayeredProjectsAliases(params: {
-  readonly defaultsData: Record<string, unknown>;
-  readonly defaultsText: string;
-  readonly overrideData: Record<string, unknown>;
-  readonly overrideText: string | null;
-  readonly merged: Record<string, unknown>;
-  readonly translator?: CliTranslator;
-}):
-  | { readonly ok: true; readonly merged: Record<string, unknown> }
-  | { readonly ok: false; readonly failure: CliFailure } {
-  const resolved = resolveLayeredProjectsAliases([
-    { source: "defaults.toml", config: params.defaultsData },
-    { source: CONFIG_FILE_NAME, config: params.overrideData },
-  ]);
-  if (!resolved.ok) {
-    return {
-      ok: false,
-      failure: buildRemoteAliasFailure({
-        issue: resolved.issues[0],
-        defaultsText: params.defaultsText,
-        overrideText: params.overrideText,
-        ...(params.translator !== undefined ? { translator: params.translator } : {}),
-      }),
-    };
-  }
-  if (Object.keys(resolved.mergedRaw).length === 0) {
-    return { ok: true, merged: params.merged };
-  }
-  const existingProjects = params.merged["projects"];
-  const baseProjects =
-    typeof existingProjects === "object" &&
-    existingProjects !== null &&
-    !Array.isArray(existingProjects)
-      ? Object.fromEntries(Object.entries(existingProjects))
-      : {};
-  return {
-    ok: true,
-    merged: {
-      ...params.merged,
-      projects: {
-        ...baseProjects,
-        remote_aliases: resolved.mergedRaw,
-      },
-    },
-  };
 }
 
 async function loadLayeredTomlConfig(
