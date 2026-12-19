@@ -145,6 +145,24 @@ export function evaluateZoomCheck(sample: ZoomCheckSample): CheckVerdict {
   };
 }
 
+export interface ViewportBoundsInput {
+  readonly composerRect: Rect;
+  readonly viewportOffsetTop: number;
+  readonly viewportHeight: number;
+}
+
+export function isComposerVisibleInViewport(input: ViewportBoundsInput): boolean {
+  if (input.composerRect.width <= 0 || input.composerRect.height <= 0) {
+    return false;
+  }
+  const top = input.composerRect.y;
+  const bottom = input.composerRect.y + input.composerRect.height;
+  return (
+    top >= input.viewportOffsetTop - KEYBOARD_OVERLAP_TOLERANCE_PX &&
+    bottom <= input.viewportOffsetTop + input.viewportHeight + KEYBOARD_OVERLAP_TOLERANCE_PX
+  );
+}
+
 /**
  * Live-mode zoom verdict: compares composerRect strictly in web CSS pixels
  * against `visualViewport.offsetTop + visualViewport.height` (never mixing

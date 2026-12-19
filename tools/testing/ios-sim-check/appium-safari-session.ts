@@ -171,8 +171,9 @@ async function wdCall<T>(
   path: string,
   schema: z.ZodType<T>,
   body?: unknown,
+  timeoutMs = 90_000,
 ): Promise<T> {
-  const res = await sendWdRequest(port, method, path, body);
+  const res = await sendWdRequest(port, method, path, body, timeoutMs);
   if (res.statusCode < 200 || res.statusCode >= 300) {
     throw new Error(`WebDriver 错误 ${String(res.statusCode)} (${method} ${path}): ${res.text.slice(0, 500)}`);
   }
@@ -253,39 +254,61 @@ function buildCapabilities(readyEnv: ReadyEnv, initialUrl: string): Record<strin
   };
 }
 
+export type CleanupRegistrar = (fn: () => Promise<void>) => void;
+
+const SESSION_CREATE_PREBUILT_TIMEOUT_MS = 120_000;
+const SESSION_CREATE_BUILD_TIMEOUT_MS = 600_000;
+
+function createProcessStopper(child: ChildProcess): () => Promise<void> {
+  let stopped = false;
+  return async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    child.kill("SIGTERM");
+    await waitForChildExit(child, 5_000);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  };
+}
+
 export async function startSafariSession(
   readyEnv: ReadyEnv,
   initialUrl: string,
   baseEnv: Readonly<Record<string, string | undefined>>,
+  registerCleanup?: CleanupRegistrar,
 ): Promise<SafariSession> {
-  const bootedByUs = bootSimulatorIfNeeded(readyEnv.simulator.udid, readyEnv.simulator.state);
-  const port = await findFreeLoopbackPort();
-  const child = spawn(
-    readyEnv.appiumBin,
-    ["--address", "127.0.0.1", "--port", String(port), "--log-level", "info"],
-    { env: { ...baseEnv, APPIUM_HOME: readyEnv.appiumDotHome }, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  let sessionId: string | null = null;
-  let closed = false;
-  const cleanup = async (): Promise<void> => {
-    if (closed) return;
-    closed = true;
-    if (sessionId !== null) {
-      await sendWdRequest(port, "DELETE", `/session/${encodeURIComponent(sessionId)}`, undefined, 15_000).catch(
-        (err: unknown) => {
-          process.stderr.write(`[verify:ios] close session warning: ${err instanceof Error ? err.message : String(err)}\n`);
-        },
-      );
-    }
-    child.kill("SIGTERM");
-    await waitForChildExit(child, 5_000);
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    if (bootedByUs) shutdownSimulator(readyEnv.simulator.udid);
+  let simShutdownDone = false;
+  const shutdownIfNeeded = (): Promise<void> => {
+    if (simShutdownDone) return Promise.resolve();
+    simShutdownDone = true;
+    shutdownSimulator(readyEnv.simulator.udid);
+    return Promise.resolve();
   };
+  const willBoot = readyEnv.simulator.state !== "Booted";
+  if (willBoot) registerCleanup?.(shutdownIfNeeded);
+  const bootedByUs = bootSimulatorIfNeeded(readyEnv.simulator.udid, readyEnv.simulator.state);
+  if (!willBoot) simShutdownDone = true;
+  const port = await findFreeLoopbackPort();
+  const child = spawn(readyEnv.appiumBin, ["--address", "127.0.0.1", "--port", String(port), "--log-level", "info"], {
+    env: { ...baseEnv, APPIUM_HOME: readyEnv.appiumDotHome }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const stopAppium = createProcessStopper(child);
+  registerCleanup?.(stopAppium);
+  let sessionId: string | null = null;
+  let sessionDeleted = false;
+  const deleteSession = async (): Promise<void> => {
+    if (sessionDeleted || sessionId === null) return;
+    sessionDeleted = true;
+    await sendWdRequest(port, "DELETE", `/session/${encodeURIComponent(sessionId)}`, undefined, 15_000).catch((err: unknown) => {
+      process.stderr.write(`[verify:ios] close session warning: ${err instanceof Error ? err.message : String(err)}\n`);
+    });
+  };
+  const cleanup = async (): Promise<void> => { await deleteSession(); await stopAppium(); if (bootedByUs) await shutdownIfNeeded(); };
   try {
     await waitForChildReady(child, "Appium", 45_000, (buf) => buf.includes("Appium REST http interface listener started"));
-    const created = await wdCall(port, "POST", "/session", SessionValueSchema, buildCapabilities(readyEnv, initialUrl));
+    const timeoutMs = readyEnv.usePrebuiltWda ? SESSION_CREATE_PREBUILT_TIMEOUT_MS : SESSION_CREATE_BUILD_TIMEOUT_MS;
+    const created = await wdCall(port, "POST", "/session", SessionValueSchema, buildCapabilities(readyEnv, initialUrl), timeoutMs);
     sessionId = created.sessionId;
+    registerCleanup?.(deleteSession);
     writeWdaStamp(readyEnv.wdaDerivedDataPath, readyEnv.xcodeVersion, readyEnv.xcuitestVersion);
     return createSessionClient({ port, sessionId, udid: readyEnv.simulator.udid, cleanup });
   } catch (err: unknown) {
