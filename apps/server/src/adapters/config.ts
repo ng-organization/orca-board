@@ -82,7 +82,7 @@ export interface ServerConfig {
   readonly board: {
     readonly defaultLocale: BoardLocale | null;
   };
-  readonly projects?: {
+  readonly projects: {
     readonly remoteAliases: RemoteAliases;
   };
   readonly models: NonNullable<RawConfig["models"]>;
@@ -264,6 +264,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   const overrideText = readText(paths.configFile);
   let overrideObj: Record<string, unknown> = {};
   let filePort: number | null = null;
+
   if (overrideText !== null && overrideText.trim().length > 0) {
     overrideObj = parseTomlDocument(paths.configFile, overrideText);
     const partialResult = PartialOverrideConfigSchema.safeParse(overrideObj);
@@ -273,24 +274,45 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     filePort = partialResult.data.server?.port ?? null;
   }
 
-  const mergedFile = mergeFileConfigWithAliases({ defaultsObj, defaultsText, overrideObj, overrideFile: paths.configFile, overrideText });
-  if (!mergedFile.ok) throw new ConfigValidationError(mergedFile.issues);
+  const mergedFile = mergeFileConfigWithAliases({
+    defaultsObj,
+    defaultsText,
+    overrideObj,
+    overrideFile: paths.configFile,
+    overrideText,
+  });
+  if (!mergedFile.ok) {
+    throw new ConfigValidationError(mergedFile.issues);
+  }
   const { nextConfig, ownerTokenOverride } = applyEnvironmentOverrides(mergedFile.mergedWithFile, filePort, paths, env);
   const validated = RawConfigSchema.safeParse(nextConfig);
   const sourceLabel = overrideText !== null ? paths.configFile : "defaults.toml";
   const sourceText = overrideText ?? defaultsText;
-  if (!validated.success) throw new ConfigValidationError(formatZodIssues(sourceLabel, sourceText, validated.error.issues));
+  if (!validated.success) {
+    throw new ConfigValidationError(formatZodIssues(sourceLabel, sourceText, validated.error.issues));
+  }
   validateModelRoles(validated.data.models, paths.configFile, sourceLabel, sourceText, readText);
 
   return {
-    paths, server: validated.data.server, herdr: validated.data.herdr, tailscale: validated.data.tailscale, logging: validated.data.logging,
-    board: { defaultLocale: validated.data.board?.default_locale ?? null },
-    projects: { remoteAliases: mergedFile.remoteAliases },
-    models: validated.data.models ?? [], providers: validated.data.providers ?? {},
-    quota: validated.data.quota, accounts: validated.data.accounts ?? {},
+    paths,
+    server: validated.data.server,
+    herdr: validated.data.herdr,
+    tailscale: validated.data.tailscale,
+    logging: validated.data.logging,
+    board: {
+      defaultLocale: validated.data.board?.default_locale ?? null,
+    },
+    projects: {
+      remoteAliases: mergedFile.remoteAliases,
+    },
+    models: validated.data.models ?? [],
+    providers: validated.data.providers ?? {},
+    quota: validated.data.quota,
+    accounts: validated.data.accounts ?? {},
     agents: {
       known_commands: validated.data.agents.known_commands ?? [],
-      slash_commands_probe_timeout_seconds: validated.data.agents.slash_commands_probe_timeout_seconds,
+      slash_commands_probe_timeout_seconds:
+        validated.data.agents.slash_commands_probe_timeout_seconds,
     },
     ownerTokenOverride,
   };

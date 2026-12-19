@@ -130,7 +130,7 @@ function consumeSchemeUrl(
  * Redacts userinfo credentials from URLs (`scheme://userinfo@host...`, including
  * dotless hosts, ports, and IPv6 literals) and SCP-style remotes
  * (`userinfo@host:path`), replacing the credential segment with `<redacted>`
- * in linear time without regex backtracking. Leaves credential-free URLs intact.
+ * without regex backtracking. Leaves credential-free URLs intact.
  */
 export function redactRemoteUrlCredentials(text: string): string {
   let cursor = 0;
@@ -175,11 +175,12 @@ export function sanitizeConfigErrorText(text: string): string {
 }
 
 /**
- * Redacts a single configuration key/path segment when it contains URL/SCP
- * userinfo credentials or email-like text.
+ * Redacts a single configuration key/path segment when it contains `@`,
+ * URL/SCP userinfo credentials, or email-like text.
  */
 export function sanitizeConfigKeySegment(segment: string): string {
-  return redactRemoteUrlCredentials(segment) !== segment ||
+  return segment.includes("@") ||
+    redactRemoteUrlCredentials(segment) !== segment ||
     containsEmailLikeText(segment)
     ? REDACTED_CONFIG_KEY
     : segment;

@@ -201,6 +201,12 @@ it("sanitizeConfigErrorText, sanitizeConfigKeySegment, and formatSafeConfigPath 
   ).toBe("<redacted-key>");
   expect(sanitizeConfigKeySegment("user@internal:org/repo")).toBe("<redacted-key>");
   expect(sanitizeConfigKeySegment("alice@example.com")).toBe("<redacted-key>");
+  expect(
+    sanitizeConfigKeySegment("https://alice:abc/def@localhost:3000/a/b.git"),
+  ).toBe("<redacted-key>");
+  expect(sanitizeConfigKeySegment("alice:tok@localhost/org/repo")).toBe(
+    "<redacted-key>",
+  );
   expect(sanitizeConfigKeySegment("https://github.com/org/repo.git")).toBe(
     "https://github.com/org/repo.git",
   );
@@ -211,4 +217,43 @@ it("sanitizeConfigErrorText, sanitizeConfigKeySegment, and formatSafeConfigPath 
       "https://alice:tok_secret_987@localhost:3000/a/b.git",
     ]),
   ).toBe("projects.remote_aliases.<redacted-key>");
+});
+
+it.each([
+  {
+    label: "HTTPS password containing unescaped slash",
+    badUrl: "https://alice:abc/def@localhost:3000/a/b.git",
+    secrets: ["alice", "abc/def"],
+  },
+  {
+    label: "missing scheme with userinfo",
+    badUrl: "alice:tok@localhost/org/repo",
+    secrets: ["alice", "tok"],
+  },
+])("does not echo malformed credential-bearing URLs in resolveRemoteAliases errors ($label)", ({
+  badUrl,
+  secrets,
+}) => {
+  const asSource = resolveRemoteAliases({
+    [badUrl]: "https://localhost:3000/a/b",
+  });
+  expect(asSource.ok).toBe(false);
+  if (asSource.ok) return;
+  const sourceMessage = asSource.issues[0]?.message ?? "";
+  for (const secret of secrets) {
+    expect(sourceMessage).not.toContain(secret);
+  }
+  expect(sanitizeConfigKeySegment(asSource.issues[0]?.key ?? "")).toBe(
+    "<redacted-key>",
+  );
+
+  const asTarget = resolveRemoteAliases({
+    "https://localhost:3000/a/b": badUrl,
+  });
+  expect(asTarget.ok).toBe(false);
+  if (asTarget.ok) return;
+  const targetMessage = asTarget.issues[0]?.message ?? "";
+  for (const secret of secrets) {
+    expect(targetMessage).not.toContain(secret);
+  }
 });

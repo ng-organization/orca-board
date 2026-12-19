@@ -109,11 +109,12 @@ export const BoardSectionSchema = z.strictObject({
 });
 export type BoardSectionConfig = z.infer<typeof BoardSectionSchema>;
 
-export const ProjectsSectionSchema = z
-  .strictObject({
-    remote_aliases: z.record(z.string(), z.string()).optional(),
-  })
-  .superRefine((section, ctx) => {
+const RawProjectsSectionSchema = z.strictObject({
+  remote_aliases: z.record(z.string(), z.string()).optional(),
+});
+
+export const ProjectsSectionSchema = RawProjectsSectionSchema.superRefine(
+  (section, ctx) => {
     if (section.remote_aliases === undefined) return;
     const result = resolveRemoteAliases(section.remote_aliases);
     if (!result.ok) {
@@ -125,13 +126,14 @@ export const ProjectsSectionSchema = z
         });
       }
     }
-  });
+  },
+);
 export type ProjectsSectionConfig = z.infer<typeof ProjectsSectionSchema>;
 
 /**
- * Extracts valid `[projects.remote_aliases]` sections from ordered config
- * layers (later layers override earlier entries by normalized source URL) and
- * resolves them through `mergeAndResolveRemoteAliases`.
+ * Extracts `[projects.remote_aliases]` string maps from ordered config layers
+ * (later layers override earlier entries by normalized source URL) and
+ * validates/resolves them through `mergeAndResolveRemoteAliases`.
  */
 export function resolveLayeredProjectsAliases(
   layers: readonly {
@@ -141,7 +143,7 @@ export function resolveLayeredProjectsAliases(
 ): ResolveRemoteAliasesResult {
   const aliasLayers: RemoteAliasLayer[] = [];
   for (const layer of layers) {
-    const parsed = ProjectsSectionSchema.safeParse(layer.config["projects"]);
+    const parsed = RawProjectsSectionSchema.safeParse(layer.config["projects"]);
     if (parsed.success && parsed.data.remote_aliases !== undefined) {
       aliasLayers.push({
         source: layer.source,
