@@ -139,7 +139,7 @@ interface World { readonly sb: Sandbox; readonly host: FakeHost; readonly board:
 const boards: Board[] = [];
 afterEach(async () => { for (const b of boards.splice(0)) await b.close(); await disposeWorlds(); });
 
-/** 已托管安装的 0.9.0（带钉死公钥 A 与 buildId）+ 跑着的托管常驻服务 + 绑 current/bin/node 的替身 + 看板桩。 */
+/** 已托管安装的 0.9.0（带钉死公钥 A 与 buildId）+ 跑着的托管常驻服务 + 绑替身自带运行时 <shimsDir>/runtime/node（可执行桩）的替身 + 看板桩。 */
 async function world(o: { readonly receipt?: unknown; readonly execPath?: string } = {}): Promise<World> {
   const hook = { start: (): void => undefined };
   const { sb, host } = await createWorld({ running: true, receipt: o.receipt ?? DEFAULT_RECEIPT, ...(o.execPath !== undefined ? { execPath: o.execPath } : {}), onStartNew: () => { hook.start(); } });
@@ -148,7 +148,7 @@ async function world(o: { readonly receipt?: unknown; readonly execPath?: string
   hook.start = () => { board.onStart(); };
   sb.env["ORCA_PORT"] = String(await board.listen());
   for (const [rel, text, mode] of versionFiles(OLD, 9, BUILD_ID, pemOf(KEY_A))) await writeText(join(sb.versionDir, rel), text, mode);
-  await seedInstalledService(sb).then(() => seedInstalledShims(sb, sb.currentNode));
+  await seedInstalledService(sb).then(() => writeText(join(sb.shimsDir, "runtime", "node"), "#!/bin/sh\necho v26.13.1\n", 0o755)).then(() => seedInstalledShims(sb, join(sb.shimsDir, "runtime", "node")));
   return { sb, host, board };
 }
 

@@ -2,7 +2,7 @@
 // [--from-checkout] 平滑接管与失败自动恢复、orca doctor 只读体检。全部经 runOrcaCli + createDefaultCliDeps 现有注入点（serviceAdapter /
 // runTailscaleCommand / fetchImpl）跑在一次性沙盒里，共用桩与黑盒约定见 setup-doctor.integration-helper.ts。
 import { existsSync, lstatSync } from "node:fs";
-import { readdir, stat, symlink } from "node:fs/promises";
+import { readdir, readFile, stat, symlink } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -117,7 +117,7 @@ it.each([
 
 const ConfigSchema = z.looseObject({ herdr: z.looseObject({ bin: z.string(), reconnect_initial_ms: z.number() }), tailscale: z.looseObject({ bin: z.string() }) });
 
-it("AC2: setup 从版本目录快照装好 git/gh 替身与受保护 gitleaks（都在 ORCA_HOME 下、绑定未解析的 current/bin/node），稳定路径写进 config.toml 不覆盖手写项，重跑幂等且不改坏收据", async () => {
+it("AC2: setup 从版本目录快照装好 git/gh 替身与受保护 gitleaks（都在 ORCA_HOME 下、绑定替身自带运行时 <shimsDir>/runtime/node：由版本包 bin/node 放入的独立可执行文件，不借 versions/ 也不借 current/bin/node），稳定路径写进 config.toml 不覆盖手写项，重跑幂等且不改坏收据", async () => {
   const { sb, host } = await createWorld({ hc: null });
   await symlink(await fakeCommand(sb, "hc", 'echo "hc 0.1.23"', join(sb.root, "opt", "herdr-0.1.23", "bin")), join(sb.fakeBin, "hc"));
   const handTailscale = await fakeCommand(sb, "tailscale", "exit 0", join(sb.root, "hand-picked"));
@@ -125,12 +125,15 @@ it("AC2: setup 从版本目录快照装好 git/gh 替身与受保护 gitleaks（
   const before = ownerStamp();
   const first = await runCli(sb, host, SETUP);
   expectHandled(first);
+  const shimNode = join(sb.shimsDir, "runtime", "node");
   for (const shim of [join(sb.binDir, "git"), join(sb.binDir, "gh")]) {
     const text = await readText(shim);
-    expect({ digest: /ORCA_BOARD_SHIM_DIGEST='[0-9a-f]{64}'/u.test(text), node: text.includes(`'${sb.currentNode}'`), versions: text.includes(`${sb.installRoot}/versions/`), owner: text.includes(join(OWNER_HOME, ".local")) }).toEqual({ digest: true, node: true, versions: false, owner: false });
+    expect({ digest: /ORCA_BOARD_SHIM_DIGEST='[0-9a-f]{64}'/u.test(text), node: text.includes(`'${shimNode}'`), current: text.includes(sb.currentNode), versions: text.includes(`${sb.installRoot}/versions/`), owner: text.includes(join(OWNER_HOME, ".local")) }, text).toEqual({ digest: true, node: true, current: false, versions: false, owner: false });
     expect((/^exec\s+'[^']+'\s+'([^']+\.mjs)'/mu.exec(text)?.[1] ?? "").startsWith(`${sb.shimsDir}/`), text).toBe(true);
     expect((await stat(shim)).mode & 0o111).not.toBe(0);
   }
+  const runtime = existsSync(shimNode) ? lstatSync(shimNode) : null;
+  expect({ file: runtime?.isFile() === true, exec: ((runtime?.mode ?? 0) & 0o111) !== 0, same: runtime !== null && (await readFile(shimNode)).equals(await readFile(join(sb.versionDir, "bin", "node"))) }).toEqual({ file: true, exec: true, same: true });
   expect((await stat(join(sb.shimsDir, "bin", "gitleaks"))).mode & 0o111).not.toBe(0);
   expect([join(sb.home, ".local", "bin", "git"), join(sb.home, ".local", "share", "orca-board-shims")].filter((p) => existsSync(p))).toEqual([]);
   const written = await readText(sb.configFile);

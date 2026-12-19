@@ -9,10 +9,13 @@
 //    gitleaks-private.toml、owner-quote-exclude.txt 两个文件名。
 // 3. 默认模式删 <install_root>（删光或只剩空目录都算）与 <binDir>/orca，保留 config.toml、owner-credential.json、库、备份与日志；--purge --yes
 //    再删配置、凭证、库、备份、日志与状态文件，但 configDir 下的 gitleaks-private.toml / owner-quote-exclude.txt 与全部替身原样保留。
+// 4. git / gh 替身绑替身自带运行时 <shimsDir>/runtime/node（随替身目录独立存活）；任何卸载模式删空 <install_root> 后它都必须仍是可执行的普通文件，替身照常可用。
+import { execFile } from "node:child_process";
 import { existsSync, lstatSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { resolveRuntimePaths } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
 import {
@@ -29,6 +32,16 @@ const OK = CLI_EXIT_CODES.OK;
 const DNS = `${SECRETS.host}.${SECRETS.tailnet}`;
 const OWNER_HOME = userInfo().homedir;
 const outOf = (run: CliRun): string => `${run.stdout}\n${run.stderr}`;
+const execFileP = promisify(execFile);
+const shimNodeOf = (sb: Sandbox): string => join(sb.shimsDir, "runtime", "node");
+/** 替身运行时是否完全可用：git / gh 替身 exec 的 node 都是 <shimsDir>/runtime/node，它是独立可执行的普通文件（非软链）且真能跑起来。 */
+async function shimRuntime(sb: Sandbox): Promise<Record<string, unknown>> {
+  const bound = (await Promise.all(["git", "gh"].map((s) => readText(join(sb.binDir, s))))).map((t) => /^exec\s+'([^']+)'\s+'[^']+\.mjs'/mu.exec(t)?.[1] ?? "unbound");
+  const info = existsSync(shimNodeOf(sb)) ? lstatSync(shimNodeOf(sb)) : null;
+  const runs = info === null ? "missing" : await execFileP(shimNodeOf(sb), ["--version"]).then((r) => r.stdout.trim(), (err: unknown) => `failed: ${err instanceof Error ? err.message : String(err)}`);
+  return { bound: [...new Set(bound)], file: info?.isFile() === true, exec: ((info?.mode ?? 0) & 0o111) !== 0, runs };
+}
+const RUNTIME_OK = (sb: Sandbox): Record<string, unknown> => ({ bound: [shimNodeOf(sb)], file: true, exec: true, runs: "v26.13.1" });
 const ownerStamp = (): readonly string[] => [".local/bin/git", ".local/bin/gh", ".local/bin/orca", ".local/share/orca-board-shims"].map((rel) => join(OWNER_HOME, rel)).map((p) => (existsSync(p) ? String(lstatSync(p).mtimeMs) : "absent"));
 /** 本服务端口挂在 443 的 "/" 与 8443 的 "/"（localhost 写法）；443 的 /grafana、指向局域网同端口的 10000 都不是本服务，必须不动。 */
 const serveStatus = (port: string): string => JSON.stringify({
@@ -41,10 +54,10 @@ const serveStatus = (port: string): string => JSON.stringify({
 });
 
 interface UninstallWorld { readonly sb: Sandbox; readonly host: FakeHost; readonly tsCalls: string[]; readonly guarded: readonly string[]; readonly data: readonly string[]; readonly envFile: string }
-/** 托管安装 + 跑着的托管常驻服务 + 替身 + 配置 / 凭证 / 库 / 备份 / 日志 / 状态缓存 + configDir 下的私人词文件 + 三处 tailscale serve 挂载。 */
+/** 托管安装 + 跑着的托管常驻服务 + 绑 <shimsDir>/runtime/node（可执行桩，落在受保护的 shimsDir 快照内）的替身 + 配置 / 凭证 / 库 / 备份 / 日志 / 状态缓存 + configDir 下的私人词文件 + 三处 tailscale serve 挂载。 */
 async function uninstallWorld(): Promise<UninstallWorld> {
   const { sb, host } = await createWorld({ running: true, tailscale: { https: true } });
-  await seedInstalledService(sb).then(() => seedInstalledShims(sb, sb.currentNode));
+  await seedInstalledService(sb).then(() => writeText(shimNodeOf(sb), "#!/bin/sh\necho v26.13.1\n", 0o755)).then(() => seedInstalledShims(sb, shimNodeOf(sb)));
   const rt = resolveRuntimePaths({ env: sb.env, homeDir: sb.home });
   const privateWords = [join(rt.configDir, "gitleaks-private.toml"), join(rt.configDir, "owner-quote-exclude.txt")];
   for (const p of privateWords) await writeText(p, "# owner private words\n", 0o600);
@@ -94,7 +107,7 @@ it.each(["en", "zh-CN"])("AC4: orca uninstall --help（%s）说明 --purge / --y
     .toEqual({ exit: OK, flags: [], cjk: lang === "zh-CN", stopped: false, installRoot: true });
 });
 
-it("AC4: orca uninstall --yes（默认模式）彻底停服并删服务文件、只撤指向本服务端口的 tailscale serve 挂载（绝不 reset）、删启动器与安装根；保留配置、库、备份与日志，防泄露替身与私人词文件原样不动并列出保留清单，不碰 herdr-core", async () => {
+it("AC4: orca uninstall --yes（默认模式）彻底停服并删服务文件、只撤指向本服务端口的 tailscale serve 挂载（绝不 reset）、删启动器与安装根；保留配置、库、备份与日志，防泄露替身与私人词文件原样不动并列出保留清单，替身自带运行时 <shimsDir>/runtime/node 卸载后仍可执行，不碰 herdr-core", async () => {
   const u = await uninstallWorld();
   const { sb, host } = u;
   const [before, owner] = [await stamp(u.guarded), ownerStamp()];
@@ -104,6 +117,7 @@ it("AC4: orca uninstall --yes（默认模式）彻底停服并删服务文件、
   expect({ stopped: host.commands.some((c) => isStopCmd(c.cmd)), up: host.up, unit: existsSync(host.serviceFile), envFile: existsSync(u.envFile), launcher: existsSync(join(sb.binDir, "orca")), installRoot: await installLeft(sb) })
     .toEqual({ stopped: true, up: false, unit: false, envFile: false, launcher: false, installRoot: [] });
   expect({ lost: u.data.filter((p) => !existsSync(p)), rows: countRows(sb.dbFile), guarded: await stamp(u.guarded) }).toEqual({ lost: [], rows: ROWS, guarded: before });
+  expect(await shimRuntime(sb)).toEqual(RUNTIME_OK(sb));
   expect([join(sb.binDir, "git"), join(sb.binDir, "gh"), sb.shimsDir, "gitleaks-private.toml", "owner-quote-exclude.txt"].filter((p) => !out.includes(p))).toEqual([]);
   const ts = await tailscaleCalls(u);
   expect({ off: offTargets(ts), forbidden: ts.filter((c) => /\breset\b|grafana|10000/u.test(c)) }).toEqual({ off: ["443 /", "8443 /"], forbidden: [] });
@@ -119,7 +133,7 @@ it("AC4: orca uninstall --purge 非交互缺 --yes 时拒跑：整棵沙盒零�
   expect(await tree()).toEqual(before);
 });
 
-it("AC4: orca uninstall --purge --yes 额外删掉配置、凭证、库、备份、日志与状态，但 git / gh 替身、shims（含 gitleaks）、gitleaks-private.toml、owner-quote-exclude.txt 一律原样保留", async () => {
+it("AC4: orca uninstall --purge --yes 额外删掉配置、凭证、库、备份、日志与状态，但 git / gh 替身、shims（含 gitleaks 与替身自带运行时 runtime/node，卸载后仍可执行）、gitleaks-private.toml、owner-quote-exclude.txt 一律原样保留", async () => {
   const u = await uninstallWorld();
   const before = await stamp(u.guarded);
   const run = await runUn(u, ["uninstall", "--purge", "--yes"]);
@@ -127,7 +141,17 @@ it("AC4: orca uninstall --purge --yes 额外删掉配置、凭证、库、备份
   const state = join(u.sb.stateDir, "tailscale-host-cache.json");
   expect({ left: [...u.data, state, join(u.sb.binDir, "orca"), u.host.serviceFile].filter((p) => existsSync(p)), installRoot: await installLeft(u.sb), guarded: await stamp(u.guarded), up: u.host.up })
     .toEqual({ left: [], installRoot: [], guarded: before, up: false });
+  expect(await shimRuntime(u.sb)).toEqual(RUNTIME_OK(u.sb));
   expect(offTargets(await tailscaleCalls(u))).toEqual(["443 /", "8443 /"]);
+});
+
+it("AC4: 真机链路：orca setup 装好的 git / gh 替身在 orca uninstall --yes 删空安装根后仍绑可执行的 <shimsDir>/runtime/node（不会因 current/bin/node 消失而 127）", async () => {
+  const { sb, host } = await createWorld({ running: true });
+  const setup = await runCli(sb, host, ["setup", "--non-interactive", "--json"]);
+  expect(existsSync(join(sb.binDir, "git")), outOf(setup)).toBe(true);
+  const run = await runCli(sb, host, ["uninstall", "--yes"]);
+  expect(run.exitCode, outOf(run)).toBe(OK);
+  expect({ installRoot: await installLeft(sb), ...(await shimRuntime(sb)) }).toEqual({ installRoot: [], ...RUNTIME_OK(sb) });
 });
 
 // ---------- AC1：任意命令遇到残局都向 stderr 打恢复指引 ----------
