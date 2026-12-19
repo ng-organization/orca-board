@@ -167,8 +167,11 @@ export function redactRemoteUrlCredentials(text: string): string {
 
 function isSafeAtToken(token: string): boolean {
   const firstAt = token.indexOf("@");
-  if (firstAt <= 0) {
+  if (firstAt < 0) {
     return true;
+  }
+  if (firstAt === 0) {
+    return token.indexOf("@", 1) === -1;
   }
   if (
     token.startsWith(`${REDACTED_USERINFO}@`) &&
@@ -178,18 +181,11 @@ function isSafeAtToken(token: string): boolean {
   }
   const schemeSep = findNextSchemeSep(token, 0);
   if (schemeSep !== -1 && findSchemeStart(token, schemeSep) === 0) {
-    const authorityStart = schemeSep + 3;
-    const rest = token.slice(authorityStart);
+    const rest = token.slice(schemeSep + 3);
     if (rest.startsWith(`${REDACTED_USERINFO}@`)) {
       return !rest.includes("@", REDACTED_USERINFO.length + 1);
     }
-    const authorityEnd = scanUntil(token, authorityStart, AUTHORITY_STOP_CHARS);
-    const authority = token.slice(authorityStart, authorityEnd);
-    if (authority.includes("@")) {
-      return false;
-    }
-    const parsed = URL.parse(token);
-    return parsed !== null && parsed.username === "" && parsed.password === "";
+    return false;
   }
   let emailEnd = token.length;
   while (emailEnd > 0 && EMAIL_TRAILING_PUNCT.has(token[emailEnd - 1] ?? "")) {
@@ -232,8 +228,8 @@ function redactUnsafeAtTokens(text: string): string {
 /**
  * Sanitizes configuration error messages by redacting URL/SCP userinfo
  * credentials, malformed tokens containing `@` after the first character
- * (excluding credential-free URLs, already-redacted forms, and plain emails),
- * and any remaining email-like substrings.
+ * (excluding already-redacted single-`@` forms and plain emails) or multiple
+ * `@` characters, and any remaining email-like substrings.
  */
 export function sanitizeConfigErrorText(text: string): string {
   const urlRedacted = redactRemoteUrlCredentials(text);

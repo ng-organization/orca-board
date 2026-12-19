@@ -209,8 +209,11 @@ it("sanitizeConfigErrorText, sanitizeConfigKeySegment, and formatSafeConfigPath 
     sanitizeConfigErrorText('bad "alice:tok@github.com/org/repo"'),
   ).toBe('bad "<redacted>"');
   expect(
+    redactRemoteUrlCredentials("https://example.com/@org/repo"),
+  ).toBe("https://example.com/@org/repo");
+  expect(
     sanitizeConfigErrorText("see https://example.com/@org/repo and @types/node"),
-  ).toBe("see https://example.com/@org/repo and @types/node");
+  ).toBe("see <redacted> and @types/node");
   expect(
     sanitizeConfigKeySegment("https://alice:tok_secret_987@localhost:3000/a/b.git"),
   ).toBe("<redacted-key>");
@@ -232,6 +235,20 @@ it("sanitizeConfigErrorText, sanitizeConfigKeySegment, and formatSafeConfigPath 
       "https://alice:tok_secret_987@localhost:3000/a/b.git",
     ]),
   ).toBe("projects.remote_aliases.<redacted-key>");
+});
+
+it.each([
+  ['bad "https://alice:123/def@localhost:3000/a/b.git"', 'bad "<redacted>"'],
+  ['bad "https://alice:/def@localhost/a/b.git"', 'bad "<redacted>"'],
+  ['bad "https://alice:123?def@localhost/a/b.git"', 'bad "<redacted>"'],
+  ['bad "https://alice:123/def@github.com/a/b.git"', 'bad "<redacted>"'],
+  ['bad "@alice:tok@localhost/org/repo"', 'bad "<redacted>"'],
+  ['bad "https://<redacted>@host/foo@bar"', 'bad "<redacted>"'],
+  ['bad "<redacted>@host/foo@bar"', 'bad "<redacted>"'],
+  ['bad "https://<redacted>@localhost:3000/a/b.git"', 'bad "https://<redacted>@localhost:3000/a/b.git"'],
+  ['bad "<redacted>@github.com:org/repo.git"', 'bad "<redacted>@github.com:org/repo.git"'],
+])("sanitizeConfigErrorText handles ambiguous and repeated @ tokens: %s", (input, expected) => {
+  expect(sanitizeConfigErrorText(input)).toBe(expected);
 });
 
 it.each([

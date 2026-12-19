@@ -165,6 +165,31 @@ it.each([
     secrets: ["alice", "abc/def"],
   },
   {
+    label: "HTTPS numeric password before unescaped slash on dotless host",
+    badUrl: "https://alice:123/def@localhost:3000/a/b.git",
+    secrets: ["alice", "123", "def"],
+  },
+  {
+    label: "HTTPS empty password before unescaped slash",
+    badUrl: "https://alice:/def@localhost/a/b.git",
+    secrets: ["alice", "def"],
+  },
+  {
+    label: "HTTPS numeric password before query delimiter",
+    badUrl: "https://alice:123?def@localhost/a/b.git",
+    secrets: ["alice", "123", "def"],
+  },
+  {
+    label: "HTTPS numeric password before unescaped slash on github.com",
+    badUrl: "https://alice:123/def@github.com/a/b.git",
+    secrets: ["alice", "123", "def"],
+  },
+  {
+    label: "leading @ followed by second @ with userinfo",
+    badUrl: "@alice:tok@localhost/org/repo",
+    secrets: ["alice", "tok"],
+  },
+  {
     label: "missing scheme with userinfo",
     badUrl: "alice:tok@localhost/org/repo",
     secrets: ["alice", "tok"],
@@ -201,11 +226,17 @@ it.each([
     const err = caught instanceof ConfigValidationError ? caught : null;
     expect(err?.issues.length, testCase.name).toBeGreaterThan(0);
     for (const secret of secrets) {
-      expect(err?.message, testCase.name).not.toContain(secret);
+      expect(
+        (err?.message ?? "").replaceAll("defaults.toml", ""),
+        testCase.name,
+      ).not.toContain(secret);
       for (const issue of err?.issues ?? []) {
         expect(issue.path, testCase.name).not.toContain(secret);
         expect(issue.message, testCase.name).not.toContain(secret);
-        expect(issue.hint, testCase.name).not.toContain(secret);
+        expect(
+          issue.hint.replaceAll("defaults.toml", ""),
+          testCase.name,
+        ).not.toContain(secret);
       }
     }
   }
