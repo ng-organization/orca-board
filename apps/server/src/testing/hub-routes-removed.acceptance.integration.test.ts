@@ -1,10 +1,10 @@
 // #342 验收预写：第 2 条（接口）。#342 = 308-2 删中枢、快车道、合入门和中枢边界检查。
-// 主干 9c576d1 上 owner-role-spawn-route 挂的接口（照 packages/contract/src/hub/ 里 segment7Contract.roles / quota 的定义抄下来写死）：
+// 主干 9c576d1 上 owner-role-spawn-route 挂的旧中枢 roles.* 接口仍为已删除（照 packages/contract/src/hub/ 里 segment7Contract.roles 的定义抄下来写死）：
 //   roles.list  GET  /roles
 //   roles.spawn POST /roles/spawn
 //   roles.stop  POST /roles/{roleInstanceId}/stop
-//   quota.list  GET  /quota
 // 做完后用交办人凭证请求这些路径，后台应回「没有这个接口」（404，code = NOT_FOUND，跟其它不存在的路径一样）。
+// 原清单里的 quota.list（GET /quota）已依决定第 95 条② 与 ADR 0027（#738）作为独立额度接口重建，因此移出本文件的已删除接口清单（#806）。
 // 另查 docs/reference/openapi.json：没有这些接口，也没有中枢和工作组的接口和定义（名字照主干 segment7Contract 抄下来写死）。
 // 「重新生成」由 tools/testing/boundary-rules/hub-removal.acceptance.integration.test.ts 里第 2 条那项核对。
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -21,7 +21,6 @@ const REMOVED_ROUTES = [
   { procedure: "roles.list", method: "GET", path: "/roles" },
   { procedure: "roles.spawn", method: "POST", path: "/roles/spawn" },
   { procedure: "roles.stop", method: "POST", path: "/roles/rol:acceptance342/stop" },
-  { procedure: "quota.list", method: "GET", path: "/quota" },
 ] as const;
 
 // 主干 segment7Contract 的全部路径前缀（中枢、工作组、角色、额度、对接档案、合议审查）。
@@ -96,7 +95,7 @@ async function request(server: RunningServer, method: string, path: string): Pro
   return { status: res.status, code: withCode.success ? withCode.data.code : null };
 }
 
-it("criterion 2: roles.* and quota.list (owner-role-spawn-route on main) answer 'no such endpoint' (404 NOT_FOUND), with the owner's credential", async () => {
+it("criterion 2: roles.* (owner-role-spawn-route on main) answer 'no such endpoint' (404 NOT_FOUND), with the owner's credential; quota.list (GET /quota) removed after rebuild per decision 95② and ADR 0027 (#738)", async () => {
   const server = await startIsolatedServer();
   try {
     const control = await request(server, "GET", "/agents");
