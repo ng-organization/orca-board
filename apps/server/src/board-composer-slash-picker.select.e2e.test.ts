@@ -103,7 +103,8 @@ it("验收 4 关掉：Esc 关掉列表、文字不变；打空格列表关掉；
     expect.soft((await readComposer(page)).value, "打了空格").toBe("/gri ");
 
     await openWith(page, "/gri");
-    await page.keyboard.press("Home");
+    // macOS 上 Playwright 把 Home 翻成滚动文档命令、不移光标（macEditingCommands.ts），行首需用 Meta+ArrowLeft。
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
     await page.keyboard.press("Delete");
     expect.soft((await readComposer(page)).value, "开头的 / 删掉了").toBe("gri");
     await commandList(page).waitFor({ state: "hidden" });
