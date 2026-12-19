@@ -1,8 +1,13 @@
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import type { AiProgramTable, RoleTable, WorkflowTable } from "@orca-board/contract";
+import type { AccountBindingTable, AiProgramTable, RoleTable, WorkflowTable } from "@orca-board/contract";
 import { parse as parseToml, TomlError } from "smol-toml";
 import type { z } from "zod";
+import {
+  locateAccountBindingIssueSource,
+  normalizeAccountBindingsSection,
+  type AccountBindingSourceContext,
+} from "./account-bindings-config.ts";
 import {
   SectionNormalizeError, applyRoleEnvOverrides, canonicalJson, convertRowKeysToCamel,
   locateIssueSource, mapIssuePathToTomlPath, mergeKeyedSection, normalizeKeyedSection,
@@ -12,7 +17,7 @@ import { findTomlPathLine } from "./toml-merge.ts";
 
 export const ORCHESTRATION_DEFAULTS_TOML_PATH = resolve(import.meta.dirname, "orchestration-tables.toml");
 export const ORCHESTRATION_OVERRIDE_FILE_NAME = "orchestration.toml";
-const ALLOWED_TOP_LEVEL_SECTIONS: ReadonlySet<string> = new Set(["roles", "ai_programs", "workflow"]);
+const ALLOWED_TOP_LEVEL_SECTIONS: ReadonlySet<string> = new Set(["roles", "ai_programs", "workflow", "account_bindings"]);
 
 export interface OrchestrationConfigIssue {
   readonly source: string;
@@ -47,6 +52,7 @@ export interface LoadedOrchestrationConfig {
   readonly roles: RoleTable;
   readonly aiPrograms: AiProgramTable;
   readonly workflow: WorkflowTable;
+  readonly accountBindings: AccountBindingTable;
   readonly reportKinds: readonly ["done", "decide", "stuck"];
 }
 
@@ -111,17 +117,27 @@ function hintForIssue(issue: z.core.$ZodIssue, pathText: string): string {
   }
   if (pathText.endsWith(".model")) return "Specify a fixed model id instead of an empty string or floating alias (e.g. latest/auto/default/*-latest/opus).";
   if (pathText.endsWith(".account_alias")) return "Use a semantic account alias starting with a letter instead of a numeric account index.";
+  if (pathText.endsWith(".account_ref")) return 'Provide a non-empty account_ref without whitespace or control characters (or omit it when adapter = "default").';
   if (pathText.endsWith(".ai_program")) return "Ensure ai_program matches an id defined under [ai_programs.<id>].";
+  if (/^account_bindings\.\d+$/u.test(pathText) && issue.message.includes("duplicate")) {
+    return "Remove the duplicate (machine_id, account_alias) binding so each machine and alias pair is declared once.";
+  }
   if (issue.code === "unrecognized_keys") return `Remove unknown keys (${issue.keys.join(", ")}) or check field spelling.`;
   return "Check the expected field type and constraints against orchestration-tables.toml.";
 }
 
-function buildZodIssues(issues: readonly z.core.$ZodIssue[], lookup: OrchestrationPathLookup): OrchestrationConfigIssue[] {
+function buildZodIssues(
+  issues: readonly z.core.$ZodIssue[],
+  lookup: OrchestrationPathLookup,
+  bindingCtx: AccountBindingSourceContext,
+): OrchestrationConfigIssue[] {
   return issues.map((issue) => {
     const rawPath = issue.code === "unrecognized_keys" && issue.keys[0] !== undefined ? [...issue.path, issue.keys[0]] : issue.path;
     const tomlPath = mapIssuePathToTomlPath(rawPath, lookup.idsBySection);
     const pathText = tomlPath.join(".");
-    const { source, line } = locateIssueSource(tomlPath, lookup);
+    const { source, line } = tomlPath[0] === "account_bindings"
+      ? locateAccountBindingIssueSource(tomlPath, bindingCtx)
+      : locateIssueSource(tomlPath, lookup);
     return { source, line, path: pathText, message: issue.message, hint: hintForIssue(issue, pathText) };
   });
 }
@@ -197,21 +213,33 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
   const roleMerged = mergeSectionOrThrow("roles", defaultsDoc["roles"], overrideDoc["roles"], override.source, override.text, defaultsText);
   const progMerged = mergeSectionOrThrow("ai_programs", defaultsDoc["ai_programs"], overrideDoc["ai_programs"], override.source, override.text, defaultsText);
   const flowMerged = mergeSectionOrThrow("workflow", defaultsDoc["workflow"], overrideDoc["workflow"], override.source, override.text, defaultsText);
+  const defaultBindings = normalizeAccountBindingsSection(defaultsDoc["account_bindings"], "orchestration-tables.toml", defaultsText);
+  if (!defaultBindings.ok) throw new OrchestrationConfigError([defaultBindings.issue]);
+  const overrideBindings = normalizeAccountBindingsSection(overrideDoc["account_bindings"], override.source ?? ORCHESTRATION_OVERRIDE_FILE_NAME, override.text ?? "");
+  if (!overrideBindings.ok) throw new OrchestrationConfigError([overrideBindings.issue]);
   const envOverrides = applyRoleEnvOverrides(roleMerged.rows, options?.env ?? {});
 
   const rolesList = rowsToArray(roleMerged.rows);
   const programsList = rowsToArray(progMerged.rows);
   const workflowList = rowsToArray(flowMerged.rows);
+  const accountBindingItems = [...defaultBindings.items, ...overrideBindings.items];
   const lookup: OrchestrationPathLookup = {
     idsBySection: { roles: rolesList.ids, aiPrograms: programsList.ids, workflow: workflowList.ids },
     fieldOrigins: collectOrigins([roleMerged.fieldOrigins, progMerged.fieldOrigins, flowMerged.fieldOrigins]),
     rowOrigins: collectOrigins([roleMerged.rowOrigins, progMerged.rowOrigins, flowMerged.rowOrigins]),
     envOverrides, overrideSource: override.source, overrideToml: override.text, defaultsToml: defaultsText,
   };
+  const bindingCtx: AccountBindingSourceContext = {
+    defaultsCount: defaultBindings.items.length,
+    overrideSource: override.source,
+    overrideToml: override.text,
+    defaultsToml: defaultsText,
+  };
 
   const parsed = OrchestrationTablesSchema.safeParse({
-    roles: rolesList.items, aiPrograms: programsList.items, workflow: workflowList.items, reportKinds: [...REPORT_KINDS],
+    roles: rolesList.items, aiPrograms: programsList.items, workflow: workflowList.items,
+    accountBindings: accountBindingItems, reportKinds: [...REPORT_KINDS],
   });
-  if (!parsed.success) throw new OrchestrationConfigError(buildZodIssues(parsed.error.issues, lookup));
+  if (!parsed.success) throw new OrchestrationConfigError(buildZodIssues(parsed.error.issues, lookup, bindingCtx));
   return { version: sha256Hex(canonicalJson(parsed.data)), ...parsed.data };
 }
