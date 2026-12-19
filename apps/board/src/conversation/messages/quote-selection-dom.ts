@@ -295,3 +295,21 @@ export function attachSelectionListeners(scroller: HTMLDivElement | null, handle
   apply(true);
   return () => { apply(false); };
 }
+
+export function attachTouchHoldListeners(
+  onHoldStart: () => void,
+  onHoldRelease: () => void,
+): () => void {
+  const onRelease = (event: TouchEvent): void => {
+    if (event.touches.length === 0) onHoldRelease();
+  };
+  const opts = { passive: true } as const;
+  document.addEventListener("touchstart", onHoldStart, opts);
+  document.addEventListener("touchend", onRelease, opts);
+  document.addEventListener("touchcancel", onRelease, opts);
+  return () => {
+    document.removeEventListener("touchstart", onHoldStart);
+    document.removeEventListener("touchend", onRelease);
+    document.removeEventListener("touchcancel", onRelease);
+  };
+}
