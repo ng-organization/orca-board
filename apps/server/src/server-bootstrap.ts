@@ -1,4 +1,5 @@
 import { dirname, join, resolve } from "node:path";
+import type { HealthBuildMetadata } from "@orca-board/contract";
 import {
   ORCHESTRATION_OVERRIDE_FILE_NAME,
   loadOrchestrationConfig,
@@ -9,6 +10,7 @@ import {
   createBoardStaticAssetReader,
   type BoardStaticAssetReader,
 } from "./adapters/board-static.ts";
+import { loadInstalledReleaseMetadata } from "./adapters/release-metadata.ts";
 import type { LoadConfigOptions, ServerConfig } from "./adapters/config.ts";
 import {
   createGithubCliAdapter,
@@ -36,6 +38,7 @@ import type { CiService } from "./service/ci-service.ts";
 import { createWiredCiService } from "./service/ci-wiring.ts";
 import { createIssuesService, type IssuesService } from "./service/issues-service.ts";
 
+const DEFAULT_APP_ROOT_DIR = resolve(import.meta.dirname, "../../..");
 const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
 const DEFAULT_GITHUB_CLI_CACHE_TTL_MS = 30_000;
 
@@ -148,6 +151,12 @@ export function createDefaultLoggerAndLock(
     ...(options?.now !== undefined ? { now: options.now } : {}),
   });
   return { logger, lock };
+}
+
+export function resolveInstalledReleaseMetadata(
+  logger?: ServerLogger,
+): HealthBuildMetadata {
+  return loadInstalledReleaseMetadata(DEFAULT_APP_ROOT_DIR, logger);
 }
 
 export function resolveBoardStaticReader(

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GitCommitShaSchema, Sha256HexSchema } from "../shared/collaboration-identifiers.ts";
+import { sha256Hex } from "../shared/sha256.ts";
 
 export const RELEASE_TARGETS = [
   "linux-x64",
@@ -27,15 +28,32 @@ const SEMVER_CORE_RE =
   /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;
 const RELEASE_TAG_RE =
   /^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;
+const RELEASE_BUILD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$/u;
 const ED25519_SIG_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/u;
 
 export const ReleaseTargetSchema = z.enum(RELEASE_TARGETS);
 export const ReleaseVersionSchema = z.string().regex(SEMVER_CORE_RE);
 export const ReleaseTagSchema = z.string().regex(RELEASE_TAG_RE);
 export const ReleaseSeqSchema = z.number().int().min(1).max(MAX_RELEASE_SEQ);
+export const ReleaseBuildIdSchema = z.string().regex(RELEASE_BUILD_ID_RE);
 export const Ed25519SignatureBase64Schema = z
   .string()
   .regex(ED25519_SIG_BASE64_RE);
+
+export interface HealthBuildMetadata {
+  readonly buildId: string | null;
+  readonly releaseVersion: string | null;
+  readonly releaseSeq: number | null;
+}
+
+export function deriveBoardBuildId(
+  indexHtml: string,
+  entryScriptContents: readonly string[] = [],
+): string | null {
+  if (indexHtml.trim().length === 0) return null;
+  const material = [indexHtml, ...entryScriptContents].join("\0");
+  return `dist-${sha256Hex(material).slice(0, 12)}`;
+}
 
 export const ReleaseArtifactEntrySchema = z.strictObject({
   target: ReleaseTargetSchema,
@@ -144,6 +162,7 @@ export const InstalledReleaseMetadataSchema = z
     target: ReleaseTargetSchema,
     nodeVersion: ReleaseVersionSchema,
     builtAt: z.iso.datetime(),
+    buildId: ReleaseBuildIdSchema.optional(),
   })
   .superRefine((data, ctx) => {
     const expectedTag = `v${data.version}`;

@@ -1,16 +1,20 @@
 import {
   API_PREFIX,
   AUTHORIZATION_HEADER,
-  CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
   isAllowedRequestHostHeader,
   isWellFormedNonLoopbackDomainHostHeader,
   normalizeTailscaleDnsName,
   redactTailscaleDomains,
+  type HealthBuildMetadata,
   type TailscaleHostStatus,
 } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import {
+  buildHealthPayload,
+  resolveHealthBuildMetadata,
+} from "./health-build-metadata.ts";
 import {
   buildBackendUnavailableResponse,
   buildForbiddenHostResponse,
@@ -45,6 +49,7 @@ export interface CreateHttpAppOptions extends CreateOrpcRouterOptions {
   readonly isShuttingDown?: () => boolean;
   readonly pid?: number;
   readonly startedAt?: string;
+  readonly buildMetadata?: HealthBuildMetadata;
 }
 
 const BOARD_SHELL_CSP =
@@ -224,24 +229,6 @@ async function dispatchApiHandlers(
   return null;
 }
 
-function buildHealthPayload(params: {
-  readonly shuttingDown: boolean;
-  readonly pid: number;
-  readonly startedAt: string;
-  readonly getTailscaleHostStatus: (() => TailscaleHostStatus) | undefined;
-}): Record<string, unknown> {
-  return {
-    ok: !params.shuttingDown,
-    shuttingDown: params.shuttingDown,
-    contractVersion: CONTRACT_VERSION,
-    pid: params.pid,
-    startedAt: params.startedAt,
-    ...(params.getTailscaleHostStatus !== undefined
-      ? { tailscaleHost: params.getTailscaleHostStatus() }
-      : {}),
-  };
-}
-
 function buildApiRequestContext(c: Context): RequestContext {
   const isJsonBody =
     c.req.method !== "GET" &&
@@ -270,14 +257,13 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const pid = options.pid ?? process.pid;
   const startedAt = options.startedAt ?? new Date().toISOString();
+  const buildMetadata = resolveHealthBuildMetadata(options.buildMetadata, options.readBoardStaticAsset);
   app.use("*", createSecurityHeadersMiddleware());
   app.use("*", createHostGuardMiddleware(resolveExtraAllowedHosts, options.getTailscaleHostStatus, options.logger));
   app.get("/health", (c) => {
     const shuttingDown = isShuttingDown();
-    return c.json(
-      buildHealthPayload({ shuttingDown, pid, startedAt, getTailscaleHostStatus: options.getTailscaleHostStatus }),
-      shuttingDown ? 503 : 200,
-    );
+    const payload = buildHealthPayload({ shuttingDown, pid, startedAt, buildMetadata, getTailscaleHostStatus: options.getTailscaleHostStatus });
+    return c.json(payload, shuttingDown ? 503 : 200);
   });
   app.all(`${API_PREFIX}/*`, async (c) => {
     if (isShuttingDown()) {
