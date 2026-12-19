@@ -185,7 +185,7 @@ export {
 } from "./files/upgrade-coordinators.ts";
 export {
   applyRollbackSwitchWithCallbacks, evaluateUpgradePreconditions,
-  readConfirmedResumeState, resolveInstalledUpgradeBaseline,
+  readConfirmedResumeState,
   runAllUpgradePreflights, switchAndVerifyResumeTarget,
   type CombinedPreflightOutcome, type UpgradePreconditionCheckOutcome,
 } from "./files/upgrade-flow.ts";
