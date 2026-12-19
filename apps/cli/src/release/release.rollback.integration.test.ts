@@ -1,11 +1,11 @@
-// #877 验收预写（AC2 切换与核对 + AC3 手动退回）：停旧服 → 0600 upgrade-before 备份（独立轮转）→ 替身绑 current/bin/node → 原子切 current 与收据
+// #877 验收预写（AC2 切换与核对 + AC3 手动退回）：停旧服 → 0600 upgrade-before 备份（独立轮转）→ 替身绑自带运行时 <shimsDir>/runtime/node（新包 nodeVersion 变化时同步换运行时与摘要）→ 原子切 current 与收据
 // → 拉起后核对 /health 与 GET / → Tailscale 非阻塞复查 → 清理旧版本前核对替身引用；核对失败先停新服务并等进程退出再恢复库、切回旧版、拉起旧服务；
 // 以及 orca upgrade --rollback [--yes]。对实现的黑盒口径约定与 release.upgrade.integration.test.ts 文件头第 1–5 条完全相同（--archive / --manifest /
 // --signature 离线来源、已装版本自带的钉死公钥、包根即版本目录且沙盒内绝对路径真执行、回环看板桩按 current 版本答 /health 与 GET /、本进程 pid 算活着）。
 // 本文件额外记账：每条交给 FakeHost 的命令发出时 current 指向哪版、线上库 inode、新版进程是否还活着，据此判断「先停稳新服务再恢复库 / 切回」的先后。
 import { execFile } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { mkdir, readdir, stat, utimes, writeFile } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { basename, isAbsolute, join } from "node:path";
@@ -14,7 +14,7 @@ import {
   RELEASE_PUBLIC_KEY_REPO_PATH, RELEASE_TARGETS, buildReleaseSigningPayload, formatReleaseArchiveFilename, parseJson, resolveReleaseTarget, serializeReleaseManifest,
   serializeReleaseSignatureFile,
 } from "@orca-board/contract";
-import { encodeTarArchiveBuffer } from "@orca-board/host-runtime";
+import { computeSnapshotDigest, encodeTarArchiveBuffer } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { CLI_EXIT_CODES, computePublicKeyFingerprintHex, createDefaultCliDeps, runOrcaCli, type CommandExecResult, type ServicePlatformAdapter } from "../index.ts";
@@ -23,7 +23,7 @@ import {
   seedInstalledShims, writeText, type CliRun, type FakeHost, type Sandbox, type TailscaleFixture,
 } from "../testing/setup-doctor.integration-helper.ts";
 
-const [OLD, NEW, NEW_BUILD, NEXT_MODEL, OK] = [VERSION, "0.10.0", "build-877-new", "gemini-helium-877-next", CLI_EXIT_CODES.OK] as const;
+const [OLD, NEW, NEW_BUILD, NEXT_MODEL, NODE, NEXT_NODE, OK] = [VERSION, "0.10.0", "build-877-new", "gemini-helium-877-next", "26.13.1", "26.14.0", CLI_EXIT_CODES.OK] as const;
 const TARGET = resolveReleaseTarget("linux", process.arch) ?? "linux-x64";
 const KEY = generateKeyPairSync("ed25519");
 const PEM = KEY.publicKey.export({ type: "spki", format: "pem" });
@@ -33,33 +33,39 @@ const outOf = (run: CliRun): string => `${run.stdout}\n${run.stderr}`;
 const currentId = (sb: Sandbox): string => (existsSync(join(sb.installRoot, "current")) ? basename(readlinkSync(join(sb.installRoot, "current"))) : "none");
 const upgradeBackups = (sb: Sandbox): readonly string[] => (existsSync(sb.backupsDir) ? readdirSync(sb.backupsDir).filter((n) => /^upgrade-before-.+\.sqlite$/u.test(n)).sort() : []);
 const hostPid = (host: FakeHost): number => { const pid: unknown = Reflect.get(host, "pid"); return typeof pid === "number" ? pid : 0; };
-const metadata = (version: string, releaseSeq: number, buildId: string): Record<string, unknown> => ({ schemaVersion: 1, version, releaseSeq, tag: `v${version}`, commitSha: "b".repeat(40), target: TARGET, nodeVersion: "26.13.1", builtAt: "2026-12-19T00:00:00.000Z", buildId });
+const metadata = (version: string, releaseSeq: number, buildId: string, nodeVersion: string = NODE): Record<string, unknown> => ({ schemaVersion: 1, version, releaseSeq, tag: `v${version}`, commitSha: "b".repeat(40), target: TARGET, nodeVersion, builtAt: "2026-12-19T00:00:00.000Z", buildId });
 const noWal = (db: string): boolean => !existsSync(`${db}-wal`) && !existsSync(`${db}-shm`);
+const shimNodeOf = (sb: Sandbox): string => join(sb.shimsDir, "runtime", "node");
+/** <shimsDir>/runtime/node 是否为独立可执行的普通文件（非软链），且字节与 from（新版 bin/node）一致。 */
+const runtimeState = (sb: Sandbox, from: string): Record<string, boolean> => {
+  const info = existsSync(shimNodeOf(sb)) ? lstatSync(shimNodeOf(sb)) : null;
+  return { file: info?.isFile() === true, exec: ((info?.mode ?? 0) & 0o111) !== 0, same: info !== null && readFileSync(shimNodeOf(sb)).equals(readFileSync(from)) };
+};
 
 /** 版本目录（也是包根目录）里的文件：[相对路径, 内容, 权限]。 */
-function versionFiles(version: string, seq: number, buildId: string, table: string): readonly (readonly [string, string, number])[] {
+function versionFiles(version: string, seq: number, buildId: string, table: string, node: string = NODE): readonly (readonly [string, string, number])[] {
   const tag = version.replaceAll(".", "");
   return [
-    ["bin/node", "#!/bin/sh\necho v26.13.1\n", 0o755], ["bin/orca", `#!/bin/sh\necho ${version}\n`, 0o755], ["bin/gitleaks", "#!/bin/sh\necho 8.30.1\n", 0o755],
+    ["bin/node", `#!/bin/sh\necho v${node}\n`, 0o755], ["bin/orca", `#!/bin/sh\necho ${version}\n`, 0o755], ["bin/gitleaks", "#!/bin/sh\necho 8.30.1\n", 0o755],
     ["app/apps/server/src/index.ts", "export {};\n", 0o644], ["app/apps/cli/src/bin.ts", "export {};\n", 0o644], [`app/${RELEASE_PUBLIC_KEY_REPO_PATH}`, PEM, 0o644],
     ["app/apps/board/dist/index.html", `<!doctype html>\n<script type="module" src="/assets/main-${tag}.js"></script>\n`, 0o644], [`app/apps/board/dist/assets/main-${tag}.js`, `console.log("${tag}");\n`, 0o644],
     ["app/packages/host-runtime/src/config/orchestration-tables.toml", table, 0o644],
     ...["check-git-push.mjs", "check-outbound-github.mjs", "owner-quote.mjs"].map((f) => [`app/shims/${f}`, "export {};\n", 0o644] as const),
-    ["app/shims/manifest.json", `${JSON.stringify({ version: `snap-${tag}`, sourceCommit: null })}\n`, 0o644], ["app/shims/git-push-hooks/pre-push", "#!/bin/sh\nexit 0\n", 0o755],
-    ["release-metadata.json", `${JSON.stringify(metadata(version, seq, buildId), null, 2)}\n`, 0o644],
+    ["app/shims/manifest.json", `${JSON.stringify({ version: `snap-${tag}`, sourceCommit: null, nodeVersion: node })}\n`, 0o644], ["app/shims/git-push-hooks/pre-push", "#!/bin/sh\nexit 0\n", 0o755],
+    ["release-metadata.json", `${JSON.stringify(metadata(version, seq, buildId, node), null, 2)}\n`, 0o644],
   ];
 }
 
-/** 打一份签好名的 0.10.0（releaseSeq 10，默认编排表把 gemini-helium-high 换成 NEXT_MODEL）离线包，返回 `--archive … --manifest … --signature …`。 */
-async function buildRelease(sb: Sandbox): Promise<readonly string[]> {
+/** 打一份签好名的 0.10.0（releaseSeq 10，默认编排表把 gemini-helium-high 换成 NEXT_MODEL，Node 版本默认不变）离线包，返回 `--archive … --manifest … --signature …`。 */
+async function buildRelease(sb: Sandbox, node: string = NODE): Promise<readonly string[]> {
   const dir = join(sb.root, "download");
-  const files = versionFiles(NEW, 10, NEW_BUILD, ORCH_TABLE.replaceAll("gemini-helium-high", NEXT_MODEL));
+  const files = versionFiles(NEW, 10, NEW_BUILD, ORCH_TABLE.replaceAll("gemini-helium-high", NEXT_MODEL), node);
   const tar = gzipSync(encodeTarArchiveBuffer(files.map(([path, text, mode]) => ({ path, kind: "file" as const, content: Buffer.from(text), mode }))));
   const [archive, manifest, signature] = [join(dir, formatReleaseArchiveFilename(NEW, TARGET)), join(dir, "release-manifest.json"), join(dir, "release-manifest.sig.json")];
   const sha256 = createHash("sha256").update(tar).digest("hex");
   const manifestText = serializeReleaseManifest({
-    schemaVersion: 1, version: NEW, releaseSeq: 10, tag: `v${NEW}`, commitSha: "b".repeat(40), publishedAt: "2026-12-19T00:00:00.000Z", nodeVersion: "26.13.1",
-    artifacts: RELEASE_TARGETS.map((target) => ({ target, filename: formatReleaseArchiveFilename(NEW, target), sha256, sizeBytes: tar.length, nodeVersion: "26.13.1" })),
+    schemaVersion: 1, version: NEW, releaseSeq: 10, tag: `v${NEW}`, commitSha: "b".repeat(40), publishedAt: "2026-12-19T00:00:00.000Z", nodeVersion: node,
+    artifacts: RELEASE_TARGETS.map((target) => ({ target, filename: formatReleaseArchiveFilename(NEW, target), sha256, sizeBytes: tar.length, nodeVersion: node })),
   });
   const signatureBase64 = sign(null, Buffer.from(buildReleaseSigningPayload(manifestText), "utf8"), KEY.privateKey).toString("base64");
   await mkdir(dir, { recursive: true }).then(() => writeFile(archive, tar)).then(() => writeText(manifest, manifestText));
@@ -138,7 +144,7 @@ interface World { readonly sb: Sandbox; readonly host: FakeHost; readonly board:
 const boards: Board[] = [];
 afterEach(async () => { for (const b of boards.splice(0)) await b.close(); await disposeWorlds(); });
 
-/** 已托管安装的 0.9.0（带钉死公钥、buildId、看板 dist、默认编排表）+ 跑着的托管常驻服务 + 替身（默认绑 current/bin/node）+ 看板桩。 */
+/** 已托管安装的 0.9.0（带钉死公钥、buildId、看板 dist、默认编排表）+ 跑着的托管常驻服务 + 替身（默认绑可执行桩 <shimsDir>/runtime/node）+ 看板桩。 */
 async function world(o: UpOptions = {}): Promise<World> {
   const hook = { start: (): void => undefined };
   const { sb, host } = await createWorld({ running: true, stopPolls: o.stopPolls ?? 0, tailscale: o.tailscale ?? { https: false }, onStartNew: () => { hook.start(); } });
@@ -147,7 +153,7 @@ async function world(o: UpOptions = {}): Promise<World> {
   hook.start = () => { board.onStart(); };
   sb.env["ORCA_PORT"] = String(await board.listen());
   for (const [rel, text, mode] of versionFiles(OLD, 9, BUILD_ID, ORCH_TABLE)) await writeText(join(sb.versionDir, rel), text, mode);
-  await seedInstalledService(sb).then(() => seedInstalledShims(sb, o.shimNode?.(sb) ?? sb.currentNode));
+  await seedInstalledService(sb).then(() => writeText(shimNodeOf(sb), `#!/bin/sh\necho v${NODE}\n`, 0o755)).then(() => seedInstalledShims(sb, o.shimNode?.(sb) ?? shimNodeOf(sb)));
   return { sb, host, board };
 }
 
@@ -180,7 +186,7 @@ async function seedBackups(sb: Sandbox): Promise<readonly string[]> {
 const ReceiptSchema = z.looseObject({ version: z.string(), releaseSeq: z.number().nullable(), buildId: z.string(), previousVersion: z.string().optional(), previousBackupPath: z.string().optional() });
 
 // ---------- AC2：切换与三项核对 ----------
-it("AC2: 正常升级：停旧服后才写 0600 的 upgrade-before 备份（独立留最近 3 份、不动 migration-v*），替身仍绑 current/bin/node，原子切 current 并更新收据，拉起后核对 /health 与 GET /，列出默认编排表变化的模型；Tailscale 复查不通只报指引不退回", async () => {
+it("AC2: 正常升级：停旧服后才写 0600 的 upgrade-before 备份（独立留最近 3 份、不动 migration-v*），替身绑 <shimsDir>/runtime/node（不借 versions/ 与 current/bin/node，运行时为独立可执行文件），原子切 current 并更新收据，拉起后核对 /health 与 GET /，列出默认编排表变化的模型；Tailscale 复查不通只报指引不退回", async () => {
   const w = await world({ tailscale: { https: true, serveFails: true } });
   const { sb, board, host } = w;
   const seeded = await seedBackups(sb);
@@ -200,21 +206,38 @@ it("AC2: 正常升级：停旧服后才写 0600 的 upgrade-before 备份（独�
   expect(parseJson(await readText(sb.receiptFile), ReceiptSchema)).toMatchObject({ version: NEW, releaseSeq: 10, buildId: NEW_BUILD, previousVersion: OLD, previousBackupPath: freshPath });
   for (const shim of ["git", "gh"]) {
     const text = await readText(join(sb.binDir, shim));
-    expect({ shim, node: text.includes(`'${sb.currentNode}'`), versions: text.includes(`${sb.installRoot}/versions/`) }).toEqual({ shim, node: true, versions: false });
+    expect({ shim, node: text.includes(`'${shimNodeOf(sb)}'`), current: text.includes(sb.currentNode), versions: text.includes(`${sb.installRoot}/versions/`) }, text).toEqual({ shim, node: true, current: false, versions: false });
   }
+  expect(runtimeState(sb, join(sb.installRoot, "versions", NEW, "bin", "node"))).toEqual({ file: true, exec: true, same: true });
   expect({ state: existsSync(stateFile(sb)), lock: existsSync(lockFile(sb)), model: out.includes(NEXT_MODEL), tailscale: /tailscale/iu.test(out), stopAfterNew: board.log.slice(board.logAtNewStart + 1).some((e) => isStopCmd(e.cmd)), outbound: outboundUrls.filter((u) => !u.includes(".ts.net")) })
     .toEqual({ state: false, lock: false, model: true, tailscale: true, stopAfterNew: false, outbound: [] });
 });
 
-it("AC2: 清理更早旧版本目录前核对替身引用：替身仍指向 versions/0.8.0 时绝不让它悬空（跳过删除并告警，或先把替身刷到 current/bin/node）", async () => {
+const ShimManifestSchema = z.looseObject({ nodeVersion: z.string().optional() });
+it("AC2: 新包 nodeVersion 变化（26.13.1 → 26.14.0）时升级同步把 <shimsDir>/runtime/node 换成新包 bin/node，替身快照 manifest.json 记入新 nodeVersion，ORCA_BOARD_SHIM_DIGEST 与已装快照摘要一致", async () => {
+  const w = await world();
+  const run = await runUp(w, ["upgrade", ...(await buildRelease(w.sb, NEXT_NODE)), "--yes"]);
+  expect(run.exitCode, outOf(run)).toBe(OK);
+  expect(runtimeState(w.sb, join(w.sb.installRoot, "versions", NEW, "bin", "node"))).toEqual({ file: true, exec: true, same: true });
+  for (const shim of ["git", "gh"]) {
+    const text = await readText(join(w.sb.binDir, shim));
+    const snap = /^exec\s+'[^']+'\s+'([^']+)\/[^/']+\.mjs'/mu.exec(text)?.[1] ?? join(w.sb.root, "no-snapshot");
+    const [digest, manifest] = [await computeSnapshotDigest(snap), existsSync(join(snap, "manifest.json")) ? parseJson(readFileSync(join(snap, "manifest.json"), "utf8"), ShimManifestSchema) : null];
+    expect({ shim, node: text.includes(`'${shimNodeOf(w.sb)}'`), nodeVersion: manifest?.nodeVersion?.replace(/^v/u, ""), digest: /ORCA_BOARD_SHIM_DIGEST='([0-9a-f]{64})'/u.exec(text)?.[1] }, text)
+      .toEqual({ shim, node: true, nodeVersion: NEXT_NODE, digest: digest.ok ? digest.digest : "invalid-snapshot" });
+  }
+});
+
+it("AC2: 清理更早旧版本目录前核对替身引用：替身仍指向 versions/0.8.0 时绝不让它悬空（跳过删除并告警，或先把替身刷到 <shimsDir>/runtime/node），也绝不改绑 current/bin/node", async () => {
   const w = await world({ shimNode: (sb) => join(sb.installRoot, "versions", "0.8.0", "bin", "node") });
   const old = join(w.sb.installRoot, "versions", "0.8.0");
   await writeText(join(old, "bin", "node"), "#!/bin/sh\necho v26.13.1\n", 0o755).then(() => writeText(join(old, "release-metadata.json"), `${JSON.stringify(metadata("0.8.0", 8, "build-877-080"))}\n`));
   const run = await runUp(w, ["upgrade", ...(await buildRelease(w.sb)), "--yes"]);
   expect(run.exitCode, outOf(run)).toBe(OK);
-  const refs = (await Promise.all(["git", "gh"].map((s) => readText(join(w.sb.binDir, s))))).flatMap((t) => [...t.matchAll(/\/versions\/([^/'"\s]+)\//gu)].map((m) => m[1] ?? ""));
-  expect({ current: currentId(w.sb), dangling: refs.filter((id) => !existsSync(join(w.sb.installRoot, "versions", id))), warned: !refs.includes("0.8.0") || outOf(run).includes("0.8.0") })
-    .toEqual({ current: NEW, dangling: [], warned: true });
+  const texts = await Promise.all(["git", "gh"].map((s) => readText(join(w.sb.binDir, s))));
+  const refs = texts.flatMap((t) => [...t.matchAll(/\/versions\/([^/'"\s]+)\//gu)].map((m) => m[1] ?? ""));
+  expect({ current: currentId(w.sb), dangling: refs.filter((id) => !existsSync(join(w.sb.installRoot, "versions", id))), warned: !refs.includes("0.8.0") || outOf(run).includes("0.8.0"), borrowed: texts.some((t) => t.includes(w.sb.currentNode)) })
+    .toEqual({ current: NEW, dangling: [], warned: true, borrowed: false });
 });
 
 // ---------- AC2：先停服再自动退回 ----------
