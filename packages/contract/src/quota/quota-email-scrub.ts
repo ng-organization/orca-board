@@ -150,11 +150,15 @@ function stripEmailSubstrings(value: string): string {
 }
 
 export function scrubNullableStringField(
-  value: string | null,
+  value: unknown,
   fieldPath: string,
   tracker: EmailScrubTracker,
 ): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
   if (typeof value !== "string") {
+    scanUnknownNodeForEmails(value, fieldPath, tracker);
     return null;
   }
   if (containsEmailLikeText(value)) {
@@ -165,17 +169,62 @@ export function scrubNullableStringField(
 }
 
 export function scrubRequiredStringField(
-  value: string,
+  value: unknown,
   fallback: string,
   fieldPath: string,
   tracker: EmailScrubTracker,
 ): string {
+  if (typeof value !== "string") {
+    scanUnknownNodeForEmails(value, fieldPath, tracker);
+    return fallback;
+  }
   if (!containsEmailLikeText(value)) {
     return value;
   }
   recordEmailScrubHit(tracker, fieldPath);
   const stripped = stripEmailSubstrings(value);
   return stripped.length > 0 ? stripped : fallback;
+}
+
+export function scrubFiniteNumberField(
+  value: unknown,
+  fallback: number,
+  fieldPath: string,
+  tracker: EmailScrubTracker,
+): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  scanUnknownNodeForEmails(value, fieldPath, tracker);
+  return fallback;
+}
+
+export function scrubNullableNumberField(
+  value: unknown,
+  fieldPath: string,
+  tracker: EmailScrubTracker,
+): number | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  scanUnknownNodeForEmails(value, fieldPath, tracker);
+  return null;
+}
+
+export function scrubBooleanField(
+  value: unknown,
+  fallback: boolean,
+  fieldPath: string,
+  tracker: EmailScrubTracker,
+): boolean {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  scanUnknownNodeForEmails(value, fieldPath, tracker);
+  return fallback;
 }
 
 function appendFieldPath(basePath: string, key: string): string {
@@ -204,7 +253,7 @@ export function scanUnexpectedPropertiesForEmails(
   }
 }
 
-function scanUnknownNodeForEmails(
+export function scanUnknownNodeForEmails(
   node: unknown,
   currentPath: string,
   tracker: EmailScrubTracker,

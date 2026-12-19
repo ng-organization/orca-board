@@ -2,6 +2,10 @@ import {
   containsEmailLikeText,
   recordEmailScrubHit,
   scanUnexpectedPropertiesForEmails,
+  scanUnknownNodeForEmails,
+  scrubBooleanField,
+  scrubFiniteNumberField,
+  scrubNullableNumberField,
   scrubNullableStringField,
   scrubRequiredStringField,
   type EmailScrubTracker,
@@ -60,7 +64,11 @@ export function scrubSchemaField<T>(
     return fallback;
   }
   const parsed = schema.safeParse(value);
-  return parsed.success ? parsed.data : fallback;
+  if (parsed.success) {
+    return parsed.data;
+  }
+  scanUnknownNodeForEmails(value, fieldPath, tracker);
+  return fallback;
 }
 
 export function scrubNullableReasonField(
@@ -71,12 +79,13 @@ export function scrubNullableReasonField(
   if (reason === null || reason === undefined) {
     return null;
   }
-  if (typeof reason === "string" && containsEmailLikeText(reason)) {
-    recordEmailScrubHit(tracker, fieldPath);
-    return null;
-  }
-  const parsed = QuotaUnavailableReasonSchema.safeParse(reason);
-  return parsed.success ? parsed.data : null;
+  return scrubSchemaField(
+    reason,
+    QuotaUnavailableReasonSchema,
+    null,
+    fieldPath,
+    tracker,
+  );
 }
 
 function scrubStatusField(
@@ -92,35 +101,43 @@ function scrubInvalidWindow(
   basePath: string,
   tracker: EmailScrubTracker,
 ): QuotaWindow {
-  if (typeof window === "object" && window !== null) {
-    const status: unknown = Reflect.get(window, "status");
-    if (typeof status === "string" && containsEmailLikeText(status)) {
-      recordEmailScrubHit(tracker, `${basePath}.status`);
-    }
-    scanUnexpectedPropertiesForEmails(window, STATUS_ONLY_WINDOW_KEYS, basePath, tracker);
-  }
+  scanUnknownNodeForEmails(window, basePath, tracker);
   return { status: "unavailable", reason: "parse_error" };
 }
 
 function scrubWindow(
-  window: QuotaWindow,
+  window: unknown,
   basePath: string,
   tracker: EmailScrubTracker,
 ): QuotaWindow {
-  switch (window.status) {
+  if (typeof window !== "object" || window === null || Array.isArray(window)) {
+    scanUnknownNodeForEmails(window, basePath, tracker);
+    return { status: "unavailable", reason: "parse_error" };
+  }
+  const status: unknown = Reflect.get(window, "status");
+  switch (status) {
     case "measured":
       scanUnexpectedPropertiesForEmails(window, MEASURED_WINDOW_KEYS, basePath, tracker);
       return {
         status: "measured",
-        usedPct: window.usedPct,
-        resetsAt: scrubNullableStringField(window.resetsAt, `${basePath}.resetsAt`, tracker),
+        usedPct: scrubFiniteNumberField(
+          Reflect.get(window, "usedPct"),
+          0,
+          `${basePath}.usedPct`,
+          tracker,
+        ),
+        resetsAt: scrubNullableStringField(
+          Reflect.get(window, "resetsAt"),
+          `${basePath}.resetsAt`,
+          tracker,
+        ),
       };
     case "unavailable":
       scanUnexpectedPropertiesForEmails(window, UNAVAILABLE_WINDOW_KEYS, basePath, tracker);
       return {
         status: "unavailable",
         reason: scrubSchemaField(
-          window.reason,
+          Reflect.get(window, "reason"),
           QuotaUnavailableReasonSchema,
           "parse_error",
           `${basePath}.reason`,
@@ -130,7 +147,7 @@ function scrubWindow(
     case "unlimited":
     case "not_reported":
       scanUnexpectedPropertiesForEmails(window, STATUS_ONLY_WINDOW_KEYS, basePath, tracker);
-      return { status: window.status };
+      return { status };
     default:
       return scrubInvalidWindow(window, basePath, tracker);
   }
@@ -183,12 +200,13 @@ function scrubPlanLabelField(
   if (planLabel === null || planLabel === undefined) {
     return null;
   }
-  if (typeof planLabel === "string" && containsEmailLikeText(planLabel)) {
-    recordEmailScrubHit(tracker, fieldPath);
-    return null;
-  }
-  const parsed = QuotaPlanLabelSchema.safeParse(planLabel);
-  return parsed.success ? parsed.data : null;
+  return scrubSchemaField(
+    planLabel,
+    QuotaPlanLabelSchema,
+    null,
+    fieldPath,
+    tracker,
+  );
 }
 
 export function scrubAccount(
@@ -199,10 +217,14 @@ export function scrubAccount(
   scanUnexpectedPropertiesForEmails(account, KNOWN_ACCOUNT_KEYS, basePath, tracker);
   return {
     accountId: scrubAccountIdField(account.accountId, `${basePath}.accountId`, tracker),
-    slotNumber: account.slotNumber,
+    slotNumber: scrubNullableNumberField(
+      account.slotNumber,
+      `${basePath}.slotNumber`,
+      tracker,
+    ),
     shortName: scrubNullableStringField(account.shortName, `${basePath}.shortName`, tracker),
-    active: account.active,
-    disabled: account.disabled,
+    active: scrubBooleanField(account.active, false, `${basePath}.active`, tracker),
+    disabled: scrubBooleanField(account.disabled, false, `${basePath}.disabled`, tracker),
     planLabel: scrubPlanLabelField(account.planLabel, `${basePath}.planLabel`, tracker),
     fiveHour: scrubWindow(account.fiveHour, `${basePath}.fiveHour`, tracker),
     sevenDay: scrubWindow(account.sevenDay, `${basePath}.sevenDay`, tracker),

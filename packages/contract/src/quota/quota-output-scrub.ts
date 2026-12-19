@@ -8,6 +8,8 @@ import {
   createEmailScrubTracker,
   replaceEmailLikeSubstrings,
   scanUnexpectedPropertiesForEmails,
+  scrubBooleanField,
+  scrubFiniteNumberField,
   scrubNullableStringField,
   scrubRequiredStringField,
   type EmailScrubTracker,
@@ -72,7 +74,9 @@ function scrubProviderGroup(
       `${basePath}.unavailableReason`,
       tracker,
     ),
-    ...(group.stale !== undefined ? { stale: group.stale } : {}),
+    ...(group.stale !== undefined
+      ? { stale: scrubBooleanField(group.stale, false, `${basePath}.stale`, tracker) }
+      : {}),
     ...(group.refreshErrorReason !== undefined
       ? { refreshErrorReason: scrubNullableReasonField(group.refreshErrorReason, `${basePath}.refreshErrorReason`, tracker) }
       : {}),
@@ -109,7 +113,12 @@ export function scrubEmailFromQuotaOutput(
       "fetchedAt",
       tracker,
     ),
-    cacheTtlSeconds: output.cacheTtlSeconds,
+    cacheTtlSeconds: scrubFiniteNumberField(
+      output.cacheTtlSeconds,
+      180,
+      "cacheTtlSeconds",
+      tracker,
+    ),
     nextManualRefreshAt: scrubNullableStringField(
       output.nextManualRefreshAt,
       "nextManualRefreshAt",
