@@ -1,6 +1,6 @@
 import {
-  replaceEmailLikeSubstrings,
   resolveLayeredProjectsAliases,
+  sanitizeConfigErrorText,
   type RemoteAliases,
 } from "@orca-board/contract";
 import {
@@ -55,7 +55,7 @@ export function mergeFileConfigWithAliases(params: {
             "remote_aliases",
             issue.key,
           ]),
-          message: replaceEmailLikeSubstrings(issue.message, "<redacted-key>"),
+          message: sanitizeConfigErrorText(issue.message),
           hint: issue.hint,
         };
       }),
@@ -63,7 +63,17 @@ export function mergeFileConfigWithAliases(params: {
   }
   const mergedWithFile = mergeRawConfigObjects(params.defaultsObj, params.overrideObj);
   if (Object.keys(resolved.mergedRaw).length > 0) {
-    mergedWithFile["projects"] = { remote_aliases: resolved.mergedRaw };
+    const existingProjects = mergedWithFile["projects"];
+    const baseProjects =
+      typeof existingProjects === "object" &&
+      existingProjects !== null &&
+      !Array.isArray(existingProjects)
+        ? Object.fromEntries(Object.entries(existingProjects))
+        : {};
+    mergedWithFile["projects"] = {
+      ...baseProjects,
+      remote_aliases: resolved.mergedRaw,
+    };
   }
   return { ok: true, mergedWithFile, remoteAliases: resolved.aliases };
 }

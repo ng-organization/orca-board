@@ -9,7 +9,9 @@ import {
   ServerSectionSchema,
   TailscaleSectionSchema,
   containsEmailLikeText,
+  formatSafeConfigPath,
   refineSharedHerdrSection,
+  sanitizeConfigKeySegment,
   type KnownCommandRule,
   type QuotaProvider,
 } from "@orca-board/contract";
@@ -197,12 +199,7 @@ export const PartialOverrideConfigSchema = z.strictObject({
 export function formatSafeConfigIssuePath(
   path: readonly PropertyKey[],
 ): string {
-  return path
-    .map((segment) => {
-      const text = String(segment);
-      return containsEmailLikeText(text) ? "<redacted-key>" : text;
-    })
-    .join(".");
+  return formatSafeConfigPath(path);
 }
 
 export function hintForConfigZodIssue(
@@ -232,9 +229,7 @@ export function hintForConfigZodIssue(
     ) {
       return "Move account short names out of [providers.*] into [accounts.<machineId>.<provider>] (for example [accounts.m1.agy]).";
     }
-    const safeKeys = issue.keys.map((key) =>
-      containsEmailLikeText(key) ? "<redacted-key>" : key,
-    );
+    const safeKeys = issue.keys.map((key) => sanitizeConfigKeySegment(key));
     return `Remove unknown keys (${safeKeys.join(", ")}) or check spelling against defaults.toml.`;
   }
   return "Check the expected type and allowed range in defaults.toml.";

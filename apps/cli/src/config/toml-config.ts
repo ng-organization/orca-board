@@ -2,6 +2,9 @@ import {
   REMOVED_CONFIG_SECTION_SCHEMAS,
   SharedMergedConfigSchema,
   SharedOverrideConfigSchema,
+  formatSafeConfigPath,
+  sanitizeConfigErrorText,
+  sanitizeConfigKeySegment,
   type SharedMergedConfig,
 } from "@orca-board/contract";
 import {
@@ -33,7 +36,7 @@ function localizedReasonAndHintForZodIssue(
 ): { readonly reason: string; readonly hint: string } {
   if (Object.hasOwn(REMOVED_CONFIG_SECTION_SCHEMAS, field)) {
     return {
-      reason: issue.message,
+      reason: sanitizeConfigErrorText(issue.message),
       hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_CHECK_DEFAULTS),
     };
   }
@@ -50,7 +53,7 @@ function localizedReasonAndHintForZodIssue(
     };
   }
   if (issue.code === "unrecognized_keys") {
-    const keys = issue.keys.join(", ");
+    const keys = issue.keys.map((key) => sanitizeConfigKeySegment(key)).join(", ");
     return {
       reason: translate(CLI_DETAIL_I18N_KEYS.CONFIG_REASON_UNRECOGNIZED_KEYS, { keys }),
       hint: translate(CLI_DETAIL_I18N_KEYS.CONFIG_HINT_UNRECOGNIZED_KEYS, { keys }),
@@ -172,7 +175,7 @@ export function validateTomlSchema<T>(
     first.code === "unrecognized_keys" && first.keys[0] !== undefined
       ? [...first.path, first.keys[0]]
       : first.path;
-  const joined = lookupPath.map(String).join(".");
+  const joined = formatSafeConfigPath(lookupPath);
   const field = joined.length > 0 ? joined : "config";
   const localized = localizedReasonAndHintForZodIssue(field, first, translate);
   return {
@@ -181,8 +184,8 @@ export function validateTomlSchema<T>(
       source,
       line: findTomlPathLine(tomlText, lookupPath),
       field,
-      reason: localized.reason,
-      hint: localized.hint,
+      reason: sanitizeConfigErrorText(localized.reason),
+      hint: sanitizeConfigErrorText(localized.hint),
       ...(translator !== undefined ? { translator } : {}),
     }),
   };

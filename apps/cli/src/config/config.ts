@@ -1,9 +1,9 @@
 import { dirname, join } from "node:path";
 import {
   API_PREFIX,
-  containsEmailLikeText,
-  replaceEmailLikeSubstrings,
   resolveLayeredProjectsAliases,
+  sanitizeConfigErrorText,
+  sanitizeConfigKeySegment,
 } from "@orca-board/contract";
 import {
   DEFAULT_TAILSCALE_BIN, DEFAULTS_TOML_PATH, ORCA_PORT_ENV, ORCA_TAILSCALE_BIN_ENV,
@@ -146,11 +146,7 @@ function buildRemoteAliasFailure(params: {
   const source = params.issue?.source ?? CONFIG_FILE_NAME;
   const text = source === "defaults.toml" ? params.defaultsText : (params.overrideText ?? "");
   const safeKey =
-    params.issue === undefined
-      ? ""
-      : containsEmailLikeText(params.issue.key)
-        ? "<redacted-key>"
-        : params.issue.key;
+    params.issue === undefined ? "" : sanitizeConfigKeySegment(params.issue.key);
   return buildConfigFailure({
     source,
     line:
@@ -161,9 +157,8 @@ function buildRemoteAliasFailure(params: {
       safeKey.length > 0
         ? `projects.remote_aliases.${safeKey}`
         : "projects.remote_aliases",
-    reason: replaceEmailLikeSubstrings(
+    reason: sanitizeConfigErrorText(
       params.issue?.message ?? "Invalid remote alias mapping",
-      "<redacted-key>",
     ),
     hint:
       params.issue?.hint ??
@@ -200,11 +195,21 @@ export function mergeLayeredProjectsAliases(params: {
   if (Object.keys(resolved.mergedRaw).length === 0) {
     return { ok: true, merged: params.merged };
   }
+  const existingProjects = params.merged["projects"];
+  const baseProjects =
+    typeof existingProjects === "object" &&
+    existingProjects !== null &&
+    !Array.isArray(existingProjects)
+      ? Object.fromEntries(Object.entries(existingProjects))
+      : {};
   return {
     ok: true,
     merged: {
       ...params.merged,
-      projects: { remote_aliases: resolved.mergedRaw },
+      projects: {
+        ...baseProjects,
+        remote_aliases: resolved.mergedRaw,
+      },
     },
   };
 }

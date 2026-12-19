@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { mergeFileConfigWithAliases } from "./config-remote-aliases.ts";
 import { ConfigValidationError, loadServerConfig } from "./config.ts";
 import { DEFAULT_SERVER_PORT, resolveServerPaths } from "./paths.ts";
 
@@ -233,4 +234,77 @@ it("redacts credential-bearing URLs in cross-layer remote_aliases errors", () =>
   expect(err?.message).not.toContain("tok_secret_987");
   expect(err?.message).not.toContain("alice:tok_secret_987@");
   expect(err?.issues[0]?.path).toBe("projects.remote_aliases.<redacted-key>");
+});
+
+it("redacts credential-bearing dotless host URLs in single-layer and cross-layer errors", () => {
+  const userToml = [
+    "[projects.remote_aliases]",
+    '"https://alice:tok_secret_987@localhost:3000/a/b.git" = "https://localhost:3000/a/b"',
+  ].join("\n");
+  let caught: unknown;
+  try {
+    loadServerConfig({
+      env: { ORCA_HOME: "/tmp/orca-alias-single-redact" },
+      readFileText: () => userToml,
+    });
+  } catch (err: unknown) {
+    caught = err;
+  }
+  expect(caught).toBeInstanceOf(ConfigValidationError);
+  const singleErr = caught instanceof ConfigValidationError ? caught : null;
+  expect(singleErr?.issues[0]?.path).toBe("projects.remote_aliases.<redacted-key>");
+  expect(singleErr?.issues[0]?.message).not.toContain("tok_secret_987");
+  expect(singleErr?.issues[0]?.message).not.toContain("alice");
+  expect(singleErr?.message).not.toContain("tok_secret_987");
+  expect(singleErr?.message).not.toContain("alice");
+
+  const crossLayer = mergeFileConfigWithAliases({
+    defaultsObj: {
+      projects: {
+        remote_aliases: { "https://localhost:3000/a/b": "https://localhost:3000/c/d" },
+      },
+    },
+    defaultsText: '[projects.remote_aliases]\n"https://localhost:3000/a/b" = "https://localhost:3000/c/d"\n',
+    overrideObj: {
+      projects: {
+        remote_aliases: {
+          "https://alice:tok_secret_987@localhost:3000/c/d.git": "https://localhost:3000/a/b",
+        },
+      },
+    },
+    overrideFile: "config.toml",
+    overrideText:
+      '[projects.remote_aliases]\n"https://alice:tok_secret_987@localhost:3000/c/d.git" = "https://localhost:3000/a/b"\n',
+  });
+  expect(crossLayer.ok).toBe(false);
+  if (crossLayer.ok) return;
+  const issue = crossLayer.issues[0];
+  expect(issue?.path).toBe("projects.remote_aliases.<redacted-key>");
+  expect(issue?.message).not.toContain("tok_secret_987");
+  expect(issue?.message).not.toContain("alice");
+  expect(JSON.stringify(crossLayer.issues)).not.toContain("tok_secret_987");
+  expect(JSON.stringify(crossLayer.issues)).not.toContain("alice");
+});
+
+it("preserves sibling keys under projects when merging file config with remote_aliases", () => {
+  const from = "https://github.com/org-a/repo";
+  const to = "https://github.com/org-b/repo";
+  const outcome = mergeFileConfigWithAliases({
+    defaultsObj: {
+      projects: {
+        other_setting: "keep-me",
+        remote_aliases: { [from]: to },
+      },
+    },
+    defaultsText: `[projects.remote_aliases]\n"${from}" = "${to}"\n`,
+    overrideObj: {},
+    overrideFile: "config.toml",
+    overrideText: null,
+  });
+  expect(outcome.ok).toBe(true);
+  if (!outcome.ok) return;
+  expect(outcome.mergedWithFile["projects"]).toEqual({
+    other_setting: "keep-me",
+    remote_aliases: { [from]: to },
+  });
 });
