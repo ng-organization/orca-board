@@ -12,6 +12,7 @@ export const GLOSSARY_TERMS = {
   alert: "alert",
   charter: "charter",
   leakGuard: "leak_guard",
+  orchestration: "orchestration",
   liaison: "liaison",
   workGroup: "work_group",
   dispatcher: "dispatcher",

@@ -25,6 +25,7 @@ const EXPECTED_GLOSSARY_PAIRS: Readonly<Record<string, string>> = {
   提醒: GLOSSARY_TERMS.alert,
   章程: GLOSSARY_TERMS.charter,
   防泄露: GLOSSARY_TERMS.leakGuard,
+  编排: GLOSSARY_TERMS.orchestration,
   对接: GLOSSARY_TERMS.liaison,
   工作组: GLOSSARY_TERMS.workGroup,
   调度: GLOSSARY_TERMS.dispatcher,
