@@ -11,7 +11,7 @@ import {
 import {
   isMissingTranscriptPathError,
   toTranscriptUnreadableError,
-} from "./quote-cache-lock.ts";
+} from "../shared/sqlite-cache-error.ts";
 
 export const ROLE_STATE_UNKNOWN = 0;
 export const ROLE_STATE_MARKED = 1;

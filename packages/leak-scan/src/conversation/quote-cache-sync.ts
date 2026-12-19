@@ -5,7 +5,7 @@ import {
   OwnerQuoteCacheError,
   toCacheIoError,
   yieldToPendingWriteWaiters,
-} from "./quote-cache-lock.ts";
+} from "../shared/sqlite-cache-error.ts";
 import {
   applyAcceptedActionsLocked,
   collectStaleRows,

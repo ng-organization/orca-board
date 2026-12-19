@@ -34,7 +34,7 @@ import {
   type OwnerQuoteCacheErrorCode,
   type OwnerQuoteLockHolder,
   type OwnerQuoteLockOperation,
-} from "./quote-cache-lock.ts";
+} from "../shared/sqlite-cache-error.ts";
 import {
   readCacheMetaState,
   type StoredFileRow,

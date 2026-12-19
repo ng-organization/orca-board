@@ -12,7 +12,7 @@ import type { OwnerQuoteConversationFormat } from "../leak-guard/owner-quote-con
 import {
   isMissingTranscriptPathError,
   toTranscriptUnreadableError,
-} from "./quote-cache-lock.ts";
+} from "../shared/sqlite-cache-error.ts";
 import {
   toTranscriptStatSnapshot,
   type TranscriptStatSnapshot,

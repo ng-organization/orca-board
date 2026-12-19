@@ -33,7 +33,7 @@ import {
   DEFAULT_CACHE_BUSY_TIMEOUT_MS,
   OwnerQuoteCacheError,
   ensureCacheDirWritable,
-} from "./quote-cache-lock.ts";
+} from "../shared/sqlite-cache-error.ts";
 
 export interface OpenPublicMainSessionOptions {
   readonly cacheDir: string;

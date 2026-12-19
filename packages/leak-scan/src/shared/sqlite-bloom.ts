@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue, StatementSync } from "node:sqlite";
 
 const BLOOM_MIN_POSTINGS = 20_000;
-const BLOOM_MIN_BYTES = 64 * 1024;
+export const BLOOM_MIN_BYTES = 64 * 1024;
 const BLOOM_MAX_BYTES = 4 * 1024 * 1024;
 const BLOOM_SHA256_BYTES = 32;
 
-function isValidBloomByteLength(byteLength: number): boolean {
+export function isValidBloomByteLength(byteLength: number): boolean {
   if (byteLength < BLOOM_MIN_BYTES || byteLength > BLOOM_MAX_BYTES) return false;
   return (byteLength & (byteLength - 1)) === 0;
 }
