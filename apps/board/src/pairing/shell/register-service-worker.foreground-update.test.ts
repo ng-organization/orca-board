@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as RegisterModule from "./register-service-worker.ts";
 
-// 验收 #843 AC3：注册成功后切回前台检查新版 Service Worker，失败静默，监听不叠加、可取消。
+// 验收 #843 AC3：注册成功后切回页面检查新版 Service Worker，失败静默，监听不叠加、可取消。
 // 契约（工单「提供清理订阅的返回值」）：startBoardServiceWorkerRegistration() 的返回值是取消订阅函数。
 // 每条用例重新加载模块，避免模块里的注册状态串到下一条。
 
@@ -108,7 +108,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("AC3：注册成功后从后台切回前台（visibilitychange hidden→visible）会调用 registration.update()", async () => {
+it("AC3：注册成功后从后台切回页面（visibilitychange hidden→visible）会调用 registration.update()", async () => {
   const update = vi.fn(() => Promise.resolve());
   stubRegisteredContainer({ installing: null, waiting: null, active: {}, update });
   startRegistration();
@@ -132,7 +132,7 @@ it("AC3：注册成功后收到 pageshow（从往返缓存回到页面）也会�
   await vi.waitFor(() => { expect(update.mock.calls.length - before).toBe(1); });
 });
 
-it("AC3：registration 没有 update() 时切回前台不报错、不产生未处理异常，注册结果仍是成功", async () => {
+it("AC3：registration 没有 update() 时切回页面不报错、不产生未处理异常，注册结果仍是成功", async () => {
   const capture = captureUncaught();
   stubRegisteredContainer({ installing: null, waiting: null, active: {} });
   startRegistration();
@@ -150,7 +150,7 @@ it("AC3：registration 没有 update() 时切回前台不报错、不产生未�
 it.each([
   { label: "update() 同步抛错", update: (): Promise<void> => { throw new Error("update-sync-failure"); } },
   { label: "update() 返回 rejected Promise", update: (): Promise<void> => Promise.reject(new Error("update-async-failure")) },
-])("AC3：$label 时静默：不产生未处理异常，注册结果仍成功，下次切回前台照常再检查", async ({ update: impl }) => {
+])("AC3：$label 时静默：不产生未处理异常，注册结果仍成功，下次切回页面照常再检查", async ({ update: impl }) => {
   const capture = captureUncaught();
   // 不用 vi.fn 包：它会给返回的 Promise 挂处理器记录结果，把「没人接住的拒绝」掩盖掉。
   let calls = 0;
@@ -175,7 +175,7 @@ it.each([
   expect(mod.getLastServiceWorkerRegistrationOutcome()).toMatchObject({ ok: true });
 });
 
-it("AC3：重复调用 startBoardServiceWorkerRegistration（同一时刻连调、注册完成后再调）不叠加监听，切回前台只调一次 update()", async () => {
+it("AC3：重复调用 startBoardServiceWorkerRegistration（同一时刻连调、注册完成后再调）不叠加监听，切回页面只调一次 update()", async () => {
   const update = vi.fn(() => Promise.resolve());
   stubRegisteredContainer({ installing: null, waiting: null, active: {}, update });
   startRegistration();
@@ -192,7 +192,7 @@ it("AC3：重复调用 startBoardServiceWorkerRegistration（同一时刻连调�
   expect(update.mock.calls.length - before).toBe(1);
 });
 
-it("AC3：注册完成后调用返回的取消函数，之后切回前台（visibilitychange 与 pageshow）都不再调用 update()", async () => {
+it("AC3：注册完成后调用返回的取消函数，之后切回页面（visibilitychange 与 pageshow）都不再调用 update()", async () => {
   const update = vi.fn(() => Promise.resolve());
   stubRegisteredContainer({ installing: null, waiting: null, active: {}, update });
   const handle = startRegistration();
@@ -208,7 +208,7 @@ it("AC3：注册完成后调用返回的取消函数，之后切回前台（visi
   expect(update.mock.calls.length - before).toBe(0);
 });
 
-it("AC3：注册还没完成就调用取消函数，注册完成后切回前台也不调用 update()", async () => {
+it("AC3：注册还没完成就调用取消函数，注册完成后切回页面也不调用 update()", async () => {
   const update = vi.fn(() => Promise.resolve());
   const container = stubDefaultContainer({ installing: null, waiting: null, active: {}, update });
   const handle = startRegistration();
