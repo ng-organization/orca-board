@@ -43,7 +43,7 @@ agy-worker = "2"
 ```
 
 数据来源规则：
-1. **已配置 `providers.<id>.quota_command`**：在后台所在本机以干净子进程环境（`buildScrubbedSubprocessEnv`）直接执行 argv（不经 shell 拼接），解析 stdout JSON。
+1. **已配置 `providers.<id>.quota_command`**：在后台所在本机以干净子进程环境（`buildScrubbedSubprocessEnv`）直接执行 argv（不经 shell 拼接），解析 stdout JSON。识别格式按 JSON 载荷结构特征判定，不按命令名写死：含 `orcaQuotaSchemaVersion: 1` 走标准格式；含 `schemaVersion: 1` 且带 `backend` 或 `gemini-*` 桶走 `agy-swap` 格式；含 `schemaVersion: 1` 且带 `usageStatus`、`plan`、`fiveHour` 或 `sevenDay` 走 `cswap` 格式。
    - **公开标准 JSON 格式（第一公民，`orcaQuotaSchemaVersion: 1`）**：任何外部脚本或第三方工具按此结构输出 stdout 即可接入，不绑定任何个人本机工具。每个窗口必须显式声明 `status`（`"measured"` | `"unlimited"` | `"unavailable"` | `"not_reported"`）；缺失字段一律记为 `"not_reported"`（显示 `—`），绝不推断成 `"unlimited"`。
    - **内置兼容 `cswap list --json`（`schemaVersion: 1`）**：
      - 仅当 `usageStatus === "ok"` 且 `usage` 非空时读实测值；
@@ -100,7 +100,7 @@ agy-worker = "2"
 ### 4. 目录归属与界面规范
 
 - **目录归属**：遵守 ADR 0012「一个功能一个文件夹、名字出自登记词表」，在 `tools/layout/vocabulary.ts` 登记顶层功能词 `quota`（作为单独 `check-adjustment` 改动），代码分置于 `packages/contract/src/quota/`、`apps/board/src/quota/`、`apps/server/src/service/quota-*.ts`、`apps/server/src/adapters/quota-*.ts` 与 `apps/server/src/api/quota-handlers.ts`。
-- **界面**：入口放左栏底部导航行（`设备 · 工单 · CI · 额度 · 中/EN`），照交办人已点头的样子图与 `docs/design/ui-v2/`、`docs/ui-copy.md` 实施（并按本 ADR 两处收口：未配的 Codex 不做本地日志退路一律写「查不到」，`agy` 缺 `gemini-5h` 显示 `—` 不写「不限」）。
+- **界面**：入口放左栏底部导航行（`设备 · 工单 · CI · 额度 · 中/EN`），照交办人已点头的定稿样子图（归档路径 `docs/design/quota-mockup.html`）与 `docs/design/ui-v2/`、`docs/ui-copy.md` 实施（并按本 ADR 两处收口：未配的 Codex 不做本地日志退路一律写「查不到」，`agy` 缺 `gemini-5h` 显示 `—` 不写「不限」）。
 
 ### 5. 交办人本机如何出真数据（上线交接）
 
@@ -155,5 +155,10 @@ agy-worker = "2"
 
 - **CodexBar**（`steipete/CodexBar`，MIT）：<https://github.com/steipete/CodexBar> — 借鉴按 AI 程序分组与 5 小时 / 7 天双窗口呈现；不拷贝代码。
 - **ccusage**（`ryoppippi/ccusage`，MIT）：<https://github.com/ryoppippi/ccusage> — 核实本地日志局限（只统计消耗、无订阅上限与跨端用量）；不引入代码。
-- **Claude Code OAuth 用量端点限流讨论**：<https://github.com/anthropics/claude-code/issues> — 核实 `/api/oauth/usage` 高频易 429，故默认不直连、采用分钟级缓存与刷新冷却。
-- **工具 JSON 契约核实（2026-12-18）**：`cswap list --json`（`schemaVersion: 1`，180 秒缓存，Ultra 在非 header 来源下 `five_hour: null`）与 `agy-swap list --json`（`schemaVersion: 1`，含 `gemini-*`/`3p-*` 与 `runningInstances`；缺 `gemini-5h` 时多见于周额度已满）。
+- **Claude Code OAuth 用量端点限流社区讨论**：<https://github.com/anthropics/claude-code/issues> — 社区讨论反映 `/api/oauth/usage` 高频易触发 429，故默认不直连、采用分钟级缓存与刷新冷却。
+- **工具 JSON 契约核实（2026-12-18）**：`cswap list --json`（`schemaVersion: 1`，180 秒缓存，Ultra 在非 header 来源下不出现 `usage.fiveHour`）与 `agy-swap list --json`（`schemaVersion: 1`，含 `gemini-*`/`3p-*` 与 `runningInstances`；缺 `gemini-5h` 时多见于周额度已满）。
+
+## 盲审记录（决定第 8 条）
+
+- **第一轮**：另起另一家模型 Claude 盲审，结论为「改了再过」，提出 5 条必改与 5 条建议改；按意见修订后进入复审。
+- **第二轮**：按复审意见将账号短名表和 `orca.account` 认号与 ADR 0026 对齐，并按真实 `usageError` 字段映射限流原因，复审核过放行。
