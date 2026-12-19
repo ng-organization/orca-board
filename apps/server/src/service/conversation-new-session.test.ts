@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -110,7 +110,7 @@ it("Review2 #1a: subscribing to fresh empty agy then sending first message strea
   });
 
   // agy opens lock and writes first USER_INPUT + PLANNER_RESPONSE before next poll
-  writeFileSync(
+  appendFileSync(
     file,
     `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>hello first turn</USER_REQUEST>" })}\n${JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", content: "hi there!" })}\n`,
     "utf8",
@@ -171,7 +171,7 @@ it("Review2 #1b: /clear switching to brand-new session during subscribe streams 
   });
 
   // /clear switches to brand-new session s2 with opening turn already written before next poll
-  writeFileSync(
+  appendFileSync(
     f2,
     `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "start fresh" })}\n${JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", content: "fresh reply" })}\n`,
     "utf8",

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -177,7 +177,7 @@ it("Review #2: subscribing to existing conversation does NOT replay old history 
   const iter = sub.stream[Symbol.asyncIterator]();
 
   await initReadDone;
-  writeFileSync(file, `${oldLine}\n${oldTool}\n${newLine}\n${toolResLine}\n`, "utf8");
+  appendFileSync(file, `${newLine}\n${toolResLine}\n`, "utf8");
   h.emitLifecycle({ kind: "updated", agentId: AGENT_1, status: "working", turnSeq: 2 });
 
   const ev1 = await iter.next();
@@ -232,7 +232,7 @@ it("Review #4: DeliveryMatcher does not false-positive read on plain text for im
   if (!sub.ok) throw new Error("subscribe failed");
   const iter = sub.stream[Symbol.asyncIterator]();
 
-  writeFileSync(f1, `${histLine}${JSON.stringify({ type: "user", message: { content: "check" } })}\n`, "utf8");
+  appendFileSync(f1, `${JSON.stringify({ type: "user", message: { content: "check" } })}\n`, "utf8");
   h.emitLifecycle({ kind: "updated", agentId: AGENT_1, status: "working", turnSeq: 2 });
   const ev1 = await iter.next();
   expect(ev1.done === false && ev1.value.kind).toBe("conversation_blocks_appended");
@@ -242,7 +242,7 @@ it("Review #4: DeliveryMatcher does not false-positive read on plain text for im
   const ev2 = await iter.next();
   expect(ev2.done === false && ev2.value.kind).toBe("conversation_session_switched");
 
-  writeFileSync(fOld, `${histLine}${JSON.stringify({ type: "user", message: { content: "check\n\n/tmp/staged/pic.png" } })}\n`, "utf8");
+  appendFileSync(fOld, `${JSON.stringify({ type: "user", message: { content: "check\n\n/tmp/staged/pic.png" } })}\n`, "utf8");
   h.emitLifecycle({ kind: "updated", agentId: AGENT_1, status: "working", turnSeq: 4 });
   const collected: ConversationEvent[] = [];
   for (let i = 0; i < 2; i += 1) {
