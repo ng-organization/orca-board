@@ -2,7 +2,7 @@ import type { RemoteRepoProjectId } from "../shared/identifiers.ts";
 import {
   deriveRemoteProjectIdFromNormalized,
   normalizeGitRemoteUrl,
-} from "./remote-url.ts";
+} from "../agents/remote-url.ts";
 
 /**
  * Normalized, cycle-free, chain-flattened mapping from old remote URLs
