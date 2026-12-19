@@ -84,9 +84,10 @@ function buildExcludedProbes(doc: DomDoc): readonly [string, DomElement][] {
 
 describe("#603 narrow-mobile typable control font-size guard", () => {
   it("keeps @media (max-width: 767px) last in styles.css and removes redundant question input overrides", () => {
-    const mediaRules = parseCss(STYLES_CSS)
-      .atRules.filter((rule) => rule.prelude.startsWith("@media (max-width:"));
+    const parsed = parseCss(STYLES_CSS);
+    const mediaRules = parsed.atRules.filter((rule) => rule.prelude.startsWith("@media (max-width:"));
     expect(mediaRules.at(-1)?.prelude).toBe("@media (max-width: 767px)");
+    expect(parsed.declarations.at(-1)?.atRules[0]).toBe("@media (max-width: 767px)");
     expect(STYLES_CSS).not.toContain(".question-text-input");
     expect(STYLES_CSS).not.toContain(".question-textarea");
   });

@@ -37,7 +37,7 @@ function StateCard(props: { readonly testId: string; readonly title?: LocalizedT
       )}
       data-testid={props.testId}
     >
-      {props.title !== undefined ? <h2 className="m-0 mb-2 text-body font-semibold">{props.title}</h2> : null}
+      {props.title !== undefined ? <h2 className="m-0 mb-2 text-body leading-compact font-semibold">{props.title}</h2> : null}
       <p className="m-0 text-text-secondary">{props.body}</p>
     </section>
   );

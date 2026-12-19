@@ -26,8 +26,8 @@ const GLOBAL_KEYWORDS: ReadonlySet<string> = new Set(["inherit", "initial", "uns
 const HEX_COLOR_RE = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/giu;
 const COLOR_FUNCTION_RE = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/giu;
 const IDENT_RE = /(?<![\w-])-{0,2}[a-z_][\w-]*/giu;
-const FONT_SIZE_VAR_RE = /^var\(\s*--(?:text|size)-[\w-]+\s*\)$/u;
-const FONT_SHORTHAND_SIZE_RE = /^var\(\s*--(?:text|size)-[\w-]+\s*\)(?:\/.*)?$/u;
+const FONT_SIZE_VAR_RE = /^var\(\s*--text-[\w-]+\s*\)$/u;
+const FONT_SHORTHAND_SIZE_RE = /^var\(\s*--text-[\w-]+\s*\)(?:\/.*)?$/u;
 const SPACE_VAR_RE = /^var\(\s*--(?:spacing|space-safe-[\w-]+)\s*\)$/u;
 const SPACE_VAR_GLOBAL_RE = /var\(\s*--(?:spacing|space-safe-[\w-]+)\s*\)/gu;
 

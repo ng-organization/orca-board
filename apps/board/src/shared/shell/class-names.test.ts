@@ -24,7 +24,14 @@ it("#641 验收 1（合并类名）：text-body text-text-primary 字号不被�
     expect.arrayContaining(["text-caption", "text-text-muted"]),
   );
 
+  for (const sizeClass of ["text-subhead", "text-compact", "text-micro"] as const) {
+    expect(mergeClassNames(sizeClass, "text-text-secondary").split(/\s+/u)).toEqual(
+      expect.arrayContaining([sizeClass, "text-text-secondary"]),
+    );
+  }
+
   expect(mergeClassNames("text-body", "text-caption"), "两个自定义字号冲突时后面的赢").toBe("text-caption");
+  expect(mergeClassNames("text-subhead", "text-micro")).toBe("text-micro");
 });
 
 it("#641 验收 1（合并类名）：自定义圆角、行高、阴影冲突时后面的赢", () => {
@@ -33,6 +40,7 @@ it("#641 验收 1（合并类名）：自定义圆角、行高、阴影冲突时
 
   expect(mergeClassNames("leading-body", "leading-tight"), "行高分开传参后面的赢").toBe("leading-tight");
   expect(mergeClassNames("leading-body leading-tight"), "行高单串传参后面的赢").toBe("leading-tight");
+  expect(mergeClassNames("leading-body", "leading-compact")).toBe("leading-compact");
   expect(mergeClassNames("leading-body", "leading-prose")).toBe("leading-prose");
 
   expect(mergeClassNames("shadow-card", "shadow-float"), "阴影分开传参后面的赢").toBe("shadow-float");
