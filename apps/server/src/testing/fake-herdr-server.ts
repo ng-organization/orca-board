@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import {
   FramedHelloResultSchema,
   HERDR_FRAME_AUTOMATIC_INPUT,
@@ -9,6 +9,7 @@ import {
   HerdrFramedParser,
   decodeHerdrResizePayload,
   encodeHerdrFrame,
+  encodeHerdrResizePayload,
   type HerdrDecodedFrame,
 } from "../adapters/herdr-framed-protocol.ts";
 import {
@@ -39,20 +40,39 @@ export type {
 
 type EnableFramedFn = (client: FakeClientState, leftover: Buffer) => void;
 
-function shouldEnableFramed(method: string, outcome: RpcOutcome, allowFramed: boolean): boolean {
-  if (!allowFramed || method !== "hello" || !outcome.ok) return false;
+function shouldEnableFramed(client: FakeClientState, method: string, outcome: RpcOutcome, allowFramed: boolean): boolean {
+  if (client.framed || !allowFramed || method !== "hello" || !outcome.ok) return false;
   const parsed = FramedHelloResultSchema.safeParse(outcome.result);
   return parsed.success && parsed.data.framed === true;
+}
+
+function broadcastResize(
+  clients: ReadonlySet<FakeClientState>,
+  terminalId: string,
+  cols: number,
+  rows: number,
+): void {
+  const payload = encodeHerdrResizePayload(cols, rows);
+  for (const client of clients) {
+    if (client.socket.destroyed) continue;
+    for (const [channel, binding] of client.attaches.entries()) {
+      if (binding.terminalId === terminalId && binding.resizeNotifications) {
+        client.socket.write(encodeHerdrFrame(channel, HERDR_FRAME_RESIZE, payload));
+      }
+    }
+  }
 }
 
 function handleAttachFrame(
   state: FakeHerdrState,
   options: FakeHerdrServerOptions,
+  clients: ReadonlySet<FakeClientState>,
   client: FakeClientState,
   frame: HerdrDecodedFrame,
 ): void {
-  const terminalId = client.attaches.get(frame.channel);
-  if (terminalId === undefined) return;
+  const binding = client.attaches.get(frame.channel);
+  if (binding === undefined) return;
+  const { terminalId } = binding;
   if (frame.kind === HERDR_FRAME_DATA || frame.kind === HERDR_FRAME_AUTOMATIC_INPUT) {
     options.onAttachInput?.(terminalId, new Uint8Array(frame.payload));
     return;
@@ -62,6 +82,7 @@ function handleAttachFrame(
     if (dims !== null) {
       state.updateTerminalSize(terminalId, dims.cols, dims.rows);
       options.onAttachResize?.(terminalId, dims.cols, dims.rows);
+      broadcastResize(clients, terminalId, dims.cols, dims.rows);
     }
     return;
   }
@@ -81,11 +102,12 @@ function finalizeRpc(
   enableFramedMode: EnableFramedFn,
 ): void {
   writeRpcMessage(client, req.id, outcome);
-  if (shouldEnableFramed(req.method, outcome, state.allowFramed)) {
+  if (shouldEnableFramed(client, req.method, outcome, state.allowFramed)) {
     const leftover = client.lineBuffer;
     client.lineBuffer = Buffer.alloc(0);
     enableFramedMode(client, leftover);
   }
+  if (outcome.ok && outcome.after !== undefined) outcome.after();
 }
 
 function invokeOverride(
@@ -94,8 +116,7 @@ function invokeOverride(
 ): { readonly sync: true; readonly outcome: RpcOutcome } | { readonly sync: false; readonly promise: PromiseLike<unknown> } {
   try {
     const returned = override(params);
-    if (isPromiseLike(returned)) return { sync: false, promise: returned };
-    return { sync: true, outcome: rpcOk(returned) };
+    return isPromiseLike(returned) ? { sync: false, promise: returned } : { sync: true, outcome: rpcOk(returned) };
   } catch (err: unknown) {
     return { sync: true, outcome: { ok: false, error: errorFromThrown(err) } };
   }
@@ -119,12 +140,8 @@ function dispatchRpc(
     return;
   }
   Promise.resolve(invocation.promise).then(
-    (resolved) => {
-      finalizeRpc(state, client, req, rpcOk(resolved), enableFramedMode);
-    },
-    (err: unknown) => {
-      finalizeRpc(state, client, req, { ok: false, error: errorFromThrown(err) }, enableFramedMode);
-    },
+    (resolved) => { finalizeRpc(state, client, req, rpcOk(resolved), enableFramedMode); },
+    (err: unknown) => { finalizeRpc(state, client, req, { ok: false, error: errorFromThrown(err) }, enableFramedMode); },
   );
 }
 
@@ -136,6 +153,7 @@ function eventTerminalOf(event: unknown): string | null {
 function createFramedParser(
   state: FakeHerdrState,
   options: FakeHerdrServerOptions,
+  clients: ReadonlySet<FakeClientState>,
   client: FakeClientState,
   enableFramedMode: EnableFramedFn,
 ): HerdrFramedParser {
@@ -151,7 +169,7 @@ function createFramedParser(
         dispatchRpc(state, client, parsed.request, enableFramedMode);
         return;
       }
-      handleAttachFrame(state, options, client, frame);
+      handleAttachFrame(state, options, clients, client, frame);
     },
     onProtocolError: () => {
       client.socket.destroy();
@@ -185,9 +203,14 @@ function consumeLineChunk(
   }
 }
 
-function broadcastEvent(clients: ReadonlySet<FakeClientState>, event: unknown): void {
-  const terminal = eventTerminalOf(event);
-  const line = `${JSON.stringify({ jsonrpc: "2.0", method: "event", params: event })}\n`;
+function broadcastEvent(
+  state: FakeHerdrState,
+  clients: ReadonlySet<FakeClientState>,
+  event: unknown,
+): void {
+  const sequenced = state.advanceEventSeq(event);
+  const terminal = eventTerminalOf(sequenced);
+  const line = `${JSON.stringify({ jsonrpc: "2.0", method: "event", params: sequenced })}\n`;
   for (const client of clients) {
     if (!client.subscribed || client.socket.destroyed) continue;
     if (client.subTerminal !== null && client.subTerminal !== terminal) continue;
@@ -207,8 +230,8 @@ function broadcastScreenOutput(
   const payload = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data);
   for (const client of clients) {
     if (client.socket.destroyed) continue;
-    for (const [channel, boundTerminal] of client.attaches.entries()) {
-      if (boundTerminal === terminalId) {
+    for (const [channel, binding] of client.attaches.entries()) {
+      if (binding.terminalId === terminalId) {
         client.socket.write(encodeHerdrFrame(channel, HERDR_FRAME_DATA, payload));
       }
     }
@@ -217,28 +240,44 @@ function broadcastScreenOutput(
 
 function createClientState(socket: Socket): FakeClientState {
   return {
-    socket,
-    attaches: new Map(),
-    framed: false,
-    lineBuffer: Buffer.alloc(0),
-    frameParser: null,
-    subscribed: false,
-    subChannel: null,
-    subTerminal: null,
-    nextChannel: 1,
+    socket, attaches: new Map(), framed: false, lineBuffer: Buffer.alloc(0),
+    frameParser: null, subscribed: false, subChannel: null, subTerminal: null, nextChannel: 1,
   };
+}
+
+function closeNetServer(server: Server): Promise<void> {
+  return new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
+}
+
+async function listenAndWriteRelay(server: Server): Promise<{ readonly dir: string; readonly bin: string }> {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => { server.removeListener("error", reject); resolve(); });
+  });
+  const addr = server.address();
+  if (addr === null || typeof addr === "string") {
+    await closeNetServer(server);
+    throw new Error("fake herdr-core did not bind a loopback TCP port");
+  }
+  try {
+    return writeFakeHcRelay(addr.port);
+  } catch (err: unknown) {
+    await closeNetServer(server);
+    throw err;
+  }
 }
 
 export async function startFakeHerdrServer(
   options: FakeHerdrServerOptions = {},
 ): Promise<FakeHerdrServerHandle> {
-  const state = new FakeHerdrState(options);
   const clients = new Set<FakeClientState>();
+  const state = new FakeHerdrState(options, {
+    onResizeNotify: (terminalId, cols, rows) => { broadcastResize(clients, terminalId, cols, rows); },
+  });
   const enableFramedMode: EnableFramedFn = (client, leftover) => {
     client.framed = true;
-    const parser = createFramedParser(state, options, client, enableFramedMode);
-    client.frameParser = parser;
-    if (leftover.length > 0) parser.push(leftover);
+    client.frameParser = createFramedParser(state, options, clients, client, enableFramedMode);
+    if (leftover.length > 0) client.frameParser.push(leftover);
   };
   const server = createServer((socket) => {
     const client = createClientState(socket);
@@ -250,19 +289,7 @@ export async function startFakeHerdrServer(
     socket.on("error", () => { socket.destroy(); });
     socket.on("close", () => { clients.delete(client); });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.removeListener("error", reject);
-      resolve();
-    });
-  });
-  const addr = server.address();
-  if (addr === null || typeof addr === "string") {
-    server.close();
-    throw new Error("fake herdr-core did not bind a loopback TCP port");
-  }
-  const relay = writeFakeHcRelay(addr.port);
+  const relay = await listenAndWriteRelay(server);
   const disconnectAll = (): void => {
     for (const client of [...clients]) client.socket.destroy();
     clients.clear();
@@ -270,7 +297,7 @@ export async function startFakeHerdrServer(
   let closePromise: Promise<void> | null = null;
   return {
     hcBin: relay.bin,
-    emitEvent: (event) => { broadcastEvent(clients, event); },
+    emitEvent: (event) => { broadcastEvent(state, clients, event); },
     emitScreenOutput: (terminalId, data) => { broadcastScreenOutput(clients, terminalId, data); },
     disconnectAll,
     setHandler: (method, handler) => { state.setHandler(method, handler); },
@@ -278,7 +305,7 @@ export async function startFakeHerdrServer(
     close(): Promise<void> {
       closePromise ??= (async (): Promise<void> => {
         disconnectAll();
-        await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
+        await closeNetServer(server);
         rmSync(relay.dir, { recursive: true, force: true });
       })();
       return closePromise;
