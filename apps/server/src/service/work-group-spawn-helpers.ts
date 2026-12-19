@@ -3,10 +3,12 @@ import {
   SlotScopeSchema,
   type AgentId,
   type AiProgramEntry,
+  type Identity,
   type RoleEntry,
   type SpawnWorkGroupInput,
   type SpawnWorkGroupWorktreeInput,
   type WorkGroupRosterDoc,
+  type WorkflowNode,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
@@ -31,8 +33,10 @@ export interface SpawnWorkGroupDeps {
   readonly cleanupTracker: WorkGroupCleanupTracker;
   readonly activePendingSlotHolders: Set<string>;
   readonly activeSpawningAgentIds: Set<AgentId>;
+  readonly callerIdentity?: Identity;
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
+  readonly workflow: readonly WorkflowNode[];
   readonly getApiBaseUrl: () => string;
   readonly getRemoteApiBaseUrl?: () => string | null;
   readonly allowInsecureRemoteSpawnUrl?: boolean;

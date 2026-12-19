@@ -16,6 +16,7 @@ import {
   type WorkGroupDisbandWorktreeItem,
   type WorkGroupDocGroupId,
   type WorkGroupMemberRecord,
+  type WorkGroupPinnedTables,
   type WorkGroupRosterDoc,
   type WorkGroupWorktreeRecord,
 } from "@orca-board/contract";
@@ -44,6 +45,7 @@ export interface RosterOpContext {
   readonly boardService: BoardService;
   readonly store: StoragePort;
   readonly configVersion: string;
+  readonly pinnedTables?: WorkGroupPinnedTables;
   readonly nowIso: string;
 }
 
@@ -100,6 +102,7 @@ async function allocateFreshGroupRoster(ctx: RosterOpContext, input: StartWorkGr
     const roster: WorkGroupRosterDoc = {
       groupId, projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: input.leadTerminalId,
       configVersion: ctx.configVersion, createdAt: ctx.nowIso, members: [], worktrees: [],
+      ...(ctx.pinnedTables !== undefined ? { pinnedTables: ctx.pinnedTables } : {}),
     };
     const created = await casUpdateDoc({
       herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,

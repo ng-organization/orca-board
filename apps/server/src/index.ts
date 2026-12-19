@@ -122,7 +122,7 @@ function createCoreBoardAndWorkGroups(params: {
   });
   const workGroupService = createWorkGroupService({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
-    configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms,
+    configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms, workflow: params.orchestration.workflow,
     authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
     allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
   });

@@ -10,8 +10,9 @@ import {
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
-import type { WorkGroupResult } from "./work-group-access.ts";
+import { checkSpawnWorkGroupAccess, type WorkGroupResult } from "./work-group-access.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
+import { resolveSpawnWorkflowNode } from "./work-group-node-checks.ts";
 import { mergeLiveGroupMembers, registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
 import { rebindSlotHolderInDoc, type SlotDeps } from "./work-group-slots.ts";
 import {
@@ -220,14 +221,24 @@ export async function spawnWorkGroupRole(
     readDocOrNull(deps.herdrClient, workGroupRosterDocName(input.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw)),
     deps.herdrClient.listTerminals(true),
   ]);
+  const pinned = rosterDoc.value?.pinnedTables;
+  const roles = pinned?.roles ?? deps.roles;
+  if (deps.callerIdentity !== undefined) {
+    const denied = checkSpawnWorkGroupAccess(deps.callerIdentity, input.groupId, roles);
+    if (denied !== null) return denied;
+  }
   if (rosterDoc.value === null) {
     return { ok: false, code: "INVALID_INPUT", field: "groupId", message: `Work group "${input.groupId}" does not exist.` };
   }
+  const aiPrograms = pinned?.aiPrograms ?? deps.aiPrograms;
+  const workflow = pinned?.workflow ?? deps.workflow;
+  const nodeRes = resolveSpawnWorkflowNode(workflow, input);
+  if (!nodeRes.ok) return nodeRes;
   const machineCtx = buildMachineLookupFromViews({
     boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso: deps.nowIso,
   });
   const validatedRes = validateSpawnRoleAndTarget({
-    input, roles: deps.roles, aiPrograms: deps.aiPrograms, machines: listed.machines,
+    input, roles, aiPrograms, machines: listed.machines,
     boardService: deps.boardService, store: deps.store, nowIso: deps.nowIso,
   });
   if (!validatedRes.ok) return validatedRes;
@@ -241,7 +252,9 @@ export async function spawnWorkGroupRole(
   const mergedRoster = mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx);
   const preChecksRes = await runSpawnPreChecks({
     herdrClient: deps.herdrClient, validated: validatedRes.value, mergedRoster,
-    terminals: listed.terminals, roles: deps.roles, aiPrograms: deps.aiPrograms, machineCtx, logger: deps.logger,
+    terminals: listed.terminals, roles, aiPrograms, machineCtx, logger: deps.logger,
+    ...(nodeRes.node !== undefined ? { workflowNode: nodeRes.node } : {}),
+    ...(input.pretests !== undefined ? { pretests: input.pretests } : {}),
   });
   if (!preChecksRes.ok) return preChecksRes;
 

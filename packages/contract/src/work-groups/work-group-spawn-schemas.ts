@@ -72,6 +72,15 @@ export type SpawnWorkGroupWorktreeInput = z.infer<
   typeof SpawnWorkGroupWorktreeInputSchema
 >;
 
+export const SpawnWorkGroupPretestsInputSchema = z.strictObject({
+  repoPath: z.string().min(1).max(1024),
+  pretestsCommit: z.string().min(1).max(200),
+  headCommit: z.string().min(1).max(200),
+});
+export type SpawnWorkGroupPretestsInput = z.infer<
+  typeof SpawnWorkGroupPretestsInputSchema
+>;
+
 export const SpawnWorkGroupInputSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   role: RoleIdSchema,
@@ -81,6 +90,8 @@ export const SpawnWorkGroupInputSchema = z.strictObject({
   prompt: z.string().min(1).max(32_000).optional(),
   worktree: SpawnWorkGroupWorktreeInputSchema.optional(),
   slotScopes: z.array(SlotScopeSchema).max(32).optional(),
+  workflowNode: z.string().trim().min(1).max(64).optional(),
+  pretests: SpawnWorkGroupPretestsInputSchema.optional(),
 });
 export type SpawnWorkGroupInput = z.infer<typeof SpawnWorkGroupInputSchema>;
 

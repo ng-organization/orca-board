@@ -24,6 +24,7 @@ import {
   type WaitWorkGroupInput,
   type WaitWorkGroupOutput,
   type WorkGroupDocGroupId,
+  type WorkflowNode,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrFactEvent, HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
@@ -36,7 +37,6 @@ import {
   checkDisbandWorkGroupAccess,
   checkForceReleaseAccess,
   checkGroupAccess,
-  checkSpawnWorkGroupAccess,
   checkStartWorkGroupAccess,
   extractCallerDocGroupId,
   forbiddenError,
@@ -70,6 +70,7 @@ export interface WorkGroupServiceOptions {
   readonly configVersion: string;
   readonly roles?: readonly RoleEntry[];
   readonly aiPrograms?: readonly AiProgramEntry[];
+  readonly workflow?: readonly WorkflowNode[];
   readonly authService?: AuthService;
   readonly getApiBaseUrl?: () => string;
   readonly getRemoteApiBaseUrl?: () => string | null;
@@ -99,6 +100,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private readonly opts: WorkGroupServiceOptions;
   private readonly roles: readonly RoleEntry[];
   private readonly aiPrograms: readonly AiProgramEntry[];
+  private readonly workflow: readonly WorkflowNode[];
   private readonly cleanupTracker: WorkGroupCleanupTracker;
   private readonly now: () => Date;
   private readonly waitListeners = new Map<WorkGroupDocGroupId, Set<() => void>>();
@@ -109,6 +111,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     this.opts = options;
     this.roles = options.roles ?? [];
     this.aiPrograms = options.aiPrograms ?? [];
+    this.workflow = options.workflow ?? [];
     this.now = options.now ?? (() => new Date());
     this.cleanupTracker = new WorkGroupCleanupTracker({
       herdrClient: options.herdrClient,
@@ -125,6 +128,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
       boardService: this.opts.boardService,
       store: this.opts.store,
       configVersion: this.opts.configVersion,
+      pinnedTables: { roles: [...this.roles], aiPrograms: [...this.aiPrograms], workflow: [...this.workflow] },
       nowIso: this.now().toISOString(),
     };
   }
@@ -207,7 +211,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   }
 
   spawnWorkGroup(identity: Identity, input: SpawnWorkGroupInput): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
-    const denied = checkSpawnWorkGroupAccess(identity, input.groupId, this.roles);
+    const denied = checkGroupAccess(identity, input.groupId, "workGroups.spawn");
     if (denied !== null) return Promise.resolve(denied);
     return this.wrapCall(() =>
       spawnWorkGroupRole(
@@ -217,8 +221,10 @@ class WorkGroupServiceImpl implements WorkGroupService {
           cleanupTracker: this.cleanupTracker,
           activePendingSlotHolders: this.activePendingSlotHolders,
           activeSpawningAgentIds: this.activeSpawningAgentIds,
+          callerIdentity: identity,
           roles: this.roles,
           aiPrograms: this.aiPrograms,
+          workflow: this.workflow,
           getApiBaseUrl: this.opts.getApiBaseUrl ?? (() => ""),
           ...(this.opts.getRemoteApiBaseUrl !== undefined ? { getRemoteApiBaseUrl: this.opts.getRemoteApiBaseUrl } : {}),
           ...(this.opts.allowInsecureRemoteSpawnUrl !== undefined
