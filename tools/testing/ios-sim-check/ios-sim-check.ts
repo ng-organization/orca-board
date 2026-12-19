@@ -1,16 +1,11 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseJson } from "@orca-board/contract";
-import { startSafariSession } from "./appium-safari-session.ts";
-import {
-  MANUAL_CHECK_ITEMS,
-  SampleSchema,
-  evaluateSample,
-  type IosSimReport,
-} from "./ios-sim-checks.ts";
+import { planRealVerifyRun } from "../real-verify/real-verify-plan.ts";
+import { startSafariSession, waitForChildExit, waitForChildReady } from "./appium-safari-session.ts";
+import { MANUAL_CHECK_ITEMS, SampleSchema, evaluateSample, type IosSimReport } from "./ios-sim-checks.ts";
 import { startIosDemoServer } from "./ios-sim-demo-server.ts";
 import {
   acquireSingletonLock,
@@ -23,7 +18,6 @@ import { runAllIosPaths } from "./ios-sim-paths.ts";
 
 const REAL_VERIFY_INSTANCE = "ios-sim-check";
 const REAL_VERIFY_ENTRY = join("tools", "testing", "real-verify", "real-verify.ts");
-const BOARD_DIST_SUBDIR = "board-dist";
 
 interface ParsedCliArgs {
   readonly json: boolean;
@@ -32,23 +26,6 @@ interface ParsedCliArgs {
   readonly evaluateSamplePath?: string | undefined;
   readonly url?: string | undefined;
 }
-
-type ArgParseResult =
-  | { readonly ok: true; readonly args: ParsedCliArgs }
-  | { readonly ok: false; readonly reason: string };
-
-function consumeFlagValue(
-  tokens: readonly string[],
-  idx: number,
-  flag: string,
-): { readonly value: string; readonly nextIdx: number } | { readonly error: string } {
-  const value = tokens[idx + 1];
-  if (value === undefined) {
-    return { error: `Refused: ${flag} 需要参数值。` };
-  }
-  return { value, nextIdx: idx + 1 };
-}
-
 interface MutableCliArgs {
   json: boolean;
   outDir?: string | undefined;
@@ -64,23 +41,18 @@ const VALUE_FLAG_HANDLERS: ReadonlyMap<string, (target: MutableCliArgs, value: s
   ["--url", (t, v) => { t.url = v; }],
 ]);
 
-function parseCliArgs(rawArgv: readonly string[]): ArgParseResult {
+function parseCliArgs(rawArgv: readonly string[]): { readonly ok: true; readonly args: ParsedCliArgs } | { readonly ok: false; readonly reason: string } {
   const tokens = rawArgv[0] === "--" ? rawArgv.slice(1) : rawArgv;
   const parsed: MutableCliArgs = { json: false };
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i] ?? "";
-    if (token === "--json") {
-      parsed.json = true;
-      continue;
-    }
+    if (token === "--json") { parsed.json = true; continue; }
     const handler = VALUE_FLAG_HANDLERS.get(token);
-    if (handler === undefined) {
-      return { ok: false, reason: `Refused: 不支持的参数 "${token}"。` };
-    }
-    const val = consumeFlagValue(tokens, i, token);
-    if ("error" in val) return { ok: false, reason: val.error };
-    handler(parsed, val.value);
-    i = val.nextIdx;
+    if (handler === undefined) return { ok: false, reason: `Refused: 不支持的参数 "${token}"。` };
+    const value = tokens[i + 1];
+    if (value === undefined) return { ok: false, reason: `Refused: ${token} 需要参数值。` };
+    handler(parsed, value);
+    i += 1;
   }
   return { ok: true, args: parsed };
 }
@@ -95,9 +67,7 @@ function writeReport(outDir: string, report: IosSimReport): string {
 function emitReport(report: IosSimReport, reportPath: string, asJson: boolean): void {
   if (report.status === "skipped") {
     process.stderr.write(`SKIPPED: ${report.reason ?? "环境不满足条件"}\n`);
-    if (asJson) {
-      process.stdout.write(`${JSON.stringify(report)}\n`);
-    }
+    if (asJson) process.stdout.write(`${JSON.stringify(report)}\n`);
     return;
   }
   if (asJson) {
@@ -106,77 +76,72 @@ function emitReport(report: IosSimReport, reportPath: string, asJson: boolean): 
   }
   process.stdout.write(`iOS 模拟器检查状态：${report.status}\n报告路径：${reportPath}\n`);
   for (const check of report.checks) {
-    process.stdout.write(`- [${check.status}] ${check.name}：${check.detail}\n`);
+    process.stdout.write(`- [check:${check.status}] ${check.name}：${check.detail}\n`);
+  }
+  for (const item of report.paths) {
+    const shot = item.screenshot !== null ? `（截图：${item.screenshot}）` : "";
+    process.stdout.write(`- [path:${item.status}] ${item.title}：${item.detail}${shot}\n`);
+  }
+  process.stdout.write("人工/真机核对项：\n");
+  for (const m of report.manualCheckItems) {
+    process.stdout.write(`- ${m.title}（${m.issues.join("、")}）：${m.note}\n`);
   }
 }
 
 function runSampleEvaluation(samplePath: string, outDir: string, asJson: boolean): number {
-  const raw = readFileSync(resolve(samplePath), "utf8");
-  const sample = parseJson(raw, SampleSchema);
+  const sample = parseJson(readFileSync(resolve(samplePath), "utf8"), SampleSchema);
   const report = evaluateSample(sample, outDir);
-  const reportPath = writeReport(outDir, report);
-  emitReport(report, reportPath, asJson);
+  emitReport(report, writeReport(outDir, report), asJson);
   return report.status === "pass" ? 0 : 1;
 }
 
-function resolveIsolatedBoardDistDir(env: Readonly<Record<string, string | undefined>>): string {
-  const xdg = env["XDG_CACHE_HOME"];
-  const cacheBase =
-    xdg !== undefined && xdg.trim().length > 0 ? resolve(xdg.trim()) : join(env["HOME"] ?? homedir(), ".cache");
-  return join(cacheBase, "orca-board-verify", REAL_VERIFY_INSTANCE, BOARD_DIST_SUBDIR);
+function cleanIsolatedInstance(repoRoot: string, env: Readonly<Record<string, string | undefined>>): void {
+  const res = spawnSync(
+    process.execPath,
+    [join(repoRoot, REAL_VERIFY_ENTRY), "--instance", REAL_VERIFY_INSTANCE, "--clean"],
+    { cwd: repoRoot, env: { ...env }, encoding: "utf8", timeout: 45_000 },
+  );
+  if (res.status !== 0) {
+    process.stderr.write(`[verify:ios] warning: real-verify --clean failed (exit=${String(res.status)}): ${res.stderr.trim()}\n`);
+  }
 }
 
 async function startIsolatedRealVerifyBuild(
   repoRoot: string,
   env: Readonly<Record<string, string | undefined>>,
-): Promise<{ readonly boardDistDir: string; readonly stop: () => void }> {
-  const boardDistDir = resolveIsolatedBoardDistDir(env);
+): Promise<{ readonly boardDistDir: string; readonly stop: () => Promise<void> }> {
+  const planned = planRealVerifyRun(["--instance", REAL_VERIFY_INSTANCE, "serve"], env);
+  if (!planned.ok) {
+    throw new Error(`规划隔离看板失败：${planned.reason}`);
+  }
+  const { boardDistDir } = planned.plan;
   const indexHtml = join(boardDistDir, "index.html");
-  const child: ChildProcess = spawn(
+  const child = spawn(
     process.execPath,
     [join(repoRoot, REAL_VERIFY_ENTRY), "--instance", REAL_VERIFY_INSTANCE, "serve"],
     { cwd: repoRoot, env: { ...env }, stdio: ["ignore", "pipe", "pipe"] },
   );
-  await new Promise<void>((resolvePromise, rejectPromise) => {
-    let stderrTail = "";
-    const onExit = (code: number | null): void => {
-      rejectPromise(new Error(`启动隔离看板失败（exit=${String(code)}）：${stderrTail}`));
-    };
-    child.once("exit", onExit);
-    child.once("error", rejectPromise);
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderrTail = `${stderrTail}${chunk.toString("utf8")}`.slice(-2_000);
-    });
-    child.stdout?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      if (text.includes("127.0.0.1") || existsSync(indexHtml)) {
-        child.off("exit", onExit);
-        resolvePromise();
-      }
-    });
-  });
-  return {
-    boardDistDir,
-    stop: () => {
-      child.kill("SIGTERM");
-      spawnSync(
-        process.execPath,
-        [join(repoRoot, REAL_VERIFY_ENTRY), "--instance", REAL_VERIFY_INSTANCE, "--clean"],
-        { cwd: repoRoot, env: { ...env }, stdio: "ignore", timeout: 30_000 },
-      );
-    },
+  let stopped = false;
+  const stop = async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    child.kill("SIGTERM");
+    await waitForChildExit(child, 8_000);
+    cleanIsolatedInstance(repoRoot, env);
   };
+  try {
+    await waitForChildReady(child, "隔离看板", 120_000, (buf) => buf.includes("127.0.0.1") || existsSync(indexHtml));
+    return { boardDistDir, stop };
+  } catch (err: unknown) {
+    await stop();
+    throw err;
+  }
 }
 
 function writeSkippedReport(outDir: string, reason: string, asJson: boolean): number {
   const report: IosSimReport = {
-    status: "skipped",
-    reason,
-    timestamp: new Date().toISOString(),
-    outDir,
-    checks: [],
-    paths: [],
-    manualCheckItems: MANUAL_CHECK_ITEMS,
+    status: "skipped", reason, timestamp: new Date().toISOString(), outDir,
+    checks: [], paths: [], manualCheckItems: MANUAL_CHECK_ITEMS,
   };
   emitReport(report, writeReport(outDir, report), asJson);
   return 0;
@@ -188,10 +153,17 @@ async function executeWithLockedSimulator(
   repoRoot: string,
   envCheck: Extract<ReturnType<typeof detectIosSimEnvironment>, { readonly ok: true }>,
   env: Readonly<Record<string, string | undefined>>,
+  registerCleanup: (fn: () => Promise<void>) => void,
 ): Promise<number> {
-  let isolated: { readonly boardDistDir: string; readonly stop: () => void } | null = null;
+  let isolated: { readonly boardDistDir: string; readonly stop: () => Promise<void> } | null = null;
   let demoServer: Awaited<ReturnType<typeof startIosDemoServer>> | null = null;
   let session: Awaited<ReturnType<typeof startSafariSession>> | null = null;
+  const teardown = async (): Promise<void> => {
+    await session?.close();
+    await demoServer?.close();
+    await isolated?.stop();
+  };
+  registerCleanup(teardown);
   try {
     let targetUrl = args.url;
     if (targetUrl === undefined) {
@@ -207,17 +179,12 @@ async function executeWithLockedSimulator(
       status: hasFailure ? "fail" : "pass",
       reason: hasFailure ? "部分 iOS 模拟器检查未通过，详见 checks 与 paths。" : null,
       timestamp: new Date().toISOString(),
-      outDir,
-      checks: results.checks,
-      paths: results.paths,
-      manualCheckItems: MANUAL_CHECK_ITEMS,
+      outDir, checks: results.checks, paths: results.paths, manualCheckItems: MANUAL_CHECK_ITEMS,
     };
     emitReport(report, writeReport(outDir, report), args.json);
     return hasFailure ? 1 : 0;
   } finally {
-    await session?.close();
-    await demoServer?.close();
-    isolated?.stop();
+    await teardown();
   }
 }
 
@@ -229,23 +196,32 @@ async function runLiveIosCheck(
 ): Promise<number> {
   if (args.url !== undefined) {
     const urlCheck = validateLoopbackUrl(args.url);
-    if (!urlCheck.ok) {
-      process.stderr.write(`${urlCheck.reason}\n`);
-      return 1;
-    }
+    if (!urlCheck.ok) { process.stderr.write(`${urlCheck.reason}\n`); return 1; }
   }
   const envCheck = detectIosSimEnvironment(env, args.udid);
-  if (!envCheck.ok) {
-    return writeSkippedReport(outDir, envCheck.reason, args.json);
-  }
+  if (!envCheck.ok) return writeSkippedReport(outDir, envCheck.reason, args.json);
   const lockResult = acquireSingletonLock(env);
-  if (!lockResult.ok) {
-    process.stderr.write(`${lockResult.reason}\n`);
-    return 1;
-  }
+  if (!lockResult.ok) { process.stderr.write(`${lockResult.reason}\n`); return 1; }
+
+  let teardownFn: () => Promise<void> = () => Promise.resolve();
+  let handlingSignal = false;
+  const onSignal = (sig: NodeJS.Signals): void => {
+    if (handlingSignal) return;
+    handlingSignal = true;
+    teardownFn().catch((err: unknown) => {
+      process.stderr.write(`[verify:ios] signal cleanup error: ${err instanceof Error ? err.message : String(err)}\n`);
+    }).finally(() => {
+      lockResult.lock.release();
+      process.exit(sig === "SIGINT" ? 130 : 143);
+    });
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
   try {
-    return await executeWithLockedSimulator(args, outDir, repoRoot, envCheck, env);
+    return await executeWithLockedSimulator(args, outDir, repoRoot, envCheck, env, (fn) => { teardownFn = fn; });
   } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
     lockResult.lock.release();
   }
 }
@@ -255,28 +231,19 @@ export async function runIosSimCheckCli(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<number> {
   const parsed = parseCliArgs(rawArgv);
-  if (!parsed.ok) {
-    process.stderr.write(`${parsed.reason}\n`);
-    return 1;
-  }
-  const repoRoot = resolveRepoRoot();
-  const outDirCheck = validateOutDir(parsed.args.outDir, repoRoot, process.cwd(), env);
-  if (!outDirCheck.ok) {
-    process.stderr.write(`${outDirCheck.reason}\n`);
-    return 1;
-  }
+  if (!parsed.ok) { process.stderr.write(`${parsed.reason}\n`); return 1; }
+  const outDirCheck = validateOutDir(parsed.args.outDir, resolveRepoRoot(), process.cwd(), env);
+  if (!outDirCheck.ok) { process.stderr.write(`${outDirCheck.reason}\n`); return 1; }
   if (parsed.args.evaluateSamplePath !== undefined) {
-    return runSampleEvaluation(parsed.args.evaluateSamplePath, outDirCheck.outDir, parsed.args.json);
+    return runSampleEvaluation(parsed.args.evaluateSamplePath, outDirCheck.value, parsed.args.json);
   }
-  return runLiveIosCheck(parsed.args, outDirCheck.outDir, repoRoot, env);
+  return runLiveIosCheck(parsed.args, outDirCheck.value, resolveRepoRoot(), env);
 }
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   runIosSimCheckCli()
-    .then((code) => {
-      process.exitCode = code;
-    })
+    .then((code) => { process.exitCode = code; })
     .catch((err: unknown) => {
       process.stderr.write(`[verify:ios] failed: ${err instanceof Error ? err.message : String(err)}\n`);
       process.exitCode = 1;

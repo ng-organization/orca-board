@@ -71,6 +71,15 @@ export interface IosSimReport {
   readonly manualCheckItems: readonly ManualCheckItem[];
 }
 
+export interface LiveZoomInput {
+  readonly fontSizePx: number;
+  readonly visualViewportScale: number;
+  readonly keyboardVisible: boolean;
+  readonly composerRect: Rect;
+  readonly viewportOffsetTop: number;
+  readonly viewportHeight: number;
+}
+
 const MIN_COMPOSER_FONT_SIZE_PX = 16;
 const MAX_VIEWPORT_SCALE = 1.01;
 const KEYBOARD_OVERLAP_TOLERANCE_PX = 1;
@@ -108,6 +117,7 @@ export function rectsIntersect(a: Rect, b: Rect): boolean {
   return overlapWidth > 0 && overlapHeight > 0;
 }
 
+/** Sample-mode zoom verdict (compares composerRect against keyboardRect directly). */
 export function evaluateZoomCheck(sample: ZoomCheckSample): CheckVerdict {
   const reasons: string[] = [];
   if (sample.fontSizePx < MIN_COMPOSER_FONT_SIZE_PX) {
@@ -122,9 +132,7 @@ export function evaluateZoomCheck(sample: ZoomCheckSample): CheckVerdict {
   const composerBottom = sample.composerRect.y + sample.composerRect.height;
   const keyboardLimit = sample.keyboardRect.y + KEYBOARD_OVERLAP_TOLERANCE_PX;
   if (composerBottom > keyboardLimit) {
-    reasons.push(
-      `输入框底边 ${String(composerBottom)} 超过软键盘顶部容差 ${String(keyboardLimit)}`,
-    );
+    reasons.push(`输入框底边 ${String(composerBottom)} 超过软键盘顶部容差 ${String(keyboardLimit)}`);
   }
   return {
     id: "composer-zoom-check",
@@ -137,8 +145,48 @@ export function evaluateZoomCheck(sample: ZoomCheckSample): CheckVerdict {
   };
 }
 
+/**
+ * Live-mode zoom verdict: compares composerRect strictly in web CSS pixels
+ * against `visualViewport.offsetTop + visualViewport.height` (never mixing
+ * DOM coordinates with NATIVE_APP screen points).
+ */
+export function evaluateLiveZoomCheck(input: LiveZoomInput): CheckVerdict {
+  const reasons: string[] = [];
+  if (input.fontSizePx < MIN_COMPOSER_FONT_SIZE_PX) {
+    reasons.push(`输入框计算字号 ${String(input.fontSizePx)}px < ${String(MIN_COMPOSER_FONT_SIZE_PX)}px`);
+  }
+  if (input.visualViewportScale > MAX_VIEWPORT_SCALE) {
+    reasons.push(`visualViewport.scale ${String(input.visualViewportScale)} > ${String(MAX_VIEWPORT_SCALE)}`);
+  }
+  if (!input.keyboardVisible) {
+    reasons.push("未检测到软键盘（XCUIElementTypeKeyboard）");
+  }
+  const composerTop = input.composerRect.y;
+  const composerBottom = input.composerRect.y + input.composerRect.height;
+  const viewportTop = input.viewportOffsetTop - KEYBOARD_OVERLAP_TOLERANCE_PX;
+  const viewportBottom = input.viewportOffsetTop + input.viewportHeight + KEYBOARD_OVERLAP_TOLERANCE_PX;
+  if (composerTop < viewportTop) {
+    reasons.push(`输入框顶边 ${String(composerTop)} 超出可视视口顶 ${String(viewportTop)}`);
+  }
+  if (composerBottom > viewportBottom) {
+    reasons.push(`输入框底边 ${String(composerBottom)} 超过可视视口底 ${String(viewportBottom)}（被键盘或底栏遮挡）`);
+  }
+  return {
+    id: "composer-zoom-check",
+    name: "zoomCheck（点输入框弹软键盘不整页放大）",
+    status: reasons.length === 0 ? "pass" : "fail",
+    detail:
+      reasons.length === 0
+        ? `字号 ${String(input.fontSizePx)}px，scale=${String(input.visualViewportScale)}，输入框 [${String(composerTop)}, ${String(composerBottom)}] 在可视视口 [${String(input.viewportOffsetTop)}, ${String(input.viewportOffsetTop + input.viewportHeight)}] 内`
+        : reasons.join("；"),
+  };
+}
+
 export function evaluateQuoteMenuCheck(sample: QuoteMenuCheckSample): CheckVerdict {
   const reasons: string[] = [];
+  if (sample.menuItems.length === 0) {
+    reasons.push("未捕获到系统编辑菜单（XCUIElementTypeMenuItem 为 0 项）");
+  }
   const colliding = sample.menuItems
     .filter((item) => rectsIntersect(item.rect, sample.quoteButtonRect))
     .map((item) => item.label);
@@ -171,20 +219,8 @@ export function evaluateSample(sample: IosCheckSample, outDir: string): IosSimRe
     outDir,
     checks,
     paths: [
-      {
-        id: "composer-zoom",
-        title: "点输入框弹软键盘不整页放大",
-        status: zoomCheck.status,
-        detail: zoomCheck.detail,
-        screenshot: null,
-      },
-      {
-        id: "quote-menu",
-        title: "长按选字时系统拷贝菜单出现后引用操作仍点得到",
-        status: quoteMenuCheck.status,
-        detail: quoteMenuCheck.detail,
-        screenshot: null,
-      },
+      { id: "composer-zoom", title: "点输入框弹软键盘不整页放大", status: zoomCheck.status, detail: zoomCheck.detail, screenshot: null },
+      { id: "quote-menu", title: "长按选字时系统拷贝菜单出现后引用操作仍点得到", status: quoteMenuCheck.status, detail: quoteMenuCheck.detail, screenshot: null },
     ],
     manualCheckItems: MANUAL_CHECK_ITEMS,
   };
