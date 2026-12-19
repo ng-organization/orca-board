@@ -148,9 +148,17 @@ function readEslintRuns(copy: RepoCopy, logPath: string): EslintRun[] {
   return raw.split("\n").filter((line) => line.length > 0).map((line) => parseEslintRun(copy.root, line));
 }
 
+const GLOB_META_RE = /[*?[{]|[@+!]\(/u;
+const NON_CANONICAL_PATH_RE = /\\|\/\/|(?:^|\/)\.\.?(?:\/|$)|\/$/u;
+
 function patternCovers(pattern: string, file: string): boolean {
   if (pattern === "" || pattern === ".") return true;
-  return file === pattern || file.startsWith(`${pattern}/`) || matchesGlob(file, pattern) || matchesGlob(file, `${pattern}/**`);
+  if (file === pattern || file.startsWith(`${pattern}/`)) return true;
+  // 纯字面量且路径规范时，matchesGlob 语义等价于上面的等值/前缀判断，跳过以避免重复编译 glob
+  if (!GLOB_META_RE.test(pattern) && !NON_CANONICAL_PATH_RE.test(pattern) && !NON_CANONICAL_PATH_RE.test(file)) {
+    return false;
+  }
+  return matchesGlob(file, pattern) || matchesGlob(file, `${pattern}/**`);
 }
 
 /** 文件是否落在某个 eslint 批次的目标里（且没被该批 --ignore-pattern 排除） */
