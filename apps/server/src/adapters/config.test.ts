@@ -184,3 +184,32 @@ it("rejects invalid [board].default_locale in config.toml and invalid ORCA_DEFAU
   expect(envErr?.issues[0]?.path).toBe("board.default_locale");
   expect(envErr?.issues[0]?.hint).toContain("ORCA_DEFAULT_LOCALE");
 });
+
+it("validates [[models]] roles against effective orchestration role table", () => {
+  const unknownToml = ["[[models]]", 'role = "not-a-role"', 'provider = "agy"', 'model = "m"'].join("\n");
+  let caught: unknown;
+  try {
+    loadServerConfig({
+      env: { ORCA_HOME: "/tmp/orca-server-unknown-role" },
+      readFileText: (filePath) => (filePath.endsWith("/config.toml") ? unknownToml : null),
+    });
+  } catch (err: unknown) {
+    caught = err;
+  }
+  expect(caught).toBeInstanceOf(ConfigValidationError);
+  const validationErr = caught instanceof ConfigValidationError ? caught : null;
+  expect(validationErr?.issues[0]?.line).toBe(2);
+  expect(validationErr?.issues[0]?.path).toBe("models.0.role");
+
+  const customToml = ["[[models]]", 'role = "security_reviewer"', 'provider = "agy"', 'model = "gemini-4-neon-high"'].join("\n");
+  const orchToml = ["[roles.security_reviewer]", "layer = 2", 'tool_policy = "read_only"'].join("\n");
+  const loaded = loadServerConfig({
+    env: { ORCA_HOME: "/tmp/orca-server-custom-role" },
+    readFileText: (filePath) => {
+      if (filePath.endsWith("/config.toml")) return customToml;
+      if (filePath.endsWith("/orchestration.toml")) return orchToml;
+      return null;
+    },
+  });
+  expect(loaded.models[0]?.role).toBe("security_reviewer");
+});

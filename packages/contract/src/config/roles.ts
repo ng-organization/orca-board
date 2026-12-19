@@ -32,6 +32,7 @@ const AMBIGUOUS_MODEL_ALIASES: ReadonlySet<string> = new Set([
   "any",
   "none",
   "best",
+  "fable",
   "opus",
   "opusplan",
   "sonnet",

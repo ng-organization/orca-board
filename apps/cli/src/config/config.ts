@@ -1,6 +1,8 @@
+import { dirname, join } from "node:path";
 import { API_PREFIX } from "@orca-board/contract";
 import {
   DEFAULT_TAILSCALE_BIN, DEFAULTS_TOML_PATH, ORCA_PORT_ENV, ORCA_TAILSCALE_BIN_ENV,
+  ORCHESTRATION_OVERRIDE_FILE_NAME, resolveEffectiveOrchestrationRoleIds,
   resolveRuntimePort, type PortPurpose,
 } from "@orca-board/host-runtime";
 import { defaultReadFileOutcome, type ReadFileOutcome } from "../shared/fs-defaults.ts";
@@ -97,6 +99,39 @@ async function loadOverrideTomlLayer(
   return { ok: true, text: overrideRead.text, data: parsed.data, filePort: validated.data.server?.port ?? null };
 }
 
+async function validateConfiguredModelRoles(
+  models: readonly { readonly role: string }[] | undefined,
+  configFilePath: string,
+  sourceLabel: string,
+  sourceText: string,
+  readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>,
+  translator?: CliTranslator,
+): Promise<CliFailure | null> {
+  if (models === undefined || models.length === 0) return null;
+  const orchPath = join(dirname(configFilePath), ORCHESTRATION_OVERRIDE_FILE_NAME);
+  const orchRead = await readFileOutcome(orchPath);
+  if (!orchRead.ok && orchRead.kind === "fs_error") {
+    return unreadableConfigFailure(orchRead.code, "fix_input", translator);
+  }
+  const roleIds = resolveEffectiveOrchestrationRoleIds(
+    orchRead.ok ? { localOverrideToml: orchRead.text, localOverridePath: orchPath } : undefined,
+  );
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i];
+    if (model !== undefined && !roleIds.has(model.role)) {
+      return buildConfigFailure({
+        source: sourceLabel,
+        line: findTomlFieldLine(sourceText, ["models", i, "role"]),
+        field: `models.${String(i)}.role`,
+        reason: `Unknown role "${model.role}" (not defined in orchestration role table)`,
+        hint: `Use a role id from orchestration-tables.toml or define [roles.${model.role}] in ${ORCHESTRATION_OVERRIDE_FILE_NAME}.`,
+        ...(translator !== undefined ? { translator } : {}),
+      });
+    }
+  }
+  return null;
+}
+
 async function loadLayeredTomlConfig(
   options: ResolveCliConfigOptions,
   paths: CliPaths,
@@ -114,14 +149,12 @@ async function loadLayeredTomlConfig(
   const override = await loadOverrideTomlLayer(options, paths, readFileOutcome);
   if (!override.ok) return override;
   const merged = override.data !== null ? mergeConfigRecords(defaultsParsed.data, override.data) : defaultsParsed.data;
-  const validatedMerged = validateTomlSchema(
-    override.text !== null ? CONFIG_FILE_NAME : "defaults.toml",
-    override.text ?? defaultsRead.text,
-    merged,
-    CliMergedTomlSchema,
-    options.translator,
-  );
+  const sourceLabel = override.text !== null ? CONFIG_FILE_NAME : "defaults.toml";
+  const sourceText = override.text ?? defaultsRead.text;
+  const validatedMerged = validateTomlSchema(sourceLabel, sourceText, merged, CliMergedTomlSchema, options.translator);
   if (!validatedMerged.ok) return validatedMerged;
+  const roleFailure = await validateConfiguredModelRoles(validatedMerged.data.models, paths.configFilePath, sourceLabel, sourceText, readFileOutcome, options.translator);
+  if (roleFailure !== null) return { ok: false, failure: roleFailure };
   return {
     ok: true,
     filePort: override.filePort,

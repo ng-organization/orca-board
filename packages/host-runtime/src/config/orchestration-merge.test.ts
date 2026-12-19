@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   OrchestrationConfigError,
   loadOrchestrationConfig,
+  resolveEffectiveOrchestrationRoleIds,
 } from "./orchestration-config.ts";
 
 const tempDirs: string[] = [];
@@ -183,5 +184,18 @@ describe("orchestration merge overrides, hints, and path errors", () => {
     tempDirs.push(dir);
     const dirErr = await expectConfigError({ localOverridePath: dir });
     expect(dirErr.issues[0]?.message).toMatch(/directory/iu);
+  });
+
+  it("resolves effective role ids synchronously without loading contract schemas", () => {
+    const defaults = resolveEffectiveOrchestrationRoleIds();
+    expect(defaults.has("liaison")).toBe(true);
+    expect(defaults.has("worker")).toBe(true);
+    expect(defaults.has("not-a-role")).toBe(false);
+
+    const custom = resolveEffectiveOrchestrationRoleIds({
+      localOverrideToml: "[roles.security_reviewer]\nlayer = 2\n[roles.reviewer]\nremove = true\n",
+    });
+    expect(custom.has("security_reviewer")).toBe(true);
+    expect(custom.has("reviewer")).toBe(false);
   });
 });
