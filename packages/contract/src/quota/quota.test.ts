@@ -15,6 +15,7 @@ import {
   selectAccountQuotaWindowsForModel,
   type ListQuotaOutput,
   type QuotaAccount,
+  type QuotaProviderGroup,
   type QuotaWindow,
 } from "../index.ts";
 
@@ -224,4 +225,55 @@ it("scrubs emails inside extraPools and never includes raw email addresses in sc
   expect(res.scrubbedPaths).toEqual(["providers[0].accounts[0].extraPools[0].label"]);
   expect(JSON.stringify(res)).not.toContain("sample@example.test");
   expect(ListQuotaOutputSchema.safeParse(res.output).success).toBe(true);
+});
+
+// 验收打回（#769 标准 4「任意字符串字段」）：provider / status 这类枚举型字符串字段在运行时同样要兜底；
+// 预写验收测试已要求白名单字段 planLabel 里混入的邮箱被清除并报告，这里补上同类的 provider 与各层 status。
+const LEAKED_EMAIL = "leak.sample@example.test";
+
+function outputWithLeak(
+  mutate: (target: { readonly group: QuotaProviderGroup; readonly account: QuotaAccount }) => void,
+): ListQuotaOutput {
+  const account = makeAccount({ accountId: "1", slotNumber: 1 });
+  const group: QuotaProviderGroup = {
+    provider: "agy",
+    status: "ok",
+    unavailableReason: null,
+    dataUpdatedAt: TS,
+    accounts: [account],
+  };
+  mutate({ group, account });
+  return { providers: [group], fetchedAt: TS, cacheTtlSeconds: 180, nextManualRefreshAt: null };
+}
+
+it.each([
+  {
+    field: "providers[0].provider",
+    input: outputWithLeak(({ group }) => {
+      Reflect.set(group, "provider", LEAKED_EMAIL);
+    }),
+  },
+  {
+    field: "providers[0].status",
+    input: outputWithLeak(({ group }) => {
+      Reflect.set(group, "status", LEAKED_EMAIL);
+    }),
+  },
+  {
+    field: "providers[0].accounts[0].status",
+    input: outputWithLeak(({ account }) => {
+      Reflect.set(account, "status", LEAKED_EMAIL);
+    }),
+  },
+  {
+    field: "providers[0].accounts[0].fiveHour.status",
+    input: outputWithLeak(({ account }) => {
+      Reflect.set(account.fiveHour, "status", LEAKED_EMAIL);
+    }),
+  },
+])("#769 标准 4：scrubEmailFromQuotaOutput 清除 $field 里的邮箱形态并报告命中", ({ input }) => {
+  const res = scrubEmailFromQuotaOutput(input);
+  expect(JSON.stringify(res)).not.toContain("example.test");
+  expect(res.scrubbed).toBe(true);
+  expect(res.hitCount).toBeGreaterThan(0);
 });
