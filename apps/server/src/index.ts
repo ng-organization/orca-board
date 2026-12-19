@@ -113,10 +113,9 @@ function resolveProjectResolver(
   resolver?: StartServerProjectResolverOption,
 ): ProjectResolverPort {
   if (resolver === undefined) {
-    const remoteAliasesOpt = config.projects !== undefined ? { remoteAliases: config.projects.remoteAliases } : {};
     return createProjectResolver({
-      herdrClient, cacheTtlMs: config.herdr.project_cache_ttl_ms,
-      remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...remoteAliasesOpt, logger,
+      herdrClient, cacheTtlMs: config.herdr.project_cache_ttl_ms, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, logger,
+      ...(config.projects !== undefined ? { remoteAliases: config.projects.remoteAliases } : {}),
     });
   }
   return {
@@ -155,8 +154,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const boardService = createBoardService({
     herdrClient, projectResolver, store, eventBus, logger, activityThrottleMs: config.server.activity_throttle_ms,
     crashedAgentRetentionHours: config.server.crashed_agent_retention_hours, machinePollIntervalMs: config.herdr.machine_poll_interval_ms,
-    extraKnownCommands: config.agents.known_commands, ...homeOpt, ...nowOpt,
-    ...(config.projects !== undefined ? { remoteAliases: config.projects.remoteAliases } : {}),
+    extraKnownCommands: config.agents.known_commands, ...homeOpt, ...nowOpt, ...(config.projects !== undefined ? { remoteAliases: config.projects.remoteAliases } : {}),
   });
   const remoteQueue = new PerMachineSerialQueue();
   const sessionLocator = options?.sessionLocator ?? createSessionLocator({

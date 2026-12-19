@@ -3,6 +3,7 @@ import {
   SharedMergedConfigSchema,
   SharedOverrideConfigSchema,
   formatSafeConfigPath,
+  resolveLayeredProjectsAliases,
   sanitizeConfigErrorText,
   sanitizeConfigKeySegment,
   type SharedMergedConfig,
@@ -20,6 +21,7 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "../shared/messages.ts";
+import { CONFIG_FILE_NAME } from "../shared/paths.ts";
 
 export {
   SharedMergedConfigSchema as CliMergedTomlSchema,
@@ -188,5 +190,71 @@ export function validateTomlSchema<T>(
       hint: sanitizeConfigErrorText(localized.hint),
       ...(translator !== undefined ? { translator } : {}),
     }),
+  };
+}
+
+function buildRemoteAliasFailure(params: {
+  readonly issue: { readonly source: string; readonly key: string; readonly message: string; readonly hint: string } | undefined;
+  readonly defaultsText: string;
+  readonly overrideText: string | null;
+  readonly translator?: CliTranslator;
+}): CliFailure {
+  const source = params.issue?.source ?? CONFIG_FILE_NAME;
+  const text = source === "defaults.toml" ? params.defaultsText : (params.overrideText ?? "");
+  const safeKey =
+    params.issue === undefined ? "" : sanitizeConfigKeySegment(params.issue.key);
+  return buildConfigFailure({
+    source,
+    line:
+      params.issue !== undefined
+        ? findTomlPathLine(text, ["projects", "remote_aliases", params.issue.key])
+        : null,
+    field: safeKey.length > 0 ? `projects.remote_aliases.${safeKey}` : "projects.remote_aliases",
+    reason: sanitizeConfigErrorText(params.issue?.message ?? "Invalid remote alias mapping"),
+    hint:
+      params.issue?.hint ??
+      "Remove or update entries in [projects.remote_aliases] so aliases are valid and acyclic.",
+    ...(params.translator !== undefined ? { translator: params.translator } : {}),
+  });
+}
+
+export function mergeLayeredProjectsAliases(params: {
+  readonly defaultsData: Record<string, unknown>;
+  readonly defaultsText: string;
+  readonly overrideData: Record<string, unknown>;
+  readonly overrideText: string | null;
+  readonly merged: Record<string, unknown>;
+  readonly translator?: CliTranslator;
+}):
+  | { readonly ok: true; readonly merged: Record<string, unknown> }
+  | { readonly ok: false; readonly failure: CliFailure } {
+  const resolved = resolveLayeredProjectsAliases([
+    { source: "defaults.toml", config: params.defaultsData },
+    { source: CONFIG_FILE_NAME, config: params.overrideData },
+  ]);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      failure: buildRemoteAliasFailure({
+        issue: resolved.issues[0],
+        defaultsText: params.defaultsText,
+        overrideText: params.overrideText,
+        ...(params.translator !== undefined ? { translator: params.translator } : {}),
+      }),
+    };
+  }
+  if (Object.keys(resolved.mergedRaw).length === 0) {
+    return { ok: true, merged: params.merged };
+  }
+  const existingProjects = params.merged["projects"];
+  const baseProjects =
+    typeof existingProjects === "object" &&
+    existingProjects !== null &&
+    !Array.isArray(existingProjects)
+      ? Object.fromEntries(Object.entries(existingProjects))
+      : {};
+  return {
+    ok: true,
+    merged: { ...params.merged, projects: { ...baseProjects, remote_aliases: resolved.mergedRaw } },
   };
 }

@@ -255,23 +255,6 @@ function validateModelRoles(models: readonly { readonly role: string }[] | undef
   if (issues.length > 0) throw new ConfigValidationError(issues);
 }
 
-function loadOverrideConfig(
-  configFile: string,
-  overrideText: string | null,
-): { readonly overrideObj: Record<string, unknown>; readonly filePort: number | null } {
-  if (overrideText === null || overrideText.trim().length === 0) {
-    return { overrideObj: {}, filePort: null };
-  }
-  const overrideObj = parseTomlDocument(configFile, overrideText);
-  const partialResult = PartialOverrideConfigSchema.safeParse(overrideObj);
-  if (!partialResult.success) {
-    throw new ConfigValidationError(
-      formatZodIssues(configFile, overrideText, partialResult.error.issues),
-    );
-  }
-  return { overrideObj, filePort: partialResult.data.server?.port ?? null };
-}
-
 export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   const env = options?.env ?? process.env;
   const readText = options?.readFileText ?? defaultReadFileOrNull;
@@ -279,50 +262,35 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   const defaultsText = readFileSync(DEFAULTS_TOML_PATH, "utf8");
   const defaultsObj = parseTomlDocument("defaults.toml", defaultsText);
   const overrideText = readText(paths.configFile);
-  const { overrideObj, filePort } = loadOverrideConfig(paths.configFile, overrideText);
-
-  const mergedFile = mergeFileConfigWithAliases({
-    defaultsObj,
-    defaultsText,
-    overrideObj,
-    overrideFile: paths.configFile,
-    overrideText,
-  });
-  if (!mergedFile.ok) {
-    throw new ConfigValidationError(mergedFile.issues);
+  let overrideObj: Record<string, unknown> = {};
+  let filePort: number | null = null;
+  if (overrideText !== null && overrideText.trim().length > 0) {
+    overrideObj = parseTomlDocument(paths.configFile, overrideText);
+    const partialResult = PartialOverrideConfigSchema.safeParse(overrideObj);
+    if (!partialResult.success) {
+      throw new ConfigValidationError(formatZodIssues(paths.configFile, overrideText, partialResult.error.issues));
+    }
+    filePort = partialResult.data.server?.port ?? null;
   }
-  const { nextConfig, ownerTokenOverride } = applyEnvironmentOverrides(
-    mergedFile.mergedWithFile,
-    filePort,
-    paths,
-    env,
-  );
+
+  const mergedFile = mergeFileConfigWithAliases({ defaultsObj, defaultsText, overrideObj, overrideFile: paths.configFile, overrideText });
+  if (!mergedFile.ok) throw new ConfigValidationError(mergedFile.issues);
+  const { nextConfig, ownerTokenOverride } = applyEnvironmentOverrides(mergedFile.mergedWithFile, filePort, paths, env);
   const validated = RawConfigSchema.safeParse(nextConfig);
   const sourceLabel = overrideText !== null ? paths.configFile : "defaults.toml";
   const sourceText = overrideText ?? defaultsText;
-  if (!validated.success) {
-    throw new ConfigValidationError(formatZodIssues(sourceLabel, sourceText, validated.error.issues));
-  }
+  if (!validated.success) throw new ConfigValidationError(formatZodIssues(sourceLabel, sourceText, validated.error.issues));
   validateModelRoles(validated.data.models, paths.configFile, sourceLabel, sourceText, readText);
 
   return {
-    paths,
-    server: validated.data.server,
-    herdr: validated.data.herdr,
-    tailscale: validated.data.tailscale,
-    logging: validated.data.logging,
-    board: {
-      defaultLocale: validated.data.board?.default_locale ?? null,
-    },
+    paths, server: validated.data.server, herdr: validated.data.herdr, tailscale: validated.data.tailscale, logging: validated.data.logging,
+    board: { defaultLocale: validated.data.board?.default_locale ?? null },
     projects: { remoteAliases: mergedFile.remoteAliases },
-    models: validated.data.models ?? [],
-    providers: validated.data.providers ?? {},
-    quota: validated.data.quota,
-    accounts: validated.data.accounts ?? {},
+    models: validated.data.models ?? [], providers: validated.data.providers ?? {},
+    quota: validated.data.quota, accounts: validated.data.accounts ?? {},
     agents: {
       known_commands: validated.data.agents.known_commands ?? [],
-      slash_commands_probe_timeout_seconds:
-        validated.data.agents.slash_commands_probe_timeout_seconds,
+      slash_commands_probe_timeout_seconds: validated.data.agents.slash_commands_probe_timeout_seconds,
     },
     ownerTokenOverride,
   };

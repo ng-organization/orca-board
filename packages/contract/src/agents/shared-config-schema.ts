@@ -5,7 +5,7 @@ import {
   resolveRemoteAliases,
   type RemoteAliasLayer,
   type ResolveRemoteAliasesResult,
-} from "../git/remote-aliases.ts";
+} from "../config/remote-aliases.ts";
 
 export const RoleEffortSchema = z.enum(["low", "medium", "high", "max"]);
 
