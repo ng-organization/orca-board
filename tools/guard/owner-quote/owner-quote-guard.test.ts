@@ -136,7 +136,7 @@ it("findMatchedLineRanges 精准定位单行与跨多行折行的原话，干净
   expect(wrappedHit).toEqual([{ startLine: 10, endLine: 12 }]);
 });
 
-it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，写清占锁者且绝不泄露路径或原话", async () => {
+it("缓存锁超时时按 fail-closed 报错，写清本工具链占锁者或外部未登记进程且不泄路径", () => {
   const busyMsg = formatSafeOwnerQuoteError(new OwnerQuoteCacheError("cache_io_error", "SQLITE_BUSY"), "推");
   expect(busyMsg).toContain("等待锁超时");
   expect(busyMsg).toContain("SQLITE_BUSY");
@@ -156,6 +156,18 @@ it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，写清占
   expect(registeredHolderMsg).toContain("SQLITE_BUSY");
   expect(registeredHolderMsg).toContain("不能查就不发");
 
+  const repairHolderMsg = formatSafeOwnerQuoteError(
+    new OwnerQuoteCacheError("cache_io_error", "SQLITE_BUSY", {
+      kind: "toolchain",
+      pid: 51515,
+      operation: "repair",
+    }),
+    "发",
+  );
+  expect(repairHolderMsg).toContain("pid=51515");
+  expect(repairHolderMsg).toContain("修复原话库索引");
+  expect(repairHolderMsg).not.toContain("布隆过滤器");
+
   const unregisteredHolderMsg = formatSafeOwnerQuoteError(
     new OwnerQuoteCacheError("cache_io_error", "SQLITE_LOCKED", { kind: "unregistered" }),
     "发",
@@ -167,7 +179,9 @@ it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，写清占
   const dirMsg = formatSafeOwnerQuoteError(new OwnerQuoteCacheError("cache_dir_unavailable", "EACCES"), "发");
   expect(dirMsg).toContain("cache_dir_unavailable:EACCES");
   expect(dirMsg).toContain("不能查就不发");
+});
 
+it("排除清单异常与缓存目录被普通文件占用时均按 fail-closed 报错且不泄路径、不打放行码", async () => {
   const invalidExcludeMsg = formatSafeOwnerQuoteError(new OwnerQuoteCacheError("exclude_list_invalid"), "推");
   expect(invalidExcludeMsg).toContain("exclude_list_invalid");
   expect(invalidExcludeMsg).toContain("不能查就不推");

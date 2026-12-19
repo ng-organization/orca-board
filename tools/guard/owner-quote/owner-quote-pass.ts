@@ -28,7 +28,7 @@ const PASS_CODE_RE = /^[A-Za-z0-9_-]{16,128}$/u;
 const LOCK_OPERATION_LABELS: Readonly<Record<OwnerQuoteLockOperation, string>> = {
   update: "同步更新原话库",
   init: "初始化原话库",
-  repair: "修复重建布隆过滤器",
+  repair: "修复原话库索引",
   reset: "重置损坏原话库",
 };
 

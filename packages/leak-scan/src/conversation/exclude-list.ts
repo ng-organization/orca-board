@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isValidUtf8Bytes } from "../shared/binary-text.ts";
+import { OwnerQuoteCacheError } from "../shared/sqlite-cache-error.ts";
 import { compareCodeUnitOrder, getErrorCode } from "../shared/types.ts";
-import { OwnerQuoteCacheError } from "./quote-cache-lock.ts";
 
 export interface OwnerQuoteExcludeList {
   readonly sessions: ReadonlySet<string>;

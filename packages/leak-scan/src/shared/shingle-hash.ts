@@ -1,13 +1,22 @@
 import { randomBytes } from "node:crypto";
-import { buildShingleKey, stripCodeForProse, tokenizeMixedUnits, type QuoteToken } from "../shared/owner-quote-tokens.ts";
+import {
+  buildShingleKey,
+  stripCodeForProse,
+  tokenizeMixedUnits,
+  type QuoteToken,
+} from "./owner-quote-tokens.ts";
+import {
+  bloomAddHash,
+  bloomMayContainHash,
+  computeTargetBloomBytes,
+} from "./sqlite-bloom.ts";
+
+export { bloomAddHash, bloomMayContainHash, computeTargetBloomBytes };
 
 export const SHINGLE_HASH_KEY_BYTES = 16;
 export const PASS_BOTH = 0;
 export const PASS_PROSE_ONLY = 1;
 export const PASS_RAW_ONLY = 2;
-const BLOOM_MIN_POSTINGS = 20_000;
-const BLOOM_MIN_BYTES = 64 * 1024;
-const BLOOM_MAX_BYTES = 4 * 1024 * 1024;
 
 export interface ShingleHashSeed {
   readonly s0: number;
@@ -84,7 +93,10 @@ export function hashShingleToInt64(shingleKey: string, seed: ShingleHashSeed): b
   return (BigInt(signedHi) << 32n) | BigInt(h1);
 }
 
-export function areTokenStreamsEqual(a: readonly QuoteToken[], b: readonly QuoteToken[]): boolean {
+export function areTokenStreamsEqual(
+  a: readonly QuoteToken[],
+  b: readonly QuoteToken[],
+): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
     const left = a[i];
@@ -105,12 +117,20 @@ function appendHashedStream(
   if (tokens.length < shingleK) return;
   const lastStart = tokens.length - shingleK;
   for (let pos = 0; pos <= lastStart; pos += 1) {
-    out.push({ hash: hashShingleToInt64(buildShingleKey(tokens, pos, shingleK), seed), pass, pos });
+    out.push({
+      hash: hashShingleToInt64(buildShingleKey(tokens, pos, shingleK), seed),
+      pass,
+      pos,
+    });
   }
 }
 
 export function prepareHashedMessageDocs(
-  messages: readonly { readonly text: string; readonly atMs: number; readonly hasTimestamp: boolean }[],
+  messages: readonly {
+    readonly text: string;
+    readonly atMs: number;
+    readonly hasTimestamp: boolean;
+  }[],
   seed: ShingleHashSeed,
   shingleK: number,
 ): { readonly docs: readonly PreparedDoc[]; readonly postingCount: number } {
@@ -133,42 +153,4 @@ export function prepareHashedMessageDocs(
     docs.push({ atMs: rawMessage.atMs, hasTimestamp: rawMessage.hasTimestamp, postings });
   }
   return { docs, postingCount };
-}
-
-export function isValidBloomByteLength(byteLength: number): boolean {
-  if (byteLength < BLOOM_MIN_BYTES || byteLength > BLOOM_MAX_BYTES) return false;
-  return (byteLength & (byteLength - 1)) === 0;
-}
-
-export function computeTargetBloomBytes(postingCount: number): number {
-  if (postingCount < BLOOM_MIN_POSTINGS) return 0;
-  let size = BLOOM_MIN_BYTES;
-  const desired = postingCount * 2;
-  while (size < desired && size < BLOOM_MAX_BYTES) {
-    size *= 2;
-  }
-  return size;
-}
-
-function bloomBitPositions(hash: bigint, bitMask: bigint): readonly [number, number, number] {
-  const u = BigInt.asUintN(64, hash);
-  return [Number(u & bitMask), Number((u >> 21n) & bitMask), Number((u >> 42n) & bitMask)];
-}
-
-export function bloomAddHash(bloom: Uint8Array, hash: bigint): void {
-  const bitMask = BigInt(bloom.byteLength * 8 - 1);
-  const [b1, b2, b3] = bloomBitPositions(hash, bitMask);
-  bloom[b1 >>> 3] = (bloom[b1 >>> 3] ?? 0) | (1 << (b1 & 7));
-  bloom[b2 >>> 3] = (bloom[b2 >>> 3] ?? 0) | (1 << (b2 & 7));
-  bloom[b3 >>> 3] = (bloom[b3 >>> 3] ?? 0) | (1 << (b3 & 7));
-}
-
-export function bloomMayContainHash(bloom: Uint8Array, hash: bigint): boolean {
-  const bitMask = BigInt(bloom.byteLength * 8 - 1);
-  const [b1, b2, b3] = bloomBitPositions(hash, bitMask);
-  return (
-    (((bloom[b1 >>> 3] ?? 0) >>> (b1 & 7)) & 1) === 1 &&
-    (((bloom[b2 >>> 3] ?? 0) >>> (b2 & 7)) & 1) === 1 &&
-    (((bloom[b3 >>> 3] ?? 0) >>> (b3 & 7)) & 1) === 1
-  );
 }

@@ -1,49 +1,51 @@
-import { createHmac } from "node:crypto";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { isQuickCheckOk, listTableNames, type ReadInspectResult } from "../conversation/quote-cache-db.ts";
+import type { ShingleHashSeed } from "../shared/shingle-hash.ts";
 import {
-  OwnerQuoteCacheError, acquireWriteLockWithHolder, isCorruptSqliteError,
-  isSqliteSchemaError, tightenDbFilePermissions, toCacheIoError,
-} from "../conversation/quote-cache-lock.ts";
+  bloomAddHash,
+  computeBloomSha256,
+  computeTargetBloomBytes,
+  rebuildAndPersistBloomInTx,
+  toSafeNumber,
+} from "../shared/sqlite-bloom.ts";
 import {
-  computeBloomSha256, hasRequiredSchema, parseNonNegIntMeta, readBloomState,
-  rebuildAndPersistBloomInTx, repairBloomInTxIfNeeded, toBuffer, toSafeNumber,
-} from "../conversation/quote-cache-schema.ts";
+  OwnerQuoteCacheError,
+  acquireWriteLockWithHolder,
+  tightenDbFilePermissions,
+  toCacheIoError,
+} from "../shared/sqlite-cache-error.ts";
+import { rollbackQuietly } from "../shared/sqlite-wal-open.ts";
 import {
-  bloomAddHash, computeTargetBloomBytes, createShingleHashSeed,
-  generateShingleHashKey, type ShingleHashSeed,
-} from "../conversation/shingle-hash.ts";
+  PUBLIC_MAIN_DB_FILENAME,
+  PUBLIC_MAIN_PASS_BOTH,
+  PUBLIC_MAIN_PASS_PROSE,
+  PUBLIC_MAIN_PASS_RAW,
+  PUBLIC_MAIN_RESET_LOCK,
+  findTreeIdByDigest,
+  inspectPublicMainDbReadOnly,
+  keyedObjectDigest,
+  loadExistingBlobMap,
+  loadTreeBlobIds,
+  readPublicMainMetaState,
+  validateAndRepairPublicMainDbInTx,
+  type PublicMainMetaState,
+  type StoredBlobEntry,
+} from "./public-main-schema.ts";
 
-export const PUBLIC_MAIN_DB_FILENAME = "public-main.sqlite";
-export const PUBLIC_MAIN_RESET_LOCK = ".public-main-reset.lock";
-export const PUBLIC_MAIN_PASS_BOTH = 0;
-export const PUBLIC_MAIN_PASS_PROSE = 1;
-export const PUBLIC_MAIN_PASS_RAW = 2;
-const PUBLIC_MAIN_SCHEMA_VERSION = "2";
-
-const REQUIRED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
-  meta: ["key", "value"],
-  blobs: ["blob_id", "blob_digest", "indexed"],
-  trees: ["tree_id", "tree_digest", "updated_at"],
-  tree_blobs: ["tree_id", "blob_id"],
-  postings: ["hash", "pass", "blob_id", "pos"],
+export {
+  PUBLIC_MAIN_DB_FILENAME,
+  PUBLIC_MAIN_PASS_BOTH,
+  PUBLIC_MAIN_PASS_PROSE,
+  PUBLIC_MAIN_PASS_RAW,
+  PUBLIC_MAIN_RESET_LOCK,
+  findTreeIdByDigest,
+  inspectPublicMainDbReadOnly,
+  keyedObjectDigest,
+  loadExistingBlobMap,
+  loadTreeBlobIds,
+  readPublicMainMetaState,
+  validateAndRepairPublicMainDbInTx,
+  type PublicMainMetaState,
 };
-
-const SCHEMA_SQL = [
-  "CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;",
-  "CREATE TABLE blobs (blob_id INTEGER PRIMARY KEY AUTOINCREMENT, blob_digest BLOB NOT NULL UNIQUE, indexed INTEGER NOT NULL);",
-  "CREATE TABLE trees (tree_id INTEGER PRIMARY KEY AUTOINCREMENT, tree_digest BLOB NOT NULL UNIQUE, updated_at INTEGER NOT NULL);",
-  "CREATE TABLE tree_blobs (tree_id INTEGER NOT NULL, blob_id INTEGER NOT NULL, PRIMARY KEY (tree_id, blob_id)) WITHOUT ROWID;",
-  "CREATE TABLE postings (hash INTEGER NOT NULL, pass INTEGER NOT NULL, blob_id INTEGER NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (hash, pass, blob_id, pos)) WITHOUT ROWID;",
-].join("\n");
-
-export interface PublicMainMetaState {
-  readonly hashKey: Buffer;
-  readonly seed: ShingleHashSeed;
-  readonly postingCount: number;
-  readonly bloom: Uint8Array | null;
-  readonly bloomCorrupt: boolean;
-}
 
 export interface PreparedBlobHashStream {
   readonly pass: number;
@@ -54,94 +56,6 @@ export interface PreparedBlobIndex {
   readonly blobSha: string;
   readonly indexed: 0 | 1;
   readonly streams: readonly PreparedBlobHashStream[];
-}
-
-export interface StoredBlobEntry {
-  readonly blobId: number;
-  readonly indexed: number;
-}
-
-export function keyedObjectDigest(hashKey: Buffer, prefix: "tree:" | "blob:", sha: string): Buffer {
-  return createHmac("sha256", hashKey).update(`${prefix}${sha}`, "utf8").digest();
-}
-
-export function readPublicMainMetaState(db: DatabaseSync): PublicMainMetaState | null {
-  const getMeta = db.prepare("SELECT value FROM meta WHERE key = ?");
-  const versionBuf = toBuffer(getMeta.get("schema_version")?.["value"]);
-  if (versionBuf === null || versionBuf.toString("utf8") !== PUBLIC_MAIN_SCHEMA_VERSION) return null;
-  const hashKey = toBuffer(getMeta.get("hash_key")?.["value"]);
-  if (hashKey === null || hashKey.byteLength !== 16) return null;
-  const postingCount = parseNonNegIntMeta(toBuffer(getMeta.get("posting_count")?.["value"]));
-  if (postingCount === null) return null;
-  const { bloom, bloomCorrupt } = readBloomState(db);
-  return { hashKey, seed: createShingleHashSeed(hashKey), postingCount, bloom, bloomCorrupt };
-}
-
-function initializePublicMainSchemaInTx(db: DatabaseSync): PublicMainMetaState {
-  const hashKey = generateShingleHashKey();
-  db.exec(SCHEMA_SQL);
-  const putMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)");
-  putMeta.run("schema_version", Buffer.from(PUBLIC_MAIN_SCHEMA_VERSION, "utf8"));
-  putMeta.run("hash_key", hashKey);
-  putMeta.run("posting_count", Buffer.from("0", "utf8"));
-  return { hashKey, seed: createShingleHashSeed(hashKey), postingCount: 0, bloom: null, bloomCorrupt: false };
-}
-
-export function inspectPublicMainDbReadOnly(db: DatabaseSync): ReadInspectResult<PublicMainMetaState> {
-  try {
-    const tables = listTableNames(db);
-    if (tables.length === 0) return { kind: "needs_write", operation: "init" };
-    if (!isQuickCheckOk(db) || !hasRequiredSchema(db, tables, REQUIRED_COLUMNS)) return { kind: "corrupt" };
-    const meta = readPublicMainMetaState(db);
-    if (meta === null) return { kind: "corrupt" };
-    if (meta.bloomCorrupt) return { kind: "needs_write", operation: "repair" };
-    return { kind: "ok", state: meta };
-  } catch (err: unknown) {
-    if (isSqliteSchemaError(err) || isCorruptSqliteError(err)) return { kind: "corrupt" };
-    throw err;
-  }
-}
-
-export function validateAndRepairPublicMainDbInTx(db: DatabaseSync): PublicMainMetaState | null {
-  try {
-    const tables = listTableNames(db);
-    if (tables.length === 0) return initializePublicMainSchemaInTx(db);
-    if (!isQuickCheckOk(db) || !hasRequiredSchema(db, tables, REQUIRED_COLUMNS)) return null;
-    const meta = readPublicMainMetaState(db);
-    if (meta === null) return null;
-    const bloom = repairBloomInTxIfNeeded(db, meta.postingCount, meta.bloom, meta.bloomCorrupt);
-    return { ...meta, bloom, bloomCorrupt: false };
-  } catch (err: unknown) {
-    if (isSqliteSchemaError(err) || isCorruptSqliteError(err)) return null;
-    throw err;
-  }
-}
-
-export function loadExistingBlobMap(db: DatabaseSync): Map<string, StoredBlobEntry> {
-  const out = new Map<string, StoredBlobEntry>();
-  for (const row of db.prepare("SELECT blob_id, blob_digest, indexed FROM blobs").all()) {
-    const blobId = toSafeNumber(row["blob_id"]);
-    const digest = toBuffer(row["blob_digest"]);
-    const indexed = toSafeNumber(row["indexed"]);
-    if (blobId !== null && digest !== null && indexed !== null) {
-      out.set(digest.toString("hex"), { blobId, indexed });
-    }
-  }
-  return out;
-}
-
-export function loadTreeBlobIds(db: DatabaseSync, treeId: number): Set<number> {
-  const ids = new Set<number>();
-  for (const row of db.prepare("SELECT blob_id FROM tree_blobs WHERE tree_id = ?").all(treeId)) {
-    const blobId = toSafeNumber(row["blob_id"]);
-    if (blobId !== null) ids.add(blobId);
-  }
-  return ids;
-}
-
-export function findTreeIdByDigest(db: DatabaseSync, treeDigest: Buffer): number | null {
-  const row = db.prepare("SELECT tree_id FROM trees WHERE tree_digest = ?").get(treeDigest);
-  return toSafeNumber(row?.["tree_id"]);
 }
 
 function insertBlobHashStreamInTx(params: {
@@ -183,11 +97,44 @@ function insertPreparedBlobInTx(params: {
   if (blobId === null) throw new OwnerQuoteCacheError("cache_io_error");
   for (const stream of params.item.streams) {
     insertBlobHashStreamInTx({
-      blobId, stream, stmtInsertPosting: params.stmtInsertPosting,
-      bloom: params.bloom, postingCountRef: params.postingCountRef, bloomDirtyRef: params.bloomDirtyRef,
+      blobId,
+      stream,
+      stmtInsertPosting: params.stmtInsertPosting,
+      bloom: params.bloom,
+      postingCountRef: params.postingCountRef,
+      bloomDirtyRef: params.bloomDirtyRef,
     });
   }
   params.existingBlobs.set(digestHex, { blobId, indexed: params.item.indexed });
+}
+
+function insertPreparedBlobsBatchInTx(params: {
+  readonly db: DatabaseSync;
+  readonly meta: PublicMainMetaState;
+  readonly prepared: readonly PreparedBlobIndex[];
+  readonly existingBlobs: Map<string, StoredBlobEntry>;
+}): { readonly postingCount: number; readonly bloomDirty: boolean } {
+  const stmtInsertBlob = params.db.prepare(
+    "INSERT INTO blobs (blob_digest, indexed) VALUES (?, ?) RETURNING blob_id",
+  );
+  const stmtInsertPosting = params.db.prepare(
+    "INSERT OR IGNORE INTO postings (hash, pass, blob_id, pos) VALUES (?, ?, ?, ?)",
+  );
+  const postingCountRef = { value: params.meta.postingCount };
+  const bloomDirtyRef = { value: false };
+  for (const item of params.prepared) {
+    insertPreparedBlobInTx({
+      item,
+      hashKey: params.meta.hashKey,
+      existingBlobs: params.existingBlobs,
+      stmtInsertBlob,
+      stmtInsertPosting,
+      bloom: params.meta.bloom,
+      postingCountRef,
+      bloomDirtyRef,
+    });
+  }
+  return { postingCount: postingCountRef.value, bloomDirty: bloomDirtyRef.value };
 }
 
 function syncBloomMetaInTx(params: {
@@ -202,7 +149,9 @@ function syncBloomMetaInTx(params: {
   putMeta.run("posting_count", Buffer.from(String(params.postingCount), "utf8"));
   const targetBytes = computeTargetBloomBytes(params.postingCount);
   if (targetBytes === 0) {
-    if (params.bloom !== null) params.db.prepare("DELETE FROM meta WHERE key IN ('bloom', 'bloom_sha256')").run();
+    if (params.bloom !== null) {
+      params.db.prepare("DELETE FROM meta WHERE key IN ('bloom', 'bloom_sha256')").run();
+    }
     return null;
   }
   if (params.bloom === null || params.bloom.byteLength < targetBytes) {
@@ -227,10 +176,15 @@ function insertTreeBlobLinksInTx(params: {
     .get(params.treeDigest, Date.now());
   const treeId = toSafeNumber(treeRow?.["tree_id"]);
   if (treeId === null) throw new OwnerQuoteCacheError("cache_io_error");
-  const stmtInsertTreeBlob = params.db.prepare("INSERT OR IGNORE INTO tree_blobs (tree_id, blob_id) VALUES (?, ?)");
+  const stmtInsertTreeBlob = params.db.prepare(
+    "INSERT OR IGNORE INTO tree_blobs (tree_id, blob_id) VALUES (?, ?)",
+  );
   for (const blobSha of params.allBlobShas) {
-    const stored = params.existingBlobs.get(keyedObjectDigest(params.hashKey, "blob:", blobSha).toString("hex"));
-    if (stored !== undefined && stored.indexed === 1) stmtInsertTreeBlob.run(treeId, stored.blobId);
+    const blobKey = keyedObjectDigest(params.hashKey, "blob:", blobSha).toString("hex");
+    const stored = params.existingBlobs.get(blobKey);
+    if (stored !== undefined && stored.indexed === 1) {
+      stmtInsertTreeBlob.run(treeId, stored.blobId);
+    }
   }
   return treeId;
 }
@@ -250,55 +204,57 @@ export interface PersistPublicMainTreeParams {
   readonly initialPrepared: readonly PreparedBlobIndex[];
 }
 
-function rollbackDbQuietly(db: DatabaseSync): void {
-  try {
-    db.exec("ROLLBACK;");
-  } catch (rbErr: unknown) {
-    if (!(rbErr instanceof Error)) throw rbErr;
-  }
-}
-
 function writePublicMainTreeInOpenTx(params: PersistPublicMainTreeParams): {
   readonly committed: boolean;
   readonly result: PersistPublicMainTreeResult;
 } {
-  const { db, dbPath, treeSha, allBlobShas, coveredAllBlobs, prepareForSeed, initialHashKey, initialPrepared } = params;
-  const meta = readPublicMainMetaState(db);
+  const meta = readPublicMainMetaState(params.db);
   if (meta === null) throw new OwnerQuoteCacheError("cache_io_error");
-  const treeDigest = keyedObjectDigest(meta.hashKey, "tree:", treeSha);
-  const existingTreeId = findTreeIdByDigest(db, treeDigest);
+  const treeDigest = keyedObjectDigest(meta.hashKey, "tree:", params.treeSha);
+  const existingTreeId = findTreeIdByDigest(params.db, treeDigest);
   if (existingTreeId !== null) {
     return { committed: false, result: { kind: "ok", treeId: existingTreeId, meta } };
   }
-  const sameHashKey = meta.hashKey.equals(initialHashKey);
-  if (!sameHashKey && !coveredAllBlobs) {
+  const sameHashKey = meta.hashKey.equals(params.initialHashKey);
+  if (!sameHashKey && !params.coveredAllBlobs) {
     return { committed: false, result: { kind: "hash_key_changed", meta } };
   }
-  const prepared = sameHashKey ? initialPrepared : prepareForSeed(meta.seed);
-  const existingBlobs = loadExistingBlobMap(db);
-  const stmtInsertBlob = db.prepare("INSERT INTO blobs (blob_digest, indexed) VALUES (?, ?) RETURNING blob_id");
-  const stmtInsertPosting = db.prepare("INSERT OR IGNORE INTO postings (hash, pass, blob_id, pos) VALUES (?, ?, ?, ?)");
-  const postingCountRef = { value: meta.postingCount };
-  const bloomDirtyRef = { value: false };
-  for (const item of prepared) {
-    insertPreparedBlobInTx({
-      item, hashKey: meta.hashKey, existingBlobs, stmtInsertBlob,
-      stmtInsertPosting, bloom: meta.bloom, postingCountRef, bloomDirtyRef,
-    });
-  }
-  const treeId = insertTreeBlobLinksInTx({ db, treeDigest, allBlobShas, hashKey: meta.hashKey, existingBlobs });
-  const nextBloom = syncBloomMetaInTx({
-    db, postingCount: postingCountRef.value, bloom: meta.bloom, bloomDirty: bloomDirtyRef.value,
+  const prepared = sameHashKey ? params.initialPrepared : params.prepareForSeed(meta.seed);
+  const existingBlobs = loadExistingBlobMap(params.db);
+  const inserted = insertPreparedBlobsBatchInTx({
+    db: params.db,
+    meta,
+    prepared,
+    existingBlobs,
   });
-  db.exec("COMMIT;");
-  tightenDbFilePermissions(dbPath);
+  const treeId = insertTreeBlobLinksInTx({
+    db: params.db,
+    treeDigest,
+    allBlobShas: params.allBlobShas,
+    hashKey: meta.hashKey,
+    existingBlobs,
+  });
+  const nextBloom = syncBloomMetaInTx({
+    db: params.db,
+    postingCount: inserted.postingCount,
+    bloom: meta.bloom,
+    bloomDirty: inserted.bloomDirty,
+  });
+  params.db.exec("COMMIT;");
+  tightenDbFilePermissions(params.dbPath);
   return {
     committed: true,
-    result: { kind: "ok", treeId, meta: { ...meta, postingCount: postingCountRef.value, bloom: nextBloom } },
+    result: {
+      kind: "ok",
+      treeId,
+      meta: { ...meta, postingCount: inserted.postingCount, bloom: nextBloom },
+    },
   };
 }
 
-export function persistPublicMainTreeInTx(params: PersistPublicMainTreeParams): PersistPublicMainTreeResult {
+export function persistPublicMainTreeInTx(
+  params: PersistPublicMainTreeParams,
+): PersistPublicMainTreeResult {
   const releaseHolder = acquireWriteLockWithHolder(params.dbPath, "update", () => {
     params.db.exec("BEGIN IMMEDIATE;");
   });
@@ -310,7 +266,7 @@ export function persistPublicMainTreeInTx(params: PersistPublicMainTreeParams): 
   } catch (err: unknown) {
     throw toCacheIoError(err, params.dbPath, PUBLIC_MAIN_RESET_LOCK);
   } finally {
-    if (!committed) rollbackDbQuietly(params.db);
+    if (!committed) rollbackQuietly(params.db);
     releaseHolder();
   }
 }

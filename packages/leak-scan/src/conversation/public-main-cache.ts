@@ -22,18 +22,18 @@ import {
   type PublicMainMetaState,
 } from "../leak-guard/public-main-store.ts";
 import { buildShingleKey, stripCodeForProse, tokenizeMixedUnits, type QuoteToken } from "../shared/owner-quote-tokens.ts";
-import { openOrResetSqliteDb } from "./quote-cache-db.ts";
-import {
-  DEFAULT_CACHE_BUSY_TIMEOUT_MS,
-  OwnerQuoteCacheError,
-  ensureCacheDirWritable,
-} from "./quote-cache-lock.ts";
 import {
   areTokenStreamsEqual,
   bloomMayContainHash,
   hashShingleToInt64,
   type ShingleHashSeed,
-} from "./shingle-hash.ts";
+} from "../shared/shingle-hash.ts";
+import { openOrResetSqliteDb } from "../shared/sqlite-wal-open.ts";
+import {
+  DEFAULT_CACHE_BUSY_TIMEOUT_MS,
+  OwnerQuoteCacheError,
+  ensureCacheDirWritable,
+} from "./quote-cache-lock.ts";
 
 export interface OpenPublicMainSessionOptions {
   readonly cacheDir: string;

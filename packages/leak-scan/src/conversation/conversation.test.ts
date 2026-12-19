@@ -17,7 +17,7 @@ import {
   tokenizeMixedUnits,
   updateOwnerQuoteCache,
 } from "../index.ts";
-import { createShingleHashSeed, hashShingleToInt64 } from "./shingle-hash.ts";
+import { createShingleHashSeed, hashShingleToInt64 } from "../shared/shingle-hash.ts";
 
 const tempDirs: string[] = [];
 
