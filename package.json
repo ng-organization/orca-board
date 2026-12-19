@@ -11,7 +11,7 @@
   "scripts": {
     "prepare": "if git rev-parse --git-dir >/dev/null 2>&1; then git config core.hooksPath .githooks; fi",
     "typecheck": "node tools/run-with-ci-env.ts tsc --noEmit && node tools/run-with-ci-env.ts tsc -p apps/board/tsconfig.json --noEmit",
-    "lint": "node tools/run-with-ci-env.ts eslint --max-warnings=0 .",
+    "lint": "node tools/run-with-ci-env.ts node tools/quality/lint/run-lint.ts",
     "test": "node tools/run-with-ci-env.ts vitest run",
     "test:coverage": "node tools/run-with-ci-env.ts vitest run --coverage",
     "generate:openapi": "node tools/run-with-ci-env.ts node tools/quality/check-openapi.ts --write",
