@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrExecResult, HerdrMachineView, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { FakeFleet } from "../testing/work-groups-874-fleet-test-fixture.ts";
-import { chunkBytes, expectSynced, makeSnap } from "../testing/work-groups-874-test-fixture.ts";
+import { CHUNK_LIMIT, chunkBytes, expectSafeTransfers, expectSynced, makeSnap } from "../testing/work-groups-874-test-fixture.ts";
 import {
   createWorkGroupQuoteSync,
   type EnsureQuoteSnapshotResult,
@@ -238,5 +238,34 @@ describe("work-group-quote-sync export failure, lifecycle close, and removal sup
     expect(fleet.device("dev-a").attempts).toBe(attemptsAfterRemove);
     await svc.removeMachineQuoteSnapshot("m1");
     expect(fleet.violations).toEqual([]);
+  });
+});
+
+describe("work-group-quote-sync chunk size boundary (8 MiB)", () => {
+  it("writes exactly 8 MiB as a single temporary file without splitting into parts", async () => {
+    const fleet = new FakeFleet({ "dev-a": { os: "Linux" } });
+    const dev = fleet.device("dev-a");
+    const { svc, state } = buildFleetService({ fleet, snap: makeSnap(30, CHUNK_LIMIT) });
+
+    await expect(svc.ensureMachineQuoteSnapshot("dev-a")).resolves.toEqual({ ok: true });
+
+    const chunks = dev.writes.filter((w) => w.chunk);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.size).toBe(CHUNK_LIMIT);
+    expect(chunks[0]?.path).not.toContain(".part-");
+    expectSafeTransfers(dev, expectSynced(dev, state.snap, state.now));
+  });
+
+  it("splits 8 MiB + 1 byte into exactly 2 chunks (8 MiB and 1 byte)", async () => {
+    const fleet = new FakeFleet({ "dev-a": { os: "Darwin" } });
+    const dev = fleet.device("dev-a");
+    const { svc, state } = buildFleetService({ fleet, snap: makeSnap(31, CHUNK_LIMIT + 1) });
+
+    await expect(svc.ensureMachineQuoteSnapshot("dev-a")).resolves.toEqual({ ok: true });
+
+    const chunks = dev.writes.filter((w) => w.chunk);
+    expect(chunks.map((w) => w.size)).toEqual([CHUNK_LIMIT, 1]);
+    expect(chunks.every((w) => w.path.includes(".part-"))).toBe(true);
+    expectSafeTransfers(dev, expectSynced(dev, state.snap, state.now));
   });
 });

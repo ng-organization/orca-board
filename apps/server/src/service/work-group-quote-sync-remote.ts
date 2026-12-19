@@ -1,9 +1,9 @@
 import { posix } from "node:path";
-import { parseJson } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, parseJson } from "@orca-board/contract";
 import { HOME_ENV, formatRemoteDefaultPath } from "@orca-board/host-runtime";
 import { z } from "zod";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort, HerdrExecResult } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrExecResult, HerdrMachineView } from "../adapters/herdr-types.ts";
 
 const REMOTE_EXEC_TIMEOUT_SECONDS = 30;
 const SNAPSHOT_SUBDIR = "hub-quote-snapshot";
@@ -48,6 +48,46 @@ export type SnapshotCheckResult =
 
 export function formatQuoteSyncError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+export function isInvalidMachineToken(raw: unknown): boolean {
+  return typeof raw !== "string" || raw.trim().length === 0 || raw.includes("\0");
+}
+
+export function findListedRemoteMachine(
+  machines: readonly HerdrMachineView[],
+  requested: string,
+): HerdrMachineView | undefined {
+  return machines.find(
+    (m) => m.name !== LOCAL_MACHINE_CODE && (m.name === requested || m.id === requested),
+  );
+}
+
+export async function resolveConnectedRemoteTarget(
+  client: QuoteSyncClientPort,
+  requested: unknown,
+): Promise<
+  | { readonly ok: true; readonly machineName: string; readonly machineId: string }
+  | { readonly ok: false; readonly reason: string }
+> {
+  if (isInvalidMachineToken(requested) || typeof requested !== "string") {
+    return { ok: false, reason: "Invalid target machine identifier" };
+  }
+  if (requested === LOCAL_MACHINE_CODE) {
+    return { ok: false, reason: "Hub local machine (m1) is never a remote quote snapshot target" };
+  }
+  let machines: readonly HerdrMachineView[];
+  try {
+    machines = await client.listMachines();
+  } catch (err: unknown) {
+    return { ok: false, reason: formatQuoteSyncError(err) };
+  }
+  const target = findListedRemoteMachine(machines, requested);
+  if (target === undefined) return { ok: false, reason: `Unknown remote machine "${requested}"` };
+  if (target.state !== "connected") {
+    return { ok: false, reason: `Remote machine "${target.name}" is ${target.state}` };
+  }
+  return { ok: true, machineName: target.name, machineId: target.id };
 }
 
 export function describeExecFailure(label: string, machineName: string, res: HerdrExecResult): string {
