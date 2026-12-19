@@ -75,6 +75,7 @@ export const zhCnBoard = {
   "board.sidebar_project_filter_aria": "按项目筛选",
   "board.sidebar_project_filter_all": "全部项目",
   "board.issues_loading": "正在读取工单…",
+  "board.issues_empty": "暂无工单",
   "board.issues_detail_loading": "正在读取工单详情…",
   "board.issues_not_found": "未找到这张工单",
   "board.issues_open_on_github": "在 GitHub 打开",

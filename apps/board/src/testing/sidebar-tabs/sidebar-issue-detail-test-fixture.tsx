@@ -29,20 +29,9 @@ export const LEAD_AGENT_NAME = "alpha-lead";
 const WORKER_AGENT_ID = "m1:t3";
 export const WORKER_AGENT_NAME = "alpha-worker";
 
-export const TARGET_ISSUE = {
-  number: 111, title: "alpha doing first",
-  url: `${REPO_WEB_BASE}/issues/111`, body: "Plain detail body paragraph",
-} as const;
-
-export const OTHER_ALPHA_ISSUE = {
-  number: 101, title: "alpha wait first",
-  url: `${REPO_WEB_BASE}/issues/101`, body: "Waiting owner detail body",
-} as const;
-
-export const BETA_OPEN_ISSUE = {
-  number: 221, title: "beta review first",
-  url: `${REPO_WEB_BASE}/issues/221`, body: "Beta pull request open body",
-} as const;
+export const TARGET_ISSUE = { number: 111, title: "alpha doing first", url: `${REPO_WEB_BASE}/issues/111`, body: "Plain detail body paragraph" } as const;
+export const OTHER_ALPHA_ISSUE = { number: 101, title: "alpha wait first", url: `${REPO_WEB_BASE}/issues/101`, body: "Waiting owner detail body" } as const;
+export const BETA_OPEN_ISSUE = { number: 221, title: "beta review first", url: `${REPO_WEB_BASE}/issues/221`, body: "Beta pull request open body" } as const;
 
 export const ISSUE_PRS = {
   ready: { number: 301, url: `${REPO_WEB_BASE}/pull/301`, isDraft: false },
@@ -58,10 +47,7 @@ const ISSUE_WORK_GROUPS: readonly IssueWorkGroup[] = [
   { name: WORK_GROUP_NAME, agents: [{ id: LEAD_AGENT_ID, status: "working" }, { id: WORKER_AGENT_ID, status: "idle" }] },
 ];
 
-export const MARKDOWN_LINKS = {
-  bodyRef: `${DOCS_WEB_BASE}/docs-ref`,
-  commentRef: `${DOCS_WEB_BASE}/comment-guide`,
-} as const;
+export const MARKDOWN_LINKS = { bodyRef: `${DOCS_WEB_BASE}/docs-ref`, commentRef: `${DOCS_WEB_BASE}/comment-guide` } as const;
 
 const LT = String.fromCharCode(60);
 const GT = String.fromCharCode(62);
@@ -112,16 +98,12 @@ interface BuildIssueDetailOptions {
 export function buildIssueDetail(options: BuildIssueDetailOptions = {}): GetIssueOutput {
   const num = options.number ?? TARGET_ISSUE.number;
   return GetIssueOutputSchema.parse({
-    number: num,
-    title: options.title ?? TARGET_ISSUE.title,
+    number: num, title: options.title ?? TARGET_ISSUE.title,
     url: options.url ?? `${REPO_WEB_BASE}/issues/${String(num)}`,
-    labels: [],
-    updatedAt: "2026-12-07T09:00:00.000Z",
-    closedAt: null,
+    labels: [], updatedAt: "2026-12-07T09:00:00.000Z", closedAt: null,
     pullRequests: options.pullRequests ?? [ISSUE_PRS.ready, ISSUE_PRS.draft],
     workGroups: options.workGroups ?? ISSUE_WORK_GROUPS,
-    body: options.body ?? TARGET_ISSUE.body,
-    comments: options.comments ?? ISSUE_COMMENTS,
+    body: options.body ?? TARGET_ISSUE.body, comments: options.comments ?? ISSUE_COMMENTS,
   });
 }
 
@@ -130,10 +112,7 @@ export type FakeIssueDetailReply =
   | { readonly error: "ISSUE_NOT_FOUND" }
   | { readonly githubError: GithubUnavailableReason };
 
-interface DetailCallRecord {
-  readonly projectId: string;
-  readonly number: number;
-}
+interface DetailCallRecord { readonly projectId: string; readonly number: number }
 
 function defaultDetailReply(projectId: string, issueNumber: number): FakeIssueDetailReply {
   if (projectId === ALPHA_ID && issueNumber === TARGET_ISSUE.number) return buildIssueDetail();
@@ -220,9 +199,17 @@ interface OpenWideIssuesDetail {
   readonly detailApi: FakeIssueDetailApi;
 }
 
+async function expandCollapsedIssueProjects(user: UserEvent, scope: HTMLElement): Promise<void> {
+  for (const toggle of scope.querySelectorAll<HTMLElement>('[data-testid^="issues-project-"] h3 button[aria-expanded="false"]')) {
+    await user.click(toggle);
+  }
+}
+
 export async function openIssuesWithDetailApi(locale: Locale, detailApi: FakeIssueDetailApi = new FakeIssueDetailApi()): Promise<OpenWideIssuesDetail> {
+  globalThis.localStorage.removeItem("orca-board.issues.expanded-projects");
   const board = await openBoardWithConversation(locale, { snapshot: makeDetailBoardSnapshot(), wrapFetch: wrapWithIssueApis(detailApi) });
   const page = await openIssuesPage(board.user, board.sidebar);
+  await expandCollapsedIssueProjects(board.user, page);
   return { ...board, page, detailApi };
 }
 
@@ -231,10 +218,19 @@ export function isVisibleOnPage(el: Element | null): boolean {
 }
 
 export async function clickIssueRow(user: UserEvent, scope: HTMLElement, title: string): Promise<void> {
+  const found = await waitFor(() => {
+    const el = titleElement(scope, title);
+    if (el === null) throw new Error(`issue row "${title}" not found; text: ${textOf(scope).slice(0, 300)}`);
+    return el;
+  });
+  if (!isVisibleOnPage(found)) {
+    const toggle = found.closest<HTMLElement>('[data-testid^="issues-project-"]')?.querySelector<HTMLElement>('h3 button[aria-expanded="false"]') ?? null;
+    if (toggle !== null) await user.click(toggle);
+  }
   const clickable = await waitFor(() => {
-    const found = titleElement(scope, title);
-    if (found === null || !isVisibleOnPage(found)) throw new Error(`issue row "${title}" is not visible; text: ${textOf(scope).slice(0, 300)}`);
-    const btn = clickableOf(found);
+    const current = titleElement(scope, title);
+    if (current === null || !isVisibleOnPage(current)) throw new Error(`issue row "${title}" is not visible; text: ${textOf(scope).slice(0, 300)}`);
+    const btn = clickableOf(current);
     if (btn === null) throw new Error(`issue row "${title}" is not inside a clickable control`);
     return btn;
   });
