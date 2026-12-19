@@ -196,6 +196,35 @@ async function readHeadEntriesForPaths(
   return { ok: true, entries };
 }
 
+async function readProtectedEntries(
+  deps: PretestsCheckDeps,
+  args: ValidatedPretestsArgs,
+  pretestsSha: string,
+  parentSha: string | undefined,
+): Promise<{ readonly ok: true; readonly entries: Map<string, string> } | PretestsFailureResult> {
+  if (parentSha === undefined) {
+    // Use ls-tree instead of `diff-tree --root` because single-arg diff-tree still consults .git/info/grafts.
+    const lsOut = await execGitOnMachine(
+      deps,
+      args.machine,
+      args.repoPath,
+      ["ls-tree", "-r", "--full-tree", "-z", pretestsSha],
+      ["--literal-pathspecs"],
+    );
+    if (!lsOut.ok) return lsOut;
+    const entries = new Map<string, string>();
+    collectLsTreeEntries(lsOut.stdout, entries);
+    return { ok: true, entries };
+  }
+  const diffOut = await execGitOnMachine(
+    deps,
+    args.machine,
+    args.repoPath,
+    ["diff-tree", "-r", "--no-commit-id", "--no-renames", "--diff-filter=AMT", "-z", parentSha, pretestsSha],
+  );
+  return diffOut.ok ? parseDiffTreeProtectedEntries(diffOut.stdout) : diffOut;
+}
+
 /**
  * Verifies on `input.machine` via `git` that every file added or modified in
  * `input.pretestsCommit` retains the exact same mode, object type, and SHA at `input.headCommit`.
@@ -215,13 +244,7 @@ export async function checkPretestsUnchanged(
   const parentRes = await resolveFirstParentSha(deps, args, pretestsShaRes.sha);
   if (!parentRes.ok) return parentRes;
 
-  const diffArgs = parentRes.parentSha === undefined
-    ? ["diff-tree", "--root", "-r", "--no-commit-id", "--no-renames", "--diff-filter=AMT", "-z", pretestsShaRes.sha]
-    : ["diff-tree", "-r", "--no-commit-id", "--no-renames", "--diff-filter=AMT", "-z", parentRes.parentSha, pretestsShaRes.sha];
-  const diffOut = await execGitOnMachine(deps, args.machine, args.repoPath, diffArgs);
-  if (!diffOut.ok) return diffOut;
-
-  const parsedProtected = parseDiffTreeProtectedEntries(diffOut.stdout);
+  const parsedProtected = await readProtectedEntries(deps, args, pretestsShaRes.sha, parentRes.parentSha);
   if (!parsedProtected.ok) return parsedProtected;
   if (parsedProtected.entries.size === 0) {
     return fail("pretests_empty", `failed: pretestsCommit "${pretestsShaRes.sha}" contains no added or modified protected files.`);

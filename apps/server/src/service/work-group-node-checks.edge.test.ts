@@ -168,8 +168,9 @@ it("rejects empty diff-tree, malformed odd diff-tree output, and invalid cat-fil
   expect(badCommit).toMatchObject({ ok: false, reason: "commit_parse_failed" });
 });
 
-it("uses --root diff-tree for root commits even when commit body contains parent line", async () => {
-  const seenRootDiff: (readonly string[])[] = [];
+it("uses ls-tree -r instead of diff-tree --root for root commits even when commit body contains parent line", async () => {
+  const seenRootCalls: (readonly string[])[] = [];
+  const seenDiffCalls: (readonly string[])[] = [];
   const rootCommit = await checkPretestsUnchanged(
     {
       client: {
@@ -180,9 +181,10 @@ it("uses --root diff-tree for root commits even when commit body contains parent
             return Promise.resolve(fakeHcExecResult({ stdout: makeCommitObject(undefined, `message\nparent ${SHA_B}\n`) }));
           }
           if (cmd === "diff-tree") {
-            seenRootDiff.push(params.argv.slice(idx));
-            return Promise.resolve(fakeHcExecResult({ stdout: `:000000 100644 ${"0".repeat(40)} ${BLOB_SHA} A\0a.test.ts\0` }));
+            seenDiffCalls.push(params.argv.slice(idx));
+            return Promise.resolve(fakeHcExecResult({ stdout: "" }));
           }
+          if (cmd === "ls-tree") seenRootCalls.push(params.argv);
           return Promise.resolve(fakeHcExecResult({ stdout: `100644 blob ${BLOB_SHA}\ta.test.ts\0` }));
         },
       },
@@ -190,7 +192,39 @@ it("uses --root diff-tree for root commits even when commit body contains parent
     { machine: "box2", repoPath: "/repo", pretestsCommit: SHA_A, headCommit: SHA_A },
   );
   expect(rootCommit).toEqual({ ok: true });
-  expect(seenRootDiff).toEqual([["diff-tree", "--root", "-r", "--no-commit-id", "--no-renames", "--diff-filter=AMT", "-z", SHA_A]]);
+  expect(seenDiffCalls).toEqual([]);
+  expect(seenRootCalls[0]).toEqual(["git", "--no-replace-objects", "--literal-pathspecs", "-C", "/repo", "ls-tree", "-r", "--full-tree", "-z", SHA_A]);
+  expect(seenRootCalls[1]).toEqual(["git", "--no-replace-objects", "--literal-pathspecs", "-C", "/repo", "ls-tree", "--full-tree", "-z", SHA_A, "--", "a.test.ts"]);
+
+  const truncatedRoot = await checkPretestsUnchanged(
+    {
+      client: {
+        execOnMachine: (params) => {
+          const { cmd } = gitSubcommand(params);
+          if (cmd === "rev-parse") return Promise.resolve(fakeHcExecResult({ stdout: `${SHA_A}\n` }));
+          if (cmd === "cat-file") return Promise.resolve(fakeHcExecResult({ stdout: makeCommitObject() }));
+          return Promise.resolve(fakeHcExecResult({ stdout: `100644 blob ${BLOB_SHA}\ta.test.ts\0`, truncated: true }));
+        },
+      },
+    },
+    { machine: "box2", repoPath: "/repo", pretestsCommit: SHA_A, headCommit: SHA_A },
+  );
+  expect(truncatedRoot).toMatchObject({ ok: false, reason: "git_output_truncated" });
+
+  const emptyRoot = await checkPretestsUnchanged(
+    {
+      client: {
+        execOnMachine: (params) => {
+          const { cmd } = gitSubcommand(params);
+          if (cmd === "rev-parse") return Promise.resolve(fakeHcExecResult({ stdout: `${SHA_A}\n` }));
+          if (cmd === "cat-file") return Promise.resolve(fakeHcExecResult({ stdout: makeCommitObject() }));
+          return Promise.resolve(fakeHcExecResult({ stdout: "" }));
+        },
+      },
+    },
+    { machine: "box2", repoPath: "/repo", pretestsCommit: SHA_A, headCommit: SHA_A },
+  );
+  expect(emptyRoot).toMatchObject({ ok: false, reason: "pretests_empty" });
 });
 
 it("rejects unknown workflow checks and blank pretests parameters in resolveSpawnWorkflowNode and runPretestsWorkflowGate", async () => {
