@@ -168,6 +168,15 @@ describe("merged primary contract structure and metadata validation", () => {
       "events.subscribe",
       "pairing.create",
       "pairing.exchange",
+      "slots.acquire",
+      "slots.list",
+      "slots.release",
+      "workGroups.disband",
+      "workGroups.get",
+      "workGroups.list",
+      "workGroups.report",
+      "workGroups.start",
+      "workGroups.wait",
     ]);
     expect(CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
     expect(validateContractMetadata(contract)).toEqual([]);

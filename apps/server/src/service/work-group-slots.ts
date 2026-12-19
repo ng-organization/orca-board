@@ -1,0 +1,225 @@
+import {
+  ORCA_SLOTS_DOC_NAME,
+  OrcaSlotsDocSchema,
+  type AcquireSlotInput,
+  type AcquireSlotOutput,
+  type ListSlotsOutput,
+  type OrcaSlotsDoc,
+  type ReleaseSlotInput,
+  type ReleaseSlotOutput,
+  type SlotQueueItem,
+  type SlotScopeRecord,
+} from "@orca-board/contract";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
+import {
+  resolveTerminalRef,
+  sameTerminalRef,
+  type MachineLookupContext,
+} from "./work-group-terminal-address.ts";
+
+export interface SlotDeps {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+}
+
+export type ReleaseSlotOutcome =
+  | { readonly ok: true; readonly output: ReleaseSlotOutput }
+  | { readonly ok: false; readonly code: "OFFLINE_FORCE_REQUIRED" };
+
+const parseSlotsDoc = (raw: unknown): OrcaSlotsDoc => OrcaSlotsDocSchema.parse(raw);
+const emptySlotsDoc = (): OrcaSlotsDoc => ({ scopes: [] });
+
+function promoteQueue(
+  limit: number,
+  holders: readonly SlotQueueItem[],
+  queue: readonly SlotQueueItem[],
+): { readonly holders: SlotQueueItem[]; readonly queue: SlotQueueItem[]; readonly promoted: string[] } {
+  const nextHolders = [...holders];
+  const nextQueue = [...queue];
+  const promoted: string[] = [];
+  while (nextHolders.length < limit && nextQueue.length > 0) {
+    const head = nextQueue.shift();
+    if (head === undefined) break;
+    nextHolders.push(head);
+    promoted.push(head.holder);
+  }
+  return { holders: nextHolders, queue: nextQueue, promoted };
+}
+
+function replaceScope(doc: OrcaSlotsDoc, updated: SlotScopeRecord): OrcaSlotsDoc {
+  const found = doc.scopes.some((item) => item.scope === updated.scope);
+  const scopes = found
+    ? doc.scopes.map((item) => (item.scope === updated.scope ? updated : item))
+    : [...doc.scopes, updated];
+  return { scopes: scopes.filter((s) => s.holders.length > 0 || s.queue.length > 0) };
+}
+
+export function acquireSlotInDoc(
+  deps: SlotDeps,
+  input: AcquireSlotInput,
+  machineCtx: MachineLookupContext,
+): Promise<AcquireSlotOutput> {
+  return casUpdateDoc<OrcaSlotsDoc, AcquireSlotOutput>({
+    ...deps,
+    docName: ORCA_SLOTS_DOC_NAME,
+    parseDoc: parseSlotsDoc,
+    mutate: (current) => {
+      const doc = current ?? emptySlotsDoc();
+      const existing = doc.scopes.find((s) => s.scope === input.scope);
+      const limit = input.limit ?? existing?.limit ?? 1;
+      const holders = existing?.holders ?? [];
+      const queue = existing?.queue ?? [];
+      if (holders.some((h) => sameTerminalRef(h.holder, input.holder, machineCtx))) {
+        const limitChanged = existing !== undefined && existing.limit !== limit;
+        const nextDoc = limitChanged ? replaceScope(doc, { scope: input.scope, limit, holders, queue }) : doc;
+        return { nextDoc, shouldWrite: limitChanged, result: { scope: input.scope, holder: input.holder, status: "acquired" as const, position: 0 } };
+      }
+      const qIdx = queue.findIndex((q) => sameTerminalRef(q.holder, input.holder, machineCtx));
+      if (qIdx >= 0) {
+        return { nextDoc: doc, shouldWrite: false, result: { scope: input.scope, holder: input.holder, status: "queued" as const, position: qIdx + 1 } };
+      }
+      if (holders.length < limit && queue.length === 0) {
+        const nextDoc = replaceScope(doc, { scope: input.scope, limit, holders: [...holders, { holder: input.holder }], queue });
+        return { nextDoc, shouldWrite: true, result: { scope: input.scope, holder: input.holder, status: "acquired" as const, position: 0 } };
+      }
+      const nextQueue = [...queue, { holder: input.holder }];
+      return {
+        nextDoc: replaceScope(doc, { scope: input.scope, limit, holders, queue: nextQueue }),
+        shouldWrite: true,
+        result: { scope: input.scope, holder: input.holder, status: "queued" as const, position: nextQueue.length },
+      };
+    },
+  });
+}
+
+export function releaseSlotInDoc(
+  deps: SlotDeps,
+  input: ReleaseSlotInput,
+  machineCtx: MachineLookupContext,
+): Promise<ReleaseSlotOutcome> {
+  const targetInfo = resolveTerminalRef(input.holder, machineCtx);
+  return casUpdateDoc<OrcaSlotsDoc, ReleaseSlotOutcome>({
+    ...deps,
+    docName: ORCA_SLOTS_DOC_NAME,
+    parseDoc: parseSlotsDoc,
+    mutate: (current) => {
+      const doc = current ?? emptySlotsDoc();
+      const existing = doc.scopes.find((s) => s.scope === input.scope);
+      if (existing === undefined) {
+        return { nextDoc: doc, shouldWrite: false, result: { ok: true as const, output: { scope: input.scope, holder: input.holder, released: false, promotedHolders: [] } } };
+      }
+      const isHolder = existing.holders.some((h) => sameTerminalRef(h.holder, input.holder, machineCtx));
+      if (isHolder && targetInfo.isOffline && input.force !== true) {
+        return { nextDoc: doc, shouldWrite: false, result: { ok: false as const, code: "OFFLINE_FORCE_REQUIRED" as const } };
+      }
+      const keptHolders = existing.holders.filter((h) => !sameTerminalRef(h.holder, input.holder, machineCtx));
+      const keptQueue = existing.queue.filter((q) => !sameTerminalRef(q.holder, input.holder, machineCtx));
+      if (keptHolders.length === existing.holders.length && keptQueue.length === existing.queue.length) {
+        return { nextDoc: doc, shouldWrite: false, result: { ok: true as const, output: { scope: input.scope, holder: input.holder, released: false, promotedHolders: [] } } };
+      }
+      const promoted = promoteQueue(existing.limit, keptHolders, keptQueue);
+      return {
+        nextDoc: replaceScope(doc, { scope: input.scope, limit: existing.limit, holders: promoted.holders, queue: promoted.queue }),
+        shouldWrite: true,
+        result: { ok: true as const, output: { scope: input.scope, holder: input.holder, released: true, promotedHolders: promoted.promoted } },
+      };
+    },
+  });
+}
+
+export async function listSlotsFromDoc(
+  herdrClient: HerdrClientPort,
+  machineCtx: MachineLookupContext,
+): Promise<ListSlotsOutput> {
+  const { value } = await readDocOrNull(herdrClient, ORCA_SLOTS_DOC_NAME, parseSlotsDoc);
+  const doc = value ?? emptySlotsDoc();
+  return {
+    slots: doc.scopes.map((s) => ({
+      scope: s.scope,
+      limit: s.limit,
+      holders: s.holders.map((h) => ({ holder: h.holder, offlineOccupied: resolveTerminalRef(h.holder, machineCtx).isOffline })),
+      queue: s.queue,
+    })),
+  };
+}
+
+function shouldAutoReclaimHolder(
+  holder: string,
+  machineCtx: MachineLookupContext,
+  terminalsByAddress: ReadonlyMap<string, HerdrTerminal>,
+): boolean {
+  const resolved = resolveTerminalRef(holder, machineCtx);
+  if (resolved.isOffline) return false;
+  const terminal = terminalsByAddress.get(resolved.address);
+  return terminal === undefined || terminal.state === "finished";
+}
+
+function sweepSlotsDoc(
+  doc: OrcaSlotsDoc,
+  shouldDrop: (holder: string) => boolean,
+): { readonly nextDoc: OrcaSlotsDoc; readonly droppedHolders: string[] } {
+  const dropped: string[] = [];
+  const nextScopes: SlotScopeRecord[] = [];
+  for (const item of doc.scopes) {
+    const keptHolders = item.holders.filter((h) => {
+      if (shouldDrop(h.holder)) { dropped.push(h.holder); return false; }
+      return true;
+    });
+    const keptQueue = item.queue.filter((q) => {
+      if (shouldDrop(q.holder)) { dropped.push(q.holder); return false; }
+      return true;
+    });
+    const promoted = promoteQueue(item.limit, keptHolders, keptQueue);
+    if (promoted.holders.length > 0 || promoted.queue.length > 0) {
+      nextScopes.push({ scope: item.scope, limit: item.limit, holders: promoted.holders, queue: promoted.queue });
+    }
+  }
+  return { nextDoc: { scopes: nextScopes }, droppedHolders: dropped };
+}
+
+export async function reconcileSlotsInDoc(
+  deps: SlotDeps,
+  machineCtx: MachineLookupContext,
+  terminals: readonly HerdrTerminal[],
+): Promise<void> {
+  const existing = await readDocOrNull(deps.herdrClient, ORCA_SLOTS_DOC_NAME, parseSlotsDoc);
+  if (existing.value === null || existing.value.scopes.length === 0) return;
+  const byAddress = new Map(terminals.map((t) => [t.address, t]));
+  await casUpdateDoc({
+    ...deps,
+    docName: ORCA_SLOTS_DOC_NAME,
+    parseDoc: parseSlotsDoc,
+    mutate: (current) => {
+      if (current === null || current.scopes.length === 0) {
+        return { nextDoc: current, shouldWrite: false, result: undefined };
+      }
+      const swept = sweepSlotsDoc(current, (h) => shouldAutoReclaimHolder(h, machineCtx, byAddress));
+      return { nextDoc: swept.nextDoc, shouldWrite: swept.droppedHolders.length > 0, result: undefined };
+    },
+  });
+}
+
+export async function releaseGroupHoldersInDoc(
+  deps: SlotDeps,
+  memberRefs: readonly string[],
+  machineCtx: MachineLookupContext,
+): Promise<readonly string[]> {
+  if (memberRefs.length === 0) return [];
+  const existing = await readDocOrNull(deps.herdrClient, ORCA_SLOTS_DOC_NAME, parseSlotsDoc);
+  if (existing.value === null || existing.value.scopes.length === 0) return [];
+  const matches = (holder: string): boolean => memberRefs.some((m) => sameTerminalRef(holder, m, machineCtx));
+  return casUpdateDoc({
+    ...deps,
+    docName: ORCA_SLOTS_DOC_NAME,
+    parseDoc: parseSlotsDoc,
+    mutate: (current) => {
+      if (current === null || current.scopes.length === 0) {
+        return { nextDoc: current, shouldWrite: false, result: [] };
+      }
+      const swept = sweepSlotsDoc(current, matches);
+      return { nextDoc: swept.nextDoc, shouldWrite: swept.droppedHolders.length > 0, result: [...new Set(swept.droppedHolders)] };
+    },
+  });
+}

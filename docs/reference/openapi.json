@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-885c8cd7baf916df",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-885c8cd7baf916df. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-982426cfc320a0f3",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-982426cfc320a0f3. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -1443,6 +1443,807 @@
         "required": [
           "deviceId",
           "revokedAt"
+        ],
+        "additionalProperties": false
+      },
+      "SlotQueueItem": {
+        "type": "object",
+        "properties": {
+          "holder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          }
+        },
+        "required": [
+          "holder"
+        ],
+        "additionalProperties": false
+      },
+      "SlotHolderView": {
+        "type": "object",
+        "properties": {
+          "holder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "offlineOccupied": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "holder",
+          "offlineOccupied"
+        ],
+        "additionalProperties": false
+      },
+      "SlotScopeView": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 9,
+            "maxLength": 256
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256
+          },
+          "holders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SlotHolderView"
+            }
+          },
+          "queue": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SlotQueueItem"
+            }
+          }
+        },
+        "required": [
+          "scope",
+          "limit",
+          "holders",
+          "queue"
+        ],
+        "additionalProperties": false
+      },
+      "AcquireSlotInput": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 9,
+            "maxLength": 256
+          },
+          "holder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256
+          }
+        },
+        "required": [
+          "scope",
+          "holder"
+        ],
+        "additionalProperties": false
+      },
+      "AcquireSlotOutput": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 9,
+            "maxLength": 256
+          },
+          "holder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "status": {
+            "enum": [
+              "acquired",
+              "queued"
+            ],
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "scope",
+          "holder",
+          "status",
+          "position"
+        ],
+        "additionalProperties": false
+      },
+      "ReleaseSlotInput": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 9,
+            "maxLength": 256
+          },
+          "holder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "force": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scope",
+          "holder"
+        ],
+        "additionalProperties": false
+      },
+      "ReleaseSlotOutput": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 9,
+            "maxLength": 256
+          },
+          "holder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "released": {
+            "type": "boolean"
+          },
+          "promotedHolders": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 136,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+            }
+          }
+        },
+        "required": [
+          "scope",
+          "holder",
+          "released",
+          "promotedHolders"
+        ],
+        "additionalProperties": false
+      },
+      "ListSlotsOutput": {
+        "type": "object",
+        "properties": {
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SlotScopeView"
+            }
+          }
+        },
+        "required": [
+          "slots"
+        ],
+        "additionalProperties": false
+      },
+      "WorkGroupMemberRecord": {
+        "type": "object",
+        "properties": {
+          "terminalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          "deliveredReportSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "terminalId",
+          "address",
+          "role",
+          "deliveredReportSeq"
+        ],
+        "additionalProperties": false
+      },
+      "WorkGroupWorktreeRecord": {
+        "type": "object",
+        "properties": {
+          "machineCode": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 7,
+            "pattern": "^m[1-9][0-9]{0,5}$"
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "pathHash": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "machineCode",
+          "branch"
+        ],
+        "additionalProperties": false
+      },
+      "WorkGroupRosterDoc": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "maxLength": 28,
+            "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 21,
+                "maxLength": 69,
+                "pattern": "^repo:[0-9a-f]{16,64}$"
+              },
+              {
+                "type": "string",
+                "minLength": 25,
+                "maxLength": 78,
+                "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+              },
+              {
+                "const": "other"
+              }
+            ]
+          },
+          "issueNumber": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "leadTerminalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "configVersion": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkGroupMemberRecord"
+            }
+          },
+          "worktrees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkGroupWorktreeRecord"
+            },
+            "default": []
+          }
+        },
+        "required": [
+          "groupId",
+          "projectId",
+          "issueNumber",
+          "leadTerminalId",
+          "configVersion",
+          "createdAt",
+          "members"
+        ],
+        "additionalProperties": false
+      },
+      "WorkGroupInboxEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          "kind": {
+            "enum": [
+              "done",
+              "decide",
+              "stuck"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "recoveredFromLabel": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "time",
+          "from",
+          "role",
+          "kind",
+          "summary",
+          "links",
+          "read"
+        ],
+        "additionalProperties": false
+      },
+      "StartWorkGroupInput": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 21,
+                "maxLength": 69,
+                "pattern": "^repo:[0-9a-f]{16,64}$"
+              },
+              {
+                "type": "string",
+                "minLength": 25,
+                "maxLength": 78,
+                "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+              },
+              {
+                "const": "other"
+              }
+            ]
+          },
+          "issueNumber": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "leadTerminalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "issueNumber",
+          "leadTerminalId"
+        ],
+        "additionalProperties": false
+      },
+      "StartWorkGroupOutput": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "maxLength": 28,
+            "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+          },
+          "configVersion": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "workGroup": {
+            "$ref": "#/components/schemas/WorkGroupRosterDoc"
+          }
+        },
+        "required": [
+          "groupId",
+          "configVersion",
+          "workGroup"
+        ],
+        "additionalProperties": false
+      },
+      "ListWorkGroupsOutput": {
+        "type": "object",
+        "properties": {
+          "workGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkGroupRosterDoc"
+            }
+          }
+        },
+        "required": [
+          "workGroups"
+        ],
+        "additionalProperties": false
+      },
+      "GetWorkGroupInput": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "maxLength": 28,
+            "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "additionalProperties": false
+      },
+      "GetWorkGroupOutput": {
+        "type": "object",
+        "properties": {
+          "workGroup": {
+            "$ref": "#/components/schemas/WorkGroupRosterDoc"
+          },
+          "inbox": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkGroupInboxEntry"
+            }
+          }
+        },
+        "required": [
+          "workGroup",
+          "inbox"
+        ],
+        "additionalProperties": false
+      },
+      "ReportWorkGroupInput": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "maxLength": 28,
+            "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "report": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "done"
+                  },
+                  "summary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "links": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    }
+                  },
+                  "evidence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "summary",
+                  "links",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "decide"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "recommendation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "question",
+                  "options",
+                  "recommendation",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "stuck"
+                  },
+                  "where": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "tried": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "needs": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "where",
+                  "tried",
+                  "needs"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "groupId",
+          "from",
+          "seq",
+          "report"
+        ],
+        "additionalProperties": false
+      },
+      "ReportWorkGroupOutput": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "maxLength": 28,
+            "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "deliveredReportSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deduplicated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "groupId",
+          "seq",
+          "deliveredReportSeq",
+          "deduplicated"
+        ],
+        "additionalProperties": false
+      },
+      "WaitWorkGroupInput": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "maxLength": 28,
+            "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+          },
+          "timeoutSeconds": {
+            "type": "number",
+            "maximum": 600,
+            "exclusiveMinimum": 0,
+            "default": 30
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "additionalProperties": false
+      },
+      "WaitWorkGroupOutput": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "maxLength": 28,
+            "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+          },
+          "ended": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "terminal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 136,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unreadCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "groupId",
+          "ended",
+          "reason",
+          "terminal",
+          "unreadCount"
+        ],
+        "additionalProperties": false
+      },
+      "DisbandWorkGroupInput": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "maxLength": 28,
+            "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "additionalProperties": false
+      },
+      "DisbandWorkGroupOutput": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "maxLength": 28,
+            "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+          },
+          "disbanded": {
+            "type": "boolean"
+          },
+          "stoppedMembers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 136,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+            }
+          },
+          "releasedHolders": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 136,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+            }
+          }
+        },
+        "required": [
+          "groupId",
+          "disbanded",
+          "stoppedMembers",
+          "releasedHolders"
         ],
         "additionalProperties": false
       },
@@ -4948,6 +5749,4217 @@
           "auth": "bearer",
           "allowedIdentities": [
             "owner"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      }
+    },
+    "/work-groups": {
+      "post": {
+        "operationId": "workGroups.start",
+        "summary": "Start a cross-machine work group backed by herdr-core shared documents",
+        "description": "Generates a globally unique wg-<issueNumber>-<6 lowercase alnum> work group id, locks the active orchestration config version hash, and initializes owg-<groupId> and oin-<groupId> on the master herdr-core (ADR 0026).",
+        "tags": [
+          "work-groups"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartWorkGroupInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartWorkGroupOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner",
+            "role"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      },
+      "get": {
+        "operationId": "workGroups.list",
+        "summary": "List active work groups reconstructed from master herdr-core documents",
+        "description": "Returns all active work group rosters stored in master herdr-core owg-<groupId> documents without requiring SQLite persistence.",
+        "tags": [
+          "work-groups"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListWorkGroupsOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner",
+            "role"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      }
+    },
+    "/work-groups/{groupId}": {
+      "get": {
+        "operationId": "workGroups.get",
+        "summary": "Get a work group roster and compact report inbox",
+        "description": "Reads owg-<groupId> and oin-<groupId> from the master herdr-core together with live group member terminals.",
+        "tags": [
+          "work-groups"
+        ],
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 28,
+              "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetWorkGroupOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner",
+            "role"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      }
+    },
+    "/work-groups/{groupId}/report": {
+      "post": {
+        "operationId": "workGroups.report",
+        "summary": "Submit a structured done, decide, or stuck report to a work group inbox",
+        "description": "Validates report payload against DoneReportPayloadSchema, DecideReportPayloadSchema, or StuckReportPayloadSchema with a positive integer seq, idempotently writes a compact summary + external links entry into oin-<groupId> with window pruning (all unread + latest 50 read), advances deliveredReportSeq in owg-<groupId> via CAS, and wakes the lead terminal via terminal.send.",
+        "tags": [
+          "work-groups"
+        ],
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 28,
+              "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 136,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "report": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "done"
+                          },
+                          "summary": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          },
+                          "links": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 512
+                            }
+                          },
+                          "evidence": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4000
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "summary",
+                          "links",
+                          "evidence"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "decide"
+                          },
+                          "question": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1000
+                          },
+                          "options": {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 4,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            }
+                          },
+                          "recommendation": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          },
+                          "reason": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "question",
+                          "options",
+                          "recommendation",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "stuck"
+                          },
+                          "where": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          },
+                          "tried": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2000
+                          },
+                          "needs": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1000
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "where",
+                          "tried",
+                          "needs"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "from",
+                  "seq",
+                  "report"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportWorkGroupOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner",
+            "role"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      }
+    },
+    "/work-groups/{groupId}/wait": {
+      "post": {
+        "operationId": "workGroups.wait",
+        "summary": "Wait for child member state transitions or new inbox reports in a work group",
+        "description": "Wraps herdr-core terminal.wait on the work group lead/children or returns early when a new report arrives.",
+        "tags": [
+          "work-groups"
+        ],
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 28,
+              "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "timeoutSeconds": {
+                    "type": "number",
+                    "maximum": 600,
+                    "exclusiveMinimum": 0,
+                    "default": 30
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitWorkGroupOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner",
+            "role"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      }
+    },
+    "/work-groups/{groupId}/disband": {
+      "post": {
+        "operationId": "workGroups.disband",
+        "summary": "Disband a work group, stop member terminals, release group slots, and tombstone docs",
+        "description": "Kills and removes member terminals belonging to the work group, releases only slots held by group members in orca-slots, and writes null tombstones to owg-<groupId> and oin-<groupId>.",
+        "tags": [
+          "work-groups"
+        ],
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 28,
+              "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisbandWorkGroupOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner",
+            "role"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      }
+    },
+    "/slots/acquire": {
+      "post": {
+        "operationId": "slots.acquire",
+        "summary": "Acquire or enqueue a concurrency slot in the master orca-slots document",
+        "description": "Acquires a project:<projectId> concurrency slot or resource:<machineTarget>:<app>[:<accountAlias>] exclusivity slot (default limit 1) via optimistic CAS on orca-slots, queueing FIFO when full.",
+        "tags": [
+          "slots"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcquireSlotInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquireSlotOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner",
+            "role"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      }
+    },
+    "/slots/release": {
+      "post": {
+        "operationId": "slots.release",
+        "summary": "Release a held or queued concurrency slot and promote the next FIFO waiter",
+        "description": "Releases a slot in orca-slots via CAS and promotes the FIFO queue head. Holders on offline machines (unreachable, connecting, needs_login) require force=true to prevent accidental double-assignment.",
+        "tags": [
+          "slots"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseSlotInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseSlotOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner",
+            "role"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        }
+      }
+    },
+    "/slots": {
+      "get": {
+        "operationId": "slots.list",
+        "summary": "List concurrency slot holders, FIFO queues, and offline occupation markers",
+        "description": "Returns all active scopes from orca-slots, annotating holders whose machine is unreachable, connecting, or needs_login with offlineOccupied=true.",
+        "tags": [
+          "slots"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListSlotsOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner",
+            "role"
           ]
         },
         "x-orca-cli": {

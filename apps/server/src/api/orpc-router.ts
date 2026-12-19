@@ -1,25 +1,32 @@
 import {
   Segment5BoardEventSchema, SubscribeEventsInputSchema, boardSettingsContract, ciContract, contract,
   defineProcedure, issuesContract, pinTerminalProcedure, quotaContract, renameAgentProcedure,
-  segment3Contract, segment5Contract, type BoardLocale, type Identity, type Segment5BoardEvent,
+  segment3Contract, segment5Contract, type BoardLocale, type Segment5BoardEvent,
 } from "@orca-board/contract";
-import { ORPCError, eventIterator, implement, withEventMeta } from "@orpc/server";
+import { eventIterator, implement, withEventMeta } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
-import type { AuthenticatedCredential, AuthService } from "../service/auth-service.ts";
+import type { AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
 import { CiProjectNotFoundError, type CiService } from "../service/ci-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
 import type { IssuesService } from "../service/issues-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
 import type { QuotaService } from "../service/quota-service.ts";
+import type { WorkGroupService } from "../service/work-group-service.ts";
 import { throwIssuesServiceError } from "./issues-handlers.ts";
-import { createContractAuthMiddleware, type ApiLogger, type RequestContext } from "./orpc-shared.ts";
+import {
+  attachLeaseToStream, createContractAuthMiddleware, parseOptionalAfterSeq, requireAuth, requireIdentity,
+  type ApiLogger, type RequestContext,
+} from "./orpc-shared.ts";
+
+export { attachLeaseToStream };
 import {
   buildOrpcError, dispatchTerminalScreenInput, requireService, throwAgentActionError,
   throwConversationError, throwPinTerminalError, throwReadTerminalError, throwRenameAgentError,
   wrapConversationEventStream,
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
+import { assertStrictJsonTypes, requireWorkGroupService, unwrapWorkGroupResult } from "./work-group-handlers.ts";
 
 export interface CreateOrpcRouterOptions {
   readonly authService: AuthService;
@@ -31,6 +38,7 @@ export interface CreateOrpcRouterOptions {
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
   readonly questionService?: QuestionService;
+  readonly workGroupService?: WorkGroupService;
   readonly getPairingBoardUrl?: () => string | null;
   readonly logger: ApiLogger;
 }
@@ -47,46 +55,9 @@ const serverContract = {
   conversations: segment3Contract.conversations,
   terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
   questions: segment5Contract.questions, ci: ciContract.ci, issues: issuesContract.issues, quota: quotaContract.quota,
+  workGroups: contract.workGroups, slots: contract.slots,
   events: { subscribe: serverEventsSubscribeProcedure }, pairing: contract.pairing, devices: contract.devices,
 } as const;
-
-function parseOptionalAfterSeq(explicitAfterSeq: number | undefined, lastEventIdHeader: string | undefined): number | undefined {
-  if (explicitAfterSeq !== undefined) return explicitAfterSeq;
-  if (lastEventIdHeader === undefined) return undefined;
-  const trimmed = lastEventIdHeader.trim();
-  if (!/^\d+$/u.test(trimmed)) return undefined;
-  const parsed = Number.parseInt(trimmed, 10);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
-}
-
-function requireIdentity(identity: Identity | null): Identity {
-  if (identity === null) throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
-  return identity;
-}
-
-function requireAuth(auth: AuthenticatedCredential | null): AuthenticatedCredential {
-  if (auth === null) throw new ORPCError("INTERNAL_ERROR", { status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" } });
-  return auth;
-}
-
-export function attachLeaseToStream<T>(stream: AsyncGenerator<T, void, void>, release: () => void): AsyncGenerator<T, void, void> {
-  let released = false;
-  const releaseOnce = (): void => { if (!released) { released = true; release(); } };
-  const proxy: AsyncGenerator<T, void, void> = {
-    [Symbol.asyncIterator]: () => proxy,
-    [Symbol.asyncDispose]: async () => { try { await stream[Symbol.asyncDispose](); } finally { releaseOnce(); } },
-    next: async (...args) => {
-      try {
-        const res = await stream.next(...args);
-        if (res.done === true) releaseOnce();
-        return res;
-      } catch (err: unknown) { releaseOnce(); throw err; }
-    },
-    return: async (value) => { try { return await stream.return(value); } finally { releaseOnce(); } },
-    throw: async (err?: unknown) => { try { return await stream.throw(err); } finally { releaseOnce(); } },
-  };
-  return proxy;
-}
 
 function createGuardedImplementer(options: CreateOrpcRouterOptions) {
   return implement(serverContract).$context<RequestContext>().use(createContractAuthMiddleware(options.authService, options.logger));
@@ -278,6 +249,40 @@ function buildPairingAndDeviceHandlers(guarded: GuardedImplementer, options: Cre
   };
 }
 
+function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+  const svc = () => requireWorkGroupService(options.workGroupService);
+  return {
+    workGroups: {
+      start: guarded.workGroups.start.handler(async ({ input, context }) => {
+        await assertStrictJsonTypes(context, { issueNumber: "number" });
+        return unwrapWorkGroupResult(svc().startWorkGroup(input));
+      }),
+      list: guarded.workGroups.list.handler(() => unwrapWorkGroupResult(svc().listWorkGroups())),
+      get: guarded.workGroups.get.handler(({ input }) => unwrapWorkGroupResult(svc().getWorkGroup(input))),
+      report: guarded.workGroups.report.handler(async ({ input, context }) => {
+        await assertStrictJsonTypes(context, { seq: "number" });
+        return unwrapWorkGroupResult(svc().reportWorkGroup(input));
+      }),
+      wait: guarded.workGroups.wait.handler(async ({ input, context, signal }) => {
+        await assertStrictJsonTypes(context, { timeoutSeconds: "number" });
+        return unwrapWorkGroupResult(svc().waitWorkGroup(input, signal ?? context.signal));
+      }),
+      disband: guarded.workGroups.disband.handler(({ input }) => unwrapWorkGroupResult(svc().disbandWorkGroup(input))),
+    },
+    slots: {
+      acquire: guarded.slots.acquire.handler(async ({ input, context }) => {
+        await assertStrictJsonTypes(context, { limit: "number" });
+        return unwrapWorkGroupResult(svc().acquireSlot(input));
+      }),
+      release: guarded.slots.release.handler(async ({ input, context }) => {
+        await assertStrictJsonTypes(context, { force: "boolean" });
+        return unwrapWorkGroupResult(svc().releaseSlot(input));
+      }),
+      list: guarded.slots.list.handler(() => unwrapWorkGroupResult(svc().listSlots())),
+    },
+  };
+}
+
 function buildRouter(options: CreateOrpcRouterOptions) {
   const guarded = createGuardedImplementer(options);
   return guarded.router({
@@ -286,23 +291,18 @@ function buildRouter(options: CreateOrpcRouterOptions) {
     conversations: buildConversationHandlers(guarded, options),
     questions: buildQuestionHandlers(guarded, options),
     ...buildCiAndIssuesHandlers(guarded, options),
-    quota: { list: guarded.quota.list.handler(({ input }) => {
-      if (options.quotaService === undefined) throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
-      return options.quotaService.listQuota(input);
-    }) },
+    ...buildWorkGroupAndSlotHandlers(guarded, options),
+    quota: { list: guarded.quota.list.handler(({ input }) => requireService(options.quotaService).listQuota(input)) },
     terminals: buildTerminalHandlers(guarded, options),
     events: {
       subscribe: guarded.events.subscribe.handler(async function* ({ input, context, signal }): AsyncGenerator<Segment5BoardEvent, void, void> {
         const deviceId = context.auth?.deviceId ?? null;
         const lease = options.authService.acquireDeviceStreamLease(deviceId, signal ?? context.signal);
         try {
-          const afterSeq = parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader);
-          for await (const event of options.boardService.subscribeEvents(afterSeq, lease.signal, deviceId)) {
+          for await (const event of options.boardService.subscribeEvents(parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader), lease.signal, deviceId)) {
             yield withEventMeta(event, { id: String(event.seq) });
           }
-        } finally {
-          lease.release();
-        }
+        } finally { lease.release(); }
       }),
     },
     ...buildPairingAndDeviceHandlers(guarded, options),

@@ -80,9 +80,7 @@ export class SqliteAuthAndEventRepo {
         : params.identity.kind === "standalone_agent"
           ? params.identity.agentId
           : null;
-    const isWorkerRole =
-      params.isWorkerRole === true ||
-      (params.identity.kind === "role" && params.identity.role === "worker");
+    const isWorkerRole = params.isWorkerRole === true;
     this.db
       .prepare(
         "INSERT INTO credentials (token_hash, identity_kind, identity_json, origin, bound_agent_id, is_worker_role, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(token_hash) DO NOTHING",
@@ -117,9 +115,7 @@ export class SqliteAuthAndEventRepo {
       identity,
       origin: parsed.origin,
       boundAgentId: parsed.bound_agent_id,
-      isWorkerRole:
-        parsed.is_worker_role === 1 ||
-        (identity.kind === "role" && identity.role === "worker"),
+      isWorkerRole: parsed.is_worker_role === 1,
       tokenHash,
       deviceId: parsed.device_id ?? null,
       deviceLastUsedAt: parsed.device_last_used_at ?? null,
