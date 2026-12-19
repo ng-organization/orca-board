@@ -47,24 +47,32 @@ async function waitForEsrch(pid: number, timeoutMs: number): Promise<void> {
 function writeLeaderWithStubbornGrandchild(pidFile: string): string {
   const dir = mkdtempSync(join(tmpdir(), "orca-quota-kill-"));
   tempDirs.push(dir);
-  const scriptPath = join(dir, "leader.mjs");
-  const script = `
-import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+  const grandchildPath = join(dir, "grandchild.mjs");
+  const leaderPath = join(dir, "leader.mjs");
+  const grandchildScript = `
+import { renameSync, writeFileSync } from "node:fs";
 
-const grandchild = spawn(
-  process.execPath,
-  ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'],
-  { stdio: "ignore", detached: false },
-);
-writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid));
+process.on("SIGTERM", () => {});
+const tempPidFile = ${JSON.stringify(`${pidFile}.tmp`)};
+writeFileSync(tempPidFile, String(process.pid));
+renameSync(tempPidFile, ${JSON.stringify(pidFile)});
+setInterval(() => {}, 1000);
+`;
+  const leaderScript = `
+import { spawn } from "node:child_process";
+
+spawn(process.execPath, [${JSON.stringify(grandchildPath)}], {
+  stdio: "ignore",
+  detached: false,
+});
 process.on("SIGTERM", () => {
   process.exit(0);
 });
 setInterval(() => {}, 1000);
 `;
-  writeFileSync(scriptPath, script, "utf8");
-  return scriptPath;
+  writeFileSync(grandchildPath, grandchildScript, "utf8");
+  writeFileSync(leaderPath, leaderScript, "utf8");
+  return leaderPath;
 }
 
 afterEach(() => {
