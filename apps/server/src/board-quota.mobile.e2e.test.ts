@@ -12,7 +12,7 @@ import {
 // #771 验收测试（#738 额度页 5/5），iPhone 390×844、开 hasTouch、一律用 .tap()：
 // 验收 1（抽屉底行 5 入口单行不溢出、点「额度」进页并高亮）、验收 3（刷新中禁用、冷却禁用、不混写）、
 // 验收 4 第 3 条（安全区只让一次）、第 6 条（切后台再切回静默再读、不出黄条红条）、第 7 条（刷新按钮点击区 ≥ 34px）与整页无横向溢出。
-// 刷新、冷却和切回前台几条在浏览器里拦下 GET /quota，按需回造好的数据（Claude Code 8 个号、agy 2 个号、Codex 未配置）。
+// 刷新、冷却和切回看板几条在浏览器里拦下 GET /quota，按需回造好的数据（Claude Code 8 个号、agy 2 个号、Codex 未配置）。
 
 const TITLE = "额度";
 const NAV = /^(看板底部入口|Board navigation)$/u;
@@ -173,10 +173,10 @@ it("#771 验收 4 第 6 条（iPhone 切后台 10 分钟再切回）：缓存过
     offsetMs = 10 * 60_000;
     await page.clock.setSystemTime(Date.now() + offsetMs);
     await dispatchVisibility(page, "visible");
-    await expect.poll(() => handle.quotaRequests().length, { message: "切回前台、缓存已过期时再读一次额度", timeout: 5_000 }).toBeGreaterThan(before);
+    await expect.poll(() => handle.quotaRequests().length, { message: "切回看板、缓存已过期时再读一次额度", timeout: 5_000 }).toBeGreaterThan(before);
     await page.waitForTimeout(2_500);
-    expect.soft(await readAlarmBars(page), "切回前台后不出现断网黄条、报错红条或别的 role=alert 横幅").toEqual([]);
-    expect((await probeRow(page, TITLE, FIRST_ROW)).found, "切回前台后数据照常显示").toBe(true);
+    expect.soft(await readAlarmBars(page), "切回看板后不出现断网黄条、报错红条或别的 role=alert 横幅").toEqual([]);
+    expect((await probeRow(page, TITLE, FIRST_ROW)).found, "切回看板后数据照常显示").toBe(true);
   } finally {
     await handle.close();
   }
