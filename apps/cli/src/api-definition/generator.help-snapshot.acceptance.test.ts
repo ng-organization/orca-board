@@ -7,6 +7,35 @@ import { expect, it } from "vitest";
 import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
 
 const VERSION_PATTERN = /\(v\d+-[0-9a-f]+\)/gu;
+const ADR_0026_COMMAND_LINE = /^\s+(?:work-groups?|slots)(?:\s|$)/u;
+const ADR_0026_DEVICE_SUMMARY_LINE = /^( {2}device {5}.*)（ls、revoke、check）$/u;
+const COMMAND_SECTIONS = new Set(["接口命令:", "内置命令:"]);
+
+function normalizeAdr0026RootHelp(helpText: string): string {
+  let section = "";
+  const normalized: string[] = [];
+  for (const line of helpText.split("\n")) {
+    if (line === "") {
+      section = "";
+      normalized.push(line);
+      continue;
+    }
+    if (!line.startsWith(" ")) {
+      section = line;
+      normalized.push(line);
+      continue;
+    }
+    if (COMMAND_SECTIONS.has(section) && ADR_0026_COMMAND_LINE.test(line)) {
+      continue;
+    }
+    if (section === "内置命令:") {
+      normalized.push(line.replace(ADR_0026_DEVICE_SUMMARY_LINE, "$1（ls、revoke）"));
+      continue;
+    }
+    normalized.push(line);
+  }
+  return normalized.join("\n");
+}
 
 async function captureHelp(argv: readonly string[]): Promise<string> {
   const out: string[] = [];
@@ -32,7 +61,7 @@ async function captureHelp(argv: readonly string[]): Promise<string> {
 }
 
 it("#258 C③ 现有命令帮助不变：orca --help", async () => {
-  expect(await captureHelp(["--help"])).toMatchInlineSnapshot(`
+  expect(normalizeAdr0026RootHelp(await captureHelp(["--help"]))).toMatchInlineSnapshot(`
     "orca (<contract-version>)
     用法: orca <command> [options]
 
@@ -170,4 +199,40 @@ it("#258 C③ 现有命令帮助不变：orca questions wait --help", async () =
       -h, --help  显示此命令的帮助信息
     "
   `);
+});
+
+it("#878 归一化仅放行 ADR 0026 新增命令与 device check，仍拦住篡改和无关新增", async () => {
+  const baseline = await captureHelp(["--help"]);
+  const withAdr0026 = baseline
+    .replace(
+      "  questions wait  短窗口等待交办人对这个问题的回答\n",
+      "  questions wait  短窗口等待交办人对这个问题的回答\n  work-groups list  列出工作组\n  slots list  列出席位\n",
+    )
+    .replace(
+      "  device     查看或撤掉已配对的设备（ls、revoke）",
+      "  device     查看或撤掉已配对的设备（ls、revoke、check）",
+    )
+    .replace(
+      "  doctor     只读检查安装、配置、依赖、服务、数据库与 Tailscale 状态\n",
+      "  doctor     只读检查安装、配置、依赖、服务、数据库与 Tailscale 状态\n  work-group 管理工作组\n  slots      管理席位\n",
+    );
+  expect(normalizeAdr0026RootHelp(withAdr0026)).toBe(baseline);
+
+  const rejectedCases = [
+    withAdr0026.replace("  open       签发一次性码并在浏览器打开看板", "  open       被改坏的描述"),
+    withAdr0026.replace("（ls、revoke、check）", "（ls、check）"),
+    withAdr0026.replace(
+      "  device     查看或撤掉已配对的设备（ls、revoke、check）",
+      "  device     被改坏的设备描述（ls、revoke、check）",
+    ),
+    withAdr0026.replace("  slots      管理席位", "  extra      无关的新增命令"),
+    withAdr0026.replace("  slots      管理席位", "  slots-extra 不该被放行"),
+    withAdr0026.replace(
+      "  -v, --version        以 JSON 输出清单版本号\n",
+      "  -v, --version        以 JSON 输出清单版本号\n  work-group --bad     不该出现在全局选项\n",
+    ),
+  ];
+  for (const text of rejectedCases) {
+    expect(normalizeAdr0026RootHelp(text)).not.toBe(baseline);
+  }
 });
