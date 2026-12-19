@@ -209,6 +209,21 @@ it("#736 scrolls the scroller when the docked bar would cover a selection near t
   expect(scroller.scrollTop).toBe(116);
 });
 
+it("#817 defers docked bottom scroll nudge while touch is held and flushes it on touchend", () => {
+  vi.useFakeTimers(); mockCoarsePointer(true);
+  mockSelectionRect(() => new DOMRect(20, 620, 180, 22));
+  render(<DockedQuoteHarness locale="zh-CN" />);
+  const scroller = mockScrollerRect(new DOMRect(0, 56, 390, 580));
+  scroller.scrollTop = 100;
+  const para = screen.getByTestId("bottom-para");
+  act(() => { fireEvent.touchStart(para, { touches: [{ clientX: 60, clientY: 630 }] }); });
+  selectAndFlush("bottom-para", 0, 26);
+  expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
+  expect(scroller.scrollTop).toBe(100);
+  act(() => { fireEvent.touchEnd(para, { touches: [], changedTouches: [{ clientX: 60, clientY: 630 }] }); });
+  expect(scroller.scrollTop).toBe(114);
+});
+
 it("#736 does not dismiss the docked bar when a 150ms debounce fires during a press and still fires onQuote", () => {
   vi.useFakeTimers();
   mockCoarsePointer(true);
