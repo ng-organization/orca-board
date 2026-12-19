@@ -1,23 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type {
-  ListAgentFilesOutput,
-  ListAgentSlashCommandsOutput,
-  SlashCommand,
-} from "@orca-board/contract";
+import type { ListAgentFilesOutput, ListAgentSlashCommandsOutput, SlashCommand } from "@orca-board/contract";
 import type { BrowserContext, Page, Route } from "playwright-core";
 import { expect } from "vitest";
 import { z } from "zod";
 import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
-import {
-  PICKER_COMMANDS,
-  closeBoardWindow,
-  fakeHcSource,
-  freshLoginUrl,
-  startBoardServer,
-  withServerAndBrowser,
-} from "./board-composer-slash-picker-test-fixture.ts";
+import { PICKER_COMMANDS, closeBoardWindow, fakeHcSource, freshLoginUrl, startBoardServer, withServerAndBrowser } from "./board-composer-slash-picker-test-fixture.ts";
 import { COMPOSER_BROWSER_HELPERS, settleFrames } from "./board-composer-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 
@@ -218,20 +207,28 @@ async function setupRoutes(
   });
 }
 
-async function openConversation(page: Page): Promise<void> {
+async function openConversation(page: Page, extraAssistantTexts: readonly string[]): Promise<void> {
   const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
   await list.waitFor({ state: "visible", timeout: 8_000 });
   await expandCollapsedProjects(list);
   await list.getByTestId(`agent-open-${AGENT_ID}`).first().click();
   await page.getByTestId("conversation-view").getByText(AGENT_NAME).first().waitFor({ state: "visible", timeout: 8_000 });
   await page.getByTestId("composer-textarea").waitFor({ state: "visible", timeout: 5_000 });
+  const blocks = page.getByTestId("conversation-blocks");
+  await blocks.waitFor({ state: "visible", timeout: 8_000 });
+  for (const text of [U19_HIST_OWNER_BODY, U19_AI_PARAGRAPH, ...extraAssistantTexts]) {
+    await blocks.getByText(text.slice(0, 40)).first().waitFor({ state: "visible", timeout: 5_000 });
+  }
+  const firstCodeLine = U19_AI_CODE_LINES[0];
+  if (firstCodeLine !== undefined) await blocks.locator("pre").getByText(firstCodeLine).first().waitFor({ state: "visible", timeout: 5_000 });
 }
 
 export async function withU19Board(
   options: U19BoardOptions,
   run: (board: U19Board) => Promise<void>,
 ): Promise<void> {
-  const boot = (rootDir: string): Promise<RunningServer> => bootU19Server(rootDir, options.extraAssistantTexts ?? []);
+  const extraAssistantTexts = options.extraAssistantTexts ?? [];
+  const boot = (rootDir: string): Promise<RunningServer> => bootU19Server(rootDir, extraAssistantTexts);
   await withServerAndBrowser("orca-board-u19-655-", boot, async (server, browser, rootDir) => {
     const repoRoot = join(rootDir, "work", U19_PROJECT_NAME);
     const touch = options.touch === true ? { hasTouch: true, isMobile: true } : {};
@@ -246,7 +243,7 @@ export async function withU19Board(
     page.setDefaultTimeout(6_000);
     try {
       await page.goto(await freshLoginUrl(server));
-      await openConversation(page);
+      await openConversation(page, extraAssistantTexts);
       await run({ page, slashCalls: () => [...rec.slash], filesCalls: () => [...rec.files], sentTexts: () => [...rec.sent] });
     } finally {
       await closeBoardWindow({ context });
