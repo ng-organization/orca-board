@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
@@ -19,9 +19,7 @@ import { startServer } from "./index.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
-const DEFAULT_BOARD_DIST = resolve(BOARD_DIR, "dist");
 const tempDirs: string[] = [];
-let removeDefaultDistAfterTest = false;
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -100,11 +98,15 @@ function writeFakeHcScript(params: {
     "  else if (method === 'events.subscribe') { subscribed = true; writeFileSync(pidFile, String(process.pid), 'utf8'); eventChannel = framed ? nextChannel++ : null; reply(id, { seq: 1, terminals, channel: eventChannel }); }",
     "  else if (method === 'terminal.list') reply(id, { terminals, hidden_finished: 0, machines: [] });",
     "  else if (method === 'machine.list') reply(id, { machines: [] });",
-    "  else if (method === 'terminal.read') reply(id, { text: '', complete: true, how: 'screen', why: null });",
-    "  else if (method === 'terminal.label') {",
+    "  else if (method === 'terminal.read') {",
+    "    if (!terminals.some((t) => t.address === params?.terminal)) return fail(id, -32000, 'terminal not found: ' + params?.terminal, 'not_found');",
+    "    reply(id, { text: '', complete: true, how: 'screen', why: null });",
+    "  } else if (method === 'terminal.label') {",
     "    const target = terminals.find((t) => t.address === params?.terminal);",
     "    if (!target) return fail(id, -32000, 'terminal not found: ' + params?.terminal, 'not_found');",
-    "    const updated = { ...target, labels: { ...target.labels, ...(params?.labels ?? {}) } };",
+    "    const labels = { ...target.labels };",
+    "    for (const [k, v] of Object.entries(params?.labels ?? {})) { if (v === '') Reflect.deleteProperty(labels, k); else labels[k] = v; }",
+    "    const updated = { ...target, labels };",
     "    terminals = terminals.map((t) => (t.address === updated.address ? updated : t));",
     "    reply(id, updated);",
     "  } else fail(id, -32601, 'method not found: ' + method, 'unknown_method');",
@@ -160,16 +162,16 @@ async function setupE2eServer(timer: StepTimer) {
   const sessionDumpFile = join(rootDir, "hc-session.txt");
   const pidFile = join(rootDir, "hc-events.pid");
   const fakeHc = writeFakeHcScript({ dir: rootDir, alphaDir, zebraDir, sessionDumpFile, pidFile });
-  removeDefaultDistAfterTest = !existsSync(DEFAULT_BOARD_DIST);
+  const boardDistDir = join(rootDir, "board-dist");
   await viteBuild({
     root: BOARD_DIR,
     logLevel: "silent",
-    build: { outDir: DEFAULT_BOARD_DIST, emptyOutDir: true },
+    build: { outDir: boardDistDir, emptyOutDir: true },
   });
   timer.mark("vite_build");
-  // Intentionally omit boardDistDir and ORCA_BOARD_DIST_DIR to verify default fallback (review #3)
   const server = await bootWithBoardClock((now) => startServer({
     now,
+    boardDistDir,
     configOptions: {
       env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fakeHc, HC_SESSION: "isolated-board-e2e-57" },
     },
@@ -246,10 +248,6 @@ async function verifyBoardInteractions(page: Page, baseUrl: string, code: string
 }
 
 afterEach(() => {
-  if (removeDefaultDistAfterTest) {
-    rmSync(DEFAULT_BOARD_DIST, { recursive: true, force: true });
-    removeDefaultDistAfterTest = false;
-  }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
