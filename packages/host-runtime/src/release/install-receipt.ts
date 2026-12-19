@@ -11,14 +11,15 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, join, posix } from "node:path";
-import {
-  INSTALL_RECEIPT_FILENAME,
-  InstallReceiptSchema,
-  parseJson,
-  type ExternalPackageManagerDetection,
-  type ExternalPackageManagerKind,
-  type InstallReceipt,
+import type {
+  ExternalPackageManagerDetection,
+  ExternalPackageManagerKind,
+  InstallReceipt,
 } from "@orca-board/contract";
+
+// Keep @orca-board/contract dynamically imported so host-runtime stays free of
+// eager contract/zod loads during test-runner isolation setup (#257).
+const RECEIPT_FILE_NAME = "install-receipt.json";
 
 export type ReadInstallReceiptResult =
   | { readonly ok: true; readonly path: string; readonly receipt: InstallReceipt }
@@ -30,7 +31,7 @@ export type ReadInstallReceiptResult =
     };
 
 export function resolveInstallReceiptPath(installRoot: string): string {
-  return join(installRoot, INSTALL_RECEIPT_FILENAME);
+  return join(installRoot, RECEIPT_FILE_NAME);
 }
 
 function isMissingError(err: unknown): boolean {
@@ -46,24 +47,23 @@ function fsyncDirectory(dirPath: string): void {
   }
 }
 
-export function readInstallReceipt(installRoot: string): ReadInstallReceiptResult {
+export async function readInstallReceipt(installRoot: string): Promise<ReadInstallReceiptResult> {
   const receiptPath = resolveInstallReceiptPath(installRoot);
   let raw: string;
   try {
     raw = readFileSync(receiptPath, "utf8");
   } catch (err: unknown) {
     if (isMissingError(err)) {
-      return { ok: false, kind: "missing", path: receiptPath, detail: "install-receipt.json not found" };
+      return { ok: false, kind: "missing", path: receiptPath, detail: `${RECEIPT_FILE_NAME} not found` };
     }
-    const detail = err instanceof Error ? err.message : String(err);
-    return { ok: false, kind: "unreadable", path: receiptPath, detail };
+    return { ok: false, kind: "unreadable", path: receiptPath, detail: err instanceof Error ? err.message : String(err) };
   }
+  const { InstallReceiptSchema, parseJson } = await import("@orca-board/contract");
   try {
     const receipt = parseJson(raw, InstallReceiptSchema);
     return { ok: true, path: receiptPath, receipt };
   } catch (err: unknown) {
-    const detail = err instanceof Error ? err.message : String(err);
-    return { ok: false, kind: "invalid", path: receiptPath, detail };
+    return { ok: false, kind: "invalid", path: receiptPath, detail: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -71,15 +71,13 @@ export function readInstallReceipt(installRoot: string): ReadInstallReceiptResul
  * Atomically writes `<install_root>/install-receipt.json`:
  * same-directory temp file -> fsync -> chmod -> rename -> directory fsync.
  */
-export function writeInstallReceiptAtomic(
-  installRoot: string,
-  receipt: InstallReceipt,
-): string {
+export async function writeInstallReceiptAtomic(installRoot: string, receipt: InstallReceipt): Promise<string> {
+  const { InstallReceiptSchema } = await import("@orca-board/contract");
   const validated = InstallReceiptSchema.parse(receipt);
   const receiptPath = resolveInstallReceiptPath(installRoot);
   const dirPath = dirname(receiptPath);
   mkdirSync(dirPath, { recursive: true, mode: 0o755 });
-  const tmpPath = join(dirPath, `.${INSTALL_RECEIPT_FILENAME}.${randomBytes(6).toString("hex")}.tmp`);
+  const tmpPath = join(dirPath, `.${RECEIPT_FILE_NAME}.${randomBytes(6).toString("hex")}.tmp`);
   const payload = `${JSON.stringify(validated, null, 2)}\n`;
   let fd: number | null = null;
   try {
@@ -131,28 +129,13 @@ export function detectExternalPackageManager(input: {
   readonly execPath?: string;
 }): ExternalPackageManagerDetection {
   if (input.receipt?.installMethod === "external-pm") {
-    return {
-      external: true,
-      kind: "receipt",
-      matchedPath: input.installRoot ?? null,
-      reason: "install-receipt.json marks this installation as external-pm",
-    };
+    return { external: true, kind: "receipt", matchedPath: input.installRoot ?? null, reason: `${RECEIPT_FILE_NAME} marks this installation as external-pm` };
   }
   for (const candidate of [input.installRoot, input.execPath]) {
     const matched = matchExternalPmPath(candidate);
     if (matched !== null) {
-      return {
-        external: true,
-        kind: matched.kind,
-        matchedPath: matched.matchedPath,
-        reason: `managed by external package manager (${matched.kind}: ${matched.matchedPath})`,
-      };
+      return { external: true, kind: matched.kind, matchedPath: matched.matchedPath, reason: `managed by external package manager (${matched.kind}: ${matched.matchedPath})` };
     }
   }
-  return {
-    external: false,
-    kind: null,
-    matchedPath: null,
-    reason: null,
-  };
+  return { external: false, kind: null, matchedPath: null, reason: null };
 }

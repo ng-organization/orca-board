@@ -1,6 +1,4 @@
 import { posix } from "node:path";
-import { parseJson } from "@orca-board/contract";
-import { z } from "zod";
 
 export const MIN_HC_VERSION = [0, 1, 23] as const;
 export const MIN_HC_VERSION_TEXT = "0.1.23";
@@ -8,10 +6,6 @@ export const PINNED_GITLEAKS_VERSION = "8.30.1";
 export const SHIM_DIGEST_PATTERN = /^[0-9a-f]{64}$/iu;
 export const SHIM_BINS: readonly string[] = ["git", "gh"];
 export const SUPPORTED_SQLITE_SCHEMA_VERSION = 17;
-
-export const ShimManifestSchema = z.object({
-  version: z.string().min(1),
-});
 
 export function parseSemverTuple(raw: string): readonly [number, number, number] | null {
   const match = /(\d+)\.(\d+)\.(\d+)/u.exec(raw);
@@ -149,13 +143,18 @@ export function validateShimLauncherContent(input: {
   };
 }
 
-export function verifyShimManifestJson(
+export async function verifyShimManifestJson(
   rawJson: string,
   expectedVersion?: string,
-): { readonly ok: true; readonly version: string } | { readonly ok: false; readonly reason: string } {
+): Promise<{ readonly ok: true; readonly version: string } | { readonly ok: false; readonly reason: string }> {
+  const [{ parseJson }, { z }] = await Promise.all([
+    import("@orca-board/contract"),
+    import("zod"),
+  ]);
+  const manifestSchema = z.object({ version: z.string().min(1) });
   let version: string;
   try {
-    version = parseJson(rawJson, ShimManifestSchema).version;
+    version = parseJson(rawJson, manifestSchema).version;
   } catch (err: unknown) {
     const detail = err instanceof Error ? err.message : String(err);
     return { ok: false, reason: `invalid JSON or missing version: ${detail}` };

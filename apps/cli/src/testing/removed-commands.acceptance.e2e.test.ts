@@ -1,4 +1,5 @@
-// #298 验收预写，第 1 条：`orca --help` 不再列 setup、push、gh、git；`orca setup`、`orca push`、`orca gh`、`orca git` 报未知命令、退出码非 0。
+// #298 验收预写，第 1 条：`orca --help` 不再列已移除的 push、gh、git；`orca push`、`orca gh`、`orca git` 报未知命令、退出码非 0。
+// 注：安装引导命令 `orca setup` 已按 ADR 0028 / #101 / #857 重新引入，故不再列入 REMOVED_COMMANDS。
 // 只看命令行外面看得到的东西：真起 bin.ts 子进程，看帮助输出、错误输出和退出码。
 // 「报未知命令」以一个肯定不存在的命令为参照：四条命令的退出码和错误里的 detailKey 都要跟它一样，且错误里点名的命令就是它自己。
 // 每次都在临时 ORCA_HOME / HOME / 工作目录里跑，后台地址指向不监听的端口，改前跑也不会碰到本机真目录或真后台。
@@ -14,7 +15,7 @@ import { z } from "zod";
 const BIN_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../bin.ts");
 const UNREACHABLE_URL = "http://127.0.0.1:9";
 const REFERENCE_UNKNOWN_COMMAND = "no-such-command-298";
-const REMOVED_COMMANDS = ["setup", "push", "gh", "git"] as const;
+const REMOVED_COMMANDS = ["push", "gh", "git"] as const;
 
 const CliErrorSchema = z.object({
   error: z.object({

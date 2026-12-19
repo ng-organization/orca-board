@@ -19,7 +19,7 @@ it("checks gitleaks version with optional v prefix", () => {
   expect(checkGitleaksVersionOutput("8.30.0", "8.30.1")).toEqual({ ok: false, expected: "8.30.1", actual: "8.30.0" });
 });
 
-it("flags shims referencing <install_root>/versions/ node path", () => {
+it("flags shims referencing <install_root>/versions/ node path", async () => {
   const digest = "a".repeat(64);
   const stableScript = [
     "#!/bin/bash",
@@ -42,5 +42,5 @@ it("flags shims referencing <install_root>/versions/ node path", () => {
 
   expect(pathReferencesVersionsDir("/opt/orca/versions/0.9.0/bin/node", "/opt/orca")).toBe(true);
   expect(pathReferencesVersionsDir("/opt/orca/current/bin/node", "/opt/orca")).toBe(false);
-  expect(verifyShimManifestJson('{"version":"v1"}', "v1")).toEqual({ ok: true, version: "v1" });
+  expect(await verifyShimManifestJson('{"version":"v1"}', "v1")).toEqual({ ok: true, version: "v1" });
 });
