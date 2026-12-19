@@ -13,6 +13,8 @@ import {
   OwnerQuoteCacheError,
   compareCodeUnitOrder,
   getErrorCode,
+  type OwnerQuoteLockHolder,
+  type OwnerQuoteLockOperation,
   type PrePushUpdate,
 } from "@orca-board/leak-scan";
 
@@ -22,6 +24,13 @@ const PASS_SECRET_FILENAME = "pass-secret.key";
 const PASS_SECRET_BYTES = 32;
 const PASS_CODE_LENGTH = 32;
 const PASS_CODE_RE = /^[A-Za-z0-9_-]{16,128}$/u;
+
+const LOCK_OPERATION_LABELS: Readonly<Record<OwnerQuoteLockOperation, string>> = {
+  update: "同步更新原话库",
+  init: "初始化原话库",
+  repair: "修复重建布隆过滤器",
+  reset: "重置损坏原话库",
+};
 
 export interface OutboundPassTextPart {
   readonly label: string;
@@ -197,9 +206,26 @@ export function sanitizeOwnerQuoteCodeToken(raw: string | undefined): string | n
   return cleaned.length > 0 ? cleaned.slice(0, 40) : null;
 }
 
+function formatSqliteLockTimeout(
+  detail: string,
+  lockHolder: OwnerQuoteLockHolder | null,
+  actionVerb: "推" | "发",
+): string {
+  if (
+    lockHolder?.kind === "toolchain" &&
+    Number.isSafeInteger(lockHolder.pid) &&
+    lockHolder.pid > 0
+  ) {
+    const opLabel = LOCK_OPERATION_LABELS[lockHolder.operation];
+    return `原话库正被本工具链进程占用（pid=${String(lockHolder.pid)}，操作：${opLabel}）、等待锁超时（${detail}），不能查就不${actionVerb}，请稍后重试。`;
+  }
+  return `原话库正被未登记的外部或未知进程占用、等待锁超时（${detail}），不能查就不${actionVerb}，请稍后重试或检查占用原话库的进程。`;
+}
+
 function formatCacheErrorDetail(
   code: OwnerQuoteCacheError["code"],
   detail: string | null,
+  lockHolder: OwnerQuoteLockHolder | null,
   actionVerb: "推" | "发",
 ): string {
   const suffix = detail !== null ? `${code}:${detail}` : code;
@@ -213,7 +239,7 @@ function formatCacheErrorDetail(
     return `本机原话排除清单无法读取（${suffix}），不能查就不${actionVerb}；请检查排除清单文件权限。`;
   }
   if (detail === "SQLITE_BUSY" || detail === "SQLITE_LOCKED") {
-    return `原话库正被其他进程占用、等待锁超时（${detail}），不能查就不${actionVerb}，请稍后重试或检查占用原话库的进程。`;
+    return formatSqliteLockTimeout(detail, lockHolder, actionVerb);
   }
   return `原话库不可用（${suffix}），不能查就不${actionVerb}；请检查缓存目录权限或运行预建命令修复。`;
 }
@@ -224,7 +250,7 @@ function formatCacheErrorDetail(
 export function formatSafeOwnerQuoteError(err: unknown, actionVerb: "推" | "发"): string {
   if (err instanceof OwnerQuoteCacheError) {
     const detail = sanitizeOwnerQuoteCodeToken(err.fsCode ?? undefined);
-    return formatCacheErrorDetail(err.code, detail, actionVerb);
+    return formatCacheErrorDetail(err.code, detail, err.lockHolder, actionVerb);
   }
   const fsCode = sanitizeOwnerQuoteCodeToken(getErrorCode(err));
   const detail = fsCode !== null ? `io_error:${fsCode}` : "internal_error";

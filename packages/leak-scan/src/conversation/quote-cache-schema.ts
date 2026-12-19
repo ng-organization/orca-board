@@ -1,14 +1,10 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { emptyOwnerQuoteExcludeList } from "./exclude-list.ts";
+import { isCorruptSqliteError, isSqliteSchemaError } from "./quote-cache-lock.ts";
 import {
-  SHINGLE_HASH_KEY_BYTES,
-  bloomAddHash,
-  computeTargetBloomBytes,
-  createShingleHashSeed,
-  generateShingleHashKey,
-  isValidBloomByteLength,
-  type ShingleHashSeed,
+  SHINGLE_HASH_KEY_BYTES, bloomAddHash, computeTargetBloomBytes, createShingleHashSeed,
+  generateShingleHashKey, isValidBloomByteLength, type ShingleHashSeed,
 } from "./shingle-hash.ts";
 
 export const CACHE_DB_FILENAME = "owner-quote.sqlite";
@@ -34,6 +30,34 @@ const SCHEMA_SQL = [
   "CREATE TABLE postings (hash INTEGER NOT NULL, pass INTEGER NOT NULL, doc_id INTEGER NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY (hash, pass, doc_id, pos)) WITHOUT ROWID;",
 ].join("\n");
 
+export const UPSERT_FILE_SQL = [
+  "INSERT INTO files (path_hash, format, dev, ino, size, mtime_ns, offset, head_len, head_hash, role_state, excluded)",
+  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "ON CONFLICT(path_hash) DO UPDATE SET format = excluded.format, dev = excluded.dev, ino = excluded.ino,",
+  "size = excluded.size, mtime_ns = excluded.mtime_ns, offset = excluded.offset, head_len = excluded.head_len,",
+  "head_hash = excluded.head_hash, role_state = excluded.role_state, excluded = excluded.excluded",
+  "RETURNING file_id",
+].join(" ");
+
+export type ReadInspectResult<T> =
+  | { readonly kind: "ok"; readonly state: T }
+  | { readonly kind: "needs_write"; readonly operation: "init" | "repair" }
+  | { readonly kind: "corrupt" };
+
+export interface UpsertFileInput {
+  readonly pathHash: Buffer;
+  readonly format: number;
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: number;
+  readonly mtimeNs: bigint;
+  readonly offset: number;
+  readonly headLen: number;
+  readonly headHash: Buffer;
+  readonly roleState?: number;
+  readonly excluded?: number;
+}
+
 export interface CachedTranscriptMeta {
   readonly format: number;
   readonly dev: bigint;
@@ -58,6 +82,7 @@ export interface LoadedCacheMetaState {
   readonly excludeHashHex: string;
   readonly bloom: Uint8Array | null;
   readonly bloomCorrupt: boolean;
+  readonly writeGen: number;
 }
 
 export interface CacheStateSnapshot {
@@ -65,6 +90,17 @@ export interface CacheStateSnapshot {
   readonly postingCount: number;
   readonly excludeHashHex: string;
   readonly bloom: Uint8Array | null;
+  readonly writeGen: number;
+}
+
+export function isSameCachedRow(a: StoredFileRow | undefined, b: StoredFileRow | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return (
+    a.fileId === b.fileId && a.format === b.format && a.dev === b.dev &&
+    a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs &&
+    a.offset === b.offset && a.headLen === b.headLen && a.roleState === b.roleState &&
+    a.excluded === b.excluded && a.headHash.equals(b.headHash)
+  );
 }
 
 export function toBuffer(val: SQLOutputValue | undefined): Buffer | null {
@@ -97,6 +133,15 @@ export function computeBloomSha256(bloom: Uint8Array): Buffer {
   return createHash("sha256").update(bloom).digest();
 }
 
+export function listTableNames(db: DatabaseSync): readonly unknown[] {
+  return db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r["name"]);
+}
+
+export function isQuickCheckOk(db: DatabaseSync): boolean {
+  const quick = db.prepare("PRAGMA quick_check(1)").all();
+  return quick.length === 1 && quick[0]?.["quick_check"] === "ok";
+}
+
 export function readBloomState(db: DatabaseSync): { readonly bloom: Uint8Array | null; readonly bloomCorrupt: boolean } {
   const getMeta = db.prepare("SELECT value FROM meta WHERE key = ?");
   const bloomRow = getMeta.get("bloom");
@@ -105,11 +150,8 @@ export function readBloomState(db: DatabaseSync): { readonly bloom: Uint8Array |
   const bloomBuf = toBuffer(bloomRow["value"]);
   const shaBuf = toBuffer(shaRow?.["value"]);
   const valid =
-    bloomBuf !== null &&
-    shaBuf !== null &&
-    shaBuf.byteLength === BLOOM_SHA256_BYTES &&
-    isValidBloomByteLength(bloomBuf.byteLength) &&
-    computeBloomSha256(bloomBuf).equals(shaBuf);
+    bloomBuf !== null && shaBuf !== null && shaBuf.byteLength === BLOOM_SHA256_BYTES &&
+    isValidBloomByteLength(bloomBuf.byteLength) && computeBloomSha256(bloomBuf).equals(shaBuf);
   return valid ? { bloom: new Uint8Array(bloomBuf), bloomCorrupt: false } : { bloom: null, bloomCorrupt: true };
 }
 
@@ -124,35 +166,47 @@ export function readCacheMetaState(db: DatabaseSync): LoadedCacheMetaState | nul
   const excludeBuf = toBuffer(getMeta.get("exclude_hash")?.["value"]);
   const excludeHashHex = excludeBuf !== null ? excludeBuf.toString("utf8") : "";
   if (!EXCLUDE_HASH_HEX_RE.test(excludeHashHex)) return null;
+  const rawWriteGen = toBuffer(getMeta.get("write_gen")?.["value"]);
+  const writeGen = rawWriteGen !== null ? (parseNonNegIntMeta(rawWriteGen) ?? 0) : 0;
   const { bloom, bloomCorrupt } = readBloomState(db);
-  return { seed: createShingleHashSeed(keyBuf), postingCount, excludeHashHex, bloom, bloomCorrupt };
+  return { seed: createShingleHashSeed(keyBuf), postingCount, excludeHashHex, bloom, bloomCorrupt, writeGen };
 }
 
-/**
- * Rebuilds the Bloom filter via streaming row iteration (O(1) JS memory)
- * and persists both the Bloom bytes and their SHA-256 checksum.
- */
-export function rebuildAndPersistBloomInTx(db: DatabaseSync, targetBytes: number): Uint8Array {
+export function toCacheSnapshot(meta: LoadedCacheMetaState, bloom: Uint8Array | null): CacheStateSnapshot {
+  return { seed: meta.seed, postingCount: meta.postingCount, excludeHashHex: meta.excludeHashHex, bloom, writeGen: meta.writeGen };
+}
+
+export function isBloomSizedAndValid(meta: LoadedCacheMetaState): boolean {
+  if (meta.bloomCorrupt) return false;
+  const targetBytes = computeTargetBloomBytes(meta.postingCount);
+  return targetBytes === 0 ? meta.bloom === null : meta.bloom !== null && meta.bloom.byteLength >= targetBytes;
+}
+
+export function buildBloomFromPostings(db: DatabaseSync, targetBytes: number): Uint8Array {
   const rebuilt = new Uint8Array(targetBytes);
-  const stmt = db.prepare("SELECT DISTINCT hash FROM postings");
+  const stmt = db.prepare("SELECT hash FROM postings");
   stmt.setReadBigInts(true);
+  let prevHash: bigint | null = null;
   for (const row of stmt.iterate()) {
     const hash = row["hash"];
-    if (typeof hash === "bigint") bloomAddHash(rebuilt, hash);
+    if (typeof hash === "bigint" && hash !== prevHash) {
+      prevHash = hash;
+      bloomAddHash(rebuilt, hash);
+    }
   }
-  const putMeta = db.prepare(
-    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-  );
+  return rebuilt;
+}
+
+export function rebuildAndPersistBloomInTx(db: DatabaseSync, targetBytes: number): Uint8Array {
+  const rebuilt = buildBloomFromPostings(db, targetBytes);
+  const putMeta = db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
   putMeta.run("bloom", rebuilt);
   putMeta.run("bloom_sha256", computeBloomSha256(rebuilt));
   return rebuilt;
 }
 
 export function repairBloomInTxIfNeeded(
-  db: DatabaseSync,
-  postingCount: number,
-  bloom: Uint8Array | null,
-  bloomCorrupt: boolean,
+  db: DatabaseSync, postingCount: number, bloom: Uint8Array | null, bloomCorrupt: boolean,
 ): Uint8Array | null {
   if (!bloomCorrupt) return bloom;
   const targetBytes = computeTargetBloomBytes(postingCount);
@@ -163,7 +217,7 @@ export function repairBloomInTxIfNeeded(
   return rebuildAndPersistBloomInTx(db, targetBytes);
 }
 
-export function initializeSchemaInTx(db: DatabaseSync): CacheStateSnapshot {
+function initializeSchemaInTx(db: DatabaseSync): CacheStateSnapshot {
   const hashKey = generateShingleHashKey();
   const emptyExcludeHash = emptyOwnerQuoteExcludeList().digestHex;
   db.exec(SCHEMA_SQL);
@@ -172,27 +226,58 @@ export function initializeSchemaInTx(db: DatabaseSync): CacheStateSnapshot {
   putMeta.run("hash_key", hashKey);
   putMeta.run("posting_count", Buffer.from("0", "utf8"));
   putMeta.run("exclude_hash", Buffer.from(emptyExcludeHash, "utf8"));
-  return {
-    seed: createShingleHashSeed(hashKey),
-    postingCount: 0,
-    excludeHashHex: emptyExcludeHash,
-    bloom: null,
-  };
+  putMeta.run("write_gen", Buffer.from("0", "utf8"));
+  return { seed: createShingleHashSeed(hashKey), postingCount: 0, excludeHashHex: emptyExcludeHash, bloom: null, writeGen: 0 };
 }
 
 export function hasRequiredSchema(
-  db: DatabaseSync,
-  tables: readonly unknown[],
-  requiredColumns: Readonly<Record<string, readonly string[]>> = REQUIRED_TABLE_COLUMNS,
+  db: DatabaseSync, tables: readonly unknown[], requiredColumns: Readonly<Record<string, readonly string[]>> = REQUIRED_TABLE_COLUMNS,
 ): boolean {
   for (const [tableName, expectedCols] of Object.entries(requiredColumns)) {
     if (!tables.includes(tableName)) return false;
-    const actualCols = new Set(
-      db.prepare(`PRAGMA table_info(${tableName})`).all().map((row) => row["name"]),
-    );
+    const actualCols = new Set(db.prepare(`PRAGMA table_info(${tableName})`).all().map((row) => row["name"]));
     if (!expectedCols.every((col) => actualCols.has(col))) return false;
   }
   return true;
+}
+
+function hasValidQuoteFileRows(db: DatabaseSync): boolean {
+  const badFiles = db
+    .prepare(
+      "SELECT COUNT(*) AS cnt FROM files WHERE size < 0 OR offset < 0 OR offset > size OR head_len < 0 OR role_state NOT IN (0, 1, 2) OR excluded NOT IN (0, 1)",
+    )
+    .get();
+  return toSafeNumber(badFiles?.["cnt"]) === 0;
+}
+
+export function inspectQuoteDbReadOnly(db: DatabaseSync): ReadInspectResult<CacheStateSnapshot> {
+  try {
+    const tables = listTableNames(db);
+    if (tables.length === 0) return { kind: "needs_write", operation: "init" };
+    if (!isQuickCheckOk(db) || !hasRequiredSchema(db, tables)) return { kind: "corrupt" };
+    const meta = readCacheMetaState(db);
+    if (meta === null || !hasValidQuoteFileRows(db)) return { kind: "corrupt" };
+    if (meta.bloomCorrupt) return { kind: "needs_write", operation: "repair" };
+    return { kind: "ok", state: toCacheSnapshot(meta, meta.bloom) };
+  } catch (err: unknown) {
+    if (isSqliteSchemaError(err) || isCorruptSqliteError(err)) return { kind: "corrupt" };
+    throw err;
+  }
+}
+
+export function validateAndRepairQuoteDbInTx(db: DatabaseSync): CacheStateSnapshot | null {
+  try {
+    const tables = listTableNames(db);
+    if (tables.length === 0) return initializeSchemaInTx(db);
+    if (!isQuickCheckOk(db) || !hasRequiredSchema(db, tables)) return null;
+    const meta = readCacheMetaState(db);
+    if (meta === null || !hasValidQuoteFileRows(db)) return null;
+    const bloom = repairBloomInTxIfNeeded(db, meta.postingCount, meta.bloom, meta.bloomCorrupt);
+    return toCacheSnapshot(meta, bloom);
+  } catch (err: unknown) {
+    if (isSqliteSchemaError(err) || isCorruptSqliteError(err)) return null;
+    throw err;
+  }
 }
 
 export function parseStoredFileRow(row: Record<string, SQLOutputValue>): StoredFileRow | null {
@@ -209,15 +294,11 @@ export function parseStoredFileRow(row: Record<string, SQLOutputValue>): StoredF
   const roleState = toSafeNumber(row["role_state"]);
   const excluded = toSafeNumber(row["excluded"]);
   if (
-    fileId === null || pathHash === null || format === null ||
-    dev === null || ino === null || size === null ||
-    mtimeNs === null || offset === null || headLen === null ||
+    fileId === null || pathHash === null || format === null || dev === null || ino === null ||
+    size === null || mtimeNs === null || offset === null || headLen === null ||
     headHash === null || roleState === null || excluded === null
   ) {
     return null;
   }
-  return {
-    fileId, pathHashHex: pathHash.toString("hex"), format,
-    dev, ino, size, mtimeNs, offset, headLen, headHash, roleState, excluded,
-  };
+  return { fileId, pathHashHex: pathHash.toString("hex"), format, dev, ino, size, mtimeNs, offset, headLen, headHash, roleState, excluded };
 }
