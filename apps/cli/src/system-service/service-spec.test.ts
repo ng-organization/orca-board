@@ -11,6 +11,8 @@ import {
   renderLaunchdPlist,
   renderSystemdEnvFile,
   renderSystemdUnit,
+  resolveManagedInstallPaths,
+  resolveManagedInstallRoot,
   resolveServiceFiles,
   resolveServiceIdentity,
   validateServiceName,
@@ -166,6 +168,45 @@ it("renders macOS launchd plist with XML escaping, KeepAlive on failure, and /de
   expect(plist).toContain("<integer>15</integer>");
   expect(plist).toContain("<key>StandardOutPath</key>");
   expect(plist).toContain("<string>/dev/null</string>");
+  expect(plist).not.toContain("LimitLoadToSessionType");
+
+  const bgPlist = renderLaunchdPlist(
+    {
+      platform: "darwin",
+      identity: idRes.identity,
+      paths: darwinFiles,
+      nodePath: "/opt/homebrew/bin/node",
+      serverEntryPath: "/Users/alice/app&co/index.js",
+      environment: { ORCA_SERVICE_MODE: "1" },
+    },
+    { limitLoadToSessionType: "Background" },
+  );
+  expect(bgPlist).toMatch(/<key>LimitLoadToSessionType<\/key>\s*<string>Background<\/string>/u);
+});
+
+it("resolves managed install root safely and omits ORCA_BOARD_DIST_DIR inside install root", () => {
+  expect(resolveManagedInstallRoot({})).toBeNull();
+  expect(resolveManagedInstallRoot({ ORCA_INSTALL_ROOT: "   " })).toBeNull();
+  expect(resolveManagedInstallRoot({ ORCA_INSTALL_ROOT: "relative/install" })).toBeNull();
+  expect(resolveManagedInstallRoot({ ORCA_INSTALL_ROOT: "/tmp/orca-managed/" })).toBe("/tmp/orca-managed");
+  expect(resolveManagedInstallPaths("/tmp/orca-managed")).toEqual({
+    nodePath: "/tmp/orca-managed/current/bin/node",
+    serverEntryPath: "/tmp/orca-managed/current/app/apps/server/src/index.ts",
+  });
+
+  const base = { platform: "linux", homeDir: "/home/alice", nodePath: "/tmp/orca-managed/current/bin/node" } as const;
+  const inside = buildServiceEnvironment({
+    ...base,
+    env: { ORCA_INSTALL_ROOT: "/tmp/orca-managed", ORCA_BOARD_DIST_DIR: "/tmp/orca-managed/current/app/apps/board/dist" },
+  });
+  expect(inside["ORCA_INSTALL_ROOT"]).toBe("/tmp/orca-managed");
+  expect(inside["ORCA_BOARD_DIST_DIR"]).toBeUndefined();
+
+  const outside = buildServiceEnvironment({
+    ...base,
+    env: { ORCA_INSTALL_ROOT: "/tmp/orca-managed", ORCA_BOARD_DIST_DIR: "/tmp/custom-board-dist" },
+  });
+  expect(outside["ORCA_BOARD_DIST_DIR"]).toBe("/tmp/custom-board-dist");
 });
 
 it("parses systemctl show, loginctl linger, and launchctl print outputs", () => {

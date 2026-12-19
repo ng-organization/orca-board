@@ -3,10 +3,10 @@ import type { ResolvedCliConfig } from "../config/config.ts";
 import { CLI_DETAIL_I18N_KEYS, buildCliFailure, defaultCliTranslator, type CliFailure, type CliTranslator } from "../shared/messages.ts";
 import { DEFAULT_PORT } from "../shared/paths.ts";
 import { resolveServerEntryPath } from "./serve-command.ts";
-import { installDarwinService, restartDarwinService, statusDarwinService, uninstallDarwinService } from "./service-ops-darwin.ts";
-import { installLinuxService, restartLinuxService, statusLinuxService, uninstallLinuxService } from "./service-ops-linux.ts";
+import { installDarwinService, restartDarwinService, statusDarwinService, stopDarwinService, uninstallDarwinService } from "./service-ops-darwin.ts";
+import { installLinuxService, restartLinuxService, statusLinuxService, stopLinuxService, uninstallLinuxService } from "./service-ops-linux.ts";
 import type { ServicePlatformAdapter } from "./service-platform.ts";
-import { buildServiceEnvironment, normalizeServicePlatform, resolveServiceFiles, resolveServiceIdentity, type ServiceDefinitionSpec } from "./service-spec.ts";
+import { buildServiceEnvironment, normalizeServicePlatform, resolveManagedInstallPaths, resolveManagedInstallRoot, resolveServiceFiles, resolveServiceIdentity, type ServiceDefinitionSpec } from "./service-spec.ts";
 import type { ServiceAction, ServiceMutationOutput, ServiceOpContext, ServiceOpError, ServiceOpResult, ServiceStatusOutput } from "./service-types.ts";
 
 // Under heavy load server startup can take 13-27s before listening; combined with fast-fail on exit, 60s covers slow starts while staying below systemd's 90s default.
@@ -28,7 +28,7 @@ export type ServiceCommandArgsResult =
   | { readonly ok: false; readonly failure: CliFailure };
 
 function parseServiceAction(token: string | undefined): ServiceAction | null {
-  if (token === "install" || token === "uninstall" || token === "status" || token === "restart") {
+  if (token === "install" || token === "uninstall" || token === "status" || token === "stop" || token === "restart") {
     return token;
   }
   return null;
@@ -87,7 +87,7 @@ export function formatServiceHelp(
   translator: CliTranslator = defaultCliTranslator,
 ): string {
   return formatBuiltinCommandHelp(
-    "service <install|uninstall|status|restart>",
+    "service <install|uninstall|status|stop|restart>",
     CLI_DETAIL_I18N_KEYS.COMMAND_SERVICE_SUMMARY,
     [
       `  --name <name>       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_SERVICE_NAME)}`,
@@ -165,10 +165,17 @@ export interface ExecuteServiceCommandOptions {
   readonly translator?: CliTranslator;
 }
 
+export function stopInstalledService(
+  ctx: ServiceOpContext,
+): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  return ctx.spec.platform === "linux" ? stopLinuxService(ctx) : stopDarwinService(ctx);
+}
+
 function dispatchPlatformServiceOp(
   action: ServiceAction,
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceStatusOutput | ServiceMutationOutput>> {
+  if (action === "stop") return stopInstalledService(ctx);
   if (ctx.spec.platform === "linux") {
     switch (action) {
       case "install": return installLinuxService(ctx);
@@ -185,23 +192,32 @@ function dispatchPlatformServiceOp(
   }
 }
 
+function buildServerEntryNotFoundFailure(translator?: CliTranslator): CliFailure {
+  return buildCliFailure({
+    code: "BACKEND_UNAVAILABLE",
+    params: { startCommand: "orca serve" },
+    retryable: false,
+    aiHint: "report_internal_error",
+    detailKey: CLI_DETAIL_I18N_KEYS.SERVER_ENTRY_NOT_FOUND,
+    ...(translator !== undefined ? { translator } : {}),
+  });
+}
+
 async function resolveInstallEntry(
   options: ExecuteServiceCommandOptions,
+  installRoot: string | null,
 ): Promise<{ readonly ok: true; readonly entryPath: string } | { readonly ok: false; readonly failure: CliFailure }> {
   if (options.action !== "install") return { ok: true, entryPath: "" };
+  if (installRoot !== null) {
+    const managed = resolveManagedInstallPaths(installRoot);
+    if (await options.adapter.fileExists(managed.serverEntryPath)) {
+      return { ok: true, entryPath: managed.serverEntryPath };
+    }
+    return { ok: false, failure: buildServerEntryNotFoundFailure(options.translator) };
+  }
   const entry = await resolveServerEntryPath(options.env, (p) => options.adapter.fileExists(p));
   if (entry !== null && entry.length > 0) return { ok: true, entryPath: entry };
-  return {
-    ok: false,
-    failure: buildCliFailure({
-      code: "BACKEND_UNAVAILABLE",
-      params: { startCommand: "orca serve" },
-      retryable: false,
-      aiHint: "report_internal_error",
-      detailKey: CLI_DETAIL_I18N_KEYS.SERVER_ENTRY_NOT_FOUND,
-      ...(options.translator !== undefined ? { translator: options.translator } : {}),
-    }),
-  };
+  return { ok: false, failure: buildServerEntryNotFoundFailure(options.translator) };
 }
 
 async function buildServiceSpecForOptions(
@@ -233,21 +249,25 @@ async function buildServiceSpecForOptions(
       failure: invalidOptionFailure("name", `invalid_service_name_${idRes.invalidName}`, options.translator),
     };
   }
-  const entryRes = await resolveInstallEntry(options);
+  const installRoot = resolveManagedInstallRoot(options.env);
+  const entryRes = await resolveInstallEntry(options, installRoot);
   if (!entryRes.ok) return entryRes;
+  const nodePath = installRoot !== null
+    ? resolveManagedInstallPaths(installRoot).nodePath
+    : options.adapter.execPath;
   return {
     ok: true,
     spec: {
       platform,
       identity: idRes.identity,
       paths: resolveServiceFiles({ platform, homeDir: options.homeDir, env: options.env, stateDir: options.config.paths.stateDir, identity: idRes.identity }),
-      nodePath: options.adapter.execPath,
+      nodePath,
       serverEntryPath: entryRes.entryPath,
       environment: buildServiceEnvironment({
         platform,
         env: options.env,
         homeDir: options.homeDir,
-        nodePath: options.adapter.execPath,
+        nodePath,
         ...(orcaHome !== undefined ? { orcaHome } : {}),
         ...(options.portOverride !== undefined ? { portOverride: options.config.port } : {}),
       }),

@@ -126,7 +126,7 @@ it("validates service args, shows help, and rejects unsupported platforms", asyn
 
   const svcHelp = createMemoryCliDeps({ env: { ORCA_LANG: "en" }, homeDir: "/home/alice", adapter: harness.adapter });
   expect(await runOrcaCli(["service", "--help"], svcHelp.deps)).toBe(CLI_EXIT_CODES.OK);
-  expect(svcHelp.getStdout()).toContain("orca service <install|uninstall|status|restart>");
+  expect(svcHelp.getStdout()).toContain("orca service <install|uninstall|status|stop|restart>");
 
   const winHarness = createFakeServiceHarness({
     platform: "win32",
@@ -302,4 +302,23 @@ it("exits settleInstalledTailscaleHost early without misreporting ready when hea
     expect(settled.tailscaleHost).toEqual({ status: "pending" });
     expect(appendInstallTailscaleHint([], settled.tailscaleHost, en)).toEqual([en(CLI_DETAIL_I18N_KEYS.SERVICE_HINT_TAILSCALE_UNAVAILABLE)]);
   }
+});
+
+it("handles idempotent stop on uninstalled services and Linux stop timeout", async () => {
+  const stopSchema = z.object({ action: z.literal("stop"), installed: z.boolean(), running: z.boolean(), previousPid: z.number().nullable(), hints: z.array(z.string()) });
+  const ok = (stdout: string): CommandExecResult => ({ exitCode: 0, stdout, stderr: "", timedOut: false, spawnErrorCode: null });
+  const lnx = createFakeServiceHarness({ platform: "linux", onCommand: (...[, args]) => ok(args[1] === "show" ? "LoadState=not-found\nActiveState=inactive\nSubState=dead\nMainPID=0\nUnitFileState=disabled\nExecMainStatus=0\n" : "") });
+  const missing = createMemoryCliDeps({ env: { ORCA_LANG: "en", ORCA_HOME: "/tmp/orca-stop-lnx" }, homeDir: "/home/alice", adapter: lnx.adapter });
+  expect(await runOrcaCli(["service", "stop", "--name", "orca-stop-edge"], missing.deps)).toBe(CLI_EXIT_CODES.OK);
+  expect(parseJson(missing.getStdout(), stopSchema)).toMatchObject({ action: "stop", installed: false, running: false, previousPid: null, hints: ["not-installed"] });
+
+  const stuck = createFakeServiceHarness({ platform: "linux", onCommand: (...[, args]) => ok(args[1] === "show" ? "LoadState=loaded\nActiveState=deactivating\nSubState=stop-sigterm\nMainPID=7777\nUnitFileState=enabled\nExecMainStatus=0\n" : "") });
+  const timeout = createMemoryCliDeps({ env: { ORCA_LANG: "en", ORCA_HOME: "/tmp/orca-stop-lnx" }, homeDir: "/home/alice", adapter: stuck.adapter });
+  expect(await runOrcaCli(["service", "stop", "--name", "orca-stop-edge"], timeout.deps)).toBe(CLI_EXIT_CODES.BACKEND_ERROR);
+  expect(timeout.getStderr()).toContain("did not finish stopping");
+
+  const mac = createFakeServiceHarness({ platform: "darwin", onCommand: (...[, args]) => (args[0] === "print" && args[1] === "gui/501" ? ok("domain ok\n") : { ...ok(""), exitCode: 113, stderr: "Could not find service" }) });
+  const macMissing = createMemoryCliDeps({ env: { ORCA_LANG: "en", ORCA_HOME: "/tmp/orca-stop-mac" }, homeDir: "/Users/alice", adapter: mac.adapter });
+  expect(await runOrcaCli(["service", "stop", "--name", "orca-stop-edge"], macMissing.deps)).toBe(CLI_EXIT_CODES.OK);
+  expect(parseJson(macMissing.getStdout(), stopSchema)).toMatchObject({ action: "stop", installed: false, running: false, previousPid: null, hints: ["not-installed"] });
 });

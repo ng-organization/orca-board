@@ -8,20 +8,26 @@ import { assertServiceOpAllowed, withIsolatedRunServiceEnv } from "../shared/own
 import {
   probeServerHealth,
   usesRealServicePlatformIo,
-  waitForServiceReady,
   type CommandExecResult,
   type ManagerRuntimeSnapshot,
 } from "./service-platform.ts";
+import {
+  buildPidExitTimeoutError,
+  buildStopTimeoutError,
+  finalizeServiceStart,
+  pollUntil,
+} from "./service-lifecycle.ts";
 import { renderSystemdEnvFile, renderSystemdUnit } from "./service-spec.ts";
 import {
+  SERVICE_STOP_SETTLE_MS,
   appendInstallTailscaleHint,
   buildMutationOutput,
-  buildNotReadyError,
   evaluateServiceHealthOwnership,
   formatManagerCommandError,
-  settleInstalledTailscaleHost,
+  waitUntilProcessExited,
   type ServiceMutationOutput,
   type ServiceOpContext,
+  type ServiceOpError,
   type ServiceOpResult,
   type ServiceStatusOutput,
 } from "./service-types.ts";
@@ -123,40 +129,68 @@ async function writeLinuxUnitFiles(ctx: ServiceOpContext): Promise<void> {
   );
 }
 
-async function finalizeLinuxInstall(params: {
+function isLinuxActiveOrTransitioning(parsed: ParsedSystemdShow): boolean {
+  const s = parsed.activeState;
+  return s === "active" || s === "activating" || s === "reloading" || s === "deactivating";
+}
+
+function getLinuxKnownPid(parsed: ParsedSystemdShow): number | null {
+  return parsed.mainPid !== null && parsed.mainPid > 0 ? parsed.mainPid : null;
+}
+
+async function waitUntilLinuxStopped(
+  ctx: ServiceOpContext,
+  deadlineMs: number,
+): Promise<{ readonly ok: true } | ServiceOpError> {
+  const unit = ctx.spec.identity.systemdUnit;
+  const observed: { enoent: CommandExecResult | null; lastState: string; lastPid: number | null } = {
+    enoent: null, lastState: "unknown", lastPid: null,
+  };
+  const settled = await pollUntil({
+    adapter: ctx.adapter,
+    deadlineMs,
+    check: async () => {
+      const state = await queryLinuxUnitState(ctx);
+      if (state.showResult.spawnErrorCode === "ENOENT") {
+        observed.enoent = state.showResult;
+        return true;
+      }
+      observed.lastState = state.snapshot.state;
+      observed.lastPid = state.parsed.mainPid;
+      return state.snapshot.queryFailed !== true && !isLinuxActiveOrTransitioning(state.parsed) && getLinuxKnownPid(state.parsed) === null;
+    },
+  });
+  if (observed.enoent !== null) {
+    return formatManagerCommandError(`systemctl --user show ${unit}`, observed.enoent, "systemctl not found");
+  }
+  return settled
+    ? { ok: true }
+    : buildStopTimeoutError(`systemctl --user stop ${unit}`, `service did not finish stopping within ${String(SERVICE_STOP_SETTLE_MS)}ms (state=${observed.lastState}, pid=${String(observed.lastPid)})`);
+}
+
+function finalizeLinuxStart(params: {
+  readonly action: "install" | "restart";
   readonly ctx: ServiceOpContext;
   readonly unit: string;
   readonly startVerb: "start" | "restart";
+  readonly envFile: string | null;
+  readonly baseUrl: string;
+  readonly port: number;
+  readonly logDir: string;
   readonly previousPid: number | null;
-  readonly installDeadline: number;
 }): Promise<ServiceOpResult<ServiceMutationOutput>> {
-  const { ctx, unit, startVerb, previousPid, installDeadline } = params;
-  const ready = await waitForServiceReady({
-    baseUrl: ctx.baseUrl, adapter: ctx.adapter, timeoutMs: ctx.timeoutMs, previousPid,
+  const { ctx, unit, startVerb } = params;
+  return finalizeServiceStart({
+    action: params.action, ctx, manager: "systemd-user",
+    command: `systemctl --user ${startVerb} ${unit}`,
+    domain: null, envFile: params.envFile, baseUrl: params.baseUrl, port: params.port, logDir: params.logDir,
+    previousPid: params.previousPid, deadlineMs: ctx.adapter.nowMs() + ctx.timeoutMs,
     readManagerState: async () => (await queryLinuxUnitState(ctx)).snapshot,
+    buildPostStart: async (tailscaleHost) => {
+      const lingerEnabled = await checkLinuxLinger(ctx);
+      return { lingerEnabled, hints: appendInstallTailscaleHint(buildLinuxHints(lingerEnabled), tailscaleHost, ctx.translator) };
+    },
   });
-  if (!ready.ready) {
-    return buildNotReadyError(
-      `systemctl --user ${startVerb} ${unit}`,
-      ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
-      ctx.logDir,
-      ready.failureKind,
-    );
-  }
-  const [settledHealth, lingerEnabled] = await Promise.all([
-    settleInstalledTailscaleHost({
-      baseUrl: ctx.baseUrl, adapter: ctx.adapter, initialHealth: ready.health, deadlineMs: installDeadline,
-    }),
-    checkLinuxLinger(ctx),
-  ]);
-  return {
-    ok: true,
-    data: buildMutationOutput({
-      action: "install", ctx, manager: "systemd-user", domain: null, installed: true,
-      previousPid, health: settledHealth, lingerEnabled,
-      hints: appendInstallTailscaleHint(buildLinuxHints(lingerEnabled), settledHealth.tailscaleHost, ctx.translator),
-    }),
-  };
 }
 
 export async function installLinuxService(
@@ -172,28 +206,43 @@ export async function installLinuxService(
 
   await writeLinuxUnitFiles(ctx);
   const reload = await runSystemctl(ctx, ["daemon-reload"]);
-  if (reload.exitCode !== 0) {
-    return formatManagerCommandError("systemctl --user daemon-reload", reload, "systemctl not found");
-  }
+  if (reload.exitCode !== 0) return formatManagerCommandError("systemctl --user daemon-reload", reload, "systemctl not found");
   const enable = await runSystemctl(ctx, ["enable", unit]);
-  if (enable.exitCode !== 0) {
-    return formatManagerCommandError(`systemctl --user enable ${unit}`, enable, "systemctl not found");
-  }
+  if (enable.exitCode !== 0) return formatManagerCommandError(`systemctl --user enable ${unit}`, enable, "systemctl not found");
   await runSystemctl(ctx, ["reset-failed", unit]);
-
   const startVerb = beforeState.snapshot.running ? "restart" : "start";
   const started = await runSystemctl(ctx, [startVerb, unit]);
-  if (started.exitCode !== 0) {
-    return formatManagerCommandError(`systemctl --user ${startVerb} ${unit}`, started, "systemctl not found");
-  }
-  return finalizeLinuxInstall({
-    ctx, unit, startVerb, previousPid, installDeadline: ctx.adapter.nowMs() + ctx.timeoutMs,
-  });
+  if (started.exitCode !== 0) return formatManagerCommandError(`systemctl --user ${startVerb} ${unit}`, started, "systemctl not found");
+  return finalizeLinuxStart({ action: "install", ctx, unit, startVerb, envFile: ctx.spec.paths.envFile, baseUrl: ctx.baseUrl, port: ctx.port, logDir: ctx.logDir, previousPid });
 }
 
-export async function uninstallLinuxService(
-  ctx: ServiceOpContext,
-): Promise<ServiceOpResult<ServiceMutationOutput>> {
+export async function stopLinuxService(ctx: ServiceOpContext): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
+  const unit = ctx.spec.identity.systemdUnit;
+  const runtime = await inspectInstalledServiceRuntime(ctx);
+  const beforeState = await queryLinuxUnitState(ctx);
+  if (beforeState.showResult.spawnErrorCode === "ENOENT") {
+    return formatManagerCommandError(`systemctl --user show ${unit}`, beforeState.showResult, "systemctl not found");
+  }
+  const previousPid = getLinuxKnownPid(beforeState.parsed);
+  const common = { action: "stop" as const, ctx, manager: "systemd-user" as const, domain: null, envFile: runtime.recordedEnvFile, port: runtime.port, logDir: runtime.logDir, installed: runtime.installed, health: null, lingerEnabled: null };
+  if (!isLinuxActiveOrTransitioning(beforeState.parsed) && previousPid === null) {
+    return { ok: true, data: buildMutationOutput({ ...common, previousPid: null, hints: [runtime.installed ? "already-stopped" : "not-installed"] }) };
+  }
+  const stopRes = await runSystemctl(ctx, ["stop", unit]);
+  if (stopRes.exitCode !== 0 && !isBenignSystemctlDisableError(stopRes)) {
+    return formatManagerCommandError(`systemctl --user stop ${unit}`, stopRes, "systemctl not found");
+  }
+  const deadlineMs = ctx.adapter.nowMs() + SERVICE_STOP_SETTLE_MS;
+  const settled = await waitUntilLinuxStopped(ctx, deadlineMs);
+  if (!settled.ok) return settled;
+  if (previousPid !== null && !(await waitUntilProcessExited({ adapter: ctx.adapter, pid: previousPid, deadlineMs }))) {
+    return buildPidExitTimeoutError(`systemctl --user stop ${unit}`, previousPid, SERVICE_STOP_SETTLE_MS);
+  }
+  return { ok: true, data: buildMutationOutput({ ...common, previousPid, hints: [] }) };
+}
+
+export async function uninstallLinuxService(ctx: ServiceOpContext): Promise<ServiceOpResult<ServiceMutationOutput>> {
   assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const unit = ctx.spec.identity.systemdUnit;
   const runtime = await inspectInstalledServiceRuntime(ctx);
@@ -205,60 +254,33 @@ export async function uninstallLinuxService(
   }
   await ctx.adapter.removeFileIfExists(ctx.spec.paths.serviceFile);
   if (runtime.recordedEnvFile !== null) await ctx.adapter.removeFileIfExists(runtime.recordedEnvFile);
-  if (ctx.spec.paths.envFile !== null && ctx.spec.paths.envFile !== runtime.recordedEnvFile) {
-    await ctx.adapter.removeFileIfExists(ctx.spec.paths.envFile);
-  }
+  if (ctx.spec.paths.envFile !== null && ctx.spec.paths.envFile !== runtime.recordedEnvFile) await ctx.adapter.removeFileIfExists(ctx.spec.paths.envFile);
   const reload = await runSystemctl(ctx, ["daemon-reload"]);
-  if (reload.exitCode !== 0) {
-    return formatManagerCommandError("systemctl --user daemon-reload", reload, "systemctl not found");
-  }
+  if (reload.exitCode !== 0) return formatManagerCommandError("systemctl --user daemon-reload", reload, "systemctl not found");
   await runSystemctl(ctx, ["reset-failed", unit]);
-  return {
-    ok: true,
-    data: buildMutationOutput({
-      action: "uninstall", ctx, manager: "systemd-user", domain: null,
-      envFile: runtime.recordedEnvFile, port: runtime.port, logDir: runtime.logDir,
-      installed: false, previousPid, health: null, lingerEnabled: null, hints: [],
-    }),
-  };
+  return { ok: true, data: buildMutationOutput({ action: "uninstall", ctx, manager: "systemd-user", domain: null, envFile: runtime.recordedEnvFile, port: runtime.port, logDir: runtime.logDir, installed: false, previousPid, health: null, lingerEnabled: null, hints: [] }) };
 }
 
-export async function statusLinuxService(
-  ctx: ServiceOpContext,
-): Promise<ServiceOpResult<ServiceStatusOutput>> {
+export async function statusLinuxService(ctx: ServiceOpContext): Promise<ServiceOpResult<ServiceStatusOutput>> {
   assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const runtime = await inspectInstalledServiceRuntime(ctx);
   const stateRes = await queryLinuxUnitState(ctx);
   if (stateRes.showResult.spawnErrorCode === "ENOENT") {
     return formatManagerCommandError(`systemctl --user show ${ctx.spec.identity.systemdUnit}`, stateRes.showResult, "systemctl not found");
   }
-  const [health, lingerEnabled] = await Promise.all([
-    probeServerHealth(runtime.baseUrl, ctx.adapter.fetchImpl),
-    checkLinuxLinger(ctx),
-  ]);
+  const [health, lingerEnabled] = await Promise.all([probeServerHealth(runtime.baseUrl, ctx.adapter.fetchImpl), checkLinuxLinger(ctx)]);
   const servicePid = stateRes.snapshot.pid;
   const ownership = evaluateServiceHealthOwnership({ running: stateRes.snapshot.running, servicePid, health });
   return {
     ok: true,
     data: {
-      platform: "linux",
-      manager: "systemd-user",
-      serviceName: ctx.spec.identity.serviceName,
-      serviceFile: ctx.spec.paths.serviceFile,
-      envFile: runtime.recordedEnvFile,
-      domain: null,
-      logDir: runtime.logDir,
-      port: runtime.port,
-      installed: runtime.installed,
-      enabled: stateRes.parsed.unitFileState === "enabled",
-      running: stateRes.snapshot.running,
-      healthy: ownership.healthy,
-      managerState: stateRes.snapshot.state,
-      pid: servicePid,
-      startedAt: ownership.healthy ? health.startedAt : null,
-      contractVersion: ownership.healthy ? health.contractVersion : null,
-      lingerEnabled,
-      hints: buildLinuxHints(lingerEnabled, ownership.portConflictPid),
+      platform: "linux", manager: "systemd-user", serviceName: ctx.spec.identity.serviceName,
+      serviceFile: ctx.spec.paths.serviceFile, envFile: runtime.recordedEnvFile, domain: null,
+      logDir: runtime.logDir, port: runtime.port, installed: runtime.installed,
+      enabled: stateRes.parsed.unitFileState === "enabled", running: stateRes.snapshot.running,
+      healthy: ownership.healthy, managerState: stateRes.snapshot.state, pid: servicePid,
+      startedAt: ownership.healthy ? health.startedAt : null, contractVersion: ownership.healthy ? health.contractVersion : null,
+      lingerEnabled, hints: buildLinuxHints(lingerEnabled, ownership.portConflictPid),
     },
   };
 }
@@ -283,25 +305,8 @@ export async function restartLinuxService(
   if (restarted.exitCode !== 0) {
     return formatManagerCommandError(`systemctl --user restart ${unit}`, restarted, "systemctl not found");
   }
-  const ready = await waitForServiceReady({
-    baseUrl: runtime.baseUrl, adapter: ctx.adapter, timeoutMs: ctx.timeoutMs, previousPid,
-    readManagerState: async () => (await queryLinuxUnitState(ctx)).snapshot,
+  return finalizeLinuxStart({
+    action: "restart", ctx, unit, startVerb: "restart", envFile: runtime.recordedEnvFile,
+    baseUrl: runtime.baseUrl, port: runtime.port, logDir: runtime.logDir, previousPid,
   });
-  if (!ready.ready) {
-    return buildNotReadyError(
-      `systemctl --user restart ${unit}`,
-      ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`,
-      runtime.logDir,
-      ready.failureKind,
-    );
-  }
-  const lingerEnabled = await checkLinuxLinger(ctx);
-  return {
-    ok: true,
-    data: buildMutationOutput({
-      action: "restart", ctx, manager: "systemd-user", domain: null,
-      envFile: runtime.recordedEnvFile, port: runtime.port, logDir: runtime.logDir,
-      installed: true, previousPid, health: ready.health, lingerEnabled, hints: buildLinuxHints(lingerEnabled),
-    }),
-  };
 }
