@@ -1,7 +1,10 @@
 // #751 验收测试用：GitHub Actions 表达式（if / ${{ }}）的小型求值器，只覆盖工作流里常见的写法：
 // 上下文取值、字符串/数字/true/false/null、! && || == != < > <= >=、括号，
 // 以及 success() always() failure() cancelled() contains() startsWith() endsWith() format() hashFiles()。
+// #617 起另认对象筛选（needs.*.result）、toJSON() fromJSON() join()，并可指定 success()/failure()/cancelled() 的取值
+// （默认按「前面全部成功」：success() 真、failure() 与 cancelled() 假）。
 // 遇到不认识的写法直接报错，不静默放过。比较、取值按 GitHub 规则不分大小写。
+import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 
 const RecordSchema = z.record(z.string(), z.unknown());
@@ -59,25 +62,60 @@ export function toText(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export function lookupPath(root: unknown, segments: readonly string[]): unknown {
-  let current: unknown = root;
-  for (const seg of segments) {
-    const rec = RecordSchema.safeParse(current);
-    const key = rec.success ? Object.keys(rec.data).find((k) => k.toLowerCase() === seg.toLowerCase()) : undefined;
-    current = rec.success && key !== undefined ? rec.data[key] : null;
-  }
-  return current ?? null;
+/** success() / failure() / cancelled() 的取值；always() 恒为真。 */
+export interface StatusFlags {
+  readonly success: boolean;
+  readonly failure: boolean;
+  readonly cancelled: boolean;
 }
 
-function callFunction(name: string, args: readonly unknown[]): unknown {
+const ALL_SUCCEEDED: StatusFlags = { success: true, failure: false, cancelled: false };
+
+function childOf(value: unknown, seg: string): unknown {
+  const rec = RecordSchema.safeParse(value);
+  const key = rec.success ? Object.keys(rec.data).find((k) => k.toLowerCase() === seg.toLowerCase()) : undefined;
+  return rec.success && key !== undefined ? (rec.data[key] ?? null) : null;
+}
+
+function valuesOf(value: unknown): readonly unknown[] {
+  if (Array.isArray(value)) return value;
+  const rec = RecordSchema.safeParse(value);
+  return rec.success ? Object.values(rec.data) : [];
+}
+
+/** 按 a.b.c 取值；段为 * 时按 GitHub 对象筛选展开成数组（如 needs.*.result）。 */
+export function lookupPath(root: unknown, segments: readonly string[]): unknown {
+  let current: unknown = root;
+  let filtered: readonly unknown[] | null = null;
+  for (const seg of segments) {
+    if (seg === "*") {
+      filtered = filtered === null ? valuesOf(current) : filtered.flatMap(valuesOf);
+    } else if (filtered === null) {
+      current = childOf(current, seg);
+    } else {
+      filtered = filtered.map((item) => childOf(item, seg));
+    }
+  }
+  return filtered ?? current ?? null;
+}
+
+function callFunction(name: string, args: readonly unknown[], status: StatusFlags): unknown {
   const [a, b] = args;
   switch (name.toLowerCase()) {
-    case "success":
     case "always":
       return true;
+    case "success":
+      return status.success;
     case "failure":
+      return status.failure;
     case "cancelled":
-      return false;
+      return status.cancelled;
+    case "tojson":
+      return JSON.stringify(a ?? null, null, 2);
+    case "fromjson":
+      return parseJson(toText(a), z.unknown());
+    case "join":
+      return Array.isArray(a) ? a.map(toText).join(b === undefined ? "," : toText(b)) : toText(a);
     case "contains":
       return Array.isArray(a) ? a.some((item) => looseEquals(item, b)) : toText(a).toLowerCase().includes(toText(b).toLowerCase());
     case "startswith":
@@ -97,10 +135,12 @@ class ExprParser {
   private pos = 0;
   private readonly tokens: readonly Token[];
   private readonly ctx: Readonly<Record<string, unknown>>;
+  private readonly status: StatusFlags;
 
-  constructor(tokens: readonly Token[], ctx: Readonly<Record<string, unknown>>) {
+  constructor(tokens: readonly Token[], ctx: Readonly<Record<string, unknown>>, status: StatusFlags) {
     this.tokens = tokens;
     this.ctx = ctx;
+    this.status = status;
   }
 
   parse(): unknown {
@@ -164,7 +204,7 @@ class ExprParser {
     if (tok.kind === "str") return tok.text.slice(1, -1).replaceAll("''", "'");
     if (tok.kind === "num") return Number(tok.text);
     if (tok.kind === "op") throw new Error(`表达式在「${tok.text}」处无法解析`);
-    if (this.takeOp("(")) return callFunction(tok.text, this.parseArgs());
+    if (this.takeOp("(")) return callFunction(tok.text, this.parseArgs(), this.status);
     const literals: Readonly<Record<string, unknown>> = { true: true, false: false, null: null };
     return tok.text in literals ? literals[tok.text] : lookupPath(this.ctx, tok.text.split("."));
   }
@@ -180,7 +220,11 @@ class ExprParser {
   }
 }
 
-/** 按给定上下文求值一条 GitHub Actions 表达式（不含外层 ${{ }}）。 */
-export function evaluateExpression(expr: string, ctx: Readonly<Record<string, unknown>>): unknown {
-  return new ExprParser(tokenize(expr), ctx).parse();
+/** 按给定上下文求值一条 GitHub Actions 表达式（不含外层 ${{ }}）；status 不给时按前面全部成功算。 */
+export function evaluateExpression(
+  expr: string,
+  ctx: Readonly<Record<string, unknown>>,
+  status: StatusFlags = ALL_SUCCEEDED,
+): unknown {
+  return new ExprParser(tokenize(expr), ctx, status).parse();
 }
