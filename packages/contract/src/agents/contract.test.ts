@@ -161,22 +161,10 @@ describe("merged primary contract structure and metadata validation", () => {
   it("merges pairing.* and devices.* into contract with pairing.exchange as the sole unauthenticated procedure", () => {
     const entries = listContractProcedures(contract);
     expect(entries.map((e) => e.keyPath)).toEqual([
-      "agents.list",
-      "agents.markRead",
-      "devices.list",
-      "devices.revoke",
-      "events.subscribe",
-      "pairing.create",
-      "pairing.exchange",
-      "slots.acquire",
-      "slots.list",
-      "slots.release",
-      "workGroups.disband",
-      "workGroups.get",
-      "workGroups.list",
-      "workGroups.report",
-      "workGroups.start",
-      "workGroups.wait",
+      "agents.list", "agents.markRead", "devices.list", "devices.revoke", "events.subscribe",
+      "pairing.create", "pairing.exchange", "slots.acquire", "slots.list", "slots.release",
+      "workGroups.checkDevice", "workGroups.disband", "workGroups.get", "workGroups.list",
+      "workGroups.report", "workGroups.spawn", "workGroups.start", "workGroups.wait",
     ]);
     expect(CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
     expect(validateContractMetadata(contract)).toEqual([]);

@@ -244,3 +244,50 @@ export async function releaseGroupHoldersInDoc(
     },
   });
 }
+
+function replaceQueueItemList(
+  items: readonly SlotQueueItem[],
+  fromHolder: string,
+  toHolder: string,
+  machineCtx: MachineLookupContext,
+): { readonly next: SlotQueueItem[]; readonly changed: boolean } {
+  let changed = false;
+  const next: SlotQueueItem[] = [];
+  for (const item of items) {
+    const candidate = sameTerminalRef(item.holder, fromHolder, machineCtx) ? toHolder : item.holder;
+    if (candidate !== item.holder) changed = true;
+    if (!next.some((existing) => sameTerminalRef(existing.holder, candidate, machineCtx))) {
+      next.push({ holder: candidate });
+    } else {
+      changed = true;
+    }
+  }
+  return { next, changed };
+}
+
+export async function rebindSlotHolderInDoc(
+  deps: SlotDeps,
+  fromHolder: string,
+  toHolder: string,
+  machineCtx: MachineLookupContext,
+): Promise<void> {
+  await casUpdateDoc({
+    ...deps,
+    docName: ORCA_SLOTS_DOC_NAME,
+    parseDoc: parseSlotsDoc,
+    mutate: (current) => {
+      if (current === null || current.scopes.length === 0) {
+        return { nextDoc: current, shouldWrite: false, result: undefined };
+      }
+      let anyChanged = false;
+      const scopes = current.scopes.map((scope) => {
+        const holders = replaceQueueItemList(scope.holders, fromHolder, toHolder, machineCtx);
+        const queue = replaceQueueItemList(scope.queue, fromHolder, toHolder, machineCtx);
+        if (!holders.changed && !queue.changed) return scope;
+        anyChanged = true;
+        return { ...scope, holders: holders.next, queue: queue.next };
+      });
+      return { nextDoc: { scopes }, shouldWrite: anyChanged, result: undefined };
+    },
+  });
+}

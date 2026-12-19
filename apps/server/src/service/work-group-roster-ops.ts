@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  LOCAL_MACHINE_CODE,
   WORK_GROUPS_INDEX_DOC_NAME,
   WorkGroupDocGroupIdSchema,
   WorkGroupInboxDocSchema,
@@ -12,9 +13,11 @@ import {
   type ListWorkGroupsOutput,
   type StartWorkGroupInput,
   type StartWorkGroupOutput,
+  type WorkGroupDisbandWorktreeItem,
   type WorkGroupDocGroupId,
   type WorkGroupMemberRecord,
   type WorkGroupRosterDoc,
+  type WorkGroupWorktreeRecord,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -30,6 +33,7 @@ import {
   sameTerminalRef,
   type MachineLookupContext,
 } from "./work-group-terminal-address.ts";
+import { cleanupWorkGroupWorktree } from "./work-group-worktree.ts";
 
 const GROUP_SUFFIX_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
 const GROUP_SUFFIX_LENGTH = 6;
@@ -46,13 +50,11 @@ export interface RosterOpContext {
 function generateGroupId(issueNumber: number): WorkGroupDocGroupId {
   const bytes = randomBytes(GROUP_SUFFIX_LENGTH);
   let suffix = "";
-  for (const byte of bytes) {
-    suffix += GROUP_SUFFIX_ALPHABET[byte % GROUP_SUFFIX_ALPHABET.length] ?? "0";
-  }
+  for (const byte of bytes) suffix += GROUP_SUFFIX_ALPHABET[byte % GROUP_SUFFIX_ALPHABET.length] ?? "0";
   return WorkGroupDocGroupIdSchema.parse(`wg-${String(issueNumber)}-${suffix}`);
 }
 
-function mergeLiveGroupMembers(
+export function mergeLiveGroupMembers(
   roster: WorkGroupRosterDoc,
   terminals: readonly HerdrTerminal[],
   machineCtx: MachineLookupContext,
@@ -63,16 +65,12 @@ function mergeLiveGroupMembers(
     const resolved = resolveTerminalRef(terminal.address, machineCtx);
     if (sameTerminalRef(resolved.address, roster.leadTerminalId, machineCtx)) continue;
     const exists = members.some(
-      (m) =>
-        sameTerminalRef(m.terminalId, resolved.terminalId, machineCtx) ||
-        sameTerminalRef(m.address, resolved.address, machineCtx),
+      (m) => sameTerminalRef(m.terminalId, resolved.terminalId, machineCtx) || sameTerminalRef(m.address, resolved.address, machineCtx),
     );
     if (!exists) {
       members.push({
-        terminalId: resolved.terminalId,
-        address: resolved.address,
-        role: parseRoleLabelOrDefault(terminal.labels["orca.role"]),
-        deliveredReportSeq: 0,
+        terminalId: resolved.terminalId, address: resolved.address,
+        role: parseRoleLabelOrDefault(terminal.labels["orca.role"]), deliveredReportSeq: 0,
       });
     }
   }
@@ -85,42 +83,27 @@ async function updateIndexDoc(
   mode: "add" | "remove",
 ): Promise<void> {
   await casUpdateDoc({
-    herdrClient: ctx.herdrClient,
-    herdrDispatch: ctx.herdrDispatch,
-    docName: WORK_GROUPS_INDEX_DOC_NAME,
-    parseDoc: (raw) => WorkGroupIndexDocSchema.parse(raw),
+    herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
+    docName: WORK_GROUPS_INDEX_DOC_NAME, parseDoc: (raw) => WorkGroupIndexDocSchema.parse(raw),
     mutate: (current) => {
       const prev = current?.groups ?? [];
       const has = prev.includes(groupId);
-      if (mode === "add") {
-        return { nextDoc: { groups: has ? prev : [...prev, groupId] }, shouldWrite: !has, result: undefined };
-      }
+      if (mode === "add") return { nextDoc: { groups: has ? prev : [...prev, groupId] }, shouldWrite: !has, result: undefined };
       return { nextDoc: { groups: prev.filter((id) => id !== groupId) }, shouldWrite: has, result: undefined };
     },
   });
 }
 
-async function allocateFreshGroupRoster(
-  ctx: RosterOpContext,
-  input: StartWorkGroupInput,
-): Promise<WorkGroupRosterDoc> {
+async function allocateFreshGroupRoster(ctx: RosterOpContext, input: StartWorkGroupInput): Promise<WorkGroupRosterDoc> {
   for (let i = 0; i < 8; i += 1) {
     const groupId = generateGroupId(input.issueNumber);
     const roster: WorkGroupRosterDoc = {
-      groupId,
-      projectId: input.projectId,
-      issueNumber: input.issueNumber,
-      leadTerminalId: input.leadTerminalId,
-      configVersion: ctx.configVersion,
-      createdAt: ctx.nowIso,
-      members: [],
-      worktrees: [],
+      groupId, projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: input.leadTerminalId,
+      configVersion: ctx.configVersion, createdAt: ctx.nowIso, members: [], worktrees: [],
     };
     const created = await casUpdateDoc({
-      herdrClient: ctx.herdrClient,
-      herdrDispatch: ctx.herdrDispatch,
-      docName: workGroupRosterDocName(groupId),
-      parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
+      herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
+      docName: workGroupRosterDocName(groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
       mutate: (current) => (current === null
         ? { nextDoc: roster, shouldWrite: true, result: true }
         : { nextDoc: current, shouldWrite: false, result: false }),
@@ -130,24 +113,44 @@ async function allocateFreshGroupRoster(
   throw new DocBackendUnavailableError("failed to allocate unique work group id");
 }
 
-export async function startWorkGroupInDocs(
-  ctx: RosterOpContext,
-  input: StartWorkGroupInput,
-): Promise<StartWorkGroupOutput> {
+export async function startWorkGroupInDocs(ctx: RosterOpContext, input: StartWorkGroupInput): Promise<StartWorkGroupOutput> {
   const roster = await allocateFreshGroupRoster(ctx, input);
   await casUpdateDoc({
-    herdrClient: ctx.herdrClient,
-    herdrDispatch: ctx.herdrDispatch,
-    docName: workGroupInboxDocName(roster.groupId),
-    parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
-    mutate: (current) => ({
-      nextDoc: current ?? { groupId: roster.groupId, entries: [] },
-      shouldWrite: current === null,
-      result: undefined,
-    }),
+    herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
+    docName: workGroupInboxDocName(roster.groupId), parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
+    mutate: (current) => ({ nextDoc: current ?? { groupId: roster.groupId, entries: [] }, shouldWrite: current === null, result: undefined }),
   });
   await updateIndexDoc(ctx, roster.groupId, "add");
   return { groupId: roster.groupId, configVersion: roster.configVersion, workGroup: roster };
+}
+
+export async function registerSpawnedMemberInRoster(params: {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly groupId: WorkGroupDocGroupId;
+  readonly member: WorkGroupMemberRecord;
+  readonly worktree?: WorkGroupWorktreeRecord;
+  readonly machineCtx: MachineLookupContext;
+}): Promise<boolean> {
+  return casUpdateDoc({
+    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch,
+    docName: workGroupRosterDocName(params.groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
+    mutate: (current) => {
+      if (current === null) return { nextDoc: null, shouldWrite: false, result: false };
+      const idx = current.members.findIndex(
+        (m) => sameTerminalRef(m.terminalId, params.member.terminalId, params.machineCtx) || sameTerminalRef(m.address, params.member.address, params.machineCtx),
+      );
+      const members = idx >= 0
+        ? current.members.map((m, i) => (i === idx ? { ...m, ...params.member, deliveredReportSeq: m.deliveredReportSeq } : m))
+        : [...current.members, params.member];
+      const wt = params.worktree;
+      const hasWt = wt !== undefined && current.worktrees.some(
+        (item) => item.machineCode === wt.machineCode && item.worktreePath !== undefined && item.worktreePath === wt.worktreePath,
+      );
+      const worktrees = wt === undefined || hasWt ? current.worktrees : [...current.worktrees, wt];
+      return { nextDoc: { ...current, members, worktrees }, shouldWrite: true, result: true };
+    },
+  });
 }
 
 export async function listWorkGroupsFromDocs(ctx: RosterOpContext): Promise<ListWorkGroupsOutput> {
@@ -155,12 +158,7 @@ export async function listWorkGroupsFromDocs(ctx: RosterOpContext): Promise<List
     readDocOrNull(ctx.herdrClient, WORK_GROUPS_INDEX_DOC_NAME, (raw) => WorkGroupIndexDocSchema.parse(raw)),
     ctx.herdrClient.listTerminals(true),
   ]);
-  const machineCtx = buildMachineLookupFromViews({
-    boardService: ctx.boardService,
-    store: ctx.store,
-    machines: listed.machines,
-    nowIso: ctx.nowIso,
-  });
+  const machineCtx = buildMachineLookupFromViews({ boardService: ctx.boardService, store: ctx.store, machines: listed.machines, nowIso: ctx.nowIso });
   const candidateIds = new Set<WorkGroupDocGroupId>(indexDoc.value?.groups ?? []);
   for (const term of listed.terminals) {
     const parsed = WorkGroupDocGroupIdSchema.safeParse(term.labels["group"]);
@@ -168,12 +166,8 @@ export async function listWorkGroupsFromDocs(ctx: RosterOpContext): Promise<List
   }
   const rosters: WorkGroupRosterDoc[] = [];
   for (const groupId of candidateIds) {
-    const doc = await readDocOrNull(ctx.herdrClient, workGroupRosterDocName(groupId), (raw) =>
-      WorkGroupRosterDocSchema.parse(raw),
-    );
-    if (doc.value !== null) {
-      rosters.push(mergeLiveGroupMembers(doc.value, listed.terminals, machineCtx));
-    }
+    const doc = await readDocOrNull(ctx.herdrClient, workGroupRosterDocName(groupId), (raw) => WorkGroupRosterDocSchema.parse(raw));
+    if (doc.value !== null) rosters.push(mergeLiveGroupMembers(doc.value, listed.terminals, machineCtx));
   }
   rosters.sort((a, b) => {
     const byTime = a.createdAt.localeCompare(b.createdAt);
@@ -182,87 +176,85 @@ export async function listWorkGroupsFromDocs(ctx: RosterOpContext): Promise<List
   return { workGroups: rosters };
 }
 
-export async function getWorkGroupFromDocs(
-  ctx: RosterOpContext,
-  groupId: WorkGroupDocGroupId,
-): Promise<GetWorkGroupOutput | null> {
+export async function getWorkGroupFromDocs(ctx: RosterOpContext, groupId: WorkGroupDocGroupId): Promise<GetWorkGroupOutput | null> {
   const [rosterDoc, inboxDoc, listed] = await Promise.all([
     readDocOrNull(ctx.herdrClient, workGroupRosterDocName(groupId), (raw) => WorkGroupRosterDocSchema.parse(raw)),
     readDocOrNull(ctx.herdrClient, workGroupInboxDocName(groupId), (raw) => WorkGroupInboxDocSchema.parse(raw)),
     ctx.herdrClient.listTerminals(true),
   ]);
   if (rosterDoc.value === null) return null;
-  const machineCtx = buildMachineLookupFromViews({
-    boardService: ctx.boardService,
-    store: ctx.store,
-    machines: listed.machines,
-    nowIso: ctx.nowIso,
-  });
-  return {
-    workGroup: mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx),
-    inbox: inboxDoc.value?.entries ?? [],
-  };
+  const machineCtx = buildMachineLookupFromViews({ boardService: ctx.boardService, store: ctx.store, machines: listed.machines, nowIso: ctx.nowIso });
+  return { workGroup: mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx), inbox: inboxDoc.value?.entries ?? [] };
 }
 
 async function stopMemberTerminal(dispatch: HerdrDispatchPort, address: string): Promise<void> {
   if (dispatch.killTerminal !== undefined) {
-    try {
-      await dispatch.killTerminal({ terminal: address });
-    } catch (err: unknown) {
+    try { await dispatch.killTerminal({ terminal: address }); } catch (err: unknown) {
       if (extractHerdrRpcErrorKind(err) !== "not_found") throw err;
     }
   }
   if (dispatch.removeTerminal !== undefined) {
-    try {
-      await dispatch.removeTerminal({ terminal: address });
-    } catch (err: unknown) {
+    try { await dispatch.removeTerminal({ terminal: address }); } catch (err: unknown) {
       if (extractHerdrRpcErrorKind(err) !== "not_found") throw err;
     }
   }
 }
 
+async function cleanupRegisteredWorktrees(
+  ctx: RosterOpContext,
+  worktrees: readonly WorkGroupWorktreeRecord[],
+  machineCtx: MachineLookupContext,
+  force: boolean,
+): Promise<WorkGroupDisbandWorktreeItem[]> {
+  const results: WorkGroupDisbandWorktreeItem[] = [];
+  for (const wt of worktrees) {
+    if (wt.repoPath === undefined || wt.worktreePath === undefined) continue;
+    const hcMachineName = wt.machineCode === LOCAL_MACHINE_CODE ? LOCAL_MACHINE_CODE : (machineCtx.byCode.get(wt.machineCode)?.hcMachineName ?? wt.machineCode);
+    const cleaned = await cleanupWorkGroupWorktree(
+      { client: ctx.herdrClient, dispatch: ctx.herdrDispatch },
+      { machine: hcMachineName, repoPath: wt.repoPath, worktreePath: wt.worktreePath, force },
+    );
+    results.push({ machineCode: wt.machineCode, worktreePath: wt.worktreePath, status: cleaned.status });
+  }
+  return results;
+}
+
 export async function disbandWorkGroupInDocs(
   ctx: RosterOpContext,
-  groupId: WorkGroupDocGroupId,
+  input: {
+    readonly groupId: WorkGroupDocGroupId;
+    readonly force?: boolean;
+    readonly onCleanupGroup?: (memberRefs: readonly string[], machineCtx: MachineLookupContext) => Promise<void>;
+  },
 ): Promise<DisbandWorkGroupOutput> {
   const [rosterDoc, listed] = await Promise.all([
-    readDocOrNull(ctx.herdrClient, workGroupRosterDocName(groupId), (raw) => WorkGroupRosterDocSchema.parse(raw)),
+    readDocOrNull(ctx.herdrClient, workGroupRosterDocName(input.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw)),
     ctx.herdrClient.listTerminals(true),
   ]);
   if (rosterDoc.value === null) {
-    return { groupId, disbanded: false, stoppedMembers: [], releasedHolders: [] };
+    return { groupId: input.groupId, disbanded: false, stoppedMembers: [], releasedHolders: [], worktrees: [] };
   }
-  const machineCtx = buildMachineLookupFromViews({
-    boardService: ctx.boardService,
-    store: ctx.store,
-    machines: listed.machines,
-    nowIso: ctx.nowIso,
-  });
+  const machineCtx = buildMachineLookupFromViews({ boardService: ctx.boardService, store: ctx.store, machines: listed.machines, nowIso: ctx.nowIso });
   const merged = mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx);
   const stoppedMembers: string[] = [];
   for (const member of merged.members) {
     await stopMemberTerminal(ctx.herdrDispatch, member.address);
     stoppedMembers.push(member.terminalId);
   }
-  const releasedHolders = await releaseGroupHoldersInDoc(
-    { herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch },
-    merged.members.flatMap((m) => [m.terminalId, m.address]),
-    machineCtx,
-  );
+  const memberRefs = merged.members.flatMap((m) => [m.terminalId, m.address]);
+  await input.onCleanupGroup?.(memberRefs, machineCtx);
+  const worktrees = await cleanupRegisteredWorktrees(ctx, rosterDoc.value.worktrees, machineCtx, input.force === true);
+  const releasedHolders = await releaseGroupHoldersInDoc({ herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch }, memberRefs, machineCtx);
   await casUpdateDoc({
-    herdrClient: ctx.herdrClient,
-    herdrDispatch: ctx.herdrDispatch,
-    docName: workGroupRosterDocName(groupId),
-    parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
+    herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
+    docName: workGroupRosterDocName(input.groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
     mutate: () => ({ nextDoc: null, shouldWrite: true, result: undefined }),
   });
   await casUpdateDoc({
-    herdrClient: ctx.herdrClient,
-    herdrDispatch: ctx.herdrDispatch,
-    docName: workGroupInboxDocName(groupId),
-    parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
+    herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
+    docName: workGroupInboxDocName(input.groupId), parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
     mutate: () => ({ nextDoc: null, shouldWrite: true, result: undefined }),
   });
-  await updateIndexDoc(ctx, groupId, "remove");
-  return { groupId, disbanded: true, stoppedMembers, releasedHolders: [...releasedHolders] };
+  await updateIndexDoc(ctx, input.groupId, "remove");
+  return { groupId: input.groupId, disbanded: true, stoppedMembers, releasedHolders: [...releasedHolders], worktrees };
 }

@@ -230,17 +230,15 @@ async function dispatchApiHandlers(
 }
 
 function buildApiRequestContext(c: Context): RequestContext {
-  const isJsonBody =
-    c.req.method !== "GET" &&
-    c.req.method !== "HEAD" &&
-    (c.req.header("content-type") ?? "").toLowerCase().includes("application/json");
-  const rawClone = isJsonBody ? c.req.raw.clone() : null;
+  const ct = (c.req.header("content-type") ?? "").toLowerCase();
+  const rawClone = c.req.method !== "GET" && c.req.method !== "HEAD" && ct.includes("application/json") ? c.req.raw.clone() : null;
+  let rawJsonPromise: Promise<unknown> | null = null;
   return {
     contractVersionHeader: c.req.header(CONTRACT_VERSION_HEADER),
     authorizationHeader: c.req.header(AUTHORIZATION_HEADER),
     lastEventIdHeader: c.req.header("last-event-id"),
     signal: c.req.raw.signal,
-    ...(rawClone !== null ? { readRawJsonBody: () => rawClone.json() } : {}),
+    ...(rawClone !== null ? { readRawJsonBody: () => (rawJsonPromise ??= rawClone.json()) } : {}),
   };
 }
 

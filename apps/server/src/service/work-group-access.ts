@@ -22,9 +22,9 @@ import {
 } from "./work-group-terminal-address.ts";
 
 export type WorkGroupServiceError =
-  | { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field?: string }
+  | { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field?: string; readonly message?: string }
   | { readonly ok: false; readonly code: "FORBIDDEN"; readonly identity: Identity["kind"]; readonly procedure: string }
-  | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE" };
+  | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE"; readonly message?: string };
 
 export type WorkGroupResult<T> = { readonly ok: true; readonly output: T } | WorkGroupServiceError;
 
@@ -71,10 +71,11 @@ export function checkGroupAccess(
   return forbiddenError(identity, procedure);
 }
 
-export function checkDisbandWorkGroupAccess(
+function checkSpawnerGroupAccess(
   identity: Identity,
   groupId: WorkGroupDocGroupId,
   roles: readonly RoleEntry[],
+  procedure: string,
 ): WorkGroupServiceError | null {
   if (identity.kind === "owner") return null;
   if (
@@ -84,7 +85,30 @@ export function checkDisbandWorkGroupAccess(
   ) {
     return null;
   }
-  return forbiddenError(identity, "workGroups.disband");
+  return forbiddenError(identity, procedure);
+}
+
+export function checkDisbandWorkGroupAccess(
+  identity: Identity,
+  groupId: WorkGroupDocGroupId,
+  roles: readonly RoleEntry[],
+): WorkGroupServiceError | null {
+  return checkSpawnerGroupAccess(identity, groupId, roles, "workGroups.disband");
+}
+
+export function checkSpawnWorkGroupAccess(
+  identity: Identity,
+  groupId: WorkGroupDocGroupId,
+  roles: readonly RoleEntry[],
+): WorkGroupServiceError | null {
+  return checkSpawnerGroupAccess(identity, groupId, roles, "workGroups.spawn");
+}
+
+export function checkDeviceWorkGroupAccess(
+  identity: Identity,
+): WorkGroupServiceError | null {
+  if (identity.kind === "owner" || identity.kind === "role") return null;
+  return forbiddenError(identity, "workGroups.checkDevice");
 }
 
 export function checkForceReleaseAccess(

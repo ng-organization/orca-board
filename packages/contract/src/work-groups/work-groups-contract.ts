@@ -25,11 +25,20 @@ import {
   StartWorkGroupOutputSchema,
   WaitWorkGroupInputSchema,
   WaitWorkGroupOutputSchema,
+  WorkGroupDisbandWorktreeItemSchema,
   WorkGroupInboxEntrySchema,
   WorkGroupMemberRecordSchema,
   WorkGroupRosterDocSchema,
   WorkGroupWorktreeRecordSchema,
 } from "./work-group-schemas.ts";
+import {
+  CheckWorkGroupDeviceInputSchema,
+  CheckWorkGroupDeviceOutputSchema,
+  SpawnWorkGroupInputSchema,
+  SpawnWorkGroupOutputSchema,
+  SpawnWorkGroupWorktreeInputSchema,
+  WorkGroupDeviceCheckItemSchema,
+} from "./work-group-spawn-schemas.ts";
 
 const WORK_GROUP_ACCESS = {
   auth: "bearer",
@@ -86,6 +95,34 @@ export const getWorkGroupProcedure = defineProcedure({
   .input(GetWorkGroupInputSchema)
   .output(GetWorkGroupOutputSchema);
 
+export const checkWorkGroupDeviceProcedure = defineProcedure({
+  method: "POST",
+  path: "/work-groups/devices/{machine}/check",
+  summary: "Run preflight readiness checks on a target work group device",
+  description:
+    "Verifies herdr-core connectivity and protocol compatibility, leak-guard shims, gitleaks version, private words sync, gh CLI authentication, runtime toolchain, and logout survival on the target machine before spawning work group roles.",
+  tags: ["work-groups"],
+  access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_START_SCOPE,
+  cli: { exposeToAiCli: false },
+})
+  .input(CheckWorkGroupDeviceInputSchema)
+  .output(CheckWorkGroupDeviceOutputSchema);
+
+export const spawnWorkGroupProcedure = defineProcedure({
+  method: "POST",
+  path: "/work-groups/{groupId}/spawn",
+  summary: "Spawn a role member terminal inside a work group after device, model, and vendor checks",
+  description:
+    "Enforces master-pinning on m1 for liaison and child-spawning roles, runs target device preflight, model availability, and vendor-difference verification, stages an isolated 0700 role directory with a 0600 scoped credential, thin single-file orca CLI, and rendered charter, reserves concurrency slots, and launches the role terminal via herdr-core terminal.run without parent cascade.",
+  tags: ["work-groups"],
+  access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
+  cli: { exposeToAiCli: false },
+})
+  .input(SpawnWorkGroupInputSchema)
+  .output(SpawnWorkGroupOutputSchema);
+
 export const reportWorkGroupProcedure = defineProcedure({
   method: "POST",
   path: "/work-groups/{groupId}/report",
@@ -117,9 +154,9 @@ export const waitWorkGroupProcedure = defineProcedure({
 export const disbandWorkGroupProcedure = defineProcedure({
   method: "POST",
   path: "/work-groups/{groupId}/disband",
-  summary: "Disband a work group, stop member terminals, release group slots, and tombstone docs",
+  summary: "Disband a work group, stop member terminals, clean staged assets and worktrees, release group slots, and tombstone docs",
   description:
-    "Kills and removes member terminals belonging to the work group, releases only slots held by group members in orca-slots, and writes null tombstones to owg-<groupId> and oin-<groupId>.",
+    "Kills and removes member terminals belonging to the work group, revokes bound role credentials and staged directories, cleans registered git worktrees (preserving dirty worktrees unless force=true), releases slots held by group members in orca-slots, and writes null tombstones to owg-<groupId> and oin-<groupId>.",
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
@@ -173,6 +210,8 @@ export const workGroupsContract = {
     start: startWorkGroupProcedure,
     list: listWorkGroupsProcedure,
     get: getWorkGroupProcedure,
+    checkDevice: checkWorkGroupDeviceProcedure,
+    spawn: spawnWorkGroupProcedure,
     report: reportWorkGroupProcedure,
     wait: waitWorkGroupProcedure,
     disband: disbandWorkGroupProcedure,
@@ -208,10 +247,17 @@ export const WORK_GROUPS_COMMON_SCHEMAS = {
   ListWorkGroupsOutput: { schema: ListWorkGroupsOutputSchema },
   GetWorkGroupInput: { schema: GetWorkGroupInputSchema },
   GetWorkGroupOutput: { schema: GetWorkGroupOutputSchema },
+  CheckWorkGroupDeviceInput: { schema: CheckWorkGroupDeviceInputSchema },
+  CheckWorkGroupDeviceOutput: { schema: CheckWorkGroupDeviceOutputSchema },
+  WorkGroupDeviceCheckItem: { schema: WorkGroupDeviceCheckItemSchema },
+  SpawnWorkGroupWorktreeInput: { schema: SpawnWorkGroupWorktreeInputSchema },
+  SpawnWorkGroupInput: { schema: SpawnWorkGroupInputSchema },
+  SpawnWorkGroupOutput: { schema: SpawnWorkGroupOutputSchema },
   ReportWorkGroupInput: { schema: ReportWorkGroupInputSchema },
   ReportWorkGroupOutput: { schema: ReportWorkGroupOutputSchema },
   WaitWorkGroupInput: { schema: WaitWorkGroupInputSchema },
   WaitWorkGroupOutput: { schema: WaitWorkGroupOutputSchema },
+  WorkGroupDisbandWorktreeItem: { schema: WorkGroupDisbandWorktreeItemSchema },
   DisbandWorkGroupInput: { schema: DisbandWorkGroupInputSchema },
   DisbandWorkGroupOutput: { schema: DisbandWorkGroupOutputSchema },
 } as const;
