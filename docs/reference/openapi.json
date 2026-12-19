@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-460318d28f9dfe24",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-460318d28f9dfe24. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-caf56c50fef2ff15",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-caf56c50fef2ff15. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -1742,6 +1742,266 @@
         ],
         "additionalProperties": false
       },
+      "PinnedAiProgramEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          "mode": {
+            "enum": [
+              "cli",
+              "gemini_app"
+            ],
+            "type": "string"
+          },
+          "defaultMachine": {
+            "type": "string",
+            "pattern": "^(?:m1|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$",
+            "default": "m1"
+          },
+          "adapter": {
+            "enum": [
+              "builtin:claude_code",
+              "builtin:agy",
+              "builtin:codex",
+              "builtin:gemini_app",
+              "custom"
+            ],
+            "type": "string"
+          },
+          "command": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "modelCheckCommand": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "modelVendorRules": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "statusReporting": {
+            "enum": [
+              "osc7501",
+              "unknown"
+            ],
+            "type": "string",
+            "default": "osc7501"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "adapter",
+          "modelVendorRules"
+        ],
+        "additionalProperties": false
+      },
+      "WorkGroupPinnedTables": {
+        "type": "object",
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                },
+                "layer": {
+                  "anyOf": [
+                    {
+                      "const": 1
+                    },
+                    {
+                      "const": 2
+                    }
+                  ]
+                },
+                "displayName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "summary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "charter": {
+                  "type": "string"
+                },
+                "invocation": {
+                  "enum": [
+                    "cli",
+                    "gemini_app"
+                  ],
+                  "type": "string"
+                },
+                "aiProgram": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "accountAlias": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                },
+                "machine": {
+                  "type": "string",
+                  "pattern": "^(?:m1|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
+                },
+                "canSpawnChildren": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "mustDifferVendorFrom": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                  },
+                  "default": []
+                },
+                "escalateQuestionsToParent": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "maxConcurrentPerProject": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 64
+                },
+                "toolPolicy": {
+                  "enum": [
+                    "read_only",
+                    "verifier",
+                    "worker"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "layer",
+                "displayName",
+                "summary",
+                "invocation",
+                "aiProgram",
+                "model",
+                "toolPolicy"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "aiPrograms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PinnedAiProgramEntry"
+            }
+          },
+          "workflow": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                },
+                "order": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "ownerRole": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                },
+                "inputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "default": []
+                },
+                "outputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "default": []
+                },
+                "handoffTo": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "default": []
+                },
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "default": []
+                }
+              },
+              "required": [
+                "id",
+                "order",
+                "ownerRole"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "roles",
+          "aiPrograms",
+          "workflow"
+        ],
+        "additionalProperties": false
+      },
       "WorkGroupRosterDoc": {
         "type": "object",
         "properties": {
@@ -1802,6 +2062,9 @@
               "$ref": "#/components/schemas/WorkGroupWorktreeRecord"
             },
             "default": []
+          },
+          "pinnedTables": {
+            "$ref": "#/components/schemas/WorkGroupPinnedTables"
           }
         },
         "required": [
@@ -2117,6 +2380,32 @@
         ],
         "additionalProperties": false
       },
+      "SpawnWorkGroupPretestsInput": {
+        "type": "object",
+        "properties": {
+          "repoPath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "pretestsCommit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "headCommit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "repoPath",
+          "pretestsCommit",
+          "headCommit"
+        ],
+        "additionalProperties": false
+      },
       "SpawnWorkGroupInput": {
         "type": "object",
         "properties": {
@@ -2159,6 +2448,14 @@
               "minLength": 9,
               "maxLength": 256
             }
+          },
+          "workflowNode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "pretests": {
+            "$ref": "#/components/schemas/SpawnWorkGroupPretestsInput"
           }
         },
         "required": [
@@ -7934,6 +8231,14 @@
                       "minLength": 9,
                       "maxLength": 256
                     }
+                  },
+                  "workflowNode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "pretests": {
+                    "$ref": "#/components/schemas/SpawnWorkGroupPretestsInput"
                   }
                 },
                 "required": [

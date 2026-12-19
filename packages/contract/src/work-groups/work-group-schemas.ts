@@ -1,7 +1,15 @@
 import { z } from "zod";
-import { AiProgramIdSchema } from "../config/ai-programs.ts";
-import { FixedModelIdSchema } from "../config/roles.ts";
-import { ReportKindSchema, ReportPayloadSchema } from "../config/workflow.ts";
+import {
+  AiProgramIdSchema,
+  PinnedAiProgramEntrySchema,
+  type PinnedAiProgramEntry,
+} from "../config/ai-programs.ts";
+import { FixedModelIdSchema, RoleEntrySchema } from "../config/roles.ts";
+import {
+  ReportKindSchema,
+  ReportPayloadSchema,
+  WorkflowNodeSchema,
+} from "../config/workflow.ts";
 import {
   IssueNumberSchema,
   Sha256HexSchema,
@@ -71,6 +79,15 @@ export type WorkGroupWorktreeRecord = z.infer<
   typeof WorkGroupWorktreeRecordSchema
 >;
 
+export { PinnedAiProgramEntrySchema, type PinnedAiProgramEntry };
+
+export const WorkGroupPinnedTablesSchema = z.strictObject({
+  roles: z.array(RoleEntrySchema),
+  aiPrograms: z.array(PinnedAiProgramEntrySchema),
+  workflow: z.array(WorkflowNodeSchema),
+});
+export type WorkGroupPinnedTables = z.infer<typeof WorkGroupPinnedTablesSchema>;
+
 export const WorkGroupRosterDocSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   projectId: ProjectIdSchema,
@@ -80,6 +97,7 @@ export const WorkGroupRosterDocSchema = z.strictObject({
   createdAt: IsoTimestampSchema,
   members: z.array(WorkGroupMemberRecordSchema),
   worktrees: z.array(WorkGroupWorktreeRecordSchema).default([]),
+  pinnedTables: WorkGroupPinnedTablesSchema.optional(),
 });
 export type WorkGroupRosterDoc = z.infer<typeof WorkGroupRosterDocSchema>;
 

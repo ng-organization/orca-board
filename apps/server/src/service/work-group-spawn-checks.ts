@@ -1,7 +1,6 @@
 import {
   LOCAL_MACHINE_CODE,
   isMasterPinnedRole,
-  resolveModelVendor,
   resolveRoleTargetMachine,
   type AiProgramEntry,
   type CheckWorkGroupDeviceInput,
@@ -10,24 +9,21 @@ import {
   type RoleEntry,
   type SpawnWorkGroupInput,
   type WorkGroupRosterDoc,
+  type WorkflowNode,
 } from "@orca-board/contract";
 import type { HerdrClientPort, HerdrMachineView, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
-import {
-  evaluateVendorDifference,
-  listTargetDeviceModels,
-  verifyTargetDeviceModelUncached,
-  type TargetModelCheckResult,
-  type VendorCheckPeer,
-} from "./work-group-model-check.ts";
+import { verifyTargetDeviceModelUncached } from "./work-group-model-check.ts";
+import { runPretestsWorkflowGate } from "./work-group-node-checks.ts";
 import {
   formatPreflightRefusalMessage,
   runControllerDevicePreflight,
 } from "./work-group-preflight-expected.ts";
-import { sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import { evaluateSpawnVendorRules } from "./work-group-spawn-vendor.ts";
+import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
 interface ResolvedSpawnTargetMachine {
   readonly isLocal: boolean;
@@ -146,93 +142,12 @@ export function validateSpawnRoleAndTarget(params: {
   return { ok: true, value: { role, program, target: targetRes.target } };
 }
 
-function collectGroupPeers(
-  mergedRoster: WorkGroupRosterDoc,
-  terminals: readonly HerdrTerminal[],
-  roles: readonly RoleEntry[],
-  machineCtx: MachineLookupContext,
-): VendorCheckPeer[] {
-  const peers: VendorCheckPeer[] = [];
-  for (const member of mergedRoster.members) {
-    const live = terminals.find(
-      (t) => sameTerminalRef(t.address, member.address, machineCtx) || sameTerminalRef(t.address, member.terminalId, machineCtx),
-    );
-    const defaults = roles.find((r) => r.id === member.role);
-    const aiProgram = member.aiProgram ?? live?.labels["orca.provider"] ?? defaults?.aiProgram;
-    const model = member.model ?? live?.labels["orca.model"] ?? defaults?.model;
-    if (aiProgram !== undefined && model !== undefined) {
-      peers.push({ roleId: member.role, aiProgram, model });
-    }
-  }
-  return peers;
-}
-
-function addVendorsFromModels(vendors: Set<string>, models: Iterable<string>, program: AiProgramEntry): void {
-  for (const model of models) {
-    const vendor = resolveModelVendor(model, program);
-    if (vendor !== null) vendors.add(vendor);
-  }
-}
-
-async function collectOneProgramVendors(params: {
-  readonly vendors: Set<string>;
-  readonly program: AiProgramEntry;
-  readonly herdrClient: HerdrClientPort;
-  readonly hcMachineName: string;
-  readonly primaryProgram: AiProgramEntry;
-  readonly primaryModelCheck: TargetModelCheckResult;
-  readonly roles: readonly RoleEntry[];
-}): Promise<{ readonly ok: true } | WorkGroupServiceError> {
-  if (
-    params.program.id === params.primaryProgram.id &&
-    params.primaryModelCheck.ok &&
-    params.primaryModelCheck.verified &&
-    params.primaryModelCheck.models !== undefined
-  ) {
-    addVendorsFromModels(params.vendors, params.primaryModelCheck.models, params.program);
-    return { ok: true };
-  }
-  if (params.program.modelCheckCommand !== undefined && params.program.modelCheckCommand.length > 0) {
-    const listed = await listTargetDeviceModels(params.herdrClient, params.hcMachineName, params.program);
-    if (listed.ok) {
-      addVendorsFromModels(params.vendors, listed.models, params.program);
-      return { ok: true };
-    }
-    if (listed.reason === "command_not_installed") {
-      return { ok: true };
-    }
-    return invalidInput(
-      "role",
-      `Cannot verify available model vendors because AI program "${params.program.id}" model check failed on "${params.hcMachineName}" (${listed.reason}): ${listed.message}. Refusing to downgrade vendor check.`,
-    );
-  }
-  const referencedModels = params.roles.filter((r) => r.aiProgram === params.program.id).map((r) => r.model);
-  addVendorsFromModels(params.vendors, referencedModels, params.program);
-  return { ok: true };
-}
-
-async function collectAvailableVendors(params: {
-  readonly herdrClient: HerdrClientPort;
-  readonly hcMachineName: string;
-  readonly primaryProgram: AiProgramEntry;
-  readonly primaryModelCheck: TargetModelCheckResult;
-  readonly aiPrograms: readonly AiProgramEntry[];
-  readonly roles: readonly RoleEntry[];
-}): Promise<{ readonly ok: true; readonly vendors: string[] } | WorkGroupServiceError> {
-  const vendors = new Set<string>();
-  for (const program of params.aiPrograms) {
-    const res = await collectOneProgramVendors({ ...params, vendors, program });
-    if (!res.ok) return res;
-  }
-  return { ok: true, vendors: [...vendors] };
-}
-
 function combineWarnings(first: string | undefined, second: string | undefined): string | undefined {
   if (first !== undefined && second !== undefined) return `${first}; ${second}`;
   return first ?? second;
 }
 
-export async function runSpawnPreChecks(params: {
+export interface RunSpawnPreChecksParams {
   readonly herdrClient: HerdrClientPort;
   readonly validated: ValidatedRoleAndTarget;
   readonly mergedRoster: WorkGroupRosterDoc;
@@ -240,49 +155,62 @@ export async function runSpawnPreChecks(params: {
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly machineCtx: MachineLookupContext;
+  readonly workflowNode?: WorkflowNode;
+  readonly pretests?: SpawnWorkGroupInput["pretests"];
   readonly logger?: ServerLogger;
-}): Promise<{ readonly ok: true; readonly value: SpawnPreCheckOutcome } | WorkGroupServiceError> {
+}
+
+export async function runSpawnPreChecks(
+  params: RunSpawnPreChecksParams,
+): Promise<{ readonly ok: true; readonly value: SpawnPreCheckOutcome } | WorkGroupServiceError> {
   const { role, program, target } = params.validated;
   const preflight = await runControllerDevicePreflight(params.herdrClient, target.hcMachineName);
   if (!preflight.ok) return invalidInput("machine", formatPreflightRefusalMessage(preflight));
+
+  const modelNode =
+    params.workflowNode !== undefined && params.workflowNode.checks.includes("model_id_available")
+      ? params.workflowNode
+      : undefined;
   const modelCheck = await verifyTargetDeviceModelUncached(params.herdrClient, {
-    machine: target.hcMachineName, program, model: role.model,
+    machine: target.hcMachineName,
+    program,
+    model: role.model,
+    requireVerified: modelNode !== undefined,
   });
-  if (!modelCheck.ok) return invalidInput("role", modelCheck.message);
+  if (!modelCheck.ok) {
+    return modelNode !== undefined
+      ? invalidInput("workflowNode", `Workflow node "${modelNode.id}" check "model_id_available" failed: ${modelCheck.message}`)
+      : invalidInput("role", modelCheck.message);
+  }
+
+  if (params.workflowNode !== undefined && params.workflowNode.checks.includes("pretests_unchanged")) {
+    const pretestsRes = await runPretestsWorkflowGate(params.herdrClient, target.hcMachineName, params.workflowNode, params.pretests);
+    if (!pretestsRes.ok) return pretestsRes;
+  }
+
   const modelCheckUnverified = !modelCheck.verified;
   let modelWarning: string | undefined;
   if (modelCheckUnverified) {
     modelWarning = `Model "${role.model}" for AI program "${program.id}" on "${target.hcMachineName}" was not verified (no model_check_command configured).`;
     params.logger?.warn("work_group_spawn_model_unverified", {
-      groupId: params.mergedRoster.groupId,
-      role: role.id,
-      aiProgram: program.id,
-      model: role.model,
-      machine: target.hcMachineName,
-      reason: modelCheck.reason,
+      groupId: params.mergedRoster.groupId, role: role.id, aiProgram: program.id, model: role.model, machine: target.hcMachineName, reason: modelCheck.reason,
     });
   }
-  if (role.mustDifferVendorFrom.length === 0) {
-    return {
-      ok: true,
-      value: {
-        degradedToSameVendor: false,
-        modelCheckUnverified,
-        ...(modelWarning !== undefined ? { warning: modelWarning } : {}),
-      },
-    };
-  }
 
-  const peers = collectGroupPeers(params.mergedRoster, params.terminals, params.roles, params.machineCtx);
-  const availableRes = await collectAvailableVendors({
-    herdrClient: params.herdrClient, hcMachineName: target.hcMachineName,
-    primaryProgram: program, primaryModelCheck: modelCheck, aiPrograms: params.aiPrograms, roles: params.roles,
+  const vendorRes = await evaluateSpawnVendorRules({
+    herdrClient: params.herdrClient,
+    hcMachineName: target.hcMachineName,
+    role,
+    primaryProgram: program,
+    primaryModelCheck: modelCheck,
+    mergedRoster: params.mergedRoster,
+    terminals: params.terminals,
+    roles: params.roles,
+    aiPrograms: params.aiPrograms,
+    machineCtx: params.machineCtx,
+    ...(params.workflowNode !== undefined ? { workflowNode: params.workflowNode } : {}),
   });
-  if (!availableRes.ok) return availableRes;
-  const vendorRes = evaluateVendorDifference({
-    role, peers, programs: params.aiPrograms, availableVendors: availableRes.vendors,
-  });
-  if (!vendorRes.ok) return invalidInput("role", vendorRes.message);
+  if (!vendorRes.ok) return vendorRes;
   const warning = combineWarnings(modelWarning, vendorRes.warning);
   return {
     ok: true,

@@ -20,9 +20,21 @@ export const DISBAND_RAW_BODY_SPEC: RawJsonBodySpec = {
 
 export const SPAWN_RAW_BODY_SPEC: RawJsonBodySpec = {
   expectedTypes: { ticket: "number" },
-  allowedKeys: ["groupId", "role", "machine", "name", "ticket", "prompt", "worktree", "slotScopes"],
+  allowedKeys: [
+    "groupId",
+    "role",
+    "machine",
+    "name",
+    "ticket",
+    "prompt",
+    "worktree",
+    "slotScopes",
+    "workflowNode",
+    "pretests",
+  ],
   nestedAllowedKeys: {
     worktree: ["originUrl", "repoPath", "worktreePath", "branch", "baseRef"],
+    pretests: ["repoPath", "pretestsCommit", "headCommit"],
   },
 };
 

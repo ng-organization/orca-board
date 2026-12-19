@@ -54,22 +54,28 @@ function defaultStatusReporting(
   return "osc7501";
 }
 
-export const AiProgramEntrySchema = z
-  .strictObject({
-    id: AiProgramIdSchema,
-    mode: AiProgramModeSchema,
-    defaultMachine: TargetMachineSchema.default("m1"),
-    adapter: AiProgramAdapterSchema,
-    command: z.array(z.string().min(1).max(200)).min(1).max(32).optional(),
-    modelCheckCommand: z
-      .array(z.string().min(1).max(200))
-      .min(1)
-      .max(32)
-      .optional(),
-    modelVendorRules: ModelVendorRulesSchema,
-    statusReporting: AiProgramStatusReportingSchema.optional(),
-  })
-  .superRefine((entry, ctx) => {
+const AiProgramBaseObjectSchema = z.strictObject({
+  id: AiProgramIdSchema,
+  mode: AiProgramModeSchema,
+  defaultMachine: TargetMachineSchema.default("m1"),
+  adapter: AiProgramAdapterSchema,
+  command: z.array(z.string().min(1).max(200)).min(1).max(32).optional(),
+  modelCheckCommand: z
+    .array(z.string().min(1).max(200))
+    .min(1)
+    .max(32)
+    .optional(),
+  modelVendorRules: ModelVendorRulesSchema,
+  statusReporting: AiProgramStatusReportingSchema.optional(),
+});
+
+export const PinnedAiProgramEntrySchema = AiProgramBaseObjectSchema.extend({
+  statusReporting: AiProgramStatusReportingSchema.default("osc7501"),
+});
+export type PinnedAiProgramEntry = z.infer<typeof PinnedAiProgramEntrySchema>;
+
+export const AiProgramEntrySchema = AiProgramBaseObjectSchema.superRefine(
+  (entry, ctx) => {
     if (entry.adapter === "custom" && entry.command === undefined) {
       ctx.addIssue({
         code: "custom",
@@ -84,12 +90,12 @@ export const AiProgramEntrySchema = z
         message: 'adapter "builtin:gemini_app" requires mode "gemini_app"',
       });
     }
-  })
-  .transform((entry) => ({
-    ...entry,
-    statusReporting:
-      entry.statusReporting ?? defaultStatusReporting(entry.adapter, entry.mode),
-  }));
+  },
+).transform((entry) => ({
+  ...entry,
+  statusReporting:
+    entry.statusReporting ?? defaultStatusReporting(entry.adapter, entry.mode),
+}));
 export type AiProgramEntry = z.infer<typeof AiProgramEntrySchema>;
 
 export const AiProgramTableSchema = z

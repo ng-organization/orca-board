@@ -8,28 +8,70 @@ export const REPORT_KINDS = ["done", "decide", "stuck"] as const;
 export const ReportKindSchema = z.enum(REPORT_KINDS);
 export type ReportKind = z.infer<typeof ReportKindSchema>;
 
+function isNonBlankText(value: string): boolean {
+  return value.trim().length > 0;
+}
+
+function nonBlankTextSchema(maxLength: number, label: string) {
+  return z
+    .string()
+    .min(1)
+    .max(maxLength)
+    .refine(isNonBlankText, `${label} must not be blank`);
+}
+
+export function isHttpEvidenceUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//iu.test(trimmed) || /\s/u.test(trimmed)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.hostname.length > 0
+    );
+  } catch (err: unknown) {
+    if (err instanceof TypeError) return false;
+    throw err;
+  }
+}
+
 export const DoneReportPayloadSchema = z.strictObject({
   kind: z.literal("done"),
-  summary: z.string().min(1).max(2000),
-  links: z.array(z.string().min(1).max(512)).min(1),
-  evidence: z.string().min(1).max(4000),
+  summary: nonBlankTextSchema(2000, "summary"),
+  links: z
+    .array(z.string().min(1).max(512))
+    .min(1)
+    .refine(
+      (links) => links.some(isHttpEvidenceUrl),
+      "done report links must include at least one valid http(s) evidence URL",
+    ),
+  evidence: nonBlankTextSchema(4000, "evidence"),
 });
 export type DoneReportPayload = z.infer<typeof DoneReportPayloadSchema>;
 
 export const DecideReportPayloadSchema = z.strictObject({
   kind: z.literal("decide"),
-  question: z.string().min(1).max(1000),
-  options: z.array(z.string().min(1).max(500)).min(2).max(4),
-  recommendation: z.string().min(1).max(500),
-  reason: z.string().min(1).max(2000),
+  question: nonBlankTextSchema(1000, "question"),
+  options: z
+    .array(z.string().min(1).max(500))
+    .min(2)
+    .max(4)
+    .refine(
+      (options) => options.filter(isNonBlankText).length >= 2,
+      "decide report options must include at least two non-blank choices",
+    ),
+  recommendation: nonBlankTextSchema(500, "recommendation"),
+  reason: nonBlankTextSchema(2000, "reason"),
 });
 export type DecideReportPayload = z.infer<typeof DecideReportPayloadSchema>;
 
 export const StuckReportPayloadSchema = z.strictObject({
   kind: z.literal("stuck"),
-  where: z.string().min(1).max(500),
-  tried: z.string().min(1).max(2000),
-  needs: z.string().min(1).max(1000),
+  where: nonBlankTextSchema(500, "where"),
+  tried: nonBlankTextSchema(2000, "tried"),
+  needs: nonBlankTextSchema(1000, "needs"),
 });
 export type StuckReportPayload = z.infer<typeof StuckReportPayloadSchema>;
 
