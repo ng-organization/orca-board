@@ -45,6 +45,8 @@ const WorkflowSchema = z.object({
   jobs: z.record(z.string(), JobSchema),
 });
 
+/** #617 的验收测试在这两个结构上加 needs、strategy、timeout-minutes 等字段复用。 */
+export { StepSchema as WorkflowStepSchema, JobSchema as WorkflowJobSchema };
 export type WorkflowStep = z.infer<typeof StepSchema>;
 export type WorkflowJob = z.infer<typeof JobSchema>;
 type Workflow = z.infer<typeof WorkflowSchema>;
