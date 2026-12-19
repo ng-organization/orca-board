@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ESLint, type Linter } from "eslint";
@@ -9,8 +10,14 @@ import {
   DEFAULT_LINT_BATCH_RULES,
   resolveLintBatches,
   validateBatchPlan,
+  type LintBatch,
 } from "./lint-batches.ts";
 import { classifyLintCliArgs } from "./lint-cli-args.ts";
+import {
+  LINT_CONCURRENCY_ENV,
+  resolveLintConcurrency,
+  runWithConcurrency,
+} from "./lint-concurrency.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const repoRequire = createRequire(import.meta.url);
@@ -92,7 +99,97 @@ function runEslintSubprocess(cwd: string, eslintBin: string, args: readonly stri
   });
 }
 
+interface BufferedSubprocessResult {
+  readonly exitCode: number;
+  readonly stdout: Buffer;
+  readonly stderr: Buffer;
+}
+
+function runBufferedEslintSubprocess(
+  cwd: string,
+  eslintBin: string,
+  args: readonly string[],
+): Promise<BufferedSubprocessResult> {
+  return new Promise<BufferedSubprocessResult>((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [eslintBin, ...args], {
+      cwd,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdoutChunks.push(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrChunks.push(chunk);
+    });
+
+    child.on("error", (error) => {
+      rejectPromise(new Error(`启动 eslint 子进程失败：${formatUnknownError(error)}`, { cause: error }));
+    });
+
+    child.on("close", (code, signal) => {
+      if (code !== null) {
+        resolvePromise({
+          exitCode: code,
+          stdout: Buffer.concat(stdoutChunks),
+          stderr: Buffer.concat(stderrChunks),
+        });
+        return;
+      }
+      stderrChunks.push(Buffer.from(`eslint 子进程被信号 ${signal ?? "UNKNOWN"} 终止。\n`));
+      resolvePromise({
+        exitCode: 1,
+        stdout: Buffer.concat(stdoutChunks),
+        stderr: Buffer.concat(stderrChunks),
+      });
+    });
+  });
+}
+
+function writeStreamBuffer(stream: NodeJS.WriteStream, content: Buffer): Promise<void> {
+  if (content.length === 0) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolvePromise, rejectPromise) => {
+    stream.write(content, (error) => {
+      if (error !== null && error !== undefined) {
+        rejectPromise(error);
+        return;
+      }
+      resolvePromise();
+    });
+  });
+}
+
+function buildBatchStderrBlock(batch: LintBatch, result: BufferedSubprocessResult, elapsedSec: string): Buffer {
+  const parts: Buffer[] = [];
+  if (result.stderr.length > 0) {
+    parts.push(result.stderr);
+    if (result.stderr[result.stderr.length - 1] !== 0x0a) {
+      parts.push(Buffer.from("\n"));
+    }
+  }
+  const statusLine =
+    result.exitCode !== 0
+      ? `[lint] 批次 ${batch.name} 失败（退出码 ${String(result.exitCode)}，耗时 ${elapsedSec}s）\n`
+      : `[lint] 完成批次 ${batch.name}（耗时 ${elapsedSec}s）\n`;
+  parts.push(Buffer.from(statusLine));
+  return Buffer.concat(parts);
+}
+
 async function runBatchedLint(repoRoot: string, extraFlags: readonly string[]): Promise<number> {
+  const concurrencyResult = resolveLintConcurrency(
+    process.env[LINT_CONCURRENCY_ENV],
+    availableParallelism(),
+  );
+  if (!concurrencyResult.ok) {
+    process.stderr.write(`${concurrencyResult.message}\n`);
+    return concurrencyResult.exitCode;
+  }
+
   const lintableFiles = await listLintableRepoFiles(repoRoot);
   const batches = resolveLintBatches(lintableFiles, DEFAULT_LINT_BATCH_RULES);
   const validation = validateBatchPlan(lintableFiles, batches);
@@ -102,25 +199,38 @@ async function runBatchedLint(repoRoot: string, extraFlags: readonly string[]): 
   }
 
   const eslintBin = resolveEslintBin();
+  const effectiveConcurrency = Math.min(concurrencyResult.concurrency, batches.length);
   process.stderr.write(
-    `[lint] 覆盖校验通过：${String(lintableFiles.length)} 个待检查文件全部归入 ${String(batches.length)} 个批次（零遗漏、零重复）。\n`,
+    `[lint] 覆盖校验通过：${String(lintableFiles.length)} 个待检查文件全部归入 ${String(batches.length)} 个批次（零遗漏、零重复，并发度 ${String(effectiveConcurrency)}）。\n`,
   );
 
   let maxExitCode = 0;
-  for (const batch of batches) {
+  let flushChain: Promise<void> = Promise.resolve();
+
+  const enqueueBatchOutput = (batch: LintBatch, result: BufferedSubprocessResult, elapsedSec: string): Promise<void> => {
+    const stderrBlock = buildBatchStderrBlock(batch, result, elapsedSec);
+    const nextFlush = flushChain.then(async () => {
+      await writeStreamBuffer(process.stdout, result.stdout);
+      await writeStreamBuffer(process.stderr, stderrBlock);
+    });
+    flushChain = nextFlush;
+    return nextFlush;
+  };
+
+  await runWithConcurrency(batches, effectiveConcurrency, async (batch) => {
     const startedAt = Date.now();
     process.stderr.write(`[lint] 开始批次 ${batch.name}（${String(batch.fileCount)} 个文件）\n`);
-    const exitCode = await runEslintSubprocess(repoRoot, eslintBin, [...extraFlags, "--max-warnings=0", ...batch.targets]);
+    const result = await runBufferedEslintSubprocess(repoRoot, eslintBin, [
+      ...extraFlags,
+      "--max-warnings=0",
+      ...batch.targets,
+    ]);
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
-    if (exitCode !== 0) {
-      process.stderr.write(`[lint] 批次 ${batch.name} 失败（退出码 ${String(exitCode)}，耗时 ${elapsedSec}s）\n`);
-      if (exitCode > maxExitCode) {
-        maxExitCode = exitCode;
-      }
-    } else {
-      process.stderr.write(`[lint] 完成批次 ${batch.name}（耗时 ${elapsedSec}s）\n`);
+    if (result.exitCode > maxExitCode) {
+      maxExitCode = result.exitCode;
     }
-  }
+    await enqueueBatchOutput(batch, result, elapsedSec);
+  });
 
   return maxExitCode;
 }

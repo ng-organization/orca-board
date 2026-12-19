@@ -29,60 +29,50 @@ export type BatchPlanValidation =
   | { readonly ok: false; readonly exitCode: number; readonly message: string };
 
 /**
- * 全仓 lint 分批规则（严禁使用 `.`；apps/server/src 拆分以控制单批内存，
+ * 全仓 lint 分批规则（严禁使用 `.`；按体量均衡拆分并保留独立子进程隔离以控制单批内存，
  * 新增顶层目录、根目录文件、apps/ 下新应用与 apps/server/src 下新子目录均会被覆盖校验拦截）。
  */
 export const DEFAULT_LINT_BATCH_RULES: readonly BatchRule[] = [
-  {
-    name: "root",
-    kind: "paths",
-    paths: [".dependency-cruiser.mjs", "eslint.config.ts", "vitest.config.ts"],
-  },
   {
     name: "apps/board",
     kind: "paths",
     paths: ["apps/board"],
   },
   {
-    name: "apps/cli",
+    name: "root + apps/cli + apps/server/src/testing",
     kind: "paths",
-    paths: ["apps/cli"],
-  },
-  {
-    name: "apps/server/src/adapters",
-    kind: "paths",
-    paths: ["apps/server/src/adapters"],
-  },
-  {
-    name: "apps/server/src/api",
-    kind: "paths",
-    paths: ["apps/server/src/api"],
-  },
-  {
-    name: "apps/server/src/service",
-    kind: "paths",
-    paths: ["apps/server/src/service"],
-  },
-  {
-    name: "apps/server/src/testing",
-    kind: "paths",
-    paths: ["apps/server/src/testing"],
-  },
-  {
-    name: "apps/server/src (direct)",
-    kind: "direct-children",
-    directory: "apps/server/src",
-    chunkSize: 140,
-  },
-  {
-    name: "packages",
-    kind: "paths",
-    paths: ["packages"],
+    paths: [
+      ".dependency-cruiser.mjs",
+      "eslint.config.ts",
+      "vitest.config.ts",
+      "apps/cli",
+      "apps/server/src/testing",
+    ],
   },
   {
     name: "tools",
     kind: "paths",
     paths: ["tools"],
+  },
+  {
+    name: "apps/server/src (modules)",
+    kind: "paths",
+    paths: [
+      "apps/server/src/adapters",
+      "apps/server/src/api",
+      "apps/server/src/service",
+    ],
+  },
+  {
+    name: "apps/server/src (direct)",
+    kind: "direct-children",
+    directory: "apps/server/src",
+    chunkSize: 300,
+  },
+  {
+    name: "packages",
+    kind: "paths",
+    paths: ["packages"],
   },
 ];
 

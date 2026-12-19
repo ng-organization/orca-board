@@ -10,6 +10,13 @@ import {
   targetCoversFile,
   validateBatchPlan,
 } from "./lint-batches.ts";
+import {
+  LINT_CONCURRENCY_ENV,
+  MAX_DEFAULT_LINT_CONCURRENCY,
+  computeDefaultLintConcurrency,
+  resolveLintConcurrency,
+  runWithConcurrency,
+} from "./lint-concurrency.ts";
 
 it("normalizeRepoPath 统一正斜杠并去掉开头的 ./", () => {
   expect(normalizeRepoPath("./apps\\server\\src\\index.ts")).toBe("apps/server/src/index.ts");
@@ -99,4 +106,99 @@ it("findDuplicateCoveredFiles 与 validateBatchPlan 拦下跨批次重复覆盖"
   expect(validation).toMatchObject({ ok: false, exitCode: 1 });
   expect(message).toContain("batch-a");
   expect(message).toContain("batch-b");
+});
+
+it("DEFAULT_LINT_BATCH_RULES 精简到 2–7 条规则且根配置文件不再单独成批", () => {
+  expect(DEFAULT_LINT_BATCH_RULES.length).toBeGreaterThanOrEqual(2);
+  expect(DEFAULT_LINT_BATCH_RULES.length).toBeLessThanOrEqual(7);
+  const rootRule = DEFAULT_LINT_BATCH_RULES.find(
+    (rule) => rule.kind === "paths" && rule.paths.includes("eslint.config.ts"),
+  );
+  expect(rootRule?.kind).toBe("paths");
+  const rootPaths = rootRule?.kind === "paths" ? rootRule.paths : [];
+  expect(rootPaths).toContain("eslint.config.ts");
+  expect(rootPaths.some((path) => path.includes("/"))).toBe(true);
+});
+
+it("computeDefaultLintConcurrency 根据 CPU 核数夹在 1–3 之间", () => {
+  expect(MAX_DEFAULT_LINT_CONCURRENCY).toBe(3);
+  expect(computeDefaultLintConcurrency(0)).toBe(1);
+  expect(computeDefaultLintConcurrency(-2)).toBe(1);
+  expect(computeDefaultLintConcurrency(Number.NaN)).toBe(1);
+  expect(computeDefaultLintConcurrency(1)).toBe(1);
+  expect(computeDefaultLintConcurrency(2)).toBe(2);
+  expect(computeDefaultLintConcurrency(3)).toBe(3);
+  expect(computeDefaultLintConcurrency(4)).toBe(3);
+  expect(computeDefaultLintConcurrency(18)).toBe(3);
+});
+
+it("resolveLintConcurrency 支持未设置默认、合法正整数覆写，并拒绝 0/负数/空串/非数字", () => {
+  expect(resolveLintConcurrency(undefined, 8)).toEqual({ ok: true, concurrency: 3 });
+  expect(resolveLintConcurrency(undefined, 2)).toEqual({ ok: true, concurrency: 2 });
+  expect(resolveLintConcurrency("1", 8)).toEqual({ ok: true, concurrency: 1 });
+  expect(resolveLintConcurrency(" 2 ", 8)).toEqual({ ok: true, concurrency: 2 });
+  expect(resolveLintConcurrency("4", 2)).toEqual({ ok: true, concurrency: 4 });
+
+  for (const invalid of ["0", "-1", "", "   ", "abc", "1.5", "01", "2x", "99999999999999999999999"]) {
+    const resolved = resolveLintConcurrency(invalid, 8);
+    expect(resolved.ok, `预期 ${invalid} 非法`).toBe(false);
+    expect(resolved.ok ? 0 : resolved.exitCode).toBe(2);
+    expect(resolved.ok ? "" : resolved.message).toContain(LINT_CONCURRENCY_ENV);
+  }
+});
+
+it("runWithConcurrency 控制并发上限、处理空列表并串行运行 concurrency=1", async () => {
+  await runWithConcurrency([], 3, async () => {
+    await Promise.resolve();
+  });
+
+  const makeDeferred = (): { readonly promise: Promise<void>; readonly resolve: () => void } => {
+    let resolveFn: () => void = () => undefined;
+    const promise = new Promise<void>((res) => {
+      resolveFn = res;
+    });
+    return { promise, resolve: resolveFn };
+  };
+
+  const gates = [0, 1, 2, 3, 4].map(() => makeDeferred());
+  const started: number[] = [];
+  let active = 0;
+  let peak = 0;
+
+  const done = runWithConcurrency([0, 1, 2, 3, 4], 2, async (idx) => {
+    started.push(idx);
+    active += 1;
+    peak = Math.max(peak, active);
+    await gates[idx]?.promise;
+    active -= 1;
+  });
+
+  expect(started).toEqual([0, 1]);
+  expect(peak).toBe(2);
+
+  gates[0]?.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(started).toEqual([0, 1, 2]);
+  expect(peak).toBe(2);
+
+  for (const gate of gates.slice(1)) {
+    gate.resolve();
+  }
+  await done;
+  expect(started).toEqual([0, 1, 2, 3, 4]);
+  expect(peak).toBe(2);
+
+  const serialOrder: number[] = [];
+  let serialActive = 0;
+  let serialPeak = 0;
+  await runWithConcurrency([10, 20, 30], 1, async (item) => {
+    serialActive += 1;
+    serialPeak = Math.max(serialPeak, serialActive);
+    serialOrder.push(item);
+    await Promise.resolve();
+    serialActive -= 1;
+  });
+  expect(serialOrder).toEqual([10, 20, 30]);
+  expect(serialPeak).toBe(1);
 });
