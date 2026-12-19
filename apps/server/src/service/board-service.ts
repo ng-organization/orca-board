@@ -1,6 +1,7 @@
 import {
   type AgentId, type DeviceId, type Identity, type ListAgentsOutput, type ProjectGroup,
-  type QuestionId, type QuestionsChangedEvent, type Segment5BoardEvent, type TerminalId,
+  type QuestionId, type QuestionsChangedEvent, type RemoteProjectAliasTarget,
+  type RemoteRepoProjectId, type Segment5BoardEvent, type TerminalId,
 } from "@orca-board/contract";
 import { HerdrSizeEventDataSchema, type HerdrFactEvent, type HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
 import {
@@ -207,6 +208,10 @@ class BoardServiceImpl implements BoardService {
       terminalId, plainTerminals: this.state.plainTerminals, publishedByAgentId: this.state.publishedByAgentId,
       addressByAgentId: this.state.addressByAgentId, terminalsByAddress: this.state.terminalsByAddress, machines: this.state.machines,
     });
+  }
+
+  getRemoteProjectAliases(): ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget> {
+    return this.state.remoteProjectAliases;
   }
 
   notifyConversationUpdated(agentId: AgentId, conversationSeq: number): void {

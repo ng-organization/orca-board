@@ -1,8 +1,8 @@
 import {
   AgentIdSchema,
-  RemoteRepoProjectIdSchema,
   TerminalIdSchema,
   buildRemoteProjectAliasTargets,
+  resolveRemoteProjectAlias,
   type AgentId,
   type AgentProvider,
   type AgentSummary,
@@ -238,15 +238,11 @@ export function removeAgentFromBoard(
   const persisted = state.options.store.getAgentRecord(agentId);
   if (deletePersisted) state.options.store.deleteAgentRecord(agentId);
   if (existing !== undefined) state.publishedByAgentId.delete(agentId);
-  const rawPersistedId = persisted?.lastProjectId ?? null;
-  const parsedPersistedRemote =
-    rawPersistedId !== null && rawPersistedId.startsWith("repo:")
-      ? RemoteRepoProjectIdSchema.safeParse(rawPersistedId)
-      : null;
-  const remappedPersistedId =
-    parsedPersistedRemote?.success === true
-      ? (state.remoteProjectAliases.get(parsedPersistedRemote.data)?.id ?? rawPersistedId)
-      : rawPersistedId;
+  const remappedPersistedId = resolveRemoteProjectAlias(
+    persisted?.lastProjectId ?? null,
+    null,
+    state.remoteProjectAliases,
+  ).projectId;
   const projectId = existing?.summary.projectId ?? remappedPersistedId;
   if (projectId !== null && (existing !== undefined || persisted !== null)) {
     state.eventBus.publishDurable({

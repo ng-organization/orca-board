@@ -31,7 +31,10 @@ import {
   type QuotaSectionConfig,
   type RawConfig,
 } from "./config-schema.ts";
-import { mergeFileConfigWithAliases } from "./config-remote-aliases.ts";
+import {
+  hintForRemoteAliasesPath,
+  mergeFileConfigWithAliases,
+} from "./config-remote-aliases.ts";
 import { resolveServerPaths, type ResolvedServerPaths } from "./paths.ts";
 
 export {
@@ -152,7 +155,7 @@ function formatZodIssues(
       column: null,
       path: safePath,
       message: replaceEmailLikeSubstrings(issue.message, "<redacted-key>"),
-      hint: hintForConfigZodIssue(issue, safePath),
+      hint: hintForRemoteAliasesPath(safePath) ?? hintForConfigZodIssue(issue, safePath),
     };
   });
 }

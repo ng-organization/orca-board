@@ -3,7 +3,8 @@ import {
   type AgentId, type AgentProvider, type AgentSummary, type DeviceId,
   type Identity, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
   type PinTerminalOutput, type ProjectSummary, type QuestionId,
-  type QuestionsChangedEvent, type ReadTerminalScreenOutput, type RemoteAliases, type RenameAgentOutput,
+  type QuestionsChangedEvent, type ReadTerminalScreenOutput, type RemoteAliases,
+  type RemoteProjectAliasTarget, type RemoteRepoProjectId, type RenameAgentOutput,
   type Segment5BoardEvent, type TerminalId, type TerminalScreenIncompleteReason,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
@@ -74,6 +75,7 @@ export interface BoardService {
   pruneExpiredCrashesOnce(): void;
   getAgentRuntime(agentId: AgentId): AgentRuntimeTarget | null;
   getTerminalRuntime(terminalId: TerminalId): TerminalRuntimeTarget | null;
+  getRemoteProjectAliases?(): ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>;
   notifyConversationUpdated(agentId: AgentId, conversationSeq: number): void;
   notifyQuestionsChanged?(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
