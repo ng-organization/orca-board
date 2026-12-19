@@ -1,39 +1,24 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
 import type { Page } from "playwright-core";
-import { afterAll, afterEach } from "vitest";
 import { z } from "zod";
-import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { mintBoardPairingCode } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
+import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import type { RunningServer } from "./index.ts";
-import {
-  startFakeHerdrServer, writeDeferredFakeHcRelay, type FakeHerdrServerHandle, type FakeHerdrTerminalSpec,
-} from "./testing/fake-herdr-server.ts";
+import { startDeferredFakeHerdrServer } from "./testing/fake-herdr-deferred.ts";
+import type { FakeHerdrTerminalSpec } from "./testing/fake-herdr-server.ts";
 
-const SWEEP_TERMINALS = [
+interface ReviewSweepTerminal {
+  readonly address: string;
+  readonly name: string;
+  readonly labels: Readonly<Record<string, string>>;
+}
+
+const SWEEP_TERMINALS: readonly ReviewSweepTerminal[] = [
   { address: "t_long", name: "long-worker-agent-name-for-header-sweep", labels: { role: "worker.backend", group: "orca-board-394" } },
   { address: "t_short", name: "ai", labels: {} },
-] as const;
-
-type DeferredSweepResult = { readonly ok: true; readonly handle: FakeHerdrServerHandle } | { readonly ok: false; readonly reason: string };
-const sweepServers = new Map<string, Promise<DeferredSweepResult>>();
-
-async function closeSweepEntries(onlyRemovedDirs: boolean): Promise<void> {
-  for (const [dir, pending] of [...sweepServers]) {
-    if (onlyRemovedDirs && existsSync(dir)) continue;
-    sweepServers.delete(dir);
-    const outcome = await pending;
-    if (outcome.ok) await outcome.handle.close();
-  }
-}
-
-try {
-  afterEach(() => closeSweepEntries(true));
-  afterAll(() => closeSweepEntries(false));
-} catch (err: unknown) {
-  if (!(err instanceof Error) || !/Suite|hook|runner|collect/iu.test(err.message)) throw err;
-}
+];
 
 function buildSweepTerminalSpecs(workDir: string): readonly FakeHerdrTerminalSpec[] {
   const now = Date.parse("2026-12-10T09:00:00.000Z");
@@ -51,32 +36,26 @@ function buildSweepTerminalSpecs(workDir: string): readonly FakeHerdrTerminalSpe
 
 export function writeReviewSweepFakeHc(rootDir: string, workDir: string): string {
   mkdirSync(workDir, { recursive: true });
-  const deferred = writeDeferredFakeHcRelay(rootDir, "fake-hc-review-sweep");
-  const pending = startFakeHerdrServer({
-    portFile: deferred.portFile, unrefServer: true,
+  return startDeferredFakeHerdrServer(rootDir, "fake-hc-review-sweep", {
     coreInfo: { id: "local-core", name: "local-host" },
     terminals: buildSweepTerminalSpecs(workDir),
     handlers: { "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }) },
-  }).then(
-    (handle): DeferredSweepResult => ({ ok: true, handle }),
-    (err: unknown): DeferredSweepResult => {
-      const reason = err instanceof Error ? err.message : String(err);
-      process.stderr.write(`fake sweep herdr-core failed to start: ${reason}\n`);
-      return { ok: false, reason };
-    },
-  );
-  sweepServers.set(rootDir, pending);
-  return deferred.bin;
+  });
 }
 
 export function createSweepSessionLocator(convFile: string): SessionLocatorPort {
   const readyLine = { type: "assistant", timestamp: "2026-12-10T09:00:01.000Z", message: { content: [{ type: "text", text: "SWEEP_READY_LINE" }] } };
   writeFileSync(convFile, `${JSON.stringify(readyLine)}\n`, "utf8");
-  const session = {
-    provider: "claude_code" as const, sessionId: ConversationSessionIdSchema.parse("sess-review-sweep"),
-    filePath: convFile, fullFilePath: null, fileExists: true,
+  return {
+    locate: () => Promise.resolve({
+      kind: "located",
+      session: {
+        provider: "claude_code",
+        sessionId: ConversationSessionIdSchema.parse("sess-review-sweep"),
+        filePath: convFile, fullFilePath: null, fileExists: true,
+      },
+    }),
   };
-  return { locate: () => Promise.resolve({ kind: "located", session }) };
 }
 
 const SWEEP_VIEWPORT_HEIGHT = 844;
@@ -314,13 +293,18 @@ export async function collectStopSweepFailures(page: Page, widths: readonly numb
     await page.setViewportSize({ width, height: SWEEP_VIEWPORT_HEIGHT });
     const m = await readSweepStopMetrics(page, width);
     const beforeHeight = beforeHeightByWidth.get(width);
-    if (beforeHeight === undefined) { pushUniqueFailure(failures, seen, width, "missing before-stop header height baseline"); continue; }
+    if (beforeHeight === undefined) {
+      pushUniqueFailure(failures, seen, width, "missing before-stop header height baseline");
+      continue;
+    }
     recordOpenStopDialogFailures(failures, seen, width, beforeHeight, m);
   }
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   await stopBtn.waitFor({ state: "visible" });
 
-  for (const width of INTERACTIVE_SWEEP_WIDTHS) await runInteractiveStopCycle(page, width, failures, seen);
+  for (const width of INTERACTIVE_SWEEP_WIDTHS) {
+    await runInteractiveStopCycle(page, width, failures, seen);
+  }
   return failures;
 }

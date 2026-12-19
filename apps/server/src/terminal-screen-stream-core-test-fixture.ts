@@ -76,10 +76,6 @@ export class FakeHerdrCore {
     return this.handle.hcBin;
   }
 
-  writeRelay(dir: string, filename?: string): string {
-    return this.handle.writeRelayIn(dir, filename);
-  }
-
   /** The terminal prints these bytes: every open attach channel gets them, under its credit. */
   write(address: string, text: string): void {
     const buf = this.mustGetBuffer(address);

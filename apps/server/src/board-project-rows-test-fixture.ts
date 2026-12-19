@@ -21,6 +21,22 @@ import {
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
 
+// #457 browser fixture: a fake herdr-core lays out three projects, the board opens in a real browser at
+// 1280px wide, one AI is opened (so the left column `aside.board-sidebar` shows), and the left column is read
+// from the DOM (board-project-rows-sidebar-test-fixture.ts). The fake core can later push `status` events, so
+// the board receives new data.
+//
+// Selector contract the board follows (new for #457, plus what #352 / #431 already fixed):
+// - each project has exactly one project row in the left column: `data-testid="project-row-<project id>"`.
+//   It holds the project name, the AI count (plain-terminal count for a project without AI) and, while some
+//   AI in it waits for you, the #431 mark `data-testid="project-waiting-mark-<project id>"`;
+// - the row's toggle is the row itself when it carries `aria-expanded`, otherwise the single element inside
+//   it that carries `aria-expanded`. Clicking it opens / closes the project; Tab can land on it;
+// - the project block `data-testid="project-section-<project id>"` (#431) holds the project row and, under it,
+//   the project's tree; every terminal row is `[role="treeitem"][data-terminal-id="m1:<address>"]` (#352);
+// - the bottom entry bar `[data-testid="sidebar-bottom-entries"]` sits below the project rows with four buttons (`role="tablist"` removed in #648).
+// Project ids come from the server's own `GET /api/agents`.
+
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const FIRST_CREATED_MS = Date.parse("2026-12-09T09:00:00.000Z");
 const WIDE = { width: 1280, height: 800 } as const;
@@ -42,6 +58,8 @@ interface RowsTerminal {
   readonly status: AiStatus | "shell";
 }
 
+// The #457 standard layout: 甲 = alpha-repo (2 AI, 1 waiting, plus one plain terminal so the AI count is not
+// the terminal count), 乙 = beta-repo (3 AI, none waiting), 丙 = gamma-repo (plain terminals only).
 const STANDARD_TERMINALS: readonly RowsTerminal[] = [
   { address: "t1", name: "alpha-lead", project: ALPHA, status: "idle" },
   { address: "t2", name: "alpha-ask", project: ALPHA, status: "blocked" },
@@ -63,6 +81,7 @@ export function aiAddressesOf(project: RowsProject): string[] {
   return STANDARD_TERMINALS.filter((spec) => spec.project === project && spec.status !== "shell").map((spec) => spec.address).sort();
 }
 
+// The data of a herdr-core `status` event (also the status fields of a terminal record).
 function buildRowsStatus(status: AiStatus): HerdrStatus {
   return status === "blocked"
     ? { state: "blocked", kind: "permission", app: "claude-code" }

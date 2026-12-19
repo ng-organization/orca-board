@@ -163,8 +163,9 @@ async function listenAndWriteRelay(
     await closeNetServer(server);
     throw new Error("fake herdr-core did not bind a loopback TCP port");
   }
+  let relay: { readonly dir: string; readonly bin: string; readonly port: number } | null = null;
   try {
-    const relay = writeFakeHcRelay(addr.port);
+    relay = writeFakeHcRelay(addr.port);
     if (options.portFile !== undefined) {
       const tmp = `${options.portFile}.tmp`;
       writeFileSync(tmp, `${String(addr.port)}\n`, "utf8");
@@ -172,6 +173,7 @@ async function listenAndWriteRelay(
     }
     return relay;
   } catch (err: unknown) {
+    if (relay !== null) rmSync(relay.dir, { recursive: true, force: true });
     await closeNetServer(server);
     throw err;
   }
@@ -280,4 +282,23 @@ export async function startFakeHerdrServer(
   const server = wireServerConnections(ctx);
   const relay = await listenAndWriteRelay(server, options);
   return buildServerHandle(ctx, server, relay);
+}
+
+export function attachFakeHerdrCleanup<T extends { stop(): Promise<void> }>(
+  server: T,
+  fakeHerdr: FakeHerdrServerHandle | null,
+): T {
+  if (fakeHerdr === null) return server;
+  const origStop = server.stop.bind(server);
+  let closed: Promise<void> | null = null;
+  return Object.assign(server, {
+    stop: async (): Promise<void> => {
+      try {
+        await origStop();
+      } finally {
+        closed ??= fakeHerdr.close();
+        await closed;
+      }
+    },
+  });
 }

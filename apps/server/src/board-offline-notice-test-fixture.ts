@@ -13,6 +13,13 @@ import {
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
 
+// #574 / #653（U16）断网细横幅测试夹具：
+// - 后台是真的（startServer），herdr-core 是假的、单独的会话和临时目录；开头有 3 个 Claude AI（终端 m1:t1、m1:t2、m1:t3），
+//   都定位到同一段对话（OFFLINE_574_OWNER_LINE / OFFLINE_574_AI_LINE）。`addAiWhileAway()` 让假核心冒出第 4 个 AI
+//   （m1:t4，名字 NEW_AI_NAME），并等到后台自己的 AI 列表里有它，才算「断开期间发生的变化」。
+// - 浏览器经 board-offline-proxy-test-fixture.ts 的代理连后台，测试用它掐断事件流、放回来、让后台回 401。
+// - U16 断网细横幅从外面认：页面上看得见的 `[data-testid="offline-notice"]`（`role="status"`）。
+
 export const AI_LINE = "OFFLINE_574_AI_LINE";
 export const OWNER_LINE = "OFFLINE_574_OWNER_LINE";
 export const STARTING_TERMINALS = ["m1:t1", "m1:t2", "m1:t3"] as const;

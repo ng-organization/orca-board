@@ -27,6 +27,13 @@ import {
 // #764 fake herdr-core for AIs started by hand (no hook). Every `hc connect` process the backend opens (the
 // read-only client and the dispatch port alike) relays over TCP to the shared FakeHerdrServer instance, so keys
 // pressed on one connection change what the next screen read on another connection returns.
+// - `terminal.read {terminal, lines?}`: the terminal's screen, drawn from its current prompt.
+// - `terminal.keys {terminal, keys}` (the real herdr-core params, checked like herdr-core does) drives a select
+//   prompt the way Claude Code does: up/down move the cursor, enter takes the option under it, a digit takes that
+//   numbered option, esc cancels. Taking an option records it and swaps the screen for the prompt's "after" text.
+//   Any other key, or any key pressed while no prompt is open, is kept as a stray key.
+// - `terminal.send {terminal, text}` (pasting text) is answered and its text kept as typed text.
+// - every request is appended to a call log in arrival order.
 
 export interface PromptOption {
   readonly label: string;

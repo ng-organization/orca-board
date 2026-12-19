@@ -21,12 +21,20 @@ import {
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import {
+  attachFakeHerdrCleanup,
   startFakeHerdrServer,
   wireTerminalToSpec,
   type FakeHerdrServerHandle,
 } from "./testing/fake-herdr-server.ts";
 
 // #450 验收夹具：发话框打「/」弹出的命令列表。
+// - 后台是真的（startServer），herdr-core 是假的、用单独的会话（HC_SESSION 和 XDG 路径都在临时目录），ORCA_HOME 也在临时目录；
+//   两个 AI：Claude 的 `slash-claude`（终端 m1:t1，有一段对话）和 agy 的 `slash-agy`（终端 m1:t2）。不起真 Claude。
+// - 清单接口 `GET /api/agents/<id>/slash-commands` 在浏览器里截住（照 board-composer.send-error.e2e.test.ts 的造法），
+//   每一次请求都记下 AI 和有没有带 refresh=true，再按测试给的 `answer` 回：造好的清单、SLASH_COMMANDS_UNAVAILABLE，
+//   或者先压着不回（answer 返回一个还没兑现的 Promise）。
+// - 发话接口 `POST /api/agents/<id>/messages` 照常发到后台，浏览器里记下每次请求带的文字。
+// - 页面上的东西只用看得到的文字、role 和读屏属性找；发话框沿用已有的 `composer-textarea`，消息列表沿用已有的 `conversation-scroll`。
 const SLASH_PATH_RE = /^\/api\/agents\/([^/]+)\/slash-commands$/u;
 const SEND_PATH_RE = /^\/api\/agents\/[^/]+\/messages$/u;
 const FETCHED_AT = "2026-12-10T09:00:00.000Z";
@@ -46,6 +54,10 @@ const command = (name: string, description: string, argumentHint: string | null,
   name, description, argumentHint, aliases: [], builtin,
 });
 
+/**
+ * 7 条（不超过 8 条，列表里一屏放得下）：一条内置（compact）、一条插件的 `插件:技能`、grilling、code-review；
+ * 另有 audit（名字对不上「review」、描述里有 Reviewer）、review-pr 和 review（整名相同），按这个顺序从接口回。
+ */
 export const PICKER_COMMANDS: readonly SlashCommand[] = [
   command("audit", "Reviewer checklist before merging", null),
   command("superpowers:brainstorming", "Explore an idea before building it", "[idea]"),
@@ -56,6 +68,7 @@ export const PICKER_COMMANDS: readonly SlashCommand[] = [
   command("review", "Walk through a pull request with notes", "[pr]"),
 ];
 
+/** 多于 8 条的清单（第 8 条要的）：skill-01 … skill-NN。 */
 export function manyCommands(count: number): readonly SlashCommand[] {
   return [...Array(count).keys()].map((i) => {
     const n = String(i + 1).padStart(2, "0");
@@ -68,20 +81,27 @@ interface SlashListCall {
   readonly refresh: boolean;
 }
 
+/** `{ commands }` 回 200 和这份清单；"unavailable" 回 502 SLASH_COMMANDS_UNAVAILABLE。 */
 export type SlashAnswer = { readonly commands: readonly SlashCommand[] } | "unavailable";
+/** `index` 是这一个浏览器窗口里第几次请求清单（从 0 起）。返回还没兑现的 Promise 就一直压着不回。 */
 type SlashAnswerFn = (request: SlashListCall & { readonly index: number }) => SlashAnswer | Promise<SlashAnswer>;
 
 export interface PickerBoard {
   readonly page: Page;
+  /** 这个浏览器窗口里清单接口收到的每一次请求，按顺序。 */
   readonly listCalls: () => readonly SlashListCall[];
+  /** 这个浏览器窗口里发话接口收到的每一次请求带的文字，按顺序。 */
   readonly sentTexts: () => readonly string[];
+  /** 在左边的列表里点开另一个 AI 的对话。 */
   readonly openAgent: (agent: AgentKey) => Promise<void>;
+  /** 关掉这个窗口，重新登录开一个新窗口（同样的语言和窗口大小），回到最开始打开的那个 AI 的对话；请求记录从头记。 */
   readonly reopen: () => Promise<void>;
 }
 
 interface PickerBoardOptions {
   readonly viewport?: { readonly width: number; readonly height: number };
   readonly locales?: readonly PickerLocale[];
+  /** 先打开哪个 AI 的对话，默认 Claude 的。 */
   readonly startAgent?: AgentKey;
   readonly answer?: SlashAnswerFn;
 }
@@ -105,22 +125,6 @@ export function fakeHcSource(terminals: readonly Record<string, unknown>[]): str
   return JSON.stringify({ fakeHerdr450Terminals: terminals });
 }
 
-export function attachFakeHerdrCleanup(server: RunningServer, fakeHerdr: FakeHerdrServerHandle | null): RunningServer {
-  if (fakeHerdr === null) return server;
-  const origStop = server.stop.bind(server);
-  let closed: Promise<void> | null = null;
-  return Object.assign(server, {
-    stop: async (): Promise<void> => {
-      try {
-        await origStop();
-      } finally {
-        closed ??= fakeHerdr.close();
-        await closed;
-      }
-    },
-  });
-}
-
 async function materializeFakeHcIfNeeded(hcBin: string): Promise<{ readonly bin: string; readonly handle: FakeHerdrServerHandle | null }> {
   if (!existsSync(hcBin)) return { bin: hcBin, handle: null };
   const raw = readFileSync(hcBin, "utf8").trim();
@@ -135,7 +139,7 @@ async function materializeFakeHcIfNeeded(hcBin: string): Promise<{ readonly bin:
       "terminal.put": () => ({ path: "/tmp/fake-staged.png", bytes: 68 }),
     },
   });
-  const bin = handle.writeRelayIn(dirname(hcBin), basename(hcBin));
+  const bin = handle.writeRelayIn(dirname(hcBin), `${basename(hcBin)}-relay-${String(handle.port)}`);
   return { bin, handle };
 }
 
@@ -153,12 +157,15 @@ async function bootServer(rootDir: string): Promise<RunningServer> {
 }
 
 export interface BoardServerSpec {
+  /** The fake herdr-core client. */
   readonly hcBin: string;
+  /** Conversation file every Claude AI is located at; other AIs have no conversation. */
   readonly convFile: string;
   readonly sessionId: string;
   readonly hcSession: string;
 }
 
+/** Builds the board into `rootDir/board-dist` and starts a real backend whose home, session and XDG paths are all in `rootDir`. */
 export async function startBoardServer(rootDir: string, spec: BoardServerSpec): Promise<RunningServer> {
   const sessionLocator: SessionLocatorPort = {
     locate: (target) => Promise.resolve(target.provider === "claude_code"
@@ -215,6 +222,7 @@ export async function freshLoginUrl(server: RunningServer): Promise<string> {
 async function openAgentConversation(page: Page, agent: AgentKey): Promise<void> {
   const { id, name } = AGENTS[agent];
   await expandCollapsedProjects(page);
+  // 首页是 project-list；已经开着一个对话时左边是 sidebar-project-list。
   await page.getByTestId(/^(sidebar-)?project-list$/u).getByTestId(`agent-open-${id}`).filter({ visible: true }).first().click();
   if (agent === "claude") await page.getByText(AI_LINE).waitFor({ state: "visible" });
   await page.getByTestId("conversation-view").getByText(name).first().waitFor({ state: "visible" });
@@ -254,11 +262,13 @@ async function openWindow(
   return { context, page, calls, sent };
 }
 
+/** Removes the window's routes and closes it. */
 export async function closeBoardWindow(win: { readonly context: BrowserContext }): Promise<void> {
   await win.context.unrouteAll({ behavior: "ignoreErrors" });
   await win.context.close();
 }
 
+/** Makes a temporary folder (real path), boots the backend there, launches the browser, hands both to body, then cleans up. */
 export async function withServerAndBrowser(
   prefix: string,
   boot: (rootDir: string) => Promise<RunningServer>,
@@ -278,6 +288,7 @@ export async function withServerAndBrowser(
   }
 }
 
+/** 起一次后台和浏览器，然后每种语言开一个窗口，打开 Claude（或 startAgent 指定的）AI 的对话，交给 run。 */
 export async function withPickerBoard(
   options: PickerBoardOptions,
   run: (board: PickerBoard, locale: PickerLocale) => Promise<void>,

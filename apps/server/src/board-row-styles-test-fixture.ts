@@ -25,6 +25,22 @@ import {
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
 
+// #399 browser fixture: a fake herdr-core with one local project (`demo-repo`, a three-level tree with
+// role/group labels, plain terminals under an AI and at the project root), one AI on a connected remote
+// machine `box2` and one plain terminal on an unreachable remote machine `box3`. The board is opened in a
+// real browser on its overview (nothing selected); tests read the page from outside (see the measure fixture).
+//
+//   demo-repo (m1)                                    remote-repo (box2, connected)   other (box3, unreachable)
+//   lead-ai     idle        role=planner group=core    remote-ai  working              offline-shell  plain
+//   |- busy-ai   working    role=coder
+//   |  `- deep-ai blocked   (aria-level 3, waiting)
+//   |- reply-ai  done, unseen
+//   `- child-shell plain (behind a per-parent toggle)
+//   broken-ai   error
+//   quiet-ai    idle        (clicked to open the left column)
+//   silent-ai   unreported
+//   root-shell  plain (behind the project-root toggle)
+
 const EMPTY_SESSIONS: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const MARK_READ_URL = /\/agents\/[^/]+\/read(?:\?|$)/u;
 const PARKED_MOUSE = { x: 1_279, y: 799 } as const;
@@ -93,6 +109,7 @@ function toScenarioSpec(rootDir: string, spec: ScenarioTerminal, index: number):
   };
 }
 
+// Remote `git` runs recognize `/srv/remote-repo` as a repo without origin.
 async function startRowsFakeHerdr(rootDir: string): Promise<FakeHerdrServerHandle> {
   const localDir = join(rootDir, LOCAL_PROJECT);
   mkdirSync(localDir, { recursive: true });

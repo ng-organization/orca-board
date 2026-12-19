@@ -8,13 +8,21 @@ import {
   bootWithDistCleanup,
   resolvePrebuiltBoardDist,
 } from "./board-browser-test-fixture.ts";
-import { attachFakeHerdrCleanup } from "./board-composer-slash-picker-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import {
+  attachFakeHerdrCleanup,
   startFakeHerdrServer,
   type FakeHerdrServerHandle,
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
+
+// #448 fixture: Claude Code conversation files holding slash-command records, written the way Claude Code 2.1.332
+// writes them (measured by the lead on 12-10, see #425): a command record
+// `<command-message>grilling</command-message>\n<command-name>/grilling</command-name>` (plus
+// `\n<command-args>…</command-args>` when the command has arguments), followed right away by an `isMeta` record whose
+// text starts with `Base directory for this skill:` and carries the skill's body. Built-in commands like `/clear`
+// use the older order (`<command-name>` first, indented, empty `<command-args>`). Everything is fake: the skill path
+// lives under `/home/example`, and every text that must never reach the board carries a `_448` marker.
 
 export type ClaudeRecord = Readonly<Record<string, unknown>>;
 
@@ -81,6 +89,7 @@ interface PlacedAi extends FixtureAi {
 
 function toPlacedTerminalSpec(ai: PlacedAi, index: number): FakeHerdrTerminalSpec {
   const created = Date.parse("2026-12-10T07:59:00.000Z") + index * 1_000;
+  // Sending checks the AI's process is alive, so every fake terminal points at this test process.
   const pid = process.pid;
   return {
     address: ai.address,
@@ -137,7 +146,6 @@ function startSlashFakeHerdr(ais: readonly PlacedAi[]): Promise<FakeHerdrServerH
     },
   });
 }
-
 
 function locatorFor(ais: readonly PlacedAi[]): SessionLocatorPort {
   return {
@@ -229,12 +237,16 @@ const BlocksSchema = z.array(z.record(z.string(), z.unknown()));
 type ConversationEvent = z.infer<typeof EventSchema>;
 
 interface DeliveryOutcome {
+  /** The `conversation_delivery_updated` event that turned the message read, if one came. */
   readonly readUpdate: ConversationEvent | undefined;
+  /** The latest version of the block that event points at, as the events carried it. */
   readonly matchedBlock: ConversationEvent | undefined;
+  /** Kinds of every event received so far, for failure messages. */
   readonly kinds: readonly string[];
 }
 
 export interface ConversationEvents {
+  /** Reads events until the message `messageId` is reported read, or `timeoutMs` passes. */
   readonly waitForRead: (messageId: string, timeoutMs: number) => Promise<DeliveryOutcome>;
   readonly close: () => void;
 }
