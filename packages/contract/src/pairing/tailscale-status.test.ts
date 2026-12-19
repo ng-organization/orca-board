@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   classifyTailscaleExecResult,
   isAllowedRequestHostHeader,
+  isWellFormedNonLoopbackDomainHostHeader,
   normalizeTailscaleDnsName,
   parseTailscaleRunningStatus,
   redactTailscaleDomains,
@@ -96,4 +97,23 @@ it("validates Host headers against loopback and normalized allowed DNS names wit
       new Set(["m1.tailnet.example", "box.internal"]),
     ),
   ).toBe("peer <redacted-ts-domain>:443 and <redacted-ts-domain> vs evil.example");
+});
+
+it("classifies well-formed non-loopback domain Host headers for pending 503 handling", () => {
+  expect(isWellFormedNonLoopbackDomainHostHeader("m1.tailnet.example")).toBe(true);
+  expect(isWellFormedNonLoopbackDomainHostHeader("M1.Tailnet.Example:8443")).toBe(true);
+  expect(isWellFormedNonLoopbackDomainHostHeader("m1.tailnet.example.")).toBe(true);
+
+  expect(isWellFormedNonLoopbackDomainHostHeader(undefined)).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("   ")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("127.0.0.1:47821")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("localhost:47821")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("192.0.2.1")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("192.0.2.1:8080")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("[::1]:47821")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("m1.tailnet.example:0")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("m1.tailnet.example:70000")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("m1.tailnet.example:bad")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("bad host/path")).toBe(false);
+  expect(isWellFormedNonLoopbackDomainHostHeader("...")).toBe(false);
 });

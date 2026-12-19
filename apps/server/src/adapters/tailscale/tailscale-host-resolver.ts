@@ -1,26 +1,34 @@
-import { execFile } from "node:child_process";
 import {
-  TAILSCALE_MAX_BUFFER_BYTES, TAILSCALE_TIMEOUT_MS, TailscaleServeStatusSchema,
-  classifyTailscaleExecResult, parseTailscaleJson, parseTailscaleRunningStatus,
-  redactTailscaleDomains, resolveTailscalePairingBoardUrl,
-  type ParsedTailscaleRunningStatus, type TailscaleCommandOutcome,
-  type TailscaleHostStatus, type TailscaleHostUnavailableReason,
-  type TailscaleReadOnlyArgs, type TailscaleServeStatus, type TailscaleStatus,
+  TAILSCALE_TIMEOUT_MS,
+  parseTailscaleRunningStatus,
+  resolveTailscalePairingBoardUrl,
+  type TailscaleHostStatus,
+  type TailscaleReadOnlyArgs,
+  type TailscaleServeStatus,
+  type TailscaleStatus,
 } from "@orca-board/contract";
-import { DEFAULT_TAILSCALE_BIN, resolveTailscaleCommand } from "@orca-board/host-runtime";
+import { DEFAULT_TAILSCALE_BIN } from "@orca-board/host-runtime";
 import type { ServerLogger } from "../logger.ts";
+import { deleteTailscaleHostCache, loadInitialCachedDnsName, writeTailscaleHostCache } from "./tailscale-host-cache.ts";
+import {
+  buildExecErrorReport,
+  buildFailureReport,
+  createSubprocessStatusProbeRunner,
+  formatProbeErrorDetail,
+  probeServeStatus,
+  type FailureReport,
+  type TailscaleStatusProbeRunner,
+} from "./tailscale-host-probe.ts";
 
 const EMPTY_ALLOWED_HOSTS: ReadonlySet<string> = new Set();
 const STATUS_JSON_ARGS: TailscaleReadOnlyArgs = ["status", "--json"];
-const SERVE_STATUS_JSON_ARGS: TailscaleReadOnlyArgs = ["serve", "status", "--json"];
-const DEFAULT_INITIAL_SETTLE_GRACE_MS = 150;
+const DEFAULT_INITIAL_SETTLE_GRACE_MS = 2_000;
+const DEFAULT_TRANSIENT_FAILURE_MAX_COUNT = 5;
+const DEFAULT_TRANSIENT_FAILURE_MAX_MS = 120_000;
+const DEFAULT_TRANSIENT_RETRY_BASE_MS = 3_000;
+const MAX_BACKOFF_EXPONENT = 16;
 const PENDING_HOST_STATUS: TailscaleHostStatus = { status: "pending" };
 const READY_HOST_STATUS: TailscaleHostStatus = { status: "ready" };
-
-type TailscaleStatusProbeRunner = (options: {
-  readonly args: TailscaleReadOnlyArgs;
-  readonly signal: AbortSignal;
-}) => Promise<TailscaleCommandOutcome>;
 
 export interface TailscaleHostResolverOptions {
   readonly bin?: string;
@@ -28,6 +36,10 @@ export interface TailscaleHostResolverOptions {
   readonly refreshSeconds: number;
   readonly timeoutMs?: number;
   readonly initialSettleGraceMs?: number;
+  readonly transientFailureMaxCount?: number;
+  readonly transientFailureMaxMs?: number;
+  readonly transientRetryBaseMs?: number;
+  readonly cacheFilePath?: string;
   readonly logger: Pick<ServerLogger, "info" | "warn">;
   readonly runStatusProbe?: TailscaleStatusProbeRunner;
 }
@@ -40,10 +52,12 @@ export interface TailscaleHostResolver {
   stop(): Promise<void>;
 }
 
-interface FailureReport {
-  readonly key: string;
-  readonly hostStatus: Extract<TailscaleHostStatus, { readonly status: "unavailable" }>;
-  readonly fields: Readonly<Record<string, unknown>>;
+interface KeepalivePolicy {
+  readonly maxCount: number;
+  readonly maxMs: number;
+  readonly retryBaseMs: number;
+  readonly refreshMs: number;
+  readonly cacheFilePath: string | undefined;
 }
 
 interface ResolverState {
@@ -53,7 +67,9 @@ interface ResolverState {
   currentHostStatus: TailscaleHostStatus;
   activeHosts: ReadonlySet<string>;
   lastFailureKey: string | null;
-  hasCompletedFirstProbe: boolean;
+  consecutiveTransientFailures: number;
+  lastSuccessAtMs: number | null;
+  cacheConfirmedFromProbe: boolean;
   started: boolean;
   stopped: boolean;
   timer: ReturnType<typeof setTimeout> | null;
@@ -69,105 +85,58 @@ function isProbeCancelled(state: ResolverState, signal: AbortSignal): boolean {
   return state.stopped || signal.aborted;
 }
 
-function formatProbeErrorDetail(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  return "tailscale probe failed";
+function computeBackoffDelayMs(consecutiveFailures: number, policy: KeepalivePolicy): number {
+  const exponent = Math.min(Math.max(0, consecutiveFailures - 1), MAX_BACKOFF_EXPONENT);
+  return Math.min(policy.refreshMs, policy.retryBaseMs * 2 ** exponent);
 }
 
-function createSubprocessStatusProbeRunner(
-  bin: string,
-  timeoutMs: number,
-  env?: Readonly<Record<string, string | undefined>>,
-): TailscaleStatusProbeRunner {
-  return ({ args, signal }) =>
-    new Promise<TailscaleCommandOutcome>((resolvePromise) => {
-      try {
-        const resolved = resolveTailscaleCommand({ bin, env });
-        execFile(
-          resolved.bin,
-          [...args],
-          { timeout: timeoutMs, maxBuffer: TAILSCALE_MAX_BUFFER_BYTES, signal, env: resolved.env },
-          (err, stdout, stderr) => { resolvePromise(classifyTailscaleExecResult(err, stdout, stderr)); },
-        );
-      } catch (err: unknown) {
-        resolvePromise({ ok: false, kind: "exec_error", detail: formatProbeErrorDetail(err) });
-      }
-    });
-}
-
-function buildUnavailableStatus(
-  reason: TailscaleHostUnavailableReason,
-): Extract<TailscaleHostStatus, { readonly status: "unavailable" }> {
-  return {
-    status: "unavailable",
-    reason,
-  };
-}
-
-function buildExecErrorReport(detail: string, knownDnsName: string | null): FailureReport {
-  return {
-    key: "exec_error",
-    hostStatus: buildUnavailableStatus("exec_error"),
-    fields: { reason: "exec_error", detail: redactTailscaleDomains(detail, knownDnsName) },
-  };
-}
-
-function buildFailureReport(parsed: ParsedTailscaleRunningStatus, knownDnsName: string | null): FailureReport {
-  if (parsed.ok) {
-    return {
-      key: "missing_dns_name",
-      hostStatus: buildUnavailableStatus("missing_dns_name"),
-      fields: { reason: "missing_dns_name" },
-    };
-  }
-  switch (parsed.kind) {
-    case "not_installed":
-      return { key: "not_installed", hostStatus: buildUnavailableStatus("not_installed"), fields: { reason: "not_installed" } };
-    case "not_running": {
-      const sanitizedState = redactTailscaleDomains(parsed.state, knownDnsName);
-      return {
-        key: `not_running:${sanitizedState}`,
-        hostStatus: buildUnavailableStatus("not_running"),
-        fields: { reason: "not_running", backendState: sanitizedState },
-      };
-    }
-    case "command_failed":
-      return {
-        key: "command_failed",
-        hostStatus: buildUnavailableStatus("command_failed"),
-        fields: { reason: "command_failed", detail: redactTailscaleDomains(parsed.detail, knownDnsName) },
-      };
-    case "invalid_json":
-      return {
-        key: "invalid_json",
-        hostStatus: buildUnavailableStatus("invalid_json"),
-        fields: { reason: "invalid_json", detail: redactTailscaleDomains(parsed.detail, knownDnsName) },
-      };
-  }
+function clearResolvedHost(state: ResolverState, nextStatus: TailscaleHostStatus): void {
+  state.currentStatus = null;
+  state.currentDnsName = null;
+  state.currentServeStatus = null;
+  state.currentHostStatus = nextStatus;
+  state.activeHosts = EMPTY_ALLOWED_HOSTS;
+  state.consecutiveTransientFailures = 0;
+  state.lastSuccessAtMs = null;
 }
 
 function recordProbeFailure(
   state: ResolverState,
   failure: FailureReport,
+  policy: KeepalivePolicy,
   logger: Pick<ServerLogger, "info" | "warn">,
-): void {
+): number {
+  if (failure.transient && state.currentDnsName !== null) {
+    const nextCount = state.consecutiveTransientFailures + 1;
+    const elapsedMs = state.lastSuccessAtMs === null ? 0 : Date.now() - state.lastSuccessAtMs;
+    const exceededGrace = nextCount >= policy.maxCount && elapsedMs > policy.maxMs;
+    state.lastFailureKey = failure.key;
+    if (!exceededGrace) {
+      state.consecutiveTransientFailures = nextCount;
+      logger.warn("tailscale_host_unavailable", { ...failure.fields, keepalive: true, consecutiveFailures: nextCount });
+      return computeBackoffDelayMs(nextCount, policy);
+    }
+    clearResolvedHost(state, failure.hostStatus);
+    logger.warn("tailscale_host_unavailable", failure.fields);
+    return policy.refreshMs;
+  }
   const shouldWarn =
-    !state.hasCompletedFirstProbe || state.currentDnsName !== null || state.lastFailureKey !== failure.key;
-  state.currentStatus = null;
-  state.currentDnsName = null;
-  state.currentServeStatus = null;
-  state.currentHostStatus = failure.hostStatus;
-  state.activeHosts = EMPTY_ALLOWED_HOSTS;
+    state.currentDnsName !== null || state.lastFailureKey !== failure.key || state.currentHostStatus.status === "pending";
+  if (!failure.transient && policy.cacheFilePath !== undefined) {
+    deleteTailscaleHostCache(policy.cacheFilePath, logger);
+    state.cacheConfirmedFromProbe = false;
+  }
+  clearResolvedHost(state, failure.hostStatus);
   state.lastFailureKey = failure.key;
-  state.hasCompletedFirstProbe = true;
   if (shouldWarn) logger.warn("tailscale_host_unavailable", failure.fields);
+  return policy.refreshMs;
 }
 
 function applyRunningHostStatus(
   state: ResolverState,
   status: TailscaleStatus,
   dnsName: string,
+  policy: KeepalivePolicy,
   logger: Pick<ServerLogger, "info" | "warn">,
 ): void {
   const changed = state.currentDnsName !== dnsName;
@@ -178,55 +147,36 @@ function applyRunningHostStatus(
   state.currentHostStatus = READY_HOST_STATUS;
   state.activeHosts = new Set([dnsName]);
   state.lastFailureKey = null;
-  state.hasCompletedFirstProbe = true;
-  if (changed) logger.info("tailscale_host_updated", { active: true, replacedPrevious });
-}
-
-type ServeProbeResult =
-  | { readonly ok: true; readonly serveStatus: TailscaleServeStatus }
-  | { readonly ok: false; readonly reason: string };
-
-async function probeServeStatus(
-  runProbe: TailscaleStatusProbeRunner,
-  signal: AbortSignal,
-  knownDnsName: string,
-): Promise<ServeProbeResult> {
-  try {
-    const outcome = await runProbe({ args: SERVE_STATUS_JSON_ARGS, signal });
-    if (!outcome.ok) {
-      const reason = outcome.kind === "not_installed" ? "not_installed" : redactTailscaleDomains(outcome.detail, knownDnsName);
-      return { ok: false, reason };
-    }
-    const parsed = parseTailscaleJson(outcome.stdout, TailscaleServeStatusSchema);
-    return parsed.ok
-      ? { ok: true, serveStatus: parsed.data }
-      : { ok: false, reason: redactTailscaleDomains(parsed.detail, knownDnsName) };
-  } catch (err: unknown) {
-    return { ok: false, reason: redactTailscaleDomains(formatProbeErrorDetail(err), knownDnsName) };
+  state.consecutiveTransientFailures = 0;
+  state.lastSuccessAtMs = Date.now();
+  if (policy.cacheFilePath !== undefined && (changed || !state.cacheConfirmedFromProbe)) {
+    writeTailscaleHostCache(policy.cacheFilePath, dnsName, logger);
   }
+  state.cacheConfirmedFromProbe = true;
+  if (changed) logger.info("tailscale_host_updated", { active: true, replacedPrevious });
 }
 
 async function runSingleProbe(
   state: ResolverState,
   runProbe: TailscaleStatusProbeRunner,
   signal: AbortSignal,
+  policy: KeepalivePolicy,
   logger: Pick<ServerLogger, "info" | "warn">,
-): Promise<void> {
+): Promise<number> {
   const outcome = await runProbe({ args: STATUS_JSON_ARGS, signal });
-  if (isProbeCancelled(state, signal)) return;
+  if (isProbeCancelled(state, signal)) return policy.refreshMs;
   if (!outcome.ok && outcome.kind === "exec_error") {
-    recordProbeFailure(state, buildExecErrorReport(outcome.detail, state.currentDnsName), logger);
-    return;
+    return recordProbeFailure(state, buildExecErrorReport(outcome.detail, state.currentDnsName), policy, logger);
   }
   const parsed = parseTailscaleRunningStatus(outcome);
   if (!parsed.ok || parsed.dnsName === null) {
-    recordProbeFailure(state, buildFailureReport(parsed, state.currentDnsName), logger);
-    return;
+    return recordProbeFailure(state, buildFailureReport(parsed, state.currentDnsName), policy, logger);
   }
-  applyRunningHostStatus(state, parsed.status, parsed.dnsName, logger);
+  applyRunningHostStatus(state, parsed.status, parsed.dnsName, policy, logger);
   const serveResult = await probeServeStatus(runProbe, signal, parsed.dnsName);
-  if (isProbeCancelled(state, signal)) return;
+  if (isProbeCancelled(state, signal)) return policy.refreshMs;
   state.currentServeStatus = serveResult.ok ? serveResult.serveStatus : null;
+  return policy.refreshMs;
 }
 
 function waitWithGrace(promise: Promise<void>, graceMs: number): Promise<void> {
@@ -248,23 +198,24 @@ function waitWithGrace(promise: Promise<void>, graceMs: number): Promise<void> {
 async function executeProbeCycle(params: {
   readonly state: ResolverState;
   readonly runProbe: TailscaleStatusProbeRunner;
-  readonly refreshMs: number;
+  readonly policy: KeepalivePolicy;
   readonly logger: Pick<ServerLogger, "info" | "warn">;
 }): Promise<void> {
-  const { state, runProbe, refreshMs, logger } = params;
+  const { state, runProbe, policy, logger } = params;
   if (isResolverStopped(state)) return;
   const ac = new AbortController();
   state.inFlightAbort = ac;
+  let nextDelayMs = policy.refreshMs;
   try {
-    await runSingleProbe(state, runProbe, ac.signal, logger);
+    nextDelayMs = await runSingleProbe(state, runProbe, ac.signal, policy, logger);
   } catch (err: unknown) {
     if (!isProbeCancelled(state, ac.signal)) {
-      recordProbeFailure(state, buildExecErrorReport(formatProbeErrorDetail(err), state.currentDnsName), logger);
+      nextDelayMs = recordProbeFailure(state, buildExecErrorReport(formatProbeErrorDetail(err), state.currentDnsName), policy, logger);
     }
   } finally {
     if (state.inFlightAbort === ac) state.inFlightAbort = null;
     if (!isResolverStopped(state)) {
-      const nextTimer = setTimeout(() => { state.inFlightPromise = executeProbeCycle(params); }, refreshMs);
+      const nextTimer = setTimeout(() => { state.inFlightPromise = executeProbeCycle(params); }, nextDelayMs);
       nextTimer.unref();
       state.timer = nextTimer;
     }
@@ -298,14 +249,32 @@ export function createTailscaleHostResolver(options: TailscaleHostResolverOption
   const timeoutMs = options.timeoutMs ?? TAILSCALE_TIMEOUT_MS;
   const refreshMs = Math.max(100, Math.round(options.refreshSeconds * 1000));
   const initialGraceMs = options.initialSettleGraceMs ?? DEFAULT_INITIAL_SETTLE_GRACE_MS;
-  const runProbe = options.runStatusProbe ?? createSubprocessStatusProbeRunner(bin, timeoutMs, options.env);
-  const state: ResolverState = {
-    currentStatus: null, currentDnsName: null, currentServeStatus: null,
-    currentHostStatus: PENDING_HOST_STATUS, activeHosts: EMPTY_ALLOWED_HOSTS,
-    lastFailureKey: null, hasCompletedFirstProbe: false, started: false, stopped: false,
-    timer: null, inFlightAbort: null, inFlightPromise: null,
+  const policy: KeepalivePolicy = {
+    maxCount: Math.max(1, options.transientFailureMaxCount ?? DEFAULT_TRANSIENT_FAILURE_MAX_COUNT),
+    maxMs: Math.max(0, options.transientFailureMaxMs ?? DEFAULT_TRANSIENT_FAILURE_MAX_MS),
+    retryBaseMs: Math.max(100, options.transientRetryBaseMs ?? DEFAULT_TRANSIENT_RETRY_BASE_MS),
+    refreshMs,
+    cacheFilePath: options.cacheFilePath,
   };
-  const cycleParams = { state, runProbe, refreshMs, logger: options.logger };
+  const runProbe = options.runStatusProbe ?? createSubprocessStatusProbeRunner(bin, timeoutMs, options.env);
+  const cachedDnsName = loadInitialCachedDnsName(policy.cacheFilePath, options.logger);
+  const state: ResolverState = {
+    currentStatus: null,
+    currentDnsName: cachedDnsName,
+    currentServeStatus: null,
+    currentHostStatus: PENDING_HOST_STATUS,
+    activeHosts: cachedDnsName !== null ? new Set([cachedDnsName]) : EMPTY_ALLOWED_HOSTS,
+    lastFailureKey: null,
+    consecutiveTransientFailures: 0,
+    lastSuccessAtMs: cachedDnsName !== null ? Date.now() : null,
+    cacheConfirmedFromProbe: false,
+    started: false,
+    stopped: false,
+    timer: null,
+    inFlightAbort: null,
+    inFlightPromise: null,
+  };
+  const cycleParams = { state, runProbe, policy, logger: options.logger };
 
   return {
     async start(): Promise<void> {

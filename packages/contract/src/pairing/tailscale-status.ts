@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { parseJson } from "../api-definition/parse-json.ts";
 
-export const TAILSCALE_TIMEOUT_MS = 5000;
+export const TAILSCALE_TIMEOUT_MS = 10_000;
 export const TAILSCALE_MAX_BUFFER_BYTES = 2 * 1024 * 1024;
 
 const LOOPBACK_HOST_HEADER_PATTERN = /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/iu;
@@ -229,4 +229,18 @@ export function isAllowedRequestHostHeader(
   }
   const hostOnly = extractNormalizedHostFromHeader(normalized);
   return hostOnly !== null && extraAllowedHosts.has(hostOnly);
+}
+
+export function isWellFormedNonLoopbackDomainHostHeader(
+  hostHeader: string | undefined,
+): boolean {
+  if (hostHeader === undefined || hostHeader.trim().length === 0) {
+    return false;
+  }
+  const normalized = hostHeader.trim().toLowerCase();
+  if (LOOPBACK_HOST_HEADER_PATTERN.test(normalized)) {
+    return false;
+  }
+  const hostOnly = extractNormalizedHostFromHeader(normalized);
+  return hostOnly !== null && normalizeTailscaleDnsName(hostOnly) !== null;
 }

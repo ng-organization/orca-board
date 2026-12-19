@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { resolveEffectiveHomeDir as resolveHostHomeDir } from "@orca-board/host-runtime";
 import {
   createBoardStaticAssetReader,
@@ -14,6 +14,9 @@ import {
 import { acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
+import {
+  TAILSCALE_HOST_CACHE_FILE_NAME,
+} from "./adapters/tailscale/tailscale-host-cache.ts";
 import {
   createTailscaleHostResolver,
   type TailscaleHostResolver,
@@ -65,6 +68,7 @@ export function createServerTailscaleHostResolver(
   return createTailscaleHostResolver({
     bin: config.tailscale.bin,
     refreshSeconds: config.tailscale.refresh_seconds,
+    cacheFilePath: join(config.paths.stateDir, TAILSCALE_HOST_CACHE_FILE_NAME),
     ...(subprocessEnv !== undefined ? { env: subprocessEnv } : {}),
     logger,
   });
