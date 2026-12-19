@@ -4,6 +4,7 @@ import {
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
   isAllowedRequestHostHeader,
+  isWellFormedNonLoopbackDomainHostHeader,
   normalizeTailscaleDnsName,
   redactTailscaleDomains,
   type TailscaleHostStatus,
@@ -98,14 +99,33 @@ function buildAllowedHostsResolver(
   };
 }
 
+function buildBackendUnavailableResponse(c: { header(name: string, value: string): void; json(data: unknown, status: 503): Response }): Response {
+  c.header("retry-after", "1");
+  return c.json(
+    {
+      code: "BACKEND_UNAVAILABLE",
+      message: "BACKEND_UNAVAILABLE",
+      data: { params: { retryAfterMs: 1000 }, retryable: true, aiHint: "retry_with_backoff" },
+    },
+    503,
+  );
+}
+
 function createHostGuardMiddleware(
   resolveExtraAllowedHosts: () => ReadonlySet<string>,
+  getTailscaleHostStatus: (() => TailscaleHostStatus) | undefined,
   logger: ApiLogger,
 ): MiddlewareHandler {
   return async (c, next) => {
     const hostHeader = c.req.header("host");
     const extraAllowedHosts = resolveExtraAllowedHosts();
     if (!isAllowedRequestHostHeader(hostHeader, extraAllowedHosts)) {
+      if (
+        getTailscaleHostStatus?.().status === "pending" &&
+        isWellFormedNonLoopbackDomainHostHeader(hostHeader)
+      ) {
+        return buildBackendUnavailableResponse(c);
+      }
       logger.warn("http_rejected_host", {
         host: redactTailscaleDomains(hostHeader ?? "", extraAllowedHosts),
       });
@@ -252,7 +272,7 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const pid = options.pid ?? process.pid;
   const startedAt = options.startedAt ?? new Date().toISOString();
   app.use("*", createSecurityHeadersMiddleware());
-  app.use("*", createHostGuardMiddleware(resolveExtraAllowedHosts, options.logger));
+  app.use("*", createHostGuardMiddleware(resolveExtraAllowedHosts, options.getTailscaleHostStatus, options.logger));
   app.get("/health", (c) => {
     const shuttingDown = isShuttingDown();
     return c.json(
@@ -262,15 +282,7 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
   });
   app.all(`${API_PREFIX}/*`, async (c) => {
     if (isShuttingDown()) {
-      c.header("retry-after", "1");
-      return c.json(
-        {
-          code: "BACKEND_UNAVAILABLE",
-          message: "BACKEND_UNAVAILABLE",
-          data: { params: { retryAfterMs: 1000 }, retryable: true, aiHint: "retry_with_backoff" },
-        },
-        503,
-      );
+      return buildBackendUnavailableResponse(c);
     }
     const context: RequestContext = {
       contractVersionHeader: c.req.header(CONTRACT_VERSION_HEADER),

@@ -200,10 +200,15 @@ it("redacts previously resolved custom tailnet domain suffix when a subsequent p
 
   nextOutcome = { ok: false, kind: "failed", detail: "daemon socket lost for M1.Tailnet.Example. (peer m2.tailnet.example)" };
   await vi.advanceTimersByTimeAsync(1_000);
-  expect([...resolver.getAllowedHosts()]).toEqual([]);
+  expect([...resolver.getAllowedHosts()]).toEqual(["m1.tailnet.example"]);
   expect(logger.entries.at(-1)).toEqual({
     level: "warn", event: "tailscale_host_unavailable",
-    fields: { reason: "command_failed", detail: "daemon socket lost for <redacted-ts-domain> (peer <redacted-ts-domain>)" },
+    fields: {
+      reason: "command_failed",
+      detail: "daemon socket lost for <redacted-ts-domain> (peer <redacted-ts-domain>)",
+      keepalive: true,
+      consecutiveFailures: 1,
+    },
   });
   expect(JSON.stringify(logger.entries)).not.toContain("tailnet.example");
   await resolver.stop();
