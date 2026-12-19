@@ -163,7 +163,7 @@ it("#855 R2 Fix 3: server restart reconciles persisted orphan member from owg do
 
 it("#855 R2 Fix 4: default orchestration-tables.toml configures agy model_check_command and unverified program emits warning & log", async () => {
   const defaults = await loadOrchestrationConfig();
-  expect(defaults.aiPrograms.find((p) => p.id === "agy")?.modelCheckCommand).toEqual(["agy", "models", "--plain"]);
+  expect(defaults.aiPrograms.find((p) => p.id === "agy")?.modelCheckCommand).toEqual(["agy", "models"]);
 
   const h = await createSpawnHarness();
   const warnings: { event: string; meta?: unknown }[] = [];
