@@ -38,6 +38,7 @@ export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "paths", glossaryTerm: null, description: "本机数据、状态、配置与日志路径约定" },
   { name: "practice", glossaryTerm: "练习项目", description: "验收专用练习项目与演练驱动" },
   { name: "questions", glossaryTerm: "问题", description: "AI 向交办人提出的问题与审批" },
+  { name: "quota", glossaryTerm: null, description: "各 AI 程序用量额度读取与看板展示" },
   { name: "release", glossaryTerm: null, description: "发版打包、签名与升级校验" },
   { name: "system-service", glossaryTerm: null, description: "本机后台守护服务的安装与管理" },
   { name: "tar", glossaryTerm: null, description: "本机 tar 归档打包与安全解包读写" },
