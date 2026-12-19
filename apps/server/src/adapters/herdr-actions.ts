@@ -65,9 +65,27 @@ export const CLAUDE_SLASH_COMMANDS_PROBE_ARGS = [
   "--no-session-persistence",
 ] as const;
 
-function isClaudeSlashCommandsProbeArgs(rest: readonly string[]): boolean {
-  if (rest.length !== CLAUDE_SLASH_COMMANDS_PROBE_ARGS.length) return false;
-  return CLAUDE_SLASH_COMMANDS_PROBE_ARGS.every((arg, index) => rest[index] === arg);
+const AGY_PROBE_ARGS: readonly (readonly string[])[] = [
+  ["models"],
+  ["models", "--plain"],
+  ["--version"],
+];
+
+const READONLY_PROBE_ALLOWLIST = new Map<string, readonly (readonly string[])[]>([
+  ["hc", [["--version"], ["-V"]]],
+  ["agy", AGY_PROBE_ARGS],
+  ["antigravity", AGY_PROBE_ARGS],
+  ["antigravity-cli", AGY_PROBE_ARGS],
+  ["claude", [["--version"], CLAUDE_SLASH_COMMANDS_PROBE_ARGS]],
+  ["codex", [["--version"]]],
+]);
+
+function isAllowedReadonlyProbe(rawCmd: string, rest: readonly string[]): boolean {
+  const allowed = READONLY_PROBE_ALLOWLIST.get(rawCmd);
+  if (allowed === undefined) return false;
+  return allowed.some(
+    (probe) => probe.length === rest.length && probe.every((arg, i) => rest[i] === arg),
+  );
 }
 
 const ACCOUNT_POOL_BINS = new Set<string>(["cswap", "agy-swap"]);
@@ -189,7 +207,7 @@ export function assertRemoteExecCommandAllowed(argv: readonly string[]): void {
   }
   const bin = normalizeBinName(rawCmd);
   if (FORBIDDEN_REMOTE_EXEC_BINS.has(bin)) {
-    if (rawCmd === "claude" && cmdIdx === 0 && isClaudeSlashCommandsProbeArgs(argv.slice(1))) {
+    if (cmdIdx === 0 && isAllowedReadonlyProbe(rawCmd, argv.slice(1))) {
       return;
     }
     throw new RemoteExecCommandDeniedError(bin, "AI/herdr binaries are forbidden on remote exec");
