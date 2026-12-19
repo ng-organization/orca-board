@@ -13,6 +13,7 @@ import {
   type HerdrConnectionOptions,
 } from "./herdr-connection.ts";
 import {
+  HerdrUnsafeKeyError,
   createDeniedHerdrDispatch,
   createHerdrDispatch,
 } from "./herdr-dispatch.ts";
@@ -76,7 +77,7 @@ it("denies write dispatch methods on non-dispatch connections by default while a
   }
 });
 
-it("createHerdrDispatch routes sendToTerminal and runTerminal on dedicated connections and closes them", async () => {
+it("createHerdrDispatch routes sendToTerminal, sendTerminalKeys, and runTerminal on dedicated connections and enforces key allowlist", async () => {
   const calls: { readonly label: string; readonly method: string; readonly params: Record<string, unknown> }[] = [];
   const closeSpies: ReturnType<typeof vi.fn>[] = [];
   const dispatch = createHerdrDispatch({
@@ -87,6 +88,9 @@ it("createHerdrDispatch routes sendToTerminal and runTerminal on dedicated conne
         calls.push({ label: opts.label, method, params });
         if (method === "terminal.send") {
           return { started: true, status: "working", turn: 3 };
+        }
+        if (method === "terminal.keys") {
+          return { status: "working", turn: 4 };
         }
         return {
           address: "t9", name: "w1", labels: {}, argv: ["claude"], cwd: "/work",
@@ -102,18 +106,26 @@ it("createHerdrDispatch routes sendToTerminal and runTerminal on dedicated conne
   const sendRes = await dispatch.sendToTerminal({ terminal: "t1", text: "hello", ifStatus: "idle" });
   expect(sendRes).toEqual({ started: true, status: "working", turn: 3 });
 
+  const keysRes = await dispatch.sendTerminalKeys?.({ terminal: "t1", keys: ["Down", "enter", "2"] });
+  expect(keysRes).toEqual({ status: "working", turn: 4 });
+  expect(calls[1]?.params).toEqual({ terminal: "t1", keys: ["down", "enter", "2"] });
+
+  for (const unsafe of [[], ["no thanks"], ["rm -rf /"], ["0"], ["10"], ["a"], ["enter\n"], [" up"]]) {
+    await expect(dispatch.sendTerminalKeys?.({ terminal: "t1", keys: unsafe })).rejects.toThrow(HerdrUnsafeKeyError);
+  }
+
   const term = await dispatch.runTerminal({ argv: ["claude"], cwd: "/work", noParent: true });
   expect(term.address).toBe("t9");
 
-  expect(calls.map((c) => `${c.label}:${c.method}`)).toEqual(["send:terminal.send", "run:terminal.run"]);
-  expect(closeSpies).toHaveLength(2);
-  expect(closeSpies[0]).toHaveBeenCalledTimes(1);
-  expect(closeSpies[1]).toHaveBeenCalledTimes(1);
+  expect(calls.map((c) => `${c.label}:${c.method}`)).toEqual(["send:terminal.send", "keys:terminal.keys", "run:terminal.run"]);
+  expect(closeSpies).toHaveLength(3);
+  expect(closeSpies.every((spy) => spy.mock.calls.length === 1)).toBe(true);
 });
 
 it("createDeniedHerdrDispatch rejects all dispatch methods without touching herdr-core", async () => {
   const denied = createDeniedHerdrDispatch("stub_only");
   await expect(denied.sendToTerminal({ terminal: "t1", text: "hi" })).rejects.toThrow(HerdrDispatchDeniedError);
+  await expect(denied.sendTerminalKeys?.({ terminal: "t1", keys: ["enter"] })).rejects.toThrow(HerdrDispatchDeniedError);
   await expect(denied.runTerminal({ argv: ["claude"] })).rejects.toThrow(HerdrDispatchDeniedError);
   await expect(denied.killTerminal?.({ terminal: "t1" })).rejects.toThrow(HerdrDispatchDeniedError);
   await expect(denied.removeTerminal?.({ terminal: "t1" })).rejects.toThrow(HerdrDispatchDeniedError);

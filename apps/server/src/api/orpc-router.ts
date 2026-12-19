@@ -136,8 +136,8 @@ function buildQuestionHandlers(guarded: GuardedImplementer, options: CreateOrpcR
       return res.output;
     }),
     list: guarded.questions.list.handler(() => requireService(options.questionService).listQuestions()),
-    answer: guarded.questions.answer.handler(({ input, context }) => {
-      const res = requireService(options.questionService).answerQuestion(requireAuth(context.auth), input);
+    answer: guarded.questions.answer.handler(async ({ input, context }) => {
+      const res = await requireService(options.questionService).answerQuestion(requireAuth(context.auth), input);
       if (!res.ok) throwQuestionServiceError(res);
       return res.output;
     }),

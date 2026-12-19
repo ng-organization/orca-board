@@ -283,3 +283,43 @@ it("#654 U18: keeps long-option list shrinkable (min-h-0) and scrolls focused Ot
     Object.defineProperty(window, "visualViewport", { configurable: true, value: prevVv });
   }
 });
+
+it("#764: renders clickable options without free-text Other input plus terminal button for answerable observed ask_user and shows mismatch alert", async () => {
+  const user = userEvent.setup();
+  const questions = makeAskQuestions().map((q) =>
+    q.id === "q:obs_t2_ask" ? { ...q, observedFallbackScreen: undefined, answerableOnBoard: true } : q,
+  );
+  const state: FakeSeg5ServerState = {
+    questions,
+    listCalls: 0,
+    answerCalls: [],
+    nextAnswerError: {
+      status: 409,
+      code: "OBSERVED_SCREEN_MISMATCH",
+      data: {
+        params: { questionId: "q:obs_t2_ask", reason: "question_mismatch" },
+        retryable: false,
+        aiHint: "answer_in_terminal",
+      },
+    },
+  };
+  renderU9Board(state, "zh-CN");
+
+  await openProjectAndAgent(user, "m1:t2");
+  const manualDock = await screen.findByTestId("ask-user-dock-q:obs_t2_ask");
+  expect(within(manualDock).queryByTestId("question-observed-notice-q:obs_t2_ask")).toBeNull();
+  expect(within(manualDock).queryByRole("textbox")).toBeNull();
+  expect(within(manualDock).getByTestId("ask-view-terminal-button")).toBeTruthy();
+
+  const submitBtn = within(manualDock).getByTestId("question-submit-ask-q:obs_t2_ask");
+  expect(submitBtn.hasAttribute("disabled")).toBe(true);
+  await user.click(within(manualDock).getByText("跳过产物校验"));
+  expect(submitBtn.hasAttribute("disabled")).toBe(false);
+  await user.click(submitBtn);
+
+  const alertBanner = await screen.findByRole("alert");
+  expect(alertBanner.textContent).toContain("终端画面上的问题与当前卡片不一致");
+  expect(screen.getByTestId("ask-user-dock-q:obs_t2_ask")).toBeTruthy();
+  expect(within(manualDock).getByTestId("ask-view-terminal-button")).toBeTruthy();
+});
+

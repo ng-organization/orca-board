@@ -18,8 +18,11 @@ import {
   type HerdrRemoveResult,
 } from "./herdr-cross-machine-types.ts";
 import {
+  HerdrKeysResultSchema,
   HerdrSendResultSchema,
   HerdrTerminalSchema,
+  type HerdrKeysParams,
+  type HerdrKeysResult,
   type HerdrRunParams,
   type HerdrSendParams,
   type HerdrSendResult,
@@ -30,6 +33,56 @@ import type { ServerLogger } from "./logger.ts";
 const SEND_CALL_TIMEOUT_MS = 70_000;
 const RUN_CALL_TIMEOUT_MS = 30_000;
 const CONTROL_CALL_TIMEOUT_MS = 30_000;
+const KEYS_CALL_TIMEOUT_MS = 15_000;
+
+const SAFE_TERMINAL_KEY_ALLOWLIST: ReadonlySet<string> = new Set([
+  "up",
+  "down",
+  "left",
+  "right",
+  "enter",
+  "return",
+  "esc",
+  "escape",
+  "tab",
+  "space",
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+]);
+
+export class HerdrUnsafeKeyError extends Error {
+  readonly key: string;
+
+  constructor(key: string) {
+    super(`Unsafe terminal key "${key}" rejected by HerdrDispatchPort allowlist`);
+    this.name = "HerdrUnsafeKeyError";
+    this.key = key;
+  }
+}
+
+function normalizeSafeTerminalKeys(keys: readonly string[]): string[] {
+  if (keys.length === 0) {
+    throw new HerdrUnsafeKeyError("");
+  }
+  return keys.map((raw) => {
+    const trimmed = raw.trim();
+    if (trimmed !== raw || trimmed.length === 0) {
+      throw new HerdrUnsafeKeyError(raw);
+    }
+    const normalized = trimmed.toLowerCase();
+    if (!SAFE_TERMINAL_KEY_ALLOWLIST.has(normalized)) {
+      throw new HerdrUnsafeKeyError(raw);
+    }
+    return normalized;
+  });
+}
 
 export interface HerdrDispatchPort {
   sendToTerminal(params: HerdrSendParams): Promise<HerdrSendResult>;
@@ -38,6 +91,7 @@ export interface HerdrDispatchPort {
   removeTerminal?(params: HerdrRemoveParams): Promise<HerdrRemoveResult>;
   setDoc?(params: HerdrDocSetParams): Promise<HerdrDocSetResult>;
   writeFile?(params: HerdrFileWriteParams): Promise<HerdrFileWriteResult>;
+  sendTerminalKeys?(params: HerdrKeysParams): Promise<HerdrKeysResult>;
 }
 
 export interface HerdrDispatchOptions {
@@ -77,6 +131,26 @@ class HerdrDispatchImpl implements HerdrDispatchPort {
       },
       HerdrSendResultSchema,
       SEND_CALL_TIMEOUT_MS,
+    );
+  }
+
+  sendTerminalKeys(params: HerdrKeysParams): Promise<HerdrKeysResult> {
+    let safeKeys: string[];
+    try {
+      safeKeys = normalizeSafeTerminalKeys(params.keys);
+    } catch (err: unknown) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+    return callOnDedicatedConnection(
+      (label) => this.openLabeledConnection(label),
+      "keys",
+      "terminal.keys",
+      {
+        terminal: params.terminal,
+        keys: safeKeys,
+      },
+      HerdrKeysResultSchema,
+      KEYS_CALL_TIMEOUT_MS,
     );
   }
 
@@ -195,6 +269,9 @@ export function createDeniedHerdrDispatch(
     },
     writeFile(): Promise<HerdrFileWriteResult> {
       return Promise.reject(new HerdrDispatchDeniedError("file.write", reason));
+    },
+    sendTerminalKeys(): Promise<HerdrKeysResult> {
+      return Promise.reject(new HerdrDispatchDeniedError("terminal.keys", reason));
     },
   };
 }

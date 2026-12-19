@@ -6,6 +6,8 @@ import type {
   CancelQuestionOutput,
   Identity,
   ListQuestionsOutput,
+  ObservedFreeTextReason,
+  ObservedScreenMismatchReason,
   PendingQuestion,
   QuestionId,
   RegisterQuestionInput,
@@ -14,6 +16,7 @@ import type {
   WaitQuestionInput,
   WaitQuestionOutput,
 } from "@orca-board/contract";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthenticatedCredential } from "./auth-service.ts";
@@ -27,6 +30,7 @@ const NO_AGENT_NAME: QuestionAgentNameFields = { agentName: null, agentDefaultFo
 export interface QuestionServiceOptions {
   readonly boardService: BoardService;
   readonly conversationService?: ConversationService;
+  readonly herdrDispatch?: HerdrDispatchPort;
   readonly store: StoragePort;
   readonly logger: ServerLogger;
   readonly homeDir?: string;
@@ -43,7 +47,9 @@ export type QuestionServiceError =
   | { readonly ok: false; readonly code: "QUESTION_ALREADY_RESOLVED"; readonly questionId: QuestionId; readonly status: "answered" | "cancelled" }
   | { readonly ok: false; readonly code: "QUESTION_NOT_ANSWERABLE_ON_BOARD"; readonly questionId: QuestionId; readonly reason: ObservedReadOnlyReason }
   | { readonly ok: false; readonly code: "BOARD_DEVICE_CREDENTIAL_REQUIRED"; readonly procedure: string }
-  | { readonly ok: false; readonly code: "INVALID_QUESTION_ANSWER"; readonly questionId: QuestionId; readonly reason: string };
+  | { readonly ok: false; readonly code: "INVALID_QUESTION_ANSWER"; readonly questionId: QuestionId; readonly reason: string }
+  | { readonly ok: false; readonly code: "OBSERVED_SCREEN_MISMATCH"; readonly questionId: QuestionId; readonly reason: ObservedScreenMismatchReason }
+  | { readonly ok: false; readonly code: "OBSERVED_FREE_TEXT_NOT_ALLOWED"; readonly questionId: QuestionId; readonly reason: ObservedFreeTextReason };
 
 export type RegisterQuestionResult = { readonly ok: true; readonly output: RegisterQuestionOutput } | QuestionServiceError;
 export type WaitQuestionResult = { readonly ok: true; readonly output: WaitQuestionOutput } | QuestionServiceError;
@@ -57,7 +63,7 @@ export interface QuestionService {
   waitQuestion(caller: QuestionCaller, input: WaitQuestionInput, signal?: AbortSignal): Promise<WaitQuestionResult>;
   cancelQuestion(caller: QuestionCaller, input: CancelQuestionInput): CancelQuestionResult;
   listQuestions(): Promise<ListQuestionsOutput>;
-  answerQuestion(auth: AuthenticatedCredential, input: AnswerQuestionInput): AnswerQuestionResult;
+  answerQuestion(auth: AuthenticatedCredential, input: AnswerQuestionInput): Promise<AnswerQuestionResult>;
   sweepStaleQuestionsOnce(): void;
   close(): void;
 }

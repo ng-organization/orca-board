@@ -2,6 +2,7 @@ import type {
   AgentId,
   ConversationSessionId,
   ListQuestionsOutput,
+  ObservedScreenMismatchReason,
   PendingQuestion,
   QuestionId,
 } from "@orca-board/contract";
@@ -16,6 +17,7 @@ export type QuestionFeedbackNotice =
       readonly questionId: QuestionId;
       readonly agentId: AgentId | null;
       readonly errorCode: BoardApiErrorCode;
+      readonly mismatchReason?: ObservedScreenMismatchReason | null | undefined;
     };
 
 export interface ApprovalDecisionAnchor {

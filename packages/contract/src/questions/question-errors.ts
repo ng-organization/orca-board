@@ -8,6 +8,8 @@ export const SEGMENT5_ERROR_CODES = [
   "QUESTION_NOT_ANSWERABLE_ON_BOARD",
   "BOARD_DEVICE_CREDENTIAL_REQUIRED",
   "INVALID_QUESTION_ANSWER",
+  "OBSERVED_SCREEN_MISMATCH",
+  "OBSERVED_FREE_TEXT_NOT_ALLOWED",
   "LAUNCH_PROVIDER_UNSUPPORTED",
   "MACHINE_NOT_FOUND",
   "AGENT_LAUNCH_FAILED",
@@ -31,6 +33,9 @@ export const SEGMENT5_ERROR_MESSAGE_I18N_KEYS = {
   BOARD_DEVICE_CREDENTIAL_REQUIRED:
     "errors.message.board_device_credential_required",
   INVALID_QUESTION_ANSWER: "errors.message.invalid_question_answer",
+  OBSERVED_SCREEN_MISMATCH: "errors.message.observed_screen_mismatch",
+  OBSERVED_FREE_TEXT_NOT_ALLOWED:
+    "errors.message.observed_free_text_not_allowed",
   LAUNCH_PROVIDER_UNSUPPORTED: "errors.message.launch_provider_unsupported",
   MACHINE_NOT_FOUND: "errors.message.machine_not_found",
   AGENT_LAUNCH_FAILED: "errors.message.agent_launch_failed",
@@ -54,6 +59,8 @@ export const SEGMENT5_ERROR_EXIT_CATEGORIES = {
   QUESTION_NOT_ANSWERABLE_ON_BOARD: "error",
   BOARD_DEVICE_CREDENTIAL_REQUIRED: "auth",
   INVALID_QUESTION_ANSWER: "usage",
+  OBSERVED_SCREEN_MISMATCH: "error",
+  OBSERVED_FREE_TEXT_NOT_ALLOWED: "usage",
   LAUNCH_PROVIDER_UNSUPPORTED: "usage",
   MACHINE_NOT_FOUND: "error",
   AGENT_LAUNCH_FAILED: "backend_error",
@@ -137,6 +144,62 @@ export const INVALID_QUESTION_ANSWER_ERROR = {
     status: 400,
     message: "INVALID_QUESTION_ANSWER",
     data: InvalidQuestionAnswerErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const OBSERVED_SCREEN_MISMATCH_REASONS = [
+  "prompt_not_on_screen",
+  "question_mismatch",
+  "command_mismatch",
+  "option_missing",
+  "option_order_mismatch",
+  "approval_options_mismatch",
+  "cursor_not_found",
+  "screen_read_failed",
+  "screen_unchanged_after_keys",
+] as const;
+export type ObservedScreenMismatchReason =
+  (typeof OBSERVED_SCREEN_MISMATCH_REASONS)[number];
+
+export const ObservedScreenMismatchErrorDataSchema = z.strictObject({
+  params: z.strictObject({
+    questionId: QuestionIdSchema,
+    reason: z.enum(OBSERVED_SCREEN_MISMATCH_REASONS),
+  }),
+  retryable: z.literal(false),
+  aiHint: z.literal("answer_in_terminal"),
+});
+
+export const OBSERVED_SCREEN_MISMATCH_ERROR = {
+  OBSERVED_SCREEN_MISMATCH: {
+    status: 409,
+    message: "OBSERVED_SCREEN_MISMATCH",
+    data: ObservedScreenMismatchErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const OBSERVED_FREE_TEXT_REASONS = [
+  "free_text_not_allowed",
+  "approval_message_not_allowed",
+  "non_option_answer",
+] as const;
+export type ObservedFreeTextReason =
+  (typeof OBSERVED_FREE_TEXT_REASONS)[number];
+
+export const ObservedFreeTextNotAllowedErrorDataSchema = z.strictObject({
+  params: z.strictObject({
+    questionId: QuestionIdSchema,
+    reason: z.enum(OBSERVED_FREE_TEXT_REASONS),
+  }),
+  retryable: z.literal(false),
+  aiHint: z.literal("fix_input"),
+});
+
+export const OBSERVED_FREE_TEXT_NOT_ALLOWED_ERROR = {
+  OBSERVED_FREE_TEXT_NOT_ALLOWED: {
+    status: 400,
+    message: "OBSERVED_FREE_TEXT_NOT_ALLOWED",
+    data: ObservedFreeTextNotAllowedErrorDataSchema,
   },
 } as const satisfies ErrorMap;
 

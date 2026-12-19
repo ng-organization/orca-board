@@ -1,11 +1,13 @@
 import type {
   AgentId,
+  ObservedScreenMismatchReason,
   QuestionId,
   SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
 import {
   classifyApiError,
   extractAlreadyResolvedStatus,
+  extractObservedScreenMismatchReason,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
 } from "../shared/api/api-client.ts";
@@ -30,6 +32,7 @@ type SubmitAnswerOutcome =
       readonly ok: false;
       readonly code: BoardApiErrorCode;
       readonly resolvedStatus: "answered" | "cancelled" | null;
+      readonly mismatchReason: ObservedScreenMismatchReason | null;
     };
 
 async function submitAnswerSafe(
@@ -45,6 +48,7 @@ async function submitAnswerSafe(
       ok: false,
       code: classifyApiError(err),
       resolvedStatus: extractAlreadyResolvedStatus(err),
+      mismatchReason: extractObservedScreenMismatchReason(err),
     };
   }
 }
@@ -83,6 +87,7 @@ function applySubmitFailure(
     questionId,
     agentId,
     errorCode: outcome.code,
+    ...(outcome.mismatchReason !== null ? { mismatchReason: outcome.mismatchReason } : {}),
   });
 }
 

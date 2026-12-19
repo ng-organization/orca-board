@@ -4,6 +4,7 @@ import type {
   ConversationFallbackReason,
   InterruptOutcome,
   MessageDeliveryState,
+  ObservedScreenMismatchReason,
   ToolCallStatus,
   WaitingKind,
 } from "@orca-board/contract";
@@ -160,35 +161,70 @@ export function formatInterruptOutcomeLabel(
   }
 }
 
+export function formatObservedScreenMismatchError(
+  locale: Locale,
+  reason: ObservedScreenMismatchReason | null,
+): LocalizedText {
+  switch (reason) {
+    case "prompt_not_on_screen":
+    case null:
+      return t(locale, "questions.mismatch_prompt_not_on_screen");
+    case "question_mismatch":
+      return t(locale, "questions.mismatch_question");
+    case "command_mismatch":
+      return t(locale, "questions.mismatch_command");
+    case "option_missing":
+      return t(locale, "questions.mismatch_option_missing");
+    case "option_order_mismatch":
+      return t(locale, "questions.mismatch_option_order");
+    case "approval_options_mismatch":
+      return t(locale, "questions.mismatch_approval_options");
+    case "cursor_not_found":
+      return t(locale, "questions.mismatch_cursor");
+    case "screen_read_failed":
+      return t(locale, "questions.mismatch_screen_read_failed");
+    case "screen_unchanged_after_keys":
+      return t(locale, "questions.mismatch_unchanged_after_keys");
+  }
+}
+
+const DIRECT_DOMAIN_ERROR_ENTRIES = [
+  ["TERMINAL_NOT_READY", "conversation.error_terminal_not_ready"],
+  ["AGENT_STATUS_NOT_SENDABLE", "conversation.error_status_not_sendable"],
+  ["AGENT_NOT_RUNNING", "conversation.error_agent_not_running"],
+  ["IMAGE_TOO_LARGE", "conversation.error_image_too_large"],
+  ["UNSUPPORTED_IMAGE_TYPE", "conversation.error_image_type"],
+  ["IMAGE_ATTACHMENT_NOT_FOUND", "conversation.error_image_expired"],
+  ["MACHINE_UNREACHABLE", "conversation.error_machine_unreachable"],
+  ["TERMINAL_NOT_FOUND", "conversation.error_not_found"],
+  ["CONVERSATION_SESSION_NOT_FOUND", "conversation.error_not_found"],
+  ["CONVERSATION_OUTPUT_NOT_FOUND", "conversation.error_not_found"],
+  ["MACHINE_NOT_FOUND", "conversation.error_not_found"],
+  ["QUESTION_NOT_FOUND", "questions.feedback_withdrawn"],
+  ["QUESTION_ALREADY_RESOLVED", "questions.feedback_already_answered"],
+  ["QUESTION_NOT_ANSWERABLE_ON_BOARD", "questions.error_not_answerable"],
+  ["OBSERVED_FREE_TEXT_NOT_ALLOWED", "questions.error_observed_free_text"],
+  ["BOARD_DEVICE_CREDENTIAL_REQUIRED", "questions.error_board_device_required"],
+  ["INVALID_QUESTION_ANSWER", "questions.error_invalid_answer"],
+  ["LAUNCH_PROVIDER_UNSUPPORTED", "questions.error_invalid_answer"],
+  ["AGENT_LAUNCH_FAILED", "errors.message.backend_unavailable"],
+  ["INVALID_CURSOR", "errors.message.invalid_cursor"],
+] as const;
+
+const DIRECT_DOMAIN_ERROR_KEYS = new Map<
+  BoardApiErrorCode,
+  (typeof DIRECT_DOMAIN_ERROR_ENTRIES)[number][1]
+>(DIRECT_DOMAIN_ERROR_ENTRIES);
+
 function formatConversationOrQuestionError(
   locale: Locale,
   code: BoardApiErrorCode,
 ): LocalizedText | null {
-  if (code === "TERMINAL_NOT_READY") return t(locale, "conversation.error_terminal_not_ready");
-  if (code === "AGENT_STATUS_NOT_SENDABLE") return t(locale, "conversation.error_status_not_sendable");
-  if (code === "AGENT_NOT_RUNNING") return t(locale, "conversation.error_agent_not_running");
-  if (code === "IMAGE_TOO_LARGE") return t(locale, "conversation.error_image_too_large");
-  if (code === "UNSUPPORTED_IMAGE_TYPE") return t(locale, "conversation.error_image_type");
-  if (code === "IMAGE_ATTACHMENT_NOT_FOUND") return t(locale, "conversation.error_image_expired");
-  if (code === "MACHINE_UNREACHABLE") return t(locale, "conversation.error_machine_unreachable");
-  if (
-    code === "TERMINAL_NOT_FOUND" ||
-    code === "CONVERSATION_SESSION_NOT_FOUND" ||
-    code === "CONVERSATION_OUTPUT_NOT_FOUND" ||
-    code === "MACHINE_NOT_FOUND"
-  ) {
-    return t(locale, "conversation.error_not_found");
+  if (code === "OBSERVED_SCREEN_MISMATCH") {
+    return formatObservedScreenMismatchError(locale, null);
   }
-  if (code === "QUESTION_NOT_FOUND") return t(locale, "questions.feedback_withdrawn");
-  if (code === "QUESTION_ALREADY_RESOLVED") return t(locale, "questions.feedback_already_answered");
-  if (code === "QUESTION_NOT_ANSWERABLE_ON_BOARD") return t(locale, "questions.error_not_answerable");
-  if (code === "BOARD_DEVICE_CREDENTIAL_REQUIRED") return t(locale, "questions.error_board_device_required");
-  if (code === "INVALID_QUESTION_ANSWER" || code === "LAUNCH_PROVIDER_UNSUPPORTED") {
-    return t(locale, "questions.error_invalid_answer");
-  }
-  if (code === "AGENT_LAUNCH_FAILED") return t(locale, "errors.message.backend_unavailable");
-  if (code === "INVALID_CURSOR") return t(locale, "errors.message.invalid_cursor");
-  return null;
+  const key = DIRECT_DOMAIN_ERROR_KEYS.get(code);
+  return key !== undefined ? t(locale, key) : null;
 }
 
 export function formatBoardApiError(

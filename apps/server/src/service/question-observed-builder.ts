@@ -1,14 +1,20 @@
 import {
   MAX_OBSERVED_SCREEN_CHARS,
   hasUnscrubbedHomePath,
+  isAgentMachineReachable,
   type AgentId,
   type AgentSummary,
+  type ApprovalQuestionDetail,
+  type AskUserQuestionDetail,
   type ConversationBlock,
   type ConversationSessionId,
   type PendingQuestion,
   type QuestionId,
 } from "@orca-board/contract";
-import { extractObservedQuestionFromBlocks } from "../adapters/observed-question-extractor.ts";
+import {
+  extractObservedQuestionFromBlocks,
+  type ExtractedObservedQuestion,
+} from "../adapters/observed-question-extractor.ts";
 import { scrubHomePaths } from "../adapters/path-scrubber.ts";
 import type { BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
@@ -31,6 +37,7 @@ export interface CollectObservedQuestionsParams {
 export interface CollectedObservedQuestions {
   readonly items: readonly PendingQuestion[];
   readonly readOnlyIds: ReadonlyMap<QuestionId, ObservedReadOnlyReason>;
+  readonly answerableById: ReadonlyMap<QuestionId, PendingQuestion>;
 }
 
 const URL_OR_TOKEN_PATTERN = /\b[a-z][a-z0-9+.-]{1,15}:\/\/|\b(?:token|code|secret|state|nonce)=[^\s&]+/iu;
@@ -112,6 +119,38 @@ function buildObservedLoginQuestion(
   };
 }
 
+function hasVerifiableApprovalTarget(approval: ApprovalQuestionDetail): boolean {
+  return (
+    (approval.command !== null && approval.command.trim().length > 0) ||
+    (approval.summary !== null && approval.summary.trim().length > 0) ||
+    (approval.inputPreview !== null && approval.inputPreview.trim().length > 0)
+  );
+}
+
+function normalizeObservedAskDetail(detail: AskUserQuestionDetail): AskUserQuestionDetail {
+  return {
+    items: detail.items.map((item) => ({ ...item, allowFreeText: false })),
+  };
+}
+
+function canAnswerObservedExtraction(
+  agent: AgentSummary,
+  boardService: BoardService,
+  extracted: ExtractedObservedQuestion | null,
+): boolean {
+  if (extracted === null || !isAgentMachineReachable(agent) || agent.terminalId.trim().length === 0) {
+    return false;
+  }
+  const runtime = boardService.getAgentRuntime(agent.id);
+  if (runtime === null || runtime.hcAddress === null || !runtime.machineInfo.machineConnected) {
+    return false;
+  }
+  if (extracted.kind === "ask_user") {
+    return extracted.askUser.items.length > 0 && extracted.askUser.items.every((item) => item.options.length > 0);
+  }
+  return hasVerifiableApprovalTarget(extracted.approval);
+}
+
 async function buildObservedAgentQuestion(params: {
   readonly agent: AgentSummary;
   readonly projectName: string;
@@ -120,27 +159,21 @@ async function buildObservedAgentQuestion(params: {
   readonly conversationService?: ConversationService;
   readonly homeDir?: string;
   readonly readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>;
+  readonly answerableById: Map<QuestionId, PendingQuestion>;
 }): Promise<PendingQuestion> {
   const { agent, projectName, questionNumber } = params;
   if (agent.waitingKind === "login") {
     return buildObservedLoginQuestion(agent, projectName, questionNumber, params.homeDir, params.readOnlyIds);
   }
   const id = makeObservedQuestionId("obs", agent.id);
-  params.readOnlyIds.set(id, "observed_terminal_only");
-  let extracted = null;
+  let extracted: ExtractedObservedQuestion | null = null;
   if (params.conversationService !== undefined) {
     const conv = await params.conversationService.getConversation({ kind: "owner" }, { agentId: agent.id, limit: 20 });
     if (conv.ok && conv.output.mode === "conversation") {
       const fullInputs = await resolveTruncatedRunningInput(
-        params.conversationService,
-        agent.id,
-        conv.output.sessionId,
-        conv.output.blocks,
+        params.conversationService, agent.id, conv.output.sessionId, conv.output.blocks,
       );
-      extracted = extractObservedQuestionFromBlocks(
-        conv.output.blocks,
-        (outputId) => fullInputs.get(outputId) ?? null,
-      );
+      extracted = extractObservedQuestionFromBlocks(conv.output.blocks, (outputId) => fullInputs.get(outputId) ?? null);
     }
   }
   let fallbackScreen: string | null = null;
@@ -150,22 +183,29 @@ async function buildObservedAgentQuestion(params: {
       fallbackScreen = scrubHomePaths(screen.output.content, params.homeDir).slice(0, MAX_OBSERVED_SCREEN_CHARS);
     }
   }
+  const answerableOnBoard = canAnswerObservedExtraction(agent, params.boardService, extracted);
+  if (!answerableOnBoard) {
+    params.readOnlyIds.set(id, "observed_terminal_only");
+  }
   const base = {
-    id, questionNumber, source: "observed" as const, answerableOnBoard: false,
+    id, questionNumber, source: "observed" as const, answerableOnBoard,
     agentId: agent.id, ...questionAgentNameProps(questionAgentNameFields(agent)), provider: agent.provider,
     machineCode: agent.machineCode, machineLabel: agent.machineLabel,
     projectId: agent.projectId, projectName, isWorkerRole: false, askedAt: agent.statusSince,
     ...(fallbackScreen !== null ? { observedFallbackScreen: fallbackScreen } : {}),
   };
-  if (extracted?.kind === "ask_user") return { ...base, kind: "ask_user", askUser: extracted.askUser };
-  return {
-    ...base,
-    kind: "approval",
-    approval: extracted?.approval ?? {
-      toolName: agent.waitingKind === "answer" ? "question" : "permission",
-      summary: agent.activity, command: null, inputPreview: null, suggestions: [],
-    },
-  };
+  const built: PendingQuestion = extracted?.kind === "ask_user"
+    ? { ...base, kind: "ask_user", askUser: normalizeObservedAskDetail(extracted.askUser) }
+    : {
+        ...base,
+        kind: "approval",
+        approval: extracted?.approval ?? {
+          toolName: agent.waitingKind === "answer" ? "question" : "permission",
+          summary: agent.activity, command: null, inputPreview: null, suggestions: [],
+        },
+      };
+  if (answerableOnBoard) params.answerableById.set(id, built);
+  return built;
 }
 
 export async function collectObservedQuestions(
@@ -173,6 +213,7 @@ export async function collectObservedQuestions(
 ): Promise<CollectedObservedQuestions> {
   const items: PendingQuestion[] = [];
   const readOnlyIds = new Map<QuestionId, ObservedReadOnlyReason>();
+  const answerableById = new Map<QuestionId, PendingQuestion>();
   let nextSeq = params.startingQuestionNumber;
 
   const agentsSnapshot = params.boardService.listAgents({ kind: "owner" });
@@ -192,6 +233,7 @@ export async function collectObservedQuestions(
             : {}),
           ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
           readOnlyIds,
+          answerableById,
         }),
       );
       nextSeq += 1;
@@ -222,5 +264,5 @@ export async function collectObservedQuestions(
     nextSeq += 1;
   }
 
-  return { items, readOnlyIds };
+  return { items, readOnlyIds, answerableById };
 }

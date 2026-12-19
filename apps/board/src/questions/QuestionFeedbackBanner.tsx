@@ -1,6 +1,9 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import { formatBoardApiError } from "../agents/state/labels.ts";
+import {
+  formatBoardApiError,
+  formatObservedScreenMismatchError,
+} from "../agents/state/labels.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import type { QuestionFeedbackNotice } from "./question-store.ts";
 
@@ -45,6 +48,9 @@ function formatFeedbackText(
     case "withdrawn":
       return t(locale, "questions.feedback_withdrawn");
     case "error":
+      if (feedback.errorCode === "OBSERVED_SCREEN_MISMATCH") {
+        return formatObservedScreenMismatchError(locale, feedback.mismatchReason ?? null);
+      }
       return formatBoardApiError(locale, feedback.errorCode);
   }
 }

@@ -3,7 +3,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
 import type { ComposerQuote } from "../conversation/composer/composer-quote-format.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
-import { DockFallbackScreenPre, DockManualTerminalNotice, DockPanelShell } from "./ApprovalDockPanel.tsx";
+import { DockFallbackScreenPre, DockManualTerminalNotice, DockPanelShell, DockSecondaryTerminalButton } from "./ApprovalDockPanel.tsx";
 import {
   EMPTY_ASK_DRAFT, buildAskUserSubmitPayload, countUnansweredAskItems,
   isAskDraftAnswered, toggleAskOptionInDraft, updateAskFreeTextInDraft, type AskItemDraft,
@@ -164,9 +164,10 @@ function AskQuestionHeader(props: { readonly locale: Locale; readonly stepIndex:
 
 function AskAnswerableOptionList(props: {
   readonly locale: Locale; readonly questionId: QuestionId; readonly stepIndex: number; readonly item: AskUserQuestionItem;
-  readonly draft: AskItemDraft; readonly disabled: boolean; readonly onToggleOption: (label: string) => void; readonly onChangeFreeText: (nextText: string) => void;
+  readonly hideFreeText: boolean; readonly draft: AskItemDraft; readonly disabled: boolean;
+  readonly onToggleOption: (label: string) => void; readonly onChangeFreeText: (nextText: string) => void;
 }): ReactElement {
-  const { locale, questionId, stepIndex, item, draft, disabled } = props;
+  const { locale, questionId, stepIndex, item, hideFreeText, draft, disabled } = props;
   const listRef = useRef<HTMLDivElement | null>(null);
   useKeepFocusedOptionVisibleOnResize(listRef, stepIndex);
   return (
@@ -178,7 +179,7 @@ function AskAnswerableOptionList(props: {
           selected={draft.selectedLabels.includes(opt.label)} disabled={disabled} onToggle={() => { props.onToggleOption(opt.label); }}
         />
       ))}
-      {item.allowFreeText ? (
+      {item.allowFreeText && !hideFreeText ? (
         <AskOtherOptionRow
           locale={locale} freeTextId={`ask-freetext-${questionId}-${String(stepIndex)}`}
           multiSelect={item.multiSelect} value={draft.freeText} disabled={disabled}
@@ -228,20 +229,23 @@ function AskReadOnlySection(props: { readonly locale: Locale; readonly items: re
 
 function AskNavigationFooter(props: {
   readonly locale: Locale; readonly questionId: QuestionId; readonly stepIndex: number; readonly isLastStep: boolean;
-  readonly isCurrentAnswered: boolean; readonly unansweredCount: number; readonly isSubmitting: boolean;
-  readonly onPrev: () => void; readonly onNext: () => void; readonly onSubmit: () => void;
+  readonly showTerminalButton: boolean; readonly isCurrentAnswered: boolean; readonly unansweredCount: number; readonly isSubmitting: boolean;
+  readonly onOpenTerminal: () => void; readonly onPrev: () => void; readonly onNext: () => void; readonly onSubmit: () => void;
 }): ReactElement {
   const { locale, questionId, stepIndex, isLastStep, isSubmitting } = props;
   const primaryDisabled = isLastStep ? isSubmitting || props.unansweredCount > 0 : isSubmitting || !props.isCurrentAnswered;
   const primaryLabel = isLastStep ? (isSubmitting ? t(locale, "questions.submitting") : t(locale, "questions.ask_submit_button")) : t(locale, "questions.ask_next_button");
   return (
-    <div className="flex w-full min-w-0 shrink-0 items-center gap-2">
+    <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center gap-2">
+      {props.showTerminalButton ? (
+        <DockSecondaryTerminalButton locale={locale} testId="ask-view-terminal-button" fullWidth={false} onOpenTerminal={props.onOpenTerminal} />
+      ) : null}
       {stepIndex > 0 ? (
         <button type="button" data-testid={`question-prev-ask-${questionId}`} disabled={isSubmitting} onClick={props.onPrev} className="inline-flex min-h-10 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-transparent px-3 py-2 text-center font-sans text-caption leading-tight font-medium text-text-muted transition-colors hover:bg-bg-subtle hover:text-text-secondary disabled:cursor-not-allowed disabled:opacity-50">
           {t(locale, "questions.ask_prev_button")}
         </button>
       ) : null}
-      <button type="button" data-testid={isLastStep ? `question-submit-ask-${questionId}` : `question-next-ask-${questionId}`} disabled={primaryDisabled} onClick={isLastStep ? props.onSubmit : props.onNext} className="inline-flex min-h-10 flex-1 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-text-primary px-3 py-2 text-center font-sans text-caption leading-tight font-semibold text-text-on-accent transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+      <button type="button" data-testid={isLastStep ? `question-submit-ask-${questionId}` : `question-next-ask-${questionId}`} disabled={primaryDisabled} onClick={isLastStep ? props.onSubmit : props.onNext} className="inline-flex min-h-10 flex-1 cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-text-primary px-3 py-2 text-center font-sans text-caption leading-tight font-semibold whitespace-nowrap text-text-on-accent transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
         {primaryLabel}
       </button>
     </div>
@@ -257,6 +261,7 @@ export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | n
   const currentItem = detail.items[stepIndex];
   if (currentItem === undefined) return null;
   const currentDraft = drafts[stepIndex] ?? EMPTY_ASK_DRAFT;
+  const isObserved = question.source === "observed";
 
   return (
     <DockPanelShell
@@ -269,13 +274,15 @@ export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | n
           <AskQuestionHeader locale={locale} stepIndex={stepIndex} totalSteps={totalSteps} item={currentItem} />
           <AskAnswerableOptionList
             locale={locale} questionId={question.id} stepIndex={stepIndex} item={currentItem}
-            draft={currentDraft} disabled={isSubmitting}
+            hideFreeText={isObserved} draft={currentDraft} disabled={isSubmitting}
             onToggleOption={(label) => { setDrafts((prev) => ({ ...prev, [stepIndex]: toggleAskOptionInDraft(prev[stepIndex] ?? EMPTY_ASK_DRAFT, label, currentItem.multiSelect) })); }}
             onChangeFreeText={(nextText) => { setDrafts((prev) => ({ ...prev, [stepIndex]: updateAskFreeTextInDraft(prev[stepIndex] ?? EMPTY_ASK_DRAFT, nextText, currentItem.multiSelect) })); }}
           />
           <AskNavigationFooter
             locale={locale} questionId={question.id} stepIndex={stepIndex} isLastStep={stepIndex >= totalSteps - 1}
-            isCurrentAnswered={isAskDraftAnswered(currentDraft)} unansweredCount={countUnansweredAskItems(detail.items, drafts)} isSubmitting={isSubmitting}
+            showTerminalButton={isObserved} isCurrentAnswered={isAskDraftAnswered(currentDraft)}
+            unansweredCount={countUnansweredAskItems(detail.items, drafts)} isSubmitting={isSubmitting}
+            onOpenTerminal={props.onOpenTerminal}
             onPrev={() => { setRawStepIndex((idx) => Math.max(0, idx - 1)); }}
             onNext={() => { setRawStepIndex((idx) => Math.min(totalSteps - 1, idx + 1)); }}
             onSubmit={() => { const payload = buildAskUserSubmitPayload(detail.items, drafts); if (payload !== null) props.onSubmitAnswer(question.id, payload); }}
