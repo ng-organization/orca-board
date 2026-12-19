@@ -100,6 +100,7 @@ function createCoreBoardAndWorkGroups(params: {
   readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
   readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
   readonly projectResolver: ProjectResolverPort; readonly store: StoragePort; readonly authService: AuthService;
+  readonly getApiBaseUrl: () => string;
   readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
 }) {
   let observer: HerdrActivityObserver | null = null;
@@ -118,7 +119,8 @@ function createCoreBoardAndWorkGroups(params: {
   });
   const workGroupService = createWorkGroupService({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
-    configVersion: params.orchestration.version, roles: params.orchestration.roles, logger: params.logger, ...params.nowOpt,
+    configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms,
+    authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, logger: params.logger, ...params.nowOpt,
   });
   observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
   return { boardService, workGroupService };
@@ -133,6 +135,11 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const boundPortRef = { port: config.server.port };
   const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
+  const getApiBaseUrl = (): string => {
+    const pairingUrl = tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port);
+    const origin = (pairingUrl ?? `http://${config.server.host}:${String(boundPortRef.port)}`).replace(/\/$/u, "");
+    return `${origin}${API_PREFIX}`;
+  };
   const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, stateDir: config.paths.stateDir, ...nowOpt });
   const authService = createAuthService({
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
@@ -141,7 +148,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
   const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
   const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
-    config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService, logger, homeOpt, nowOpt,
+    config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService, getApiBaseUrl, logger, homeOpt, nowOpt,
   });
   const remoteQueue = new PerMachineSerialQueue();
   const sessionLocator = options?.sessionLocator ?? createSessionLocator({

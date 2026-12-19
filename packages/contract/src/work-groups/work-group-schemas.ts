@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { AiProgramIdSchema } from "../config/ai-programs.ts";
+import { FixedModelIdSchema } from "../config/roles.ts";
 import { ReportKindSchema, ReportPayloadSchema } from "../config/workflow.ts";
 import {
   IssueNumberSchema,
@@ -49,6 +51,9 @@ export const WorkGroupMemberRecordSchema = z.strictObject({
   address: WorkGroupTerminalRefSchema,
   role: RoleIdSchema,
   deliveredReportSeq: z.number().int().nonnegative(),
+  aiProgram: AiProgramIdSchema.optional(),
+  model: FixedModelIdSchema.optional(),
+  degradedToSameVendor: z.boolean().optional(),
 });
 export type WorkGroupMemberRecord = z.infer<typeof WorkGroupMemberRecordSchema>;
 
@@ -56,6 +61,8 @@ export const WorkGroupWorktreeRecordSchema = z.strictObject({
   machineCode: MachineCodeSchema,
   branch: z.string().min(1).max(200),
   pathHash: Sha256HexSchema.optional(),
+  repoPath: z.string().min(1).max(1024).optional(),
+  worktreePath: z.string().min(1).max(1024).optional(),
 });
 export type WorkGroupWorktreeRecord = z.infer<
   typeof WorkGroupWorktreeRecordSchema
@@ -159,8 +166,30 @@ export const WaitWorkGroupOutputSchema = z.strictObject({
 });
 export type WaitWorkGroupOutput = z.infer<typeof WaitWorkGroupOutputSchema>;
 
+export const WORK_GROUP_WORKTREE_CLEANUP_STATUSES = [
+  "removed",
+  "dirty_preserved",
+  "already_absent",
+] as const;
+export const WorkGroupWorktreeCleanupStatusSchema = z.enum(
+  WORK_GROUP_WORKTREE_CLEANUP_STATUSES,
+);
+export type WorkGroupWorktreeCleanupStatus = z.infer<
+  typeof WorkGroupWorktreeCleanupStatusSchema
+>;
+
+export const WorkGroupDisbandWorktreeItemSchema = z.strictObject({
+  machineCode: MachineCodeSchema,
+  worktreePath: z.string().min(1).max(1024),
+  status: WorkGroupWorktreeCleanupStatusSchema,
+});
+export type WorkGroupDisbandWorktreeItem = z.infer<
+  typeof WorkGroupDisbandWorktreeItemSchema
+>;
+
 export const DisbandWorkGroupInputSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
+  force: z.boolean().default(false),
 });
 export type DisbandWorkGroupInput = z.infer<typeof DisbandWorkGroupInputSchema>;
 
@@ -169,6 +198,7 @@ export const DisbandWorkGroupOutputSchema = z.strictObject({
   disbanded: z.boolean(),
   stoppedMembers: z.array(WorkGroupTerminalRefSchema),
   releasedHolders: z.array(SlotHolderRefSchema),
+  worktrees: z.array(WorkGroupDisbandWorktreeItemSchema),
 });
 export type DisbandWorkGroupOutput = z.infer<
   typeof DisbandWorkGroupOutputSchema

@@ -278,7 +278,8 @@ function createFakeWorkGroupAndSlotHandlers() {
   return {
     workGroups: {
       start: os.workGroups.start.handler(unavailable), list: os.workGroups.list.handler(() => ({ workGroups: [] })),
-      get: os.workGroups.get.handler(unavailable), report: os.workGroups.report.handler(unavailable),
+      get: os.workGroups.get.handler(unavailable), checkDevice: os.workGroups.checkDevice.handler(unavailable),
+      spawn: os.workGroups.spawn.handler(unavailable), report: os.workGroups.report.handler(unavailable),
       wait: os.workGroups.wait.handler(unavailable), disband: os.workGroups.disband.handler(unavailable),
     },
     slots: {

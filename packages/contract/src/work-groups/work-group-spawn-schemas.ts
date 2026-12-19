@@ -1,0 +1,98 @@
+import { z } from "zod";
+import { AiProgramIdSchema, TargetMachineSchema } from "../config/ai-programs.ts";
+import { FixedModelIdSchema } from "../config/roles.ts";
+import { IssueNumberSchema } from "../shared/collaboration-identifiers.ts";
+import { MAX_AGENT_NAME_LENGTH } from "../shared/identifiers.ts";
+import { RoleIdSchema } from "../shared/vocabulary.ts";
+import { SlotScopeSchema } from "./slot-schemas.ts";
+import {
+  WorkGroupDocGroupIdSchema,
+  WorkGroupTerminalRefSchema,
+} from "./work-group-schemas.ts";
+
+export const WORK_GROUP_DEVICE_CHECK_IDS = [
+  "hc_version",
+  "leak_guard_shims",
+  "gitleaks",
+  "private_words",
+  "gh_auth",
+  "runtime",
+  "keeps_running_after_logout",
+] as const;
+export const WorkGroupDeviceCheckIdSchema = z.enum(WORK_GROUP_DEVICE_CHECK_IDS);
+export type WorkGroupDeviceCheckId = z.infer<typeof WorkGroupDeviceCheckIdSchema>;
+
+export const WORK_GROUP_DEVICE_CHECK_STATUSES = [
+  "pass",
+  "fail",
+  "not_applicable",
+] as const;
+export const WorkGroupDeviceCheckStatusSchema = z.enum(
+  WORK_GROUP_DEVICE_CHECK_STATUSES,
+);
+export type WorkGroupDeviceCheckStatus = z.infer<
+  typeof WorkGroupDeviceCheckStatusSchema
+>;
+
+export const WorkGroupDeviceCheckItemSchema = z.strictObject({
+  id: WorkGroupDeviceCheckIdSchema,
+  status: WorkGroupDeviceCheckStatusSchema,
+  message: z.string().min(1).max(2000),
+  fix: z.string().min(1).max(1000).optional(),
+});
+export type WorkGroupDeviceCheckItem = z.infer<
+  typeof WorkGroupDeviceCheckItemSchema
+>;
+
+export const CheckWorkGroupDeviceInputSchema = z.strictObject({
+  machine: TargetMachineSchema,
+});
+export type CheckWorkGroupDeviceInput = z.infer<
+  typeof CheckWorkGroupDeviceInputSchema
+>;
+
+export const CheckWorkGroupDeviceOutputSchema = z.strictObject({
+  ok: z.boolean(),
+  machine: TargetMachineSchema,
+  checks: z.array(WorkGroupDeviceCheckItemSchema),
+  message: z.string().min(1).max(4000).optional(),
+});
+export type CheckWorkGroupDeviceOutput = z.infer<
+  typeof CheckWorkGroupDeviceOutputSchema
+>;
+
+export const SpawnWorkGroupWorktreeInputSchema = z.strictObject({
+  originUrl: z.string().min(1).max(1024),
+  repoPath: z.string().min(1).max(1024),
+  worktreePath: z.string().min(1).max(1024),
+  branch: z.string().min(1).max(200),
+  baseRef: z.string().min(1).max(200).optional(),
+});
+export type SpawnWorkGroupWorktreeInput = z.infer<
+  typeof SpawnWorkGroupWorktreeInputSchema
+>;
+
+export const SpawnWorkGroupInputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  role: RoleIdSchema,
+  machine: TargetMachineSchema.optional(),
+  name: z.string().trim().min(1).max(MAX_AGENT_NAME_LENGTH).optional(),
+  ticket: IssueNumberSchema.optional(),
+  prompt: z.string().min(1).max(32_000).optional(),
+  worktree: SpawnWorkGroupWorktreeInputSchema.optional(),
+  slotScopes: z.array(SlotScopeSchema).max(32).optional(),
+});
+export type SpawnWorkGroupInput = z.infer<typeof SpawnWorkGroupInputSchema>;
+
+export const SpawnWorkGroupOutputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  terminalId: WorkGroupTerminalRefSchema,
+  address: WorkGroupTerminalRefSchema,
+  machine: TargetMachineSchema,
+  role: RoleIdSchema,
+  aiProgram: AiProgramIdSchema,
+  model: FixedModelIdSchema,
+  degradedToSameVendor: z.boolean(),
+  warning: z.string().min(1).max(2000).optional(),
+});
+export type SpawnWorkGroupOutput = z.infer<typeof SpawnWorkGroupOutputSchema>;

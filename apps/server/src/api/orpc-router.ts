@@ -26,7 +26,10 @@ import {
   wrapConversationEventStream,
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
-import { assertStrictJsonTypes, requireWorkGroupService, unwrapWorkGroupResult } from "./work-group-handlers.ts";
+import {
+  CHECK_DEVICE_RAW_BODY_SPEC, DISBAND_RAW_BODY_SPEC, SPAWN_RAW_BODY_SPEC,
+  requireWorkGroupService, runCheckedWorkGroupCall, unwrapWorkGroupResult,
+} from "./work-group-handlers.ts";
 
 export interface CreateOrpcRouterOptions {
   readonly authService: AuthService;
@@ -251,34 +254,22 @@ function buildPairingAndDeviceHandlers(guarded: GuardedImplementer, options: Cre
 
 function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
   const svc = () => requireWorkGroupService(options.workGroupService);
+  const id = (ctx: { readonly identity: Parameters<typeof requireIdentity>[0] }) => requireIdentity(ctx.identity);
   return {
     workGroups: {
-      start: guarded.workGroups.start.handler(async ({ input, context }) => {
-        await assertStrictJsonTypes(context, { issueNumber: "number" });
-        return unwrapWorkGroupResult(svc().startWorkGroup(requireIdentity(context.identity), input));
-      }),
-      list: guarded.workGroups.list.handler(({ context }) => unwrapWorkGroupResult(svc().listWorkGroups(requireIdentity(context.identity)))),
-      get: guarded.workGroups.get.handler(({ input, context }) => unwrapWorkGroupResult(svc().getWorkGroup(requireIdentity(context.identity), input))),
-      report: guarded.workGroups.report.handler(async ({ input, context }) => {
-        await assertStrictJsonTypes(context, { seq: "number" });
-        return unwrapWorkGroupResult(svc().reportWorkGroup(requireIdentity(context.identity), input));
-      }),
-      wait: guarded.workGroups.wait.handler(async ({ input, context, signal }) => {
-        await assertStrictJsonTypes(context, { timeoutSeconds: "number" });
-        return unwrapWorkGroupResult(svc().waitWorkGroup(requireIdentity(context.identity), input, signal ?? context.signal));
-      }),
-      disband: guarded.workGroups.disband.handler(({ input, context }) => unwrapWorkGroupResult(svc().disbandWorkGroup(requireIdentity(context.identity), input))),
+      start: guarded.workGroups.start.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { issueNumber: "number" } }, () => svc().startWorkGroup(id(context), input))),
+      list: guarded.workGroups.list.handler(({ context }) => unwrapWorkGroupResult(svc().listWorkGroups(id(context)))),
+      get: guarded.workGroups.get.handler(({ input, context }) => unwrapWorkGroupResult(svc().getWorkGroup(id(context), input))),
+      checkDevice: guarded.workGroups.checkDevice.handler(({ input, context }) => runCheckedWorkGroupCall(context, CHECK_DEVICE_RAW_BODY_SPEC, () => svc().checkDevice(id(context), input))),
+      spawn: guarded.workGroups.spawn.handler(({ input, context }) => runCheckedWorkGroupCall(context, SPAWN_RAW_BODY_SPEC, () => svc().spawnWorkGroup(id(context), input))),
+      report: guarded.workGroups.report.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { seq: "number" } }, () => svc().reportWorkGroup(id(context), input))),
+      wait: guarded.workGroups.wait.handler(({ input, context, signal }) => runCheckedWorkGroupCall(context, { expectedTypes: { timeoutSeconds: "number" } }, () => svc().waitWorkGroup(id(context), input, signal ?? context.signal))),
+      disband: guarded.workGroups.disband.handler(({ input, context }) => runCheckedWorkGroupCall(context, DISBAND_RAW_BODY_SPEC, () => svc().disbandWorkGroup(id(context), input))),
     },
     slots: {
-      acquire: guarded.slots.acquire.handler(async ({ input, context }) => {
-        await assertStrictJsonTypes(context, { limit: "number" });
-        return unwrapWorkGroupResult(svc().acquireSlot(requireIdentity(context.identity), input));
-      }),
-      release: guarded.slots.release.handler(async ({ input, context }) => {
-        await assertStrictJsonTypes(context, { force: "boolean" });
-        return unwrapWorkGroupResult(svc().releaseSlot(requireIdentity(context.identity), input));
-      }),
-      list: guarded.slots.list.handler(({ context }) => unwrapWorkGroupResult(svc().listSlots(requireIdentity(context.identity)))),
+      acquire: guarded.slots.acquire.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { limit: "number" } }, () => svc().acquireSlot(id(context), input))),
+      release: guarded.slots.release.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { force: "boolean" } }, () => svc().releaseSlot(id(context), input))),
+      list: guarded.slots.list.handler(({ context }) => unwrapWorkGroupResult(svc().listSlots(id(context)))),
     },
   };
 }

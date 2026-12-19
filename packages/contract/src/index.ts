@@ -212,5 +212,5 @@ export * from "./config/workflow.ts";
 export * from "./config/project-merge.ts";
 export * from "./work-groups/slot-schemas.ts";
 export * from "./work-groups/work-group-schemas.ts";
+export * from "./work-groups/work-group-spawn-schemas.ts";
 export * from "./work-groups/work-groups-contract.ts";
-

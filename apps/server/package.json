@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@hono/node-server": "catalog:",
+    "@orca-board/charters": "workspace:*",
     "@orca-board/contract": "workspace:*",
     "@orca-board/host-runtime": "workspace:*",
     "@orca-board/i18n": "workspace:*",
