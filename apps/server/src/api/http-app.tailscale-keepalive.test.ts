@@ -4,7 +4,7 @@ import {
   COMMAND_FAILED, KNOWN_HOST, RENAMED_HOST, TRANSIENT_FAILURES, advanceToNextStatusCall, answerRunning, answerWith,
   backendStateOutcome, createRecordingLogger, createScriptedStatusProbe, driveFailureStreak, type ScriptedStatusProbe,
 } from "../adapters/tailscale/tailscale-host-resolver-test-fixture.ts";
-import { createTailscaleHttpFixture, type TailscaleHttpFixture } from "./http-app-tailscale-test-fixture.ts";
+import { createTailscaleHttpFixture, type TailscaleHttpFixture } from "../testing/http-app-tailscale-test-fixture.ts";
 
 // #818 acceptance AC1 / AC2 / AC3 at the HTTP layer: the Host guard follows the resolver, so a known Tailscale
 // name keeps getting 200 through transient probe failures, and 403 only after a long streak or a definitive change.

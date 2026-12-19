@@ -1,7 +1,7 @@
 import { parseJson, type TailscaleHostStatus } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { createTailscaleHttpFixture, type TailscaleHttpFixture } from "./http-app-tailscale-test-fixture.ts";
+import { createTailscaleHttpFixture, type TailscaleHttpFixture } from "../testing/http-app-tailscale-test-fixture.ts";
 
 // #818 acceptance AC5: with no cached host and the Tailscale host status still "pending", a well-formed
 // non-loopback domain Host gets a retryable 503 instead of 403; malformed Hosts, or any non-pending status, stay 403.

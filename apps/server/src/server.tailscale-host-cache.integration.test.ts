@@ -6,7 +6,7 @@ import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNoopLogger } from "./adapters/logger.ts";
 import { createTailscaleHostResolver } from "./adapters/tailscale/tailscale-host-resolver.ts";
-import { EmptyHerdrClient } from "./api/http-app-tailscale-test-fixture.ts";
+import { EmptyHerdrClient } from "./testing/http-app-tailscale-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #818 acceptance AC4 (+ AC5 ENOENT): the backend caches the recognised Tailscale name in

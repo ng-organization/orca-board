@@ -6,7 +6,7 @@ import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createAuthService } from "../service/auth-service.ts";
 import { createBoardService } from "../service/board-service.ts";
 import { createBoardEventBus } from "../service/event-bus.ts";
-import { createHttpApp, type CreateHttpAppOptions } from "./http-app.ts";
+import { createHttpApp, type CreateHttpAppOptions } from "../api/http-app.ts";
 
 const SHELL_BODY = new TextEncoder().encode("<!doctype html><title>shell</title>");
 
