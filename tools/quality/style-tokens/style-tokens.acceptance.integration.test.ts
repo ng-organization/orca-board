@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, it } from "vitest";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const ENTRY = join(REPO_ROOT, "tools/quality/check-style-tokens.ts");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-324-cli-");
 const TOKENS_PATH = "apps/board/src/shared/tokens.css";

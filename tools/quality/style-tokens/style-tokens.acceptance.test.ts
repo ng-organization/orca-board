@@ -15,9 +15,9 @@ import { parseJson } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { checkStyleTokens } from "./check-style-tokens.ts";
+import { checkStyleTokens } from "../check-style-tokens.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const SCRIPT_NAME = "check:style-tokens";
 const ENTRY = "tools/quality/check-style-tokens.ts";
 const RUN_LINE_RE = /(?:^|\n)\s*pnpm run check:style-tokens(?:\s|$)/u;

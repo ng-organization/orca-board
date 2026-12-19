@@ -19,9 +19,52 @@ export interface LintBatch {
   readonly fileCount: number;
 }
 
+export interface DuplicateCoverageEntry {
+  readonly file: string;
+  readonly batches: readonly string[];
+}
+
+export type BatchPlanValidation =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly exitCode: number; readonly message: string };
+
+export type LintCliPlan =
+  | { readonly kind: "batched"; readonly extraFlags: readonly string[] }
+  | { readonly kind: "utility"; readonly args: readonly string[] }
+  | { readonly kind: "explicit-targets"; readonly args: readonly string[] };
+
+const VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "-f",
+  "--format",
+  "-c",
+  "--config",
+  "-o",
+  "--output-file",
+  "--cache-location",
+  "--cache-strategy",
+  "--concurrency",
+  "--flag",
+  "--parser",
+  "--parser-options",
+  "--plugin",
+  "--rule",
+  "--max-warnings",
+  "--report-unused-disable-directives-severity",
+  "--suppressions-location",
+  "--ext",
+  "--ignore-pattern",
+  "--global",
+  "--env",
+  "--resolve-plugins-relative-to",
+  "--rulesdir",
+  "--stdin-filename",
+]);
+
+const UTILITY_FLAGS: ReadonlySet<string> = new Set(["--help", "-h", "--version", "-v"]);
+
 /**
- * 全仓 lint 分批规则（显式列出根文件、应用、子包与工具目录，严禁使用 `.` 或通配吞入新增顶层目录）。
- * `apps/server/src` 根下平铺文件按 direct-children 切批，避免新子目录静默跳过，同时控制单批内存。
+ * 全仓 lint 分批规则（严禁使用 `.`；apps/server/src 拆分以控制单批内存，
+ * 新增顶层目录、根目录文件、apps/ 下新应用与 apps/server/src 下新子目录均会被覆盖校验拦截）。
  */
 export const DEFAULT_LINT_BATCH_RULES: readonly BatchRule[] = [
   {
@@ -68,36 +111,12 @@ export const DEFAULT_LINT_BATCH_RULES: readonly BatchRule[] = [
   {
     name: "packages",
     kind: "paths",
-    paths: [
-      "packages/charters",
-      "packages/contract",
-      "packages/host-runtime",
-      "packages/i18n",
-      "packages/leak-scan",
-      "packages/outbound-args",
-    ],
+    paths: ["packages"],
   },
   {
     name: "tools",
     kind: "paths",
-    paths: [
-      "tools/check-git-push.ts",
-      "tools/check-outbound-github.ts",
-      "tools/check-pr-guard.ts",
-      "tools/guard-shared.ts",
-      "tools/install-shims.ts",
-      "tools/run-with-ci-env.ts",
-      "tools/ci-guards",
-      "tools/docs",
-      "tools/eslint-rules",
-      "tools/guard",
-      "tools/i18n",
-      "tools/layout",
-      "tools/quality",
-      "tools/release",
-      "tools/testing",
-      "tools/workflows",
-    ],
+    paths: ["tools"],
   },
 ];
 
@@ -192,6 +211,23 @@ export function findUncoveredLintFiles(
   return [...uncovered].sort(compareCodeUnitOrder);
 }
 
+export function findDuplicateCoveredFiles(
+  lintableFiles: readonly string[],
+  batches: readonly LintBatch[],
+): DuplicateCoverageEntry[] {
+  const duplicates: DuplicateCoverageEntry[] = [];
+  const sortedUnique = [...new Set(lintableFiles.map(normalizeRepoPath))].sort(compareCodeUnitOrder);
+  for (const file of sortedUnique) {
+    const matchedBatches = batches
+      .filter((batch) => batch.targets.some((target) => targetCoversFile(target, file)))
+      .map((batch) => batch.name);
+    if (matchedBatches.length > 1) {
+      duplicates.push({ file, batches: matchedBatches });
+    }
+  }
+  return duplicates;
+}
+
 export function formatUncoveredReport(uncovered: readonly string[]): string {
   const lines = uncovered.map((file) => `  - ${file}`);
   return [
@@ -201,6 +237,79 @@ export function formatUncoveredReport(uncovered: readonly string[]): string {
   ].join("\n");
 }
 
-export function normalizeExplicitCliArgs(argv: readonly string[]): readonly string[] {
-  return argv[0] === "--" ? argv.slice(1) : argv;
+export function formatDuplicateReport(duplicates: readonly DuplicateCoverageEntry[]): string {
+  const lines = duplicates.map((entry) => `  - ${entry.file}（批次：${entry.batches.join("、")}）`);
+  return [
+    `Lint 分批重复覆盖校验失败：以下 ${String(duplicates.length)} 个待检查文件被多个批次重复覆盖：`,
+    ...lines,
+    "请调整 tools/quality/lint/lint-batches.ts 的 DEFAULT_LINT_BATCH_RULES 确保每个文件只归入一个批次。",
+  ].join("\n");
+}
+
+export function validateBatchPlan(
+  lintableFiles: readonly string[],
+  batches: readonly LintBatch[],
+): BatchPlanValidation {
+  if (lintableFiles.length === 0) {
+    return { ok: false, exitCode: 2, message: "Lint 分批校验失败：未发现任何待检查文件（疑似目录或配置异常）。" };
+  }
+  if (batches.length === 0) {
+    return { ok: false, exitCode: 2, message: "Lint 分批校验失败：计算出的批次列表为空，拒绝静默通过。" };
+  }
+  const uncovered = findUncoveredLintFiles(lintableFiles, batches);
+  if (uncovered.length > 0) {
+    return { ok: false, exitCode: 1, message: formatUncoveredReport(uncovered) };
+  }
+  const duplicates = findDuplicateCoveredFiles(lintableFiles, batches);
+  if (duplicates.length > 0) {
+    return { ok: false, exitCode: 1, message: formatDuplicateReport(duplicates) };
+  }
+  return { ok: true };
+}
+
+interface ParsedCliTokens {
+  readonly flags: string[];
+  readonly paths: string[];
+  readonly hasUtilityFlag: boolean;
+}
+
+function parseCliTokens(argv: readonly string[]): ParsedCliTokens {
+  const flags: string[] = [];
+  const paths: string[] = [];
+  let positionalOnly = false;
+  let hasUtilityFlag = false;
+  for (let idx = 0; idx < argv.length; idx += 1) {
+    const arg = argv[idx] ?? "";
+    if (positionalOnly) {
+      paths.push(arg);
+    } else if (arg === "--") {
+      positionalOnly = true;
+    } else if (!arg.startsWith("-") || arg === "-") {
+      paths.push(arg);
+    } else if (UTILITY_FLAGS.has(arg)) {
+      hasUtilityFlag = true;
+      flags.push(arg);
+    } else if (VALUE_FLAGS.has(arg)) {
+      flags.push(arg);
+      if (idx + 1 < argv.length) {
+        flags.push(argv[idx + 1] ?? "");
+        idx += 1;
+      }
+    } else {
+      flags.push(arg);
+    }
+  }
+  return { flags, paths, hasUtilityFlag };
+}
+
+export function classifyLintCliArgs(argv: readonly string[]): LintCliPlan {
+  const parsed = parseCliTokens(argv);
+  if (parsed.paths.length > 0) {
+    const args = argv[0] === "--" ? argv.slice(1) : argv;
+    return { kind: "explicit-targets", args };
+  }
+  if (parsed.hasUtilityFlag) {
+    return { kind: "utility", args: parsed.flags };
+  }
+  return { kind: "batched", extraFlags: parsed.flags };
 }

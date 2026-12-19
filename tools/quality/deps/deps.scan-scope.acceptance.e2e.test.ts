@@ -18,7 +18,7 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const TARGETS = ["apps", "packages", "tools"] as const;
 const SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/u;
 

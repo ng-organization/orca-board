@@ -11,8 +11,8 @@ import {
   checkCssText,
   checkTailwindClassList,
   type StyleTokenViolation,
-} from "./style-tokens-css.ts";
-import { checkTsText } from "./style-tokens-ts.ts";
+} from "./style-tokens/style-tokens-css.ts";
+import { checkTsText } from "./style-tokens/style-tokens-ts.ts";
 
 export type { StyleTokenViolation };
 

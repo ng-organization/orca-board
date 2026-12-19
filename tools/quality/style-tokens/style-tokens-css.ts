@@ -1,6 +1,6 @@
 import postcss, { type AtRule, type Declaration } from "postcss";
 import valueParser, { type FunctionNode, type Node as ValueNode } from "postcss-value-parser";
-import { classifyTailwindClassToken, countNewlines } from "./check-shared.ts";
+import { classifyTailwindClassToken, countNewlines } from "../check-shared.ts";
 
 export interface StyleTokenViolation {
   readonly file: string;
