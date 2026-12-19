@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { assertNotOwnerCopyInIsolatedRun } from "@orca-board/host-runtime";
+import { assertNotOwnerCopyInIsolatedRun, replaceSymlinkAtomic } from "@orca-board/host-runtime";
 import { resolveManagedInstallPaths } from "../system-service/service-spec.ts";
 import type { ServicePlatformAdapter } from "../system-service/service-platform.ts";
 
@@ -73,19 +73,9 @@ export function restoreSqliteFromBackup(backupPath: string, dbFile: string): voi
   fsyncPath(dirname(dbFile), true);
 }
 
-function switchCurrentLinkAtomic(installRoot: string, versionId: string): void {
+async function switchCurrentLinkAtomic(installRoot: string, versionId: string): Promise<void> {
   assertNotOwnerCopyInIsolatedRun({ dirs: [installRoot], files: [join(installRoot, "current")] });
-  const currentLink = join(installRoot, "current");
-  const tmpLink = join(installRoot, `.current-${randomBytes(4).toString("hex")}.tmp`);
-  const relTarget = join("versions", versionId);
-  try {
-    symlinkSync(relTarget, tmpLink);
-    renameSync(tmpLink, currentLink);
-    fsyncPath(installRoot, true);
-  } catch (err: unknown) {
-    rmSync(tmpLink, { force: true });
-    throw err;
-  }
+  await replaceSymlinkAtomic(join(installRoot, "current"), join("versions", versionId));
 }
 
 function writeLauncherWrapperAtomic(installRoot: string, binDir: string): string {
@@ -170,7 +160,7 @@ export async function buildAndActivateFromCheckout(params: {
   if (missing.length > 0 && !existsSync(join(versionDir, "bin", "node"))) {
     return { ok: false, detail: `version directory missing bin/node: ${versionDir}` };
   }
-  switchCurrentLinkAtomic(params.installRoot, versionId);
+  await switchCurrentLinkAtomic(params.installRoot, versionId);
   const launcherPath = writeLauncherWrapperAtomic(params.installRoot, params.binDir);
   return { ok: true, versionId, ...(built.buildId !== undefined ? { buildId: built.buildId } : {}), launcherPath };
 }
