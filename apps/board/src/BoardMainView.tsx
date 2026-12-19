@@ -79,7 +79,7 @@ export interface BoardMainViewProps {
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
-interface BottomNavHandlers { readonly onOpenDevices: () => void; readonly onOpenIssues: () => void; readonly onOpenCi: () => void }
+interface BottomNavHandlers { readonly onOpenDevices: () => void; readonly onOpenIssues: () => void; readonly onOpenCi: () => void; readonly onOpenQuota: () => void }
 
 interface BoardProjectListProps extends BoardMainViewProps {
   readonly isSidebar: boolean; readonly sections: readonly ProjectTreeSection[];
@@ -154,7 +154,7 @@ function NarrowListChrome(props: {
       <div className="board-narrow-home-body">{props.children}</div>
       <SidebarBottomEntries
         locale={main.locale} activeEntry={main.activeMainPage}
-        onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi}
+        onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onOpenQuota={navHandlers.onOpenQuota}
         onToggleLocale={main.onToggleLocale}
       />
     </div>
@@ -218,7 +218,7 @@ function DesktopSidebar(props: {
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{renderListColumnBody(main, listProps, true)}</div>
       <SidebarBottomEntries
         locale={main.locale} activeEntry={main.activeMainPage}
-        onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi}
+        onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onOpenQuota={navHandlers.onOpenQuota}
         onToggleLocale={main.onToggleLocale}
       />
     </aside>
@@ -244,7 +244,7 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
   };
   const openPage = (page: BottomNavEntry): void => { closeDrawer(); subpages.setSelectedIssue(null); props.onOpenMainPage(page); };
   const navHandlers: BottomNavHandlers = {
-    onOpenDevices: () => { openPage("devices"); }, onOpenIssues: () => { openPage("issues"); }, onOpenCi: () => { openPage("ci"); },
+    onOpenDevices: () => { openPage("devices"); }, onOpenIssues: () => { openPage("issues"); }, onOpenCi: () => { openPage("ci"); }, onOpenQuota: () => { openPage("quota"); },
   };
   const listProps = {
     ...props, sections, expandedProjectIds, expandedToggleIds, onToggleProject: toggleProject,
@@ -256,7 +256,7 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
 function canOpenMobileDrawer(props: BoardMainViewProps, hasActiveIssue: boolean): boolean {
   if (props.isWideViewport || !props.isAuthenticated || hasActiveIssue) return false;
   if (props.activeMainPage === "devices" || (props.devicesView ?? null) !== null) return true;
-  const hasMainSubpage = props.activeMainPage === "issues" || props.activeMainPage === "ci";
+  const hasMainSubpage = props.activeMainPage === "issues" || props.activeMainPage === "ci" || props.activeMainPage === "quota";
   return isSnapshotLoading(props) ? hasMainSubpage : props.selection !== null || hasMainSubpage;
 }
 
@@ -304,7 +304,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
         <BoardListDrawer
           open={isDrawerOpen} onOpenChange={setIsDrawerOpen} locale={props.locale}
           waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected} activeEntry={props.activeMainPage}
-          onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onToggleLocale={props.onToggleLocale}
+          onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onOpenQuota={navHandlers.onOpenQuota} onToggleLocale={props.onToggleLocale}
         >
           {renderListColumnBody(props, listProps, false)}
         </BoardListDrawer>
