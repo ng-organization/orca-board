@@ -28,7 +28,7 @@ function isImmutableAssetUrl(url: string, origin: string): boolean {
 }
 
 async function fetchRequiredResponse(host: ServiceWorkerHost, url: string): Promise<Response> {
-  const res = await host.fetch(new Request(url, { cache: "no-cache" }));
+  const res = await host.fetch(new Request(url, { cache: "no-store" }));
   if (!res.ok) throw new Error(`Shell asset fetch failed (${String(res.status)}): ${url}`);
   return res;
 }
@@ -140,7 +140,7 @@ async function respondShellNavigation(
 ): Promise<Response> {
   const cache = await host.caches.open(cacheName);
   try {
-    const fresh = await host.fetch(new Request(rootUrl, { cache: "no-cache" }));
+    const fresh = await host.fetch(new Request(rootUrl, { cache: "no-store" }));
     if (!fresh.ok) return (await cache.match(rootUrl)) ?? fresh;
     const htmlForSync = fresh.clone();
     scheduleBackground(syncNavigationShellInBackground(host, cache, htmlForSync, rootUrl));

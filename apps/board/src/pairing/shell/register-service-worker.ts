@@ -1,3 +1,4 @@
+import { subscribeForegroundReturn } from "../../shared/api/foreground-wake.ts";
 import serviceWorkerScriptUrl from "./service-worker.ts?worker&url";
 
 interface ServiceWorkerStateTargetLike {
@@ -10,6 +11,7 @@ interface ServiceWorkerRegistrationLike {
   readonly installing?: ServiceWorkerStateTargetLike | null;
   readonly waiting?: ServiceWorkerStateTargetLike | null;
   readonly active?: ServiceWorkerStateTargetLike | null;
+  update?(): unknown;
 }
 
 export interface ServiceWorkerContainerLike {
@@ -36,11 +38,20 @@ const DEFAULT_TAKEOVER_TIMEOUT_MS = 15_000;
 let lastRegistrationOutcome: ServiceWorkerRegistrationOutcome | null = null;
 let defaultInFlightRegistration: Promise<InternalRegistrationResult> | null =
   null;
+let activeForegroundSubscribers = 0;
+let activeForegroundGeneration = 1;
+let pendingForegroundAttachGeneration: number | null = null;
+let activeForegroundRegistration: unknown = null;
+let detachForegroundUpdate: (() => void) | null = null;
+
+function failureReason(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 function recordFailureOutcome(err: unknown): ServiceWorkerRegistrationOutcome {
   const failed: ServiceWorkerRegistrationOutcome = {
     ok: false,
-    reason: err instanceof Error ? err.message : String(err),
+    reason: failureReason(err),
   };
   lastRegistrationOutcome = failed;
   return failed;
@@ -108,10 +119,71 @@ export async function registerBoardServiceWorker(options?: {
   return res.outcome;
 }
 
-export function startBoardServiceWorkerRegistration(): void {
-  trackDefaultRegistration().catch((err: unknown) => {
-    recordFailureOutcome(err);
+type UpdateCheckOutcome =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string };
+
+async function runRegistrationUpdateCheck(
+  registration: unknown,
+): Promise<UpdateCheckOutcome> {
+  if (!isRegistrationLike(registration) || typeof registration.update !== "function") {
+    return { ok: false, reason: "service_worker_update_unsupported" };
+  }
+  try {
+    await registration.update();
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, reason: failureReason(err) };
+  }
+}
+
+function detachForegroundListener(): void {
+  const detach = detachForegroundUpdate;
+  detachForegroundUpdate = null;
+  detach?.();
+}
+
+function teardownForegroundUpdate(): void {
+  activeForegroundGeneration += 1;
+  pendingForegroundAttachGeneration = null;
+  activeForegroundRegistration = null;
+  detachForegroundListener();
+}
+
+function attachForegroundUpdate(registration: unknown): void {
+  if (activeForegroundSubscribers === 0) return;
+  if (activeForegroundRegistration === registration && detachForegroundUpdate !== null) return;
+  detachForegroundListener();
+  activeForegroundRegistration = registration;
+  detachForegroundUpdate = subscribeForegroundReturn(() => {
+    runRegistrationUpdateCheck(registration).catch((err: unknown) => failureReason(err));
   });
+}
+
+function ensureForegroundUpdateSubscription(): void {
+  if (detachForegroundUpdate !== null || pendingForegroundAttachGeneration === activeForegroundGeneration) return;
+  const generation = activeForegroundGeneration;
+  pendingForegroundAttachGeneration = generation;
+  trackDefaultRegistration()
+    .then((res) => {
+      if (generation === activeForegroundGeneration && activeForegroundSubscribers > 0 && res.outcome.ok) {
+        attachForegroundUpdate(res.registration);
+      }
+    })
+    .catch((err: unknown) => { recordFailureOutcome(err); })
+    .finally(() => { if (pendingForegroundAttachGeneration === generation) pendingForegroundAttachGeneration = null; });
+}
+
+export function startBoardServiceWorkerRegistration(): () => void {
+  activeForegroundSubscribers += 1;
+  ensureForegroundUpdateSubscription();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeForegroundSubscribers = Math.max(0, activeForegroundSubscribers - 1);
+    if (activeForegroundSubscribers === 0) teardownForegroundUpdate();
+  };
 }
 
 export function getLastServiceWorkerRegistrationOutcome(): ServiceWorkerRegistrationOutcome | null {
