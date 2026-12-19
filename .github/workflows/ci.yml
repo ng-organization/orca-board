@@ -1,4 +1,6 @@
-# 每次 main 推送、PR 和合并队列（merge_group）在 GitHub 自带测试机上跑类型检查、代码检查、测试、目录骨架与边界检查、过渡做法记号检查、ADR 格式检查与词汇表禁用词检查，并核对装依赖后钩子已自动启用。
+# 每次 main 推送、PR 和合并队列（merge_group）在 GitHub 自带测试机上并行跑静态检查、单元测试、集成测试与 6 分片 e2e 测试，并核对装依赖后钩子已自动启用。
+# 汇总 job `check` 不跑检查和测试，只以 if: always() 严格核对全部上游 job 结果均为 success（任一 failure / cancelled / skipped 即判红），保持主干必过检查名仍为 check。
+# 提速依据（#617）：单 job 实测约 20–24 分钟，其中 Test 单项占约 89%（e2e 累计耗时占测试文件总耗时的 94.7%）。拆分并行与 6 分片后预期整轮压到约 4–5 分钟；各 job 显式设 timeout-minutes（pr-guard/check 5 分钟，static/unit/integration 10 分钟，e2e/bug-regression 12 分钟）。
 # PR 额外按 ADR 0012 执行：防改松守卫（普通 PR 禁碰受保护文件与 package.json scripts，并用主干检查配置和 tools/ 审；check-adjustment 单用 PR 新配置审全仓）及 bug 单旧代码失败回归测试验证。
 # push 仅限 main 分支，避免每个 PR 分支推送重复跑两遍全仓检查；merge_group 使用 github.event.merge_group.base_sha 作为 check:decisions / check:glossary 比较基准。
 # 本地 pnpm run check 与本工作流调用同一批经 tools/run-with-ci-env.ts 注入 CI=true GITHUB_ACTIONS=true 的脚本，请勿为了本地方便去掉环境变量包装（见 Issue #60）。
@@ -17,10 +19,43 @@ permissions:
   pull-requests: read
 
 jobs:
-  check:
+  pr-guard:
     runs-on: ubuntu-24.04
-    # 快机整段约 14.5 分钟、慢机超过 20 分钟（#614 实测），先设 30 分钟防卡死；提速并把上限调回去见 #617
-    timeout-minutes: 30
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.pr_guard.outputs.mode }}
+      is_bug: ${{ steps.pr_guard.outputs.is_bug }}
+      base_sha: ${{ steps.pr_guard.outputs.base_sha }}
+      merge_base_sha: ${{ steps.pr_guard.outputs.merge_base_sha }}
+      head_sha: ${{ steps.pr_guard.outputs.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: github.event_name == 'pull_request'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: github.event_name == 'pull_request'
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies without lifecycle scripts for PR guard
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Evaluate PR linked issues and protected files
+        id: pr_guard
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-pr-guard.ts evaluate-local \
+            --pr-number "$PR_NUMBER"
+
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,6 +65,7 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      # 兼容 #218 预写验收测试（读取本 job 内 steps.pr_guard.outputs.merge_base_sha），同时让 static 无需等待 pr-guard 即可启动。
       - name: Install dependencies without lifecycle scripts for PR guard
         if: github.event_name == 'pull_request'
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -86,18 +122,6 @@ jobs:
           else
             pnpm run check:decisions
           fi
-      - name: Cache Playwright chromium-headless-shell
-        id: playwright_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/testing/headless-browser/install-chromium-headless-shell.sh') }}
-      - name: Install and verify pinned Playwright chromium-headless-shell
-        run: bash tools/testing/headless-browser/install-chromium-headless-shell.sh
-      - name: Test
-        env:
-          ORCA_REQUIRE_PINNED_HEADLESS_SHELL: "1"
-        run: pnpm run test
       - name: Check OpenAPI matches contract
         run: pnpm run check:openapi
       - name: Check directory layout
@@ -136,12 +160,232 @@ jobs:
         run: pnpm run check:workflows
       - name: Check board style tokens
         run: pnpm run check:style-tokens
-      - name: Verify bug regression tests fail on merge-base old code
-        if: github.event_name == 'pull_request' && steps.pr_guard.outputs.is_bug == 'true'
+
+  test-unit:
+    needs: [pr-guard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies without lifecycle scripts for PR base sync
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Apply base branch check configs and tools for normal PR
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.mode == 'normal'
         env:
-          PR_MERGE_BASE_SHA: ${{ steps.pr_guard.outputs.merge_base_sha }}
-          PR_HEAD_SHA: ${{ steps.pr_guard.outputs.head_sha }}
+          PR_BASE_SHA: ${{ needs.pr-guard.outputs.base_sha }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
+            --base "$PR_BASE_SHA"
+      - name: Install dependencies (PR reinstall with lifecycle scripts)
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile --force
+      - name: Install dependencies
+        if: github.event_name != 'pull_request'
+        run: pnpm install --frozen-lockfile
+      - name: Verify git hooks path enabled by install
+        run: test "$(git config --get core.hooksPath)" = ".githooks"
+      - name: Install the pinned gitleaks
+        run: |
+          tools/install-gitleaks.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install the pinned actionlint
+        run: |
+          tools/install-actionlint.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Test (unit)
+        run: pnpm run test --project unit
+
+  test-integration:
+    needs: [pr-guard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies without lifecycle scripts for PR base sync
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Apply base branch check configs and tools for normal PR
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.mode == 'normal'
+        env:
+          PR_BASE_SHA: ${{ needs.pr-guard.outputs.base_sha }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
+            --base "$PR_BASE_SHA"
+      - name: Install dependencies (PR reinstall with lifecycle scripts)
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile --force
+      - name: Install dependencies
+        if: github.event_name != 'pull_request'
+        run: pnpm install --frozen-lockfile
+      - name: Verify git hooks path enabled by install
+        run: test "$(git config --get core.hooksPath)" = ".githooks"
+      - name: Install the pinned gitleaks
+        run: |
+          tools/install-gitleaks.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install the pinned actionlint
+        run: |
+          tools/install-actionlint.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Test (integration)
+        run: pnpm run test --project integration
+
+  test-e2e:
+    needs: [pr-guard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies without lifecycle scripts for PR base sync
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Apply base branch check configs and tools for normal PR
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.mode == 'normal'
+        env:
+          PR_BASE_SHA: ${{ needs.pr-guard.outputs.base_sha }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
+            --base "$PR_BASE_SHA"
+      - name: Install dependencies (PR reinstall with lifecycle scripts)
+        if: github.event_name == 'pull_request'
+        run: pnpm install --frozen-lockfile --force
+      - name: Install dependencies
+        if: github.event_name != 'pull_request'
+        run: pnpm install --frozen-lockfile
+      - name: Verify git hooks path enabled by install
+        run: test "$(git config --get core.hooksPath)" = ".githooks"
+      - name: Install the pinned gitleaks
+        run: |
+          tools/install-gitleaks.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install the pinned actionlint
+        run: |
+          tools/install-actionlint.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Cache Playwright chromium-headless-shell
+        id: playwright_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/testing/headless-browser/install-chromium-headless-shell.sh') }}
+      - name: Install and verify pinned Playwright chromium-headless-shell
+        run: bash tools/testing/headless-browser/install-chromium-headless-shell.sh
+      - name: Test (e2e shard ${{ matrix.shard }}/6)
+        env:
+          ORCA_REQUIRE_PINNED_HEADLESS_SHELL: "1"
+        run: pnpm run test --project e2e --shard=${{ matrix.shard }}/6
+
+  bug-regression:
+    needs: [pr-guard]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies without lifecycle scripts for PR base sync
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Apply base branch check configs and tools for normal PR
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true' && needs.pr-guard.outputs.mode == 'normal'
+        env:
+          PR_BASE_SHA: ${{ needs.pr-guard.outputs.base_sha }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
+            --base "$PR_BASE_SHA"
+      - name: Install dependencies (PR reinstall with lifecycle scripts)
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        run: pnpm install --frozen-lockfile --force
+      - name: Verify git hooks path enabled by install
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        run: test "$(git config --get core.hooksPath)" = ".githooks"
+      - name: Install the pinned gitleaks
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        run: |
+          tools/install-gitleaks.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install the pinned actionlint
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        run: |
+          tools/install-actionlint.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Cache Playwright chromium-headless-shell
+        id: playwright_cache
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/testing/headless-browser/install-chromium-headless-shell.sh') }}
+      - name: Install and verify pinned Playwright chromium-headless-shell
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        run: bash tools/testing/headless-browser/install-chromium-headless-shell.sh
+      - name: Verify bug regression tests fail on merge-base old code
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+        env:
+          PR_MERGE_BASE_SHA: ${{ needs.pr-guard.outputs.merge_base_sha }}
+          PR_HEAD_SHA: ${{ needs.pr-guard.outputs.head_sha }}
         run: |
           node tools/run-with-ci-env.ts node tools/ci-guards/bug-regression/check-bug-regression.ts \
             --merge-base "$PR_MERGE_BASE_SHA" \
             --head "$PR_HEAD_SHA"
+
+  check:
+    needs: [pr-guard, static, test-unit, test-integration, test-e2e, bug-regression]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify all CI jobs succeeded
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+          const needs = JSON.parse(process.env.NEEDS_JSON || "{}");
+          const entries = Object.entries(needs);
+          if (entries.length === 0) {
+            console.error("No upstream jobs found in NEEDS_JSON");
+            process.exit(1);
+          }
+          const failed = entries.filter(([, info]) => info?.result !== "success");
+          if (failed.length > 0) {
+            for (const [job, info] of failed) {
+              console.error(`Upstream job "${job}" finished with result "${String(info?.result)}"`);
+            }
+            process.exit(1);
+          }
+          console.log(`All ${entries.length} upstream jobs succeeded: ${entries.map(([job]) => job).join(", ")}`);
+          '
