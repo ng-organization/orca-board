@@ -1,7 +1,9 @@
-import { chmodSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import {
+  rotateMigrationBackups,
+  writeAtomicMigrationBackup,
+} from "./sqlite/sqlite-migration-backup.ts";
 import {
   MIGRATION_V5_FRONT_GATE_SQL,
   MIGRATION_V8_ISOLATION_STATUS_SQL,
@@ -224,27 +226,6 @@ function readUserVersion(db: DatabaseSync): number {
   return UserVersionRowSchema.parse(row).user_version;
 }
 
-function escapeSqlLiteral(value: string): string {
-  return value.replaceAll("'", "''");
-}
-
-function backupBeforeMigration(
-  db: DatabaseSync,
-  backupsDir: string,
-  fromVersion: number,
-  now: Date,
-): string {
-  mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
-  const stamp = now.toISOString().replaceAll(":", "-").replaceAll(".", "-");
-  const backupPath = join(
-    backupsDir,
-    `backup-v${String(fromVersion)}-${stamp}.sqlite`,
-  );
-  db.exec(`VACUUM INTO '${escapeSqlLiteral(backupPath)}'`);
-  chmodSync(backupPath, 0o600);
-  return backupPath;
-}
-
 export interface MigrationRunResult {
   readonly fromVersion: number;
   readonly toVersion: number;
@@ -252,22 +233,34 @@ export interface MigrationRunResult {
   readonly backupPath: string | null;
 }
 
-export function runSqliteMigrations(options: {
-  readonly db: DatabaseSync;
-  readonly dbFile: string;
-  readonly backupsDir: string;
-  readonly migrations?: readonly SqliteMigration[];
-  readonly now?: () => Date;
-}): MigrationRunResult {
-  const migrations = options.migrations ?? SQLITE_MIGRATIONS;
-  const targetVersion = migrations[migrations.length - 1]?.version ?? 0;
-  const fromVersion = readUserVersion(options.db);
-
+export function assertSqliteSchemaVersionSupported(
+  db: DatabaseSync,
+  migrations?: readonly SqliteMigration[],
+): { readonly fromVersion: number; readonly targetVersion: number } {
+  const resolved = migrations ?? SQLITE_MIGRATIONS;
+  const targetVersion = resolved[resolved.length - 1]?.version ?? 0;
+  const fromVersion = readUserVersion(db);
   if (fromVersion > targetVersion) {
     throw new Error(
       `Database user_version ${String(fromVersion)} is newer than supported schema version ${String(targetVersion)}`,
     );
   }
+  return { fromVersion, targetVersion };
+}
+
+export function runSqliteMigrations(options: {
+  readonly db: DatabaseSync;
+  readonly dbFile: string;
+  readonly backupsDir: string;
+  readonly stateDir?: string;
+  readonly migrations?: readonly SqliteMigration[];
+  readonly now?: () => Date;
+}): MigrationRunResult {
+  const migrations = options.migrations ?? SQLITE_MIGRATIONS;
+  const { fromVersion, targetVersion } = assertSqliteSchemaVersionSupported(
+    options.db,
+    migrations,
+  );
   if (fromVersion === targetVersion) {
     return {
       fromVersion,
@@ -281,23 +274,26 @@ export function runSqliteMigrations(options: {
   const isFileBacked = options.dbFile !== ":memory:";
   const backupPath =
     fromVersion > 0 && isFileBacked
-      ? backupBeforeMigration(options.db, options.backupsDir, fromVersion, now())
+      ? writeAtomicMigrationBackup(options.db, options.backupsDir, fromVersion, now())
       : null;
+  if (backupPath !== null) {
+    rotateMigrationBackups(options.backupsDir, options.stateDir);
+  }
 
   const appliedVersions: number[] = [];
   const pending = migrations.filter((m) => m.version > fromVersion);
 
-  for (const migration of pending) {
-    options.db.exec("BEGIN IMMEDIATE");
-    try {
+  options.db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const migration of pending) {
       migration.up(options.db);
       options.db.exec(`PRAGMA user_version = ${String(migration.version)}`);
-      options.db.exec("COMMIT");
       appliedVersions.push(migration.version);
-    } catch (err: unknown) {
-      options.db.exec("ROLLBACK");
-      throw err;
     }
+    options.db.exec("COMMIT");
+  } catch (err: unknown) {
+    options.db.exec("ROLLBACK");
+    throw err;
   }
 
   return {

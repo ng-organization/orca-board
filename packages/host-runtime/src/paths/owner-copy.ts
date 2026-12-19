@@ -3,9 +3,15 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import {
   CONFIG_FILE_NAME,
   DEFAULT_SERVER_PORT,
+  GH_SHIM_BIN_NAME,
+  GIT_SHIM_BIN_NAME,
+  LAUNCHER_BIN_NAME,
   ORCA_HOME_ENV,
   ORCA_PORT_ENV,
   OWNER_CREDENTIAL_FILE_NAME,
+  OWNER_QUOTE_EXCLUDE_FILE_NAME,
+  PRIVATE_GITLEAKS_CONFIG_FILE_NAME,
+  SHIMS_APP_DIR_NAME,
   resolveSystemHomeDir,
 } from "./data-locations.ts";
 
@@ -39,11 +45,11 @@ export interface OwnerCopyCheckInput {
 }
 
 interface OwnerCopyLocations {
-  readonly configDir: string;
-  readonly configFile: string;
-  readonly credentialFile: string;
+  readonly protectedDirs: readonly string[];
+  readonly exactFiles: ReadonlySet<string>;
   readonly dataDir: string;
   readonly stateDir: string;
+  readonly shimsDir: string;
   readonly systemdUnitFile: string;
   readonly darwinPlistFile: string;
 }
@@ -106,12 +112,23 @@ function resolveOwnerCopyLocations(): OwnerCopyLocations {
   const configDir = canonicalizePath(join(sysHome, ".config", APP_DIR_NAME));
   const dataDir = canonicalizePath(join(sysHome, ".local", "share", APP_DIR_NAME));
   const stateDir = canonicalizePath(join(sysHome, ".local", "state", APP_DIR_NAME));
+  const binDir = canonicalizePath(join(sysHome, ".local", "bin"));
+  const shimsDir = canonicalizePath(join(sysHome, ".local", "share", SHIMS_APP_DIR_NAME));
+  const exactFiles = new Set([
+    canonicalizePath(join(configDir, CONFIG_FILE_NAME)),
+    canonicalizePath(join(configDir, OWNER_CREDENTIAL_FILE_NAME)),
+    canonicalizePath(join(configDir, PRIVATE_GITLEAKS_CONFIG_FILE_NAME)),
+    canonicalizePath(join(configDir, OWNER_QUOTE_EXCLUDE_FILE_NAME)),
+    canonicalizePath(join(binDir, LAUNCHER_BIN_NAME)),
+    canonicalizePath(join(binDir, GIT_SHIM_BIN_NAME)),
+    canonicalizePath(join(binDir, GH_SHIM_BIN_NAME)),
+  ]);
   return {
-    configDir,
-    configFile: canonicalizePath(join(configDir, CONFIG_FILE_NAME)),
-    credentialFile: canonicalizePath(join(configDir, OWNER_CREDENTIAL_FILE_NAME)),
+    protectedDirs: [configDir, dataDir, stateDir, shimsDir],
+    exactFiles,
     dataDir,
     stateDir,
+    shimsDir,
     systemdUnitFile: canonicalizePath(
       join(sysHome, ".config", "systemd", "user", SYSTEMD_UNIT_FILE_NAME),
     ),
@@ -139,11 +156,10 @@ function checkDirs(
   dirs: readonly string[],
   owner: OwnerCopyLocations,
 ): OwnerCopyCollision[] {
-  const ownerDirs = [owner.configDir, owner.dataDir, owner.stateDir];
   const collisions: OwnerCopyCollision[] = [];
   for (const rawDir of dirs) {
     const canonical = canonicalizePath(rawDir);
-    const matched = ownerDirs.find((ownerDir) => pathsOverlap(canonical, ownerDir));
+    const matched = owner.protectedDirs.find((ownerDir) => pathsOverlap(canonical, ownerDir));
     if (matched !== undefined) {
       const detail =
         canonical === matched
@@ -167,10 +183,10 @@ function checkFiles(
   for (const rawFile of files) {
     const canonical = canonicalizePath(rawFile);
     const hitsFile =
-      canonical === owner.configFile ||
-      canonical === owner.credentialFile ||
+      owner.exactFiles.has(canonical) ||
       isSameOrInside(canonical, owner.dataDir) ||
-      isSameOrInside(canonical, owner.stateDir);
+      isSameOrInside(canonical, owner.stateDir) ||
+      isSameOrInside(canonical, owner.shimsDir);
     if (hitsFile) {
       collisions.push({
         code: "OWNER_COPY_FILE_COLLISION",

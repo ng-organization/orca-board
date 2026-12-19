@@ -14,7 +14,12 @@ import { z } from "zod";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
 import { SqliteDeviceRepo } from "./sqlite-devices.ts";
-import { runSqliteMigrations, type MigrationRunResult, type SqliteMigration } from "./sqlite-migrations.ts";
+import {
+  assertSqliteSchemaVersionSupported,
+  runSqliteMigrations,
+  type MigrationRunResult,
+  type SqliteMigration,
+} from "./sqlite-migrations.ts";
 import {
   AgentRecordRowSchema,
   MachineRowSchema,
@@ -39,6 +44,7 @@ import {
 export interface CreateSqliteStoreOptions {
   readonly dbFile: string;
   readonly backupsDir: string;
+  readonly stateDir?: string;
   readonly migrations?: readonly SqliteMigration[];
   readonly now?: () => Date;
 }
@@ -86,18 +92,26 @@ export function openMigratedSqliteDb(options: CreateSqliteStoreOptions): OpenedS
     mkdirSync(dirname(options.dbFile), { recursive: true, mode: 0o700 });
   }
   const db = new DatabaseSync(options.dbFile);
-  configurePragmas(db, isMemory);
-  const migrationResult = runSqliteMigrations({
-    db,
-    dbFile: options.dbFile,
-    backupsDir: options.backupsDir,
-    ...(options.migrations !== undefined ? { migrations: options.migrations } : {}),
-    ...(options.now !== undefined ? { now: options.now } : {}),
-  });
-  if (!isMemory && existsSync(options.dbFile)) {
-    chmodSync(options.dbFile, 0o600);
+  try {
+    // Reject newer schema versions before configurePragmas() can switch journal_mode and modify file bytes.
+    assertSqliteSchemaVersionSupported(db, options.migrations);
+    configurePragmas(db, isMemory);
+    const migrationResult = runSqliteMigrations({
+      db,
+      dbFile: options.dbFile,
+      backupsDir: options.backupsDir,
+      ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+      ...(options.migrations !== undefined ? { migrations: options.migrations } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
+    });
+    if (!isMemory && existsSync(options.dbFile)) {
+      chmodSync(options.dbFile, 0o600);
+    }
+    return { db, isMemory, migrationResult };
+  } catch (err: unknown) {
+    db.close();
+    throw err;
   }
-  return { db, isMemory, migrationResult };
 }
 
 export class SqliteStorage implements StoragePort {

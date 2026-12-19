@@ -151,9 +151,11 @@ describe("#205 1d 判断函数：本套配置文件和凭证、数据和状态�
     },
   );
 
-  it("#205 1d 私人词 gitleaks-private.toml、发版私钥 release-keys/ 不算撞上", () => {
-    const files = [join(OWNER.configDir, "gitleaks-private.toml"), join(OWNER.configDir, "release-keys", "release-signing.key.pem")];
-    expect(findOwnerCopyCollisions({ files })).toEqual([]);
+  it("#205 1d 发版私钥 release-keys/ 不算撞上；私人词 gitleaks-private.toml 按 #825 / ADR 0028 拦截", () => {
+    const releaseKey = join(OWNER.configDir, "release-keys", "release-signing.key.pem");
+    expect(findOwnerCopyCollisions({ files: [releaseKey] })).toEqual([]);
+    const privateGitleaks = join(OWNER.configDir, "gitleaks-private.toml");
+    expect(summarize({ files: [privateGitleaks] }, [privateGitleaks])).toEqual(ONE_NAMED_COLLISION);
   });
 });
 
