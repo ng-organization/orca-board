@@ -1,6 +1,6 @@
 # 每次 main 推送、PR 和合并队列（merge_group）在 GitHub 自带测试机上并行跑静态检查、单元测试、集成测试与 6 分片 e2e 测试，并核对装依赖后钩子已自动启用。
 # 汇总 job `check` 不跑检查和测试，只以 if: always() 严格核对全部上游 job 结果均为 success（任一 failure / cancelled / skipped 即判红），保持主干必过检查名仍为 check。
-# 提速依据（#617）：单 job 实测约 20–24 分钟，其中 Test 单项占约 89%（e2e 累计耗时占测试文件总耗时的 94.7%）。拆分并行与 6 分片后预期整轮压到约 4–5 分钟；各 job 显式设 timeout-minutes（pr-guard/check 5 分钟，static/unit/integration 10 分钟，e2e/bug-regression 12 分钟）。
+# 提速依据（#617）：单 job 实测约 20–24 分钟，其中 Test 单项占约 89%（e2e 累计耗时占测试文件总耗时的 94.7%）。拆分并行与 6 分片后，远端 run 50436207458 实测执行时间：pr-guard 26s、static 2m33s、test-unit 2m09s、test-integration 1m31s、test-e2e（6 分片）3m21s–5m34s、check 4s，关键路径约 6 分钟（排队另计；该次运行含约 5 分钟排队总墙钟 10m57s）。各 job 的 timeout-minutes（pr-guard/check 5 分钟，static/unit/integration 10 分钟，e2e/bug-regression 12 分钟）仅计执行时间、不含排队等待；其中 bug-regression 的 timeout-minutes: 12 为估计值（近期运行暂无 bug 回归触发实测）。
 # PR 额外按 ADR 0012 执行：防改松守卫（普通 PR 禁碰受保护文件与 package.json scripts，并用主干检查配置和 tools/ 审；check-adjustment 单用 PR 新配置审全仓）及 bug 单旧代码失败回归测试验证。
 # push 仅限 main 分支，避免每个 PR 分支推送重复跑两遍全仓检查；merge_group 使用 github.event.merge_group.base_sha 作为 check:decisions / check:glossary 比较基准。
 # 本地 pnpm run check 与本工作流调用同一批经 tools/run-with-ci-env.ts 注入 CI=true GITHUB_ACTIONS=true 的脚本，请勿为了本地方便去掉环境变量包装（见 Issue #60）。
