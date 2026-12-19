@@ -9,6 +9,10 @@ import {
   type WorkGroupQuoteSyncDeps,
 } from "./work-group-quote-sync.ts";
 
+async function flushMicrotasks(rounds = 64): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) await Promise.resolve();
+}
+
 function deferred<T>(): {
   readonly promise: Promise<T>;
   resolve(value: T): void;
@@ -33,11 +37,7 @@ function makeHarness(options: {
   readonly svc: WorkGroupQuoteSync;
   readonly state: { snap: ReturnType<typeof makeSnap>; now: number; exports: number };
 } {
-  const state = {
-    snap: options.snap ?? makeSnap(100),
-    now: 1_766_500_000_000,
-    exports: 0,
-  };
+  const state = { snap: options.snap ?? makeSnap(100), now: 1_766_500_000_000, exports: 0 };
   const deps: WorkGroupQuoteSyncDeps = {
     client: options.fleet.client,
     dispatch: options.fleet.dispatch,
@@ -53,13 +53,8 @@ function makeHarness(options: {
   return { svc: createWorkGroupQuoteSync(deps), state };
 }
 
-beforeEach(() => {
-  vi.useFakeTimers();
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-});
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
 
 describe("R2 fix 1: sendHubHeartbeat never keeps a stale snapshot alive", () => {
   it("syncs the latest snapshot before updating heartbeat after a device missed a debounced push while offline", async () => {
@@ -134,47 +129,35 @@ describe("R2 fix 1: sendHubHeartbeat never keeps a stale snapshot alive", () => 
 describe("R2 fix 2: debounce maxWaitMs prevents starvation", () => {
   it("forces an export and push at maxWaitMs during 20 rapid continuous notifications", async () => {
     const fleet = new FakeFleet({ "dev-a": { os: "Linux" } });
-    const { svc, state } = makeHarness({
-      fleet,
-      snap: makeSnap(20),
-      active: ["dev-a"],
-      debounceMs: 500,
-      maxWaitMs: 1_000,
-    });
-
-    for (let i = 0; i < 20; i += 1) {
-      svc.notifyOwnerConversationUpdated();
-      await vi.advanceTimersByTimeAsync(100);
-    }
-
-    await vi.waitFor(() => {
-      expect(state.exports).toBeGreaterThanOrEqual(1);
+    const { svc, state } = makeHarness({ fleet, snap: makeSnap(20), active: ["dev-a"], debounceMs: 500, maxWaitMs: 1_000 });
+    for (let round = 1; round <= 2; round += 1) {
+      for (let i = 0; i < 10; i += 1) {
+        svc.notifyOwnerConversationUpdated();
+        await vi.advanceTimersByTimeAsync(i === 9 ? 99 : 100);
+      }
+      await flushMicrotasks();
+      expect(state.exports).toBe(round - 1);
+      await vi.advanceTimersByTimeAsync(1);
+      await flushMicrotasks();
+      expect(state.exports).toBe(round);
       expectSynced(fleet.device("dev-a"), state.snap, state.now);
-    });
-    expect(state.exports).toBeLessThanOrEqual(2);
+    }
     svc.dispose();
   });
 
   it("still coalesces a short burst of 3 notifications into one export before maxWaitMs", async () => {
     const fleet = new FakeFleet({ "dev-a": { os: "Linux" } });
-    const { svc, state } = makeHarness({
-      fleet,
-      snap: makeSnap(21),
-      active: ["dev-a"],
-      debounceMs: 500,
-      maxWaitMs: 1_500,
-    });
-    svc.notifyOwnerConversationUpdated();
-    await vi.advanceTimersByTimeAsync(100);
-    svc.notifyOwnerConversationUpdated();
-    await vi.advanceTimersByTimeAsync(100);
-    svc.notifyOwnerConversationUpdated();
-    await vi.advanceTimersByTimeAsync(200);
+    const { svc, state } = makeHarness({ fleet, snap: makeSnap(21), active: ["dev-a"], debounceMs: 500, maxWaitMs: 1_500 });
+    for (let i = 0; i < 3; i += 1) {
+      svc.notifyOwnerConversationUpdated();
+      await vi.advanceTimersByTimeAsync(i < 2 ? 100 : 499);
+    }
+    await flushMicrotasks();
     expect(state.exports).toBe(0);
-
-    await vi.advanceTimersByTimeAsync(400);
-    await vi.waitFor(() => expectSynced(fleet.device("dev-a"), state.snap, state.now));
+    await vi.advanceTimersByTimeAsync(1);
+    await flushMicrotasks();
     expect(state.exports).toBe(1);
+    expectSynced(fleet.device("dev-a"), state.snap, state.now);
     svc.dispose();
   });
 });
