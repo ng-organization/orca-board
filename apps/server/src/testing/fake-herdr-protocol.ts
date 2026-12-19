@@ -6,7 +6,9 @@ import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import {
   HERDR_FRAME_DATA,
+  HERDR_FRAME_RESIZE,
   encodeHerdrFrame,
+  encodeHerdrResizePayload,
   type HerdrFramedParser,
 } from "../adapters/herdr-framed-protocol.ts";
 import type { HerdrMachineState } from "../adapters/herdr-types.ts";
@@ -65,6 +67,7 @@ export interface RpcErrorBody {
 interface FakeAttachBinding {
   readonly terminalId: string;
   readonly resizeNotifications: boolean;
+  readonly observe: boolean;
 }
 
 export type RpcOutcome =
@@ -190,6 +193,20 @@ export function writeRpcMessage(
     return;
   }
   client.socket.write(`${body}\n`);
+}
+
+export function assertValidDimension(value: number | undefined, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (!Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new RangeError(`invalid terminal ${name}: ${String(value)}`);
+  }
+  return value;
+}
+
+export function sendResizeFrame(client: FakeClientState, channel: number, cols: number, rows: number): void {
+  if (!client.socket.destroyed) {
+    client.socket.write(encodeHerdrFrame(channel, HERDR_FRAME_RESIZE, encodeHerdrResizePayload(cols, rows)));
+  }
 }
 
 export function writeFakeHcRelay(port: number): { readonly dir: string; readonly bin: string } {

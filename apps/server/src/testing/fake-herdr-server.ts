@@ -78,6 +78,7 @@ function handleAttachFrame(
     return;
   }
   if (frame.kind === HERDR_FRAME_RESIZE) {
+    if (binding.observe) return;
     const dims = decodeHerdrResizePayload(frame.payload);
     if (dims !== null) {
       state.updateTerminalSize(terminalId, dims.cols, dims.rows);
