@@ -158,9 +158,13 @@ export async function readScrollBox(page: Page): Promise<z.infer<typeof ScrollBo
 
 export async function readSendVisual(page: Page): Promise<z.infer<typeof SendVisualSchema>> {
   await settleFrames(page);
-  return SendVisualSchema.parse(await page.evaluate(`(() => {
-    const btn = document.querySelector('[data-testid="composer-send-button"]');
-    if (!btn) throw new Error("missing composer-send-button");
+  return SendVisualSchema.parse(await page.evaluate(`(async () => {
+    const active = (el) => el.getAnimations().filter((a) => a instanceof CSSTransition && a.playState !== "finished" && a.playState !== "idle");
+    const flush = (el) => { const st = getComputedStyle(el); void st.backgroundColor; void st.color; };
+    const getBtn = () => { const el = document.querySelector('[data-testid="composer-send-button"]'); if (!el) throw new Error("missing composer-send-button"); return el; };
+    let btn = getBtn();
+    flush(btn);
+    for (let ts = active(btn); ts.length > 0; ts = active(btn)) { await Promise.allSettled(ts.map((a) => a.finished)); btn = getBtn(); flush(btn); }
     const s = getComputedStyle(btn);
     return { backgroundColor: s.backgroundColor, color: s.color, cursor: s.cursor, svgHtml: btn.querySelector("svg")?.innerHTML ?? "" };
   })()`));
