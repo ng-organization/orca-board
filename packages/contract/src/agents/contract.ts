@@ -42,6 +42,10 @@ import {
   ProjectSummarySchema,
 } from "./schemas.ts";
 import { BoardLocaleSchema } from "./shared-config-schema.ts";
+import {
+  WORK_GROUPS_COMMON_SCHEMAS,
+  workGroupsContract,
+} from "../work-groups/work-groups-contract.ts";
 
 export const BoardSettingsOutputSchema = z.strictObject({
   defaultLocale: BoardLocaleSchema.nullable(),
@@ -205,6 +209,8 @@ export const contract = {
     list: listDevicesProcedure,
     revoke: revokeDeviceProcedure,
   },
+  workGroups: workGroupsContract.workGroups,
+  slots: workGroupsContract.slots,
 } as const;
 
 export type Contract = typeof contract;
@@ -237,4 +243,5 @@ export const CONTRACT_COMMON_SCHEMAS = {
   ListDevicesOutput: { schema: ListDevicesOutputSchema },
   RevokeDeviceInput: { schema: RevokeDeviceInputSchema },
   RevokeDeviceOutput: { schema: RevokeDeviceOutputSchema },
+  ...WORK_GROUPS_COMMON_SCHEMAS,
 } as const;

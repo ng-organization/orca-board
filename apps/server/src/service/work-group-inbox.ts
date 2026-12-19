@@ -1,0 +1,229 @@
+import {
+  RoleIdSchema,
+  WORK_GROUP_INBOX_READ_RETENTION,
+  WorkGroupInboxDocSchema,
+  WorkGroupRosterDocSchema,
+  workGroupInboxDocName,
+  workGroupRosterDocName,
+  type ReportKind,
+  type ReportPayload,
+  type WorkGroupDocGroupId,
+  type WorkGroupInboxDoc,
+  type WorkGroupInboxEntry,
+  type WorkGroupMemberRecord,
+  type WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
+import {
+  resolveTerminalRef,
+  sameTerminalRef,
+  type MachineLookupContext,
+  type ResolvedTerminalRef,
+} from "./work-group-terminal-address.ts";
+
+const DEFAULT_MEMBER_ROLE = "worker";
+
+export function parseRoleLabelOrDefault(rawRole: string | undefined): string {
+  if (rawRole !== undefined) {
+    const parsed = RoleIdSchema.safeParse(rawRole);
+    if (parsed.success) return parsed.data;
+  }
+  return DEFAULT_MEMBER_ROLE;
+}
+
+export function summarizeReportPayload(payload: ReportPayload): {
+  readonly kind: ReportKind;
+  readonly summary: string;
+  readonly links: readonly string[];
+} {
+  switch (payload.kind) {
+    case "done":
+      return { kind: "done", summary: payload.summary.slice(0, 2000), links: payload.links };
+    case "decide":
+      return {
+        kind: "decide",
+        summary: `${payload.question} -> ${payload.recommendation} (${payload.reason})`.slice(0, 2000),
+        links: [],
+      };
+    case "stuck":
+      return {
+        kind: "stuck",
+        summary: `${payload.where}: ${payload.needs} (${payload.tried})`.slice(0, 2000),
+        links: [],
+      };
+  }
+}
+
+function pruneInboxEntries(
+  entries: readonly WorkGroupInboxEntry[],
+  maxReadEntries = WORK_GROUP_INBOX_READ_RETENTION,
+): WorkGroupInboxEntry[] {
+  const totalRead = entries.reduce((count, entry) => (entry.read ? count + 1 : count), 0);
+  let dropRemainingRead = Math.max(0, totalRead - maxReadEntries);
+  const retained: WorkGroupInboxEntry[] = [];
+  for (const entry of entries) {
+    if (entry.read && dropRemainingRead > 0) {
+      dropRemainingRead -= 1;
+      continue;
+    }
+    retained.push(entry);
+  }
+  return retained;
+}
+
+export interface DeliverReportParams {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly groupId: WorkGroupDocGroupId;
+  readonly fromRef: string;
+  readonly resolvedMember: ResolvedTerminalRef;
+  readonly role: string;
+  readonly seq: number;
+  readonly kind: ReportKind;
+  readonly summary: string;
+  readonly links: readonly string[];
+  readonly recoveredFromLabel: boolean;
+  readonly nowIso: string;
+  readonly machineCtx: MachineLookupContext;
+  readonly onReportAdvanced?: (groupId: WorkGroupDocGroupId) => void;
+}
+
+export type DeliverReportOutcome =
+  | { readonly ok: true; readonly deduplicated: boolean; readonly deliveredReportSeq: number }
+  | { readonly ok: false; readonly code: "WORK_GROUP_NOT_FOUND" };
+
+function buildInboxEntry(params: DeliverReportParams): WorkGroupInboxEntry {
+  return {
+    id: `${params.resolvedMember.address}#${String(params.seq)}`,
+    seq: params.seq,
+    time: params.nowIso,
+    from: params.fromRef,
+    role: parseRoleLabelOrDefault(params.role),
+    kind: params.kind,
+    summary: params.summary,
+    links: [...params.links],
+    read: false,
+    ...(params.recoveredFromLabel ? { recoveredFromLabel: true } : {}),
+  };
+}
+
+function upsertRosterMember(
+  members: readonly WorkGroupMemberRecord[],
+  resolvedMember: ResolvedTerminalRef,
+  role: string,
+  seq: number,
+  machineCtx: MachineLookupContext,
+): { readonly nextMembers: WorkGroupMemberRecord[]; readonly prevSeq: number; readonly deliveredSeq: number } {
+  const validRole = parseRoleLabelOrDefault(role);
+  const idx = members.findIndex(
+    (m) =>
+      sameTerminalRef(m.terminalId, resolvedMember.terminalId, machineCtx) ||
+      sameTerminalRef(m.address, resolvedMember.address, machineCtx),
+  );
+  if (idx < 0) {
+    const added: WorkGroupMemberRecord = {
+      terminalId: resolvedMember.terminalId,
+      address: resolvedMember.address,
+      role: validRole,
+      deliveredReportSeq: seq,
+    };
+    return { nextMembers: [...members, added], prevSeq: 0, deliveredSeq: seq };
+  }
+  const existing = members[idx];
+  const prevSeq = existing?.deliveredReportSeq ?? 0;
+  const deliveredSeq = Math.max(prevSeq, seq);
+  const updated: WorkGroupMemberRecord = {
+    terminalId: resolvedMember.terminalId,
+    address: resolvedMember.address,
+    role: existing?.role ?? validRole,
+    deliveredReportSeq: deliveredSeq,
+  };
+  return { nextMembers: members.map((item, i) => (i === idx ? updated : item)), prevSeq, deliveredSeq };
+}
+
+async function appendInboxEntryCas(params: DeliverReportParams, entry: WorkGroupInboxEntry): Promise<void> {
+  await casUpdateDoc({
+    herdrClient: params.herdrClient,
+    herdrDispatch: params.herdrDispatch,
+    docName: workGroupInboxDocName(params.groupId),
+    parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
+    mutate: (current) => {
+      const base: WorkGroupInboxDoc = current ?? { groupId: params.groupId, entries: [] };
+      const alreadyInBox = base.entries.some(
+        (item) =>
+          item.id === entry.id ||
+          (item.seq === entry.seq && sameTerminalRef(item.from, entry.from, params.machineCtx)),
+      );
+      if (alreadyInBox) return { nextDoc: base, shouldWrite: false, result: undefined };
+      const pruned = pruneInboxEntries([...base.entries, entry]);
+      return { nextDoc: { groupId: params.groupId, entries: pruned }, shouldWrite: true, result: undefined };
+    },
+  });
+}
+
+interface RosterAdvanceOutcome {
+  readonly found: boolean;
+  readonly advanced: boolean;
+  readonly deliveredSeq: number;
+  readonly leadRef: string;
+}
+
+function advanceRosterSeqCas(params: DeliverReportParams): Promise<RosterAdvanceOutcome> {
+  return casUpdateDoc<WorkGroupRosterDoc, RosterAdvanceOutcome>({
+    herdrClient: params.herdrClient,
+    herdrDispatch: params.herdrDispatch,
+    docName: workGroupRosterDocName(params.groupId),
+    parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
+    mutate: (current) => {
+      if (current === null) {
+        return { nextDoc: null, shouldWrite: false, result: { found: false, advanced: false, deliveredSeq: 0, leadRef: "" } };
+      }
+      const upserted = upsertRosterMember(current.members, params.resolvedMember, params.role, params.seq, params.machineCtx);
+      const advanced = params.seq > upserted.prevSeq;
+      const isNewMember = upserted.nextMembers.length !== current.members.length;
+      return {
+        nextDoc: { ...current, members: upserted.nextMembers },
+        shouldWrite: advanced || isNewMember,
+        result: { found: true, advanced, deliveredSeq: upserted.deliveredSeq, leadRef: current.leadTerminalId },
+      };
+    },
+  });
+}
+
+export async function deliverWorkGroupReport(params: DeliverReportParams): Promise<DeliverReportOutcome> {
+  const initialRoster = await readDocOrNull(params.herdrClient, workGroupRosterDocName(params.groupId), (raw) =>
+    WorkGroupRosterDocSchema.parse(raw),
+  );
+  if (initialRoster.value === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
+  const existing = initialRoster.value.members.find(
+    (m) =>
+      sameTerminalRef(m.terminalId, params.resolvedMember.terminalId, params.machineCtx) ||
+      sameTerminalRef(m.address, params.resolvedMember.address, params.machineCtx),
+  );
+  if (existing !== undefined && existing.deliveredReportSeq >= params.seq) {
+    return { ok: true, deduplicated: true, deliveredReportSeq: existing.deliveredReportSeq };
+  }
+  const entry = buildInboxEntry(params);
+  await appendInboxEntryCas(params, entry);
+  const step = await advanceRosterSeqCas(params);
+  if (!step.found) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
+  if (step.advanced) {
+    params.onReportAdvanced?.(params.groupId);
+    const leadAddress = resolveTerminalRef(step.leadRef, params.machineCtx).address;
+    await params.herdrDispatch.sendToTerminal({
+      terminal: leadAddress,
+      text: `[${params.groupId}] ${params.resolvedMember.terminalId} (${entry.role}) ${params.kind} #${String(params.seq)}: ${params.summary}`,
+    });
+  }
+  return { ok: true, deduplicated: !step.advanced, deliveredReportSeq: step.deliveredSeq };
+}
+
+export function findMemberRoleFromTerminals(
+  terminals: readonly HerdrTerminal[],
+  resolvedMember: ResolvedTerminalRef,
+): string {
+  const hit = terminals.find((t) => t.address === resolvedMember.address);
+  return parseRoleLabelOrDefault(hit?.labels["orca.role"]);
+}

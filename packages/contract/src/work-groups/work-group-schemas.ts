@@ -1,0 +1,175 @@
+import { z } from "zod";
+import { ReportKindSchema, ReportPayloadSchema } from "../config/workflow.ts";
+import {
+  IssueNumberSchema,
+  Sha256HexSchema,
+} from "../shared/collaboration-identifiers.ts";
+import {
+  IsoTimestampSchema,
+  MachineCodeSchema,
+  OrcaWorkGroupLabelSchema,
+  ProjectIdSchema,
+} from "../shared/identifiers.ts";
+import { RoleIdSchema } from "../shared/vocabulary.ts";
+import {
+  HERDR_DOC_NAME_MAX_LENGTH,
+  HerdrDocNameSchema,
+  SlotHolderRefSchema,
+  type HerdrDocName,
+} from "./slot-schemas.ts";
+
+export const WORK_GROUP_DOC_PREFIX_ROSTER = "owg-" as const;
+export const WORK_GROUP_DOC_PREFIX_INBOX = "oin-" as const;
+export const WORK_GROUP_INBOX_READ_RETENTION = 50;
+
+const MAX_GROUP_ID_DOC_LENGTH =
+  HERDR_DOC_NAME_MAX_LENGTH - WORK_GROUP_DOC_PREFIX_ROSTER.length;
+
+export const WorkGroupDocGroupIdSchema = OrcaWorkGroupLabelSchema.max(
+  MAX_GROUP_ID_DOC_LENGTH,
+  `work group id must be at most ${String(MAX_GROUP_ID_DOC_LENGTH)} chars so owg-/oin- doc names stay <= ${String(HERDR_DOC_NAME_MAX_LENGTH)} chars`,
+);
+export type WorkGroupDocGroupId = z.infer<typeof WorkGroupDocGroupIdSchema>;
+
+export function workGroupRosterDocName(groupId: string): HerdrDocName {
+  const validGroupId = WorkGroupDocGroupIdSchema.parse(groupId);
+  return HerdrDocNameSchema.parse(`${WORK_GROUP_DOC_PREFIX_ROSTER}${validGroupId}`);
+}
+
+export function workGroupInboxDocName(groupId: string): HerdrDocName {
+  const validGroupId = WorkGroupDocGroupIdSchema.parse(groupId);
+  return HerdrDocNameSchema.parse(`${WORK_GROUP_DOC_PREFIX_INBOX}${validGroupId}`);
+}
+
+export const WorkGroupTerminalRefSchema = SlotHolderRefSchema;
+export type WorkGroupTerminalRef = z.infer<typeof WorkGroupTerminalRefSchema>;
+
+export const WorkGroupMemberRecordSchema = z.strictObject({
+  terminalId: WorkGroupTerminalRefSchema,
+  address: WorkGroupTerminalRefSchema,
+  role: RoleIdSchema,
+  deliveredReportSeq: z.number().int().nonnegative(),
+});
+export type WorkGroupMemberRecord = z.infer<typeof WorkGroupMemberRecordSchema>;
+
+export const WorkGroupWorktreeRecordSchema = z.strictObject({
+  machineCode: MachineCodeSchema,
+  branch: z.string().min(1).max(200),
+  pathHash: Sha256HexSchema.optional(),
+});
+export type WorkGroupWorktreeRecord = z.infer<
+  typeof WorkGroupWorktreeRecordSchema
+>;
+
+export const WorkGroupRosterDocSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  projectId: ProjectIdSchema,
+  issueNumber: IssueNumberSchema,
+  leadTerminalId: WorkGroupTerminalRefSchema,
+  configVersion: Sha256HexSchema,
+  createdAt: IsoTimestampSchema,
+  members: z.array(WorkGroupMemberRecordSchema),
+  worktrees: z.array(WorkGroupWorktreeRecordSchema).default([]),
+});
+export type WorkGroupRosterDoc = z.infer<typeof WorkGroupRosterDocSchema>;
+
+export const WorkGroupIndexDocSchema = z.strictObject({
+  groups: z.array(WorkGroupDocGroupIdSchema),
+});
+export type WorkGroupIndexDoc = z.infer<typeof WorkGroupIndexDocSchema>;
+
+export const WorkGroupInboxEntrySchema = z.strictObject({
+  id: z.string().min(1).max(180),
+  seq: z.number().int().min(1),
+  time: IsoTimestampSchema,
+  from: WorkGroupTerminalRefSchema,
+  role: RoleIdSchema,
+  kind: ReportKindSchema,
+  summary: z.string().min(1).max(2000),
+  links: z.array(z.string().min(1).max(512)),
+  read: z.boolean(),
+  recoveredFromLabel: z.boolean().optional(),
+});
+export type WorkGroupInboxEntry = z.infer<typeof WorkGroupInboxEntrySchema>;
+
+export const WorkGroupInboxDocSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  entries: z.array(WorkGroupInboxEntrySchema),
+});
+export type WorkGroupInboxDoc = z.infer<typeof WorkGroupInboxDocSchema>;
+
+export const StartWorkGroupInputSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  issueNumber: IssueNumberSchema,
+  leadTerminalId: WorkGroupTerminalRefSchema,
+});
+export type StartWorkGroupInput = z.infer<typeof StartWorkGroupInputSchema>;
+
+export const StartWorkGroupOutputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  configVersion: Sha256HexSchema,
+  workGroup: WorkGroupRosterDocSchema,
+});
+export type StartWorkGroupOutput = z.infer<typeof StartWorkGroupOutputSchema>;
+
+export const ListWorkGroupsOutputSchema = z.strictObject({
+  workGroups: z.array(WorkGroupRosterDocSchema),
+});
+export type ListWorkGroupsOutput = z.infer<typeof ListWorkGroupsOutputSchema>;
+
+export const GetWorkGroupInputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+});
+export type GetWorkGroupInput = z.infer<typeof GetWorkGroupInputSchema>;
+
+export const GetWorkGroupOutputSchema = z.strictObject({
+  workGroup: WorkGroupRosterDocSchema,
+  inbox: z.array(WorkGroupInboxEntrySchema),
+});
+export type GetWorkGroupOutput = z.infer<typeof GetWorkGroupOutputSchema>;
+
+export const ReportWorkGroupInputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  from: WorkGroupTerminalRefSchema,
+  seq: z.number().int().min(1),
+  report: ReportPayloadSchema,
+});
+export type ReportWorkGroupInput = z.infer<typeof ReportWorkGroupInputSchema>;
+
+export const ReportWorkGroupOutputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  seq: z.number().int().min(1),
+  deliveredReportSeq: z.number().int().nonnegative(),
+  deduplicated: z.boolean(),
+});
+export type ReportWorkGroupOutput = z.infer<typeof ReportWorkGroupOutputSchema>;
+
+export const WaitWorkGroupInputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  timeoutSeconds: z.number().positive().max(600).default(30),
+});
+export type WaitWorkGroupInput = z.infer<typeof WaitWorkGroupInputSchema>;
+
+export const WaitWorkGroupOutputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  ended: z.boolean(),
+  reason: z.string().min(1).max(120),
+  terminal: WorkGroupTerminalRefSchema.nullable(),
+  unreadCount: z.number().int().nonnegative(),
+});
+export type WaitWorkGroupOutput = z.infer<typeof WaitWorkGroupOutputSchema>;
+
+export const DisbandWorkGroupInputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+});
+export type DisbandWorkGroupInput = z.infer<typeof DisbandWorkGroupInputSchema>;
+
+export const DisbandWorkGroupOutputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  disbanded: z.boolean(),
+  stoppedMembers: z.array(WorkGroupTerminalRefSchema),
+  releasedHolders: z.array(SlotHolderRefSchema),
+});
+export type DisbandWorkGroupOutput = z.infer<
+  typeof DisbandWorkGroupOutputSchema
+>;

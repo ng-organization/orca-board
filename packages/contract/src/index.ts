@@ -195,8 +195,8 @@ export * from "./questions/question-types.ts";
 export * from "./questions/questions.ts";
 export * from "./questions/question-events.ts";
 export * from "./questions/questions-contract.ts";
-export * from "./release/collaboration-identifiers.ts";
-export * from "./release/release.ts";
+export * from "./shared/collaboration-identifiers.ts";
+export * from "./config/release.ts";
 export * from "./gh/ci.ts";
 export * from "./gh/issues.ts";
 export * from "./pairing/tailscale-status.ts";
@@ -209,4 +209,7 @@ export * from "./config/ai-programs.ts";
 export * from "./config/roles.ts";
 export * from "./config/workflow.ts";
 export * from "./config/project-merge.ts";
+export * from "./work-groups/slot-schemas.ts";
+export * from "./work-groups/work-group-schemas.ts";
+export * from "./work-groups/work-groups-contract.ts";
 

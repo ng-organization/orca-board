@@ -96,6 +96,8 @@ it("routes canonical generated command and alias while rejecting non-exposed pro
     ["pairing", "exchange"],
     ["devices", "list"],
     ["devices", "revoke"],
+    ["work-groups", "start"],
+    ["slots", "acquire"],
   ]) {
     const blocked = routeCliArgv(hidden, commands);
     expect(blocked.ok).toBe(false);

@@ -22,6 +22,7 @@ export interface RequestContext {
   readonly authorizationHeader: string | undefined;
   readonly lastEventIdHeader: string | undefined;
   readonly signal: AbortSignal | undefined;
+  readonly readRawJsonBody?: () => Promise<unknown>;
 }
 
 export interface ApiRouteHandler {
@@ -215,4 +216,56 @@ export function buildOpenApiHandlerOptions(options: {
       },
     ],
   };
+}
+
+export function parseOptionalAfterSeq(
+  explicitAfterSeq: number | undefined,
+  lastEventIdHeader: string | undefined,
+): number | undefined {
+  if (explicitAfterSeq !== undefined) return explicitAfterSeq;
+  if (lastEventIdHeader === undefined) return undefined;
+  const trimmed = lastEventIdHeader.trim();
+  if (!/^\d+$/u.test(trimmed)) return undefined;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+export function requireIdentity(identity: Identity | null): Identity {
+  if (identity === null) {
+    throw new ORPCError("INTERNAL_ERROR", {
+      status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" },
+    });
+  }
+  return identity;
+}
+
+export function requireAuth(auth: AuthenticatedCredential | null): AuthenticatedCredential {
+  if (auth === null) {
+    throw new ORPCError("INTERNAL_ERROR", {
+      status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" },
+    });
+  }
+  return auth;
+}
+
+export function attachLeaseToStream<T>(
+  stream: AsyncGenerator<T, void, void>,
+  release: () => void,
+): AsyncGenerator<T, void, void> {
+  let released = false;
+  const releaseOnce = (): void => { if (!released) { released = true; release(); } };
+  const proxy: AsyncGenerator<T, void, void> = {
+    [Symbol.asyncIterator]: () => proxy,
+    [Symbol.asyncDispose]: async () => { try { await stream[Symbol.asyncDispose](); } finally { releaseOnce(); } },
+    next: async (...args) => {
+      try {
+        const res = await stream.next(...args);
+        if (res.done === true) releaseOnce();
+        return res;
+      } catch (err: unknown) { releaseOnce(); throw err; }
+    },
+    return: async (value) => { try { return await stream.return(value); } finally { releaseOnce(); } },
+    throw: async (err?: unknown) => { try { return await stream.throw(err); } finally { releaseOnce(); } },
+  };
+  return proxy;
 }

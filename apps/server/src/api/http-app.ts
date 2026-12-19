@@ -10,7 +10,7 @@ import {
   type TailscaleHostStatus,
 } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { createOrpcRouter, type CreateOrpcRouterOptions } from "./orpc-router.ts";
 import {
   buildOpenApiHandlerOptions,
@@ -207,6 +207,9 @@ function createPrimaryOpenApiHandler(
     ...(options.questionService !== undefined
       ? { questionService: options.questionService }
       : {}),
+    ...(options.workGroupService !== undefined
+      ? { workGroupService: options.workGroupService }
+      : {}),
     ...(options.getPairingBoardUrl !== undefined
       ? { getPairingBoardUrl: options.getPairingBoardUrl }
       : {}),
@@ -258,6 +261,21 @@ function buildHealthPayload(params: {
   };
 }
 
+function buildApiRequestContext(c: Context): RequestContext {
+  const isJsonBody =
+    c.req.method !== "GET" &&
+    c.req.method !== "HEAD" &&
+    (c.req.header("content-type") ?? "").toLowerCase().includes("application/json");
+  const rawClone = isJsonBody ? c.req.raw.clone() : null;
+  return {
+    contractVersionHeader: c.req.header(CONTRACT_VERSION_HEADER),
+    authorizationHeader: c.req.header(AUTHORIZATION_HEADER),
+    lastEventIdHeader: c.req.header("last-event-id"),
+    signal: c.req.raw.signal,
+    ...(rawClone !== null ? { readRawJsonBody: () => rawClone.json() } : {}),
+  };
+}
+
 export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const resolveExtraAllowedHosts = buildAllowedHostsResolver(
     options.allowedHosts,
@@ -284,13 +302,7 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
     if (isShuttingDown()) {
       return buildBackendUnavailableResponse(c);
     }
-    const context: RequestContext = {
-      contractVersionHeader: c.req.header(CONTRACT_VERSION_HEADER),
-      authorizationHeader: c.req.header(AUTHORIZATION_HEADER),
-      lastEventIdHeader: c.req.header("last-event-id"),
-      signal: c.req.raw.signal,
-    };
-    const response = await dispatchApiHandlers(apiHandlers, c.req.raw, context);
+    const response = await dispatchApiHandlers(apiHandlers, c.req.raw, buildApiRequestContext(c));
     if (response !== null) {
       return response;
     }

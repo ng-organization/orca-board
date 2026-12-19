@@ -1,5 +1,10 @@
-import { join, resolve } from "node:path";
-import { resolveEffectiveHomeDir as resolveHostHomeDir } from "@orca-board/host-runtime";
+import { dirname, join, resolve } from "node:path";
+import {
+  ORCHESTRATION_OVERRIDE_FILE_NAME,
+  loadOrchestrationConfig,
+  resolveEffectiveHomeDir as resolveHostHomeDir,
+  type LoadedOrchestrationConfig,
+} from "@orca-board/host-runtime";
 import {
   createBoardStaticAssetReader,
   type BoardStaticAssetReader,
@@ -189,4 +194,15 @@ export function createGithubCiRuntime(params: {
     ...(nowFn !== undefined ? { now: nowFn } : {}),
   });
   return { githubCliAdapter, ciService, issuesService };
+}
+
+export function loadServerOrchestrationConfig(
+  config: ServerConfig,
+  options?: StartupHelperOptions,
+): Promise<LoadedOrchestrationConfig> {
+  const localOverridePath = join(dirname(config.paths.configFile), ORCHESTRATION_OVERRIDE_FILE_NAME);
+  return loadOrchestrationConfig({
+    localOverridePath,
+    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+  });
 }

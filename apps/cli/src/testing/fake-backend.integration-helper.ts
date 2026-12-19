@@ -271,9 +271,24 @@ export async function startOpenApiHttpServer(
   };
 }
 
-export async function startFakeContractBackend(
-  options?: FakeBackendOptions,
-): Promise<FakeBackendHandle> {
+function createFakeWorkGroupAndSlotHandlers() {
+  const unavailable = ({ errors }: { readonly errors: { readonly BACKEND_UNAVAILABLE: (input: { readonly data: { readonly params: Record<string, never>; readonly retryable: true; readonly aiHint: "retry_with_backoff" } }) => Error } }): never => {
+    throw errors.BACKEND_UNAVAILABLE({ data: { params: {}, retryable: true, aiHint: "retry_with_backoff" } });
+  };
+  return {
+    workGroups: {
+      start: os.workGroups.start.handler(unavailable), list: os.workGroups.list.handler(() => ({ workGroups: [] })),
+      get: os.workGroups.get.handler(unavailable), report: os.workGroups.report.handler(unavailable),
+      wait: os.workGroups.wait.handler(unavailable), disband: os.workGroups.disband.handler(unavailable),
+    },
+    slots: {
+      acquire: os.slots.acquire.handler(unavailable), release: os.slots.release.handler(unavailable),
+      list: os.slots.list.handler(() => ({ slots: [] })),
+    },
+  };
+}
+
+export async function startFakeContractBackend(options?: FakeBackendOptions): Promise<FakeBackendHandle> {
   const serverVersion = options?.serverContractVersion ?? CONTRACT_VERSION;
   const pairingTtlSeconds = options?.pairingTtlSeconds ?? PAIRING_TTL_SECONDS;
   const devices = createInitialDevices();
@@ -283,17 +298,12 @@ export async function startFakeContractBackend(
     events: {
       subscribe: os.events.subscribe.handler(async function* () {
         await Promise.resolve();
-        yield {
-          kind: "snapshot" as const,
-          seq: 0,
-          serverTime: "2026-12-06T12:01:00Z",
-          reason: "initial" as const,
-          projects: [],
-        };
+        yield { kind: "snapshot" as const, seq: 0, serverTime: "2026-12-06T12:01:00Z", reason: "initial" as const, projects: [] };
       }),
     },
     pairing: createFakePairingHandlers(serverVersion, pairingTtlSeconds, createdPairingDeviceNames),
     devices: createFakeDeviceHandlers(serverVersion, devices),
+    ...createFakeWorkGroupAndSlotHandlers(),
   });
   return startOpenApiHttpServer(new OpenAPIHandler(router), createdPairingDeviceNames);
 }

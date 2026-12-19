@@ -14,6 +14,7 @@ import {
   type RegisterQuestionInput,
   type RegisterQuestionOutput,
   type RoleIdentity,
+  type RoleTable,
   type WaitQuestionInput,
   type WaitQuestionOutput,
 } from "@orca-board/contract";
@@ -28,12 +29,21 @@ import type { ObservedReadOnlyReason } from "./question-observed-builder.ts";
 
 const NO_AGENT_NAME: QuestionAgentNameFields = { agentName: null, agentDefaultFolderName: null };
 
+export type RoleEscalationPredicate = (roleId: string) => boolean;
+
+export function createRoleEscalationPredicate(roles?: RoleTable): RoleEscalationPredicate {
+  if (roles === undefined) return (roleId) => roleId === "worker";
+  const escalating = new Set(roles.filter((r) => r.escalateQuestionsToParent).map((r) => r.id));
+  return (roleId) => escalating.has(roleId);
+}
+
 export interface QuestionServiceOptions {
   readonly boardService: BoardService;
   readonly conversationService?: ConversationService;
   readonly herdrDispatch?: HerdrDispatchPort;
   readonly store: StoragePort;
   readonly logger: ServerLogger;
+  readonly roles?: RoleTable;
   readonly homeDir?: string;
   readonly hookIdleGraceMs?: number;
   readonly resolvedRetentionMs?: number;
@@ -85,19 +95,18 @@ export interface ResolvedCallerMetadata {
   readonly runtimeTurnSeq: number | null;
 }
 
-export function normalizeQuestionCaller(caller: QuestionCaller): AuthenticatedCredential {
+export function normalizeQuestionCaller(
+  caller: QuestionCaller,
+  doesRoleEscalate: RoleEscalationPredicate = createRoleEscalationPredicate(),
+): AuthenticatedCredential {
   if ("identity" in caller) return caller;
   const origin =
-    caller.kind === "owner"
-      ? "owner_cli_file"
-      : caller.kind === "role"
-        ? "restricted_role"
-        : "restricted_hook";
+    caller.kind === "owner" ? "owner_cli_file" : caller.kind === "role" ? "restricted_role" : "restricted_hook";
   return {
     identity: caller,
     origin,
     boundAgentId: caller.kind === "standalone_agent" ? caller.agentId : null,
-    isWorkerRole: caller.kind === "role" && caller.role === "worker",
+    isWorkerRole: caller.kind === "role" && doesRoleEscalate(caller.role),
   };
 }
 
@@ -150,6 +159,7 @@ function resolveStandaloneMetadata(
   input: RegisterQuestionInput,
   boardService: BoardService,
   store: StoragePort,
+  doesRoleEscalate: RoleEscalationPredicate,
 ): ResolvedCallerMetadata | QuestionServiceError {
   if (
     (auth.boundAgentId !== null && auth.boundAgentId !== identity.agentId) ||
@@ -172,7 +182,8 @@ function resolveStandaloneMetadata(
   ) {
     return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
   }
-  const terminalIsWorker = runtime?.terminal?.labels["orca.role"] === "worker";
+  const terminalRoleLabel = runtime?.terminal?.labels["orca.role"];
+  const terminalEscalates = terminalRoleLabel !== undefined && doesRoleEscalate(terminalRoleLabel);
   return {
     ok: true,
     agentId: identity.agentId,
@@ -182,7 +193,7 @@ function resolveStandaloneMetadata(
     machineLabel: runtime?.summary.machineLabel ?? null,
     projectId: knownProjectId ?? input.projectId ?? null,
     projectName: runtime?.project.name ?? persistedProject.projectName,
-    isWorkerRole: auth.isWorkerRole === true || terminalIsWorker || input.isWorkerRole === true,
+    isWorkerRole: auth.isWorkerRole === true || terminalEscalates || input.isWorkerRole === true,
     runtimeIsWaiting: runtime?.summary.status === "waiting",
     runtimeStatusSince: runtime?.summary.statusSince ?? null,
     runtimeTurnSeq: runtime?.summary.turnSeq ?? null,
@@ -194,6 +205,7 @@ function resolveRoleMetadata(
   identity: RoleIdentity,
   input: RegisterQuestionInput,
   boardService: BoardService,
+  doesRoleEscalate: RoleEscalationPredicate,
 ): ResolvedCallerMetadata | QuestionServiceError {
   if (input.source !== "cli") {
     return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "questions.register" };
@@ -218,7 +230,7 @@ function resolveRoleMetadata(
     machineLabel: boundRuntime?.summary.machineLabel ?? null,
     projectId: identity.projectId,
     projectName: boundRuntime?.project.name ?? ownProject?.name ?? null,
-    isWorkerRole: identity.role === "worker" || auth.isWorkerRole === true || input.isWorkerRole === true,
+    isWorkerRole: doesRoleEscalate(identity.role) || auth.isWorkerRole === true || input.isWorkerRole === true,
     runtimeIsWaiting: boundRuntime?.summary.status === "waiting",
     runtimeStatusSince: boundRuntime?.summary.statusSince ?? null,
     runtimeTurnSeq: boundRuntime?.summary.turnSeq ?? null,
@@ -257,12 +269,13 @@ export function resolveQuestionCallerMetadata(
   input: RegisterQuestionInput,
   boardService: BoardService,
   store: StoragePort,
+  doesRoleEscalate: RoleEscalationPredicate = createRoleEscalationPredicate(),
 ): ResolvedCallerMetadata | QuestionServiceError {
   if (auth.identity.kind === "standalone_agent") {
-    return resolveStandaloneMetadata(auth, auth.identity, input, boardService, store);
+    return resolveStandaloneMetadata(auth, auth.identity, input, boardService, store, doesRoleEscalate);
   }
   if (auth.identity.kind === "role") {
-    return resolveRoleMetadata(auth, auth.identity, input, boardService);
+    return resolveRoleMetadata(auth, auth.identity, input, boardService, doesRoleEscalate);
   }
   return { ok: false, code: "FORBIDDEN", identity: auth.identity.kind, procedure: "questions.register" };
 }

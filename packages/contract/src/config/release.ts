@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GitCommitShaSchema, Sha256HexSchema } from "./collaboration-identifiers.ts";
+import { GitCommitShaSchema, Sha256HexSchema } from "../shared/collaboration-identifiers.ts";
 
 export const RELEASE_TARGETS = [
   "linux-x64",
