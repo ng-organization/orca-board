@@ -18,7 +18,7 @@
     "check:openapi": "node tools/run-with-ci-env.ts node tools/quality/check-openapi.ts",
     "check:layout": "node tools/run-with-ci-env.ts node tools/layout/check-layout.ts",
     "check:deps": "node tools/run-with-ci-env.ts depcruise --config .dependency-cruiser.mjs --output-type err-long apps packages tools",
-    "check:dup": "node tools/run-with-ci-env.ts jscpd --config tools/quality/jscpd.json apps packages tools",
+    "check:dup": "node tools/run-with-ci-env.ts node tools/quality/check-dup.ts",
     "check:unused": "node tools/run-with-ci-env.ts knip --config tools/quality/knip.json",
     "check:stopgap": "node tools/run-with-ci-env.ts node tools/quality/check-stopgap.ts",
     "check:adr": "node tools/run-with-ci-env.ts node tools/docs/adr/check-adr.ts",
