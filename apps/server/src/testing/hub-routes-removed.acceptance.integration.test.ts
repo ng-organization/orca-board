@@ -6,7 +6,7 @@
 // 做完后用交办人凭证请求这些路径，后台应回「没有这个接口」（404，code = NOT_FOUND，跟其它不存在的路径一样）。
 // 原清单里的 quota.list（GET /quota）已依决定第 95 条② 与 ADR 0027（#738）作为独立额度接口重建，因此移出本文件的已删除接口清单（#806）。
 // 另查 docs/reference/openapi.json：没有这些接口，也没有旧中枢专属的接口和定义（名字照主干 segment7Contract 抄下来写死）。
-// 原清单里的 /work-groups* 路径、"work-groups" 标签与 WorkGroup* Schema 已按 ADR 0026（#746 / #791 / #805）重建为非中枢工作组契约与接口，因此移出禁令清单（#820）。
+// 原清单里的 /work-groups* 路径、"work-groups" 标签与 WorkGroup* Schema 已按 ADR 0026（#746 / #791 / #805）重建为非中枢工作组契约与接口，因此移出禁令清单（#820）；旧中枢专属的 /work-groups/{id}/plan 与 /scope 路径仍保留在 HUB_PATH_RE 中禁止。
 // 「重新生成」由 tools/testing/boundary-rules/hub-removal.acceptance.integration.test.ts 里第 2 条那项核对。
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,8 +24,8 @@ const REMOVED_ROUTES = [
   { procedure: "roles.stop", method: "POST", path: "/roles/rol:acceptance342/stop" },
 ] as const;
 
-// 主干 segment7Contract 的旧中枢专属路径前缀（中枢、角色、额度、对接档案、合议审查；work-groups 已按 ADR 0026 移出，见 #820）。
-const HUB_PATH_RE = /^\/(?:roles|quota|role-questions|role-reports)(?:\/|$)|\/liaison(?:\/|$)|\/panel-review/u;
+// 主干 segment7Contract 的旧中枢专属路径前缀（中枢、角色、额度、对接档案、合议审查；#805 非中枢 work-groups 路径按 ADR 0026 放行，仅保留旧中枢专属的 plan/scope 禁令，见 #820）。
+const HUB_PATH_RE = /^\/(?:roles|quota|role-questions|role-reports)(?:\/|$)|\/liaison(?:\/|$)|\/panel-review|^\/work-groups\/[^/]+\/(?:plan|scope)(?:\/|$)/u;
 const HUB_TAGS = ["roles", "quota", "role-questions", "role-reports", "liaison", "panel-reviews"];
 // 主干 SEGMENT7_COMMON_SCHEMAS 的旧中枢专属名字（WorkGroup* 5 项已按 ADR 0026 移出，见 #820）。
 const HUB_SCHEMA_NAMES = [
