@@ -54,7 +54,7 @@ export const zhCnCli = {
   "cli.error.service_manager_unavailable": "执行 {command} 时系统服务管理器不可用（{detail}）。",
   "cli.error.service_not_ready": "执行 {command} 后后台服务未能通过健康检查（{detail}），请查看 {logDir} 下的诊断日志。",
   "cli.error.service_exited": "执行 {command} 后后台服务已退出（退出状态：{detail}），请查看 {logDir} 下的诊断日志。",
-  "cli.error.service_still_starting": "执行 {command} 后后台服务仍在启动中，尚未通过健康检查（{detail}）。可运行 orca service status 查看状态，或调大 --timeout-ms 继续等待，也可查看 {logDir} 下的诊断日志。",
+  "cli.error.service_still_starting": "执行 {command} 后后台服务仍在启动中，尚未通过健康检查（{detail}）。请先运行 orca service status 查看状态或查看 {logDir} 下的诊断日志；如需更长等待时间，可用更大的 --timeout-ms 重新执行（注意：会再次重启服务）。",
   "cli.error.service_command_failed": "服务管理命令执行失败（{command}）：{detail}。",
   "cli.error.pair_requires_tty": "orca pair 必须在交互式终端中运行，以便使用备用屏幕显示配对码并在退出时立即清除。",
   "cli.error.tailscale_not_ready": "Tailscale 尚未配好（缺失项：{missingChecks}）：{details} 建议命令：{commands}。命令工具不会代跑需要管理员权限的命令。",

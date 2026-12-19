@@ -8,6 +8,7 @@ import {
   probeServerHealth,
   usesRealServicePlatformIo,
   waitForServiceReady,
+  type CommandExecResult,
   type ManagerRuntimeSnapshot,
 } from "./service-platform.ts";
 import { renderLaunchdPlist } from "./service-spec.ts";
@@ -43,7 +44,6 @@ async function resolveLaunchdDomain(
       errorKind: "manager_unavailable",
       command: "launchctl",
       detail: "unable to determine numeric account uid",
-      exitCode: null,
     };
   }
   const desktopDomain = "gui/uid".replace("uid", String(uid));
@@ -62,6 +62,16 @@ async function resolveLaunchdDomain(
   return formatManagerCommandError(`launchctl print ${desktopDomain}`, guiProbe, "launchctl not found");
 }
 
+function isNotLoadedLaunchctlPrint(res: CommandExecResult): boolean {
+  const combined = `${res.stderr}\n${res.stdout}`.toLowerCase();
+  return (
+    combined.includes("could not find service") ||
+    combined.includes("could not find domain") ||
+    combined.includes("no such process") ||
+    combined.includes("not found")
+  );
+}
+
 async function queryDarwinJobState(
   ctx: ServiceOpContext,
   target: string,
@@ -71,15 +81,25 @@ async function queryDarwinJobState(
   readonly snapshot: ManagerRuntimeSnapshot;
 }> {
   const printed = await ctx.adapter.runCommand("launchctl", ["print", target], LAUNCHCTL_TIMEOUT_MS);
-  const loaded = printed.exitCode === 0;
+  const loaded = printed.exitCode === 0 && !printed.timedOut && printed.spawnErrorCode === null;
+  const queryFailed =
+    printed.timedOut ||
+    printed.spawnErrorCode !== null ||
+    (!loaded && !isNotLoadedLaunchctlPrint(printed));
   const parsed: ParsedLaunchctlPrint = loaded
     ? parseLaunchctlPrintOutput(printed.stdout)
-    : { state: "not-loaded", pid: null, lastExitCode: null };
+    : { state: queryFailed ? "unknown" : "not-loaded", pid: null, lastExitCode: null };
   const running = loaded && (parsed.state === "running" || parsed.pid !== null);
   return {
     loaded,
     parsed,
-    snapshot: { running, pid: running ? parsed.pid : null, state: parsed.state, lastExitCode: parsed.lastExitCode },
+    snapshot: {
+      running,
+      pid: running ? parsed.pid : null,
+      state: parsed.state,
+      lastExitCode: parsed.lastExitCode,
+      ...(queryFailed ? { queryFailed: true } : {}),
+    },
   };
 }
 
@@ -120,7 +140,6 @@ async function bootoutIfLoaded(
       errorKind: "command_failed",
       command: `launchctl bootout ${target}`,
       detail: `service did not finish unloading within ${String(BOOTOUT_SETTLE_MS)}ms`,
-      exitCode: null,
     };
   }
   return { ok: true, previousPid: state.snapshot.pid };
@@ -145,7 +164,6 @@ async function finalizeDarwinInstall(params: {
       ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
       ctx.logDir,
       ready.failureKind,
-      ready.exitCode ?? null,
     );
   }
   const settledHealth = await settleInstalledTailscaleHost({
@@ -257,7 +275,7 @@ export async function restartDarwinService(
   assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const runtime = await inspectInstalledServiceRuntime(ctx);
   if (!runtime.installed) {
-    return { ok: false, errorKind: "not_installed", command: "orca service restart", detail: `service plist not found at ${ctx.spec.paths.serviceFile}`, exitCode: null };
+    return { ok: false, errorKind: "not_installed", command: "orca service restart", detail: `service plist not found at ${ctx.spec.paths.serviceFile}` };
   }
   const domainRes = await resolveLaunchdDomain(ctx);
   if (!domainRes.ok) return domainRes;
@@ -281,7 +299,6 @@ export async function restartDarwinService(
       ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`,
       runtime.logDir,
       ready.failureKind,
-      ready.exitCode ?? null,
     );
   }
   return {

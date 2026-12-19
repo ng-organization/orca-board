@@ -127,20 +127,23 @@ export async function prepareSnapshotTerminalsBounded(
 ): Promise<SnapshotPrepareSlot> {
   const slots = params.terminals.map(createSnapshotSlot);
   let nextIndex = 0;
+  const errors: unknown[] = [];
   const workerCount = Math.min(SNAPSHOT_PREPARE_CONCURRENCY, params.terminals.length);
-  await Promise.all(
+  await Promise.allSettled(
     Array.from({ length: workerCount }, async () => {
-      while (nextIndex < params.terminals.length) {
-        const index = nextIndex;
-        nextIndex += 1;
-        const terminal = params.terminals[index];
-        const slot = slots[index];
-        if (terminal !== undefined && slot !== undefined) {
-          await prepareSnapshotTerminalForBoard({ ...params, terminal, ...slot });
+      try {
+        while (errors.length === 0 && nextIndex < params.terminals.length) {
+          const index = nextIndex++;
+          const terminal = params.terminals[index];
+          const slot = slots[index];
+          if (terminal !== undefined && slot !== undefined) await prepareSnapshotTerminalForBoard({ ...params, terminal, ...slot });
         }
+      } catch (error: unknown) {
+        errors.push(error);
       }
     }),
   );
+  if (errors.length > 0) throw errors[0];
   const merged = createSnapshotSlot();
   for (const slot of slots) {
     slot.seenAgentIds.forEach((id) => merged.seenAgentIds.add(id));
