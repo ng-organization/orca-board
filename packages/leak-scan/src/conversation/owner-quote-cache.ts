@@ -12,6 +12,7 @@ import { openVerifiedPureHashSnapshot } from "./quote-snapshot.ts";
 import { hashShingleToInt64 } from "../shared/shingle-hash.ts";
 
 export const DEFAULT_SNAPSHOT_MAX_STALENESS_MS = 120_000;
+const DEFAULT_SNAPSHOT_MAX_CLOCK_SKEW_MS = 60_000;
 
 export const DEFAULT_OWNER_QUOTE_DAYS = 14;
 const DAY_MS = 86_400_000;
@@ -215,6 +216,7 @@ export interface SnapshotHeartbeatFreshnessInput {
   readonly lastHubHeartbeatMs?: number | null | undefined;
   readonly nowMs: number;
   readonly maxStalenessMs: number;
+  readonly maxClockSkewMs?: number;
 }
 export type SnapshotHeartbeatFreshnessResult =
   | { readonly fresh: true }
@@ -228,6 +230,7 @@ export interface OpenDualOwnerQuoteSessionOptions {
   readonly lastHubHeartbeatMs?: number | null | undefined;
   readonly nowMs?: number;
   readonly maxStalenessMs?: number;
+  readonly maxClockSkewMs?: number;
   readonly days?: number;
   readonly proseThresholdUnits?: number;
   readonly unstrippedThresholdUnits?: number;
@@ -239,6 +242,10 @@ export interface DualOwnerQuoteSession extends OwnerQuoteCacheSession {
   readonly remoteSnapshotSha256: string;
 }
 
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 /**
  * Evaluates snapshot freshness strictly from the last hub heartbeat timestamp.
  */
@@ -246,9 +253,12 @@ export function checkSnapshotHeartbeatFreshness(
   input: SnapshotHeartbeatFreshnessInput,
 ): SnapshotHeartbeatFreshnessResult {
   const { lastHubHeartbeatMs, nowMs, maxStalenessMs } = input;
-  if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) return { fresh: false, reason: "invalid_now_ms" };
-  if (typeof maxStalenessMs !== "number" || !Number.isFinite(maxStalenessMs) || maxStalenessMs < 0) return { fresh: false, reason: "invalid_max_staleness_ms" };
-  if (typeof lastHubHeartbeatMs !== "number" || !Number.isFinite(lastHubHeartbeatMs)) return { fresh: false, reason: "hub_heartbeat_missing_or_invalid" };
+  const maxClockSkewMs = input.maxClockSkewMs ?? DEFAULT_SNAPSHOT_MAX_CLOCK_SKEW_MS;
+  if (!isNonNegativeSafeInt(nowMs)) return { fresh: false, reason: "invalid_now_ms" };
+  if (!isNonNegativeSafeInt(maxStalenessMs)) return { fresh: false, reason: "invalid_max_staleness_ms" };
+  if (!isNonNegativeSafeInt(maxClockSkewMs)) return { fresh: false, reason: "invalid_max_clock_skew_ms" };
+  if (!isNonNegativeSafeInt(lastHubHeartbeatMs)) return { fresh: false, reason: "hub_heartbeat_missing_or_invalid" };
+  if (lastHubHeartbeatMs - nowMs > maxClockSkewMs) return { fresh: false, reason: "future_heartbeat" };
   return nowMs - lastHubHeartbeatMs > maxStalenessMs ? { fresh: false, reason: "hub_heartbeat_stale" } : { fresh: true };
 }
 
@@ -273,6 +283,7 @@ export function openDualOwnerQuoteSession(options: OpenDualOwnerQuoteSessionOpti
     lastHubHeartbeatMs: options.lastHubHeartbeatMs,
     nowMs,
     maxStalenessMs: options.maxStalenessMs ?? DEFAULT_SNAPSHOT_MAX_STALENESS_MS,
+    ...(options.maxClockSkewMs !== undefined ? { maxClockSkewMs: options.maxClockSkewMs } : {}),
   });
   if (!freshness.fresh) throw new OwnerQuoteCacheError("snapshot_stale", freshness.reason);
   const shingleK = options.shingleK ?? DEFAULT_OWNER_QUOTE_SHINGLE_K;

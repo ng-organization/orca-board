@@ -6,15 +6,13 @@ import {
   type ShingleHashSeed,
 } from "../shared/shingle-hash.ts";
 import {
-  hasRequiredSchema,
-  isQuickCheckOk,
-  listTableNames,
   parseNonNegIntMeta,
   readBloomState,
   repairBloomInTxIfNeeded,
   toBuffer,
   toSafeNumber,
 } from "../shared/sqlite-bloom.ts";
+import { hasRequiredSchema, isQuickCheckOk, listTableNames } from "../shared/sqlite-integrity.ts";
 import { isCorruptSqliteError, isSqliteSchemaError } from "../shared/sqlite-cache-error.ts";
 import type { ReadInspectResult } from "../shared/sqlite-wal-open.ts";
 
