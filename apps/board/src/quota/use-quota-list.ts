@@ -146,18 +146,83 @@ function dispatchQuotaOutcome(
 }
 
 interface InFlightQuotaRequest {
-  readonly manualRefresh: boolean;
+  manualRefresh: boolean;
+  silent: boolean;
+  promotedToManual: boolean;
   readonly controller: AbortController;
 }
 
-function useQuotaLoadTrigger(params: {
+interface QuotaLoadTriggerParams {
   readonly apiBundle: BoardApiClientBundle;
   readonly callbacksRef: RefObject<QuotaFetchCallbacks>;
   readonly latestDataRef: RefObject<ListQuotaOutput | null>;
+  readonly serverTimeOffsetRef: RefObject<number>;
   readonly setCooldownNowMs: (ms: number) => void;
   readonly setState: (updater: QuotaListState | ((prev: QuotaListState) => QuotaListState)) => void;
-}): (req: QuotaLoadRequest) => void {
-  const { apiBundle, callbacksRef, latestDataRef, setCooldownNowMs, setState } = params;
+}
+
+interface QuotaRequestDeps extends QuotaLoadTriggerParams {
+  readonly inFlightRef: RefObject<InFlightQuotaRequest | null>;
+  readonly requestSeqRef: RefObject<number>;
+  readonly mountedRef: RefObject<boolean>;
+}
+
+function finalizeQuotaOutcome(
+  outcome: QuotaFetchOutcome,
+  inFlight: InFlightQuotaRequest,
+  deps: QuotaRequestDeps,
+  onFollowUpRefresh: () => void,
+): void {
+  const localNowMs = Date.now();
+  deps.setCooldownNowMs(localNowMs);
+  if (
+    outcome.ok &&
+    inFlight.promotedToManual &&
+    computeCooldownSeconds(outcome.data.nextManualRefreshAt, localNowMs + deps.serverTimeOffsetRef.current) === 0
+  ) {
+    deps.latestDataRef.current = outcome.data;
+    deps.setState({ status: "ready", data: outcome.data, isRefreshing: true, refreshError: null });
+    onFollowUpRefresh();
+    return;
+  }
+  dispatchQuotaOutcome(outcome, inFlight.silent, deps.callbacksRef.current, (data) => {
+    deps.latestDataRef.current = data;
+  }, deps.setState);
+}
+
+function startQuotaRequest(req: QuotaLoadRequest, deps: QuotaRequestDeps): void {
+  const current = deps.inFlightRef.current;
+  if (current !== null) {
+    if (req.manualRefresh && !current.manualRefresh) {
+      // Promote in-flight silent read instead of aborting it into server-side cooldown
+      current.manualRefresh = true;
+      current.silent = false;
+      current.promotedToManual = true;
+      deps.setState(markStateRefreshing);
+    }
+    return;
+  }
+  const controller = new AbortController();
+  const seq = deps.requestSeqRef.current + 1;
+  deps.requestSeqRef.current = seq;
+  const inFlight: InFlightQuotaRequest = { manualRefresh: req.manualRefresh, silent: req.silent, promotedToManual: false, controller };
+  deps.inFlightRef.current = inFlight;
+  if (req.markRefreshing) deps.setState(markStateRefreshing);
+
+  const applyOutcome = (outcome: QuotaFetchOutcome): void => {
+    if (deps.requestSeqRef.current === seq) deps.inFlightRef.current = null;
+    if (!deps.mountedRef.current || deps.requestSeqRef.current !== seq) return;
+    finalizeQuotaOutcome(outcome, inFlight, deps, () => {
+      startQuotaRequest({ manualRefresh: true, silent: false, markRefreshing: false }, deps);
+    });
+  };
+  fetchQuotaSafe(deps.apiBundle, req.manualRefresh, controller.signal).then(applyOutcome, (err: unknown) => {
+    applyOutcome({ ok: false, code: classifyApiError(err) });
+  });
+}
+
+function useQuotaLoadTrigger(params: QuotaLoadTriggerParams): (req: QuotaLoadRequest) => void {
+  const { apiBundle, callbacksRef, latestDataRef, serverTimeOffsetRef, setCooldownNowMs, setState } = params;
   const inFlightRef = useRef<InFlightQuotaRequest | null>(null);
   const requestSeqRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(true);
@@ -173,34 +238,9 @@ function useQuotaLoadTrigger(params: {
 
   return useCallback(
     (req: QuotaLoadRequest): void => {
-      const current = inFlightRef.current;
-      if (current !== null) {
-        if (!req.manualRefresh || current.manualRefresh) return;
-        current.controller.abort();
-      }
-      const controller = new AbortController();
-      const seq = requestSeqRef.current + 1;
-      requestSeqRef.current = seq;
-      inFlightRef.current = { manualRefresh: req.manualRefresh, controller };
-      if (req.markRefreshing) setState(markStateRefreshing);
-
-      const applyOutcome = (outcome: QuotaFetchOutcome): void => {
-        if (requestSeqRef.current === seq) inFlightRef.current = null;
-        if (!mountedRef.current || requestSeqRef.current !== seq) return;
-        setCooldownNowMs(Date.now());
-        dispatchQuotaOutcome(outcome, req.silent, callbacksRef.current, (data) => {
-          latestDataRef.current = data;
-        }, setState);
-      };
-
-      fetchQuotaSafe(apiBundle, req.manualRefresh, controller.signal).then(
-        applyOutcome,
-        (err: unknown) => {
-          applyOutcome({ ok: false, code: classifyApiError(err) });
-        },
-      );
+      startQuotaRequest(req, { apiBundle, inFlightRef, requestSeqRef, mountedRef, callbacksRef, latestDataRef, serverTimeOffsetRef, setCooldownNowMs, setState });
     },
-    [apiBundle, callbacksRef, latestDataRef, setCooldownNowMs, setState],
+    [apiBundle, callbacksRef, latestDataRef, serverTimeOffsetRef, setCooldownNowMs, setState],
   );
 }
 
@@ -232,6 +272,7 @@ export function useQuotaList(params: UseQuotaListParams): QuotaListController {
     apiBundle: params.apiBundle,
     callbacksRef,
     latestDataRef,
+    serverTimeOffsetRef,
     setCooldownNowMs,
     setState,
   });
