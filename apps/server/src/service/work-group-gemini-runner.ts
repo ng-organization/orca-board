@@ -152,7 +152,7 @@ const RUNNER_BRIDGE_SECTION = [
 const RUNNER_MAIN_SECTION = [
   'emitOsc("working", "Running gemini_app role task");',
   'const cwdFlag = getFlag("--cwd") ?? getFlag("--project");',
-  "const projectCwd = cwdFlag !== undefined ? cwdFlag.trim() : process.cwd();",
+  'const projectCwd = (cwdFlag ?? "").trim();',
   "if (projectCwd.length === 0 || !existsSync(projectCwd) || !statSync(projectCwd).isDirectory()) {",
   '  failWithStuck("MISSING_CWD", `Invalid or missing project working directory: "${projectCwd}"`, "Pass an existing workspace directory via --cwd or --project and resume.");',
   "}",

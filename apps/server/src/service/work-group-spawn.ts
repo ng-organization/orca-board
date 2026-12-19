@@ -161,7 +161,7 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
       : {}),
     token: preparedToken,
     backendUrl: params.backendUrl,
-    cwd: params.input.worktree?.worktreePath ?? "/tmp",
+    ...(params.input.worktree !== undefined ? { cwd: params.input.worktree.worktreePath } : {}),
     ticket: params.input.ticket ?? params.roster.issueNumber,
     ...(params.input.prompt !== undefined ? { prompt: params.input.prompt } : {}),
   });

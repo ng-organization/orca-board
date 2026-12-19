@@ -23,7 +23,7 @@ export interface StageRoleAssetsInput {
   readonly geminiRunner?: { readonly filename: string; readonly script: string };
   readonly token: string;
   readonly backendUrl: string;
-  readonly cwd: string;
+  readonly cwd?: string;
   readonly ticket?: string | number;
   readonly prompt?: string;
 }
@@ -150,13 +150,13 @@ async function resolveStagedLaunchCommand(
       content: input.geminiRunner.script,
       modeOctal: "0700",
     });
+    const cwd = input.cwd?.trim();
     return [
       "node",
       runnerPath,
       "--role-dir",
       dirPath,
-      "--cwd",
-      input.cwd,
+      ...(cwd !== undefined && cwd.length > 0 ? ["--cwd", cwd] : []),
       "--task-file",
       posix.join(dirPath, "task-prompt.md"),
       "--model",
@@ -180,7 +180,7 @@ async function populateRoleDirectory(
   const credentialFilePath = posix.join(dirPath, "role-credential.json");
   const orcaScriptPath = posix.join(dirPath, "orca");
   const rendered = renderRoleLaunchAssets({
-    role: input.role, program: input.program, roleDirPath: dirPath, settingsFilePath, cwd: input.cwd,
+    role: input.role, program: input.program, roleDirPath: dirPath, settingsFilePath, cwd: input.cwd ?? "/tmp",
   });
   const launchCommand = await resolveStagedLaunchCommand(input, dirPath, rendered.command);
   const credentialJson = `${JSON.stringify({
