@@ -242,6 +242,21 @@ async function resolveModeAndAccountTarget(
   return bindingRes.ok ? { ok: true, value: initial } : bindingRes;
 }
 
+async function ensureRemoteQuoteSnapshotSynced(
+  deps: SpawnWorkGroupDeps,
+  target: ValidatedRoleAndTarget["target"],
+): Promise<{ readonly ok: true } | WorkGroupServiceError> {
+  if (target.isLocal || deps.quoteSync === undefined) return { ok: true };
+  const quoteRes = await deps.quoteSync.ensureMachineQuoteSnapshot(target.hcMachineName);
+  if (quoteRes.ok) return { ok: true };
+  return {
+    ok: false,
+    code: "INVALID_INPUT",
+    field: "machine",
+    message: `Refusing remote spawn on "${target.hcMachineName}" because owner quote snapshot sync failed: ${quoteRes.reason}`,
+  };
+}
+
 export async function spawnWorkGroupRole(
   deps: SpawnWorkGroupDeps,
   input: SpawnWorkGroupInput,
@@ -283,17 +298,8 @@ export async function spawnWorkGroupRole(
   const backendUrlRes = resolveSpawnBackendUrl(deps, validated.target.isLocal);
   if (!backendUrlRes.ok) return backendUrlRes;
 
-  if (!validated.target.isLocal && deps.quoteSync !== undefined) {
-    const quoteRes = await deps.quoteSync.ensureMachineQuoteSnapshot(validated.target.hcMachineName);
-    if (!quoteRes.ok) {
-      return {
-        ok: false,
-        code: "INVALID_INPUT",
-        field: "machine",
-        message: `Refusing remote spawn on "${validated.target.hcMachineName}" because owner quote snapshot sync failed: ${quoteRes.reason}`,
-      };
-    }
-  }
+  const quoteRes = await ensureRemoteQuoteSnapshotSynced(deps, validated.target);
+  if (!quoteRes.ok) return quoteRes;
 
   const mergedRoster = mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx);
   const preChecksRes = await runSpawnPreChecks({
