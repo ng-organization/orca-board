@@ -198,6 +198,19 @@ function collectRemoteHosts(remote: GitRemoteConfigEntry): readonly string[] | n
   return hosts;
 }
 
+function ghResolvedMismatch(
+  boundSet: BoundRepoSet,
+  remoteName: string,
+  val: string,
+  actual: string,
+  reason = `!== ${boundSet.expectedLabel}`,
+): { readonly isBase: false; readonly err: CwdRemoteCheckResult } {
+  return {
+    isBase: false,
+    err: mismatchResult(boundSet, `remote.${remoteName}.gh-resolved=${val} ${reason}`, actual),
+  };
+}
+
 function verifySingleGhResolvedValue(
   remote: GitRemoteConfigEntry,
   val: string,
@@ -208,47 +221,39 @@ function verifySingleGhResolvedValue(
     return { isBase: true, err: checkRemoteMatchesBound(remote, boundSet) };
   }
   if (lower === "other") return { isBase: false, err: null };
-  if (isShorthandGhRepoRef(val)) {
-    const remoteHosts = collectRemoteHosts(remote);
-    if (remoteHosts === null) {
-      return {
-        isBase: false,
-        err: mismatchResult(
-          boundSet,
-          `remote.${remote.name}.gh-resolved=${val} has no resolvable remote URL host`,
-          val,
-        ),
-      };
-    }
-    for (const host of remoteHosts) {
-      const parsed = parseGhRepoRef(val, host);
-      if (parsed === null || !boundSet.canonicals.has(parsed.canonical)) {
-        const actual = parsed?.canonical ?? val;
-        return {
-          isBase: false,
-          err: mismatchResult(
-            boundSet,
-            `remote.${remote.name}.gh-resolved=${val} !== ${boundSet.expectedLabel}`,
-            actual,
-          ),
-        };
-      }
-    }
-    return { isBase: false, err: null };
-  }
-  const parsed = parseGhRepoRef(val);
-  if (parsed !== null && boundSet.canonicals.has(parsed.canonical)) {
-    return { isBase: false, err: null };
-  }
-  const actual = parsed?.canonical ?? val;
-  return {
-    isBase: false,
-    err: mismatchResult(
+
+  const isShorthand = isShorthandGhRepoRef(val);
+  const parsedVal = parseGhRepoRef(val);
+  if (parsedVal === null) return ghResolvedMismatch(boundSet, remote.name, val, val);
+  const remoteHosts = collectRemoteHosts(remote);
+  if (remoteHosts === null) {
+    return ghResolvedMismatch(
       boundSet,
-      `remote.${remote.name}.gh-resolved=${val} !== ${boundSet.expectedLabel}`,
-      actual,
-    ),
-  };
+      remote.name,
+      val,
+      isShorthand ? val : parsedVal.canonical,
+      "has no resolvable remote URL host",
+    );
+  }
+  if (
+    !isShorthand &&
+    (!boundSet.hosts.has(parsedVal.host) || remoteHosts.some((host) => host !== parsedVal.host))
+  ) {
+    return ghResolvedMismatch(
+      boundSet,
+      remote.name,
+      val,
+      parsedVal.canonical,
+      `host ${parsedVal.host} does not match remote URL host or bound repo`,
+    );
+  }
+  for (const host of remoteHosts) {
+    const combined = parseGhRepoRef(`${parsedVal.owner}/${parsedVal.repo}`, host);
+    if (combined === null || !boundSet.canonicals.has(combined.canonical)) {
+      return ghResolvedMismatch(boundSet, remote.name, val, combined?.canonical ?? val);
+    }
+  }
+  return { isBase: false, err: null };
 }
 
 function verifyWithGhResolved(
@@ -281,9 +286,10 @@ function verifyWithGhResolved(
  *
  * - Zero remotes: allowed (preserves non-remote repo behavior).
  * - Any `remote.<name>.gh-resolved`: every `base` remote's URLs (`url` and
- *   `pushurl`) and every non-`other` explicit repo value must resolve to an
- *   entry in the bound equivalence set, and at least one `base` must be locked
- *   to the bound equivalence set.
+ *   `pushurl`) and every non-`other` explicit repo value must resolve (with its
+ *   `owner`/`repo` paired against every URL host of that remote) to an entry in
+ *   the bound equivalence set, and at least one `base` must be locked to the
+ *   bound equivalence set.
  * - No `gh-resolved`: every configured remote URL (`url` and `pushurl`) must
  *   resolve to an entry in the bound equivalence set, and at least one URL must
  *   exist.
