@@ -11,8 +11,14 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { runSqliteMigrations, type SqliteMigration } from "./sqlite-migrations.ts";
+import { SUPPORTED_SQLITE_SCHEMA_VERSION } from "@orca-board/host-runtime";
+import { SQLITE_MIGRATIONS, runSqliteMigrations, type SqliteMigration } from "./sqlite-migrations.ts";
 import { openMigratedSqliteDb } from "./sqlite-storage-core.ts";
+
+it("keeps SUPPORTED_SQLITE_SCHEMA_VERSION aligned with SQLITE_MIGRATIONS", () => {
+  const maxVersion = Math.max(...SQLITE_MIGRATIONS.map((m) => m.version));
+  expect(SUPPORTED_SQLITE_SCHEMA_VERSION).toBe(maxVersion);
+});
 
 const UserVersionRowSchema = z.object({ user_version: z.number().int() });
 const TableNameRowSchema = z.object({ name: z.string() });

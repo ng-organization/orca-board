@@ -1,4 +1,12 @@
-import { isAbsolute } from "node:path";
+import {
+  assertSafePathValue,
+  assertValidShebangBinary,
+  renderGhLauncherScript,
+  renderGitLauncherScript as renderSharedGitLauncherScript,
+  shellSingleQuote,
+  type GitLauncherFastPathPolicy,
+  type LauncherRenderParams,
+} from "@orca-board/host-runtime";
 import {
   GIT_AI_ENV_WHITELIST,
   GIT_FAST_PATH_REV_PARSE_FLAGS,
@@ -8,6 +16,28 @@ import {
   GIT_GLOBAL_VALUE_FLAGS,
   GIT_GUARD_DENIED_ENV_KEYS,
 } from "@orca-board/outbound-args";
+
+export {
+  assertSafePathValue,
+  assertValidShebangBinary,
+  renderGhLauncherScript,
+  shellSingleQuote,
+  type LauncherRenderParams,
+};
+
+const GIT_FAST_PATH_POLICY: GitLauncherFastPathPolicy = {
+  deniedEnvKeys: GIT_GUARD_DENIED_ENV_KEYS,
+  envWhitelist: GIT_AI_ENV_WHITELIST,
+  globalValueFlags: GIT_GLOBAL_VALUE_FLAGS,
+  globalExitFlags: GIT_GLOBAL_EXIT_FLAGS,
+  globalBooleanFlags: GIT_GLOBAL_BOOLEAN_FLAGS,
+  globalEqualsFlags: GIT_GLOBAL_EQUALS_FLAGS,
+  revParseFlags: GIT_FAST_PATH_REV_PARSE_FLAGS,
+};
+
+export function renderGitLauncherScript(params: LauncherRenderParams): string {
+  return renderSharedGitLauncherScript(params, GIT_FAST_PATH_POLICY);
+}
 
 export interface InstallShimsCliOptions {
   readonly showHelp: boolean;
@@ -20,20 +50,6 @@ export interface InstallShimsCliOptions {
   readonly gitleaksBin?: string;
   readonly privateConfig?: string;
   readonly bashBin?: string;
-}
-
-export interface LauncherRenderParams {
-  readonly version: string;
-  readonly digest: string;
-  readonly bashBin: string;
-  readonly nodeBin: string;
-  readonly realGit: string;
-  readonly realGh: string;
-  readonly gitleaksBin: string;
-  readonly privateConfig: string;
-  readonly gitShimPath: string;
-  readonly ghShimPath: string;
-  readonly releaseDir: string;
 }
 
 const VALUE_FLAG_KEYS: Readonly<Record<string, keyof Omit<InstallShimsCliOptions, "showHelp">>> = {
@@ -68,29 +84,6 @@ export const INSTALL_SHIMS_USAGE = [
   "",
 ].join("\n");
 
-export function assertSafePathValue(value: string, label: string): void {
-  if (value.length === 0 || !isAbsolute(value)) {
-    throw new Error(`${label} 必须是绝对路径：${value}`);
-  }
-  if (/[\0\r\n]/u.test(value)) {
-    throw new Error(`${label} 不能包含空字节或换行符`);
-  }
-}
-
-export function assertValidShebangBinary(bashBin: string): void {
-  assertSafePathValue(bashBin, "bash 路径");
-  if (/\s/u.test(bashBin)) {
-    throw new Error(`bash 路径不能包含空白字符（shebang 不支持含空格的路径）：${bashBin}`);
-  }
-}
-
-export function shellSingleQuote(value: string): string {
-  if (/[\0\r\n]/u.test(value)) {
-    throw new Error("启动脚本字段不能包含空字节或换行符");
-  }
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 export function rewriteScriptShebang(scriptContent: string, bashBin: string): string {
   assertValidShebangBinary(bashBin);
   const normalized = scriptContent.replace(/\r\n/gu, "\n");
@@ -101,144 +94,6 @@ export function rewriteScriptShebang(scriptContent: string, bashBin: string): st
   return firstNewline === -1
     ? `#!${bashBin}\n`
     : `#!${bashBin}${normalized.slice(firstNewline)}`;
-}
-
-function renderGitFastPathEnvLines(): readonly string[] {
-  const deniedEnvCase = [
-    ...[...GIT_GUARD_DENIED_ENV_KEYS].sort(),
-    "GIT_CONFIG_KEY_*",
-    "GIT_CONFIG_VALUE_*",
-    "DYLD_*",
-  ].join("|");
-  const envWhitelistCase = [...GIT_AI_ENV_WHITELIST].sort().join("|");
-  return [
-    'if [ "$fast_passthrough" -eq 1 ]; then',
-    "  for _orca_v in $(compgen -e); do",
-    '    case "$_orca_v" in',
-    `      ${deniedEnvCase}) fast_passthrough=0; break ;;`,
-    "    esac",
-    "  done",
-    "fi",
-    'if [ "$fast_passthrough" -eq 1 ]; then',
-    "  for _orca_ed in EDITOR VISUAL GIT_EDITOR GIT_SEQUENCE_EDITOR; do",
-    '    _orca_ed_val="${!_orca_ed:-}"',
-    '    case "$_orca_ed_val" in',
-    '      ""|:|true|vi|vim|nvim|nano|emacs|emacsclient|code|subl|micro) ;;',
-    "      *) fast_passthrough=0; break ;;",
-    "    esac",
-    "  done",
-    "fi",
-    'if [ "$fast_passthrough" -eq 1 ]; then',
-    "  for _orca_v in $(compgen -e); do",
-    '    case "$_orca_v" in',
-    `      ${envWhitelistCase}) ;;`,
-    '      *) unset -v "$_orca_v" 2>/dev/null || true ;;',
-    "    esac",
-    "  done",
-    '  ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"',
-    "fi",
-  ];
-}
-
-function renderGitFastPathLines(): readonly string[] {
-  const valueFlagsCase = [...GIT_GLOBAL_VALUE_FLAGS].join("|");
-  const exitFlagsCase = [...GIT_GLOBAL_EXIT_FLAGS].join("|");
-  const singleGlobalCase = [
-    ...GIT_GLOBAL_BOOLEAN_FLAGS,
-    ...[...GIT_GLOBAL_EQUALS_FLAGS].map((flag) => `${flag}=*`),
-  ].join("|");
-  const revParseFlagsCase = [...GIT_FAST_PATH_REV_PARSE_FLAGS].sort().join("|");
-  return [
-    'subcmd=""',
-    "skip_next=0",
-    "fast_exit=0",
-    "needs_guard=0",
-    "in_rev_parse=0",
-    'for arg in "$@"; do',
-    '  if [ "$in_rev_parse" -eq 1 ]; then',
-    '    case "$arg" in',
-    `      ${revParseFlagsCase}) ;;`,
-    "      -*) needs_guard=1; break ;;",
-    "      *) ;;",
-    "    esac",
-    "    continue",
-    "  fi",
-    '  if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi',
-    '  case "$arg" in',
-    `    ${valueFlagsCase}) skip_next=1 ;;`,
-    `    ${exitFlagsCase}) fast_exit=1; break ;;`,
-    `    ${singleGlobalCase}) ;;`,
-    "    -*) needs_guard=1; break ;;",
-    '    rev-parse) subcmd="$arg"; in_rev_parse=1 ;;',
-    '    *) subcmd="$arg"; needs_guard=1; break ;;',
-    "  esac",
-    "done",
-    "fast_passthrough=0",
-    'if [ "$needs_guard" -eq 0 ] && [ "$skip_next" -eq 0 ]; then',
-    '  if [ "$fast_exit" -eq 1 ] || [ -z "$subcmd" ] || [ "$in_rev_parse" -eq 1 ]; then',
-    "    fast_passthrough=1",
-    "  fi",
-    "fi",
-    ...renderGitFastPathEnvLines(),
-  ];
-}
-
-export function renderGitLauncherScript(params: LauncherRenderParams): string {
-  assertValidShebangBinary(params.bashBin);
-  const checkEntry = `${params.releaseDir}/check-git-push.mjs`;
-  const reinstallHint = "请运行 node tools/install-shims.ts 重新安装防泄露替身（见 docs/push-guard.md）。";
-  return [
-    `#!${params.bashBin}`,
-    `# 由 orca-board tools/install-shims.ts 生成（version: ${params.version}）`,
-    "# 内联纯 bash 快速分流，路径与快照 SHA-256 全部写死，不依赖 HOME 或 PATH。",
-    "set -euo pipefail",
-    `reinstall_hint=${shellSingleQuote(reinstallHint)}`,
-    'depth="${ORCA_BOARD_GIT_DEPTH:-0}"',
-    'if [[ ! "$depth" =~ ^[0-9]+$ ]]; then',
-    '  echo "git 防泄露替身检测到非法的递归深度（ORCA_BOARD_GIT_DEPTH），已中止。${reinstall_hint}" >&2',
-    "  exit 1",
-    "fi",
-    'if [ "$depth" -ge 4 ]; then',
-    '  echo "git 防泄露替身检测到递归调用，已中止。${reinstall_hint}" >&2',
-    "  exit 1",
-    "fi",
-    `real_git=${shellSingleQuote(params.realGit)}`,
-    `shim_self=${shellSingleQuote(params.gitShimPath)}`,
-    'if [ ! -x "$real_git" ] || [ -d "$real_git" ] || [ "$real_git" -ef "$0" ] || [ "$real_git" -ef "$shim_self" ]; then',
-    '  echo "git 防泄露替身配置的 ORCA_BOARD_REAL_GIT 无效或指向替身自身（${real_git}）。${reinstall_hint}" >&2',
-    "  exit 127",
-    "fi",
-    ...renderGitFastPathLines(),
-    `ORCA_BOARD_SHIM_VERSION=${shellSingleQuote(params.version)} \\`,
-    `ORCA_BOARD_SHIM_DIGEST=${shellSingleQuote(params.digest)} \\`,
-    `ORCA_BOARD_GIT_SHIM=${shellSingleQuote(params.gitShimPath)} \\`,
-    `ORCA_BOARD_REAL_GIT=${shellSingleQuote(params.realGit)} \\`,
-    `ORCA_BOARD_REAL_GH=${shellSingleQuote(params.realGh)} \\`,
-    `ORCA_BOARD_NODE_BIN=${shellSingleQuote(params.nodeBin)} \\`,
-    `ORCA_BOARD_GITLEAKS_BIN=${shellSingleQuote(params.gitleaksBin)} \\`,
-    `ORCA_BOARD_PRIVATE_GITLEAKS=${shellSingleQuote(params.privateConfig)} \\`,
-    `exec ${shellSingleQuote(params.nodeBin)} ${shellSingleQuote(checkEntry)} "$@"`,
-    "",
-  ].join("\n");
-}
-
-export function renderGhLauncherScript(params: LauncherRenderParams): string {
-  assertValidShebangBinary(params.bashBin);
-  const checkEntry = `${params.releaseDir}/check-outbound-github.mjs`;
-  return [
-    `#!${params.bashBin}`,
-    `# 由 orca-board tools/install-shims.ts 生成（version: ${params.version}）`,
-    "# 路径与快照 SHA-256 全部写死，不依赖 HOME 或 PATH；升级或改动路径后请重新运行安装脚本。",
-    `ORCA_BOARD_SHIM_VERSION=${shellSingleQuote(params.version)} \\`,
-    `ORCA_BOARD_SHIM_DIGEST=${shellSingleQuote(params.digest)} \\`,
-    `ORCA_BOARD_GH_SHIM=${shellSingleQuote(params.ghShimPath)} \\`,
-    `ORCA_BOARD_REAL_GH=${shellSingleQuote(params.realGh)} \\`,
-    `ORCA_BOARD_REAL_GIT=${shellSingleQuote(params.realGit)} \\`,
-    `ORCA_BOARD_GITLEAKS_BIN=${shellSingleQuote(params.gitleaksBin)} \\`,
-    `ORCA_BOARD_PRIVATE_GITLEAKS=${shellSingleQuote(params.privateConfig)} \\`,
-    `exec ${shellSingleQuote(params.nodeBin)} ${shellSingleQuote(checkEntry)} "$@"`,
-    "",
-  ].join("\n");
 }
 
 function buildCliOptions(parsed: Readonly<Record<string, string>>): InstallShimsCliOptions {

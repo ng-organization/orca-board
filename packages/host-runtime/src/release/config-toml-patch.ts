@@ -20,11 +20,20 @@ function hasSectionKey(parsed: Readonly<Record<string, unknown>>, section: strin
   return Object.hasOwn(secVal, key);
 }
 
-function isSectionHeaderLine(line: string, targetHeader: string): boolean {
+function isSectionHeaderLine(line: string, section: string): boolean {
   const trimmed = line.trim();
-  if (trimmed === targetHeader) return true;
-  if (!trimmed.startsWith(targetHeader)) return false;
-  return trimmed.slice(targetHeader.length).trim().startsWith("#");
+  if (!trimmed.startsWith("[")) return false;
+  const closeIdx = trimmed.indexOf("]");
+  if (closeIdx <= 1) return false;
+  const inside = trimmed.slice(1, closeIdx).trim();
+  if (inside !== section) return false;
+  const tail = trimmed.slice(closeIdx + 1).trim();
+  return tail.length === 0 || tail.startsWith("#");
+}
+
+function hasInlineOrExistingSectionTable(parsed: Readonly<Record<string, unknown>>, section: string): boolean {
+  const val = parsed[section];
+  return typeof val === "object" && val !== null && !Array.isArray(val);
 }
 
 function groupEntriesBySection(entries: readonly ConfigPathEntry[]): Map<string, ConfigPathEntry[]> {
@@ -62,11 +71,11 @@ export function applyMissingConfigTomlEntries(
   const appendedSections: string[] = [];
 
   for (const [section, sectionEntries] of groupEntriesBySection(missing)) {
-    const headerIdx = lines.findIndex((line) => isSectionHeaderLine(line, `[${section}]`));
+    const headerIdx = lines.findIndex((line) => isSectionHeaderLine(line, section));
     const newLines = sectionEntries.map((e) => `${e.key} = "${escapeTomlString(e.value)}"`);
     if (headerIdx >= 0) {
       lines = [...lines.slice(0, headerIdx + 1), ...newLines, ...lines.slice(headerIdx + 1)];
-    } else {
+    } else if (!hasInlineOrExistingSectionTable(parsed, section)) {
       appendedSections.push(`[${section}]\n${newLines.join("\n")}`);
     }
   }

@@ -1,0 +1,176 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { assertNotOwnerCopyInIsolatedRun } from "@orca-board/host-runtime";
+import { resolveManagedInstallPaths } from "../system-service/service-spec.ts";
+import type { ServicePlatformAdapter } from "../system-service/service-platform.ts";
+
+export type CheckoutBuilder = (params: {
+  readonly checkoutPath: string;
+  readonly installRoot: string;
+  readonly shortSha: string;
+  readonly versionId: string;
+  readonly versionDir: string;
+}) => Promise<{ readonly ok: true; readonly buildId?: string } | { readonly ok: false; readonly detail: string }>;
+
+function escapeSqlLiteral(value: string): string {
+  return value.replaceAll("'", "''");
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function fsyncPath(filePath: string, isDir: boolean): void {
+  const fd = openSync(filePath, isDir ? "r" : "r+");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function findMissingManagedEntries(installRoot: string): readonly string[] {
+  const managed = resolveManagedInstallPaths(installRoot);
+  const missing: string[] = [];
+  if (!existsSync(managed.nodePath)) missing.push(managed.nodePath);
+  if (!existsSync(managed.serverEntryPath)) missing.push(managed.serverEntryPath);
+  return missing;
+}
+
+export function backupSqliteForAdopt(dbFile: string, backupsDir: string, stamp: string): string {
+  assertNotOwnerCopyInIsolatedRun({ dirs: [backupsDir], files: [dbFile] });
+  mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
+  const finalPath = join(backupsDir, `upgrade-before-adopt-${stamp}.sqlite`);
+  const tmpPath = join(backupsDir, `.upgrade-before-adopt-${stamp}-${randomBytes(4).toString("hex")}.sqlite.tmp`);
+  rmSync(tmpPath, { force: true });
+  const db = new DatabaseSync(dbFile, { readOnly: true });
+  try {
+    db.exec(`VACUUM INTO '${escapeSqlLiteral(tmpPath)}'`);
+    fsyncPath(tmpPath, false);
+    chmodSync(tmpPath, 0o600);
+    renameSync(tmpPath, finalPath);
+    fsyncPath(backupsDir, true);
+    return finalPath;
+  } catch (err: unknown) {
+    rmSync(tmpPath, { force: true });
+    throw err;
+  } finally {
+    db.close();
+  }
+}
+
+export function restoreSqliteFromBackup(backupPath: string, dbFile: string): void {
+  assertNotOwnerCopyInIsolatedRun({ files: [dbFile, backupPath] });
+  const tmpPath = `${dbFile}.restore-${randomBytes(4).toString("hex")}.tmp`;
+  copyFileSync(backupPath, tmpPath);
+  fsyncPath(tmpPath, false);
+  chmodSync(tmpPath, 0o600);
+  rmSync(`${dbFile}-wal`, { force: true });
+  rmSync(`${dbFile}-shm`, { force: true });
+  renameSync(tmpPath, dbFile);
+  fsyncPath(dirname(dbFile), true);
+}
+
+function switchCurrentLinkAtomic(installRoot: string, versionId: string): void {
+  assertNotOwnerCopyInIsolatedRun({ dirs: [installRoot], files: [join(installRoot, "current")] });
+  const currentLink = join(installRoot, "current");
+  const tmpLink = join(installRoot, `.current-${randomBytes(4).toString("hex")}.tmp`);
+  const relTarget = join("versions", versionId);
+  try {
+    symlinkSync(relTarget, tmpLink);
+    renameSync(tmpLink, currentLink);
+    fsyncPath(installRoot, true);
+  } catch (err: unknown) {
+    rmSync(tmpLink, { force: true });
+    throw err;
+  }
+}
+
+function writeLauncherWrapperAtomic(installRoot: string, binDir: string): string {
+  const launcherFile = join(binDir, "orca");
+  assertNotOwnerCopyInIsolatedRun({ files: [launcherFile] });
+  mkdirSync(binDir, { recursive: true, mode: 0o755 });
+  const content = `#!/bin/sh\nexec ${shellQuote(join(installRoot, "current", "bin", "orca"))} "$@"\n`;
+  const tmpPath = join(binDir, `.orca-${randomBytes(4).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o755 });
+    fsyncPath(tmpPath, false);
+    chmodSync(tmpPath, 0o755);
+    renameSync(tmpPath, launcherFile);
+    fsyncPath(binDir, true);
+    return launcherFile;
+  } catch (err: unknown) {
+    rmSync(tmpPath, { force: true });
+    throw err;
+  }
+}
+
+export async function validateGitCheckout(
+  checkoutPath: string,
+  adapter: ServicePlatformAdapter,
+): Promise<{ readonly ok: true; readonly shortSha: string } | { readonly ok: false; readonly detail: string }> {
+  const top = await adapter.runCommand("git", ["-C", checkoutPath, "rev-parse", "--is-inside-work-tree"], 5_000);
+  if (top.exitCode !== 0 || top.stdout.trim() !== "true") return { ok: false, detail: "not a git checkout" };
+  const status = await adapter.runCommand("git", ["-C", checkoutPath, "status", "--porcelain"], 5_000);
+  if (status.exitCode !== 0 || status.stdout.trim().length > 0) return { ok: false, detail: "working tree is not clean" };
+  const anc = await adapter.runCommand("git", ["-C", checkoutPath, "merge-base", "--is-ancestor", "HEAD", "origin/main"], 5_000);
+  if (anc.exitCode !== 0) return { ok: false, detail: "HEAD is not an ancestor of origin/main" };
+  const sha = await adapter.runCommand("git", ["-C", checkoutPath, "rev-parse", "--short=12", "HEAD"], 5_000);
+  if (sha.exitCode !== 0 || sha.stdout.trim().length === 0) return { ok: false, detail: "failed to read HEAD sha" };
+  return { ok: true, shortSha: sha.stdout.trim() };
+}
+
+async function defaultCheckoutBuilder(
+  adapter: ServicePlatformAdapter,
+  params: Parameters<CheckoutBuilder>[0],
+): Promise<{ readonly ok: true; readonly buildId?: string } | { readonly ok: false; readonly detail: string }> {
+  const pkgScript = join(params.checkoutPath, "tools", "release", "release-package.ts");
+  if (!existsSync(pkgScript)) {
+    return { ok: false, detail: `release packager not found at ${pkgScript}` };
+  }
+  const shaRes = await adapter.runCommand("git", ["-C", params.checkoutPath, "rev-parse", "HEAD"], 5_000);
+  if (shaRes.exitCode !== 0 || shaRes.stdout.trim().length === 0) {
+    return { ok: false, detail: "failed to read full HEAD commit sha" };
+  }
+  const stagingOut = join(params.installRoot, "staging", params.versionId);
+  mkdirSync(stagingOut, { recursive: true, mode: 0o700 });
+  const res = await adapter.runCommand(
+    adapter.execPath,
+    [pkgScript, "--tag", "v0.0.0", "--commit", shaRes.stdout.trim(), "--seq", "1", "--out-dir", stagingOut, "--local-node-bin", adapter.execPath],
+    120_000,
+  );
+  if (res.exitCode !== 0) {
+    const stderr = res.stderr.trim();
+    const stdout = res.stdout.trim();
+    const detail = stderr.length > 0 ? stderr : stdout.length > 0 ? stdout : `exit code ${String(res.exitCode)}`;
+    return { ok: false, detail };
+  }
+  return existsSync(join(params.versionDir, "bin", "node"))
+    ? { ok: true, buildId: params.versionId }
+    : { ok: false, detail: `built version directory missing at ${params.versionDir}` };
+}
+
+export async function buildAndActivateFromCheckout(params: {
+  readonly checkoutPath: string;
+  readonly shortSha: string;
+  readonly installRoot: string;
+  readonly binDir: string;
+  readonly adapter: ServicePlatformAdapter;
+  readonly checkoutBuilder?: CheckoutBuilder;
+}): Promise<{ readonly ok: true; readonly versionId: string; readonly buildId?: string; readonly launcherPath: string } | { readonly ok: false; readonly detail: string }> {
+  const versionId = `checkout-${params.shortSha}`;
+  const versionDir = join(params.installRoot, "versions", versionId);
+  assertNotOwnerCopyInIsolatedRun({ dirs: [params.installRoot, versionDir], files: [join(params.binDir, "orca")] });
+  const builder = params.checkoutBuilder ?? ((p) => defaultCheckoutBuilder(params.adapter, p));
+  const built = await builder({ checkoutPath: params.checkoutPath, installRoot: params.installRoot, shortSha: params.shortSha, versionId, versionDir });
+  if (!built.ok) return built;
+  const missing = findMissingManagedEntries(params.installRoot);
+  if (missing.length > 0 && !existsSync(join(versionDir, "bin", "node"))) {
+    return { ok: false, detail: `version directory missing bin/node: ${versionDir}` };
+  }
+  switchCurrentLinkAtomic(params.installRoot, versionId);
+  const launcherPath = writeLauncherWrapperAtomic(params.installRoot, params.binDir);
+  return { ok: true, versionId, ...(built.buildId !== undefined ? { buildId: built.buildId } : {}), launcherPath };
+}

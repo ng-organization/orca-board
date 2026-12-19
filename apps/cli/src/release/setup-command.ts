@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import type { DiagnosticCheckItem, SetupCommandReport } from "@orca-board/contract";
-import { resolveInstallPaths } from "@orca-board/host-runtime";
+import { DEFAULT_SERVER_PORT, resolveInstallPaths } from "@orca-board/host-runtime";
 import { formatBuiltinCommandHelp, invalidOptionFailure, type GlobalCliFlags } from "../api-definition/arg-router.ts";
 import type { ResolvedCliConfig, ResolveCliConfigResult } from "../config/config.ts";
 import type { TailscaleCommandRunner } from "../pairing/tailscale.ts";
@@ -98,6 +98,7 @@ function formatSetupHelp(contractVersion: string, translator: CliTranslator = de
       `  --skip-tailscale        ${translator(CLI_DETAIL_I18N_KEYS.OPTION_SKIP_TAILSCALE)}`,
       `  --skip-pair             ${translator(CLI_DETAIL_I18N_KEYS.OPTION_SKIP_PAIR)}`,
       `  --orca-home <dir>       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ORCA_HOME)}`,
+      `  --port <port>           ${translator(CLI_DETAIL_I18N_KEYS.OPTION_PORT, { port: DEFAULT_SERVER_PORT })}`,
       `  --timeout-ms <ms>       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_TIMEOUT_MS, { timeoutMs: DEFAULT_SERVICE_READY_TIMEOUT_MS })}`,
     ],
     contractVersion,
@@ -117,7 +118,7 @@ interface ExecuteSetupCommandOptions {
 }
 
 function buildPairStep(args: ParsedSetupArgs, translator: CliTranslator): DiagnosticCheckItem {
-  if (args.skipPair) return { id: "pair", status: "not_applicable", summary: "Pairing guide skipped" };
+  if (args.skipPair) return { id: "pair", status: "not_applicable", summary: translator(CLI_DETAIL_I18N_KEYS.SETUP_PAIR_SKIPPED) };
   return { id: "pair", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.SETUP_PAIR_GUIDE) };
 }
 
@@ -132,10 +133,10 @@ async function executeSetupCommand(options: ExecuteSetupCommandOptions): Promise
     });
   }
   const installPaths = resolveInstallPaths({ env, homeDir, ...optHome });
-  const hcCheck = await runHcCheckStep(adapter, env);
-  const aiCheck = runAiProgramsCheckStep(env);
-  const shimCheck = await runInstallShimsStep({ env, homeDir, ...optHome });
-  const configCheck = runConfigPathsStep({ env, configFile: config.paths.configFilePath });
+  const hcCheck = await runHcCheckStep(adapter, env, translator);
+  const aiCheck = runAiProgramsCheckStep(env, translator);
+  const shimCheck = await runInstallShimsStep({ env, homeDir, adapter, translator, ...optHome });
+  const configCheck = runConfigPathsStep({ env, configFile: config.paths.configFilePath, translator });
   const serviceStep = await runServiceStep({
     env, homeDir, config, adapter, translator, ...optHome,
     ...(args.portOverride !== undefined ? { portOverride: args.portOverride } : {}),
@@ -153,13 +154,13 @@ async function executeSetupCommand(options: ExecuteSetupCommandOptions): Promise
   };
 }
 
-function formatSetupReportText(report: SetupCommandReport): string {
+function formatSetupReportText(report: SetupCommandReport, translator: CliTranslator): string {
   const lines = report.checks.map((c) => {
     const tail = c.fix ?? c.hint ?? c.detail;
     return `[${c.status.toUpperCase()}] ${c.id}: ${c.summary}${tail !== undefined ? ` — ${tail}` : ""}`;
   });
   if (report.notices !== undefined) lines.push(...report.notices);
-  if (report.sudoScriptPath !== undefined) lines.push(`sudo script: ${report.sudoScriptPath}`);
+  if (report.sudoScriptPath !== undefined) lines.push(translator(CLI_DETAIL_I18N_KEYS.SETUP_SUDO_SCRIPT_LABEL, { path: report.sudoScriptPath }));
   return `${lines.join("\n")}\n`;
 }
 
@@ -198,6 +199,6 @@ export async function handleSetupBuiltin(params: ReleaseBuiltinContext): Promise
     adapter: params.adapter, runTailscaleCommand: params.runTailscaleCommand, translator: params.translator,
   });
   if (parsed.data.json) params.emitJsonStdout(report);
-  else params.writeStdout(formatSetupReportText(report));
+  else params.writeStdout(formatSetupReportText(report, params.translator));
   return report.ok ? CLI_EXIT_CODES.OK : CLI_EXIT_CODES.ERROR;
 }

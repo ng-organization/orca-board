@@ -229,7 +229,23 @@ export {
   type ParsedShimLauncherInfo,
 } from "./release/dependency-checks.ts";
 export {
-  computeShimSnapshotDigest,
+  REQUIRED_SNAPSHOT_FILES,
+  computeSnapshotDigest,
+  lockSnapshotReadonly,
+  unlockTreeWritable,
+  verifySnapshotReadonlyPermissions,
+  type SnapshotDigestResult,
+} from "./release/shim-snapshot-integrity.ts";
+export {
+  assertSafePathValue,
+  assertValidShebangBinary,
+  renderGhLauncherScript,
+  renderGitLauncherScript,
+  shellSingleQuote,
+  type GitLauncherFastPathPolicy,
+  type LauncherRenderParams,
+} from "./release/shim-launcher-render.ts";
+export {
   installShimsFromSnapshot,
   type InstallShimsFromSnapshotOptions,
   type InstallShimsFromSnapshotResult,

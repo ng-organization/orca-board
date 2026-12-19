@@ -543,6 +543,9 @@ importers:
       '@orca-board/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
+      '@orca-board/outbound-args':
+        specifier: workspace:*
+        version: link:../../packages/outbound-args
       '@orpc/client':
         specifier: 'catalog:'
         version: 1.16.4
