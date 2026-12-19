@@ -33,7 +33,7 @@ export interface SpawnWorkGroupDeps {
   readonly cleanupTracker: WorkGroupCleanupTracker;
   readonly activePendingSlotHolders: Set<string>;
   readonly activeSpawningAgentIds: Set<AgentId>;
-  readonly callerIdentity?: Identity;
+  readonly callerIdentity: Identity;
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly workflow: readonly WorkflowNode[];

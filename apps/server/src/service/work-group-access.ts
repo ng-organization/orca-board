@@ -96,6 +96,17 @@ export function checkDisbandWorkGroupAccess(
   return checkSpawnerGroupAccess(identity, groupId, roles, "workGroups.disband");
 }
 
+export async function readEffectiveGroupRoles(
+  herdrClient: HerdrClientPort,
+  groupId: WorkGroupDocGroupId,
+  fallbackRoles: readonly RoleEntry[],
+): Promise<readonly RoleEntry[]> {
+  const rosterDoc = await readDocOrNull(herdrClient, workGroupRosterDocName(groupId), (raw) =>
+    WorkGroupRosterDocSchema.parse(raw),
+  );
+  return rosterDoc.value?.pinnedTables?.roles ?? fallbackRoles;
+}
+
 export function checkSpawnWorkGroupAccess(
   identity: Identity,
   groupId: WorkGroupDocGroupId,

@@ -121,9 +121,13 @@ export async function evaluateSpawnVendorRules(
     params.workflowNode !== undefined && params.workflowNode.checks.includes("vendor_differs_from_worker")
       ? params.workflowNode
       : undefined;
+  const workerRoleIds =
+    vendorNode !== undefined
+      ? params.roles.filter((r) => r.toolPolicy === "worker").map((r) => r.id)
+      : [];
   const mustDifferIds =
     vendorNode !== undefined
-      ? [...new Set(["worker", ...params.role.mustDifferVendorFrom])]
+      ? [...new Set([...workerRoleIds, ...params.role.mustDifferVendorFrom])]
       : params.role.mustDifferVendorFrom;
   if (mustDifferIds.length === 0) {
     return { ok: true, degradedToSameVendor: false };
@@ -138,9 +142,9 @@ export async function evaluateSpawnVendorRules(
     roles: params.roles,
   });
   if (!availableRes.ok) return availableRes;
-  if (vendorNode !== undefined) {
+  if (vendorNode !== undefined && workerRoleIds.length > 0) {
     const workerRes = evaluateVendorDifference({
-      role: { ...params.role, mustDifferVendorFrom: ["worker"] },
+      role: { ...params.role, mustDifferVendorFrom: workerRoleIds },
       peers,
       programs: params.aiPrograms,
       availableVendors: availableRes.vendors,
