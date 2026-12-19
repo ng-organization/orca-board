@@ -14,6 +14,8 @@ import {
   type IosCheckSample,
 } from "./ios-sim-checks.ts";
 import { acquireSingletonLock, validateLoopbackUrl, validateOutDir } from "./ios-sim-env.ts";
+import { onceAsync } from "./appium-safari-session.ts";
+import { createCleanupCoordinator } from "./ios-sim-check.ts";
 
 const VALID_SAMPLE: IosCheckSample = {
   zoomCheck: {
@@ -79,6 +81,8 @@ describe("ios-sim-checks 纯判定函数", () => {
 
   it("isComposerVisibleInViewport 检查输入框非零尺寸且落在可视视口内", () => {
     expect(isComposerVisibleInViewport({ composerRect: { x: 12, y: 220, width: 850, height: 44 }, viewportOffsetTop: 0, viewportHeight: 292 })).toBe(true);
+    expect(isComposerVisibleInViewport({ composerRect: { x: 12, y: 650, width: 378, height: 44 }, viewportOffsetTop: 0, viewportHeight: 714 })).toBe(true);
+    expect(isComposerVisibleInViewport({ composerRect: { x: 12, y: 50, width: 378, height: 44 }, viewportOffsetTop: 100, viewportHeight: 411 })).toBe(false);
     expect(isComposerVisibleInViewport({ composerRect: { x: 12, y: 260, width: 850, height: 44 }, viewportOffsetTop: 0, viewportHeight: 292 })).toBe(false);
     expect(isComposerVisibleInViewport({ composerRect: { x: 12, y: 100, width: 0, height: 44 }, viewportOffsetTop: 0, viewportHeight: 292 })).toBe(false);
   });
@@ -88,6 +92,33 @@ describe("ios-sim-checks 纯判定函数", () => {
     expect(report.status).toBe("pass");
     expect(report.manualCheckItems).toBe(MANUAL_CHECK_ITEMS);
     expect(report.manualCheckItems.some((item) => item.title.includes("100dvh"))).toBe(true);
+  });
+});
+
+describe("ios-sim 并发清理协调", () => {
+  it("createCleanupCoordinator 与 onceAsync 并发调用共用同一 Promise 且按 LIFO 只跑一次", async () => {
+    let releaseFirst: (() => void) | undefined;
+    const order: string[] = [];
+    const slowCleanup = onceAsync(async () => {
+      order.push("first-start");
+      await new Promise<void>((res) => { releaseFirst = res; });
+      order.push("first-done");
+    });
+    const coordinator = createCleanupCoordinator();
+    coordinator.register(slowCleanup);
+    coordinator.register(() => { order.push("second"); return Promise.resolve(); });
+
+    const call1 = coordinator.runAll();
+    const call2 = coordinator.runAll();
+    const directRepeat = slowCleanup();
+    expect(call2).toBe(call1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(order).toEqual(["second", "first-start"]);
+
+    releaseFirst?.();
+    await Promise.all([call1, call2, directRepeat]);
+    expect(order).toEqual(["second", "first-start", "first-done"]);
   });
 });
 

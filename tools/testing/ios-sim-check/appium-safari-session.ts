@@ -259,15 +259,17 @@ export type CleanupRegistrar = (fn: () => Promise<void>) => void;
 const SESSION_CREATE_PREBUILT_TIMEOUT_MS = 120_000;
 const SESSION_CREATE_BUILD_TIMEOUT_MS = 600_000;
 
+export function onceAsync(fn: () => Promise<void>): () => Promise<void> {
+  let pending: Promise<void> | null = null;
+  return (): Promise<void> => (pending ??= fn());
+}
+
 function createProcessStopper(child: ChildProcess): () => Promise<void> {
-  let stopped = false;
-  return async (): Promise<void> => {
-    if (stopped) return;
-    stopped = true;
+  return onceAsync(async (): Promise<void> => {
     child.kill("SIGTERM");
     await waitForChildExit(child, 5_000);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-  };
+  });
 }
 
 export async function startSafariSession(
@@ -276,17 +278,13 @@ export async function startSafariSession(
   baseEnv: Readonly<Record<string, string | undefined>>,
   registerCleanup?: CleanupRegistrar,
 ): Promise<SafariSession> {
-  let simShutdownDone = false;
-  const shutdownIfNeeded = (): Promise<void> => {
-    if (simShutdownDone) return Promise.resolve();
-    simShutdownDone = true;
+  const shutdownIfNeeded = onceAsync((): Promise<void> => {
     shutdownSimulator(readyEnv.simulator.udid);
     return Promise.resolve();
-  };
+  });
   const willBoot = readyEnv.simulator.state !== "Booted";
   if (willBoot) registerCleanup?.(shutdownIfNeeded);
   const bootedByUs = bootSimulatorIfNeeded(readyEnv.simulator.udid, readyEnv.simulator.state);
-  if (!willBoot) simShutdownDone = true;
   const port = await findFreeLoopbackPort();
   const child = spawn(readyEnv.appiumBin, ["--address", "127.0.0.1", "--port", String(port), "--log-level", "info"], {
     env: { ...baseEnv, APPIUM_HOME: readyEnv.appiumDotHome }, stdio: ["ignore", "pipe", "pipe"],
@@ -294,15 +292,17 @@ export async function startSafariSession(
   const stopAppium = createProcessStopper(child);
   registerCleanup?.(stopAppium);
   let sessionId: string | null = null;
-  let sessionDeleted = false;
-  const deleteSession = async (): Promise<void> => {
-    if (sessionDeleted || sessionId === null) return;
-    sessionDeleted = true;
+  const deleteSession = onceAsync(async (): Promise<void> => {
+    if (sessionId === null) return;
     await sendWdRequest(port, "DELETE", `/session/${encodeURIComponent(sessionId)}`, undefined, 15_000).catch((err: unknown) => {
       process.stderr.write(`[verify:ios] close session warning: ${err instanceof Error ? err.message : String(err)}\n`);
     });
-  };
-  const cleanup = async (): Promise<void> => { await deleteSession(); await stopAppium(); if (bootedByUs) await shutdownIfNeeded(); };
+  });
+  const cleanup = onceAsync(async (): Promise<void> => {
+    await deleteSession();
+    await stopAppium();
+    if (bootedByUs) await shutdownIfNeeded();
+  });
   try {
     await waitForChildReady(child, "Appium", 45_000, (buf) => buf.includes("Appium REST http interface listener started"));
     const timeoutMs = readyEnv.usePrebuiltWda ? SESSION_CREATE_PREBUILT_TIMEOUT_MS : SESSION_CREATE_BUILD_TIMEOUT_MS;
