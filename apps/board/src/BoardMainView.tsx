@@ -76,6 +76,7 @@ export interface BoardMainViewProps {
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void; readonly onClearSelection: () => void;
+  readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
@@ -122,6 +123,7 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
         isDisconnected={main.isDisconnected} isForegroundQuiet={main.isForegroundQuiet} alertsNode={main.alertsNode}
         {...(main.onTogglePin !== undefined ? { onTogglePin: main.onTogglePin } : {})}
         {...(main.onRenameAgent !== undefined ? { onRenameAgent: main.onRenameAgent } : {})}
+        onComposerDraftChange={main.onComposerDraftChange}
         agentId={selection.agentId} agent={agentEntry.agent} projectName={agentEntry.projectName}
         onBack={main.onClearSelection} onUnauthorized={main.onUnauthorized} onVersionMismatch={main.onVersionMismatch}
       />

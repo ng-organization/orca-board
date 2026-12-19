@@ -232,9 +232,10 @@ export function useQuoteDrafts(): QuoteDraftsController {
     (agentId: AgentId): readonly ComposerQuote[] => byAgent.get(agentId) ?? EMPTY_QUOTES,
     [byAgent],
   );
+  const hasAnyQuotes = useCallback((): boolean => byAgent.size > 0, [byAgent]);
   return useMemo(
-    () => ({ getQuotes, addQuote, removeQuote, markQuotesSent, clearAll }),
-    [getQuotes, addQuote, removeQuote, markQuotesSent, clearAll],
+    () => ({ getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes }),
+    [getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes],
   );
 }
 

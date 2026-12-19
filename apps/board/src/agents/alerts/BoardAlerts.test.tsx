@@ -105,6 +105,40 @@ it("renders coral error slim banner with dismiss button and version mismatch sli
   expect(screen.queryByRole("button")).toBeNull();
 });
 
+it("renders update available banner with reload action and prioritizes version mismatch", () => {
+  const onReloadForUpdate = vi.fn();
+  const { rerender } = render(
+    <BoardAlerts
+      locale="zh-CN"
+      versionMismatch={false}
+      isOffline={false}
+      activeError={null}
+      updateAvailable
+      onReloadForUpdate={onReloadForUpdate}
+      onDismissError={() => undefined}
+    />,
+  );
+  const banner = screen.getByTestId("update-available-banner");
+  expect(banner.getAttribute("role")).toBe("status");
+  expect(banner.textContent).toContain("后台有新版本");
+  fireEvent.click(screen.getByRole("button", { name: "刷新看板" }));
+  expect(onReloadForUpdate).toHaveBeenCalledTimes(1);
+
+  rerender(
+    <BoardAlerts
+      locale="en"
+      versionMismatch
+      isOffline={false}
+      activeError={null}
+      updateAvailable
+      onReloadForUpdate={onReloadForUpdate}
+      onDismissError={() => undefined}
+    />,
+  );
+  expect(screen.queryByTestId("update-available-banner")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe("The server was updated. Reloading the board to match versions.");
+});
+
 it("suppresses only offline notice and stream storeError during quiet window without swallowing user-action bannerError", () => {
   const streamOnlyQuiet = resolveVisibleBoardAlerts({
     isAuthenticated: true,

@@ -63,6 +63,8 @@ export const zhCnBoard = {
   "board.error_backend_unreachable":
     "连不上后台，请检查网络连接和 Tailscale 是否已开启。",
   "board.version_mismatch_banner": "后台已更新，正在刷新看板以同步版本。",
+  "board.update_available_banner": "后台有新版本",
+  "board.update_available_action": "刷新看板",
   "board.loading_agents": "正在获取 AI 列表…",
   "board.empty_title": "现在没有在跑的 AI",
   "board.empty_body":

@@ -16,6 +16,8 @@ export interface BoardAlertsProps {
   readonly isOffline: boolean;
   readonly activeError: BoardApiErrorCode | null;
   readonly rateLimitRetrySeconds?: number | null | undefined;
+  readonly updateAvailable?: boolean | undefined;
+  readonly onReloadForUpdate?: (() => void) | undefined;
   readonly onDismissError: () => void;
 }
 
@@ -104,6 +106,12 @@ export function resolveVisibleBoardAlerts(params: {
 const WARNING_SLIM_BANNER_CLASS =
   "flex w-full max-w-full min-w-0 shrink-0 items-center justify-center gap-2 border-b border-warning-border bg-status-waiting-bg px-4 py-1.5 text-caption leading-tight font-medium text-status-waiting-fg";
 
+const UPDATE_SLIM_BANNER_CLASS =
+  "flex w-full max-w-full min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-tight font-medium text-status-waiting-fg";
+
+const UPDATE_RELOAD_BUTTON_CLASS =
+  "min-h-9 shrink-0 cursor-pointer rounded-md border border-warning-border bg-bg-surface px-3 py-1.5 text-caption leading-tight font-semibold whitespace-nowrap text-status-waiting-fg transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+
 const ERROR_SLIM_BANNER_CLASS =
   "flex w-full max-w-full min-w-0 shrink-0 items-center justify-between gap-3 border-b border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg";
 
@@ -148,9 +156,22 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
       </div>
     );
   }
-  if (!props.isOffline && props.activeError === null) return null;
+  const showUpdateBanner = props.updateAvailable === true;
+  if (!showUpdateBanner && !props.isOffline && props.activeError === null) return null;
   return (
     <>
+      {showUpdateBanner ? (
+        <div className={UPDATE_SLIM_BANNER_CLASS} role="status" aria-atomic="true" data-testid="update-available-banner">
+          <span className="min-w-0 flex-1 wrap-anywhere">{t(props.locale, "board.update_available_banner")}</span>
+          <button
+            type="button"
+            onClick={props.onReloadForUpdate}
+            className={UPDATE_RELOAD_BUTTON_CLASS}
+          >
+            {t(props.locale, "board.update_available_action")}
+          </button>
+        </div>
+      ) : null}
       {props.isOffline ? (
         <div className={WARNING_SLIM_BANNER_CLASS} role="status" aria-atomic="true" data-testid="offline-notice">
           <OfflineSpinnerIcon />
