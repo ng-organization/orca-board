@@ -187,7 +187,7 @@ export async function getWorkGroupFromDocs(ctx: RosterOpContext, groupId: WorkGr
   return { workGroup: mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx), inbox: inboxDoc.value?.entries ?? [] };
 }
 
-async function stopMemberTerminal(dispatch: HerdrDispatchPort, address: string): Promise<void> {
+export async function stopMemberTerminal(dispatch: HerdrDispatchPort, address: string): Promise<void> {
   if (dispatch.killTerminal !== undefined) {
     try { await dispatch.killTerminal({ terminal: address }); } catch (err: unknown) {
       if (extractHerdrRpcErrorKind(err) !== "not_found") throw err;
@@ -219,12 +219,51 @@ async function cleanupRegisteredWorktrees(
   return results;
 }
 
+export async function clearMemberStagedDirInRoster(params: {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly groupId: WorkGroupDocGroupId;
+  readonly terminalId: string;
+  readonly machineCtx: MachineLookupContext;
+}): Promise<boolean> {
+  return casUpdateDoc({
+    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch,
+    docName: workGroupRosterDocName(params.groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
+    mutate: (current) => {
+      if (current === null) return { nextDoc: null, shouldWrite: false, result: false };
+      let changed = false;
+      const members = current.members.map((m) => {
+        if (m.stagedDir === undefined) return m;
+        if (!sameTerminalRef(m.terminalId, params.terminalId, params.machineCtx) && m.agentId !== params.terminalId) {
+          return m;
+        }
+        changed = true;
+        return {
+          terminalId: m.terminalId,
+          address: m.address,
+          role: m.role,
+          deliveredReportSeq: m.deliveredReportSeq,
+          ...(m.aiProgram !== undefined ? { aiProgram: m.aiProgram } : {}),
+          ...(m.model !== undefined ? { model: m.model } : {}),
+          ...(m.degradedToSameVendor !== undefined ? { degradedToSameVendor: m.degradedToSameVendor } : {}),
+          ...(m.agentId !== undefined ? { agentId: m.agentId } : {}),
+        };
+      });
+      return { nextDoc: { ...current, members }, shouldWrite: changed, result: changed };
+    },
+  });
+}
+
 export async function disbandWorkGroupInDocs(
   ctx: RosterOpContext,
   input: {
     readonly groupId: WorkGroupDocGroupId;
     readonly force?: boolean;
-    readonly onCleanupGroup?: (memberRefs: readonly string[], machineCtx: MachineLookupContext) => Promise<void>;
+    readonly onCleanupGroup?: (
+      memberRefs: readonly string[],
+      machineCtx: MachineLookupContext,
+      persistedMembers: readonly WorkGroupMemberRecord[],
+    ) => Promise<void>;
   },
 ): Promise<DisbandWorkGroupOutput> {
   const [rosterDoc, listed] = await Promise.all([
@@ -242,7 +281,7 @@ export async function disbandWorkGroupInDocs(
     stoppedMembers.push(member.terminalId);
   }
   const memberRefs = merged.members.flatMap((m) => [m.terminalId, m.address]);
-  await input.onCleanupGroup?.(memberRefs, machineCtx);
+  await input.onCleanupGroup?.(memberRefs, machineCtx, rosterDoc.value.members);
   const worktrees = await cleanupRegisteredWorktrees(ctx, rosterDoc.value.worktrees, machineCtx, input.force === true);
   const releasedHolders = await releaseGroupHoldersInDoc({ herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch }, memberRefs, machineCtx);
   await casUpdateDoc({

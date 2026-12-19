@@ -166,12 +166,27 @@ export async function listSlotsFromDoc(
   };
 }
 
+function isProtectedHolder(
+  holder: string,
+  resolved: ReturnType<typeof resolveTerminalRef>,
+  protectedHolders: ReadonlySet<string> | undefined,
+): boolean {
+  if (protectedHolders === undefined || protectedHolders.size === 0) return false;
+  return (
+    protectedHolders.has(holder) ||
+    protectedHolders.has(resolved.terminalId) ||
+    protectedHolders.has(resolved.address)
+  );
+}
+
 function shouldAutoReclaimHolder(
   holder: string,
   machineCtx: MachineLookupContext,
   terminalsByAddress: ReadonlyMap<string, HerdrTerminal>,
+  protectedHolders?: ReadonlySet<string>,
 ): boolean {
   const resolved = resolveTerminalRef(holder, machineCtx);
+  if (isProtectedHolder(holder, resolved, protectedHolders)) return false;
   if (resolved.isOffline) return false;
   const terminal = terminalsByAddress.get(resolved.address);
   return terminal === undefined || terminal.state === "finished";
@@ -204,10 +219,15 @@ export async function reconcileSlotsInDoc(
   deps: SlotDeps,
   machineCtx: MachineLookupContext,
   terminals: readonly HerdrTerminal[],
+  protectedHolders?: ReadonlySet<string>,
 ): Promise<void> {
   const existing = await readDocOrNull(deps.herdrClient, ORCA_SLOTS_DOC_NAME, parseSlotsDoc);
   if (existing.value === null || existing.value.scopes.length === 0) return;
   const byAddress = new Map(terminals.map((t) => [t.address, t]));
+  const protectedSnapshot =
+    protectedHolders !== undefined && protectedHolders.size > 0
+      ? new Set(protectedHolders)
+      : undefined;
   await casUpdateDoc({
     ...deps,
     docName: ORCA_SLOTS_DOC_NAME,
@@ -216,7 +236,10 @@ export async function reconcileSlotsInDoc(
       if (current === null || current.scopes.length === 0) {
         return { nextDoc: current, shouldWrite: false, result: undefined };
       }
-      const swept = sweepSlotsDoc(current, (h) => shouldAutoReclaimHolder(h, machineCtx, byAddress));
+      const swept = sweepSlotsDoc(
+        current,
+        (h) => shouldAutoReclaimHolder(h, machineCtx, byAddress, protectedSnapshot),
+      );
       return { nextDoc: swept.nextDoc, shouldWrite: swept.droppedHolders.length > 0, result: undefined };
     },
   });

@@ -2,10 +2,13 @@ import {
   AgentIdSchema,
   type AgentId,
   type WorkGroupDocGroupId,
+  type WorkGroupMemberRecord,
 } from "@orca-board/contract";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { AuthService } from "./auth-service.ts";
+import { cleanupPersistedMemberAssets } from "./work-group-orphan-cleanup.ts";
 import { removeStagedRoleDir } from "./work-group-staging.ts";
 import {
   resolveTerminalRef,
@@ -25,6 +28,7 @@ export interface TrackedSpawnedRole {
 
 export interface WorkGroupCleanupDeps {
   readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch?: HerdrDispatchPort;
   readonly authService?: AuthService;
   readonly logger: ServerLogger;
 }
@@ -39,6 +43,10 @@ export class WorkGroupCleanupTracker {
 
   track(entry: TrackedSpawnedRole): void {
     this.entries.set(entry.agentId, entry);
+  }
+
+  untrack(agentId: AgentId): void {
+    this.entries.delete(agentId);
   }
 
   private async executeCleanup(entry: TrackedSpawnedRole): Promise<void> {
@@ -83,11 +91,37 @@ export class WorkGroupCleanupTracker {
     }
   }
 
-  async cleanupGroup(
+  private async cleanupPersistedGroupMembers(
+    groupId: WorkGroupDocGroupId,
+    persistedMembers: readonly WorkGroupMemberRecord[],
+    cleanedAgentIds: ReadonlySet<AgentId>,
+    machineCtx: MachineLookupContext,
+  ): Promise<void> {
+    if (this.deps.herdrDispatch === undefined) return;
+    const orphanDeps = {
+      herdrClient: this.deps.herdrClient,
+      herdrDispatch: this.deps.herdrDispatch,
+      ...(this.deps.authService !== undefined ? { authService: this.deps.authService } : {}),
+      logger: this.deps.logger,
+    };
+    for (const member of persistedMembers) {
+      if (member.agentId !== undefined && cleanedAgentIds.has(member.agentId)) continue;
+      if (member.agentId === undefined && member.stagedDir === undefined) continue;
+      await cleanupPersistedMemberAssets({
+        deps: orphanDeps,
+        groupId,
+        member,
+        machineCtx,
+        clearRosterStagedDir: false,
+      });
+    }
+  }
+
+  private collectGroupEntries(
     groupId: WorkGroupDocGroupId,
     memberRefs: readonly string[],
     machineCtx: MachineLookupContext,
-  ): Promise<void> {
+  ): TrackedSpawnedRole[] {
     const matched: TrackedSpawnedRole[] = [];
     for (const entry of this.entries.values()) {
       const inGroup =
@@ -97,13 +131,23 @@ export class WorkGroupCleanupTracker {
             sameTerminalRef(entry.address, ref, machineCtx) ||
             sameTerminalRef(entry.terminalId, ref, machineCtx),
         );
-      if (inGroup) {
-        matched.push(entry);
-      }
+      if (inGroup) matched.push(entry);
     }
-    for (const entry of matched) {
+    return matched;
+  }
+
+  async cleanupGroup(
+    groupId: WorkGroupDocGroupId,
+    memberRefs: readonly string[],
+    machineCtx: MachineLookupContext,
+    persistedMembers: readonly WorkGroupMemberRecord[] = [],
+  ): Promise<void> {
+    const cleanedAgentIds = new Set<AgentId>();
+    for (const entry of this.collectGroupEntries(groupId, memberRefs, machineCtx)) {
+      cleanedAgentIds.add(entry.agentId);
       await this.executeCleanup(entry);
     }
+    await this.cleanupPersistedGroupMembers(groupId, persistedMembers, cleanedAgentIds, machineCtx);
     for (const ref of memberRefs) {
       const resolved = resolveTerminalRef(ref, machineCtx);
       const parsedAgentId = AgentIdSchema.safeParse(resolved.terminalId);

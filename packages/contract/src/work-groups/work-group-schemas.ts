@@ -7,6 +7,7 @@ import {
   Sha256HexSchema,
 } from "../shared/collaboration-identifiers.ts";
 import {
+  AgentIdSchema,
   IsoTimestampSchema,
   MachineCodeSchema,
   OrcaWorkGroupLabelSchema,
@@ -54,6 +55,8 @@ export const WorkGroupMemberRecordSchema = z.strictObject({
   aiProgram: AiProgramIdSchema.optional(),
   model: FixedModelIdSchema.optional(),
   degradedToSameVendor: z.boolean().optional(),
+  agentId: AgentIdSchema.optional(),
+  stagedDir: z.string().min(1).max(1024).optional(),
 });
 export type WorkGroupMemberRecord = z.infer<typeof WorkGroupMemberRecordSchema>;
 

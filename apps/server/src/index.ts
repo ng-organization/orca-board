@@ -25,7 +25,7 @@ import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { createOwnerSlashCommandsRouteHandler } from "./api/owner-slash-commands-route.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, executeServerTeardown, isServiceModeEnv, listenHttpServer, recordStartupFailure, type ServerTeardownSteps } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
-import { createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
+import { buildSpawnUrlConfig, createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
@@ -58,6 +58,7 @@ export interface StartServerOptions {
   readonly createGithubCliAdapter?: GithubCliAdapterFactory; readonly githubCliTimeoutMs?: number;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
+  readonly allowInsecureRemoteSpawnUrl?: boolean;
 }
 
 export interface RunningServer {
@@ -101,6 +102,8 @@ function createCoreBoardAndWorkGroups(params: {
   readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
   readonly projectResolver: ProjectResolverPort; readonly store: StoragePort; readonly authService: AuthService;
   readonly getApiBaseUrl: () => string;
+  readonly getRemoteApiBaseUrl: () => string | null;
+  readonly allowInsecureRemoteSpawnUrl: boolean;
   readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
 }) {
   let observer: HerdrActivityObserver | null = null;
@@ -120,7 +123,8 @@ function createCoreBoardAndWorkGroups(params: {
   const workGroupService = createWorkGroupService({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
     configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms,
-    authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, logger: params.logger, ...params.nowOpt,
+    authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
+    allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
   });
   observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
   return { boardService, workGroupService };
@@ -135,11 +139,15 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const boundPortRef = { port: config.server.port };
   const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
-  const getApiBaseUrl = (): string => {
-    const pairingUrl = tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port);
-    const origin = (pairingUrl ?? `http://${config.server.host}:${String(boundPortRef.port)}`).replace(/\/$/u, "");
-    return `${origin}${API_PREFIX}`;
-  };
+  const { getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl } = buildSpawnUrlConfig({
+    apiPrefix: API_PREFIX,
+    host: config.server.host,
+    tailscaleHostResolver,
+    boundPortRef,
+    ...(options?.allowInsecureRemoteSpawnUrl !== undefined ? { allowInsecureRemoteSpawnUrl: options.allowInsecureRemoteSpawnUrl } : {}),
+    hasCustomHerdrClient: options?.herdrClient !== undefined,
+    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+  });
   const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, stateDir: config.paths.stateDir, ...nowOpt });
   const authService = createAuthService({
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
@@ -148,7 +156,8 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
   const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
   const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
-    config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService, getApiBaseUrl, logger, homeOpt, nowOpt,
+    config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService,
+    getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, logger, homeOpt, nowOpt,
   });
   const remoteQueue = new PerMachineSerialQueue();
   const sessionLocator = options?.sessionLocator ?? createSessionLocator({
