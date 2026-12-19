@@ -118,7 +118,7 @@ function createCoreBoardAndWorkGroups(params: {
   });
   const workGroupService = createWorkGroupService({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
-    configVersion: params.orchestration.version, logger: params.logger, ...params.nowOpt,
+    configVersion: params.orchestration.version, roles: params.orchestration.roles, logger: params.logger, ...params.nowOpt,
   });
   observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
   return { boardService, workGroupService };

@@ -3,6 +3,15 @@ import type { RequestContext } from "./orpc-shared.ts";
 import { buildOrpcError, requireService } from "./segment3-handlers.ts";
 
 function throwWorkGroupServiceError(err: WorkGroupServiceError): never {
+  if (err.code === "FORBIDDEN") {
+    throw buildOrpcError(
+      "FORBIDDEN",
+      403,
+      { identity: err.identity, procedure: err.procedure },
+      false,
+      "request_owner_action",
+    );
+  }
   if (err.code === "INVALID_INPUT") {
     throw buildOrpcError(
       "INVALID_INPUT",

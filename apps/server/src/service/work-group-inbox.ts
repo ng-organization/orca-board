@@ -143,24 +143,57 @@ function upsertRosterMember(
   return { nextMembers: members.map((item, i) => (i === idx ? updated : item)), prevSeq, deliveredSeq };
 }
 
-async function appendInboxEntryCas(params: DeliverReportParams, entry: WorkGroupInboxEntry): Promise<void> {
-  await casUpdateDoc({
+type InboxUpsertOutcome = "inserted" | "upgraded" | "duplicate";
+
+function findMatchingInboxIndex(
+  entries: readonly WorkGroupInboxEntry[],
+  entry: WorkGroupInboxEntry,
+  machineCtx: MachineLookupContext,
+): number {
+  return entries.findIndex(
+    (item) =>
+      item.id === entry.id ||
+      (item.seq === entry.seq && sameTerminalRef(item.from, entry.from, machineCtx)),
+  );
+}
+
+async function upsertInboxEntryCas(
+  params: DeliverReportParams,
+  entry: WorkGroupInboxEntry,
+): Promise<InboxUpsertOutcome> {
+  return casUpdateDoc<WorkGroupInboxDoc, InboxUpsertOutcome>({
     herdrClient: params.herdrClient,
     herdrDispatch: params.herdrDispatch,
     docName: workGroupInboxDocName(params.groupId),
     parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
     mutate: (current) => {
       const base: WorkGroupInboxDoc = current ?? { groupId: params.groupId, entries: [] };
-      const alreadyInBox = base.entries.some(
-        (item) =>
-          item.id === entry.id ||
-          (item.seq === entry.seq && sameTerminalRef(item.from, entry.from, params.machineCtx)),
-      );
-      if (alreadyInBox) return { nextDoc: base, shouldWrite: false, result: undefined };
+      const existingIdx = findMatchingInboxIndex(base.entries, entry, params.machineCtx);
+      if (existingIdx >= 0) {
+        const prev = base.entries[existingIdx];
+        if (prev?.recoveredFromLabel === true && !params.recoveredFromLabel) {
+          const upgraded: WorkGroupInboxEntry = { ...entry, recoveredFromLabel: false };
+          const entries = base.entries.map((item, i) => (i === existingIdx ? upgraded : item));
+          return { nextDoc: { groupId: params.groupId, entries }, shouldWrite: true, result: "upgraded" };
+        }
+        return { nextDoc: base, shouldWrite: false, result: "duplicate" };
+      }
       const pruned = pruneInboxEntries([...base.entries, entry]);
-      return { nextDoc: { groupId: params.groupId, entries: pruned }, shouldWrite: true, result: undefined };
+      return { nextDoc: { groupId: params.groupId, entries: pruned }, shouldWrite: true, result: "inserted" };
     },
   });
+}
+
+async function hasRecoverablePlaceholder(
+  params: DeliverReportParams,
+  entry: WorkGroupInboxEntry,
+): Promise<boolean> {
+  const inboxDoc = await readDocOrNull(params.herdrClient, workGroupInboxDocName(params.groupId), (raw) =>
+    WorkGroupInboxDocSchema.parse(raw),
+  );
+  const entries = inboxDoc.value?.entries ?? [];
+  const idx = findMatchingInboxIndex(entries, entry, params.machineCtx);
+  return idx >= 0 && entries[idx]?.recoveredFromLabel === true;
 }
 
 interface RosterAdvanceOutcome {
@@ -197,19 +230,22 @@ export async function deliverWorkGroupReport(params: DeliverReportParams): Promi
     WorkGroupRosterDocSchema.parse(raw),
   );
   if (initialRoster.value === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
+  const entry = buildInboxEntry(params);
   const existing = initialRoster.value.members.find(
     (m) =>
       sameTerminalRef(m.terminalId, params.resolvedMember.terminalId, params.machineCtx) ||
       sameTerminalRef(m.address, params.resolvedMember.address, params.machineCtx),
   );
   if (existing !== undefined && existing.deliveredReportSeq >= params.seq) {
-    return { ok: true, deduplicated: true, deliveredReportSeq: existing.deliveredReportSeq };
+    if (params.recoveredFromLabel || !(await hasRecoverablePlaceholder(params, entry))) {
+      return { ok: true, deduplicated: true, deliveredReportSeq: existing.deliveredReportSeq };
+    }
   }
-  const entry = buildInboxEntry(params);
-  await appendInboxEntryCas(params, entry);
+  const inboxOutcome = await upsertInboxEntryCas(params, entry);
   const step = await advanceRosterSeqCas(params);
   if (!step.found) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
-  if (step.advanced) {
+  const shouldWake = step.advanced || inboxOutcome === "upgraded";
+  if (shouldWake) {
     params.onReportAdvanced?.(params.groupId);
     const leadAddress = resolveTerminalRef(step.leadRef, params.machineCtx).address;
     await params.herdrDispatch.sendToTerminal({
@@ -217,7 +253,7 @@ export async function deliverWorkGroupReport(params: DeliverReportParams): Promi
       text: `[${params.groupId}] ${params.resolvedMember.terminalId} (${entry.role}) ${params.kind} #${String(params.seq)}: ${params.summary}`,
     });
   }
-  return { ok: true, deduplicated: !step.advanced, deliveredReportSeq: step.deliveredSeq };
+  return { ok: true, deduplicated: !shouldWake, deliveredReportSeq: step.deliveredSeq };
 }
 
 export function findMemberRoleFromTerminals(

@@ -9,8 +9,8 @@ import {
   type GithubCliAdapterOptions,
 } from "./adapters/github-cli.ts";
 import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
-import { startServer } from "./index.ts";
-import { createGithubCiRuntime, resolveBoardStaticReader } from "./server-bootstrap.ts";
+import { loadServerConfig, startServer } from "./index.ts";
+import { createGithubCiRuntime, loadServerOrchestrationConfig, resolveBoardStaticReader } from "./server-bootstrap.ts";
 import type { BoardService } from "./service/board-service.ts";
 
 const checkedBoardDirs = vi.hoisted((): { active: boolean; paths: string[] } => ({ active: false, paths: [] }));
@@ -189,4 +189,15 @@ it("resolves boardDistDir with explicit option > ORCA_BOARD_DIST_DIR > default a
     }),
   ).toBeUndefined();
   expect(checkedDirs.length).toBe(countBeforeBlank);
+});
+
+it("applies ORCA_ROLE_* overrides from process.env in loadServerOrchestrationConfig and updates version hash", async () => {
+  const root = mkdtempSync(join(tmpdir(), "orca-role-env-"));
+  tempDirs.push(root);
+  const serverConfig = loadServerConfig({ env: { ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0" } });
+  const baseline = await loadServerOrchestrationConfig(serverConfig);
+  vi.stubEnv("ORCA_ROLE_WORKER_MODEL", "gemini-helium-low");
+  const overridden = await loadServerOrchestrationConfig(serverConfig);
+  expect(overridden.roles.find((r) => r.id === "worker")?.model).toBe("gemini-helium-low");
+  expect(overridden.version).not.toBe(baseline.version);
 });

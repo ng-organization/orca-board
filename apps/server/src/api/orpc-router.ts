@@ -255,30 +255,30 @@ function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: Cre
     workGroups: {
       start: guarded.workGroups.start.handler(async ({ input, context }) => {
         await assertStrictJsonTypes(context, { issueNumber: "number" });
-        return unwrapWorkGroupResult(svc().startWorkGroup(input));
+        return unwrapWorkGroupResult(svc().startWorkGroup(requireIdentity(context.identity), input));
       }),
-      list: guarded.workGroups.list.handler(() => unwrapWorkGroupResult(svc().listWorkGroups())),
-      get: guarded.workGroups.get.handler(({ input }) => unwrapWorkGroupResult(svc().getWorkGroup(input))),
+      list: guarded.workGroups.list.handler(({ context }) => unwrapWorkGroupResult(svc().listWorkGroups(requireIdentity(context.identity)))),
+      get: guarded.workGroups.get.handler(({ input, context }) => unwrapWorkGroupResult(svc().getWorkGroup(requireIdentity(context.identity), input))),
       report: guarded.workGroups.report.handler(async ({ input, context }) => {
         await assertStrictJsonTypes(context, { seq: "number" });
-        return unwrapWorkGroupResult(svc().reportWorkGroup(input));
+        return unwrapWorkGroupResult(svc().reportWorkGroup(requireIdentity(context.identity), input));
       }),
       wait: guarded.workGroups.wait.handler(async ({ input, context, signal }) => {
         await assertStrictJsonTypes(context, { timeoutSeconds: "number" });
-        return unwrapWorkGroupResult(svc().waitWorkGroup(input, signal ?? context.signal));
+        return unwrapWorkGroupResult(svc().waitWorkGroup(requireIdentity(context.identity), input, signal ?? context.signal));
       }),
-      disband: guarded.workGroups.disband.handler(({ input }) => unwrapWorkGroupResult(svc().disbandWorkGroup(input))),
+      disband: guarded.workGroups.disband.handler(({ input, context }) => unwrapWorkGroupResult(svc().disbandWorkGroup(requireIdentity(context.identity), input))),
     },
     slots: {
       acquire: guarded.slots.acquire.handler(async ({ input, context }) => {
         await assertStrictJsonTypes(context, { limit: "number" });
-        return unwrapWorkGroupResult(svc().acquireSlot(input));
+        return unwrapWorkGroupResult(svc().acquireSlot(requireIdentity(context.identity), input));
       }),
       release: guarded.slots.release.handler(async ({ input, context }) => {
         await assertStrictJsonTypes(context, { force: "boolean" });
-        return unwrapWorkGroupResult(svc().releaseSlot(input));
+        return unwrapWorkGroupResult(svc().releaseSlot(requireIdentity(context.identity), input));
       }),
-      list: guarded.slots.list.handler(() => unwrapWorkGroupResult(svc().listSlots())),
+      list: guarded.slots.list.handler(({ context }) => unwrapWorkGroupResult(svc().listSlots(requireIdentity(context.identity)))),
     },
   };
 }

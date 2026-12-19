@@ -63,7 +63,7 @@ async function mountInMemoryApp(core: FakeWorkGroupCore, localOverrideToml?: str
     store, eventBus, logger, activityThrottleMs: 10, crashedAgentRetentionHours: 1, machinePollIntervalMs: 60_000,
   });
   const workGroupService = createWorkGroupService({
-    herdrClient: core.client, herdrDispatch: core.dispatch, boardService, store, configVersion: loaded.version, logger,
+    herdrClient: core.client, herdrDispatch: core.dispatch, boardService, store, configVersion: loaded.version, roles: loaded.roles, logger,
   });
   observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
   const questionService = createQuestionService({ boardService, herdrDispatch: core.dispatch, store, logger, roles: loaded.roles });
@@ -187,7 +187,63 @@ it("protects offline device slots, auto-reclaims online exited holders, handles 
 
   const roleToken = booted.authService.issueCredential({
     kind: "role", role: "worker", machineCode: LOCAL_MACHINE_CODE, projectId: REPO_PROJECT,
-    workGroupId: "m1:wg-805-a1b2c3", issueNumber: 805,
+    workGroupId: `m1:${started.groupId}`, issueNumber: 805002,
   }).token;
-  expect((await booted.sendHttp("GET", "/work-groups", undefined, roleToken)).status).toBe(200);
+  const ownList = parseJson(
+    (await booted.sendHttp("GET", "/work-groups", undefined, roleToken)).text,
+    z.object({ workGroups: z.array(z.object({ groupId: z.string() })) }),
+  );
+  expect(ownList.workGroups.map((w) => w.groupId)).toEqual([started.groupId]);
+});
+
+it("enforces role permissions, cross-group isolation, leadTerminalId validity, and report.from membership", async () => {
+  const core = new FakeWorkGroupCore("/tmp/work-auth");
+  await core.addTerminal("m1:t1");
+  await core.addTerminal("m1:t2");
+  await core.addTerminal("m2:t9");
+  await core.addTerminal("m1:t88");
+  const booted = await mountInMemoryApp(core);
+  const issueRole = (role: "worker" | "lead" | "liaison", groupId: string | null, issueNumber: number | null) =>
+    booted.authService.issueCredential(
+      role === "liaison"
+        ? { kind: "role", role: "liaison", machineCode: LOCAL_MACHINE_CODE, projectId: REPO_PROJECT, workGroupId: null, issueNumber: null }
+        : { kind: "role", role, machineCode: LOCAL_MACHINE_CODE, projectId: REPO_PROJECT, workGroupId: `m1:${groupId ?? "wg-1-aaaaaa"}`, issueNumber: issueNumber ?? 1 },
+    ).token;
+
+  expect((await booted.sendHttp("POST", "/work-groups", { projectId: REPO_PROJECT, issueNumber: 805010, leadTerminalId: "m1:missing" })).status).toBe(400);
+  expect((await booted.sendHttp("POST", "/work-groups", { projectId: REPO_PROJECT, issueNumber: 805010, leadTerminalId: "m2:t9" })).status).toBe(400);
+
+  const gA = parseJson(
+    (await booted.sendHttp("POST", "/work-groups", { projectId: REPO_PROJECT, issueNumber: 805011, leadTerminalId: "m1:t1" })).text,
+    z.object({ groupId: z.string() }),
+  ).groupId;
+  const gB = parseJson(
+    (await booted.sendHttp("POST", "/work-groups", { projectId: REPO_PROJECT, issueNumber: 805012, leadTerminalId: "m1:t2" })).text,
+    z.object({ groupId: z.string() }),
+  ).groupId;
+  await core.addTerminal("m2:t5", { group: gA, "orca.role": "worker" });
+  await core.addTerminal("m2:t6", { group: gB, "orca.role": "worker" });
+
+  const workerA = issueRole("worker", gA, 805011);
+  const leadA = issueRole("lead", gA, 805011);
+  const liaison = issueRole("liaison", null, null);
+
+  expect((await booted.sendHttp("POST", "/work-groups", { projectId: REPO_PROJECT, issueNumber: 805013, leadTerminalId: "m1:t1" }, workerA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", "/work-groups", { projectId: REPO_PROJECT, issueNumber: 805013, leadTerminalId: "m1:t1" }, liaison)).status).toBe(200);
+  const listA = parseJson((await booted.sendHttp("GET", "/work-groups", undefined, workerA)).text, z.object({ workGroups: z.array(z.object({ groupId: z.string() })) }));
+  expect(listA.workGroups.map((w) => w.groupId)).toEqual([gA]);
+  expect((await booted.sendHttp("GET", `/work-groups/${gB}`, undefined, workerA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", `/work-groups/${gB}/wait`, { timeoutSeconds: 1 }, workerA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", `/work-groups/${gB}/report`, { from: "m2:t6", seq: 1, report: { kind: "done", summary: "x", links: ["pr#1"], evidence: "e" } }, workerA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", `/work-groups/${gA}/report`, { from: "m1:t88", seq: 1, report: { kind: "done", summary: "x", links: ["pr#1"], evidence: "e" } })).status).toBe(400);
+  expect((await booted.sendHttp("POST", `/work-groups/${gA}/disband`, {}, workerA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", `/work-groups/${gB}/disband`, {}, leadA)).status).toBe(403);
+
+  const scope = "resource:box2-core-id:gemini_app";
+  expect((await booted.sendHttp("POST", "/slots/acquire", { scope, holder: "m2:t6" })).status).toBe(200);
+  expect((await booted.sendHttp("POST", "/slots/release", { scope, holder: "m2:t6" }, workerA)).status).toBe(403);
+  await core.setRemoteState("unreachable");
+  expect((await booted.sendHttp("POST", "/slots/release", { scope, holder: "m2:t6", force: true }, workerA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", "/slots/release", { scope, holder: "m2:t6", force: true }, leadA)).status).toBe(200);
+  expect((await booted.sendHttp("POST", `/work-groups/${gA}/disband`, {}, leadA)).status).toBe(200);
 });
