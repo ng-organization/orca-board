@@ -66,6 +66,8 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
     "Cannot connect to the backend. Check your network and Tailscale.",
   "board.version_mismatch_banner":
     "The server was updated. Reloading the board to match versions.",
+  "board.update_available_banner": "A new version is available",
+  "board.update_available_action": "Reload",
   "board.loading_agents": "Loading AIs…",
   "board.empty_title": "No running AIs right now",
   "board.empty_body":

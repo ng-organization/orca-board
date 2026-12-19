@@ -10,6 +10,7 @@ import { DevicesView } from "./pairing/devices/DevicesView.tsx";
 import { deriveDefaultDeviceName, resolveSubmittedDeviceName } from "./pairing/exchange/device-environment.ts";
 import { PairingPage, type PairingViewMode } from "./pairing/exchange/PairingPage.tsx";
 import { useExchangePairingAction } from "./pairing/exchange/use-pairing-exchange.ts";
+import { useForegroundVersionUpdate } from "./pairing/shell/foreground-version-update.ts";
 import { detectInitialLocale, persistLocale, readStoredLocale, toggleLocale } from "./pairing/shell/locale.ts";
 import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./pairing/shell/visual-viewport.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
@@ -51,6 +52,7 @@ interface BoardRuntimeProps {
   readonly onApplyServerDefaultLocale: (next: Locale) => void;
   readonly session: BoardSessionSetup; readonly now: () => number; readonly tickIntervalMs: number;
   readonly pairingSuccessDelayMs?: number | undefined; readonly onReload: () => void;
+  readonly onBuildUpdateReload?: (() => void) | undefined;
 }
 
 function useBoardEffectsBundle(params: {
@@ -231,6 +233,12 @@ function buildDevicesView(props: BoardRuntimeProps, state: ReturnType<typeof use
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
   const nav = usePinnedDefaultNavigation(state);
+  const composerHasDraftRef = useRef<boolean>(false);
+  const handleComposerDraftChange = useCallback((hasDraft: boolean): void => { composerHasDraftRef.current = hasDraft; }, []);
+  const versionUpdate = useForegroundVersionUpdate({
+    disabled: state.versionMismatch, onReload: props.onBuildUpdateReload,
+    hasUnsentDraft: () => composerHasDraftRef.current || state.quotesController.hasAnyQuotes?.() === true,
+  });
   const isAuthenticated = state.token !== null;
   useLayoutEffect(() => {
     if (typeof document !== "undefined") document.title = formatBoardDocumentTitle(props.locale, isAuthenticated ? state.snapshot.waitingAgentCount : 0);
@@ -254,6 +262,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     <BoardAlerts
       locale={props.locale} versionMismatch={state.versionMismatch} isOffline={visibleAlerts.showOfflineNotice}
       activeError={visibleAlerts.authenticatedError} rateLimitRetrySeconds={state.rateLimitRetrySeconds}
+      updateAvailable={versionUpdate.updateAvailable} onReloadForUpdate={versionUpdate.reloadNow}
       onDismissError={() => { state.setErrorState(null, null); props.session.boardStore.setError(null); }}
     />
   );
@@ -273,7 +282,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           selection={state.selection} isAutoSelection={state.isAutoSelection}
           onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById} onMarkReadAgent={state.markRead}
           onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)} onTogglePin={state.pinTerminal}
-          onSelectTerminal={nav.selectTerminal} onClearSelection={nav.clearSelection}
+          onSelectTerminal={nav.selectTerminal} onClearSelection={nav.clearSelection} onComposerDraftChange={handleComposerDraftChange}
           onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
         />
       </main>
@@ -297,6 +306,7 @@ export function BoardApp(props: BoardAppProps): ReactElement {
         isManualLocale={isManualLocale} onApplyServerDefaultLocale={setLocale} session={session}
         now={props.now ?? Date.now} tickIntervalMs={props.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS}
         pairingSuccessDelayMs={props.pairingSuccessDelayMs} onReload={props.onReload ?? defaultReloadPage}
+        onBuildUpdateReload={props.onReload}
       />
     </QueryClientProvider>
   );

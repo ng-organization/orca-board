@@ -4,7 +4,7 @@ import {
   type SendAgentMessageOutput,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { type DragEvent, type ReactElement } from "react";
+import { useEffect, type DragEvent, type ReactElement } from "react";
 import { formatAgentDisplayName, formatBoardApiError } from "../../agents/state/labels.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
@@ -38,6 +38,7 @@ export interface MessageComposerProps {
   readonly onBackToCurrentSession: () => void;
   readonly onOpenTerminalFallback: () => void;
   readonly onMessageSent: (output: SendAgentMessageOutput, sentText: string) => void;
+  readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -107,7 +108,7 @@ function ComposerAttachmentStrips(props: {
 }
 
 export function MessageComposer(props: MessageComposerProps): ReactElement {
-  const { locale, agent } = props;
+  const { locale, agent, onComposerDraftChange } = props;
   const isDisconnected = props.isDisconnected === true;
   const postDenyPrompt = props.postDenyPrompt === true;
   const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession, postDenyPrompt, props.loginQuestion ?? null);
@@ -119,6 +120,13 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
     onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });
+  const hasComposerDraft = ctrl.text.trim().length > 0 || ctrl.images.length > 0;
+  useEffect(() => {
+    onComposerDraftChange?.(hasComposerDraft);
+  }, [hasComposerDraft, onComposerDraftChange]);
+  useEffect(() => () => {
+    onComposerDraftChange?.(false);
+  }, [onComposerDraftChange]);
   const stop = useStopAgentController({
     apiBundle: props.apiBundle, agent, isLocked: isInputBlocked, sending: ctrl.sending,
     ...(props.sessionSwitchBus !== undefined ? { sessionSwitchBus: props.sessionSwitchBus } : {}),

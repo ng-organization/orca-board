@@ -49,6 +49,7 @@ export interface ConversationViewProps {
   readonly alertsNode?: ReactElement | null | undefined;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
+  readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
   readonly onBack: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
@@ -255,6 +256,7 @@ function ConversationComposerDock(props: {
       sessionSwitchBus={props.sessionSwitchBus} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote} onQuotesSent={quotes.onQuotesSent}
       onBackToCurrentSession={props.onBackToCurrent} onOpenTerminalFallback={props.onOpenTerminal}
       onMessageSent={(output, sentText) => { clearPostDenyPrompt(viewProps.agentId); conv.recordSentMessage(output, sentText); props.onBumpScroll(); }}
+      onComposerDraftChange={viewProps.onComposerDraftChange}
       onUnauthorized={viewProps.onUnauthorized} onVersionMismatch={viewProps.onVersionMismatch}
     />
   );

@@ -9,6 +9,7 @@ export interface QuoteDraftsController {
   readonly removeQuote: (agentId: string, index: number) => void;
   readonly markQuotesSent: (agentId: string, sentQuotes: readonly ComposerQuote[]) => void;
   readonly clearAll: () => void;
+  readonly hasAnyQuotes?: () => boolean;
 }
 
 export interface ParsedLeadingQuote {
