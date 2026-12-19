@@ -108,16 +108,24 @@ describe("ios-sim 并发清理协调", () => {
     coordinator.register(slowCleanup);
     coordinator.register(() => { order.push("second"); return Promise.resolve(); });
 
+    let call1Settled = false;
+    let repeatSettled = false;
     const call1 = coordinator.runAll();
     const call2 = coordinator.runAll();
     const directRepeat = slowCleanup();
+    const trackedCall1 = call1.finally(() => { call1Settled = true; });
+    const trackedRepeat = directRepeat.finally(() => { repeatSettled = true; });
     expect(call2).toBe(call1);
     await Promise.resolve();
     await Promise.resolve();
     expect(order).toEqual(["second", "first-start"]);
+    expect(call1Settled).toBe(false);
+    expect(repeatSettled).toBe(false);
 
     releaseFirst?.();
-    await Promise.all([call1, call2, directRepeat]);
+    await Promise.all([trackedCall1, call2, trackedRepeat]);
+    expect(call1Settled).toBe(true);
+    expect(repeatSettled).toBe(true);
     expect(order).toEqual(["second", "first-start", "first-done"]);
   });
 });

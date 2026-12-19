@@ -236,9 +236,9 @@ async function runLiveIosCheck(
   try {
     return await executeWithLockedSimulator(args, outDir, repoRoot, envCheck, env, cleanup.register);
   } finally {
+    await cleanup.runAll();
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
-    await cleanup.runAll();
     lockResult.lock.release();
   }
 }
