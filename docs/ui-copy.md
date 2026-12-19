@@ -50,6 +50,7 @@
 | 称呼交办人 | `你` | `You` | 不用 `您` |
 | 指代 AI | `这个 AI` | `this AI` / `this agent` | 不用 `该 AI`、`目标 AI`、`它` |
 | 指代所在或远端电脑 | `对应电脑`（本机标 `本机`） | `Target machine` / `Machine`（`This device`） | 不用 `那台电脑`、`目标电脑` |
+| 工作组、席位与设备核对命令 | `工作组` / `席位` / `工作副本` / `本机标签` / `核对对应电脑的工作组运行环境` | `work group` / `slot` / `worktree` / `local label` / `Run work group device readiness checks on a target machine` | `device` 摘要保留前缀并结尾写 `（ls、revoke、check）`；汇报失败报错保留并提示 `标签` / `label` |
 | 二进制容量与省略号 | `8 MiB`、`…` | `8 MiB`、`…` | 不用 `MB`，不用三个英文句点 `...` |
 
 ## 一手资料依据

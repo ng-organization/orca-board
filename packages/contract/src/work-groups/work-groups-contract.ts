@@ -67,7 +67,7 @@ export const startWorkGroupProcedure = defineProcedure({
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_START_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 })
   .input(StartWorkGroupInputSchema)
   .output(StartWorkGroupOutputSchema);
@@ -81,7 +81,7 @@ export const listWorkGroupsProcedure = defineProcedure({
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 }).output(ListWorkGroupsOutputSchema);
 
 export const getWorkGroupProcedure = defineProcedure({
@@ -93,7 +93,7 @@ export const getWorkGroupProcedure = defineProcedure({
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 })
   .input(GetWorkGroupInputSchema)
   .output(GetWorkGroupOutputSchema);
@@ -107,7 +107,7 @@ export const checkWorkGroupDeviceProcedure = defineProcedure({
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_START_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 })
   .input(CheckWorkGroupDeviceInputSchema)
   .output(CheckWorkGroupDeviceOutputSchema);
@@ -121,7 +121,7 @@ export const spawnWorkGroupProcedure = defineProcedure({
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 })
   .input(SpawnWorkGroupInputSchema)
   .output(SpawnWorkGroupOutputSchema);
@@ -135,7 +135,7 @@ export const reportWorkGroupProcedure = defineProcedure({
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 })
   .input(ReportWorkGroupInputSchema)
   .output(ReportWorkGroupOutputSchema);
@@ -149,7 +149,7 @@ export const waitWorkGroupProcedure = defineProcedure({
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 })
   .input(WaitWorkGroupInputSchema)
   .output(WaitWorkGroupOutputSchema);
@@ -163,7 +163,7 @@ export const disbandWorkGroupProcedure = defineProcedure({
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 })
   .input(DisbandWorkGroupInputSchema)
   .output(DisbandWorkGroupOutputSchema);
@@ -177,7 +177,7 @@ export const acquireSlotProcedure = defineProcedure({
   tags: ["slots"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 })
   .input(AcquireSlotInputSchema)
   .output(AcquireSlotOutputSchema);
@@ -191,7 +191,7 @@ export const releaseSlotProcedure = defineProcedure({
   tags: ["slots"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 })
   .input(ReleaseSlotInputSchema)
   .output(ReleaseSlotOutputSchema);
@@ -205,7 +205,7 @@ export const listSlotsProcedure = defineProcedure({
   tags: ["slots"],
   access: WORK_GROUP_ACCESS,
   scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: false },
+  cli: { exposeToAiCli: true },
 }).output(ListSlotsOutputSchema);
 
 export const workGroupsContract = {

@@ -49,6 +49,14 @@ export const DEFAULT_CLI_ALIASES: Readonly<
   Record<string, readonly (readonly string[])[]>
 > = {
   "agents.list": [["ls"]],
+  "workGroups.start": [["work-group", "start"]],
+  "workGroups.list": [["work-group", "list"]],
+  "workGroups.get": [["work-group", "get"]],
+  "workGroups.checkDevice": [["work-group", "check-device"]],
+  "workGroups.spawn": [["work-group", "spawn"]],
+  "workGroups.report": [["work-group", "report"]],
+  "workGroups.wait": [["work-group", "wait"]],
+  "workGroups.disband": [["work-group", "disband"]],
 };
 
 function registerPathOrThrow(

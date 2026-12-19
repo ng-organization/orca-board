@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-caf56c50fef2ff15",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-caf56c50fef2ff15. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-0e669810008c1cfe",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-0e669810008c1cfe. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -6803,7 +6803,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -7247,7 +7247,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -7705,7 +7705,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -8162,7 +8162,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -8679,7 +8679,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -9275,7 +9275,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -9752,7 +9752,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -10227,7 +10227,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -10683,7 +10683,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -11139,7 +11139,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",
@@ -11585,7 +11585,7 @@
           ]
         },
         "x-orca-cli": {
-          "exposeToAiCli": false
+          "exposeToAiCli": true
         },
         "x-orca-scope": {
           "owner": "all",

@@ -1,0 +1,36 @@
+import type { MessageKey } from "@orca-board/i18n";
+
+export const WORK_GROUP_I18N_KEYS = {
+  OPTION_DEVICE_MACHINE: "cli.help.option_device_machine",
+  COMMAND_DEVICE_CHECK_SUMMARY: "cli.help.command.device.check",
+  COMMAND_WORK_GROUPS_START_SUMMARY: "cli.help.command.work_groups.start",
+  COMMAND_WORK_GROUPS_LIST_SUMMARY: "cli.help.command.work_groups.list",
+  COMMAND_WORK_GROUPS_GET_SUMMARY: "cli.help.command.work_groups.get",
+  COMMAND_WORK_GROUPS_CHECK_DEVICE_SUMMARY:
+    "cli.help.command.work_groups.check_device",
+  COMMAND_WORK_GROUPS_SPAWN_SUMMARY: "cli.help.command.work_groups.spawn",
+  COMMAND_WORK_GROUPS_REPORT_SUMMARY: "cli.help.command.work_groups.report",
+  COMMAND_WORK_GROUPS_WAIT_SUMMARY: "cli.help.command.work_groups.wait",
+  COMMAND_WORK_GROUPS_DISBAND_SUMMARY: "cli.help.command.work_groups.disband",
+  COMMAND_SLOTS_ACQUIRE_SUMMARY: "cli.help.command.slots.acquire",
+  COMMAND_SLOTS_RELEASE_SUMMARY: "cli.help.command.slots.release",
+  COMMAND_SLOTS_LIST_SUMMARY: "cli.help.command.slots.list",
+  REPORT_LABEL_PRESERVED: "cli.error.report_label_preserved",
+  REPORT_LABEL_FAILED: "cli.error.report_label_failed",
+} as const satisfies Readonly<Record<string, MessageKey>>;
+
+export const WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS = {
+  "workGroups.start": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_START_SUMMARY,
+  "workGroups.list": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_LIST_SUMMARY,
+  "workGroups.get": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_GET_SUMMARY,
+  "workGroups.checkDevice":
+    WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_CHECK_DEVICE_SUMMARY,
+  "workGroups.spawn": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_SPAWN_SUMMARY,
+  "workGroups.report": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_REPORT_SUMMARY,
+  "workGroups.wait": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_WAIT_SUMMARY,
+  "workGroups.disband":
+    WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_DISBAND_SUMMARY,
+  "slots.acquire": WORK_GROUP_I18N_KEYS.COMMAND_SLOTS_ACQUIRE_SUMMARY,
+  "slots.release": WORK_GROUP_I18N_KEYS.COMMAND_SLOTS_RELEASE_SUMMARY,
+  "slots.list": WORK_GROUP_I18N_KEYS.COMMAND_SLOTS_LIST_SUMMARY,
+} as const satisfies Readonly<Record<string, MessageKey>>;
