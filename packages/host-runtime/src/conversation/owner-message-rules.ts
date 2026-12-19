@@ -43,7 +43,9 @@ interface ClaudeOwnerRecordLike {
   readonly isMeta?: boolean | undefined;
   readonly isSidechain?: boolean | undefined;
   readonly isCompactSummary?: boolean | undefined;
+  readonly operation?: unknown;
   readonly content?: unknown;
+  readonly attachment?: Readonly<Record<string, unknown>> | undefined;
   readonly message?: Readonly<Record<string, unknown>> | undefined;
 }
 
@@ -248,18 +250,54 @@ export function extractClaudeSkillLoadNameFromContent(content: unknown): string 
   return skillName.slice(0, 200);
 }
 
+function readTrimmedString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function isHumanQueuedCommandAttachment(
+  attachment: Readonly<Record<string, unknown>> | undefined,
+): attachment is Readonly<Record<string, unknown>> {
+  if (attachment === undefined) return false;
+  if (readTrimmedString(attachment["type"]) !== "queued_command") return false;
+  if (attachment["commandMode"] === "task-notification") return false;
+  const origin = attachment["origin"];
+  return (
+    typeof origin === "object" &&
+    origin !== null &&
+    !Array.isArray(origin) &&
+    "kind" in origin &&
+    origin.kind === "human"
+  );
+}
+
 /**
  * Extracts the owner-authored message from a parsed Claude Code transcript
- * record, or returns `null` if the record is not an owner message or has no
- * owner-authored text.
+ * record (`user`, human `attachment` `queued_command`, or `queue-operation`
+ * `enqueue`), or returns `null` if the record is not an owner message or has
+ * no owner-authored text.
  */
 export function extractClaudeOwnerMessageFromRecord(
   rec: ClaudeOwnerRecordLike,
 ): string | null {
-  if (!isClaudeOwnerRecord(rec)) {
+  if (isClaudeOwnerRecord(rec)) {
+    return extractClaudeOwnerTextFromContent(getClaudeRecordContent(rec));
+  }
+  if (isClaudeIgnoredMetaOrSidechain(rec)) {
     return null;
   }
-  return extractClaudeOwnerTextFromContent(getClaudeRecordContent(rec));
+  if (rec.type === "attachment") {
+    return isHumanQueuedCommandAttachment(rec.attachment)
+      ? extractClaudeOwnerTextFromContent(rec.attachment["prompt"])
+      : null;
+  }
+  if (rec.type === "queue-operation") {
+    return readTrimmedString(rec.operation) === "enqueue"
+      ? extractClaudeOwnerTextFromContent(rec.content)
+      : null;
+  }
+  return null;
 }
 
 /**
