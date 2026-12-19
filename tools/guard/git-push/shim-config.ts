@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { isExecutableFile, verifyExplicitRealBinary } from "../scan/fs-binary.ts";
-import { checkBinaryPathTrust, type PathTrustPolicy } from "../install-shims/shim-probes.ts";
+import { checkBinaryPathTrust, type PathTrustPolicy } from "../scan/path-trust.ts";
 import { isIgnorableFsProbeError, redactHomePrefix } from "../scan/types.ts";
 import { OWNER_QUOTE_PASS_ENV } from "../owner-quote/owner-quote-pass.ts";
 

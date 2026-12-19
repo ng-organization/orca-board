@@ -1,4 +1,3 @@
-import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sanitizeGitEnv } from "@orca-board/outbound-args";
@@ -11,6 +10,7 @@ import {
 } from "./guard/git-push/git-push-args.ts";
 import {
   captureStdout,
+  chainRepoPrePushHook,
   createGitAliasConfigLookup,
   runPrePushLeakAndQuoteChecks,
   spawnInherited,
@@ -24,7 +24,6 @@ import {
   resolvePinnedGitleaksBin,
   resolvePinnedRealBinary,
   resolvePinnedTrustedGhPaths,
-  stripShimInternalEnv,
   type AbsolutePathResult,
 } from "./guard/git-push/shim-config.ts";
 import { verifyRuntimeSnapshotIntegrity } from "./guard/install-shims/shim-integrity.ts";
@@ -34,8 +33,6 @@ import {
   extractPrePushFiles,
   findRealBinary,
   formatUnknownError,
-  isExecutableFile,
-  isIgnorableFsProbeError,
   MAX_WRAPPER_DEPTH,
   parsePrePushUpdates,
   readStreamToBuffer,
@@ -54,6 +51,10 @@ export {
 const SELF_SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SELF_SCRIPT_DIR = dirname(SELF_SCRIPT_PATH);
 const SHIM_SCRIPT_PATH = join(SELF_SCRIPT_DIR, "git-push-shim.sh");
+const SELF_GH_SCRIPT_PATHS: readonly string[] = [
+  join(SELF_SCRIPT_DIR, "check-outbound-github.ts"),
+  join(SELF_SCRIPT_DIR, "check-outbound-github.mjs"),
+];
 const HOOKS_DIR_PATH = join(SELF_SCRIPT_DIR, "git-push-hooks");
 const HOOK_SCRIPT_PATH = join(HOOKS_DIR_PATH, "pre-push");
 const INTERNAL_HOOK_FLAG = "--orca-pre-push-hook";
@@ -203,11 +204,18 @@ export async function runGitWrapper(
   });
   if (!depthCheck.ok) { ctx.writeStderr(`${depthCheck.reason}\n`); return 1; }
   const realGitRes = await resolvePinnedGit(ctx.env);
-  if (!realGitRes.ok) { ctx.writeStderr(`${realGitRes.reason}\n`); return 127; }
+  if (!realGitRes.ok) {
+    ctx.writeStderr(`${realGitRes.reason}\n`);
+    return 127;
+  }
   const realGit = realGitRes.path;
-  const ghSelf = join(SELF_SCRIPT_DIR, SELF_SCRIPT_PATH.endsWith(".mjs") ? "check-outbound-github.mjs" : "check-outbound-github.ts");
-  const trustedGhRes = await resolvePinnedTrustedGhPaths(ctx.env, { selfPaths: [ghSelf] });
-  if (!trustedGhRes.ok) { ctx.writeStderr(`${trustedGhRes.reason}\n`); return 127; }
+  const trustedGhRes = await resolvePinnedTrustedGhPaths(ctx.env, {
+    selfPaths: SELF_GH_SCRIPT_PATHS,
+  });
+  if (!trustedGhRes.ok) {
+    ctx.writeStderr(`${trustedGhRes.reason}\n`);
+    return 127;
+  }
   const plan = await analyzeGitArgsAsync(args, {
     env: ctx.env,
     lookupConfigAlias: createGitAliasConfigLookup(realGit, ctx.cwd, ctx.env),
@@ -223,36 +231,16 @@ export async function runGitWrapper(
   return runCheckedGitPush({ realGit, plan, nextDepth: depthCheck.nextDepth, ctx });
 }
 
-async function chainRepoPrePushHook(
-  hookArgs: readonly string[],
+function tryParsePrePushUpdates(
   stdinBytes: Buffer,
-  ctx: EnvContext,
-): Promise<number> {
-  if (ctx.env["ORCA_BOARD_PUSH_SKIP_REPO_HOOK"] === "1") return 0;
-
-  const origHook = ctx.env["ORCA_BOARD_ORIG_PRE_PUSH_HOOK"]?.trim();
-  if (origHook === undefined || origHook.length === 0) return 0;
-  if (!(await isExecutableFile(origHook))) return 0;
-
+):
+  | { readonly ok: true; readonly updates: readonly PrePushUpdate[] }
+  | { readonly ok: false; readonly reason: string } {
   try {
-    if ((await realpath(origHook)) === (await realpath(HOOK_SCRIPT_PATH))) return 0;
+    return { ok: true, updates: parsePrePushUpdates(stdinBytes.toString("utf8")) };
   } catch (err: unknown) {
-    if (isIgnorableFsProbeError(err)) return 0;
-    throw err;
+    return { ok: false, reason: `已拦下 git push：${formatUnknownError(err)}，不能查就不推。\n` };
   }
-
-  const cleanEnv = stripShimInternalEnv(ctx.env);
-  const injectedDir = ctx.env["ORCA_BOARD_INJECTED_HOOKS_DIR"];
-  if (injectedDir !== undefined && injectedDir.length > 0) {
-    const restored = stripInjectedHooksPathParam(cleanEnv["GIT_CONFIG_PARAMETERS"], injectedDir);
-    if (restored === undefined) delete cleanEnv["GIT_CONFIG_PARAMETERS"];
-    else cleanEnv["GIT_CONFIG_PARAMETERS"] = restored;
-  }
-  delete cleanEnv["ORCA_BOARD_ORIG_PRE_PUSH_HOOK"];
-  delete cleanEnv["ORCA_BOARD_INJECTED_HOOKS_DIR"];
-  delete cleanEnv["ORCA_BOARD_PUSH_SKIP_REPO_HOOK"];
-
-  return spawnInherited(origHook, hookArgs, ctx.cwd, cleanEnv, stdinBytes);
 }
 
 async function runPrePushHook(
@@ -272,13 +260,12 @@ async function runPrePushHook(
   }
 
   const stdinBytes = options?.stdinBytes ?? (await readStreamToBuffer(process.stdin));
-  let updates: readonly PrePushUpdate[];
-  try {
-    updates = parsePrePushUpdates(stdinBytes.toString("utf8"));
-  } catch (err: unknown) {
-    ctx.writeStderr(`已拦下 git push：${formatUnknownError(err)}，不能查就不推。\n`);
+  const parsed = tryParsePrePushUpdates(stdinBytes);
+  if (!parsed.ok) {
+    ctx.writeStderr(parsed.reason);
     return 1;
   }
+  const { updates } = parsed;
 
   const cleanGitEnv = sanitizeGitEnv(ctx.env, "guard");
   const extracted = await extractPrePushFiles({
@@ -311,7 +298,13 @@ async function runPrePushHook(
     ctx.writeStderr(failureText);
     return 1;
   }
-  return chainRepoPrePushHook(hookArgs, stdinBytes, ctx);
+  return chainRepoPrePushHook({
+    hookArgs,
+    stdinBytes,
+    hookScriptPath: HOOK_SCRIPT_PATH,
+    env: ctx.env,
+    cwd: ctx.cwd,
+  });
 }
 
 async function runCli(): Promise<void> {
