@@ -30,6 +30,7 @@
 //       | { ok: false; reason: string; message: string };
 import { AiProgramEntrySchema } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
 
 // ───────── 按约定对齐：只改这一节 ─────────
@@ -76,7 +77,7 @@ function fakeClient(reply: () => ExecReply): { readonly client: Pick<HerdrClient
       const r = reply();
       if (r instanceof Error) return Promise.reject(r);
       const code = r.code === undefined ? 0 : r.code;
-      return Promise.resolve({ code, stdout: Buffer.from(r.stdout ?? ""), stderr: Buffer.from(code === 0 ? "" : "error: simulated"), truncated: false, timed_out: r.timedOut === true, ms: 1 });
+      return Promise.resolve(fakeHcExecResult({ code, stdout: r.stdout ?? "", stderr: code === 0 ? "" : "error: simulated", timedOut: r.timedOut === true }));
     },
   };
   return { client, calls };

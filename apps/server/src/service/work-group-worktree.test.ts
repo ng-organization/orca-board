@@ -31,6 +31,7 @@ import { basename } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { HerdrRemoveParams, HerdrWaitParams } from "../adapters/herdr-cross-machine-types.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import { HerdrTerminalSchema, type HerdrClientPort, type HerdrExecResult, type HerdrRunParams, type RemoteExecParams } from "../adapters/herdr-types.ts";
 
 // ───────── 按约定对齐：只改这一节 ─────────
@@ -201,7 +202,7 @@ function otherReply(dev: Device, argv: readonly string[]): Reply {
   return ok();
 }
 
-const execResult = (r: Reply): HerdrExecResult => ({ code: r.code, stdout: Buffer.from(r.stdout ?? ""), stderr: Buffer.from(r.stderr ?? ""), truncated: false, timed_out: r.timedOut === true, ms: 1 });
+const execResult = (r: Reply): HerdrExecResult => fakeHcExecResult({ code: r.code, stdout: r.stdout ?? "", stderr: r.stderr ?? "", timedOut: r.timedOut === true });
 
 type FakePorts = Pick<HerdrClientPort, "execOnMachine" | "waitTerminal"> & Pick<HerdrDispatchPort, "runTerminal" | "removeTerminal">;
 
