@@ -1,15 +1,19 @@
 import {
-  Segment5BoardEventSchema, SubscribeEventsInputSchema, boardSettingsContract, ciContract, contract,
-  defineProcedure, issuesContract, pinTerminalProcedure, quotaContract, renameAgentProcedure,
-  segment3Contract, segment5Contract, type BoardLocale, type Segment5BoardEvent,
+  Segment5BoardEventSchema, SubscribeEventsInputSchema, agentFilesContract, boardSettingsContract, ciContract,
+  contract, defineProcedure, issuesContract, pinTerminalProcedure, quotaContract, renameAgentProcedure,
+  segment3Contract, segment5Contract, slashCommandsContract, type BoardLocale, type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { eventIterator, implement, withEventMeta } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
+import type { AgentFilesService } from "../service/agent-files-service.ts";
+import type { AgentLaunchService } from "../service/agent-launch-service.ts";
+import type { AgentSlashCommandsService } from "../service/agent-slash-commands-service.ts";
 import type { AuthService } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
 import { CiProjectNotFoundError, type CiService } from "../service/ci-service.ts";
 import type { ConversationService } from "../service/conversation-service.ts";
 import type { IssuesService } from "../service/issues-service.ts";
+import type { OwnerSendService } from "../service/owner-send-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
 import type { QuotaService } from "../service/quota-service.ts";
 import type { WorkGroupService } from "../service/work-group-service.ts";
@@ -18,12 +22,13 @@ import {
   attachLeaseToStream, createContractAuthMiddleware, parseOptionalAfterSeq, requireAuth, requireIdentity,
   type ApiLogger, type RequestContext,
 } from "./orpc-shared.ts";
-
-export { attachLeaseToStream };
 import {
-  buildOrpcError, dispatchTerminalScreenInput, requireService, throwAgentActionError,
-  throwConversationError, throwPinTerminalError, throwReadTerminalError, throwRenameAgentError,
-  wrapConversationEventStream,
+  dispatchAgentInterrupt, dispatchAgentLaunch, dispatchAgentRename, dispatchAgentUploadImage,
+  dispatchListAgentFiles, dispatchListSlashCommands, dispatchOwnerSendMessage,
+} from "./owner-handlers.ts";
+import {
+  buildOrpcError, dispatchTerminalScreenInput, requireService, throwConversationError,
+  throwPinTerminalError, throwReadTerminalError, wrapConversationEventStream,
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
 import {
@@ -31,19 +36,16 @@ import {
   requireWorkGroupService, runCheckedWorkGroupCall, unwrapWorkGroupResult,
 } from "./work-group-handlers.ts";
 
+export { attachLeaseToStream };
+
 export interface CreateOrpcRouterOptions {
-  readonly authService: AuthService;
-  readonly boardService: BoardService;
-  readonly defaultLocale?: BoardLocale | null;
-  readonly ciService?: CiService;
-  readonly issuesService?: IssuesService;
-  readonly quotaService?: QuotaService;
-  readonly conversationService?: ConversationService;
-  readonly agentActionService?: AgentActionService;
-  readonly questionService?: QuestionService;
-  readonly workGroupService?: WorkGroupService;
-  readonly getPairingBoardUrl?: () => string | null;
-  readonly logger: ApiLogger;
+  readonly authService: AuthService; readonly boardService: BoardService; readonly logger: ApiLogger;
+  readonly defaultLocale?: BoardLocale | null; readonly ciService?: CiService; readonly issuesService?: IssuesService;
+  readonly quotaService?: QuotaService; readonly conversationService?: ConversationService;
+  readonly agentActionService?: AgentActionService; readonly ownerSendService?: OwnerSendService;
+  readonly agentLaunchService?: AgentLaunchService; readonly agentSlashCommandsService?: AgentSlashCommandsService;
+  readonly agentFilesService?: AgentFilesService; readonly questionService?: QuestionService;
+  readonly workGroupService?: WorkGroupService; readonly getPairingBoardUrl?: () => string | null;
 }
 
 const serverEventsSubscribeProcedure = defineProcedure({
@@ -53,9 +55,13 @@ const serverEventsSubscribeProcedure = defineProcedure({
 }).input(SubscribeEventsInputSchema).output(eventIterator(Segment5BoardEventSchema));
 
 const serverContract = {
-  agents: { ...contract.agents, rename: renameAgentProcedure, uploadImage: segment3Contract.agents.uploadImage, interrupt: segment3Contract.agents.interrupt },
-  board: boardSettingsContract.board,
-  conversations: segment3Contract.conversations,
+  agents: {
+    ...contract.agents, rename: renameAgentProcedure, uploadImage: segment3Contract.agents.uploadImage,
+    interrupt: segment3Contract.agents.interrupt, sendMessage: segment3Contract.agents.sendMessage,
+    launch: segment5Contract.agents.launch, listSlashCommands: slashCommandsContract.agents.listSlashCommands,
+    listFiles: agentFilesContract.agents.listFiles,
+  },
+  board: boardSettingsContract.board, conversations: segment3Contract.conversations,
   terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
   questions: segment5Contract.questions, ci: ciContract.ci, issues: issuesContract.issues, quota: quotaContract.quota,
   workGroups: contract.workGroups, slots: contract.slots,
@@ -76,22 +82,13 @@ function buildAgentHandlers(guarded: GuardedImplementer, options: CreateOrpcRout
       if (!result.ok) throw errors.AGENT_NOT_FOUND({ data: { params: { agentId: input.agentId }, retryable: false, aiHint: "verify_agent_id" } });
       return result.output;
     }),
-    rename: guarded.agents.rename.handler(async ({ input }) => {
-      if (options.boardService.renameAgent === undefined) throwRenameAgentError({ ok: false, code: "BACKEND_UNAVAILABLE" });
-      const res = await options.boardService.renameAgent(input.agentId, input.name);
-      if (!res.ok) throwRenameAgentError(res);
-      return res.output;
-    }),
-    uploadImage: guarded.agents.uploadImage.handler(async ({ input }) => {
-      const res = await requireService(options.agentActionService).uploadImage(input);
-      if (!res.ok) throwAgentActionError(res);
-      return res.output;
-    }),
-    interrupt: guarded.agents.interrupt.handler(async ({ input }) => {
-      const res = await requireService(options.agentActionService).interruptAgent(input);
-      if (!res.ok) throwAgentActionError(res);
-      return res.output;
-    }),
+    rename: guarded.agents.rename.handler(({ input }) => dispatchAgentRename(options.boardService, input)),
+    uploadImage: guarded.agents.uploadImage.handler(({ input }) => dispatchAgentUploadImage(options.agentActionService, input)),
+    interrupt: guarded.agents.interrupt.handler(({ input }) => dispatchAgentInterrupt(options.agentActionService, input)),
+    sendMessage: guarded.agents.sendMessage.handler(({ input }) => dispatchOwnerSendMessage(options.ownerSendService, input)),
+    launch: guarded.agents.launch.handler(({ input }) => dispatchAgentLaunch(options.agentLaunchService, input)),
+    listSlashCommands: guarded.agents.listSlashCommands.handler(({ input }) => dispatchListSlashCommands(options.agentSlashCommandsService, input)),
+    listFiles: guarded.agents.listFiles.handler(({ input }) => dispatchListAgentFiles(options.agentFilesService, input)),
   };
 }
 

@@ -19,10 +19,6 @@ import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
-import { createOwnerAgentFilesRouteHandler } from "./api/owner-agent-files-route.ts";
-import { createOwnerLaunchRouteHandler } from "./api/owner-launch-route.ts";
-import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
-import { createOwnerSlashCommandsRouteHandler } from "./api/owner-slash-commands-route.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, executeServerTeardown, isServiceModeEnv, listenHttpServer, recordStartupFailure, type ServerTeardownSteps } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
 import { buildSpawnUrlConfig, createCoreBoardAndWorkGroups, createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
@@ -211,13 +207,9 @@ export async function startServer(options?: StartServerOptions): Promise<Running
       authService: activeRuntime.authService, boardService: activeRuntime.boardService, defaultLocale: config.board.defaultLocale,
       ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService, quotaService: activeRuntime.quotaService,
       conversationService: activeRuntime.conversationService, agentActionService: activeRuntime.agentActionService,
+      ownerSendService: activeRuntime.ownerSendService, agentLaunchService: activeRuntime.agentLaunchService,
+      agentSlashCommandsService: activeRuntime.agentSlashCommandsService, agentFilesService: activeRuntime.agentFilesService,
       questionService: activeRuntime.questionService, workGroupService: activeRuntime.workGroupService,
-      extraHandlers: [
-        createOwnerSendRouteHandler({ authService: activeRuntime.authService, ownerSendService: activeRuntime.ownerSendService, logger }),
-        createOwnerLaunchRouteHandler({ authService: activeRuntime.authService, agentLaunchService: activeRuntime.agentLaunchService, logger }),
-        createOwnerSlashCommandsRouteHandler({ authService: activeRuntime.authService, agentSlashCommandsService: activeRuntime.agentSlashCommandsService, logger }),
-        createOwnerAgentFilesRouteHandler({ authService: activeRuntime.authService, agentFilesService: activeRuntime.agentFilesService, logger }),
-      ],
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       getAllowedHosts: () => activeRuntime.tailscaleHostResolver.getAllowedHosts(),
       getTailscaleHostStatus: () => activeRuntime.tailscaleHostResolver.getHostStatus(),

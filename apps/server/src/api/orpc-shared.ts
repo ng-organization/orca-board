@@ -25,16 +25,6 @@ export interface RequestContext {
   readonly readRawJsonBody?: () => Promise<unknown>;
 }
 
-export interface ApiRouteHandler {
-  handle(
-    request: Request,
-    options: { readonly prefix: `/${string}`; readonly context: RequestContext },
-  ): Promise<
-    | { readonly matched: true; readonly response: Response }
-    | { readonly matched: false }
-  >;
-}
-
 interface ResolvedAuthContext {
   readonly identity: Identity | null;
   readonly auth: AuthenticatedCredential | null;
