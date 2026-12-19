@@ -1,8 +1,8 @@
 import {
   CONTRACT_VERSION,
+  InstalledReleaseVersionSchema,
   ReleaseBuildIdSchema,
   ReleaseSeqSchema,
-  ReleaseVersionSchema,
   deriveBoardBuildId,
   extractBoardScriptPaths,
   type HealthBuildMetadata,
@@ -47,7 +47,8 @@ export function resolveHealthBuildMetadata(
       : deriveBoardDistBuildId(readAsset);
   const rawVersion = provided?.releaseVersion ?? null;
   const releaseVersion =
-    rawVersion !== null && ReleaseVersionSchema.safeParse(rawVersion).success
+    rawVersion !== null &&
+    InstalledReleaseVersionSchema.safeParse(rawVersion).success
       ? rawVersion
       : null;
   const rawSeq = provided?.releaseSeq ?? null;

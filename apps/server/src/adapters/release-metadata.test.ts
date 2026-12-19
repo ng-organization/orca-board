@@ -123,3 +123,28 @@ it("derives deterministic buildIds that change when HTML or entry script content
   expect(again).toBe(first);
   expect(changedScript).not.toBe(first);
 });
+
+it("loads checkout release metadata with releaseVersion=checkout-<shortSha> and releaseSeq=null", () => {
+  const root = makeRoot();
+  const appDir = join(root, "app");
+  mkdirSync(appDir, { recursive: true });
+  writeFileSync(
+    join(root, RELEASE_METADATA_FILENAME),
+    JSON.stringify({
+      schemaVersion: 1,
+      version: "checkout-0123456789ab",
+      releaseSeq: null,
+      commitSha: "c".repeat(40),
+      target: "darwin-arm64",
+      nodeVersion: "26.13.1",
+      builtAt: "2026-12-19T00:00:00.000Z",
+      buildId: "build-877-checkout",
+    }),
+  );
+
+  expect(loadInstalledReleaseMetadata(appDir)).toEqual({
+    buildId: "build-877-checkout",
+    releaseVersion: "checkout-0123456789ab",
+    releaseSeq: null,
+  });
+});
