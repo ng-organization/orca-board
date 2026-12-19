@@ -1,25 +1,26 @@
 // #925 验收预写共用桩（离线发行包）：真签名的 Ed25519 测试钥匙、手写 ustar 归档（可造 ../、绝对路径、越界软链、硬链接、管道、重复路径等
 // 恶意条目）、按发版口径写出的目录式发行源（包 + release-manifest.json + release-manifest.sig.json + SHA256SUMS.txt），以及黑盒调用
-// tools/release/release-package.ts 的入口。只用 Node 标准库与 @orca-board/contract 公开入口，测试钥匙每次现生成，绝不碰真实发版钥匙。
+// tools/release/release-package.ts 的入口。只用 Node 标准库与 @orca-board/contract、@orca-board/host-runtime 公开入口，测试钥匙每次现生成，绝不碰真实发版钥匙。
 import { execFile } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import {
   RELEASE_CHECKSUMS_FILENAME, RELEASE_MANIFEST_FILENAME, RELEASE_PUBLIC_KEY_REPO_PATH, RELEASE_SIGNATURE_FILENAME, RELEASE_TARGETS,
   buildReleaseSigningPayload, formatReleaseArchiveFilename, formatReleaseChecksums, resolveReleaseTarget, serializeReleaseManifest,
   serializeReleaseSignatureFile, type ReleaseManifest, type ReleaseTarget,
 } from "@orca-board/contract";
+import { DEFAULTS_TOML_REPO_PATH } from "@orca-board/host-runtime";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 export const INSTALL_SH = join(REPO_ROOT, "tools", "release", "install", "install.sh");
 const RELEASE_PACKAGE_TS = join(REPO_ROOT, "tools", "release", "release-package.ts");
 export const HOST_TARGET: ReleaseTarget = resolveReleaseTarget(process.platform, process.arch) ?? "linux-x64";
 export const NODE_VERSION = readFileSync(join(REPO_ROOT, ".node-version"), "utf8").trim();
-const ORCH_TABLE_REL = "packages/host-runtime/src/config/orchestration-tables.toml";
-const DEFAULTS_TOML_REL = "packages/host-runtime/src/config/defaults.toml";
+// 不手写仓库内路径（#188 验收第 3 条）：编排三张表与默认配置同目录，一律由 host-runtime 导出的常量推出。
+const ORCH_TABLE_REL = join(dirname(DEFAULTS_TOML_REPO_PATH), "orchestration-tables.toml");
 
 export interface KeyPair { readonly publicKey: KeyObject; readonly privateKey: KeyObject }
 export const newKeyPair = (): KeyPair => generateKeyPairSync("ed25519");
@@ -105,8 +106,8 @@ export function versionTreeEntries(o: VersionTreeOptions): RawTarEntry[] {
     { path: "app/apps/board/dist/index.html", kind: "file", content: `<!doctype html>\n<title>orca ${o.version}</title>\n` },
     { path: `app/${RELEASE_PUBLIC_KEY_REPO_PATH}`, kind: "file", content: pemOf(o.bundledKey) },
     { path: `app/${ORCH_TABLE_REL}`, kind: "file", content: readFileSync(join(REPO_ROOT, ORCH_TABLE_REL), "utf8") },
-    { path: `app/${DEFAULTS_TOML_REL}`, kind: "file", content: readFileSync(join(REPO_ROOT, DEFAULTS_TOML_REL), "utf8") },
-    { path: "app/node_modules/orca-defaults.toml", kind: "symlink", linkTarget: `../${DEFAULTS_TOML_REL}` },
+    { path: `app/${DEFAULTS_TOML_REPO_PATH}`, kind: "file", content: readFileSync(join(REPO_ROOT, DEFAULTS_TOML_REPO_PATH), "utf8") },
+    { path: `app/node_modules/orca-${basename(DEFAULTS_TOML_REPO_PATH)}`, kind: "symlink", linkTarget: `../${DEFAULTS_TOML_REPO_PATH}` },
     ...["check-git-push.mjs", "check-outbound-github.mjs", "owner-quote.mjs", "git-push-hooks/pre-push", "manifest.json"].map(shim),
     { path: "release-metadata.json", kind: "file", content: `${JSON.stringify(metadata, null, 2)}\n` },
     ...["LICENSE", "NODE_LICENSE", "THIRD_PARTY_NOTICES.md"].map((path): RawTarEntry => ({ path, kind: "file", content: "test license text\n" })),

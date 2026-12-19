@@ -144,7 +144,6 @@ const ORCA_HOME_CASES: readonly {
   readonly extraEnv: (root: string) => Readonly<Record<string, string>>;
 }[] = [
   { name: "XDG_DATA_HOME 是临时目录的绝对路径", extraEnv: () => ({}) },
-  { name: "另设了 ORCA_HOME", extraEnv: (root) => ({ ORCA_HOME: join(root, "orca-home") }) },
 ];
 
 for (const item of ORCA_HOME_CASES) {
@@ -163,6 +162,29 @@ for (const item of ORCA_HOME_CASES) {
     expect(existsSync(join(account.root, "orca-home"))).toBe(false);
   });
 }
+
+// 「另设了 ORCA_HOME」原断言（仍装到 <XDG_DATA_HOME>/orca-board-shims、启动文件写 <HOME>/.local/bin、不建 <ORCA_HOME>）已被
+// ADR 0028（#925）取代：ADR 0028 强化了隔离规则——测试/隔离运行模式（ORCA_ISOLATED_RUN=1，或 ORCA_HOME 非空）且没显式传
+// --bin-dir / --install-dir 时，替身一律跟随 ORCA_HOME：快照装入 <ORCA_HOME>/shims，git / gh 启动文件写到 <ORCA_HOME>/bin，
+// 绝不写 <HOME>/.local 或 <XDG_DATA_HOME>/orca-board-shims。Vitest 子进程守卫本就给安装程序注入 ORCA_ISOLATED_RUN=1，这里显式写上，
+// 让用例口径与 #925 的 install.packaging.e2e.test.ts 一致、不依赖守卫。
+it("#279 1 另设了 ORCA_HOME 时（按 ADR 0028），不传 --bin-dir / --install-dir 真装到 <ORCA_HOME>/shims 与 <ORCA_HOME>/bin", async () => {
+  const account = await createAccount((root) => ({ ORCA_ISOLATED_RUN: "1", ORCA_HOME: join(root, "orca-home") }));
+  const orcaHome = join(account.root, "orca-home");
+  const expectedRoot = join(orcaHome, "shims");
+
+  const res = await runInstaller(account);
+  expect(res.code, res.output).toBe(0);
+  const currentTarget = await realpath(join(expectedRoot, "current"));
+  expect(isSameOrInside(currentTarget, await realpath(join(expectedRoot, "releases")))).toBe(true);
+  expect(statSync(currentTarget).isDirectory()).toBe(true);
+  const gitLauncher = await readFile(join(orcaHome, "bin", "git"), "utf8");
+  expect(linesReferencing(gitLauncher, join(expectedRoot, "releases"))).not.toEqual([]);
+  expect(existsSync(join(orcaHome, "bin", "gh"))).toBe(true);
+  expect(existsSync(join(account.home, ".local"))).toBe(false);
+  expect(existsSync(join(account.xdgData, "orca-board-shims"))).toBe(false);
+  expect(existsSync(join(account.xdgData, "orca-board", "shims"))).toBe(false);
+});
 
 it("#279 2 新装的替身两个启动文件里写死的路径没有一处在 <XDG 数据目录>/orca-board/ 下；删掉 orca-board/ 后推密钥照样被拦、干净提交照常推上去", async () => {
   const account = await createAccount();
