@@ -6,6 +6,7 @@ import {
   RectSchema,
   evaluateLiveZoomCheck,
   evaluateQuoteMenuCheck,
+  isComposerVisibleInViewport,
   type CheckVerdict,
   type PathOutcome,
   type Rect,
@@ -21,7 +22,7 @@ const WebMetricsSchema = z.object({
   hasComposer: z.boolean(),
   composerRect: RectSchema,
 });
-const TextPointSchema = z.object({ found: z.boolean(), x: z.number(), y: z.number(), paraTop: z.number() });
+const TextPointSchema = z.object({ found: z.boolean(), x: z.number(), y: z.number(), paraLeft: z.number(), paraTop: z.number() });
 const BooleanFlagSchema = z.boolean();
 const StringValueSchema = z.string();
 
@@ -144,7 +145,7 @@ async function getQuoteTargetWebPoint(session: SafariSession): Promise<z.infer<t
     `return JSON.stringify((function(){
       var target = '16px';
       var p = Array.from(document.querySelectorAll('p')).find(function(n){ return (n.textContent || '').includes(target); });
-      if (!p) return { found: false, x: 0, y: 0, paraTop: 0 };
+      if (!p) return { found: false, x: 0, y: 0, paraLeft: 0, paraTop: 0 };
       p.scrollIntoView({ block: 'center' });
       var pRect = p.getBoundingClientRect();
       var tw = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
@@ -156,10 +157,10 @@ async function getQuoteTargetWebPoint(session: SafariSession): Promise<z.infer<t
           range.setStart(node, idx);
           range.setEnd(node, idx + target.length);
           var rect = range.getClientRects()[0] || range.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) return { found: true, x: Number(rect.left + rect.width / 2), y: Number(rect.top + rect.height / 2), paraTop: Number(pRect.top) };
+          if (rect.width > 0 && rect.height > 0) return { found: true, x: Number(rect.left + rect.width / 2), y: Number(rect.top + rect.height / 2), paraLeft: Number(pRect.left), paraTop: Number(pRect.top) };
         }
       }
-      return { found: true, x: Number(pRect.left + Math.min(60, pRect.width / 2)), y: Number(pRect.top + 12), paraTop: Number(pRect.top) };
+      return { found: true, x: Number(pRect.left + Math.min(60, pRect.width / 2)), y: Number(pRect.top + 12), paraLeft: Number(pRect.left), paraTop: Number(pRect.top) };
     })());`,
     StringValueSchema,
   );
@@ -171,7 +172,10 @@ async function resolveQuoteTapPoint(session: SafariSession, webPoint: z.infer<ty
   if (textEl !== undefined) {
     const nativeRect = await session.getElementRect(textEl);
     if (nativeRect.width > 0 && nativeRect.height > 0) {
-      return { x: Math.round(webPoint.x), y: Math.round(nativeRect.y + (webPoint.y - webPoint.paraTop)) };
+      return {
+        x: Math.round(nativeRect.x + (webPoint.x - webPoint.paraLeft)),
+        y: Math.round(nativeRect.y + (webPoint.y - webPoint.paraTop)),
+      };
     }
   }
   const webViewEl = (await session.findNativePredicate('type == "XCUIElementTypeWebView"'))[0];
@@ -214,7 +218,9 @@ async function runQuoteMenuPath(
   if (quoteBtn !== undefined) {
     await session.clickElement(quoteBtn);
     await session.switchToWebview();
-    previewVisible = await session.executeWebScript(`return Boolean(document.querySelector('[data-testid="composer-quote-strip"]'));`, BooleanFlagSchema);
+    previewVisible = (await pollUntil(2_500, 150, async () =>
+      (await session.executeWebScript(`return Boolean(document.querySelector('[data-testid="composer-quote-strip"]'));`, BooleanFlagSchema)) ? true : null,
+    )) === true;
   }
   const verdict = evaluateQuoteMenuCheck({ menuItems, quoteButtonRect: quoteRect, quotePreviewVisibleAfterTap: previewVisible });
   return { path: { id: "quote-menu", title: "长按选字时系统拷贝菜单出现后引用操作仍点得到", status: verdict.status, detail: verdict.detail, screenshot }, verdict };
@@ -239,25 +245,30 @@ async function runDrawerPath(session: SafariSession, outDir: string): Promise<Pa
   return { id: "drawer-toggle", title: "对话页侧栏抽屉开关（竖屏）", status: ok ? "pass" : "fail", detail: ok ? "已打开侧栏抽屉并正常关闭" : `抽屉状态异常：opened=${String(opened === true)}, closed=${String(closed === true)}`, screenshot };
 }
 
+async function waitForOrientationMetrics(session: SafariSession, expectLandscape: boolean): Promise<z.infer<typeof WebMetricsSchema>> {
+  const matched = await pollUntil(3_000, 150, async () => {
+    const m = await readWebMetrics(session);
+    const dirOk = expectLandscape ? m.innerWidth > m.innerHeight : m.innerHeight > m.innerWidth;
+    return dirOk ? m : null;
+  });
+  return matched ?? readWebMetrics(session);
+}
+
 async function runOrientationPath(session: SafariSession, outDir: string): Promise<PathOutcome> {
   await session.switchContext("NATIVE_APP");
   await session.setOrientation("LANDSCAPE");
   await session.switchToWebview();
-  const land = await readWebMetrics(session);
+  const land = await waitForOrientationMetrics(session, true);
+  const landVisible = land.hasComposer && isComposerVisibleInViewport(land);
   const landscapeShot = saveShot(session, outDir, "06-orientation-landscape.png");
   await session.switchContext("NATIVE_APP");
   await session.setOrientation("PORTRAIT");
   await session.switchToWebview();
-  const port = await readWebMetrics(session);
+  const port = await waitForOrientationMetrics(session, false);
+  const portVisible = port.hasComposer && isComposerVisibleInViewport(port);
   saveShot(session, outDir, "06-orientation-portrait.png");
-  const ok = land.innerWidth > land.innerHeight && land.hasComposer && port.innerHeight > port.innerWidth && port.hasComposer;
-  return {
-    id: "orientation-switch",
-    title: "横竖屏切换（竖 → 横 → 竖）",
-    status: ok ? "pass" : "fail",
-    detail: `横屏 ${String(land.innerWidth)}x${String(land.innerHeight)}（composer=${String(land.hasComposer)}），竖屏 ${String(port.innerWidth)}x${String(port.innerHeight)}（composer=${String(port.hasComposer)}）`,
-    screenshot: landscapeShot,
-  };
+  const ok = land.innerWidth > land.innerHeight && landVisible && port.innerHeight > port.innerWidth && portVisible;
+  return { id: "orientation-switch", title: "横竖屏切换（竖 → 横 → 竖）", status: ok ? "pass" : "fail", detail: `横屏 ${String(land.innerWidth)}x${String(land.innerHeight)}（visible=${String(landVisible)}），竖屏 ${String(port.innerWidth)}x${String(port.innerHeight)}（visible=${String(portVisible)}）`, screenshot: landscapeShot };
 }
 
 async function runBackgroundReconnectPath(session: SafariSession, outDir: string): Promise<PathOutcome> {
@@ -298,10 +309,10 @@ export async function runAllIosPaths(
     await runSafePath("orientation-switch", "横竖屏切换（竖 → 横 → 竖）", "06-orientation-landscape.png", session, outDir, () => runOrientationPath(session, outDir)),
     await runSafePath("background-reconnect", "切后台挂起再回前台重连（无持续黄/红断开条）", "07-background-reconnect.png", session, outDir, () => runBackgroundReconnectPath(session, outDir)),
   ];
-  zoomVerdict = paths[1]?.status === "fail" && zoomVerdict.status === "pass"
+  zoomVerdict = paths[1]?.status === "fail" && (zoomVerdict.status === "pass" || zoomVerdict.detail === "未执行")
     ? { ...zoomVerdict, status: "fail", detail: paths[1].detail }
     : zoomVerdict;
-  quoteVerdict = paths[3]?.status === "fail" && quoteVerdict.status === "pass"
+  quoteVerdict = paths[3]?.status === "fail" && (quoteVerdict.status === "pass" || quoteVerdict.detail === "未执行")
     ? { ...quoteVerdict, status: "fail", detail: paths[3].detail }
     : quoteVerdict;
   return { paths, checks: [zoomVerdict, quoteVerdict] };

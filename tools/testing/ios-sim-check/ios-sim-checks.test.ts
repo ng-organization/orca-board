@@ -9,6 +9,7 @@ import {
   evaluateQuoteMenuCheck,
   evaluateSample,
   evaluateZoomCheck,
+  isComposerVisibleInViewport,
   rectsIntersect,
   type IosCheckSample,
 } from "./ios-sim-checks.ts";
@@ -74,6 +75,12 @@ describe("ios-sim-checks 纯判定函数", () => {
     expect(evaluateQuoteMenuCheck({ ...VALID_SAMPLE.quoteMenuCheck, menuItems: [{ label: "Empty", rect: { x: 12, y: 663, width: 0, height: 44 } }] }).status).toBe("pass");
     expect(evaluateQuoteMenuCheck({ ...VALID_SAMPLE.quoteMenuCheck, menuItems: [{ label: "Look Up", rect: { x: 100, y: 670, width: 80, height: 44 } }] }).status).toBe("fail");
     expect(evaluateQuoteMenuCheck({ ...VALID_SAMPLE.quoteMenuCheck, quotePreviewVisibleAfterTap: false }).status).toBe("fail");
+  });
+
+  it("isComposerVisibleInViewport 检查输入框非零尺寸且落在可视视口内", () => {
+    expect(isComposerVisibleInViewport({ composerRect: { x: 12, y: 220, width: 850, height: 44 }, viewportOffsetTop: 0, viewportHeight: 292 })).toBe(true);
+    expect(isComposerVisibleInViewport({ composerRect: { x: 12, y: 260, width: 850, height: 44 }, viewportOffsetTop: 0, viewportHeight: 292 })).toBe(false);
+    expect(isComposerVisibleInViewport({ composerRect: { x: 12, y: 100, width: 0, height: 44 }, viewportOffsetTop: 0, viewportHeight: 292 })).toBe(false);
   });
 
   it("evaluateSample 汇总状态并保留主屏幕独立窗口 100dvh 核对项", () => {

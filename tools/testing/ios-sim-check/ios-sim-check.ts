@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseJson } from "@orca-board/contract";
 import { planRealVerifyRun } from "../real-verify/real-verify-plan.ts";
-import { startSafariSession, waitForChildExit, waitForChildReady } from "./appium-safari-session.ts";
+import { startSafariSession, waitForChildExit, waitForChildReady, type CleanupRegistrar } from "./appium-safari-session.ts";
 import { MANUAL_CHECK_ITEMS, SampleSchema, evaluateSample, type IosSimReport } from "./ios-sim-checks.ts";
 import { startIosDemoServer } from "./ios-sim-demo-server.ts";
 import {
@@ -109,6 +109,7 @@ function cleanIsolatedInstance(repoRoot: string, env: Readonly<Record<string, st
 async function startIsolatedRealVerifyBuild(
   repoRoot: string,
   env: Readonly<Record<string, string | undefined>>,
+  registerCleanup: CleanupRegistrar,
 ): Promise<{ readonly boardDistDir: string; readonly stop: () => Promise<void> }> {
   const planned = planRealVerifyRun(["--instance", REAL_VERIFY_INSTANCE, "serve"], env);
   if (!planned.ok) {
@@ -127,8 +128,10 @@ async function startIsolatedRealVerifyBuild(
     stopped = true;
     child.kill("SIGTERM");
     await waitForChildExit(child, 8_000);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     cleanIsolatedInstance(repoRoot, env);
   };
+  registerCleanup(stop);
   try {
     await waitForChildReady(child, "隔离看板", 120_000, (buf) => buf.includes("127.0.0.1") || existsSync(indexHtml));
     return { boardDistDir, stop };
@@ -153,38 +156,38 @@ async function executeWithLockedSimulator(
   repoRoot: string,
   envCheck: Extract<ReturnType<typeof detectIosSimEnvironment>, { readonly ok: true }>,
   env: Readonly<Record<string, string | undefined>>,
-  registerCleanup: (fn: () => Promise<void>) => void,
+  registerCleanup: CleanupRegistrar,
 ): Promise<number> {
-  let isolated: { readonly boardDistDir: string; readonly stop: () => Promise<void> } | null = null;
-  let demoServer: Awaited<ReturnType<typeof startIosDemoServer>> | null = null;
-  let session: Awaited<ReturnType<typeof startSafariSession>> | null = null;
-  const teardown = async (): Promise<void> => {
-    await session?.close();
-    await demoServer?.close();
-    await isolated?.stop();
+  let targetUrl = args.url;
+  if (targetUrl === undefined) {
+    const isolated = await startIsolatedRealVerifyBuild(repoRoot, env, registerCleanup);
+    const demoServer = await startIosDemoServer(isolated.boardDistDir);
+    registerCleanup(() => demoServer.close());
+    targetUrl = demoServer.url;
+  }
+  mkdirSync(outDir, { recursive: true });
+  const session = await startSafariSession(envCheck, targetUrl, env, registerCleanup);
+  const results = await runAllIosPaths(session, outDir);
+  const hasFailure = results.checks.some((c) => c.status === "fail") || results.paths.some((p) => p.status === "fail");
+  const report: IosSimReport = {
+    status: hasFailure ? "fail" : "pass",
+    reason: hasFailure ? "部分 iOS 模拟器检查未通过，详见 checks 与 paths。" : null,
+    timestamp: new Date().toISOString(),
+    outDir, checks: results.checks, paths: results.paths, manualCheckItems: MANUAL_CHECK_ITEMS,
   };
-  registerCleanup(teardown);
-  try {
-    let targetUrl = args.url;
-    if (targetUrl === undefined) {
-      isolated = await startIsolatedRealVerifyBuild(repoRoot, env);
-      demoServer = await startIosDemoServer(isolated.boardDistDir);
-      targetUrl = demoServer.url;
+  emitReport(report, writeReport(outDir, report), args.json);
+  return hasFailure ? 1 : 0;
+}
+
+async function runCleanupStack(stack: readonly (() => Promise<void>)[]): Promise<void> {
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    const fn = stack[i];
+    if (fn === undefined) continue;
+    try {
+      await fn();
+    } catch (err: unknown) {
+      process.stderr.write(`[verify:ios] cleanup error: ${err instanceof Error ? err.message : String(err)}\n`);
     }
-    mkdirSync(outDir, { recursive: true });
-    session = await startSafariSession(envCheck, targetUrl, env);
-    const results = await runAllIosPaths(session, outDir);
-    const hasFailure = results.checks.some((c) => c.status === "fail") || results.paths.some((p) => p.status === "fail");
-    const report: IosSimReport = {
-      status: hasFailure ? "fail" : "pass",
-      reason: hasFailure ? "部分 iOS 模拟器检查未通过，详见 checks 与 paths。" : null,
-      timestamp: new Date().toISOString(),
-      outDir, checks: results.checks, paths: results.paths, manualCheckItems: MANUAL_CHECK_ITEMS,
-    };
-    emitReport(report, writeReport(outDir, report), args.json);
-    return hasFailure ? 1 : 0;
-  } finally {
-    await teardown();
   }
 }
 
@@ -203,12 +206,13 @@ async function runLiveIosCheck(
   const lockResult = acquireSingletonLock(env);
   if (!lockResult.ok) { process.stderr.write(`${lockResult.reason}\n`); return 1; }
 
-  let teardownFn: () => Promise<void> = () => Promise.resolve();
+  const cleanupStack: (() => Promise<void>)[] = [];
+  const registerCleanup: CleanupRegistrar = (fn) => { cleanupStack.push(fn); };
   let handlingSignal = false;
   const onSignal = (sig: NodeJS.Signals): void => {
     if (handlingSignal) return;
     handlingSignal = true;
-    teardownFn().catch((err: unknown) => {
+    runCleanupStack(cleanupStack).catch((err: unknown) => {
       process.stderr.write(`[verify:ios] signal cleanup error: ${err instanceof Error ? err.message : String(err)}\n`);
     }).finally(() => {
       lockResult.lock.release();
@@ -218,10 +222,11 @@ async function runLiveIosCheck(
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
   try {
-    return await executeWithLockedSimulator(args, outDir, repoRoot, envCheck, env, (fn) => { teardownFn = fn; });
+    return await executeWithLockedSimulator(args, outDir, repoRoot, envCheck, env, registerCleanup);
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    await runCleanupStack(cleanupStack);
     lockResult.lock.release();
   }
 }
