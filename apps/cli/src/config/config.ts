@@ -1,9 +1,9 @@
 import { dirname, join } from "node:path";
 import {
   API_PREFIX,
-  ProjectsSectionSchema,
-  mergeAndResolveRemoteAliases,
-  type RemoteAliasLayer,
+  containsEmailLikeText,
+  replaceEmailLikeSubstrings,
+  resolveLayeredProjectsAliases,
 } from "@orca-board/contract";
 import {
   DEFAULT_TAILSCALE_BIN, DEFAULTS_TOML_PATH, ORCA_PORT_ENV, ORCA_TAILSCALE_BIN_ENV,
@@ -137,24 +137,76 @@ async function validateConfiguredModelRoles(
   return null;
 }
 
-function mergeLayeredProjectsAliases(
-  defaultsData: Record<string, unknown>,
-  overrideData: Record<string, unknown>,
-  merged: Record<string, unknown>,
-): Record<string, unknown> {
-  const layers: RemoteAliasLayer[] = [];
-  const defProjects = ProjectsSectionSchema.safeParse(defaultsData["projects"]);
-  if (defProjects.success && defProjects.data.remote_aliases !== undefined) {
-    layers.push({ source: "defaults.toml", entries: defProjects.data.remote_aliases });
+function buildRemoteAliasFailure(params: {
+  readonly issue: { readonly source: string; readonly key: string; readonly message: string; readonly hint: string } | undefined;
+  readonly defaultsText: string;
+  readonly overrideText: string | null;
+  readonly translator?: CliTranslator;
+}): CliFailure {
+  const source = params.issue?.source ?? CONFIG_FILE_NAME;
+  const text = source === "defaults.toml" ? params.defaultsText : (params.overrideText ?? "");
+  const safeKey =
+    params.issue === undefined
+      ? ""
+      : containsEmailLikeText(params.issue.key)
+        ? "<redacted-key>"
+        : params.issue.key;
+  return buildConfigFailure({
+    source,
+    line:
+      params.issue !== undefined
+        ? findTomlFieldLine(text, ["projects", "remote_aliases", params.issue.key])
+        : null,
+    field:
+      safeKey.length > 0
+        ? `projects.remote_aliases.${safeKey}`
+        : "projects.remote_aliases",
+    reason: replaceEmailLikeSubstrings(
+      params.issue?.message ?? "Invalid remote alias mapping",
+      "<redacted-key>",
+    ),
+    hint:
+      params.issue?.hint ??
+      "Remove or update entries in [projects.remote_aliases] so aliases are valid and acyclic.",
+    ...(params.translator !== undefined ? { translator: params.translator } : {}),
+  });
+}
+
+export function mergeLayeredProjectsAliases(params: {
+  readonly defaultsData: Record<string, unknown>;
+  readonly defaultsText: string;
+  readonly overrideData: Record<string, unknown>;
+  readonly overrideText: string | null;
+  readonly merged: Record<string, unknown>;
+  readonly translator?: CliTranslator;
+}):
+  | { readonly ok: true; readonly merged: Record<string, unknown> }
+  | { readonly ok: false; readonly failure: CliFailure } {
+  const resolved = resolveLayeredProjectsAliases([
+    { source: "defaults.toml", config: params.defaultsData },
+    { source: CONFIG_FILE_NAME, config: params.overrideData },
+  ]);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      failure: buildRemoteAliasFailure({
+        issue: resolved.issues[0],
+        defaultsText: params.defaultsText,
+        overrideText: params.overrideText,
+        ...(params.translator !== undefined ? { translator: params.translator } : {}),
+      }),
+    };
   }
-  const ovrProjects = ProjectsSectionSchema.safeParse(overrideData["projects"]);
-  if (ovrProjects.success && ovrProjects.data.remote_aliases !== undefined) {
-    layers.push({ source: CONFIG_FILE_NAME, entries: ovrProjects.data.remote_aliases });
+  if (Object.keys(resolved.mergedRaw).length === 0) {
+    return { ok: true, merged: params.merged };
   }
-  if (layers.length === 0) return merged;
-  const resolved = mergeAndResolveRemoteAliases(layers);
-  if (!resolved.ok) return merged;
-  return { ...merged, projects: { remote_aliases: resolved.mergedRaw } };
+  return {
+    ok: true,
+    merged: {
+      ...params.merged,
+      projects: { remote_aliases: resolved.mergedRaw },
+    },
+  };
 }
 
 async function loadLayeredTomlConfig(
@@ -174,10 +226,27 @@ async function loadLayeredTomlConfig(
   const override = await loadOverrideTomlLayer(options, paths, readFileOutcome);
   if (!override.ok) return override;
   const rawMerged = override.data !== null ? mergeConfigRecords(defaultsParsed.data, override.data) : defaultsParsed.data;
-  const merged = override.data !== null ? mergeLayeredProjectsAliases(defaultsParsed.data, override.data, rawMerged) : rawMerged;
+  const aliasMerged =
+    override.data !== null
+      ? mergeLayeredProjectsAliases({
+          defaultsData: defaultsParsed.data,
+          defaultsText: defaultsRead.text,
+          overrideData: override.data,
+          overrideText: override.text,
+          merged: rawMerged,
+          ...(options.translator !== undefined ? { translator: options.translator } : {}),
+        })
+      : { ok: true as const, merged: rawMerged };
+  if (!aliasMerged.ok) return aliasMerged;
   const sourceLabel = override.text !== null ? CONFIG_FILE_NAME : "defaults.toml";
   const sourceText = override.text ?? defaultsRead.text;
-  const validatedMerged = validateTomlSchema(sourceLabel, sourceText, merged, CliMergedTomlSchema, options.translator);
+  const validatedMerged = validateTomlSchema(
+    sourceLabel,
+    sourceText,
+    aliasMerged.merged,
+    CliMergedTomlSchema,
+    options.translator,
+  );
   if (!validatedMerged.ok) return validatedMerged;
   const roleFailure = await validateConfiguredModelRoles(validatedMerged.data.models, paths.configFilePath, sourceLabel, sourceText, readFileOutcome, options.translator);
   if (roleFailure !== null) return { ok: false, failure: roleFailure };

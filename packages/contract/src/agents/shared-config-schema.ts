@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { AgentProviderSchema, RoleIdSchema } from "../shared/vocabulary.ts";
-import { resolveRemoteAliases } from "../git/remote-aliases.ts";
+import {
+  mergeAndResolveRemoteAliases,
+  resolveRemoteAliases,
+  type RemoteAliasLayer,
+  type ResolveRemoteAliasesResult,
+} from "../git/remote-aliases.ts";
 
 export const RoleEffortSchema = z.enum(["low", "medium", "high", "max"]);
 
@@ -122,6 +127,33 @@ export const ProjectsSectionSchema = z
     }
   });
 export type ProjectsSectionConfig = z.infer<typeof ProjectsSectionSchema>;
+
+/**
+ * Extracts valid `[projects.remote_aliases]` sections from ordered config
+ * layers (later layers override earlier entries by normalized source URL) and
+ * resolves them through `mergeAndResolveRemoteAliases`.
+ */
+export function resolveLayeredProjectsAliases(
+  layers: readonly {
+    readonly source: string;
+    readonly config: Readonly<Record<string, unknown>>;
+  }[],
+): ResolveRemoteAliasesResult {
+  const aliasLayers: RemoteAliasLayer[] = [];
+  for (const layer of layers) {
+    const parsed = ProjectsSectionSchema.safeParse(layer.config["projects"]);
+    if (parsed.success && parsed.data.remote_aliases !== undefined) {
+      aliasLayers.push({
+        source: layer.source,
+        entries: parsed.data.remote_aliases,
+      });
+    }
+  }
+  if (aliasLayers.length === 0) {
+    return { ok: true, aliases: {}, mergedRaw: {} };
+  }
+  return mergeAndResolveRemoteAliases(aliasLayers);
+}
 
 export const SharedMergedConfigSchema = z
   .looseObject({

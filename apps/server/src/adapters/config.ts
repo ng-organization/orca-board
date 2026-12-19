@@ -311,7 +311,9 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     herdr: validated.data.herdr,
     tailscale: validated.data.tailscale,
     logging: validated.data.logging,
-    board: { defaultLocale: validated.data.board?.default_locale ?? null },
+    board: {
+      defaultLocale: validated.data.board?.default_locale ?? null,
+    },
     projects: { remoteAliases: mergedFile.remoteAliases },
     models: validated.data.models ?? [],
     providers: validated.data.providers ?? {},
@@ -319,7 +321,8 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     accounts: validated.data.accounts ?? {},
     agents: {
       known_commands: validated.data.agents.known_commands ?? [],
-      slash_commands_probe_timeout_seconds: validated.data.agents.slash_commands_probe_timeout_seconds,
+      slash_commands_probe_timeout_seconds:
+        validated.data.agents.slash_commands_probe_timeout_seconds,
     },
     ownerTokenOverride,
   };
