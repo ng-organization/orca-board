@@ -292,7 +292,9 @@ export function runSqliteMigrations(options: {
     }
     options.db.exec("COMMIT");
   } catch (err: unknown) {
-    options.db.exec("ROLLBACK");
+    if (options.db.isTransaction) {
+      options.db.exec("ROLLBACK");
+    }
     throw err;
   }
 

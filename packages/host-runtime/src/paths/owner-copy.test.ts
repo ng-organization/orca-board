@@ -129,10 +129,19 @@ describe("#205 1a 判断函数：本套目录等于、在里面、包含交办�
     const dirs = [
       join(SYS, ".local", "share", "orca-board-other"),
       join(SYS, ".config", "orca-boardx"),
+      join(SYS, ".local", "bin-other"),
       join(SYS, ".config", "systemd", "user"),
       tempDir(),
     ];
     expect(findOwnerCopyCollisions({ dirs })).toEqual([]);
+  });
+
+  it("#825 传给目录检查的 ~/.local/bin 包含受保护启动器或替身文件时被拦下", () => {
+    const binDir = join(SYS, ".local", "bin");
+    const collisions = findOwnerCopyCollisions({ dirs: [binDir] });
+    expect(collisions).toHaveLength(1);
+    expect(collisions[0]?.code).toBe("OWNER_COPY_DIR_COLLISION");
+    expect(collisions[0]?.message).toContain(binDir);
   });
 
   it("#205 1a 交办人那份按系统账号家目录算，不看 HOME 变量", () => {

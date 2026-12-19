@@ -159,7 +159,9 @@ function checkDirs(
   const collisions: OwnerCopyCollision[] = [];
   for (const rawDir of dirs) {
     const canonical = canonicalizePath(rawDir);
-    const matched = owner.protectedDirs.find((ownerDir) => pathsOverlap(canonical, ownerDir));
+    const matched =
+      owner.protectedDirs.find((ownerDir) => pathsOverlap(canonical, ownerDir)) ??
+      [...owner.exactFiles].find((ownerFile) => isSameOrInside(ownerFile, canonical));
     if (matched !== undefined) {
       const detail =
         canonical === matched

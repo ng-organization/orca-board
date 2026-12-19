@@ -138,7 +138,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const boundPortRef = { port: config.server.port };
   const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
-  const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, ...nowOpt });
+  const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, stateDir: config.paths.stateDir, ...nowOpt });
   const authService = createAuthService({
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride,
