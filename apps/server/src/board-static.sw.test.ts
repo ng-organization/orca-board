@@ -3,14 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deriveLocalProjectId } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
-import { createHttpApp } from "../api/http-app.ts";
-import { createAuthService } from "../service/auth-service.ts";
-import { createBoardService } from "../service/board-service.ts";
-import { createBoardEventBus } from "../service/event-bus.ts";
-import { EmptyHerdrClient } from "../testing/http-app-tailscale-test-fixture.ts";
-import { createBoardStaticAssetReader } from "./board-static.ts";
-import { createNoopLogger } from "./logger.ts";
-import { createSqliteStore } from "./sqlite-store.ts";
+import { createHttpApp } from "./api/http-app.ts";
+import { createAuthService } from "./service/auth-service.ts";
+import { createBoardService } from "./service/board-service.ts";
+import { createBoardEventBus } from "./service/event-bus.ts";
+import { EmptyHerdrClient } from "./testing/http-app-tailscale-test-fixture.ts";
+import { createBoardStaticAssetReader } from "./adapters/board-static.ts";
+import { createNoopLogger } from "./adapters/logger.ts";
+import { createSqliteStore } from "./adapters/sqlite-store.ts";
 
 // 验收 #816：标准 1（SW 脚本固定放在根下 /service-worker.js，不再带内容哈希、不再 1 年 immutable，
 // 否则旧主屏 App 调 registration.update() 拿到的永远是旧脚本或 404），
