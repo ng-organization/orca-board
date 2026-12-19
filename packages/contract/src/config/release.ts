@@ -46,6 +46,39 @@ export interface HealthBuildMetadata {
   readonly releaseSeq: number | null;
 }
 
+const BOARD_SCRIPT_TAG_RE = /<script\b([^>]*)>/giu;
+const BOARD_SCRIPT_SRC_ATTR_RE =
+  /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/iu;
+
+function normalizeLocalBoardAssetPath(rawSrc: string): string | null {
+  const trimmed = rawSrc.trim();
+  if (trimmed.length === 0 || trimmed.startsWith("//")) return null;
+  const withoutHash = trimmed.split("#", 1)[0] ?? "";
+  const withoutQuery = withoutHash.split("?", 1)[0] ?? "";
+  if (withoutQuery.startsWith("/")) {
+    return withoutQuery.length > 1 ? withoutQuery : null;
+  }
+  if (withoutQuery.startsWith("./")) {
+    return withoutQuery.length > 2 ? `/${withoutQuery.slice(2)}` : null;
+  }
+  return null;
+}
+
+export function extractBoardScriptPaths(indexHtml: string): readonly string[] {
+  const paths = new Set<string>();
+  for (const tagMatch of indexHtml.matchAll(BOARD_SCRIPT_TAG_RE)) {
+    const attrs = tagMatch[1] ?? "";
+    const srcMatch = BOARD_SCRIPT_SRC_ATTR_RE.exec(attrs);
+    const rawSrc = srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3];
+    if (rawSrc === undefined) continue;
+    const normalized = normalizeLocalBoardAssetPath(rawSrc);
+    if (normalized !== null) {
+      paths.add(normalized);
+    }
+  }
+  return [...paths].sort();
+}
+
 export function deriveBoardBuildId(
   indexHtml: string,
   entryScriptContents: readonly string[] = [],

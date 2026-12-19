@@ -16,6 +16,7 @@ import type {
   ExternalPackageManagerKind,
   InstallReceipt,
 } from "@orca-board/contract";
+import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
 
 // Keep @orca-board/contract dynamically imported so host-runtime stays free of
 // eager contract/zod loads during test-runner isolation setup (#257).
@@ -72,9 +73,10 @@ export async function readInstallReceipt(installRoot: string): Promise<ReadInsta
  * same-directory temp file -> fsync -> chmod -> rename -> directory fsync.
  */
 export async function writeInstallReceiptAtomic(installRoot: string, receipt: InstallReceipt): Promise<string> {
+  const receiptPath = resolveInstallReceiptPath(installRoot);
+  assertNotOwnerCopyInIsolatedRun({ dirs: [installRoot], files: [receiptPath] });
   const { InstallReceiptSchema } = await import("@orca-board/contract");
   const validated = InstallReceiptSchema.parse(receipt);
-  const receiptPath = resolveInstallReceiptPath(installRoot);
   const dirPath = dirname(receiptPath);
   mkdirSync(dirPath, { recursive: true, mode: 0o755 });
   const tmpPath = join(dirPath, `.${RECEIPT_FILE_NAME}.${randomBytes(6).toString("hex")}.tmp`);
@@ -138,13 +140,15 @@ export function detectExternalPackageManager(input: {
   readonly receipt?: InstallReceipt | null;
   readonly installRoot?: string;
   readonly launcherPath?: string;
+  readonly entryPath?: string;
+  readonly entryRealPath?: string;
   readonly execPath?: string;
 }): ExternalPackageManagerDetection {
   if (input.receipt?.installMethod === "external-pm") {
     return { external: true, kind: "receipt", matchedPath: input.installRoot ?? null, reason: `${RECEIPT_FILE_NAME} marks this installation as external-pm` };
   }
   const relevantExec = isRelevantExecPath(input.execPath, input.installRoot);
-  for (const candidate of [input.installRoot, input.launcherPath, relevantExec]) {
+  for (const candidate of [input.installRoot, input.launcherPath, input.entryPath, input.entryRealPath, relevantExec]) {
     const matched = matchExternalPmPath(candidate);
     if (matched !== null) {
       return { external: true, kind: matched.kind, matchedPath: matched.matchedPath, reason: `managed by external package manager (${matched.kind}: ${matched.matchedPath})` };

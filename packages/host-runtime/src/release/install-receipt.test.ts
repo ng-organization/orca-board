@@ -1,7 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, expect, it, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { resolveSystemHomeDir } from "../paths/data-locations.ts";
+import { OwnerCopyCollisionError } from "../paths/owner-copy.ts";
 import {
   detectExternalPackageManager,
   readInstallReceipt,
@@ -18,6 +20,7 @@ function makeTempDir(): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -38,6 +41,19 @@ it("writes and reads install-receipt.json atomically", async () => {
   expect(read).toEqual({ ok: true, path: writtenPath, receipt });
 });
 
+it("blocks writing install-receipt.json into owner default paths during isolated run", async () => {
+  vi.stubEnv("ORCA_ISOLATED_RUN", "1");
+  const ownerRoot = join(resolveSystemHomeDir(), ".local", "share", "orca-board");
+  const receipt = {
+    installMethod: "official-script" as const,
+    version: "0.9.0",
+    releaseSeq: 9,
+    buildId: "build-9",
+    installedAt: "2026-12-01T00:00:00.000Z",
+  };
+  await expect(writeInstallReceiptAtomic(ownerRoot, receipt)).rejects.toBeInstanceOf(OwnerCopyCollisionError);
+});
+
 it("reports missing and invalid receipt cleanly", async () => {
   const dir = makeTempDir();
   expect(await readInstallReceipt(dir)).toMatchObject({ ok: false, kind: "missing" });
@@ -45,7 +61,7 @@ it("reports missing and invalid receipt cleanly", async () => {
   expect(await readInstallReceipt(dir)).toMatchObject({ ok: false, kind: "invalid" });
 });
 
-it("detects external package managers from receipt and known paths", () => {
+it("detects external package managers from receipt, install root, launcher, and CLI entry paths", () => {
   expect(
     detectExternalPackageManager({
       receipt: {
@@ -59,12 +75,14 @@ it("detects external package managers from receipt and known paths", () => {
     }),
   ).toMatchObject({ external: true, kind: "receipt" });
 
-  expect(detectExternalPackageManager({ execPath: "/opt/homebrew/bin/node", installRoot: "/home/user/.local/share/orca-board" })).toEqual({
-    external: false,
-    kind: null,
-    matchedPath: null,
-    reason: null,
-  });
+  expect(detectExternalPackageManager({
+    execPath: "/opt/homebrew/bin/node",
+    entryPath: "/Users/dev/orca-board/apps/cli/src/bin.ts",
+    entryRealPath: "/Users/dev/orca-board/apps/cli/src/bin.ts",
+    installRoot: "/home/user/.local/share/orca-board",
+  })).toEqual({ external: false, kind: null, matchedPath: null, reason: null });
+  expect(detectExternalPackageManager({ entryPath: "/opt/homebrew/bin/orca" })).toMatchObject({ external: true, kind: "homebrew" });
+  expect(detectExternalPackageManager({ entryRealPath: "/opt/homebrew/Cellar/orca-board/0.9.0/libexec/bin.ts" })).toMatchObject({ external: true, kind: "homebrew" });
   expect(detectExternalPackageManager({ launcherPath: "/opt/homebrew/bin/orca" })).toMatchObject({ external: true, kind: "homebrew" });
   expect(detectExternalPackageManager({ installRoot: "/usr/local/Cellar/orca-board/0.9.0" })).toMatchObject({ external: true, kind: "homebrew" });
   expect(detectExternalPackageManager({ installRoot: "/home/linuxbrew/.linuxbrew/Cellar/orca-board/0.9.0" })).toMatchObject({ external: true, kind: "homebrew" });

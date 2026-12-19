@@ -236,6 +236,7 @@ export {
   unlockTreeWritable,
   verifySnapshotReadonlyPermissions,
   type SnapshotDigestResult,
+  type SnapshotIntegrityMessages,
 } from "./release/shim-snapshot-integrity.ts";
 export {
   assertSafePathValue,
@@ -243,8 +244,12 @@ export {
   renderGhLauncherScript,
   renderGitLauncherScript,
   shellSingleQuote,
+  type GhLauncherMessages,
   type GitLauncherFastPathPolicy,
+  type GitLauncherMessages,
   type LauncherRenderParams,
+  type PathValidationMessages,
+  type ShebangValidationMessages,
 } from "./release/shim-launcher-render.ts";
 export {
   installShimsFromSnapshot,

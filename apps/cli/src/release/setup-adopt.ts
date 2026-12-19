@@ -18,37 +18,51 @@ import type { ResolvedCliConfig } from "../config/config.ts";
 import { CLI_DETAIL_I18N_KEYS, type CliTranslator } from "../shared/messages.ts";
 import { DEFAULT_SERVICE_READY_TIMEOUT_MS, stopInstalledService } from "../system-service/service-command.ts";
 import { parseSystemdEnvFile, parseSystemdInlineEnvironment, parseSystemdUnitEnvironmentFile } from "../system-service/service-installed.ts";
-import { parseLaunchctlPrintOutput, parseSystemctlShowOutput } from "../system-service/service-parsers.ts";
-import { waitForServiceReady, type ManagerRuntimeSnapshot, type ServicePlatformAdapter } from "../system-service/service-platform.ts";
+import { installDarwinService, restartDarwinService } from "../system-service/service-ops-darwin.ts";
+import { installLinuxService, restartLinuxService } from "../system-service/service-ops-linux.ts";
+import { probeServerHealth, type ServicePlatformAdapter } from "../system-service/service-platform.ts";
 import {
-  buildServiceEnvironment, normalizeServicePlatform, renderLaunchdPlist, renderSystemdEnvFile, renderSystemdUnit,
-  resolveManagedInstallPaths, resolveServiceFiles, resolveServiceIdentity,
+  buildServiceEnvironment, normalizeServicePlatform, resolveManagedInstallPaths, resolveServiceFiles, resolveServiceIdentity,
   type ServiceDefinitionSpec, type ServiceIdentity, type ServicePaths, type ServicePlatform,
 } from "../system-service/service-spec.ts";
-import type { ServiceOpContext } from "../system-service/service-types.ts";
+import type { ServiceMutationOutput, ServiceOpContext, ServiceOpResult } from "../system-service/service-types.ts";
 import {
-  backupSqliteForAdopt, buildAndActivateFromCheckout, findMissingManagedEntries,
-  restoreSqliteFromBackup, validateGitCheckout, type CheckoutBuilder,
+  backupSqliteForAdopt, buildAndActivateFromCheckout,
+  findMissingManagedEntries, restoreSqliteFromBackup, validateGitCheckout,
+  type CheckoutBuilder, type CheckoutValidationErrorCode,
 } from "./setup-adopt-checkout.ts";
 
 const IntRowSchema = z.object({ n: z.number().int().nonnegative() });
 const UserVersionSchema = z.object({ user_version: z.number().int().nonnegative() });
 const ReleaseMetaBuildIdSchema = z.looseObject({ buildId: z.string().min(1).optional() });
 
+function readMetadataBuildId(installRoot: string): string | null {
+  const metaPath = join(installRoot, "current", RELEASE_METADATA_FILENAME);
+  if (!existsSync(metaPath)) return null;
+  try {
+    return parseJson(readFileSync(metaPath, "utf8"), ReleaseMetaBuildIdSchema).buildId ?? null;
+  } catch (err: unknown) {
+    if (err instanceof SyntaxError || err instanceof z.ZodError) return null;
+    throw err;
+  }
+}
+
 export interface AdoptOptions {
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly homeDir: string;
-  readonly config: ResolvedCliConfig;
-  readonly adapter: ServicePlatformAdapter;
-  readonly translator: CliTranslator;
-  readonly orcaHomeOverride?: string;
-  readonly fromCheckout?: string;
-  readonly checkoutBuilder?: CheckoutBuilder;
-  readonly timeoutMs?: number;
+  readonly env: Readonly<Record<string, string | undefined>>; readonly homeDir: string;
+  readonly config: ResolvedCliConfig; readonly adapter: ServicePlatformAdapter;
+  readonly translator: CliTranslator; readonly orcaHomeOverride?: string;
+  readonly fromCheckout?: string; readonly checkoutBuilder?: CheckoutBuilder; readonly timeoutMs?: number;
 }
 
 interface DbSnapshotMeta { readonly userVersion: number; readonly devices: number; readonly agents: number }
 interface ExistingServiceInfo { readonly env: Readonly<Record<string, string>>; readonly oldEnvFilePath: string | null; readonly oldEnvFileText: string | null }
+
+interface PreparedAdoptContext {
+  readonly platform: ServicePlatform; readonly installRoot: string; readonly binDir: string;
+  readonly identity: ServiceIdentity; readonly paths: ServicePaths; readonly oldServiceText: string;
+  readonly parsedOld: ExistingServiceInfo; readonly oldRuntime: ReturnType<typeof resolveRuntimePaths>;
+  readonly dbBefore: DbSnapshotMeta | null; readonly builtVersion?: string; readonly builtBuildId?: string;
+}
 
 function readDbMeta(dbFile: string): DbSnapshotMeta | null {
   if (!existsSync(dbFile)) return null;
@@ -61,17 +75,6 @@ function readDbMeta(dbFile: string): DbSnapshotMeta | null {
     return { userVersion, devices, agents };
   } finally {
     db.close();
-  }
-}
-
-function readMetadataBuildId(installRoot: string): string | null {
-  const metaPath = join(installRoot, "current", RELEASE_METADATA_FILENAME);
-  if (!existsSync(metaPath)) return null;
-  try {
-    return parseJson(readFileSync(metaPath, "utf8"), ReleaseMetaBuildIdSchema).buildId ?? null;
-  } catch (err: unknown) {
-    if (err instanceof SyntaxError || err instanceof z.ZodError) return null;
-    throw err;
   }
 }
 
@@ -91,54 +94,27 @@ function buildAdoptFailure(installRoot: string, id: string, summary: string, det
   return { ok: false, mode: "adopt", installRoot, checks: [{ id, status: "fail", summary, ...(detail !== undefined ? { detail } : {}) }] };
 }
 
-async function readManagerState(ctx: ServiceOpContext): Promise<ManagerRuntimeSnapshot> {
-  if (ctx.spec.platform === "linux") {
-    const res = await ctx.adapter.runCommand("systemctl", ["--user", "show", ctx.spec.identity.systemdUnit, "--property=LoadState,ActiveState,SubState,UnitFileState,MainPID,ExecMainStatus"], 10_000);
-    if (res.exitCode !== 0 || res.timedOut || res.spawnErrorCode !== null) return { running: false, pid: null, state: "unknown", queryFailed: true };
-    const p = parseSystemctlShowOutput(res.stdout);
-    const running = p.activeState === "active";
-    return { running, pid: running ? p.mainPid : null, state: `${p.activeState}/${p.subState}`, activeState: p.activeState, subState: p.subState, execMainStatus: p.execMainStatus };
-  }
-  const domain = "gui/uid".replace("uid", String(ctx.adapter.getUid() ?? 0));
-  const res = await ctx.adapter.runCommand("launchctl", ["print", `${domain}/${ctx.spec.identity.darwinLabel}`], 10_000);
-  if (res.exitCode !== 0 || res.timedOut || res.spawnErrorCode !== null) return { running: false, pid: null, state: "not-loaded" };
-  const p = parseLaunchctlPrintOutput(res.stdout);
-  const running = p.state === "running" || p.pid !== null;
-  return { running, pid: running ? p.pid : null, state: p.state, lastExitCode: p.lastExitCode };
+function installServiceForPlatform(ctx: ServiceOpContext): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  return ctx.spec.platform === "linux" ? installLinuxService(ctx) : installDarwinService(ctx);
 }
 
-async function startServiceUnit(ctx: ServiceOpContext): Promise<boolean> {
-  if (ctx.spec.platform === "linux") {
-    await ctx.adapter.runCommand("systemctl", ["--user", "daemon-reload"], 10_000);
-    return (await ctx.adapter.runCommand("systemctl", ["--user", "start", ctx.spec.identity.systemdUnit], 10_000)).exitCode === 0;
-  }
-  const domain = "gui/uid".replace("uid", String(ctx.adapter.getUid() ?? 0));
-  return (await ctx.adapter.runCommand("launchctl", ["bootstrap", domain, ctx.spec.paths.serviceFile], 10_000)).exitCode === 0;
+function restartServiceForPlatform(ctx: ServiceOpContext): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  return ctx.spec.platform === "linux" ? restartLinuxService(ctx) : restartDarwinService(ctx);
 }
 
-interface PreparedAdoptContext {
-  readonly platform: ServicePlatform;
-  readonly installRoot: string;
-  readonly binDir: string;
-  readonly identity: ServiceIdentity;
-  readonly paths: ServicePaths;
-  readonly oldServiceText: string;
-  readonly parsedOld: ExistingServiceInfo;
-  readonly oldRuntime: ReturnType<typeof resolveRuntimePaths>;
-  readonly dbBefore: DbSnapshotMeta | null;
-  readonly builtVersion?: string;
-  readonly builtBuildId?: string;
-}
+const CHECKOUT_ERR_KEYS: Readonly<Record<CheckoutValidationErrorCode, (typeof CLI_DETAIL_I18N_KEYS)[keyof typeof CLI_DETAIL_I18N_KEYS]>> = {
+  not_git: CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_CHECKOUT_NOT_GIT, dirty: CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_CHECKOUT_DIRTY,
+  not_ancestor: CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_CHECKOUT_NOT_ANCESTOR, sha_failed: CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_CHECKOUT_SHA_FAILED,
+};
 
 async function maybeBuildFromCheckout(
-  options: AdoptOptions,
-  installRoot: string,
-  binDir: string,
+  options: AdoptOptions, installRoot: string, binDir: string,
 ): Promise<{ readonly ok: true; readonly builtVersion?: string; readonly builtBuildId?: string } | { readonly ok: false; readonly report: SetupCommandReport }> {
   if (options.fromCheckout === undefined) return { ok: true };
   const check = await validateGitCheckout(options.fromCheckout, options.adapter);
   if (!check.ok) {
-    return { ok: false, report: buildAdoptFailure(installRoot, "adopt_checkout", options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_CHECKOUT_INVALID, { detail: check.detail }), check.detail) };
+    const detail = options.translator(CHECKOUT_ERR_KEYS[check.code]);
+    return { ok: false, report: buildAdoptFailure(installRoot, "adopt_checkout", options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_CHECKOUT_INVALID, { detail }), detail) };
   }
   const built = await buildAndActivateFromCheckout({
     checkoutPath: options.fromCheckout, shortSha: check.shortSha, installRoot, binDir, adapter: options.adapter,
@@ -171,15 +147,46 @@ async function prepareAdoptContext(options: AdoptOptions, installRoot: string, b
   return { ok: true, ctx: { platform, installRoot, binDir, identity: idRes.identity, paths, oldServiceText, parsedOld, oldRuntime, dbBefore, ...(built.builtVersion !== undefined ? { builtVersion: built.builtVersion } : {}), ...(built.builtBuildId !== undefined ? { builtBuildId: built.builtBuildId } : {}) } };
 }
 
-function buildAdoptedServiceContext(options: AdoptOptions, prep: PreparedAdoptContext): { readonly spec: ServiceDefinitionSpec; readonly opCtx: ServiceOpContext; readonly env: Readonly<Record<string, string>> } {
+function buildAdoptedServiceContext(options: AdoptOptions, prep: PreparedAdoptContext): ServiceOpContext {
   const mergedEnv: Record<string, string | undefined> = { ...prep.parsedOld.env, ORCA_INSTALL_ROOT: prep.installRoot };
   delete mergedEnv["ORCA_BOARD_DIST_DIR"];
   const managed = resolveManagedInstallPaths(prep.installRoot);
   const env = buildServiceEnvironment({ platform: prep.platform, env: mergedEnv, homeDir: options.homeDir, nodePath: managed.nodePath });
   const spec: ServiceDefinitionSpec = { platform: prep.platform, identity: prep.identity, paths: prep.paths, nodePath: managed.nodePath, serverEntryPath: managed.serverEntryPath, environment: env };
   const port = Number.parseInt(env[ORCA_PORT_ENV] ?? String(options.config.port), 10);
-  const opCtx: ServiceOpContext = { spec, homeDir: options.homeDir, baseUrl: `http://127.0.0.1:${String(port)}`, port, logDir: prep.oldRuntime.logDir, explicitPortOverride: true, timeoutMs: options.timeoutMs ?? DEFAULT_SERVICE_READY_TIMEOUT_MS, adapter: options.adapter, translator: options.translator };
-  return { spec, opCtx, env };
+  return { spec, homeDir: options.homeDir, baseUrl: `http://127.0.0.1:${String(port)}`, port, logDir: prep.oldRuntime.logDir, explicitPortOverride: true, timeoutMs: options.timeoutMs ?? DEFAULT_SERVICE_READY_TIMEOUT_MS, adapter: options.adapter, translator: options.translator };
+}
+
+async function restoreOldFilesAndRestart(params: {
+  readonly newCtx: ServiceOpContext;
+  readonly prep: PreparedAdoptContext;
+  readonly dbBackupPath: string | null;
+  readonly restoreFiles: boolean;
+  readonly reason: string;
+  readonly checkId: string;
+  readonly translate: CliTranslator;
+}): Promise<SetupCommandReport> {
+  try {
+    if (params.restoreFiles) {
+      const mode = params.prep.platform === "darwin" ? 0o600 : 0o644;
+      await params.newCtx.adapter.writeFileAtomic(params.prep.paths.serviceFile, params.prep.oldServiceText, mode);
+      if (params.prep.parsedOld.oldEnvFilePath !== null && params.prep.parsedOld.oldEnvFileText !== null) {
+        await params.newCtx.adapter.writeFileAtomic(params.prep.parsedOld.oldEnvFilePath, params.prep.parsedOld.oldEnvFileText, 0o600);
+      }
+    }
+    if (params.dbBackupPath !== null && existsSync(params.dbBackupPath)) {
+      restoreSqliteFromBackup(params.dbBackupPath, params.prep.oldRuntime.dbFile);
+    }
+    const oldOpCtx: ServiceOpContext = { ...params.newCtx, explicitPortOverride: false };
+    const restarted = await restartServiceForPlatform(oldOpCtx);
+    if (restarted.ok) {
+      return buildAdoptFailure(params.prep.installRoot, params.checkId, params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_FAILED_REVERTED, { reason: params.reason, logDir: params.prep.oldRuntime.logDir }));
+    }
+    return buildAdoptFailure(params.prep.installRoot, params.checkId, params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_FAILED_RESTART_FAILED, { reason: `${params.reason}; ${restarted.detail}`, logDir: params.prep.oldRuntime.logDir }));
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return buildAdoptFailure(params.prep.installRoot, params.checkId, params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_FAILED_RESTART_FAILED, { reason: `${params.reason}; ${detail}`, logDir: params.prep.oldRuntime.logDir }));
+  }
 }
 
 async function rollbackAdopt(params: {
@@ -187,39 +194,43 @@ async function rollbackAdopt(params: {
   readonly prep: PreparedAdoptContext;
   readonly backupDir: string;
   readonly dbBackupPath: string | null;
+  readonly stopNew: boolean;
+  readonly restoreFiles: boolean;
   readonly reason: string;
+  readonly checkId?: string;
   readonly translate: CliTranslator;
 }): Promise<SetupCommandReport> {
-  const stopRes = await stopInstalledService(params.newCtx);
-  if (!stopRes.ok) {
-    return buildAdoptFailure(params.prep.installRoot, "adopt_rollback", params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_FAILED_STOP_FAILED, { reason: params.reason, detail: stopRes.detail, backupDir: params.backupDir }));
+  const checkId = params.checkId ?? "adopt_verify";
+  if (params.stopNew) {
+    const stopRes = await stopInstalledService(params.newCtx);
+    if (!stopRes.ok) {
+      return buildAdoptFailure(params.prep.installRoot, "adopt_rollback", params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_FAILED_STOP_FAILED, { reason: params.reason, detail: stopRes.detail, backupDir: params.backupDir }));
+    }
   }
-  const mode = params.prep.platform === "darwin" ? 0o600 : 0o644;
-  await params.newCtx.adapter.writeFileAtomic(params.prep.paths.serviceFile, params.prep.oldServiceText, mode);
-  if (params.prep.parsedOld.oldEnvFilePath !== null && params.prep.parsedOld.oldEnvFileText !== null) {
-    await params.newCtx.adapter.writeFileAtomic(params.prep.parsedOld.oldEnvFilePath, params.prep.parsedOld.oldEnvFileText, 0o600);
-  }
-  if (params.dbBackupPath !== null && existsSync(params.dbBackupPath)) restoreSqliteFromBackup(params.dbBackupPath, params.prep.oldRuntime.dbFile);
-  const restarted = await startServiceUnit(params.newCtx);
-  const msgKey = restarted ? CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_FAILED_REVERTED : CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_FAILED_RESTART_FAILED;
-  return buildAdoptFailure(params.prep.installRoot, "adopt_verify", params.translate(msgKey, { reason: params.reason, logDir: params.prep.oldRuntime.logDir }));
+  return restoreOldFilesAndRestart({
+    newCtx: params.newCtx, prep: params.prep, dbBackupPath: params.dbBackupPath,
+    restoreFiles: params.restoreFiles, reason: params.reason, checkId, translate: params.translate,
+  });
 }
 
 async function verifyAdoptedService(params: {
   readonly opCtx: ServiceOpContext;
   readonly prep: PreparedAdoptContext;
   readonly expectedBuildId: string | null;
+  readonly translate: CliTranslator;
 }): Promise<{ readonly ok: true; readonly buildId: string; readonly releaseVersion: string | null; readonly releaseSeq: number | null; readonly rows: DbSnapshotMeta | null } | { readonly ok: false; readonly reason: string }> {
-  const ready = await waitForServiceReady({ baseUrl: params.opCtx.baseUrl, adapter: params.opCtx.adapter, timeoutMs: params.opCtx.timeoutMs, previousPid: null, readManagerState: () => readManagerState(params.opCtx) });
-  if (!ready.ready) return { ok: false, reason: ready.reason ?? "service not ready" };
-  const buildId = ready.health.buildId ?? "";
-  if (buildId.trim().length === 0) return { ok: false, reason: "empty /health.buildId" };
-  if (params.expectedBuildId !== null && buildId !== params.expectedBuildId) return { ok: false, reason: `buildId mismatch (expected ${params.expectedBuildId}, got ${buildId})` };
+  const health = await probeServerHealth(params.opCtx.baseUrl, params.opCtx.adapter.fetchImpl);
+  if (!health.ok || health.shuttingDown) return { ok: false, reason: params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_SERVICE_NOT_READY) };
+  const buildId = health.buildId ?? "";
+  if (buildId.trim().length === 0) return { ok: false, reason: params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_EMPTY_BUILD_ID) };
+  if (params.expectedBuildId !== null && buildId !== params.expectedBuildId) {
+    return { ok: false, reason: params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_BUILD_ID_MISMATCH, { expected: params.expectedBuildId, actual: buildId }) };
+  }
   const dbAfter = readDbMeta(params.prep.oldRuntime.dbFile);
   if (params.prep.dbBefore !== null && (dbAfter === null || dbAfter.devices !== params.prep.dbBefore.devices || dbAfter.agents !== params.prep.dbBefore.agents)) {
-    return { ok: false, reason: "database row count changed after switch" };
+    return { ok: false, reason: params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_DB_ROW_COUNT_CHANGED) };
   }
-  return { ok: true, buildId, releaseVersion: ready.health.releaseVersion ?? null, releaseSeq: ready.health.releaseSeq ?? null, rows: dbAfter };
+  return { ok: true, buildId, releaseVersion: health.releaseVersion ?? null, releaseSeq: health.releaseSeq ?? null, rows: dbAfter };
 }
 
 async function writeAdoptBackups(prep: PreparedAdoptContext, adapter: ServicePlatformAdapter): Promise<{ readonly backupDir: string; readonly dbBackupPath: string | null }> {
@@ -233,13 +244,28 @@ async function writeAdoptBackups(prep: PreparedAdoptContext, adapter: ServicePla
   return { backupDir, dbBackupPath };
 }
 
-async function writeNewServiceFiles(prep: PreparedAdoptContext, spec: ServiceDefinitionSpec, env: Readonly<Record<string, string>>, adapter: ServicePlatformAdapter): Promise<void> {
-  if (prep.platform === "linux" && prep.paths.envFile !== null) {
-    await adapter.writeFileAtomic(prep.paths.envFile, renderSystemdEnvFile(env), 0o600);
-    await adapter.writeFileAtomic(prep.paths.serviceFile, renderSystemdUnit(spec), 0o644);
-  } else {
-    await adapter.writeFileAtomic(prep.paths.serviceFile, renderLaunchdPlist(spec), 0o600);
-  }
+function buildAdoptedReceipt(params: {
+  readonly existing: Awaited<ReturnType<typeof readInstallReceipt>>;
+  readonly prep: PreparedAdoptContext;
+  readonly verified: { readonly buildId: string; readonly releaseVersion: string | null; readonly releaseSeq: number | null };
+  readonly backupDir: string;
+  readonly dbBackupPath: string | null;
+}): InstallReceipt {
+  const fallback: InstallReceipt = {
+    installMethod: params.prep.builtVersion !== undefined ? "checkout" : "adopt",
+    version: params.prep.builtVersion ?? params.verified.releaseVersion ?? "adopted",
+    releaseSeq: params.prep.builtVersion !== undefined ? null : params.verified.releaseSeq,
+    buildId: params.verified.buildId, installedAt: new Date().toISOString(),
+  };
+  const b = params.existing.ok && params.prep.builtVersion === undefined ? params.existing.receipt : fallback;
+  return {
+    installMethod: b.installMethod, version: b.version, releaseSeq: b.releaseSeq, buildId: b.buildId, installedAt: b.installedAt,
+    ...(b.previousVersion !== undefined ? { previousVersion: b.previousVersion } : {}),
+    ...(b.sourceRepo !== undefined ? { sourceRepo: b.sourceRepo } : {}),
+    ...(b.launcherPath !== undefined ? { launcherPath: b.launcherPath } : {}),
+    previousServiceBackup: params.backupDir,
+    ...(params.dbBackupPath !== null ? { previousBackupPath: params.dbBackupPath } : {}),
+  };
 }
 
 export async function executeSetupAdopt(options: AdoptOptions): Promise<SetupCommandReport> {
@@ -247,39 +273,42 @@ export async function executeSetupAdopt(options: AdoptOptions): Promise<SetupCom
   const prepared = await prepareAdoptContext(options, installPaths.installRoot, installPaths.binDir);
   if (!prepared.ok) return prepared.report;
   const prep = prepared.ctx;
-  const { spec, opCtx, env } = buildAdoptedServiceContext(options, prep);
+  const opCtx = buildAdoptedServiceContext(options, prep);
 
   const stopOld = await stopInstalledService(opCtx);
   if (!stopOld.ok) return buildAdoptFailure(prep.installRoot, "adopt_stop", options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_STOP_FAILED, { detail: stopOld.detail }));
 
-  const { backupDir, dbBackupPath } = await writeAdoptBackups(prep, options.adapter);
-  await writeNewServiceFiles(prep, spec, env, options.adapter);
-
-  const started = await startServiceUnit(opCtx);
-  const verified = started
-    ? await verifyAdoptedService({ opCtx, prep, expectedBuildId: prep.builtBuildId ?? readMetadataBuildId(prep.installRoot) })
-    : { ok: false as const, reason: "failed to start new service" };
-  if (!verified.ok) return rollbackAdopt({ newCtx: opCtx, prep, backupDir, dbBackupPath, reason: verified.reason, translate: options.translator });
-
-  const existing = await readInstallReceipt(prep.installRoot);
-  const fallback: InstallReceipt = {
-    installMethod: prep.builtVersion !== undefined ? "checkout" : "adopt",
-    version: prep.builtVersion ?? verified.releaseVersion ?? "adopted",
-    releaseSeq: prep.builtVersion !== undefined ? null : verified.releaseSeq,
-    buildId: verified.buildId,
-    installedAt: new Date().toISOString(),
+  const recovery: { backupDir: string; dbBackupPath: string | null; newServiceAttempted: boolean } = {
+    backupDir: "", dbBackupPath: null, newServiceAttempted: false,
   };
-  const receipt: InstallReceipt = {
-    ...(existing.ok && prep.builtVersion === undefined ? existing.receipt : fallback),
-    previousServiceBackup: backupDir, ...(dbBackupPath !== null ? { previousBackupPath: dbBackupPath } : {}),
-  };
-  await writeInstallReceiptAtomic(prep.installRoot, receipt);
-  return {
-    ok: true, mode: "adopt", installRoot: prep.installRoot, receipt,
-    checks: [
-      { id: "adopt_backup", status: "pass", summary: options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_BACKUP_OK), data: { backupDir, dbBackupPath } },
-      { id: "adopt_switch", status: "pass", summary: options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_SWITCH_OK) },
-      { id: "adopt_verify", status: "pass", summary: options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_OK), data: { buildId: verified.buildId, rows: verified.rows } },
-    ],
-  };
+  try {
+    const backup = await writeAdoptBackups(prep, options.adapter);
+    recovery.backupDir = backup.backupDir;
+    recovery.dbBackupPath = backup.dbBackupPath;
+    recovery.newServiceAttempted = true;
+    const installRes = await installServiceForPlatform(opCtx);
+    if (!installRes.ok) {
+      const reason = options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_START_FAILED, { detail: installRes.detail });
+      return await rollbackAdopt({ newCtx: opCtx, prep, backupDir: recovery.backupDir, dbBackupPath: recovery.dbBackupPath, stopNew: true, restoreFiles: true, reason, translate: options.translator });
+    }
+    const expectedBuildId = prep.builtBuildId ?? readMetadataBuildId(prep.installRoot);
+    const verified = await verifyAdoptedService({ opCtx, prep, expectedBuildId, translate: options.translator });
+    if (!verified.ok) {
+      return await rollbackAdopt({ newCtx: opCtx, prep, backupDir: recovery.backupDir, dbBackupPath: recovery.dbBackupPath, stopNew: true, restoreFiles: true, reason: verified.reason, translate: options.translator });
+    }
+    const receipt = buildAdoptedReceipt({ existing: await readInstallReceipt(prep.installRoot), prep, verified, backupDir: recovery.backupDir, dbBackupPath: recovery.dbBackupPath });
+    await writeInstallReceiptAtomic(prep.installRoot, receipt);
+    return {
+      ok: true, mode: "adopt", installRoot: prep.installRoot, receipt,
+      checks: [
+        { id: "adopt_backup", status: "pass", summary: options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_BACKUP_OK), data: { backupDir: recovery.backupDir, dbBackupPath: recovery.dbBackupPath } },
+        { id: "adopt_switch", status: "pass", summary: options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_SWITCH_OK) },
+        { id: "adopt_verify", status: "pass", summary: options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_OK), data: { buildId: verified.buildId, rows: verified.rows } },
+      ],
+    };
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
+    const reason = options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_REASON_BACKUP_FAILED, { detail });
+    return rollbackAdopt({ newCtx: opCtx, prep, backupDir: recovery.backupDir, dbBackupPath: recovery.dbBackupPath, stopNew: recovery.newServiceAttempted, restoreFiles: recovery.newServiceAttempted, reason, checkId: "adopt_backup", translate: options.translator });
+  }
 }
