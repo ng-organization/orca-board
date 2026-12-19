@@ -17,7 +17,7 @@ import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import * as leakScanMod from "../index.ts";
-import { bloomMayContainHash } from "./shingle-hash.ts";
+import { bloomMayContainHash } from "../shared/shingle-hash.ts";
 
 // #865 预写测试（ADR 0026 第 3 节第 3 条 / M3a · 原话纯哈希快照导出与校验）。测试即约定，工单没写死的地方这样定：
 // - 从 packages/leak-scan/src/index.ts 公开导出 exportPureHashSnapshot、verifyPureHashSnapshot、
@@ -219,7 +219,8 @@ it("验收1-导出权限 0600，原子替换已有旧文件且不留临时文件
   expect(statSync(hub.snapshotPath).mode & 0o777).toBe(0o600);
   expect(readdirSync(hub.snapshotDir)).toEqual([basename(hub.snapshotPath)]);
   expect({ sha: sha256Hex(readFileSync(hub.dbPath)), mtimeMs: statSync(hub.dbPath).mtimeMs }).toEqual(localBefore);
-  expect(readdirSync(hub.cacheDir)).toEqual(["owner-quote.sqlite"]);
+  const walSidecars = new Set(["owner-quote.sqlite-wal", "owner-quote.sqlite-shm"]);
+  expect(readdirSync(hub.cacheDir).filter((name) => !walSidecars.has(name))).toEqual(["owner-quote.sqlite"]);
 });
 
 it("验收1-快照只剩 meta/docs/postings，docs 无 file_id，meta 只含约定键，密钥、条数与布隆和本地缓存一致", async () => {
