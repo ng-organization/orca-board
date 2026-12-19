@@ -125,6 +125,12 @@ export const HerdrSendResultSchema = z.object({
 });
 export type HerdrSendResult = z.infer<typeof HerdrSendResultSchema>;
 
+export const HerdrKeysResultSchema = z.object({
+  status: z.string().nullable().optional(),
+  turn: z.number().int().nonnegative().nullable().optional(),
+});
+export type HerdrKeysResult = z.infer<typeof HerdrKeysResultSchema>;
+
 export const HerdrPutResultSchema = z.object({
   path: z.string().min(1),
   bytes: z.number().int().nonnegative(),
@@ -242,6 +248,11 @@ export interface HerdrSendParams {
   readonly terminal: string;
   readonly text: string;
   readonly ifStatus?: "idle" | "working";
+}
+
+export interface HerdrKeysParams {
+  readonly terminal: string;
+  readonly keys: readonly string[];
 }
 
 export interface HerdrReadParams {

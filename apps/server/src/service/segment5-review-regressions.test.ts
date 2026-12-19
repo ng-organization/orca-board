@@ -179,7 +179,7 @@ it("Review #3: blocks role hook spoofing, cross-worker access, worker bypass, an
   });
   expect(bypassReg.ok && bypassReg.output.question.isWorkerRole).toBe(true);
   const bQid = bypassReg.ok ? bypassReg.output.question.id : "q:00000000";
-  const bAns = qsvc.answerQuestion({ identity: { kind: "owner" }, origin: "board_device", boundAgentId: null }, { questionId: bQid, answer: { kind: "approval", decision: "allow", selectedSuggestionIndexes: [0] } });
+  const bAns = await qsvc.answerQuestion({ identity: { kind: "owner" }, origin: "board_device", boundAgentId: null }, { questionId: bQid, answer: { kind: "approval", decision: "allow", selectedSuggestionIndexes: [0] } });
   expect(bAns.ok && bAns.output.answer.kind === "approval" ? bAns.output.answer.updatedPermissions[0]?.destination : null).toBe("session");
 
   const nonWorkerH = makeFakeBoardHarness({ terminalLabels: {} });
@@ -194,7 +194,7 @@ it("Review #3: blocks role hook spoofing, cross-worker access, worker bypass, an
       ],
     },
   });
-  const nwAns = qsvc2.answerQuestion(
+  const nwAns = await qsvc2.answerQuestion(
     { identity: { kind: "owner" }, origin: "board_device", boundAgentId: null },
     { questionId: nwReg.ok ? nwReg.output.question.id : "q:00000000", answer: { kind: "approval", decision: "allow", selectedSuggestionIndexes: [0, 1] } },
   );
@@ -292,7 +292,7 @@ it("Review #6: prevents black-hole answers, protects back-to-back prompts from s
   const id1: Identity = { kind: "standalone_agent", machineCode: LOCAL_MACHINE_CODE, agentId: AGENT_1 };
   const boardAuth = { identity: { kind: "owner" as const }, origin: "board_device" as const, boundAgentId: null };
   const q1 = qsvc.registerQuestion(id1, { source: "hook", kind: "approval", approval: { toolName: "Bash", summary: "1", command: "echo 1", inputPreview: null, suggestions: [] } });
-  qsvc.answerQuestion(boardAuth, { questionId: q1.ok ? q1.output.question.id : "q:00000000", answer: { kind: "approval", decision: "allow" } });
+  await qsvc.answerQuestion(boardAuth, { questionId: q1.ok ? q1.output.question.id : "q:00000000", answer: { kind: "approval", decision: "allow" } });
 
   nowMs += 20;
   const q2 = qsvc.registerQuestion(id1, { source: "hook", kind: "approval", approval: { toolName: "Bash", summary: "2", command: "echo 2", inputPreview: null, suggestions: [] } });
@@ -301,7 +301,7 @@ it("Review #6: prevents black-hole answers, protects back-to-back prompts from s
   expect((await qsvc.listQuestions()).questions.some((q) => q.id === q2Id)).toBe(true);
 
   nowMs += 6_000;
-  expect(qsvc.answerQuestion(boardAuth, { questionId: q2Id, answer: { kind: "approval", decision: "allow" } })).toMatchObject({ ok: false, code: "QUESTION_ALREADY_RESOLVED", status: "cancelled" });
+  expect(await qsvc.answerQuestion(boardAuth, { questionId: q2Id, answer: { kind: "approval", decision: "allow" } })).toMatchObject({ ok: false, code: "QUESTION_ALREADY_RESOLVED", status: "cancelled" });
 
   const hookCalls: string[] = [];
   await runPermissionHook({

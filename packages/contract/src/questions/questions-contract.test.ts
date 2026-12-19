@@ -83,7 +83,7 @@ it("validates combined Segments 1+2+3+5 router metadata", () => {
   expect(computeContractVersion(combinedRouter)).toMatch(/^v1-[0-9a-f]{16}$/u);
 });
 
-it("accepts valid hook approvals and rejects login screen leaks or answerable observed items", () => {
+it("accepts valid hook and observed approvals while rejecting login screen leaks or answerable logins", () => {
   const base = {
     agentName: "claude-1",
     provider: "claude_code" as const,
@@ -124,18 +124,54 @@ it("accepts valid hook approvals and rejects login screen leaks or answerable ob
     observedFallbackScreen: "https://example.invalid/login?token=secret",
   });
   expect(loginWithScreen.success).toBe(false);
+});
+
+it("accepts answerable observed questions bound to an agent while rejecting answerable logins or orphan observed items", () => {
+  const base = {
+    agentName: "claude-1",
+    provider: "claude_code" as const,
+    machineCode: "m1",
+    machineLabel: null,
+    projectId: "local:m1:0123456789abcdef",
+    projectName: "demo",
+    isWorkerRole: false,
+    askedAt: "2026-12-07T06:00:00.000Z",
+  };
+  const answerableLogin = PendingQuestionSchema.safeParse({
+    ...base,
+    id: "q:login_m1_t2",
+    questionNumber: 3,
+    source: "observed",
+    answerableOnBoard: true,
+    kind: "login",
+    agentId: "m1:t2",
+    login: { scope: "agent", reason: "Re-authenticate" },
+  });
+  expect(answerableLogin.success).toBe(false);
 
   const observedAnswerable = PendingQuestionSchema.safeParse({
     ...base,
-    id: "q:0194b8c2a1f04e7d",
-    questionNumber: 3,
+    id: "q:obs_m1_t3",
+    questionNumber: 4,
     source: "observed",
     answerableOnBoard: true,
     kind: "approval",
     agentId: "m1:t3",
     approval: { toolName: "Bash", summary: null, command: "pwd", inputPreview: null, suggestions: [] },
   });
-  expect(observedAnswerable.success).toBe(false);
+  expect(observedAnswerable.success).toBe(true);
+
+  const observedAnswerableWithoutAgent = PendingQuestionSchema.safeParse({
+    ...base,
+    id: "q:obs_orphan",
+    questionNumber: 5,
+    source: "observed",
+    answerableOnBoard: true,
+    kind: "approval",
+    agentId: null,
+    approval: { toolName: "Bash", summary: null, command: "pwd", inputPreview: null, suggestions: [] },
+  });
+  expect(observedAnswerableWithoutAgent.success).toBe(false);
 });
 
 it("validates register, wait, answer, hook output, and launch schemas", () => {

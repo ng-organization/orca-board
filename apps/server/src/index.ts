@@ -167,7 +167,7 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
     remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt,
   });
   const questionService = createQuestionService({
-    boardService, conversationService, store, logger, ...homeOpt, ...nowOpt,
+    boardService, conversationService, herdrDispatch, store, logger, ...homeOpt, ...nowOpt,
   });
   const agentLaunchService = createAgentLaunchService({
     authService, boardService, herdrClient, herdrDispatch, store, logger,

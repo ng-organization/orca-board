@@ -1,13 +1,13 @@
 import {
   AGENT_FILES_ERROR_CODES, API_PREFIX, AUTHORIZATION_HEADER, AgentFilesUnavailableErrorDataSchema,
   CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ERROR_MESSAGE_I18N_KEYS, ErrorCodeSchema,
-  GithubUnavailableErrorDataSchema, ISSUES_ERROR_CODES, SEGMENT2_ERROR_CODES,
-  SEGMENT2_ERROR_MESSAGE_I18N_KEYS, SEGMENT3_ERROR_CODES, SEGMENT5_ERROR_CODES,
+  GithubUnavailableErrorDataSchema, ISSUES_ERROR_CODES, ObservedScreenMismatchErrorDataSchema,
+  SEGMENT2_ERROR_CODES, SEGMENT2_ERROR_MESSAGE_I18N_KEYS, SEGMENT3_ERROR_CODES, SEGMENT5_ERROR_CODES,
   SLASH_COMMANDS_ERROR_CODES, SlashCommandsUnavailableErrorDataSchema, Segment5BoardEventSchema,
   SubscribeEventsInputSchema, agentFilesContract, boardSettingsContract, ciContract, contract, defineProcedure,
   issuesContract, pinTerminalProcedure, renameAgentProcedure, segment3Contract, segment5Contract,
   slashCommandsContract, type AgentFilesErrorCode, type AgentFilesUnavailableReason, type BoardSettingsOutput, type ErrorCode,
-  type ErrorMessageI18nKey, type GithubUnavailableReason, type Segment3ErrorCode,
+  type ErrorMessageI18nKey, type GithubUnavailableReason, type ObservedScreenMismatchReason, type Segment3ErrorCode,
   type Segment5ErrorCode, type SlashCommandsErrorCode,
 } from "@orca-board/contract";
 import { ORPCError, createORPCClient } from "@orpc/client";
@@ -182,6 +182,12 @@ export function extractAlreadyResolvedStatus(error: unknown): "answered" | "canc
   return parsed.success ? parsed.data.params.status : null;
 }
 
+export function extractObservedScreenMismatchReason(error: unknown): ObservedScreenMismatchReason | null {
+  if (!(error instanceof ORPCError) || error.code !== "OBSERVED_SCREEN_MISMATCH") return null;
+  const parsed = ObservedScreenMismatchErrorDataSchema.safeParse(error.data);
+  return parsed.success ? parsed.data.params.reason : null;
+}
+
 export function extractSlashCommandsUnavailableReason(error: unknown): string | null {
   if (!(error instanceof ORPCError) || error.code !== "SLASH_COMMANDS_UNAVAILABLE") return null;
   const parsed = SlashCommandsUnavailableErrorDataSchema.safeParse(error.data);
@@ -227,12 +233,14 @@ export function getErrorMessageKey(
     case "IMAGE_TOO_LARGE":
     case "UNSUPPORTED_IMAGE_TYPE":
     case "INVALID_QUESTION_ANSWER":
+    case "OBSERVED_FREE_TEXT_NOT_ALLOWED":
     case "LAUNCH_PROVIDER_UNSUPPORTED":
       return ERROR_MESSAGE_I18N_KEYS.INVALID_INPUT;
     case "AGENT_STATUS_NOT_SENDABLE":
     case "AGENT_NOT_RUNNING":
     case "QUESTION_ALREADY_RESOLVED":
     case "QUESTION_NOT_ANSWERABLE_ON_BOARD":
+    case "OBSERVED_SCREEN_MISMATCH":
     case "BOARD_DEVICE_CREDENTIAL_REQUIRED":
       return ERROR_MESSAGE_I18N_KEYS.FORBIDDEN;
     case "DEVICE_NOT_FOUND":

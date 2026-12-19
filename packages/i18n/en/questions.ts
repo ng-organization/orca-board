@@ -43,5 +43,25 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
     "Answering requires a paired board device credential. Re-open the board via orca open.",
   "questions.error_invalid_answer":
     "The submitted answer is incomplete or does not match the question options. Check and retry.",
+  "questions.error_observed_free_text":
+    "Manually started AIs only support picking listed options without free text. Handle this in the terminal.",
+  "questions.mismatch_prompt_not_on_screen":
+    "This prompt is no longer on the terminal screen and may already be handled. No keys were sent.",
+  "questions.mismatch_question":
+    "The question on the terminal screen does not match this card. No keys were sent.",
+  "questions.mismatch_command":
+    "The command on the terminal screen does not match this approval card. No keys were sent.",
+  "questions.mismatch_option_missing":
+    "One or more options are missing from the terminal screen. No keys were sent.",
+  "questions.mismatch_option_order":
+    "The option order on the terminal screen does not match this card. No keys were sent.",
+  "questions.mismatch_approval_options":
+    "The approval choices on the terminal screen do not match the expected prompt. No keys were sent.",
+  "questions.mismatch_cursor":
+    "Could not identify the active cursor position on the terminal screen. No keys were sent.",
+  "questions.mismatch_screen_read_failed":
+    "Could not read the terminal screen to verify this prompt. No keys were sent.",
+  "questions.mismatch_unchanged_after_keys":
+    "The terminal screen did not advance after sending keys. Check the terminal screen directly.",
   "questions.error_stale_dismiss": "Dismiss",
 });

@@ -30,6 +30,74 @@ import {
 } from "./question-types.ts";
 import { AgentProviderSchema } from "../shared/vocabulary.ts";
 
+function validatePendingQuestionSourceRules(
+  q: {
+    readonly kind: string;
+    readonly source: string;
+    readonly answerableOnBoard: boolean;
+    readonly agentId: string | null;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (q.kind === "login" && q.answerableOnBoard) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["answerableOnBoard"],
+      message: "login questions must always have answerableOnBoard=false",
+    });
+  }
+  if (q.source !== "observed" && !q.answerableOnBoard) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["answerableOnBoard"],
+      message: "hook and cli questions must have answerableOnBoard=true",
+    });
+  }
+  if (q.source === "observed" && q.answerableOnBoard && q.agentId === null) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["agentId"],
+      message: "answerable observed questions must bind to an agentId",
+    });
+  }
+}
+
+function validatePendingQuestionKindPayload(
+  q: {
+    readonly kind: string;
+    readonly source: string;
+    readonly answerableOnBoard: boolean;
+    readonly approval?: unknown;
+    readonly askUser?: { readonly items: readonly { readonly options: readonly unknown[] }[] } | undefined;
+    readonly login?: unknown;
+    readonly observedFallbackScreen?: string | null | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (q.kind === "approval" && q.approval === undefined) {
+    ctx.addIssue({ code: "custom", path: ["approval"], message: "approval detail is required when kind=approval" });
+  }
+  if (q.kind === "ask_user") {
+    if (q.askUser === undefined) {
+      ctx.addIssue({ code: "custom", path: ["askUser"], message: "askUser detail is required when kind=ask_user" });
+    } else if (
+      q.source === "observed" &&
+      q.answerableOnBoard &&
+      q.askUser.items.some((item) => item.options.length === 0)
+    ) {
+      ctx.addIssue({ code: "custom", path: ["askUser"], message: "answerable observed ask_user items must have selectable options" });
+    }
+  }
+  if (q.kind === "login") {
+    if (q.login === undefined) {
+      ctx.addIssue({ code: "custom", path: ["login"], message: "login detail is required when kind=login" });
+    }
+    if (q.observedFallbackScreen !== undefined && q.observedFallbackScreen !== null) {
+      ctx.addIssue({ code: "custom", path: ["observedFallbackScreen"], message: "login alerts must never attach terminal screens or login URLs" });
+    }
+  }
+}
+
 export const PendingQuestionSchema = z
   .strictObject({
     id: QuestionIdSchema,
@@ -59,47 +127,8 @@ export const PendingQuestionSchema = z
       .optional(),
   })
   .superRefine((q, ctx) => {
-    const expectedAnswerable = q.source !== "observed" && q.kind !== "login";
-    if (q.answerableOnBoard !== expectedAnswerable) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["answerableOnBoard"],
-        message: "answerableOnBoard must be true iff source != observed and kind != login",
-      });
-    }
-    if (q.kind === "approval" && q.approval === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["approval"],
-        message: "approval detail is required when kind=approval",
-      });
-    }
-    if (q.kind === "ask_user" && q.askUser === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["askUser"],
-        message: "askUser detail is required when kind=ask_user",
-      });
-    }
-    if (q.kind === "login") {
-      if (q.login === undefined) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["login"],
-          message: "login detail is required when kind=login",
-        });
-      }
-      if (
-        q.observedFallbackScreen !== undefined &&
-        q.observedFallbackScreen !== null
-      ) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["observedFallbackScreen"],
-          message: "login alerts must never attach terminal screens or login URLs",
-        });
-      }
-    }
+    validatePendingQuestionSourceRules(q, ctx);
+    validatePendingQuestionKindPayload(q, ctx);
   });
 export type PendingQuestion = z.infer<typeof PendingQuestionSchema>;
 

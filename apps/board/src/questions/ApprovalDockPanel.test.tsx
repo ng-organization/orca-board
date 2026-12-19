@@ -242,3 +242,41 @@ it("lets owner dismiss questions-error-banner via 知道了 button", async () =>
   await user.click(screen.getByTestId("questions-error-dismiss"));
   expect(screen.queryByTestId("questions-error-banner")).toBeNull();
 });
+
+it("#764: renders clickable allow/deny buttons + terminal fallback button for answerable observed approval and displays mismatch reason on failure", async () => {
+  const user = userEvent.setup();
+  const questions = makeApprovalQuestions().map((q) =>
+    q.id === "q:obs_t2_01" ? { ...q, answerableOnBoard: true } : q,
+  );
+  const state: U8HarnessState = {
+    questions,
+    listCalls: 0,
+    answerCalls: [],
+    sentMessages: [],
+    failQuestionsList: false,
+    nextAnswerError: {
+      status: 409,
+      code: "OBSERVED_SCREEN_MISMATCH",
+      data: {
+        params: { questionId: "q:obs_t2_01", reason: "command_mismatch" },
+        retryable: false,
+        aiHint: "answer_in_terminal",
+      },
+    },
+  };
+  renderU8Board(state);
+
+  await openProjectAndAgent(user, "m1:t2");
+  const manualDock = await screen.findByTestId("approval-dock-q:obs_t2_01");
+  expect(within(manualDock).queryByText("这个 AI 不是用 orca run 起的，请回终端答")).toBeNull();
+  const allowBtn = within(manualDock).getByTestId("question-allow-once-q:obs_t2_01");
+  expect(within(manualDock).getByTestId("question-deny-q:obs_t2_01")).toBeTruthy();
+  expect(within(manualDock).getByTestId("approval-view-terminal-button")).toBeTruthy();
+
+  await user.click(allowBtn);
+  const alertBanner = await screen.findByRole("alert");
+  expect(alertBanner.textContent).toContain("终端画面上的待批准命令与当前卡片不一致");
+  expect(screen.getByTestId("approval-dock-q:obs_t2_01")).toBeTruthy();
+  expect(within(manualDock).getByTestId("approval-view-terminal-button")).toBeTruthy();
+});
+

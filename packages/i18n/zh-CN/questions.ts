@@ -42,5 +42,25 @@ export const zhCnQuestions = {
     "交答案仅认已配对设备的看板凭证，请使用 orca open 重新打开看板。",
   "questions.error_invalid_answer":
     "提交的答案不完整或与题目选项不匹配，请检查后重试。",
+  "questions.error_observed_free_text":
+    "手动起的 AI 仅支持点选已有选项，不支持附带自由文字，请回终端处理。",
+  "questions.mismatch_prompt_not_on_screen":
+    "终端画面上已找不到这个问题，可能已在终端处理，未发送任何按键。",
+  "questions.mismatch_question":
+    "终端画面上的问题与当前卡片不一致，未发送任何按键。",
+  "questions.mismatch_command":
+    "终端画面上的待批准命令与当前卡片不一致，未发送任何按键。",
+  "questions.mismatch_option_missing":
+    "终端画面上找不到所选选项，画面与当前卡片对不上，未发送任何按键。",
+  "questions.mismatch_option_order":
+    "终端画面上的选项顺序与当前卡片对不上，未发送任何按键。",
+  "questions.mismatch_approval_options":
+    "终端画面上的批准选项与预期对不上，未发送任何按键。",
+  "questions.mismatch_cursor":
+    "终端画面上找不到当前光标位置，核对未通过，未发送任何按键。",
+  "questions.mismatch_screen_read_failed":
+    "无法读取终端画面完成核对，未发送任何按键。",
+  "questions.mismatch_unchanged_after_keys":
+    "按键后终端画面未变化，这个问题仍停在原地，请打开终端画面核对。",
   "questions.error_stale_dismiss": "知道了",
 } as const;

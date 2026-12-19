@@ -3,6 +3,7 @@ import {
   LOCAL_MACHINE_CODE,
   ProjectIdSchema,
   TerminalIdSchema,
+  type AgentId,
   type AgentSummary,
   type ConversationBlock,
   type Identity,
@@ -19,6 +20,7 @@ import { createQuestionService } from "./question-service.ts";
 
 const AGENT_1 = AgentIdSchema.parse("m1:t1");
 const AGENT_2 = AgentIdSchema.parse("m1:t2");
+const AGENT_FALLBACK = AgentIdSchema.parse("m1:t4");
 const AGENT_LOGIN = AgentIdSchema.parse("m1:t3");
 const PROJECT_1 = ProjectIdSchema.parse("local:m1:0123456789abcdef");
 
@@ -30,11 +32,23 @@ function emptyStream(): AsyncGenerator<Segment5BoardEvent, void, void> {
   })();
 }
 
-function makeFakeConversationService(blocks: readonly ConversationBlock[], getNowIso: () => string): ConversationService {
+function makeFakeConversationService(blocksByAgent: ReadonlyMap<AgentId, readonly ConversationBlock[]>, getNowIso: () => string): ConversationService {
   return {
     getConversation: (identity, input) => {
       if (identity.kind !== "owner") {
         return Promise.resolve({ ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "conversations.get" });
+      }
+      const blocks = blocksByAgent.get(input.agentId);
+      if (blocks === undefined) {
+        return Promise.resolve({
+          ok: true,
+          output: {
+            agentId: input.agentId, serverTime: getNowIso(), mode: "terminal_fallback",
+            sessionId: null, isCurrentSession: true,
+            fallbackReason: "file_unavailable", terminalId: TerminalIdSchema.parse(input.agentId),
+            hasPreviousSessions: false, conversationSeq: 1,
+          },
+        });
       }
       return Promise.resolve({
         ok: true,
@@ -59,7 +73,7 @@ function makeFakeConversationService(blocks: readonly ConversationBlock[], getNo
 
 function makeHarness(overrides?: {
   readonly agents?: readonly AgentSummary[];
-  readonly conversationBlocks?: readonly ConversationBlock[];
+  readonly conversationBlocksByAgent?: ReadonlyMap<AgentId, readonly ConversationBlock[]>;
   readonly machineNeedsLogin?: boolean;
 }) {
   let nowMs = Date.parse("2026-12-07T06:00:00.000Z");
@@ -94,8 +108,8 @@ function makeHarness(overrides?: {
     }),
     watchTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
   };
-  const conv = overrides?.conversationBlocks !== undefined
-    ? makeFakeConversationService(overrides.conversationBlocks, () => new Date(nowMs).toISOString())
+  const conv = overrides?.conversationBlocksByAgent !== undefined
+    ? makeFakeConversationService(overrides.conversationBlocksByAgent, () => new Date(nowMs).toISOString())
     : undefined;
   const service = createQuestionService({
     boardService, ...(conv !== undefined ? { conversationService: conv } : {}),
@@ -125,10 +139,10 @@ it("rejects non-board_device credentials when answering and enforces cross-agent
   expect(await h.service.waitQuestion(idB, { questionId: qid, timeoutSeconds: 1 })).toMatchObject({ ok: false, code: "FORBIDDEN" });
   expect(h.service.cancelQuestion(idB, { questionId: qid, reason: "caller_cancelled" })).toMatchObject({ ok: false, code: "FORBIDDEN" });
 
-  expect(h.service.answerQuestion({ identity: { kind: "owner" }, origin: "owner_cli_file", boundAgentId: null }, { questionId: qid, answer: { kind: "approval", decision: "allow" } })).toMatchObject({ ok: false, code: "BOARD_DEVICE_CREDENTIAL_REQUIRED" });
-  expect(h.service.answerQuestion({ identity: { kind: "owner" }, origin: "owner_env", boundAgentId: null }, { questionId: qid, answer: { kind: "approval", decision: "allow" } })).toMatchObject({ ok: false, code: "BOARD_DEVICE_CREDENTIAL_REQUIRED" });
-  expect(h.service.answerQuestion({ identity: { kind: "owner" }, origin: "board_device", boundAgentId: null }, { questionId: qid, answer: { kind: "approval", decision: "allow" } }).ok).toBe(true);
-  expect(h.service.answerQuestion({ identity: { kind: "owner" }, origin: "board_device", boundAgentId: null }, { questionId: qid, answer: { kind: "approval", decision: "deny" } })).toMatchObject({ ok: false, code: "QUESTION_ALREADY_RESOLVED" });
+  expect(await h.service.answerQuestion({ identity: { kind: "owner" }, origin: "owner_cli_file", boundAgentId: null }, { questionId: qid, answer: { kind: "approval", decision: "allow" } })).toMatchObject({ ok: false, code: "BOARD_DEVICE_CREDENTIAL_REQUIRED" });
+  expect(await h.service.answerQuestion({ identity: { kind: "owner" }, origin: "owner_env", boundAgentId: null }, { questionId: qid, answer: { kind: "approval", decision: "allow" } })).toMatchObject({ ok: false, code: "BOARD_DEVICE_CREDENTIAL_REQUIRED" });
+  expect((await h.service.answerQuestion({ identity: { kind: "owner" }, origin: "board_device", boundAgentId: null }, { questionId: qid, answer: { kind: "approval", decision: "allow" } })).ok).toBe(true);
+  expect(await h.service.answerQuestion({ identity: { kind: "owner" }, origin: "board_device", boundAgentId: null }, { questionId: qid, answer: { kind: "approval", decision: "deny" } })).toMatchObject({ ok: false, code: "QUESTION_ALREADY_RESOLVED" });
   expect(h.store.listBoardEventsAfter(0)).toEqual([]);
   h.service.close();
   h.store.close();
@@ -150,7 +164,7 @@ it("forces worker updatedPermissions destination to session and requires complet
     },
   });
   const wQid = workerReg.ok ? workerReg.output.question.id : "q:00000000";
-  const wAns = h.service.answerQuestion(boardAuth, { questionId: wQid, answer: { kind: "approval", decision: "allow", selectedSuggestionIndexes: [0] } });
+  const wAns = await h.service.answerQuestion(boardAuth, { questionId: wQid, answer: { kind: "approval", decision: "allow", selectedSuggestionIndexes: [0] } });
   expect(wAns.ok && wAns.output.answer.kind === "approval" ? wAns.output.answer.updatedPermissions[0]?.destination : null).toBe("session");
 
   const askReg = h.service.registerQuestion(idA, {
@@ -164,11 +178,11 @@ it("forces worker updatedPermissions destination to session and requires complet
     rawClaudeQuestions: [{ question: "Pick color?" }, { question: "Pick toppings?" }],
   });
   const askId = askReg.ok ? askReg.output.question.id : "q:00000000";
-  expect(h.service.answerQuestion(boardAuth, { questionId: askId, answer: { kind: "ask_user", answers: [{ question: "Pick color?", selectedLabels: ["Red"] }] } })).toMatchObject({ ok: false, code: "INVALID_QUESTION_ANSWER" });
-  expect(h.service.answerQuestion(boardAuth, {
+  expect(await h.service.answerQuestion(boardAuth, { questionId: askId, answer: { kind: "ask_user", answers: [{ question: "Pick color?", selectedLabels: ["Red"] }] } })).toMatchObject({ ok: false, code: "INVALID_QUESTION_ANSWER" });
+  expect((await h.service.answerQuestion(boardAuth, {
     questionId: askId,
     answer: { kind: "ask_user", answers: [{ question: "Pick color?", selectedLabels: [], freeText: "Custom Indigo" }, { question: "Pick toppings?", selectedLabels: ["Cheese", "Olives"] }] },
-  }).ok).toBe(true);
+  })).ok).toBe(true);
 
   const waited = await h.service.waitQuestion(idA, { questionId: askId, timeoutSeconds: 1 });
   expect(waited.ok && waited.output.status === "answered" ? waited.output.claudeHookOutput : null).toEqual({
@@ -220,30 +234,42 @@ it("withdraws hook questions on waiting->non-waiting transition or idle grace wh
   h.store.close();
 });
 
-it("lists observed manual/agy questions from conversation blocks and login reminders without links", async () => {
+it("marks extracted observed manual questions answerable, keeps fallback/login read-only, and rejects free text on observed items", async () => {
   const h = makeHarness({
     agents: [
-      { id: AGENT_2, terminalId: TerminalIdSchema.parse(AGENT_2), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "agy-manual", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "agy", status: "waiting", waitingKind: "answer", statusSince: "2026-12-07T05:58:00.000Z", activity: "Asking", turnSeq: 1 },
+      { id: AGENT_2, terminalId: TerminalIdSchema.parse(AGENT_2), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "claude-manual", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting", waitingKind: "answer", statusSince: "2026-12-07T05:57:00.000Z", activity: "Asking", turnSeq: 1 },
+      { id: AGENT_FALLBACK, terminalId: TerminalIdSchema.parse(AGENT_FALLBACK), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "agy-fallback", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "agy", status: "waiting", waitingKind: "approval", statusSince: "2026-12-07T05:58:00.000Z", activity: "Manual prompt", turnSeq: 1 },
       { id: AGENT_LOGIN, terminalId: TerminalIdSchema.parse(AGENT_LOGIN), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "claude-login", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting", waitingKind: "login", statusSince: "2026-12-07T05:59:00.000Z", activity: "Sign in required", turnSeq: 1 },
     ],
-    conversationBlocks: [{
-      kind: "tool_call", id: "tc-1", sessionId: "sess-1", timestamp: "2026-12-07T05:58:00.000Z",
-      toolCallId: "call-1", toolName: "ask_question", status: "running", summary: "Ask owner",
-      inputPreview: JSON.stringify({ questions: [{ question: "Ship today?", options: ["Yes", "No"] }] }),
-      inputTruncated: false, inputOutputId: null, fileDiff: null, outputPreview: null, outputTruncated: false, outputTotalBytes: null, outputId: null,
-    }],
+    conversationBlocksByAgent: new Map([[
+      AGENT_2,
+      [{
+        kind: "tool_call", id: "tc-1", sessionId: "sess-1", timestamp: "2026-12-07T05:57:00.000Z",
+        toolCallId: "call-1", toolName: "ask_question", status: "running", summary: "Ask owner",
+        inputPreview: JSON.stringify({ questions: [{ question: "Ship today?", options: ["Yes", "No"] }] }),
+        inputTruncated: false, inputOutputId: null, fileDiff: null, outputPreview: null, outputTruncated: false, outputTotalBytes: null, outputId: null,
+      }],
+    ]]),
     machineNeedsLogin: true,
   });
 
   const listed = await h.service.listQuestions();
-  expect(listed.totalCount).toBe(3);
-  expect(listed.questions[0]).toMatchObject({ source: "observed", answerableOnBoard: false, kind: "ask_user", agentId: AGENT_2, askUser: { items: [{ question: "Ship today?" }] } });
-  expect(listed.questions[1]).toMatchObject({ source: "observed", answerableOnBoard: false, kind: "login", agentId: AGENT_LOGIN });
-  expect(listed.questions[1]?.observedFallbackScreen).toBeUndefined();
-  expect(listed.questions[2]).toMatchObject({ source: "observed", answerableOnBoard: false, kind: "login", agentId: null, machineCode: "m2" });
+  expect(listed.totalCount).toBe(4);
+  expect(listed.questions[0]).toMatchObject({ source: "observed", answerableOnBoard: true, kind: "ask_user", agentId: AGENT_2, askUser: { items: [{ question: "Ship today?", allowFreeText: false }] } });
+  expect(listed.questions[1]).toMatchObject({ source: "observed", answerableOnBoard: false, kind: "approval", agentId: AGENT_FALLBACK });
+  expect(listed.questions[2]).toMatchObject({ source: "observed", answerableOnBoard: false, kind: "login", agentId: AGENT_LOGIN });
+  expect(listed.questions[2]?.observedFallbackScreen).toBeUndefined();
+  expect(listed.questions[3]).toMatchObject({ source: "observed", answerableOnBoard: false, kind: "login", agentId: null, machineCode: "m2" });
 
-  const obsId = listed.questions[0]?.id ?? "q:obs_fallback";
-  expect(h.service.answerQuestion({ identity: { kind: "owner" }, origin: "board_device", boundAgentId: null }, { questionId: obsId, answer: { kind: "ask_user", answers: [{ question: "Ship today?", selectedLabels: ["Yes"] }] } })).toMatchObject({ ok: false, code: "QUESTION_NOT_ANSWERABLE_ON_BOARD" });
+  const boardAuth = { identity: { kind: "owner" as const }, origin: "board_device" as const, boundAgentId: null };
+  const obsAskId = listed.questions[0]?.id ?? "q:obs_fallback";
+  const obsFallbackId = listed.questions[1]?.id ?? "q:obs_unparsed";
+  const loginId = listed.questions[2]?.id ?? "q:login_fallback";
+
+  expect(await h.service.answerQuestion(boardAuth, { questionId: obsAskId, answer: { kind: "ask_user", answers: [{ question: "Ship today?", selectedLabels: [], freeText: "maybe" }] } })).toMatchObject({ ok: false, code: "OBSERVED_FREE_TEXT_NOT_ALLOWED" });
+  expect(await h.service.answerQuestion(boardAuth, { questionId: obsAskId, answer: { kind: "ask_user", answers: [{ question: "Ship today?", selectedLabels: ["Yes"] }] } })).toMatchObject({ ok: false, code: "OBSERVED_SCREEN_MISMATCH" });
+  expect(await h.service.answerQuestion(boardAuth, { questionId: obsFallbackId, answer: { kind: "approval", decision: "allow" } })).toMatchObject({ ok: false, code: "QUESTION_NOT_ANSWERABLE_ON_BOARD", reason: "observed_terminal_only" });
+  expect(await h.service.answerQuestion(boardAuth, { questionId: loginId, answer: { kind: "approval", decision: "allow" } })).toMatchObject({ ok: false, code: "QUESTION_NOT_ANSWERABLE_ON_BOARD", reason: "login_on_machine" });
   h.service.close();
   h.store.close();
 });

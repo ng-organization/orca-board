@@ -28,6 +28,8 @@ export const enErrors = defineTranslation<typeof zhCnErrors>()({
   "errors.message.question_not_answerable_on_board": "Question ({questionId}) cannot be answered on the board; handle it directly in its terminal or machine.",
   "errors.message.board_device_credential_required": "Answering questions requires a paired board device credential; CLI disk credentials are forbidden for {procedure}.",
   "errors.message.invalid_question_answer": "Answer for question ({questionId}) is incomplete or mismatched ({reason}).",
+  "errors.message.observed_screen_mismatch": "Question ({questionId}) did not match the terminal screen ({reason}); no keys were sent.",
+  "errors.message.observed_free_text_not_allowed": "Question ({questionId}) is from a manually started AI and does not accept free text or non-option input ({reason}).",
   "errors.message.launch_provider_unsupported": "orca run does not support provider {provider}; only claude and agy are supported.",
   "errors.message.machine_not_found": "Target machine ({machine}) was not found.",
   "errors.message.agent_launch_failed": "Failed to launch AI in herdr-core ({reason}).",

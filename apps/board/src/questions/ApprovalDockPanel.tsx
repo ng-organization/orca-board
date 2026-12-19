@@ -37,6 +37,26 @@ function TerminalGlyph(): ReactElement {
   );
 }
 
+export function DockSecondaryTerminalButton(props: {
+  readonly locale: Locale;
+  readonly testId: string;
+  readonly fullWidth?: boolean;
+  readonly onOpenTerminal: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button" data-testid={props.testId} onClick={props.onOpenTerminal}
+      className={mergeClassNames(
+        "inline-flex min-h-9 cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border border-solid border-border-subtle bg-bg-raised px-3 py-1.5 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover",
+        props.fullWidth === false ? "min-h-10 shrink-0 py-2" : "w-full",
+      )}
+    >
+      <TerminalGlyph />
+      <span>{t(props.locale, "conversation.view_terminal_screen")}</span>
+    </button>
+  );
+}
+
 export function DockFallbackScreenPre(props: {
   readonly locale: Locale;
   readonly fallbackScreen: string | null;
@@ -61,13 +81,7 @@ export function DockManualTerminalNotice(props: {
       <p className="m-0 text-caption leading-body wrap-anywhere text-text-secondary" data-testid={`question-observed-notice-${questionId}`} role="status">
         {t(locale, "questions.approval_manual_notice")}
       </p>
-      <button
-        type="button" data-testid={buttonTestId} onClick={onOpenTerminal}
-        className="inline-flex min-h-9 w-full cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border border-solid border-border-subtle bg-bg-raised px-3 py-1.5 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover"
-      >
-        <TerminalGlyph />
-        <span>{t(locale, "conversation.view_terminal_screen")}</span>
-      </button>
+      <DockSecondaryTerminalButton locale={locale} testId={buttonTestId} onOpenTerminal={onOpenTerminal} />
     </div>
   );
 }
@@ -176,6 +190,7 @@ function ApprovalActionStack(props: {
   readonly detail: ApprovalQuestionDetail;
   readonly isSubmitting: boolean;
   readonly onSubmit: (answer: SubmitQuestionAnswerPayload) => void;
+  readonly onOpenTerminal: () => void;
 }): ReactElement {
   const { locale, question, detail, isSubmitting, onSubmit } = props;
   return (
@@ -204,6 +219,9 @@ function ApprovalActionStack(props: {
       >
         {t(locale, "questions.approval_deny_button")}
       </button>
+      {question.source === "observed" ? (
+        <DockSecondaryTerminalButton locale={locale} testId="approval-view-terminal-button" onOpenTerminal={props.onOpenTerminal} />
+      ) : null}
     </div>
   );
 }
@@ -245,7 +263,10 @@ export function ApprovalDockPanel(props: ApprovalDockPanelProps): ReactElement {
       <ApprovalPromptHeader locale={locale} detail={detail} />
       <ApprovalCommandBlocks locale={locale} question={question} detail={detail} />
       {question.answerableOnBoard ? (
-        <ApprovalActionStack locale={locale} question={question} detail={detail} isSubmitting={isSubmitting} onSubmit={(answer) => { props.onSubmitAnswer(question.id, answer); }} />
+        <ApprovalActionStack
+          locale={locale} question={question} detail={detail} isSubmitting={isSubmitting}
+          onSubmit={(answer) => { props.onSubmitAnswer(question.id, answer); }} onOpenTerminal={props.onOpenTerminal}
+        />
       ) : (
         <ApprovalManualControls locale={locale} question={question} detail={detail} onOpenTerminal={props.onOpenTerminal} />
       )}

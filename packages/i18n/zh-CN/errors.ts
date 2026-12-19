@@ -30,6 +30,8 @@ export const zhCnErrors = {
   "errors.message.question_not_answerable_on_board": "问题（{questionId}）不能在看板上直接回答，请前往对应终端或电脑处理。",
   "errors.message.board_device_credential_required": "交答案仅认已配对设备上看板的凭证，命令工具磁盘凭证不允许执行 {procedure}。",
   "errors.message.invalid_question_answer": "提交给问题（{questionId}）的答案不完整或格式不匹配（{reason}）。",
+  "errors.message.observed_screen_mismatch": "问题（{questionId}）与终端画面核对不一致（{reason}），未发送任何按键。",
+  "errors.message.observed_free_text_not_allowed": "问题（{questionId}）来自手动起的 AI，不支持提交自由文字或非选项回答（{reason}）。",
   "errors.message.launch_provider_unsupported": "orca run 暂不支持启动 {provider}，仅支持 claude 或 agy。",
   "errors.message.machine_not_found": "未找到对应电脑（{machine}）。",
   "errors.message.agent_launch_failed": "在 herdr-core 中启动 AI 失败（{reason}）。",
