@@ -141,3 +141,79 @@ it("redacts credential-bearing URLs in cross-layer remote_aliases errors", async
   expect(detail).not.toContain("alice:tok_secret_987@");
   expect(detail).toContain("<redacted-key>");
 });
+
+it.each([
+  {
+    label: "standard host",
+    from: "https://alice:tok_secret_987@github.com/a/b.git",
+    to: "https://github.com/a/b",
+  },
+  {
+    label: "dotless localhost with port",
+    from: "https://alice:tok_secret_987@localhost:3000/a/b.git",
+    to: "https://localhost:3000/a/b",
+  },
+])("redacts credential-bearing URLs in single-layer remote_aliases errors ($label)", async ({
+  from,
+  to,
+}) => {
+  const overrideToml = `[projects.remote_aliases]\n"${from}" = "${to}"\n`;
+  const resolved = await resolveCliConfig({
+    env: { ORCA_HOME: "/tmp/orca-cli-single-layer-redact" },
+    homeDir: "/tmp/orca-cli-single-layer-redact",
+    readFileOutcome: () => Promise.resolve({ ok: true, text: overrideToml }),
+  });
+  expect(resolved.ok).toBe(false);
+  if (resolved.ok) return;
+  const { params, detail = "" } = resolved.failure.envelope.error;
+  const field = String(params["field"] ?? "");
+  expect(field).toBe("projects.remote_aliases.<redacted-key>");
+  expect(field).not.toContain("alice");
+  expect(field).not.toContain("tok_secret_987");
+  expect(detail).not.toContain("alice");
+  expect(detail).not.toContain("tok_secret_987");
+});
+
+it("redacts credential-bearing dotless host URLs in cross-layer remote_aliases errors", () => {
+  const baseFrom = "https://localhost:3000/a/b";
+  const baseTo = "https://localhost:3000/c/d";
+  const cycleFrom = "https://alice:tok_secret_987@localhost:3000/c/d.git";
+  const cycleTo = "https://localhost:3000/a/b";
+  const merged = mergeLayeredProjectsAliases({
+    defaultsData: { projects: { remote_aliases: { [baseFrom]: baseTo } } },
+    defaultsText: `[projects.remote_aliases]\n"${baseFrom}" = "${baseTo}"\n`,
+    overrideData: { projects: { remote_aliases: { [cycleFrom]: cycleTo } } },
+    overrideText: `[projects.remote_aliases]\n"${cycleFrom}" = "${cycleTo}"\n`,
+    merged: { projects: { remote_aliases: {} } },
+  });
+  expect(merged.ok).toBe(false);
+  if (merged.ok) return;
+  const { params, detail = "" } = merged.failure.envelope.error;
+  const field = String(params["field"] ?? "");
+  expect(field).toBe("projects.remote_aliases.<redacted-key>");
+  expect(field).not.toContain("alice");
+  expect(field).not.toContain("tok_secret_987");
+  expect(detail).not.toContain("alice");
+  expect(detail).not.toContain("tok_secret_987");
+});
+
+it("preserves sibling keys under projects when merging remote_aliases", () => {
+  const merged = mergeLayeredProjectsAliases({
+    defaultsData: { projects: { remote_aliases: { [DEFAULT_FROM]: DEFAULT_TO } } },
+    defaultsText: DEFAULT_TOML,
+    overrideData: {},
+    overrideText: null,
+    merged: {
+      projects: {
+        other_setting: "keep-me",
+        remote_aliases: { [DEFAULT_FROM]: DEFAULT_TO },
+      },
+    },
+  });
+  expect(merged.ok).toBe(true);
+  if (!merged.ok) return;
+  expect(merged.merged["projects"]).toEqual({
+    other_setting: "keep-me",
+    remote_aliases: { [DEFAULT_FROM]: DEFAULT_TO },
+  });
+});

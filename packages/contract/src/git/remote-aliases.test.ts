@@ -4,9 +4,13 @@ import {
   ProjectIdSchema,
   buildRemoteProjectAliasTargets,
   deriveRemoteProjectId,
+  formatSafeConfigPath,
   mergeAndResolveRemoteAliases,
+  redactRemoteUrlCredentials,
   resolveRemoteAliases,
   resolveRemoteProjectAlias,
+  sanitizeConfigErrorText,
+  sanitizeConfigKeySegment,
 } from "../index.ts";
 
 it("flattens acyclic alias chains to the final canonical target", () => {
@@ -114,4 +118,97 @@ it("resolves aliased remote project IDs and passes through null, local, and unal
     projectId: null,
     projectName: null,
   });
+});
+
+it.each([
+  {
+    label: "dotless localhost HTTPS URL with port",
+    input: 'Invalid source remote URL "https://alice:tok_secret_987@localhost:3000/a/b.git"',
+    expected: 'Invalid source remote URL "https://<redacted>@localhost:3000/a/b.git"',
+  },
+  {
+    label: "dotless internal HTTP URL with token only",
+    input: "http://token_only@internal/org/repo",
+    expected: "http://<redacted>@internal/org/repo",
+  },
+  {
+    label: "short hostname SSH URL",
+    input: "ssh://user:pass@git-host/org/repo",
+    expected: "ssh://<redacted>@git-host/org/repo",
+  },
+  {
+    label: "IPv6 literal with port",
+    input: "ssh://user:pass@[::1]:2222/org/repo.git",
+    expected: "ssh://<redacted>@[::1]:2222/org/repo.git",
+  },
+  {
+    label: "URL with query, fragment, percent encoding, and @ in password",
+    input: "https://alice:p@ss%21@localhost:3000/org/repo.git?ref=main&x=1#top",
+    expected: "https://<redacted>@localhost:3000/org/repo.git?ref=main&x=1#top",
+  },
+  {
+    label: "URL with empty host after @",
+    input: "https://alice:tok_secret_987@",
+    expected: "https://<redacted>@",
+  },
+  {
+    label: "SCP remote with user",
+    input: "git@github.com:org/repo.git",
+    expected: "<redacted>@github.com:org/repo.git",
+  },
+  {
+    label: "SCP remote with user, password, and short host",
+    input: "alice:p@ss@git-host:org/repo",
+    expected: "<redacted>@git-host:org/repo",
+  },
+  {
+    label: "multiple URLs in one message",
+    input: "from https://u1:s1@host1/a to https://u2:s2@host2/b",
+    expected: "from https://<redacted>@host1/a to https://<redacted>@host2/b",
+  },
+  {
+    label: "leaves credential-free URLs untouched",
+    input: "https://github.com/org/repo.git http://localhost:3000/a/b.git https://github.com/org/repo/blob/main/@types/node",
+    expected: "https://github.com/org/repo.git http://localhost:3000/a/b.git https://github.com/org/repo/blob/main/@types/node",
+  },
+  {
+    label: "leaves query @ outside authority untouched",
+    input: "https://github.com/org/repo?email=foo@bar.com",
+    expected: "https://github.com/org/repo?email=foo@bar.com",
+  },
+  {
+    label: "leaves prose email followed by colon and space untouched",
+    input: "contact alice@example.com: please help",
+    expected: "contact alice@example.com: please help",
+  },
+])("redactRemoteUrlCredentials: $label", ({ input, expected }) => {
+  expect(redactRemoteUrlCredentials(input)).toBe(expected);
+});
+
+it("sanitizeConfigErrorText, sanitizeConfigKeySegment, and formatSafeConfigPath combine URL and email redaction", () => {
+  expect(
+    sanitizeConfigErrorText(
+      'bad "https://alice:tok_secret_987@localhost:3000/a/b.git" and mail alice@example.com',
+    ),
+  ).toBe(
+    'bad "https://<redacted>@localhost:3000/a/b.git" and mail <redacted-key>',
+  );
+  expect(
+    sanitizeConfigErrorText("contact alice@example.com: please help"),
+  ).toBe("contact <redacted-key>: please help");
+  expect(
+    sanitizeConfigKeySegment("https://alice:tok_secret_987@localhost:3000/a/b.git"),
+  ).toBe("<redacted-key>");
+  expect(sanitizeConfigKeySegment("user@internal:org/repo")).toBe("<redacted-key>");
+  expect(sanitizeConfigKeySegment("alice@example.com")).toBe("<redacted-key>");
+  expect(sanitizeConfigKeySegment("https://github.com/org/repo.git")).toBe(
+    "https://github.com/org/repo.git",
+  );
+  expect(
+    formatSafeConfigPath([
+      "projects",
+      "remote_aliases",
+      "https://alice:tok_secret_987@localhost:3000/a/b.git",
+    ]),
+  ).toBe("projects.remote_aliases.<redacted-key>");
 });

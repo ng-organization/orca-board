@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   BoardLocaleSchema,
-  replaceEmailLikeSubstrings,
+  sanitizeConfigErrorText,
   type BoardLocale,
   type RemoteAliases,
 } from "@orca-board/contract";
@@ -129,7 +129,7 @@ function parseTomlDocument(
           line: err.line,
           column: err.column,
           path: "",
-          message: replaceEmailLikeSubstrings(err.message, "<redacted-key>"),
+          message: sanitizeConfigErrorText(err.message),
           hint: "Fix the TOML syntax error on the indicated line (check quotes, brackets, and key = value format).",
         },
       ]);
@@ -154,7 +154,7 @@ function formatZodIssues(
       line: findTomlPathLine(tomlText, lookupPath),
       column: null,
       path: safePath,
-      message: replaceEmailLikeSubstrings(issue.message, "<redacted-key>"),
+      message: sanitizeConfigErrorText(issue.message),
       hint: hintForRemoteAliasesPath(safePath) ?? hintForConfigZodIssue(issue, safePath),
     };
   });
@@ -177,7 +177,7 @@ function resolveEnvDefaultLocale(
   }
   const parsed = BoardLocaleSchema.safeParse(raw);
   if (!parsed.success) {
-    const safeRaw = replaceEmailLikeSubstrings(raw, "<redacted-key>");
+    const safeRaw = sanitizeConfigErrorText(raw);
     throw new ConfigValidationError([
       {
         source: `env:${ORCA_DEFAULT_LOCALE_ENV}`,
