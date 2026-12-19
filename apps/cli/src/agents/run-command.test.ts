@@ -1,10 +1,10 @@
-import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, contract, parseJson, segment5Contract } from "@orca-board/contract";
+import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, contract, parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { routeCliArgv } from "../api-definition/arg-router.ts";
 import { resolveCliConfig } from "../config/config.ts";
 import { CLI_EXIT_CODES } from "../shared/exit-codes.ts";
-import { generateCliCommands } from "../api-definition/generator.ts";
+import { DEFAULT_CLI_ALIASES, generateCliCommands } from "../api-definition/generator.ts";
 import {
   executeRunCommand,
   formatRunHelp,
@@ -63,10 +63,7 @@ it("parses orca run options before provider and forwards all provider args verba
 });
 
 it("routes orca ask / questions and orca run commands", () => {
-  const commands = generateCliCommands(
-    { ...contract, questions: segment5Contract.questions },
-    { aliases: { "agents.list": [["ls"]], "questions.register": [["ask"]] } },
-  );
+  const commands = generateCliCommands(contract, { aliases: DEFAULT_CLI_ALIASES });
   expect(commands.map((c) => c.keyPath)).toContain("questions.register");
   expect(commands.map((c) => c.keyPath)).toContain("questions.wait");
   expect(commands.map((c) => c.keyPath)).toContain("questions.cancel");
@@ -96,7 +93,7 @@ it("executes orca run requests with correct payload/cwd rules with or without te
     });
   };
   const localRes = await executeRunCommand({
-    router: segment5Contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,
+    router: contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,
     fetchImpl: okFetch, env: {}, defaultCwd: "/work/local-repo", provider: "claude_code",
     providerArgs: ["--permission-mode", "default"], isWorkerRole: true, name: "w1",
   });
@@ -107,7 +104,7 @@ it("executes orca run requests with correct payload/cwd rules with or without te
   expect(localBody).toEqual({ provider: "claude_code", cwd: "/work/local-repo", isWorkerRole: true, name: "w1", args: ["--permission-mode", "default"] });
 
   const remoteRes = await executeRunCommand({
-    router: segment5Contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,
+    router: contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,
     fetchImpl: okFetch, env: {}, defaultCwd: "/work/local-repo", provider: "agy",
     providerArgs: ["--model", "pro"], machine: "remote-box", isWorkerRole: false,
   });
@@ -117,7 +114,7 @@ it("executes orca run requests with correct payload/cwd rules with or without te
   expect(remoteBody["machine"]).toBe("remote-box");
 
   const inTerminal = await executeRunCommand({
-    router: segment5Contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,
+    router: contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,
     fetchImpl: okFetch, env: { HC_TERMINAL_ID: "t9" }, defaultCwd: "/work", provider: "claude_code",
     providerArgs: [], isWorkerRole: false,
   });
@@ -125,7 +122,7 @@ it("executes orca run requests with correct payload/cwd rules with or without te
   expect(requests).toHaveLength(3);
 
   const errRes = await executeRunCommand({
-    router: segment5Contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,
+    router: contract, apiBaseUrl: "http://127.0.0.1:47821/api", token, contractVersion: CONTRACT_VERSION,
     fetchImpl: () => Promise.resolve(new Response(JSON.stringify({ defined: true, code: "MACHINE_NOT_FOUND", status: 404, message: "missing", data: { params: { machine: "ghost" }, retryable: false, aiHint: "verify_machine_target" } }), { status: 404, headers: { "content-type": "application/json" } })),
     env: {}, defaultCwd: "/work", provider: "agy", providerArgs: [], machine: "ghost", isWorkerRole: false,
   });

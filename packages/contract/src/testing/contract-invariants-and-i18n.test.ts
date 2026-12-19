@@ -20,7 +20,6 @@ import {
   defineProcedure,
   deriveRemoteProjectId,
   matchesScopedCursorBinding,
-  segment3Contract,
   shouldExposePlainTerminalsToIdentity,
   validateContractMetadata,
   type AnyContractRouter,
@@ -63,9 +62,9 @@ describe("PR #103 review regression: issue 1 (i18n error/hint coverage)", () => 
 describe("PR #103 review regression: issue 2a (conversation scope)", () => {
   it("restricts non-owner conversation reads to self_only and validates allowedRoles", () => {
     for (const proc of [
-      segment3Contract.conversations.get,
-      segment3Contract.conversations.listSessions,
-      segment3Contract.conversations.getOutput,
+      contract.conversations.get,
+      contract.conversations.listSessions,
+      contract.conversations.getOutput,
     ]) {
       const desc = proc["~orpc"].route.description ?? "";
       expect(desc).not.toContain("role: bound projectId");
@@ -165,12 +164,12 @@ describe("PR #103 review regression: issue 3 (signed/bound opaque cursors)", () 
 
 describe("PR #103 review regression: issue 4 (upload/interrupt statuses & validator pairing)", () => {
   it("enforces sendable status constraints on uploadImage, exited-agent error on interrupt, and validator pairing", () => {
-    expect(segment3Contract.agents.uploadImage["~orpc"].meta.allowedAgentStatuses).toEqual(
+    expect(contract.agents.uploadImage["~orpc"].meta.allowedAgentStatuses).toEqual(
       SENDABLE_AGENT_STATUSES,
     );
-    expect("AGENT_STATUS_NOT_SENDABLE" in segment3Contract.agents.uploadImage["~orpc"].errorMap).toBe(true);
-    expect("TERMINAL_NOT_READY" in segment3Contract.agents.uploadImage["~orpc"].errorMap).toBe(true);
-    expect("AGENT_NOT_RUNNING" in segment3Contract.agents.interrupt["~orpc"].errorMap).toBe(true);
+    expect("AGENT_STATUS_NOT_SENDABLE" in contract.agents.uploadImage["~orpc"].errorMap).toBe(true);
+    expect("TERMINAL_NOT_READY" in contract.agents.uploadImage["~orpc"].errorMap).toBe(true);
+    expect("AGENT_NOT_RUNNING" in contract.agents.interrupt["~orpc"].errorMap).toBe(true);
     expect(
       AGENT_NOT_RUNNING_ERROR.AGENT_NOT_RUNNING.data.safeParse({
         params: { agentId: "m1:t1", currentStatus: "error" },

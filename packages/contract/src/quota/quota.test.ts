@@ -1,14 +1,15 @@
 import { expect, it } from "vitest";
 import {
+  CONTRACT_VERSION,
   ListQuotaInputSchema,
   ListQuotaOutputSchema,
-  QUOTA_CONTRACT_VERSION,
   QUOTA_PLAN_LABELS,
   QuotaAccountSchema,
   QuotaExtraPoolSchema,
   QuotaProviderGroupSchema,
   classifyQuotaUsageLevel,
   containsEmailLikeText,
+  contract,
   listQuotaProcedure,
   replaceEmailLikeSubstrings,
   scrubEmailFromQuotaOutput,
@@ -42,8 +43,9 @@ function makeAccount(overrides: Partial<QuotaAccount> = {}): QuotaAccount {
   };
 }
 
-it("computes a stable QUOTA_CONTRACT_VERSION without declaring HTTP 429 RATE_LIMITED", () => {
-  expect(QUOTA_CONTRACT_VERSION.length).toBeGreaterThan(0);
+it("mounts listQuotaProcedure on contract.quota.list without declaring HTTP 429 RATE_LIMITED", () => {
+  expect(contract.quota.list).toBe(listQuotaProcedure);
+  expect(CONTRACT_VERSION.length).toBeGreaterThan(0);
   expect("RATE_LIMITED" in listQuotaProcedure["~orpc"].errorMap).toBe(false);
   expect(ListQuotaInputSchema.safeParse({}).success).toBe(true);
   expect(ListQuotaInputSchema.safeParse({ refresh: true }).success).toBe(true);

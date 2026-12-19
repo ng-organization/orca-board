@@ -1,9 +1,5 @@
-import {
-  Segment5BoardEventSchema, SubscribeEventsInputSchema, agentFilesContract, boardSettingsContract, ciContract,
-  contract, defineProcedure, issuesContract, pinTerminalProcedure, quotaContract, renameAgentProcedure,
-  segment3Contract, segment5Contract, slashCommandsContract, type BoardLocale, type Segment5BoardEvent,
-} from "@orca-board/contract";
-import { eventIterator, implement, withEventMeta } from "@orpc/server";
+import { contract, type BoardLocale, type Segment5BoardEvent } from "@orca-board/contract";
+import { implement, withEventMeta } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
 import type { AgentFilesService } from "../service/agent-files-service.ts";
 import type { AgentLaunchService } from "../service/agent-launch-service.ts";
@@ -48,28 +44,8 @@ export interface CreateOrpcRouterOptions {
   readonly workGroupService?: WorkGroupService; readonly getPairingBoardUrl?: () => string | null;
 }
 
-const serverEventsSubscribeProcedure = defineProcedure({
-  method: "GET", path: "/events", summary: "Subscribe to board events over SSE",
-  description: "Streams sequenced board events via Server-Sent Events.", tags: ["events"],
-  access: { auth: "bearer", allowedIdentities: ["owner"] }, cli: { exposeToAiCli: false },
-}).input(SubscribeEventsInputSchema).output(eventIterator(Segment5BoardEventSchema));
-
-const serverContract = {
-  agents: {
-    ...contract.agents, rename: renameAgentProcedure, uploadImage: segment3Contract.agents.uploadImage,
-    interrupt: segment3Contract.agents.interrupt, sendMessage: segment3Contract.agents.sendMessage,
-    launch: segment5Contract.agents.launch, listSlashCommands: slashCommandsContract.agents.listSlashCommands,
-    listFiles: agentFilesContract.agents.listFiles,
-  },
-  board: boardSettingsContract.board, conversations: segment3Contract.conversations,
-  terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
-  questions: segment5Contract.questions, ci: ciContract.ci, issues: issuesContract.issues, quota: quotaContract.quota,
-  workGroups: contract.workGroups, slots: contract.slots,
-  events: { subscribe: serverEventsSubscribeProcedure }, pairing: contract.pairing, devices: contract.devices,
-} as const;
-
 function createGuardedImplementer(options: CreateOrpcRouterOptions) {
-  return implement(serverContract).$context<RequestContext>().use(createContractAuthMiddleware(options.authService, options.logger));
+  return implement(contract).$context<RequestContext>().use(createContractAuthMiddleware(options.authService, options.logger));
 }
 
 type GuardedImplementer = ReturnType<typeof createGuardedImplementer>;

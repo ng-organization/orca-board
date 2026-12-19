@@ -1,7 +1,3 @@
-import type {
-  InferContractRouterInputs,
-  InferContractRouterOutputs,
-} from "@orpc/contract";
 import { AGENT_NOT_FOUND_ERROR } from "../api-definition/errors.ts";
 import { defineProcedure } from "../api-definition/procedure.ts";
 import { MACHINE_UNREACHABLE_ERROR } from "../conversation/conversation-errors.ts";
@@ -42,7 +38,6 @@ import {
   WaitQuestionInputSchema,
   WaitQuestionOutputSchema,
 } from "./questions.ts";
-import { computeContractVersion } from "../api-definition/version.ts";
 
 const HOOK_OR_ROLE_ACCESS = {
   auth: "bearer",
@@ -156,32 +151,7 @@ export const launchAgentProcedure = defineProcedure({
   .input(LaunchAgentInputSchema)
   .output(LaunchAgentOutputSchema);
 
-/**
- * Segment 5 centralized question answering and `orca run` sub-contract
- * (ADR 0017, ADR 0020 & decisions #49). Mounted by `apps/server` alongside
- * Segments 1 and 3 and consumed by `apps/cli` for `orca run` and AI CLI ask.
- */
-export const segment5Contract = {
-  questions: {
-    register: registerQuestionProcedure,
-    wait: waitQuestionProcedure,
-    cancel: cancelQuestionProcedure,
-    list: listQuestionsProcedure,
-    answer: answerQuestionProcedure,
-  },
-  agents: {
-    launch: launchAgentProcedure,
-  },
-} as const;
 
-export type Segment5Contract = typeof segment5Contract;
-export type Segment5ContractInputs =
-  InferContractRouterInputs<Segment5Contract>;
-export type Segment5ContractOutputs =
-  InferContractRouterOutputs<Segment5Contract>;
-
-export const SEGMENT5_CONTRACT_VERSION =
-  computeContractVersion(segment5Contract);
 
 export const SEGMENT5_COMMON_SCHEMAS = {
   PermissionSuggestionOption: { schema: PermissionSuggestionOptionSchema },

@@ -1,11 +1,10 @@
-import type { ErrorMap, InferContractRouterInputs, InferContractRouterOutputs } from "@orpc/contract";
+import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
 import {
   AGENT_FILES_ERROR_CODES,
   AGENT_NOT_FOUND_ERROR,
 } from "../api-definition/errors.ts";
 import { defineProcedure } from "../api-definition/procedure.ts";
-import { computeContractVersion } from "../api-definition/version.ts";
 import { MACHINE_UNREACHABLE_ERROR } from "./conversation-errors.ts";
 import { AgentIdSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
 
@@ -87,18 +86,4 @@ export const listAgentFilesProcedure = defineProcedure({
   .input(ListAgentFilesInputSchema)
   .output(ListAgentFilesOutputSchema);
 
-/**
- * Repository file listing sub-contract (#514 / #470).
- * Mounted by `apps/server` alongside `contract`, `segment3Contract`, `segment5Contract`, and `slashCommandsContract`.
- */
-export const agentFilesContract = {
-  agents: {
-    listFiles: listAgentFilesProcedure,
-  },
-} as const;
 
-export type AgentFilesContract = typeof agentFilesContract;
-export type AgentFilesContractInputs = InferContractRouterInputs<AgentFilesContract>;
-export type AgentFilesContractOutputs = InferContractRouterOutputs<AgentFilesContract>;
-
-export const AGENT_FILES_CONTRACT_VERSION = computeContractVersion(agentFilesContract);

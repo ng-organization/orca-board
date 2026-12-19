@@ -1,10 +1,5 @@
-import type {
-  InferContractRouterInputs,
-  InferContractRouterOutputs,
-} from "@orpc/contract";
 import { z } from "zod";
 import { defineProcedure } from "../api-definition/procedure.ts";
-import { computeContractVersion } from "../api-definition/version.ts";
 import { IsoTimestampSchema } from "../shared/identifiers.ts";
 import { GithubUnavailableReasonSchema } from "../shared/vocabulary.ts";
 
@@ -122,18 +117,4 @@ export const listCiProcedure = defineProcedure({
   .input(ListCiInputSchema)
   .output(ListCiOutputSchema);
 
-/**
- * GitHub Actions CI overview sub-contract (#530 / #427).
- * Mounted by `apps/server` under the shared API prefix.
- */
-export const ciContract = {
-  ci: {
-    list: listCiProcedure,
-  },
-} as const;
 
-export type CiContract = typeof ciContract;
-export type CiContractInputs = InferContractRouterInputs<CiContract>;
-export type CiContractOutputs = InferContractRouterOutputs<CiContract>;
-
-export const CI_CONTRACT_VERSION = computeContractVersion(ciContract);

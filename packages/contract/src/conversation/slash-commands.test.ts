@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
 import {
-  SLASH_COMMANDS_CONTRACT_VERSION,
   SLASH_COMMANDS_MAX_COUNT,
   SLASH_COMMAND_ARGUMENT_HINT_MAX_LENGTH,
   SLASH_COMMAND_DESCRIPTION_MAX_LENGTH,
@@ -9,10 +8,8 @@ import {
   ListAgentSlashCommandsInputSchema,
   ListAgentSlashCommandsOutputSchema,
   SlashCommandSchema,
+  contract,
   listAgentSlashCommandsProcedure,
-  listContractProcedures,
-  slashCommandsContract,
-  validateContractMetadata,
 } from "../index.ts";
 
 const VALID_COMMAND = {
@@ -23,12 +20,8 @@ const VALID_COMMAND = {
   builtin: false,
 } as const;
 
-it("registers owner-only access and exposeToAiCli=false on slashCommandsContract with expected errors", () => {
-  expect(listContractProcedures(slashCommandsContract).map((e) => e.keyPath)).toEqual([
-    "agents.listSlashCommands",
-  ]);
-  expect(validateContractMetadata(slashCommandsContract)).toEqual([]);
-  expect(SLASH_COMMANDS_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
+it("registers owner-only access and exposeToAiCli=false on contract.agents.listSlashCommands with expected errors", () => {
+  expect(contract.agents.listSlashCommands).toBe(listAgentSlashCommandsProcedure);
   expect(listAgentSlashCommandsProcedure["~orpc"].meta).toEqual({
     access: { auth: "bearer", allowedIdentities: ["owner"] },
     cli: { exposeToAiCli: false },

@@ -1,4 +1,4 @@
-import { eventIterator, type InferContractRouterInputs, type InferContractRouterOutputs } from "@orpc/contract";
+import { eventIterator } from "@orpc/contract";
 import {
   InterruptAgentInputSchema, InterruptAgentOutputSchema, SendAgentMessageInputSchema,
   SendAgentMessageOutputSchema, UploadAgentImageInputSchema, UploadAgentImageOutputSchema,
@@ -25,7 +25,6 @@ import {
   SendTerminalScreenInputSchema, SendTerminalScreenOutputSchema,
   TerminalScreenStreamEventSchema, WatchTerminalScreenInputSchema,
 } from "../terminals/terminal-screen-stream.ts";
-import { computeContractVersion } from "../api-definition/version.ts";
 import { SENDABLE_AGENT_STATUSES } from "../shared/vocabulary.ts";
 
 const CONVERSATION_READ_SCOPE = { owner: "all", role: "self_only", standaloneAgent: "self_only" } as const;
@@ -45,7 +44,7 @@ export const getConversationProcedure = defineProcedure({
   tags: ["conversations"],
   access: CONVERSATION_READ_ACCESS,
   scope: CONVERSATION_READ_SCOPE,
-  cli: { exposeToAiCli: true },
+  cli: { exposeToAiCli: false },
 })
   .errors({ ...AGENT_NOT_FOUND_ERROR, ...CONVERSATION_SESSION_NOT_FOUND_ERROR, ...INVALID_CURSOR_ERROR, ...MACHINE_UNREACHABLE_ERROR })
   .input(GetConversationInputSchema)
@@ -60,7 +59,7 @@ export const listConversationSessionsProcedure = defineProcedure({
   tags: ["conversations"],
   access: CONVERSATION_READ_ACCESS,
   scope: CONVERSATION_READ_SCOPE,
-  cli: { exposeToAiCli: true },
+  cli: { exposeToAiCli: false },
 })
   .errors(AGENT_NOT_FOUND_ERROR)
   .input(ListConversationSessionsInputSchema)
@@ -75,7 +74,7 @@ export const getConversationOutputProcedure = defineProcedure({
   tags: ["conversations"],
   access: CONVERSATION_READ_ACCESS,
   scope: CONVERSATION_READ_SCOPE,
-  cli: { exposeToAiCli: true },
+  cli: { exposeToAiCli: false },
 })
   .errors({ ...AGENT_NOT_FOUND_ERROR, ...CONVERSATION_OUTPUT_NOT_FOUND_ERROR, ...INVALID_CURSOR_ERROR, ...MACHINE_UNREACHABLE_ERROR })
   .input(GetConversationOutputInputSchema)
@@ -195,36 +194,7 @@ export const sendTerminalScreenInputProcedure = defineProcedure({
   .input(SendTerminalScreenInputSchema)
   .output(SendTerminalScreenOutputSchema);
 
-/**
- * Segment 3 conversation, messaging, interrupt, and plain-terminal sub-contract
- * (ADR 0015 & decisions #47/#51). Merged into `contract` when #81 implements
- * the Segment 3 backend procedures.
- */
-export const segment3Contract = {
-  conversations: {
-    get: getConversationProcedure,
-    listSessions: listConversationSessionsProcedure,
-    getOutput: getConversationOutputProcedure,
-    subscribe: subscribeConversationProcedure,
-  },
-  agents: {
-    uploadImage: uploadAgentImageProcedure,
-    sendMessage: sendAgentMessageProcedure,
-    interrupt: interruptAgentProcedure,
-  },
-  terminals: {
-    readScreen: readTerminalScreenProcedure,
-    resizeScreen: resizeTerminalScreenProcedure,
-    sendScreenInput: sendTerminalScreenInputProcedure,
-    watchScreen: watchTerminalScreenProcedure,
-  },
-} as const;
 
-export type Segment3Contract = typeof segment3Contract;
-export type Segment3ContractInputs = InferContractRouterInputs<Segment3Contract>;
-export type Segment3ContractOutputs = InferContractRouterOutputs<Segment3Contract>;
-
-export const SEGMENT3_CONTRACT_VERSION = computeContractVersion(segment3Contract);
 
 export const SEGMENT3_COMMON_SCHEMAS = {
   PlainTerminalSummary: { schema: PlainTerminalSummarySchema },

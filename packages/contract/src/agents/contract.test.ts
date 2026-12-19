@@ -11,7 +11,6 @@ import {
   RATE_LIMITED_ERROR,
   UNAUTHENTICATED_SURFACE_POLICY,
   baseProcedure,
-  boardSettingsContract,
   contract,
   defineProcedure,
   listContractProcedures,
@@ -160,12 +159,13 @@ const INVALID_CONTRACT_CASES: readonly {
 describe("merged primary contract structure and metadata validation", () => {
   it("merges pairing.* and devices.* into contract with pairing.exchange as the sole unauthenticated procedure", () => {
     const entries = listContractProcedures(contract);
-    expect(entries.map((e) => e.keyPath)).toEqual([
-      "agents.list", "agents.markRead", "devices.list", "devices.revoke", "events.subscribe",
-      "pairing.create", "pairing.exchange", "slots.acquire", "slots.list", "slots.release",
-      "workGroups.checkDevice", "workGroups.disband", "workGroups.get", "workGroups.list",
-      "workGroups.report", "workGroups.spawn", "workGroups.start", "workGroups.wait",
-    ]);
+    expect(entries).toHaveLength(44);
+    expect(entries.map((e) => e.keyPath)).toEqual(
+      expect.arrayContaining([
+        "agents.list", "agents.markRead", "board.getSettings", "devices.list", "devices.revoke",
+        "events.subscribe", "pairing.create", "pairing.exchange",
+      ]),
+    );
     expect(CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
     expect(validateContractMetadata(contract)).toEqual([]);
     expect(contract.agents.list["~orpc"].meta.cli).toEqual({ exposeToAiCli: true });
@@ -206,12 +206,13 @@ describe("merged primary contract structure and metadata validation", () => {
   });
 });
 
-describe("boardSettingsContract validation (#648)", () => {
-  it("validates boardSettingsContract metadata and schema for GET /board/settings", () => {
-    const entries = listContractProcedures(boardSettingsContract);
-    expect(entries.map((e) => e.keyPath)).toEqual(["board.getSettings"]);
-    expect(validateContractMetadata(boardSettingsContract)).toEqual([]);
-    expect(boardSettingsContract.board.getSettings["~orpc"].meta).toEqual({
+describe("board.getSettings validation (#648)", () => {
+  it("validates contract.board.getSettings metadata and schema for GET /board/settings", () => {
+    expect(contract.board.getSettings["~orpc"].route).toMatchObject({
+      method: "GET",
+      path: "/board/settings",
+    });
+    expect(contract.board.getSettings["~orpc"].meta).toEqual({
       access: { auth: "bearer", allowedIdentities: ["owner"] },
       cli: { exposeToAiCli: false },
     });

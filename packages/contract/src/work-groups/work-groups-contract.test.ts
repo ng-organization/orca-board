@@ -13,7 +13,7 @@ import {
   workGroupInboxDocName,
   workGroupRosterDocName,
 } from "./work-group-schemas.ts";
-import { workGroupsContract } from "./work-groups-contract.ts";
+import { contract } from "../index.ts";
 
 it("enforces <= 32 lowercase doc names for owg-, oin-, owg-index, and orca-slots", () => {
   expect(HerdrDocNameSchema.parse(ORCA_SLOTS_DOC_NAME)).toBe("orca-slots");
@@ -60,6 +60,6 @@ it("strictly validates report payloads and compact inbox entry fields", () => {
   ).toBe(false);
 });
 
-it("passes validateContractMetadata for workGroupsContract", () => {
-  expect(validateContractMetadata(workGroupsContract)).toEqual([]);
+it("passes validateContractMetadata for workGroups and slots on unified contract", () => {
+  expect(validateContractMetadata({ workGroups: contract.workGroups, slots: contract.slots })).toEqual([]);
 });

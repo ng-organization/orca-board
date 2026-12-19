@@ -7,7 +7,6 @@ import {
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
   ErrorParamsSchema,
-  segment5Contract,
   type AnyContractRouter,
   type BearerToken,
 } from "@orca-board/contract";
@@ -205,23 +204,6 @@ export function createOrcaOpenApiLink(
   });
 }
 
-export function resolveSegment5Router(
-  router: AnyContractRouter,
-  groupKey: "questions" | "agents",
-): AnyContractRouter {
-  if (groupKey === "questions") {
-    return "questions" in router ? router : segment5Contract;
-  }
-  const agentsNode: unknown = "agents" in router ? router["agents"] : undefined;
-  if (
-    typeof agentsNode === "object" &&
-    agentsNode !== null &&
-    "launch" in agentsNode
-  ) {
-    return router;
-  }
-  return segment5Contract;
-}
 
 export async function callContractProcedure(
   options: OrcaClientOptions,

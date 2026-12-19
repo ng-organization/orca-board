@@ -13,7 +13,6 @@ import {
 } from "../api-definition/arg-router.ts";
 import {
   callParsedContractProcedure,
-  resolveSegment5Router,
   type CliFetchFn,
 } from "../shared/client.ts";
 import {
@@ -201,7 +200,7 @@ export async function executeRunCommand(
   };
   const res = await callParsedContractProcedure(
     {
-      router: resolveSegment5Router(options.router, "agents"),
+      router: options.router,
       apiBaseUrl: options.apiBaseUrl,
       token: options.token,
       contractVersion: options.contractVersion,

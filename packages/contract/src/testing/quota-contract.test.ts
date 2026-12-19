@@ -24,7 +24,7 @@ const SCHEMA_EXPORTS = [
 const FUNCTION_EXPORTS = [
   "classifyQuotaUsageLevel", "selectAccountQuotaWindowsForModel", "containsEmailLikeText", "scrubEmailFromQuotaOutput",
 ] as const;
-const OBJECT_EXPORTS = ["quotaContract", "listQuotaProcedure", "QUOTA_UNAVAILABLE_REASON_I18N_KEYS"] as const;
+const OBJECT_EXPORTS = ["contract", "listQuotaProcedure", "QUOTA_UNAVAILABLE_REASON_I18N_KEYS"] as const;
 
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null;
@@ -87,7 +87,7 @@ function sampleAccount(overrides: UnknownRecord = {}): UnknownRecord {
   };
 }
 
-it("#769 标准 1：@orca-board/contract 导出 quotaContract、listQuotaProcedure、额度核心 Schema 与四个纯函数", () => {
+it("#769 标准 1：@orca-board/contract 导出唯一 contract、listQuotaProcedure、额度核心 Schema 与四个纯函数", () => {
   const missing = {
     schemas: SCHEMA_EXPORTS.filter((name) => !(exported(name) instanceof z.ZodType)),
     functions: FUNCTION_EXPORTS.filter((name) => !isUnknownFn(exported(name))),
@@ -96,10 +96,10 @@ it("#769 标准 1：@orca-board/contract 导出 quotaContract、listQuotaProcedu
   expect(missing).toEqual({ schemas: [], functions: [], objects: [] });
 });
 
-it("#769 标准 1：validateContractMetadata(quotaContract) 无违规，quota.list 为 GET /quota、仅交办人 bearer、exposeToAiCli: false", () => {
-  const router = requireRouter("quotaContract");
+it("#769 标准 1：validateContractMetadata(contract) 无违规，quota.list 为 GET /quota、仅交办人 bearer、exposeToAiCli: false", () => {
+  const router = requireRouter("contract");
   expect(contractNamespace.validateContractMetadata(router)).toEqual([]);
-  expect(contractNamespace.listContractProcedures(router).map((entry) => entry.keyPath)).toEqual(["quota.list"]);
+  expect(contractNamespace.listContractProcedures(router).map((entry) => entry.keyPath)).toContain("quota.list");
   const procedure = exported("listQuotaProcedure");
   expect(readPath(procedure, ["~orpc", "route"])).toMatchObject({ method: "GET", path: "/quota" });
   expect(readPath(procedure, ["~orpc", "meta"])).toMatchObject({

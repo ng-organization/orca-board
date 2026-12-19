@@ -1,11 +1,10 @@
-import type { ErrorMap, InferContractRouterInputs, InferContractRouterOutputs } from "@orpc/contract";
+import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
 import {
   AGENT_NOT_FOUND_ERROR,
   SLASH_COMMANDS_ERROR_CODES,
 } from "../api-definition/errors.ts";
 import { defineProcedure } from "../api-definition/procedure.ts";
-import { computeContractVersion } from "../api-definition/version.ts";
 import { MACHINE_UNREACHABLE_ERROR } from "./conversation-errors.ts";
 import { AgentIdSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
 
@@ -82,18 +81,4 @@ export const listAgentSlashCommandsProcedure = defineProcedure({
   .input(ListAgentSlashCommandsInputSchema)
   .output(ListAgentSlashCommandsOutputSchema);
 
-/**
- * Slash-commands discovery sub-contract (#449).
- * Mounted by `apps/server` alongside `contract`, `segment3Contract`, and `segment5Contract`.
- */
-export const slashCommandsContract = {
-  agents: {
-    listSlashCommands: listAgentSlashCommandsProcedure,
-  },
-} as const;
 
-export type SlashCommandsContract = typeof slashCommandsContract;
-export type SlashCommandsContractInputs = InferContractRouterInputs<SlashCommandsContract>;
-export type SlashCommandsContractOutputs = InferContractRouterOutputs<SlashCommandsContract>;
-
-export const SLASH_COMMANDS_CONTRACT_VERSION = computeContractVersion(slashCommandsContract);

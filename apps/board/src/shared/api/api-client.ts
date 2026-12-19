@@ -2,59 +2,21 @@ import {
   API_PREFIX, AUTHORIZATION_HEADER, AgentFilesUnavailableErrorDataSchema, AllErrorCodeSchema,
   CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ERROR_MESSAGE_I18N_KEYS,
   GithubUnavailableErrorDataSchema, ObservedScreenMismatchErrorDataSchema,
-  SEGMENT2_ERROR_MESSAGE_I18N_KEYS, Segment5BoardEventSchema, SlashCommandsUnavailableErrorDataSchema,
-  SubscribeEventsInputSchema, agentFilesContract, boardSettingsContract, ciContract, contract, defineProcedure,
-  issuesContract, pinTerminalProcedure, quotaContract, renameAgentProcedure, segment3Contract, segment5Contract,
-  slashCommandsContract, type AgentFilesUnavailableReason, type AllErrorCode, type BoardSettingsOutput,
-  type ErrorMessageI18nKey, type GithubUnavailableReason, type ObservedScreenMismatchReason,
+  SEGMENT2_ERROR_MESSAGE_I18N_KEYS, SlashCommandsUnavailableErrorDataSchema,
+  contract, type AgentFilesUnavailableReason, type AllErrorCode, type BoardSettingsOutput,
+  type Contract, type ErrorMessageI18nKey, type GithubUnavailableReason, type ObservedScreenMismatchReason,
 } from "@orca-board/contract";
 import { ORPCError, createORPCClient } from "@orpc/client";
-import { eventIterator, type ContractRouterClient } from "@orpc/contract";
+import type { ContractRouterClient } from "@orpc/contract";
 import { OpenAPILink } from "@orpc/openapi-client/fetch";
 import { createTanstackQueryUtils, type RouterUtils } from "@orpc/tanstack-query";
 import { z } from "zod";
-
-const boardEventsSubscribeProcedure = defineProcedure({
-  method: "GET",
-  path: "/events",
-  summary: "Board live SSE event stream",
-  description: "Client contract procedure for board live SSE events.",
-  tags: ["events"],
-  access: { auth: "bearer", allowedIdentities: ["owner"] },
-  cli: { exposeToAiCli: false },
-})
-  .input(SubscribeEventsInputSchema)
-  .output(eventIterator(Segment5BoardEventSchema));
-
-export const boardClientContract = {
-  agents: {
-    ...contract.agents,
-    rename: renameAgentProcedure,
-    sendMessage: segment3Contract.agents.sendMessage,
-    uploadImage: segment3Contract.agents.uploadImage,
-    interrupt: segment3Contract.agents.interrupt,
-    listSlashCommands: slashCommandsContract.agents.listSlashCommands,
-    listFiles: agentFilesContract.agents.listFiles,
-  },
-  board: boardSettingsContract.board,
-  conversations: segment3Contract.conversations,
-  terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
-  questions: { list: segment5Contract.questions.list, answer: segment5Contract.questions.answer },
-  ci: ciContract.ci,
-  issues: issuesContract.issues,
-  quota: quotaContract.quota,
-  devices: contract.devices,
-  events: { subscribe: boardEventsSubscribeProcedure },
-  pairing: { create: contract.pairing.create, exchange: contract.pairing.exchange },
-} as const;
-
-export type BoardClientContract = typeof boardClientContract;
 
 export interface BoardClientContext {
   readonly lastEventId?: string;
 }
 
-export type BoardContractClient = ContractRouterClient<BoardClientContract, BoardClientContext>;
+export type BoardContractClient = ContractRouterClient<Contract, BoardClientContext>;
 export type BoardOrpcQueryUtils = RouterUtils<BoardContractClient>;
 
 type Segment2ErrorMessageI18nKey =
@@ -107,7 +69,7 @@ function buildBoardApiHeaders(
 }
 
 export function createBoardApiClient(options: CreateBoardApiClientOptions): BoardApiClientBundle {
-  const link = new OpenAPILink<BoardClientContext>(boardClientContract, {
+  const link = new OpenAPILink<BoardClientContext>(contract, {
     url: normalizeBoardApiUrl(options.baseUrl),
     ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
     headers: ({ context }): Record<string, string> =>

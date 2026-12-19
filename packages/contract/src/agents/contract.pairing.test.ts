@@ -5,14 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { listContractProcedures, parseJson, type AnyContractRouter } from "../index.ts";
-import { agentFilesContract } from "../conversation/agent-files.ts";
-import { segment3Contract } from "../conversation/conversation-contract.ts";
-import { slashCommandsContract } from "../conversation/slash-commands.ts";
-import { ciContract } from "../gh/ci.ts";
-import { issuesContract } from "../gh/issues.ts";
-import { segment5Contract } from "../questions/questions-contract.ts";
-import { boardSettingsContract, contract } from "./contract.ts";
+import { contract, listContractProcedures, parseJson, type AnyContractRouter } from "../index.ts";
 
 const ProcedureMetaSchema = z.looseObject({ access: z.looseObject({ auth: z.string() }) });
 const OPENAPI_FILE = resolve(import.meta.dirname, "../../../../docs/reference/openapi.json");
@@ -38,16 +31,7 @@ function listOpenApiOperations(): OpenApiOperation[] {
   return out;
 }
 
-const SERVED_CONTRACTS: Readonly<Record<string, AnyContractRouter>> = {
-  contract,
-  boardSettingsContract,
-  segment3Contract,
-  segment5Contract,
-  agentFilesContract,
-  slashCommandsContract,
-  ciContract,
-  issuesContract,
-};
+
 
 function routeOf(router: AnyContractRouter, keyPath: string): { readonly method: unknown; readonly path: unknown } {
   const entry = listContractProcedures(router).find((e) => e.keyPath === keyPath);
@@ -68,13 +52,11 @@ describe("#575 第 5 条：配对接口并进主接口，免凭证的只剩 pair
 
   it("第 5 条：后台挂出的所有接口里，不要求凭证的只有 pairing.exchange", () => {
     const unauthenticated: string[] = [];
-    for (const [name, router] of Object.entries(SERVED_CONTRACTS)) {
-      for (const entry of listContractProcedures(router)) {
-        const meta = ProcedureMetaSchema.safeParse(entry.procedure["~orpc"].meta);
-        if (!meta.success || meta.data.access.auth !== "bearer") unauthenticated.push(`${name}:${entry.keyPath}`);
-      }
+    for (const entry of listContractProcedures(contract)) {
+      const meta = ProcedureMetaSchema.safeParse(entry.procedure["~orpc"].meta);
+      if (!meta.success || meta.data.access.auth !== "bearer") unauthenticated.push(entry.keyPath);
     }
-    expect(unauthenticated).toEqual(["contract:pairing.exchange"]);
+    expect(unauthenticated).toEqual(["pairing.exchange"]);
   });
 
   it("第 5 条：OpenAPI 文档里有 POST /pairing（pairing.create）、POST /pairing/exchange（pairing.exchange），没有 /auth/one-time-code、/auth/exchange", () => {

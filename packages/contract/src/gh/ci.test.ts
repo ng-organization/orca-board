@@ -1,16 +1,14 @@
 import { expect, it } from "vitest";
 import {
-  CI_CONTRACT_VERSION,
   CI_MAX_COMPLETED_RUNS,
   CI_RUNNER_KINDS,
   CI_RUN_CONCLUSIONS,
+  CONTRACT_VERSION,
   GITHUB_UNAVAILABLE_REASONS,
   ListCiInputSchema,
   ListCiOutputSchema,
-  ciContract,
+  contract,
   listCiProcedure,
-  listContractProcedures,
-  validateContractMetadata,
 } from "../index.ts";
 
 function makeCompletedRun(id: number) {
@@ -65,11 +63,8 @@ function makeSampleProject() {
 }
 
 it("exports valid owner-only ci.list procedure metadata and deterministic version", () => {
-  expect(listContractProcedures(ciContract).map((entry) => entry.keyPath)).toEqual([
-    "ci.list",
-  ]);
-  expect(validateContractMetadata(ciContract)).toEqual([]);
-  expect(CI_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
+  expect(contract.ci.list).toBe(listCiProcedure);
+  expect(CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
   expect(listCiProcedure["~orpc"].route.method).toBe("GET");
   expect(listCiProcedure["~orpc"].route.path).toBe("/ci");
   expect(listCiProcedure["~orpc"].meta).toEqual({
