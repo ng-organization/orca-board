@@ -93,7 +93,7 @@ function wrap(query: Row): z.infer<typeof WrapResultSchema> {
 }
 
 async function configProductionFiles(): Promise<readonly { readonly file: string; readonly text: string }[]> {
-  const dir = import.meta.dirname;
+  const dir = join(import.meta.dirname, ".");
   const names = (await readdir(dir)).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
   return Promise.all(names.map(async (file) => ({ file, text: await readFile(join(dir, file), "utf8") })));
 }
@@ -102,7 +102,8 @@ const NODE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\
 
 describe("验收 1：契约纯度与导出名", () => {
   it("验收1-公开入口导出 5 个约定名字，并且都定义在 config/ 下不引 node:* 的正式代码里", async () => {
-    const missing = EXPECTED_EXPORTS.filter((name) => Reflect.get(contract, name) === undefined);
+    const exportsRecord: Readonly<Record<string, unknown>> = contract;
+    const missing = EXPECTED_EXPORTS.filter((name) => exportsRecord[name] === undefined);
     expect(missing, "@orca-board/contract 缺这些导出").toEqual([]);
     const files = await configProductionFiles();
     for (const name of EXPECTED_EXPORTS) {
