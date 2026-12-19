@@ -9,6 +9,7 @@ import {
 import {
   QuotaAccountIdSchema,
   QuotaPlanLabelSchema,
+  QuotaStatusSchema,
   QuotaUnavailableReasonSchema,
   type QuotaAccount,
   type QuotaAccountId,
@@ -35,19 +36,30 @@ const KNOWN_ACCOUNT_KEYS = new Set([
   "retryAt",
 ]);
 const KNOWN_POOL_KEYS = new Set(["poolKey", "label", "fiveHour", "sevenDay"]);
-const KNOWN_WINDOW_KEYS = new Set(["status", "usedPct", "resetsAt", "reason"]);
+const MEASURED_WINDOW_KEYS = new Set(["status", "usedPct", "resetsAt"]);
+const UNAVAILABLE_WINDOW_KEYS = new Set(["status", "reason"]);
+const STATUS_ONLY_WINDOW_KEYS = new Set(["status"]);
 
-function scrubReasonField(
-  reason: unknown,
-  fallback: QuotaUnavailableReason,
+interface SafeParseSchema<T> {
+  readonly safeParse: (
+    value: unknown,
+  ) =>
+    | { readonly success: true; readonly data: T }
+    | { readonly success: false };
+}
+
+export function scrubSchemaField<T>(
+  value: unknown,
+  schema: SafeParseSchema<T>,
+  fallback: T,
   fieldPath: string,
   tracker: EmailScrubTracker,
-): QuotaUnavailableReason {
-  if (typeof reason === "string" && containsEmailLikeText(reason)) {
+): T {
+  if (typeof value === "string" && containsEmailLikeText(value)) {
     recordEmailScrubHit(tracker, fieldPath);
     return fallback;
   }
-  const parsed = QuotaUnavailableReasonSchema.safeParse(reason);
+  const parsed = schema.safeParse(value);
   return parsed.success ? parsed.data : fallback;
 }
 
@@ -67,42 +79,60 @@ export function scrubNullableReasonField(
   return parsed.success ? parsed.data : null;
 }
 
+function scrubStatusField(
+  status: unknown,
+  fieldPath: string,
+  tracker: EmailScrubTracker,
+) {
+  return scrubSchemaField(status, QuotaStatusSchema, "unavailable", fieldPath, tracker);
+}
+
+function scrubInvalidWindow(
+  window: unknown,
+  basePath: string,
+  tracker: EmailScrubTracker,
+): QuotaWindow {
+  if (typeof window === "object" && window !== null) {
+    const status: unknown = Reflect.get(window, "status");
+    if (typeof status === "string" && containsEmailLikeText(status)) {
+      recordEmailScrubHit(tracker, `${basePath}.status`);
+    }
+    scanUnexpectedPropertiesForEmails(window, STATUS_ONLY_WINDOW_KEYS, basePath, tracker);
+  }
+  return { status: "unavailable", reason: "parse_error" };
+}
+
 function scrubWindow(
   window: QuotaWindow,
   basePath: string,
   tracker: EmailScrubTracker,
 ): QuotaWindow {
-  scanUnexpectedPropertiesForEmails(
-    window,
-    KNOWN_WINDOW_KEYS,
-    basePath,
-    tracker,
-  );
   switch (window.status) {
     case "measured":
+      scanUnexpectedPropertiesForEmails(window, MEASURED_WINDOW_KEYS, basePath, tracker);
       return {
         status: "measured",
         usedPct: window.usedPct,
-        resetsAt: scrubNullableStringField(
-          window.resetsAt,
-          `${basePath}.resetsAt`,
-          tracker,
-        ),
+        resetsAt: scrubNullableStringField(window.resetsAt, `${basePath}.resetsAt`, tracker),
       };
     case "unavailable":
+      scanUnexpectedPropertiesForEmails(window, UNAVAILABLE_WINDOW_KEYS, basePath, tracker);
       return {
         status: "unavailable",
-        reason: scrubReasonField(
+        reason: scrubSchemaField(
           window.reason,
+          QuotaUnavailableReasonSchema,
           "parse_error",
           `${basePath}.reason`,
           tracker,
         ),
       };
     case "unlimited":
-      return { status: "unlimited" };
     case "not_reported":
-      return { status: "not_reported" };
+      scanUnexpectedPropertiesForEmails(window, STATUS_ONLY_WINDOW_KEYS, basePath, tracker);
+      return { status: window.status };
+    default:
+      return scrubInvalidWindow(window, basePath, tracker);
   }
 }
 
@@ -136,12 +166,13 @@ function scrubAccountIdField(
   fieldPath: string,
   tracker: EmailScrubTracker,
 ): QuotaAccountId {
-  if (typeof accountId === "string" && containsEmailLikeText(accountId)) {
-    recordEmailScrubHit(tracker, fieldPath);
-    return "default";
-  }
-  const parsed = QuotaAccountIdSchema.safeParse(accountId);
-  return parsed.success ? parsed.data : "default";
+  return scrubSchemaField(
+    accountId,
+    QuotaAccountIdSchema,
+    "default",
+    fieldPath,
+    tracker,
+  );
 }
 
 function scrubPlanLabelField(
@@ -165,37 +196,20 @@ export function scrubAccount(
   basePath: string,
   tracker: EmailScrubTracker,
 ): QuotaAccount {
-  scanUnexpectedPropertiesForEmails(
-    account,
-    KNOWN_ACCOUNT_KEYS,
-    basePath,
-    tracker,
-  );
+  scanUnexpectedPropertiesForEmails(account, KNOWN_ACCOUNT_KEYS, basePath, tracker);
   return {
-    accountId: scrubAccountIdField(
-      account.accountId,
-      `${basePath}.accountId`,
-      tracker,
-    ),
+    accountId: scrubAccountIdField(account.accountId, `${basePath}.accountId`, tracker),
     slotNumber: account.slotNumber,
-    shortName: scrubNullableStringField(
-      account.shortName,
-      `${basePath}.shortName`,
-      tracker,
-    ),
+    shortName: scrubNullableStringField(account.shortName, `${basePath}.shortName`, tracker),
     active: account.active,
     disabled: account.disabled,
-    planLabel: scrubPlanLabelField(
-      account.planLabel,
-      `${basePath}.planLabel`,
-      tracker,
-    ),
+    planLabel: scrubPlanLabelField(account.planLabel, `${basePath}.planLabel`, tracker),
     fiveHour: scrubWindow(account.fiveHour, `${basePath}.fiveHour`, tracker),
     sevenDay: scrubWindow(account.sevenDay, `${basePath}.sevenDay`, tracker),
     extraPools: account.extraPools.map((pool, idx) =>
       scrubExtraPool(pool, `${basePath}.extraPools[${String(idx)}]`, tracker),
     ),
-    status: account.status,
+    status: scrubStatusField(account.status, `${basePath}.status`, tracker),
     unavailableReason: scrubNullableReasonField(
       account.unavailableReason,
       `${basePath}.unavailableReason`,
@@ -211,10 +225,6 @@ export function scrubAccount(
       `${basePath}.lastKnownAt`,
       tracker,
     ),
-    retryAt: scrubNullableStringField(
-      account.retryAt,
-      `${basePath}.retryAt`,
-      tracker,
-    ),
+    retryAt: scrubNullableStringField(account.retryAt, `${basePath}.retryAt`, tracker),
   };
 }
