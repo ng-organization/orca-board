@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import type { GitHubApiClientOptions } from "../github/github-api.ts";
 import {
+  assertMergeQueueAllGreen,
   evaluateMergeGroupViaApi,
-  extractPrNumbersFromHeadRef,
-  resolveMergeGroupPrNumbers,
+  parseQueueHeadRef,
 } from "./merge-group-guard.ts";
 
 const REPO = { owner: "ng-technology-llc", repo: "orca-board" } as const;
@@ -35,6 +35,27 @@ function createMockClient(routes: readonly MockRoute[]): GitHubApiClientOptions 
     },
   };
 }
+
+function branchRulesRoute(
+  branch: string,
+  rules: unknown,
+  status = 200,
+): MockRoute {
+  const encoded = encodeURIComponent(branch);
+  return {
+    match: (u) => u.endsWith(`/rules/branches/${encoded}`),
+    body: rules,
+    status,
+  };
+}
+
+const ALLGREEN_RULE = {
+  type: "merge_queue",
+  parameters: {
+    merge_method: "REBASE",
+    grouping_strategy: "ALLGREEN",
+  },
+};
 
 function prRoutes(params: {
   readonly prNumber: number;
@@ -76,198 +97,145 @@ function prRoutes(params: {
   return routes;
 }
 
-it("extractPrNumbersFromHeadRef 从标准 gh-readonly-queue head_ref 解析 PR 编号", () => {
+it("parseQueueHeadRef 精确解析标准 gh-readonly-queue head_ref（兼容可选 refs/heads/）", () => {
   expect(
-    extractPrNumbersFromHeadRef("refs/heads/gh-readonly-queue/main/pr-4242-2222222222222222222222222222222222222222"),
-  ).toEqual([4242]);
-  expect(extractPrNumbersFromHeadRef("gh-readonly-queue/main/pr-7-abcdef0")).toEqual([7]);
-});
+    parseQueueHeadRef(
+      "refs/heads/gh-readonly-queue/main/pr-751-2222222222222222222222222222222222222222",
+      "refs/heads/main",
+    ),
+  ).toEqual({ branch: "main", prNumber: 751 });
 
-it("extractPrNumbersFromHeadRef 无法识别的 ref 返回空数组", () => {
-  expect(extractPrNumbersFromHeadRef("")).toEqual([]);
-  expect(extractPrNumbersFromHeadRef("refs/heads/main")).toEqual([]);
-  expect(extractPrNumbersFromHeadRef("refs/heads/feat/pr-0-abc")).toEqual([]);
-});
-
-it("resolveMergeGroupPrNumbers 合并 head_ref 与 compare 提交关联 PR，并去重排序", async () => {
-  const client = createMockClient([
-    {
-      match: (u) => u.includes("/compare/base111...head222"),
-      body: { total_commits: 2, commits: [{ sha: "aaaaaaa" }, { sha: "bbbbbbb" }] },
-    },
-    {
-      match: (u) => u.endsWith("/commits/aaaaaaa/pulls?per_page=100&page=1"),
-      body: [{ number: 205 }, { number: 101 }],
-    },
-    {
-      match: (u) => u.endsWith("/commits/bbbbbbb/pulls?per_page=100&page=1"),
-      body: [{ number: 101 }],
-    },
-  ]);
-  const prNumbers = await resolveMergeGroupPrNumbers({
-    client,
-    headRef: "refs/heads/gh-readonly-queue/main/pr-205-head222",
-    baseSha: "base111",
-    headSha: "head222",
+  expect(parseQueueHeadRef("gh-readonly-queue/release/v1/pr-42-abcdef0", "release/v1")).toEqual({
+    branch: "release/v1",
+    prNumber: 42,
   });
-  expect(prNumbers).toEqual([101, 205]);
+
+  expect(parseQueueHeadRef("gh-readonly-queue/main/pr-7-abcdef0")).toEqual({
+    branch: "main",
+    prNumber: 7,
+  });
 });
 
-it("resolveMergeGroupPrNumbers 解析不出任何 PR 编号时 fail-closed 抛错", async () => {
-  const client = createMockClient([
-    {
-      match: (u) => u.includes("/compare/base111...head222"),
-      body: { total_commits: 0, commits: [] },
-    },
-  ]);
-  await expect(
-    resolveMergeGroupPrNumbers({
-      client,
-      headRef: "refs/heads/gh-readonly-queue/main/unknown",
-      baseSha: "base111",
-      headSha: "head222",
-    }),
-  ).rejects.toThrow(/fail-closed/u);
+it("parseQueueHeadRef 对格式不符、缺少 PR 编号、多 pr-<num> 或分支不一致均 fail-closed 抛错", () => {
+  expect(() => parseQueueHeadRef("")).toThrow(/fail-closed/u);
+  expect(() => parseQueueHeadRef("refs/heads/main")).toThrow(/fail-closed/u);
+  expect(() => parseQueueHeadRef("refs/heads/feat/pr-751-abcdef0")).toThrow(/fail-closed/u);
+  expect(() => parseQueueHeadRef("refs/heads/gh-readonly-queue/main/unknown")).toThrow(
+    /fail-closed/u,
+  );
+  expect(() => parseQueueHeadRef("refs/heads/gh-readonly-queue/main/pr-0-abcdef0")).toThrow(
+    /fail-closed/u,
+  );
+  expect(() => parseQueueHeadRef("refs/heads/gh-readonly-queue/main/pr-751-nothex")).toThrow(
+    /fail-closed/u,
+  );
+  expect(() =>
+    parseQueueHeadRef("refs/heads/gh-readonly-queue/main/pr-10-abc/pr-11-def"),
+  ).toThrow(/多个 pr-<num>/u);
+  expect(() =>
+    parseQueueHeadRef("refs/heads/gh-readonly-queue/main/pr-10-a1b2-pr-11-c3d4"),
+  ).toThrow(/多个 pr-<num>/u);
+  expect(() =>
+    parseQueueHeadRef("refs/heads/gh-readonly-queue/other/pr-751-abcdef0", "refs/heads/main"),
+  ).toThrow(/不一致/u);
 });
 
-it("resolveMergeGroupPrNumbers 只传 baseSha 或只传 headSha 时 fail-closed 抛错", async () => {
-  const client = createMockClient([]);
-  await expect(
-    resolveMergeGroupPrNumbers({
-      client,
-      headRef: "refs/heads/gh-readonly-queue/main/pr-10-abc",
-      baseSha: "base111",
-      headSha: "",
-    }),
-  ).rejects.toThrow(/不完整/u);
+it("assertMergeQueueAllGreen 仅在存在 merge_queue 且全部为 ALLGREEN 时放行", () => {
+  expect(() => {
+    assertMergeQueueAllGreen([ALLGREEN_RULE], "main");
+  }).not.toThrow();
+  expect(() => {
+    assertMergeQueueAllGreen([], "main");
+  }).toThrow(/未启用 merge_queue/u);
+  expect(() => {
+    assertMergeQueueAllGreen([{ type: "pull_request" }], "main");
+  }).toThrow(/未启用 merge_queue/u);
+  expect(() => {
+    assertMergeQueueAllGreen([{ type: "merge_queue" }], "main");
+  }).toThrow(/ALLGREEN/u);
+  expect(() => {
+    assertMergeQueueAllGreen(
+      [{ type: "merge_queue", parameters: { grouping_strategy: "HEADGREEN" } }],
+      "main",
+    );
+  }).toThrow(/HEADGREEN/u);
+  expect(() => {
+    assertMergeQueueAllGreen(
+      [
+        ALLGREEN_RULE,
+        { type: "merge_queue", parameters: { grouping_strategy: "HEADGREEN" } },
+      ],
+      "main",
+    );
+  }).toThrow(/HEADGREEN/u);
 });
 
-it("resolveMergeGroupPrNumbers 在 compare API 失败或截断时 fail-closed 抛错", async () => {
-  const failClient = createMockClient([
-    { match: (u) => u.includes("/compare/"), body: { message: "Server Error" }, status: 500 },
+it("evaluateMergeGroupViaApi 在 ALLGREEN 且单 PR 合规时返回 ok=true，不调用 compare 或 commits/pulls", async () => {
+  const requestedUrls: string[] = [];
+  const baseClient = createMockClient([
+    branchRulesRoute("main", [ALLGREEN_RULE]),
+    ...prRoutes({ prNumber: 751, body: "Closes #751", issueNumber: 751 }),
   ]);
-  await expect(
-    resolveMergeGroupPrNumbers({
-      client: failClient,
-      headRef: "refs/heads/gh-readonly-queue/main/pr-10-abc",
-      baseSha: "base111",
-      headSha: "head222",
-    }),
-  ).rejects.toThrow(/HTTP 500/u);
-
-  const truncatedClient = createMockClient([
-    {
-      match: (u) => u.includes("/compare/"),
-      body: { total_commits: 260, commits: [{ sha: "aaaaaaa" }] },
+  const client: GitHubApiClientOptions = {
+    ...baseClient,
+    fetchImpl: (url, init) => {
+      requestedUrls.push(url);
+      return (baseClient.fetchImpl ?? fetch)(url, init);
     },
-  ]);
-  await expect(
-    resolveMergeGroupPrNumbers({
-      client: truncatedClient,
-      headRef: "refs/heads/gh-readonly-queue/main/pr-10-abc",
-      baseSha: "base111",
-      headSha: "head222",
-    }),
-  ).rejects.toThrow(/260/u);
+  };
+
+  const res = await evaluateMergeGroupViaApi({
+    client,
+    headRef: "refs/heads/gh-readonly-queue/main/pr-751-2222222222222222222222222222222222222222",
+    baseRef: "refs/heads/main",
+  });
+  expect(res.ok).toBe(true);
+  expect(res.branch).toBe("main");
+  expect(res.prNumbers).toEqual([751]);
+  expect(requestedUrls.some((u) => u.includes("/compare/"))).toBe(false);
+  expect(requestedUrls.some((u) => u.includes("/commits/"))).toBe(false);
 });
 
-it("resolveMergeGroupPrNumbers 在 commit pulls API 失败时 fail-closed 抛错", async () => {
-  const client = createMockClient([
-    {
-      match: (u) => u.includes("/compare/"),
-      body: { total_commits: 1, commits: [{ sha: "aaaaaaa" }] },
-    },
-    {
-      match: (u) => u.includes("/commits/aaaaaaa/pulls"),
-      body: { message: "Forbidden" },
-      status: 403,
-    },
+it("evaluateMergeGroupViaApi 在规则未启用、HEADGREEN、或 API 错误时 fail-closed 抛错", async () => {
+  const emptyRulesClient = createMockClient([branchRulesRoute("main", [])]);
+  await expect(
+    evaluateMergeGroupViaApi({
+      client: emptyRulesClient,
+      headRef: "refs/heads/gh-readonly-queue/main/pr-751-abcdef0",
+      baseRef: "refs/heads/main",
+    }),
+  ).rejects.toThrow(/未启用 merge_queue/u);
+
+  const headGreenClient = createMockClient([
+    branchRulesRoute("main", [
+      { type: "merge_queue", parameters: { grouping_strategy: "HEADGREEN" } },
+    ]),
   ]);
   await expect(
-    resolveMergeGroupPrNumbers({
-      client,
-      headRef: "refs/heads/gh-readonly-queue/main/pr-10-abc",
-      baseSha: "base111",
-      headSha: "head222",
+    evaluateMergeGroupViaApi({
+      client: headGreenClient,
+      headRef: "refs/heads/gh-readonly-queue/main/pr-751-abcdef0",
+      baseRef: "refs/heads/main",
+    }),
+  ).rejects.toThrow(/ALLGREEN/u);
+
+  const httpErrorClient = createMockClient([
+    branchRulesRoute("main", { message: "Forbidden" }, 403),
+  ]);
+  await expect(
+    evaluateMergeGroupViaApi({
+      client: httpErrorClient,
+      headRef: "refs/heads/gh-readonly-queue/main/pr-751-abcdef0",
+      baseRef: "refs/heads/main",
     }),
   ).rejects.toThrow(/HTTP 403/u);
 });
 
-it("evaluateMergeGroupViaApi 单 PR 队列合规时返回 ok=true", async () => {
+it("evaluateMergeGroupViaApi 在单 PR 自身违反防改松策略时返回 ok=false", async () => {
   const client = createMockClient([
-    {
-      match: (u) => u.includes("/compare/base111...head222"),
-      body: { total_commits: 1, commits: [{ sha: "ccccccc" }] },
-    },
-    {
-      match: (u) => u.endsWith("/commits/ccccccc/pulls?per_page=100&page=1"),
-      body: [{ number: 51 }],
-    },
-    ...prRoutes({ prNumber: 51, body: "Closes #11", issueNumber: 11 }),
-  ]);
-  const res = await evaluateMergeGroupViaApi({
-    client,
-    headRef: "refs/heads/gh-readonly-queue/main/pr-51-head222",
-    baseSha: "base111",
-    headSha: "head222",
-  });
-  expect(res.ok).toBe(true);
-  expect(res.prNumbers).toEqual([51]);
-});
-
-it("evaluateMergeGroupViaApi 多 PR 队列全部合规时返回 ok=true，仅传 headRef 也可校验", async () => {
-  const multiClient = createMockClient([
-    {
-      match: (u) => u.includes("/compare/base111...head222"),
-      body: { total_commits: 2, commits: [{ sha: "ccccccc" }, { sha: "ddddddd" }] },
-    },
-    {
-      match: (u) => u.endsWith("/commits/ccccccc/pulls?per_page=100&page=1"),
-      body: [{ number: 61 }],
-    },
-    {
-      match: (u) => u.endsWith("/commits/ddddddd/pulls?per_page=100&page=1"),
-      body: [{ number: 62 }],
-    },
-    ...prRoutes({ prNumber: 61, body: "Closes #11", issueNumber: 11 }),
-    ...prRoutes({ prNumber: 62, body: "Closes #12", issueNumber: 12 }),
-  ]);
-  const multiRes = await evaluateMergeGroupViaApi({
-    client: multiClient,
-    headRef: "refs/heads/gh-readonly-queue/main/pr-62-head222",
-    baseSha: "base111",
-    headSha: "head222",
-  });
-  expect(multiRes.ok).toBe(true);
-  expect(multiRes.prNumbers).toEqual([61, 62]);
-
-  const headOnlyRes = await evaluateMergeGroupViaApi({
-    client: multiClient,
-    headRef: "refs/heads/gh-readonly-queue/main/pr-61-head222",
-    baseSha: "",
-    headSha: "",
-  });
-  expect(headOnlyRes.ok).toBe(true);
-  expect(headOnlyRes.prNumbers).toEqual([61]);
-});
-
-it("evaluateMergeGroupViaApi 多 PR 队列中任一 PR 违规即返回 ok=false", async () => {
-  const client = createMockClient([
-    {
-      match: (u) => u.includes("/compare/base111...head222"),
-      body: { total_commits: 2, commits: [{ sha: "ccccccc" }, { sha: "ddddddd" }] },
-    },
-    {
-      match: (u) => u.endsWith("/commits/ccccccc/pulls?per_page=100&page=1"),
-      body: [{ number: 71 }],
-    },
-    {
-      match: (u) => u.endsWith("/commits/ddddddd/pulls?per_page=100&page=1"),
-      body: [{ number: 72 }],
-    },
-    ...prRoutes({ prNumber: 71, body: "Closes #21", issueNumber: 21 }),
+    branchRulesRoute("main", [ALLGREEN_RULE]),
     ...prRoutes({
-      prNumber: 72,
+      prNumber: 752,
       body: "Closes #22",
       issueNumber: 22,
       files: [{ filename: ".github/workflows/ci.yml", status: "modified" }],
@@ -275,12 +243,10 @@ it("evaluateMergeGroupViaApi 多 PR 队列中任一 PR 违规即返回 ok=false"
   ]);
   const res = await evaluateMergeGroupViaApi({
     client,
-    headRef: "refs/heads/gh-readonly-queue/main/pr-72-head222",
-    baseSha: "base111",
-    headSha: "head222",
+    headRef: "refs/heads/gh-readonly-queue/main/pr-752-abcdef0",
+    baseRef: "refs/heads/main",
   });
   expect(res.ok).toBe(false);
-  expect(res.prNumbers).toEqual([71, 72]);
-  expect(res.results.find((r) => r.prNumber === 71)?.evaluation.ok).toBe(true);
-  expect(res.results.find((r) => r.prNumber === 72)?.evaluation.ok).toBe(false);
+  expect(res.prNumbers).toEqual([752]);
+  expect(res.results[0]?.evaluation.ok).toBe(false);
 });

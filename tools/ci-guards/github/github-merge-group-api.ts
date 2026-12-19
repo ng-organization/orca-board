@@ -7,67 +7,33 @@ import {
   type GitHubApiClientOptions,
 } from "./github-api.ts";
 
-const GitHubCompareCommitsSchema = z.object({
-  total_commits: z.number().int().nonnegative(),
-  commits: z.array(z.object({ sha: z.string().min(7) })),
+const BranchRuleSchema = z.object({
+  type: z.string().min(1),
+  parameters: z.record(z.string(), z.unknown()).optional(),
 });
 
-const GitHubCommitPullSchema = z.object({
-  number: z.number().int().positive(),
-});
+const BranchRulesArraySchema = z.array(BranchRuleSchema);
 
-const MAX_COMMIT_PULL_PAGES = 10;
+export type BranchRule = z.infer<typeof BranchRuleSchema>;
 
 /**
- * 通过 GitHub Compare API 列出合并组 base_sha...head_sha 之间的提交哈希；
- * 若 API 返回失败或总提交数超过返回上限，直接抛错（fail-closed）。
+ * 调用只读接口 GET /repos/{owner}/{repo}/rules/branches/{encodedBranch} 读取目标分支生效的全部规则。
+ * 任一参数缺失、HTTP 失败或响应格式不符均直接抛错（fail-closed）。
  */
-export async function fetchCompareCommitShas(
+export async function fetchBranchRules(
   options: GitHubApiClientOptions,
-  baseSha: string,
-  headSha: string,
-): Promise<readonly string[]> {
-  const url = `${repoApiBase(options.repo)}/compare/${encodeURIComponent(baseSha)}...${encodeURIComponent(headSha)}`;
+  branch: string,
+): Promise<readonly BranchRule[]> {
+  const normalized = branch.trim();
+  if (normalized.length === 0) {
+    throw new Error("查询分支规则集失败：分支名为空（已按 fail-closed 拒绝放行）。");
+  }
+  const url = `${repoApiBase(options.repo)}/rules/branches/${encodeURIComponent(normalized)}`;
   const res = await githubRequestText(options, url);
   if (!res.ok) {
     throw new Error(
-      `比较合并组提交范围 ${baseSha}...${headSha} 失败：HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
+      `查询分支 ${normalized} 的规则集失败：HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
     );
   }
-  const parsed = parseJson(res.body, GitHubCompareCommitsSchema);
-  if (parsed.total_commits > parsed.commits.length) {
-    throw new Error(
-      `合并组提交范围 ${baseSha}...${headSha} 共有 ${String(parsed.total_commits)} 个提交，但 API 仅返回 ${String(parsed.commits.length)} 个，无法完整收集关联 PR。`,
-    );
-  }
-  return parsed.commits.map((commit) => commit.sha);
-}
-
-/**
- * 查询单个提交关联的全部 PR 编号（含分页；任一页失败或超上限即抛错 fail-closed）。
- */
-export async function fetchCommitPullRequestNumbers(
-  options: GitHubApiClientOptions,
-  commitSha: string,
-): Promise<readonly number[]> {
-  const numbers: number[] = [];
-  for (let page = 1; page <= MAX_COMMIT_PULL_PAGES; page += 1) {
-    const url = `${repoApiBase(options.repo)}/commits/${encodeURIComponent(commitSha)}/pulls?per_page=100&page=${String(page)}`;
-    const res = await githubRequestText(options, url);
-    if (!res.ok) {
-      throw new Error(
-        `查询提交 ${commitSha} 关联 PR 失败：HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
-      );
-    }
-    const items = parseJson(res.body, z.array(GitHubCommitPullSchema));
-    for (const item of items) {
-      numbers.push(item.number);
-    }
-    if (items.length < 100) {
-      return numbers;
-    }
-  }
-  throw new Error(
-    `提交 ${commitSha} 关联 PR 超过分页上限（${String(MAX_COMMIT_PULL_PAGES * 100)}），无法完整核对。`,
-  );
+  return parseJson(res.body, BranchRulesArraySchema);
 }
