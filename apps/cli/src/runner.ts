@@ -220,7 +220,7 @@ async function handleGeneratedCommand(
     const validated = validateWorkGroupReportInput(parsed.input, deps.translator);
     if (!validated.ok) return emitFailure(deps, validated.failure);
     return runAuthenticatedAction(deps, globals, parsed, contractVersion, (opts) =>
-      executeWorkGroupReportCommand({ ...opts, env: deps.env, rawInput: validated.data }),
+      executeWorkGroupReportCommand({ ...opts, env: deps.env, input: validated.data }),
     );
   }
   return runAuthenticatedAction(deps, globals, parsed, contractVersion, (opts) => {

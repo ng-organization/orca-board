@@ -1,102 +1,76 @@
-import { BearerTokenSchema, contract } from "@orca-board/contract";
+import { BearerTokenSchema, contract, type ReportWorkGroupInput } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { CLI_EXIT_CODES } from "../shared/exit-codes.ts";
-import { createI18nCliTranslator } from "../shared/messages.ts";
+import { CLI_DETAIL_I18N_KEYS, createI18nCliTranslator } from "../shared/messages.ts";
 import {
   applyLocalReportLabels,
   buildLocalReportLabelArgs,
   executeWorkGroupReportCommand,
-  isValidHttpExternalLink,
   validateWorkGroupReportInput,
 } from "./report-command.ts";
 
 const GROUP = "wg-911-abc123";
 const TOKEN = BearerTokenSchema.parse("owner_token_0123456789abcdef0123456789abcdef");
 const LINK = "https://example.com/evidence/911";
-const DONE = {
+const DONE: ReportWorkGroupInput = {
   groupId: GROUP,
   from: "t7",
   seq: 3,
   report: { kind: "done", summary: "实现完成", links: [LINK], evidence: "测试通过" },
 };
+const DECIDE: ReportWorkGroupInput = {
+  groupId: GROUP,
+  from: "t7",
+  seq: 4,
+  report: { kind: "decide", question: "选哪种", options: ["方案一", "方案二"], recommendation: "方案一", reason: "改动更小" },
+};
+const STUCK: ReportWorkGroupInput = {
+  groupId: GROUP,
+  from: "t7",
+  seq: 5,
+  report: { kind: "stuck", where: "接入", tried: "重试", needs: "权限" },
+};
 
-it("accepts only trimmed http/https external links without whitespace", () => {
-  expect(isValidHttpExternalLink(LINK)).toBe(true);
-  expect(isValidHttpExternalLink("http://example.com/evidence/912")).toBe(true);
-  for (const bad of [
-    "",
-    "   ",
-    "javascript:alert(1)",
-    "file:///etc/passwd",
-    "ftp://example.com/a",
-    ` ${LINK}`,
-    `${LINK} `,
-    "https://example.com/a b",
-    "https://",
-  ]) {
-    expect(isValidHttpExternalLink(bad), bad).toBe(false);
-  }
-});
-
-it("rejects blank required fields and mixed invalid links before any side effect", async () => {
+it("rejects invalid report payloads including https:example.com and mixed bad links, while staying aligned with contract for decide options", () => {
   const invalidPayloads = [
     { ...DONE, report: { ...DONE.report, summary: "   " } },
     { ...DONE, report: { ...DONE.report, evidence: "\t\n" } },
+    { ...DONE, report: { ...DONE.report, links: ["https:example.com"] } },
+    { ...DONE, report: { ...DONE.report, links: ["javascript:alert(1)"] } },
+    { ...DONE, report: { ...DONE.report, links: ["file:///etc/passwd"] } },
+    { ...DONE, report: { ...DONE.report, links: ["   "] } },
+    { ...DONE, report: { ...DONE.report, links: [LINK, "https:example.com"] } },
     { ...DONE, report: { ...DONE.report, links: [LINK, "javascript:alert(1)"] } },
-    {
-      groupId: GROUP,
-      from: "t7",
-      seq: 1,
-      report: { kind: "decide", question: "q", options: ["a", "  "], recommendation: "a", reason: "r" },
-    },
-    {
-      groupId: GROUP,
-      from: "t7",
-      seq: 1,
-      report: { kind: "stuck", where: "w", tried: "t", needs: " " },
-    },
+    { ...STUCK, report: { ...STUCK.report, needs: " " } },
     { ...DONE, seq: 0 },
   ];
-  let labelCalled = false;
-  let fetchCalled = false;
   for (const rawInput of invalidPayloads) {
-    const res = await executeWorkGroupReportCommand({
-      router: contract,
-      apiBaseUrl: "http://127.0.0.1:49911/api",
-      token: TOKEN,
-      env: { HC_TERMINAL_ID: "t7" },
-      rawInput,
-      labelRunner: () => {
-        labelCalled = true;
-        return Promise.resolve({ ok: true });
-      },
-      fetchImpl: () => {
-        fetchCalled = true;
-        return Promise.resolve(new Response("{}", { status: 200 }));
-      },
-    });
-    expect(res.ok).toBe(false);
+    const res = validateWorkGroupReportInput(rawInput);
+    expect(res.ok, JSON.stringify(rawInput)).toBe(false);
     expect(!res.ok ? res.failure.envelope.error.code : "").toBe("INVALID_INPUT");
     expect(!res.ok ? res.failure.exitCode : -1).toBe(CLI_EXIT_CODES.USAGE);
   }
-  expect(labelCalled).toBe(false);
-  expect(fetchCalled).toBe(false);
+  const decideWithExtraBlank = {
+    ...DECIDE,
+    report: { ...DECIDE.report, options: ["方案一", "方案二", "  "] },
+  };
+  expect(validateWorkGroupReportInput(decideWithExtraBlank).ok).toBe(true);
 });
 
-it("builds hc label args with ref only for done reports and skips ENOENT", async () => {
-  const doneParsed = validateWorkGroupReportInput(DONE);
-  expect(doneParsed.ok).toBe(true);
-  if (!doneParsed.ok) throw new Error("expected done payload to validate");
-  expect(buildLocalReportLabelArgs("t7", doneParsed.data)).toEqual([
-    "label",
-    "t7",
-    "orca.report=done",
-    "orca.report.seq=3",
-    `orca.report.ref=${LINK}`,
+it("sets orca.report.ref for done, clears stale orca.report.ref= for decide/stuck, and skips ENOENT", async () => {
+  expect(buildLocalReportLabelArgs("t7", DONE)).toEqual([
+    "label", "t7", "orca.report=done", "orca.report.seq=3", `orca.report.ref=${LINK}`,
+  ]);
+  expect(buildLocalReportLabelArgs("t7", DONE)).not.toContain("orca.report.ref=");
+  expect(buildLocalReportLabelArgs("t7", DECIDE)).toEqual([
+    "label", "t7", "orca.report=decide", "orca.report.seq=4", "orca.report.ref=",
+  ]);
+  expect(buildLocalReportLabelArgs("t7", STUCK)).toEqual([
+    "label", "t7", "orca.report=stuck", "orca.report.seq=5", "orca.report.ref=",
   ]);
   let seenBin = "";
   const skipped = await applyLocalReportLabels({
-    input: doneParsed.data,
+    input: DONE,
     env: { HC_TERMINAL_ID: "t7", ORCA_HC_BIN: "missing-hc" },
     labelRunner: (params) => {
       seenBin = params.bin;
@@ -104,21 +78,42 @@ it("builds hc label args with ref only for done reports and skips ENOENT", async
     },
   });
   expect([seenBin, skipped]).toEqual(["missing-hc", { ok: true, labeled: false }]);
+});
 
-  const stuckParsed = validateWorkGroupReportInput({
-    groupId: GROUP,
-    from: "t7",
-    seq: 2,
-    report: { kind: "stuck", where: "w", tried: "t", needs: "n" },
+it("emits orca.report.ref= when reporting stuck after done to clear stale ref label", async () => {
+  const recorded: (readonly string[])[] = [];
+  const labelRunner = (params: { readonly args: readonly string[] }) => {
+    recorded.push(params.args);
+    return Promise.resolve({ ok: true });
+  };
+  const fetchImpl = () =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({ groupId: GROUP, seq: 3, deliveredReportSeq: 3, deduplicated: false }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+  const first = await executeWorkGroupReportCommand({
+    router: contract,
+    apiBaseUrl: "http://127.0.0.1:49911/api",
+    token: TOKEN,
+    env: { HC_TERMINAL_ID: "t7" },
+    input: DONE,
+    labelRunner,
+    fetchImpl,
   });
-  expect(stuckParsed.ok).toBe(true);
-  if (!stuckParsed.ok) throw new Error("expected stuck payload to validate");
-  expect(buildLocalReportLabelArgs("t7", stuckParsed.data)).toEqual([
-    "label",
-    "t7",
-    "orca.report=stuck",
-    "orca.report.seq=2",
-  ]);
+  const second = await executeWorkGroupReportCommand({
+    router: contract,
+    apiBaseUrl: "http://127.0.0.1:49911/api",
+    token: TOKEN,
+    env: { HC_TERMINAL_ID: "t7" },
+    input: STUCK,
+    labelRunner,
+    fetchImpl,
+  });
+  expect([first.ok, second.ok]).toEqual([true, true]);
+  expect(recorded[0]).toContain(`orca.report.ref=${LINK}`);
+  expect(recorded[1]).toContain("orca.report.ref=");
 });
 
 it("returns retryable failure mentioning preserved label when backend is unreachable after labeling", async () => {
@@ -129,7 +124,7 @@ it("returns retryable failure mentioning preserved label when backend is unreach
     apiBaseUrl: "http://127.0.0.1:49911/api",
     token: TOKEN,
     env: { HC_TERMINAL_ID: "t7", ORCA_HC_BIN: "/custom/hc" },
-    rawInput: DONE,
+    input: DONE,
     translator: createI18nCliTranslator("en"),
     labelRunner: (params) => {
       order.push("label");
@@ -147,7 +142,36 @@ it("returns retryable failure mentioning preserved label when backend is unreach
   if (res.ok) throw new Error("expected backend failure");
   expect(res.failure.envelope.error.code).toBe("BACKEND_UNAVAILABLE");
   expect(res.failure.envelope.error.retryable).toBe(true);
+  expect(res.failure.envelope.error.detailKey).toBe(CLI_DETAIL_I18N_KEYS.REPORT_LABEL_PRESERVED);
   expect(res.failure.envelope.error.detail).toMatch(/label/iu);
+});
+
+it.each([
+  { status: 401, expectedCode: "UNAUTHORIZED" },
+  { status: 403, expectedCode: "FORBIDDEN" },
+])("preserves original non-retryable HTTP $status error without retryable label hint", async ({ status, expectedCode }) => {
+  const res = await executeWorkGroupReportCommand({
+    router: contract,
+    apiBaseUrl: "http://127.0.0.1:49911/api",
+    token: TOKEN,
+    env: { HC_TERMINAL_ID: "t7" },
+    input: DONE,
+    translator: createI18nCliTranslator("zh-CN"),
+    labelRunner: () => Promise.resolve({ ok: true }),
+    fetchImpl: () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ message: "denied" }), {
+          status,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+  });
+  expect(res.ok).toBe(false);
+  if (res.ok) throw new Error("expected non-retryable HTTP failure");
+  expect(res.failure.envelope.error.code).toBe(expectedCode);
+  expect(res.failure.envelope.error.retryable).toBe(false);
+  expect(res.failure.envelope.error.detailKey).toBeUndefined();
+  expect(res.failure.envelope.error.detail).toBeUndefined();
 });
 
 it("fails without posting when hc label exits with a non-ENOENT error", async () => {
@@ -157,7 +181,7 @@ it("fails without posting when hc label exits with a non-ENOENT error", async ()
     apiBaseUrl: "http://127.0.0.1:49911/api",
     token: TOKEN,
     env: { HC_TERMINAL_ID: "t7" },
-    rawInput: DONE,
+    input: DONE,
     translator: createI18nCliTranslator("zh-CN"),
     labelRunner: () => Promise.resolve({ ok: false, detail: "permission denied" }),
     fetchImpl: () => {
