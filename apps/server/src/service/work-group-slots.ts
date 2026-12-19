@@ -56,6 +56,52 @@ function replaceScope(doc: OrcaSlotsDoc, updated: SlotScopeRecord): OrcaSlotsDoc
   return { scopes: scopes.filter((s) => s.holders.length > 0 || s.queue.length > 0) };
 }
 
+function acquireStatusResult(
+  scope: string,
+  holder: string,
+  holders: readonly SlotQueueItem[],
+  queue: readonly SlotQueueItem[],
+  machineCtx: MachineLookupContext,
+): AcquireSlotOutput {
+  if (holders.some((h) => sameTerminalRef(h.holder, holder, machineCtx))) {
+    return { scope, holder, status: "acquired", position: 0 };
+  }
+  const qIdx = queue.findIndex((q) => sameTerminalRef(q.holder, holder, machineCtx));
+  return { scope, holder, status: "queued", position: qIdx + 1 };
+}
+
+function mutateAcquireSlot(
+  current: OrcaSlotsDoc | null,
+  input: AcquireSlotInput,
+  machineCtx: MachineLookupContext,
+): { readonly nextDoc: OrcaSlotsDoc; readonly shouldWrite: boolean; readonly result: AcquireSlotOutput } {
+  const doc = current ?? emptySlotsDoc();
+  const existing = doc.scopes.find((s) => s.scope === input.scope);
+  const limit = input.limit ?? existing?.limit ?? 1;
+  const holders = existing?.holders ?? [];
+  const queue = existing?.queue ?? [];
+  const inHolders = holders.some((h) => sameTerminalRef(h.holder, input.holder, machineCtx));
+  const inQueue = !inHolders && queue.some((q) => sameTerminalRef(q.holder, input.holder, machineCtx));
+  if (inHolders || inQueue) {
+    const limitChanged = existing !== undefined && existing.limit !== limit;
+    if (!limitChanged) {
+      return { nextDoc: doc, shouldWrite: false, result: acquireStatusResult(input.scope, input.holder, holders, queue, machineCtx) };
+    }
+    const promoted = promoteQueue(limit, holders, queue);
+    return {
+      nextDoc: replaceScope(doc, { scope: input.scope, limit, holders: promoted.holders, queue: promoted.queue }),
+      shouldWrite: true,
+      result: acquireStatusResult(input.scope, input.holder, promoted.holders, promoted.queue, machineCtx),
+    };
+  }
+  const promoted = promoteQueue(limit, holders, [...queue, { holder: input.holder }]);
+  return {
+    nextDoc: replaceScope(doc, { scope: input.scope, limit, holders: promoted.holders, queue: promoted.queue }),
+    shouldWrite: true,
+    result: acquireStatusResult(input.scope, input.holder, promoted.holders, promoted.queue, machineCtx),
+  };
+}
+
 export function acquireSlotInDoc(
   deps: SlotDeps,
   input: AcquireSlotInput,
@@ -65,32 +111,7 @@ export function acquireSlotInDoc(
     ...deps,
     docName: ORCA_SLOTS_DOC_NAME,
     parseDoc: parseSlotsDoc,
-    mutate: (current) => {
-      const doc = current ?? emptySlotsDoc();
-      const existing = doc.scopes.find((s) => s.scope === input.scope);
-      const limit = input.limit ?? existing?.limit ?? 1;
-      const holders = existing?.holders ?? [];
-      const queue = existing?.queue ?? [];
-      if (holders.some((h) => sameTerminalRef(h.holder, input.holder, machineCtx))) {
-        const limitChanged = existing !== undefined && existing.limit !== limit;
-        const nextDoc = limitChanged ? replaceScope(doc, { scope: input.scope, limit, holders, queue }) : doc;
-        return { nextDoc, shouldWrite: limitChanged, result: { scope: input.scope, holder: input.holder, status: "acquired" as const, position: 0 } };
-      }
-      const qIdx = queue.findIndex((q) => sameTerminalRef(q.holder, input.holder, machineCtx));
-      if (qIdx >= 0) {
-        return { nextDoc: doc, shouldWrite: false, result: { scope: input.scope, holder: input.holder, status: "queued" as const, position: qIdx + 1 } };
-      }
-      if (holders.length < limit && queue.length === 0) {
-        const nextDoc = replaceScope(doc, { scope: input.scope, limit, holders: [...holders, { holder: input.holder }], queue });
-        return { nextDoc, shouldWrite: true, result: { scope: input.scope, holder: input.holder, status: "acquired" as const, position: 0 } };
-      }
-      const nextQueue = [...queue, { holder: input.holder }];
-      return {
-        nextDoc: replaceScope(doc, { scope: input.scope, limit, holders, queue: nextQueue }),
-        shouldWrite: true,
-        result: { scope: input.scope, holder: input.holder, status: "queued" as const, position: nextQueue.length },
-      };
-    },
+    mutate: (current) => mutateAcquireSlot(current, input, machineCtx),
   });
 }
 

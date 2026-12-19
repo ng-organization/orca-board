@@ -32,12 +32,15 @@ export interface ResolvedTerminalRef {
 
 const REMOTE_SCOPED_PREFIX_PATTERN = /^m[2-9][0-9]{0,5}:/u;
 
-export function buildMachineLookupFromViews(params: {
-  readonly boardService: BoardService;
-  readonly store: StoragePort;
-  readonly machines: readonly HerdrMachineView[];
-  readonly nowIso: string;
-}): MachineLookupContext {
+function buildLookupInternal(
+  params: {
+    readonly boardService: BoardService;
+    readonly store: StoragePort;
+    readonly machines: readonly HerdrMachineView[];
+    readonly nowIso: string;
+  },
+  cachedStateOverride?: HerdrMachineState,
+): MachineLookupContext {
   const byCode = new Map<string, KnownMachineEntry>();
   const byName = new Map<string, KnownMachineEntry>();
   for (const info of params.boardService.listMachineStates()) {
@@ -45,7 +48,7 @@ export function buildMachineLookupFromViews(params: {
       machineCode: info.machineCode,
       hcMachineName: info.hcMachineName,
       hcMachineId: info.hcMachineId,
-      state: info.state,
+      state: cachedStateOverride ?? info.state,
     };
     byCode.set(info.machineCode, entry);
     byName.set(info.hcMachineName, entry);
@@ -67,6 +70,29 @@ export function buildMachineLookupFromViews(params: {
     byName.set(view.name, entry);
   }
   return { byCode, byName };
+}
+
+export function buildMachineLookupFromViews(params: {
+  readonly boardService: BoardService;
+  readonly store: StoragePort;
+  readonly machines: readonly HerdrMachineView[];
+  readonly nowIso: string;
+}): MachineLookupContext {
+  return buildLookupInternal(params);
+}
+
+/**
+ * Strict lookup for slot auto-reclamation: retains cached machineCode/name
+ * mappings for identity matching, but treats every machine absent from the
+ * fresh `machines` snapshot as `unreachable` (never trusting cached `connected`).
+ */
+export function buildStrictMachineLookupFromViews(params: {
+  readonly boardService: BoardService;
+  readonly store: StoragePort;
+  readonly machines: readonly HerdrMachineView[];
+  readonly nowIso: string;
+}): MachineLookupContext {
+  return buildLookupInternal(params, "unreachable");
 }
 
 export async function loadFreshMachineLookup(params: {

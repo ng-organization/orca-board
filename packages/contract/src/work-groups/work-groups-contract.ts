@@ -36,6 +36,16 @@ const WORK_GROUP_ACCESS = {
   allowedIdentities: ["owner", "role"],
 } as const;
 
+const WORK_GROUP_START_SCOPE = {
+  owner: "all",
+  role: "bound_project",
+} as const;
+
+const WORK_GROUP_BOUND_SCOPE = {
+  owner: "all",
+  role: "bound_work_group",
+} as const;
+
 export const startWorkGroupProcedure = defineProcedure({
   method: "POST",
   path: "/work-groups",
@@ -44,6 +54,7 @@ export const startWorkGroupProcedure = defineProcedure({
     "Generates a globally unique wg-<issueNumber>-<6 lowercase alnum> work group id, locks the active orchestration config version hash, and initializes owg-<groupId> and oin-<groupId> on the master herdr-core (ADR 0026).",
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_START_SCOPE,
   cli: { exposeToAiCli: false },
 })
   .input(StartWorkGroupInputSchema)
@@ -57,6 +68,7 @@ export const listWorkGroupsProcedure = defineProcedure({
     "Returns all active work group rosters stored in master herdr-core owg-<groupId> documents without requiring SQLite persistence.",
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
   cli: { exposeToAiCli: false },
 }).output(ListWorkGroupsOutputSchema);
 
@@ -68,6 +80,7 @@ export const getWorkGroupProcedure = defineProcedure({
     "Reads owg-<groupId> and oin-<groupId> from the master herdr-core together with live group member terminals.",
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
   cli: { exposeToAiCli: false },
 })
   .input(GetWorkGroupInputSchema)
@@ -81,6 +94,7 @@ export const reportWorkGroupProcedure = defineProcedure({
     "Validates report payload against DoneReportPayloadSchema, DecideReportPayloadSchema, or StuckReportPayloadSchema with a positive integer seq, idempotently writes a compact summary + external links entry into oin-<groupId> with window pruning (all unread + latest 50 read), advances deliveredReportSeq in owg-<groupId> via CAS, and wakes the lead terminal via terminal.send.",
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
   cli: { exposeToAiCli: false },
 })
   .input(ReportWorkGroupInputSchema)
@@ -94,6 +108,7 @@ export const waitWorkGroupProcedure = defineProcedure({
     "Wraps herdr-core terminal.wait on the work group lead/children or returns early when a new report arrives.",
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
   cli: { exposeToAiCli: false },
 })
   .input(WaitWorkGroupInputSchema)
@@ -107,6 +122,7 @@ export const disbandWorkGroupProcedure = defineProcedure({
     "Kills and removes member terminals belonging to the work group, releases only slots held by group members in orca-slots, and writes null tombstones to owg-<groupId> and oin-<groupId>.",
   tags: ["work-groups"],
   access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
   cli: { exposeToAiCli: false },
 })
   .input(DisbandWorkGroupInputSchema)
@@ -120,6 +136,7 @@ export const acquireSlotProcedure = defineProcedure({
     "Acquires a project:<projectId> concurrency slot or resource:<machineTarget>:<app>[:<accountAlias>] exclusivity slot (default limit 1) via optimistic CAS on orca-slots, queueing FIFO when full.",
   tags: ["slots"],
   access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
   cli: { exposeToAiCli: false },
 })
   .input(AcquireSlotInputSchema)
@@ -133,6 +150,7 @@ export const releaseSlotProcedure = defineProcedure({
     "Releases a slot in orca-slots via CAS and promotes the FIFO queue head. Holders on offline machines (unreachable, connecting, needs_login) require force=true to prevent accidental double-assignment.",
   tags: ["slots"],
   access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
   cli: { exposeToAiCli: false },
 })
   .input(ReleaseSlotInputSchema)
@@ -146,6 +164,7 @@ export const listSlotsProcedure = defineProcedure({
     "Returns all active scopes from orca-slots, annotating holders whose machine is unreachable, connecting, or needs_login with offlineOccupied=true.",
   tags: ["slots"],
   access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
   cli: { exposeToAiCli: false },
 }).output(ListSlotsOutputSchema);
 

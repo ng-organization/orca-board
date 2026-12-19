@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-982426cfc320a0f3",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-982426cfc320a0f3. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-42d51aba1421fa0f",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-42d51aba1421fa0f. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -6205,6 +6205,10 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all",
+          "role": "bound_project"
         }
       },
       "get": {
@@ -6645,6 +6649,10 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all",
+          "role": "bound_work_group"
         }
       }
     },
@@ -7099,6 +7107,10 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all",
+          "role": "bound_work_group"
         }
       }
     },
@@ -7691,6 +7703,10 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all",
+          "role": "bound_work_group"
         }
       }
     },
@@ -8164,6 +8180,10 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all",
+          "role": "bound_work_group"
         }
       }
     },
@@ -8618,6 +8638,10 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all",
+          "role": "bound_work_group"
         }
       }
     },
@@ -9070,6 +9094,10 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all",
+          "role": "bound_work_group"
         }
       }
     },
@@ -9522,6 +9550,10 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all",
+          "role": "bound_work_group"
         }
       }
     },
@@ -9964,6 +9996,10 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all",
+          "role": "bound_work_group"
         }
       }
     }

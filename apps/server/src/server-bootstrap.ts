@@ -203,6 +203,6 @@ export function loadServerOrchestrationConfig(
   const localOverridePath = join(dirname(config.paths.configFile), ORCHESTRATION_OVERRIDE_FILE_NAME);
   return loadOrchestrationConfig({
     localOverridePath,
-    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+    env: options?.configOptions?.env ?? process.env,
   });
 }
