@@ -11,6 +11,7 @@ import {
 import { findTomlPathLine } from "./toml-merge.ts";
 
 export const ORCHESTRATION_DEFAULTS_TOML_PATH = resolve(import.meta.dirname, "orchestration-tables.toml");
+export const ORCHESTRATION_OVERRIDE_FILE_NAME = "orchestration.toml";
 const ALLOWED_TOP_LEVEL_SECTIONS: ReadonlySet<string> = new Set(["roles", "ai_programs", "workflow"]);
 
 export interface OrchestrationConfigIssue {
@@ -162,6 +163,24 @@ function collectOrigins(sections: readonly ReadonlyMap<string, MergedFieldOrigin
     for (const [key, origin] of map) merged.set(key, origin);
   }
   return merged;
+}
+
+/**
+ * Synchronously resolves effective role IDs from bundled defaults merged with
+ * an optional local `orchestration.toml` override, without loading `@orca-board/contract`.
+ */
+export function resolveEffectiveOrchestrationRoleIds(options?: {
+  readonly localOverrideToml?: string;
+  readonly localOverridePath?: string;
+}): ReadonlySet<string> {
+  const defaultsText = readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
+  const defaultsDoc = parseTomlOrThrow("orchestration-tables.toml", defaultsText);
+  const override = resolveOverrideInput(options);
+  const overrideDoc = override.text !== null && override.text.trim().length > 0
+    ? parseTomlOrThrow(override.source ?? ORCHESTRATION_OVERRIDE_FILE_NAME, override.text)
+    : {};
+  const roleMerged = mergeSectionOrThrow("roles", defaultsDoc["roles"], overrideDoc["roles"], override.source, override.text, defaultsText);
+  return new Set(Object.keys(roleMerged.rows));
 }
 
 export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigOptions): Promise<LoadedOrchestrationConfig> {

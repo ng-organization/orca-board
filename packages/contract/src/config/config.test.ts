@@ -76,6 +76,8 @@ describe("FixedModelIdSchema floating alias rejection", () => {
     "opus[1m]",
     "best",
     "flash-lite",
+    "fable",
+    "fable[1m]",
   ])("rejects ambiguous or floating model id %j", (model) => {
     expect(FixedModelIdSchema.safeParse(model).success).toBe(false);
   });

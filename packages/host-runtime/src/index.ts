@@ -15,8 +15,10 @@ export {
 export { findTomlPathLine, mergeConfigRecords } from "./config/toml-merge.ts";
 export {
   ORCHESTRATION_DEFAULTS_TOML_PATH,
+  ORCHESTRATION_OVERRIDE_FILE_NAME,
   OrchestrationConfigError,
   loadOrchestrationConfig,
+  resolveEffectiveOrchestrationRoleIds,
   type LoadOrchestrationConfigOptions,
   type LoadedOrchestrationConfig,
   type OrchestrationConfigIssue,

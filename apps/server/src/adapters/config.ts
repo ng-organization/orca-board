@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   BoardLocaleSchema,
   replaceEmailLikeSubstrings,
@@ -10,6 +11,8 @@ import {
   ORCA_HC_BIN_ENV,
   ORCA_PORT_ENV,
   ORCA_TAILSCALE_BIN_ENV,
+  ORCHESTRATION_OVERRIDE_FILE_NAME,
+  resolveEffectiveOrchestrationRoleIds,
   resolveRuntimePort,
 } from "@orca-board/host-runtime";
 import { parse as parseToml, TomlError } from "smol-toml";
@@ -231,14 +234,23 @@ function applyEnvironmentOverrides(
   };
 }
 
+function validateModelRoles(models: readonly { readonly role: string }[] | undefined, configFile: string, sourceLabel: string, sourceText: string, readText: (p: string) => string | null): void {
+  if (models === undefined || models.length === 0) return;
+  const orchPath = join(dirname(configFile), ORCHESTRATION_OVERRIDE_FILE_NAME);
+  const orchText = readText(orchPath);
+  const roleIds = resolveEffectiveOrchestrationRoleIds(orchText !== null ? { localOverrideToml: orchText, localOverridePath: orchPath } : undefined);
+  const issues = models.flatMap((m, i) => roleIds.has(m.role) ? [] : [{
+    source: sourceLabel, line: findTomlPathLine(sourceText, ["models", i, "role"]), column: null, path: `models.${String(i)}.role`,
+    message: `Unknown role "${m.role}" (not defined in orchestration role table)`,
+    hint: `Use a role id from orchestration-tables.toml or define [roles.${m.role}] in ${ORCHESTRATION_OVERRIDE_FILE_NAME}.`,
+  }]);
+  if (issues.length > 0) throw new ConfigValidationError(issues);
+}
+
 export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   const env = options?.env ?? process.env;
   const readText = options?.readFileText ?? defaultReadFileOrNull;
-  const paths = resolveServerPaths({
-    env,
-    ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
-  });
-
+  const paths = resolveServerPaths({ env, ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}) });
   const defaultsText = readFileSync(DEFAULTS_TOML_PATH, "utf8");
   const defaultsObj = parseTomlDocument("defaults.toml", defaultsText);
   const overrideText = readText(paths.configFile);
@@ -249,28 +261,20 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     overrideObj = parseTomlDocument(paths.configFile, overrideText);
     const partialResult = PartialOverrideConfigSchema.safeParse(overrideObj);
     if (!partialResult.success) {
-      throw new ConfigValidationError(
-        formatZodIssues(paths.configFile, overrideText, partialResult.error.issues),
-      );
+      throw new ConfigValidationError(formatZodIssues(paths.configFile, overrideText, partialResult.error.issues));
     }
     filePort = partialResult.data.server?.port ?? null;
   }
 
   const mergedWithFile = mergeRawConfigObjects(defaultsObj, overrideObj);
-  const { nextConfig, ownerTokenOverride } = applyEnvironmentOverrides(
-    mergedWithFile,
-    filePort,
-    paths,
-    env,
-  );
+  const { nextConfig, ownerTokenOverride } = applyEnvironmentOverrides(mergedWithFile, filePort, paths, env);
   const validated = RawConfigSchema.safeParse(nextConfig);
+  const sourceLabel = overrideText !== null ? paths.configFile : "defaults.toml";
+  const sourceText = overrideText ?? defaultsText;
   if (!validated.success) {
-    const sourceLabel = overrideText !== null ? paths.configFile : "defaults.toml";
-    const sourceText = overrideText ?? defaultsText;
-    throw new ConfigValidationError(
-      formatZodIssues(sourceLabel, sourceText, validated.error.issues),
-    );
+    throw new ConfigValidationError(formatZodIssues(sourceLabel, sourceText, validated.error.issues));
   }
+  validateModelRoles(validated.data.models, paths.configFile, sourceLabel, sourceText, readText);
 
   return {
     paths,

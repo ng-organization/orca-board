@@ -104,11 +104,18 @@ it("rejects invalid shared sections and reconnect_max_ms < reconnect_initial_ms"
     }).success,
   ).toBe(false);
 
+  // Contract layer validates RoleIdSchema syntax only (allows valid custom ids);
+  // role existence against the effective role table is checked in host-runtime / CLI / Server.
   expect(
     SharedOverrideConfigSchema.safeParse({
       models: [{ role: "Invalid Role!", provider: "agy", model: "m" }],
     }).success,
   ).toBe(false);
+  expect(
+    SharedOverrideConfigSchema.safeParse({
+      models: [{ role: "security_reviewer", provider: "agy", model: "m" }],
+    }).success,
+  ).toBe(true);
 
   expect(
     SharedMergedConfigSchema.safeParse({
