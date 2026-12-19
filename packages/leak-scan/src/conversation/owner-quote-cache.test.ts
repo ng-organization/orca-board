@@ -89,6 +89,13 @@ describe("mayContainOwnerMessageLine pre-filter", () => {
     expect(mayContainOwnerMessageLine("agy", Buffer.from('{"type":"PLANNER_RESPONSE","content":"hi"}'))).toBe(false);
     expect(mayContainOwnerMessageLine("agy", Buffer.from('{"type":"USER_INPUT","content":"hi"}'))).toBe(true);
   });
+
+  it("skips non-enqueue queue-operation lines", () => {
+    for (const operation of ["remove", "dequeue", "popAll"]) {
+      const line = Buffer.from(JSON.stringify({ type: "queue-operation", operation, content: "dropped" }));
+      expect(mayContainOwnerMessageLine("claude_code", line)).toBe(false);
+    }
+  });
 });
 
 describe("conversation discovery and default roots", () => {

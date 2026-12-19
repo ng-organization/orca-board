@@ -50,6 +50,35 @@ describe("extractOwnerMessagesFromConversation", () => {
   });
 });
 
+describe("queued record parsing in owner-quote-conversation", () => {
+  it("handles malformed queued fields gracefully and falls back to attachment.timestamp", () => {
+    const malformedAttachment = JSON.stringify({
+      type: "attachment",
+      sessionId: "sess-bad",
+      cwd: "/repo/demo",
+      attachment: "not-an-object",
+    });
+    const badDetails = extractConversationLineDetails("claude_code", malformedAttachment);
+    expect(badDetails?.ownerMessage).toBeNull();
+    expect(badDetails?.sessionId).toBe("sess-bad");
+    expect(badDetails?.cwd).toBe("/repo/demo");
+
+    const invalidOuterTs = JSON.stringify({
+      type: "attachment",
+      timestamp: "not-a-timestamp",
+      attachment: {
+        type: "queued_command",
+        origin: { kind: "human" },
+        timestamp: "2026-12-10T08:59:30.000Z",
+        prompt: "queued fallback time",
+      },
+    });
+    const fallbackDetails = extractConversationLineDetails("claude_code", invalidOuterTs);
+    expect(fallbackDetails?.ownerMessage).toBe("queued fallback time");
+    expect(fallbackDetails?.timestampMs).toBe(Date.parse("2026-12-10T08:59:30.000Z"));
+  });
+});
+
 describe("paired <hc> wrapper handling in owner-quote-conversation", () => {
   it("strips paired <hc ...>...</hc> wrappers while keeping outside text and unclosed <hc> tags", () => {
     const claudeLines = [

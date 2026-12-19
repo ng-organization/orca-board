@@ -71,6 +71,63 @@ describe("Claude Code owner-message rules", () => {
   });
 });
 
+describe("Claude Code queued owner-message rules", () => {
+  const queuedAttachment = {
+    type: "attachment",
+    attachment: {
+      type: "queued_command",
+      origin: { kind: "human" },
+      commandMode: "prompt",
+      prompt: "queued attachment text",
+    },
+  };
+  const queuedEnqueue = {
+    type: "queue-operation",
+    operation: "enqueue",
+    content: "queued enqueue text",
+  };
+
+  it("extracts valid queued records while keeping isClaudeOwnerRecord user-only", () => {
+    expect(isClaudeOwnerRecord(queuedAttachment)).toBe(false);
+    expect(isClaudeOwnerRecord(queuedEnqueue)).toBe(false);
+    expect(extractClaudeOwnerMessageFromRecord(queuedAttachment)).toBe("queued attachment text");
+    expect(extractClaudeOwnerMessageFromRecord(queuedEnqueue)).toBe("queued enqueue text");
+    expect(
+      extractClaudeOwnerMessageFromRecord({
+        ...queuedAttachment,
+        attachment: { ...queuedAttachment.attachment, type: " queued_command " },
+      }),
+    ).toBe("queued attachment text");
+    expect(
+      extractClaudeOwnerMessageFromRecord({ ...queuedEnqueue, operation: " enqueue " }),
+    ).toBe("queued enqueue text");
+  });
+
+  it("ignores non-human, task-notification, meta, sidechain, and non-enqueue queued records", () => {
+    expect(
+      extractClaudeOwnerMessageFromRecord({
+        type: "attachment",
+        attachment: { type: "queued_command", prompt: "no origin" },
+      }),
+    ).toBeNull();
+    expect(
+      extractClaudeOwnerMessageFromRecord({
+        type: "attachment",
+        attachment: { ...queuedAttachment.attachment, commandMode: "task-notification" },
+      }),
+    ).toBeNull();
+    expect(
+      extractClaudeOwnerMessageFromRecord({ ...queuedAttachment, isMeta: true }),
+    ).toBeNull();
+    expect(
+      extractClaudeOwnerMessageFromRecord({ ...queuedEnqueue, operation: "remove" }),
+    ).toBeNull();
+    expect(
+      extractClaudeOwnerMessageFromRecord({ ...queuedEnqueue, isSidechain: true }),
+    ).toBeNull();
+  });
+});
+
 describe("Claude Code slash-command and skill-load rules", () => {
   it("extracts slash commands for conversation display while leak-scan owner text still drops them", () => {
     const grilling = "<command-message>grilling</command-message>\n<command-name>/grilling</command-name>";

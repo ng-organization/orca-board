@@ -33,7 +33,9 @@ const ClaudeConversationRecordSchema = z.object({
   timestamp: z.unknown().optional(),
   sessionId: z.string().optional(),
   cwd: z.string().optional(),
+  operation: z.unknown().optional().catch(undefined),
   content: z.unknown().optional(),
+  attachment: z.record(z.string(), z.unknown()).optional().catch(undefined),
   message: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -197,10 +199,14 @@ export function extractConversationLineDetails(
       const rec = parseLineQuietly(line, ClaudeConversationRecordSchema);
       if (rec === null) return null;
       const rawOwnerMessage = extractClaudeOwnerMessageFromRecord(rec);
+      const outerTimestampMs = parseTimestampMs(rec.timestamp);
+      const timestampMs =
+        outerTimestampMs ??
+        (rec.type === "attachment" ? parseTimestampMs(rec.attachment?.["timestamp"]) : null);
       return {
         ownerMessage: normalizeOwnerQuoteText(rawOwnerMessage),
         rawOwnerMessage,
-        timestampMs: parseTimestampMs(rec.timestamp),
+        timestampMs,
         sessionId: nonEmptyStringOrNull(rec.sessionId),
         cwd: nonEmptyStringOrNull(rec.cwd),
       };

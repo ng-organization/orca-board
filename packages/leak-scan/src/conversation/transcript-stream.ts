@@ -24,6 +24,14 @@ const NEWLINE_BYTE = 0x0a;
 
 const CLAUDE_TYPE_USER_COMPACT = Buffer.from('"type":"user"', "utf8");
 const CLAUDE_TYPE_USER_SPACED = Buffer.from('"type": "user"', "utf8");
+const CLAUDE_TYPE_QUEUE_OP_COMPACT = Buffer.from('"type":"queue-operation"', "utf8");
+const CLAUDE_TYPE_QUEUE_OP_SPACED = Buffer.from('"type": "queue-operation"', "utf8");
+const CLAUDE_OP_ENQUEUE_COMPACT = Buffer.from('"operation":"enqueue"', "utf8");
+const CLAUDE_OP_ENQUEUE_SPACED = Buffer.from('"operation": "enqueue"', "utf8");
+const CLAUDE_TYPE_ATTACHMENT_COMPACT = Buffer.from('"type":"attachment"', "utf8");
+const CLAUDE_TYPE_ATTACHMENT_SPACED = Buffer.from('"type": "attachment"', "utf8");
+const CLAUDE_ATT_QUEUED_COMPACT = Buffer.from('"type":"queued_command"', "utf8");
+const CLAUDE_ATT_QUEUED_SPACED = Buffer.from('"type": "queued_command"', "utf8");
 const CLAUDE_TOOL_RESULT_MARKER = Buffer.from('"tool_result"', "utf8");
 const CLAUDE_CONTENT_TOOL_ARR_1 = Buffer.from('"content":[{"type":"tool_result"', "utf8");
 const CLAUDE_CONTENT_TOOL_ARR_2 = Buffer.from('"content":[{"tool_use_id"', "utf8");
@@ -85,6 +93,23 @@ export function toTranscriptStatSnapshot(
     : null;
 }
 
+function containsEither(line: Buffer, compact: Buffer, spaced: Buffer): boolean {
+  return line.indexOf(compact) !== -1 || line.indexOf(spaced) !== -1;
+}
+
+function mayContainClaudeQueuedMessageLine(line: Buffer): boolean {
+  if (
+    containsEither(line, CLAUDE_TYPE_QUEUE_OP_COMPACT, CLAUDE_TYPE_QUEUE_OP_SPACED) &&
+    containsEither(line, CLAUDE_OP_ENQUEUE_COMPACT, CLAUDE_OP_ENQUEUE_SPACED)
+  ) {
+    return true;
+  }
+  return (
+    containsEither(line, CLAUDE_TYPE_ATTACHMENT_COMPACT, CLAUDE_TYPE_ATTACHMENT_SPACED) &&
+    containsEither(line, CLAUDE_ATT_QUEUED_COMPACT, CLAUDE_ATT_QUEUED_SPACED)
+  );
+}
+
 /**
  * Lossless byte-level pre-filter that skips JSONL lines guaranteed not to
  * contain an owner-authored message before paying UTF-8 decode and JSON parsing cost.
@@ -97,24 +122,19 @@ export function mayContainOwnerMessageLine(
   if (format === "agy") {
     return line.indexOf(AGY_USER_INPUT_MARKER) !== -1;
   }
-  if (
-    line.indexOf(CLAUDE_TYPE_USER_COMPACT) === -1 &&
-    line.indexOf(CLAUDE_TYPE_USER_SPACED) === -1
-  ) {
-    return false;
+  if (containsEither(line, CLAUDE_TYPE_USER_COMPACT, CLAUDE_TYPE_USER_SPACED)) {
+    const isToolResultArray =
+      line.indexOf(CLAUDE_TOOL_RESULT_MARKER) !== -1 &&
+      (line.indexOf(CLAUDE_CONTENT_TOOL_ARR_1) !== -1 ||
+        line.indexOf(CLAUDE_CONTENT_TOOL_ARR_2) !== -1);
+    if (
+      !isToolResultArray ||
+      containsEither(line, CLAUDE_TYPE_TEXT_COMPACT, CLAUDE_TYPE_TEXT_SPACED)
+    ) {
+      return true;
+    }
   }
-  const isToolResultArray =
-    line.indexOf(CLAUDE_TOOL_RESULT_MARKER) !== -1 &&
-    (line.indexOf(CLAUDE_CONTENT_TOOL_ARR_1) !== -1 ||
-      line.indexOf(CLAUDE_CONTENT_TOOL_ARR_2) !== -1);
-  if (
-    isToolResultArray &&
-    line.indexOf(CLAUDE_TYPE_TEXT_COMPACT) === -1 &&
-    line.indexOf(CLAUDE_TYPE_TEXT_SPACED) === -1
-  ) {
-    return false;
-  }
-  return true;
+  return mayContainClaudeQueuedMessageLine(line);
 }
 
 function shouldProbeLineForExcludeMeta(ctx: ScanParseContext, line: Buffer): boolean {
