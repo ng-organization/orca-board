@@ -1,3 +1,5 @@
+import { formatUnknownError } from "../check-shared.ts";
+
 export const LINT_CONCURRENCY_ENV = "ORCA_LINT_CONCURRENCY";
 export const MAX_DEFAULT_LINT_CONCURRENCY = 3;
 
@@ -31,27 +33,66 @@ export function resolveLintConcurrency(
   return { ok: true, concurrency: parsed };
 }
 
+interface ConcurrencyFailureState {
+  failed: boolean;
+  firstError: Error | undefined;
+}
+
+type WorkerOutcome = { readonly ok: true } | { readonly ok: false; readonly error: Error };
+
+function normalizeThrownError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(formatUnknownError(error), { cause: error });
+}
+
+function recordFailure(state: ConcurrencyFailureState, error: Error): void {
+  if (!state.failed) {
+    state.failed = true;
+    state.firstError = error;
+  }
+}
+
+async function invokeWorkerSafely<T>(
+  worker: (item: T) => Promise<void>,
+  item: T,
+): Promise<WorkerOutcome> {
+  try {
+    await worker(item);
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, error: normalizeThrownError(error) };
+  }
+}
+
 export async function runWithConcurrency<T>(
   items: readonly T[],
   concurrency: number,
   worker: (item: T) => Promise<void>,
 ): Promise<void> {
+  if (!Number.isFinite(concurrency) || concurrency < 1) {
+    throw new RangeError(`并发度必须为不小于 1 的有限数，收到：${String(concurrency)}`);
+  }
   if (items.length === 0) {
     return;
   }
-  const limit = Math.max(1, Math.min(Math.floor(concurrency), items.length));
+  const limit = Math.min(Math.floor(concurrency), items.length);
+  const state: ConcurrencyFailureState = { failed: false, firstError: undefined };
   let nextIndex = 0;
 
   async function runWorker(): Promise<void> {
-    for (;;) {
+    while (!state.failed) {
       const idx = nextIndex;
       if (idx >= items.length) {
         return;
       }
       nextIndex += 1;
       const item = items[idx];
-      if (item !== undefined) {
-        await worker(item);
+      if (item === undefined) {
+        continue;
+      }
+      const outcome = await invokeWorkerSafely(worker, item);
+      if (!outcome.ok) {
+        recordFailure(state, outcome.error);
+        return;
       }
     }
   }
@@ -61,4 +102,7 @@ export async function runWithConcurrency<T>(
     workers.push(runWorker());
   }
   await Promise.all(workers);
+  if (state.failed) {
+    throw state.firstError ?? new Error("并发任务执行失败");
+  }
 }
