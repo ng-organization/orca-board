@@ -14,6 +14,7 @@ export interface BoardListDrawerProps {
   readonly onOpenDevices: () => void;
   readonly onOpenIssues: () => void;
   readonly onOpenCi: () => void;
+  readonly onOpenQuota: () => void;
   readonly onToggleLocale: () => void;
   readonly children: SafeJsxChildren;
 }
@@ -82,6 +83,7 @@ export function BoardListDrawer(props: BoardListDrawerProps): ReactElement {
         onOpenDevices={props.onOpenDevices}
         onOpenIssues={props.onOpenIssues}
         onOpenCi={props.onOpenCi}
+        onOpenQuota={props.onOpenQuota}
         onToggleLocale={props.onToggleLocale}
       />
     </ShellDrawer>

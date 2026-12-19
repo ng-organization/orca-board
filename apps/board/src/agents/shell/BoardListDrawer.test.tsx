@@ -92,6 +92,7 @@ function MobileHeaderAndDrawerHarness(): ReactElement {
         onOpenDevices={() => undefined}
         onOpenIssues={() => undefined}
         onOpenCi={() => undefined}
+        onOpenQuota={() => undefined}
         onToggleLocale={() => undefined}
       >
         <button

@@ -236,7 +236,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     if (typeof document !== "undefined") document.title = formatBoardDocumentTitle(props.locale, isAuthenticated ? state.snapshot.waitingAgentCount : 0);
   }, [isAuthenticated, props.locale, state.snapshot.waitingAgentCount]);
   const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
-  const hasMainSubpageOpen = state.activeMainPage === "issues" || state.activeMainPage === "ci";
+  const hasMainSubpageOpen = state.activeMainPage === "issues" || state.activeMainPage === "ci" || state.activeMainPage === "quota";
   const isWorkspaceReady = state.snapshot.hasSnapshot || state.versionMismatch || hasMainSubpageOpen;
   const hasDetailOpen = isViewportLockedDetailOpen({
     isAuthenticated, isWorkspaceReady, isWideViewport,

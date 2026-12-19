@@ -1,0 +1,194 @@
+import {
+  QUOTA_THIRD_PARTY_POOL_KEY,
+  classifyQuotaUsageLevel,
+  QUOTA_UNAVAILABLE_REASON_I18N_KEYS,
+  type ListQuotaOutput,
+  type QuotaAccount,
+  type QuotaExtraPool,
+  type QuotaProvider,
+  type QuotaProviderGroup,
+  type QuotaUnavailableReason,
+  type QuotaWindow,
+} from "@orca-board/contract";
+import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
+
+export function formatQuotaProviderName(locale: Locale, provider: QuotaProvider): LocalizedText {
+  switch (provider) {
+    case "claude_code":
+      return t(locale, "board.provider_claude_code");
+    case "agy":
+      return t(locale, "board.provider_agy");
+    case "codex":
+      return t(locale, "board.provider_codex");
+  }
+}
+
+export function getQuotaProviderDotClass(provider: QuotaProvider): string {
+  switch (provider) {
+    case "claude_code":
+      return "bg-family-claude";
+    case "agy":
+      return "bg-family-agy";
+    case "codex":
+      return "bg-family-codex";
+  }
+}
+
+export function formatQuotaUnavailableReason(
+  locale: Locale,
+  reason: QuotaUnavailableReason,
+): LocalizedText {
+  return t(locale, QUOTA_UNAVAILABLE_REASON_I18N_KEYS[reason]);
+}
+
+export function formatQuotaAccountLabel(locale: Locale, account: QuotaAccount): LocalizedText {
+  if (account.slotNumber !== null) {
+    if (account.shortName !== null && account.shortName.trim().length > 0) {
+      return t(locale, "board.quota_account_label_named", {
+        slot: account.slotNumber,
+        name: account.shortName.trim(),
+      });
+    }
+    return t(locale, "board.quota_account_label_slot", { slot: account.slotNumber });
+  }
+  if (account.accountId === "default") {
+    return t(locale, "board.quota_account_label_default");
+  }
+  if (account.shortName !== null && account.shortName.trim().length > 0) {
+    return t(locale, "board.quota_account_label_named", {
+      slot: account.accountId,
+      name: account.shortName.trim(),
+    });
+  }
+  return t(locale, "board.quota_account_label_slot", { slot: account.accountId });
+}
+
+function getLocalDateParts(ms: number): {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: string;
+  readonly minute: string;
+} {
+  const date = new Date(ms);
+  const clockParts = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const hour = clockParts.find((p) => p.type === "hour")?.value ?? "00";
+  const minute = clockParts.find((p) => p.type === "minute")?.value ?? "00";
+  return {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+    hour,
+    minute,
+  };
+}
+
+export function formatLocalClock(iso: string): string | null {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const parts = getLocalDateParts(ms);
+  return `${parts.hour}:${parts.minute}`;
+}
+
+export function formatQuotaResetLabel(
+  locale: Locale,
+  resetsAt: string | null,
+  referenceNowMs: number,
+): LocalizedText {
+  if (resetsAt === null) {
+    return t(locale, "board.quota_window_no_reset");
+  }
+  const ms = Date.parse(resetsAt);
+  if (!Number.isFinite(ms)) {
+    return t(locale, "board.quota_window_no_reset");
+  }
+  const target = getLocalDateParts(ms);
+  const now = getLocalDateParts(referenceNowMs);
+  const clock = `${target.hour}:${target.minute}`;
+  const isSameDay =
+    target.year === now.year && target.month === now.month && target.day === now.day;
+  if (isSameDay) {
+    return t(locale, "board.quota_window_reset_at", { time: clock });
+  }
+  const dateLabel = `${String(target.month).padStart(2, "0")}/${String(target.day).padStart(2, "0")}`;
+  return t(locale, "board.quota_window_reset_date_at", { date: dateLabel, time: clock });
+}
+
+export function formatQuotaHeaderSummary(
+  locale: Locale,
+  data: ListQuotaOutput,
+): LocalizedText {
+  const totalAccounts = data.providers.reduce((sum, group) => sum + group.accounts.length, 0);
+  const accounts = t(locale, "board.quota_header_account_count", { count: totalAccounts });
+  const clock = formatLocalClock(data.fetchedAt);
+  if (clock === null) return accounts;
+  const updated = t(locale, "board.quota_header_updated", { time: clock });
+  return t(locale, "board.quota_header_summary", { accounts, updated });
+}
+
+export function formatQuotaStaleBanner(
+  locale: Locale,
+  group: QuotaProviderGroup,
+): LocalizedText {
+  const provider = formatQuotaProviderName(locale, group.provider);
+  const reasonKey = group.refreshErrorReason ?? group.unavailableReason ?? "command_failed";
+  const reason = formatQuotaUnavailableReason(locale, reasonKey);
+  const sourceIso = group.lastKnownAt ?? group.dataUpdatedAt;
+  const clock = sourceIso !== null ? formatLocalClock(sourceIso) : null;
+  if (clock === null) {
+    return t(locale, "board.quota_stale_banner_no_time", { provider, reason });
+  }
+  return t(locale, "board.quota_stale_banner", { provider, reason, time: clock });
+}
+
+export function formatQuotaExtraPoolLabel(
+  locale: Locale,
+  pool: QuotaExtraPool,
+): LocalizedText {
+  if (pool.poolKey === QUOTA_THIRD_PARTY_POOL_KEY) {
+    return t(locale, "board.quota_extra_pool_third_party");
+  }
+  const text = pool.label !== null && pool.label !== undefined ? pool.label : pool.poolKey;
+  return t(locale, "board.quota_text_value", { value: text });
+}
+
+export function formatQuotaCompactWindowValue(
+  locale: Locale,
+  window: QuotaWindow,
+): LocalizedText {
+  switch (window.status) {
+    case "measured":
+      return t(locale, "board.quota_window_pct", { pct: Math.round(window.usedPct) });
+    case "unlimited":
+      return t(locale, "board.quota_window_unlimited");
+    case "not_reported":
+      return t(locale, "board.quota_window_not_reported");
+    case "unavailable":
+      return t(locale, "board.quota_account_unavailable");
+  }
+}
+
+export function isAccountExhausted(account: QuotaAccount): boolean {
+  return (
+    classifyQuotaUsageLevel(account.fiveHour) === "exhausted" ||
+    classifyQuotaUsageLevel(account.sevenDay) === "exhausted"
+  );
+}
+
+export function formatQuotaRefreshButtonLabel(
+  locale: Locale,
+  isRefreshing: boolean,
+  cooldownSeconds: number,
+): LocalizedText {
+  if (isRefreshing) {
+    return t(locale, "board.quota_refreshing");
+  }
+  if (cooldownSeconds > 0) {
+    return t(locale, "board.quota_refresh_cooldown", { seconds: cooldownSeconds });
+  }
+  return t(locale, "board.quota_refresh");
+}

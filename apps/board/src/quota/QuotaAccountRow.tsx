@@ -1,0 +1,142 @@
+import type { QuotaAccount, QuotaExtraPool } from "@orca-board/contract";
+import { t, type Locale } from "@orca-board/i18n";
+import type { ReactElement } from "react";
+import { QuotaWindowCell } from "./QuotaWindowCell.tsx";
+import {
+  formatLocalClock,
+  formatQuotaAccountLabel,
+  formatQuotaCompactWindowValue,
+  formatQuotaExtraPoolLabel,
+  formatQuotaUnavailableReason,
+  isAccountExhausted,
+} from "./quota-labels.ts";
+
+export interface QuotaAccountRowProps {
+  readonly locale: Locale;
+  readonly account: QuotaAccount;
+  readonly referenceNowMs: number;
+}
+
+function AccountBadges(props: { readonly locale: Locale; readonly account: QuotaAccount }): ReactElement | null {
+  const { locale, account } = props;
+  const exhausted = account.status === "ok" && isAccountExhausted(account);
+  const showAny = account.active || account.disabled || account.planLabel !== null || exhausted;
+  if (!showAny) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {account.active ? (
+        <span className="inline-flex shrink-0 items-center rounded-md bg-accent-bg px-1.5 py-0.5 text-caption leading-tight font-medium whitespace-nowrap text-accent">
+          {t(locale, "board.quota_account_active")}
+        </span>
+      ) : null}
+      {account.planLabel !== null ? (
+        <span className="inline-flex shrink-0 items-center rounded-md bg-bg-raised px-1.5 py-0.5 text-caption leading-tight font-medium whitespace-nowrap text-text-secondary">
+          {t(locale, "board.quota_account_plan", { plan: account.planLabel })}
+        </span>
+      ) : null}
+      {exhausted ? (
+        <span className="inline-flex shrink-0 items-center rounded-md bg-danger-bg px-1.5 py-0.5 text-caption leading-tight font-semibold whitespace-nowrap text-danger-fg">
+          {t(locale, "board.quota_account_exhausted")}
+        </span>
+      ) : null}
+      {account.disabled ? (
+        <span className="inline-flex shrink-0 items-center rounded-md bg-bg-raised px-1.5 py-0.5 text-caption leading-tight font-medium whitespace-nowrap text-text-muted">
+          {t(locale, "board.quota_account_disabled")}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ExtraPoolRow(props: { readonly locale: Locale; readonly pool: QuotaExtraPool }): ReactElement {
+  const { locale, pool } = props;
+  const fiveHour = t(locale, "board.quota_extra_pool_window", {
+    label: t(locale, "board.quota_window_five_hour"),
+    value: formatQuotaCompactWindowValue(locale, pool.fiveHour),
+  });
+  const sevenDay = t(locale, "board.quota_extra_pool_window", {
+    label: t(locale, "board.quota_window_seven_day"),
+    value: formatQuotaCompactWindowValue(locale, pool.sevenDay),
+  });
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-bg-subtle px-2 py-1 text-caption leading-tight text-text-secondary tabular-nums">
+      <span className="text-text-muted">{formatQuotaExtraPoolLabel(locale, pool)}</span>
+      <span className="whitespace-nowrap">
+        {t(locale, "board.quota_extra_pool_pair", { fiveHour, sevenDay })}
+      </span>
+    </div>
+  );
+}
+
+function UnavailableAccountBody(props: {
+  readonly locale: Locale;
+  readonly account: QuotaAccount;
+}): ReactElement {
+  const { locale, account } = props;
+  const reason = account.unavailableReason ?? "no_data";
+  const lastKnownClock = account.lastKnownAt !== null ? formatLocalClock(account.lastKnownAt) : null;
+
+  return (
+    <div className="flex flex-col gap-1 rounded-lg bg-bg-subtle px-3 py-2 lg:col-span-2">
+      <p className="m-0 text-caption leading-tight font-medium text-text-secondary">
+        {t(locale, "board.quota_account_unavailable")}
+      </p>
+      <p className="m-0 text-caption leading-body text-text-muted">
+        {formatQuotaUnavailableReason(locale, reason)}
+      </p>
+      {lastKnownClock !== null ? (
+        <p className="m-0 text-caption leading-tight text-text-muted tabular-nums">
+          {t(locale, "board.quota_last_known_at", { time: lastKnownClock })}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function QuotaAccountRow(props: QuotaAccountRowProps): ReactElement {
+  const { locale, account, referenceNowMs } = props;
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-border-subtle py-3 first:border-t-0 first:pt-1 last:pb-1">
+      <div className="flex flex-col gap-2 lg:grid lg:grid-cols-3 lg:items-center lg:gap-4">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 lg:flex-col lg:items-start lg:gap-1">
+          <span className="min-w-0 text-agent leading-tight font-semibold wrap-anywhere text-text-primary tabular-nums">
+            {formatQuotaAccountLabel(locale, account)}
+          </span>
+          <AccountBadges locale={locale} account={account} />
+        </div>
+
+        {account.status === "unavailable" ? (
+          <UnavailableAccountBody locale={locale} account={account} />
+        ) : (
+          <div className="grid grid-cols-2 gap-3 lg:col-span-2 lg:gap-4">
+            <QuotaWindowCell
+              locale={locale}
+              label={t(locale, "board.quota_window_five_hour")}
+              window={account.fiveHour}
+              referenceNowMs={referenceNowMs}
+              hideMobileLabel
+            />
+            <QuotaWindowCell
+              locale={locale}
+              label={t(locale, "board.quota_window_seven_day")}
+              window={account.sevenDay}
+              referenceNowMs={referenceNowMs}
+              hideMobileLabel
+            />
+          </div>
+        )}
+      </div>
+
+      {account.extraPools.length > 0 ? (
+        <div className="flex flex-col gap-1">
+          {account.extraPools.map((pool) => (
+            <ExtraPoolRow key={pool.poolKey} locale={locale} pool={pool} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
