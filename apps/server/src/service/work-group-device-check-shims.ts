@@ -124,7 +124,7 @@ async function verifyShimManifest(
   if (read.result.code !== 0) {
     return `shim manifest "${manifestPath}" is missing or unreadable: ${execFailureDetail(read.result)}`;
   }
-  const checked = verifyShimManifestJson(read.result.stdout.toString("utf8"), expectedVersion);
+  const checked = await verifyShimManifestJson(read.result.stdout.toString("utf8"), expectedVersion);
   return checked.ok ? null : `shim manifest "${manifestPath}" ${checked.reason}`;
 }
 

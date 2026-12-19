@@ -269,12 +269,12 @@ export async function executeSetupAdopt(options: AdoptOptions): Promise<SetupCom
     return buildAdoptFailure(installRoot, "adopt_verify", "Adopt verification failed; reverted to previous service and database");
   }
 
-  const existing = readInstallReceipt(installRoot);
+  const existing = await readInstallReceipt(installRoot);
   const receipt: InstallReceipt = {
     ...(existing.ok ? existing.receipt : { installMethod: "adopt" as const, version: health.releaseVersion ?? "adopted", releaseSeq: health.releaseSeq ?? null, buildId: health.buildId ?? "unknown", installedAt: new Date().toISOString() }),
     previousServiceBackup: backupDir, ...(dbBackupPath !== null ? { previousBackupPath: dbBackupPath } : {}),
   };
-  writeInstallReceiptAtomic(installRoot, receipt);
+  await writeInstallReceiptAtomic(installRoot, receipt);
   return {
     ok: true, mode: "adopt", installRoot, receipt,
     checks: [

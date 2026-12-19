@@ -12,11 +12,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { parseJson } from "@orca-board/contract";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
-import { ShimManifestSchema } from "./dependency-checks.ts";
+import { verifyShimManifestJson } from "./dependency-checks.ts";
 
-const REQUIRED_SNAPSHOT_FILES: readonly string[] = [
+const REQUIRED_SHIM_ENTRIES: readonly string[] = [
   "check-git-push.mjs",
   "check-outbound-github.mjs",
   "git-push-hooks/pre-push",
@@ -64,7 +63,7 @@ export async function computeShimSnapshotDigest(snapshotDir: string): Promise<{
   const files: string[] = [];
   await collectFiles(snapshotDir, "", files);
   const fileSet = new Set(files);
-  for (const required of REQUIRED_SNAPSHOT_FILES) {
+  for (const required of REQUIRED_SHIM_ENTRIES) {
     if (!fileSet.has(required)) {
       throw new Error(`Shim snapshot is missing required file: ${required}`);
     }
@@ -77,10 +76,10 @@ export async function computeShimSnapshotDigest(snapshotDir: string): Promise<{
     hash.update(await readFile(join(snapshotDir, rel)));
     hash.update("\0");
   }
-  const manifest = parseJson(
-    await readFile(join(snapshotDir, "manifest.json"), "utf8"),
-    ShimManifestSchema,
-  );
+  const manifest = await verifyShimManifestJson(await readFile(join(snapshotDir, "manifest.json"), "utf8"));
+  if (!manifest.ok) {
+    throw new Error(`Shim snapshot manifest.json invalid: ${manifest.reason}`);
+  }
   return { digest: hash.digest("hex"), files: sorted, version: manifest.version };
 }
 

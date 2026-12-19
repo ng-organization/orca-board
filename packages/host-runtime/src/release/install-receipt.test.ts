@@ -23,7 +23,7 @@ afterEach(() => {
   }
 });
 
-it("writes and reads install-receipt.json atomically", () => {
+it("writes and reads install-receipt.json atomically", async () => {
   const dir = makeTempDir();
   const receipt = {
     installMethod: "official-script" as const,
@@ -32,17 +32,17 @@ it("writes and reads install-receipt.json atomically", () => {
     buildId: "build-9",
     installedAt: "2026-12-01T00:00:00.000Z",
   };
-  const writtenPath = writeInstallReceiptAtomic(dir, receipt);
+  const writtenPath = await writeInstallReceiptAtomic(dir, receipt);
   expect(writtenPath).toBe(resolveInstallReceiptPath(dir));
-  const read = readInstallReceipt(dir);
+  const read = await readInstallReceipt(dir);
   expect(read).toEqual({ ok: true, path: writtenPath, receipt });
 });
 
-it("reports missing and invalid receipt cleanly", () => {
+it("reports missing and invalid receipt cleanly", async () => {
   const dir = makeTempDir();
-  expect(readInstallReceipt(dir)).toMatchObject({ ok: false, kind: "missing" });
+  expect(await readInstallReceipt(dir)).toMatchObject({ ok: false, kind: "missing" });
   writeFileSync(resolveInstallReceiptPath(dir), '{"installMethod":"bogus"}\n', "utf8");
-  expect(readInstallReceipt(dir)).toMatchObject({ ok: false, kind: "invalid" });
+  expect(await readInstallReceipt(dir)).toMatchObject({ ok: false, kind: "invalid" });
 });
 
 it("detects external package managers from receipt and known paths", () => {

@@ -71,13 +71,13 @@ function formatDoctorHelp(contractVersion: string, translator: CliTranslator = d
   );
 }
 
-function checkReceiptAndExternalPm(params: {
+async function checkReceiptAndExternalPm(params: {
   readonly installRoot: string;
   readonly execPath: string;
   readonly stateDir: string;
   readonly translator: CliTranslator;
-}): { readonly receipt: InstallReceipt | null; readonly external: ReturnType<typeof detectExternalPackageManager>; readonly checks: readonly DiagnosticCheckItem[] } {
-  const receiptRes = readInstallReceipt(params.installRoot);
+}): Promise<{ readonly receipt: InstallReceipt | null; readonly external: ReturnType<typeof detectExternalPackageManager>; readonly checks: readonly DiagnosticCheckItem[] }> {
+  const receiptRes = await readInstallReceipt(params.installRoot);
   const receipt = receiptRes.ok ? receiptRes.receipt : null;
   const external = detectExternalPackageManager({ receipt, installRoot: params.installRoot, execPath: params.execPath });
   const checks: DiagnosticCheckItem[] = [
@@ -103,12 +103,12 @@ function checkReceiptAndExternalPm(params: {
   return { receipt, external, checks };
 }
 
-function inspectSingleShim(
+async function inspectSingleShim(
   bin: string,
   binDir: string,
   installRoot: string,
   translator: CliTranslator,
-): { readonly problems: readonly string[]; readonly gitleaksBin: string | null; readonly privateCfg: string | null } {
+): Promise<{ readonly problems: readonly string[]; readonly gitleaksBin: string | null; readonly privateCfg: string | null }> {
   const shimPath = join(binDir, bin);
   if (!existsSync(shimPath)) return { problems: [`${bin} shim missing`], gitleaksBin: null, privateCfg: null };
   const parsed = validateShimLauncherContent({ bin, shimPath, raw: readFileSync(shimPath), installRoot });
@@ -119,7 +119,7 @@ function inspectSingleShim(
   if (!existsSync(manifestPath)) {
     problems.push(`${bin} shim manifest missing`);
   } else {
-    const man = verifyShimManifestJson(readFileSync(manifestPath, "utf8"));
+    const man = await verifyShimManifestJson(readFileSync(manifestPath, "utf8"));
     if (!man.ok) problems.push(`${bin} shim manifest invalid: ${man.reason}`);
   }
   return { problems, gitleaksBin: parsed.info.gitleaksBin, privateCfg: parsed.info.privateConfigPath };
@@ -143,7 +143,7 @@ async function checkShimsAndDeps(params: {
   let gitleaksBin: string | null = null;
   let privateCfg: string | null = null;
   for (const bin of SHIM_BINS) {
-    const item = inspectSingleShim(bin, params.binDir, params.installRoot, params.translator);
+    const item = await inspectSingleShim(bin, params.binDir, params.installRoot, params.translator);
     shimProblems.push(...item.problems);
     gitleaksBin ??= item.gitleaksBin;
     privateCfg ??= item.privateCfg;
@@ -249,7 +249,7 @@ async function executeDoctorCommand(options: ExecuteDoctorCommandOptions): Promi
   const optHome = options.orcaHomeOverride !== undefined ? { orcaHomeOverride: options.orcaHomeOverride } : {};
   const installPaths = resolveInstallPaths({ env: options.env, homeDir: options.homeDir, ...optHome });
   const runtimePaths = resolveRuntimePaths({ env: options.env, homeDir: options.homeDir, ...optHome });
-  const installInfo = checkReceiptAndExternalPm({ installRoot: installPaths.installRoot, execPath: options.adapter.execPath, stateDir: options.config?.paths.stateDir ?? runtimePaths.stateDir, translator: options.translator });
+  const installInfo = await checkReceiptAndExternalPm({ installRoot: installPaths.installRoot, execPath: options.adapter.execPath, stateDir: options.config?.paths.stateDir ?? runtimePaths.stateDir, translator: options.translator });
   const configChecks = await checkConfigAndOrchestration(options);
   const depChecks = await checkShimsAndDeps({ adapter: options.adapter, env: options.env, binDir: installPaths.binDir, installRoot: installPaths.installRoot, translator: options.translator });
   const liveChecks = options.config !== null ? await checkServiceHealthAndTailscale(options, options.config, installInfo.receipt?.buildId ?? null, runtimePaths.dbFile, runtimePaths.backupsDir) : [];

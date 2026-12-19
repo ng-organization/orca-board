@@ -214,7 +214,6 @@ export {
   SHIM_BINS,
   SHIM_DIGEST_PATTERN,
   SUPPORTED_SQLITE_SCHEMA_VERSION,
-  ShimManifestSchema,
   checkGitleaksVersionOutput,
   evaluateHcVersionOutput,
   extractShimExecLine,
