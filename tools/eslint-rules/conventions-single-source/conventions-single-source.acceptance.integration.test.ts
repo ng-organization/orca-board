@@ -3,7 +3,7 @@
 // 照仓库现有 lint 规则测试的做法，用仓库真实的 eslint.config.ts、不带类型信息跑。
 // 用例表和认定办法在 conventions-single-source.acceptance-test-fixture.ts；
 // 第 2 条（全仓扫描）在 conventions-single-source.repo-scan.acceptance.e2e.test.ts。
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as contractExports from "@orca-board/contract";
 import { parseJson } from "@orca-board/contract";
@@ -49,12 +49,15 @@ for (const item of CASES) {
   });
 }
 
-it("第 1 条：检查跑在 pnpm run check 里（check 跑 lint，lint 用仓库 eslint.config.ts 查全仓）", () => {
+it("第 1 条：检查跑在 pnpm run check 里（check 跑分批 lint，lint 仍用仓库 eslint.config.ts 查全仓）", () => {
   const pkg = parseJson(
     readFileSync(join(REPO_ROOT, "package.json"), "utf8"),
     z.object({ scripts: z.record(z.string(), z.string()) }),
   );
   expect(pkg.scripts["check"]?.split("&&").map((s) => s.trim())).toContain("pnpm run lint");
-  expect(pkg.scripts["lint"]).toMatch(/\beslint\b.*\s\.$/u);
+  const lintScript = pkg.scripts["lint"] ?? "";
+  const match = /^node tools\/run-with-ci-env\.ts node (tools\/quality\/lint\/run-lint\.ts)$/u.exec(lintScript);
+  expect(match, `lint 应调用分批脚本 tools/quality/lint/run-lint.ts，实际为：${lintScript}`).not.toBeNull();
+  expect(existsSync(join(REPO_ROOT, match?.[1] ?? ""))).toBe(true);
   expect([...caseOutcomes.checkRuleIds], "仓库 eslint 配置里找不到这条检查").not.toEqual([]);
 });
