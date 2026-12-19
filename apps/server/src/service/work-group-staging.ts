@@ -24,6 +24,7 @@ export interface StageRoleAssetsInput {
   readonly token: string;
   readonly backendUrl: string;
   readonly cwd: string;
+  readonly ticket?: string | number;
   readonly prompt?: string;
 }
 
@@ -149,7 +150,19 @@ async function resolveStagedLaunchCommand(
       content: input.geminiRunner.script,
       modeOctal: "0700",
     });
-    return ["node", runnerPath, "--role-dir", dirPath, "--model", input.role.model];
+    return [
+      "node",
+      runnerPath,
+      "--role-dir",
+      dirPath,
+      "--cwd",
+      input.cwd,
+      "--task-file",
+      posix.join(dirPath, "task-prompt.md"),
+      "--model",
+      input.role.model,
+      ...(input.ticket !== undefined ? ["--ticket", String(input.ticket)] : []),
+    ];
   }
   if (renderedCommand.length === 0) {
     throw new Error(`Role "${input.role.id}" AI program "${input.program.id}" has no CLI command`);

@@ -31,8 +31,6 @@ import {
   type SlotReservationSpec,
 } from "./work-group-spawn-helpers.ts";
 
-export const GEMINI_APP_RUNNER_FILENAME = "orca-gemini-app-runner.mjs";
-
 function invalidRoleOrMachine(field: "role" | "machine", message: string): WorkGroupServiceError {
   return { ok: false, code: "INVALID_INPUT", field, message };
 }
@@ -242,6 +240,15 @@ export async function selectAndValidateGeminiTarget(params: {
     localCoreId: params.localCoreId,
   });
   if (!finalTargetRes.ok) return finalTargetRes;
+  if (
+    finalTargetRes.target.isLocal &&
+    (finalTargetRes.target.hcMachineId === null || finalTargetRes.target.hcMachineId.length === 0)
+  ) {
+    return invalidRoleOrMachine(
+      "machine",
+      'Refusing local gemini_app spawn on "m1" because local herdr-core id (localCore.id) has not been received from snapshot yet.',
+    );
+  }
   return { ok: true, value: { role, program, target: finalTargetRes.target } };
 }
 
@@ -249,64 +256,39 @@ export function buildEffectiveSlotReservations(params: {
   readonly roster: WorkGroupRosterDoc;
   readonly validated: ValidatedRoleAndTarget;
   readonly extraScopes: readonly string[] | undefined;
-}): SlotReservationSpec[] {
+}): { readonly ok: true; readonly specs: SlotReservationSpec[] } | WorkGroupServiceError {
   const specs = buildSlotReservations(
     params.roster,
     params.validated.role,
     params.extraScopes,
   );
   if (params.validated.program.mode !== "gemini_app") {
-    return specs;
+    return { ok: true, specs };
   }
-  const machineCoreId =
-    params.validated.target.hcMachineId ?? params.validated.target.hcMachineName;
+  const machineCoreId = params.validated.target.hcMachineId;
+  if (params.validated.target.isLocal && (machineCoreId === null || machineCoreId.length === 0)) {
+    return invalidRoleOrMachine(
+      "machine",
+      'Refusing local gemini_app spawn on "m1" because local herdr-core id (localCore.id) has not been received from snapshot yet.',
+    );
+  }
+  if (machineCoreId === null || machineCoreId.length === 0) {
+    return invalidRoleOrMachine(
+      "machine",
+      `Refusing gemini_app spawn on "${params.validated.target.hcMachineName}" because herdr-core machineId is unavailable.`,
+    );
+  }
   const resourceScope = SlotScopeSchema.parse(
     geminiAppSlotScope(machineCoreId, params.validated.role.accountAlias),
   );
-  if (!specs.some((spec) => spec.scope === resourceScope)) {
-    specs.push({ scope: resourceScope, limit: 1 });
+  if (specs.some((spec) => spec.scope === resourceScope)) {
+    return {
+      ok: true,
+      specs: specs.map((spec) =>
+        spec.scope === resourceScope ? { scope: resourceScope, limit: 1 } : spec,
+      ),
+    };
   }
-  return specs;
-}
-
-export function buildGeminiAppRunnerScript(): string {
-  return [
-    "#!/usr/bin/env node",
-    'import { spawnSync } from "node:child_process";',
-    'import { existsSync } from "node:fs";',
-    'import { homedir } from "node:os";',
-    'import { join } from "node:path";',
-    "const emitOsc = (state, msg, kind) => {",
-    '  const payload = { state, app: "gemini_app", ...(kind ? { kind } : {}), ...(msg ? { msg } : {}) };',
-    '  process.stdout.write(`\\u001b]7501;${JSON.stringify(payload)}\\u0007`);',
-    "};",
-    "const roleDirIdx = process.argv.indexOf('--role-dir');",
-    "const roleDir = roleDirIdx >= 0 ? (process.argv[roleDirIdx + 1] ?? process.cwd()) : process.cwd();",
-    "const reportStuck = (code, tried, needs) => {",
-    '  emitOsc("blocked", `${code}: ${tried}`, code === "SESSION_LOGGED_OUT" ? "auth" : "permission");',
-    '  spawnSync(process.execPath, [join(roleDir, "orca"), "work-group", "report", "stuck", "--where", `gemini_app (${code})`, "--tried", tried, "--needs", needs], { stdio: "inherit" });',
-    "};",
-    'emitOsc("working", "Running gemini_app role task");',
-    'const lockCheck = spawnSync("ioreg", ["-n", "Root", "-d1", "-a"], { encoding: "utf8" });',
-    'if (/<key>CGSSessionScreenIsLocked<\\/key>\\s*<true\\s*\\/>/iu.test(lockCheck.stdout ?? "")) {',
-    '  reportStuck("SCREEN_LOCKED", "macOS screen locked before task execution (0 retries)", "Unlock the macOS target screen manually and resume.");',
-    "  process.exit(1);",
-    "}",
-    'const loginCheck = spawnSync("pgrep", ["-f", "Gemini.app/Contents/MacOS"], { encoding: "utf8" });',
-    "if (loginCheck.status !== 0) {",
-    '  reportStuck("SESSION_LOGGED_OUT", "Gemini App process not active/signed in (0 retries)", "Open Gemini App on macOS, sign in, and resume.");',
-    "  process.exit(1);",
-    "}",
-    'const ctlScript = join(homedir(), ".agents", "skills", "gemini-task-worker", "scripts", "gemini_ctl.py");',
-    'const promptFile = join(roleDir, "task-prompt.md");',
-    "if (existsSync(ctlScript) && existsSync(promptFile)) {",
-    '  const run = spawnSync("python3", [ctlScript, "run", "--task-file", promptFile], { encoding: "utf8" });',
-    "  if (run.status !== 0) {",
-    '    emitOsc("error", (run.stderr || run.stdout || "gemini_ctl failed").trim());',
-    "    process.exit(run.status ?? 1);",
-    "  }",
-    "}",
-    'emitOsc("done", "gemini_app task completed");',
-    "",
-  ].join("\n");
+  specs.push({ scope: resourceScope, limit: 1 });
+  return { ok: true, specs };
 }

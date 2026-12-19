@@ -22,7 +22,7 @@ import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import type { GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import { acquireSlotInDoc, releaseGroupHoldersInDoc, type SlotDeps } from "./work-group-slots.ts";
-import type { SpawnPreCheckOutcome, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
+import type { SpawnPreCheckOutcome, ResolvedSpawnTargetMachine, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import type { StagedRoleAssets } from "./work-group-staging.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 import { provisionWorkGroupWorktree } from "./work-group-worktree.ts";
@@ -164,4 +164,23 @@ export async function provisionOptionalWorktree(
   return res.ok
     ? { ok: true, created: true }
     : { ok: false, code: "INVALID_INPUT", field: "worktree", message: res.message };
+}
+
+export async function ensureRemoteQuoteSnapshotSynced(params: {
+  readonly quoteSync: WorkGroupQuoteSync | undefined;
+  readonly target: ResolvedSpawnTargetMachine;
+}): Promise<{ readonly ok: true } | WorkGroupServiceError> {
+  if (params.target.isLocal) return { ok: true };
+  if (params.quoteSync === undefined) {
+    return {
+      ok: false, code: "INVALID_INPUT", field: "machine",
+      message: `Refusing remote spawn on "${params.target.hcMachineName}" because quote snapshot sync service is unavailable.`,
+    };
+  }
+  const quoteRes = await params.quoteSync.ensureMachineQuoteSnapshot(params.target.hcMachineName);
+  if (quoteRes.ok) return { ok: true };
+  return {
+    ok: false, code: "INVALID_INPUT", field: "machine",
+    message: `Refusing remote spawn on "${params.target.hcMachineName}" because owner quote snapshot sync failed: ${quoteRes.reason}`,
+  };
 }

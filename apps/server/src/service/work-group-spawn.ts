@@ -8,21 +8,22 @@ import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import { checkSpawnWorkGroupAccess, type WorkGroupResult, type WorkGroupServiceError } from "./work-group-access.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { resolveSpawnWorkflowNode } from "./work-group-node-checks.ts";
+import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
 import { mergeLiveGroupMembers, registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
 import { rebindSlotHolderInDoc, type SlotDeps } from "./work-group-slots.ts";
 import {
   runSpawnPreChecks, validateSpawnRoleAndTarget, type SpawnPreCheckOutcome, type ValidatedRoleAndTarget,
 } from "./work-group-spawn-checks.ts";
 import {
-  buildSpawnTerminalEnv, buildSpawnTerminalLabels, provisionOptionalWorktree,
-  reserveSlotsForPendingSpawn, resolveSpawnDisplayName, type SpawnWorkGroupDeps,
+  buildSpawnTerminalEnv, buildSpawnTerminalLabels, ensureRemoteQuoteSnapshotSynced,
+  provisionOptionalWorktree, reserveSlotsForPendingSpawn, resolveSpawnDisplayName, type SpawnWorkGroupDeps,
 } from "./work-group-spawn-helpers.ts";
 import {
   buildAndValidateSpawnIdentity, emptyRollbackState, resolveSpawnBackendUrl, rollbackFailedSpawn, type SpawnRollbackState,
 } from "./work-group-spawn-rollback.ts";
 import {
-  GEMINI_APP_RUNNER_FILENAME, applyAccountBindingToCommand, buildEffectiveSlotReservations,
-  buildGeminiAppRunnerScript, selectAndValidateGeminiTarget, validateRoleAccountBinding,
+  applyAccountBindingToCommand, buildEffectiveSlotReservations,
+  selectAndValidateGeminiTarget, validateRoleAccountBinding,
 } from "./work-group-spawn-wiring.ts";
 import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
 import { buildMachineLookupFromViews, resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
@@ -161,6 +162,7 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
     token: preparedToken,
     backendUrl: params.backendUrl,
     cwd: params.input.worktree?.worktreePath ?? "/tmp",
+    ticket: params.input.ticket ?? params.roster.issueNumber,
     ...(params.input.prompt !== undefined ? { prompt: params.input.prompt } : {}),
   });
   rollbackState.staged = staged;
@@ -179,11 +181,11 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
 
 async function launchAndCommitRole(params: LaunchParams): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
   const slotDeps: SlotDeps = { herdrClient: params.deps.herdrClient, herdrDispatch: params.deps.herdrDispatch };
-  const slotSpecs = buildEffectiveSlotReservations({
-    roster: params.roster,
-    validated: params.validated,
-    extraScopes: params.input.slotScopes,
+  const slotSpecsRes = buildEffectiveSlotReservations({
+    roster: params.roster, validated: params.validated, extraScopes: params.input.slotScopes,
   });
+  if (!slotSpecsRes.ok) return slotSpecsRes;
+  const slotSpecs = slotSpecsRes.specs;
   const pendingHolder = `${LOCAL_MACHINE_CODE}:t_pending_${randomBytes(6).toString("hex")}`;
   const rollbackState = emptyRollbackState(false);
   const wtOpt = params.input.worktree !== undefined ? { worktree: params.input.worktree } : {};
@@ -234,27 +236,9 @@ async function resolveModeAndAccountTarget(
     });
   }
   const bindingRes = validateRoleAccountBinding({
-    role: initial.role,
-    program: initial.program,
-    target: initial.target,
-    accountBindings: deps.accountBindings,
+    role: initial.role, program: initial.program, target: initial.target, accountBindings: deps.accountBindings,
   });
   return bindingRes.ok ? { ok: true, value: initial } : bindingRes;
-}
-
-async function ensureRemoteQuoteSnapshotSynced(
-  deps: SpawnWorkGroupDeps,
-  target: ValidatedRoleAndTarget["target"],
-): Promise<{ readonly ok: true } | WorkGroupServiceError> {
-  if (target.isLocal || deps.quoteSync === undefined) return { ok: true };
-  const quoteRes = await deps.quoteSync.ensureMachineQuoteSnapshot(target.hcMachineName);
-  if (quoteRes.ok) return { ok: true };
-  return {
-    ok: false,
-    code: "INVALID_INPUT",
-    field: "machine",
-    message: `Refusing remote spawn on "${target.hcMachineName}" because owner quote snapshot sync failed: ${quoteRes.reason}`,
-  };
 }
 
 export async function spawnWorkGroupRole(
@@ -298,7 +282,7 @@ export async function spawnWorkGroupRole(
   const backendUrlRes = resolveSpawnBackendUrl(deps, validated.target.isLocal);
   if (!backendUrlRes.ok) return backendUrlRes;
 
-  const quoteRes = await ensureRemoteQuoteSnapshotSynced(deps, validated.target);
+  const quoteRes = await ensureRemoteQuoteSnapshotSynced({ quoteSync: deps.quoteSync, target: validated.target });
   if (!quoteRes.ok) return quoteRes;
 
   const mergedRoster = mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx);

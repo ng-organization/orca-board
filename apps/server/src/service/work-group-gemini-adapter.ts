@@ -6,10 +6,16 @@ import type {
   GeminiAppPreflightResult,
 } from "./work-group-gemini-preflight.ts";
 
-const OSC_7501_PREFIX = "\u001b]7501;";
-const OSC_BEL = "\u0007";
-const GEMINI_APP_NAME = "gemini_app";
+export const OSC_7501_PREFIX = "\u001b]7501;";
+export const OSC_BEL = "\u0007";
+export const GEMINI_APP_NAME = "gemini_app";
 const DEFAULT_RESOURCE_LIMIT = 1;
+
+export const STUCK_REPORT_LIMITS: { readonly where: number; readonly tried: number; readonly needs: number } = {
+  where: 500,
+  tried: 2000,
+  needs: 1000,
+};
 
 type GeminiAppOscState = "idle" | "working" | "done" | "blocked" | "error";
 
@@ -91,11 +97,11 @@ export type GeminiAppDeviceSelectionResult =
       readonly message: string;
     };
 
-type StuckErrorCode = "SCREEN_LOCKED" | "SESSION_LOGGED_OUT" | "GEMINI_WINDOW_INACCESSIBLE";
+export type StuckErrorCode = "SCREEN_LOCKED" | "SESSION_LOGGED_OUT" | "GEMINI_WINDOW_INACCESSIBLE";
 
 const STUCK_CODE_PATTERN = /^(SCREEN_LOCKED|SESSION_LOGGED_OUT|GEMINI_WINDOW_INACCESSIBLE)\b/u;
 
-const STUCK_REMEDIATION: Readonly<Record<StuckErrorCode, string>> = {
+export const STUCK_REMEDIATION: Readonly<Record<StuckErrorCode, string>> = {
   SCREEN_LOCKED:
     "Unlock the macOS target screen manually, verify `ioreg -n Root -d1 -a` reports unlocked, then resume the task.",
   SESSION_LOGGED_OUT:
@@ -149,9 +155,9 @@ async function emitBlockedAndReportStuck(
   deps.write(formatGeminiAppOsc({ state: "blocked", kind, msg: `${code}: ${message}` }));
   const payload: StuckReportPayload = {
     kind: "stuck",
-    where: clip(`gemini_app (${code})`, 500),
-    tried: clip(`Executed gemini_app task "${task}" once with 0 retries. ${message}`, 2000),
-    needs: clip(STUCK_REMEDIATION[code], 1000),
+    where: clip(`gemini_app (${code})`, STUCK_REPORT_LIMITS.where),
+    tried: clip(`Executed gemini_app task "${task}" once with 0 retries. ${message}`, STUCK_REPORT_LIMITS.tried),
+    needs: clip(STUCK_REMEDIATION[code], STUCK_REPORT_LIMITS.needs),
   };
   await deps.reportStuck(payload);
   return { state: "blocked", code };
