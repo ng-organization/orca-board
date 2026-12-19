@@ -1,5 +1,5 @@
 import { request as httpRequest } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
@@ -68,7 +68,11 @@ function createHarness(initial: FakeMode): Harness {
   const tsBin = join(root, "bin", "tailscale");
   mkdirSync(join(root, "bin"), { recursive: true });
   writeFileSync(tsBin, fakeTailscaleScript(modeFile), { encoding: "utf8", mode: 0o755 });
-  const setMode = (mode: FakeMode): void => { writeFileSync(modeFile, JSON.stringify(mode), "utf8"); };
+  const setMode = (mode: FakeMode): void => {
+    const tmp = `${modeFile}.tmp`;
+    writeFileSync(tmp, JSON.stringify(mode), "utf8");
+    renameSync(tmp, modeFile);
+  };
   setMode(initial);
   return {
     cacheFile: join(orcaHome, "state", CACHE_FILE_NAME),

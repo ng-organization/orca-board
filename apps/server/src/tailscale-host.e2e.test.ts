@@ -1,5 +1,5 @@
 import { request as httpRequest } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
@@ -126,7 +126,11 @@ async function startWithFakeTailscale(initial: FakeMode, options: StartOptions):
   const callsFile = join(root, "fake-tailscale-calls.jsonl");
   const tsBin = join(root, "bin", "tailscale");
   mkdirSync(join(root, "bin"), { recursive: true });
-  const setMode = (mode: FakeMode): void => { writeFileSync(modeFile, JSON.stringify(mode), "utf8"); };
+  const setMode = (mode: FakeMode): void => {
+    const tmp = `${modeFile}.tmp`;
+    writeFileSync(tmp, JSON.stringify(mode), "utf8");
+    renameSync(tmp, modeFile);
+  };
   const installFake = (): void => {
     writeFileSync(tsBin, fakeTailscaleScript(modeFile, callsFile), { encoding: "utf8", mode: 0o755 });
     chmodSync(tsBin, 0o755);
