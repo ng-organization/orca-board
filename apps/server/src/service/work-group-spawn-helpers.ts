@@ -1,6 +1,7 @@
 import {
   LOCAL_MACHINE_CODE,
   SlotScopeSchema,
+  parseModelMetadata,
   type AccountBindingEntry,
   type AgentId,
   type AiProgramEntry,
@@ -106,6 +107,26 @@ export function resolveSpawnDisplayName(
   return input.name ?? `${role.id}-${String(ticket)}`;
 }
 
+export function appendExplicitEffortArg(
+  command: readonly string[],
+  role: Pick<RoleEntry, "effort">,
+  program: Pick<AiProgramEntry, "adapter">,
+): readonly string[] {
+  if (role.effort === undefined) {
+    return command;
+  }
+  if (program.adapter !== "builtin:claude_code" && program.adapter !== "builtin:agy") {
+    return command;
+  }
+  const hasEffortFlag = command.some(
+    (arg) => arg === "--effort" || arg.startsWith("--effort="),
+  );
+  if (hasEffortFlag) {
+    return command;
+  }
+  return [...command, "--effort", role.effort];
+}
+
 export function buildSpawnTerminalLabels(
   input: SpawnWorkGroupInput,
   roster: WorkGroupRosterDoc,
@@ -113,6 +134,7 @@ export function buildSpawnTerminalLabels(
   preChecks: SpawnPreCheckOutcome,
 ): Record<string, string> {
   const { role, program } = validated;
+  const resolvedEffort = role.effort ?? parseModelMetadata(role.model).effort;
   return {
     group: input.groupId,
     "orca.managed": "1",
@@ -121,6 +143,7 @@ export function buildSpawnTerminalLabels(
     "orca.name": resolveSpawnDisplayName(input, roster, role),
     "orca.ticket": String(input.ticket ?? roster.issueNumber),
     "orca.model": role.model,
+    ...(resolvedEffort !== null ? { "orca.effort": resolvedEffort } : {}),
     ...(role.accountAlias !== undefined ? { "orca.account": role.accountAlias } : {}),
     ...(preChecks.degradedToSameVendor ? { "orca.vendor.degraded": "true" } : {}),
   };

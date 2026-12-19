@@ -5,6 +5,7 @@ import {
 } from "../agents/agent-actions.ts";
 import { ConversationBlockSchema, QueuedConversationMessageSchema } from "./conversation-blocks.ts";
 import { ConversationEventSchema, SubscribeConversationInputSchema } from "./conversation-events.ts";
+import { ConversationContextUsageSchema, ConversationTelemetrySchema } from "./conversation-telemetry.ts";
 import {
   ConversationSessionSummarySchema, GetConversationInputSchema, GetConversationOutputInputSchema,
   GetConversationOutputOutputSchema, GetConversationOutputSchema,
@@ -85,7 +86,7 @@ export const subscribeConversationProcedure = defineProcedure({
   path: "/agents/{agentId}/conversation/events",
   summary: "Subscribe to live incremental updates for an open conversation",
   description:
-    "Owner-only SSE stream that tails the agent conversation only while subscribed (minimum 300ms throttle). Emits conversation_blocks_appended, conversation_block_updated, conversation_delivery_updated (queued/delivered/read), conversation_session_switched, and conversation_reset (on file rotation, inode change, out-of-window resync, or fallback_to_terminal).",
+    "Owner-only SSE stream that tails the agent conversation only while subscribed (minimum 300ms throttle). Emits conversation_blocks_appended, conversation_block_updated, conversation_delivery_updated (queued/delivered/read), conversation_queue_updated, conversation_session_switched, conversation_telemetry_updated, and conversation_reset (on file rotation, inode change, out-of-window resync, or fallback_to_terminal).",
   tags: ["conversations"],
   access: OWNER_ONLY_ACCESS,
   cli: { exposeToAiCli: false },
@@ -199,6 +200,8 @@ export const sendTerminalScreenInputProcedure = defineProcedure({
 export const SEGMENT3_COMMON_SCHEMAS = {
   PlainTerminalSummary: { schema: PlainTerminalSummarySchema },
   ConversationBlock: { schema: ConversationBlockSchema },
+  ConversationContextUsage: { schema: ConversationContextUsageSchema },
+  ConversationTelemetry: { schema: ConversationTelemetrySchema },
   QueuedConversationMessage: { schema: QueuedConversationMessageSchema },
   ConversationSessionSummary: { schema: ConversationSessionSummarySchema },
   GetConversationInput: { schema: GetConversationInputSchema },

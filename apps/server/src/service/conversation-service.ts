@@ -18,6 +18,7 @@ import {
   type ConversationErrorResult, type GetConversationResult, type GetOutputResult, type ListSessionsResult, type SubscribeConversationResult,
 } from "./conversation-paging.ts";
 import { logUnrecognizedRecordOnce } from "./conversation-queue-state.ts";
+import { buildConversationTelemetry, createRawConversationTelemetry } from "./conversation-telemetry.ts";
 import { ActiveConversationTail } from "./conversation-tail.ts";
 import { createCursorSigner, type CursorSigner } from "./cursor-signer.ts";
 import { DeliveryMatcher } from "./delivery-matcher.ts";
@@ -186,16 +187,19 @@ class ConversationServiceImpl implements ConversationService {
     if (targetRes.kind === "error") return targetRes.error;
     if (targetRes.kind === "empty" || (targetRes.kind === "session" && !targetRes.session.fileExists && targetRes.isCurrent)) {
       if (input.beforeCursor !== undefined) return { ok: false, code: "INVALID_CURSOR", field: "beforeCursor" };
-      return { ok: true, output: buildEmptyConversationOutput({ agentId: input.agentId, serverTime: nowIso, conversationSeq, hasPreviousSessions }) };
+      const telemetry = buildConversationTelemetry(runtime.terminal, runtime.summary.provider, createRawConversationTelemetry());
+      return { ok: true, output: buildEmptyConversationOutput({ agentId: input.agentId, serverTime: nowIso, conversationSeq, hasPreviousSessions, telemetry }) };
     }
     if (targetRes.kind === "fallback") {
-      return { ok: true, output: buildFallbackConversationOutput({ agentId: input.agentId, terminalId: runtime.summary.terminalId, serverTime: nowIso, conversationSeq, hasPreviousSessions, sessionId: targetRes.sessionId, isCurrentSession: targetRes.isCurrent, fallbackReason: targetRes.reason }) };
+      const telemetry = buildConversationTelemetry(runtime.terminal, runtime.summary.provider, createRawConversationTelemetry());
+      return { ok: true, output: buildFallbackConversationOutput({ agentId: input.agentId, terminalId: runtime.summary.terminalId, serverTime: nowIso, conversationSeq, hasPreviousSessions, sessionId: targetRes.sessionId, isCurrentSession: targetRes.isCurrent, fallbackReason: targetRes.reason, telemetry }) };
     }
     const fileReader = this.getFileReader(runtime);
     const providerReader = this.readers.get(targetRes.session.provider);
     if (fileReader === null) return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: runtime.summary.machineCode };
     if (providerReader === undefined) {
-      return { ok: true, output: buildFallbackConversationOutput({ agentId: input.agentId, terminalId: runtime.summary.terminalId, serverTime: nowIso, conversationSeq, hasPreviousSessions, sessionId: targetRes.session.sessionId, isCurrentSession: targetRes.isCurrent, fallbackReason: "unsupported_provider" }) };
+      const telemetry = buildConversationTelemetry(runtime.terminal, runtime.summary.provider, createRawConversationTelemetry());
+      return { ok: true, output: buildFallbackConversationOutput({ agentId: input.agentId, terminalId: runtime.summary.terminalId, serverTime: nowIso, conversationSeq, hasPreviousSessions, sessionId: targetRes.session.sessionId, isCurrentSession: targetRes.isCurrent, fallbackReason: "unsupported_provider", telemetry }) };
     }
     return loadSessionConversationPage({
       input, runtime, session: targetRes.session, isCurrent: targetRes.isCurrent, fileReader, providerReader,

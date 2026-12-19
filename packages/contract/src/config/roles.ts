@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ReasoningEffortSchema } from "../conversation/conversation-telemetry.ts";
 import { LOCAL_MACHINE_CODE } from "../shared/identifiers.ts";
 import { LIAISON_ROLE_ID, RoleIdSchema } from "../shared/vocabulary.ts";
 import {
@@ -127,6 +128,7 @@ export const RoleEntrySchema = z
     invocation: AiProgramModeSchema,
     aiProgram: AiProgramIdSchema,
     model: FixedModelIdSchema,
+    effort: ReasoningEffortSchema.optional(),
     accountAlias: AccountAliasSchema.optional(),
     machine: TargetMachineSchema.optional(),
     canSpawnChildren: z.boolean().default(false),

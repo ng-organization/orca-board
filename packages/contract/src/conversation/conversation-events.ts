@@ -6,6 +6,7 @@ import {
   QueuedConversationMessageSchema,
   validateQueuedMessagesUnique,
 } from "./conversation-blocks.ts";
+import { ConversationTelemetrySchema } from "./conversation-telemetry.ts";
 import {
   AgentIdSchema,
   EventSeqSchema,
@@ -36,6 +37,7 @@ export const CONVERSATION_EVENT_KINDS = [
   "conversation_delivery_updated",
   "conversation_queue_updated",
   "conversation_session_switched",
+  "conversation_telemetry_updated",
   "conversation_reset",
 ] as const;
 export const ConversationEventKindSchema = z.enum(CONVERSATION_EVENT_KINDS);
@@ -172,6 +174,18 @@ export type ConversationQueueUpdatedEvent = z.infer<
   typeof ConversationQueueUpdatedEventSchema
 >;
 
+export const ConversationTelemetryUpdatedEventSchema = z.strictObject({
+  kind: z.literal("conversation_telemetry_updated"),
+  seq: PositiveEventSeqSchema,
+  serverTime: IsoTimestampSchema,
+  agentId: AgentIdSchema,
+  sessionId: ConversationSessionIdSchema.nullable(),
+  telemetry: ConversationTelemetrySchema,
+});
+export type ConversationTelemetryUpdatedEvent = z.infer<
+  typeof ConversationTelemetryUpdatedEventSchema
+>;
+
 export const ConversationResetEventSchema = z.strictObject({
   kind: z.literal("conversation_reset"),
   seq: EventSeqSchema,
@@ -190,6 +204,7 @@ export const ConversationEventSchema = z.discriminatedUnion("kind", [
   ConversationDeliveryUpdatedEventSchema,
   ConversationQueueUpdatedEventSchema,
   ConversationSessionSwitchedEventSchema,
+  ConversationTelemetryUpdatedEventSchema,
   ConversationResetEventSchema,
 ]);
 export type ConversationEvent = z.infer<typeof ConversationEventSchema>;

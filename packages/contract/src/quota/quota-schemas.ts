@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { IsoTimestampSchema } from "../shared/identifiers.ts";
+import { AgentIdSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
+import { AgentProviderSchema } from "../shared/vocabulary.ts";
 import { containsEmailLikeText } from "./quota-email-scrub.ts";
 
 export const QUOTA_PROVIDERS = ["claude_code", "agy", "codex"] as const;
@@ -166,3 +167,36 @@ export const ListQuotaOutputSchema = z.strictObject({
   nextManualRefreshAt: IsoTimestampSchema.nullable(),
 });
 export type ListQuotaOutput = z.infer<typeof ListQuotaOutputSchema>;
+
+export const AGENT_QUOTA_STATUSES = [
+  "matched",
+  "unidentified",
+  "unavailable",
+] as const;
+export const AgentQuotaStatusSchema = z.enum(AGENT_QUOTA_STATUSES);
+export type AgentQuotaStatus = z.infer<typeof AgentQuotaStatusSchema>;
+
+export const GetAgentQuotaInputSchema = z.strictObject({
+  agentId: AgentIdSchema,
+  modelId: z.string().min(1).max(160).optional(),
+  refresh: z.boolean().optional(),
+});
+export type GetAgentQuotaInput = z.infer<typeof GetAgentQuotaInputSchema>;
+
+export const GetAgentQuotaOutputSchema = z.strictObject({
+  agentId: AgentIdSchema,
+  provider: AgentProviderSchema,
+  status: AgentQuotaStatusSchema,
+  unavailableReason: QuotaUnavailableReasonSchema.nullable(),
+  accountId: QuotaAccountIdSchema.nullable(),
+  slotNumber: z.number().int().positive().nullable(),
+  shortName: NonEmailShortTextSchema.nullable(),
+  poolKey: NonEmailShortTextSchema.nullable(),
+  fiveHour: QuotaWindowSchema.nullable(),
+  sevenDay: QuotaWindowSchema.nullable(),
+  hasHighUsage: z.boolean(),
+  dataUpdatedAt: IsoTimestampSchema.nullable(),
+  stale: z.boolean(),
+  fetchedAt: IsoTimestampSchema,
+});
+export type GetAgentQuotaOutput = z.infer<typeof GetAgentQuotaOutputSchema>;

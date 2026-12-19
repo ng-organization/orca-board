@@ -242,6 +242,8 @@ class ConversationStoreImpl
           liveAppendVersion: this.snapshot.liveAppendVersion + 1,
           liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
         };
+      case "conversation_telemetry_updated":
+        return { ...this.snapshot, conversationSeq: nextSeq };
     }
   }
 
