@@ -2,7 +2,6 @@ import type {
   InferContractRouterInputs,
   InferContractRouterOutputs,
 } from "@orpc/contract";
-import { RATE_LIMITED_ERROR } from "../api-definition/errors.ts";
 import { defineProcedure } from "../api-definition/procedure.ts";
 import { computeContractVersion } from "../api-definition/version.ts";
 import {
@@ -23,9 +22,6 @@ export const listQuotaProcedure = defineProcedure({
   },
   cli: { exposeToAiCli: false },
 })
-  .errors({
-    ...RATE_LIMITED_ERROR,
-  })
   .input(ListQuotaInputSchema)
   .output(ListQuotaOutputSchema);
 

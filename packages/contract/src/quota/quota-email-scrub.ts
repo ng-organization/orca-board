@@ -1,8 +1,3 @@
-const EMAIL_LIKE_PATTERN =
-  /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/u;
-const EMAIL_LIKE_GLOBAL_PATTERN =
-  /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/gu;
-
 export interface EmailScrubTracker {
   hitCount: number;
   readonly scrubbedPaths: string[];
@@ -23,18 +18,135 @@ export function recordEmailScrubHit(
   tracker.scrubbedPaths.push(fieldPath);
 }
 
+function isAsciiAlphanumeric(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122)
+  );
+}
+
+function isEmailLocalChar(code: number): boolean {
+  return (
+    isAsciiAlphanumeric(code) ||
+    code === 46 ||
+    code === 95 ||
+    code === 37 ||
+    code === 43 ||
+    code === 45
+  );
+}
+
+function isEmailDomainLabelChar(code: number): boolean {
+  return isAsciiAlphanumeric(code) || code === 45;
+}
+
+function findEmailDomainEnd(value: string, atIndex: number): number {
+  const len = value.length;
+  let pos = atIndex + 1;
+  while (pos < len && isEmailDomainLabelChar(value.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos === atIndex + 1) {
+    return -1;
+  }
+  let validEnd = -1;
+  while (
+    pos + 1 < len &&
+    value.charCodeAt(pos) === 46 &&
+    isEmailDomainLabelChar(value.charCodeAt(pos + 1))
+  ) {
+    pos += 2;
+    while (pos < len && isEmailDomainLabelChar(value.charCodeAt(pos))) {
+      pos += 1;
+    }
+    validEnd = pos;
+  }
+  return validEnd;
+}
+
+function findEmailSpanAt(
+  value: string,
+  atIndex: number,
+  minStart: number,
+): readonly [number, number] | null {
+  if (
+    atIndex <= minStart ||
+    !isEmailLocalChar(value.charCodeAt(atIndex - 1))
+  ) {
+    return null;
+  }
+  const domainEnd = findEmailDomainEnd(value, atIndex);
+  if (domainEnd === -1) {
+    return null;
+  }
+  let localStart = atIndex - 1;
+  while (
+    localStart > minStart &&
+    isEmailLocalChar(value.charCodeAt(localStart - 1))
+  ) {
+    localStart -= 1;
+  }
+  return [localStart, domainEnd];
+}
+
 /**
- * Detects whether a string contains any substring shaped like an email address.
+ * Detects whether a string contains any substring shaped like an email address
+ * in guaranteed linear O(n) time without regex backtracking.
  */
 export function containsEmailLikeText(value: string): boolean {
-  if (typeof value !== "string" || !value.includes("@")) {
+  if (typeof value !== "string") {
     return false;
   }
-  return EMAIL_LIKE_PATTERN.test(value);
+  let searchFrom = 0;
+  while (searchFrom < value.length) {
+    const atIndex = value.indexOf("@", searchFrom);
+    if (atIndex === -1) {
+      return false;
+    }
+    if (
+      atIndex > 0 &&
+      isEmailLocalChar(value.charCodeAt(atIndex - 1)) &&
+      findEmailDomainEnd(value, atIndex) !== -1
+    ) {
+      return true;
+    }
+    searchFrom = atIndex + 1;
+  }
+  return false;
+}
+
+/**
+ * Replaces every email-like substring in `value` with `replacement` in linear time.
+ */
+export function replaceEmailLikeSubstrings(
+  value: string,
+  replacement: string,
+): string {
+  let cursor = 0;
+  let searchFrom = 0;
+  let out = "";
+  while (searchFrom < value.length) {
+    const atIndex = value.indexOf("@", searchFrom);
+    if (atIndex === -1) {
+      break;
+    }
+    const span = findEmailSpanAt(value, atIndex, cursor);
+    if (span !== null) {
+      out += value.slice(cursor, span[0]) + replacement;
+      cursor = span[1];
+      searchFrom = span[1];
+    } else {
+      searchFrom = atIndex + 1;
+    }
+  }
+  return cursor === 0 ? value : out + value.slice(cursor);
 }
 
 function stripEmailSubstrings(value: string): string {
-  return value.replace(EMAIL_LIKE_GLOBAL_PATTERN, "").replace(/\s{2,}/gu, " ").trim();
+  return replaceEmailLikeSubstrings(value, "")
+    .replace(/\s{2,}/gu, " ")
+    .trim();
 }
 
 export function scrubNullableStringField(

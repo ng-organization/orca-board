@@ -239,17 +239,33 @@ export {
   type ContractMetadataViolation,
 } from "./api-definition/procedure-validate.ts";
 export {
-  ORIGIN_REMOTE_NAME, deriveLocalProjectId, deriveRemoteProjectId, normalizeGitRemoteUrl,
+  ORIGIN_REMOTE_NAME,
+  deriveLocalProjectId,
+  deriveRemoteProjectId,
+  normalizeGitRemoteUrl,
 } from "./agents/remote-url.ts";
 export {
-  AgentSummarySchema, ListAgentsOutputSchema, MarkAgentReadInputSchema, MarkAgentReadOutputSchema,
-  OTHER_PROJECT_SUMMARY, ProjectGroupSchema, ProjectSummarySchema, isAgentMachineReachable,
-  type AgentSummary, type ListAgentsOutput, type MarkAgentReadInput, type MarkAgentReadOutput,
-  type ProjectGroup, type ProjectSummary,
+  AgentSummarySchema,
+  ListAgentsOutputSchema,
+  MarkAgentReadInputSchema,
+  MarkAgentReadOutputSchema,
+  OTHER_PROJECT_SUMMARY,
+  ProjectGroupSchema,
+  ProjectSummarySchema,
+  isAgentMachineReachable,
+  type AgentSummary,
+  type ListAgentsOutput,
+  type MarkAgentReadInput,
+  type MarkAgentReadOutput,
+  type ProjectGroup,
+  type ProjectSummary,
 } from "./agents/schemas.ts";
 export {
-  RenameAgentInputSchema, RenameAgentOutputSchema, renameAgentProcedure,
-  type RenameAgentInput, type RenameAgentOutput,
+  RenameAgentInputSchema,
+  RenameAgentOutputSchema,
+  renameAgentProcedure,
+  type RenameAgentInput,
+  type RenameAgentOutput,
 } from "./agents/rename.ts";
 export { sha256Hex } from "./shared/sha256.ts";
 export { computeContractVersion } from "./api-definition/version.ts";
@@ -279,7 +295,6 @@ export * from "./gh/ci.ts";
 export * from "./gh/issues.ts";
 export * from "./pairing/tailscale-status.ts";
 export * from "./pairing/tailscale-serve.ts";
-export { containsEmailLikeText } from "./quota/quota-email-scrub.ts";
 export * from "./quota/quota-schemas.ts";
 export * from "./quota/quota-contract.ts";
 export * from "./quota/quota-functions.ts";

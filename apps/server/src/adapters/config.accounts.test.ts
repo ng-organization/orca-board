@@ -13,6 +13,18 @@ function loadWithToml(toml: string) {
   });
 }
 
+function captureValidationError(toml: string): ConfigValidationError | null {
+  try {
+    loadWithToml(toml);
+  } catch (err: unknown) {
+    if (err instanceof ConfigValidationError) {
+      return err;
+    }
+    throw err;
+  }
+  return null;
+}
+
 it("supports forward and reverse account short-name lookups across ServerConfig and raw accounts map", () => {
   const cfg = loadWithToml(
     [
@@ -29,6 +41,22 @@ it("supports forward and reverse account short-name lookups across ServerConfig 
   expect(resolveAccountShortNameByNumber(cfg, "m1", "claude_code", "2")).toBe("claude-backup");
   expect(resolveAccountShortNameByNumber(cfg.accounts, "m2", "agy", "1")).toBe("agy-remote");
   expect(resolveAccountShortNameByNumber(cfg, "m1", "codex", "1")).toBeNull();
+});
+
+it("returns null for prototype-chain keys in resolveAccountNumberByShortName and resolveAccountShortNameByNumber", () => {
+  const cfg = loadWithToml(
+    [
+      "[accounts.m1.claude_code]",
+      'claude-main = "1"',
+    ].join("\n"),
+  );
+  const protoKeys = ["constructor", "toString", "hasOwnProperty", "__proto__", "valueOf"] as const;
+  for (const key of protoKeys) {
+    expect(resolveAccountNumberByShortName(cfg, "m1", "claude_code", key), key).toBeNull();
+    expect(resolveAccountNumberByShortName(cfg.accounts, "m1", "claude_code", key), key).toBeNull();
+    expect(resolveAccountNumberByShortName(cfg, key, "claude_code", "claude-main"), key).toBeNull();
+    expect(resolveAccountShortNameByNumber(cfg, key, "claude_code", "1"), key).toBeNull();
+  }
 });
 
 it.each([
@@ -54,4 +82,32 @@ it.each([
   },
 ])("rejects invalid [accounts.*] configuration ($label)", ({ toml }) => {
   expect(() => loadWithToml(toml)).toThrow(ConfigValidationError);
+});
+
+it.each([
+  {
+    label: "email used as account short name",
+    toml: ["[accounts.m1.claude_code]", '"sample@example.test" = "1"'].join("\n"),
+    expectedPath: "accounts.m1.claude_code.<redacted-key>",
+  },
+  {
+    label: "email used as machine identifier",
+    toml: ['[accounts."sample@example.test".claude_code]', 'claude-main = "1"'].join("\n"),
+    expectedPath: "accounts.<redacted-key>",
+  },
+  {
+    label: "email used as unrecognized provider key",
+    toml: ["[accounts.m1]", '[accounts.m1."sample@example.test"]', 'foo = "1"'].join("\n"),
+    expectedPath: "accounts.m1",
+  },
+])("redacts email-like keys from ConfigValidationError paths and messages ($label)", ({
+  toml,
+  expectedPath,
+}) => {
+  const err = captureValidationError(toml);
+  expect(err).toBeInstanceOf(ConfigValidationError);
+  expect(err?.issues.some((issue) => issue.path === expectedPath)).toBe(true);
+  expect(err?.message).not.toContain("sample@example.test");
+  expect(JSON.stringify(err?.issues)).not.toContain("sample@example.test");
+  expect(`${err?.message ?? ""} ${JSON.stringify(err?.issues ?? [])}`).toContain("<redacted-key>");
 });

@@ -58,6 +58,7 @@ export const QuotaStatusSchema = z.enum(QUOTA_STATUSES);
 export type QuotaStatus = z.infer<typeof QuotaStatusSchema>;
 
 const POSITIVE_ACCOUNT_NUMBER_PATTERN = /^[1-9]\d*$/u;
+const MAX_NON_EMAIL_SHORT_TEXT_LENGTH = 80;
 
 export const QuotaAccountIdSchema = z.union([
   z.literal("default"),
@@ -75,9 +76,11 @@ export type QuotaAccountId = z.infer<typeof QuotaAccountIdSchema>;
 const NonEmailShortTextSchema = z
   .string()
   .min(1)
-  .max(80)
+  .max(MAX_NON_EMAIL_SHORT_TEXT_LENGTH)
   .refine(
-    (text) => !containsEmailLikeText(text),
+    (text) =>
+      text.length > MAX_NON_EMAIL_SHORT_TEXT_LENGTH ||
+      !containsEmailLikeText(text),
     "Quota display fields must not contain email-like text",
   );
 
@@ -142,6 +145,8 @@ export const QuotaProviderGroupSchema = z.strictObject({
   provider: QuotaProviderSchema,
   status: QuotaStatusSchema,
   unavailableReason: QuotaUnavailableReasonSchema.nullable(),
+  stale: z.boolean().optional(),
+  refreshErrorReason: QuotaUnavailableReasonSchema.nullable().optional(),
   dataUpdatedAt: IsoTimestampSchema.nullable(),
   lastKnownAt: IsoTimestampSchema.nullable().optional(),
   retryAt: IsoTimestampSchema.nullable().optional(),
