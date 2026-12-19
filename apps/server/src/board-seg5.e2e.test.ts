@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { build as viteBuild } from "vite";
-import { afterEach, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
@@ -21,6 +21,8 @@ import { startServer, type RunningServer } from "./index.ts";
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
 const tempDirs: string[] = [];
+let sharedDistDir = "";
+let sharedBrowser: Browser | null = null;
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -258,6 +260,20 @@ async function seedInitialQuestions(server: RunningServer, hookToken: string) {
   return { approvalId, withdrawnId, askId };
 }
 
+beforeAll(async () => {
+  sharedDistDir = mkdtempSync(join(tmpdir(), "orca-board-seg5-dist-"));
+  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: sharedDistDir, emptyOutDir: true } });
+  const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
+  sharedBrowser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
+});
+
+afterAll(async () => {
+  const [browser, distDir] = [sharedBrowser, sharedDistDir];
+  [sharedBrowser, sharedDistDir] = [null, ""];
+  try { if (browser !== null) await browser.close(); }
+  finally { if (distDir !== "") rmSync(distDir, { recursive: true, force: true }); }
+});
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
@@ -266,17 +282,12 @@ afterEach(() => {
 });
 
 it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guard, withdrawn 409, reconnect sync, and memory-only privacy", async () => {
+  if (sharedBrowser === null) throw new Error("shared browser not initialized");
   const rootDir = makeTempDir("orca-board-seg5-e2e-");
-  const distDir = join(rootDir, "board-dist");
   const fixture = createSeg5BrowserFixture(rootDir);
-  await viteBuild({
-    root: BOARD_DIR,
-    logLevel: "silent",
-    build: { outDir: distDir, emptyOutDir: true },
-  });
 
   const server = await bootWithBoardClock((now) => startServer({
-    boardDistDir: distDir, now,
+    boardDistDir: sharedDistDir, now,
     configOptions: {
       env: {
         ORCA_HOME: fixture.orcaHome,
@@ -290,15 +301,12 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
   }));
 
   const proxy = await startSseDropProxy(server.baseUrl);
-  let browser: Browser | null = null;
+  const context = await sharedBrowser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
   try {
     const hookToken = issueSeg5HookToken(server);
     const { approvalId, withdrawnId, askId } = await seedInitialQuestions(server, hookToken);
 
     const code = await mintBoardPairingCode(server);
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
     const page = await context.newPage();
 
     await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(code)}`);
@@ -314,7 +322,7 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
     await verifyMobileAskUserAndReadOnlyInConversations(page, server, hookToken, askId);
     await verifyReconnectSyncAndPrivacy(page, proxy, server, hookToken);
   } finally {
-    if (browser !== null) await browser.close();
+    await context.close();
     await proxy.close();
     await server.stop();
   }
