@@ -23,6 +23,10 @@ const DISPATCH_RPC_METHODS = new Set<string>([
   "terminal.send",
   "terminal.run",
   "terminal.keys",
+  "terminal.kill",
+  "terminal.rm",
+  "doc.set",
+  "file.write",
 ]);
 
 export class HerdrDispatchDeniedError extends Error {

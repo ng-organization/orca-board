@@ -39,7 +39,7 @@ export function resolveParentTerminalId(params: {
   const raw = params.rawParent;
   if (raw === null || raw.length === 0) return null;
   const slashIdx = raw.indexOf("/");
-  let targetMachine = params.ownerMachineCode;
+  let targetMachine: MachineCode = LOCAL_MACHINE_CODE;
   let rawLocalId = raw;
   if (slashIdx >= 0) {
     if (slashIdx === 0 || slashIdx === raw.length - 1) return null;

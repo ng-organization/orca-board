@@ -307,3 +307,22 @@ it("refuses to spawn a framed client in attachTerminalObserve after close()", as
   await client.close();
   await expect(client.attachTerminalObserve?.({ terminal: "t1" })).rejects.toThrow(/stopped/u);
 });
+
+it("omits docs from events.subscribe by default and forwards docs only when configured", async () => {
+  const seenParams: Record<string, unknown>[] = [];
+  const cases: readonly (readonly string[] | undefined)[] = [undefined, [], ["orca-wg-*"]];
+  for (const docs of cases) {
+    const client = createHerdrClient({
+      bin: "fake-hc", reconnectInitialMs: 50, reconnectMaxMs: 200, heartbeatTimeoutMs: 10_000, logger: createNoopLogger(),
+      ...(docs !== undefined ? { docs } : {}),
+      openConnection: (opts) => createFakeConnection(opts, (method, params) => {
+        if (method === "events.subscribe") { seenParams.push(params); return { seq: 1, terminals: [] }; }
+        if (method === "terminal.list") return EMPTY_LIST_RESULT;
+        throw new Error(`Unexpected method: ${method}`);
+      }).connection,
+    });
+    await client.start({ onSnapshot: () => undefined, onEvent: () => undefined });
+    await client.close();
+  }
+  expect(seenParams).toEqual([{}, {}, { docs: ["orca-wg-*"] }]);
+});

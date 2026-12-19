@@ -2,6 +2,13 @@ import {
   callInterruptTerminal, callPutTerminalFile, callReadTerminalScreen, callSetTerminalLabels,
 } from "./herdr-actions.ts";
 import {
+  callGetDoc, callReadFile, callWaitTerminal,
+} from "./herdr-cross-machine-actions.ts";
+import type {
+  HerdrDocGetParams, HerdrDocGetResult, HerdrFileReadParams, HerdrFileReadResult,
+  HerdrWaitParams, HerdrWaitResult,
+} from "./herdr-cross-machine-types.ts";
+import {
   HerdrRpcError, assertHerdrRpcMethodAllowed, type HerdrConnection, type HerdrConnectionOptions,
 } from "./herdr-connection.ts";
 import { createHerdrProcessScope, type HerdrProcessScope } from "./herdr-process-scope.ts";
@@ -29,6 +36,8 @@ export interface HerdrClientOptions {
   readonly logger: ServerLogger;
   readonly openConnection?: (opts: HerdrConnectionOptions) => HerdrConnection;
   readonly processScope?: HerdrProcessScope;
+  /** Optional doc name patterns for `events.subscribe`; omit for terminal stream (herdr-core 0.1.23 narrows the stream when `docs` is passed). */
+  readonly docs?: readonly string[];
 }
 
 const RPC_CALL_TIMEOUT_MS = 10000;
@@ -151,7 +160,11 @@ class HerdrClientImpl implements HerdrClientPort {
     });
     this.eventsConn = created;
 
-    const subResult = await created.call("events.subscribe", {}, HerdrSubscribeResultSchema, RPC_CALL_TIMEOUT_MS);
+    const subscribeParams =
+      this.options.docs !== undefined && this.options.docs.length > 0
+        ? { docs: [...this.options.docs] }
+        : {};
+    const subResult = await created.call("events.subscribe", subscribeParams, HerdrSubscribeResultSchema, RPC_CALL_TIMEOUT_MS);
     if (this.isStale(gen)) return;
     this.armHeartbeat(gen);
 
@@ -261,6 +274,21 @@ class HerdrClientImpl implements HerdrClientPort {
   setTerminalLabels(params: HerdrSetTerminalLabelsParams): Promise<HerdrTerminal> {
     if (this.scope.isClosed()) return Promise.reject(new Error("herdr client is stopped"));
     return callSetTerminalLabels(this.ensureRpcConnection(), params);
+  }
+
+  getDoc(params: HerdrDocGetParams): Promise<HerdrDocGetResult> {
+    if (this.scope.isClosed()) return Promise.reject(new Error("herdr client is stopped"));
+    return callGetDoc(this.ensureRpcConnection(), params);
+  }
+
+  readFile(params: HerdrFileReadParams): Promise<HerdrFileReadResult> {
+    if (this.scope.isClosed()) return Promise.reject(new Error("herdr client is stopped"));
+    return callReadFile(this.ensureRpcConnection(), params);
+  }
+
+  waitTerminal(params: HerdrWaitParams): Promise<HerdrWaitResult> {
+    if (this.scope.isClosed()) return Promise.reject(new Error("herdr client is stopped"));
+    return callWaitTerminal((l) => this.openLabeledConnection(l, {}), params);
   }
 
   isConnected(): boolean {
