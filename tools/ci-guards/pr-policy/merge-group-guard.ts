@@ -6,8 +6,8 @@ import {
   type GitHubApiClientOptions,
 } from "../github/github-api.ts";
 import {
-  fetchCommitPullRequestNumbers,
-  fetchCompareCommitShas,
+  fetchBranchRules,
+  type BranchRule,
 } from "../github/github-merge-group-api.ts";
 import {
   evaluatePrPolicy,
@@ -15,7 +15,9 @@ import {
   type PrPolicyEvaluation,
 } from "./policy.ts";
 
-const HEAD_REF_PR_RE = /(?:^|\/)pr-([1-9]\d*)-/gu;
+const REFS_HEADS_PREFIX = "refs/heads/";
+const QUEUE_HEAD_REF_RE = /^(?:refs\/heads\/)?gh-readonly-queue\/(.+)\/pr-([1-9]\d*)-([0-9a-f]+)$/u;
+const ANY_PR_TOKEN_RE = /\bpr-\d+\b/giu;
 
 export interface ApiPullRequestEvaluationResult {
   readonly prNumber: number;
@@ -25,63 +27,91 @@ export interface ApiPullRequestEvaluationResult {
 
 export interface MergeGroupEvaluationResult {
   readonly ok: boolean;
+  readonly branch: string;
   readonly prNumbers: readonly number[];
   readonly results: readonly ApiPullRequestEvaluationResult[];
 }
 
-export interface ResolveMergeGroupPrNumbersInput {
+export interface ParsedQueueHeadRef {
+  readonly branch: string;
+  readonly prNumber: number;
+}
+
+export interface EvaluateMergeGroupInput {
   readonly client: GitHubApiClientOptions;
   readonly headRef: string;
-  readonly baseSha: string;
-  readonly headSha: string;
+  readonly baseRef?: string;
+}
+
+function stripRefsHeadsPrefix(ref: string): string {
+  const trimmed = ref.trim();
+  return trimmed.startsWith(REFS_HEADS_PREFIX)
+    ? trimmed.slice(REFS_HEADS_PREFIX.length)
+    : trimmed;
 }
 
 /**
- * 从合并队列 head_ref（如 refs/heads/gh-readonly-queue/main/pr-42-<sha>）提取 PR 编号。
+ * 严格解析 GitHub Merge Queue 临时分支 head_ref（如 refs/heads/gh-readonly-queue/main/pr-751-<hex>）。
+ * 必须锚定该格式、恰好包含 1 个正整数 pr-<num>；若传入 baseRef，则目标分支必须完全一致。
+ * 任一校验不通过均按 fail-closed 抛错。
  */
-export function extractPrNumbersFromHeadRef(headRef: string): readonly number[] {
-  const parsed = [...headRef.matchAll(HEAD_REF_PR_RE)]
-    .map((match) => Number(match[1]))
-    .filter((num) => Number.isSafeInteger(num) && num > 0);
-  return [...new Set(parsed)].sort((a, b) => a - b);
-}
-
-/**
- * 收集合并组涉及的全部 PR 编号（去重排序）：
- * 结合 head_ref 解析与 base_sha...head_sha 各提交关联 PR，任一步异常或空集均 fail-closed 抛错。
- */
-export async function resolveMergeGroupPrNumbers(
-  input: ResolveMergeGroupPrNumbersInput,
-): Promise<readonly number[]> {
-  const headRef = input.headRef.trim();
-  const baseSha = input.baseSha.trim();
-  const headSha = input.headSha.trim();
-  const hasBase = baseSha.length > 0;
-  const hasHead = headSha.length > 0;
-  if (hasBase !== hasHead) {
+export function parseQueueHeadRef(
+  headRef: string,
+  baseRef?: string,
+): ParsedQueueHeadRef {
+  const trimmed = headRef.trim();
+  const prTokens = trimmed.match(ANY_PR_TOKEN_RE) ?? [];
+  if (prTokens.length > 1) {
     throw new Error(
-      `合并组提交范围参数不完整：base_sha="${baseSha}"，head_sha="${headSha}"；请同时提供或同时省略。`,
+      `合并队列 head_ref 包含多个 pr-<num> 片段（${prTokens.join("、")}）："${trimmed}"；已按 fail-closed 拒绝放行。`,
+    );
+  }
+  const match = QUEUE_HEAD_REF_RE.exec(trimmed);
+  if (match === null) {
+    throw new Error(
+      `无法严格解析合并队列 head_ref："${trimmed}"（须匹配 [refs/heads/]gh-readonly-queue/<branch>/pr-<正整数>-<hex>）；已按 fail-closed 拒绝放行。`,
+    );
+  }
+  const branch = match[1] ?? "";
+  const prNumberText = match[2] ?? "";
+  const prNumber = Number(prNumberText);
+  if (branch.length === 0 || !Number.isSafeInteger(prNumber) || prNumber <= 0) {
+    throw new Error(
+      `合并队列 head_ref 解析结果无效："${trimmed}"；已按 fail-closed 拒绝放行。`,
     );
   }
 
-  const prNumbers = new Set<number>(extractPrNumbersFromHeadRef(headRef));
-  if (hasBase && hasHead) {
-    const commitShas = await fetchCompareCommitShas(input.client, baseSha, headSha);
-    for (const commitSha of commitShas) {
-      const associated = await fetchCommitPullRequestNumbers(input.client, commitSha);
-      for (const num of associated) {
-        prNumbers.add(num);
-      }
+  const normalizedBase = baseRef === undefined ? "" : stripRefsHeadsPrefix(baseRef);
+  if (normalizedBase.length > 0 && branch !== normalizedBase) {
+    throw new Error(
+      `合并队列 head_ref 目标分支（"${branch}"）与 merge_group.base_ref（"${normalizedBase}"）不一致；已按 fail-closed 拒绝放行。`,
+    );
+  }
+  return { branch, prNumber };
+}
+
+/**
+ * 核实目标分支生效的规则集中必须存在 merge_queue 规则，且每条 merge_queue 的 grouping_strategy 均为 ALLGREEN。
+ * 否则按 fail-closed 抛错，杜绝 HEADGREEN 把前排违规 PR 带进主干。
+ */
+export function assertMergeQueueAllGreen(
+  rules: readonly BranchRule[],
+  branch: string,
+): void {
+  const mergeQueueRules = rules.filter((rule) => rule.type === "merge_queue");
+  if (mergeQueueRules.length === 0) {
+    throw new Error(
+      `分支 ${branch} 未启用 merge_queue 规则；合并队列守卫要求必须启用 merge_queue 且 grouping_strategy 为 ALLGREEN，已按 fail-closed 拒绝放行。`,
+    );
+  }
+  for (const rule of mergeQueueRules) {
+    const strategy = rule.parameters?.["grouping_strategy"];
+    if (strategy !== "ALLGREEN") {
+      throw new Error(
+        `分支 ${branch} 的 merge_queue 规则 grouping_strategy 为 ${JSON.stringify(strategy)}；为防止 HEADGREEN 将前排违规 PR 带进主干，必须启用 ALLGREEN，已按 fail-closed 拒绝放行。`,
+      );
     }
   }
-
-  const sorted = [...prNumbers].sort((a, b) => a - b);
-  if (sorted.length === 0) {
-    throw new Error(
-      `无法从合并组解析出任何 PR 编号（head_ref="${headRef}"，base_sha="${baseSha}"，head_sha="${headSha}"）；已按 fail-closed 拒绝放行。`,
-    );
-  }
-  return sorted;
 }
 
 /**
@@ -115,19 +145,21 @@ export async function evaluatePullRequestViaApi(
 }
 
 /**
- * 核对合并组内的全部 PR；任一 PR 未通过规则检查即返回 ok=false。
+ * 核对当前合并队列临时分支对应的单个 PR：
+ * 先精确解析 head_ref 并校验其目标分支与 base_ref 一致，
+ * 再调用只读分支规则接口确认 merge_queue 启用了 ALLGREEN，最后按 evaluatePrPolicy 复核该 PR。
  */
 export async function evaluateMergeGroupViaApi(
-  input: ResolveMergeGroupPrNumbersInput,
+  input: EvaluateMergeGroupInput,
 ): Promise<MergeGroupEvaluationResult> {
-  const prNumbers = await resolveMergeGroupPrNumbers(input);
-  const results: ApiPullRequestEvaluationResult[] = [];
-  for (const prNumber of prNumbers) {
-    results.push(await evaluatePullRequestViaApi(input.client, prNumber));
-  }
+  const { branch, prNumber } = parseQueueHeadRef(input.headRef, input.baseRef);
+  const rules = await fetchBranchRules(input.client, branch);
+  assertMergeQueueAllGreen(rules, branch);
+  const result = await evaluatePullRequestViaApi(input.client, prNumber);
   return {
-    ok: results.every((item) => item.evaluation.ok),
-    prNumbers,
-    results,
+    ok: result.evaluation.ok,
+    branch,
+    prNumbers: [prNumber],
+    results: [result],
   };
 }

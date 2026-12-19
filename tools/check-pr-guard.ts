@@ -204,16 +204,19 @@ async function runEvaluateMergeGroup(
 ): Promise<void> {
   const cwd = values.get("cwd") ?? process.cwd();
   const headRef = values.get("head-ref") ?? process.env["MERGE_GROUP_HEAD_REF"] ?? "";
-  const baseSha = values.get("base-sha") ?? process.env["MERGE_GROUP_BASE_SHA"] ?? "";
-  const headSha = values.get("head-sha") ?? process.env["MERGE_GROUP_HEAD_SHA"] ?? "";
+  const baseRef = values.get("base-ref") ?? process.env["MERGE_GROUP_BASE_REF"] ?? "";
+  if (baseRef.trim().length === 0) {
+    throw new Error(
+      "evaluate-merge-group 必须提供 --base-ref 或 MERGE_GROUP_BASE_REF（已按 fail-closed 拒绝放行）。",
+    );
+  }
   const creds = await resolveGitHubCredentialsAndRepo(cwd);
   const client: GitHubApiClientOptions = { repo: creds.repo, token: creds.token };
 
   const groupResult = await evaluateMergeGroupViaApi({
     client,
     headRef,
-    baseSha,
-    headSha,
+    baseRef,
   });
   for (const item of groupResult.results) {
     printEvaluationReport(
@@ -226,7 +229,7 @@ async function runEvaluateMergeGroup(
     return;
   }
   process.stdout.write(
-    `合并队列信任根校验全部通过：共核对 ${String(groupResult.prNumbers.length)} 个 PR（${groupResult.prNumbers.map((n) => `#${String(n)}`).join("、")}）。\n`,
+    `合并队列信任根校验通过：分支 ${groupResult.branch} 已启用 ALLGREEN，PR ${groupResult.prNumbers.map((n) => `#${String(n)}`).join("、")} 符合策略。\n`,
   );
 }
 
