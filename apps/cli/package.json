@@ -14,6 +14,7 @@
     "@orca-board/contract": "workspace:*",
     "@orca-board/host-runtime": "workspace:*",
     "@orca-board/i18n": "workspace:*",
+    "@orca-board/outbound-args": "workspace:*",
     "@orpc/client": "catalog:",
     "@orpc/openapi-client": "catalog:",
     "smol-toml": "catalog:",

@@ -59,11 +59,17 @@ it("detects external package managers from receipt and known paths", () => {
     }),
   ).toMatchObject({ external: true, kind: "receipt" });
 
-  expect(detectExternalPackageManager({ execPath: "/opt/homebrew/bin/node" })).toMatchObject({ external: true, kind: "homebrew" });
+  expect(detectExternalPackageManager({ execPath: "/opt/homebrew/bin/node", installRoot: "/home/user/.local/share/orca-board" })).toEqual({
+    external: false,
+    kind: null,
+    matchedPath: null,
+    reason: null,
+  });
+  expect(detectExternalPackageManager({ launcherPath: "/opt/homebrew/bin/orca" })).toMatchObject({ external: true, kind: "homebrew" });
   expect(detectExternalPackageManager({ installRoot: "/usr/local/Cellar/orca-board/0.9.0" })).toMatchObject({ external: true, kind: "homebrew" });
   expect(detectExternalPackageManager({ installRoot: "/home/linuxbrew/.linuxbrew/Cellar/orca-board/0.9.0" })).toMatchObject({ external: true, kind: "homebrew" });
   expect(detectExternalPackageManager({ installRoot: "/nix/store/abc-orca-board" })).toMatchObject({ external: true, kind: "nix" });
-  expect(detectExternalPackageManager({ execPath: "/usr/bin/orca" })).toMatchObject({ external: true, kind: "system" });
+  expect(detectExternalPackageManager({ launcherPath: "/usr/bin/orca" })).toMatchObject({ external: true, kind: "system" });
   expect(detectExternalPackageManager({ installRoot: "/usr/lib/orca-board" })).toMatchObject({ external: true, kind: "system" });
   expect(detectExternalPackageManager({ installRoot: "/home/user/.local/share/orca-board", execPath: "/home/user/.local/share/orca-board/current/bin/node" })).toEqual({
     external: false,

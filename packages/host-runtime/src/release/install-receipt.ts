@@ -123,15 +123,28 @@ function matchExternalPmPath(
   return null;
 }
 
+function isRelevantExecPath(execPath: string | undefined, installRoot: string | undefined): string | undefined {
+  if (execPath === undefined || execPath.trim().length === 0) return undefined;
+  const normalized = posix.normalize(execPath.trim().replaceAll("\\", "/"));
+  if (normalized.includes("orca-board")) return normalized;
+  if (installRoot !== undefined && installRoot.trim().length > 0) {
+    const normRoot = posix.normalize(installRoot.trim().replaceAll("\\", "/")).replace(/\/$/u, "");
+    if (normalized === normRoot || normalized.startsWith(`${normRoot}/`)) return normalized;
+  }
+  return undefined;
+}
+
 export function detectExternalPackageManager(input: {
   readonly receipt?: InstallReceipt | null;
   readonly installRoot?: string;
+  readonly launcherPath?: string;
   readonly execPath?: string;
 }): ExternalPackageManagerDetection {
   if (input.receipt?.installMethod === "external-pm") {
     return { external: true, kind: "receipt", matchedPath: input.installRoot ?? null, reason: `${RECEIPT_FILE_NAME} marks this installation as external-pm` };
   }
-  for (const candidate of [input.installRoot, input.execPath]) {
+  const relevantExec = isRelevantExecPath(input.execPath, input.installRoot);
+  for (const candidate of [input.installRoot, input.launcherPath, relevantExec]) {
     const matched = matchExternalPmPath(candidate);
     if (matched !== null) {
       return { external: true, kind: matched.kind, matchedPath: matched.matchedPath, reason: `managed by external package manager (${matched.kind}: ${matched.matchedPath})` };

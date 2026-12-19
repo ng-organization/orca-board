@@ -1,14 +1,18 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { UPGRADE_STATE_FILENAME, type DiagnosticCheckItem, type DoctorCommandReport, type InstallReceipt } from "@orca-board/contract";
+import { RELEASE_METADATA_FILENAME, UPGRADE_STATE_FILENAME, type DiagnosticCheckItem, type DoctorCommandReport, type InstallReceipt } from "@orca-board/contract";
 import {
   DEFAULT_SERVER_PORT,
+  LOOPBACK_HOST,
   MIN_HC_VERSION_TEXT,
+  ORCHESTRATION_OVERRIDE_FILE_NAME,
   PINNED_GITLEAKS_VERSION,
   SHIM_BINS,
   checkGitleaksVersionOutput,
+  computeSnapshotDigest,
   detectExternalPackageManager,
   evaluateHcVersionOutput,
   loadOrchestrationConfig,
@@ -21,14 +25,14 @@ import {
 import { z } from "zod";
 import { formatBuiltinCommandHelp, invalidOptionFailure } from "../api-definition/arg-router.ts";
 import type { ResolvedCliConfig } from "../config/config.ts";
-import type { ReleaseBuiltinContext } from "./setup-command.ts";
-import { checkTailscaleSetup, toPublicTailscaleReport, type TailscaleCommandRunner } from "../pairing/tailscale.ts";
+import { checkTailscaleSetup, toPublicTailscaleReport } from "../pairing/tailscale.ts";
 import { redactSensitiveDetail } from "../pairing/tailscale-schemas.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 import { CLI_DETAIL_I18N_KEYS, defaultCliTranslator, type CliFailure, type CliTranslator } from "../shared/messages.ts";
 import { executeServiceCommand } from "../system-service/service-command.ts";
 import { probeServerHealth, type ServicePlatformAdapter } from "../system-service/service-platform.ts";
 import { findExecutableOnPath } from "./setup-checks.ts";
+import type { ReleaseBuiltinContext } from "./setup-command.ts";
 
 const UserVersionSchema = z.object({ user_version: z.number().int().nonnegative() });
 
@@ -42,8 +46,7 @@ function parseDoctorCommandArgs(args: readonly string[], translator?: CliTransla
     const parsed = parseArgs({
       args: [...args],
       options: { help: { type: "boolean", short: "h" }, json: { type: "boolean" }, "orca-home": { type: "string" }, port: { type: "string" } },
-      strict: true,
-      allowPositionals: false,
+      strict: true, allowPositionals: false,
     });
     if (parsed.values.help === true) return { ok: true, help: true };
     const { "orca-home": orcaHomeOverride, port: portOverride } = parsed.values;
@@ -59,68 +62,75 @@ function parseDoctorCommandArgs(args: readonly string[], translator?: CliTransla
 
 function formatDoctorHelp(contractVersion: string, translator: CliTranslator = defaultCliTranslator): string {
   return formatBuiltinCommandHelp(
-    "doctor [options]",
-    CLI_DETAIL_I18N_KEYS.COMMAND_DOCTOR_SUMMARY,
+    "doctor [options]", CLI_DETAIL_I18N_KEYS.COMMAND_DOCTOR_SUMMARY,
     [
       `  --json              ${translator(CLI_DETAIL_I18N_KEYS.OPTION_JSON)}`,
       `  --orca-home <dir>   ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ORCA_HOME)}`,
       `  --port <port>       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_PORT, { port: DEFAULT_SERVER_PORT })}`,
     ],
-    contractVersion,
-    translator,
+    contractVersion, translator,
   );
+}
+
+function checkInstallLayout(installRoot: string, translator: CliTranslator): DiagnosticCheckItem {
+  const currentDir = join(installRoot, "current");
+  const missing: string[] = [];
+  if (!existsSync(currentDir)) missing.push("current");
+  if (!existsSync(join(currentDir, RELEASE_METADATA_FILENAME))) missing.push(RELEASE_METADATA_FILENAME);
+  if (!existsSync(join(currentDir, "bin", "node"))) missing.push("bin/node");
+  return missing.length === 0
+    ? { id: "install_layout", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_LAYOUT_OK) }
+    : { id: "install_layout", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_LAYOUT_INCOMPLETE, { missing: missing.join(", ") }), data: { missing } };
 }
 
 async function checkReceiptAndExternalPm(params: {
   readonly installRoot: string;
+  readonly launcherPath: string;
   readonly execPath: string;
   readonly stateDir: string;
   readonly translator: CliTranslator;
 }): Promise<{ readonly receipt: InstallReceipt | null; readonly external: ReturnType<typeof detectExternalPackageManager>; readonly checks: readonly DiagnosticCheckItem[] }> {
+  const { translator } = params;
   const receiptRes = await readInstallReceipt(params.installRoot);
   const receipt = receiptRes.ok ? receiptRes.receipt : null;
-  const external = detectExternalPackageManager({ receipt, installRoot: params.installRoot, execPath: params.execPath });
+  const external = detectExternalPackageManager({ receipt, installRoot: params.installRoot, launcherPath: params.launcherPath, execPath: params.execPath });
   const checks: DiagnosticCheckItem[] = [
     receiptRes.ok
-      ? { id: "install_receipt", status: "pass", summary: `Receipt valid (${receiptRes.receipt.installMethod} ${receiptRes.receipt.version})`, data: { ...receiptRes.receipt } }
-      : { id: "install_receipt", status: receiptRes.kind === "missing" ? "warn" : "fail", summary: `install-receipt.json ${receiptRes.kind}`, detail: receiptRes.detail },
+      ? { id: "install_receipt", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_RECEIPT_VALID, { method: receiptRes.receipt.installMethod, version: receiptRes.receipt.version }), data: { ...receiptRes.receipt } }
+      : { id: "install_receipt", status: receiptRes.kind === "missing" ? "warn" : "fail", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_RECEIPT_MISSING_OR_INVALID, { kind: receiptRes.kind }), detail: receiptRes.detail },
+    checkInstallLayout(params.installRoot, translator),
     {
       id: "external_package_manager", status: external.external ? "warn" : "pass",
       summary: external.external
-        ? params.translator(CLI_DETAIL_I18N_KEYS.DOCTOR_EXTERNAL_PM_WARNING, { reason: external.reason ?? external.kind ?? "external" })
-        : "Not managed by an external package manager",
+        ? translator(CLI_DETAIL_I18N_KEYS.DOCTOR_EXTERNAL_PM_WARNING, { reason: external.reason ?? external.kind ?? "external" })
+        : translator(CLI_DETAIL_I18N_KEYS.DOCTOR_EXTERNAL_PM_OK),
       data: { externalPackageManager: external.external, kind: external.kind },
     },
   ];
   if (existsSync(join(params.stateDir, UPGRADE_STATE_FILENAME))) {
-    checks.push({
-      id: "upgrade_state", status: "warn",
-      summary: params.translator(CLI_DETAIL_I18N_KEYS.DOCTOR_UPGRADE_STATE_WARNING),
-      hint: "Run orca upgrade --resume or orca upgrade --rollback",
-      data: { upgradeStateFile: UPGRADE_STATE_FILENAME },
-    });
+    checks.push({ id: "upgrade_state", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_UPGRADE_STATE_WARNING), hint: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_UPGRADE_STATE_HINT), data: { upgradeStateFile: UPGRADE_STATE_FILENAME } });
   }
   return { receipt, external, checks };
 }
 
 async function inspectSingleShim(
-  bin: string,
-  binDir: string,
-  installRoot: string,
-  translator: CliTranslator,
+  bin: string, binDir: string, installRoot: string, translator: CliTranslator,
 ): Promise<{ readonly problems: readonly string[]; readonly gitleaksBin: string | null; readonly privateCfg: string | null }> {
   const shimPath = join(binDir, bin);
-  if (!existsSync(shimPath)) return { problems: [`${bin} shim missing`], gitleaksBin: null, privateCfg: null };
+  if (!existsSync(shimPath)) return { problems: [translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SHIM_MISSING, { bin })], gitleaksBin: null, privateCfg: null };
   const parsed = validateShimLauncherContent({ bin, shimPath, raw: readFileSync(shimPath), installRoot });
   if (!parsed.ok) return { problems: [parsed.reason], gitleaksBin: null, privateCfg: null };
   const problems: string[] = [];
   if (parsed.info.referencesVersionsDir) problems.push(translator(CLI_DETAIL_I18N_KEYS.DOCTOR_VERSIONS_SHIM_WARNING));
   const manifestPath = join(parsed.info.snapshotDir, "manifest.json");
   if (!existsSync(manifestPath)) {
-    problems.push(`${bin} shim manifest missing`);
+    problems.push(translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SHIM_MANIFEST_MISSING, { bin }));
   } else {
     const man = await verifyShimManifestJson(readFileSync(manifestPath, "utf8"));
-    if (!man.ok) problems.push(`${bin} shim manifest invalid: ${man.reason}`);
+    if (!man.ok) problems.push(translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SHIM_MANIFEST_INVALID, { bin, reason: man.reason }));
+    const digestRes = await computeSnapshotDigest(parsed.info.snapshotDir);
+    if (!digestRes.ok) problems.push(translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SHIM_DIGEST_INVALID, { bin, reason: digestRes.reason }));
+    else if (digestRes.digest.toLowerCase() !== parsed.info.digest.toLowerCase()) problems.push(translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SHIM_DIGEST_MISMATCH, { bin }));
   }
   return { problems, gitleaksBin: parsed.info.gitleaksBin, privateCfg: parsed.info.privateConfigPath };
 }
@@ -132,56 +142,63 @@ async function checkShimsAndDeps(params: {
   readonly installRoot: string;
   readonly translator: CliTranslator;
 }): Promise<readonly DiagnosticCheckItem[]> {
-  const hcBin = findExecutableOnPath("hc", params.env["PATH"]) ?? "hc";
-  const hcRes = await params.adapter.runCommand(hcBin, ["--version"], 3_000);
+  const { translator } = params;
+  const hcRes = await params.adapter.runCommand(findExecutableOnPath("hc", params.env["PATH"]) ?? "hc", ["--version"], 3_000);
   const hcEval = hcRes.exitCode === 0 ? evaluateHcVersionOutput(hcRes.stdout) : null;
   const hcCheck: DiagnosticCheckItem = hcEval?.ok === true
-    ? { id: "hc_version", status: "pass", summary: `hc ${hcEval.version} >= ${MIN_HC_VERSION_TEXT}` }
-    : { id: "hc_version", status: "fail", summary: `hc missing or older than ${MIN_HC_VERSION_TEXT}` };
-
+    ? { id: "hc_version", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_HC_OK, { version: hcEval.version, minVersion: MIN_HC_VERSION_TEXT }) }
+    : { id: "hc_version", status: "fail", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_HC_BAD, { minVersion: MIN_HC_VERSION_TEXT }) };
   const shimProblems: string[] = [];
   let gitleaksBin: string | null = null;
   let privateCfg: string | null = null;
   for (const bin of SHIM_BINS) {
-    const item = await inspectSingleShim(bin, params.binDir, params.installRoot, params.translator);
+    const item = await inspectSingleShim(bin, params.binDir, params.installRoot, translator);
     shimProblems.push(...item.problems);
     gitleaksBin ??= item.gitleaksBin;
     privateCfg ??= item.privateCfg;
   }
   const shimCheck: DiagnosticCheckItem = shimProblems.length === 0
-    ? { id: "leak_guard_shims", status: "pass", summary: "Leak-guard shims (git, gh) valid and bound to stable current/bin/node" }
+    ? { id: "leak_guard_shims", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SHIMS_OK) }
     : { id: "leak_guard_shims", status: "warn", summary: shimProblems.join("; "), detail: shimProblems.join("; ") };
-
-  const glPath = gitleaksBin ?? findExecutableOnPath("gitleaks", params.env["PATH"]) ?? "gitleaks";
-  const glRes = await params.adapter.runCommand(glPath, ["version"], 3_000);
+  const glRes = await params.adapter.runCommand(gitleaksBin ?? findExecutableOnPath("gitleaks", params.env["PATH"]) ?? "gitleaks", ["version"], 3_000);
   const glCheck = glRes.exitCode === 0 ? checkGitleaksVersionOutput(glRes.stdout, PINNED_GITLEAKS_VERSION) : null;
-  const gitleaksCheck: DiagnosticCheckItem = glCheck?.ok === true
-    ? { id: "gitleaks", status: "pass", summary: `gitleaks ${glCheck.version} matches ${PINNED_GITLEAKS_VERSION}` }
-    : { id: "gitleaks", status: "warn", summary: `gitleaks missing or does not match ${PINNED_GITLEAKS_VERSION}` };
-  const privateCheck: DiagnosticCheckItem = privateCfg !== null && existsSync(privateCfg)
-    ? { id: "private_words", status: "pass", summary: "Private gitleaks config is present" }
-    : { id: "private_words", status: "warn", summary: "Private gitleaks config is missing" };
-  return [hcCheck, shimCheck, gitleaksCheck, privateCheck];
+  return [
+    hcCheck, shimCheck,
+    glCheck?.ok === true
+      ? { id: "gitleaks", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_GITLEAKS_OK, { version: glCheck.version, expected: PINNED_GITLEAKS_VERSION }) }
+      : { id: "gitleaks", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_GITLEAKS_BAD, { expected: PINNED_GITLEAKS_VERSION }) },
+    privateCfg !== null && existsSync(privateCfg)
+      ? { id: "private_words", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_PRIVATE_WORDS_OK) }
+      : { id: "private_words", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_PRIVATE_WORDS_MISSING) },
+  ];
 }
 
-function checkDatabaseAndBackups(dbFile: string, backupsDir: string): readonly DiagnosticCheckItem[] {
+function readSqliteUserVersionNoWrite(dbFile: string): number {
+  const target = existsSync(`${dbFile}-wal`) ? dbFile : `${pathToFileURL(dbFile).href}?immutable=1`;
+  const db = new DatabaseSync(target, { readOnly: true });
+  try {
+    return UserVersionSchema.parse(db.prepare("PRAGMA user_version").get()).user_version;
+  } finally {
+    db.close();
+  }
+}
+
+function checkDatabaseAndBackups(dbFile: string, backupsDir: string, translator: CliTranslator): readonly DiagnosticCheckItem[] {
   const checks: DiagnosticCheckItem[] = [];
   if (!existsSync(dbFile)) {
-    checks.push({ id: "sqlite_database", status: "warn", summary: "SQLite database does not exist yet" });
+    checks.push({ id: "sqlite_database", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_DB_MISSING) });
   } else {
     try {
-      const db = new DatabaseSync(dbFile, { readOnly: true });
-      const userVersion = UserVersionSchema.parse(db.prepare("PRAGMA user_version").get()).user_version;
-      db.close();
-      checks.push({ id: "sqlite_database", status: "pass", summary: `SQLite readable (user_version=${String(userVersion)})`, data: { userVersion } });
+      const userVersion = readSqliteUserVersionNoWrite(dbFile);
+      checks.push({ id: "sqlite_database", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_DB_OK, { userVersion }), data: { userVersion } });
     } catch (err: unknown) {
-      checks.push({ id: "sqlite_database", status: "fail", summary: "SQLite database is unreadable", detail: err instanceof Error ? err.message : String(err) });
+      checks.push({ id: "sqlite_database", status: "fail", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_DB_UNREADABLE), detail: err instanceof Error ? err.message : String(err) });
     }
   }
   const names = existsSync(backupsDir) ? readdirSync(backupsDir) : [];
-  const migrationBackups = names.filter((n) => n.startsWith("migration-v") && n.endsWith(".sqlite")).length;
-  const upgradeBeforeBackups = names.filter((n) => n.startsWith("upgrade-before-") && n.endsWith(".sqlite")).length;
-  checks.push({ id: "backups", status: "pass", summary: `Backups: ${String(migrationBackups)} migration-v*, ${String(upgradeBeforeBackups)} upgrade-before-*`, data: { migrationBackups, upgradeBeforeBackups } });
+  const migrationCount = names.filter((n) => n.startsWith("migration-v") && n.endsWith(".sqlite")).length;
+  const upgradeCount = names.filter((n) => n.startsWith("upgrade-before-") && n.endsWith(".sqlite")).length;
+  checks.push({ id: "backups", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_BACKUPS_SUMMARY, { migrationCount, upgradeCount }), data: { migrationBackups: migrationCount, upgradeBeforeBackups: upgradeCount } });
   return checks;
 }
 
@@ -194,71 +211,64 @@ interface ExecuteDoctorCommandOptions {
   readonly config: ResolvedCliConfig | null;
   readonly configFailure: CliFailure | null;
   readonly adapter: ServicePlatformAdapter;
-  readonly runTailscaleCommand: TailscaleCommandRunner;
+  readonly runTailscaleCommand: ReleaseBuiltinContext["runTailscaleCommand"];
   readonly translator: CliTranslator;
 }
 
-async function checkConfigAndOrchestration(options: ExecuteDoctorCommandOptions): Promise<readonly DiagnosticCheckItem[]> {
+async function checkConfigAndOrchestration(options: ExecuteDoctorCommandOptions, configDir: string): Promise<readonly DiagnosticCheckItem[]> {
+  const { translator } = options;
   const cfgCheck: DiagnosticCheckItem = options.configFailure !== null
     ? { id: "config", status: "fail", summary: options.configFailure.envelope.error.detail ?? options.configFailure.envelope.error.message, detail: options.configFailure.envelope.error.detail ?? options.configFailure.envelope.error.message }
-    : { id: "config", status: "pass", summary: "Configuration layers valid" };
+    : { id: "config", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_CONFIG_OK) };
   try {
-    const orch = await loadOrchestrationConfig({ env: options.env });
-    return [cfgCheck, { id: "orchestration_tables", status: "pass", summary: `Default orchestration tables valid (${String(orch.roles.length)} roles)` }];
+    const localOverridePath = join(configDir, ORCHESTRATION_OVERRIDE_FILE_NAME);
+    const orch = await loadOrchestrationConfig({ localOverridePath, env: options.env });
+    return [cfgCheck, { id: "orchestration_tables", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_ORCH_OK, { count: orch.roles.length }) }];
   } catch (err: unknown) {
-    return [cfgCheck, { id: "orchestration_tables", status: "fail", summary: "Orchestration tables invalid", detail: err instanceof Error ? err.message : String(err) }];
+    return [cfgCheck, { id: "orchestration_tables", status: "fail", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_ORCH_INVALID), detail: err instanceof Error ? err.message : String(err) }];
   }
 }
 
 async function checkServiceHealthAndTailscale(
-  options: ExecuteDoctorCommandOptions,
-  config: ResolvedCliConfig,
-  receiptBuild: string | null,
-  dbFile: string,
-  backupsDir: string,
+  options: ExecuteDoctorCommandOptions, config: ResolvedCliConfig, receiptBuild: string | null,
 ): Promise<readonly DiagnosticCheckItem[]> {
+  const { translator } = options;
   const svc = await executeServiceCommand({
     action: "status", env: options.env, homeDir: options.homeDir, config,
     ...(options.orcaHomeOverride !== undefined ? { orcaHomeOverride: options.orcaHomeOverride } : {}),
     ...(options.portOverride !== undefined ? { portOverride: options.portOverride } : {}),
-    timeoutMs: 3_000, adapter: options.adapter, translator: options.translator,
+    timeoutMs: 3_000, adapter: options.adapter, translator,
   });
-  const health = await probeServerHealth(config.baseUrl, options.adapter.fetchImpl);
+  const loopbackUrl = `http://${LOOPBACK_HOST}:${String(config.port)}`;
+  const health = await probeServerHealth(loopbackUrl, options.adapter.fetchImpl);
   const svcCheck: DiagnosticCheckItem = svc.ok && "running" in svc.data && svc.data.running
-    ? { id: "service", status: "pass", summary: `Service running (${svc.data.manager})` }
-    : { id: "service", status: "warn", summary: "Service is not running" };
+    ? { id: "service", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SERVICE_RUNNING, { manager: svc.data.manager }) }
+    : { id: "service", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SERVICE_STOPPED) };
   const runningBuild = health.buildId ?? null;
   const mismatch = health.ok && receiptBuild !== null && runningBuild !== null && runningBuild !== receiptBuild;
   const healthCheck: DiagnosticCheckItem = mismatch
-    ? { id: "health", status: "warn", summary: options.translator(CLI_DETAIL_I18N_KEYS.DOCTOR_BUILD_ID_MISMATCH, { running: runningBuild, receipt: receiptBuild }), data: { ok: health.ok, buildId: runningBuild, receiptBuildId: receiptBuild } }
+    ? { id: "health", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_BUILD_ID_MISMATCH, { running: runningBuild, receipt: receiptBuild }), data: { ok: health.ok, buildId: runningBuild, receiptBuildId: receiptBuild } }
     : health.ok
-      ? { id: "health", status: "pass", summary: `Health OK (buildId=${runningBuild ?? "none"})`, data: { ok: true, buildId: runningBuild } }
-      : { id: "health", status: "warn", summary: "Backend /health unreachable" };
+      ? { id: "health", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_HEALTH_OK, { buildId: runningBuild ?? "none" }), data: { ok: true, buildId: runningBuild } }
+      : { id: "health", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_HEALTH_UNREACHABLE) };
   const extraHomeDirs = config.paths.orcaHomeRoot !== null ? [options.homeDir, options.realHomeDir, config.paths.orcaHomeRoot] : [options.homeDir, options.realHomeDir];
-  const tsReport = toPublicTailscaleReport(await checkTailscaleSetup({ backendPort: config.port, runCommand: options.runTailscaleCommand, extraHomeDirs, translator: options.translator }));
+  const tsReport = toPublicTailscaleReport(await checkTailscaleSetup({ backendPort: config.port, runCommand: options.runTailscaleCommand, extraHomeDirs, translator }));
   const safeIssues = tsReport.issues.map((i) => ({ code: i.code, message: redactSensitiveDetail(i.message, { extraHomeDirs }) }));
-  const tsCheck: DiagnosticCheckItem = {
-    id: "tailscale", status: tsReport.ready ? "pass" : "warn",
-    summary: tsReport.ready ? "Tailscale ready (read-only)" : "Tailscale not fully configured (read-only)",
-    data: { checks: tsReport.checks, issues: safeIssues },
-  };
-  return [svcCheck, healthCheck, ...checkDatabaseAndBackups(dbFile, backupsDir), tsCheck];
+  const tsCheck: DiagnosticCheckItem = { id: "tailscale", status: tsReport.ready ? "pass" : "warn", summary: translator(tsReport.ready ? CLI_DETAIL_I18N_KEYS.DOCTOR_TAILSCALE_OK : CLI_DETAIL_I18N_KEYS.DOCTOR_TAILSCALE_NOT_READY), data: { checks: tsReport.checks, issues: safeIssues } };
+  return [svcCheck, healthCheck, tsCheck];
 }
 
-async function executeDoctorCommand(options: ExecuteDoctorCommandOptions): Promise<DoctorCommandReport> {
+export async function executeDoctorCommand(options: ExecuteDoctorCommandOptions): Promise<DoctorCommandReport> {
   const optHome = options.orcaHomeOverride !== undefined ? { orcaHomeOverride: options.orcaHomeOverride } : {};
   const installPaths = resolveInstallPaths({ env: options.env, homeDir: options.homeDir, ...optHome });
   const runtimePaths = resolveRuntimePaths({ env: options.env, homeDir: options.homeDir, ...optHome });
-  const installInfo = await checkReceiptAndExternalPm({ installRoot: installPaths.installRoot, execPath: options.adapter.execPath, stateDir: options.config?.paths.stateDir ?? runtimePaths.stateDir, translator: options.translator });
-  const configChecks = await checkConfigAndOrchestration(options);
+  const installInfo = await checkReceiptAndExternalPm({ installRoot: installPaths.installRoot, launcherPath: installPaths.launcherFile, execPath: options.adapter.execPath, stateDir: options.config?.paths.stateDir ?? runtimePaths.stateDir, translator: options.translator });
+  const configChecks = await checkConfigAndOrchestration(options, options.config?.paths.configDir ?? runtimePaths.configDir);
   const depChecks = await checkShimsAndDeps({ adapter: options.adapter, env: options.env, binDir: installPaths.binDir, installRoot: installPaths.installRoot, translator: options.translator });
-  const liveChecks = options.config !== null ? await checkServiceHealthAndTailscale(options, options.config, installInfo.receipt?.buildId ?? null, runtimePaths.dbFile, runtimePaths.backupsDir) : [];
-  const checks: readonly DiagnosticCheckItem[] = [...installInfo.checks, ...configChecks, ...depChecks, ...liveChecks];
-  return {
-    ok: checks.every((c) => c.status !== "fail"), readOnly: true, installRoot: installPaths.installRoot,
-    externalPackageManager: installInfo.external.external, externalPackageManagerKind: installInfo.external.kind,
-    receipt: installInfo.receipt, checks,
-  };
+  const dbChecks = checkDatabaseAndBackups(runtimePaths.dbFile, runtimePaths.backupsDir, options.translator);
+  const liveChecks = options.config !== null ? await checkServiceHealthAndTailscale(options, options.config, installInfo.receipt?.buildId ?? null) : [];
+  const checks: readonly DiagnosticCheckItem[] = [...installInfo.checks, ...configChecks, ...depChecks, ...liveChecks, ...dbChecks];
+  return { ok: checks.every((c) => c.status !== "fail"), readOnly: true, installRoot: installPaths.installRoot, externalPackageManager: installInfo.external.external, externalPackageManagerKind: installInfo.external.kind, receipt: installInfo.receipt, checks };
 }
 
 function formatDoctorReportText(report: DoctorCommandReport): string {

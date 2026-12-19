@@ -1,0 +1,102 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { computeSnapshotDigest, lockSnapshotReadonly, unlockTreeWritable } from "./shim-snapshot-integrity.ts";
+import { installShimsFromSnapshot } from "./shim-snapshot-install.ts";
+import type { GitLauncherFastPathPolicy } from "./shim-launcher-render.ts";
+
+const FAST_PATH_POLICY: GitLauncherFastPathPolicy = {
+  deniedEnvKeys: new Set(["GIT_EXTERNAL_DIFF"]),
+  envWhitelist: new Set(["HOME", "PATH", "ORCA_BOARD_GIT_DEPTH"]),
+  globalValueFlags: new Set(["-C", "-c"]),
+  globalExitFlags: new Set(["--version", "--help"]),
+  globalBooleanFlags: new Set(["--no-pager"]),
+  globalEqualsFlags: new Set(["--git-dir"]),
+  revParseFlags: new Set(["--show-toplevel"]),
+};
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function seedSnapshot(dir: string, version: string, extra = "export const v = 1;\n"): void {
+  mkdirSync(join(dir, "git-push-hooks"), { recursive: true });
+  writeFileSync(join(dir, "check-git-push.mjs"), extra, "utf8");
+  writeFileSync(join(dir, "check-outbound-github.mjs"), "export {};\n", "utf8");
+  writeFileSync(join(dir, "git-push-hooks", "pre-push"), "#!/bin/sh\nexit 0\n", "utf8");
+  chmodSync(join(dir, "git-push-hooks", "pre-push"), 0o755);
+  writeFileSync(join(dir, "manifest.json"), `${JSON.stringify({ version })}\n`, "utf8");
+}
+
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) {
+    await unlockTreeWritable(dir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("installs full bash fast-path shims bound to stable current/bin/node and stays idempotent", async () => {
+  const root = makeTempDir("orca-shim-inst-");
+  const snapSrc = join(root, "src-shims");
+  const installRoot = join(root, "install");
+  const binDir = join(root, "bin");
+  const shimsDir = join(root, "shims");
+  const fakeGitleaks = join(root, "gitleaks");
+  seedSnapshot(snapSrc, "1.0.0");
+  writeFileSync(fakeGitleaks, "#!/bin/sh\necho 8.30.1\n", "utf8");
+  chmodSync(fakeGitleaks, 0o755);
+
+  const first = await installShimsFromSnapshot({
+    snapshotSourceDir: snapSrc, gitleaksSourcePath: fakeGitleaks,
+    installRoot, binDir, shimsDir, privateConfigPath: join(root, "private.toml"),
+    fastPathPolicy: FAST_PATH_POLICY, envPath: `${binDir}:/usr/bin:/bin`,
+  });
+  expect(first.changed).toBe(true);
+  const gitShim = readFileSync(first.gitShimPath, "utf8");
+  expect(gitShim).toContain("set -euo pipefail");
+  expect(gitShim).toContain("ORCA_BOARD_GIT_DEPTH");
+  expect(gitShim).toContain('"$real_git" -ef "$shim_self"');
+  expect(gitShim).toContain("--show-toplevel");
+  expect(gitShim).toContain(`'${join(installRoot, "current", "bin", "node")}'`);
+  expect(gitShim).not.toContain("/versions/");
+
+  const second = await installShimsFromSnapshot({
+    snapshotSourceDir: snapSrc, gitleaksSourcePath: fakeGitleaks,
+    installRoot, binDir, shimsDir, privateConfigPath: join(root, "private.toml"),
+    fastPathPolicy: FAST_PATH_POLICY, envPath: `${binDir}:/usr/bin:/bin`,
+  });
+  expect(second.changed).toBe(false);
+  expect(readFileSync(second.gitShimPath, "utf8")).toBe(gitShim);
+});
+
+it("replaces an existing read-only (0555/0444) snapshot cleanly without EACCES", async () => {
+  const root = makeTempDir("orca-shim-ro-");
+  const snapSrc = join(root, "src-shims");
+  const installRoot = join(root, "install");
+  const binDir = join(root, "bin");
+  const shimsDir = join(root, "shims");
+  seedSnapshot(snapSrc, "1.0.0", "export const v = 1;\n");
+  const first = await installShimsFromSnapshot({
+    snapshotSourceDir: snapSrc, gitleaksSourcePath: null,
+    installRoot, binDir, shimsDir, privateConfigPath: join(root, "private.toml"),
+    fastPathPolicy: FAST_PATH_POLICY, envPath: "/usr/bin:/bin",
+  });
+  await lockSnapshotReadonly(first.releaseDir);
+
+  seedSnapshot(snapSrc, "1.0.0", "export const v = 2;\n");
+  const updated = await installShimsFromSnapshot({
+    snapshotSourceDir: snapSrc, gitleaksSourcePath: null,
+    installRoot, binDir, shimsDir, privateConfigPath: join(root, "private.toml"),
+    fastPathPolicy: FAST_PATH_POLICY, envPath: "/usr/bin:/bin",
+  });
+  expect(updated.changed).toBe(true);
+  expect(updated.digest).not.toBe(first.digest);
+  const digest = await computeSnapshotDigest(updated.releaseDir);
+  expect(digest.ok && digest.digest === updated.digest).toBe(true);
+  expect(existsSync(updated.gitShimPath)).toBe(true);
+});

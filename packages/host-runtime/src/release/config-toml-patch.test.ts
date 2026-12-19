@@ -29,3 +29,15 @@ it("appends missing section when absent", () => {
   ]);
   expect(next).toBe('[herdr]\nbin = "/stable/bin/hc"\n');
 });
+
+it("recognizes spaced section headers and skips inline table sections", () => {
+  const spaced = applyMissingConfigTomlEntries("[ herdr ]\nreconnect_initial_ms = 700\n", [
+    { section: "herdr", key: "bin", value: "/stable/bin/hc" },
+  ]);
+  expect(spaced).toBe('[ herdr ]\nbin = "/stable/bin/hc"\nreconnect_initial_ms = 700\n');
+
+  const inline = applyMissingConfigTomlEntries("herdr = { reconnect_initial_ms = 700 }\n", [
+    { section: "herdr", key: "bin", value: "/stable/bin/hc" },
+  ]);
+  expect(inline).toBeNull();
+});

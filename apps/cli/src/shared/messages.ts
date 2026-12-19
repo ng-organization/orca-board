@@ -13,6 +13,7 @@ import {
   type MessageKey,
 } from "@orca-board/i18n";
 import { mapErrorCodeToExitCode, type CliExitCode } from "./exit-codes.ts";
+import { RELEASE_I18N_KEYS } from "./release-i18n-keys.ts";
 
 export const CLI_DETAIL_I18N_KEYS = {
   USAGE_HEADER: "cli.help.usage_header",
@@ -54,18 +55,7 @@ export const CLI_DETAIL_I18N_KEYS = {
   COMMAND_OPEN_SUMMARY: "cli.help.command.open",
   COMMAND_SERVE_SUMMARY: "cli.help.command.serve",
   COMMAND_SERVICE_SUMMARY: "cli.help.command.service",
-  COMMAND_SETUP_SUMMARY: "cli.help.command.setup",
-  COMMAND_DOCTOR_SUMMARY: "cli.help.command.doctor",
-  SETUP_MACOS_BACKGROUND_NOTICE: "cli.setup.macos_background_notice",
-  SETUP_TAILSCALE_CT_NOTICE: "cli.setup.tailscale_ct_notice",
-  SETUP_PAIR_GUIDE: "cli.setup.pair_guide",
-  SETUP_SUDO_SCRIPT_NOTICE: "cli.setup.sudo_script_notice",
-  DOCTOR_EXTERNAL_PM_WARNING: "cli.doctor.external_pm_warning",
-  DOCTOR_UPGRADE_STATE_WARNING: "cli.doctor.upgrade_state_warning",
-  DOCTOR_VERSIONS_SHIM_WARNING: "cli.doctor.versions_shim_warning",
-  DOCTOR_BUILD_ID_MISMATCH: "cli.doctor.build_id_mismatch",
-  SETUP_ADOPT_SCHEMA_TOO_NEW: "cli.setup.adopt_schema_too_new",
-  SETUP_ADOPT_CHECKOUT_INVALID: "cli.setup.adopt_checkout_invalid",
+  ...RELEASE_I18N_KEYS,
   COMMAND_PAIR_SUMMARY: "cli.help.command.pair",
   COMMAND_DEVICE_SUMMARY: "cli.help.command.device",
   COMMAND_DEVICE_LS_SUMMARY: "cli.help.command.device.ls",
