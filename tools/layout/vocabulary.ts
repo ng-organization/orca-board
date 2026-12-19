@@ -43,6 +43,7 @@ export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "system-service", glossaryTerm: null, description: "本机后台守护服务的安装与管理" },
   { name: "tar", glossaryTerm: null, description: "本机 tar 归档打包与安全解包读写" },
   { name: "terminals", glossaryTerm: "终端", description: "herdr-core 托管的终端与屏幕视图" },
+  { name: "work-groups", glossaryTerm: "工作组", description: "工作组编排、名额排队、跨设备派活与上报对账" },
 ];
 
 /**
