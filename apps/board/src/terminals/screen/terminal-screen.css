@@ -25,8 +25,8 @@
   background: var(--color-terminal-bg);
   color: var(--color-terminal-fg);
   font-family: var(--font-mono);
-  font-size: var(--size-terminal-font);
-  line-height: 1.4;
+  font-size: var(--text-compact);
+  line-height: var(--leading-compact);
   font-kerning: none;
   font-variant-ligatures: none;
   user-select: text;
@@ -38,8 +38,8 @@
 
 .terminal-live-row {
   white-space: pre;
-  height: calc(var(--size-terminal-font) * 1.4);
-  line-height: calc(var(--size-terminal-font) * 1.4);
+  height: calc(var(--text-compact) * var(--leading-compact));
+  line-height: calc(var(--text-compact) * var(--leading-compact));
 }
 
 .terminal-live-row > span {

@@ -109,7 +109,7 @@ describe("#323 1 取值只在取值表里（apps/board/ 下 shared/tokens.css �
     expect(found, `共 ${String(found.length)} 处颜色字面值`).toEqual([]);
   });
 
-  it("#323 1 font-size 和 font 简写里的字号只用 var(--text-…)/var(--size-…) 或全局关键字", () => {
+  it("#323 1 font-size 和 font 简写里的字号只用 var(--text-…) 或全局关键字", () => {
     const found = SCAN.declarations
       .filter(
         (d) =>
@@ -117,7 +117,7 @@ describe("#323 1 取值只在取值表里（apps/board/ 下 shared/tokens.css �
           (d.property === "font" && !isAllowedFontShorthand(d.value)),
       )
       .map(describeDeclaration);
-    expect(found, `共 ${String(found.length)} 处字号没用 var(--text-…)/var(--size-…)`).toEqual([]);
+    expect(found, `共 ${String(found.length)} 处字号没用 var(--text-…)`).toEqual([]);
   });
 
   it("#323 1 padding*、margin*、gap、row-gap、column-gap 只用 var(--spacing)/var(--space-safe-…)、0、auto、全局关键字或只含这些的 calc()", () => {

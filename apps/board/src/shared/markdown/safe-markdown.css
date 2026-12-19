@@ -48,7 +48,7 @@
 }
 
 .safe-markdown h3 {
-  font-size: var(--size-prose-h3-font);
+  font-size: var(--text-subhead);
 }
 
 .safe-markdown h4,
@@ -141,7 +141,7 @@
 
 .safe-markdown code {
   font-family: var(--font-mono);
-  font-size: var(--size-prose-code-font);
+  font-size: var(--text-compact);
   padding: calc(var(--spacing) * 0.5) var(--spacing);
   border-radius: var(--radius-sm);
   background: var(--color-bg-raised);
@@ -159,7 +159,7 @@
   background: var(--color-terminal-bg);
   color: var(--color-terminal-fg);
   font-family: var(--font-mono);
-  font-size: var(--size-prose-code-font);
+  font-size: var(--text-compact);
 }
 
 .safe-markdown .safe-markdown-code-block pre,
@@ -209,7 +209,7 @@
   padding: var(--spacing) calc(var(--spacing) * 2);
   border: var(--size-border-width) solid var(--color-border-subtle);
   text-align: left;
-  font-size: var(--size-prose-code-font);
+  font-size: var(--text-compact);
   overflow-wrap: normal;
   word-break: normal;
 }

@@ -111,8 +111,12 @@
   --text-body--line-height: 1.6;
   --text-project: 17px;
   --text-agent: 15px;
+  --text-subhead: 14px;
   --text-caption: 13px;
+  --text-compact: 12px;
+  --text-micro: 11px;
   --leading-tight: 1.2;
+  --leading-compact: 1.4;
   --leading-body: 1.6;
   --leading-prose: 1.7;
 
@@ -134,13 +138,6 @@
   /* Safe-area root variables (#613) */
   --space-safe-top: env(safe-area-inset-top, 0px);
   --space-safe-bottom: env(safe-area-inset-bottom, 0px);
-
-  /* Component-specific typography sizes kept for zero visual regression after retiring legacy --font-size-* */
-  --size-tag-font: 11px;
-  --size-badge-font: 12px;
-  --size-terminal-font: 12px;
-  --size-prose-code-font: 12px;
-  --size-prose-h3-font: 14px;
 
   /* Border & tree geometry (guide slot/stroke adapted from herdr-app agents.js 9px+4px & 1.5px, scaled for dense <=24px rows) */
   --size-border-width: 1px;

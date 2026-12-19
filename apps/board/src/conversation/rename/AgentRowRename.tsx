@@ -132,7 +132,7 @@ function AgentRowInlineIcons(props: {
     <>
       <TreeGuides guides={props.guides} />
       {props.useUnseenSpacer ? (
-        <span className="agent-cell--status-spacer pointer-events-auto mt-2 mr-1 inline-block size-4 shrink-0 self-start" aria-hidden="true" />
+        <span className="agent-cell--status-spacer mt-2 mr-1 inline-block size-4 shrink-0 self-start" aria-hidden="true" />
       ) : (
         <span className="mr-1 flex shrink-0 items-start pt-2">
           <SidebarStatusDot locale={props.locale} kind={props.dotKind} name={props.displayName} />

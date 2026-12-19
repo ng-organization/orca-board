@@ -80,7 +80,7 @@ export interface TreeGuidesProps {
 export function TreeGuides(props: TreeGuidesProps): ReactElement | null {
   if (props.guides.length === 0) return null;
   return (
-    <span className="tree-guides inline-flex shrink-0 items-stretch self-stretch" aria-hidden="true">
+    <span className="tree-guides" aria-hidden="true">
       {props.guides.map((guide, index) => (
         <span key={`slot-${String(index)}-${guide}`} className={TREE_GUIDE_CLASS[guide]} />
       ))}
