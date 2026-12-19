@@ -196,6 +196,18 @@ it("blocks, reports stuck, and exits non-zero when --cwd is missing or invalid",
   expect(sb.orcaCalls()[0]?.join(" ")).toMatch(/MISSING_CWD/u);
 });
 
+it("blocks, reports stuck, never calls gemini_ctl.py, and exits non-zero when --cwd is omitted", () => {
+  const sb = makeSandbox({ ctlBody: ["sys.exit(0)"] });
+  const res = sb.run(["--role-dir", sb.roleDir, "--task-file", sb.taskFile]);
+  expect(res.status).not.toBe(0);
+  const events = parseOscEvents(res.stdout);
+  expect(events.some((e) => e.state === "blocked")).toBe(true);
+  expect(events.some((e) => e.state === "done")).toBe(false);
+  expect(sb.ctlCalls()).toEqual([]);
+  expect(sb.orcaCalls()[0]?.slice(0, 3)).toEqual(["work-group", "report", "stuck"]);
+  expect(sb.orcaCalls()[0]?.join(" ")).toMatch(/MISSING_CWD/u);
+});
+
 it("drives new-task -> send --new-session (single-line prompt) -> wait-report and exits 0 on success", () => {
   const sb = makeSandbox({ initGit: true, ctlBody: ["sys.exit(0)"] });
   const res = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile, "--ticket", "910"]);

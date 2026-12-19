@@ -15,6 +15,7 @@ import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createCoreBoardAndWorkGroups } from "../server-bootstrap.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import { ORIGIN_URL } from "../testing/work-groups-855-device-test-fixture.ts";
 import { WiringCore } from "../testing/work-groups-910-core-test-fixture.ts";
 import { createAuthService } from "./auth-service.ts";
 import { createBoardService } from "./board-service.ts";
@@ -213,4 +214,80 @@ it("R2: hard-refuses remote spawn when quoteSync is missing and warns on removeM
   expect(failRes.ok).toBe(false);
   expect(ensureSpy).toHaveBeenCalledWith(REMOTE);
   expect(ctx.wiring.sideEffects()).toEqual([]);
+});
+
+async function setupGeminiSpawnContext() {
+  const root = mkdtempSync(join(tmpdir(), "orca-910-r3-gem-"));
+  cleanups.push(() => { rmSync(root, { recursive: true, force: true }); });
+  const core = new FakeWorkGroupCore(join(root, "work"));
+  await core.addTerminal("m1:t1");
+  const wiring = new WiringCore(core);
+  wiring.prepareMac("m1");
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const logger = createNoopLogger();
+  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
+  authService.ensureOwnerToken();
+  const gemToml = [
+    "[roles.worker]",
+    'invocation = "gemini_app"',
+    'ai_program = "gemini_app"',
+    "max_concurrent_per_project = 2",
+  ].join("\n");
+  const orchestration = await loadOrchestrationConfig({ localOverrideToml: `${AGY_MODELS}\n${gemToml}\n` });
+  const config = loadServerConfig({ homeDir: root, env: { HOME: root } });
+  const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
+    config,
+    orchestration,
+    herdrClient: wiring.client,
+    herdrDispatch: wiring.dispatch,
+    projectResolver: {
+      resolveProject: () => Promise.resolve({ kind: "other", id: "other", machineCode: null, name: "Other" }),
+      lookupRemoteRepo: () => Promise.resolve(null),
+      clearCache: () => undefined,
+    },
+    store, authService, getApiBaseUrl: () => LOCAL_API_BASE, getRemoteApiBaseUrl: () => null,
+    allowInsecureRemoteSpawnUrl: true, logger, homeOpt: { homeDir: root }, nowOpt: {},
+  });
+  await boardService.start();
+  cleanups.push(async () => {
+    workGroupService.close(); await boardService.stop(); core.detach(); store.close();
+  });
+  const started = await workGroupService.startWorkGroup(OWNER, {
+    projectId: PROJECT_ID, issueNumber: 910, leadTerminalId: LEAD_TERMINAL,
+  });
+  if (!started.ok) throw new Error("failed to start work group");
+  return { wiring, workGroupService, groupId: started.output.groupId };
+}
+
+it("R3: omits --cwd (and never passes /tmp) when spawning gemini_app without worktree, and passes --cwd <worktreePath> when provided", async () => {
+  const noWt = await setupGeminiSpawnContext();
+  const resNoWt = await noWt.workGroupService.spawnWorkGroup(OWNER, {
+    groupId: noWt.groupId, role: WORKER_ROLE, machine: "m1", name: "wk-gem-no-wt",
+  });
+  expect(resNoWt.ok, JSON.stringify(resNoWt)).toBe(true);
+  const argvNoWt = noWt.wiring.spawn.runs.find((r) => r.params.labels?.["orca.role"] === "worker")?.params.argv ?? [];
+  expect(argvNoWt.length).toBeGreaterThan(0);
+  expect(argvNoWt).not.toContain("--cwd");
+  expect(argvNoWt).not.toContain("/tmp");
+
+  const wtPath = "/srv/orca/worktrees/wg-910-gem";
+  const withWt = await setupGeminiSpawnContext();
+  const resWithWt = await withWt.workGroupService.spawnWorkGroup(OWNER, {
+    groupId: withWt.groupId,
+    role: WORKER_ROLE,
+    machine: "m1",
+    name: "wk-gem-with-wt",
+    worktree: {
+      originUrl: ORIGIN_URL,
+      repoPath: "/srv/orca/repos/repo",
+      worktreePath: wtPath,
+      branch: "feat/910-gem",
+      baseRef: "origin/main",
+    },
+  });
+  expect(resWithWt.ok, JSON.stringify(resWithWt)).toBe(true);
+  const argvWithWt = withWt.wiring.spawn.runs.find((r) => r.params.labels?.["orca.role"] === "worker")?.params.argv ?? [];
+  const cwdIdx = argvWithWt.indexOf("--cwd");
+  expect(cwdIdx).toBeGreaterThanOrEqual(0);
+  expect(argvWithWt[cwdIdx + 1]).toBe(wtPath);
 });
