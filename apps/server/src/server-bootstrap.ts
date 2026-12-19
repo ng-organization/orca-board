@@ -13,7 +13,11 @@ import {
 } from "./adapters/github-cli.ts";
 import { acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
-import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
+import type { HerdrClientPort } from "./adapters/herdr-types.ts";
+import {
+  createProjectResolver,
+  type ProjectResolverPort,
+} from "./adapters/project-resolver.ts";
 import {
   TAILSCALE_HOST_CACHE_FILE_NAME,
 } from "./adapters/tailscale/tailscale-host-cache.ts";
@@ -35,6 +39,36 @@ export { resolveGithubCliTimeoutMs, type TailscaleHostResolver };
 export type GithubCliAdapterFactory = (
   options: GithubCliAdapterOptions,
 ) => GithubCliAdapter;
+
+export type StartServerProjectResolverOption =
+  | ProjectResolverPort
+  | (Omit<ProjectResolverPort, "lookupRemoteRepo"> &
+      Partial<Pick<ProjectResolverPort, "lookupRemoteRepo">>);
+
+export function resolveProjectResolver(
+  config: ServerConfig,
+  herdrClient: HerdrClientPort,
+  logger: ServerLogger,
+  resolver?: StartServerProjectResolverOption,
+): ProjectResolverPort {
+  if (resolver === undefined) {
+    return createProjectResolver({
+      herdrClient,
+      cacheTtlMs: config.herdr.project_cache_ttl_ms,
+      remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
+      remoteAliases: config.projects.remoteAliases,
+      logger,
+    });
+  }
+  return {
+    resolveProject: (input) => resolver.resolveProject(input),
+    lookupRemoteRepo: (projectId) =>
+      resolver.lookupRemoteRepo?.(projectId) ?? Promise.resolve(null),
+    clearCache: () => {
+      resolver.clearCache();
+    },
+  };
+}
 
 export interface StartupHelperOptions {
   readonly configOptions?: LoadConfigOptions;

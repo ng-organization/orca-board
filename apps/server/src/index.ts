@@ -13,7 +13,7 @@ import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { ServerAlreadyRunningError, type ExclusiveFileLock } from "./adapters/lock.ts";
 import type { ServerLogger } from "./adapters/logger.ts";
-import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
+import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
@@ -24,7 +24,7 @@ import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { createOwnerSlashCommandsRouteHandler } from "./api/owner-slash-commands-route.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, executeServerTeardown, isServiceModeEnv, listenHttpServer, recordStartupFailure, type ServerTeardownSteps } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
-import { createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, type GithubCliAdapterFactory, type TailscaleHostResolver } from "./server-bootstrap.ts";
+import { createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveProjectResolver, type GithubCliAdapterFactory, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
@@ -46,10 +46,6 @@ export {
   type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort, type IssuesService, type LoadConfigOptions, type OwnerSendService, type ProjectResolverPort,
   type QuestionService, type QuotaSectionConfig, type QuotaService, type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
-
-type StartServerProjectResolverOption =
-  | ProjectResolverPort
-  | (Omit<ProjectResolverPort, "lookupRemoteRepo"> & Partial<Pick<ProjectResolverPort, "lookupRemoteRepo">>);
 
 export interface StartServerOptions {
   readonly config?: ServerConfig; readonly configOptions?: LoadConfigOptions;
@@ -106,25 +102,6 @@ function resolveHerdrAdapters(
   return { herdrScope, herdrClient, herdrDispatch };
 }
 
-function resolveProjectResolver(
-  config: ServerConfig,
-  herdrClient: HerdrClientPort,
-  logger: ServerLogger,
-  resolver?: StartServerProjectResolverOption,
-): ProjectResolverPort {
-  if (resolver === undefined) {
-    return createProjectResolver({
-      herdrClient, cacheTtlMs: config.herdr.project_cache_ttl_ms, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, logger,
-      ...(config.projects !== undefined ? { remoteAliases: config.projects.remoteAliases } : {}),
-    });
-  }
-  return {
-    resolveProject: (input) => resolver.resolveProject(input),
-    lookupRemoteRepo: (projectId) => resolver.lookupRemoteRepo?.(projectId) ?? Promise.resolve(null),
-    clearCache: () => { resolver.clearCache(); },
-  };
-}
-
 function buildRuntimeServices(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions) {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const quotaService = createQuotaService({
@@ -154,7 +131,8 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const boardService = createBoardService({
     herdrClient, projectResolver, store, eventBus, logger, activityThrottleMs: config.server.activity_throttle_ms,
     crashedAgentRetentionHours: config.server.crashed_agent_retention_hours, machinePollIntervalMs: config.herdr.machine_poll_interval_ms,
-    extraKnownCommands: config.agents.known_commands, ...homeOpt, ...nowOpt, ...(config.projects !== undefined ? { remoteAliases: config.projects.remoteAliases } : {}),
+    extraKnownCommands: config.agents.known_commands,
+    remoteAliases: config.projects.remoteAliases, ...homeOpt, ...nowOpt,
   });
   const remoteQueue = new PerMachineSerialQueue();
   const sessionLocator = options?.sessionLocator ?? createSessionLocator({

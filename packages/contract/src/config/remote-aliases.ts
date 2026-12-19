@@ -66,7 +66,7 @@ function validateLayerEntries(
       issues.push({
         source: layer.source,
         key: rawKey,
-        message: `Invalid source remote URL "${rawKey}"`,
+        message: "Invalid source remote URL",
         hint: URL_HINT,
       });
       continue;
@@ -76,7 +76,7 @@ function validateLayerEntries(
       issues.push({
         source: layer.source,
         key: rawKey,
-        message: `Invalid target remote URL "${rawValue}"`,
+        message: "Invalid target remote URL",
         hint: URL_HINT,
       });
       continue;
@@ -86,7 +86,7 @@ function validateLayerEntries(
       issues.push({
         source: layer.source,
         key: rawKey,
-        message: `Conflicting aliases for "${normalizedFrom}" ("${prevInLayer.to}" vs "${normalizedTo}")`,
+        message: "Conflicting aliases for the same normalized source remote",
         hint: "Keep only one target URL for each normalized source remote in the same config file.",
       });
       continue;
@@ -111,7 +111,6 @@ export interface RemoteOriginIdentity {
 function recordCycleIssue(params: {
   readonly path: readonly string[];
   readonly cycleStart: number;
-  readonly current: string;
   readonly culpritEdge: AliasEdge;
   readonly reportedCycles: Set<string>;
   readonly issues: RemoteAliasIssue[];
@@ -120,11 +119,10 @@ function recordCycleIssue(params: {
   const signature = [...cycleNodes].sort().join("|");
   if (params.reportedCycles.has(signature)) return;
   params.reportedCycles.add(signature);
-  const display = [...cycleNodes, params.current].join(" -> ");
   params.issues.push({
     source: params.culpritEdge.source,
     key: params.culpritEdge.rawKey,
-    message: `Circular remote alias mapping detected: ${display}`,
+    message: "Circular remote alias mapping detected",
     hint: CYCLE_HINT,
   });
 }
@@ -144,7 +142,7 @@ function walkAliasChain(
   for (;;) {
     const cycleStart = pathIndex.get(current);
     if (cycleStart !== undefined) {
-      recordCycleIssue({ path, cycleStart, current, culpritEdge, reportedCycles, issues });
+      recordCycleIssue({ path, cycleStart, culpritEdge, reportedCycles, issues });
       return null;
     }
     const nextEdge = edges.get(current);

@@ -152,10 +152,24 @@ it.each([
     label: "dotless localhost with port",
     from: "https://alice:tok_secret_987@localhost:3000/a/b.git",
     to: "https://localhost:3000/a/b",
+    secrets: ["alice", "tok_secret_987"],
+  },
+  {
+    label: "HTTPS password containing unescaped slash",
+    from: "https://alice:abc/def@localhost:3000/a/b.git",
+    to: "https://localhost:3000/a/b",
+    secrets: ["alice", "abc/def"],
+  },
+  {
+    label: "missing scheme with userinfo",
+    from: "alice:tok@localhost/org/repo",
+    to: "https://localhost:3000/a/b",
+    secrets: ["alice", "tok"],
   },
 ])("redacts credential-bearing URLs in single-layer remote_aliases errors ($label)", async ({
   from,
   to,
+  secrets = ["alice", "tok_secret_987"],
 }) => {
   const overrideToml = `[projects.remote_aliases]\n"${from}" = "${to}"\n`;
   const resolved = await resolveCliConfig({
@@ -168,10 +182,10 @@ it.each([
   const { params, detail = "" } = resolved.failure.envelope.error;
   const field = String(params["field"] ?? "");
   expect(field).toBe("projects.remote_aliases.<redacted-key>");
-  expect(field).not.toContain("alice");
-  expect(field).not.toContain("tok_secret_987");
-  expect(detail).not.toContain("alice");
-  expect(detail).not.toContain("tok_secret_987");
+  for (const secret of secrets) {
+    expect(field).not.toContain(secret);
+    expect(detail).not.toContain(secret);
+  }
 });
 
 it("redacts credential-bearing dotless host URLs in cross-layer remote_aliases errors", () => {
