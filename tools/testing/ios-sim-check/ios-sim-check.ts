@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseJson } from "@orca-board/contract";
 import { planRealVerifyRun } from "../real-verify/real-verify-plan.ts";
-import { startSafariSession, waitForChildExit, waitForChildReady, type CleanupRegistrar } from "./appium-safari-session.ts";
+import { onceAsync, startSafariSession, waitForChildExit, waitForChildReady, type CleanupRegistrar } from "./appium-safari-session.ts";
 import { MANUAL_CHECK_ITEMS, SampleSchema, evaluateSample, type IosSimReport } from "./ios-sim-checks.ts";
 import { startIosDemoServer } from "./ios-sim-demo-server.ts";
 import {
@@ -122,15 +122,12 @@ async function startIsolatedRealVerifyBuild(
     [join(repoRoot, REAL_VERIFY_ENTRY), "--instance", REAL_VERIFY_INSTANCE, "serve"],
     { cwd: repoRoot, env: { ...env }, stdio: ["ignore", "pipe", "pipe"] },
   );
-  let stopped = false;
-  const stop = async (): Promise<void> => {
-    if (stopped) return;
-    stopped = true;
+  const stop = onceAsync(async (): Promise<void> => {
     child.kill("SIGTERM");
     await waitForChildExit(child, 8_000);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     cleanIsolatedInstance(repoRoot, env);
-  };
+  });
   registerCleanup(stop);
   try {
     await waitForChildReady(child, "隔离看板", 120_000, (buf) => buf.includes("127.0.0.1") || existsSync(indexHtml));
@@ -179,16 +176,32 @@ async function executeWithLockedSimulator(
   return hasFailure ? 1 : 0;
 }
 
-async function runCleanupStack(stack: readonly (() => Promise<void>)[]): Promise<void> {
-  for (let i = stack.length - 1; i >= 0; i -= 1) {
-    const fn = stack[i];
-    if (fn === undefined) continue;
-    try {
-      await fn();
-    } catch (err: unknown) {
-      process.stderr.write(`[verify:ios] cleanup error: ${err instanceof Error ? err.message : String(err)}\n`);
+export interface CleanupCoordinator {
+  readonly register: CleanupRegistrar;
+  readonly runAll: () => Promise<void>;
+}
+
+export function createCleanupCoordinator(): CleanupCoordinator {
+  const stack: (() => Promise<void>)[] = [];
+  let inFlight: Promise<void> | null = null;
+  const drain = async (): Promise<void> => {
+    for (let fn = stack.pop(); fn !== undefined; fn = stack.pop()) {
+      try {
+        await fn();
+      } catch (err: unknown) {
+        process.stderr.write(`[verify:ios] cleanup error: ${err instanceof Error ? err.message : String(err)}\n`);
+      }
     }
-  }
+  };
+  return {
+    register: (fn) => { stack.push(onceAsync(fn)); },
+    runAll: () => {
+      if (inFlight === null) {
+        inFlight = drain();
+      }
+      return inFlight;
+    },
+  };
 }
 
 async function runLiveIosCheck(
@@ -206,13 +219,12 @@ async function runLiveIosCheck(
   const lockResult = acquireSingletonLock(env);
   if (!lockResult.ok) { process.stderr.write(`${lockResult.reason}\n`); return 1; }
 
-  const cleanupStack: (() => Promise<void>)[] = [];
-  const registerCleanup: CleanupRegistrar = (fn) => { cleanupStack.push(fn); };
+  const cleanup = createCleanupCoordinator();
   let handlingSignal = false;
   const onSignal = (sig: NodeJS.Signals): void => {
     if (handlingSignal) return;
     handlingSignal = true;
-    runCleanupStack(cleanupStack).catch((err: unknown) => {
+    cleanup.runAll().catch((err: unknown) => {
       process.stderr.write(`[verify:ios] signal cleanup error: ${err instanceof Error ? err.message : String(err)}\n`);
     }).finally(() => {
       lockResult.lock.release();
@@ -222,11 +234,11 @@ async function runLiveIosCheck(
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
   try {
-    return await executeWithLockedSimulator(args, outDir, repoRoot, envCheck, env, registerCleanup);
+    return await executeWithLockedSimulator(args, outDir, repoRoot, envCheck, env, cleanup.register);
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
-    await runCleanupStack(cleanupStack);
+    await cleanup.runAll();
     lockResult.lock.release();
   }
 }
