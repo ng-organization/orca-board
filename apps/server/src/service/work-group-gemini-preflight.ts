@@ -228,6 +228,31 @@ async function installMissingDependencies(
   };
 }
 
+function refuseInstallForMacOs(
+  tracker: ConsentTracker,
+  machine: string,
+  macOs: { readonly item: GeminiAppCheckItem; readonly isNonMacOs: boolean },
+): GeminiAppConsentResult {
+  if (macOs.isNonMacOs) {
+    return {
+      machine,
+      consent: true,
+      installed: [],
+      failed: [],
+      message: `Cannot install Gemini App dependencies on non-macOS device "${machine}".`,
+    };
+  }
+  tracker.setLastInstallError(machine, macOs.item.message);
+  return {
+    machine,
+    consent: true,
+    installed: [],
+    failed: [],
+    message: macOs.item.message,
+    retryHint: `Ensure "${machine}" is reachable and "uname -s" succeeds, then re-run answerInstallConsent({ machine: "${machine}", consent: true }).`,
+  };
+}
+
 async function runAnswerInstallConsent(
   deps: GeminiAppPreflightDeps,
   tracker: ConsentTracker,
@@ -246,15 +271,7 @@ async function runAnswerInstallConsent(
     };
   }
   const macOs = await checkMacOs(deps.client, machine);
-  if (macOs.item.status !== "pass") {
-    return {
-      machine,
-      consent: true,
-      installed: [],
-      failed: [],
-      message: `Cannot install Gemini App dependencies on non-macOS device "${machine}".`,
-    };
-  }
+  if (macOs.item.status !== "pass") return refuseInstallForMacOs(tracker, machine, macOs);
   const homeResult = await resolveHomeDir(deps.client, machine);
   if (!homeResult.ok) {
     tracker.setLastInstallError(machine, homeResult.reason);

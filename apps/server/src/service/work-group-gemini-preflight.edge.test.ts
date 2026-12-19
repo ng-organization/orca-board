@@ -214,3 +214,49 @@ describe("gemini app install error pass-through and terminal cleanup", () => {
     expect((await createGeminiAppPreflightChecker(timeoutRig.deps).check({ machine: "mac-a" })).checks.find((c) => c.id === "accessibility")?.message).toContain("timed out");
   });
 });
+
+describe("gemini app OS probe failure during consented install", () => {
+  it("propagates uname timeout/disconnect during consented install instead of misreporting non-macOS", async () => {
+    let unameFailure: "none" | "timeout" | "disconnect" = "none";
+    const rig = makeRig({
+      exec: (params) => {
+        if (params.argv[0] === "uname") {
+          if (unameFailure === "timeout") return Promise.resolve(fakeHcExecResult({ code: null, timedOut: true }));
+          if (unameFailure === "disconnect") return Promise.reject(new Error("ssh connection reset"));
+        }
+        if (params.argv[0] === "test" && (params.argv[2] ?? "").includes("SKILL.md")) {
+          return Promise.resolve(fakeHcExecResult({ code: 1 }));
+        }
+        return Promise.resolve(baseDarwinReply(params));
+      },
+    });
+    const checker = createGeminiAppPreflightChecker(rig.deps);
+    expect((await checker.check({ machine: "mac-a" })).needsInstallConsent).toBe(true);
+
+    unameFailure = "timeout";
+    const timedOut = await checker.answerInstallConsent({ machine: "mac-a", consent: true });
+    expect(timedOut.installed).toEqual([]);
+    expect(timedOut.message).toContain("timed out");
+    expect(timedOut.message).not.toContain("non-macOS");
+    expect(timedOut.retryHint).toBeDefined();
+
+    unameFailure = "none";
+    const afterTimeout = await checker.check({ machine: "mac-a" });
+    expect(afterTimeout.needsInstallConsent).toBe(false);
+    expect(afterTimeout.message).toContain("prior consented install failed");
+    expect(afterTimeout.message).toContain("timed out");
+
+    unameFailure = "disconnect";
+    const disconnected = await checker.answerInstallConsent({ machine: "mac-a", consent: true });
+    expect(disconnected.installed).toEqual([]);
+    expect(disconnected.message).toContain("ssh connection reset");
+    expect(disconnected.message).not.toContain("non-macOS");
+    expect(disconnected.retryHint).toBeDefined();
+
+    unameFailure = "none";
+    const afterDisconnect = await checker.check({ machine: "mac-a" });
+    expect(afterDisconnect.needsInstallConsent).toBe(false);
+    expect(afterDisconnect.message).toContain("prior consented install failed");
+    expect(afterDisconnect.message).toContain("ssh connection reset");
+  });
+});
