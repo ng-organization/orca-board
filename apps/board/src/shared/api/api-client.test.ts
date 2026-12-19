@@ -15,7 +15,6 @@ import {
   extractSlashCommandsUnavailableReason,
   getErrorMessageKey,
 } from "./api-client.ts";
-import { createOwnerSendClient } from "../../conversation/composer/owner-send-client.ts";
 
 function makeRecordingFetch(
   seen: { readonly method: string; readonly path: string; readonly contentType: string | null }[],
@@ -93,9 +92,9 @@ it("classifies Segment 3 ORPC error codes cleanly", () => {
   expect(classifyApiError(new ORPCError("UNKNOWN", { status: 415 }))).toBe("UNSUPPORTED_IMAGE_TYPE");
 });
 
-it("sends owner messages via dedicated createOwnerSendClient while omitting sendMessage from generic board client", async () => {
+it("sends owner messages via unified board client agents.sendMessage", async () => {
   const seen: { readonly method: string; readonly path: string }[] = [];
-  const ownerSend = createOwnerSendClient({
+  const bundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => "tok-owner",
     fetch: (input, init) => {
@@ -118,7 +117,7 @@ it("sends owner messages via dedicated createOwnerSendClient while omitting send
       );
     },
   });
-  const out = await ownerSend.sendMessage({
+  const out = await bundle.client.agents.sendMessage({
     agentId: AgentIdSchema.parse("m1:t1"),
     expectedStatus: "idle",
     text: "hello",

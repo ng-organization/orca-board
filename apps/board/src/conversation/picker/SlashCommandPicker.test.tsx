@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {
   AgentSummarySchema,
+  parseJson,
   type AgentSummary,
   type SlashCommand,
 } from "@orca-board/contract";
@@ -8,9 +9,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
-import type { OwnerSendClient } from "../composer/owner-send-client.ts";
 
 afterEach(() => {
   cleanup();
@@ -49,17 +50,34 @@ interface RenderComposerOptions {
 function createFakeSlashFetch(
   options: RenderComposerOptions,
   calls: { readonly refresh: boolean }[],
+  sent: string[],
 ): typeof globalThis.fetch {
-  return (input, init) => {
+  return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
-    calls.push({ refresh: new URL(req.url).searchParams.get("refresh") === "true" });
+    const url = new URL(req.url);
+    const msgMatch = /^\/api\/agents\/([^/]+)\/messages$/u.exec(decodeURIComponent(url.pathname));
+    if (req.method === "POST" && msgMatch !== null) {
+      const body = parseJson(await req.text(), z.looseObject({ text: z.string() }));
+      sent.push(body.text);
+      return new Response(
+        JSON.stringify({
+          messageId: "msg:001122334455",
+          agentId: msgMatch[1] ?? "m1:t1",
+          deliveryState: "delivered",
+          sentAt: "2026-12-10T09:00:01.000Z",
+          imageCount: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    calls.push({ refresh: url.searchParams.get("refresh") === "true" });
     const body = options.unavailable === true
       ? { defined: true, status: 502, code: "SLASH_COMMANDS_UNAVAILABLE", message: "SLASH_COMMANDS_UNAVAILABLE", data: { params: { reason: "probe_failed" }, retryable: true, aiHint: "retry_with_backoff" } }
       : { supported: options.supported ?? true, commands: [...(options.commands ?? makeCommands(3))], fetchedAt: "2026-12-10T09:00:00.000Z" };
-    return Promise.resolve(new Response(JSON.stringify(body), {
+    return new Response(JSON.stringify(body), {
       status: options.unavailable === true ? 502 : 200,
       headers: { "content-type": "application/json" },
-    }));
+    });
   };
 }
 
@@ -69,20 +87,8 @@ function renderComposer(options: RenderComposerOptions) {
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => "tok-owner",
-    fetch: createFakeSlashFetch(options, calls),
+    fetch: createFakeSlashFetch(options, calls, sent),
   });
-  const ownerSendClient: OwnerSendClient = {
-    sendMessage: (input) => {
-      sent.push(input.text);
-      return Promise.resolve({
-        messageId: "msg:001122334455",
-        agentId: input.agentId,
-        deliveryState: "delivered",
-        sentAt: "2026-12-10T09:00:01.000Z",
-        imageCount: 0,
-      });
-    },
-  };
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -91,7 +97,6 @@ function renderComposer(options: RenderComposerOptions) {
       <MessageComposer
         locale={options.locale ?? "zh-CN"}
         apiBundle={apiBundle}
-        ownerSendClient={ownerSendClient}
         agent={agent}
         viewingPreviousSession={false}
         isDisconnected={isDisconnected}

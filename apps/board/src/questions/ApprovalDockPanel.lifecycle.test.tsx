@@ -11,7 +11,6 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { BoardApp } from "../BoardApp.tsx";
-import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
 import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../shared/api/api-client.ts";
@@ -101,7 +100,7 @@ function renderLifecycleBoard(state: LifecycleHarnessState) {
   };
   render(
     <BoardApp
-      apiBundle={createBoardApiClient(base)} ownerSendClient={createOwnerSendClient(base)}
+      apiBundle={createBoardApiClient(base)}
       eventStreamAdapter={reconnectStream.createAdapter()} conversationStreamAdapter={convAdapter}
       terminalScreenStreamAdapter={screenAdapter} credentialStore={credentialStore}
       initialLocale="zh-CN" now={() => Date.parse("2026-12-10T10:10:00.000Z")}

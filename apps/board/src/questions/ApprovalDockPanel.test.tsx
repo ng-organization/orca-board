@@ -13,7 +13,6 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { BoardApp } from "../BoardApp.tsx";
-import { createOwnerSendClient } from "../conversation/composer/owner-send-client.ts";
 import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../shared/api/api-client.ts";
@@ -137,7 +136,6 @@ function renderU8Board(state: U8HarnessState) {
   render(
     <BoardApp
       apiBundle={createBoardApiClient(base)}
-      ownerSendClient={createOwnerSendClient(base)}
       eventStreamAdapter={reconnectStream.createAdapter()}
       conversationStreamAdapter={convAdapter}
       terminalScreenStreamAdapter={screenAdapter}

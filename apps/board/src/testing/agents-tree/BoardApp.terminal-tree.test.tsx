@@ -10,7 +10,6 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
-import { createOwnerSendClient } from "../../conversation/composer/owner-send-client.ts";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
@@ -84,7 +83,6 @@ function setupTreeBoard(
   const fakeFetch = createFakeSeg3Fetch(fakeState, convStream);
   const apiOpts = { baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(), fetch: fakeFetch };
   const apiBundle = createBoardApiClient(apiOpts);
-  const ownerSendClient = createOwnerSendClient(apiOpts);
   const eventAdapter: EventStreamAdapter = {
     subscribeEvents: (...args) => Promise.resolve(boardStream.toIterable(args[1].signal)),
   };
@@ -96,7 +94,7 @@ function setupTreeBoard(
   };
   render(
     <BoardApp
-      apiBundle={apiBundle} ownerSendClient={ownerSendClient} eventStreamAdapter={eventAdapter}
+      apiBundle={apiBundle} eventStreamAdapter={eventAdapter}
       conversationStreamAdapter={convAdapter} terminalScreenStreamAdapter={screenAdapter}
       credentialStore={credentialStore} initialLocale="zh-CN"
       now={() => Date.parse("2026-12-09T10:10:00.000Z")}

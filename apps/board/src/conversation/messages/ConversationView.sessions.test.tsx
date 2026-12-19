@@ -16,7 +16,6 @@ import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createMemoryStorage } from "../../testing/conversation/board-conversation-test-fixture.ts";
 import { createFakeSeg5Fetch, type FakeSeg5ServerState } from "../../testing/conversation/board-questions-test-fixture.ts";
-import { createOwnerSendClient } from "../composer/owner-send-client.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { formatSessionStartedAt } from "../session/SessionSelector.tsx";
 
@@ -160,7 +159,6 @@ function setupSessionsBoard(initialSessions: readonly RawSessionEntry[], current
     <StrictMode>
       <BoardApp
         apiBundle={createBoardApiClient(base)}
-        ownerSendClient={createOwnerSendClient(base)}
         eventStreamAdapter={{
           subscribeEvents: (...args) => {
             boardStream = new QueueStream<Segment5BoardEvent>();

@@ -18,7 +18,6 @@ import {
   validateImageFileForUpload,
   type ComposerImageItem,
 } from "./image-attachments.ts";
-import type { OwnerSendClient } from "./owner-send-client.ts";
 import {
   formatQuotedMessage,
   type ComposerQuote,
@@ -26,7 +25,6 @@ import {
 
 export interface UseComposerControllerParams {
   readonly apiBundle: BoardApiClientBundle;
-  readonly ownerSendClient: OwnerSendClient;
   readonly agent: AgentSummary | null;
   readonly isLocked: boolean;
   readonly postDenyUnlock?: boolean;
@@ -178,7 +176,7 @@ function useImageUploadQueue(params: {
 }
 
 function useSendMessageMutation(params: {
-  readonly ownerSendClient: OwnerSendClient;
+  readonly apiBundle: BoardApiClientBundle;
   readonly onSuccess: (output: SendAgentMessageOutput, sentText: string, sentQuotes: readonly ComposerQuote[]) => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
@@ -193,7 +191,7 @@ function useSendMessageMutation(params: {
       readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
       readonly sentQuotes: readonly ComposerQuote[];
     }) => {
-      const output = await params.ownerSendClient.sendMessage({
+      const output = await params.apiBundle.client.agents.sendMessage({
         agentId: input.agentId, expectedStatus: input.expectedStatus, text: input.text,
         ...(input.imageIds.length > 0 ? { imageIds: [...input.imageIds] } : {}),
       });
@@ -240,13 +238,13 @@ function deriveSubmitState(params: {
 }
 
 export function useComposerController(params: UseComposerControllerParams): ComposerController {
-  const { apiBundle, ownerSendClient, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
+  const { apiBundle, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
   const [text, setText] = useState<string>("");
   const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const uploadQueue = useImageUploadQueue({ apiBundle, onUnauthorized, onVersionMismatch, onError: setErrorCode });
   const sendMutation = useSendMessageMutation({
-    ownerSendClient,
+    apiBundle,
     onSuccess: (output, sentText, sentQuotes) => {
       setText("");
       uploadQueue.clearImages();

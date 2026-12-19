@@ -8,7 +8,6 @@ import {
   appendComposerQuote, removeComposerQuoteAt, removeSentComposerQuotes, updateQuoteListForKey,
   type ComposerQuote, type QuoteDraftsController,
 } from "./conversation/composer/composer-quote-format.ts";
-import { createOwnerSendClient, type OwnerSendClient } from "./conversation/composer/owner-send-client.ts";
 import {
   createOrpcConversationStreamAdapter, type ConversationStreamAdapter,
 } from "./conversation/session/conversation-stream.ts";
@@ -33,7 +32,6 @@ import {
 export interface BoardSessionOptions {
   readonly baseUrl?: string;
   readonly apiBundle?: BoardApiClientBundle;
-  readonly ownerSendClient?: OwnerSendClient;
   readonly eventStreamAdapter?: EventStreamAdapter;
   readonly conversationStreamAdapter?: ConversationStreamAdapter;
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
@@ -59,7 +57,6 @@ export interface BoardSessionSetup {
   readonly questionStore: QuestionStore;
   readonly queryClient: QueryClient;
   readonly apiBundle: BoardApiClientBundle;
-  readonly ownerSendClient: OwnerSendClient;
   readonly eventStreamAdapter: EventStreamAdapter;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly terminalScreenStreamAdapter: TerminalScreenStreamAdapter;
@@ -96,14 +93,13 @@ function createSessionClients(options: BoardSessionOptions, tokenHolder: Pairing
   const apiBaseUrl = options.baseUrl ?? getDefaultBaseUrl();
   const clientOpts = { baseUrl: apiBaseUrl, getToken: () => tokenHolder.get() };
   const apiBundle = options.apiBundle ?? createBoardApiClient(clientOpts);
-  const ownerSendClient = options.ownerSendClient ?? createOwnerSendClient(clientOpts);
   const eventStreamAdapter = options.eventStreamAdapter ?? createOrpcEventStreamAdapter(apiBundle.client);
   const conversationStreamAdapter =
     options.conversationStreamAdapter ?? createOrpcConversationStreamAdapter(apiBundle.client);
   const terminalScreenStreamAdapter =
     options.terminalScreenStreamAdapter ?? createOrpcTerminalScreenStreamAdapter(apiBundle.client);
   return {
-    apiBaseUrl, apiBundle, ownerSendClient, eventStreamAdapter,
+    apiBaseUrl, apiBundle, eventStreamAdapter,
     conversationStreamAdapter, terminalScreenStreamAdapter,
   };
 }

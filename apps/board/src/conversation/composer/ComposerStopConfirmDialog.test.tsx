@@ -50,6 +50,7 @@ function createStopTestApiBundle(
   params: {
     readonly holdByAgent?: Readonly<Record<string, Promise<void>>>;
     readonly failAgents?: ReadonlySet<string>;
+    readonly getHoldSend?: () => Promise<void> | undefined;
   },
   interruptCalls: { readonly agentId: string; readonly body: unknown }[],
 ) {
@@ -62,6 +63,21 @@ function createStopTestApiBundle(
       if (path.endsWith("/slash-commands")) {
         return new Response(
           JSON.stringify({ supported: true, fetchedAt: "2026-12-10T09:00:00.000Z", commands: [] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      const sendMatch = /\/agents\/([^/]+)\/messages$/u.exec(path);
+      if (req.method === "POST" && sendMatch !== null) {
+        const holdSend = params.getHoldSend?.();
+        if (holdSend !== undefined) await holdSend;
+        return new Response(
+          JSON.stringify({
+            messageId: "msg:111122223333",
+            agentId: sendMatch[1] ?? "m1:t1",
+            deliveryState: "queued",
+            sentAt: "2026-12-10T09:00:30.000Z",
+            imageCount: 0,
+          }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
@@ -101,13 +117,6 @@ function createStopTestHarness(params: {
     <QueryClientProvider client={queryClient}>
       <MessageComposer
         locale="zh-CN" apiBundle={apiBundle}
-        ownerSendClient={{
-          sendMessage: async (req) => {
-            const holdSend = params.getHoldSend?.();
-            if (holdSend !== undefined) await holdSend;
-            return { messageId: "msg:111122223333", agentId: req.agentId, deliveryState: "queued", sentAt: "2026-12-10T09:00:30.000Z", imageCount: 0 };
-          },
-        }}
         agent={opts.agent ?? makeAgent("working")} viewingPreviousSession={opts.viewingPreviousSession === true}
         sessionSwitchBus={sessionSwitchBus} quotes={opts.quotes ?? []}
         onRemoveQuote={() => undefined} onQuotesSent={() => undefined}

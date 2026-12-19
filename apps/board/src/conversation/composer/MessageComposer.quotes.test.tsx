@@ -3,6 +3,7 @@
 // 第 4 条的像素布局（互不遮挡、390px 无横向滚动）和第 2 条的折叠行数、等宽字体在 happy-dom 里量不了，判单看工人截图证据。
 import {
   AgentSummarySchema,
+  parseJson,
   type AgentSummary,
   type SendAgentMessageOutput,
 } from "@orca-board/contract";
@@ -10,9 +11,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { MessageComposer } from "./MessageComposer.tsx";
-import type { OwnerSendClient } from "./owner-send-client.ts";
 
 afterEach(() => {
   cleanup();
@@ -44,6 +45,30 @@ interface RenderOptions {
   readonly failSend?: boolean;
 }
 
+function createQuotesTestFetch(options: RenderOptions, sent: string[]): typeof globalThis.fetch {
+  return async (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const msgMatch = /^\/api\/agents\/([^/]+)\/messages$/u.exec(decodeURIComponent(new URL(req.url).pathname));
+    if (req.method === "POST" && msgMatch !== null) {
+      const body = parseJson(await req.text(), z.looseObject({ text: z.string() }));
+      sent.push(body.text);
+      if (options.failSend === true) throw new Error("network down");
+      return new Response(
+        JSON.stringify({
+          messageId: "msg:001122334455",
+          agentId: msgMatch[1] ?? "m1:t1",
+          deliveryState: "delivered",
+          sentAt: "2026-12-10T09:00:01.000Z",
+          imageCount: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    // 图片上传和技能列表都挂着不回，只为让图片条停在「上传中」。
+    return new Promise<Response>(() => undefined);
+  };
+}
+
 function renderComposer(options: RenderOptions) {
   const sent: string[] = [];
   const onRemoveQuote = vi.fn<(index: number) => void>();
@@ -52,22 +77,8 @@ function renderComposer(options: RenderOptions) {
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => "tok-owner",
-    // 图片上传和技能列表都挂着不回，只为让图片条停在「上传中」。
-    fetch: () => new Promise<Response>(() => undefined),
+    fetch: createQuotesTestFetch(options, sent),
   });
-  const ownerSendClient: OwnerSendClient = {
-    sendMessage: (input) => {
-      sent.push(input.text);
-      if (options.failSend === true) return Promise.reject(new Error("network down"));
-      return Promise.resolve({
-        messageId: "msg:001122334455",
-        agentId: input.agentId,
-        deliveryState: "delivered",
-        sentAt: "2026-12-10T09:00:01.000Z",
-        imageCount: 0,
-      });
-    },
-  };
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -76,7 +87,6 @@ function renderComposer(options: RenderOptions) {
       <MessageComposer
         locale={options.locale ?? "zh-CN"}
         apiBundle={apiBundle}
-        ownerSendClient={ownerSendClient}
         agent={options.agent ?? makeAgent()}
         viewingPreviousSession={options.viewingPreviousSession ?? false}
         isDisconnected={options.isDisconnected === true}

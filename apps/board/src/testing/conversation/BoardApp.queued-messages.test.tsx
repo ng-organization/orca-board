@@ -15,7 +15,6 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { BoardApp } from "../../BoardApp.tsx";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
-import { createOwnerSendClient } from "../../conversation/composer/owner-send-client.ts";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
@@ -94,13 +93,12 @@ async function openWorkingConversation(options: SetupOptions) {
   const screenStream = new QueueStream<TerminalScreenStreamEvent>();
   const fakeFetch = createQueuedFetch(options);
   const apiBundle = createBoardApiClient({ baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(), fetch: fakeFetch });
-  const ownerSendClient = createOwnerSendClient({ baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(), fetch: fakeFetch });
   const eventAdapter: EventStreamAdapter = { subscribeEvents: (...a) => Promise.resolve(boardStream.toIterable(a[1].signal)) };
   const convAdapter: ConversationStreamAdapter = { subscribeConversation: (...a) => Promise.resolve(convStream.toIterable(a[1].signal)) };
   const screenAdapter: TerminalScreenStreamAdapter = { watchScreen: (...a) => Promise.resolve(screenStream.toIterable(a[1].signal)) };
   render(
     <BoardApp
-      apiBundle={apiBundle} ownerSendClient={ownerSendClient}
+      apiBundle={apiBundle}
       eventStreamAdapter={eventAdapter} conversationStreamAdapter={convAdapter} terminalScreenStreamAdapter={screenAdapter}
       credentialStore={credentialStore} initialLocale={options.locale ?? "zh-CN"}
       now={() => Date.parse("2026-12-10T10:10:00.000Z")}
