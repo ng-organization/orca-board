@@ -97,11 +97,17 @@ export interface BoardApiClientBundle {
   readonly client: BoardContractClient;
   readonly orpc: BoardOrpcQueryUtils;
   readonly getBoardSettings: () => Promise<BoardSettingsOutput>;
+  readonly fetchHealth: () => Promise<Response>;
 }
 
 export function normalizeBoardApiUrl(baseUrl: string): string {
   const trimmed = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
   return `${trimmed}${API_PREFIX}`;
+}
+
+function normalizeBoardHealthUrl(baseUrl: string): string {
+  const trimmed = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
+  return `${trimmed}/health`;
 }
 
 export function buildBoardApiHeaders(
@@ -124,10 +130,18 @@ export function createBoardApiClient(options: CreateBoardApiClientOptions): Boar
   });
   const client: BoardContractClient = createORPCClient(link);
   const orpc: BoardOrpcQueryUtils = createTanstackQueryUtils(client);
+  const healthUrl = normalizeBoardHealthUrl(options.baseUrl);
   return {
     client,
     orpc,
     getBoardSettings: () => client.board.getSettings(),
+    fetchHealth: () => {
+      const fetchImpl = options.fetch ?? globalThis.fetch;
+      return fetchImpl(healthUrl, {
+        cache: "no-store",
+        headers: buildBoardApiHeaders(options.getToken),
+      });
+    },
   };
 }
 

@@ -25,9 +25,9 @@ function readBuildIdFromBody(body: unknown): string | null {
   return parseValidBuildId(body.buildId);
 }
 
-async function fetchHealthBuildId(): Promise<OpResult<string | null>> {
+async function fetchHealthBuildId(fetchHealth: () => Promise<Response>): Promise<OpResult<string | null>> {
   try {
-    const response = await fetch("/health", { cache: "no-store" });
+    const response = await fetchHealth();
     if (!response.ok) {
       return { ok: false, reason: `health_status_${String(response.status)}` };
     }
@@ -115,6 +115,7 @@ function triggerPageReload(onReload?: () => void): void {
 export interface UseForegroundVersionUpdateParams {
   readonly disabled: boolean;
   readonly hasUnsentDraft: () => boolean;
+  readonly fetchHealth: () => Promise<Response>;
   readonly onReload?: (() => void) | undefined;
 }
 
@@ -126,6 +127,7 @@ export interface ForegroundVersionUpdateState {
 interface UpdateRuntimeState {
   disabled: boolean;
   hasUnsentDraft: () => boolean;
+  fetchHealth: () => Promise<Response>;
   onReload: (() => void) | undefined;
   baseline: string | null;
   inFlightAutoReload: string | null;
@@ -142,7 +144,7 @@ async function runVersionCheck(
   isReturnCheck: boolean,
   onUpdateAvailable: () => void,
 ): Promise<void> {
-  const result = await fetchHealthBuildId();
+  const result = await fetchHealthBuildId(state.fetchHealth);
   if (!isCheckActive(state) || !result.ok || result.value === null) return;
   const nextBuildId = result.value;
   if (state.baseline === null) {
@@ -173,6 +175,7 @@ export function useForegroundVersionUpdate(
   const stateRef = useRef<UpdateRuntimeState>({
     disabled: params.disabled,
     hasUnsentDraft: params.hasUnsentDraft,
+    fetchHealth: params.fetchHealth,
     onReload: params.onReload,
     baseline: null,
     inFlightAutoReload: null,
@@ -183,6 +186,7 @@ export function useForegroundVersionUpdate(
   useEffect(() => {
     stateRef.current.disabled = params.disabled;
     stateRef.current.hasUnsentDraft = params.hasUnsentDraft;
+    stateRef.current.fetchHealth = params.fetchHealth;
     stateRef.current.onReload = params.onReload;
   });
 

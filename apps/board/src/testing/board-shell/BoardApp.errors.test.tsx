@@ -135,8 +135,13 @@ it("triggers reload callback on 426 CONTRACT_VERSION_MISMATCH", async () => {
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-valid");
   let reloadCount = 0;
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130", getToken: () => credentialStore.read(),
+    fetch: () => Promise.resolve(new Response("Not Found", { status: 404 })),
+  });
   render(
     <BoardApp
+      apiBundle={apiBundle}
       credentialStore={credentialStore} initialLocale="zh-CN" onReload={() => { reloadCount += 1; }}
       locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
       eventStreamAdapter={{ subscribeEvents: () => Promise.reject(new ORPCError("CONTRACT_VERSION_MISMATCH", { status: 426, message: "CONTRACT_VERSION_MISMATCH" })) }}

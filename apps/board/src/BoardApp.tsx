@@ -237,6 +237,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const handleComposerDraftChange = useCallback((hasDraft: boolean): void => { composerHasDraftRef.current = hasDraft; }, []);
   const versionUpdate = useForegroundVersionUpdate({
     disabled: state.versionMismatch, onReload: props.onBuildUpdateReload,
+    fetchHealth: props.session.apiBundle.fetchHealth,
     hasUnsentDraft: () => composerHasDraftRef.current || state.quotesController.hasAnyQuotes?.() === true,
   });
   const isAuthenticated = state.token !== null;

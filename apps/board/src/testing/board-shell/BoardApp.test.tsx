@@ -257,8 +257,14 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
 
 it("shows pairing page with short code and device name inputs when unauthenticated and no hash code is present", () => {
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => credentialStore.read(),
+    fetch: () => Promise.resolve(new Response("Not Found", { status: 404 })),
+  });
   render(
     <BoardApp
+      apiBundle={apiBundle}
       credentialStore={credentialStore}
       initialLocale="zh-CN"
       locationHistory={{
