@@ -1,13 +1,13 @@
+import {
+  verifyGhApiBoundRepo,
+  verifyGhTargetRepo,
+  type BoundRepoAliasesInput,
+} from "../shared/bound-repo.ts";
 import type { EnvRecord } from "../git/argv.ts";
 import { inspectGhApiArgs } from "./api.ts";
 import { hasNonEmptyGhRepoEnv, resolveUsesCwdRepoPart } from "./cwd-remote.ts";
 import { inspectGhGistArgs } from "./gist.ts";
-import {
-  isApiEndpointRepoPlaceholder,
-  verifyGhApiBoundRepo,
-  verifyGhTargetRepo,
-  type ParsedGhRepoRef,
-} from "./repo.ts";
+import { isApiEndpointRepoPlaceholder, type ParsedGhRepoRef } from "./repo.ts";
 import type { GhFileRefItem, GhInlineTextItem } from "./rules.ts";
 
 export type GhDenyCode =
@@ -58,6 +58,7 @@ export interface AnalyzeGhOptions {
   readonly stdinIsTTY?: boolean;
   readonly env?: EnvRecord;
   readonly boundRepo?: string;
+  readonly boundRepoAliases?: BoundRepoAliasesInput;
   readonly mode?: "guard";
 }
 
@@ -88,6 +89,9 @@ export function checkRepoOrDeny(params: {
     ...(params.hostnames !== undefined ? { hostnames: params.hostnames } : {}),
     ...(params.options?.env !== undefined ? { env: params.options.env } : {}),
     ...(params.options?.boundRepo !== undefined ? { boundRepo: params.options.boundRepo } : {}),
+    ...(params.options?.boundRepoAliases !== undefined
+      ? { boundRepoAliases: params.options.boundRepoAliases }
+      : {}),
   });
   if (!checked.ok) {
     return {
@@ -128,6 +132,9 @@ export function evaluateApiCommand(
     ...(extracted.hostname !== undefined ? { hostname: extracted.hostname } : {}),
     ...(options?.env !== undefined ? { env: options.env } : {}),
     ...(options?.boundRepo !== undefined ? { boundRepo: options.boundRepo } : {}),
+    ...(options?.boundRepoAliases !== undefined
+      ? { boundRepoAliases: options.boundRepoAliases }
+      : {}),
   });
   if (!apiBoundCheck.ok) {
     return {

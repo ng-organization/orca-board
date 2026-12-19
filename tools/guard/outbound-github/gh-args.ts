@@ -57,7 +57,7 @@ function formatGhDenyReason(decision: Extract<GhCommandDecision, { readonly kind
     case "conflicting_target_repo":
       return `${prefix}：传入了多个互相冲突的 -R/--repo 目标仓库（${decision.detail}），已拒绝。`;
     case "invalid_target_repo":
-      return `${prefix}：-R/--repo 目标仓库格式非法（${decision.detail}），已拒绝。`;
+      return `${prefix}：目标仓库或绑定仓库配置格式非法（${decision.detail}），已拒绝。`;
     case "unrecognized_global_flag":
       return `${prefix}：未识别的前置全局参数（${decision.detail}），不能确认命令类型，拒绝直接放行。`;
     case "unrecognized_flag":

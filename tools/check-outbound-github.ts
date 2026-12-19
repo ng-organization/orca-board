@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { parseBoundRepoAliases, type BoundRepoAliasesInput } from "@orca-board/outbound-args";
 import { runCliIfMain } from "./quality/check-shared.ts";
 import { analyzeGhArgs, type OutboundCommandPlan } from "./guard/outbound-github/gh-args.ts";
 import { checkCwdGitRemoteAgainstBoundRepo } from "./guard/outbound-github/gh-cwd-remote.ts";
@@ -46,6 +47,7 @@ export interface GuardDeps {
   readonly homeDir?: string;
   readonly cwd: string;
   readonly boundRepo?: string;
+  readonly boundRepoAliases?: BoundRepoAliasesInput;
   readonly stdinIsTTY: boolean;
   readonly readStdinBytes: () => Promise<Buffer>;
   readonly readFileBytes: (filePath: string) => Promise<Buffer>;
@@ -53,6 +55,7 @@ export interface GuardDeps {
   readonly checkPrivateConfigReadable: (filePath: string) => Promise<string | null>;
   readonly checkCwdRemote?: (params: {
     readonly boundRepo: string;
+    readonly boundRepoAliases?: BoundRepoAliasesInput;
     readonly summary: string;
   }) => Promise<string | null>;
   readonly runGitleaksStdin: (params: {
@@ -93,33 +96,55 @@ export async function findRealGhBinary(params: {
 async function verifyBoundCwdRemote(
   plan: OutboundCommandPlan,
   boundRepo: string | undefined,
+  boundRepoAliases: BoundRepoAliasesInput,
   deps: GuardDeps,
 ): Promise<string | null> {
   if (boundRepo === undefined || boundRepo.length === 0 || plan.usesCwdRepo !== true) {
     return null;
   }
+  const aliasPart = boundRepoAliases !== undefined ? { boundRepoAliases } : {};
   if (deps.checkCwdRemote !== undefined) {
-    return deps.checkCwdRemote({ boundRepo, summary: plan.summary });
+    return deps.checkCwdRemote({ boundRepo, ...aliasPart, summary: plan.summary });
   }
   return checkCwdGitRemoteAgainstBoundRepo({
     cwd: deps.cwd,
     env: deps.env,
     boundRepo,
+    ...aliasPart,
     summary: plan.summary,
   });
+}
+
+function resolveBoundRepoConfig(deps: GuardDeps):
+  | { readonly ok: true; readonly boundRepo?: string; readonly rawAliases?: BoundRepoAliasesInput }
+  | { readonly ok: false; readonly reason: string } {
+  const boundRepo = deps.boundRepo ?? deps.env["ORCA_BOARD_BOUND_REPO"]?.trim();
+  if (boundRepo === undefined || boundRepo.length === 0) return { ok: true };
+  const rawAliases = deps.boundRepoAliases ?? deps.env["ORCA_BOARD_BOUND_REPO_ALIASES"];
+  const aliasesRes = parseBoundRepoAliases(rawAliases);
+  if (!aliasesRes.ok) {
+    return {
+      ok: false,
+      reason: `已拦下 gh 命令：绑定仓库别名（ORCA_BOARD_BOUND_REPO_ALIASES）格式非法（${aliasesRes.detail}），已拒绝。`,
+    };
+  }
+  return { ok: true, boundRepo, ...(rawAliases !== undefined ? { rawAliases } : {}) };
 }
 
 export async function checkGhInvocation(
   args: readonly string[],
   deps: GuardDeps,
 ): Promise<GuardResult> {
-  const boundRepo = deps.boundRepo ?? deps.env["ORCA_BOARD_BOUND_REPO"]?.trim();
+  const boundCfg = resolveBoundRepoConfig(deps);
+  if (!boundCfg.ok) return { action: "deny", reason: boundCfg.reason };
+  const { boundRepo, rawAliases } = boundCfg;
   const plan = analyzeGhArgs(args, deps.stdinIsTTY, {
     env: deps.env,
-    ...(boundRepo !== undefined && boundRepo.length > 0 ? { boundRepo } : {}),
+    ...(boundRepo !== undefined ? { boundRepo } : {}),
+    ...(rawAliases !== undefined ? { boundRepoAliases: rawAliases } : {}),
   });
   if (plan.denied !== undefined) return { action: "deny", reason: plan.denied.reason };
-  const cwdDeny = await verifyBoundCwdRemote(plan, boundRepo, deps);
+  const cwdDeny = await verifyBoundCwdRemote(plan, boundRepo, rawAliases, deps);
   if (cwdDeny !== null) return { action: "deny", reason: cwdDeny };
   if (!plan.isOutbound) return { action: "allow", stdinBytes: null };
 
@@ -151,7 +176,7 @@ export async function checkGhInvocation(
     summary: plan.summary,
     args,
     parts: collected.parts,
-    ...(boundRepo !== undefined && boundRepo.length > 0 ? { boundRepo } : {}),
+    ...(boundRepo !== undefined ? { boundRepo } : {}),
     ...(resolvedTargetRepo !== undefined && resolvedTargetRepo.length > 0
       ? { targetRepo: resolvedTargetRepo }
       : {}),
@@ -249,8 +274,7 @@ export function createDefaultDeps(options?: {
     readGitFillMessages: (baseBranch) =>
       readLocalGitFillMessages({ cwd: resolvedCwd, env, ...(baseBranch !== undefined ? { baseBranch } : {}) }),
     checkPrivateConfigReadable,
-    checkCwdRemote: ({ boundRepo, summary }) =>
-      checkCwdGitRemoteAgainstBoundRepo({ cwd: resolvedCwd, env, boundRepo, summary }),
+    checkCwdRemote: (params) => checkCwdGitRemoteAgainstBoundRepo({ cwd: resolvedCwd, env, ...params }),
     runGitleaksStdin: async (params) => {
       const resolved = await resolvePinnedGitleaksBin({
         env,

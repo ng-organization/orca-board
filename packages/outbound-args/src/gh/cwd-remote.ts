@@ -1,8 +1,13 @@
 import {
+  resolveBoundRepoSet,
+  type BoundRepoAliasesInput,
+  type BoundRepoSet,
+} from "../shared/bound-repo.ts";
+import {
   GH_NON_REPO_CONTEXT_GROUPS,
   GH_NON_REPO_CONTEXT_SUBCOMMANDS,
 } from "./flags.ts";
-import { parseGhRepoRef, type ParsedGhRepoRef } from "./repo.ts";
+import { parseGhRepoRef } from "./repo.ts";
 
 export function hasNonEmptyGhRepoEnv(env: Readonly<Record<string, string | undefined>> | undefined): boolean {
   const envRepo = env?.["GH_REPO"]?.trim();
@@ -130,7 +135,7 @@ export function parseGitRemoteVerboseAndGhResolved(
 }
 
 function mismatchResult(
-  bound: ParsedGhRepoRef,
+  boundSet: BoundRepoSet,
   detail: string,
   actual?: string,
 ): CwdRemoteCheckResult {
@@ -138,7 +143,7 @@ function mismatchResult(
     ok: false,
     code: "repo_mismatch",
     detail,
-    expected: bound.canonical,
+    expected: boundSet.expectedLabel,
     ...(actual !== undefined ? { actual } : {}),
   };
 }
@@ -150,13 +155,17 @@ function allRemoteUrls(remote: GitRemoteConfigEntry): readonly string[] {
 function checkRemoteUrlsMatchBound(
   remoteName: string,
   urls: readonly string[],
-  bound: ParsedGhRepoRef,
+  boundSet: BoundRepoSet,
 ): CwdRemoteCheckResult | null {
   for (const url of urls) {
     const parsed = parseGhRepoRef(url);
-    if (parsed === null || parsed.canonical !== bound.canonical) {
+    if (parsed === null || !boundSet.canonicals.has(parsed.canonical)) {
       const actual = parsed?.canonical ?? url;
-      return mismatchResult(bound, `remote ${remoteName}: ${actual} !== ${bound.canonical}`, actual);
+      return mismatchResult(
+        boundSet,
+        `remote ${remoteName}: ${actual} !== ${boundSet.expectedLabel}`,
+        actual,
+      );
     }
   }
   return null;
@@ -164,39 +173,43 @@ function checkRemoteUrlsMatchBound(
 
 function checkRemoteMatchesBound(
   remote: GitRemoteConfigEntry,
-  bound: ParsedGhRepoRef,
+  boundSet: BoundRepoSet,
 ): CwdRemoteCheckResult | null {
   const urls = allRemoteUrls(remote);
   if (urls.length === 0) {
-    return mismatchResult(bound, `remote ${remote.name} has no configured URL`);
+    return mismatchResult(boundSet, `remote ${remote.name} has no configured URL`);
   }
-  return checkRemoteUrlsMatchBound(remote.name, urls, bound);
+  return checkRemoteUrlsMatchBound(remote.name, urls, boundSet);
 }
 
 function verifySingleGhResolvedValue(
   remote: GitRemoteConfigEntry,
   val: string,
-  bound: ParsedGhRepoRef,
+  boundSet: BoundRepoSet,
 ): { readonly isBase: boolean; readonly err: CwdRemoteCheckResult | null } {
   const lower = val.toLowerCase();
   if (lower === "base") {
-    return { isBase: true, err: checkRemoteMatchesBound(remote, bound) };
+    return { isBase: true, err: checkRemoteMatchesBound(remote, boundSet) };
   }
   if (lower === "other") return { isBase: false, err: null };
   const parsed = parseGhRepoRef(val);
-  if (parsed !== null && parsed.canonical === bound.canonical) {
+  if (parsed !== null && boundSet.canonicals.has(parsed.canonical)) {
     return { isBase: false, err: null };
   }
   const actual = parsed?.canonical ?? val;
   return {
     isBase: false,
-    err: mismatchResult(bound, `remote.${remote.name}.gh-resolved=${val} !== ${bound.canonical}`, actual),
+    err: mismatchResult(
+      boundSet,
+      `remote.${remote.name}.gh-resolved=${val} !== ${boundSet.expectedLabel}`,
+      actual,
+    ),
   };
 }
 
 function verifyWithGhResolved(
   remotes: readonly GitRemoteConfigEntry[],
-  bound: ParsedGhRepoRef,
+  boundSet: BoundRepoSet,
 ): CwdRemoteCheckResult | null {
   let hasAnyGhResolved = false;
   let hasResolvedBase = false;
@@ -205,51 +218,56 @@ function verifyWithGhResolved(
       const val = rawVal.trim();
       if (val.length === 0) continue;
       hasAnyGhResolved = true;
-      const checked = verifySingleGhResolvedValue(remote, val, bound);
+      const checked = verifySingleGhResolvedValue(remote, val, boundSet);
       if (checked.err !== null) return checked.err;
       if (checked.isBase) hasResolvedBase = true;
     }
   }
   if (!hasAnyGhResolved) return null;
   if (!hasResolvedBase) {
-    return mismatchResult(bound, "gh-resolved is configured without base locked to bound repo");
+    return mismatchResult(boundSet, "gh-resolved is configured without base locked to bound repo");
   }
   return { ok: true };
 }
 
 /**
  * Verifies the git remotes of the current working directory against the bound
- * repository when a `gh` command relies on cwd repository context.
+ * repository equivalence set (`boundRepo` plus optional `boundRepoAliases`)
+ * when a `gh` command relies on cwd repository context.
  *
  * - Zero remotes: allowed (preserves non-remote repo behavior).
  * - Any `remote.<name>.gh-resolved`: every `base` remote's URLs (`url` and
- *   `pushurl`) and every non-`other` explicit repo value must resolve to
- *   `boundRepo`, and at least one `base` must be locked to `boundRepo`.
+ *   `pushurl`) and every non-`other` explicit repo value must resolve to an
+ *   entry in the bound equivalence set, and at least one `base` must be locked
+ *   to the bound equivalence set.
  * - No `gh-resolved`: every configured remote URL (`url` and `pushurl`) must
- *   resolve to `boundRepo`, and at least one URL must exist.
+ *   resolve to an entry in the bound equivalence set, and at least one URL must
+ *   exist.
  */
 export function verifyCwdGitRemotesAgainstBoundRepo(params: {
   readonly boundRepo: string;
+  readonly boundRepoAliases?: BoundRepoAliasesInput;
   readonly remotes: readonly GitRemoteConfigEntry[];
 }): CwdRemoteCheckResult {
-  const bound = parseGhRepoRef(params.boundRepo);
-  if (bound === null) {
-    return { ok: false, code: "invalid_target_repo", detail: params.boundRepo };
+  const resolved = resolveBoundRepoSet(params.boundRepo, params.boundRepoAliases);
+  if (!resolved.ok) {
+    return { ok: false, code: "invalid_target_repo", detail: resolved.detail };
   }
+  const boundSet = resolved.set;
   if (params.remotes.length === 0) return { ok: true };
 
-  const resolvedDecision = verifyWithGhResolved(params.remotes, bound);
+  const resolvedDecision = verifyWithGhResolved(params.remotes, boundSet);
   if (resolvedDecision !== null) return resolvedDecision;
 
   let matchedBound = false;
   for (const remote of params.remotes) {
     const urls = allRemoteUrls(remote);
-    const err = checkRemoteUrlsMatchBound(remote.name, urls, bound);
+    const err = checkRemoteUrlsMatchBound(remote.name, urls, boundSet);
     if (err !== null) return err;
     if (urls.length > 0) matchedBound = true;
   }
   if (!matchedBound) {
-    return mismatchResult(bound, "no configured remote URL resolves to bound repo");
+    return mismatchResult(boundSet, "no configured remote URL resolves to bound repo");
   }
   return { ok: true };
 }
