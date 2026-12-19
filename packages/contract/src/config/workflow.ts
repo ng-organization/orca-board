@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
+import { AccountBindingTableSchema } from "./account-bindings.ts";
 import { AiProgramTableSchema } from "./ai-programs.ts";
 import { RoleTableSchema } from "./roles.ts";
 
@@ -156,6 +157,7 @@ export const OrchestrationTablesSchema = z
     roles: RoleTableSchema,
     aiPrograms: AiProgramTableSchema,
     workflow: WorkflowTableSchema,
+    accountBindings: AccountBindingTableSchema.default([]),
     reportKinds: z.tuple([
       z.literal("done"),
       z.literal("decide"),
