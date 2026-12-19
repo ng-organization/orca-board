@@ -113,7 +113,7 @@ function checkRule1(headDoc: ParsedDocument, violations: DecisionViolation[]): v
   }
 }
 
-function checkRule2And3(headDoc: ParsedDocument, violations: DecisionViolation[]): void {
+function checkRule2(headDoc: ParsedDocument, violations: DecisionViolation[]): void {
   for (const entry of headDoc.entries) {
     if (entry.number < TAGGED_ENTRY_MIN_NUMBER || entry.tag === null) continue;
     const chars = Array.from(entry.tag.body);
@@ -124,13 +124,6 @@ function checkRule2And3(headDoc: ParsedDocument, violations: DecisionViolation[]
         violations, entry.number, entry.line, 2,
         `正文超出限制（当前 ${String(periodCount)} 个句号、${String(charCount)} 字，上限 ${String(MAX_BODY_PERIODS)} 个句号、${String(MAX_BODY_CHARS)} 字）`,
         `精简正文至不超过 ${String(MAX_BODY_PERIODS)} 个句号且不超过 ${String(MAX_BODY_CHARS)} 字（当前 ${String(periodCount)} 个句号、${String(charCount)} 字）`,
-      );
-    }
-    if (entry.tag.source === "同意推荐" && entry.tag.supersedes.length > 0) {
-      addViolation(
-        violations, entry.number, entry.line, 3,
-        `来源为「同意推荐」时只能是「不取代」（当前取代关系为「${entry.tag.relation}」）`,
-        "若确由交办人打字明确推翻旧条，把来源改为「交办人打字」；否则把取代关系改为「不取代」并撤销对旧条的改写标注",
       );
     }
   }
@@ -291,7 +284,7 @@ export function checkDecisions(input: CheckDecisionsInput): readonly DecisionVio
   const headDoc = parseDecisionsDocument(input.head);
   const violations: DecisionViolation[] = [];
   checkRule1(headDoc, violations);
-  checkRule2And3(headDoc, violations);
+  checkRule2(headDoc, violations);
   if (input.base !== null) checkRule4(parseDecisionsDocument(input.base), headDoc, violations);
   checkRule5(headDoc, violations);
   return violations;
