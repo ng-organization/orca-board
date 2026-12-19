@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
 import type { Browser, Page } from "playwright-core";
@@ -7,13 +7,12 @@ import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { freshLoginUrl, startBoardServer, withServerAndBrowser } from "./board-composer-slash-picker-test-fixture.ts";
 import { startOfflineProxy, type OfflineProxy } from "./board-offline-proxy-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
-// #574 / #653（U16）断网细横幅测试夹具：
-// - 后台是真的（startServer），herdr-core 是假的、单独的会话和临时目录；开头有 3 个 Claude AI（终端 m1:t1、m1:t2、m1:t3），
-//   都定位到同一段对话（OFFLINE_574_OWNER_LINE / OFFLINE_574_AI_LINE）。`addAiWhileAway()` 让假核心冒出第 4 个 AI
-//   （m1:t4，名字 NEW_AI_NAME），并等到后台自己的 AI 列表里有它，才算「断开期间发生的变化」。
-// - 浏览器经 board-offline-proxy-test-fixture.ts 的代理连后台，测试用它掐断事件流、放回来、让后台回 401。
-// - U16 断网细横幅从外面认：页面上看得见的 `[data-testid="offline-notice"]`（`role="status"`）。
 export const AI_LINE = "OFFLINE_574_AI_LINE";
 export const OWNER_LINE = "OFFLINE_574_OWNER_LINE";
 export const STARTING_TERMINALS = ["m1:t1", "m1:t2", "m1:t3"] as const;
@@ -34,75 +33,21 @@ export interface OfflineBoardEnv {
   readonly addAiWhileAway: () => Promise<void>;
 }
 
-function hcTerminal(workDir: string, index: number, name: string): Record<string, unknown> {
+function buildOfflineTerminalSpec(workDir: string, index: number, name: string): FakeHerdrTerminalSpec {
   const bornMs = Date.parse("2026-12-14T08:00:00.000Z") + index * 60_000;
-  const foreground = { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir };
   return {
-    address: `t${String(index + 1)}`, name, labels: {}, parent: null, title: "", state: "live", argv: ["claude"],
-    cwd: workDir, pid: process.pid, created_ms: bornMs, status_ms: bornMs + 5_000, turn: 1, reported: true,
-    status: { state: "idle", app: "claude-code" }, foreground,
-  };
-}
-
-function fakeHcScript(listFile: string, pidFile: string): string {
-  return [
-    "#!/usr/bin/env node",
-    'import { readFileSync, writeFileSync } from "node:fs";',
-    'import { createInterface } from "node:readline";',
-    'if (process.argv[2] !== "connect") process.exit(2);',
-    `const current = () => JSON.parse(readFileSync(${JSON.stringify(listFile)}, "utf8"));`,
-    "const reported = new Set();",
-    "let seq = 1;",
-    'const emit = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");',
-    "const answers = {",
-    '  "hello": () => ({ core: { id: "offline-574-core", name: "offline-574-host" } }),',
-    '  "events.subscribe": () => {',
-    "    const terminals = current();",
-    "    for (const t of terminals) reported.add(t.address);",
-    `    writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
-    "    return { seq, terminals };",
-    "  },",
-    '  "terminal.list": () => ({ terminals: current(), hidden_finished: 0, machines: [] }),',
-    '  "machine.list": () => ({ machines: [] }),',
-    '  "terminal.read": () => ({ text: "OFFLINE_574_SCREEN", complete: true, how: "screen", why: null }),',
-    "};",
-    'createInterface({ input: process.stdin }).on("line", (raw) => {',
-    '  if (raw.trim() === "") return;',
-    "  const req = JSON.parse(raw);",
-    "  const make = answers[req.method];",
-    "  if (make !== undefined) emit({ id: req.id, result: make() });",
-    "});",
-    'process.on("SIGUSR1", () => {',
-    "  for (const t of current()) {",
-    "    if (reported.has(t.address)) continue;",
-    "    reported.add(t.address);",
-    "    seq += 1;",
-    '    emit({ method: "event", params: { seq, type: "created", terminal: t.address, data: t } });',
-    "  }",
-    "});",
-    "",
-  ].join("\n");
-}
-
-interface FakeCore {
-  readonly hcBin: string;
-  readonly addTerminal: () => void;
-}
-
-function writeFakeCore(rootDir: string): FakeCore {
-  const workDir = join(rootDir, "work");
-  const listFile = join(rootDir, "hc-terminals.json");
-  const pidFile = join(rootDir, "hc-events.pid");
-  const starting = STARTING_NAMES.map((name, index) => hcTerminal(workDir, index, name));
-  writeFileSync(listFile, JSON.stringify(starting), "utf8");
-  const hcBin = join(rootDir, "fake-hc-offline-574");
-  writeFileSync(hcBin, fakeHcScript(listFile, pidFile), { encoding: "utf8", mode: 0o755 });
-  return {
-    hcBin,
-    addTerminal: () => {
-      writeFileSync(listFile, JSON.stringify([...starting, hcTerminal(workDir, starting.length, NEW_AI_NAME)]), "utf8");
-      process.kill(Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10), "SIGUSR1");
-    },
+    address: `t${String(index + 1)}`,
+    name,
+    argv: ["claude"],
+    cwd: workDir,
+    pid: process.pid,
+    createdMs: bornMs,
+    statusMs: bornMs + 5_000,
+    turn: 1,
+    reported: true,
+    status: { state: "idle", app: "claude-code" },
+    foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
+    screen: "OFFLINE_574_SCREEN",
   };
 }
 
@@ -136,32 +81,43 @@ async function openBoardWindow(browser: Browser, server: RunningServer, proxy: O
 
 /** Boots the fake core, the real backend, the proxy and a browser, hands them over, then cleans up. */
 export async function withOfflineBoard(run: (env: OfflineBoardEnv) => Promise<void>): Promise<void> {
-  let core: FakeCore | null = null;
+  const holder: { handle: FakeHerdrServerHandle | null } = { handle: null };
+  let workDir = "";
   const boot = async (rootDir: string): Promise<RunningServer> => {
-    core = writeFakeCore(rootDir);
+    workDir = join(rootDir, "work");
+    mkdirSync(workDir, { recursive: true });
+    const fakeHerdr = await startFakeHerdrServer({
+      coreInfo: { id: "offline-574-core", name: "offline-574-host" },
+      terminals: STARTING_NAMES.map((name, index) => buildOfflineTerminalSpec(workDir, index, name)),
+    });
+    holder.handle = fakeHerdr;
     const convFile = join(rootDir, `${SESSION_ID}.jsonl`);
     writeFileSync(convFile, [
       { type: "user", timestamp: "2026-12-14T08:10:01.000Z", message: { content: OWNER_LINE } },
       { type: "assistant", timestamp: "2026-12-14T08:10:02.000Z", message: { content: [{ type: "text", text: AI_LINE }] } },
     ].map((line) => `${JSON.stringify(line)}\n`).join(""), "utf8");
-    return startBoardServer(rootDir, { hcBin: core.hcBin, convFile, sessionId: SESSION_ID, hcSession: "isolated-board-offline-e2e-574" });
+    return startBoardServer(rootDir, { hcBin: fakeHerdr.hcBin, convFile, sessionId: SESSION_ID, hcSession: "isolated-board-offline-e2e-574" });
   };
-  await withServerAndBrowser("orca-board-offline-574-", boot, async (server, browser) => {
-    const proxy = await startOfflineProxy(server.baseUrl);
-    try {
-      await run({
-        proxy,
-        openBoard: ({ viewport, locale }) => openBoardWindow(browser, server, proxy, viewport, locale),
-        addAiWhileAway: async () => {
-          if (core === null) throw new Error("fake core was not started");
-          core.addTerminal();
-          await waitUntil(() => backendListsAgent(server, NEW_AI_NAME), 5_000, "backend never listed the new AI");
-        },
-      });
-    } finally {
-      await proxy.close();
-    }
-  });
+  try {
+    await withServerAndBrowser("orca-board-offline-574-", boot, async (server, browser) => {
+      const proxy = await startOfflineProxy(server.baseUrl);
+      try {
+        await run({
+          proxy,
+          openBoard: ({ viewport, locale }) => openBoardWindow(browser, server, proxy, viewport, locale),
+          addAiWhileAway: async () => {
+            if (holder.handle === null) throw new Error("fake core was not started");
+            holder.handle.upsertTerminal(buildOfflineTerminalSpec(workDir, STARTING_NAMES.length, NEW_AI_NAME), true);
+            await waitUntil(() => backendListsAgent(server, NEW_AI_NAME), 5_000, "backend never listed the new AI");
+          },
+        });
+      } finally {
+        await proxy.close();
+      }
+    });
+  } finally {
+    if (holder.handle !== null) await holder.handle.close();
+  }
 }
 
 /** Clicks the AI's row in the list and waits for its conversation and the composer. */

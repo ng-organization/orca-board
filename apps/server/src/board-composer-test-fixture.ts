@@ -1,27 +1,18 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
 import type { BrowserContext, Page } from "playwright-core";
 import { z } from "zod";
-import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import {
-  bootWithBoardClock,
-  bootWithDistCleanup,
-  expandCollapsedProjects,
-  mintBoardPairingCode,
-  resolvePrebuiltBoardDist,
-  withBoardBrowserContext,
-} from "./board-browser-test-fixture.ts";
+import { ConversationSessionIdSchema } from "@orca-board/contract";
 import { colorDistance, decodePng } from "./board-live-terminal-pixels-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import { startFakeHerdrServer, type FakeHerdrServerHandle } from "./testing/fake-herdr-server.ts";
+import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import {
+  bootWithBoardClock, bootWithDistCleanup, expandCollapsedProjects,
+  mintBoardPairingCode, resolvePrebuiltBoardDist, withBoardBrowserContext,
+} from "./board-browser-test-fixture.ts";
 
-// #401 acceptance fixture: one working AI (`composer-ai`, terminal m1:t1) with a short located conversation,
-// the board opened in a real browser on that AI's conversation. Everything is read from outside:
-// - the composer's controls are the existing `composer-add-image-button` / `composer-textarea` / `composer-send-button`;
-// - "the capsule" is the nearest box that is drawn (background, border or shadow) around all three controls,
-//   or, if none is drawn, the smallest element holding all three; "the main area" is `conversation-view`;
-// - what reached the terminal is what the fake herdr-core got through `terminal.send` / `terminal.interrupt`.
 const COMPOSER_AGENT_NAME = "composer-ai";
 const COMPOSER_TERMINAL_ID = "m1:t1";
 const SEPARATOR_SCAN_PX = 80;
@@ -44,7 +35,7 @@ interface ComposerBoardOptions {
   readonly locales: readonly ComposerLocale[];
 }
 
-const HcCallSchema = z.object({ method: z.string(), text: z.string().optional() });
+const SendParamsSchema = z.object({ text: z.string().optional() });
 
 function conversationLines(): string {
   const at = (sec: number): string => `2026-12-10T09:00:${String(sec).padStart(2, "0")}.000Z`;
@@ -54,47 +45,32 @@ function conversationLines(): string {
   ].map((line) => `${JSON.stringify(line)}\n`).join("");
 }
 
-// Plain line-delimited JSON-RPC (the board never attaches a live screen here). Every send / interrupt is
-// appended to `callLog` because the server opens a fresh `hc connect` for each of them.
-function writeFakeHc(rootDir: string, workDir: string, callLog: string): string {
+async function startComposerFakeHerdr(workDir: string): Promise<FakeHerdrServerHandle> {
   const now = Date.parse("2026-12-10T09:00:00.000Z");
-  const terminal = {
-    address: "t1", name: COMPOSER_AGENT_NAME, labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
-    created_ms: now, status_ms: now + 1_000, title: "", turn: 1, reported: true, pid: process.pid,
-    status: { state: "working", app: "claude-code" },
-    foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
-  };
-  const source = `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
-import { createInterface } from "node:readline";
-if (process.argv[2] !== "connect") { process.stderr.write("fake hc (#401): only connect\\n"); process.exit(2); }
-const terminals = [${JSON.stringify(terminal)}];
-const log = (entry) => appendFileSync(${JSON.stringify(callLog)}, JSON.stringify(entry) + "\\n");
-const answers = {
-  "hello": () => ({ core: { id: "local-core", name: "local-host" } }),
-  "events.subscribe": () => ({ seq: 1, terminals }),
-  "terminal.list": () => ({ terminals, hidden_finished: 0, machines: [] }),
-  "machine.list": () => ({ machines: [] }),
-  "terminal.read": () => ({ text: "COMPOSER_401_SCREEN", complete: true, how: "screen", why: null }),
-  "terminal.send": (p) => { log({ method: "terminal.send", text: String(p?.text ?? "") }); return { started: true, status: "working", turn: 2 }; },
-  "terminal.interrupt": () => { log({ method: "terminal.interrupt" }); return { outcome: "stopped", key: "ctrl-c" }; },
-};
-createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() === "") return;
-  const request = JSON.parse(line);
-  const answer = answers[request.method];
-  if (answer !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: answer(request.params) }) + "\\n");
-});
-`;
-  const binPath = join(rootDir, "fake-hc-composer-401");
-  writeFileSync(binPath, source, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+  return startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: [{
+      address: "t1",
+      name: COMPOSER_AGENT_NAME,
+      argv: ["claude"],
+      cwd: workDir,
+      createdMs: now,
+      statusMs: now + 1_000,
+      turn: 1,
+      reported: true,
+      pid: process.pid,
+      status: { state: "working", app: "claude-code" },
+      foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
+      screen: "COMPOSER_401_SCREEN",
+    }],
+    handlers: {
+      "terminal.send": () => ({ started: true, status: "working", turn: 2 }),
+      "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }),
+    },
+  });
 }
 
-async function startComposerServer(rootDir: string, callLog: string): Promise<RunningServer> {
-  const workDir = join(rootDir, "demo-repo");
-  mkdirSync(workDir, { recursive: true });
+async function startComposerServer(rootDir: string, hcBin: string): Promise<RunningServer> {
   const convFile = join(rootDir, "sess-composer-401.jsonl");
   writeFileSync(convFile, conversationLines(), "utf8");
   const sessionLocator: SessionLocatorPort = {
@@ -111,16 +87,11 @@ async function startComposerServer(rootDir: string, callLog: string): Promise<Ru
     sessionLocator,
     configOptions: {
       env: {
-        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, workDir, callLog),
+        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin,
         HC_SESSION: "isolated-board-composer-e2e-401", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
   })));
-}
-
-function readCallLog(callLog: string): readonly z.infer<typeof HcCallSchema>[] {
-  if (!existsSync(callLog)) return [];
-  return readFileSync(callLog, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => parseJson(line, HcCallSchema));
 }
 
 async function openConversation(context: BrowserContext, server: RunningServer): Promise<Page> {
@@ -136,12 +107,16 @@ async function openConversation(context: BrowserContext, server: RunningServer):
   return page;
 }
 
-function boardOverCallLog(page: Page, callLog: string): ComposerBoard {
-  const calls = (): ReturnType<typeof readCallLog> => readCallLog(callLog);
+function boardOverFakeHerdr(page: Page, fakeHerdr: FakeHerdrServerHandle): ComposerBoard {
   return {
     page,
-    sentToTerminal: () => calls().filter((c) => c.method === "terminal.send").map((c) => c.text ?? ""),
-    interruptsReceived: () => calls().filter((c) => c.method === "terminal.interrupt").length,
+    sentToTerminal: () => fakeHerdr.getCalls()
+      .filter((c) => c.method === "terminal.send")
+      .map((c) => {
+        const parsed = SendParamsSchema.safeParse(c.params);
+        return parsed.success ? (parsed.data.text ?? "") : "";
+      }),
+    interruptsReceived: () => fakeHerdr.getCalls().filter((c) => c.method === "terminal.interrupt").length,
   };
 }
 
@@ -151,19 +126,24 @@ export async function withComposerBoard(
   run: (board: ComposerBoard, locale: ComposerLocale) => Promise<void>,
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-composer-401-"));
-  const callLog = join(rootDir, "hc-calls.jsonl");
+  const workDir = join(rootDir, "demo-repo");
+  mkdirSync(workDir, { recursive: true });
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
   let server: RunningServer | null = null;
   try {
-    server = await startComposerServer(rootDir, callLog);
+    fakeHerdr = await startComposerFakeHerdr(workDir);
+    const activeHerdr = fakeHerdr;
+    server = await startComposerServer(rootDir, activeHerdr.hcBin);
     const running = server;
     for (const locale of options.locales) {
       await withBoardBrowserContext({ viewport: { ...options.viewport }, locale }, async (context) => {
         const page = await openConversation(context, running);
-        await run(boardOverCallLog(page, callLog), locale);
+        await run(boardOverFakeHerdr(page, activeHerdr), locale);
       });
     }
   } finally {
     if (server !== null) await server.stop();
+    await fakeHerdr?.close();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }
@@ -234,13 +214,6 @@ export interface SeparatorRow {
   readonly coverage: number;
 }
 
-/**
- * Looks, in the picture, for a thin horizontal line across the main area from 80px above the capsule down to
- * its top edge (a box drawn across the whole main area has its top border there): a pixel row that differs
- * from the rows 3px above and 3px below it over at least 90% of the main area's width. A change of background
- * colour (an edge, not a line) does not count, and a 720px capsule is narrower than that, so only a separator
- * drawn across the main area is found.
- */
 export async function findSeparatorsAboveCapsule(page: Page, geometry: ComposerGeometry): Promise<readonly SeparatorRow[]> {
   const capsuleTop = Math.floor(geometry.capsule.top);
   const top = Math.max(0, capsuleTop - SEPARATOR_SCAN_PX);

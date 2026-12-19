@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ListQuestionsOutputSchema,
@@ -7,6 +7,7 @@ import {
 } from "@orca-board/contract";
 import type { Browser, Page } from "playwright-core";
 import { z } from "zod";
+import type { HerdrStatus } from "./adapters/herdr-types.ts";
 import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import {
   freshLoginUrl,
@@ -15,6 +16,12 @@ import {
 } from "./board-composer-slash-picker-test-fixture.ts";
 import { startOfflineProxy, type OfflineProxy } from "./board-offline-proxy-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrMachineSpec,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 export interface U18Viewport {
   readonly width: number;
@@ -61,6 +68,11 @@ const SESSION_ID = "sess-u18-654";
 const OLD_SESSION_ID = "sess-u18-old-1";
 const BORN_MS = Date.parse("2026-12-18T08:00:00.000Z");
 
+const U18_MACHINES: readonly FakeHerdrMachineSpec[] = [
+  { name: "box2", id: "box2-core-id", session: "box2-sess", state: "connected" },
+  { name: "box3", id: "box3-core-id", session: "box3-sess", state: "unreachable" },
+];
+
 interface OpenPageOptions {
   readonly viewport: U18Viewport;
   readonly locale?: "zh-CN" | "en";
@@ -74,57 +86,42 @@ export interface U18BoardEnv {
   readonly agentMachineDisplayName: (agentId: string) => string;
 }
 
-function buildTerminals(workDir: string): readonly Record<string, unknown>[] {
-  const base = (spec: U18AgentSpec, idx: number): Record<string, unknown> => ({
-    address: spec.address, name: spec.name, labels: {}, parent: null, title: "", state: "live",
-    argv: ["claude"], cwd: workDir, pid: process.pid, created_ms: BORN_MS + idx * 1_000,
-    status_ms: BORN_MS + idx * 1_000 + 2_000, turn: 1, reported: true,
+function makeU18Spec(
+  workDir: string,
+  spec: U18AgentSpec,
+  idx: number,
+  status: HerdrStatus | null,
+): FakeHerdrTerminalSpec {
+  const reported = status !== null;
+  return {
+    address: spec.address,
+    name: spec.name,
+    argv: ["claude"],
+    cwd: workDir,
+    pid: process.pid,
+    createdMs: BORN_MS + idx * 1_000,
+    statusMs: reported ? BORN_MS + idx * 1_000 + 2_000 : null,
+    turn: reported ? 1 : 0,
+    reported,
+    status,
     foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
-  });
-  return [
-    { ...base(U18_AGENTS.idle, 0), status: { state: "idle", app: "claude-code" } },
-    { ...base(U18_AGENTS.loginQuestion, 1), status: { state: "blocked", kind: "auth", app: "claude-code", msg: U18_AGENTS.loginQuestion.reason } },
-    { ...base(U18_AGENTS.loginSelf, 2), status: { state: "blocked", kind: "auth", app: "claude-code", msg: U18_AGENTS.loginSelf.reason } },
-    { ...base(U18_AGENTS.errored, 3), status: { state: "error", app: "claude-code" } },
-    { ...base(U18_AGENTS.unreported, 4), turn: 0, reported: false, status: null, status_ms: null },
-    { ...base(U18_AGENTS.remoteIdle, 5), status: { state: "idle", app: "claude-code" } },
-    { ...base(U18_AGENTS.remoteWorking, 6), status: { state: "working", app: "claude-code" } },
-    { ...base(U18_AGENTS.offlinePlain, 7), status: { state: "working", app: "claude-code" } },
-    { ...base(U18_AGENTS.offlineApproval, 8), status: { state: "working", app: "claude-code" } },
-    { ...base(U18_AGENTS.offlineAsk, 9), status: { state: "working", app: "claude-code" } },
-  ];
+    screen: "U18_TERMINAL_READY_SCREEN",
+  };
 }
 
-function writeFakeU18Hc(rootDir: string, workDir: string): string {
-  const machines = [
-    { name: "box2", target: "ssh", id: "box2-core-id", host: "box2.invalid", session: "box2-sess", version: "0.1.23", state: "connected" },
-    { name: "box3", target: "ssh", id: "box3-core-id", host: "box3.invalid", session: "box3-sess", version: "0.1.23", state: "unreachable" },
+function buildTerminals(workDir: string): readonly FakeHerdrTerminalSpec[] {
+  return [
+    makeU18Spec(workDir, U18_AGENTS.idle, 0, { state: "idle", app: "claude-code" }),
+    makeU18Spec(workDir, U18_AGENTS.loginQuestion, 1, { state: "blocked", kind: "auth", app: "claude-code", msg: U18_AGENTS.loginQuestion.reason }),
+    makeU18Spec(workDir, U18_AGENTS.loginSelf, 2, { state: "blocked", kind: "auth", app: "claude-code", msg: U18_AGENTS.loginSelf.reason }),
+    makeU18Spec(workDir, U18_AGENTS.errored, 3, { state: "error", app: "claude-code" }),
+    makeU18Spec(workDir, U18_AGENTS.unreported, 4, null),
+    makeU18Spec(workDir, U18_AGENTS.remoteIdle, 5, { state: "idle", app: "claude-code" }),
+    makeU18Spec(workDir, U18_AGENTS.remoteWorking, 6, { state: "working", app: "claude-code" }),
+    makeU18Spec(workDir, U18_AGENTS.offlinePlain, 7, { state: "working", app: "claude-code" }),
+    makeU18Spec(workDir, U18_AGENTS.offlineApproval, 8, { state: "working", app: "claude-code" }),
+    makeU18Spec(workDir, U18_AGENTS.offlineAsk, 9, { state: "working", app: "claude-code" }),
   ];
-  const terminals = buildTerminals(workDir);
-  const binPath = join(rootDir, "fake-hc-u18-654");
-  const lines = [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    `const terminals = ${JSON.stringify(terminals)};`,
-    `const machines = ${JSON.stringify(machines)};`,
-    "const handlers = new Map([",
-    "  ['hello', () => ({ core: { id: 'u18-core', name: 'office-mac' } })],",
-    "  ['events.subscribe', () => ({ seq: 1, terminals })],",
-    "  ['terminal.list', () => ({ terminals, hidden_finished: 0, machines })],",
-    "  ['machine.list', () => ({ machines })],",
-    "  ['terminal.read', () => ({ text: 'U18_TERMINAL_READY_SCREEN', complete: true, how: 'screen', why: null })],",
-    "]);",
-    "createInterface({ input: process.stdin }).on('line', (line) => {",
-    "  if (line.trim() === '') return;",
-    "  const req = JSON.parse(line);",
-    "  const fn = handlers.get(req.method);",
-    "  const body = fn !== undefined ? { result: fn() } : { error: { code: -32601, message: 'unknown method', data: { kind: 'unknown_method' } } };",
-    "  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: req.id, ...body })}\\n`);",
-    "});",
-  ];
-  writeFileSync(binPath, `${lines.join("\n")}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
 }
 
 async function installPreviousSessionsMock(page: Page): Promise<void> {
@@ -203,37 +200,47 @@ async function openU18PairedPage(
 }
 
 export async function withU18Board(run: (env: U18BoardEnv) => Promise<void>): Promise<void> {
+  const holder: { handle: FakeHerdrServerHandle | null } = { handle: null };
   const boot = async (rootDir: string): Promise<RunningServer> => {
     const workDir = join(rootDir, "u18-repo");
     mkdirSync(workDir, { recursive: true });
-    const hcBin = writeFakeU18Hc(rootDir, workDir);
+    const fakeHerdr = await startFakeHerdrServer({
+      coreInfo: { id: "u18-core", name: "office-mac" },
+      machines: U18_MACHINES,
+      terminals: buildTerminals(workDir),
+    });
+    holder.handle = fakeHerdr;
     const convFile = join(rootDir, `${SESSION_ID}.jsonl`);
     writeFileSync(convFile, [
       { type: "user", timestamp: "2026-12-18T08:05:01.000Z", message: { content: "U18_OWNER_PROMPT_LINE" } },
       { type: "assistant", timestamp: "2026-12-18T08:05:02.000Z", message: { content: [{ type: "text", text: U18_CURRENT_REPLY }] } },
     ].map((line) => `${JSON.stringify(line)}\n`).join(""), "utf8");
-    return startBoardServer(rootDir, { hcBin, convFile, sessionId: SESSION_ID, hcSession: "isolated-u18-654" });
+    return startBoardServer(rootDir, { hcBin: fakeHerdr.hcBin, convFile, sessionId: SESSION_ID, hcSession: "isolated-u18-654" });
   };
-  await withServerAndBrowser("orca-board-u18-654-", boot, async (server, browser) => {
-    const proxy = await startOfflineProxy(server.baseUrl);
-    try {
-      const agentMachineDisplayName = (agentId: string): string => {
-        const snapshot = server.boardService.listAgents({ kind: "owner" });
-        for (const project of snapshot.projects) {
-          const found = project.agents.find((a) => a.id === agentId);
-          if (found !== undefined) return found.machineLabel ?? found.machineCode;
-        }
-        throw new Error(`agent not found in boardService: ${agentId}`);
-      };
-      await run({
-        proxy,
-        openPage: (opts) => openU18PairedPage(browser, server, proxy, opts),
-        agentMachineDisplayName,
-      });
-    } finally {
-      await proxy.close();
-    }
-  });
+  try {
+    await withServerAndBrowser("orca-board-u18-654-", boot, async (server, browser) => {
+      const proxy = await startOfflineProxy(server.baseUrl);
+      try {
+        const agentMachineDisplayName = (agentId: string): string => {
+          const snapshot = server.boardService.listAgents({ kind: "owner" });
+          for (const project of snapshot.projects) {
+            const found = project.agents.find((a) => a.id === agentId);
+            if (found !== undefined) return found.machineLabel ?? found.machineCode;
+          }
+          throw new Error(`agent not found in boardService: ${agentId}`);
+        };
+        await run({
+          proxy,
+          openPage: (opts) => openU18PairedPage(browser, server, proxy, opts),
+          agentMachineDisplayName,
+        });
+      } finally {
+        await proxy.close();
+      }
+    });
+  } finally {
+    if (holder.handle !== null) await holder.handle.close();
+  }
 }
 
 export async function openU18Agent(page: Page, agent: U18AgentSpec): Promise<void> {

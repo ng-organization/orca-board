@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,7 +10,7 @@ import {
 } from "@orca-board/contract";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { fakeHcHelloWireResult } from "./adapters/herdr-hello-test-fixture.ts";
+import { HerdrTerminalSchema } from "./adapters/herdr-types.ts";
 import {
   bootWithBoardClock,
   mintBoardPairingCode,
@@ -18,17 +18,15 @@ import {
   type ResolvedBoardDist,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 // #764 fake herdr-core for AIs started by hand (no hook). Every `hc connect` process the backend opens (the
-// read-only client and the dispatch port alike) shares one state file, so keys pressed on one connection change
-// what the next screen read on another connection returns.
-// - `terminal.read {terminal, lines?}`: the terminal's screen, drawn from its current prompt.
-// - `terminal.keys {terminal, keys}` (the real herdr-core params, checked like herdr-core does) drives a select
-//   prompt the way Claude Code does: up/down move the cursor, enter takes the option under it, a digit takes that
-//   numbered option, esc cancels. Taking an option records it and swaps the screen for the prompt's "after" text.
-//   Any other key, or any key pressed while no prompt is open, is kept as a stray key.
-// - `terminal.send {terminal, text}` (pasting text) is answered and its text kept as typed text.
-// - every request is appended to a call log in arrival order.
+// read-only client and the dispatch port alike) relays over TCP to the shared FakeHerdrServer instance, so keys
+// pressed on one connection change what the next screen read on another connection returns.
 
 export interface PromptOption {
   readonly label: string;
@@ -66,93 +64,19 @@ export interface CoreCall {
   readonly params: Readonly<Record<string, unknown>>;
 }
 
-const OutcomeSchema = z.object({
-  index: z.number().optional(),
-  label: z.string().optional(),
-  freeText: z.boolean().optional(),
-  cancelled: z.boolean().optional(),
-});
-type PromptOutcome = z.infer<typeof OutcomeSchema>;
+interface PromptOutcome {
+  readonly index?: number;
+  readonly label?: string;
+  readonly freeText?: boolean;
+  readonly cancelled?: boolean;
+}
 
-const StateSchema = z.object({
-  terminals: z.array(z.record(z.string(), z.unknown())),
-  screens: z.record(z.string(), z.unknown()),
-  outcomes: z.record(z.string(), OutcomeSchema.nullable()),
-  stray: z.record(z.string(), z.array(z.string())),
-  typed: z.record(z.string(), z.array(z.string())),
-});
-type CoreState = z.infer<typeof StateSchema>;
+type MutableScreen =
+  | { readonly kind: "text"; readonly text: string }
+  | (Omit<SelectScreen, "cursor"> & { cursor: number });
 
-const CORE_RUNTIME = String.raw`
-const load = () => JSON.parse(readFileSync(STATE_PATH, "utf8"));
-const save = (state) => { writeFileSync(STATE_PATH + ".tmp", JSON.stringify(state)); renameSync(STATE_PATH + ".tmp", STATE_PATH); };
-const fail = (code, message) => Object.assign(new Error(message), { rpc: { code, message, data: { kind: message } } });
-const render = (s) => {
-  if (s.kind === "text") return s.text;
-  const rows = s.options.flatMap((o, i) => {
-    const row = s.indent + (s.showCursor && i === s.cursor ? "❯ " : "  ") + String(i + 1) + ". " + o.label;
-    return o.description === undefined ? [row] : [row, s.indent + "     " + o.description];
-  });
-  return [...s.above, ...rows, ...s.below].join("\n");
-};
-const take = (state, at, s, index) => {
-  const o = s.options[index];
-  state.outcomes[at] = { index, label: o.label, freeText: o.freeText === true };
-  state.screens[at] = { kind: "text", text: s.after.split("{label}").join(o.label) };
-};
-const press = (state, at, raw) => {
-  const key = String(raw).toLowerCase();
-  const s = state.screens[at];
-  const last = s.kind === "select" ? s.options.length - 1 : -1;
-  const digit = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
-  if (last < 0) state.stray[at].push(key);
-  else if (key === "up") s.cursor = Math.max(0, s.cursor - 1);
-  else if (key === "down") s.cursor = Math.min(last, s.cursor + 1);
-  else if (key === "enter" || key === "return") take(state, at, s, s.cursor);
-  else if (digit >= 0 && digit <= last) take(state, at, s, digit);
-  else if (key === "esc" || key === "escape") {
-    state.outcomes[at] = { cancelled: true };
-    state.screens[at] = { kind: "text", text: s.afterCancel };
-  } else state.stray[at].push(key);
-};
-const resolveTerminal = (state, p) => {
-  if (typeof p.terminal !== "string") throw fail(-32602, "invalid_params");
-  const hit = state.terminals.find((t) => t.address === p.terminal || t.name === p.terminal || p.terminal.endsWith("/" + t.address));
-  if (hit === undefined) throw fail(-32000, "not_found");
-  return hit.address;
-};
-const terminalCall = (state, method, p) => {
-  const at = resolveTerminal(state, p);
-  if (method === "terminal.read") return { text: render(state.screens[at]), complete: true, how: "screen", why: null };
-  if (method === "terminal.send") {
-    state.typed[at].push(String(p.text));
-    save(state);
-    return { started: true, status: "working", turn: 2 };
-  }
-  if (!Array.isArray(p.keys) || p.keys.length === 0 || p.keys.some((k) => typeof k !== "string")) throw fail(-32602, "invalid_params");
-  for (const key of p.keys) press(state, at, key);
-  save(state);
-  return { status: state.outcomes[at] === null ? "blocked" : "working", turn: 2 };
-};
-const handle = (method, p) => {
-  const state = load();
-  if (method === "hello") return HELLO;
-  if (method === "events.subscribe") return { seq: 1, terminals: state.terminals };
-  if (method === "terminal.list") return { terminals: state.terminals, hidden_finished: 0, machines: [] };
-  if (method === "machine.list") return { machines: [] };
-  if (["terminal.read", "terminal.keys", "terminal.send"].includes(method)) return terminalCall(state, method, p);
-  throw fail(-32601, "unknown_method");
-};
-createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() === "") return;
-  const req = JSON.parse(line);
-  appendFileSync(LOG_PATH, JSON.stringify({ method: req.method, params: req.params ?? {} }) + "\n");
-  if (req.id === undefined) return;
-  let body;
-  try { body = { result: handle(req.method, req.params ?? {}) }; } catch (err) { body = { error: err.rpc ?? { code: -32603, message: String(err) } }; }
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, ...body }) + "\n");
-});
-`;
+const ParamsRecordSchema = z.record(z.string(), z.unknown());
+const StatusParseSchema = HerdrTerminalSchema.shape.status;
 
 export interface FakeCore {
   readonly bin: string;
@@ -163,52 +87,127 @@ export interface FakeCore {
   typedText(address: string): readonly string[];
 }
 
-function terminalRecord(ai: FakeAiSpec, workDir: string, order: number): Record<string, unknown> {
+function cloneScreen(spec: ScreenSpec): MutableScreen {
+  return spec.kind === "text" ? { ...spec } : { ...spec, cursor: spec.cursor };
+}
+
+function renderScreen(s: MutableScreen): string {
+  if (s.kind === "text") return s.text;
+  const rows = s.options.flatMap((o, i) => {
+    const prefix = s.showCursor && i === s.cursor ? "\u276f " : "  ";
+    const row = `${s.indent}${prefix}${String(i + 1)}. ${o.label}`;
+    return o.description === undefined ? [row] : [row, `${s.indent}     ${o.description}`];
+  });
+  return [...s.above, ...rows, ...s.below].join("\n");
+}
+
+function rpcFail(code: number, message: string): Error {
+  return Object.assign(new Error(message), { code, data: { kind: message } });
+}
+
+function resolveAiAddress(ais: readonly FakeAiSpec[], rawParams: unknown): { readonly address: string; readonly params: Record<string, unknown> } {
+  const params = ParamsRecordSchema.safeParse(rawParams);
+  const record = params.success ? params.data : {};
+  const target = record["terminal"];
+  if (typeof target !== "string") throw rpcFail(-32602, "invalid_params");
+  const hit = ais.find((ai) => ai.address === target || ai.name === target || target.endsWith(`/${ai.address}`));
+  if (hit === undefined) throw rpcFail(-32000, "not_found");
+  return { address: hit.address, params: record };
+}
+
+function toAiTerminalSpec(ai: FakeAiSpec, workDir: string, order: number, screenText: string): FakeHerdrTerminalSpec {
   const createdMs = Date.parse("2026-12-18T08:00:00.000Z") + order * 1_000;
-  const foreground = { pid: ai.pid, name: "claude", argv: ["claude"], cwd: workDir };
   return {
-    address: ai.address, name: ai.name, labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
-    title: "", turn: 1, reported: true, pid: ai.pid, status: ai.status, foreground,
-    created_ms: createdMs, status_ms: createdMs + 120_000,
+    address: ai.address,
+    name: ai.name,
+    argv: ["claude"],
+    cwd: workDir,
+    createdMs,
+    statusMs: createdMs + 120_000,
+    turn: 1,
+    reported: true,
+    pid: ai.pid,
+    status: StatusParseSchema.parse(ai.status) ?? null,
+    foreground: { pid: ai.pid, name: "claude", argv: ["claude"], cwd: workDir },
+    screen: screenText,
   };
 }
 
-function startFakeCore(rootDir: string, workDir: string, ais: readonly FakeAiSpec[]): FakeCore {
-  const statePath = join(rootDir, "fake-core-state.json");
-  const logPath = join(rootDir, "fake-core-calls.jsonl");
-  const byAddress = (fill: (ai: FakeAiSpec) => unknown): Record<string, unknown> =>
-    Object.fromEntries(ais.map((ai) => [ai.address, fill(ai)]));
-  const initial = {
-    terminals: ais.map((ai, order) => terminalRecord(ai, workDir, order)),
-    screens: byAddress((ai) => ai.screen), outcomes: byAddress(() => null), stray: byAddress(() => []), typed: byAddress(() => []),
+interface ObservedRuntimeState {
+  readonly screens: Map<string, MutableScreen>;
+  readonly outcomes: Map<string, PromptOutcome | null>;
+  readonly stray: Map<string, string[]>;
+  readonly typed: Map<string, string[]>;
+}
+
+function pressKeyOnState(st: ObservedRuntimeState, address: string, rawKey: string): void {
+  const key = rawKey.toLowerCase();
+  const s = st.screens.get(address);
+  if (s === undefined) return;
+  const last = s.kind === "select" ? s.options.length - 1 : -1;
+  const digit = /^[1-9]$/u.test(key) ? Number(key) - 1 : -1;
+  const take = (sel: Omit<SelectScreen, "cursor"> & { cursor: number }, idx: number): void => {
+    const opt = sel.options[idx];
+    if (opt === undefined) return;
+    st.outcomes.set(address, { index: idx, label: opt.label, freeText: opt.freeText === true });
+    st.screens.set(address, { kind: "text", text: sel.after.split("{label}").join(opt.label) });
   };
-  writeFileSync(statePath, JSON.stringify(initial), "utf8");
-  writeFileSync(logPath, "", "utf8");
-  const bin = join(rootDir, "fake-hc-observed-keys-764");
-  const hello = fakeHcHelloWireResult({ framed: false, methods: ["hello", "events.subscribe", "terminal.list", "machine.list", "terminal.read", "terminal.keys", "terminal.send"] });
-  const header = [
-    "#!/usr/bin/env node",
-    'import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";',
-    'import { createInterface } from "node:readline";',
-    `const STATE_PATH = ${JSON.stringify(statePath)};`,
-    `const LOG_PATH = ${JSON.stringify(logPath)};`,
-    `const HELLO = ${JSON.stringify(hello)};`,
-  ];
-  writeFileSync(bin, `${header.join("\n")}\n${CORE_RUNTIME}`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(bin, 0o755);
-  const read = (): CoreState => parseJson(readFileSync(statePath, "utf8"), StateSchema);
-  return {
-    bin,
-    calls: () => readFileSync(logPath, "utf8").split("\n").filter((row) => row.trim() !== "").map((row) =>
-      parseJson(row, z.object({ method: z.string(), params: z.record(z.string(), z.unknown()) }))),
-    setScreen: (address, screen) => {
-      const state = read();
-      writeFileSync(statePath, JSON.stringify({ ...state, screens: { ...state.screens, [address]: screen } }), "utf8");
+  if (s.kind !== "select" || last < 0) st.stray.get(address)?.push(key);
+  else if (key === "up") s.cursor = Math.max(0, s.cursor - 1);
+  else if (key === "down") s.cursor = Math.min(last, s.cursor + 1);
+  else if (key === "enter" || key === "return") take(s, s.cursor);
+  else if (digit >= 0 && digit <= last) take(s, digit);
+  else if (key === "esc" || key === "escape") {
+    st.outcomes.set(address, { cancelled: true });
+    st.screens.set(address, { kind: "text", text: s.afterCancel });
+  } else st.stray.get(address)?.push(key);
+}
+
+async function startFakeCore(workDir: string, ais: readonly FakeAiSpec[]): Promise<{ readonly core: FakeCore; readonly handle: FakeHerdrServerHandle }> {
+  const st: ObservedRuntimeState = {
+    screens: new Map(ais.map((ai) => [ai.address, cloneScreen(ai.screen)])),
+    outcomes: new Map(ais.map((ai) => [ai.address, null])),
+    stray: new Map(ais.map((ai) => [ai.address, []])),
+    typed: new Map(ais.map((ai) => [ai.address, []])),
+  };
+  const handle = await startFakeHerdrServer({
+    matchTerminalByName: true,
+    stripAttachMachinePrefix: true,
+    terminals: ais.map((ai, order) => toAiTerminalSpec(ai, workDir, order, renderScreen(cloneScreen(ai.screen)))),
+    handlers: {
+      "terminal.read": (raw) => {
+        const { address } = resolveAiAddress(ais, raw);
+        const s = st.screens.get(address) ?? { kind: "text" as const, text: "" };
+        return { text: renderScreen(s), complete: true, how: "screen", why: null };
+      },
+      "terminal.send": (raw) => {
+        const { address, params } = resolveAiAddress(ais, raw);
+        st.typed.get(address)?.push(String(params["text"]));
+        return { started: true, status: "working", turn: 2 };
+      },
+      "terminal.keys": (raw) => {
+        const { address, params } = resolveAiAddress(ais, raw);
+        const keys = params["keys"];
+        if (!Array.isArray(keys) || keys.length === 0 || !keys.every((k): k is string => typeof k === "string")) {
+          throw rpcFail(-32602, "invalid_params");
+        }
+        for (const key of keys) pressKeyOnState(st, address, key);
+        return { status: (st.outcomes.get(address) ?? null) === null ? "blocked" : "working", turn: 2 };
+      },
     },
-    outcome: (address) => read().outcomes[address] ?? null,
-    strayKeys: (address) => read().stray[address] ?? [],
-    typedText: (address) => read().typed[address] ?? [],
+  });
+  const core: FakeCore = {
+    bin: handle.hcBin,
+    calls: () => handle.getCalls().map((c) => {
+      const parsed = ParamsRecordSchema.safeParse(c.params);
+      return { method: c.method, params: parsed.success ? parsed.data : {} };
+    }),
+    setScreen: (address, screen) => { st.screens.set(address, cloneScreen(screen)); },
+    outcome: (address) => st.outcomes.get(address) ?? null,
+    strayKeys: (address) => [...(st.stray.get(address) ?? [])],
+    typedText: (address) => [...(st.typed.get(address) ?? [])],
   };
+  return { core, handle };
 }
 
 function writeConversations(rootDir: string, ais: readonly FakeAiSpec[]): SessionLocatorPort {
@@ -297,21 +296,24 @@ export async function withObservedBoard(
   run: (board: ObservedBoard) => Promise<void>,
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-observed-keys-764-"));
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
   let server: RunningServer | null = null;
   try {
     const workDir = join(rootDir, "demo-repo");
     mkdirSync(workDir, { recursive: true });
-    const core = startFakeCore(rootDir, workDir, ais);
+    const started = await startFakeCore(workDir, ais);
+    fakeHerdr = started.handle;
     const env = {
-      ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: core.bin, HC_SESSION: "isolated-observed-keys-764",
+      ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: started.core.bin, HC_SESSION: "isolated-observed-keys-764",
       XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
     };
     const sessionLocator = writeConversations(rootDir, ais);
     const running = await bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator, now }));
     server = running;
-    await run({ server: running, core, boardToken: await pairBoardDevice(running) });
+    await run({ server: running, core: started.core, boardToken: await pairBoardDevice(running) });
   } finally {
     if (server !== null) await server.stop();
+    await fakeHerdr?.close();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }

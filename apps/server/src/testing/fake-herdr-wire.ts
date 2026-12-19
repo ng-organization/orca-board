@@ -1,8 +1,9 @@
 import type { z } from "zod";
-import type {
-  HerdrForegroundSchema,
-  HerdrMachineState,
-  HerdrStatus,
+import {
+  HerdrTerminalSchema,
+  type HerdrForegroundSchema,
+  type HerdrMachineState,
+  type HerdrStatus,
 } from "../adapters/herdr-types.ts";
 import type {
   FakeHerdrMachineSpec,
@@ -21,6 +22,7 @@ export interface MutableTerminal {
   cwd: string;
   createdMs: number;
   pid: number;
+  title: string;
   screen: string;
   labels: Record<string, string>;
   state: "live" | "finished";
@@ -62,11 +64,11 @@ export function buildTerminalFromSpec(spec: FakeHerdrTerminalSpec, index: number
     address: spec.address, name: spec.name ?? null, parent: spec.parent ?? null,
     argv: [...(spec.argv ?? ["zsh"])], cwd: spec.cwd ?? process.cwd(),
     createdMs: spec.createdMs ?? BASE_CREATED_MS + index, pid: spec.pid ?? 10_000 + index,
-    screen: spec.screen ?? "", labels: { ...(spec.labels ?? {}) }, state: spec.state ?? "live",
-    finishedMs: spec.finishedMs ?? null, exitCode: spec.exitCode ?? null, reason: spec.reason ?? null,
-    cols: cols ?? DEFAULT_COLS, rows: rows ?? DEFAULT_ROWS, turn: spec.turn ?? 0,
-    reported: spec.reported ?? false, status: spec.status ?? null, statusMs: spec.statusMs ?? null,
-    foreground: spec.foreground,
+    title: spec.title ?? "", screen: spec.screen ?? "", labels: { ...(spec.labels ?? {}) },
+    state: spec.state ?? "live", finishedMs: spec.finishedMs ?? null, exitCode: spec.exitCode ?? null,
+    reason: spec.reason ?? null, cols: cols ?? DEFAULT_COLS, rows: rows ?? DEFAULT_ROWS,
+    turn: spec.turn ?? 0, reported: spec.reported ?? false, status: spec.status ?? null,
+    statusMs: spec.statusMs ?? null, foreground: spec.foreground,
   };
 }
 
@@ -79,6 +81,7 @@ function applyTerminalMetaPatch(t: MutableTerminal, patch: FakeTerminalPatch): v
   if (patch.cwd !== undefined) t.cwd = patch.cwd;
   if (patch.createdMs !== undefined) t.createdMs = patch.createdMs;
   if (patch.pid !== undefined) t.pid = patch.pid;
+  if (patch.title !== undefined) t.title = patch.title;
 }
 
 export function applyTerminalPatch(t: MutableTerminal, patch: FakeTerminalPatch): void {
@@ -101,9 +104,27 @@ export function toTerminalWire(t: MutableTerminal): Record<string, unknown> {
     address: t.address, name: t.name, parent: t.parent, labels: { ...t.labels },
     argv: [...t.argv], cwd: t.cwd, state: t.state, created_ms: t.createdMs,
     finished_ms: t.finishedMs, exit_code: t.exitCode, signal: null, reason: t.reason,
-    pid: t.pid, title: "", cols: t.cols, rows: t.rows, turn: t.turn,
+    pid: t.pid, title: t.title, cols: t.cols, rows: t.rows, turn: t.turn,
     reported: t.reported, status: t.status, status_ms: t.statusMs,
     ...(t.foreground !== undefined ? { foreground: t.foreground } : {}),
+  };
+}
+
+export function wireTerminalToSpec(raw: unknown, defaultScreen = ""): FakeHerdrTerminalSpec {
+  const parsed = HerdrTerminalSchema.parse(raw);
+  return {
+    address: parsed.address, name: parsed.name ?? null, parent: parsed.parent,
+    labels: parsed.labels, argv: parsed.argv, cwd: parsed.cwd, state: parsed.state,
+    createdMs: parsed.created_ms, finishedMs: parsed.finished_ms ?? null,
+    exitCode: parsed.exit_code ?? null, reason: parsed.reason ?? null,
+    ...(parsed.pid !== undefined && parsed.pid !== null ? { pid: parsed.pid } : {}),
+    title: parsed.title,
+    ...(parsed.cols !== undefined ? { cols: parsed.cols } : {}),
+    ...(parsed.rows !== undefined ? { rows: parsed.rows } : {}),
+    turn: parsed.turn, reported: parsed.reported,
+    status: parsed.status ?? null, statusMs: parsed.status_ms ?? null,
+    ...(parsed.foreground !== undefined ? { foreground: parsed.foreground } : {}),
+    screen: defaultScreen,
   };
 }
 

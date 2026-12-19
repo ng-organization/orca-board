@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server, type Socket } from "node:net";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
+import { ConversationSessionIdSchema } from "@orca-board/contract";
 import type { BrowserContext, Page } from "playwright-core";
 import { z } from "zod";
 import type { LocatedSession, SessionLocatorPort } from "./adapters/conversation-types.ts";
+import type { HerdrStatus } from "./adapters/herdr-types.ts";
 import {
   bootWithBoardClock,
   bootWithDistCleanup,
@@ -20,6 +20,11 @@ import { settleFrames } from "./board-composer-test-fixture.ts";
 import { expandAllIn } from "./board-conversation-u5-test-fixture.ts";
 import type { U6Record } from "./board-conversation-u6-records-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 type U6HcState = "working" | "done" | "idle";
 
@@ -42,51 +47,42 @@ export const U6_MOBILE: U6Viewport = { width: 390, height: 844 };
 export const U6_DESKTOP: U6Viewport = { width: 1280, height: 800 };
 
 const BASE_MS = Date.parse("2026-12-10T09:00:00.000Z");
-const METHODS = ["hello", "events.subscribe", "terminal.list", "machine.list", "terminal.get", "terminal.read"];
-const RequestSchema = z.object({ id: z.union([z.number(), z.string()]).optional(), method: z.string(), params: z.record(z.string(), z.unknown()).optional() });
 const ToggleBetweenSchema = z.array(z.object({ idx: z.number(), text: z.string(), expanded: z.string(), height: z.number() }));
 
-interface HeldTerminal {
-  readonly spec: U6TerminalSpec;
-  readonly cwd: string;
-  readonly pid: number;
-  readonly born: number;
-  state: U6HcState;
-  statusMs: number;
-  activityMsg: string | undefined;
+function buildU6Status(state: U6HcState, activityMsg: string | undefined): HerdrStatus {
+  return activityMsg === undefined
+    ? { state, app: "claude-code" }
+    : { state, app: "claude-code", msg: activityMsg };
 }
 
-interface TcpClient { readonly socket: Socket; inbox: Buffer; listening: boolean }
-
-function toWireTerminal(held: HeldTerminal): Record<string, unknown> {
-  const status: Record<string, unknown> = { state: held.state, app: "claude-code" };
-  if (held.activityMsg !== undefined) status["msg"] = held.activityMsg;
+function toU6TerminalSpec(spec: U6TerminalSpec, idx: number, rootDir: string): FakeHerdrTerminalSpec {
+  const cwd = join(rootDir, spec.project);
+  mkdirSync(cwd, { recursive: true });
+  const born = BASE_MS + idx * 1_000;
+  const pid = 19_000 + idx;
   return {
-    turn: 1, reported: true, status, status_ms: held.statusMs,
-    address: held.spec.address, name: held.spec.name, parent: null, labels: {},
-    cwd: held.cwd, argv: ["claude"], state: "live", title: "", pid: held.pid, created_ms: held.born,
-    foreground: { pid: held.pid, name: "claude", argv: ["claude"], cwd: held.cwd },
+    address: spec.address,
+    name: spec.name,
+    cwd,
+    argv: ["claude"],
+    pid,
+    createdMs: born,
+    turn: 1,
+    reported: true,
+    status: buildU6Status(spec.state, spec.activityMsg),
+    statusMs: spec.statusMs ?? born + 30_000,
+    screen: "U6_SCREEN",
+    foreground: { pid, name: "claude", argv: ["claude"], cwd },
   };
 }
 
 class FakeU6Core {
-  private readonly held = new Map<string, HeldTerminal>();
-  private readonly clients = new Set<TcpClient>();
-  private readonly listener: Server;
-  private port = 0;
-  private seq = 1;
+  private readonly handle: FakeHerdrServerHandle;
+  private readonly pids: ReadonlyMap<string, number>;
 
-  private constructor(specs: readonly U6TerminalSpec[], rootDir: string) {
-    specs.forEach((spec, idx) => {
-      const cwd = join(rootDir, spec.project);
-      mkdirSync(cwd, { recursive: true });
-      const born = BASE_MS + idx * 1_000;
-      this.held.set(spec.address, {
-        spec, cwd, pid: 19_000 + idx, born, state: spec.state,
-        statusMs: spec.statusMs ?? born + 30_000, activityMsg: spec.activityMsg,
-      });
-    });
-    this.listener = createServer((socket) => { this.attachSocket(socket); });
+  private constructor(handle: FakeHerdrServerHandle, pids: ReadonlyMap<string, number>) {
+    this.handle = handle;
+    this.pids = pids;
   }
 
   static async start(specs: readonly U6TerminalSpec[], rootDir: string): Promise<FakeU6Core> {
@@ -95,78 +91,34 @@ class FakeU6Core {
       mkdirSync(dir, { recursive: true });
       execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
     }
-    const core = new FakeU6Core(specs, rootDir);
-    await new Promise<void>((done) => { core.listener.listen(0, "127.0.0.1", done); });
-    const bound = core.listener.address();
-    if (bound === null || typeof bound === "string") throw new Error("fake U6 core missing TCP port");
-    core.port = bound.port;
-    return core;
+    const pids = new Map(specs.map((spec, idx) => [spec.address, 19_000 + idx] as const));
+    const handle = await startFakeHerdrServer({
+      coreInfo: { id: "u6-core", name: "u6-host" },
+      terminals: specs.map((spec, idx) => toU6TerminalSpec(spec, idx, rootDir)),
+    });
+    return new FakeU6Core(handle, pids);
   }
 
   pidOf(address: string): number {
-    const held = this.held.get(address);
-    if (held === undefined) throw new Error(`unknown terminal ${address}`);
-    return held.pid;
+    const pid = this.pids.get(address);
+    if (pid === undefined) throw new Error(`unknown terminal ${address}`);
+    return pid;
   }
 
   relayIn(dir: string): string {
-    const binPath = join(dir, "fake-hc-u6-relay");
-    const body = `#!/usr/bin/env node\nimport { connect } from "node:net";\nconst s = connect({ host: "127.0.0.1", port: ${String(this.port)} });\n`
-      + "process.stdin.pipe(s).pipe(process.stdout);\ns.on('close', () => process.exit(0));\ns.on('error', () => process.exit(1));\n";
-    writeFileSync(binPath, body, { encoding: "utf8", mode: 0o755 });
-    chmodSync(binPath, 0o755);
-    return binPath;
+    return this.handle.writeRelayIn(dir, "fake-hc-u6-relay");
   }
 
   setStatus(address: string, state: U6HcState, activityMsg?: string): void {
-    const held = this.held.get(address);
-    if (held === undefined) throw new Error(`unknown terminal ${address}`);
-    held.state = state;
-    held.activityMsg = activityMsg;
-    held.statusMs = Date.now();
-    this.seq += 1;
-    const status: Record<string, unknown> = { state, app: "claude-code" };
-    if (activityMsg !== undefined) status["msg"] = activityMsg;
-    const line = `${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: this.seq, type: "status", terminal: address, data: { status, reported: true, status_ms: held.statusMs } } })}\n`;
-    for (const client of this.clients) if (client.listening && !client.socket.destroyed) client.socket.write(line);
+    this.pidOf(address);
+    const statusMs = Date.now();
+    const status = buildU6Status(state, activityMsg);
+    this.handle.patchTerminal(address, { status, reported: true, statusMs });
+    this.handle.emitEvent({ type: "status", terminal: address, data: { status, reported: true, status_ms: statusMs } });
   }
 
-  async close(): Promise<void> {
-    for (const client of this.clients) client.socket.destroy();
-    await new Promise<void>((done) => { this.listener.close(() => { done(); }); });
-  }
-
-  private attachSocket(socket: Socket): void {
-    const client: TcpClient = { socket, inbox: Buffer.alloc(0), listening: false };
-    this.clients.add(client);
-    socket.on("data", (chunk: Buffer) => { this.onData(client, chunk); });
-    socket.on("error", () => { socket.destroy(); });
-    socket.on("close", () => { this.clients.delete(client); });
-  }
-
-  private onData(client: TcpClient, chunk: Buffer): void {
-    client.inbox = Buffer.concat([client.inbox, chunk]);
-    for (let nl = client.inbox.indexOf(10); nl >= 0; nl = client.inbox.indexOf(10)) {
-      const line = client.inbox.subarray(0, nl).toString("utf8").trim();
-      client.inbox = client.inbox.subarray(nl + 1);
-      if (line.length > 0) this.handleRequest(client, parseJson(line, RequestSchema));
-    }
-  }
-
-  private handleRequest(client: TcpClient, req: z.infer<typeof RequestSchema>): void {
-    const terminals = [...this.held.values()].map(toWireTerminal);
-    const params = req.params ?? {};
-    let payload: Record<string, unknown> = { error: { code: -32601, message: "unknown method" } };
-    if (req.method === "hello") payload = { result: { core: { id: "u6-core", name: "u6-host" }, framed: false, version: "0.1.23", generation: 1, features: [], methods: METHODS } };
-    else if (req.method === "events.subscribe") { client.listening = true; payload = { result: { seq: this.seq, terminals, channel: null } }; }
-    else if (req.method === "terminal.list") payload = { result: { terminals, hidden_finished: 0, machines: [] } };
-    else if (req.method === "machine.list") payload = { result: { machines: [] } };
-    else if (req.method === "terminal.read") payload = { result: { text: "U6_SCREEN", complete: true, how: "screen", why: null } };
-    else if (req.method === "terminal.get") {
-      const held = typeof params["terminal"] === "string" ? this.held.get(params["terminal"]) : undefined;
-      payload = held !== undefined ? { result: toWireTerminal(held) } : { error: { code: -32000, message: "not_found" } };
-    }
-    if (req.id !== undefined && !client.socket.destroyed) client.socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...payload })}\n`);
+  close(): Promise<void> {
+    return this.handle.close();
   }
 }
 

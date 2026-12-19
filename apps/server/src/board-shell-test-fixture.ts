@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { BrowserContext, Locator, Page } from "playwright-core";
@@ -15,18 +15,14 @@ import {
   type ScopedBoardContexts,
 } from "./board-browser-test-fixture.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import type { HerdrStatus } from "./adapters/herdr-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
-// #398 browser fixture (shell, top bar, empty states, global error, disconnected grey).
-// A fake herdr-core serves a fixed list of terminals (one project per working directory); the board is
-// built and served by the real server and opened in a real browser *through* the SSE drop proxy, so a test
-// can cut the board off from the backend (`proxy.dropActiveSseAndGateNextReconnect()`) and let it back in.
-//
-// Everything is read from outside, the way a person sees it:
-// - the left column is the page's complementary landmark (`<aside>` / `role="complementary"`);
-//   on narrow screens it is not shown at all;
-// - "in the main area" means: visible and to the right of the left column;
-// - other elements are found by their existing `data-testid`, by `data-status-dot`, or by their text.
 const EMPTY_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 
 type ShellStatus = "blocked" | "working" | "done" | "idle" | "error" | "unreported";
@@ -67,7 +63,7 @@ export interface ShellBoardEnv {
   readonly openBoard: (options: OpenBoardOptions) => Promise<Page>;
 }
 
-const STATUS_FIELDS: Readonly<Record<ShellStatus, Record<string, unknown>>> = {
+const STATUS_FIELDS: Readonly<Record<ShellStatus, { readonly turn: number; readonly reported: boolean; readonly status: HerdrStatus | null }>> = {
   blocked: { turn: 1, reported: true, status: { state: "blocked", kind: "permission", app: "claude-code" } },
   working: { turn: 1, reported: true, status: { state: "working", app: "claude-code" } },
   done: { turn: 1, reported: true, status: { state: "done", app: "claude-code" } },
@@ -76,52 +72,38 @@ const STATUS_FIELDS: Readonly<Record<ShellStatus, Record<string, unknown>>> = {
   unreported: { turn: 0, reported: false, status: null },
 };
 
-function toHcRecord(rootDir: string, spec: ShellTerminal, index: number): Record<string, unknown> {
+function toShellSpec(rootDir: string, spec: ShellTerminal, index: number): FakeHerdrTerminalSpec {
   const cwd = join(rootDir, spec.project);
   const bornMs = Date.parse("2026-12-10T08:00:00.000Z") + index * 1_000;
-  const foreground = { pid: 5_000 + index, name: "claude", argv: ["claude"], cwd };
   return {
     ...STATUS_FIELDS[spec.status],
-    address: spec.address, name: spec.name, parent: null, labels: {}, title: "", state: "live",
-    cwd, argv: ["claude"], pid: 6_000 + index, foreground, created_ms: bornMs, status_ms: bornMs + 30_000,
+    address: spec.address,
+    name: spec.name,
+    cwd,
+    argv: ["claude"],
+    pid: 6_000 + index,
+    foreground: { pid: 5_000 + index, name: "claude", argv: ["claude"], cwd },
+    createdMs: bornMs,
+    statusMs: bornMs + 30_000,
+    screen: "SHELL_398_SCREEN",
   };
 }
 
-// Only `hc connect` (JSON-RPC over stdin/stdout) is faked; any other use exits at once instead of hanging.
-function writeShellFakeHc(rootDir: string, records: readonly Record<string, unknown>[]): string {
-  const binPath = join(rootDir, "fake-hc-board-shell");
-  const script = `#!/usr/bin/env node
-import { createInterface } from "node:readline";
-if (process.argv[2] !== "connect") { process.stderr.write("fake hc: connect only\\n"); process.exit(2); }
-const terminals = ${JSON.stringify(records)};
-const answers = {
-  "hello": () => ({ core: { id: "local-core", name: "local-host" } }),
-  "events.subscribe": () => ({ seq: 1, terminals }),
-  "terminal.list": () => ({ terminals, hidden_finished: 0, machines: [] }),
-  "machine.list": () => ({ machines: [] }),
-  "terminal.read": () => ({ text: "SHELL_398_SCREEN", complete: true, how: "screen", why: null }),
-};
-createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() === "") return;
-  const message = JSON.parse(line);
-  const answer = answers[message.method];
-  if (answer !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answer() }) + "\\n");
-});
-`;
-  writeFileSync(binPath, script, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
-}
-
-async function startShellServer(rootDir: string, terminals: readonly ShellTerminal[]): Promise<RunningServer> {
+async function startShellFakeHerdr(rootDir: string, terminals: readonly ShellTerminal[]): Promise<FakeHerdrServerHandle> {
   for (const project of new Set(terminals.map((spec) => spec.project))) {
     const dir = join(rootDir, project);
     mkdirSync(dir, { recursive: true });
     execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
   }
-  const records = terminals.map((spec, index) => toHcRecord(rootDir, spec, index));
+  return startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: terminals.map((spec, index) => toShellSpec(rootDir, spec, index)),
+  });
+}
+
+async function startShellServer(rootDir: string, hcBin: string): Promise<RunningServer> {
   const env = {
-    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeShellFakeHc(rootDir, records),
+    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin,
     HC_SESSION: "isolated-board-shell-e2e-398", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
   return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
@@ -155,11 +137,13 @@ async function openShellPage(
 /** Starts the fake core, the server and the drop proxy; every context opened through `openBoard` is closed at the end. */
 export async function withShellBoard(terminals: readonly ShellTerminal[], run: (env: ShellBoardEnv) => Promise<void>): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-shell-398-"));
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
   let server: RunningServer | null = null;
   let proxy: SseDropProxy | null = null;
   let contexts: ScopedBoardContexts<BrowserContext> | null = null;
   try {
-    server = await startShellServer(rootDir, terminals);
+    fakeHerdr = await startShellFakeHerdr(rootDir, terminals);
+    server = await startShellServer(rootDir, fakeHerdr.hcBin);
     proxy = await startSseDropProxy(server.baseUrl);
     contexts = createScopedBoardContexts(await getSharedBoardBrowser());
     const [liveServer, liveProxy, liveContexts] = [server, proxy, contexts];
@@ -168,6 +152,7 @@ export async function withShellBoard(terminals: readonly ShellTerminal[], run: (
     await contexts?.closeAll();
     if (proxy !== null) await proxy.close();
     if (server !== null) await server.stop();
+    await fakeHerdr?.close();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }

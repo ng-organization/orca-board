@@ -1,12 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Locator, Page } from "playwright-core";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { fakeHcHelloWireResult } from "./adapters/herdr-hello-test-fixture.ts";
+import {
+  HerdrFinishedEventDataSchema,
+  HerdrLabelsEventDataSchema,
+} from "./adapters/herdr-types.ts";
 import {
   bootWithBoardClock,
   bootWithDistCleanup,
@@ -14,20 +17,17 @@ import {
   resolvePrebuiltBoardDist,
   withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
+import {
+  startFakeHerdrServer,
+  wireTerminalToSpec,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
-// #352 browser fixture: a fake herdr-core whose terminal records carry `parent` and `labels`, so the
-// backend half (#351) and the board half (#352) are both exercised; the left column is read from the DOM.
-//
-// Selector contract the board follows (see the commit message of the #352 acceptance tests):
-// - the left column is `aside.board-sidebar`; each project block in it carries `data-project-name`;
-// - every terminal row (AI or plain) is `[role="treeitem"][data-terminal-id="<terminal id, e.g. m1:t3>"]`
-//   with `aria-level` (tree roots of a project = 1, a child = its parent + 1), inside its project block;
-//   a parent row comes before its children in document order (flat list or nested `role="group"` both work);
-// - the `role=` / `group=` values are shown in elements carrying `data-label-key="role"` / `"group"`;
-// - a collapsed place is opened by a `button` (or `role="button"`) with `aria-expanded="false"`.
 const EMPTY_SESSION_LOCATOR: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const COLLAPSED_TOGGLE = 'button[aria-expanded="false"], [role="button"][aria-expanded="false"]';
 const MAX_EXPAND_CLICKS = 30;
+const TREE_SCREEN = "TREE_352_SCREEN";
 
 type TreeProject = "alpha-repo" | "beta-repo";
 
@@ -69,87 +69,58 @@ function buildHcRecord(rootDir: string, spec: TreeTerminal, index: number): Reco
     status_ms: createdMs + 60_000, foreground: { pid: 4_000 + index, name: spec.kind, argv: [spec.kind], cwd } };
 }
 
-const FAKE_HC_RUNTIME_LINES: readonly string[] = [
-  "let seq = 1, framed = false, nextChannel = 1, eventChannel = null, inbox = Buffer.alloc(0);",
-  "const writeFrame = (ch, kind, buf) => {",
-  "  const h = Buffer.alloc(9);",
-  "  h.writeUInt32LE(ch >>> 0, 0); h.writeUInt8(kind & 255, 4); h.writeUInt32LE(buf.length >>> 0, 5);",
-  "  process.stdout.write(Buffer.concat([h, buf]));",
-  "};",
-  "const send = (obj) => {",
-  "  const raw = JSON.stringify(obj);",
-  "  if (framed) writeFrame(0, 0, Buffer.from(raw, 'utf8'));",
-  "  else process.stdout.write(raw + '\\n');",
-  "};",
-  "const sendEvent = (params) => {",
-  "  const line = JSON.stringify({ jsonrpc: '2.0', method: 'event', params }) + '\\n';",
-  "  if (eventChannel !== null) writeFrame(eventChannel, 0, Buffer.from(line, 'utf8'));",
-  "  else if (!framed) process.stdout.write(line);",
-  "};",
-  "const reply = (id, result) => { if (id !== undefined) send({ jsonrpc: '2.0', id, result }); };",
-  "const handle = ({ id, method, params }) => {",
-  "  if (method === 'hello') { const want = params?.framed === true; reply(id, { ...helloBase, framed: want }); if (want) framed = true; return; }",
-  "  if (method === 'events.subscribe') { writeFileSync(pidFile, String(process.pid)); eventChannel = framed ? nextChannel++ : null; return reply(id, { seq, terminals, channel: eventChannel }); }",
-  "  if (method === 'terminal.list') return reply(id, { terminals, hidden_finished: 0, machines: [] });",
-  "  if (method === 'machine.list') return reply(id, { machines: [] });",
-  "  if (method === 'terminal.read') return reply(id, { text: 'TREE_352_SCREEN', complete: true, how: 'screen', why: null });",
-  "  if (id !== undefined) send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'unknown method', data: { kind: 'unknown_method' } } });",
-  "};",
-  "process.stdin.on('data', (chunk) => {",
-  "  inbox = Buffer.concat([inbox, chunk]);",
-  "  while (!framed) { const nl = inbox.indexOf(10); if (nl < 0) return; const line = inbox.subarray(0, nl).toString('utf8').trim(); inbox = inbox.subarray(nl + 1); if (line) handle(JSON.parse(line)); }",
-  "  while (inbox.length >= 9) {",
-  "    const len = inbox.readUInt32LE(5); if (inbox.length < 9 + len) return;",
-  "    const ch = inbox.readUInt32LE(0), kind = inbox.readUInt8(4), body = inbox.subarray(9, 9 + len); inbox = inbox.subarray(9 + len);",
-  "    if (ch === 0 && kind === 0) handle(JSON.parse(body.toString('utf8')));",
-  "    else if (kind === 2) writeFrame(ch, 2, Buffer.alloc(0));",
-  "  }",
-  "});",
-  "const applyEvent = (ev) => {",
-  "  if (ev.type === 'created') terminals = [...terminals, ev.data];",
-  "  if (ev.type === 'removed') terminals = terminals.filter((t) => t.address !== ev.terminal);",
-  "  if (ev.type === 'labels') terminals = terminals.map((t) => (t.address === ev.terminal ? { ...t, labels: ev.data.labels } : t));",
-  "  if (ev.type === 'finished') terminals = terminals.map((t) => (t.address === ev.terminal ? { ...t, ...ev.data, state: 'finished' } : t));",
-  "};",
-  "process.on('SIGUSR1', () => {",
-  "  for (const ev of JSON.parse(readFileSync(eventsFile, 'utf8'))) {",
-  "    applyEvent(ev); seq += 1; sendEvent({ seq, type: ev.type, terminal: ev.terminal, data: ev.data });",
-  "  }",
-  "});",
-];
-
-// The fake core keeps its terminal list in step with the events it pushes, so a later terminal.list agrees.
-function writeFakeHc(rootDir: string, terminals: readonly Record<string, unknown>[]): string {
-  const binPath = join(rootDir, "fake-hc-terminal-tree");
-  const helloBase = fakeHcHelloWireResult();
-  const script = [
-    "#!/usr/bin/env node",
-    'import { readFileSync, writeFileSync } from "node:fs";',
-    `const pidFile = ${JSON.stringify(join(rootDir, "hc-events.pid"))};`,
-    `const eventsFile = ${JSON.stringify(join(rootDir, "hc-events.json"))};`,
-    `const helloBase = ${JSON.stringify(helloBase)};`,
-    `let terminals = ${JSON.stringify(terminals)};`,
-    ...FAKE_HC_RUNTIME_LINES,
-  ].join("\n");
-  writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+function toTreeTerminalSpec(rootDir: string, spec: TreeTerminal, index: number): FakeHerdrTerminalSpec {
+  return wireTerminalToSpec(buildHcRecord(rootDir, spec, index), TREE_SCREEN);
 }
 
-async function startTreeServer(rootDir: string, terminals: readonly TreeTerminal[]): Promise<RunningServer> {
+function applyPushedEvent(fakeHerdr: FakeHerdrServerHandle, ev: HcEvent): void {
+  if (ev.type === "created") {
+    fakeHerdr.upsertTerminal(wireTerminalToSpec(ev.data, TREE_SCREEN), true);
+    return;
+  }
+  if (ev.type === "removed") {
+    fakeHerdr.removeTerminal(ev.terminal, true);
+    return;
+  }
+  if (ev.type === "labels") {
+    const parsed = HerdrLabelsEventDataSchema.parse(ev.data);
+    fakeHerdr.setTerminalLabels(ev.terminal, parsed.labels, true);
+    return;
+  }
+  if (ev.type === "finished") {
+    const parsed = HerdrFinishedEventDataSchema.parse(ev.data);
+    fakeHerdr.patchTerminal(ev.terminal, {
+      state: "finished",
+      exitCode: parsed.exit_code ?? null,
+      finishedMs: parsed.finished_ms ?? null,
+      reason: parsed.reason ?? null,
+    });
+    fakeHerdr.emitEvent({ type: "finished", terminal: ev.terminal, data: ev.data });
+    return;
+  }
+  fakeHerdr.emitEvent({ type: ev.type, terminal: ev.terminal, data: ev.data });
+}
+
+async function startTreeFakeHerdr(rootDir: string, terminals: readonly TreeTerminal[]): Promise<FakeHerdrServerHandle> {
   for (const project of ["alpha-repo", "beta-repo"]) {
     const dir = join(rootDir, project);
     mkdirSync(dir, { recursive: true });
     execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
   }
-  const fakeHcBin = writeFakeHc(rootDir, terminals.map((spec, index) => buildHcRecord(rootDir, spec, index)));
+  return startFakeHerdrServer({
+    framed: true,
+    terminals: terminals.map((spec, index) => toTreeTerminalSpec(rootDir, spec, index)),
+  });
+}
+
+async function startTreeServer(rootDir: string, hcBin: string): Promise<RunningServer> {
   return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({
     boardDistDir, now,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"),
         ORCA_PORT: "0",
-        ORCA_HC_BIN: fakeHcBin,
+        ORCA_HC_BIN: hcBin,
         HC_SESSION: "isolated-board-terminal-tree-e2e-352",
         XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
         XDG_DATA_HOME: join(rootDir, "xdg-data"),
@@ -166,9 +137,12 @@ export async function withTreeBoard(
   run: (board: TreeBoard) => Promise<void>,
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-tree-352-"));
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
   let server: RunningServer | null = null;
   try {
-    const running = await startTreeServer(rootDir, terminals);
+    fakeHerdr = await startTreeFakeHerdr(rootDir, terminals);
+    const activeHerdr = fakeHerdr;
+    const running = await startTreeServer(rootDir, activeHerdr.hcBin);
     server = running;
     const code = await mintBoardPairingCode(running);
     await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" }, async (context) => {
@@ -190,13 +164,13 @@ export async function withTreeBoard(
         sidebar,
         hcRecord: (spec) => buildHcRecord(rootDir, spec, 50),
         pushEvents: (events) => {
-          writeFileSync(join(rootDir, "hc-events.json"), JSON.stringify(events), "utf8");
-          process.kill(Number.parseInt(readFileSync(join(rootDir, "hc-events.pid"), "utf8").trim(), 10), "SIGUSR1");
+          for (const ev of events) applyPushedEvent(activeHerdr, ev);
         },
       });
     });
   } finally {
     if (server !== null) await server.stop();
+    await fakeHerdr?.close();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }
@@ -221,7 +195,6 @@ const SidebarRowSchema = z.object({
 });
 type SidebarRow = z.infer<typeof SidebarRowSchema>;
 
-// Own content of a row = what is inside it but not inside a nested treeitem (its children).
 const READ_SIDEBAR_ROWS = `(() => {
   const sidebar = document.querySelector("aside.board-sidebar");
   if (sidebar === null) return [];
@@ -261,15 +234,10 @@ const READ_SIDEBAR_ROWS = `(() => {
 })()`;
 
 export interface SidebarTree {
-  /** terminal id -> where it hangs: `root of project <name>` or `under <parent id>` (first row of that id). */
   readonly placement: Readonly<Record<string, string>>;
-  /** terminal id -> how many rows carry it. */
   readonly counts: Readonly<Record<string, number>>;
-  /** ids whose row is visible now (sorted). */
   readonly shown: readonly string[];
-  /** children not indented further than, or not placed below, their parent. */
   readonly indentProblems: readonly string[];
-  /** terminal id -> label key -> shown text (first row of that id). */
   readonly labels: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 

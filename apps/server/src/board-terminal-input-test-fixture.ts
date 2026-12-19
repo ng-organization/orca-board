@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContextOptions, Locator, Page } from "playwright-core";
@@ -16,6 +16,7 @@ import { eventually, holdsFor, waitScreenShows } from "./board-live-terminal-tes
 import { startServer, type RunningServer } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
 import { TerminalInputRecorder } from "./terminal-input-recorder-test-fixture.ts";
+import { writeFakeHcRelay } from "./testing/fake-herdr-server.ts";
 
 // One isolated board for the #765 terminal-input browser tests: a prebuilt board, a real backend with its own
 // ORCA_HOME and HC_SESSION, and the fake herdr-core behind two loopback proxies — HerdrCoreTap (RPC and frame kinds,
@@ -53,23 +54,6 @@ const CONTEXTS: Readonly<Record<InputDevice, BrowserContextOptions>> = {
   desktop: { viewport: { ...DESKTOP }, deviceScaleFactor: 1, locale: "zh-CN", permissions: ["clipboard-read", "clipboard-write"] },
 };
 
-/** An `hc` stand-in for the backend: every `hc connect` becomes a plain TCP pipe to `port`. */
-function hcPipeTo(dir: string, port: number): string {
-  const script = [
-    "#!/usr/bin/env node",
-    'import { connect } from "node:net";',
-    `const link = connect(${String(port)}, "127.0.0.1");`,
-    "process.stdin.pipe(link);",
-    "link.pipe(process.stdout);",
-    'link.on("error", () => process.exit(1));',
-    'link.on("close", () => process.exit(0));',
-    'process.stdin.on("end", () => link.end());',
-  ].join("\n");
-  const path = join(dir, "hc-pipe");
-  writeFileSync(path, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  return path;
-}
-
 /** Runs `run` against a fresh isolated board on `device`; everything is torn down afterwards. */
 export async function withInputBoard(device: InputDevice, run: (board: InputBoard) => Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-ti765-")));
@@ -84,7 +68,7 @@ export async function withInputBoard(device: InputDevice, run: (board: InputBoar
     recorder = await TerminalInputRecorder.start(core.port);
     tap = await HerdrCoreTap.start(recorder.port, LOOKS);
     const env = {
-      ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcPipeTo(root, tap.port), HC_SESSION: "orca-ti765-board",
+      ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHcRelay(tap.port, root, "hc-pipe").bin, HC_SESSION: "orca-ti765-board",
       XDG_RUNTIME_DIR: join(root, "xdg-rt"), XDG_DATA_HOME: join(root, "xdg-data"),
     };
     const running = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({

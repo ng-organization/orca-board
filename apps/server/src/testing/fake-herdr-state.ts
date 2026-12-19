@@ -179,7 +179,7 @@ export class FakeHerdrState {
       framed: this.allowFramed && params["framed"] === true,
       version: "0.1.23", generation: 1,
       features: ["framed", "attach", "events", "resize_notifications"],
-      methods: SUPPORTED_METHODS,
+      methods: [...new Set([...SUPPORTED_METHODS, ...this.handlers.keys()])],
     });
   }
 

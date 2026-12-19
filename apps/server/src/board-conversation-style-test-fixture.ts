@@ -1,7 +1,8 @@
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
+import { z } from "zod";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema } from "@orca-board/contract";
 import { startServer, type RunningServer } from "./index.ts";
 import {
@@ -13,6 +14,7 @@ import {
   withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import { startFakeHerdrServer, type FakeHerdrServerHandle } from "./testing/fake-herdr-server.ts";
 
 // #400 browser fixture: one Claude Code AI (`claude-style`, local machine m1) whose conversation file holds every
 // kind of block the conversation area draws: two owner messages (long enough to reach the bubble's widest size,
@@ -40,6 +42,7 @@ export const WIDE: WindowSize = { width: 1440, height: 900 };
 export const NARROW: WindowSize = { width: 390, height: 844 };
 
 type ClaudeRecord = Readonly<Record<string, unknown>>;
+const SendParamsSchema = z.object({ text: z.string() });
 
 const at = (second: number): string => new Date(Date.parse("2026-12-10T08:00:00.000Z") + second * 1_000).toISOString();
 const owner = (second: number, content: unknown): ClaudeRecord => ({ type: "user", timestamp: at(second), message: { content } });
@@ -72,94 +75,34 @@ function conversationLines(): string[] {
   return [...before.map((r) => JSON.stringify(r)), "{not json at all", ...after.map((r) => JSON.stringify(r))];
 }
 
-function terminalRecord(workDir: string): Record<string, unknown> {
+function startStyleFakeHerdr(workDir: string, convFile: string): Promise<FakeHerdrServerHandle> {
   const created = Date.parse("2026-12-10T07:59:00.000Z");
-  return {
-    address: "t1", name: AGENT_NAME, labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
-    created_ms: created, status_ms: created + 1_000, title: "", turn: 1, reported: true, pid: process.pid,
-    status: { state: "working", app: "claude-code" },
-    foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
-  };
-}
-
-// A fake `hc connect`: newline JSON-RPC until `hello {framed: true}`, then 9-byte frames (u32le channel,
-// u8 kind, u32le length). `terminal.attach` shows the screen text; `terminal.send` writes the message into the
-// conversation file the way Claude Code would, so the backend sees it delivered and then read.
-// `record`, `convFile` and `screen` are defined by the lines written in front of this body.
-const FAKE_HC_BODY = `
-const methods = ["hello", "events.subscribe", "terminal.list", "machine.list", "terminal.read", "terminal.attach", "terminal.send"];
-let framedMode = false;
-let inbox = Buffer.alloc(0);
-let lastChannel = 0;
-const writeFrame = (channel, kind, body) => {
-  const head = Buffer.alloc(9);
-  head.writeUInt32LE(channel, 0);
-  head.writeUInt8(kind, 4);
-  head.writeUInt32LE(body.length, 5);
-  process.stdout.write(Buffer.concat([head, body]));
-};
-const answer = (id, payload) => {
-  const json = JSON.stringify({ jsonrpc: "2.0", id, ...payload });
-  if (framedMode) writeFrame(0, 0, Buffer.from(json, "utf8"));
-  else process.stdout.write(json + "\\n");
-};
-const results = {
-  "events.subscribe": () => ({ seq: 1, terminals: [record] }),
-  "terminal.list": () => ({ terminals: [record], hidden_finished: 0, machines: [] }),
-  "machine.list": () => ({ machines: [] }),
-  "terminal.read": () => ({ text: screen.toString("utf8"), complete: true, how: "screen", why: null }),
-  "terminal.send": (params) => {
-    appendFileSync(convFile, JSON.stringify({ type: "user", message: { content: params.text } }) + "\\n");
-    return { started: true, status: "working", turn: 2 };
-  },
-};
-const onRequest = (req) => {
-  const params = req.params ?? {};
-  if (req.method === "hello") {
-    answer(req.id, { result: { framed: params.framed === true, version: "0.1.23", generation: 1, features: ["framed", "attach", "resize_notifications"], methods } });
-    framedMode = params.framed === true;
-  } else if (req.method === "terminal.attach") {
-    lastChannel += 1;
-    answer(req.id, { result: { channel: lastChannel, resize_notifications: true, automatic_input: true, terminal: { ...record, cols: 80, rows: 24 } } });
-    writeFrame(lastChannel, 0, screen);
-  } else if (results[req.method] !== undefined) {
-    answer(req.id, { result: results[req.method](params) });
-  } else {
-    answer(req.id, { error: { code: -32601, message: "unknown method", data: { kind: "unknown_method" } } });
-  }
-};
-process.stdin.on("data", (chunk) => {
-  inbox = Buffer.concat([inbox, chunk]);
-  while (!framedMode) {
-    const end = inbox.indexOf(10);
-    if (end < 0) return;
-    const line = inbox.subarray(0, end).toString("utf8").trim();
-    inbox = inbox.subarray(end + 1);
-    if (line !== "") onRequest(JSON.parse(line));
-  }
-  while (inbox.length >= 9 && inbox.length >= 9 + inbox.readUInt32LE(5)) {
-    const channel = inbox.readUInt32LE(0);
-    const kind = inbox.readUInt8(4);
-    const body = inbox.subarray(9, 9 + inbox.readUInt32LE(5));
-    inbox = inbox.subarray(9 + body.length);
-    if (channel === 0 && kind === 0) onRequest(JSON.parse(body.toString("utf8")));
-    else if (kind === 2) writeFrame(channel, 2, Buffer.alloc(0));
-  }
-});
-`;
-
-function writeFakeHc(rootDir: string, workDir: string, convFile: string): string {
-  const bin = join(rootDir, "fake-hc-conversation-style");
-  const head = [
-    "#!/usr/bin/env node",
-    'import { appendFileSync } from "node:fs";',
-    `const record = ${JSON.stringify(terminalRecord(workDir))};`,
-    `const convFile = ${JSON.stringify(convFile)};`,
-    `const screen = Buffer.from(${JSON.stringify(`${SCREEN_TEXT}\r\n`)}, "utf8");`,
-  ];
-  writeFileSync(bin, `${head.join("\n")}\n${FAKE_HC_BODY}`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(bin, 0o755);
-  return bin;
+  const screen = `${SCREEN_TEXT}\r\n`;
+  return startFakeHerdrServer({
+    framed: true,
+    terminals: [{
+      address: "t1",
+      name: AGENT_NAME,
+      argv: ["claude"],
+      cwd: workDir,
+      createdMs: created,
+      statusMs: created + 1_000,
+      turn: 1,
+      reported: true,
+      pid: process.pid,
+      status: { state: "working", app: "claude-code" },
+      foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
+      screen,
+    }],
+    initialAttachOutput: () => screen,
+    handlers: {
+      "terminal.send": (params) => {
+        const { text } = SendParamsSchema.parse(params);
+        appendFileSync(convFile, `${JSON.stringify({ type: "user", message: { content: text } })}\n`);
+        return { started: true, status: "working", turn: 2 };
+      },
+    },
+  });
 }
 
 function locatorFor(convFile: string): SessionLocatorPort {
@@ -199,11 +142,9 @@ async function openConversation(context: BrowserContext, server: RunningServer):
   return page;
 }
 
-async function startStyleServer(rootDir: string, convFile: string): Promise<RunningServer> {
-  const workDir = join(rootDir, "demo-repo");
-  mkdirSync(workDir, { recursive: true });
+async function startStyleServer(rootDir: string, hcBin: string, convFile: string): Promise<RunningServer> {
   const env = {
-    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, workDir, convFile),
+    ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin,
     HC_SESSION: "isolated-board-conversation-style-e2e-400", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
   return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
@@ -220,11 +161,15 @@ export async function withConversationBoard(
   run: (board: ConversationBoard, locale: BoardLocale) => Promise<void>,
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-conversation-style-400-"));
+  const workDir = join(rootDir, "demo-repo");
+  mkdirSync(workDir, { recursive: true });
   const convFile = join(rootDir, `${SESSION_ID}.jsonl`);
   writeFileSync(convFile, `${conversationLines().join("\n")}\n`, "utf8");
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
   let server: RunningServer | null = null;
   try {
-    const running = await startStyleServer(rootDir, convFile);
+    fakeHerdr = await startStyleFakeHerdr(workDir, convFile);
+    const running = await startStyleServer(rootDir, fakeHerdr.hcBin, convFile);
     server = running;
     const appendRecord = (record: ClaudeRecord): void => { appendFileSync(convFile, `${JSON.stringify(record)}\n`, "utf8"); };
     const sendOwnerMessage = async (text: string): Promise<void> => {
@@ -239,6 +184,7 @@ export async function withConversationBoard(
     }
   } finally {
     if (server !== null) await server.stop();
+    await fakeHerdr?.close();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }
