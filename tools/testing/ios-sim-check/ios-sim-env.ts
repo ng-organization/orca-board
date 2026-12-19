@@ -1,19 +1,27 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseJson } from "@orca-board/contract";
+import {
+  extractPortFromUrl,
+  findOwnerCopyCollisions,
+  resolveXdgCacheHome,
+} from "@orca-board/host-runtime";
 import { z } from "zod";
+import { acquireSingletonLock } from "./ios-sim-lock.ts";
+
+export { acquireSingletonLock };
 
 const APPIUM_CACHE_SUBDIR = join("orca-board", "ios-appium");
 const REPORTS_CACHE_SUBDIR = join("orca-board", "ios-sim-reports");
-const LOCK_FILE_NAME = "ios-sim-check.lock";
-const WDA_APP_RELATIVE_PATH = join(
-  "Build",
-  "Products",
-  "Debug-iphonesimulator",
-  "WebDriverAgentRunner-Runner.app",
-);
+const WDA_PRODUCTS_SUBDIR = join("Build", "Products");
+const WDA_APP_RELATIVE_PATH = join(WDA_PRODUCTS_SUBDIR, "Debug-iphonesimulator", "WebDriverAgentRunner-Runner.app");
+const WDA_STAMP_FILE = ".orca-wda-stamp.json";
+
+const PINNED_APPIUM_SPEC = "appium@4.0.2";
+const PINNED_XCUITEST_SPEC = "appium-xcuitest-driver@13.8.5";
+const APPIUM_INSTALL_HINT =
+  `安装命令（独立缓存目录，不改仓库依赖）：mkdir -p ~/.cache/orca-board/ios-appium && npm --prefix ~/.cache/orca-board/ios-appium install --save-exact ${PINNED_APPIUM_SPEC} && APPIUM_HOME=~/.cache/orca-board/ios-appium/.appium ~/.cache/orca-board/ios-appium/node_modules/.bin/appium driver install --source=npm ${PINNED_XCUITEST_SPEC}`;
 
 const SimctlDeviceSchema = z.object({
   udid: z.string().min(1),
@@ -21,10 +29,9 @@ const SimctlDeviceSchema = z.object({
   state: z.string().optional(),
   isAvailable: z.boolean().optional(),
 });
-
-const SimctlDevicesOutputSchema = z.object({
-  devices: z.record(z.string(), z.array(SimctlDeviceSchema)),
-});
+const SimctlDevicesOutputSchema = z.object({ devices: z.record(z.string(), z.array(SimctlDeviceSchema)) });
+const PackageVersionSchema = z.object({ version: z.string().min(1) });
+const WdaStampSchema = z.object({ xcodeVersion: z.string().min(1), xcuitestVersion: z.string().min(1) });
 
 interface IosSimulatorDevice {
   readonly udid: string;
@@ -41,15 +48,14 @@ export type IosSimEnvResult =
       readonly appiumDotHome: string;
       readonly wdaDerivedDataPath: string;
       readonly usePrebuiltWda: boolean;
+      readonly xcodeVersion: string;
+      readonly xcuitestVersion: string;
       readonly simulator: IosSimulatorDevice;
     }
-  | {
-      readonly ok: false;
-      readonly reason: string;
-    };
+  | { readonly ok: false; readonly reason: string };
 
-export type OutDirValidationResult =
-  | { readonly ok: true; readonly outDir: string }
+export type PathValidationResult =
+  | { readonly ok: true; readonly value: string }
   | { readonly ok: false; readonly reason: string };
 
 export function resolveRepoRoot(): string {
@@ -62,25 +68,16 @@ function readEnv(env: Readonly<Record<string, string | undefined>>, key: string)
   return value.trim();
 }
 
-function resolveCacheRoot(env: Readonly<Record<string, string | undefined>>): string {
-  const xdg = readEnv(env, "XDG_CACHE_HOME");
-  if (xdg !== undefined) return resolve(xdg);
-  const home = readEnv(env, "HOME") ?? homedir();
-  return join(home, ".cache");
+function resolveDefaultOutDir(env: Readonly<Record<string, string | undefined>>, now: Date = new Date()): string {
+  const ts = now.toISOString().replaceAll(":", "-").replaceAll(".", "-");
+  return join(resolveXdgCacheHome({ env }), REPORTS_CACHE_SUBDIR, ts);
 }
 
-function formatRunTimestamp(date: Date = new Date()): string {
-  return date.toISOString().replaceAll(":", "-").replaceAll(".", "-");
-}
-
-function resolveDefaultOutDir(
-  env: Readonly<Record<string, string | undefined>>,
-  now: Date = new Date(),
-): string {
-  return join(resolveCacheRoot(env), REPORTS_CACHE_SUBDIR, formatRunTimestamp(now));
-}
-
-function realpathNearestExisting(targetPath: string): string {
+/**
+ * Resolves the canonical path using `realpathSync.native` so case-insensitive
+ * filesystems (macOS APFS) cannot bypass containment checks by changing casing.
+ */
+function realpathNativeNearest(targetPath: string): string {
   let current = resolve(targetPath);
   const suffixParts: string[] = [];
   while (!existsSync(current)) {
@@ -89,7 +86,7 @@ function realpathNearestExisting(targetPath: string): string {
     suffixParts.unshift(current.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
     current = parent;
   }
-  const resolvedBase = existsSync(current) ? realpathSync(current) : current;
+  const resolvedBase = existsSync(current) ? realpathSync.native(current) : current;
   return suffixParts.length > 0 ? join(resolvedBase, ...suffixParts) : resolvedBase;
 }
 
@@ -105,45 +102,70 @@ export function validateOutDir(
   repoRoot: string,
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
-): OutDirValidationResult {
+): PathValidationResult {
   if (rawOutDir === undefined) {
-    return { ok: true, outDir: resolveDefaultOutDir(env) };
+    return { ok: true, value: resolveDefaultOutDir(env) };
   }
   const trimmed = rawOutDir.trim();
   if (trimmed.length === 0) {
     return { ok: false, reason: "Refused: --out-dir 不能为空。" };
   }
   const absoluteTarget = isAbsolute(trimmed) ? resolve(trimmed) : resolve(cwd, trimmed);
-  const realTarget = realpathNearestExisting(absoluteTarget);
-  const realRepo = realpathNearestExisting(repoRoot);
+  const realTarget = realpathNativeNearest(absoluteTarget);
+  const realRepo = realpathNativeNearest(repoRoot);
   if (isPathInsideDir(realTarget, realRepo) || isPathInsideDir(absoluteTarget, resolve(repoRoot))) {
     return {
       ok: false,
       reason: `Refused: --out-dir 不能指向仓库目录内（${trimmed}），请改用仓库外的目录（默认 ~/.cache/orca-board/ios-sim-reports/<时间戳>/）。`,
     };
   }
-  return { ok: true, outDir: absoluteTarget };
+  const ownerCollisions = findOwnerCopyCollisions({ dirs: [realTarget, absoluteTarget] });
+  if (ownerCollisions.length > 0) {
+    return { ok: false, reason: `Refused: --out-dir 与交办人在用看板目录冲突（${ownerCollisions[0]?.message ?? ""}）。` };
+  }
+  return { ok: true, value: absoluteTarget };
 }
 
-export function validateLoopbackUrl(rawUrl: string): OutDirValidationResult {
+export function validateLoopbackUrl(rawUrl: string): PathValidationResult {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `Refused: --url 不是合法地址（${message}）。` };
+    return { ok: false, reason: `Refused: --url 不是合法地址（${err instanceof Error ? err.message : String(err)}）。` };
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return { ok: false, reason: "Refused: --url 只允许 http 或 https 回环地址。" };
   }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    return { ok: false, reason: "Refused: --url 不允许携带用户名或密码。" };
+  }
   const host = parsed.hostname.toLowerCase();
   if (host !== "127.0.0.1" && host !== "localhost" && host !== "[::1]" && host !== "::1") {
-    return {
-      ok: false,
-      reason: `Refused: --url 只允许回环地址（127.0.0.1 / localhost），收到 "${parsed.hostname}"。`,
-    };
+    return { ok: false, reason: `Refused: --url 只允许回环地址（127.0.0.1 / localhost），收到 "${parsed.hostname}"。` };
   }
-  return { ok: true, outDir: parsed.toString() };
+  const port = extractPortFromUrl(parsed.toString());
+  if (port !== null) {
+    const collisions = findOwnerCopyCollisions({ ports: [port] });
+    if (collisions.length > 0) {
+      return { ok: false, reason: `Refused: --url 端口与交办人在用看板冲突（${collisions[0]?.message ?? ""}）。` };
+    }
+  }
+  return { ok: true, value: parsed.toString() };
+}
+
+function parseIosRuntimeVersion(runtime: string): readonly number[] {
+  const match = /iOS-(\d+(?:-\d+)*)/u.exec(runtime);
+  if (match?.[1] === undefined) return [0];
+  return match[1].split("-").map((part) => Number(part));
+}
+
+function compareVersionDesc(a: readonly number[], b: readonly number[]): number {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (b[i] ?? 0) - (a[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
 }
 
 function pickSimulatorDevice(
@@ -164,10 +186,13 @@ function pickSimulatorDevice(
       ? { ok: true, device: matched }
       : { ok: false, reason: `未找到可用的 iOS 模拟器（UDID: ${requestedUdid}）。` };
   }
-  const first = candidates.find((item) => item.state === "Booted") ?? candidates[0];
-  return first !== undefined
-    ? { ok: true, device: first }
-    : { ok: false, reason: "本机未找到可用的 iPhone iOS 模拟器。" };
+  const unbooted = candidates
+    .filter((item) => item.state !== "Booted")
+    .sort((a, b) => compareVersionDesc(parseIosRuntimeVersion(a.runtime), parseIosRuntimeVersion(b.runtime)));
+  const chosen = unbooted[0];
+  return chosen !== undefined
+    ? { ok: true, device: chosen }
+    : { ok: false, reason: "本机未找到空闲可用的 iPhone iOS 模拟器（已启动的模拟器不会擅自占用，如需指定请传 --udid）。" };
 }
 
 function findAvailableIphone(
@@ -183,23 +208,47 @@ function findAvailableIphone(
     return { ok: false, reason: "无法执行 xcrun simctl 查询 iOS 模拟器（Xcode 或命令行工具未就绪）。" };
   }
   try {
-    const parsed = parseJson(result.stdout, SimctlDevicesOutputSchema);
-    return pickSimulatorDevice(parsed.devices, requestedUdid);
+    return pickSimulatorDevice(parseJson(result.stdout, SimctlDevicesOutputSchema).devices, requestedUdid);
   } catch (err: unknown) {
     return { ok: false, reason: `解析 iOS 模拟器列表失败：${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
-function resolveAppiumPaths(env: Readonly<Record<string, string | undefined>>): {
-  readonly appiumHome: string;
-  readonly appiumBin: string;
-  readonly appiumDotHome: string;
-  readonly xcuitestPkgPath: string;
-  readonly wdaDerivedDataPath: string;
-} {
+function readJsonVersion(filePath: string): string {
+  try {
+    return parseJson(readFileSync(filePath, "utf8"), PackageVersionSchema).version;
+  } catch (err: unknown) {
+    if (err instanceof Error) return "unknown";
+    throw err;
+  }
+}
+
+function canReusePrebuiltWda(wdaDerivedDataPath: string, xcodeVersion: string, xcuitestVersion: string): boolean {
+  if (!existsSync(join(wdaDerivedDataPath, WDA_APP_RELATIVE_PATH))) return false;
+  const productsDir = join(wdaDerivedDataPath, WDA_PRODUCTS_SUBDIR);
+  if (!existsSync(productsDir)) return false;
+  const hasXctestrun = readdirSync(productsDir).some((name) => name.endsWith(".xctestrun"));
+  if (!hasXctestrun) return false;
+  const stampPath = join(wdaDerivedDataPath, WDA_STAMP_FILE);
+  if (!existsSync(stampPath)) return true;
+  try {
+    const stamp = parseJson(readFileSync(stampPath, "utf8"), WdaStampSchema);
+    return stamp.xcodeVersion === xcodeVersion && stamp.xcuitestVersion === xcuitestVersion;
+  } catch (err: unknown) {
+    if (err instanceof Error) return false;
+    throw err;
+  }
+}
+
+export function writeWdaStamp(wdaDerivedDataPath: string, xcodeVersion: string, xcuitestVersion: string): void {
+  if (!existsSync(wdaDerivedDataPath)) return;
+  writeFileSync(join(wdaDerivedDataPath, WDA_STAMP_FILE), `${JSON.stringify({ xcodeVersion, xcuitestVersion })}\n`, "utf8");
+}
+
+function resolveAppiumPaths(env: Readonly<Record<string, string | undefined>>) {
   const configured = readEnv(env, "ORCA_IOS_APPIUM_HOME");
   const appiumHome =
-    configured !== undefined ? resolve(configured) : join(resolveCacheRoot(env), APPIUM_CACHE_SUBDIR);
+    configured !== undefined ? resolve(configured) : join(resolveXdgCacheHome({ env }), APPIUM_CACHE_SUBDIR);
   const appiumDotHome = join(appiumHome, ".appium");
   return {
     appiumHome,
@@ -218,100 +267,31 @@ export function detectIosSimEnvironment(
   if (platform !== "darwin") {
     return { ok: false, reason: `当前系统是 ${platform}，仅 macOS 支持 Xcode 与 iOS 模拟器。` };
   }
-  const xcodeCheck = spawnSync("xcodebuild", ["-version"], {
-    stdio: "ignore",
-    timeout: 5_000,
-    env: { ...env },
-  });
+  const xcodeCheck = spawnSync("xcodebuild", ["-version"], { encoding: "utf8", timeout: 5_000, env: { ...env } });
   if (xcodeCheck.error !== undefined || xcodeCheck.status !== 0) {
     return { ok: false, reason: "未检测到可用的 Xcode（xcodebuild 执行失败或不存在）。" };
   }
+  const xcodeVersion = (xcodeCheck.stdout.trim().split("\n")[0] ?? "unknown").trim();
   const simResult = findAvailableIphone(env, requestedUdid);
   if (!simResult.ok) return simResult;
 
   const paths = resolveAppiumPaths(env);
   if (!existsSync(paths.appiumBin)) {
-    return {
-      ok: false,
-      reason: `未检测到独立安装的 Appium（期望路径下存在 node_modules/.bin/appium；可通过 ORCA_IOS_APPIUM_HOME 指定）。`,
-    };
+    return { ok: false, reason: `未检测到独立安装的 Appium（可通过 ORCA_IOS_APPIUM_HOME 指定）。${APPIUM_INSTALL_HINT}` };
   }
   if (!existsSync(paths.xcuitestPkgPath)) {
-    return {
-      ok: false,
-      reason: "已检测到 Appium，但未安装 xcuitest 驱动（appium-xcuitest-driver）。",
-    };
+    return { ok: false, reason: `已检测到 Appium，但未安装 xcuitest 驱动。${APPIUM_INSTALL_HINT}` };
   }
-  const usePrebuiltWda = existsSync(join(paths.wdaDerivedDataPath, WDA_APP_RELATIVE_PATH));
+  const xcuitestVersion = readJsonVersion(paths.xcuitestPkgPath);
   return {
     ok: true,
     appiumHome: paths.appiumHome,
     appiumBin: paths.appiumBin,
     appiumDotHome: paths.appiumDotHome,
     wdaDerivedDataPath: paths.wdaDerivedDataPath,
-    usePrebuiltWda,
+    usePrebuiltWda: canReusePrebuiltWda(paths.wdaDerivedDataPath, xcodeVersion, xcuitestVersion),
+    xcodeVersion,
+    xcuitestVersion,
     simulator: simResult.device,
-  };
-}
-
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ESRCH") {
-      return false;
-    }
-    if (err instanceof Error && "code" in err && err.code === "EPERM") {
-      return true;
-    }
-    throw err;
-  }
-}
-
-export interface SingletonLock {
-  readonly lockPath: string;
-  readonly release: () => void;
-}
-
-function writeLockFile(lockPath: string): SingletonLock {
-  const fd = openSync(lockPath, "wx");
-  writeFileSync(fd, `${String(process.pid)}\n`, "utf8");
-  closeSync(fd);
-  return createLockHandle(lockPath);
-}
-
-export function acquireSingletonLock(
-  env: Readonly<Record<string, string | undefined>>,
-): { readonly ok: true; readonly lock: SingletonLock } | { readonly ok: false; readonly reason: string } {
-  const lockDir = join(resolveCacheRoot(env), "orca-board");
-  mkdirSync(lockDir, { recursive: true });
-  const lockPath = join(lockDir, LOCK_FILE_NAME);
-  try {
-    return { ok: true, lock: writeLockFile(lockPath) };
-  } catch (err: unknown) {
-    if (!(err instanceof Error && "code" in err && err.code === "EEXIST")) {
-      return { ok: false, reason: `创建单例锁失败：${err instanceof Error ? err.message : String(err)}` };
-    }
-    const existingPid = Number(readFileSync(lockPath, "utf8").trim());
-    if (Number.isInteger(existingPid) && existingPid > 0 && isPidAlive(existingPid)) {
-      return { ok: false, reason: `已有另一个 iOS 模拟器检查进程在运行（PID ${String(existingPid)}），模拟器一次只能跑一个。` };
-    }
-    unlinkSync(lockPath);
-    return { ok: true, lock: writeLockFile(lockPath) };
-  }
-}
-
-function createLockHandle(lockPath: string): SingletonLock {
-  let released = false;
-  return {
-    lockPath,
-    release: () => {
-      if (released) return;
-      released = true;
-      if (existsSync(lockPath)) {
-        unlinkSync(lockPath);
-      }
-    },
   };
 }
