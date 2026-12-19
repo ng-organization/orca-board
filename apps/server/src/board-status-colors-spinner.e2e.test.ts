@@ -265,7 +265,13 @@ it("#698 决定第 85 条：--color-status-idle-fg 保持原灰 #bcc0ca，CI 页
       expectNeutralGrey(await readVisibleBadgeColor(ciPage, "已取消"), neutralGreys, "CI 已取消运行徽章");
 
       await page.getByTestId("issues-open-button").filter({ visible: true }).first().click();
-      await page.getByTestId("sidebar-issues-page").waitFor({ state: "visible", timeout: 5_000 });
+      const issuesPage = page.getByTestId("sidebar-issues-page");
+      await issuesPage.waitFor({ state: "visible", timeout: 5_000 });
+      const projectToggle = issuesPage.locator("h3 button[aria-expanded]").first();
+      await projectToggle.waitFor({ state: "visible", timeout: 5_000 });
+      if ((await projectToggle.getAttribute("aria-expanded")) === "false") {
+        await projectToggle.click();
+      }
       await page.getByRole("button", { name: /验证草稿标签颜色/u }).click();
       const issueDetail = page.getByTestId("issue-detail-view");
       await issueDetail.waitFor({ state: "visible", timeout: 5_000 });

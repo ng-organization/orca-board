@@ -36,15 +36,26 @@ function setViewportWidth(width: number): void {
 afterEach(() => {
   cleanup();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
+  globalThis.localStorage.removeItem("orca-board.issues.expanded-projects");
   setViewportWidth(1024);
 });
 
 async function expandAndOpenAlphaAgent(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
+  globalThis.localStorage.removeItem("orca-board.issues.expanded-projects");
   const sidebar = await screen.findByTestId("sidebar-project-list");
   const toggle = (await within(sidebar).findByTestId(`project-row-${ALPHA_ID}`)).querySelector('[aria-expanded="false"]');
   if (toggle instanceof HTMLElement) await user.click(toggle);
   await user.click(await within(sidebar).findByTestId("agent-open-m1:t1"));
+}
+
+async function openIssuesAndExpandAlpha(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(screen.getByTestId("issues-open-button"));
+  const alphaCard = await screen.findByTestId(`issues-project-${ALPHA_ID}`);
+  const toggle = within(within(alphaCard).getByRole("heading", { level: 3 })).getByRole("button");
+  if (toggle.getAttribute("aria-expanded") === "false") {
+    await user.click(toggle);
+  }
 }
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -219,7 +230,7 @@ it("clears selectedIssue when switching project filter to another project, inclu
   const { user } = setupBoardHarness({ viewportWidth: 1280 });
   await expandAndOpenAlphaAgent(user);
 
-  await user.click(screen.getByTestId("issues-open-button"));
+  await openIssuesAndExpandAlpha(user);
   await user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   await screen.findByText("alpha detail body 111");
 
@@ -243,7 +254,7 @@ it("clears in-flight selectedIssue on project filter switch and clears open sele
   const { user, flushDelayedAlphaDetail } = setupBoardHarness({ viewportWidth: 1280, delayAlphaDetail: true });
   await expandAndOpenAlphaAgent(user);
 
-  await user.click(screen.getByTestId("issues-open-button"));
+  await openIssuesAndExpandAlpha(user);
   await user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   expect(screen.queryByTestId("issue-detail-view")).not.toBeNull();
 
@@ -255,7 +266,7 @@ it("clears in-flight selectedIssue on project filter switch and clears open sele
 
   const second = setupBoardHarness({ viewportWidth: 1280 });
   await expandAndOpenAlphaAgent(second.user);
-  await second.user.click(screen.getByTestId("issues-open-button"));
+  await openIssuesAndExpandAlpha(second.user);
   await second.user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   await screen.findByText("alpha detail body 111");
 
@@ -275,7 +286,7 @@ it("returns to the visible Issues list instead of jumping into a prior AI conver
   await expandAndOpenAlphaAgent(user);
   await screen.findByTestId("conversation-view");
 
-  await user.click(screen.getByTestId("issues-open-button"));
+  await openIssuesAndExpandAlpha(user);
   await user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   await screen.findByText("alpha detail body 111");
 
@@ -298,7 +309,7 @@ it("returns to the visible Issues list instead of jumping into a prior AI conver
   const escHarness = setupBoardHarness({ viewportWidth: 1280 });
   await expandAndOpenAlphaAgent(escHarness.user);
   await screen.findByTestId("conversation-view");
-  await escHarness.user.click(screen.getByTestId("issues-open-button"));
+  await openIssuesAndExpandAlpha(escHarness.user);
   await escHarness.user.click(await screen.findByRole("button", { name: /Alpha issue 111/u }));
   await screen.findByText("alpha detail body 111");
 

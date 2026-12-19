@@ -19,6 +19,7 @@ const BOARD_FILE_KEYS = Object.keys(
     "!../../../dist/**",
     "!../../../node_modules/**",
     "!../../../**/*.test.{ts,tsx}",
+    "!../../../**/*-test-fixture.{ts,tsx}",
     "!../../../src/testing/**",
   ]),
 );

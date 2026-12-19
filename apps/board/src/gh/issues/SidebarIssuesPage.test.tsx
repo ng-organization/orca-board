@@ -1,25 +1,27 @@
 // @vitest-environment happy-dom
 import { ISSUE_GROUP_KEYS, ProjectIdSchema } from "@orca-board/contract";
 import { enMessages } from "@orca-board/i18n";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent, type UserEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { detectInitialLocale, persistLocale, readStoredLocale } from "../../pairing/shell/locale.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { SidebarIssuesPage } from "./SidebarIssuesPage.tsx";
 
 const ALPHA_ID = ProjectIdSchema.parse("repo:aaaaaaaaaaaaaaaa");
 const BETA_ID = ProjectIdSchema.parse("repo:bbbbbbbbbbbbbbbb");
+const ORIGINAL_WINDOW_STORAGE = Object.getOwnPropertyDescriptor(window, "localStorage");
 
 afterEach(() => {
   cleanup();
+  if (ORIGINAL_WINDOW_STORAGE === undefined) Reflect.deleteProperty(window, "localStorage");
+  else Object.defineProperty(window, "localStorage", ORIGINAL_WINDOW_STORAGE);
+  globalThis.localStorage.removeItem("orca-board.issues.expanded-projects");
 });
 
 function jsonResponse(body: unknown, status = 200): Promise<Response> {
   return Promise.resolve(
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
-    }),
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }),
   );
 }
 
@@ -30,42 +32,31 @@ function emptyIssuesPayload(projectId: string, firstIssueTitle?: string) {
     truncated: false,
     groups: ISSUE_GROUP_KEYS.map((key, idx) => ({
       key,
-      issues:
-        idx === 0 && firstIssueTitle !== undefined
-          ? [
-              {
-                number: 1,
-                title: firstIssueTitle,
-                url: "https://github.com/example-org/example-repo/issues/1",
-                labels: [],
-                updatedAt: now,
-                closedAt: null,
-                pullRequests: [],
-                workGroups: [],
-              },
-            ]
-          : [],
+      issues: idx === 0 && firstIssueTitle !== undefined
+        ? [{
+            number: 1, title: firstIssueTitle, url: "https://github.com/example-org/example-repo/issues/1",
+            labels: [], updatedAt: now, closedAt: null, pullRequests: [], workGroups: [],
+          }]
+        : [],
     })),
   };
+}
+
+async function expandProjectCard(user: UserEvent, projectId: string): Promise<void> {
+  const card = screen.getByTestId(`issues-project-${projectId}`);
+  await user.click(within(within(card).getByRole("heading", { level: 3 })).getByRole("button"));
 }
 
 it("renders empty GitHub projects message without calling issues.list when no remote_repo exists", () => {
   const fetchSpy = vi.fn<typeof globalThis.fetch>();
   const apiBundle = createBoardApiClient({
-    baseUrl: "http://127.0.0.1:47130",
-    getToken: () => "tok-owner",
-    fetch: fetchSpy,
+    baseUrl: "http://127.0.0.1:47130", getToken: () => "tok-owner", fetch: fetchSpy,
   });
 
   render(
     <SidebarIssuesPage
-      locale="en"
-      projects={[]}
-      selectedProjectId={null}
-      projectFilter={<div />}
-      apiBundle={apiBundle}
-      onUnauthorized={vi.fn()}
-      onVersionMismatch={vi.fn()}
+      locale="en" projects={[]} selectedProjectId={null} projectFilter={<div />}
+      apiBundle={apiBundle} onUnauthorized={vi.fn()} onVersionMismatch={vi.fn()}
     />,
   );
 
@@ -86,20 +77,10 @@ it("retries only the failed project in All projects view without re-requesting h
       const path = decodeURIComponent(new URL(req.url).pathname);
       calls.push(path);
       if (path.includes(ALPHA_ID) && alphaFails) {
-        return jsonResponse(
-          {
-            defined: true,
-            status: 502,
-            code: "GITHUB_UNAVAILABLE",
-            message: "GITHUB_UNAVAILABLE",
-            data: {
-              params: { reason: "timeout" },
-              retryable: true,
-              aiHint: "retry_with_backoff",
-            },
-          },
-          502,
-        );
+        return jsonResponse({
+          defined: true, status: 502, code: "GITHUB_UNAVAILABLE", message: "GITHUB_UNAVAILABLE",
+          data: { params: { reason: "timeout" }, retryable: true, aiHint: "retry_with_backoff" },
+        }, 502);
       }
       const id = path.includes(ALPHA_ID) ? ALPHA_ID : BETA_ID;
       const title = id === ALPHA_ID ? "alpha recovered issue" : "beta steady issue";
@@ -110,26 +91,24 @@ it("retries only the failed project in All projects view without re-requesting h
   render(
     <SidebarIssuesPage
       locale="en"
-      projects={[
-        { id: ALPHA_ID, name: "alpha-remote" },
-        { id: BETA_ID, name: "beta-remote" },
-      ]}
-      selectedProjectId={null}
-      projectFilter={<div />}
-      apiBundle={apiBundle}
-      onUnauthorized={vi.fn()}
-      onVersionMismatch={vi.fn()}
+      projects={[{ id: ALPHA_ID, name: "alpha-remote" }, { id: BETA_ID, name: "beta-remote" }]}
+      selectedProjectId={null} projectFilter={<div />} apiBundle={apiBundle}
+      onUnauthorized={vi.fn()} onVersionMismatch={vi.fn()}
     />,
   );
 
-  await screen.findByText("beta steady issue");
   await screen.findByText(enMessages["errors.github.timeout"]);
+  await expandProjectCard(user, BETA_ID);
+  const betaIssue = await screen.findByText("beta steady issue");
+  expect(betaIssue.closest("[hidden]")).toBeNull();
   const betaCallsBefore = calls.filter((p) => p.includes(BETA_ID)).length;
 
   alphaFails = false;
   await user.click(screen.getByRole("button", { name: enMessages["board.ci_retry"] }));
 
-  await screen.findByText("alpha recovered issue");
+  await expandProjectCard(user, ALPHA_ID);
+  const alphaIssue = await screen.findByText("alpha recovered issue");
+  expect(alphaIssue.closest("[hidden]")).toBeNull();
   const betaCallsAfter = calls.filter((p) => p.includes(BETA_ID)).length;
   expect(betaCallsAfter).toBe(betaCallsBefore);
 });
@@ -143,50 +122,34 @@ it("delegates 401 UNAUTHORIZED and 426 CONTRACT_VERSION_MISMATCH to auth callbac
     createBoardApiClient({
       baseUrl: "http://127.0.0.1:47130",
       getToken: () => "tok-owner",
-      fetch: () =>
-        jsonResponse(
-          {
-            defined: true,
-            status: statusToReturn,
-            code: statusToReturn === 401 ? "UNAUTHORIZED" : "CONTRACT_VERSION_MISMATCH",
-            message: statusToReturn === 401 ? "UNAUTHORIZED" : "CONTRACT_VERSION_MISMATCH",
-            data: { params: {}, retryable: false, aiHint: "check_credentials" },
-          },
-          statusToReturn,
-        ),
+      fetch: () => {
+        const code = statusToReturn === 401 ? "UNAUTHORIZED" : "CONTRACT_VERSION_MISMATCH";
+        return jsonResponse({
+          defined: true, status: statusToReturn, code, message: code,
+          data: { params: {}, retryable: false, aiHint: "check_credentials" },
+        }, statusToReturn);
+      },
     });
 
   const { unmount } = render(
     <SidebarIssuesPage
-      locale="en"
-      projects={[{ id: ALPHA_ID, name: "alpha-remote" }]}
-      selectedProjectId={ALPHA_ID}
-      projectFilter={<div />}
-      apiBundle={makeBundle()}
-      onUnauthorized={onUnauthorized}
-      onVersionMismatch={onVersionMismatch}
+      locale="en" projects={[{ id: ALPHA_ID, name: "alpha-remote" }]} selectedProjectId={ALPHA_ID}
+      projectFilter={<div />} apiBundle={makeBundle()}
+      onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
     />,
   );
-  await waitFor(() => {
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
-  });
+  await waitFor(() => { expect(onUnauthorized).toHaveBeenCalledTimes(1); });
   unmount();
 
   statusToReturn = 426;
   render(
     <SidebarIssuesPage
-      locale="en"
-      projects={[{ id: ALPHA_ID, name: "alpha-remote" }]}
-      selectedProjectId={ALPHA_ID}
-      projectFilter={<div />}
-      apiBundle={makeBundle()}
-      onUnauthorized={onUnauthorized}
-      onVersionMismatch={onVersionMismatch}
+      locale="en" projects={[{ id: ALPHA_ID, name: "alpha-remote" }]} selectedProjectId={ALPHA_ID}
+      projectFilter={<div />} apiBundle={makeBundle()}
+      onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
     />,
   );
-  await waitFor(() => {
-    expect(onVersionMismatch).toHaveBeenCalledTimes(1);
-  });
+  await waitFor(() => { expect(onVersionMismatch).toHaveBeenCalledTimes(1); });
 });
 
 it("renders work group names and localized linked PR count in issue row secondary metadata", async () => {
@@ -211,20 +174,13 @@ it("renders work group names and localized linked PR count in issue row secondar
     ),
   };
   const apiBundle = createBoardApiClient({
-    baseUrl: window.location.origin,
-    getToken: () => "tok-owner",
-    fetch: () => jsonResponse(payload),
+    baseUrl: window.location.origin, getToken: () => "tok-owner", fetch: () => jsonResponse(payload),
   });
 
   render(
     <SidebarIssuesPage
-      locale="zh-CN"
-      projects={[{ id: ALPHA_ID, name: "alpha-remote" }]}
-      selectedProjectId={ALPHA_ID}
-      projectFilter={<div />}
-      apiBundle={apiBundle}
-      onUnauthorized={vi.fn()}
-      onVersionMismatch={vi.fn()}
+      locale="zh-CN" projects={[{ id: ALPHA_ID, name: "alpha-remote" }]} selectedProjectId={ALPHA_ID}
+      projectFilter={<div />} apiBundle={apiBundle} onUnauthorized={vi.fn()} onVersionMismatch={vi.fn()}
     />,
   );
 
@@ -233,4 +189,15 @@ it("renders work group names and localized linked PR count in issue row secondar
   expect(rowButton).not.toBeNull();
   expect(rowButton?.textContent).toContain("board-650");
   expect(rowButton?.textContent).toContain("关联 2 个 PR");
+});
+
+it("falls back cleanly in locale helpers when window.localStorage getter throws SecurityError", () => {
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    get() { throw new DOMException("localStorage blocked", "SecurityError"); },
+  });
+  expect(readStoredLocale()).toBeNull();
+  expect(detectInitialLocale({ navigatorLanguage: "en-US" })).toBe("en");
+  expect(detectInitialLocale({ navigatorLanguage: "zh-CN" })).toBe("zh-CN");
+  expect(() => { persistLocale("en"); }).not.toThrow();
 });

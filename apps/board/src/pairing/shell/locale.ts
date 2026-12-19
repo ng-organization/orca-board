@@ -14,13 +14,25 @@ function parseStoredLocale(raw: string | null): Locale | null {
   return null;
 }
 
+function tryReadWindowLocalStorage(): StorageResult<StorageLike> {
+  try {
+    return { ok: true, value: window.localStorage };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 function resolveDefaultStorage(
   storage: StorageLike | null | undefined,
 ): StorageLike | null {
   if (storage !== undefined) {
     return storage;
   }
-  return typeof window !== "undefined" ? window.localStorage : null;
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const result = tryReadWindowLocalStorage();
+  return result.ok ? result.value : null;
 }
 
 function tryReadStorageItem(storage: StorageLike, key: string): StorageResult<string | null> {
@@ -67,12 +79,11 @@ export function detectInitialLocale(options?: {
 
 export function persistLocale(
   locale: Locale,
-  storage: StorageLike | null = typeof window !== "undefined"
-    ? window.localStorage
-    : null,
+  storage?: StorageLike | null,
 ): void {
-  if (storage !== null) {
-    void tryWriteStorageItem(storage, LOCALE_STORAGE_KEY, locale);
+  const resolved = resolveDefaultStorage(storage);
+  if (resolved !== null) {
+    void tryWriteStorageItem(resolved, LOCALE_STORAGE_KEY, locale);
   }
 }
 

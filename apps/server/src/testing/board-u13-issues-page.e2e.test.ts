@@ -65,6 +65,20 @@ function buildBaseGhData(): MultiRepoGhData {
 
 async function waitIssuesLoaded(page: Page): Promise<void> {
   const issuesPage = page.getByTestId("sidebar-issues-page").filter({ visible: true }).first();
+  await expect
+    .poll(() => issuesPage.locator('section[data-testid^="issues-project-"]').count(), { timeout: 8_000 })
+    .toBeGreaterThanOrEqual(2);
+  const collapsed = issuesPage.locator('h3 button[aria-expanded="false"]');
+  while ((await collapsed.count()) > 0) {
+    const button = collapsed.first();
+    const controlsId = await button.getAttribute("aria-controls");
+    await button.click();
+    if (controlsId !== null) {
+      await issuesPage
+        .locator(`h3 button[aria-controls="${controlsId}"][aria-expanded="true"]`)
+        .waitFor({ state: "visible", timeout: 5_000 });
+    }
+  }
   await issuesPage.getByText(DETAIL_ISSUE_TITLE).first().waitFor({ state: "visible", timeout: 8_000 });
   await issuesPage.getByText("Beta worker pipeline cleanup").first().waitFor({ state: "visible", timeout: 8_000 });
 }

@@ -78,6 +78,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.sidebar_project_filter_aria": "Filter by project",
   "board.sidebar_project_filter_all": "All projects",
   "board.issues_loading": "Loading issues…",
+  "board.issues_empty": "No issues",
   "board.issues_detail_loading": "Loading issue…",
   "board.issues_not_found": "This issue was not found on GitHub",
   "board.issues_open_on_github": "Open on GitHub",
