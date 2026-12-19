@@ -205,11 +205,13 @@ export async function runGitWrapper(
   const realGitRes = await resolvePinnedGit(ctx.env);
   if (!realGitRes.ok) { ctx.writeStderr(`${realGitRes.reason}\n`); return 127; }
   const realGit = realGitRes.path;
-  const trustedGhPaths = await resolvePinnedTrustedGhPaths(ctx.env);
+  const ghSelf = join(SELF_SCRIPT_DIR, SELF_SCRIPT_PATH.endsWith(".mjs") ? "check-outbound-github.mjs" : "check-outbound-github.ts");
+  const trustedGhRes = await resolvePinnedTrustedGhPaths(ctx.env, { selfPaths: [ghSelf] });
+  if (!trustedGhRes.ok) { ctx.writeStderr(`${trustedGhRes.reason}\n`); return 127; }
   const plan = await analyzeGitArgsAsync(args, {
     env: ctx.env,
     lookupConfigAlias: createGitAliasConfigLookup(realGit, ctx.cwd, ctx.env),
-    ...(trustedGhPaths.length > 0 ? { trustedGhPaths } : {}),
+    ...(trustedGhRes.paths.length > 0 ? { trustedGhPaths: trustedGhRes.paths } : {}),
   });
   if (plan.kind === "deny") { ctx.writeStderr(`${plan.reason}\n`); return 1; }
   if (plan.kind === "passthrough") {

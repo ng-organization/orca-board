@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { isExecutableFile, verifyExplicitRealBinary } from "../scan/fs-binary.ts";
+import { checkBinaryPathTrust, type PathTrustPolicy } from "../install-shims/shim-probes.ts";
 import { isIgnorableFsProbeError, redactHomePrefix } from "../scan/types.ts";
 import { OWNER_QUOTE_PASS_ENV } from "../owner-quote/owner-quote-pass.ts";
 
@@ -89,6 +90,7 @@ export async function resolvePinnedRealBinary(params: {
   readonly label: string;
   readonly selfPaths: readonly string[];
   readonly wrapperMarkers: readonly string[];
+  readonly trustPolicy?: PathTrustPolicy;
 }): Promise<AbsolutePathResult> {
   const parsed = requireAbsoluteEnvPath(params.env, params.envVar, params.label);
   if (!parsed.ok) {
@@ -105,6 +107,16 @@ export async function resolvePinnedRealBinary(params: {
     return {
       ok: false,
       reason: `${params.label} 无效、不可执行或指向替身自身（${params.envVar}=${parsed.path}）。${REINSTALL_SHIMS_HINT}`,
+    };
+  }
+  const trustErr = await checkBinaryPathTrust(parsed.path, {
+    checkAncestors: false,
+    ...(params.trustPolicy !== undefined ? { policy: params.trustPolicy } : {}),
+  });
+  if (trustErr !== null) {
+    return {
+      ok: false,
+      reason: `${params.label} 权限不可信（${params.envVar}=${parsed.path}）：${trustErr}。${REINSTALL_SHIMS_HINT}`,
     };
   }
   return { ok: true, path: parsed.path };
@@ -165,17 +177,39 @@ export function stripShimInternalEnv(
   return cleaned;
 }
 
+export type TrustedGhPathsResult =
+  | { readonly ok: true; readonly paths: readonly string[] }
+  | { readonly ok: false; readonly reason: string };
+
 export async function resolvePinnedTrustedGhPaths(
   env: Readonly<Record<string, string | undefined>>,
-): Promise<readonly string[]> {
+  options?: {
+    readonly selfPaths?: readonly string[];
+    readonly trustPolicy?: PathTrustPolicy;
+  },
+): Promise<TrustedGhPathsResult> {
   const pinned = env["ORCA_BOARD_REAL_GH"]?.trim();
-  if (pinned === undefined || pinned.length === 0) return [];
-  const out = [pinned];
+  if (pinned === undefined || pinned.length === 0) {
+    return { ok: true, paths: [] };
+  }
+  const verified = await resolvePinnedRealBinary({
+    env,
+    envVar: "ORCA_BOARD_REAL_GH",
+    shimEnvVar: "ORCA_BOARD_GH_SHIM",
+    label: "真 gh",
+    selfPaths: options?.selfPaths ?? [],
+    wrapperMarkers: GH_WRAPPER_MARKERS,
+    ...(options?.trustPolicy !== undefined ? { trustPolicy: options.trustPolicy } : {}),
+  });
+  if (!verified.ok) {
+    return verified;
+  }
+  const out = [verified.path];
   try {
-    const resolved = await realpath(pinned);
-    if (resolved !== pinned) out.push(resolved);
+    const resolved = await realpath(verified.path);
+    if (resolved !== verified.path) out.push(resolved);
   } catch (err: unknown) {
     if (!isIgnorableFsProbeError(err)) throw err;
   }
-  return out;
+  return { ok: true, paths: out };
 }

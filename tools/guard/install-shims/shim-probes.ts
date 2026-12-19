@@ -77,9 +77,15 @@ async function readOptionalEtcFile(filePath: string): Promise<string | null> {
   }
 }
 
+function getProcessUidGid(): { readonly currentUid: number; readonly currentGid: number } {
+  return {
+    currentUid: typeof process.getuid === "function" ? process.getuid() : 0,
+    currentGid: typeof process.getgid === "function" ? process.getgid() : 0,
+  };
+}
+
 export async function loadSystemPathTrustPolicy(): Promise<PathTrustPolicy> {
-  const currentUid = typeof process.getuid === "function" ? process.getuid() : 0;
-  const currentGid = typeof process.getgid === "function" ? process.getgid() : 0;
+  const { currentUid, currentGid } = getProcessUidGid();
   if (process.platform === "darwin") {
     return {
       currentUid,
@@ -175,7 +181,7 @@ export function evaluateStatTrust(params: {
 
 async function checkSinglePathTrust(
   targetPath: string,
-  policy: PathTrustPolicy,
+  resolvePolicy: (uid: number, mode: number) => Promise<PathTrustPolicy>,
   kindLabel: string,
 ): Promise<string | null> {
   let info;
@@ -184,6 +190,7 @@ async function checkSinglePathTrust(
   } catch (err: unknown) {
     return `无法检查${kindLabel}权限（${targetPath}：${formatUnknownError(err)}）`;
   }
+  const policy = await resolvePolicy(info.uid, info.mode);
   return evaluateStatTrust({
     targetPath,
     uid: info.uid,
@@ -196,11 +203,11 @@ async function checkSinglePathTrust(
 
 async function checkAncestorsTrust(
   targetPath: string,
-  policy: PathTrustPolicy,
+  resolvePolicy: (uid: number, mode: number) => Promise<PathTrustPolicy>,
 ): Promise<string | null> {
   let cursor = dirname(targetPath);
   for (;;) {
-    const err = await checkSinglePathTrust(cursor, policy, "父目录");
+    const err = await checkSinglePathTrust(cursor, resolvePolicy, "父目录");
     if (err !== null) return err;
     const parent = dirname(cursor);
     if (parent === cursor) break;
@@ -213,36 +220,39 @@ async function checkAncestorsTrust(
  * 校验二进制路径安全性（按 OpenSSH StrictModes UPG 规则）：
  * - 属主必须为 root 或当前账号；other 写位（mode & 0o002，含 /tmp 的 1777）一律拒绝；
  * - group 写位（mode & 0o020）仅在 root:root 或经 /etc/group+/etc/passwd 确认的当前账号独占私有组（UPG）时放行，共享组一律拒绝；
+ * - 未显式注入 policy 时按需懒加载组员表：仅在属主合法、无 other 写位且存在 group 写位时才读系统组信息；
  * - checkAncestors=true（自动发现模式）时递归核对原始路径与 realpath 的各级父目录直至 /。
  */
 export async function checkBinaryPathTrust(
   candidatePath: string,
   options: { readonly checkAncestors: boolean; readonly policy?: PathTrustPolicy },
 ): Promise<string | null> {
-  if (!isAbsolute(candidatePath)) {
-    return `路径必须是绝对路径：${candidatePath}`;
-  }
+  if (!isAbsolute(candidatePath)) return `路径必须是绝对路径：${candidatePath}`;
   let resolvedPath: string;
   try {
     resolvedPath = await realpath(candidatePath);
   } catch (err: unknown) {
     return `无法解析真实路径（${candidatePath}：${formatUnknownError(err)}）`;
   }
-  const policy = options.policy ?? (await loadSystemPathTrustPolicy());
-  const selfErr = await checkSinglePathTrust(resolvedPath, policy, "目标文件");
-  if (selfErr !== null) return selfErr;
-  if (!options.checkAncestors) return null;
-
-  const origAncErr = await checkAncestorsTrust(candidatePath, policy);
-  if (origAncErr !== null) return origAncErr;
-  if (resolvedPath !== candidatePath) {
-    return checkAncestorsTrust(resolvedPath, policy);
-  }
-  return null;
+  let cachedPolicy = options.policy;
+  const resolvePolicy = async (uid: number, mode: number): Promise<PathTrustPolicy> => {
+    if (options.policy !== undefined) return options.policy;
+    const ids = getProcessUidGid();
+    const needsGroup =
+      (uid === 0 || uid === ids.currentUid) && (mode & 0o002) === 0 && (mode & 0o020) !== 0;
+    if (!needsGroup) return { ...ids, isExclusiveUserPrivateGroup: (): boolean => false };
+    cachedPolicy ??= await loadSystemPathTrustPolicy();
+    return cachedPolicy;
+  };
+  const selfErr = await checkSinglePathTrust(resolvedPath, resolvePolicy, "目标文件");
+  if (selfErr !== null || !options.checkAncestors) return selfErr;
+  const origAncErr = await checkAncestorsTrust(candidatePath, resolvePolicy);
+  if (origAncErr !== null || resolvedPath === candidatePath) return origAncErr;
+  return checkAncestorsTrust(resolvedPath, resolvePolicy);
 }
 
 export async function checkPathOwnerTrusted(candidatePath: string): Promise<string | null> {
-  const currentUid = typeof process.getuid === "function" ? process.getuid() : 0;
+  const { currentUid } = getProcessUidGid();
   let info;
   try {
     info = await stat(await realpath(candidatePath));
