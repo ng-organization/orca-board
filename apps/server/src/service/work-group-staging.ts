@@ -11,7 +11,6 @@ import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.
 import { buildThinOrcaCliScript } from "./work-group-thin-cli.ts";
 
 const STAGING_TIMEOUT_SECONDS = 15;
-const FALLBACK_DEVICE_PATH = "/usr/local/bin:/usr/bin:/bin";
 
 export interface StageRoleAssetsInput {
   readonly herdrClient: HerdrClientPort;
@@ -67,7 +66,13 @@ async function readTargetDevicePath(
 ): Promise<string> {
   const res = await client.execOnMachine(buildExec(hcMachineName, isLocal, ["printenv", "PATH"]));
   if (res.timed_out || res.code !== 0) {
-    return FALLBACK_DEVICE_PATH;
+    const stderr = res.stderr.toString("utf8").trim();
+    const detail = res.timed_out
+      ? "timeout"
+      : (stderr.length > 0 ? stderr : `exit code ${String(res.code ?? "null")}`);
+    throw new Error(
+      `failed to read PATH on "${hcMachineName}" via printenv PATH (${detail}); refusing to stage role with a fallback PATH`,
+    );
   }
   const segments = res.stdout
     .toString("utf8")
@@ -75,7 +80,12 @@ async function readTargetDevicePath(
     .split(":")
     .map((s) => s.trim())
     .filter((s) => s.length > 0 && !s.includes("$"));
-  return segments.length > 0 ? segments.join(":") : FALLBACK_DEVICE_PATH;
+  if (segments.length === 0) {
+    throw new Error(
+      `printenv PATH returned no usable entries on "${hcMachineName}"; refusing to stage role with a fallback PATH`,
+    );
+  }
+  return segments.join(":");
 }
 
 async function writeTargetFileWithMode(params: {

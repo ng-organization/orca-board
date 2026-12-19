@@ -215,3 +215,34 @@ export function loadServerOrchestrationConfig(
     env: options?.configOptions?.env ?? process.env,
   });
 }
+
+export function buildSpawnUrlConfig(params: {
+  readonly apiPrefix: string;
+  readonly host: string;
+  readonly tailscaleHostResolver: TailscaleHostResolver;
+  readonly boundPortRef: { port: number };
+  readonly allowInsecureRemoteSpawnUrl?: boolean;
+  readonly hasCustomHerdrClient: boolean;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): {
+  readonly getApiBaseUrl: () => string;
+  readonly getRemoteApiBaseUrl: () => string | null;
+  readonly allowInsecureRemoteSpawnUrl: boolean;
+} {
+  const getApiBaseUrl = (): string => {
+    const pairingUrl = params.tailscaleHostResolver.getPairingBoardUrl(params.boundPortRef.port);
+    if (pairingUrl !== null) return `${pairingUrl.replace(/\/$/u, "")}${params.apiPrefix}`;
+    if (params.boundPortRef.port <= 0) return "";
+    return `http://${params.host}:${String(params.boundPortRef.port)}${params.apiPrefix}`;
+  };
+  const getRemoteApiBaseUrl = (): string | null => {
+    const pairingUrl = params.tailscaleHostResolver.getPairingBoardUrl(params.boundPortRef.port);
+    return pairingUrl !== null ? `${pairingUrl.replace(/\/$/u, "")}${params.apiPrefix}` : null;
+  };
+  const allowInsecureRemoteSpawnUrl =
+    params.allowInsecureRemoteSpawnUrl ??
+    (params.hasCustomHerdrClient &&
+      params.env?.["NODE_ENV"] !== "production" &&
+      process.env["VITEST"] === "true");
+  return { getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl };
+}

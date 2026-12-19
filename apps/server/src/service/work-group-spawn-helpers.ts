@@ -1,0 +1,156 @@
+import {
+  LOCAL_MACHINE_CODE,
+  SlotScopeSchema,
+  type AgentId,
+  type AiProgramEntry,
+  type RoleEntry,
+  type SpawnWorkGroupInput,
+  type SpawnWorkGroupWorktreeInput,
+  type WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
+import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type { AuthService } from "./auth-service.ts";
+import type { BoardService } from "./board-service.ts";
+import type { WorkGroupServiceError } from "./work-group-access.ts";
+import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import { acquireSlotInDoc, releaseGroupHoldersInDoc, type SlotDeps } from "./work-group-slots.ts";
+import type { SpawnPreCheckOutcome, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
+import type { StagedRoleAssets } from "./work-group-staging.ts";
+import type { MachineLookupContext } from "./work-group-terminal-address.ts";
+import { provisionWorkGroupWorktree } from "./work-group-worktree.ts";
+
+export interface SpawnWorkGroupDeps {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly boardService: BoardService;
+  readonly store: StoragePort;
+  readonly authService?: AuthService;
+  readonly cleanupTracker: WorkGroupCleanupTracker;
+  readonly activePendingSlotHolders: Set<string>;
+  readonly activeSpawningAgentIds: Set<AgentId>;
+  readonly roles: readonly RoleEntry[];
+  readonly aiPrograms: readonly AiProgramEntry[];
+  readonly getApiBaseUrl: () => string;
+  readonly getRemoteApiBaseUrl?: () => string | null;
+  readonly allowInsecureRemoteSpawnUrl?: boolean;
+  readonly logger: ServerLogger;
+  readonly nowIso: string;
+}
+
+export interface SlotReservationSpec {
+  readonly scope: string;
+  readonly limit?: number;
+}
+
+export function buildSlotReservations(
+  roster: WorkGroupRosterDoc,
+  role: RoleEntry,
+  extraScopes: readonly string[] | undefined,
+): SlotReservationSpec[] {
+  const seen = new Set<string>();
+  const specs: SlotReservationSpec[] = [];
+  if (role.maxConcurrentPerProject !== undefined) {
+    const scope = SlotScopeSchema.parse(`project:${roster.projectId}`);
+    seen.add(scope);
+    specs.push({ scope, limit: role.maxConcurrentPerProject });
+  }
+  for (const extra of extraScopes ?? []) {
+    if (!seen.has(extra)) {
+      seen.add(extra);
+      specs.push({ scope: extra });
+    }
+  }
+  return specs;
+}
+
+export async function reserveSlotsForPendingSpawn(
+  slotDeps: SlotDeps,
+  specs: readonly SlotReservationSpec[],
+  pendingHolder: string,
+  machineCtx: MachineLookupContext,
+): Promise<{ readonly ok: true } | WorkGroupServiceError> {
+  for (const spec of specs) {
+    const acquired = await acquireSlotInDoc(
+      slotDeps,
+      { scope: spec.scope, holder: pendingHolder, ...(spec.limit !== undefined ? { limit: spec.limit } : {}) },
+      machineCtx,
+    );
+    if (acquired.status !== "acquired") {
+      await releaseGroupHoldersInDoc(slotDeps, [pendingHolder], machineCtx);
+      return { ok: false, code: "INVALID_INPUT", field: "slotScopes", message: `Concurrency slot "${spec.scope}" is full.` };
+    }
+  }
+  return { ok: true };
+}
+
+export function resolveSpawnDisplayName(
+  input: SpawnWorkGroupInput,
+  roster: WorkGroupRosterDoc,
+  role: RoleEntry,
+): string {
+  const ticket = input.ticket ?? roster.issueNumber;
+  return input.name ?? `${role.id}-${String(ticket)}`;
+}
+
+export function buildSpawnTerminalLabels(
+  input: SpawnWorkGroupInput,
+  roster: WorkGroupRosterDoc,
+  validated: ValidatedRoleAndTarget,
+  preChecks: SpawnPreCheckOutcome,
+): Record<string, string> {
+  const { role, program } = validated;
+  return {
+    group: input.groupId,
+    "orca.managed": "1",
+    "orca.role": role.id,
+    "orca.provider": program.id,
+    "orca.name": resolveSpawnDisplayName(input, roster, role),
+    "orca.ticket": String(input.ticket ?? roster.issueNumber),
+    "orca.model": role.model,
+    ...(role.accountAlias !== undefined ? { "orca.account": role.accountAlias } : {}),
+    ...(preChecks.degradedToSameVendor ? { "orca.vendor.degraded": "true" } : {}),
+  };
+}
+
+export function buildSpawnTerminalEnv(
+  input: SpawnWorkGroupInput,
+  validated: ValidatedRoleAndTarget,
+  staged: StagedRoleAssets,
+  backendUrl: string,
+): Record<string, string> {
+  const { role, target } = validated;
+  return {
+    ...staged.providerEnv,
+    PATH: `${staged.dirPath}:${staged.devicePath}`,
+    ORCA_API_URL: backendUrl,
+    ORCA_TOKEN_FILE: staged.credentialFilePath,
+    ORCA_WORK_GROUP_ID: input.groupId,
+    ORCA_ROLE: role.id,
+    ORCA_MACHINE: target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName,
+  };
+}
+
+export async function provisionOptionalWorktree(
+  deps: SpawnWorkGroupDeps,
+  hcMachineName: string,
+  wt: SpawnWorkGroupWorktreeInput | undefined,
+): Promise<{ readonly ok: true; readonly created: boolean } | WorkGroupServiceError> {
+  if (wt === undefined) return { ok: true, created: false };
+  const res = await provisionWorkGroupWorktree(
+    { client: deps.herdrClient, dispatch: deps.herdrDispatch },
+    {
+      machine: hcMachineName,
+      originUrl: wt.originUrl,
+      repoPath: wt.repoPath,
+      worktreePath: wt.worktreePath,
+      branch: wt.branch,
+      base: wt.baseRef !== undefined ? { kind: "new_branch", baseRef: wt.baseRef } : { kind: "remote_branch" },
+    },
+  );
+  return res.ok
+    ? { ok: true, created: true }
+    : { ok: false, code: "INVALID_INPUT", field: "worktree", message: res.message };
+}

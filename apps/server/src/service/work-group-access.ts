@@ -106,8 +106,15 @@ export function checkSpawnWorkGroupAccess(
 
 export function checkDeviceWorkGroupAccess(
   identity: Identity,
+  roles: readonly RoleEntry[],
 ): WorkGroupServiceError | null {
-  if (identity.kind === "owner" || identity.kind === "role") return null;
+  if (identity.kind === "owner") return null;
+  if (
+    identity.kind === "role" &&
+    (identity.role === LIAISON_ROLE_ID || canRoleSpawnChildren(identity.role, roles))
+  ) {
+    return null;
+  }
   return forbiddenError(identity, "workGroups.checkDevice");
 }
 

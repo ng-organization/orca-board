@@ -14,6 +14,7 @@ mode = "cli"
 default_machine = "m1"
 adapter = "builtin:agy"
 status_reporting = "osc7501"
+model_check_command = ["agy", "models", "--plain"]
 model_vendor_rules = { claude = "anthropic", gemini = "google", gpt = "openai", o = "openai" }
 
 [ai_programs.codex]

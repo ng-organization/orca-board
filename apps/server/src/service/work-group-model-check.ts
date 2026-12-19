@@ -89,8 +89,21 @@ function cacheKey(
   return JSON.stringify([machine, programId, command]);
 }
 
+const NOT_INSTALLED_PATTERN = /\b(?:command not found|no such file or directory|ENOENT)\b/iu;
+
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function isErrorCommandNotInstalled(err: unknown, message: string): boolean {
+  if (typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT") {
+    return true;
+  }
+  return NOT_INSTALLED_PATTERN.test(message);
+}
+
+function isResultCommandNotInstalled(code: number | null | undefined, stderr: string): boolean {
+  return code === 127 || NOT_INSTALLED_PATTERN.test(stderr);
 }
 
 export async function listTargetDeviceModels(
@@ -114,10 +127,13 @@ export async function listTargetDeviceModels(
   try {
     res = await client.execOnMachine(buildExecParams(machine, command));
   } catch (err: unknown) {
+    const detail = errorMessage(err);
     return {
       ok: false,
-      reason: "model_check_exec_failed",
-      message: formatCheckFailure(machine, program.id, modelForError, errorMessage(err)),
+      reason: isErrorCommandNotInstalled(err, detail)
+        ? "command_not_installed"
+        : "model_check_exec_failed",
+      message: formatCheckFailure(machine, program.id, modelForError, detail),
     };
   }
   if (res.timed_out) {
@@ -133,7 +149,9 @@ export async function listTargetDeviceModels(
       stderr.length > 0 ? stderr : `command exited with code ${String(res.code ?? "null")}`;
     return {
       ok: false,
-      reason: "model_check_failed",
+      reason: isResultCommandNotInstalled(res.code, stderr)
+        ? "command_not_installed"
+        : "model_check_failed",
       message: formatCheckFailure(machine, program.id, modelForError, detail),
     };
   }
