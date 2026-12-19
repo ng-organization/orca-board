@@ -28,40 +28,6 @@ export type BatchPlanValidation =
   | { readonly ok: true }
   | { readonly ok: false; readonly exitCode: number; readonly message: string };
 
-export type LintCliPlan =
-  | { readonly kind: "batched"; readonly extraFlags: readonly string[] }
-  | { readonly kind: "utility"; readonly args: readonly string[] }
-  | { readonly kind: "explicit-targets"; readonly args: readonly string[] };
-
-const VALUE_FLAGS: ReadonlySet<string> = new Set([
-  "-f",
-  "--format",
-  "-c",
-  "--config",
-  "-o",
-  "--output-file",
-  "--cache-location",
-  "--cache-strategy",
-  "--concurrency",
-  "--flag",
-  "--parser",
-  "--parser-options",
-  "--plugin",
-  "--rule",
-  "--max-warnings",
-  "--report-unused-disable-directives-severity",
-  "--suppressions-location",
-  "--ext",
-  "--ignore-pattern",
-  "--global",
-  "--env",
-  "--resolve-plugins-relative-to",
-  "--rulesdir",
-  "--stdin-filename",
-]);
-
-const UTILITY_FLAGS: ReadonlySet<string> = new Set(["--help", "-h", "--version", "-v"]);
-
 /**
  * 全仓 lint 分批规则（严禁使用 `.`；apps/server/src 拆分以控制单批内存，
  * 新增顶层目录、根目录文件、apps/ 下新应用与 apps/server/src 下新子目录均会被覆盖校验拦截）。
@@ -265,51 +231,4 @@ export function validateBatchPlan(
     return { ok: false, exitCode: 1, message: formatDuplicateReport(duplicates) };
   }
   return { ok: true };
-}
-
-interface ParsedCliTokens {
-  readonly flags: string[];
-  readonly paths: string[];
-  readonly hasUtilityFlag: boolean;
-}
-
-function parseCliTokens(argv: readonly string[]): ParsedCliTokens {
-  const flags: string[] = [];
-  const paths: string[] = [];
-  let positionalOnly = false;
-  let hasUtilityFlag = false;
-  for (let idx = 0; idx < argv.length; idx += 1) {
-    const arg = argv[idx] ?? "";
-    if (positionalOnly) {
-      paths.push(arg);
-    } else if (arg === "--") {
-      positionalOnly = true;
-    } else if (!arg.startsWith("-") || arg === "-") {
-      paths.push(arg);
-    } else if (UTILITY_FLAGS.has(arg)) {
-      hasUtilityFlag = true;
-      flags.push(arg);
-    } else if (VALUE_FLAGS.has(arg)) {
-      flags.push(arg);
-      if (idx + 1 < argv.length) {
-        flags.push(argv[idx + 1] ?? "");
-        idx += 1;
-      }
-    } else {
-      flags.push(arg);
-    }
-  }
-  return { flags, paths, hasUtilityFlag };
-}
-
-export function classifyLintCliArgs(argv: readonly string[]): LintCliPlan {
-  const parsed = parseCliTokens(argv);
-  if (parsed.paths.length > 0) {
-    const args = argv[0] === "--" ? argv.slice(1) : argv;
-    return { kind: "explicit-targets", args };
-  }
-  if (parsed.hasUtilityFlag) {
-    return { kind: "utility", args: parsed.flags };
-  }
-  return { kind: "batched", extraFlags: parsed.flags };
 }

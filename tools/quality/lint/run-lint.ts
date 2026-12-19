@@ -7,10 +7,10 @@ import { ESLint, type Linter } from "eslint";
 import { compareCodeUnitOrder, formatUnknownError, runCliIfMain } from "../check-shared.ts";
 import {
   DEFAULT_LINT_BATCH_RULES,
-  classifyLintCliArgs,
   resolveLintBatches,
   validateBatchPlan,
 } from "./lint-batches.ts";
+import { classifyLintCliArgs } from "./lint-cli-args.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const repoRequire = createRequire(import.meta.url);
@@ -102,15 +102,15 @@ async function runBatchedLint(repoRoot: string, extraFlags: readonly string[]): 
   }
 
   const eslintBin = resolveEslintBin();
-  process.stdout.write(
+  process.stderr.write(
     `[lint] 覆盖校验通过：${String(lintableFiles.length)} 个待检查文件全部归入 ${String(batches.length)} 个批次（零遗漏、零重复）。\n`,
   );
 
   let maxExitCode = 0;
   for (const batch of batches) {
     const startedAt = Date.now();
-    process.stdout.write(`[lint] 开始批次 ${batch.name}（${String(batch.fileCount)} 个文件）\n`);
-    const exitCode = await runEslintSubprocess(repoRoot, eslintBin, ["--max-warnings=0", ...extraFlags, ...batch.targets]);
+    process.stderr.write(`[lint] 开始批次 ${batch.name}（${String(batch.fileCount)} 个文件）\n`);
+    const exitCode = await runEslintSubprocess(repoRoot, eslintBin, [...extraFlags, "--max-warnings=0", ...batch.targets]);
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
     if (exitCode !== 0) {
       process.stderr.write(`[lint] 批次 ${batch.name} 失败（退出码 ${String(exitCode)}，耗时 ${elapsedSec}s）\n`);
@@ -118,7 +118,7 @@ async function runBatchedLint(repoRoot: string, extraFlags: readonly string[]): 
         maxExitCode = exitCode;
       }
     } else {
-      process.stdout.write(`[lint] 完成批次 ${batch.name}（耗时 ${elapsedSec}s）\n`);
+      process.stderr.write(`[lint] 完成批次 ${batch.name}（耗时 ${elapsedSec}s）\n`);
     }
   }
 
@@ -129,12 +129,23 @@ async function runCli(): Promise<void> {
   const plan = classifyLintCliArgs(process.argv.slice(2));
   const callerCwd = process.cwd();
   switch (plan.kind) {
+    case "error":
+      process.stderr.write(`${plan.message}\n`);
+      process.exitCode = plan.exitCode;
+      return;
     case "utility":
       process.exitCode = await runEslintSubprocess(callerCwd, resolveEslintBin(), plan.args);
       return;
-    case "explicit-targets":
-      process.exitCode = await runEslintSubprocess(callerCwd, resolveEslintBin(), ["--max-warnings=0", ...plan.args]);
+    case "explicit-targets": {
+      if (plan.paths.length === 0) {
+        process.stderr.write("Lint 参数错误：显式目标模式缺少文件路径。\n");
+        process.exitCode = 2;
+        return;
+      }
+      const args = [...plan.flags, "--max-warnings=0", ...(plan.hasTerminator ? ["--"] : []), ...plan.paths];
+      process.exitCode = await runEslintSubprocess(callerCwd, resolveEslintBin(), args);
       return;
+    }
     case "batched":
       process.exitCode = await runBatchedLint(REPO_ROOT, plan.extraFlags);
       return;
