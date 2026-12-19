@@ -14,6 +14,7 @@ import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { ServerAlreadyRunningError, type ExclusiveFileLock } from "./adapters/lock.ts";
 import type { ServerLogger } from "./adapters/logger.ts";
+import { parsePsPidPpidOutput } from "./adapters/process-tree.ts";
 import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
@@ -92,12 +93,26 @@ function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, option
   return { herdrScope, herdrClient, herdrDispatch };
 }
 
-function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
-  const nowOpt = options?.now !== undefined ? { now: options.now } : {};
-  const quotaService = createQuotaService({
+function createQuotaServiceForRuntime(
+  config: ServerConfig,
+  herdrClient: HerdrClientPort,
+  logger: ServerLogger,
+  nowOpt: { readonly now?: () => Date },
+): QuotaService {
+  return createQuotaService({
     commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
     quotaConfig: config.quota, accountsConfig: config.accounts, logger, ...nowOpt,
+    listLocalProcesses: async () => {
+      const res = await herdrClient.execOnMachine({ machineName: "m1", onLocalCore: true, argv: ["ps", "-eo", "pid=,ppid="], timeoutSeconds: 3 });
+      return !res.timed_out && res.code === 0 ? parsePsPidPpidOutput(res.stdout.toString("utf8")) : [];
+    },
   });
+}
+
+function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
+  const nowOpt = options?.now !== undefined ? { now: options.now } : {};
+  const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
+  const quotaService = createQuotaServiceForRuntime(config, herdrClient, logger, nowOpt);
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const boundPortRef = { port: config.server.port };
   const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
@@ -115,7 +130,6 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride, getPairingBoardUrl: () => tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port), ...nowOpt,
   });
-  const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
   const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
   const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
     config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService,

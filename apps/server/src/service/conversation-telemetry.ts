@@ -1,0 +1,269 @@
+import {
+  OutputRefIdSchema,
+  ReasoningEffortSchema,
+  computeContextUsage,
+  parseModelMetadata,
+  type AgentProvider,
+  type ConversationTelemetry,
+  type ReasoningEffort,
+} from "@orca-board/contract";
+import type {
+  LocatedSession,
+  ProviderConversationReader,
+  RawTelemetryUpdate,
+} from "../adapters/conversation-types.ts";
+import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import { readBackwardJsonlChunk, type JsonlLineSlice } from "../adapters/jsonl-cursor-reader.ts";
+import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
+
+export interface RawConversationTelemetry {
+  modelId: string | null;
+  effort: ReasoningEffort | null;
+  usedTokens: number | null;
+}
+
+export function createRawConversationTelemetry(): RawConversationTelemetry {
+  return { modelId: null, effort: null, usedTokens: null };
+}
+
+export function applyRawTelemetryUpdate(
+  target: RawConversationTelemetry,
+  update: RawTelemetryUpdate,
+): void {
+  if (update.modelId !== undefined && update.modelId !== null) {
+    target.modelId = update.modelId;
+  }
+  if (update.hasEffortField === true) {
+    target.effort = update.effort ?? null;
+  }
+  if (update.usedTokens !== undefined) {
+    target.usedTokens = update.usedTokens;
+  }
+}
+
+function mergeOlderRawTelemetry(
+  newer: RawConversationTelemetry,
+  older: RawConversationTelemetry,
+): RawConversationTelemetry {
+  return {
+    modelId: newer.modelId ?? older.modelId,
+    effort: newer.modelId !== null ? newer.effort : older.effort,
+    usedTokens: newer.usedTokens ?? older.usedTokens,
+  };
+}
+
+function nonEmptyTrimmed(value: string | null | undefined): string | null {
+  const trimmed = (value ?? "").trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function parseEffortValue(value: string | null | undefined): ReasoningEffort | null {
+  const trimmed = nonEmptyTrimmed(value)?.toLowerCase();
+  if (trimmed === undefined) return null;
+  const parsed = ReasoningEffortSchema.safeParse(trimmed);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Extracts the last value supplied for a CLI flag (`--flag value` or `--flag=value`).
+ */
+export function extractArgvFlag(
+  argv: readonly string[],
+  flag: string,
+): string | null {
+  const prefix = `${flag}=`;
+  let found: string | null = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? "";
+    if (arg === flag) {
+      const next = nonEmptyTrimmed(argv[i + 1]);
+      if (next !== null) {
+        found = next;
+        i += 1;
+      }
+    } else if (arg.startsWith(prefix)) {
+      const value = nonEmptyTrimmed(arg.slice(prefix.length));
+      if (value !== null) {
+        found = value;
+      }
+    }
+  }
+  return found;
+}
+
+interface TerminalTelemetryMeta {
+  readonly isManaged: boolean;
+  readonly labelModel: string | null;
+  readonly labelEffort: ReasoningEffort | null;
+  readonly argvModel: string | null;
+  readonly argvEffort: ReasoningEffort | null;
+}
+
+function extractTerminalTelemetryMeta(
+  terminal: HerdrTerminal | null,
+): TerminalTelemetryMeta {
+  if (terminal === null) {
+    return {
+      isManaged: false,
+      labelModel: null,
+      labelEffort: null,
+      argvModel: null,
+      argvEffort: null,
+    };
+  }
+  const labelModel = nonEmptyTrimmed(terminal.labels["orca.model"]);
+  const labelEffort = parseEffortValue(terminal.labels["orca.effort"]);
+  const isManaged = terminal.labels["orca.managed"] === "1" || labelModel !== null;
+  const fgArgv = terminal.foreground?.argv ?? [];
+  const argvModel =
+    extractArgvFlag(fgArgv, "--model") ?? extractArgvFlag(terminal.argv, "--model");
+  const argvEffort = parseEffortValue(
+    extractArgvFlag(fgArgv, "--effort") ?? extractArgvFlag(terminal.argv, "--effort"),
+  );
+  return { isManaged, labelModel, labelEffort, argvModel, argvEffort };
+}
+
+/**
+ * Resolves the server-known model identifier for a terminal (label `orca.model`
+ * takes precedence over `argv --model`).
+ */
+export function extractTerminalModelId(
+  terminal: HerdrTerminal | null,
+): string | null {
+  const meta = extractTerminalTelemetryMeta(terminal);
+  return meta.labelModel ?? meta.argvModel;
+}
+
+function buildClaudeTelemetry(
+  term: TerminalTelemetryMeta,
+  raw: RawConversationTelemetry,
+): ConversationTelemetry {
+  const modelSource = term.isManaged
+    ? (term.labelModel ?? raw.modelId ?? term.argvModel)
+    : (raw.modelId ?? term.argvModel);
+  const explicitEffort = term.isManaged
+    ? term.labelEffort
+    : raw.modelId !== null
+      ? raw.effort
+      : term.argvEffort;
+  const parsed = parseModelMetadata(modelSource, explicitEffort);
+  const windowSource = raw.modelId ?? parsed.modelId;
+  const maxContextTokens =
+    windowSource === parsed.modelId
+      ? parsed.maxContextTokens
+      : parseModelMetadata(windowSource).maxContextTokens;
+  const contextUsage =
+    raw.usedTokens !== null && maxContextTokens !== null
+      ? computeContextUsage(raw.usedTokens, maxContextTokens)
+      : null;
+  return {
+    modelId: parsed.modelId,
+    modelShortName: parsed.modelShortName,
+    modelFullName: parsed.modelFullName,
+    effort: parsed.effort,
+    contextUsage,
+  };
+}
+
+/**
+ * Combines terminal metadata (`orca.managed`/`orca.model`/`orca.effort` or argv)
+ * with session-record telemetry without ever reading terminal screen text or
+ * guessing agy context usage or unknown model windows.
+ */
+export function buildConversationTelemetry(
+  terminal: HerdrTerminal | null,
+  provider: AgentProvider,
+  raw: RawConversationTelemetry,
+): ConversationTelemetry {
+  const term = extractTerminalTelemetryMeta(terminal);
+  if (provider === "claude_code") {
+    return buildClaudeTelemetry(term, raw);
+  }
+  const modelSource =
+    provider === "agy"
+      ? (term.isManaged ? (term.labelModel ?? term.argvModel) : term.argvModel)
+      : (term.labelModel ?? term.argvModel);
+  const explicitEffort =
+    provider === "agy"
+      ? (term.isManaged ? term.labelEffort : term.argvEffort)
+      : (term.labelEffort ?? term.argvEffort);
+  const parsed = parseModelMetadata(modelSource, explicitEffort);
+  return {
+    modelId: parsed.modelId,
+    modelShortName: parsed.modelShortName,
+    modelFullName: parsed.modelFullName,
+    effort: parsed.effort,
+    contextUsage: null,
+  };
+}
+
+export function serializeTelemetryKey(telemetry: ConversationTelemetry): string {
+  return JSON.stringify(telemetry);
+}
+
+const TELEMETRY_SCAN_OUTPUT_ID = OutputRefIdSchema.parse("out_telemetry_scan");
+const TELEMETRY_SCAN_CHUNK_BYTES = 256 * 1024;
+const TELEMETRY_SCAN_MAX_CHUNKS = 32;
+
+function extractTelemetryFromLines(
+  lines: readonly JsonlLineSlice[],
+  providerReader: ProviderConversationReader,
+  session: LocatedSession,
+): RawConversationTelemetry {
+  const chunkTelemetry = createRawConversationTelemetry();
+  for (const line of lines) {
+    if (line.oversized) continue;
+    const effects = providerReader.parseLine(line.text, {
+      sessionId: session.sessionId,
+      byteOffset: line.startOffset,
+      filePath: session.filePath,
+      fullFilePath: session.fullFilePath,
+      registerOutput: () => TELEMETRY_SCAN_OUTPUT_ID,
+    });
+    for (const eff of effects) {
+      if (eff.kind === "telemetry") {
+        applyRawTelemetryUpdate(chunkTelemetry, eff.update);
+      }
+    }
+  }
+  return chunkTelemetry;
+}
+
+/**
+ * Scans backward from `startBeforeOffset` until both `modelId` and `usedTokens`
+ * are resolved or the beginning of the file (or scan limit) is reached.
+ */
+export async function scanBackwardForMissingClaudeTelemetry(params: {
+  readonly fileReader: FileSliceReaderPort;
+  readonly providerReader: ProviderConversationReader;
+  readonly session: LocatedSession;
+  readonly startBeforeOffset: number;
+  readonly current: RawConversationTelemetry;
+}): Promise<RawConversationTelemetry> {
+  let merged: RawConversationTelemetry = { ...params.current };
+  let cursorEnd = params.startBeforeOffset;
+  let chunkBytes = TELEMETRY_SCAN_CHUNK_BYTES;
+
+  for (let i = 0; i < TELEMETRY_SCAN_MAX_CHUNKS; i += 1) {
+    if (cursorEnd <= 0 || (merged.modelId !== null && merged.usedTokens !== null)) {
+      break;
+    }
+    const chunk = await readBackwardJsonlChunk(
+      params.fileReader,
+      params.session.filePath,
+      cursorEnd,
+      chunkBytes,
+    );
+    if (!chunk.exists) break;
+    const chunkTelemetry = extractTelemetryFromLines(
+      chunk.lines,
+      params.providerReader,
+      params.session,
+    );
+    merged = mergeOlderRawTelemetry(merged, chunkTelemetry);
+    if (chunk.chunkStartOffset >= cursorEnd) break;
+    cursorEnd = chunk.chunkStartOffset;
+    chunkBytes = Math.min(2 * 1024 * 1024, chunkBytes * 2);
+  }
+  return merged;
+}

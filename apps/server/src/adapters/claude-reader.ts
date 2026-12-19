@@ -1,4 +1,4 @@
-import { ConversationBlockSchema, parseJson } from "@orca-board/contract";
+import { ConversationBlockSchema, ReasoningEffortSchema, parseJson } from "@orca-board/contract";
 import {
   extractClaudeSkillLoadNameFromContent,
   getClaudeRecordContent,
@@ -26,6 +26,7 @@ import type {
   ParseLineContext,
   ParsedLineEffect,
   ProviderConversationReader,
+  RawTelemetryUpdate,
 } from "./conversation-types.ts";
 import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
 import { scrubHomePaths } from "./path-scrubber.ts";
@@ -64,6 +65,9 @@ const LooseRecordSchema = z.object({
   isApiErrorMessage: z.boolean().optional().catch(undefined),
   title: z.unknown().optional(),
   aiTitle: z.unknown().optional(),
+  effort: z.unknown().optional(),
+  perTurnEffort: z.unknown().optional(),
+  compactMetadata: z.record(z.string(), z.unknown()).optional().catch(undefined),
   content: z.unknown().optional(),
   summary: z.unknown().optional(),
   attachment: z.record(z.string(), z.unknown()).optional().catch(undefined),
@@ -99,6 +103,43 @@ function hasConversationMessageContent(rec: ClaudeLooseRecord): boolean {
   return rec.message !== undefined && Object.hasOwn(rec.message, "content") && rec.message["content"] !== undefined;
 }
 
+function nonNegFiniteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function extractUsageInputTokens(usageValue: unknown): number | null {
+  if (typeof usageValue !== "object" || usageValue === null || Array.isArray(usageValue)) {
+    return null;
+  }
+  const input = nonNegFiniteNumber(Reflect.get(usageValue, "input_tokens"));
+  const cacheCreation = nonNegFiniteNumber(Reflect.get(usageValue, "cache_creation_input_tokens"));
+  const cacheRead = nonNegFiniteNumber(Reflect.get(usageValue, "cache_read_input_tokens"));
+  if (input === null && cacheCreation === null && cacheRead === null) {
+    return null;
+  }
+  return Math.round((input ?? 0) + (cacheCreation ?? 0) + (cacheRead ?? 0));
+}
+
+function extractAssistantTelemetry(rec: ClaudeLooseRecord): RawTelemetryUpdate | null {
+  const rawModel = rec.message?.["model"];
+  const modelId = typeof rawModel === "string" ? rawModel.trim() : "";
+  if (modelId === "<synthetic>") {
+    return null;
+  }
+  const rawEffort = rec.effort ?? rec.perTurnEffort;
+  const parsedEffort = ReasoningEffortSchema.safeParse(rawEffort);
+  const usedTokens = extractUsageInputTokens(rec.message?.["usage"]);
+  if (modelId.length === 0 && usedTokens === null && !parsedEffort.success) {
+    return null;
+  }
+  return {
+    ...(modelId.length > 0 ? { modelId } : {}),
+    hasEffortField: true,
+    effort: parsedEffort.success ? parsedEffort.data : null,
+    ...(usedTokens !== null ? { usedTokens } : {}),
+  };
+}
+
 function parseClaudeSystemRecord(
   rec: ClaudeLooseRecord,
   timestamp: string | null,
@@ -112,13 +153,19 @@ function parseClaudeSystemRecord(
         ? rec.summary
         : null;
   const summary = summaryRaw !== null ? scrubHomePaths(summaryRaw, ctx.homeDir).slice(0, 4000) : null;
-  return [{
+  const postTokens = nonNegFiniteNumber(rec.compactMetadata?.["postTokens"]);
+  const effects: ParsedLineEffect[] = [];
+  if (postTokens !== null) {
+    effects.push({ kind: "telemetry", update: { usedTokens: Math.round(postTokens) } });
+  }
+  effects.push({
     kind: "append",
     block: ConversationBlockSchema.parse({
       kind: "divider", id: makeBlockId("cl_div", ctx.byteOffset, 0), sessionId: ctx.sessionId,
       timestamp, reason: "compacted", summary, previousSessionId: null,
     }),
-  }];
+  });
+  return effects;
 }
 
 function parseClaudeUserRecord(
@@ -150,22 +197,28 @@ function parseClaudeAssistantRecord(
   timestamp: string | null,
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
+  const telemetry = extractAssistantTelemetry(rec);
+  const telemetryEffects: readonly ParsedLineEffect[] =
+    telemetry !== null ? [{ kind: "telemetry", update: telemetry }] : [];
   const content = rec.message?.["content"];
   if (Array.isArray(content)) {
-    return parseClaudeAssistantArray(content, rec.isApiErrorMessage === true, timestamp, ctx);
+    return [...telemetryEffects, ...parseClaudeAssistantArray(content, rec.isApiErrorMessage === true, timestamp, ctx)];
   }
   if (typeof content === "string" && content.length > 0) {
     const truncated = truncateConversationText(content, ctx);
-    return [{
-      kind: "append",
-      block: ConversationBlockSchema.parse({
-        kind: "assistant_reply", id: makeBlockId("cl_a", ctx.byteOffset, 0), sessionId: ctx.sessionId,
-        timestamp, text: truncated.preview, isError: rec.isApiErrorMessage === true,
-        truncated: truncated.truncated, outputId: truncated.outputId,
-      }),
-    }];
+    return [
+      ...telemetryEffects,
+      {
+        kind: "append",
+        block: ConversationBlockSchema.parse({
+          kind: "assistant_reply", id: makeBlockId("cl_a", ctx.byteOffset, 0), sessionId: ctx.sessionId,
+          timestamp, text: truncated.preview, isError: rec.isApiErrorMessage === true,
+          truncated: truncated.truncated, outputId: truncated.outputId,
+        }),
+      },
+    ];
   }
-  return [{ kind: "unreadable" }];
+  return telemetryEffects.length > 0 ? telemetryEffects : [{ kind: "unreadable" }];
 }
 
 function parseClaudeTypedRecord(

@@ -5,6 +5,7 @@ import {
   type ConversationEvent,
   type ConversationFallbackReason,
   type ConversationSessionId,
+  type ConversationTelemetry,
   type GetConversationInput,
   type GetConversationOutput,
   type GetConversationOutputOutput,
@@ -31,6 +32,12 @@ import {
   shouldFallbackToTerminal,
 } from "./conversation-parser.ts";
 import { enrichQueuedMessagesWithOutboundIds } from "./conversation-queue-state.ts";
+import {
+  buildConversationTelemetry,
+  createRawConversationTelemetry,
+  scanBackwardForMissingClaudeTelemetry,
+  type RawConversationTelemetry,
+} from "./conversation-telemetry.ts";
 import type { CursorSigner } from "./cursor-signer.ts";
 import type { DeliveryMatcher } from "./delivery-matcher.ts";
 
@@ -68,16 +75,27 @@ export function toStoredSessionsSummary(sessions: readonly StoredConversationSes
 
 export function buildEmptyConversationOutput(params: {
   readonly agentId: AgentId; readonly serverTime: string; readonly conversationSeq: number; readonly hasPreviousSessions: boolean;
+  readonly telemetry?: ConversationTelemetry;
 }): GetConversationOutput {
-  return { mode: "empty", agentId: params.agentId, serverTime: params.serverTime, conversationSeq: params.conversationSeq, hasPreviousSessions: params.hasPreviousSessions, sessionId: null, isCurrentSession: true, blocks: [], olderCursor: null, hasMoreOlder: false };
+  return {
+    mode: "empty", agentId: params.agentId, serverTime: params.serverTime, conversationSeq: params.conversationSeq,
+    hasPreviousSessions: params.hasPreviousSessions, sessionId: null, isCurrentSession: true, blocks: [], olderCursor: null, hasMoreOlder: false,
+    ...(params.telemetry !== undefined ? { telemetry: params.telemetry } : {}),
+  };
 }
 
 export function buildFallbackConversationOutput(params: {
   readonly agentId: AgentId; readonly terminalId: AgentRuntimeTarget["summary"]["terminalId"]; readonly serverTime: string;
   readonly conversationSeq: number; readonly hasPreviousSessions: boolean; readonly sessionId: ConversationSessionId | null;
   readonly isCurrentSession: boolean; readonly fallbackReason: ConversationFallbackReason;
+  readonly telemetry?: ConversationTelemetry;
 }): GetConversationOutput {
-  return { mode: "terminal_fallback", agentId: params.agentId, serverTime: params.serverTime, conversationSeq: params.conversationSeq, hasPreviousSessions: params.hasPreviousSessions, sessionId: params.sessionId, isCurrentSession: params.isCurrentSession, fallbackReason: params.fallbackReason, terminalId: params.terminalId };
+  return {
+    mode: "terminal_fallback", agentId: params.agentId, serverTime: params.serverTime, conversationSeq: params.conversationSeq,
+    hasPreviousSessions: params.hasPreviousSessions, sessionId: params.sessionId, isCurrentSession: params.isCurrentSession,
+    fallbackReason: params.fallbackReason, terminalId: params.terminalId,
+    ...(params.telemetry !== undefined ? { telemetry: params.telemetry } : {}),
+  };
 }
 
 interface BackwardPageOutcome {
@@ -87,12 +105,15 @@ interface BackwardPageOutcome {
   readonly queuedMessages: readonly QueuedConversationMessage[];
   readonly olderByteOffset: number | null;
   readonly latestTitle: string | null;
+  readonly earliestOffset: number;
+  readonly telemetry: RawConversationTelemetry;
   readonly unrecognizedSignals: readonly UnrecognizedRecordSignal[];
 }
 
 const MISSING_PAGE_OUTCOME: BackwardPageOutcome = {
   exists: false, fallbackUnreadable: false, blocks: [], queuedMessages: [],
-  olderByteOffset: null, latestTitle: null, unrecognizedSignals: [],
+  olderByteOffset: null, latestTitle: null, earliestOffset: 0,
+  telemetry: createRawConversationTelemetry(), unrecognizedSignals: [],
 };
 
 function evaluateBackwardRound(params: {
@@ -119,7 +140,10 @@ function evaluateBackwardRound(params: {
     onUnrecognizedRecord: (signal) => { unrecognizedSignals.push(signal); },
   });
   if (shouldFallbackToTerminal(state)) {
-    return { exists: true, fallbackUnreadable: true, blocks: [], queuedMessages: [], olderByteOffset: null, latestTitle: state.latestTitle, unrecognizedSignals };
+    return {
+      exists: true, fallbackUnreadable: true, blocks: [], queuedMessages: [], olderByteOffset: null,
+      latestTitle: state.latestTitle, earliestOffset: params.earliestOffset, telemetry: state.telemetry, unrecognizedSignals,
+    };
   }
   if (state.blocks.length < params.limit && params.earliestOffset > 0) return null;
   const startIdx = Math.max(0, state.blocks.length - params.limit);
@@ -131,7 +155,8 @@ function evaluateBackwardRound(params: {
       entries: state.queuedEntries, deliveryMatcher: params.deliveryMatcher,
       agentId: params.agentId, sessionId: params.sessionId, nowMs: params.nowMs,
     }),
-    olderByteOffset: hasMore ? firstBlockOffset : null, latestTitle: state.latestTitle, unrecognizedSignals,
+    olderByteOffset: hasMore ? firstBlockOffset : null, latestTitle: state.latestTitle,
+    earliestOffset: params.earliestOffset, telemetry: state.telemetry, unrecognizedSignals,
   };
 }
 
@@ -169,7 +194,8 @@ async function scanBackwardPage(params: {
   }
   return {
     exists: true, fallbackUnreadable: false, blocks: [], queuedMessages: [],
-    olderByteOffset: earliestOffset > 0 ? earliestOffset : null, latestTitle: null, unrecognizedSignals: [],
+    olderByteOffset: earliestOffset > 0 ? earliestOffset : null, latestTitle: null,
+    earliestOffset, telemetry: createRawConversationTelemetry(), unrecognizedSignals: [],
   };
 }
 
@@ -183,14 +209,16 @@ function formatBackwardPageResult(params: {
   readonly conversationSeq: number;
   readonly hasPreviousSessions: boolean;
   readonly nowIso: string;
+  readonly rawTelemetry: RawConversationTelemetry;
   readonly onTitle: (title: string) => void;
   readonly onUnrecognizedRecord?: (signal: UnrecognizedRecordSignal) => void;
 }): GetConversationResult {
   const { page } = params;
+  const telemetry = buildConversationTelemetry(params.runtime.terminal, params.session.provider, params.rawTelemetry);
   if (!page.exists) {
     const output = params.isCurrent
-      ? buildEmptyConversationOutput({ agentId: params.input.agentId, serverTime: params.nowIso, conversationSeq: params.conversationSeq, hasPreviousSessions: params.hasPreviousSessions })
-      : buildFallbackConversationOutput({ agentId: params.input.agentId, terminalId: params.runtime.summary.terminalId, serverTime: params.nowIso, conversationSeq: params.conversationSeq, hasPreviousSessions: params.hasPreviousSessions, sessionId: params.session.sessionId, isCurrentSession: false, fallbackReason: "file_unavailable" });
+      ? buildEmptyConversationOutput({ agentId: params.input.agentId, serverTime: params.nowIso, conversationSeq: params.conversationSeq, hasPreviousSessions: params.hasPreviousSessions, telemetry })
+      : buildFallbackConversationOutput({ agentId: params.input.agentId, terminalId: params.runtime.summary.terminalId, serverTime: params.nowIso, conversationSeq: params.conversationSeq, hasPreviousSessions: params.hasPreviousSessions, sessionId: params.session.sessionId, isCurrentSession: false, fallbackReason: "file_unavailable", telemetry });
     return { ok: true, output };
   }
   for (const signal of page.unrecognizedSignals) params.onUnrecognizedRecord?.(signal);
@@ -202,6 +230,7 @@ function formatBackwardPageResult(params: {
         agentId: params.input.agentId, terminalId: params.runtime.summary.terminalId, serverTime: params.nowIso,
         conversationSeq: params.conversationSeq, hasPreviousSessions: params.hasPreviousSessions,
         sessionId: params.session.sessionId, isCurrentSession: params.isCurrent, fallbackReason: "unreadable_format",
+        telemetry,
       }),
     };
   }
@@ -216,7 +245,7 @@ function formatBackwardPageResult(params: {
       conversationSeq: params.conversationSeq, hasPreviousSessions: params.hasPreviousSessions,
       sessionId: params.session.sessionId, isCurrentSession: params.isCurrent, blocks: [...page.blocks],
       ...(includeQueue ? { queuedMessages: [...page.queuedMessages] } : {}),
-      olderCursor, hasMoreOlder: olderCursor !== null,
+      olderCursor, hasMoreOlder: olderCursor !== null, telemetry,
     },
   };
 }
@@ -256,9 +285,25 @@ export async function loadSessionConversationPage(params: {
       outputStore: params.outputStore, deliveryMatcher: includeQueue ? (params.deliveryMatcher ?? null) : null,
       ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}), nowMs: params.nowMs,
     });
+    let rawTelemetry = page.telemetry;
+    if (
+      includeQueue &&
+      page.exists &&
+      params.session.provider === "claude_code" &&
+      page.earliestOffset > 0 &&
+      (rawTelemetry.modelId === null || rawTelemetry.usedTokens === null)
+    ) {
+      rawTelemetry = await scanBackwardForMissingClaudeTelemetry({
+        fileReader: params.fileReader,
+        providerReader: params.providerReader,
+        session: params.session,
+        startBeforeOffset: page.earliestOffset,
+        current: rawTelemetry,
+      });
+    }
+    return formatBackwardPageResult({ ...params, page, rawTelemetry });
   } catch (err: unknown) {
     if (err instanceof RemoteMachineExecError) return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: err.machineCode };
     throw err;
   }
-  return formatBackwardPageResult({ ...params, page });
 }

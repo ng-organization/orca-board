@@ -1,9 +1,9 @@
 // 验收测试：契约合一与全量 OpenAPI 校验。
 // 标准1：包入口只对外导出唯一契约 contract（及 CONTRACT_VERSION / CONTRACT_COMMON_SCHEMAS），旧子契约对象与各自
 //        *CONTRACT_VERSION 不再导出；validateContractMetadata(contract) 无违规；listContractProcedures(contract) 恰好覆盖
-//        全部 44 个接口；contract.events.subscribe 输出接受后台真实推送的看板事件（questions_changed、terminal_upserted）。
+//        全部 45 个接口（含 #940 新增的 quota.forAgent）；contract.events.subscribe 输出接受后台真实推送的看板事件（questions_changed、terminal_upserted）。
 // 标准2：后台、看板、命令行直接消费唯一 contract，不再手工拼装或裁切契约。
-// 标准3：docs/reference/openapi.json 覆盖全部 42 条路径 / 44 个操作，x-orca-access 与改前一字不差，x-orca-cli 除
+// 标准3：docs/reference/openapi.json 覆盖全部 43 条路径 / 45 个操作，x-orca-access 与改前一字不差，x-orca-cli 除
 //        conversations.{get,listSessions,getOutput} 三处修正为 { exposeToAiCli: false } 外与改前一字不差。
 // 标准4：命令行可见接口（exposeToAiCli 或 exposeToOwnerCli 为 true）集合与改前严格一致，保证 orca --help 不变。
 // 新接口一律经运行时属性读取：功能未写时测试跑不过，但能过类型检查与 lint，补齐后无需改动。
@@ -57,6 +57,7 @@ const EXPECTED: readonly Row[] = [
   ["questions.list", "GET", "/questions", "owner", false],
   ["questions.register", "POST", "/questions", "agentOnly", true],
   ["questions.wait", "POST", "/questions/{questionId}/wait", "agentOnly", true],
+  ["quota.forAgent", "GET", "/quota/agents/{agentId}", "owner", false],
   ["quota.list", "GET", "/quota", "owner", false],
   ["slots.acquire", "POST", "/slots/acquire", "ownerRole", true],
   ["slots.list", "GET", "/slots", "ownerRole", true],
@@ -153,14 +154,14 @@ it("标准1：包入口只导出唯一契约 contract（及 CONTRACT_VERSION、C
   expect(Object.keys(contractExports).filter((name) => /_CONTRACT_VERSION$/u.test(name)), "各自独立的 *CONTRACT_VERSION").toEqual([]);
 });
 
-it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 44 个接口", () => {
+it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 45 个接口", () => {
   expect(contractExports.validateContractMetadata(contractExports.contract)).toEqual([]);
   const keyPaths = contractExports.listContractProcedures(contractExports.contract).map((entry) => entry.keyPath);
-  expect(EXPECTED).toHaveLength(44);
+  expect(EXPECTED).toHaveLength(45);
   expect(sorted(keyPaths)).toEqual(sorted(EXPECTED.map((row) => row[0])));
 });
 
-it("标准1：contract 中 44 个接口的 method / path / access / cli 元数据与改前一致（仅 conversations 三处 exposeToAiCli 修正为 false）", () => {
+it("标准1：contract 中 45 个接口的 method / path / access / cli 元数据与改前一致（仅 conversations 三处 exposeToAiCli 修正为 false）", () => {
   const actual = Object.fromEntries(unifiedProcedures().map(({ keyPath, def }) => [
     keyPath, { method: def.route.method, path: def.route.path, access: def.meta.access, cli: def.meta.cli },
   ]));
@@ -232,11 +233,11 @@ function listSpecOperations(spec: z.infer<typeof OpenApiSpecSchema>): { key: str
     .map(([method, operation]) => ({ key: `${method.toUpperCase()} ${path}`, operation })));
 }
 
-it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 42 条路径、44 个操作", () => {
+it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 43 条路径、45 个操作", () => {
   const spec = readOpenApiSpec();
   expect(spec.info.version).toBe(contractExports.CONTRACT_VERSION);
   expect(sorted(Object.keys(spec.paths))).toEqual(sorted(new Set(EXPECTED.map((row) => row[2]))));
-  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(42);
+  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(43);
   expect(sorted(listSpecOperations(spec).map((entry) => entry.key))).toEqual(sorted(EXPECTED.map((row) => `${row[1]} ${row[2]}`)));
 });
 

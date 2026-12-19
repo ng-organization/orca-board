@@ -11,6 +11,7 @@ import type { ConversationService } from "../service/conversation-service.ts";
 import type { IssuesService } from "../service/issues-service.ts";
 import type { OwnerSendService } from "../service/owner-send-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
+import { resolveAgentQuota } from "../service/quota-agent.ts";
 import type { QuotaService } from "../service/quota-service.ts";
 import type { WorkGroupService } from "../service/work-group-service.ts";
 import { throwIssuesServiceError } from "./issues-handlers.ts";
@@ -256,7 +257,19 @@ function buildRouter(options: CreateOrpcRouterOptions) {
     questions: buildQuestionHandlers(guarded, options),
     ...buildCiAndIssuesHandlers(guarded, options),
     ...buildWorkGroupAndSlotHandlers(guarded, options),
-    quota: { list: guarded.quota.list.handler(({ input }) => requireService(options.quotaService).listQuota(input)) },
+    quota: {
+      list: guarded.quota.list.handler(({ input }) => requireService(options.quotaService).listQuota(input)),
+      forAgent: guarded.quota.forAgent.handler(async ({ input, errors }) => {
+        const res = await resolveAgentQuota({
+          quotaService: requireService(options.quotaService),
+          boardService: options.boardService,
+          logger: options.logger,
+          input,
+        });
+        if (!res.ok) throw errors.AGENT_NOT_FOUND({ data: { params: { agentId: res.agentId }, retryable: false, aiHint: "verify_agent_id" } });
+        return res.output;
+      }),
+    },
     terminals: buildTerminalHandlers(guarded, options),
     events: {
       subscribe: guarded.events.subscribe.handler(async function* ({ input, context, signal }): AsyncGenerator<Segment5BoardEvent, void, void> {

@@ -15,7 +15,7 @@ import {
   runSpawnPreChecks, validateSpawnRoleAndTarget, type SpawnPreCheckOutcome, type ValidatedRoleAndTarget,
 } from "./work-group-spawn-checks.ts";
 import {
-  buildSpawnTerminalEnv, buildSpawnTerminalLabels, ensureRemoteQuoteSnapshotSynced,
+  appendExplicitEffortArg, buildSpawnTerminalEnv, buildSpawnTerminalLabels, ensureRemoteQuoteSnapshotSynced,
   provisionOptionalWorktree, reserveSlotsForPendingSpawn, resolveSpawnDisplayName, type SpawnWorkGroupDeps,
 } from "./work-group-spawn-helpers.ts";
 import {
@@ -150,7 +150,7 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
     program,
     wrapCliCommand: (command) =>
       applyAccountBindingToCommand({
-        command,
+        command: appendExplicitEffortArg(command, role, program),
         role,
         targetMachineCoreId: target.hcMachineId,
         targetMachineName: target.hcMachineName,

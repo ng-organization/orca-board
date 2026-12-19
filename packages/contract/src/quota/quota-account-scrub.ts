@@ -105,7 +105,7 @@ function scrubInvalidWindow(
   return { status: "unavailable", reason: "parse_error" };
 }
 
-function scrubWindow(
+export function scrubWindow(
   window: unknown,
   basePath: string,
   tracker: EmailScrubTracker,
@@ -178,7 +178,7 @@ function scrubExtraPool(
   };
 }
 
-function scrubAccountIdField(
+export function scrubAccountIdField(
   accountId: unknown,
   fieldPath: string,
   tracker: EmailScrubTracker,

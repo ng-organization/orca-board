@@ -81,11 +81,7 @@ async function listLinuxProcProcesses(): Promise<readonly ProcessNodeInfo[]> {
   return results.filter((item): item is ProcessNodeInfo => item !== null);
 }
 
-async function listPsProcesses(): Promise<readonly ProcessNodeInfo[]> {
-  const { stdout } = await execFileAsync("ps", ["-eo", "pid=,ppid="], {
-    timeout: 3000,
-    maxBuffer: 1024 * 1024,
-  });
+export function parsePsPidPpidOutput(stdout: string): ProcessNodeInfo[] {
   const out: ProcessNodeInfo[] = [];
   for (const line of stdout.split(/\r?\n/u)) {
     const parts = line.trim().split(/\s+/u);
@@ -97,6 +93,14 @@ async function listPsProcesses(): Promise<readonly ProcessNodeInfo[]> {
     }
   }
   return out;
+}
+
+async function listPsProcesses(): Promise<readonly ProcessNodeInfo[]> {
+  const { stdout } = await execFileAsync("ps", ["-eo", "pid=,ppid="], {
+    timeout: 3000,
+    maxBuffer: 1024 * 1024,
+  });
+  return parsePsPidPpidOutput(stdout);
 }
 
 async function listLinuxOpenFiles(pid: number): Promise<readonly string[]> {

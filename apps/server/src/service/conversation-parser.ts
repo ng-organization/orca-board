@@ -16,6 +16,11 @@ import {
 import type { JsonlLineSlice } from "../adapters/jsonl-cursor-reader.ts";
 import type { ConversationOutputStore } from "./conversation-output-store.ts";
 import {
+  applyRawTelemetryUpdate,
+  createRawConversationTelemetry,
+  type RawConversationTelemetry,
+} from "./conversation-telemetry.ts";
+import {
   applyQueueRemovalOperation,
   clearActiveQueuedEntries,
   enqueueActiveQueuedEntry,
@@ -42,6 +47,7 @@ export interface BlockStreamState {
   unreadableTotal: number;
   validBlockCount: number;
   latestTitle: string | null;
+  readonly telemetry: RawConversationTelemetry;
 }
 
 export function createBlockStreamState(): BlockStreamState {
@@ -49,7 +55,7 @@ export function createBlockStreamState(): BlockStreamState {
     blocks: [], blockStartOffsets: [], toolIndexById: new Map(), pendingToolIndices: [],
     queuedEntries: [], recentlyDequeuedHumanTexts: [], lastSlashCommandBlockId: null,
     consecutiveUnreadable: 0, maxConsecutiveUnreadable: 0, unreadableTotal: 0,
-    validBlockCount: 0, latestTitle: null,
+    validBlockCount: 0, latestTitle: null, telemetry: createRawConversationTelemetry(),
   };
 }
 
@@ -171,6 +177,7 @@ function applySingleEffect(params: {
   switch (eff.kind) {
     case "ignore": return NO_QUEUE_OUTCOME;
     case "title": state.latestTitle = eff.title; return NO_QUEUE_OUTCOME;
+    case "telemetry": applyRawTelemetryUpdate(state.telemetry, eff.update); return NO_QUEUE_OUTCOME;
     case "unreadable": recordUnreadableLine(state, params.sessionId, params.lineStartOffset, params.appended, params.updated); return NO_QUEUE_OUTCOME;
     case "append": return applyAppendEffect({ ...params, eff });
     case "attach_loaded_skill": applyAttachLoadedSkill(state, eff.skillName, params.appended, params.updated); return NO_QUEUE_OUTCOME;

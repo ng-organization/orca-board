@@ -1,0 +1,108 @@
+import { ConversationSessionIdSchema, OutputRefIdSchema } from "@orca-board/contract";
+import { expect, it } from "vitest";
+import { createClaudeConversationReader } from "../adapters/claude-reader.ts";
+import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
+import {
+  applyRawTelemetryUpdate,
+  buildConversationTelemetry,
+  createRawConversationTelemetry,
+  extractArgvFlag,
+  scanBackwardForMissingClaudeTelemetry,
+} from "./conversation-telemetry.ts";
+import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
+
+const READER = createClaudeConversationReader();
+const SESSION_ID = ConversationSessionIdSchema.parse("sess-boundary-1");
+
+function makeTerminal(overrides: Partial<HerdrTerminal> = {}): HerdrTerminal {
+  return {
+    address: "t1", name: "claude", parent: null, labels: {}, argv: ["claude"], cwd: "/tmp",
+    state: "live", created_ms: 1, title: "", turn: 1, reported: true, pid: 123,
+    status: { state: "idle", app: "claude-code" }, ...overrides,
+  };
+}
+
+function makeSliceReaderFromContent(expectedPath: string, content: string): FileSliceReaderPort {
+  const buf = Buffer.from(content, "utf8");
+  return {
+    statFile: (filePath) => Promise.resolve({ exists: filePath === expectedPath, inode: "1", sizeBytes: buf.length, mtimeMs: 0 }),
+    readRange: (filePath, offset, length) => Promise.resolve({
+      exists: filePath === expectedPath, inode: "1", sizeBytes: buf.length, offsetBytes: offset, bytes: buf.subarray(offset, offset + length),
+    }),
+    readTail: (filePath, maxBytes) => {
+      const start = Math.max(0, buf.length - maxBytes);
+      return Promise.resolve({ exists: filePath === expectedPath, inode: "1", sizeBytes: buf.length, offsetBytes: start, bytes: buf.subarray(start) });
+    },
+  };
+}
+
+function parseTelemetryLine(rawLine: Record<string, unknown>) {
+  const state = createRawConversationTelemetry();
+  const effects = READER.parseLine(JSON.stringify(rawLine), {
+    sessionId: SESSION_ID, byteOffset: 0, filePath: "/tmp/s.jsonl", fullFilePath: null,
+    registerOutput: () => OutputRefIdSchema.parse("out_test_1"),
+  });
+  for (const eff of effects) {
+    if (eff.kind === "telemetry") applyRawTelemetryUpdate(state, eff.update);
+  }
+  return state;
+}
+
+it("extracts perTurnEffort, prefers effort over perTurnEffort, sums partial usage, and omits empty usage", () => {
+  expect(parseTelemetryLine({
+    type: "assistant", perTurnEffort: "medium",
+    message: { model: "claude-opus-5-5", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 1_500 } },
+  })).toEqual({ modelId: "claude-opus-5-5", effort: "medium", usedTokens: 1_500 });
+
+  expect(parseTelemetryLine({
+    type: "assistant", effort: "xhigh", perTurnEffort: "low",
+    message: { model: "claude-sonnet-5-5", content: [{ type: "text", text: "ok" }], usage: { output_tokens: 99 } },
+  })).toEqual({ modelId: "claude-sonnet-5-5", effort: "xhigh", usedTokens: null });
+});
+
+it("falls back to terminal argv/foreground.argv before the first reply and prefers JSONL afterward", () => {
+  const terminal = makeTerminal({
+    argv: ["claude", "--model", "claude-sonnet-5-5"],
+    foreground: { pid: 123, name: "claude", argv: ["claude", "--model=claude-opus-5-5", "--effort", "high"], cwd: "/tmp" },
+  });
+  expect(buildConversationTelemetry(terminal, "claude_code", createRawConversationTelemetry())).toEqual({
+    modelId: "claude-opus-5-5", modelShortName: "Opus 5.5", modelFullName: "Claude Opus 5.5", effort: "high", contextUsage: null,
+  });
+  expect(buildConversationTelemetry(terminal, "claude_code", { modelId: "claude-haiku-5-5", effort: null, usedTokens: 50_000 })).toEqual({
+    modelId: "claude-haiku-5-5", modelShortName: "Haiku 5.5", modelFullName: "Claude Haiku 5.5", effort: null,
+    contextUsage: { usedTokens: 50_000, maxTokens: 1_000_000, usedPct: 5 },
+  });
+  expect(extractArgvFlag(["agy", "--effort=xhigh", "--model", "gemini-4-neon-high"], "--effort")).toBe("xhigh");
+});
+
+it("scans backward beyond the initial 256KB tail chunk without overwriting newer compact_boundary postTokens", async () => {
+  const assistant = JSON.stringify({
+    type: "assistant", effort: "high",
+    message: {
+      model: "claude-opus-5-5", content: [{ type: "text", text: "earlier reply" }],
+      usage: { input_tokens: 200_000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    },
+  });
+  const compact = JSON.stringify({
+    type: "system", subtype: "compact_boundary", content: "Conversation compacted",
+    compactMetadata: { trigger: "auto", preTokens: 200_000, postTokens: 32_000 },
+  });
+  const fillerLine = JSON.stringify({ type: "user", message: { role: "user", content: "x".repeat(4_000) } });
+  const content = `${assistant}\n${compact}\n${Array.from({ length: 80 }, () => fillerLine).join("\n")}\n`;
+  const scanned = await scanBackwardForMissingClaudeTelemetry({
+    fileReader: makeSliceReaderFromContent("/tmp/big.jsonl", content), providerReader: READER,
+    session: { provider: "claude_code", sessionId: SESSION_ID, filePath: "/tmp/big.jsonl", fullFilePath: null, fileExists: true },
+    startBeforeOffset: Buffer.byteLength(content, "utf8"), current: createRawConversationTelemetry(),
+  });
+  expect(scanned).toEqual({ modelId: "claude-opus-5-5", effort: "high", usedTokens: 32_000 });
+});
+
+it("does not duplicate existing --effort flags or touch non-claude/non-agy adapters", () => {
+  expect(appendExplicitEffortArg(["claude", "--effort", "low"], { effort: "max" }, { adapter: "builtin:claude_code" })).toEqual(["claude", "--effort", "low"]);
+  expect(appendExplicitEffortArg(["agy", "--effort=high"], { effort: "xhigh" }, { adapter: "builtin:agy" })).toEqual(["agy", "--effort=high"]);
+  expect(appendExplicitEffortArg(["codex", "--model", "x"], { effort: "max" }, { adapter: "builtin:codex" })).toEqual(["codex", "--model", "x"]);
+  expect(appendExplicitEffortArg(["agy", "--model", "gemini-helium-high"], { effort: "xhigh" }, { adapter: "builtin:agy" })).toEqual([
+    "agy", "--model", "gemini-helium-high", "--effort", "xhigh",
+  ]);
+});

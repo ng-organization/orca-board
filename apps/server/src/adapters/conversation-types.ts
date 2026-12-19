@@ -5,6 +5,7 @@ import type {
   ConversationSessionId,
   MachineCode,
   OutputRefId,
+  ReasoningEffort,
   ToolCallStatus,
 } from "@orca-board/contract";
 import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
@@ -89,6 +90,13 @@ export interface ParseLineContext {
   readonly onUnrecognizedRecord?: (signal: UnrecognizedRecordSignal) => void;
 }
 
+export interface RawTelemetryUpdate {
+  readonly modelId?: string | null;
+  readonly effort?: ReasoningEffort | null;
+  readonly hasEffortField?: boolean;
+  readonly usedTokens?: number | null;
+}
+
 export type ParsedLineEffect =
   | {
       readonly kind: "append";
@@ -144,6 +152,7 @@ export type ParsedLineEffect =
     }
   | { readonly kind: "queue_clear" }
   | { readonly kind: "title"; readonly title: string }
+  | { readonly kind: "telemetry"; readonly update: RawTelemetryUpdate }
   | { readonly kind: "unreadable" }
   | { readonly kind: "ignore" };
 

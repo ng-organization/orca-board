@@ -68,7 +68,7 @@ import {
   registerQuestionProcedure,
   waitQuestionProcedure,
 } from "../questions/questions-contract.ts";
-import { listQuotaProcedure } from "../quota/quota-contract.ts";
+import { getAgentQuotaProcedure, listQuotaProcedure } from "../quota/quota-contract.ts";
 import { IdentitySchema, OwnerIdentitySchema } from "../shared/identity.ts";
 import { pinTerminalProcedure } from "../terminals/pin.ts";
 import {
@@ -140,6 +140,7 @@ export const contract = {
   },
   quota: {
     list: listQuotaProcedure,
+    forAgent: getAgentQuotaProcedure,
   },
   workGroups: {
     start: startWorkGroupProcedure,

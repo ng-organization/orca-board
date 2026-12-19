@@ -4,6 +4,7 @@ import {
   QueuedConversationMessageSchema,
   validateQueuedMessagesUnique,
 } from "./conversation-blocks.ts";
+import { ConversationTelemetrySchema } from "./conversation-telemetry.ts";
 import {
   AgentIdSchema,
   EventSeqSchema,
@@ -80,6 +81,7 @@ const ConversationOutputBaseFields = {
   serverTime: IsoTimestampSchema,
   conversationSeq: EventSeqSchema,
   hasPreviousSessions: z.boolean(),
+  telemetry: ConversationTelemetrySchema.optional(),
 } as const;
 
 const EmptyConversationOutputSchema = z.strictObject({

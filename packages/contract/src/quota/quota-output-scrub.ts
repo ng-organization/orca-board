@@ -1,7 +1,9 @@
 import {
   scrubAccount,
+  scrubAccountIdField,
   scrubNullableReasonField,
   scrubSchemaField,
+  scrubWindow,
 } from "./quota-account-scrub.ts";
 import {
   containsEmailLikeText,
@@ -10,16 +12,20 @@ import {
   scanUnexpectedPropertiesForEmails,
   scrubBooleanField,
   scrubFiniteNumberField,
+  scrubNullableNumberField,
   scrubNullableStringField,
   scrubRequiredStringField,
   type EmailScrubTracker,
 } from "./quota-email-scrub.ts";
 import {
+  AgentQuotaStatusSchema,
   QuotaProviderSchema,
   QuotaStatusSchema,
+  type GetAgentQuotaOutput,
   type ListQuotaOutput,
   type QuotaProviderGroup,
 } from "./quota-schemas.ts";
+import { AgentProviderSchema } from "../shared/vocabulary.ts";
 
 export { containsEmailLikeText, replaceEmailLikeSubstrings };
 
@@ -124,6 +130,63 @@ export function scrubEmailFromQuotaOutput(
       "nextManualRefreshAt",
       tracker,
     ),
+  };
+  return {
+    output: scrubbedOutput,
+    scrubbed: tracker.hitCount > 0,
+    hitCount: tracker.hitCount,
+    scrubbedPaths: tracker.scrubbedPaths,
+  };
+}
+
+const KNOWN_AGENT_QUOTA_OUTPUT_KEYS = new Set([
+  "agentId",
+  "provider",
+  "status",
+  "unavailableReason",
+  "accountId",
+  "slotNumber",
+  "shortName",
+  "poolKey",
+  "fiveHour",
+  "sevenDay",
+  "hasHighUsage",
+  "dataUpdatedAt",
+  "stale",
+  "fetchedAt",
+]);
+
+export interface AgentQuotaEmailScrubResult {
+  readonly output: GetAgentQuotaOutput;
+  readonly scrubbed: boolean;
+  readonly hitCount: number;
+  readonly scrubbedPaths: readonly string[];
+}
+
+/**
+ * Inspects every string field in a `GetAgentQuotaOutput` payload, clearing any
+ * email-like text and returning counts and field paths (never raw email text).
+ */
+export function scrubEmailFromAgentQuotaOutput(
+  output: GetAgentQuotaOutput,
+): AgentQuotaEmailScrubResult {
+  const tracker = createEmailScrubTracker();
+  scanUnexpectedPropertiesForEmails(output, KNOWN_AGENT_QUOTA_OUTPUT_KEYS, "", tracker);
+  const scrubbedOutput: GetAgentQuotaOutput = {
+    agentId: output.agentId,
+    provider: scrubSchemaField(output.provider, AgentProviderSchema, "other", "provider", tracker),
+    status: scrubSchemaField(output.status, AgentQuotaStatusSchema, "unavailable", "status", tracker),
+    unavailableReason: scrubNullableReasonField(output.unavailableReason, "unavailableReason", tracker),
+    accountId: output.accountId !== null ? scrubAccountIdField(output.accountId, "accountId", tracker) : null,
+    slotNumber: scrubNullableNumberField(output.slotNumber, "slotNumber", tracker),
+    shortName: scrubNullableStringField(output.shortName, "shortName", tracker),
+    poolKey: scrubNullableStringField(output.poolKey, "poolKey", tracker),
+    fiveHour: output.fiveHour !== null ? scrubWindow(output.fiveHour, "fiveHour", tracker) : null,
+    sevenDay: output.sevenDay !== null ? scrubWindow(output.sevenDay, "sevenDay", tracker) : null,
+    hasHighUsage: scrubBooleanField(output.hasHighUsage, false, "hasHighUsage", tracker),
+    dataUpdatedAt: scrubNullableStringField(output.dataUpdatedAt, "dataUpdatedAt", tracker),
+    stale: scrubBooleanField(output.stale, false, "stale", tracker),
+    fetchedAt: scrubRequiredStringField(output.fetchedAt, "1970-01-01T00:00:00Z", "fetchedAt", tracker),
   };
   return {
     output: scrubbedOutput,
