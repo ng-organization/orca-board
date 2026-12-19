@@ -13,7 +13,6 @@ import {
   U15_SAFE_BOTTOM_PX,
   U15_SAFE_TOP_PX,
   assertViewportMetaUnlocked,
-  readBoardTailwindCheckedDirs,
   readFontSizePx,
   setMockVisualViewportHeight,
   setSafeAreaInsets,
@@ -140,9 +139,7 @@ async function verifyMobileFormAndKeyboard(page: Page, origin: string): Promise<
   expect(restored.top, "键盘收起后页头顶边恢复在 59–79px").toBeGreaterThanOrEqual(U15_SAFE_TOP_PX - 0.5);
 }
 
-it("#652 验收 5 & 6（补画 1-1 确认配对码、16px 输入框、中/EN、#613 安全区与键盘、桌面不回归、Tailwind 清单）", async () => {
-  expect.soft(readBoardTailwindCheckedDirs(), "tailwind-checked-dirs.json 包含 pairing/exchange").toContain("pairing/exchange");
-
+it("#652 验收 5（补画 1-1 确认配对码、16px 输入框、中/EN、#613 安全区与键盘、桌面不回归）", async () => {
   await withPairingBoard(async (env) => {
     const mobile = await openDevicePage(env.browser, "iphone_standalone", { locale: "zh-CN", viewport: U15_MOBILE });
     try {

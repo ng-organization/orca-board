@@ -17,8 +17,17 @@ import { checkTsText } from "./style-tokens-ts.ts";
 export type { StyleTokenViolation };
 
 const BOARD_DIR_REL = "apps/board";
+const BOARD_SRC_PREFIX = "apps/board/src/";
 const TESTING_DIR_PREFIX = "apps/board/src/testing/";
 const CHECKED_EXTENSIONS: ReadonlySet<string> = new Set([".css", ".ts", ".tsx", ".html"]);
+
+export const ALLOWED_BOARD_SRC_CSS_FILES: ReadonlySet<string> = new Set([
+  "apps/board/src/agents/shell/shell-drawer.css",
+  "apps/board/src/shared/markdown/safe-markdown.css",
+  TOKENS_FILE_REL,
+  "apps/board/src/styles.css",
+  "apps/board/src/terminals/screen/terminal-screen.css",
+]);
 const SKIPPED_DIRS: ReadonlySet<string> = new Set(["node_modules", "dist", "coverage", ".git"]);
 const HTML_TAG_OPEN_RE = /^<([A-Za-z][A-Za-z0-9:-]*)/u;
 const HTML_STYLE_ATTR_RE = /(?:^|[\s/])style\s*=\s*(?:"([^"]*)"|'([^']*)')/giu;
@@ -47,10 +56,28 @@ async function assertBoardDirExists(boardAbs: string): Promise<void> {
   }
 }
 
+interface BoardFileCollection {
+  readonly checkedFiles: string[];
+  readonly disallowedSrcCssFiles: string[];
+}
+
+function recordBoardFileEntry(
+  relPath: string,
+  ext: string,
+  collection: BoardFileCollection,
+): void {
+  if (ext === ".css" && relPath.startsWith(BOARD_SRC_PREFIX) && !ALLOWED_BOARD_SRC_CSS_FILES.has(relPath)) {
+    collection.disallowedSrcCssFiles.push(relPath);
+  }
+  if (CHECKED_EXTENSIONS.has(ext) && !isExcludedBoardFile(relPath)) {
+    collection.checkedFiles.push(relPath);
+  }
+}
+
 async function collectBoardFiles(
   absDir: string,
   relPrefix: string,
-  out: string[],
+  collection: BoardFileCollection,
 ): Promise<void> {
   const entries = await readdir(absDir, { withFileTypes: true });
   for (const entry of entries) {
@@ -58,15 +85,13 @@ async function collectBoardFiles(
     const relPath = `${relPrefix}/${entry.name}`;
     if (entry.isDirectory()) {
       if (!SKIPPED_DIRS.has(entry.name)) {
-        await collectBoardFiles(join(absDir, entry.name), relPath, out);
+        await collectBoardFiles(join(absDir, entry.name), relPath, collection);
       }
       continue;
     }
-    const isTarget =
-      entry.isFile() &&
-      CHECKED_EXTENSIONS.has(extname(entry.name).toLowerCase()) &&
-      !isExcludedBoardFile(relPath);
-    if (isTarget) out.push(relPath);
+    if (entry.isFile()) {
+      recordBoardFileEntry(relPath, extname(entry.name).toLowerCase(), collection);
+    }
   }
 }
 
@@ -200,17 +225,29 @@ function checkFileByExtension(
   return checkTsText(relPath, content);
 }
 
+function createDisallowedCssFileViolation(relPath: string): StyleTokenViolation {
+  return {
+    file: relPath,
+    line: 1,
+    value: relPath,
+    message: `禁止在 ${BOARD_SRC_PREFIX} 下新增白名单以外的样式文件 "${relPath}"；请改用 Tailwind 工具类与 ${TOKENS_FILE_REL} 中的主题记号（仅允许保留白名单内的 5 份 .css）。`,
+  };
+}
+
 export async function checkStyleTokens(
   root: string,
 ): Promise<readonly StyleTokenViolation[]> {
   const boardAbs = join(root, "apps", "board");
   await assertBoardDirExists(boardAbs);
-  const files: string[] = [];
-  await collectBoardFiles(boardAbs, BOARD_DIR_REL, files);
-  files.sort(compareCodeUnitOrder);
+  const collection: BoardFileCollection = { checkedFiles: [], disallowedSrcCssFiles: [] };
+  await collectBoardFiles(boardAbs, BOARD_DIR_REL, collection);
+  collection.checkedFiles.sort(compareCodeUnitOrder);
+  collection.disallowedSrcCssFiles.sort(compareCodeUnitOrder);
 
-  const violations: StyleTokenViolation[] = [];
-  for (const relPath of files) {
+  const violations: StyleTokenViolation[] = collection.disallowedSrcCssFiles.map(
+    createDisallowedCssFileViolation,
+  );
+  for (const relPath of collection.checkedFiles) {
     const content = await readFile(join(root, ...relPath.split("/")), "utf8");
     violations.push(...checkFileByExtension(relPath, content));
   }

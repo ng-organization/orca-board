@@ -194,7 +194,7 @@
   margin-bottom: 0;
 }
 
-.safe-markdown-table-wrap {
+@utility safe-markdown-table-wrap {
   max-width: 100%;
   overflow-x: auto;
 }

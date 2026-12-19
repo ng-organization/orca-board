@@ -1,8 +1,6 @@
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { resolve } from "node:path";
-import { API_PREFIX, parseJson } from "@orca-board/contract";
+import { API_PREFIX } from "@orca-board/contract";
 import type { Locator, Page } from "playwright-core";
 import { expect } from "vitest";
 import { z } from "zod";
@@ -13,7 +11,6 @@ export const U15_DESKTOP = { width: 1280, height: 800 } as const;
 export const U15_SAFE_TOP_PX = 59;
 export const U15_SAFE_BOTTOM_PX = 34;
 
-const TAILWIND_MANIFEST_PATH = resolve(import.meta.dirname, "../../board/tailwind-checked-dirs.json");
 const ViewportMetaSchema = z.array(z.string());
 
 interface BrowserStyle {
@@ -40,9 +37,6 @@ interface BrowserNode {
   };
 }
 
-export function readBoardTailwindCheckedDirs(): readonly string[] {
-  return parseJson(readFileSync(TAILWIND_MANIFEST_PATH, "utf8"), z.array(z.string()));
-}
 
 export async function setSafeAreaInsets(page: Page, topPx: number, bottomPx: number): Promise<void> {
   await page.evaluate(`(() => {

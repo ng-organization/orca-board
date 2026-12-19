@@ -8,13 +8,8 @@ import reactHooks from "eslint-plugin-react-hooks";
 import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 import { orcaPlugin } from "./tools/eslint-rules/index.ts";
-import { readBoardTailwindCheckedGlobs } from "./tools/eslint-rules/tailwind/tailwind-checked-dirs.ts";
 
 const reactRecommended = eslintReact.configs["recommended-type-checked"];
-const DEFAULT_TAILWIND_CHECKED_DIRS_FILE = join(
-  import.meta.dirname,
-  "apps/board/tailwind-checked-dirs.json",
-);
 const BOARD_TAILWIND_ENTRY_POINT = join(
   import.meta.dirname,
   "apps/board/src/styles.css",
@@ -262,17 +257,9 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
   },
 );
 
-export function createRepoEslintConfig(options?: {
-  readonly tailwindCheckedDirsFile?: string | undefined;
-}): ReturnType<typeof defineConfig> {
-  const manifestPath =
-    options?.tailwindCheckedDirsFile ?? DEFAULT_TAILWIND_CHECKED_DIRS_FILE;
-  const checkedGlobs = readBoardTailwindCheckedGlobs(manifestPath);
-  if (checkedGlobs.length === 0) {
-    return BASE_REPO_ESLINT_CONFIG;
-  }
+export function createRepoEslintConfig(): ReturnType<typeof defineConfig> {
   return defineConfig(BASE_REPO_ESLINT_CONFIG, {
-    files: [...checkedGlobs],
+    files: ["apps/board/src/**/*.{ts,tsx}"],
     plugins: {
       "better-tailwindcss": betterTailwindcss,
     },

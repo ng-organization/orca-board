@@ -105,9 +105,9 @@ function resolveScopedInitializer(ident: ts.Identifier): ts.Expression | null {
 function reportNumericStyleViolation(ctx: TsScanContext, line: number, cssProp: string, num: number): void {
   const raw = String(num);
   if (isFontSizeProperty(cssProp) || isFontShorthandProperty(cssProp)) {
-    ctx.violations.push({ file: ctx.file, line, value: raw, message: `内联样式 "${cssProp}: ${raw}" 不能写数值字号；请改用 ${TOKENS_FILE_REL} 中的 var(--font-size-*) 或全局关键字。` });
+    ctx.violations.push({ file: ctx.file, line, value: raw, message: `内联样式 "${cssProp}: ${raw}" 不能写数值字号；请改用 ${TOKENS_FILE_REL} 中的 var(--text-*) 或全局关键字。` });
   } else if (isSpacingProperty(cssProp) && num !== 0) {
-    ctx.violations.push({ file: ctx.file, line, value: raw, message: `内联样式 "${cssProp}: ${raw}" 不能写非零数值间距；请改用 ${TOKENS_FILE_REL} 中的 var(--space-*) 或 0。` });
+    ctx.violations.push({ file: ctx.file, line, value: raw, message: `内联样式 "${cssProp}: ${raw}" 不能写非零数值间距；请改用 ${TOKENS_FILE_REL} 中的 var(--spacing)（或 var(--space-safe-*)）或 0。` });
   }
 }
 
@@ -116,8 +116,8 @@ function checkTemplateStyleValue(ctx: TsScanContext, cssProp: string, expr: ts.T
   const hasSpanUnit = expr.templateSpans.some((span) => LEADING_UNIT_RE.test(span.literal.text) || UNIT_LENGTH_RE.test(span.literal.text));
   if (!UNIT_LENGTH_RE.test(expr.head.text) && !hasSpanUnit) return;
   const line = getLine(ctx.sf, expr.getStart(ctx.sf), ctx.lineOffset);
-  const group = isFontSizeProperty(cssProp) ? "--font-size-*" : "--space-*";
-  ctx.violations.push({ file: ctx.file, line, value: expr.getText(ctx.sf), message: `内联样式 "${cssProp}" 禁止拼接带单位字面长度；请改用 ${TOKENS_FILE_REL} 中的 var(${group})。` });
+  const groupHint = isFontSizeProperty(cssProp) ? "var(--text-*)" : "var(--spacing) 或 var(--space-safe-*)";
+  ctx.violations.push({ file: ctx.file, line, value: expr.getText(ctx.sf), message: `内联样式 "${cssProp}" 禁止拼接带单位字面长度；请改用 ${TOKENS_FILE_REL} 中的 ${groupHint}。` });
 }
 
 function checkStylePropValue(ctx: TsScanContext, cssProp: string, expr: ts.Expression): void {

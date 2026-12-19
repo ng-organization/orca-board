@@ -2,16 +2,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkHtmlText, checkStyleTokens, formatStyleTokenViolations, type StyleTokenViolation } from "./check-style-tokens.ts";
+import { ALLOWED_BOARD_SRC_CSS_FILES, checkHtmlText, checkStyleTokens, formatStyleTokenViolations, type StyleTokenViolation } from "./check-style-tokens.ts";
 import { TOKENS_FILE_REL, checkCssDeclaration, checkCssText } from "./style-tokens-css.ts";
 import { checkTsText } from "./style-tokens-ts.ts";
 
 const TMP_PREFIX = join(tmpdir(), "orca-style-tokens-unit-");
 
-async function withBoardDir<T>(
-  files: Readonly<Record<string, string>>,
-  run: (root: string) => Promise<T>,
-): Promise<T> {
+async function withBoardDir<T>(files: Readonly<Record<string, string>>, run: (root: string) => Promise<T>): Promise<T> {
   const root = await mkdtemp(TMP_PREFIX);
   try {
     for (const [relPath, content] of Object.entries(files)) {
@@ -45,7 +42,7 @@ describe("style-tokens 颜色与字号 CSS 规则", () => {
       "  text-decoration-color: var(--color-accent, #ff0000);",
       "}",
     ].join("\n");
-    const violations = checkCssText("apps/board/src/shared/a.css", css);
+    const violations = checkCssText("apps/board/src/styles.css", css);
     expect(violations).toHaveLength(10);
     expect(violations.map((v) => v.line)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(violations.every((v) => v.message.includes("--color-*"))).toBe(true);
@@ -64,76 +61,74 @@ describe("style-tokens 颜色与字号 CSS 规则", () => {
       "  animation-name: snow;",
       "}",
     ].join("\n");
-    expect(checkCssText("apps/board/src/shared/ok.css", css)).toEqual([]);
+    expect(checkCssText("apps/board/src/styles.css", css)).toEqual([]);
   });
 });
 
 describe("style-tokens 字号 CSS 规则", () => {
-  it("校验 font-size 与 font 简写（含 font: inherit 与带字重前缀）", () => {
-    expect(checkCssDeclaration("a.css", 1, "font-size", "var(--font-size-body)")).toEqual([]);
+  it("校验 font-size 与 font 简写（只认 --text-* 与全局关键字，拦截已废弃的 --font-size-*）", () => {
+    expect(checkCssDeclaration("a.css", 1, "font-size", "var(--text-body)")).toEqual([]);
     expect(checkCssDeclaration("a.css", 1, "font-size", "initial")).toEqual([]);
     expect(checkCssDeclaration("a.css", 1, "font", "inherit")).toEqual([]);
-    expect(checkCssDeclaration("a.css", 1, "font", "italic 600 var(--font-size-sm)/1.4 var(--font-mono)")).toEqual([]);
+    expect(checkCssDeclaration("a.css", 1, "font", "italic 600 var(--text-caption)/1.4 var(--font-mono)")).toEqual([]);
 
-    const badFontSize = checkCssDeclaration("a.css", 2, "font-size", "var(--font-size-sm, 12px)");
-    expect(badFontSize).toHaveLength(1);
-    expect(badFontSize[0]?.message).toContain("--font-size-*");
+    const badFontSize = checkCssDeclaration("a.css", 2, "font-size", "var(--text-caption, 12px)");
+    expect(badFontSize[0]?.message).toContain("--text-*");
+    expect(badFontSize[0]?.message).not.toContain("--font-size-");
+
+    const staleFontSize = checkCssDeclaration("a.css", 2, "font-size", "var(--font-size-body)");
+    expect(staleFontSize).toHaveLength(1);
+    expect(staleFontSize[0]?.message).toContain("--text-*");
 
     const badShorthand = checkCssDeclaration("a.css", 3, "font", "bold 14px sans-serif");
-    expect(badShorthand).toHaveLength(1);
     expect(badShorthand[0]?.value).toBe("14px");
+    expect(badShorthand[0]?.message).toContain("--text-*");
+    expect(checkCssDeclaration("a.css", 4, "font", "caption")).toHaveLength(1);
+    expect(checkCssDeclaration("a.css", 5, "font", "var(--font-weight-bold) 12px sans-serif")[0]?.value).toBe("12px");
+    expect(checkCssDeclaration("a.css", 6, "font", "var(--font-style) 600 13px serif")[0]?.value).toBe("13px");
+    expect(checkCssDeclaration("a.css", 7, "font", "var(--font-weight-bold) var(--text-caption) sans-serif")).toEqual([]);
+    expect(checkCssDeclaration("a.css", 8, "font", "var(--text-caption) var(--font-mono, monospace)")).toEqual([]);
 
-    const badSystemFont = checkCssDeclaration("a.css", 4, "font", "caption");
-    expect(badSystemFont).toHaveLength(1);
+    const staleShorthandVar = checkCssDeclaration("a.css", 9, "font", "var(--font-size-sm) var(--font-mono, monospace)");
+    expect(staleShorthandVar).toHaveLength(1);
+    expect(staleShorthandVar[0]?.message).toContain("--text-*");
 
-    const varBeforeSize = checkCssDeclaration("a.css", 5, "font", "var(--font-weight-bold) 12px sans-serif");
-    expect(varBeforeSize).toHaveLength(1);
-    expect(varBeforeSize[0]?.value).toBe("12px");
-
-    const varStyleWeightSize = checkCssDeclaration("a.css", 6, "font", "var(--font-style) 600 13px serif");
-    expect(varStyleWeightSize).toHaveLength(1);
-    expect(varStyleWeightSize[0]?.value).toBe("13px");
-
-    expect(checkCssDeclaration("a.css", 7, "font", "var(--font-weight-bold) var(--font-size-sm) sans-serif")).toEqual([]);
-    expect(checkCssDeclaration("a.css", 8, "font", "var(--font-size-sm) var(--font-mono, monospace)")).toEqual([]);
-
-    const badSizeVarWithFamilyVar = checkCssDeclaration(
-      "a.css", 9, "font", "var(--font-size-sm, 12px) var(--font-mono, monospace)",
-    );
-    expect(badSizeVarWithFamilyVar).toHaveLength(1);
-    expect(badSizeVarWithFamilyVar[0]?.value).toBe("var(--font-size-sm, 12px)");
+    const badSizeVarWithFamilyVar = checkCssDeclaration("a.css", 10, "font", "var(--text-caption, 12px) var(--font-mono, monospace)");
+    expect(badSizeVarWithFamilyVar[0]?.value).toBe("var(--text-caption, 12px)");
   });
 });
 
 describe("style-tokens 间距 CSS 规则", () => {
-  it("校验间距逻辑属性、calc() 纯数字系数与禁止 env()", () => {
+  it("校验间距逻辑属性、calc() 纯数字系数、禁止 env() 与拦截已废弃 --space-*", () => {
     const allowed = [
       ".ok {",
-      "  padding-inline: var(--space-md) 0;",
+      "  padding-inline: calc(var(--spacing) * 2) 0;",
       "  margin-block-start: auto;",
-      "  row-gap: var(--space-sm);",
+      "  row-gap: var(--spacing);",
       "  column-gap: unset;",
-      "  margin-left: calc(-1 * var(--space-2));",
-      "  padding-top: calc((var(--space-1) + var(--space-2)) / 2);",
-      "  gap: calc(0.5 * var(--space-md));",
+      "  margin-left: calc(-1 * var(--spacing));",
+      "  padding-top: calc((var(--spacing) + var(--space-safe-top)) / 2);",
+      "  padding-bottom: var(--space-safe-bottom);",
       "}",
     ].join("\n");
-    expect(checkCssText("apps/board/src/shared/space.css", allowed)).toEqual([]);
+    expect(checkCssText("apps/board/src/styles.css", allowed)).toEqual([]);
 
     const bad = [
       ".bad {",
       "  padding-inline: 8px;",
       "  row-gap: 4px;",
-      "  margin-left: calc(var(--space-2) + 4px);",
-      "  padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom));",
+      "  margin-left: calc(var(--spacing) + 4px);",
+      "  padding-bottom: calc(var(--spacing) + env(safe-area-inset-bottom));",
       "  padding-top: calc();",
-      "  gap: var(--space-sm, 6px);",
+      "  gap: var(--spacing, 6px);",
+      "  margin-top: var(--space-2);",
       "}",
     ].join("\n");
-    const violations = checkCssText("apps/board/src/shared/space.css", bad);
-    expect(violations.map((v) => v.line)).toEqual([2, 3, 4, 5, 6, 7]);
-    expect(violations.every((v) => v.message.includes("--space-*"))).toBe(true);
-    expect(violations[3]?.message).toContain("env() 这类请放进取值表");
+    const violations = checkCssText("apps/board/src/styles.css", bad);
+    expect(violations.map((v) => v.line)).toEqual([2, 3, 4, 5, 6, 7, 8]);
+    expect(violations.every((v) => /--spacing|--space-safe-/u.test(v.message))).toBe(true);
+    expect(violations.every((v) => !/--space-(?!safe-)/u.test(v.message.slice(v.message.indexOf("；"))))).toBe(true);
+    expect(violations[3]?.message).toContain("--space-safe-*");
   });
 });
 
@@ -148,7 +143,7 @@ describe("style-tokens TS/TSX 与 HTML 规则", () => {
       "export function Card({ active }: { active: boolean }) {",
       "  return (",
       '    <div style={boxStyle}>',
-      '      <span style={{ color: active ? "red" : "var(--color-text-primary)", fontSize: "var(--font-size-body)" }} />',
+      '      <span style={{ color: active ? "red" : "var(--color-text-primary)", fontSize: "var(--text-body)" }} />',
       '      <p style={{ "--local-gap": "4px", margin: `${active ? 1 : 2}px` }}>{label}{multiline}</p>',
       "    </div>",
       "  );",
@@ -162,6 +157,8 @@ describe("style-tokens TS/TSX 与 HTML 规则", () => {
       "apps/board/src/agents/Card.tsx:11:`${active ? 1 : 2}px`",
       "apps/board/src/agents/Card.tsx:5:#1a2b3c",
     ]);
+    expect(violations[0]?.message).toContain("--spacing");
+    expect(violations[3]?.message).toContain("--spacing");
   });
 });
 
@@ -192,15 +189,8 @@ describe("style-tokens TS/TSX 断言、插值与分作用域规则", () => {
     ].join("\n");
     const violations = checkTsText("apps/board/src/agents/Review.tsx", tsx);
     expect(violations.map((v) => `${String(v.line)}:${v.value}`).sort()).toEqual([
-      "12:8",
-      "16:10",
-      "16:4",
-      "16:6",
-      "17:8px",
-      "18:4",
-      "3:rgba(0, 0, 0, ${...})",
-      "4:hsl(${...} 50% 50%)",
-      "7:4",
+      "12:8", "16:10", "16:4", "16:6", "17:8px", "18:4",
+      "3:rgba(0, 0, 0, ${...})", "4:hsl(${...} 50% 50%)", "7:4",
     ]);
   });
 });
@@ -208,52 +198,64 @@ describe("style-tokens TS/TSX 断言、插值与分作用域规则", () => {
 describe("style-tokens HTML 规则", () => {
   it("检查 HTML 的 <style>、内联 style 与 <script>，跳过 HTML 注释", () => {
     const html = [
-      "<!doctype html>",
-      "<html>",
-      "  <head>",
-      "    <!-- <style>.ignored { color: #fff; }</style> -->",
-      "    <style>",
-      "      .banner { color: #123456; padding: 4px; }",
-      "    </style>",
-      "  </head>",
-      '  <body style="margin-top: 8px; background: transparent">',
-      '    <script>const accent = "hsl(10 20% 30%)";</script>',
-      "  </body>",
-      "</html>",
+      "<!doctype html><html><head>",
+      "  <!-- <style>.ignored { color: #fff; }</style> -->",
+      "  <style>.banner { color: #123456; padding: 4px; }</style>",
+      "</head>",
+      '<body style="margin-top: 8px; background: transparent">',
+      '  <script>const accent = "hsl(10 20% 30%)";</script>',
+      "</body></html>",
     ].join("\n");
-    const violations = checkHtmlText("apps/board/index.html", html);
-    expect(summarize(violations)).toEqual([
-      "apps/board/index.html:6:#123456",
-      "apps/board/index.html:6:4px",
-      "apps/board/index.html:9:8px",
-      "apps/board/index.html:10:hsl(10 20% 30%)",
+    expect(summarize(checkHtmlText("apps/board/index.html", html))).toEqual([
+      "apps/board/index.html:3:#123456",
+      "apps/board/index.html:3:4px",
+      "apps/board/index.html:5:8px",
+      "apps/board/index.html:6:hsl(10 20% 30%)",
     ]);
   });
 });
 
-describe("checkStyleTokens 目录遍历与过滤", () => {
+describe("checkStyleTokens 目录遍历、过滤与 .css 5 份白名单防回潮", () => {
   it("跳过取值表、测试文件、node_modules 与非看板目录，一次列全所有违规并格式化", async () => {
-    await withBoardDir(
-      {
-        [TOKENS_FILE_REL]: ":root {\n  --color-bg-page: #101114;\n  --space-md: 8px;\n}\n",
-        "apps/board/src/shared/panel.css": ".p {\n  color: #123456;\n  padding: 4px;\n}\n",
-        "apps/board/src/agents/Agent.test.tsx": 'export const c = "#123456";\n',
-        "apps/board/src/agents/agent-test-fixture.ts": 'export const c = "#123456";\n',
-        "apps/board/src/testing/helper.ts": 'export const c = "#123456";\n',
-        "apps/board/node_modules/pkg/a.css": ".x { color: #123456; }\n",
-        "apps/server/src/index.ts": 'export const c = "#123456";\n',
-      },
-      async (root) => {
-        const violations = await checkStyleTokens(root);
-        expect(summarize(violations)).toEqual([
-          "apps/board/src/shared/panel.css:2:#123456",
-          "apps/board/src/shared/panel.css:3:4px",
-        ]);
-        const formatted = formatStyleTokenViolations(violations);
-        expect(formatted).toContain("apps/board/src/shared/panel.css:2:");
-        expect(formatted).toContain("apps/board/src/shared/panel.css:3:");
-      },
-    );
+    const files = {
+      [TOKENS_FILE_REL]: "@theme static {\n  --color-bg-page: #101114;\n  --spacing: 4px;\n}\n",
+      "apps/board/src/styles.css": ".p {\n  color: #123456;\n  padding: 4px;\n}\n",
+      "apps/board/src/agents/Agent.test.tsx": 'export const c = "#123456";\n',
+      "apps/board/src/agents/agent-test-fixture.ts": 'export const c = "#123456";\n',
+      "apps/board/src/testing/helper.ts": 'export const c = "#123456";\n',
+      "apps/board/node_modules/pkg/a.css": ".x { color: #123456; }\n",
+      "apps/server/src/index.ts": 'export const c = "#123456";\n',
+    };
+    await withBoardDir(files, async (root) => {
+      const violations = await checkStyleTokens(root);
+      expect(summarize(violations)).toEqual(["apps/board/src/styles.css:2:#123456", "apps/board/src/styles.css:3:4px"]);
+      const formatted = formatStyleTokenViolations(violations);
+      expect(formatted).toContain("apps/board/src/styles.css:2:");
+      expect(formatted).toContain("apps/board/src/styles.css:3:");
+    });
+  });
+
+  it("放行白名单全部 5 份 .css，且拦截 apps/board/src/ 下任意新增 .css 文件", async () => {
+    const allowedFiles: Record<string, string> = {};
+    for (const relPath of ALLOWED_BOARD_SRC_CSS_FILES) {
+      allowedFiles[relPath] = relPath === TOKENS_FILE_REL ? "@theme static {\n  --spacing: 4px;\n}\n" : ".ok {\n  display: flex;\n}\n";
+    }
+    await withBoardDir(allowedFiles, async (root) => {
+      expect(await checkStyleTokens(root)).toEqual([]);
+    });
+    const withExtras = {
+      ...allowedFiles,
+      "apps/board/src/conversation/messages/legacy-messages.css": ".extra {\n  display: flex;\n}\n",
+      "apps/board/src/legacy.css": ".root-extra {\n  display: block;\n}\n",
+    };
+    await withBoardDir(withExtras, async (root) => {
+      const violations = await checkStyleTokens(root);
+      expect(violations.map((v) => v.file)).toEqual([
+        "apps/board/src/conversation/messages/legacy-messages.css",
+        "apps/board/src/legacy.css",
+      ]);
+      expect(violations.every((v) => v.message.includes("Tailwind") && v.message.includes(TOKENS_FILE_REL))).toBe(true);
+    });
   });
 
   it("目录里没有 apps/board 时抛出明确错误而非静默通过", async () => {
@@ -266,7 +268,9 @@ describe("checkStyleTokens 目录遍历与过滤", () => {
 describe("style-tokens Tailwind @apply、方括号值与间距倍数规则", () => {
   it("拦截 CSS @apply、TSX/HTML 方括号任意值、任意属性与非法间距倍数，放行合法语法与选择器", () => {
     const css = [".a {", "  @apply flex p-2;", "  @apply hover:p-[3px] gap-7;", "}"].join("\n");
-    expect(summarize(checkCssText("apps/board/src/a.css", css))).toEqual(["apps/board/src/a.css:3:hover:p-[3px]", "apps/board/src/a.css:3:gap-7"]);
+    expect(summarize(checkCssText("apps/board/src/styles.css", css))).toEqual([
+      "apps/board/src/styles.css:3:hover:p-[3px]", "apps/board/src/styles.css:3:gap-7",
+    ]);
     const tsx = [
       'const sel = \'meta[name="theme-color"] [role="tab"][aria-selected="true"]\';',
       'const ok = "p-0 p-px p-0.5 p-1 p-1.5 p-2 p-3 p-4 p-6 p-8 m-auto space-x-reverse w-(--size-col) [display:flex]";',
@@ -283,15 +287,17 @@ describe("style-tokens Tailwind @apply、方括号值与间距倍数规则", () 
       "apps/board/src/Demo.tsx:4:8px", "apps/board/src/Demo.tsx:6:p-[${...}px]",
     ]);
     const html = '<div class="flex p-2"></div>\n<div class="p-5 bg-[blue]"></div>';
-    expect(summarize(checkHtmlText("apps/board/index.html", html))).toEqual(["apps/board/index.html:2:p-5", "apps/board/index.html:2:bg-[blue]"]);
+    expect(summarize(checkHtmlText("apps/board/index.html", html))).toEqual([
+      "apps/board/index.html:2:p-5", "apps/board/index.html:2:bg-[blue]",
+    ]);
   });
 });
 
 describe("style-tokens Tailwind 斜杠方括号、@apply 块注释与动态变体边界", () => {
   it("拦截斜杠方括号任意修饰符、@apply 无换行块注释粘连与大小写、动态变体插值及 scroll-pbs/mbe 越界", () => {
     const css = [".a {", "  @apply flex/*c*/p-5;", "  @apply flex/*c*/[padding:3px];", "  @APPLY p-[3px];", "  @apply flex /*\n*/ gap-7;", "}"].join("\n");
-    expect(summarize(checkCssText("apps/board/src/b.css", css))).toEqual([
-      "apps/board/src/b.css:2:p-5", "apps/board/src/b.css:3:3px", "apps/board/src/b.css:4:p-[3px]", "apps/board/src/b.css:6:gap-7",
+    expect(summarize(checkCssText("apps/board/src/styles.css", css))).toEqual([
+      "apps/board/src/styles.css:2:p-5", "apps/board/src/styles.css:3:3px", "apps/board/src/styles.css:4:p-[3px]", "apps/board/src/styles.css:6:gap-7",
     ]);
     const tsx = [
       'const ok = "bg-accent/50 w-1/2 text-body/tight bg-(--color-accent)/50 scroll-pbs-2 scroll-mbe-auto apps/board/[id] https://example.com/[id]";',

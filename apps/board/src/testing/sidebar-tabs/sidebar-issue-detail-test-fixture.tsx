@@ -306,10 +306,10 @@ export function visibleWorkspaceText(): string {
 
 function collectDateFormats(locale: Locale, ms: number): Set<string> {
   const out = new Set<string>([new Intl.DateTimeFormat(locale).format(ms)]);
-  const styles = ["full", "long", "medium", "short"] as const;
-  for (const dateStyle of styles) {
+  const formatStyles = ["full", "long", "medium", "short"] as const;
+  for (const dateStyle of formatStyles) {
     out.add(new Intl.DateTimeFormat(locale, { dateStyle }).format(ms));
-    for (const timeStyle of styles) out.add(new Intl.DateTimeFormat(locale, { dateStyle, timeStyle }).format(ms));
+    for (const timeStyle of formatStyles) out.add(new Intl.DateTimeFormat(locale, { dateStyle, timeStyle }).format(ms));
   }
   const units = [["minute", 60_000], ["hour", 3_600_000], ["day", 86_400_000]] as const;
   for (const numeric of ["always", "auto"] as const) {
