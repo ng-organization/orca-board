@@ -108,6 +108,7 @@ function createLinuxMockAdapter(sb: ReturnType<typeof createUpgradeSandbox>, sta
       if (cmd.includes("is-inside-work-tree")) return Promise.resolve(okCmd("true\n"));
       if (cmd.includes("status --porcelain") || cmd.includes("merge-base --is-ancestor")) return Promise.resolve(okCmd(""));
       if (cmd.includes("rev-parse --short=12")) return Promise.resolve(okCmd("abcdef012345\n"));
+      if (cmd.includes("rev-parse HEAD")) return Promise.resolve(okCmd(`abcdef012345${"b".repeat(28)}\n`));
       if (cmd.includes("systemctl --user stop")) {
         if (state.failNextStop) return Promise.resolve({ exitCode: 1, stdout: "", stderr: "stop blocked", timedOut: false, spawnErrorCode: null });
         state.running = false;
@@ -154,7 +155,9 @@ function buildReleaseCtx(sb: ReturnType<typeof createUpgradeSandbox>, adapter: S
   });
   const ctx: ReleaseBuiltinContext = {
     env: sb.env, homeDir: sb.home, realHomeDir: sb.home, args, globals: { help: false, version: false }, contractVersion: "v1-test",
-    adapter, runTailscaleCommand: deps.runTailscaleCommand, translator: deps.translator, writeStdout: deps.writeStdout,
+    adapter, runTailscaleCommand: deps.runTailscaleCommand, translator: deps.translator,
+    writeStdout: deps.writeStdout, writeStderr: deps.writeStderr,
+    isInteractiveTty: false, confirmPrompt: () => Promise.resolve(false),
     emitJsonStdout: (v) => { stdout.push(`${JSON.stringify(v)}\n`); },
     emitFailure: (f) => { stderr.push(`${JSON.stringify(f.envelope)}\n`); return f.exitCode; },
     resolveConfig: (ov) => resolveCliConfig({ ...deps, ...ov }),
@@ -236,7 +239,7 @@ it("emits residual upgrade-state notice to stderr without polluting JSON stdout,
   const sb = createUpgradeSandbox();
   seedVersionBundle(sb.installPaths.installRoot, "0.9.0", "build-090", 9, "index-090.js");
   symlinkSync(join("versions", "0.9.0"), join(sb.installPaths.installRoot, "current"));
-  writeFileSync(sb.installPaths.launcherFile, "#!/bin/sh\n", "utf8");
+  writeFileSync(sb.installPaths.launcherFile, `#!/bin/sh\nexec "${join(sb.installPaths.installRoot, "current", "bin", "orca")}" "$@"\n`, "utf8");
   writeFileSync(join(sb.installPaths.binDir, "git"), "#!/bin/sh\n", "utf8");
   writeFileSync(join(sb.installPaths.binDir, "gh"), "#!/bin/sh\n", "utf8");
   writeFileSync(join(sb.installPaths.shimsDir, "gitleaks"), "#!/bin/sh\n", "utf8");

@@ -40,14 +40,18 @@ afterEach(async () => {
   }
 });
 
-it("installs full bash fast-path shims bound to stable current/bin/node and stays idempotent", async () => {
+it("installs full bash fast-path shims bound to standalone <shimsDir>/runtime/node and stays idempotent", async () => {
   const root = makeTempDir("orca-shim-inst-");
   const snapSrc = join(root, "src-shims");
   const installRoot = join(root, "install");
   const binDir = join(root, "bin");
   const shimsDir = join(root, "shims");
   const fakeGitleaks = join(root, "gitleaks");
+  const fakeNode = join(installRoot, "current", "bin", "node");
   seedSnapshot(snapSrc, "1.0.0");
+  mkdirSync(join(installRoot, "current", "bin"), { recursive: true });
+  writeFileSync(fakeNode, "#!/bin/sh\necho v26.1.0\n", "utf8");
+  chmodSync(fakeNode, 0o755);
   writeFileSync(fakeGitleaks, "#!/bin/sh\necho 8.30.1\n", "utf8");
   chmodSync(fakeGitleaks, 0o755);
 
@@ -62,8 +66,9 @@ it("installs full bash fast-path shims bound to stable current/bin/node and stay
   expect(gitShim).toContain("ORCA_BOARD_GIT_DEPTH");
   expect(gitShim).toContain('"$real_git" -ef "$shim_self"');
   expect(gitShim).toContain("--show-toplevel");
-  expect(gitShim).toContain(`'${join(installRoot, "current", "bin", "node")}'`);
+  expect(gitShim).toContain(`'${join(shimsDir, "runtime", "node")}'`);
   expect(gitShim).not.toContain("/versions/");
+  expect(gitShim).not.toContain("/current/bin/node");
 
   const second = await installShimsFromSnapshot({
     snapshotSourceDir: snapSrc, gitleaksSourcePath: fakeGitleaks,
@@ -81,6 +86,10 @@ it("replaces an existing read-only (0555/0444) snapshot cleanly without EACCES",
   const binDir = join(root, "bin");
   const shimsDir = join(root, "shims");
   seedSnapshot(snapSrc, "1.0.0", "export const v = 1;\n");
+  const fakeNode = join(installRoot, "current", "bin", "node");
+  mkdirSync(join(installRoot, "current", "bin"), { recursive: true });
+  writeFileSync(fakeNode, "#!/bin/sh\necho v26.1.0\n", "utf8");
+  chmodSync(fakeNode, 0o755);
   const first = await installShimsFromSnapshot({
     snapshotSourceDir: snapSrc, gitleaksSourcePath: null,
     installRoot, binDir, shimsDir, privateConfigPath: join(root, "private.toml"),

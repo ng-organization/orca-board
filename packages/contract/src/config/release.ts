@@ -26,7 +26,10 @@ const ED25519_SIG_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/u;
 export const ReleaseTargetSchema = z.enum(RELEASE_TARGETS);
 export const ReleaseVersionSchema = z.string().regex(SEMVER_CORE_RE);
 export const CheckoutReleaseVersionSchema = z.string().regex(CHECKOUT_RELEASE_VERSION_RE);
-export const InstalledReleaseVersionSchema = z.union([ReleaseVersionSchema, CheckoutReleaseVersionSchema]);
+export const InstalledReleaseVersionSchema = z.union([
+  ReleaseVersionSchema,
+  CheckoutReleaseVersionSchema,
+]);
 export const ReleaseTagSchema = z.string().regex(RELEASE_TAG_RE);
 export const ReleaseSeqSchema = z.number().int().min(1).max(MAX_RELEASE_SEQ);
 export const ReleaseBuildIdSchema = z.string().regex(RELEASE_BUILD_ID_RE);
@@ -43,11 +46,17 @@ const BOARD_SCRIPT_SRC_ATTR_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`
 
 function normalizeLocalBoardAssetPath(rawSrc: string): string | null {
   const trimmed = rawSrc.trim();
-  if (trimmed.length === 0 || trimmed.startsWith("//")) return null;
+  if (trimmed.length === 0 || trimmed.startsWith("//")) {
+    return null;
+  }
   const withoutHash = trimmed.split("#", 1)[0] ?? "";
   const withoutQuery = withoutHash.split("?", 1)[0] ?? "";
-  if (withoutQuery.startsWith("/")) return withoutQuery.length > 1 ? withoutQuery : null;
-  if (withoutQuery.startsWith("./")) return withoutQuery.length > 2 ? `/${withoutQuery.slice(2)}` : null;
+  if (withoutQuery.startsWith("/")) {
+    return withoutQuery.length > 1 ? withoutQuery : null;
+  }
+  if (withoutQuery.startsWith("./")) {
+    return withoutQuery.length > 2 ? `/${withoutQuery.slice(2)}` : null;
+  }
   return null;
 }
 
@@ -57,9 +66,13 @@ export function extractBoardScriptPaths(indexHtml: string): readonly string[] {
     const attrs = tagMatch[1] ?? "";
     const srcMatch = BOARD_SCRIPT_SRC_ATTR_RE.exec(attrs);
     const rawSrc = srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3];
-    if (rawSrc === undefined) continue;
+    if (rawSrc === undefined) {
+      continue;
+    }
     const normalized = normalizeLocalBoardAssetPath(rawSrc);
-    if (normalized !== null) paths.add(normalized);
+    if (normalized !== null) {
+      paths.add(normalized);
+    }
   }
   return [...paths].sort();
 }
@@ -68,7 +81,9 @@ export function deriveBoardBuildId(
   indexHtml: string,
   entryScriptContents: readonly string[] = [],
 ): string | null {
-  if (indexHtml.trim().length === 0) return null;
+  if (indexHtml.trim().length === 0) {
+    return null;
+  }
   return `dist-${sha256Hex([indexHtml, ...entryScriptContents].join("\0")).slice(0, 12)}`;
 }
 
@@ -96,20 +111,36 @@ function validateManifestArtifacts(
   const seen = new Set<ReleaseTarget>();
   for (const [index, entry] of artifacts.entries()) {
     if (seen.has(entry.target)) {
-      ctx.addIssue({ code: "custom", path: ["artifacts", index, "target"], message: `Duplicate release target "${entry.target}".` });
+      ctx.addIssue({
+        code: "custom",
+        path: ["artifacts", index, "target"],
+        message: `Duplicate release target "${entry.target}".`,
+      });
     }
     seen.add(entry.target);
     const expectedFilename = formatReleaseArchiveFilename(version, entry.target);
     if (entry.filename !== expectedFilename) {
-      ctx.addIssue({ code: "custom", path: ["artifacts", index, "filename"], message: `Expected archive filename "${expectedFilename}", got "${entry.filename}".` });
+      ctx.addIssue({
+        code: "custom",
+        path: ["artifacts", index, "filename"],
+        message: `Expected archive filename "${expectedFilename}", got "${entry.filename}".`,
+      });
     }
     if (entry.nodeVersion !== nodeVersion) {
-      ctx.addIssue({ code: "custom", path: ["artifacts", index, "nodeVersion"], message: `Artifact nodeVersion "${entry.nodeVersion}" does not match manifest nodeVersion "${nodeVersion}".` });
+      ctx.addIssue({
+        code: "custom",
+        path: ["artifacts", index, "nodeVersion"],
+        message: `Artifact nodeVersion "${entry.nodeVersion}" does not match manifest nodeVersion "${nodeVersion}".`,
+      });
     }
   }
   for (const required of RELEASE_TARGETS) {
     if (!seen.has(required)) {
-      ctx.addIssue({ code: "custom", path: ["artifacts"], message: `Missing required release target "${required}".` });
+      ctx.addIssue({
+        code: "custom",
+        path: ["artifacts"],
+        message: `Missing required release target "${required}".`,
+      });
     }
   }
 }
@@ -128,7 +159,11 @@ export const ReleaseManifestSchema = z
   .superRefine((data, ctx) => {
     const expectedTag = `v${data.version}`;
     if (data.tag !== expectedTag) {
-      ctx.addIssue({ code: "custom", path: ["tag"], message: `Release tag "${data.tag}" must match "v${data.version}".` });
+      ctx.addIssue({
+        code: "custom",
+        path: ["tag"],
+        message: `Release tag "${data.tag}" must match "v${data.version}".`,
+      });
     }
     validateManifestArtifacts(data.version, data.nodeVersion, data.artifacts, ctx);
   });
@@ -161,7 +196,11 @@ const OfficialInstalledReleaseMetadataSchema = z
   .superRefine((data, ctx) => {
     const expectedTag = `v${data.version}`;
     if (data.tag !== expectedTag) {
-      ctx.addIssue({ code: "custom", path: ["tag"], message: `Metadata tag "${data.tag}" must match "v${data.version}".` });
+      ctx.addIssue({
+        code: "custom",
+        path: ["tag"],
+        message: `Metadata tag "${data.tag}" must match "v${data.version}".`,
+      });
     }
   });
 
@@ -179,7 +218,11 @@ const CheckoutInstalledReleaseMetadataSchema = z
   })
   .superRefine((data, ctx) => {
     if (typeof data.tag === "string" && data.tag !== data.version) {
-      ctx.addIssue({ code: "custom", path: ["tag"], message: `Checkout metadata tag "${data.tag}" must match "${data.version}" or be null.` });
+      ctx.addIssue({
+        code: "custom",
+        path: ["tag"],
+        message: `Checkout metadata tag "${data.tag}" must match "${data.version}" or be null.`,
+      });
     }
   });
 

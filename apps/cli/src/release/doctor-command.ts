@@ -1,26 +1,15 @@
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { RELEASE_METADATA_FILENAME, UPGRADE_STATE_FILENAME, type DiagnosticCheckItem, type DoctorCommandReport, type InstallReceipt } from "@orca-board/contract";
 import {
-  DEFAULT_SERVER_PORT,
-  LOOPBACK_HOST,
-  MIN_HC_VERSION_TEXT,
-  ORCHESTRATION_OVERRIDE_FILE_NAME,
-  PINNED_GITLEAKS_VERSION,
-  SHIM_BINS,
-  checkGitleaksVersionOutput,
-  computeSnapshotDigest,
-  detectExternalPackageManager,
-  evaluateHcVersionOutput,
-  loadOrchestrationConfig,
-  readInstallReceipt,
-  resolveInstallPaths,
-  resolveRuntimePaths,
-  validateShimLauncherContent,
-  verifyShimManifestJson,
+  DEFAULT_SERVER_PORT, LOOPBACK_HOST, MIN_HC_VERSION_TEXT, ORCHESTRATION_OVERRIDE_FILE_NAME,
+  PINNED_GITLEAKS_VERSION, SHIM_BINS, checkGitleaksVersionOutput, computeSnapshotDigest,
+  detectExternalPackageManager, evaluateHcVersionOutput, isExecutableRegularFile, loadOrchestrationConfig,
+  readInstallReceipt, resolveInstallPaths, resolveRuntimePaths, safeRealpath,
+  validateShimLauncherContent, verifyShimManifestJson,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
 import { formatBuiltinCommandHelp, invalidOptionFailure } from "../api-definition/arg-router.ts";
@@ -83,13 +72,7 @@ function checkInstallLayout(installRoot: string, translator: CliTranslator): Dia
     : { id: "install_layout", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_LAYOUT_INCOMPLETE, { missing: missing.join(", ") }), data: { missing } };
 }
 
-function safeRealpath(targetPath: string | undefined): string | undefined {
-  if (targetPath === undefined || targetPath.trim().length === 0) return undefined;
-  try { return realpathSync(targetPath); } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && (err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EACCES")) return undefined;
-    throw err;
-  }
-}
+
 
 const RECEIPT_KIND_KEYS = {
   missing: CLI_DETAIL_I18N_KEYS.DOCTOR_RECEIPT_KIND_MISSING,
@@ -136,7 +119,12 @@ async function inspectSingleShim(
   const parsed = validateShimLauncherContent({ bin, shimPath, raw: readFileSync(shimPath), installRoot });
   if (!parsed.ok) return { problems: [parsed.reason], gitleaksBin: null, privateCfg: null };
   const problems: string[] = [];
-  if (parsed.info.referencesVersionsDir) problems.push(translator(CLI_DETAIL_I18N_KEYS.DOCTOR_VERSIONS_SHIM_WARNING));
+  if (parsed.info.referencesVersionsDir) {
+    problems.push(translator(CLI_DETAIL_I18N_KEYS.DOCTOR_VERSIONS_SHIM_WARNING));
+  }
+  if (!isExecutableRegularFile(parsed.info.nodeBin)) {
+    problems.push(translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SHIM_NODE_MISSING, { bin, nodeBin: parsed.info.nodeBin }));
+  }
   const manifestPath = join(parsed.info.snapshotDir, "manifest.json");
   if (!existsSync(manifestPath)) {
     problems.push(translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SHIM_MANIFEST_MISSING, { bin }));

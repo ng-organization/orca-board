@@ -7,6 +7,7 @@ import {
   ORCA_PORT_ENV,
   SUPPORTED_SQLITE_SCHEMA_VERSION,
   assertNotOwnerCopyInIsolatedRun,
+  computeHighestOfficialReleaseSeq,
   parseLaunchdPlistEnvironment,
   readInstallReceipt,
   resolveInstallPaths,
@@ -117,7 +118,8 @@ async function maybeBuildFromCheckout(
     return { ok: false, report: buildAdoptFailure(installRoot, "adopt_checkout", options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_CHECKOUT_INVALID, { detail }), detail) };
   }
   const built = await buildAndActivateFromCheckout({
-    checkoutPath: options.fromCheckout, shortSha: check.shortSha, installRoot, binDir, adapter: options.adapter,
+    checkoutPath: options.fromCheckout, shortSha: check.shortSha, commitSha: check.commitSha,
+    installRoot, binDir, adapter: options.adapter,
     ...(options.checkoutBuilder !== undefined ? { checkoutBuilder: options.checkoutBuilder } : {}),
   });
   if (!built.ok) {
@@ -177,8 +179,7 @@ async function restoreOldFilesAndRestart(params: {
     if (params.dbBackupPath !== null && existsSync(params.dbBackupPath)) {
       restoreSqliteFromBackup(params.dbBackupPath, params.prep.oldRuntime.dbFile);
     }
-    const oldOpCtx: ServiceOpContext = { ...params.newCtx, explicitPortOverride: false };
-    const restarted = await restartServiceForPlatform(oldOpCtx);
+    const restarted = await restartServiceForPlatform({ ...params.newCtx, explicitPortOverride: false });
     if (restarted.ok) {
       return buildAdoptFailure(params.prep.installRoot, params.checkId, params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_FAILED_REVERTED, { reason: params.reason, logDir: params.prep.oldRuntime.logDir }));
     }
@@ -251,15 +252,18 @@ function buildAdoptedReceipt(params: {
   readonly backupDir: string;
   readonly dbBackupPath: string | null;
 }): InstallReceipt {
+  const existingReceipt = params.existing.ok ? params.existing.receipt : null;
   const fallback: InstallReceipt = {
     installMethod: params.prep.builtVersion !== undefined ? "checkout" : "adopt",
     version: params.prep.builtVersion ?? params.verified.releaseVersion ?? "adopted",
     releaseSeq: params.prep.builtVersion !== undefined ? null : params.verified.releaseSeq,
     buildId: params.verified.buildId, installedAt: new Date().toISOString(),
   };
-  const b = params.existing.ok && params.prep.builtVersion === undefined ? params.existing.receipt : fallback;
+  const b = existingReceipt !== null && params.prep.builtVersion === undefined ? existingReceipt : fallback;
+  const highestOfficial = computeHighestOfficialReleaseSeq({ candidateSeq: b.releaseSeq, receipt: existingReceipt });
   return {
     installMethod: b.installMethod, version: b.version, releaseSeq: b.releaseSeq, buildId: b.buildId, installedAt: b.installedAt,
+    ...(highestOfficial > 0 ? { lastOfficialReleaseSeq: highestOfficial } : {}),
     ...(b.previousVersion !== undefined ? { previousVersion: b.previousVersion } : {}),
     ...(b.sourceRepo !== undefined ? { sourceRepo: b.sourceRepo } : {}),
     ...(b.launcherPath !== undefined ? { launcherPath: b.launcherPath } : {}),

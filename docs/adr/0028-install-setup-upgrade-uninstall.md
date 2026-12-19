@@ -25,7 +25,7 @@
      - 运行状态与日志：`~/.local/state/orca-board/`（`logs/`、`server.lock`、`upgrade-state.json`、`tailscale-host-cache.json`、`adopt-backup/`、systemd `.env`）。
 2. **随包携带编排默认三张表与防泄露替身（#746 / ADR 0026 / 决定第 96、101 条）**：
    - 仓库默认编排表位于 `packages/host-runtime/src/config/orchestration-tables.toml`（与 `defaults.toml` 同级，已合入主干 `b04b98a3`）。打包流程按仓内包依赖闭包复制 `packages/host-runtime/src/` 非测试文件，并在 `validateStagedAppTree` 中把 `orchestration-tables.toml` 纳入必含清单，确保版本包自带默认表。
-   - 推送前防泄露替身快照（`git` / `gh` 替身代码与清单摘要）同步打入版本包，不再要求装的人拥有源码仓库；`orca setup` 自动安装替身，`orca upgrade` 在替身摘要变更时执行原子更新（失败则保留旧版替身继续拦截，不出现无替身空档），从而真正兑现「装完即可对任意项目开启编排，含跨设备派活」。**托管安装写入替身的 Node 路径必须是未解析的稳定路径 `<install_root>/current/bin/node`**（严禁像旧版替身安装工具那样把 `process.execPath` 解开后的 `versions/<某版>/bin/node` 写死进替身，避免连升两次清理旧版本目录后替身找不到 `node` 导致全机推送失效）；清理更早旧版本目录前再额外核对已装替身脚本未引用待删目录，双保险守住推送检查。交办人当前从源码仓库安装的替身，待版本包就绪后单独做一步平滑切换。
+   - 推送前防泄露替身快照（`git` / `gh` 替身代码与清单摘要）同步打入版本包，不再要求装的人拥有源码仓库；`orca setup` 自动安装替身，`orca upgrade` 在替身快照内容或 Node 版本变更时执行原子更新（失败则保留旧版运行时与旧版替身继续拦截，不出现无替身空档），从而真正兑现「装完即可对任意项目开启编排，含跨设备派活」。**托管安装写入替身的 Node 路径必须是受保护替身目录下的独立稳定运行时 `<shimsDir>/runtime/node`**（安装或刷新替身时将版本包 `bin/node` 解开软链后同盘优先硬链接、跨盘原子复制放入 `<shimsDir>/runtime/node`，并将 `nodeVersion` 记入替身快照 `manifest.json` 算进 `ORCA_BOARD_SHIM_DIGEST`；严禁写死 `versions/<某版>/bin/node`，也不借用随卸载删空的 `<install_root>/current/bin/node`，保证卸载删空 `<install_root>` 后整机 `git` / `gh` 替身依旧完好可执行）；清理更早旧版本目录前再额外核对已装替身脚本未引用待删目录，双保险守住推送检查。交办人当前从源码仓库安装的替身，待版本包就绪后单独做一步平滑切换。
    - 发版仓库地址统一读取 `packages/contract/src/release/release.ts` 的 `RELEASE_REPOSITORY`（#794 合入后为 `ng-organization/orca-board`），测试时可通过 `ORCA_RELEASE_BASE_URL` / `ORCA_RELEASE_REPO` 覆写。
 
 ## 测试隔离硬守卫（决定第 65 条④）
@@ -51,7 +51,7 @@
    - 逐项检查并引导 7 项：
      1. **`herdr-core` (`hc`)**：查命令在不在且版本 `>= 0.1.23`（对齐 ADR 0026）；缺或过旧时打印官方安装或升级命令由装的人自行执行，不替人跑未钉死校验值的在线脚本。
      2. **AI 程序**：按配置查已装 AI 命令行程序（`claude`、`agy`、`codex` 等）在不在，**不发任何网络请求查登录状态**（决定第 50 条⑤）；至少一家可用即通过，仅装一家时按决定第 50 条③输出提醒。
-     3. **推送前防泄露替身与 `gitleaks`**：检查 `gitleaks` 版本是否匹配仓库钉定版本，缺失时按钉定 SHA-256 下载并装入受保护替身目录（正常模式 `~/.local/share/orca-board-shims/bin/gitleaks`，隔离模式 `<ORCA_HOME>/shims/bin/gitleaks`，不随 `orca uninstall` 删除）；从版本包内置快照安装或核对本机 `git` / `gh` 防泄露替身（替身一律绑定稳定未解析路径 `<install_root>/current/bin/node`）与私人词配置引导。
+     3. **推送前防泄露替身与 `gitleaks`**：检查 `gitleaks` 版本是否匹配仓库钉定版本，缺失时按钉定 SHA-256 下载并装入受保护替身目录（正常模式 `~/.local/share/orca-board-shims/bin/gitleaks`，隔离模式 `<ORCA_HOME>/shims/bin/gitleaks`，不随 `orca uninstall` 删除）；将版本包 `bin/node` 同盘优先硬链接（否则原子复制）装入 `<shimsDir>/runtime/node`，并从版本包内置快照安装或核对本机 `git` / `gh` 防泄露替身（替身 `ORCA_BOARD_NODE_BIN` 与 `exec` 一律绑定稳定路径 `<shimsDir>/runtime/node`，且将 `nodeVersion` 写入快照 `manifest.json` 纳入摘要）与私人词配置引导。
      4. **稳定命令路径写入配置**：将探测到的 `hc`、AI 程序、`tailscale`、`gitleaks` 的**未解析稳定入口路径**写入 `config.toml`（不覆盖已手写的配置，不调用 `realpath` 解开到带版本号目录，避免对方一升级服务就失效，见 #99）；服务启动环境照旧保留 `~/.local/bin`、`/opt/homebrew/bin` 兜底。
      5. **常驻服务（含 Linux linger 与 macOS 后台项目提示）**：
         - Linux：查 `loginctl show-user <uid> -p Linger`，为 `no` 时先非交互尝试 `loginctl --no-ask-password enable-linger`（3 秒超时，#99 实测默认 SSH polkit 放行）；被拦时并入一次性明文 `sudo` 脚本路径，由装的人审阅后自己执行。
@@ -131,7 +131,7 @@
      1. `/health.ok === true` 且 `pid !== previousPid`；
      2. `/health.buildId === target.buildId` 且 `/health.releaseVersion === target.version`（正式版同时核 `releaseSeq`）；
      3. 请求本机 `GET http://127.0.0.1:<port>/` 抽取首页主 JS 入口，与新版 `versions/<version-id>/app/apps/board/dist` 一致。
-   - 全部通过：清除 `upgrade-state.json`，保留当前版与上一版（删除更早旧版目录前，额外核对已装推送前防泄露替身未引用待删目录，若发现引用则先将替身刷新到 `<install_root>/current/bin/node` 再清理），释放锁。
+   - 全部通过：清除 `upgrade-state.json`，保留当前版与上一版（删除更早旧版目录前，额外核对已装推送前防泄露替身未引用待删目录，若发现历史替身仍引用待删目录则跳过删除并告警，提示刷新到 `<shimsDir>/runtime/node`），释放锁。
    - 若本机启用了 Tailscale，额外经本机 Tailscale 入口核对一次 `/health`；不通时只打印原因与退回命令，不自动退回（机器忙时 `tailscale status --json` 偶发失败不应触发误退回）。
    - 若已配置远端设备，升级完成后运行一次设备版本核对（复用 #746 的 `orca device check`），列出因版本或替身摘要不一致会被拒派的设备。
 
@@ -199,9 +199,12 @@
   - 好处：杜绝新版反复崩溃拉起刷掉升级前备份的致命竞态；沿用已有 `user_version` 守卫（#99 已实测 Node 26 全区间 SQLite 退回可读）即可挡住旧版误开新库，不再额外维护冗余 `min_readable_version` 元表（盲审建议采纳，省复杂度）。
 - **不选「两处共用一个 3 份池」**：launchd 每 2 秒拉起崩溃新版时，不到 10 秒就会挤掉升级前备份导致自动退回失败。
 
-### 4. 卸载与 `--purge` 对推送前防泄露替身的处理
-- **选：任何参数（含 `--purge --yes`）一律跳过并保留防泄露替身、私人词配置、原话排除表与替身所用 `gitleaks`，只打印独立撤除指引**
-  - 好处：不违背决定第 70 条（放松防泄露必须交办人单独点头），也不会把交办人手写、不进仓库的私人词配置误删或把本机所有仓库推送卡死。
+### 4. 卸载与 `--purge` 对推送前防泄露替身及替身 Node 运行时的处理
+- **选：任何参数（含 `--purge --yes`）一律跳过并保留防泄露替身、私人词配置、原话排除表、替身所用 `gitleaks` 与独立运行时 `<shimsDir>/runtime/node`，只打印独立撤除指引；替身从 `orca setup` 起就绑定 `<shimsDir>/runtime/node`（同文件系统优先硬链接版本包 `bin/node`，跨盘或受限时回落原子复制，并将 `nodeVersion` 算进替身快照摘要随 `orca upgrade` 同步刷新）**
+  - 好处：与内置 `gitleaks` 同理，既不违背决定第 70 条（放松防泄露必须交办人单独点头）和「卸载绝不碰替身」的边界，又能在卸载彻底删空 `<install_root>` 后让整机 `git` / `gh` 替身继续正常跑起来，且同盘硬链接零额外磁盘占用。
+- **不选 ①「替身绑 `<install_root>/current/bin/node`，卸载时留半截安装根保留 `current/bin/node`」**：留下半截安装根会让后续重装与 `orca doctor` 看到不完整的残局。
+- **不选 ②「替身平时绑 `current/bin/node`，卸载时临时把 `node` 拷进 `<shimsDir>` 并改写替身启动脚本」**：直接违背「卸载绝不触碰防泄露替身」的本意，且卸载中途出错会改坏正在生效的替身。
+- **不选 ③「替身绑 `current/bin/node`，卸载删空安装根后仅提示重装替身」**：卸载完成的瞬间 `<install_root>/current/bin/node` 消失，整机 `git` / `gh` 立刻返回 `127` 失效，所有仓库无法提交或推送。
 - **不选「卸载时附带询问是否撤替身」或「`--purge` 整目录删 `~/.config/orca-board/`」**：配合 `--yes` 会静默撤掉防泄露或毁掉私人词配置。
 
 ### 5. 卸载时撤回 `tailscale serve`

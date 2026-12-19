@@ -15,6 +15,7 @@ import {
 import { isAbsolute, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { parseJson } from "@orca-board/contract";
+import { compareStampedBackupsNewestFirst } from "@orca-board/host-runtime";
 import { z } from "zod";
 
 const MIGRATION_BACKUP_KEEP_COUNT = 3;
@@ -159,19 +160,6 @@ function readProtectedBackupPaths(stateDir: string | undefined): ProtectedBackup
   }
 }
 
-function compareNewestFirst(a: MigrationBackupEntry, b: MigrationBackupEntry): number {
-  if (a.stamp !== b.stamp) {
-    return a.stamp > b.stamp ? -1 : 1;
-  }
-  if (a.suffix !== b.suffix) {
-    return b.suffix - a.suffix;
-  }
-  if (a.mtimeMs !== b.mtimeMs) {
-    return b.mtimeMs - a.mtimeMs;
-  }
-  return a.name > b.name ? -1 : 1;
-}
-
 function listMigrationBackups(backupsDir: string, names: readonly string[]): MigrationBackupEntry[] {
   const entries: MigrationBackupEntry[] = [];
   for (const name of names) {
@@ -197,7 +185,7 @@ function listMigrationBackups(backupsDir: string, names: readonly string[]): Mig
       mtimeMs,
     });
   }
-  return entries.sort(compareNewestFirst);
+  return entries.sort(compareStampedBackupsNewestFirst);
 }
 
 /**

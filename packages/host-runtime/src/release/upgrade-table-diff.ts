@@ -1,7 +1,21 @@
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join, posix } from "node:path";
+import type { InstallMethod, InstallReceipt } from "@orca-board/contract";
 import { parse as parseToml } from "smol-toml";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
+import { writeInstallReceiptAtomic } from "./install-receipt.ts";
+import {
+  moveStagedVersionIntoVersionsAtomic,
+  pickUpgradeBeforeBackupName,
+  rotateUpgradeBeforeBackups,
+  writeAtomicSqliteBackupFile,
+} from "./upgrade-backup-rotation.ts";
+import {
+  clearUpgradeState,
+  writeUpgradeStateAtomic,
+  type UpgradeStateRecord,
+} from "./upgrade-lock-state.ts";
+import { buildVerifiedUpgradeReceipt } from "./upgrade-runtime.ts";
 
 export interface OrchestrationModelRoleChange {
   readonly roleId: string;
@@ -102,9 +116,10 @@ export function scanShimReferencedVersionIds(
 ): ReadonlySet<string> {
   const referenced = new Set<string>();
   const trimmedRoot = installRoot?.trim() ?? "";
+  const normalizedRoot = posix.normalize(trimmedRoot.replaceAll("\\", "/")).replace(/\/+$/u, "");
   const scopedPattern =
     trimmedRoot.length > 0
-      ? new RegExp(`${escapeRegExp(posix.normalize(trimmedRoot.replaceAll("\\", "/")).replace(/\/+$/u, ""))}/versions/([^/'"\\s]+)/`, "gu")
+      ? new RegExp(`${escapeRegExp(normalizedRoot)}/versions/([^/'"\\s]+)/`, "gu")
       : null;
   const genericPattern = /\/versions\/([^/'"\s]+)\//gu;
 
@@ -129,11 +144,8 @@ export function planOldVersionCleanup(options: {
 
   for (const id of [...options.availableVersionIds].sort()) {
     if (id.startsWith(".") || keepSet.has(id)) continue;
-    if (referenced.has(id)) {
-      skippedReferencedIds.push(id);
-    } else {
-      deleteIds.push(id);
-    }
+    if (referenced.has(id)) skippedReferencedIds.push(id);
+    else deleteIds.push(id);
   }
   return { deleteIds, skippedReferencedIds };
 }
@@ -161,4 +173,99 @@ export function pruneOldVersionDirectories(options: {
     rmSync(target, { recursive: true, force: true });
   }
   return plan;
+}
+
+export async function preparePostStopBackupAndVersionMove(params: {
+  readonly stagingDir: string;
+  readonly installRoot: string;
+  readonly stateDir: string;
+  readonly backupsDir: string;
+  readonly dbFile: string;
+  readonly fromVersion: string;
+  readonly toVersion: string;
+  readonly toReleaseSeq: number | null;
+  readonly toBuildId: string;
+  readonly installMethod: InstallMethod;
+  readonly previousPid: number | null;
+  readonly previousReceipt: InstallReceipt | null;
+  readonly exportDbToTemp: (tmpPath: string) => void;
+  readonly onBackupReady: (backupPath: string | null) => void;
+  readonly onStateWritten: () => void;
+}): Promise<{ readonly newVersionDir: string; readonly baseState: Omit<UpgradeStateRecord, "phase"> }> {
+  const backupLabel = params.fromVersion.length > 0 ? params.fromVersion : "current";
+  const backupPath = existsSync(params.dbFile)
+    ? writeAtomicSqliteBackupFile({
+        backupsDir: params.backupsDir,
+        fileName: pickUpgradeBeforeBackupName(params.backupsDir, backupLabel),
+        exportToTempPath: params.exportDbToTemp,
+      })
+    : null;
+  params.onBackupReady(backupPath);
+  const baseState: Omit<UpgradeStateRecord, "phase"> = {
+    fromVersion: params.fromVersion,
+    toVersion: params.toVersion,
+    toReleaseSeq: params.toReleaseSeq,
+    toBuildId: params.toBuildId,
+    installMethod: params.installMethod,
+    backupPath,
+    previousPid: params.previousPid,
+    previousReceipt: params.previousReceipt,
+    startedAt: new Date().toISOString(),
+  };
+  writeUpgradeStateAtomic(params.stateDir, { ...baseState, phase: "backed_up" });
+  params.onStateWritten();
+  if (backupPath !== null) {
+    await rotateUpgradeBeforeBackups({
+      backupsDir: params.backupsDir,
+      stateDir: params.stateDir,
+      installRoot: params.installRoot,
+      extraProtectedPaths: [backupPath],
+    });
+  }
+  const newVersionDir = moveStagedVersionIntoVersionsAtomic(
+    params.stagingDir,
+    params.installRoot,
+    params.toVersion,
+  );
+  return { newVersionDir, baseState };
+}
+
+export async function commitVerifiedUpgradeDiskState(params: {
+  readonly installRoot: string;
+  readonly binDir: string;
+  readonly stateDir: string;
+  readonly fromVersion: string;
+  readonly toVersion: string;
+  readonly toSeq: number | null;
+  readonly toBuildId: string;
+  readonly method: InstallMethod;
+  readonly backupPath: string | null;
+  readonly previousReceipt: InstallReceipt | null;
+  readonly modelDiff: OrchestrationTableModelDiff | null;
+}): Promise<{
+  readonly receipt: InstallReceipt;
+  readonly skippedReferencedIds: readonly string[];
+  readonly modelDiffChanges: string | null;
+}> {
+  const receipt = buildVerifiedUpgradeReceipt({
+    method: params.method,
+    fromVersion: params.fromVersion,
+    toVersion: params.toVersion,
+    toSeq: params.toSeq,
+    toBuildId: params.toBuildId,
+    backupPath: params.backupPath,
+    previousReceipt: params.previousReceipt,
+  });
+  await writeInstallReceiptAtomic(params.installRoot, receipt);
+  clearUpgradeState(params.stateDir);
+  const pruned = pruneOldVersionDirectories({
+    installRoot: params.installRoot,
+    binDir: params.binDir,
+    keepVersionIds: [params.toVersion, params.fromVersion],
+  });
+  const modelDiffChanges =
+    params.modelDiff?.hasChanges === true
+      ? formatOrchestrationModelDiffDetail(params.modelDiff)
+      : null;
+  return { receipt, skippedReferencedIds: pruned.skippedReferencedIds, modelDiffChanges };
 }

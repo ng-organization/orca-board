@@ -1,6 +1,12 @@
 import { parseArgs } from "node:util";
 import type { DiagnosticCheckItem, SetupCommandReport } from "@orca-board/contract";
-import { DEFAULT_SERVER_PORT, resolveInstallPaths } from "@orca-board/host-runtime";
+import {
+  CONFIG_FILE_NAME,
+  DEFAULT_SERVER_PORT,
+  patchConfigTomlPaths,
+  resolveInstallPaths,
+  type ConfigPathEntry,
+} from "@orca-board/host-runtime";
 import { formatBuiltinCommandHelp, invalidOptionFailure, type GlobalCliFlags } from "../api-definition/arg-router.ts";
 import type { ResolvedCliConfig, ResolveCliConfigResult } from "../config/config.ts";
 import type { TailscaleCommandRunner } from "../pairing/tailscale.ts";
@@ -9,7 +15,15 @@ import { CLI_DETAIL_I18N_KEYS, defaultCliTranslator, type CliFailure, type CliTr
 import { DEFAULT_SERVICE_READY_TIMEOUT_MS } from "../system-service/service-command.ts";
 import type { ServicePlatformAdapter } from "../system-service/service-platform.ts";
 import { executeSetupAdopt } from "./setup-adopt.ts";
-import { runAiProgramsCheckStep, runConfigPathsStep, runHcCheckStep, runInstallShimsStep, runServiceStep, runTailscaleCheckStep } from "./setup-checks.ts";
+import {
+  findExecutableOnPath,
+  runHcCheckStep,
+  runInstallShimsStep,
+  runServiceStep,
+  runTailscaleCheckStep,
+} from "./setup-checks.ts";
+
+const AI_CANDIDATE_BINS: readonly string[] = ["agy", "claude", "codex"];
 
 interface ParsedSetupArgs {
   readonly help: false;
@@ -30,7 +44,10 @@ type SetupCommandArgsResult =
   | { readonly ok: true; readonly help: false; readonly data: ParsedSetupArgs }
   | { readonly ok: false; readonly failure: CliFailure };
 
-function parseOptionalTimeout(raw: string | undefined, translator?: CliTranslator): { readonly ok: true; readonly value: number | undefined } | { readonly ok: false; readonly failure: CliFailure } {
+function parseOptionalTimeout(
+  raw: string | undefined,
+  translator?: CliTranslator,
+): { readonly ok: true; readonly value: number | undefined } | { readonly ok: false; readonly failure: CliFailure } {
   if (raw === undefined) return { ok: true, value: undefined };
   const trimmed = raw.trim();
   if (!/^\d+$/u.test(trimmed)) return { ok: false, failure: invalidOptionFailure("timeout-ms", "expected_integer", translator) };
@@ -106,6 +123,86 @@ function formatSetupHelp(contractVersion: string, translator: CliTranslator = de
   );
 }
 
+export function formatUpgradeHelp(contractVersion: string, tr: CliTranslator = defaultCliTranslator): string {
+  return formatBuiltinCommandHelp(
+    "upgrade [options]",
+    CLI_DETAIL_I18N_KEYS.COMMAND_UPGRADE_SUMMARY,
+    [
+      `  --archive <file>        ${tr(CLI_DETAIL_I18N_KEYS.OPTION_ARCHIVE)}`,
+      `  --manifest <file>       ${tr(CLI_DETAIL_I18N_KEYS.OPTION_MANIFEST)}`,
+      `  --signature <file>      ${tr(CLI_DETAIL_I18N_KEYS.OPTION_SIGNATURE)}`,
+      `  --from-checkout <path>  ${tr(CLI_DETAIL_I18N_KEYS.OPTION_FROM_CHECKOUT)}`,
+      `  --rollback              ${tr(CLI_DETAIL_I18N_KEYS.OPTION_ROLLBACK)}`,
+      `  --resume                ${tr(CLI_DETAIL_I18N_KEYS.OPTION_RESUME)}`,
+      `  -y, --yes               ${tr(CLI_DETAIL_I18N_KEYS.OPTION_YES)}`,
+      `  --json                  ${tr(CLI_DETAIL_I18N_KEYS.OPTION_JSON)}`,
+      `  --orca-home <dir>       ${tr(CLI_DETAIL_I18N_KEYS.OPTION_ORCA_HOME)}`,
+      `  --port <port>           ${tr(CLI_DETAIL_I18N_KEYS.OPTION_PORT, { port: DEFAULT_SERVER_PORT })}`,
+      `  --timeout-ms <ms>       ${tr(CLI_DETAIL_I18N_KEYS.OPTION_TIMEOUT_MS, { timeoutMs: DEFAULT_SERVICE_READY_TIMEOUT_MS })}`,
+    ],
+    contractVersion,
+    tr,
+  );
+}
+
+export function formatUninstallHelp(contractVersion: string, tr: CliTranslator = defaultCliTranslator): string {
+  return formatBuiltinCommandHelp(
+    "uninstall [options]",
+    CLI_DETAIL_I18N_KEYS.COMMAND_UNINSTALL_SUMMARY,
+    [
+      `  --purge             ${tr(CLI_DETAIL_I18N_KEYS.OPTION_PURGE)}`,
+      `  -y, --yes           ${tr(CLI_DETAIL_I18N_KEYS.OPTION_YES)}`,
+      `  --json              ${tr(CLI_DETAIL_I18N_KEYS.OPTION_JSON)}`,
+      `  --orca-home <dir>   ${tr(CLI_DETAIL_I18N_KEYS.OPTION_ORCA_HOME)}`,
+      `  --port <port>       ${tr(CLI_DETAIL_I18N_KEYS.OPTION_PORT, { port: DEFAULT_SERVER_PORT })}`,
+    ],
+    contractVersion,
+    tr,
+  );
+}
+
+function runAiProgramsCheckStep(
+  env: Readonly<Record<string, string | undefined>>,
+  translator: CliTranslator,
+): DiagnosticCheckItem {
+  const found = AI_CANDIDATE_BINS.filter((bin) => findExecutableOnPath(bin, env["PATH"]) !== null);
+  if (found.length === 0) {
+    return {
+      id: "ai_programs", status: "fail",
+      summary: translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_NONE),
+      hint: translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_NONE_HINT, { candidates: AI_CANDIDATE_BINS.join(", ") }),
+      data: { found },
+    };
+  }
+  if (found.length === 1) {
+    const name = found[0] ?? "";
+    return {
+      id: "ai_programs", status: "warn",
+      summary: translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_SINGLE, { name }),
+      hint: translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_SINGLE_HINT, { name }),
+      data: { found },
+    };
+  }
+  return { id: "ai_programs", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.SETUP_AI_OK, { count: found.length, names: found.join(", ") }), data: { found } };
+}
+
+function runConfigPathsStep(
+  env: Readonly<Record<string, string | undefined>>,
+  configFile: string,
+  translator: CliTranslator,
+): DiagnosticCheckItem {
+  const entries: ConfigPathEntry[] = [];
+  const hcPath = findExecutableOnPath("hc", env["PATH"]);
+  if (hcPath !== null) entries.push({ section: "herdr", key: "bin", value: hcPath });
+  const tsPath = findExecutableOnPath("tailscale", env["PATH"]);
+  if (tsPath !== null) entries.push({ section: "tailscale", key: "bin", value: tsPath });
+  const patched = patchConfigTomlPaths(configFile, entries);
+  const summary = patched.changed
+    ? translator(CLI_DETAIL_I18N_KEYS.SETUP_CONFIG_UPDATED, { file: CONFIG_FILE_NAME, keys: patched.updatedKeys.join(", ") })
+    : translator(CLI_DETAIL_I18N_KEYS.SETUP_CONFIG_UNCHANGED, { file: CONFIG_FILE_NAME });
+  return { id: "config_paths", status: "pass", summary, data: { updatedKeys: patched.updatedKeys } };
+}
+
 interface ExecuteSetupCommandOptions {
   readonly args: ParsedSetupArgs;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -136,7 +233,7 @@ async function executeSetupCommand(options: ExecuteSetupCommandOptions): Promise
   const hcCheck = await runHcCheckStep(adapter, env, translator);
   const aiCheck = runAiProgramsCheckStep(env, translator);
   const shimCheck = await runInstallShimsStep({ env, homeDir, adapter, translator, ...optHome });
-  const configCheck = runConfigPathsStep({ env, configFile: config.paths.configFilePath, translator });
+  const configCheck = runConfigPathsStep(env, config.paths.configFilePath, translator);
   const serviceStep = await runServiceStep({
     env, homeDir, config, adapter, translator, ...optHome,
     ...(args.portOverride !== undefined ? { portOverride: args.portOverride } : {}),
@@ -175,9 +272,15 @@ export interface ReleaseBuiltinContext {
   readonly runTailscaleCommand: TailscaleCommandRunner;
   readonly translator: CliTranslator;
   readonly writeStdout: (text: string) => void;
+  readonly writeStderr: (text: string) => void;
+  readonly isInteractiveTty: boolean;
+  readonly confirmPrompt: (message: string) => Promise<boolean>;
   readonly emitJsonStdout: (value: unknown) => void;
   readonly emitFailure: (failure: CliFailure) => CliExitCode;
-  readonly resolveConfig: (overrides: { readonly orcaHomeOverride?: string; readonly portOverride?: string }) => Promise<ResolveCliConfigResult>;
+  readonly resolveConfig: (overrides: {
+    readonly orcaHomeOverride?: string;
+    readonly portOverride?: string;
+  }) => Promise<ResolveCliConfigResult>;
 }
 
 export async function handleSetupBuiltin(params: ReleaseBuiltinContext): Promise<CliExitCode> {

@@ -18,6 +18,14 @@ import {
   WORK_GROUP_I18N_KEYS,
   WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS,
 } from "./work-group-i18n-keys.ts";
+export {
+  CHECKOUT_VALIDATION_REASON_KEYS,
+  describeLockedRollbackFailure,
+  describePreLockRollbackFailure,
+  describePreflightFailure,
+  describeRecoveryFailure,
+  describeUpgradePreconditionFailure,
+} from "./release-failure-descriptors.ts";
 
 export const CLI_DETAIL_I18N_KEYS = {
   USAGE_HEADER: "cli.help.usage_header",
