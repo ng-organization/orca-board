@@ -20,7 +20,7 @@ import {
 } from "./board-project-rows-test-fixture.ts";
 
 // #457 验收标准 1、3、7（真浏览器 + 假 herdr-core，1280px 宽，打开一个 AI 的对话后量左栏）。
-// 标准 7 已按 #648 U11 更新：左栏移除 role=tablist / role=tab，底部单行四个入口排在所有项目行下方。
+// 标准 7 已按 #648 U11 / #771 更新：左栏移除 role=tablist / role=tab，底部单行五个入口排在所有项目行下方。
 
 interface RowSummary {
   readonly rows: number;
@@ -105,8 +105,8 @@ interface BottomEntriesSummary {
   readonly entries: readonly { readonly text: string; readonly pressed: string | null; readonly shown: boolean; readonly disabled: boolean }[];
 }
 
-const EXPECTED_ZH_ENTRIES = ["设备", "工单", "CI", "中/EN"] as const;
-const EXPECTED_EN_ENTRIES = ["Devices", "Issues", "CI", "EN/ZH"] as const;
+const EXPECTED_ZH_ENTRIES = ["设备", "工单", "CI", "额度", "中/EN"] as const;
+const EXPECTED_EN_ENTRIES = ["Devices", "Issues", "CI", "Quota", "EN/ZH"] as const;
 
 function summarizeBottomEntries(state: SidebarState): BottomEntriesSummary {
   const bar = state.bottomBars[0];
@@ -129,13 +129,13 @@ function summarizeBottomEntries(state: SidebarState): BottomEntriesSummary {
   };
 }
 
-it("#457 标准 7 底部入口（按 #648 U11 更新，真浏览器）：左栏移除 role=tablist/tab，所有项目行下方有一排四个底部入口（设备、工单、CI、语言切换），可见且未禁用", async () => {
+it("#457 标准 7 底部入口（按 #648 U11 / #771 更新，真浏览器）：左栏移除 role=tablist/tab，所有项目行下方有一排五个底部入口（设备、工单、CI、额度、语言切换），可见且未禁用", async () => {
   const checked: BoardLocale[] = [];
   for (const locale of ["zh-CN", "en"] as const) {
     const labels = locale === "zh-CN" ? EXPECTED_ZH_ENTRIES : EXPECTED_EN_ENTRIES;
     await withRowsBoard({ locale, openByName: "alpha-lead" }, async ({ page }: RowsBoard) => {
       await expect.poll(async () => summarizeBottomEntries(await readSidebar(page)), {
-        message: `${locale}：左栏无 role=tablist/tab，底部一排四个入口排在所有项目行下方`,
+        message: `${locale}：左栏无 role=tablist/tab，底部一排五个入口排在所有项目行下方`,
         timeout: 5_000,
       }).toEqual({
         tabLists: 0,
@@ -146,7 +146,8 @@ it("#457 标准 7 底部入口（按 #648 U11 更新，真浏览器）：左栏�
           { text: labels[0], pressed: "false", shown: true, disabled: false },
           { text: labels[1], pressed: "false", shown: true, disabled: false },
           { text: labels[2], pressed: "false", shown: true, disabled: false },
-          { text: labels[3], pressed: null, shown: true, disabled: false },
+          { text: labels[3], pressed: "false", shown: true, disabled: false },
+          { text: labels[4], pressed: null, shown: true, disabled: false },
         ],
       });
     });

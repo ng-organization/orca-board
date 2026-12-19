@@ -90,13 +90,13 @@ async function readLocaleCheck(page: Page, expected: "zh-CN" | "en"): Promise<Lo
   const headerText = (await header.innerText()).replace(/\s+/gu, " ").trim();
   const rawEntries = await nav.locator("button").filter({ visible: true }).allInnerTexts();
   const entries = rawEntries.map((text) => text.replace(/\s+/gu, " ").trim());
-  const toggleText = entries[3] ?? "";
+  const toggleText = entries[4] ?? "";
   return {
     headerOk:
       expected === "zh-CN"
         ? headerText.includes("对话") && !headerText.includes("Conversations")
         : headerText.includes("Conversations") && !headerText.includes("对话"),
-    entriesHead: entries.slice(0, 3),
+    entriesHead: entries.slice(0, 4),
     toggleOk: expected === "zh-CN" ? toggleText === "中/EN" : EN_LOCALE_TOGGLE_RE.test(toggleText),
     entryCount: entries.length,
   };
@@ -104,16 +104,16 @@ async function readLocaleCheck(page: Page, expected: "zh-CN" | "en"): Promise<Lo
 
 const EXPECTED_ZH: LocaleCheckResult = {
   headerOk: true,
-  entriesHead: ["设备", "工单", "CI"],
+  entriesHead: ["设备", "工单", "CI", "额度"],
   toggleOk: true,
-  entryCount: 4,
+  entryCount: 5,
 };
 
 const EXPECTED_EN: LocaleCheckResult = {
   headerOk: true,
-  entriesHead: ["Devices", "Issues", "CI"],
+  entriesHead: ["Devices", "Issues", "CI", "Quota"],
   toggleOk: true,
-  entryCount: 4,
+  entryCount: 5,
 };
 
 async function reloadAndWaitReady(page: Page): Promise<void> {
@@ -129,7 +129,7 @@ it("#648 验收（默认语言 1 · config.toml）：安装设 [board].default_l
     await waitForBoardReady(page);
 
     await expect
-      .poll(() => readLocaleCheck(page, "zh-CN"), { message: "安装设了中文时，即使浏览器是 en-US 也应默认显示中文（对话、设备、工单、CI、中/EN）", timeout: 6_000 })
+      .poll(() => readLocaleCheck(page, "zh-CN"), { message: "安装设了中文时，即使浏览器是 en-US 也应默认显示中文（对话、设备、工单、CI、额度、中/EN）", timeout: 6_000 })
       .toEqual(EXPECTED_ZH);
   });
 });
@@ -140,7 +140,7 @@ it("#648 验收（默认语言 2 · 未配置回退浏览器）：安装未设 d
     await waitForBoardReady(page);
 
     await expect
-      .poll(() => readLocaleCheck(page, "en"), { message: "安装未设 default_locale 时，浏览器 en-US 应默认显示英文（Conversations、Devices、Issues、CI）", timeout: 6_000 })
+      .poll(() => readLocaleCheck(page, "en"), { message: "安装未设 default_locale 时，浏览器 en-US 应默认显示英文（Conversations、Devices、Issues、CI、Quota）", timeout: 6_000 })
       .toEqual(EXPECTED_EN);
   });
 });
