@@ -293,7 +293,7 @@ function readSchemaVersion(cacheDir: string): string | null {
   }
 }
 
-it("[AC-2 schema_version 4 -> 5] rebuilds an untouched legacy v4 cache and then matches queued quotes", () => {
+it("[AC-2 schema_version 5 -> 6] rebuilds an untouched legacy v4 cache and then matches queued quotes", () => {
   const { root, cacheDir } = makeRoot("oq-queued-v4-");
   const enqQuote = "旧版缓存里从来没收进去的这句入队原话，升级版本号以后应该自动重建再命中";
   const attQuote = "旧版缓存同样漏掉的这句排队附件原话，对话文件没改动也要靠升级触发重建";

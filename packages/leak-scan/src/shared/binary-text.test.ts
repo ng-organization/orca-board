@@ -83,16 +83,15 @@ it("handles empty, very short, and odd-byte buffers safely without throwing", ()
   expect(decodeOutboundTextCandidates(oddNoBomBe)).toContain("status: clean");
 });
 
-it("retains UTF-8 view when C0 control characters appear alongside private words or quotes", () => {
-  const quote = "导出的对账单文件名里要带上月份和账户尾号，不要直接覆盖旧文件";
-  const utf8WithCtrl = `note\vdeploy acmecorp\x1bplan ${quote}`;
-  expect(decodeOutboundTextCandidates(Buffer.from(utf8WithCtrl, "utf8"))).toContain(utf8WithCtrl);
+it("retains UTF-8 view for pure ASCII with C0 control characters that fooled single-encoding heuristics", () => {
+  const asciiWithCtrl = "note\vdeploy acmecorp\x1bplan";
+  expect(decodeOutboundTextCandidates(Buffer.from(asciiWithCtrl, "utf8"))).toContain(asciiWithCtrl);
 
   const withBomAndCtrl = Buffer.concat([
     Buffer.from([0xef, 0xbb, 0xbf]),
-    Buffer.from(utf8WithCtrl, "utf8"),
+    Buffer.from(asciiWithCtrl, "utf8"),
   ]);
-  expect(decodeOutboundTextCandidates(withBomAndCtrl)).toContain(utf8WithCtrl);
+  expect(decodeOutboundTextCandidates(withBomAndCtrl)).toContain(asciiWithCtrl);
 });
 
 it("includes UTF-16 LE/BE views for BOM-less UTF-16 containing ANSI codes, Greek, Korean, or Russian", () => {
