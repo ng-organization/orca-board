@@ -7,8 +7,20 @@ import {
   CONTRACT_VERSION_HEADER,
   parseJson,
 } from "@orca-board/contract";
-import type { Locator, Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
 import { z } from "zod";
+import {
+  createSharedBoardBrowserManager,
+  resolvePrebuiltBoardDist,
+  type ResolvePrebuiltBoardDistOptions,
+  type ResolvedBoardDist,
+} from "./board-browser-shared-test-fixture.ts";
+
+export {
+  resolvePrebuiltBoardDist,
+  type ResolvePrebuiltBoardDistOptions,
+  type ResolvedBoardDist,
+};
 
 export const CHROMIUM_LAUNCH_ARGS: readonly string[] = [
   "--no-sandbox",
@@ -280,4 +292,26 @@ export async function expandCollapsedProjects(scope: Page | Locator): Promise<vo
     if ((await toggles.count()) === 0) return;
     await toggles.first().click();
   }
+}
+
+const sharedBoardBrowser = createSharedBoardBrowserManager<Browser, BrowserContext>(() => {
+  const executablePath = resolveBoardBrowserExecutable({
+    bundledExecutablePath: chromium.executablePath(),
+  });
+  return chromium.launch({
+    headless: true,
+    executablePath,
+    args: [...CHROMIUM_LAUNCH_ARGS],
+  });
+});
+
+export function getSharedBoardBrowser(): Promise<Browser> {
+  return sharedBoardBrowser.getSharedBoardBrowser();
+}
+
+export function withBoardBrowserContext<T>(
+  options: BrowserContextOptions | undefined,
+  fn: (context: BrowserContext) => Promise<T>,
+): Promise<T> {
+  return sharedBoardBrowser.withBoardBrowserContext(options, fn);
 }
