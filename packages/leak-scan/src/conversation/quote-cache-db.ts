@@ -1,32 +1,43 @@
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
+import type { OwnerQuotePass, ShinglePosting } from "../leak-guard/owner-quote-matcher.ts";
 import {
-  DEFAULT_CACHE_BUSY_TIMEOUT_MS, OwnerQuoteCacheError, acquireWriteLockWithHolder,
-  cleanupStaleHolderFiles, ensureCacheDirWritable, ensureDbFileCreatedPrivate,
-  isCorruptSqliteError, removeDbFiles, tightenDbFilePermissions,
-  toCacheIoError, withResetFileLock,
-  type OwnerQuoteCacheErrorCode, type OwnerQuoteLockHolder, type OwnerQuoteLockOperation,
-} from "./quote-cache-lock.ts";
+  PASS_PROSE_ONLY,
+  PASS_RAW_ONLY,
+  type PostingInsertRow,
+  type ShingleHashSeed,
+} from "../shared/shingle-hash.ts";
 import {
-  CACHE_DB_FILENAME, buildBloomFromPostings, computeBloomSha256, inspectQuoteDbReadOnly,
-  isBloomSizedAndValid, isQuickCheckOk, listTableNames, parseStoredFileRow,
-  readCacheMetaState, rebuildAndPersistBloomInTx, toCacheSnapshot, toSafeNumber,
-  validateAndRepairQuoteDbInTx,
-  type CacheStateSnapshot, type ReadInspectResult, type StoredFileRow,
-} from "./quote-cache-schema.ts";
-import { computeTargetBloomBytes, type ShingleHashSeed } from "./shingle-hash.ts";
-
-export {
-  CACHE_DB_FILENAME, OwnerQuoteCacheError, acquireWriteLockWithHolder, computeBloomSha256,
-  ensureCacheDirWritable, isQuickCheckOk, listTableNames, parseStoredFileRow,
-  readCacheMetaState, rebuildAndPersistBloomInTx, tightenDbFilePermissions, toCacheIoError,
+  bloomAddHash,
+  bloomMayContainHash,
   toSafeNumber,
-  type CacheStateSnapshot, type OwnerQuoteCacheErrorCode, type OwnerQuoteLockHolder,
-  type OwnerQuoteLockOperation, type ReadInspectResult, type StoredFileRow,
-};
+} from "../shared/sqlite-bloom.ts";
+import {
+  OwnerQuoteCacheError,
+  toCacheIoError,
+} from "../shared/sqlite-cache-error.ts";
+import {
+  openOrResetSqliteDb,
+  type OpenQuoteCacheOptions,
+} from "../shared/sqlite-wal-open.ts";
+import { syncQuoteBloomOffLock } from "./quote-cache-lock.ts";
+import {
+  CACHE_DB_FILENAME,
+  UPSERT_FILE_SQL,
+  inspectQuoteDbReadOnly,
+  parseStoredFileRow,
+  validateAndRepairQuoteDbInTx,
+  type CacheStateSnapshot,
+  type StoredFileRow,
+  type UpsertFileInput,
+} from "./quote-cache-schema.ts";
 
-export interface OpenQuoteCacheOptions {
-  readonly busyTimeoutMs?: number;
-}
+export { CACHE_DB_FILENAME, syncQuoteBloomOffLock, type OpenQuoteCacheOptions };
+
+const INSERT_POSTING_CHUNK_ROWS = 64;
+const INSERT_POSTING_CHUNK_SQL = `INSERT OR IGNORE INTO postings (hash, pass, doc_id, pos) VALUES ${Array.from(
+  { length: INSERT_POSTING_CHUNK_ROWS },
+  () => "(?, ?, ?, ?)",
+).join(", ")}`;
 
 export interface OpenedQuoteCacheDb extends CacheStateSnapshot {
   readonly db: DatabaseSync;
@@ -34,235 +45,217 @@ export interface OpenedQuoteCacheDb extends CacheStateSnapshot {
   readonly seed: ShingleHashSeed;
 }
 
-function configureConnection(db: DatabaseSync, dbPath: string, busyTimeoutMs: number): void {
-  const timeout = Math.max(0, Math.trunc(busyTimeoutMs));
-  db.exec(`PRAGMA busy_timeout = ${String(timeout)};`);
-  db.exec("PRAGMA synchronous = NORMAL;");
-  db.exec("PRAGMA temp_store = MEMORY;");
-  db.exec("PRAGMA cache_size = -32768;");
-  db.exec("PRAGMA wal_autocheckpoint = 4000;");
-  const rawMode = db.prepare("PRAGMA journal_mode").get()?.["journal_mode"];
-  const mode = typeof rawMode === "string" ? rawMode.toLowerCase() : "";
-  if (mode !== "wal") {
-    const release = acquireWriteLockWithHolder(dbPath, "init", () => {
-      db.exec("PRAGMA journal_mode = WAL;");
-    });
-    release();
-  }
-  tightenDbFilePermissions(dbPath);
+export interface PreparedQuoteStoreStatements {
+  readonly stmtInsertDoc: StatementSync;
+  readonly stmtInsertPosting: StatementSync;
+  readonly stmtInsertPostingChunk: StatementSync;
+  readonly stmtSelectPostings: StatementSync;
+  readonly stmtPutMeta: StatementSync;
 }
 
-function rollbackQuietly(db: DatabaseSync | undefined): void {
-  if (db === undefined) return;
-  try {
-    db.exec("ROLLBACK;");
-  } catch (err: unknown) {
-    if (!(err instanceof Error)) throw err;
-  }
-}
-
-function closeDbQuietly(db: DatabaseSync | undefined): void {
-  if (db === undefined) return;
-  try {
-    db.close();
-  } catch (err: unknown) {
-    if (!(err instanceof Error)) throw err;
-  }
-}
-
-interface PreparedBloomCandidate {
-  readonly writeGen: number;
-  readonly postingCount: number;
-  readonly rebuilt: Uint8Array | null;
-  readonly sha: Buffer | null;
-}
-
-type OffLockBloomOutcome =
-  | { readonly kind: "already_valid"; readonly state: CacheStateSnapshot }
-  | { readonly kind: "corrupt" }
-  | { readonly kind: "prepared"; readonly candidate: PreparedBloomCandidate };
-
-function buildBloomCandidateOffLock(db: DatabaseSync): OffLockBloomOutcome {
-  db.exec("BEGIN DEFERRED;");
-  let inReadTx = true;
-  try {
-    const snap = readCacheMetaState(db);
-    if (snap === null) return { kind: "corrupt" };
-    if (isBloomSizedAndValid(snap)) return { kind: "already_valid", state: toCacheSnapshot(snap, snap.bloom) };
-    const targetBytes = computeTargetBloomBytes(snap.postingCount);
-    const rebuilt = targetBytes > 0 ? buildBloomFromPostings(db, targetBytes) : null;
-    const sha = rebuilt !== null ? computeBloomSha256(rebuilt) : null;
-    db.exec("COMMIT;");
-    inReadTx = false;
-    return { kind: "prepared", candidate: { writeGen: snap.writeGen, postingCount: snap.postingCount, rebuilt, sha } };
-  } finally {
-    if (inReadTx) rollbackQuietly(db);
-  }
-}
-
-function tryCommitSyncedBloom(
-  db: DatabaseSync,
-  dbPath: string,
-  operation: "repair" | "update",
-  candidate: PreparedBloomCandidate,
-): { readonly kind: "done"; readonly state: CacheStateSnapshot | null } | { readonly kind: "retry" } {
-  const release = acquireWriteLockWithHolder(dbPath, operation, () => {
-    db.exec("BEGIN IMMEDIATE;");
-  });
-  let inTx = true;
-  try {
-    const live = readCacheMetaState(db);
-    if (live === null) return { kind: "done", state: null };
-    if (isBloomSizedAndValid(live)) return { kind: "done", state: toCacheSnapshot(live, live.bloom) };
-    if (live.writeGen !== candidate.writeGen || live.postingCount !== candidate.postingCount) {
-      return { kind: "retry" };
-    }
-    const putMeta = db.prepare(
+export function prepareQuoteStoreStatements(db: DatabaseSync): PreparedQuoteStoreStatements {
+  return {
+    stmtInsertDoc: db.prepare("INSERT INTO docs (file_id, at_ms, has_ts) VALUES (?, ?, ?)"),
+    stmtInsertPosting: db.prepare(
+      "INSERT OR IGNORE INTO postings (hash, pass, doc_id, pos) VALUES (?, ?, ?, ?)",
+    ),
+    stmtInsertPostingChunk: db.prepare(INSERT_POSTING_CHUNK_SQL),
+    stmtSelectPostings: db.prepare(
+      [
+        "SELECT p.pass, p.doc_id, p.pos",
+        "FROM postings p JOIN docs d ON d.doc_id = p.doc_id",
+        "WHERE p.hash = ? AND d.at_ms >= ?",
+      ].join(" "),
+    ),
+    stmtPutMeta: db.prepare(
       "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    );
-    const nextGen = live.writeGen + 1;
-    putMeta.run("write_gen", Buffer.from(String(nextGen), "utf8"));
-    if (candidate.rebuilt !== null && candidate.sha !== null) {
-      putMeta.run("bloom", candidate.rebuilt);
-      putMeta.run("bloom_sha256", candidate.sha);
-    } else {
-      db.prepare("DELETE FROM meta WHERE key IN ('bloom', 'bloom_sha256')").run();
-    }
-    db.exec("COMMIT;");
-    inTx = false;
-    tightenDbFilePermissions(dbPath);
-    return { kind: "done", state: { ...toCacheSnapshot(live, candidate.rebuilt), writeGen: nextGen } };
-  } finally {
-    if (inTx) rollbackQuietly(db);
-    release();
-  }
+    ),
+  };
 }
 
-export function syncQuoteBloomOffLock(
-  db: DatabaseSync,
-  dbPath: string,
-  operation: "repair" | "update" = "repair",
-): CacheStateSnapshot | null {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const res = buildBloomCandidateOffLock(db);
-    if (res.kind === "corrupt") return null;
-    if (res.kind === "already_valid") return res.state;
-    const committed = tryCommitSyncedBloom(db, dbPath, operation, res.candidate);
-    if (committed.kind === "done") return committed.state;
-  }
-  return null;
-}
-
-type OpenAttempt<T> = { readonly kind: "ok"; readonly db: DatabaseSync; readonly state: T } | { readonly kind: "corrupt" };
-
-function runWriteValidationOnOpenDb<T>(
-  db: DatabaseSync,
-  dbPath: string,
-  operation: "init" | "repair",
-  validateInTx: (db: DatabaseSync) => T | null,
-): OpenAttempt<T> {
-  const release = acquireWriteLockWithHolder(dbPath, operation, () => {
-    db.exec("BEGIN IMMEDIATE;");
-  });
-  let inTx = true;
-  try {
-    const state = validateInTx(db);
-    if (state === null) return { kind: "corrupt" };
-    db.exec("COMMIT;");
-    inTx = false;
-    tightenDbFilePermissions(dbPath);
-    return { kind: "ok", db, state };
-  } finally {
-    if (inTx) rollbackQuietly(db);
-    release();
-  }
-}
-
-function inspectReadSnapshot<T>(
-  db: DatabaseSync,
-  inspectReadOnly: (db: DatabaseSync) => ReadInspectResult<T>,
-): ReadInspectResult<T> {
-  db.exec("BEGIN DEFERRED;");
-  let inReadTx = true;
-  try {
-    const res = inspectReadOnly(db);
-    db.exec("COMMIT;");
-    inReadTx = false;
-    return res;
-  } finally {
-    if (inReadTx) rollbackQuietly(db);
-  }
-}
-
-interface SqliteOpenSpec<T> {
-  readonly dbPath: string;
-  readonly busyTimeoutMs: number;
-  readonly lockFileName?: string;
-  readonly inspectReadOnly?: (db: DatabaseSync) => ReadInspectResult<T>;
-  readonly repairOffLock?: (db: DatabaseSync, dbPath: string) => T | null;
-  readonly validateInTx: (db: DatabaseSync) => T | null;
-}
-
-function validateOpenedDb<T>(db: DatabaseSync, params: SqliteOpenSpec<T>): OpenAttempt<T> {
-  if (params.inspectReadOnly === undefined) {
-    return runWriteValidationOnOpenDb(db, params.dbPath, "init", params.validateInTx);
-  }
-  const readRes = inspectReadSnapshot(db, params.inspectReadOnly);
-  if (readRes.kind === "ok") return { kind: "ok", db, state: readRes.state };
-  if (readRes.kind === "corrupt") return { kind: "corrupt" };
-  if (readRes.operation === "repair" && params.repairOffLock !== undefined) {
-    const repaired = params.repairOffLock(db, params.dbPath);
-    if (repaired !== null) return { kind: "ok", db, state: repaired };
-  }
-  return runWriteValidationOnOpenDb(db, params.dbPath, readRes.operation, params.validateInTx);
-}
-
-function attemptOpenSqliteDb<T>(params: SqliteOpenSpec<T>): OpenAttempt<T> {
-  let db: DatabaseSync | undefined;
-  try {
-    ensureDbFileCreatedPrivate(params.dbPath);
-    cleanupStaleHolderFiles(params.dbPath);
-    db = new DatabaseSync(params.dbPath);
-    configureConnection(db, params.dbPath, params.busyTimeoutMs);
-    const outcome = validateOpenedDb(db, params);
-    if (outcome.kind === "corrupt") closeDbQuietly(db);
-    return outcome;
-  } catch (err: unknown) {
-    closeDbQuietly(db);
-    if (isCorruptSqliteError(err)) return { kind: "corrupt" };
-    throw toCacheIoError(err, params.dbPath, params.lockFileName);
-  }
-}
-
-export function openOrResetSqliteDb<T>(params: {
-  readonly dbPath: string;
-  readonly lockFileName?: string;
-  readonly busyTimeoutMs?: number;
-  readonly inspectReadOnly?: (db: DatabaseSync) => ReadInspectResult<T>;
-  readonly repairOffLock?: (db: DatabaseSync, dbPath: string) => T | null;
-  readonly validateInTx: (db: DatabaseSync) => T | null;
-}): { readonly db: DatabaseSync; readonly dbPath: string; readonly state: T } {
-  const busyTimeoutMs = params.busyTimeoutMs ?? DEFAULT_CACHE_BUSY_TIMEOUT_MS;
-  const spec: SqliteOpenSpec<T> = { ...params, busyTimeoutMs };
-  const first = attemptOpenSqliteDb(spec);
-  if (first.kind === "ok") return { db: first.db, dbPath: params.dbPath, state: first.state };
-
-  return withResetFileLock(
-    params.dbPath,
-    busyTimeoutMs,
-    () => {
-      const recheck = attemptOpenSqliteDb(spec);
-      if (recheck.kind === "ok") return { db: recheck.db, dbPath: params.dbPath, state: recheck.state };
-      removeDbFiles(params.dbPath);
-      const fresh = attemptOpenSqliteDb(spec);
-      if (fresh.kind === "ok") return { db: fresh.db, dbPath: params.dbPath, state: fresh.state };
-      throw new OwnerQuoteCacheError("cache_io_error");
-    },
-    params.lockFileName,
+export function upsertStoredFileInDb(db: DatabaseSync, input: UpsertFileInput): number {
+  const row = db.prepare(UPSERT_FILE_SQL).get(
+    input.pathHash,
+    input.format,
+    input.dev,
+    input.ino,
+    input.size,
+    input.mtimeNs,
+    input.offset,
+    input.headLen,
+    input.headHash,
+    input.roleState ?? 0,
+    input.excluded ?? 0,
   );
+  const fileId = toSafeNumber(row?.["file_id"]);
+  if (fileId === null) throw new OwnerQuoteCacheError("cache_io_error");
+  return fileId;
 }
 
-export function openOrResetQuoteCacheDb(dbPath: string, options?: OpenQuoteCacheOptions): OpenedQuoteCacheDb {
+export function listStoredFilesInDb(db: DatabaseSync, dbPath: string): Map<string, StoredFileRow> {
+  try {
+    const stmt = db.prepare(
+      [
+        "SELECT file_id, path_hash, format, dev, ino, size,",
+        "mtime_ns, offset, head_len, head_hash, role_state, excluded FROM files",
+      ].join(" "),
+    );
+    stmt.setReadBigInts(true);
+    const out = new Map<string, StoredFileRow>();
+    for (const row of stmt.all()) {
+      const parsed = parseStoredFileRow(row);
+      if (parsed !== null) out.set(parsed.pathHashHex, parsed);
+    }
+    return out;
+  } catch (err: unknown) {
+    throw toCacheIoError(err, dbPath);
+  }
+}
+
+/**
+ * Deletes all `postings` and `docs` rows belonging to `fileIds` in a single
+ * merged `IN (...)` query so `postings` is scanned at most once per batch
+ * (and skipped completely via `idx_docs_file_id` when those files own zero docs).
+ */
+export function deleteFilesPostingsInDb(db: DatabaseSync, fileIds: readonly number[]): number {
+  if (fileIds.length === 0) return 0;
+  const placeholders = fileIds.map(() => "?").join(", ");
+  const hasDocs = db
+    .prepare(`SELECT 1 AS present FROM docs WHERE file_id IN (${placeholders}) LIMIT 1`)
+    .get(...fileIds);
+  if (hasDocs === undefined) return 0;
+  const deleted = db
+    .prepare(
+      `DELETE FROM postings WHERE doc_id IN (SELECT doc_id FROM docs WHERE file_id IN (${placeholders}))`,
+    )
+    .run(...fileIds);
+  db.prepare(`DELETE FROM docs WHERE file_id IN (${placeholders})`).run(...fileIds);
+  return Number(deleted.changes);
+}
+
+function fillPostingChunkArgs(
+  rows: readonly PostingInsertRow[],
+  offset: number,
+  args: SQLInputValue[],
+): void {
+  for (let k = 0; k < INSERT_POSTING_CHUNK_ROWS; k += 1) {
+    const item = rows[offset + k];
+    if (item === undefined) continue;
+    args[k * 4] = item.hash;
+    args[k * 4 + 1] = item.pass;
+    args[k * 4 + 2] = item.docId;
+    args[k * 4 + 3] = item.pos;
+  }
+}
+
+function markBloomRange(
+  bloom: Uint8Array | null,
+  rows: readonly PostingInsertRow[],
+  start: number,
+  end: number,
+): boolean {
+  if (bloom === null) return false;
+  for (let i = start; i < end; i += 1) {
+    const item = rows[i];
+    if (item !== undefined) bloomAddHash(bloom, item.hash);
+  }
+  return true;
+}
+
+function insertPostingRemainderInDb(
+  stmtSingle: StatementSync,
+  rows: readonly PostingInsertRow[],
+  startIdx: number,
+  activeBloom: Uint8Array | null,
+): { readonly addedCount: number; readonly touchedBloom: boolean } {
+  let addedCount = 0;
+  let touchedBloom = false;
+  for (let idx = startIdx; idx < rows.length; idx += 1) {
+    const item = rows[idx];
+    if (item === undefined) continue;
+    if (Number(stmtSingle.run(item.hash, item.pass, item.docId, item.pos).changes) > 0) {
+      addedCount += 1;
+      if (activeBloom !== null) {
+        bloomAddHash(activeBloom, item.hash);
+        touchedBloom = true;
+      }
+    }
+  }
+  return { addedCount, touchedBloom };
+}
+
+export function insertPostingsBatchInDb(params: {
+  readonly stmtChunk: StatementSync;
+  readonly stmtSingle: StatementSync;
+  readonly rows: readonly PostingInsertRow[];
+  readonly bloom: Uint8Array | null;
+  readonly bloomNeedsRebuild: boolean;
+}): { readonly addedCount: number; readonly touchedBloom: boolean } {
+  const { stmtChunk, stmtSingle, rows, bloom, bloomNeedsRebuild } = params;
+  if (rows.length === 0) return { addedCount: 0, touchedBloom: false };
+  const activeBloom = bloomNeedsRebuild ? null : bloom;
+  const args = new Array<SQLInputValue>(INSERT_POSTING_CHUNK_ROWS * 4);
+  let addedCount = 0;
+  let touchedBloom = false;
+  let idx = 0;
+  while (idx + INSERT_POSTING_CHUNK_ROWS <= rows.length) {
+    fillPostingChunkArgs(rows, idx, args);
+    const added = Number(stmtChunk.run(...args).changes);
+    if (added > 0) {
+      addedCount += added;
+      if (markBloomRange(activeBloom, rows, idx, idx + INSERT_POSTING_CHUNK_ROWS)) {
+        touchedBloom = true;
+      }
+    }
+    idx += INSERT_POSTING_CHUNK_ROWS;
+  }
+  const rem = insertPostingRemainderInDb(stmtSingle, rows, idx, activeBloom);
+  return {
+    addedCount: addedCount + rem.addedCount,
+    touchedBloom: touchedBloom || rem.touchedBloom,
+  };
+}
+
+export function queryPostingsInDb(params: {
+  readonly stmtSelect: StatementSync;
+  readonly bloom: Uint8Array | null;
+  readonly hash: bigint;
+  readonly passMode: OwnerQuotePass;
+  readonly minAtMs: number;
+  readonly dbPath: string;
+}): readonly ShinglePosting[] {
+  if (params.bloom !== null && !bloomMayContainHash(params.bloom, params.hash)) return [];
+  const excludedPass = params.passMode === "prose" ? PASS_RAW_ONLY : PASS_PROSE_ONLY;
+  try {
+    const out: ShinglePosting[] = [];
+    for (const row of params.stmtSelect.all(params.hash, Math.trunc(params.minAtMs))) {
+      const pass = row["pass"];
+      const docIdx = row["doc_id"];
+      const pos = row["pos"];
+      if (
+        typeof pass === "number" &&
+        typeof docIdx === "number" &&
+        typeof pos === "number" &&
+        pass !== excludedPass
+      ) {
+        out.push({ docIdx, pos });
+      }
+    }
+    return out;
+  } catch (err: unknown) {
+    throw toCacheIoError(err, params.dbPath);
+  }
+}
+
+/**
+ * Opens the owner-quote SQLite cache in WAL mode with zero write lock on
+ * healthy snapshots, preserving live databases on `SQLITE_BUSY` and resetting
+ * only genuinely corrupt files under the reset file lock.
+ */
+export function openOrResetQuoteCacheDb(
+  dbPath: string,
+  options?: OpenQuoteCacheOptions,
+): OpenedQuoteCacheDb {
   const opened = openOrResetSqliteDb({
     dbPath,
     ...(options?.busyTimeoutMs !== undefined ? { busyTimeoutMs: options.busyTimeoutMs } : {}),

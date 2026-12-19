@@ -1,4 +1,5 @@
-import { readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
+import { createHash } from "node:crypto";
+import { accessSync, constants, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   readNonEmptyEnv,
@@ -12,6 +13,10 @@ import {
   isMissingTranscriptPathError,
   toTranscriptUnreadableError,
 } from "./quote-cache-lock.ts";
+import {
+  toTranscriptStatSnapshot,
+  type TranscriptStatSnapshot,
+} from "./transcript-stream.ts";
 
 export interface DiscoveredConversationFile {
   readonly format: OwnerQuoteConversationFormat;
@@ -19,14 +24,71 @@ export interface DiscoveredConversationFile {
   readonly sessionId: string;
 }
 
+export interface DiscoveredFileWithStat {
+  readonly file: DiscoveredConversationFile;
+  readonly st: TranscriptStatSnapshot;
+  readonly pathHash: Buffer;
+  readonly pathHashHex: string;
+  readonly formatCode: number;
+}
+
+const FORMAT_CLAUDE = 1;
+const FORMAT_AGY = 2;
 const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
 const EXCLUDE_LIST_FILENAME = "owner-quote-exclude.txt";
+
+function encodeConversationFormat(format: OwnerQuoteConversationFormat): number {
+  return format === "claude_code" ? FORMAT_CLAUDE : FORMAT_AGY;
+}
+
+function hashCanonicalPath(filePath: string): Buffer {
+  return createHash("sha256").update(filePath, "utf8").digest();
+}
+
+function statReadableTranscriptQuietly(filePath: string): TranscriptStatSnapshot | null {
+  try {
+    const snap = toTranscriptStatSnapshot(statSync(filePath, { bigint: true }));
+    if (snap === null) {
+      return null;
+    }
+    accessSync(filePath, constants.R_OK);
+    return snap;
+  } catch (err: unknown) {
+    if (isMissingTranscriptPathError(err)) {
+      return null;
+    }
+    throw toTranscriptUnreadableError(err);
+  }
+}
+
+export function collectDiscoveredTranscriptStats(
+  roots: readonly string[],
+): readonly DiscoveredFileWithStat[] {
+  const out: DiscoveredFileWithStat[] = [];
+  for (const file of discoverConversationFiles(roots)) {
+    const st = statReadableTranscriptQuietly(file.path);
+    if (st === null) {
+      continue;
+    }
+    const pathHash = hashCanonicalPath(file.path);
+    out.push({
+      file,
+      st,
+      pathHash,
+      pathHashHex: pathHash.toString("hex"),
+      formatCode: encodeConversationFormat(file.format),
+    });
+  }
+  return out;
+}
 
 function readDirEntriesQuietly(dirPath: string): readonly Dirent[] {
   try {
     return readdirSync(dirPath, { withFileTypes: true });
   } catch (err: unknown) {
-    if (isMissingTranscriptPathError(err)) return [];
+    if (isMissingTranscriptPathError(err)) {
+      return [];
+    }
     throw toTranscriptUnreadableError(err);
   }
 }
@@ -35,7 +97,9 @@ function isRegularFileQuietly(filePath: string): boolean {
   try {
     return statSync(filePath).isFile();
   } catch (err: unknown) {
-    if (isMissingTranscriptPathError(err)) return false;
+    if (isMissingTranscriptPathError(err)) {
+      return false;
+    }
     throw toTranscriptUnreadableError(err);
   }
 }
@@ -44,7 +108,9 @@ function isDirectoryQuietly(dirPath: string): boolean {
   try {
     return statSync(dirPath).isDirectory();
   } catch (err: unknown) {
-    if (isMissingTranscriptPathError(err)) return false;
+    if (isMissingTranscriptPathError(err)) {
+      return false;
+    }
     throw toTranscriptUnreadableError(err);
   }
 }
@@ -53,7 +119,9 @@ function canonicalizeQuietly(filePath: string): string {
   try {
     return realpathSync(filePath);
   } catch (err: unknown) {
-    if (isMissingTranscriptPathError(err)) return resolve(filePath);
+    if (isMissingTranscriptPathError(err)) {
+      return resolve(filePath);
+    }
     throw toTranscriptUnreadableError(err);
   }
 }
@@ -66,7 +134,9 @@ function recordIfUnique(
   sessionId: string,
 ): void {
   const canonical = canonicalizeQuietly(filePath);
-  if (seen.has(canonical)) return;
+  if (seen.has(canonical)) {
+    return;
+  }
   seen.add(canonical);
   out.push({ format, path: canonical, sessionId });
 }
@@ -77,10 +147,16 @@ function collectProjectJsonlFiles(
   out: DiscoveredConversationFile[],
 ): void {
   for (const fileEntry of readDirEntriesQuietly(projectDir)) {
-    if (!fileEntry.name.endsWith(".jsonl")) continue;
-    if (!fileEntry.isFile() && !fileEntry.isSymbolicLink()) continue;
+    if (!fileEntry.name.endsWith(".jsonl")) {
+      continue;
+    }
+    if (!fileEntry.isFile() && !fileEntry.isSymbolicLink()) {
+      continue;
+    }
     const candidate = join(projectDir, fileEntry.name);
-    if (fileEntry.isSymbolicLink() && !isRegularFileQuietly(candidate)) continue;
+    if (fileEntry.isSymbolicLink() && !isRegularFileQuietly(candidate)) {
+      continue;
+    }
     const sessionId = fileEntry.name.slice(0, -".jsonl".length);
     recordIfUnique(seen, out, "claude_code", candidate, sessionId);
   }
@@ -97,7 +173,9 @@ function discoverClaudeFilesInRoot(
 ): void {
   const projectsDir = join(rootDir, "projects");
   for (const projectEntry of readDirEntriesQuietly(projectsDir)) {
-    if (!projectEntry.isDirectory() && !projectEntry.isSymbolicLink()) continue;
+    if (!projectEntry.isDirectory() && !projectEntry.isSymbolicLink()) {
+      continue;
+    }
     collectProjectJsonlFiles(join(projectsDir, projectEntry.name), seen, out);
   }
 }
@@ -113,7 +191,9 @@ function discoverAgyFilesInRoot(
 ): void {
   const brainDir = join(rootDir, "brain");
   for (const sessionEntry of readDirEntriesQuietly(brainDir)) {
-    if (!sessionEntry.isDirectory() && !sessionEntry.isSymbolicLink()) continue;
+    if (!sessionEntry.isDirectory() && !sessionEntry.isSymbolicLink()) {
+      continue;
+    }
     const candidate = join(
       brainDir,
       sessionEntry.name,
@@ -121,7 +201,9 @@ function discoverAgyFilesInRoot(
       "logs",
       "transcript.jsonl",
     );
-    if (!isRegularFileQuietly(candidate)) continue;
+    if (!isRegularFileQuietly(candidate)) {
+      continue;
+    }
     recordIfUnique(seen, out, "agy", candidate, sessionEntry.name);
   }
 }
@@ -137,7 +219,9 @@ export function discoverConversationFiles(
   const out: DiscoveredConversationFile[] = [];
   for (const rawRoot of roots) {
     const trimmed = rawRoot.trim();
-    if (trimmed.length === 0) continue;
+    if (trimmed.length === 0) {
+      continue;
+    }
     const rootDir = resolve(trimmed);
     discoverClaudeFilesInRoot(rootDir, seen, out);
     discoverAgyFilesInRoot(rootDir, seen, out);
@@ -160,7 +244,9 @@ export function resolveDefaultOwnerQuoteRoots(
 
   const agySwapSessionsDir = join(resolveXdgDataHome({ env, homeDir }), "agy-swap", "sessions");
   for (const slotEntry of readDirEntriesQuietly(agySwapSessionsDir)) {
-    if (!slotEntry.isDirectory() && !slotEntry.isSymbolicLink()) continue;
+    if (!slotEntry.isDirectory() && !slotEntry.isSymbolicLink()) {
+      continue;
+    }
     const candidate = join(agySwapSessionsDir, slotEntry.name, "antigravity-cli");
     if (isDirectoryQuietly(candidate)) {
       roots.push(candidate);

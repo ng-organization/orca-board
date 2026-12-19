@@ -28,7 +28,7 @@ import {
   createShingleHashSeed,
   generateShingleHashKey,
   hashShingleToInt64,
-} from "./shingle-hash.ts";
+} from "../shared/shingle-hash.ts";
 
 const tempDirs: string[] = [];
 

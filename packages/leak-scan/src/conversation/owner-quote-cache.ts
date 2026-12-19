@@ -10,7 +10,7 @@ import { loadOwnerQuoteExcludeList } from "./exclude-list.ts";
 import { openPublicMainSessionForTree, type PublicMainSession } from "./public-main-cache.ts";
 import { QuoteCacheStore, OwnerQuoteCacheError, type OpenQuoteCacheOptions } from "./quote-cache-store.ts";
 import { syncStoreWithRoots } from "./quote-cache-sync.ts";
-import { hashShingleToInt64 } from "./shingle-hash.ts";
+import { hashShingleToInt64 } from "../shared/shingle-hash.ts";
 
 export const DEFAULT_OWNER_QUOTE_DAYS = 14;
 const DAY_MS = 86_400_000;

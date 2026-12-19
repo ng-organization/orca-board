@@ -29,7 +29,6 @@ export {
   ROLE_STATE_MARKED,
   isClaudeTranscriptExcludedByContent,
   mayContainOwnerMessageLine,
-  toTranscriptStatSnapshot,
   type CachedTranscriptMeta,
   type TranscriptStatSnapshot,
 };
