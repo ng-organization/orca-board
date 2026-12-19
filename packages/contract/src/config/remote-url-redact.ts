@@ -1,7 +1,4 @@
-import {
-  containsEmailLikeText,
-  replaceEmailLikeSubstrings,
-} from "../quota/quota-email-scrub.ts";
+import { replaceEmailLikeSubstrings } from "../quota/quota-email-scrub.ts";
 
 const REDACTED_USERINFO = "<redacted>";
 const REDACTED_CONFIG_KEY = "<redacted-key>";
@@ -13,6 +10,11 @@ const URL_STOP_CHARS = new Set([
 const AUTHORITY_STOP_CHARS = new Set([...URL_STOP_CHARS, "/", "?", "#"]);
 const SCP_USER_STOP_CHARS = new Set([...URL_STOP_CHARS, "/", "\\", "[", "]"]);
 const SCP_HOST_STOP_CHARS = new Set([...AUTHORITY_STOP_CHARS, "\\"]);
+const TOKEN_STOP_CHARS = new Set([
+  " ", "\t", "\r", "\n",
+  '"', "'", "`", ",", "=", "(", ")", "[", "]",
+]);
+const EMAIL_TRAILING_PUNCT = new Set([".", ":", ";", "?", "!"]);
 
 function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
@@ -163,32 +165,92 @@ export function redactRemoteUrlCredentials(text: string): string {
   return changed ? out + text.slice(cursor) : text;
 }
 
-/**
- * Sanitizes configuration error messages by redacting URL/SCP userinfo
- * credentials and any remaining email-like substrings.
- */
-export function sanitizeConfigErrorText(text: string): string {
-  return replaceEmailLikeSubstrings(
-    redactRemoteUrlCredentials(text),
-    REDACTED_CONFIG_KEY,
-  );
+function isSafeAtToken(token: string): boolean {
+  const firstAt = token.indexOf("@");
+  if (firstAt <= 0) {
+    return true;
+  }
+  if (
+    token.startsWith(`${REDACTED_USERINFO}@`) &&
+    token.indexOf("@", REDACTED_USERINFO.length + 1) === -1
+  ) {
+    return true;
+  }
+  const schemeSep = findNextSchemeSep(token, 0);
+  if (schemeSep !== -1 && findSchemeStart(token, schemeSep) === 0) {
+    const authorityStart = schemeSep + 3;
+    const rest = token.slice(authorityStart);
+    if (rest.startsWith(`${REDACTED_USERINFO}@`)) {
+      return !rest.includes("@", REDACTED_USERINFO.length + 1);
+    }
+    const authorityEnd = scanUntil(token, authorityStart, AUTHORITY_STOP_CHARS);
+    const authority = token.slice(authorityStart, authorityEnd);
+    if (authority.includes("@")) {
+      return false;
+    }
+    const parsed = URL.parse(token);
+    return parsed !== null && parsed.username === "" && parsed.password === "";
+  }
+  let emailEnd = token.length;
+  while (emailEnd > 0 && EMAIL_TRAILING_PUNCT.has(token[emailEnd - 1] ?? "")) {
+    emailEnd -= 1;
+  }
+  const emailCore = token.slice(0, emailEnd);
+  return emailCore.length > 0 && replaceEmailLikeSubstrings(emailCore, "") === "";
+}
+
+function redactUnsafeAtTokens(text: string): string {
+  let cursor = 0;
+  let out = "";
+  let changed = false;
+
+  while (cursor < text.length) {
+    const ch = text[cursor] ?? "";
+    if (TOKEN_STOP_CHARS.has(ch)) {
+      if (changed) {
+        out += ch;
+      }
+      cursor += 1;
+      continue;
+    }
+    const tokenEnd = scanUntil(text, cursor, TOKEN_STOP_CHARS);
+    const token = text.slice(cursor, tokenEnd);
+    if (!isSafeAtToken(token)) {
+      if (!changed) {
+        out = text.slice(0, cursor);
+        changed = true;
+      }
+      out += REDACTED_USERINFO;
+    } else if (changed) {
+      out += token;
+    }
+    cursor = tokenEnd;
+  }
+  return changed ? out : text;
 }
 
 /**
- * Redacts a single configuration key/path segment when it contains `@`,
- * URL/SCP userinfo credentials, or email-like text.
+ * Sanitizes configuration error messages by redacting URL/SCP userinfo
+ * credentials, malformed tokens containing `@` after the first character
+ * (excluding credential-free URLs, already-redacted forms, and plain emails),
+ * and any remaining email-like substrings.
+ */
+export function sanitizeConfigErrorText(text: string): string {
+  const urlRedacted = redactRemoteUrlCredentials(text);
+  const residualRedacted = redactUnsafeAtTokens(urlRedacted);
+  return replaceEmailLikeSubstrings(residualRedacted, REDACTED_CONFIG_KEY);
+}
+
+/**
+ * Redacts a single configuration key/path segment when it contains `@`.
  */
 export function sanitizeConfigKeySegment(segment: string): string {
-  return segment.includes("@") ||
-    redactRemoteUrlCredentials(segment) !== segment ||
-    containsEmailLikeText(segment)
-    ? REDACTED_CONFIG_KEY
-    : segment;
+  return segment.includes("@") ? REDACTED_CONFIG_KEY : segment;
 }
 
 /**
  * Formats a configuration issue path with each segment redacted if it contains
- * URL/SCP credentials or email-like text.
+ * `@`.
  */
 export function formatSafeConfigPath(path: readonly PropertyKey[]): string {
   return path.map((segment) => sanitizeConfigKeySegment(String(segment))).join(".");

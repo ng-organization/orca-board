@@ -197,6 +197,21 @@ it("sanitizeConfigErrorText, sanitizeConfigKeySegment, and formatSafeConfigPath 
     sanitizeConfigErrorText("contact alice@example.com: please help"),
   ).toBe("contact <redacted-key>: please help");
   expect(
+    sanitizeConfigErrorText('bad "https://alice:abc/def@localhost:3000/a/b.git"'),
+  ).toBe('bad "<redacted>"');
+  expect(
+    sanitizeConfigErrorText('bad "alice:tok@localhost/org/repo"'),
+  ).toBe('bad "<redacted>"');
+  expect(
+    sanitizeConfigErrorText('bad "https://alice:abc/def@github.com/a/b.git"'),
+  ).toBe('bad "<redacted>"');
+  expect(
+    sanitizeConfigErrorText('bad "alice:tok@github.com/org/repo"'),
+  ).toBe('bad "<redacted>"');
+  expect(
+    sanitizeConfigErrorText("see https://example.com/@org/repo and @types/node"),
+  ).toBe("see https://example.com/@org/repo and @types/node");
+  expect(
     sanitizeConfigKeySegment("https://alice:tok_secret_987@localhost:3000/a/b.git"),
   ).toBe("<redacted-key>");
   expect(sanitizeConfigKeySegment("user@internal:org/repo")).toBe("<redacted-key>");
