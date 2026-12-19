@@ -81,6 +81,8 @@ it("#258 C③ 现有命令帮助不变：orca --help", async () => {
       run        在 herdr-core 中启动带单次钩子的 claude 或 agy
       setup      执行首次配置检查、安装防泄露替身并接管既有服务
       doctor     只读检查安装、配置、依赖、服务、数据库与 Tailscale 状态
+      upgrade    从已签名的正式版包或干净的本机检出升级，或退回上一版
+      uninstall  停止并移除常驻服务、启动器与托管安装目录（保留防泄露替身）
 
     全局选项:
       --url <url>          覆盖后台地址（环境变量：ORCA_URL）
