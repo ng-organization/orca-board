@@ -25,7 +25,7 @@ const SHIM_SNAPSHOT_DIR = "/opt/orca-shims/current";
 const PRIVATE_WORDS = "/opt/orca-shims/private-gitleaks.toml";
 const SHIM_DIGEST = "c0ffee".padEnd(64, "5");
 const INSTALL_GITLEAKS = resolve(import.meta.dirname, "../../../../tools/install-gitleaks.sh");
-const PINNED_GITLEAKS = /^VERSION=(\S+)$/mu.exec(readFileSync(INSTALL_GITLEAKS, "utf8"))?.[1] ?? "unpinned";
+const PINNED_GITLEAKS = readFileSync(INSTALL_GITLEAKS, "utf8").match(/^VERSION=(\S+)$/mu)?.[1] ?? "unpinned";
 
 function shimText(bin: string): string {
   return [
