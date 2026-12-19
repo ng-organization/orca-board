@@ -42,6 +42,7 @@ import {
   forbiddenError,
   isCallerGroupHolder,
   isValidMasterLeadTerminal,
+  readEffectiveGroupRoles,
   type WorkGroupResult,
   type WorkGroupServiceError,
 } from "./work-group-access.ts";
@@ -238,17 +239,17 @@ class WorkGroupServiceImpl implements WorkGroupService {
   }
 
   disbandWorkGroup(identity: Identity, input: DisbandWorkGroupInput): Promise<WorkGroupResult<DisbandWorkGroupOutput>> {
-    const denied = checkDisbandWorkGroupAccess(identity, input.groupId, this.roles);
-    if (denied !== null) return Promise.resolve(denied);
-    return this.wrapCall(async () => ({
-      ok: true,
-      output: await disbandWorkGroupInDocs(this.opContext(), {
-        groupId: input.groupId,
-        force: input.force,
-        onCleanupGroup: (refs, ctx, persistedMembers) =>
-          this.cleanupTracker.cleanupGroup(input.groupId, refs, ctx, persistedMembers),
-      }),
-    }));
+    const groupDenied = checkGroupAccess(identity, input.groupId, "workGroups.disband");
+    if (groupDenied !== null) return Promise.resolve(groupDenied);
+    return this.wrapCall(async () => {
+      if (identity.kind !== "owner") {
+        const denied = checkDisbandWorkGroupAccess(identity, input.groupId, await readEffectiveGroupRoles(this.opts.herdrClient, input.groupId, this.roles));
+        if (denied !== null) return denied;
+      }
+      const onCleanupGroup = (refs: readonly string[], ctx: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[2], members: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[3]) =>
+        this.cleanupTracker.cleanupGroup(input.groupId, refs, ctx, members);
+      return { ok: true, output: await disbandWorkGroupInDocs(this.opContext(), { groupId: input.groupId, force: input.force, onCleanupGroup }) };
+    });
   }
 
   private reportWaitDeps() {

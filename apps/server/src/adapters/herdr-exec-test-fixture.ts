@@ -6,6 +6,7 @@ export interface FakeHcExecOutput {
   /** What the program wrote to stderr, as plain text or raw bytes. */
   readonly stderr?: string | Buffer;
   readonly code?: number | null;
+  readonly truncated?: boolean;
   readonly timedOut?: boolean;
   readonly ms?: number;
 }
@@ -35,7 +36,7 @@ export function fakeHcExecResult(output: FakeHcExecOutput = {}): HerdrExecResult
     signal: null,
     stdout: toBytes(output.stdout),
     stderr: toBytes(output.stderr),
-    truncated: false,
+    truncated: output.truncated === true,
     timed_out: output.timedOut === true,
     ms: output.ms ?? 1,
   };
@@ -51,7 +52,7 @@ export function fakeHcExecWireResult(output: FakeHcExecOutput = {}): FakeHcExecW
     signal: null,
     stdout: toBytes(output.stdout).toString("base64"),
     stderr: toBytes(output.stderr).toString("base64"),
-    truncated: false,
+    truncated: output.truncated === true,
     timed_out: output.timedOut === true,
     ms: output.ms ?? 1,
   };

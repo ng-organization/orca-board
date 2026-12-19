@@ -223,10 +223,8 @@ export async function spawnWorkGroupRole(
   ]);
   const pinned = rosterDoc.value?.pinnedTables;
   const roles = pinned?.roles ?? deps.roles;
-  if (deps.callerIdentity !== undefined) {
-    const denied = checkSpawnWorkGroupAccess(deps.callerIdentity, input.groupId, roles);
-    if (denied !== null) return denied;
-  }
+  const denied = checkSpawnWorkGroupAccess(deps.callerIdentity, input.groupId, roles);
+  if (denied !== null) return denied;
   if (rosterDoc.value === null) {
     return { ok: false, code: "INVALID_INPUT", field: "groupId", message: `Work group "${input.groupId}" does not exist.` };
   }
