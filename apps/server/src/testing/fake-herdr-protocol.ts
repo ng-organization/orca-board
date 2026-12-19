@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,13 +11,34 @@ import {
   encodeHerdrResizePayload,
   type HerdrFramedParser,
 } from "../adapters/herdr-framed-protocol.ts";
-import type { HerdrMachineState } from "../adapters/herdr-types.ts";
+import type {
+  HerdrCoreInfo,
+  HerdrForegroundSchema,
+  HerdrMachineState,
+  HerdrStatus,
+} from "../adapters/herdr-types.ts";
+
+type HerdrForeground = z.infer<typeof HerdrForegroundSchema>;
 
 export interface FakeHerdrTerminalSpec {
   readonly address: string;
   readonly cols?: number;
   readonly rows?: number;
-  readonly name?: string;
+  readonly name?: string | null;
+  readonly parent?: string | null;
+  readonly argv?: readonly string[];
+  readonly cwd?: string;
+  readonly state?: "live" | "finished";
+  readonly createdMs?: number;
+  readonly finishedMs?: number | null;
+  readonly exitCode?: number | null;
+  readonly reason?: string | null;
+  readonly pid?: number;
+  readonly turn?: number;
+  readonly reported?: boolean;
+  readonly status?: HerdrStatus | null;
+  readonly statusMs?: number | null;
+  readonly foreground?: HerdrForeground | null;
   readonly screen?: string;
   readonly labels?: Readonly<Record<string, string>>;
 }
@@ -25,6 +46,8 @@ export interface FakeHerdrTerminalSpec {
 export interface FakeHerdrMachineSpec {
   readonly name: string;
   readonly state?: HerdrMachineState;
+  readonly id?: string;
+  readonly session?: string | null;
 }
 
 export type FakeRpcMethodHandler = (params: unknown) => unknown;
@@ -34,28 +57,13 @@ export interface FakeHerdrCallRecord {
   readonly params: unknown;
 }
 
-interface FakeHerdrTopologyOptions {
-  readonly terminals?: readonly FakeHerdrTerminalSpec[];
-  readonly machines?: readonly FakeHerdrMachineSpec[];
-  readonly framed?: boolean;
-}
+export type FakeAttachCloseCause = "client" | "connection" | "core";
 
-interface FakeHerdrHookOptions {
-  readonly handlers?: Readonly<Record<string, FakeRpcMethodHandler>>;
-  readonly onAttachInput?: (terminalId: string, data: Uint8Array) => void;
-  readonly onAttachResize?: (terminalId: string, cols: number, rows: number) => void;
-}
-
-export type FakeHerdrServerOptions = FakeHerdrTopologyOptions & FakeHerdrHookOptions;
-
-export interface FakeHerdrServerHandle {
-  readonly hcBin: string;
-  emitEvent(event: unknown): void;
-  emitScreenOutput(terminalId: string, data: Uint8Array | string): void;
-  disconnectAll(): void;
-  setHandler(method: string, handler: FakeRpcMethodHandler | undefined): void;
-  getCalls(): readonly FakeHerdrCallRecord[];
-  close(): Promise<void>;
+export interface FakeHerdrAttachRecord {
+  readonly terminal: string;
+  readonly params: Readonly<Record<string, unknown>>;
+  dataSent: number;
+  closedBy: FakeAttachCloseCause | null;
 }
 
 export interface RpcErrorBody {
@@ -64,10 +72,62 @@ export interface RpcErrorBody {
   readonly data?: unknown;
 }
 
-interface FakeAttachBinding {
-  readonly terminalId: string;
-  readonly resizeNotifications: boolean;
-  readonly observe: boolean;
+interface FakeHerdrBehaviorOptions {
+  readonly terminals?: readonly FakeHerdrTerminalSpec[];
+  readonly machines?: readonly FakeHerdrMachineSpec[];
+  readonly framed?: boolean;
+  readonly coreInfo?: HerdrCoreInfo;
+  readonly defaultExecExitCode?: number;
+  readonly emitLabelsOnWrite?: boolean;
+  readonly emitSizeEventOnResize?: boolean;
+  readonly matchTerminalByName?: boolean;
+  readonly stripAttachMachinePrefix?: boolean;
+  readonly restoreSizeOnDetach?: { readonly cols: number; readonly rows: number };
+}
+
+interface FakeHerdrHookOptions {
+  readonly handlers?: Readonly<Record<string, FakeRpcMethodHandler>>;
+  readonly initialAttachOutput?: (terminalId: string) => Uint8Array | string | null;
+  readonly backlogRedraw?: (terminalId: string) => Uint8Array | string;
+  readonly onLabelCall?: (call: {
+    readonly terminal: string;
+    readonly labels: Readonly<Record<string, string>>;
+  }) => RpcErrorBody | null;
+  readonly onMachineListServed?: () => void;
+  readonly onProtocolStep?: () => void;
+  readonly onAttachInput?: (terminalId: string, data: Uint8Array) => void;
+  readonly onAttachResize?: (terminalId: string, cols: number, rows: number) => void;
+}
+
+export type FakeHerdrServerOptions = FakeHerdrBehaviorOptions & FakeHerdrHookOptions;
+
+export type FakeTerminalPatch = Partial<Omit<FakeHerdrTerminalSpec, "address">>;
+
+export interface FakeHerdrServerHandle {
+  readonly hcBin: string;
+  readonly port: number;
+  writeRelayIn(dir: string, filename?: string): string;
+  connectionCount(): number;
+  waitForNoConnections(): Promise<void>;
+  emitEvent(event: unknown): void;
+  emitScreenOutput(terminalId: string, data: Uint8Array | string): void;
+  disconnectAll(): void;
+  setHandler(method: string, handler: FakeRpcMethodHandler | undefined): void;
+  getCalls(): readonly FakeHerdrCallRecord[];
+  readTerminalLabels(address: string): Readonly<Record<string, string>>;
+  readTerminalSize(address: string): { readonly cols: number; readonly rows: number };
+  replaceTerminals(terminals: readonly FakeHerdrTerminalSpec[]): void;
+  upsertTerminal(spec: FakeHerdrTerminalSpec, emitCreated?: boolean): Record<string, unknown>;
+  patchTerminal(address: string, patch: FakeTerminalPatch): Record<string, unknown>;
+  setTerminalLabels(address: string, labels: Readonly<Record<string, string>>, emitLabelsEvent?: boolean): void;
+  resizeTerminal(address: string, cols: number, rows: number): void;
+  exitTerminal(address: string, exitCode: number): void;
+  removeTerminal(address: string, emitRemoved?: boolean): void;
+  getMachineState(name: string): HerdrMachineState | undefined;
+  setMachineState(name: string, state: HerdrMachineState): void;
+  setTerminalFrozen(address: string, frozen: boolean): void;
+  getAttaches(address: string): readonly FakeHerdrAttachRecord[];
+  close(): Promise<void>;
 }
 
 export type RpcOutcome =
@@ -76,7 +136,6 @@ export type RpcOutcome =
 
 export interface FakeClientState {
   readonly socket: Socket;
-  readonly attaches: Map<number, FakeAttachBinding>;
   framed: boolean;
   lineBuffer: Buffer;
   frameParser: HerdrFramedParser | null;
@@ -94,7 +153,7 @@ const RpcRequestSchema = z.object({
 
 export type RpcRequest = z.infer<typeof RpcRequestSchema>;
 
-export type ParseRpcOutcome =
+type ParseRpcOutcome =
   | { readonly ok: true; readonly request: RpcRequest }
   | { readonly ok: false; readonly reason: string };
 
@@ -195,21 +254,13 @@ export function writeRpcMessage(
   client.socket.write(`${body}\n`);
 }
 
-export function assertValidDimension(value: number | undefined, name: string): number | undefined {
-  if (value === undefined) return undefined;
-  if (!Number.isInteger(value) || value < 1 || value > 65535) {
-    throw new RangeError(`invalid terminal ${name}: ${String(value)}`);
-  }
-  return value;
-}
-
 export function sendResizeFrame(client: FakeClientState, channel: number, cols: number, rows: number): void {
   if (!client.socket.destroyed) {
     client.socket.write(encodeHerdrFrame(channel, HERDR_FRAME_RESIZE, encodeHerdrResizePayload(cols, rows)));
   }
 }
 
-export function writeFakeHcRelay(port: number): { readonly dir: string; readonly bin: string } {
+export function writeFakeHcRelay(port: number): { readonly dir: string; readonly bin: string; readonly port: number } {
   const dir = mkdtempSync(join(tmpdir(), "orca-fake-herdr-"));
   const bin = join(dir, "hc");
   const script = [
@@ -227,5 +278,12 @@ export function writeFakeHcRelay(port: number): { readonly dir: string; readonly
   ].join("\n");
   writeFileSync(bin, script, { encoding: "utf8", mode: 0o755 });
   chmodSync(bin, 0o755);
-  return { dir, bin };
+  return { dir, bin, port };
+}
+
+export function copyFakeHcRelay(sourceBin: string, dir: string, filename = "hc-relay"): string {
+  const target = join(dir, filename);
+  copyFileSync(sourceBin, target);
+  chmodSync(target, 0o755);
+  return target;
 }
