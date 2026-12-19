@@ -25,11 +25,17 @@ export interface AgyRolePermissionPolicy {
   readonly toolPermission: "request-review" | "auto";
 }
 
+export interface CodexRolePermissionPolicy {
+  readonly sandbox: "read-only" | "workspace-write";
+  readonly askForApproval: "on-request" | "never";
+}
+
 export interface ToolPolicyPreset {
   readonly toolPolicy: ToolPolicy;
   readonly description: string;
   readonly claude: ClaudeRolePermissionPolicy;
   readonly agy: AgyRolePermissionPolicy;
+  readonly codex: CodexRolePermissionPolicy;
 }
 
 export interface RoleCharterBundle {

@@ -18,6 +18,10 @@ const READ_ONLY_PRESET: ToolPolicyPreset = {
     agentMode: "",
     toolPermission: "request-review",
   },
+  codex: {
+    sandbox: "read-only",
+    askForApproval: "on-request",
+  },
 };
 
 const VERIFIER_PRESET: ToolPolicyPreset = {
@@ -59,6 +63,10 @@ const VERIFIER_PRESET: ToolPolicyPreset = {
     agentMode: "",
     toolPermission: "request-review",
   },
+  codex: {
+    sandbox: "workspace-write",
+    askForApproval: "on-request",
+  },
 };
 
 const WORKER_PRESET: ToolPolicyPreset = {
@@ -93,6 +101,10 @@ const WORKER_PRESET: ToolPolicyPreset = {
     deny: ["command(git push --force*)"],
     agentMode: "",
     toolPermission: "auto",
+  },
+  codex: {
+    sandbox: "workspace-write",
+    askForApproval: "never",
   },
 };
 

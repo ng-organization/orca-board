@@ -31,7 +31,20 @@ const AMBIGUOUS_MODEL_ALIASES: ReadonlySet<string> = new Set([
   "stable",
   "any",
   "none",
+  "opus",
+  "sonnet",
+  "haiku",
+  "flash",
+  "pro",
+  "mini",
+  "nano",
+  "claude",
+  "gemini",
+  "gpt",
+  "codex",
 ]);
+
+const FLOATING_MODEL_SUFFIX_PATTERN = /[-:]latest$/iu;
 
 export function validateRoleCharterText(text: string): string | null {
   const trimmed = text.trim();
@@ -67,8 +80,10 @@ export const FixedModelIdSchema = z
     "model must not contain whitespace or control characters",
   )
   .refine(
-    (value) => !AMBIGUOUS_MODEL_ALIASES.has(value.toLowerCase()),
-    "model must be a fixed model id, not an ambiguous alias (e.g. latest/auto/default)",
+    (value) =>
+      !AMBIGUOUS_MODEL_ALIASES.has(value.toLowerCase()) &&
+      !FLOATING_MODEL_SUFFIX_PATTERN.test(value),
+    "model must be a fixed model id, not an ambiguous or floating alias (e.g. latest/auto/default/*-latest/opus)",
   );
 
 export const AccountAliasSchema = z

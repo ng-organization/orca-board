@@ -214,18 +214,49 @@ describe("renderRoleLaunchAssets verifier tool permissions", () => {
   });
 });
 
-describe("renderRoleLaunchAssets codex, gemini_app, and custom adapters", () => {
-  it("renders codex, gemini_app, and custom command templates with unknown status", () => {
+describe("renderRoleLaunchAssets codex adapter", () => {
+  it("maps tool policies to codex sandbox/approval flags and passes charter via developer_instructions", () => {
     const codex = makeProgram("codex", "builtin:codex", "cli");
-    const codexAssets = renderRoleLaunchAssets({
+    const codexWorker = renderRoleLaunchAssets({
       role: makeRole("worker", codex, "gpt-5.5-codex", { toolPolicy: "worker" }),
       program: codex,
       roleDirPath: "/private/codex-role",
       settingsFilePath: "/private/codex-role/settings.json",
       cwd: "/workspace/repo",
     });
-    expect(codexAssets.cliArgs).toContain("gpt-5.5-codex");
-    expect(codexAssets.statusReporting).toBe("osc7501");
+    expect(codexWorker.cliArgs).toContain("gpt-5.5-codex");
+    expect(codexWorker.cliArgs).toEqual(
+      expect.arrayContaining(["--sandbox", "workspace-write", "--ask-for-approval", "never", "--config"]),
+    );
+    expect(codexWorker.cliArgs.some((arg) => arg.startsWith("developer_instructions=") && arg.includes("# Worker Charter"))).toBe(true);
+    expect(codexWorker.statusReporting).toBe("osc7501");
+
+    const codexReadOnly = renderRoleLaunchAssets({
+      role: makeRole("reviewer", codex, "gpt-5.5-codex", { toolPolicy: "read_only" }),
+      program: codex,
+      roleDirPath: "/private/codex-ro",
+      settingsFilePath: "/private/codex-ro/settings.json",
+      cwd: "/workspace/repo",
+    });
+    expect(codexReadOnly.cliArgs).toEqual(
+      expect.arrayContaining(["--sandbox", "read-only", "--ask-for-approval", "on-request"]),
+    );
+
+    const codexVerifier = renderRoleLaunchAssets({
+      role: makeRole("verifier", codex, "gpt-5.5-codex", { layer: 1, toolPolicy: "verifier" }),
+      program: codex,
+      roleDirPath: "/private/codex-ver",
+      settingsFilePath: "/private/codex-ver/settings.json",
+      cwd: "/workspace/repo",
+    });
+    expect(codexVerifier.cliArgs).toEqual(
+      expect.arrayContaining(["--sandbox", "workspace-write", "--ask-for-approval", "on-request"]),
+    );
+  });
+});
+
+describe("renderRoleLaunchAssets gemini_app and custom adapters", () => {
+  it("renders gemini_app and custom command templates with unknown status", () => {
 
     const geminiApp = makeProgram("gemini_app", "builtin:gemini_app", "gemini_app");
     const geminiAssets = renderRoleLaunchAssets({

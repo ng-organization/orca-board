@@ -12,68 +12,143 @@ function snakeToCamelKey(key: string): string {
   return key.replace(/_([a-z])/gu, (match) => match.slice(1).toUpperCase());
 }
 
+interface SectionRowMeta {
+  readonly arrayIndex: number | null;
+}
+
+export interface NormalizedSection {
+  readonly rows: Record<string, Record<string, unknown>>;
+  readonly metaById: ReadonlyMap<string, SectionRowMeta>;
+}
+
+export class SectionNormalizeError extends Error {
+  readonly path: readonly string[];
+
+  constructor(message: string, path: readonly string[]) {
+    super(message);
+    this.name = "SectionNormalizeError";
+    this.path = path;
+  }
+}
+
+function normalizeArraySection(
+  raw: readonly unknown[],
+  sectionName: string,
+): NormalizedSection {
+  const rows: Record<string, Record<string, unknown>> = {};
+  const metaById = new Map<string, SectionRowMeta>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!isPlainObject(item) || typeof item["id"] !== "string" || item["id"].length === 0) {
+      throw new SectionNormalizeError(
+        `Invalid ${sectionName} entry: array-of-tables entries must have a non-empty string id`,
+        [sectionName, String(i), "id"],
+      );
+    }
+    const { id, ...rest } = item;
+    if (metaById.has(id)) {
+      throw new SectionNormalizeError(
+        `Duplicate ${sectionName} id "${id}" in array-of-tables override`,
+        [sectionName, String(i), "id"],
+      );
+    }
+    rows[id] = rest;
+    metaById.set(id, { arrayIndex: i });
+  }
+  return { rows, metaById };
+}
+
 /**
  * Normalizes a TOML table section (either keyed `[section.<id>]` or array-of-tables
- * `[[section]]` with an `id` field) into a keyed record of row objects.
+ * `[[section]]` with an `id` field) into a keyed record plus per-id layout metadata.
  */
 export function normalizeKeyedSection(
   raw: unknown,
   sectionName: string,
-): Record<string, Record<string, unknown>> {
+): NormalizedSection {
   if (raw === undefined) {
-    return {};
+    return { rows: {}, metaById: new Map() };
   }
-  const result: Record<string, Record<string, unknown>> = {};
   if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (!isPlainObject(item) || typeof item["id"] !== "string" || item["id"].length === 0) {
-        throw new Error(`Invalid ${sectionName} entry: array-of-tables entries must have a non-empty string id`);
-      }
-      const { id, ...rest } = item;
-      result[id] = rest;
-    }
-    return result;
+    return normalizeArraySection(raw, sectionName);
   }
   if (!isPlainObject(raw)) {
-    throw new Error(`Invalid ${sectionName} section: expected a table`);
+    throw new SectionNormalizeError(
+      `Invalid ${sectionName} section: expected a table`,
+      [sectionName],
+    );
   }
+  const rows: Record<string, Record<string, unknown>> = {};
+  const metaById = new Map<string, SectionRowMeta>();
   for (const [id, entry] of Object.entries(raw)) {
     if (!isPlainObject(entry)) {
-      throw new Error(`Invalid ${sectionName}.${id} entry: expected a table`);
+      throw new SectionNormalizeError(
+        `Invalid ${sectionName}.${id} entry: expected a table`,
+        [sectionName, id],
+      );
     }
-    result[id] = entry;
+    rows[id] = entry;
+    metaById.set(id, { arrayIndex: null });
   }
-  return result;
+  return { rows, metaById };
+}
+
+export interface MergedFieldOrigin {
+  readonly layer: "defaults" | "override";
+  readonly arrayIndex: number | null;
+}
+
+export interface MergedSectionResult {
+  readonly rows: Record<string, Record<string, unknown>>;
+  readonly fieldOrigins: ReadonlyMap<string, MergedFieldOrigin>;
+}
+
+function originKey(sectionName: string, id: string, field: string): string {
+  return `${sectionName}.${id}.${field}`;
 }
 
 /**
  * Merges a keyed section from defaults and an optional local override TOML,
- * supporting `remove = true` on override entries.
+ * supporting `remove = true` and tracking exact origin/array index per field.
  */
 export function mergeKeyedSection(
-  base: Readonly<Record<string, Record<string, unknown>>>,
-  override: Readonly<Record<string, Record<string, unknown>>>,
-): Record<string, Record<string, unknown>> {
+  sectionName: string,
+  base: NormalizedSection,
+  override: NormalizedSection,
+): MergedSectionResult {
   const merged = new Map<string, Record<string, unknown>>();
-  for (const [id, row] of Object.entries(base)) {
+  const fieldOrigins = new Map<string, MergedFieldOrigin>();
+  for (const [id, row] of Object.entries(base.rows)) {
     merged.set(id, { ...row });
+    const meta = base.metaById.get(id);
+    for (const key of Object.keys(row)) {
+      fieldOrigins.set(originKey(sectionName, id, key), {
+        layer: "defaults",
+        arrayIndex: meta?.arrayIndex ?? null,
+      });
+    }
   }
-  for (const [id, patch] of Object.entries(override)) {
+  for (const [id, patch] of Object.entries(override.rows)) {
     if (patch["remove"] === true) {
       merged.delete(id);
       continue;
     }
     const rest: Record<string, unknown> = { ...patch };
     delete rest["remove"];
+    const meta = override.metaById.get(id);
+    for (const key of Object.keys(rest)) {
+      fieldOrigins.set(originKey(sectionName, id, key), {
+        layer: "override",
+        arrayIndex: meta?.arrayIndex ?? null,
+      });
+    }
     const existing = merged.get(id);
     merged.set(
       id,
-      existing !== undefined
-        ? mergeConfigRecords(existing, rest)
-        : rest,
+      existing !== undefined ? mergeConfigRecords(existing, rest) : rest,
     );
   }
-  return Object.fromEntries(merged);
+  return { rows: Object.fromEntries(merged), fieldOrigins };
 }
 
 const ROLE_ENV_FIELDS: readonly { readonly suffix: string; readonly field: string }[] = [
@@ -137,11 +212,12 @@ const SECTION_TO_TOML_KEY: Readonly<Record<string, string>> = {
   roles: "roles",
   aiPrograms: "ai_programs",
   workflow: "workflow",
-  reportKinds: "report_contracts",
+  reportContracts: "report_contracts",
 };
 
 export interface OrchestrationPathLookup {
   readonly idsBySection: Readonly<Record<string, readonly string[]>>;
+  readonly fieldOrigins: ReadonlyMap<string, MergedFieldOrigin>;
   readonly envOverrides: readonly EnvRoleOverrideEntry[];
   readonly overrideSource: string | null;
   readonly overrideToml: string | null;
@@ -176,26 +252,41 @@ export function mapIssuePathToTomlPath(
   ];
 }
 
+function lookupLineFromOrigin(
+  tomlPath: readonly string[],
+  origin: MergedFieldOrigin,
+  lookup: OrchestrationPathLookup,
+): { readonly source: string; readonly line: number | null } | null {
+  const section = tomlPath[0];
+  const effectivePath = origin.arrayIndex !== null && section !== undefined
+    ? [section, String(origin.arrayIndex), ...tomlPath.slice(2)]
+    : tomlPath;
+  if (origin.layer === "override" && lookup.overrideToml !== null && lookup.overrideSource !== null) {
+    return { source: lookup.overrideSource, line: findTomlPathLine(lookup.overrideToml, effectivePath) };
+  }
+  if (origin.layer === "defaults") {
+    return { source: "orchestration-tables.toml", line: findTomlPathLine(lookup.defaultsToml, effectivePath) };
+  }
+  return null;
+}
+
 export function locateIssueSource(
   tomlPath: readonly string[],
   lookup: OrchestrationPathLookup,
 ): { readonly source: string; readonly line: number | null } {
-  if (tomlPath[0] === "roles" && typeof tomlPath[1] === "string" && typeof tomlPath[2] === "string") {
-    const envMatch = lookup.envOverrides.find(
-      (entry) => entry.roleId === tomlPath[1] && entry.field === tomlPath[2],
-    );
-    if (envMatch !== undefined) {
-      return { source: `env:${envMatch.envKey}`, line: null };
-    }
+  const [section, id, field] = tomlPath;
+  if (section === "roles" && id !== undefined && field !== undefined) {
+    const envMatch = lookup.envOverrides.find((entry) => entry.roleId === id && entry.field === field);
+    if (envMatch !== undefined) return { source: `env:${envMatch.envKey}`, line: null };
+  }
+  if (section !== undefined && id !== undefined && field !== undefined) {
+    const origin = lookup.fieldOrigins.get(originKey(section, id, field));
+    const located = origin !== undefined ? lookupLineFromOrigin(tomlPath, origin, lookup) : null;
+    if (located !== null) return located;
   }
   if (lookup.overrideToml !== null && lookup.overrideSource !== null) {
     const overrideLine = findTomlPathLine(lookup.overrideToml, tomlPath);
-    if (overrideLine !== null) {
-      return { source: lookup.overrideSource, line: overrideLine };
-    }
+    if (overrideLine !== null) return { source: lookup.overrideSource, line: overrideLine };
   }
-  return {
-    source: "orchestration-tables.toml",
-    line: findTomlPathLine(lookup.defaultsToml, tomlPath),
-  };
+  return { source: "orchestration-tables.toml", line: findTomlPathLine(lookup.defaultsToml, tomlPath) };
 }
