@@ -45,11 +45,13 @@ it("#258 C③ 现有命令帮助不变：orca --help", async () => {
     内置命令:
       open       签发一次性码并在浏览器打开看板
       serve      在 127.0.0.1 启动后台服务
-      service    安装、卸载、查看状态或平滑重启常驻后台服务
+      service    安装、卸载、查看状态、停止或平滑重启常驻后台服务
       pair       在备用屏幕显示二维码与 8 位短码以配对新设备
       device     查看或撤掉已配对的设备（ls、revoke）
       tailscale  检查 Tailscale 配置（check）
       run        在 herdr-core 中启动带单次钩子的 claude 或 agy
+      setup      执行首次配置检查、安装防泄露替身并接管既有服务
+      doctor     只读检查安装、配置、依赖、服务、数据库与 Tailscale 状态
 
     全局选项:
       --url <url>          覆盖后台地址（环境变量：ORCA_URL）

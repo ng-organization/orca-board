@@ -1,6 +1,14 @@
 import { posix } from "node:path";
-import { LOCAL_MACHINE_CODE, parseJson } from "@orca-board/contract";
-import { z } from "zod";
+import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import {
+  SHIM_BINS,
+  SHIM_DIGEST_PATTERN,
+  checkGitleaksVersionOutput,
+  normalizeToolVersion,
+  validateShimLauncherContent,
+  verifyShimManifestJson,
+  type ParsedShimLauncherInfo,
+} from "@orca-board/host-runtime";
 import type {
   HerdrClientPort,
   HerdrExecResult,
@@ -8,13 +16,7 @@ import type {
 } from "../adapters/herdr-types.ts";
 
 const PREFLIGHT_EXEC_TIMEOUT_SECONDS = 15;
-const SHIM_BINS: readonly string[] = ["git", "gh"];
-const DIGEST_PATTERN = /^[0-9a-f]{64}$/iu;
 const REINSTALL_SHIMS_FIX = "Run `node tools/install-shims.ts` on the target device to reinstall the leak-guard shims.";
-
-const ShimManifestSchema = z.object({
-  version: z.string().min(1),
-});
 
 export type DeviceCheckId =
   | "hc_version"
@@ -46,14 +48,6 @@ export interface DevicePreflightDeps {
 type ExecOutcome =
   | { readonly ok: true; readonly result: HerdrExecResult }
   | { readonly ok: false; readonly reason: string };
-
-interface ParsedShimInfo {
-  readonly bin: string;
-  readonly digest: string;
-  readonly snapshotDir: string;
-  readonly gitleaksBin: string | null;
-  readonly privateConfigPath: string | null;
-}
 
 export interface ShimSecurityChecksResult {
   readonly checks: readonly DeviceCheckItem[];
@@ -97,63 +91,12 @@ export function execFailureDetail(result: HerdrExecResult): string {
   return `exit code ${String(result.code ?? "null")}`;
 }
 
-function matchSingleQuotedVar(content: string, name: string): string | null {
-  const pattern = new RegExp(`^${name}='([^'\\r\\n]*)'(?:\\s*\\\\)?\\s*$`, "mu");
-  const match = pattern.exec(content);
-  return match?.[1] ?? null;
-}
-
-function extractSnapshotDir(content: string): string | null {
-  const match = /^exec\s+'[^'\r\n]+'\s+'([^'\r\n]+\.mjs)'/mu.exec(content);
-  const entry = match?.[1];
-  if (entry === undefined) return null;
-  const dir = posix.dirname(entry);
-  return dir.length > 0 && dir !== "." ? dir : null;
-}
-
-function normalizeVersion(raw: string): string {
-  return raw.trim().replace(/^v/u, "");
-}
-
-function validateShimContent(
-  bin: string,
-  shimPath: string,
-  raw: Buffer,
-  expectedDigest: string,
-): { readonly ok: true; readonly info: ParsedShimInfo } | { readonly ok: false; readonly reason: string } {
-  if (raw.includes(0)) {
-    return { ok: false, reason: `${bin} at "${shimPath}" is a native binary, not a leak-guard shim` };
-  }
-  const content = raw.toString("utf8");
-  const digest = matchSingleQuotedVar(content, "ORCA_BOARD_SHIM_DIGEST");
-  if (digest === null || !DIGEST_PATTERN.test(digest)) {
-    return { ok: false, reason: `${bin} shim at "${shimPath}" is missing a valid 64-hex ORCA_BOARD_SHIM_DIGEST` };
-  }
-  if (digest.toLowerCase() !== expectedDigest.toLowerCase()) {
-    return { ok: false, reason: `${bin} shim digest mismatch (expected ${expectedDigest}, got ${digest})` };
-  }
-  const snapshotDir = extractSnapshotDir(content);
-  if (snapshotDir === null) {
-    return { ok: false, reason: `${bin} shim at "${shimPath}" does not declare a .mjs snapshot entry` };
-  }
-  return {
-    ok: true,
-    info: {
-      bin,
-      digest,
-      snapshotDir,
-      gitleaksBin: matchSingleQuotedVar(content, "ORCA_BOARD_GITLEAKS_BIN"),
-      privateConfigPath: matchSingleQuotedVar(content, "ORCA_BOARD_PRIVATE_GITLEAKS"),
-    },
-  };
-}
-
 async function inspectOneShim(
   client: Pick<HerdrClientPort, "execOnMachine">,
   machine: string,
   bin: string,
   expectedDigest: string,
-): Promise<{ readonly ok: true; readonly info: ParsedShimInfo } | { readonly ok: false; readonly reason: string }> {
+): Promise<{ readonly ok: true; readonly info: ParsedShimLauncherInfo } | { readonly ok: false; readonly reason: string }> {
   const located = await runDeviceExec(client, machine, ["which", bin]);
   if (!located.ok) return { ok: false, reason: `failed to locate ${bin}: ${located.reason}` };
   if (located.result.code !== 0) {
@@ -166,7 +109,7 @@ async function inspectOneShim(
   if (read.result.code !== 0) {
     return { ok: false, reason: `cannot read ${bin} shim at "${shimPath}": ${execFailureDetail(read.result)}` };
   }
-  return validateShimContent(bin, shimPath, read.result.stdout, expectedDigest);
+  return validateShimLauncherContent({ bin, shimPath, raw: read.result.stdout, expectedDigest });
 }
 
 async function verifyShimManifest(
@@ -181,30 +124,21 @@ async function verifyShimManifest(
   if (read.result.code !== 0) {
     return `shim manifest "${manifestPath}" is missing or unreadable: ${execFailureDetail(read.result)}`;
   }
-  let version: string;
-  try {
-    version = parseJson(read.result.stdout.toString("utf8"), ShimManifestSchema).version;
-  } catch (err: unknown) {
-    const detail = err instanceof Error ? err.message : String(err);
-    return `shim manifest "${manifestPath}" is invalid JSON or missing version: ${detail}`;
-  }
-  if (version !== expectedVersion) {
-    return `shim manifest version mismatch (expected ${expectedVersion}, got ${version})`;
-  }
-  return null;
+  const checked = verifyShimManifestJson(read.result.stdout.toString("utf8"), expectedVersion);
+  return checked.ok ? null : `shim manifest "${manifestPath}" ${checked.reason}`;
 }
 
 async function checkLeakGuardShims(
   deps: DevicePreflightDeps,
   machine: string,
-): Promise<{ readonly item: DeviceCheckItem; readonly infos: readonly ParsedShimInfo[] }> {
-  if (!DIGEST_PATTERN.test(deps.expected.shimDigest)) {
+): Promise<{ readonly item: DeviceCheckItem; readonly infos: readonly ParsedShimLauncherInfo[] }> {
+  if (!SHIM_DIGEST_PATTERN.test(deps.expected.shimDigest)) {
     return {
       item: failCheck("leak_guard_shims", "expected shimDigest is not a valid 64-hex string", REINSTALL_SHIMS_FIX),
       infos: [],
     };
   }
-  const infos: ParsedShimInfo[] = [];
+  const infos: ParsedShimLauncherInfo[] = [];
   const problems: string[] = [];
   const verifiedDirs = new Set<string>();
   for (const bin of SHIM_BINS) {
@@ -236,9 +170,9 @@ async function checkLeakGuardShims(
 async function checkGitleaks(
   deps: DevicePreflightDeps,
   machine: string,
-  infos: readonly ParsedShimInfo[],
+  infos: readonly ParsedShimLauncherInfo[],
 ): Promise<DeviceCheckItem> {
-  const expectedVer = normalizeVersion(deps.expected.gitleaksVersion);
+  const expectedVer = normalizeToolVersion(deps.expected.gitleaksVersion);
   const gitleaksBin = infos.find((info) => info.gitleaksBin !== null && info.gitleaksBin.length > 0)?.gitleaksBin ?? "gitleaks";
   const fix = `Install gitleaks ${expectedVer} on "${machine}" and reinstall the leak-guard shims.`;
   const res = await runDeviceExec(deps.client, machine, [gitleaksBin, "version"]);
@@ -246,18 +180,17 @@ async function checkGitleaks(
   if (res.result.code !== 0) {
     return failCheck("gitleaks", `gitleaks version failed: ${execFailureDetail(res.result)}`, fix);
   }
-  const actualVer = normalizeVersion(res.result.stdout.toString("utf8"));
-  if (actualVer.length === 0 || actualVer !== expectedVer) {
-    const shown = actualVer.length > 0 ? actualVer : "empty";
-    return failCheck("gitleaks", `gitleaks version mismatch (expected ${expectedVer}, got ${shown})`, fix);
+  const checked = checkGitleaksVersionOutput(res.result.stdout.toString("utf8"), expectedVer);
+  if (!checked.ok) {
+    return failCheck("gitleaks", `gitleaks version mismatch (expected ${checked.expected}, got ${checked.actual})`, fix);
   }
-  return passCheck("gitleaks", `gitleaks ${actualVer} matches pinned version ${expectedVer}`);
+  return passCheck("gitleaks", `gitleaks ${checked.version} matches pinned version ${expectedVer}`);
 }
 
 async function checkPrivateWords(
   deps: DevicePreflightDeps,
   machine: string,
-  infos: readonly ParsedShimInfo[],
+  infos: readonly ParsedShimLauncherInfo[],
 ): Promise<DeviceCheckItem> {
   const paths = [...new Set(infos.map((info) => info.privateConfigPath).filter((p): p is string => p !== null && p.length > 0))];
   if (paths.length === 0) {

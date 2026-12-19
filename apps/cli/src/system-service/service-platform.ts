@@ -49,6 +49,9 @@ export interface HealthProbeResult {
   readonly pid: number | null;
   readonly startedAt: string | null;
   readonly contractVersion: string | null;
+  readonly buildId?: string | null;
+  readonly releaseVersion?: string | null;
+  readonly releaseSeq?: number | null;
   readonly tailscaleHost?: HealthTailscaleHostSnapshot;
   readonly error: string | null;
 }
@@ -86,14 +89,16 @@ const HealthPayloadSchema = z.looseObject({
   contractVersion: z.string().optional(),
   pid: z.number().int().positive().optional(),
   startedAt: z.string().optional(),
+  buildId: z.string().nullable().optional(),
+  releaseVersion: z.string().nullable().optional(),
+  releaseSeq: z.number().int().positive().nullable().optional(),
   tailscaleHost: HealthTailscaleHostSchema.optional(),
 });
 
 function toTailscaleHostSnapshot(
   raw: z.infer<typeof HealthTailscaleHostSchema> | undefined,
 ): HealthTailscaleHostSnapshot | undefined {
-  if (raw === undefined) return undefined;
-  return { status: raw.status, ...(raw.reason !== undefined ? { reason: raw.reason } : {}) };
+  return raw === undefined ? undefined : { status: raw.status, ...(raw.reason !== undefined ? { reason: raw.reason } : {}) };
 }
 
 function defaultRunCommand(
@@ -211,13 +216,13 @@ export async function probeServerHealth(baseUrl: string, fetchImpl: CliFetchFn):
       const parsed = parseJson(await res.text(), HealthPayloadSchema);
       const ok = res.status === 200 && parsed.ok;
       const tailscaleHost = toTailscaleHostSnapshot(parsed.tailscaleHost);
-      return {
-        reachable: true, ok, shuttingDown: parsed.shuttingDown ?? false,
-        pid: parsed.pid ?? null, startedAt: parsed.startedAt ?? null,
-        contractVersion: parsed.contractVersion ?? null,
-        ...(tailscaleHost !== undefined ? { tailscaleHost } : {}),
-        error: ok ? null : `HTTP ${String(res.status)}`,
-      };
+  return {
+    reachable: true, ok, shuttingDown: parsed.shuttingDown ?? false,
+    pid: parsed.pid ?? null, startedAt: parsed.startedAt ?? null,
+    contractVersion: parsed.contractVersion ?? null, buildId: parsed.buildId ?? null,
+    releaseVersion: parsed.releaseVersion ?? null, releaseSeq: parsed.releaseSeq ?? null,
+    ...(tailscaleHost !== undefined ? { tailscaleHost } : {}), error: ok ? null : `HTTP ${String(res.status)}`,
+  };
     } catch (err: unknown) {
       const parseErr = err instanceof Error ? err.message : String(err);
       return {

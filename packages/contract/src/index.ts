@@ -197,6 +197,7 @@ export * from "./questions/question-events.ts";
 export * from "./questions/questions-contract.ts";
 export * from "./shared/collaboration-identifiers.ts";
 export * from "./config/release.ts";
+export * from "./config/install-receipt.ts";
 export * from "./gh/ci.ts";
 export * from "./gh/issues.ts";
 export * from "./pairing/tailscale-status.ts";

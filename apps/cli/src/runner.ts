@@ -10,6 +10,8 @@ import {
   handleTailscaleCommand,
   type BuiltinHandlerContext,
 } from "./builtin-handlers.ts";
+import { handleDoctorBuiltin } from "./release/doctor-command.ts";
+import { handleSetupBuiltin } from "./release/setup-command.ts";
 import { callContractProcedure, resolveSegment5Router, type CliFetchFn } from "./shared/client.ts";
 import { readNonEmptyEnv, resolveCliConfig, type ResolvedCliConfig } from "./config/config.ts";
 import { resolveCliCredential } from "./credentials/credentials.ts";
@@ -180,7 +182,7 @@ async function handleRunBuiltin(
 }
 
 function dispatchBuiltinCommand(
-  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run",
+  name: "open" | "serve" | "service" | "pair" | "device" | "tailscale" | "run" | "setup" | "doctor",
   args: readonly string[],
   globals: GlobalCliFlags,
   contractVersion: string,
@@ -195,6 +197,8 @@ function dispatchBuiltinCommand(
     case "device": return handleDeviceCommand(args, globals, contractVersion, ctx);
     case "tailscale": return handleTailscaleCommand(args, globals, contractVersion, ctx);
     case "run": return handleRunBuiltin(args, globals, contractVersion, deps, ctx);
+    case "setup": return handleSetupBuiltin({ ...ctx, args, globals, contractVersion, adapter: ctx.serviceAdapter });
+    case "doctor": return handleDoctorBuiltin({ ...ctx, args, globals, contractVersion, adapter: ctx.serviceAdapter });
   }
 }
 
