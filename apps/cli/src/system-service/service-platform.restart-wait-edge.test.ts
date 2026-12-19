@@ -179,3 +179,123 @@ it.each(["linux", "darwin"] as const)(
     });
   },
 );
+
+const STOP_QUERY_FAIL_CASES = [
+  { platform: "linux", failure: "nonzero_exit" },
+  { platform: "linux", failure: "timed_out" },
+  { platform: "darwin", failure: "nonzero_exit" },
+  { platform: "darwin", failure: "timed_out" },
+] as const;
+
+it.each(STOP_QUERY_FAIL_CASES)(
+  "$platform stop fails instead of returning already-stopped when manager query fails ($failure)",
+  async ({ platform, failure }) => {
+    const adapter: ServicePlatformAdapter = {
+      platform,
+      execPath: platform === "darwin" ? "/opt/homebrew/bin/node" : "/usr/bin/node",
+      getUid: () => 501,
+      runCommand: (...[, args]) => {
+        if (platform === "darwin" && args[0] === "print" && args[1] === "gui/501") return Promise.resolve(printed("domain ok\n"));
+        return Promise.resolve(transientFailureResult(failure));
+      },
+      ...memoryFileOps(),
+      fetchImpl: () => healthResponse(null),
+      sleep: () => Promise.resolve(),
+      nowMs: () => 1_700_000_000_000,
+    };
+    const res = await runService(platform, adapter, ["stop"]);
+    expect(res.exitCode).not.toBe(CLI_EXIT_CODES.OK);
+    expect(res.stdout).not.toContain("already-stopped");
+    expect(res.stderr.trim()).not.toBe("");
+  },
+);
+
+it("stop returns already-stopped for installed inactive services and uses >=18s systemctl stop timeout on Linux", async () => {
+  const stopSchema = z.object({ action: z.literal("stop"), installed: z.boolean(), running: z.boolean(), previousPid: z.number().nullable(), hints: z.array(z.string()) });
+  const lnxUnit = `/home/alice/.config/systemd/user/${SERVICE_NAME}.service`;
+  const lnxFiles = new Map<string, string>([[lnxUnit, "[Service]\n"]]);
+  const lnxStopTimeouts: number[] = [];
+  let lnxActive = false;
+  const lnxAdapter: ServicePlatformAdapter = {
+    platform: "linux", execPath: "/usr/bin/node", getUid: () => 501,
+    runCommand: (...[, args, timeoutMs]) => {
+      if (args[1] === "stop") { lnxStopTimeouts.push(timeoutMs); lnxActive = false; return Promise.resolve(OK_RUN); }
+      return Promise.resolve(printed(lnxActive ? "LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=4101\nUnitFileState=enabled\nExecMainStatus=0\n" : "LoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nUnitFileState=enabled\nExecMainStatus=0\n"));
+    },
+    writeFileAtomic: (p, c) => { lnxFiles.set(p, c); return Promise.resolve(); },
+    readFileIfExists: (p) => Promise.resolve(lnxFiles.get(p) ?? null),
+    removeFileIfExists: (p) => Promise.resolve(lnxFiles.delete(p)),
+    fileExists: (p) => Promise.resolve(lnxFiles.has(p)),
+    fetchImpl: () => healthResponse(null), sleep: () => Promise.resolve(), nowMs: () => 1_700_000_000_000,
+  };
+  const lnxStopped = await runService("linux", lnxAdapter, ["stop"]);
+  expect(lnxStopped.exitCode, lnxStopped.stderr).toBe(CLI_EXIT_CODES.OK);
+  expect(parseJson(lnxStopped.stdout, stopSchema)).toMatchObject({ action: "stop", installed: true, running: false, previousPid: null, hints: ["already-stopped"] });
+
+  lnxActive = true;
+  const lnxKill = await runService("linux", lnxAdapter, ["stop"]);
+  expect(lnxKill.exitCode, lnxKill.stderr).toBe(CLI_EXIT_CODES.OK);
+  expect(lnxStopTimeouts[0]).toBeGreaterThanOrEqual(18_000);
+
+  const macPlist = `/Users/alice/Library/LaunchAgents/io.orca-board.${SERVICE_NAME}.plist`;
+  const macFiles = new Map<string, string>([[macPlist, "<plist><dict/></plist>\n"]]);
+  const macAdapter: ServicePlatformAdapter = {
+    platform: "darwin", execPath: "/opt/homebrew/bin/node", getUid: () => 501,
+    runCommand: (...[, args]) => Promise.resolve(args[0] === "print" && (args[1] === "gui/501" || args[1] === "user/501") ? printed("domain ok\n") : { ...OK_RUN, exitCode: 113, stderr: "Could not find service" }),
+    writeFileAtomic: (p, c) => { macFiles.set(p, c); return Promise.resolve(); },
+    readFileIfExists: (p) => Promise.resolve(macFiles.get(p) ?? null),
+    removeFileIfExists: (p) => Promise.resolve(macFiles.delete(p)),
+    fileExists: (p) => Promise.resolve(macFiles.has(p)),
+    fetchImpl: () => healthResponse(null), sleep: () => Promise.resolve(), nowMs: () => 1_700_000_000_000,
+  };
+  const macStopped = await runService("darwin", macAdapter, ["stop"]);
+  expect(macStopped.exitCode, macStopped.stderr).toBe(CLI_EXIT_CODES.OK);
+  expect(parseJson(macStopped.stdout, stopSchema)).toMatchObject({ action: "stop", installed: true, running: false, previousPid: null, hints: ["already-stopped"] });
+});
+
+it("macOS stop and restart target user/<uid> when plist declares Background even if gui/<uid> exists, and stop also checks user/<uid> when gui/<uid> is unloaded", async () => {
+  const label = `io.orca-board.${SERVICE_NAME}`;
+  const plistPath = `/Users/alice/Library/LaunchAgents/${label}.plist`;
+  const bgPlist = `<plist><dict><key>Label</key><string>${label}</string><key>LimitLoadToSessionType</key><string>Background</string></dict></plist>\n`;
+  const makeHost = (plistText: string) => {
+    const files = new Map<string, string>([[plistPath, plistText]]);
+    const cmds: string[] = [];
+    let userPid: number | null = 5101;
+    let now = 1_700_000_000_000;
+    const adapter: ServicePlatformAdapter = {
+      platform: "darwin", execPath: "/opt/homebrew/bin/node", getUid: () => 501,
+      runCommand: (...[, args]) => {
+        cmds.push(args.join(" "));
+        const [sub, target = ""] = args;
+        if (sub === "print" && (target === "gui/501" || target === "user/501")) return Promise.resolve(printed("domain ok\n"));
+        if (sub === "print" && target === `user/501/${label}`) return Promise.resolve(userPid !== null ? printed(`\tstate = running\n\tpid = ${String(userPid)}\n`) : { ...OK_RUN, exitCode: 113, stderr: "Could not find service" });
+        if (sub === "print") return Promise.resolve({ ...OK_RUN, exitCode: 113, stderr: "Could not find service" });
+        if (sub === "bootout" && target === `user/501/${label}`) userPid = null;
+        if (sub === "bootstrap" && target === "user/501") userPid = 5102;
+        return Promise.resolve(OK_RUN);
+      },
+      writeFileAtomic: (p, c) => { files.set(p, c); return Promise.resolve(); },
+      readFileIfExists: (p) => Promise.resolve(files.get(p) ?? null),
+      removeFileIfExists: (p) => Promise.resolve(files.delete(p)),
+      fileExists: (p) => Promise.resolve(files.has(p)),
+      fetchImpl: () => healthResponse(userPid),
+      sleep: (ms) => { now += ms; return Promise.resolve(); },
+      nowMs: () => now,
+      isProcessAlive: () => false,
+    };
+    return { adapter, cmds };
+  };
+
+  const bgRestart = makeHost(bgPlist);
+  const restartRes = await runService("darwin", bgRestart.adapter, ["restart"]);
+  expect(restartRes.exitCode, restartRes.stderr).toBe(CLI_EXIT_CODES.OK);
+  expect(parseJson(restartRes.stdout, z.object({ domain: z.string(), previousPid: z.number(), pid: z.number() }))).toEqual({ domain: "user/501", previousPid: 5101, pid: 5102 });
+  expect(bgRestart.cmds).toContain(`bootout user/501/${label}`);
+  expect(bgRestart.cmds).toContain(`bootstrap user/501 ${plistPath}`);
+
+  const plainStop = makeHost(`<plist><dict><key>Label</key><string>${label}</string></dict></plist>\n`);
+  const stopRes = await runService("darwin", plainStop.adapter, ["stop"]);
+  expect(stopRes.exitCode, stopRes.stderr).toBe(CLI_EXIT_CODES.OK);
+  expect(parseJson(stopRes.stdout, z.object({ domain: z.string(), previousPid: z.number() }))).toEqual({ domain: "user/501", previousPid: 5101 });
+  expect(plainStop.cmds).toContain(`bootout user/501/${label}`);
+});
