@@ -16,8 +16,8 @@ import {
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
 
-// #457 标准 7（按 #648 U11 更新，组件测试，宽屏 1280px）：左栏顶部不再有 role=tablist / role=tab，顶部标题为「对话」/「Conversations」，
-// 底部单行四个入口为「设备」「工单」「CI」「中/EN」（英文为「Devices」「Issues」「CI」「EN/ZH」），排在项目列表后面，文字均来自共享词典键。
+// #457 标准 7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏顶部不再有 role=tablist / role=tab，顶部标题为「对话」/「Conversations」，
+// 底部单行五个入口为「设备」「工单」「CI」「额度」「中/EN」（英文为「Devices」「Issues」「CI」「Quota」「EN/ZH」），排在项目列表后面，文字均来自共享词典键。
 
 const OPEN_AGENT = "m1:t2";
 const BASE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
@@ -96,7 +96,7 @@ function readSidebarChrome(sidebar: Element): SidebarChrome {
     headerTitle,
     bottomBars: bars.length,
     entryCount: buttons.length,
-    pressed: buttons.slice(0, 3).map((el) => el.getAttribute("aria-pressed")),
+    pressed: buttons.slice(0, 4).map((el) => el.getAttribute("aria-pressed")),
     disabled: buttons.some((el) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true"),
     afterProjects: bar !== undefined && projects.length > 0
       && projects.every((el) => (el.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0),
@@ -134,15 +134,15 @@ afterEach(() => {
   setViewportWidth(1024);
 });
 
-it("#457 标准 7（按 #648 U11 更新）：左栏彻底移除 role=tablist，顶部显示对话标题，底部一排四个入口（设备、工单、CI、语言切换）排在项目列表下方，文字来自两份词典的同一个键", async () => {
+it("#457 标准 7（按 #648 U11 / #771 更新）：左栏彻底移除 role=tablist，顶部显示对话标题，底部一排五个入口（设备、工单、CI、额度、语言切换）排在项目列表下方，文字来自两份词典的同一个键", async () => {
   const zh = await openConversationAndReadSidebar("zh-CN");
   const en = await openConversationAndReadSidebar("en");
   const shape = {
     tabLists: 0,
     tabs: 0,
     bottomBars: 1,
-    entryCount: 4,
-    pressed: ["false", "false", "false"],
+    entryCount: 5,
+    pressed: ["false", "false", "false", "false"],
     disabled: false,
     afterProjects: true,
   };
@@ -150,8 +150,8 @@ it("#457 标准 7（按 #648 U11 更新）：左栏彻底移除 role=tablist，�
   expect({ ...en, headerTitle: undefined, texts: undefined }).toEqual({ ...shape, headerTitle: undefined, texts: undefined });
   expect(zh.headerTitle).toBe("对话");
   expect(en.headerTitle).toBe("Conversations");
-  expect(zh.texts).toEqual(["设备", "工单", "CI", "中/EN"]);
-  expect(en.texts).toEqual(["Devices", "Issues", "CI", "EN/ZH"]);
+  expect(zh.texts).toEqual(["设备", "工单", "CI", "额度", "中/EN"]);
+  expect(en.texts).toEqual(["Devices", "Issues", "CI", "Quota", "EN/ZH"]);
 
   const pairs: readonly [string, string][] = [
     [zh.headerTitle, en.headerTitle],
@@ -164,25 +164,25 @@ it("#457 标准 7（按 #648 U11 更新）：左栏彻底移除 role=tablist，�
   }
 });
 
-it("手机窄屏（390px）NarrowListChrome 在加载态、空态与列表态均渲染完整底部 4 入口", async () => {
+it("手机窄屏（390px）NarrowListChrome 在加载态、空态与列表态均渲染完整底部 5 入口", async () => {
   const { boardStream } = mountBoardForViewport(390, "zh-CN");
-  const expectFourNarrowEntries = (): void => {
+  const expectFiveNarrowEntries = (): void => {
     const narrow = document.querySelector(".board-narrow-home");
     if (!(narrow instanceof HTMLElement)) throw new Error("missing .board-narrow-home");
     const nav = within(narrow).getByTestId("sidebar-bottom-entries");
-    expect(["devices-open-button", "issues-open-button", "ci-open-button", "locale-toggle"].map((id) => within(nav).getByTestId(id).textContent.trim())).toEqual(["设备", "工单", "CI", "中/EN"]);
+    expect(["devices-open-button", "issues-open-button", "ci-open-button", "quota-open-button", "locale-toggle"].map((id) => within(nav).getByTestId(id).textContent.trim())).toEqual(["设备", "工单", "CI", "额度", "中/EN"]);
   };
 
   await screen.findByTestId("board-loading");
-  expectFourNarrowEntries();
+  expectFiveNarrowEntries();
 
   boardStream.push({ kind: "snapshot", seq: 1, serverTime: NOW_ISO, reason: "initial", projects: [] });
   await screen.findByTestId("board-empty");
-  expectFourNarrowEntries();
+  expectFiveNarrowEntries();
 
   boardStream.push({ ...makeSeg3BoardSnapshot(), seq: 2 });
   await screen.findByTestId("project-list");
-  expectFourNarrowEntries();
+  expectFiveNarrowEntries();
 });
 
 it("手机窄屏（390px）首帧快照未到达时点工单或 CI 可唤出抽屉（显示加载态而非空态）并能切去 CI 或设备页返回", async () => {

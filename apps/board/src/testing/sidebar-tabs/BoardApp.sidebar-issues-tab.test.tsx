@@ -30,7 +30,7 @@ import {
   toggleOf,
 } from "./sidebar-issues-test-fixture.tsx";
 
-// #532 验收标准 1–5、7（按 #648 U11 更新，组件测试，宽屏 1280px）：左栏底部四入口接通主区「工单」与「CI」子页，左栏始终保留对话列表，工单页带按项目筛选控件。
+// #532 验收标准 1–5、7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏底部五入口接通主区「工单」与「CI」子页（并在 CI 与语言切换之间含「额度」），左栏始终保留对话列表，工单页带按项目筛选控件。
 
 afterEach(() => {
   cleanup();
@@ -53,7 +53,7 @@ async function readDefaultEntries(locale: Locale): Promise<EntriesSeen> {
     tabCount: sidebar.querySelectorAll('[role="tablist"], [role="tab"]').length,
     headerTitle: sidebar.querySelector('[data-testid="sidebar-header"]')?.textContent.trim() ?? "",
     labels: entries.map(textOf),
-    pressed: entries.slice(0, 3).map((el) => el.getAttribute("aria-pressed")),
+    pressed: entries.slice(0, 4).map((el) => el.getAttribute("aria-pressed")),
     listShown: conversationListShown(sidebar),
     issuesShown: issuesPage() !== null,
   };
@@ -61,12 +61,12 @@ async function readDefaultEntries(locale: Locale): Promise<EntriesSeen> {
   return seen;
 }
 
-it("#532 第 1 条（按 #648 U11 更新）：左栏无 tablist，顶部显示对话标题，底部有设备、工单、CI、语言切换四个入口，默认均未按下且左栏始终显示对话列表", async () => {
+it("#532 第 1 条（按 #648 U11 / #771 更新）：左栏无 tablist，顶部显示对话标题，底部有设备、工单、CI、额度、语言切换五个入口，默认均未按下且左栏始终显示对话列表", async () => {
   const zh = await readDefaultEntries("zh-CN");
   const en = await readDefaultEntries("en");
-  const defaults = { tabCount: 0, pressed: ["false", "false", "false"], listShown: true, issuesShown: false };
-  expect(zh).toEqual({ headerTitle: "对话", labels: ["设备", "工单", "CI", "中/EN"], ...defaults });
-  expect(en).toEqual({ headerTitle: enMessages["board.conversations_title"], labels: ["Devices", "Issues", "CI", "EN/ZH"], ...defaults });
+  const defaults = { tabCount: 0, pressed: ["false", "false", "false", "false"], listShown: true, issuesShown: false };
+  expect(zh).toEqual({ headerTitle: "对话", labels: ["设备", "工单", "CI", "额度", "中/EN"], ...defaults });
+  expect(en).toEqual({ headerTitle: enMessages["board.conversations_title"], labels: ["Devices", "Issues", "CI", "Quota", "EN/ZH"], ...defaults });
   const enIssues = en.labels[1] ?? "";
   expect(enIssues).toMatch(/^[A-Za-z][A-Za-z -]*$/u);
   const zhKeys = keysWithValue("zh-CN", "工单");
