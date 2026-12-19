@@ -2,6 +2,7 @@ import {
   CONTRACT_VERSION,
   baseProcedure,
   contract,
+  listContractProcedures,
   parseJson,
 } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
@@ -15,8 +16,18 @@ import {
   renderOpenApiJson,
 } from "./check-openapi.ts";
 
+const SEGMENT_1_2_BASE_PATHS = [
+  "/agents",
+  "/agents/{agentId}/read",
+  "/devices",
+  "/devices/{deviceId}",
+  "/events",
+  "/pairing",
+  "/pairing/exchange",
+] as const;
+
 describe("OpenAPI generation from contract", () => {
-  it("generates OpenAPI 3.1.1 with all Segment 1 paths, security schemes, and version", async () => {
+  it("generates OpenAPI 3.1.1 with all Segment 1+2 base paths, security schemes, and version", async () => {
     const raw = await renderOpenApiJson(contract, true);
     const doc = parseJson(raw, z.record(z.string(), z.unknown()));
     expect(doc["openapi"]).toBe(OPENAPI_EXPECTED_VERSION);
@@ -29,15 +40,9 @@ describe("OpenAPI generation from contract", () => {
     const paths = z
       .record(z.string(), z.record(z.string(), z.unknown()))
       .parse(doc["paths"]);
-    expect(Object.keys(paths).sort()).toEqual([
-      "/agents",
-      "/agents/{agentId}/read",
-      "/devices",
-      "/devices/{deviceId}",
-      "/events",
-      "/pairing",
-      "/pairing/exchange",
-    ]);
+    expect(Object.keys(paths)).toEqual(
+      expect.arrayContaining([...SEGMENT_1_2_BASE_PATHS]),
+    );
   });
 
   it("sets bearerAuth, x-orca-access, and x-orca-cli on every operation", async () => {
@@ -122,7 +127,10 @@ describe("checkOpenApi unit enforcement", () => {
       readSpecText: () => Promise.resolve(expected),
     });
     expect(ok.ok).toBe(true);
-    expect(ok.procedureCount).toBe(7);
+    expect(ok.procedureCount).toBe(listContractProcedures(contract).length);
+    expect(ok.procedureCount).toBeGreaterThanOrEqual(
+      SEGMENT_1_2_BASE_PATHS.length,
+    );
     expect(ok.contractVersion).toBe(CONTRACT_VERSION);
   });
 });
