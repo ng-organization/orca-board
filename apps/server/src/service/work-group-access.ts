@@ -46,11 +46,13 @@ function canRoleSpawnChildren(roleId: string, roles: readonly RoleEntry[]): bool
 
 export function checkStartWorkGroupAccess(
   identity: Identity,
+  projectId: string,
   roles: readonly RoleEntry[],
 ): WorkGroupServiceError | null {
   if (identity.kind === "owner") return null;
   if (
     identity.kind === "role" &&
+    identity.projectId === projectId &&
     (identity.role === LIAISON_ROLE_ID || canRoleSpawnChildren(identity.role, roles))
   ) {
     return null;
