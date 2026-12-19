@@ -4,7 +4,9 @@ import {
   type CliTranslator,
 } from "../shared/messages.ts";
 import {
+  defaultIsProcessAlive,
   probeServerHealth,
+  usesRealServicePlatformIo,
   type CommandExecResult,
   type HealthProbeResult,
   type HealthTailscaleHostSnapshot,
@@ -13,9 +15,10 @@ import {
 } from "./service-platform.ts";
 import type { ServiceDefinitionSpec, ServicePlatform } from "./service-spec.ts";
 
-export type ServiceAction = "install" | "uninstall" | "status" | "restart";
+export type ServiceAction = "install" | "uninstall" | "status" | "stop" | "restart";
 export type ServiceManagerKind = "systemd-user" | "launchd";
 
+export const SERVICE_STOP_SETTLE_MS = 16_000;
 const MAX_TAILSCALE_SETTLE_MS = 3_000;
 const TAILSCALE_SETTLE_POLL_MS = 100;
 
@@ -217,6 +220,28 @@ export function appendInstallTailscaleHint(
 ): readonly string[] {
   const hint = formatServiceTailscaleHostHint(tailscaleHost, translator);
   return hint !== null ? [...baseHints, hint] : baseHints;
+}
+
+async function probeProcessAlive(
+  adapter: ServicePlatformAdapter,
+  pid: number,
+): Promise<boolean | null> {
+  if (adapter.isProcessAlive !== undefined) return adapter.isProcessAlive(pid);
+  if (usesRealServicePlatformIo(adapter)) return defaultIsProcessAlive(pid);
+  return null;
+}
+
+export async function waitUntilProcessExited(params: {
+  readonly adapter: ServicePlatformAdapter;
+  readonly pid: number;
+  readonly deadlineMs: number;
+}): Promise<boolean> {
+  for (;;) {
+    const alive = await probeProcessAlive(params.adapter, params.pid);
+    if (alive !== true) return true;
+    if (params.adapter.nowMs() >= params.deadlineMs) return false;
+    await params.adapter.sleep(100);
+  }
 }
 
 export function buildMutationOutput(params: {

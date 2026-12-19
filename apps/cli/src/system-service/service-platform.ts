@@ -34,6 +34,7 @@ export interface ServicePlatformAdapter {
   readonly fetchImpl: CliFetchFn;
   sleep(ms: number): Promise<void>;
   nowMs(): number;
+  isProcessAlive?(pid: number): boolean | Promise<boolean>;
 }
 
 export interface HealthTailscaleHostSnapshot {
@@ -92,10 +93,7 @@ function toTailscaleHostSnapshot(
   raw: z.infer<typeof HealthTailscaleHostSchema> | undefined,
 ): HealthTailscaleHostSnapshot | undefined {
   if (raw === undefined) return undefined;
-  return {
-    status: raw.status,
-    ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
-  };
+  return { status: raw.status, ...(raw.reason !== undefined ? { reason: raw.reason } : {}) };
 }
 
 function defaultRunCommand(
@@ -179,6 +177,16 @@ export function usesRealServicePlatformIo(adapter: ServicePlatformAdapter): bool
   );
 }
 
+export function defaultIsProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: unknown) {
+    return !(err instanceof Error && "code" in err && err.code === "ESRCH");
+  }
+}
+
 export function createDefaultServicePlatformAdapter(overrides?: Partial<ServicePlatformAdapter>): ServicePlatformAdapter {
   return {
     platform: overrides?.platform ?? process.platform,
@@ -192,6 +200,7 @@ export function createDefaultServicePlatformAdapter(overrides?: Partial<ServiceP
     fetchImpl: overrides?.fetchImpl ?? defaultCliFetch,
     sleep: overrides?.sleep ?? ((ms: number) => new Promise<void>((resolveSleep) => { setTimeout(resolveSleep, ms); })),
     nowMs: overrides?.nowMs ?? (() => Date.now()),
+    isProcessAlive: overrides?.isProcessAlive ?? defaultIsProcessAlive,
   };
 }
 
@@ -244,14 +253,7 @@ function hasManagerProcessExited(manager: ManagerRuntimeSnapshot, observedNewPid
 function buildExitedOutcome(manager: ManagerRuntimeSnapshot, probe: HealthProbeResult): ServiceReadyOutcome {
   const exitCode = getManagerExitCode(manager);
   const codeText = exitCode !== null ? `, exitCode=${String(exitCode)}` : "";
-  return {
-    ready: false,
-    health: probe,
-    managerPid: manager.pid,
-    managerState: manager.state,
-    reason: `service exited (state=${manager.state}${codeText})`,
-    failureKind: "exited",
-  };
+  return { ready: false, health: probe, managerPid: manager.pid, managerState: manager.state, reason: `service exited (state=${manager.state}${codeText})`, failureKind: "exited" };
 }
 
 function classifyTimeoutFailure(manager: ManagerRuntimeSnapshot, probe: HealthProbeResult): ServiceNotReadyKind {

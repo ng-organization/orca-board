@@ -156,9 +156,12 @@ export {
   executeServiceCommand,
   formatServiceHelp,
   parseServiceCommandArgs,
+  stopInstalledService,
   type ExecuteServiceCommandOptions,
   type ServiceCommandArgsResult,
 } from "./system-service/service-command.ts";
+export { stopDarwinService } from "./system-service/service-ops-darwin.ts";
+export { stopLinuxService } from "./system-service/service-ops-linux.ts";
 export {
   inspectInstalledServiceRuntime,
   parseLaunchdPlistEnvironment,
@@ -187,6 +190,7 @@ export {
 export {
   DEFAULT_DARWIN_LABEL,
   DEFAULT_SERVICE_NAME,
+  ORCA_INSTALL_ROOT_ENV,
   buildServiceEnvironment,
   buildServicePath,
   normalizeOptionalValue,
@@ -194,6 +198,8 @@ export {
   renderLaunchdPlist,
   renderSystemdEnvFile,
   renderSystemdUnit,
+  resolveManagedInstallPaths,
+  resolveManagedInstallRoot,
   resolveServiceFiles,
   resolveServiceIdentity,
   validateServiceName,
@@ -203,6 +209,8 @@ export {
   type ServicePlatform,
 } from "./system-service/service-spec.ts";
 export {
+  SERVICE_STOP_SETTLE_MS,
+  waitUntilProcessExited,
   type ServiceAction,
   type ServiceManagerKind,
   type ServiceMutationOutput,

@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   DEFAULT_DARWIN_LABEL, DEFAULT_SERVICE_NAME,
   ORCA_BOARD_DIST_DIR_ENV, ORCA_DATA_DIR_ENV, ORCA_HC_BIN_ENV, ORCA_HOME_ENV, ORCA_LOG_DIR_ENV, ORCA_PORT_ENV, ORCA_STATE_DIR_ENV, ORCA_TAILSCALE_APP_BIN_ENV, ORCA_TAILSCALE_BIN_ENV,
@@ -7,6 +7,8 @@ import {
 } from "@orca-board/host-runtime";
 
 export { DEFAULT_DARWIN_LABEL, DEFAULT_SERVICE_NAME };
+
+export const ORCA_INSTALL_ROOT_ENV = "ORCA_INSTALL_ROOT";
 
 export type ServicePlatform = "linux" | "darwin";
 
@@ -61,6 +63,51 @@ export function normalizeOptionalValue(value: string | undefined): string | unde
   if (value === undefined) return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function resolveManagedInstallRoot(
+  env: Readonly<Record<string, string | undefined>>,
+): string | null {
+  const raw = readNonEmptyEnv(env, ORCA_INSTALL_ROOT_ENV);
+  if (raw === undefined || !isAbsolute(raw)) return null;
+  return resolve(raw);
+}
+
+export function resolveManagedInstallPaths(installRoot: string): {
+  readonly nodePath: string;
+  readonly serverEntryPath: string;
+} {
+  return {
+    nodePath: join(installRoot, "current", "bin", "node"),
+    serverEntryPath: join(installRoot, "current", "app", "apps", "server", "src", "index.ts"),
+  };
+}
+
+function isPathInsideDir(candidate: string, dir: string): boolean {
+  return candidate === dir || candidate.startsWith(`${dir}/`);
+}
+
+function copyServiceEnvEntries(
+  env: Readonly<Record<string, string | undefined>>,
+  out: Record<string, string>,
+  installRoot: string | null,
+): void {
+  if (installRoot !== null) out[ORCA_INSTALL_ROOT_ENV] = installRoot;
+  for (const key of ABSOLUTE_PATH_ENV_KEYS) {
+    const val = readNonEmptyEnv(env, key);
+    if (val === undefined) continue;
+    const resolvedVal = resolve(val);
+    if (installRoot !== null && key === ORCA_BOARD_DIST_DIR_ENV && isPathInsideDir(resolvedVal, installRoot)) continue;
+    out[key] = resolvedVal;
+  }
+  for (const key of ABSOLUTE_ONLY_XDG_ENV_KEYS) {
+    const val = readAbsoluteEnvPath(env, key);
+    if (val !== undefined) out[key] = val;
+  }
+  for (const key of RAW_PASSTHROUGH_ENV_KEYS) {
+    const val = readNonEmptyEnv(env, key);
+    if (val !== undefined) out[key] = val;
+  }
 }
 
 export function resolveServiceIdentity(params: {
@@ -166,29 +213,10 @@ export function buildServiceEnvironment(params: {
     ORCA_SERVICE_MODE: "1",
   };
   const orcaHome = normalizeOrcaHome(params.orcaHome, params.env);
-  if (orcaHome !== undefined) {
-    out[ORCA_HOME_ENV] = orcaHome;
-  }
-  if (params.portOverride !== undefined) {
-    out[ORCA_PORT_ENV] = String(params.portOverride);
-  } else {
-    const envPort = readNonEmptyEnv(params.env, ORCA_PORT_ENV);
-    if (envPort !== undefined) {
-      out[ORCA_PORT_ENV] = envPort;
-    }
-  }
-  for (const key of ABSOLUTE_PATH_ENV_KEYS) {
-    const val = readNonEmptyEnv(params.env, key);
-    if (val !== undefined) out[key] = resolve(val);
-  }
-  for (const key of ABSOLUTE_ONLY_XDG_ENV_KEYS) {
-    const val = readAbsoluteEnvPath(params.env, key);
-    if (val !== undefined) out[key] = val;
-  }
-  for (const key of RAW_PASSTHROUGH_ENV_KEYS) {
-    const val = readNonEmptyEnv(params.env, key);
-    if (val !== undefined) out[key] = val;
-  }
+  if (orcaHome !== undefined) out[ORCA_HOME_ENV] = orcaHome;
+  const portVal = params.portOverride !== undefined ? String(params.portOverride) : readNonEmptyEnv(params.env, ORCA_PORT_ENV);
+  if (portVal !== undefined) out[ORCA_PORT_ENV] = portVal;
+  copyServiceEnvEntries(params.env, out, resolveManagedInstallRoot(params.env));
   return out;
 }
 
@@ -254,47 +282,34 @@ function escapeXml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
 }
 
-export function renderLaunchdPlist(spec: ServiceDefinitionSpec): string {
-  const envKeys = Object.keys(spec.environment).sort((a, b) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
-  const envLines = envKeys.flatMap((key) => [
-    `    <key>${escapeXml(key)}</key>`,
-    `    <string>${escapeXml(spec.environment[key] ?? "")}</string>`,
-  ]);
+export function renderLaunchdPlist(
+  spec: ServiceDefinitionSpec,
+  options?: { readonly limitLoadToSessionType?: "Background" },
+): string {
+  const envKeys = Object.keys(spec.environment).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const envLines = envKeys.map((key) => `    <key>${escapeXml(key)}</key>\n    <string>${escapeXml(spec.environment[key] ?? "")}</string>`);
+  const sessionTypeLines = options?.limitLoadToSessionType !== undefined
+    ? [`  <key>LimitLoadToSessionType</key>\n  <string>${escapeXml(options.limitLoadToSessionType)}</string>`]
+    : [];
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
     '<plist version="1.0">',
     "<dict>",
-    "  <key>Label</key>",
-    `  <string>${escapeXml(spec.identity.darwinLabel)}</string>`,
-    "  <key>ProgramArguments</key>",
-    "  <array>",
-    `    <string>${escapeXml(spec.nodePath)}</string>`,
-    `    <string>${escapeXml(spec.serverEntryPath)}</string>`,
-    "  </array>",
+    `  <key>Label</key>\n  <string>${escapeXml(spec.identity.darwinLabel)}</string>`,
+    `  <key>ProgramArguments</key>\n  <array>\n    <string>${escapeXml(spec.nodePath)}</string>\n    <string>${escapeXml(spec.serverEntryPath)}</string>\n  </array>`,
     "  <key>EnvironmentVariables</key>",
     "  <dict>",
     ...envLines,
     "  </dict>",
-    "  <key>RunAtLoad</key>",
-    "  <true/>",
-    "  <key>KeepAlive</key>",
-    "  <dict>",
-    "    <key>SuccessfulExit</key>",
-    "    <false/>",
-    "  </dict>",
-    "  <key>ThrottleInterval</key>",
-    "  <integer>2</integer>",
-    "  <key>ExitTimeOut</key>",
-    "  <integer>15</integer>",
-    "  <key>ProcessType</key>",
-    "  <string>Background</string>",
-    "  <key>StandardOutPath</key>",
-    "  <string>/dev/null</string>",
-    "  <key>StandardErrorPath</key>",
-    "  <string>/dev/null</string>",
+    "  <key>RunAtLoad</key>\n  <true/>",
+    "  <key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>",
+    "  <key>ThrottleInterval</key>\n  <integer>2</integer>",
+    "  <key>ExitTimeOut</key>\n  <integer>15</integer>",
+    "  <key>ProcessType</key>\n  <string>Background</string>",
+    ...sessionTypeLines,
+    "  <key>StandardOutPath</key>\n  <string>/dev/null</string>",
+    "  <key>StandardErrorPath</key>\n  <string>/dev/null</string>",
     "</dict>",
     "</plist>",
   ];
