@@ -161,28 +161,58 @@ it("preserves sibling keys under projects when merging file config with remote_a
 it.each([
   {
     label: "HTTPS password containing unescaped slash",
-    badUrl: "https://alice:abc/def@localhost:3000/a/b.git",
-    secrets: ["alice", "abc/def"],
+    badUrl: "https://alice:abc/xyz@localhost:3000/a/b.git",
+    secrets: ["alice", "abc/xyz"],
+  },
+  {
+    label: "HTTPS password with unescaped slash, plus, and equals",
+    badUrl: "https://alice:abc/xyz+gh==@localhost/x",
+    secrets: ["alice", "abc", "xyz", "gh"],
+  },
+  {
+    label: "HTTPS password with trailing comma",
+    badUrl: "https://alice:abc,@localhost/x",
+    secrets: ["alice", "abc"],
+  },
+  {
+    label: "HTTPS password with parentheses",
+    badUrl: "https://alice:p(ss)@localhost/x",
+    secrets: ["alice", "p(ss)"],
+  },
+  {
+    label: "HTTPS password with embedded comma",
+    badUrl: "https://alice:ab,cd@localhost/x",
+    secrets: ["alice", "ab,cd"],
+  },
+  {
+    label: "HTTPS password with apostrophe",
+    badUrl: "https://alice:p'ss@localhost/x",
+    secrets: ["alice", "p'ss"],
+  },
+  {
+    label: "key= prefix before malformed credential URL",
+    badUrl: "key=https://alice:abc/xyz@localhost/x",
+    secrets: ["alice", "abc", "xyz"],
   },
   {
     label: "HTTPS numeric password before unescaped slash on dotless host",
-    badUrl: "https://alice:123/def@localhost:3000/a/b.git",
-    secrets: ["alice", "123", "def"],
+    badUrl: "https://alice:123/xyz@localhost:3000/a/b.git",
+    secrets: ["alice", "123", "xyz"],
   },
   {
     label: "HTTPS empty password before unescaped slash",
-    badUrl: "https://alice:/def@localhost/a/b.git",
-    secrets: ["alice", "def"],
+    badUrl: "https://alice:/xyz@localhost/a/b.git",
+    secrets: ["alice", "xyz"],
   },
   {
     label: "HTTPS numeric password before query delimiter",
-    badUrl: "https://alice:123?def@localhost/a/b.git",
-    secrets: ["alice", "123", "def"],
+    badUrl: "https://alice:123?xyz@localhost/a/b.git",
+    secrets: ["alice", "123", "xyz"],
   },
   {
     label: "HTTPS numeric password before unescaped slash on github.com",
-    badUrl: "https://alice:123/def@github.com/a/b.git",
-    secrets: ["alice", "123", "def"],
+    badUrl: "https://alice:123/xyz@github.com/a/b.git",
+    secrets: ["alice", "123", "xyz"],
   },
   {
     label: "leading @ followed by second @ with userinfo",
@@ -226,17 +256,11 @@ it.each([
     const err = caught instanceof ConfigValidationError ? caught : null;
     expect(err?.issues.length, testCase.name).toBeGreaterThan(0);
     for (const secret of secrets) {
-      expect(
-        (err?.message ?? "").replaceAll("defaults.toml", ""),
-        testCase.name,
-      ).not.toContain(secret);
+      expect(err?.message ?? "", testCase.name).not.toContain(secret);
       for (const issue of err?.issues ?? []) {
         expect(issue.path, testCase.name).not.toContain(secret);
         expect(issue.message, testCase.name).not.toContain(secret);
-        expect(
-          issue.hint.replaceAll("defaults.toml", ""),
-          testCase.name,
-        ).not.toContain(secret);
+        expect(issue.hint, testCase.name).not.toContain(secret);
       }
     }
   }

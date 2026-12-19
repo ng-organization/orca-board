@@ -7,14 +7,19 @@ const URL_STOP_CHARS = new Set([
   " ", "\t", "\r", "\n",
   '"', "'", "`", "<", ">", "(", ")", "{", "}", ",", ";",
 ]);
-const AUTHORITY_STOP_CHARS = new Set([...URL_STOP_CHARS, "/", "?", "#"]);
-const SCP_USER_STOP_CHARS = new Set([...URL_STOP_CHARS, "/", "\\", "[", "]"]);
-const SCP_HOST_STOP_CHARS = new Set([...AUTHORITY_STOP_CHARS, "\\"]);
-const TOKEN_STOP_CHARS = new Set([
-  " ", "\t", "\r", "\n",
-  '"', "'", "`", ",", "=", "(", ")", "[", "]",
+// RFC 3986 userinfo allows sub-delims (`!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`,
+// `,`, `;`, `=`); only terminate authority on whitespace, quotes, path/query/
+// fragment delimiters, backslashes, or angle brackets.
+const AUTHORITY_STOP_CHARS = new Set([
+  " ", "\t", "\r", "\n", "\f", "\v",
+  '"', "`", "/", "?", "#", "\\", "<", ">",
 ]);
-const EMAIL_TRAILING_PUNCT = new Set([".", ":", ";", "?", "!"]);
+const SCP_USER_STOP_CHARS = new Set([...URL_STOP_CHARS, "/", "\\", "[", "]"]);
+const SCP_HOST_STOP_CHARS = new Set([...URL_STOP_CHARS, "/", "?", "#", "\\"]);
+const LEADING_WRAP_CHARS = new Set(['"', "'", "`"]);
+const TRAILING_WRAP_CHARS = new Set(['"', "'", "`", ",", ".", ":", ";"]);
+const WHITESPACE_CHAR_RE = /\s/u;
+const NPM_SCOPED_PACKAGE_RE = /^@[a-z0-9._-]+(?:\/[a-z0-9._-]+)?$/iu;
 
 function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
@@ -130,9 +135,9 @@ function consumeSchemeUrl(
 
 /**
  * Redacts userinfo credentials from URLs (`scheme://userinfo@host...`, including
- * dotless hosts, ports, and IPv6 literals) and SCP-style remotes
- * (`userinfo@host:path`), replacing the credential segment with `<redacted>`
- * without regex backtracking. Leaves credential-free URLs intact.
+ * RFC 3986 sub-delims, dotless hosts, ports, and IPv6 literals) and SCP-style
+ * remotes (`userinfo@host:path`), replacing the credential segment with
+ * `<redacted>` without regex backtracking. Leaves credential-free URLs intact.
  */
 export function redactRemoteUrlCredentials(text: string): string {
   let cursor = 0;
@@ -165,34 +170,65 @@ export function redactRemoteUrlCredentials(text: string): string {
   return changed ? out + text.slice(cursor) : text;
 }
 
-function isSafeAtToken(token: string): boolean {
-  const firstAt = token.indexOf("@");
+function splitWordWrappers(word: string): {
+  readonly leading: string;
+  readonly core: string;
+  readonly trailing: string;
+} {
+  let start = 0;
+  while (start < word.length && LEADING_WRAP_CHARS.has(word[start] ?? "")) {
+    start += 1;
+  }
+  let end = word.length;
+  while (end > start && TRAILING_WRAP_CHARS.has(word[end - 1] ?? "")) {
+    end -= 1;
+  }
+  return {
+    leading: word.slice(0, start),
+    core: word.slice(start, end),
+    trailing: word.slice(end),
+  };
+}
+
+function isRedactedUrlCore(core: string): boolean {
+  const prefix = `${REDACTED_USERINFO}@`;
+  if (core.startsWith(prefix)) {
+    return core.length > prefix.length;
+  }
+  const schemeSep = findNextSchemeSep(core, 0);
+  if (schemeSep !== -1 && findSchemeStart(core, schemeSep) === 0) {
+    const rest = core.slice(schemeSep + 3);
+    return rest.startsWith(prefix) && rest.length > prefix.length;
+  }
+  return false;
+}
+
+function isSafeAtCore(core: string): boolean {
+  const firstAt = core.indexOf("@");
   if (firstAt < 0) {
     return true;
   }
-  if (firstAt === 0) {
-    return token.indexOf("@", 1) === -1;
-  }
-  if (
-    token.startsWith(`${REDACTED_USERINFO}@`) &&
-    token.indexOf("@", REDACTED_USERINFO.length + 1) === -1
-  ) {
-    return true;
-  }
-  const schemeSep = findNextSchemeSep(token, 0);
-  if (schemeSep !== -1 && findSchemeStart(token, schemeSep) === 0) {
-    const rest = token.slice(schemeSep + 3);
-    if (rest.startsWith(`${REDACTED_USERINFO}@`)) {
-      return !rest.includes("@", REDACTED_USERINFO.length + 1);
-    }
+  if (core.lastIndexOf("@") !== firstAt) {
     return false;
   }
-  let emailEnd = token.length;
-  while (emailEnd > 0 && EMAIL_TRAILING_PUNCT.has(token[emailEnd - 1] ?? "")) {
-    emailEnd -= 1;
+  if (firstAt === 0) {
+    return NPM_SCOPED_PACKAGE_RE.test(core);
   }
-  const emailCore = token.slice(0, emailEnd);
-  return emailCore.length > 0 && replaceEmailLikeSubstrings(emailCore, "") === "";
+  if (isRedactedUrlCore(core)) {
+    return true;
+  }
+  // Keep standalone plain emails so the final email-scrub step replaces them
+  // with <redacted-key>; malformed URLs containing email-like tails fail here
+  // and are redacted as a whole word instead of leaking their prefix.
+  return replaceEmailLikeSubstrings(core, "") === "";
+}
+
+function redactWordIfUnsafe(word: string): string {
+  if (!word.includes("@")) {
+    return word;
+  }
+  const { leading, core, trailing } = splitWordWrappers(word);
+  return isSafeAtCore(core) ? word : leading + REDACTED_USERINFO + trailing;
 }
 
 function redactUnsafeAtTokens(text: string): string {
@@ -202,34 +238,43 @@ function redactUnsafeAtTokens(text: string): string {
 
   while (cursor < text.length) {
     const ch = text[cursor] ?? "";
-    if (TOKEN_STOP_CHARS.has(ch)) {
+    if (WHITESPACE_CHAR_RE.test(ch)) {
       if (changed) {
         out += ch;
       }
       cursor += 1;
       continue;
     }
-    const tokenEnd = scanUntil(text, cursor, TOKEN_STOP_CHARS);
-    const token = text.slice(cursor, tokenEnd);
-    if (!isSafeAtToken(token)) {
-      if (!changed) {
-        out = text.slice(0, cursor);
-        changed = true;
-      }
-      out += REDACTED_USERINFO;
-    } else if (changed) {
-      out += token;
+    let wordEnd = cursor;
+    while (wordEnd < text.length && !WHITESPACE_CHAR_RE.test(text[wordEnd] ?? "")) {
+      wordEnd += 1;
     }
-    cursor = tokenEnd;
+    const word = text.slice(cursor, wordEnd);
+    const sanitized = redactWordIfUnsafe(word);
+    if (sanitized !== word && !changed) {
+      out = text.slice(0, cursor);
+      changed = true;
+    }
+    if (changed) {
+      out += sanitized;
+    }
+    cursor = wordEnd;
   }
   return changed ? out : text;
 }
 
 /**
  * Sanitizes configuration error messages by redacting URL/SCP userinfo
- * credentials, malformed tokens containing `@` after the first character
- * (excluding already-redacted single-`@` forms and plain emails) or multiple
- * `@` characters, and any remaining email-like substrings.
+ * credentials, then replacing any remaining whitespace-delimited word that
+ * contains `@` (except single npm scoped package names, already-redacted
+ * `<redacted>@<rest>` / `<scheme>://<redacted>@<rest>` forms, and standalone
+ * plain email addresses), and finally replacing standalone email addresses with
+ * `<redacted-key>`.
+ *
+ * The whole-word `@` guard must run before `replaceEmailLikeSubstrings`;
+ * otherwise email-like tails inside malformed URLs (e.g.
+ * `https://alice:abc/xyz@github.com/a/b`) would be partially replaced and leak
+ * their credential prefix.
  */
 export function sanitizeConfigErrorText(text: string): string {
   const urlRedacted = redactRemoteUrlCredentials(text);
