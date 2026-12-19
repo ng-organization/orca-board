@@ -31,6 +31,7 @@ export type BatchPlanValidation =
 /**
  * 全仓 lint 分批规则（严禁使用 `.`；按体量均衡拆分并保留独立子进程隔离以控制单批内存，
  * 新增顶层目录、根目录文件、apps/ 下新应用与 apps/server/src 下新子目录均会被覆盖校验拦截）。
+ * 按单批耗时从长到短排列，配合并发调度先启动最慢批次（如 apps/board）以缩短长尾等待。
  */
 export const DEFAULT_LINT_BATCH_RULES: readonly BatchRule[] = [
   {
