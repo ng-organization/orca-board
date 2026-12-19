@@ -6,7 +6,7 @@ import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { DockFallbackScreenPre, DockManualTerminalNotice, DockPanelShell, DockSecondaryTerminalButton } from "./ApprovalDockPanel.tsx";
 import {
   EMPTY_ASK_DRAFT, buildAskUserSubmitPayload, countUnansweredAskItems,
-  isAskDraftAnswered, toggleAskOptionInDraft, updateAskFreeTextInDraft, type AskItemDraft,
+  hasAskDraftFreeText, isAskDraftAnswered, toggleAskOptionInDraft, updateAskFreeTextInDraft, type AskItemDraft,
 } from "./ask-user-draft.ts";
 
 export interface AskUserDockPanelProps {
@@ -18,6 +18,7 @@ export interface AskUserDockPanelProps {
   readonly onRemoveQuote: (index: number) => void;
   readonly onSubmitAnswer: (questionId: QuestionId, answer: SubmitQuestionAnswerPayload) => void;
   readonly onOpenTerminal: () => void;
+  readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
 }
 
 function ensureOptionRowVisible(container: HTMLElement | null, target: HTMLElement): void {
@@ -253,15 +254,23 @@ function AskNavigationFooter(props: {
 }
 
 export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | null {
-  const { locale, question, detail, isSubmitting } = props;
+  const { locale, question, detail, isSubmitting, onComposerDraftChange } = props;
   const [rawStepIndex, setRawStepIndex] = useState<number>(0);
   const [drafts, setDrafts] = useState<Readonly<Record<number, AskItemDraft>>>({});
   const totalSteps = detail.items.length;
   const stepIndex = totalSteps > 0 ? Math.min(rawStepIndex, totalSteps - 1) : 0;
   const currentItem = detail.items[stepIndex];
+  const isObserved = question.source === "observed";
+  const hasFreeTextDraft =
+    currentItem !== undefined && question.answerableOnBoard && !isObserved && hasAskDraftFreeText(detail.items, drafts);
+  useEffect(() => {
+    onComposerDraftChange?.(hasFreeTextDraft);
+  }, [hasFreeTextDraft, onComposerDraftChange]);
+  useEffect(() => () => {
+    onComposerDraftChange?.(false);
+  }, [onComposerDraftChange]);
   if (currentItem === undefined) return null;
   const currentDraft = drafts[stepIndex] ?? EMPTY_ASK_DRAFT;
-  const isObserved = question.source === "observed";
 
   return (
     <DockPanelShell

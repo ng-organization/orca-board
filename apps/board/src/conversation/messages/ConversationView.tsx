@@ -242,6 +242,7 @@ function ConversationComposerDock(props: {
       <AskUserDockPanel
         key={activeQuestion.id} locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.askUser}
         isSubmitting={snapshot.submittingIds.has(activeQuestion.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
+        onComposerDraftChange={viewProps.onComposerDraftChange}
         onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer); }} onOpenTerminal={props.onOpenTerminal}
       />
     );

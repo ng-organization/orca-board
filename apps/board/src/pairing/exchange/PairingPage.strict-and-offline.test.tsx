@@ -243,8 +243,11 @@ it("immediately dispatches short-code exchange when offline, shows NETWORK_ERROR
   const apiBundle = createBoardApiClient({
     baseUrl: "http://127.0.0.1:47130",
     getToken: () => null,
-    fetch: () => {
-      fetchAttempts += 1;
+    fetch: (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (decodeURIComponent(new URL(req.url).pathname) === "/api/pairing/exchange") {
+        fetchAttempts += 1;
+      }
       return Promise.reject(new TypeError("Failed to fetch"));
     },
   });
