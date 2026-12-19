@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   API_PREFIX,
   CONTRACT_VERSION,
@@ -8,11 +8,15 @@ import {
   ConversationSessionIdSchema,
   parseJson,
 } from "@orca-board/contract";
-import { build as viteBuild } from "vite";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { fakeHcHelloWireResult } from "./adapters/herdr-hello-test-fixture.ts";
-import { bootWithBoardClock, mintBoardPairingCode } from "./board-browser-test-fixture.ts";
+import {
+  bootWithBoardClock,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  type ResolvedBoardDist,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #764 fake herdr-core for AIs started by hand (no hook). Every `hc connect` process the backend opens (the
@@ -271,11 +275,9 @@ async function pairBoardDevice(server: RunningServer): Promise<string> {
   return z.object({ token: z.string() }).parse(reply.body).token;
 }
 
-/** Builds the board once into a fresh folder under `rootDir` and returns that folder. */
-export async function buildBoardInto(rootDir: string): Promise<string> {
-  const outDir = join(rootDir, "board-dist");
-  await viteBuild({ root: resolve(import.meta.dirname, "../../board"), logLevel: "silent", build: { outDir, emptyOutDir: true } });
-  return outDir;
+/** Resolves the prebuilt board dist (or builds a disposable fallback dist when unset). */
+export function resolveObservedBoardDist(): Promise<ResolvedBoardDist> {
+  return resolvePrebuiltBoardDist();
 }
 
 export interface ObservedBoard {

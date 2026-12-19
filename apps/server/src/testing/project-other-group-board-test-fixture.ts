@@ -1,22 +1,17 @@
-import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { Page } from "playwright-core";
 import { z } from "zod";
 import {
-  CHROMIUM_LAUNCH_ARGS,
+  createScopedBoardContexts,
+  getSharedBoardBrowser,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
 } from "../board-browser-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
 
-// Browser helpers for the #434 board tests: build the board once into a temporary folder, open it signed in,
+// Browser helpers for the #434 board tests: resolve the prebuilt board, open it signed in,
 // and read the left column (`aside.board-sidebar`) as "which project header each terminal row sits under".
 // Rows follow the #352 selector contract: `[role="treeitem"][data-terminal-id="<terminal id>"]`.
-
-const BOARD_DIR = resolve(import.meta.dirname, "../../../board");
 
 interface OpenBoardOptions {
   readonly viewport?: { readonly width: number; readonly height: number };
@@ -34,22 +29,17 @@ export interface BoardTools {
   ) => Promise<Page>;
 }
 
-/** Builds the board, starts one headless browser, runs `body`, then cleans both up. */
+/** Resolves the prebuilt board and opens pages on the shared browser, runs `body`, then closes contexts and dist. */
 export async function withBoardTools(body: (tools: BoardTools) => Promise<void>): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), "orca-other-group-board-"));
-  let browser: Browser | null = null;
+  const dist = await resolvePrebuiltBoardDist();
+  const contexts = createScopedBoardContexts(await getSharedBoardBrowser());
   try {
-    const distDir = join(dir, "board-dist");
-    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    const liveBrowser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    browser = liveBrowser;
     await body({
-      distDir,
+      distDir: dist.distDir,
       openBoard: async (server, locale, options) => {
         const viewport = options?.viewport ?? { width: 1280, height: 800 };
         const hasTouch = options?.hasTouch ?? false;
-        const context = await liveBrowser.newContext({ viewport, hasTouch, locale });
+        const context = await contexts.newContext({ viewport, hasTouch, locale });
         const page = await context.newPage();
         await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
         if (options?.waitForProjectList !== false) {
@@ -61,8 +51,8 @@ export async function withBoardTools(body: (tools: BoardTools) => Promise<void>)
       },
     });
   } finally {
-    if (browser !== null) await browser.close();
-    rmSync(dir, { recursive: true, force: true });
+    await contexts.closeAll();
+    await dist.cleanup();
   }
 }
 

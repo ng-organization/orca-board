@@ -1,22 +1,20 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import type { BrowserContext, Locator, Page } from "playwright-core";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { HerdrCoreTap, NetworkCut, type AgentLook } from "./board-live-terminal-tap-test-fixture.ts";
-import { startServer, type StartServerOptions } from "./index.ts";
+import { startServer, type RunningServer, type StartServerOptions } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
 
-// One isolated board for the live-terminal browser tests: a freshly built board, a real backend with its own
+// One isolated board for the live-terminal browser tests: a prebuilt board, a real backend with its own
 // ORCA_HOME and HC_SESSION, the fake herdr-core behind a recording tap, and the browser reaching the backend
 // through a proxy that can take the network down. Nothing here touches a real herdr-core or board.
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 
 export const SHELL = { address: "t1", name: "vt328-shell", cols: 113, rows: 37 } as const;
 export const CLAUDE = { address: "t2", name: "vt328-claude", cols: 100, rows: 30 } as const;
@@ -66,8 +64,7 @@ function serverOptions(dir: string, relay: string, dist: string): StartServerOpt
   };
 }
 
-async function openPage(browser: Browser, locale: BoardLocale): Promise<{ page: Page; requests: string[]; pageErrors: string[] }> {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale });
+async function openPage(context: BrowserContext): Promise<{ page: Page; requests: string[]; pageErrors: string[] }> {
   const page = await context.newPage();
   const requests: string[] = [];
   const pageErrors: string[] = [];
@@ -81,32 +78,39 @@ export async function withLiveBoard(locale: BoardLocale, run: (board: LiveBoard)
   const dir = mkdtempSync(join(tmpdir(), "orca-vt328-"));
   const workDir = join(dir, "work");
   mkdirSync(workDir, { recursive: true });
-  const dist = join(dir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: dist, emptyOutDir: true } });
-  const core = await FakeHerdrCore.start(workDir, [SHELL, CLAUDE, FALLBACK]);
-  const tap = await HerdrCoreTap.start(core.port, LOOKS);
-  const options = serverOptions(dir, writeRelay(dir, tap.port), dist);
-  let server = await bootWithBoardClock((now) => startServer({ ...options, now }), options.now);
-  const net = await NetworkCut.start(server.port);
-  let browser: Browser | null = null;
+  const dist = await resolvePrebuiltBoardDist();
+  let core: FakeHerdrCore | null = null;
+  let tap: HerdrCoreTap | null = null;
+  let server: RunningServer | null = null;
+  let net: NetworkCut | null = null;
   try {
-    browser = await chromium.launch({ executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const { page, requests, pageErrors } = await openPage(browser, locale);
-    await page.goto(`http://127.0.0.1:${String(net.port)}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
-    const restartBackend = async (whileDown: () => void): Promise<void> => {
-      await server.stop();
-      whileDown();
-      server = await bootWithBoardClock((now) => startServer({ ...options, now }), options.now);
-      net.retarget(server.port);
-    };
-    await run({ core, tap, net, page, requests, pageErrors, restartBackend });
+    core = await FakeHerdrCore.start(workDir, [SHELL, CLAUDE, FALLBACK]);
+    tap = await HerdrCoreTap.start(core.port, LOOKS);
+    const options = serverOptions(dir, writeRelay(dir, tap.port), dist.distDir);
+    let activeServer = await bootWithBoardClock((now) => startServer({ ...options, now }), options.now);
+    server = activeServer;
+    const activeNet = await NetworkCut.start(activeServer.port);
+    net = activeNet;
+    const [activeCore, activeTap] = [core, tap];
+    await withBoardBrowserContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale }, async (context) => {
+      const { page, requests, pageErrors } = await openPage(context);
+      await page.goto(`http://127.0.0.1:${String(activeNet.port)}/#code=${encodeURIComponent(await mintBoardPairingCode(activeServer))}`);
+      await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
+      const restartBackend = async (whileDown: () => void): Promise<void> => {
+        await activeServer.stop();
+        whileDown();
+        activeServer = await bootWithBoardClock((now) => startServer({ ...options, now }), options.now);
+        server = activeServer;
+        activeNet.retarget(activeServer.port);
+      };
+      await run({ core: activeCore, tap: activeTap, net: activeNet, page, requests, pageErrors, restartBackend });
+    });
   } finally {
-    await browser?.close();
-    await server.stop();
-    await net.close();
-    await tap.close();
-    await core.close();
+    await server?.stop();
+    await net?.close();
+    await tap?.close();
+    await core?.close();
+    await dist.cleanup();
     rmSync(dir, { recursive: true, force: true });
   }
 }

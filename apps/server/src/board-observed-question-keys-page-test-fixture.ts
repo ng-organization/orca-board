@@ -1,6 +1,6 @@
-import { chromium, type Browser, type Locator, type Page, type Response } from "playwright-core";
+import type { Locator, Page, Response } from "playwright-core";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import { mintBoardPairingCode, withBoardBrowserContext } from "./board-browser-test-fixture.ts";
 import { setU18SafeAndVisualViewport } from "./board-u18-inspect-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 
@@ -15,13 +15,6 @@ export const SAFE_BOTTOM_PX = 34;
 /** Height left on screen while the soft keyboard is up, the way the other dock tests measure it. */
 export const KEYBOARD_VISIBLE_PX = 520;
 
-export function launchBoardBrowser(): Promise<Browser> {
-  return chromium.launch({
-    executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-    headless: true, args: [...CHROMIUM_LAUNCH_ARGS],
-  });
-}
-
 /** A press the way this device makes it: a finger tap on the phone, a mouse click on the desktop. */
 export async function press(device: BoardDevice, target: Locator): Promise<void> {
   if (device === "phone") await target.tap();
@@ -29,29 +22,26 @@ export async function press(device: BoardDevice, target: Locator): Promise<void>
 }
 
 /**
- * Opens the board (Chinese) on this device, signed in by a fresh pairing code, hands the page over and closes
- * it afterwards. On the phone the safe areas are injected before anything is measured.
+ * Opens the board (Chinese) on this device in a fresh shared browser context, signed in by a fresh pairing code,
+ * hands the page over and closes the context afterwards. On the phone the safe areas are injected first.
  */
 export async function withBoardPage(
-  browser: Browser,
   server: RunningServer,
   device: BoardDevice,
   run: (page: Page) => Promise<void>,
 ): Promise<void> {
-  const context = await browser.newContext(device === "phone"
+  const options = device === "phone"
     ? { viewport: PHONE, hasTouch: true, isMobile: true, deviceScaleFactor: 3, locale: "zh-CN" }
-    : { viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
-  context.setDefaultTimeout(8_000);
-  try {
+    : { viewport: { width: 1280, height: 800 }, locale: "zh-CN" };
+  await withBoardBrowserContext(options, async (context) => {
+    context.setDefaultTimeout(8_000);
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
     await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"], [data-testid="mobile-drawer-trigger"]')
       .filter({ visible: true }).first().waitFor({ state: "visible" });
     if (device === "phone") await setU18SafeAndVisualViewport(page, { top: SAFE_TOP_PX, bottom: SAFE_BOTTOM_PX });
     await run(page);
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 /** Opens this AI's conversation from the project list (through the drawer when the list is not on screen). */

@@ -1,17 +1,19 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
-import { build as viteBuild } from "vite";
 import { z } from "zod";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
+  createScopedBoardContexts,
+  getSharedBoardBrowser,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  type ScopedBoardContexts,
 } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import {
@@ -78,7 +80,7 @@ const U12_MOCK_SESSIONS: readonly U12SessionMock[] = [
   },
 ];
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
+
 
 async function installSessionsMock(page: Page): Promise<void> {
   const SnapshotSchema = z.record(z.string(), z.unknown());
@@ -125,11 +127,11 @@ export interface U12BoardEnv {
 }
 
 async function openU12PairedPage(
-  browser: Browser,
+  contexts: ScopedBoardContexts<BrowserContext>,
   server: RunningServer,
   opts: { readonly viewport: U5Viewport; readonly locale: U5Locale; readonly mockSessions?: boolean },
 ): Promise<Page> {
-  const ctx = await browser.newContext({ viewport: { ...opts.viewport }, locale: opts.locale, timezoneId: "UTC" });
+  const ctx = await contexts.newContext({ viewport: { ...opts.viewport }, locale: opts.locale, timezoneId: "UTC" });
   const page = await ctx.newPage();
   if (opts.mockSessions === true) await installSessionsMock(page);
   const code = await mintBoardPairingCode(server);
@@ -156,24 +158,19 @@ export async function withU12Board(run: (env: U12BoardEnv) => Promise<void>): Pr
     }),
   };
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
+  let contexts: ScopedBoardContexts<BrowserContext> | null = null;
   try {
-    const distDir = join(rootDir, "board-dist");
-    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const env = {
       ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: core.writeRelay(rootDir),
       HC_SESSION: "isolated-u12-649-e2e", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
     };
-    server = await bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator, now }));
-    browser = await chromium.launch({
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-      headless: true,
-      args: [...CHROMIUM_LAUNCH_ARGS],
-    });
-    const [liveServer, liveBrowser] = [server, browser];
-    await run({ core, openPage: (opts) => openU12PairedPage(liveBrowser, liveServer, opts) });
+    server = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+      bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator, now })));
+    contexts = createScopedBoardContexts(await getSharedBoardBrowser());
+    const [liveServer, liveContexts] = [server, contexts];
+    await run({ core, openPage: (opts) => openU12PairedPage(liveContexts, liveServer, opts) });
   } finally {
-    await browser?.close();
+    await contexts?.closeAll();
     await server?.stop();
     await core.close();
     rmSync(rootDir, { recursive: true, force: true });

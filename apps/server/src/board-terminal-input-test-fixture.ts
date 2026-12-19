@@ -1,23 +1,27 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Browser, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import type { BrowserContextOptions, Locator, Page } from "playwright-core";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
+} from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { HerdrCoreTap, type AgentLook } from "./board-live-terminal-tap-test-fixture.ts";
 import { eventually, holdsFor, waitScreenShows } from "./board-live-terminal-test-fixture.ts";
-import { startServer } from "./index.ts";
+import { startServer, type RunningServer } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
 import { TerminalInputRecorder } from "./terminal-input-recorder-test-fixture.ts";
 
-// One isolated board for the #765 terminal-input browser tests: a freshly built board, a real backend with its own
+// One isolated board for the #765 terminal-input browser tests: a prebuilt board, a real backend with its own
 // ORCA_HOME and HC_SESSION, and the fake herdr-core behind two loopback proxies — HerdrCoreTap (RPC and frame kinds,
 // makes two terminals look like AI agents) and TerminalInputRecorder (the bytes typed into each terminal).
 // "phone" is a 390×844 touch screen (hasTouch, isMobile); "desktop" is 1280×800 with a mouse and clipboard access.
 // Nothing here touches a real herdr-core or board.
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 export const PHONE = { width: 390, height: 844 } as const;
 const DESKTOP = { width: 1280, height: 800 } as const;
 /** Visible height of the phone screen while the soft keyboard is up. */
@@ -71,35 +75,37 @@ export async function withInputBoard(device: InputDevice, run: (board: InputBoar
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-ti765-")));
   const work = join(root, "work");
   mkdirSync(work, { recursive: true });
-  const dist = join(root, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: dist, emptyOutDir: true } });
-  const core = await FakeHerdrCore.start(work, [SHELL, CLAUDE, FALLBACK]);
-  const recorder = await TerminalInputRecorder.start(core.port);
-  const tap = await HerdrCoreTap.start(recorder.port, LOOKS);
-  const env = {
-    ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcPipeTo(root, tap.port), HC_SESSION: "orca-ti765-board",
-    XDG_RUNTIME_DIR: join(root, "xdg-rt"), XDG_DATA_HOME: join(root, "xdg-data"),
-  };
-  const server = await bootWithBoardClock((now) => startServer({
-    boardDistDir: dist, now, configOptions: { env, homeDir: "/home/dev" },
-    sessionLocator: { locate: (target) => Promise.resolve(target.rootPid === FALLBACK_PID ? { kind: "unsupported" } : { kind: "empty" }) },
-  }));
-  let browser: Browser | null = null;
+  let core: FakeHerdrCore | null = null;
+  let recorder: TerminalInputRecorder | null = null;
+  let tap: HerdrCoreTap | null = null;
+  let server: RunningServer | null = null;
   try {
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const page = await (await browser.newContext(CONTEXTS[device])).newPage();
-    const pageErrors: string[] = [];
-    page.on("pageerror", (err) => { pageErrors.push(err.message); });
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-    await visibleList(page).waitFor({ state: "visible", timeout: 8_000 });
-    await run({ device, core, tap, recorder, page, pageErrors });
+    core = await FakeHerdrCore.start(work, [SHELL, CLAUDE, FALLBACK]);
+    recorder = await TerminalInputRecorder.start(core.port);
+    tap = await HerdrCoreTap.start(recorder.port, LOOKS);
+    const env = {
+      ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: hcPipeTo(root, tap.port), HC_SESSION: "orca-ti765-board",
+      XDG_RUNTIME_DIR: join(root, "xdg-rt"), XDG_DATA_HOME: join(root, "xdg-data"),
+    };
+    const running = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({
+      boardDistDir, now, configOptions: { env, homeDir: "/home/dev" },
+      sessionLocator: { locate: (target) => Promise.resolve(target.rootPid === FALLBACK_PID ? { kind: "unsupported" } : { kind: "empty" }) },
+    })));
+    server = running;
+    const [activeCore, activeRecorder, activeTap] = [core, recorder, tap];
+    await withBoardBrowserContext(CONTEXTS[device], async (context) => {
+      const page = await context.newPage();
+      const pageErrors: string[] = [];
+      page.on("pageerror", (err) => { pageErrors.push(err.message); });
+      await page.goto(`${running.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(running))}`);
+      await visibleList(page).waitFor({ state: "visible", timeout: 8_000 });
+      await run({ device, core: activeCore, tap: activeTap, recorder: activeRecorder, page, pageErrors });
+    });
   } finally {
-    await browser?.close();
-    await server.stop();
-    await tap.close();
-    await recorder.close();
-    await core.close();
+    await server?.stop();
+    await tap?.close();
+    await recorder?.close();
+    await core?.close();
     rmSync(root, { recursive: true, force: true });
   }
 }

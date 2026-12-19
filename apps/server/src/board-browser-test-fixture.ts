@@ -1,25 +1,17 @@
 import { existsSync as nodeExistsSync, readdirSync as nodeReaddirSync } from "node:fs";
 import { homedir as nodeHomedir } from "node:os";
 import { join } from "node:path";
-import {
-  API_PREFIX,
-  CONTRACT_VERSION,
-  CONTRACT_VERSION_HEADER,
-  parseJson,
-} from "@orca-board/contract";
+import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright-core";
 import { z } from "zod";
 import {
-  createSharedBoardBrowserManager,
-  resolvePrebuiltBoardDist,
-  type ResolvePrebuiltBoardDistOptions,
-  type ResolvedBoardDist,
+  bootWithDistCleanup, createScopedBoardContexts, createSharedBoardBrowserManager, resolvePrebuiltBoardDist,
+  withTrackedBrowserContexts, type ResolvePrebuiltBoardDistOptions, type ResolvedBoardDist, type ScopedBoardContexts,
 } from "./board-browser-shared-test-fixture.ts";
 
 export {
-  resolvePrebuiltBoardDist,
-  type ResolvePrebuiltBoardDistOptions,
-  type ResolvedBoardDist,
+  bootWithDistCleanup, createScopedBoardContexts, resolvePrebuiltBoardDist, withTrackedBrowserContexts,
+  type ResolvePrebuiltBoardDistOptions, type ResolvedBoardDist, type ScopedBoardContexts,
 };
 
 export const CHROMIUM_LAUNCH_ARGS: readonly string[] = [
@@ -28,6 +20,8 @@ export const CHROMIUM_LAUNCH_ARGS: readonly string[] = [
   "--disable-gpu",
   "--disable-software-rasterizer",
   "--no-proxy-server",
+  "--host-resolver-rules=MAP *.tailnet.example 127.0.0.1",
+  "--unsafely-treat-insecure-origin-as-secure=*.tailnet.example",
 ];
 
 export interface ResolveBrowserOptions {

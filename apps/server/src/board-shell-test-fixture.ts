@@ -1,16 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+import type { BrowserContext, Locator, Page } from "playwright-core";
 import { z } from "zod";
-import { build as viteBuild } from "vite";
 import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
+  createScopedBoardContexts,
+  getSharedBoardBrowser,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  type ScopedBoardContexts,
 } from "./board-browser-test-fixture.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
@@ -25,7 +27,6 @@ import { startServer, type RunningServer } from "./index.ts";
 //   on narrow screens it is not shown at all;
 // - "in the main area" means: visible and to the right of the left column;
 // - other elements are found by their existing `data-testid`, by `data-status-dot`, or by their text.
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const EMPTY_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 
 type ShellStatus = "blocked" | "working" | "done" | "idle" | "error" | "unreported";
@@ -119,17 +120,21 @@ async function startShellServer(rootDir: string, terminals: readonly ShellTermin
     execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
   }
   const records = terminals.map((spec, index) => toHcRecord(rootDir, spec, index));
-  const distDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeShellFakeHc(rootDir, records),
     HC_SESSION: "isolated-board-shell-e2e-398", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  return bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSION, now }));
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+    bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator: EMPTY_SESSION, now })));
 }
 
-async function openShellPage(browser: Browser, server: RunningServer, proxy: SseDropProxy, options: OpenBoardOptions): Promise<Page> {
-  const context = await browser.newContext({ viewport: { ...options.viewport }, locale: options.locale });
+async function openShellPage(
+  contexts: ScopedBoardContexts<BrowserContext>,
+  server: RunningServer,
+  proxy: SseDropProxy,
+  options: OpenBoardOptions,
+): Promise<Page> {
+  const context = await contexts.newContext({ viewport: { ...options.viewport }, locale: options.locale });
   const page = await context.newPage();
   if (options.signIn === false) {
     await page.goto(`${proxy.baseUrl}/`);
@@ -147,21 +152,20 @@ async function openShellPage(browser: Browser, server: RunningServer, proxy: Sse
   return page;
 }
 
-/** Starts the fake core, the server, the drop proxy and a browser; every page opened through `openBoard` is closed at the end. */
+/** Starts the fake core, the server and the drop proxy; every context opened through `openBoard` is closed at the end. */
 export async function withShellBoard(terminals: readonly ShellTerminal[], run: (env: ShellBoardEnv) => Promise<void>): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-shell-398-"));
   let server: RunningServer | null = null;
   let proxy: SseDropProxy | null = null;
-  let browser: Browser | null = null;
+  let contexts: ScopedBoardContexts<BrowserContext> | null = null;
   try {
     server = await startShellServer(rootDir, terminals);
     proxy = await startSseDropProxy(server.baseUrl);
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const [liveServer, liveProxy, liveBrowser] = [server, proxy, browser];
-    await run({ proxy: liveProxy, openBoard: (options) => openShellPage(liveBrowser, liveServer, liveProxy, options) });
+    contexts = createScopedBoardContexts(await getSharedBoardBrowser());
+    const [liveServer, liveProxy, liveContexts] = [server, proxy, contexts];
+    await run({ proxy: liveProxy, openBoard: (options) => openShellPage(liveContexts, liveServer, liveProxy, options) });
   } finally {
-    if (browser !== null) await browser.close();
+    await contexts?.closeAll();
     if (proxy !== null) await proxy.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });

@@ -1,17 +1,17 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { BrowserContext, Page } from "playwright-core";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
   expandCollapsedProjects,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { colorDistance, decodePng } from "./board-live-terminal-pixels-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
@@ -22,7 +22,6 @@ import { startServer, type RunningServer } from "./index.ts";
 // - "the capsule" is the nearest box that is drawn (background, border or shadow) around all three controls,
 //   or, if none is drawn, the smallest element holding all three; "the main area" is `conversation-view`;
 // - what reached the terminal is what the fake herdr-core got through `terminal.send` / `terminal.interrupt`.
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const COMPOSER_AGENT_NAME = "composer-ai";
 const COMPOSER_TERMINAL_ID = "m1:t1";
 const SEPARATOR_SCAN_PX = 80;
@@ -107,10 +106,8 @@ async function startComposerServer(rootDir: string, callLog: string): Promise<Ru
       },
     }),
   };
-  const boardDist = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: boardDist, emptyOutDir: true } });
-  return bootWithBoardClock((now) => startServer({
-    boardDistDir: boardDist, now,
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({
+    boardDistDir, now,
     sessionLocator,
     configOptions: {
       env: {
@@ -118,7 +115,7 @@ async function startComposerServer(rootDir: string, callLog: string): Promise<Ru
         HC_SESSION: "isolated-board-composer-e2e-401", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
-  }));
+  })));
 }
 
 function readCallLog(callLog: string): readonly z.infer<typeof HcCallSchema>[] {
@@ -126,8 +123,7 @@ function readCallLog(callLog: string): readonly z.infer<typeof HcCallSchema>[] {
   return readFileSync(callLog, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => parseJson(line, HcCallSchema));
 }
 
-async function openConversation(browser: Browser, server: RunningServer, options: ComposerBoardOptions, locale: ComposerLocale): Promise<Page> {
-  const context = await browser.newContext({ viewport: { ...options.viewport }, locale });
+async function openConversation(context: BrowserContext, server: RunningServer): Promise<Page> {
   const page = await context.newPage();
   page.setDefaultTimeout(5_000);
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
@@ -149,30 +145,25 @@ function boardOverCallLog(page: Page, callLog: string): ComposerBoard {
   };
 }
 
-/** Starts the server and a browser once, then for each locale opens `composer-ai`'s conversation at the given window size. */
+/** Starts the server once, then for each locale opens `composer-ai`'s conversation in a fresh browser context. */
 export async function withComposerBoard(
   options: ComposerBoardOptions,
   run: (board: ComposerBoard, locale: ComposerLocale) => Promise<void>,
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-composer-401-"));
   const callLog = join(rootDir, "hc-calls.jsonl");
-  const cleanups: (() => Promise<void>)[] = [];
+  let server: RunningServer | null = null;
   try {
-    const server = await startComposerServer(rootDir, callLog);
-    cleanups.unshift(() => server.stop());
-    const browser = await chromium.launch({
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-      headless: true,
-      args: [...CHROMIUM_LAUNCH_ARGS],
-    });
-    cleanups.unshift(() => browser.close());
+    server = await startComposerServer(rootDir, callLog);
+    const running = server;
     for (const locale of options.locales) {
-      const page = await openConversation(browser, server, options, locale);
-      await run(boardOverCallLog(page, callLog), locale);
-      await page.context().close();
+      await withBoardBrowserContext({ viewport: { ...options.viewport }, locale }, async (context) => {
+        const page = await openConversation(context, running);
+        await run(boardOverCallLog(page, callLog), locale);
+      });
     }
   } finally {
-    for (const cleanup of cleanups) await cleanup();
+    if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }

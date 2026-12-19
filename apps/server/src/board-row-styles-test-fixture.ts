@@ -1,19 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { BrowserContext, Locator, Page } from "playwright-core";
 import { expect } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { fakeHcExecWireResult } from "./adapters/herdr-exec-test-fixture.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { expandAllCollapsed } from "./board-terminal-tree-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
@@ -33,7 +33,6 @@ import { startServer, type RunningServer } from "./index.ts";
 //   quiet-ai    idle        (clicked to open the left column)
 //   silent-ai   unreported
 //   root-shell  plain (behind the project-root toggle)
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const EMPTY_SESSIONS: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const MARK_READ_URL = /\/agents\/[^/]+\/read(?:\?|$)/u;
 const PARKED_MOUSE = { x: 1_279, y: 799 } as const;
@@ -129,13 +128,12 @@ async function startRowsServer(rootDir: string): Promise<RunningServer> {
   const hcBin = join(rootDir, "fake-hc-rows-399");
   writeFileSync(hcBin, fakeHcSource(SCENARIO.map((spec, index) => hcRecord(rootDir, spec, index))), { encoding: "utf8", mode: 0o755 });
   chmodSync(hcBin, 0o755);
-  const distDir = join(rootDir, "dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-rows-e2e-399",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),
   };
-  return bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: EMPTY_SESSIONS, now }));
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+    bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator: EMPTY_SESSIONS, now })));
 }
 
 async function ownerCall(server: RunningServer, method: "GET" | "POST", path: string): Promise<string> {
@@ -179,8 +177,7 @@ export interface RowStylesOptions {
   readonly blockMarkRead?: boolean;
 }
 
-async function openOverview(browser: Browser, server: RunningServer, locale: BoardLocale, options: RowStylesOptions): Promise<RowStylesBoard> {
-  const context = await browser.newContext({ viewport: { width: 960, height: 800 }, locale });
+async function openOverview(context: BrowserContext, server: RunningServer, locale: BoardLocale, options: RowStylesOptions): Promise<RowStylesBoard> {
   const page = await context.newPage();
   if (options.blockMarkRead === true) {
     await page.route(MARK_READ_URL, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
@@ -211,28 +208,25 @@ async function openOverview(browser: Browser, server: RunningServer, locale: Boa
   return { page, locale, open, parkMouse };
 }
 
-/** Starts the server and a browser once, then for each locale opens the board on its overview (every collapsed place opened). */
+/** Starts the server once, then for each locale opens the board on its overview in a fresh context (every collapsed place opened). */
 export async function withRowStylesBoard(
   options: RowStylesOptions,
   run: (board: RowStylesBoard) => Promise<void>,
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-rows-399-"));
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
   try {
     server = await startRowsServer(rootDir);
     const ready = server;
     await expect.poll(() => listedNames(ready), { message: "the server lists every terminal of the #399 scenario", timeout: 8_000 })
       .toEqual(SCENARIO.map((spec) => spec.name).sort());
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
     for (const locale of options.locales) {
-      const board = await openOverview(browser, server, locale, options);
-      await run(board);
-      await board.page.context().close();
+      await withBoardBrowserContext({ viewport: { width: 960, height: 800 }, locale }, async (context) => {
+        const board = await openOverview(context, ready, locale, options);
+        await run(board);
+      });
     }
   } finally {
-    if (browser !== null) await browser.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }

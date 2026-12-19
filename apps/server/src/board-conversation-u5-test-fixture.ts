@@ -2,13 +2,20 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { BrowserContext, Locator, Page } from "playwright-core";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  createScopedBoardContexts,
+  getSharedBoardBrowser,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  type ScopedBoardContexts,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 export type U5Locale = "zh-CN" | "en";
@@ -35,7 +42,6 @@ export const U5_LAST_REPLY_MARK = "U5_CONVERSATION_LAST_REPLY";
 export const U5_PIN_LABEL_KEY = "orca.pinned";
 export const U5_NAME_LABEL_KEY = "orca.name";
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const BORN_MS = Date.parse("2026-12-10T09:00:00.000Z");
 const SESSION_ID = "sess-u5-642";
 const METHODS = ["hello", "events.subscribe", "terminal.list", "machine.list", "terminal.get", "terminal.read", "terminal.attach", "terminal.label"];
@@ -246,18 +252,17 @@ export async function withU5Board(
     ? { locate: () => Promise.resolve({ kind: "located", session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse(SESSION_ID), filePath: convFile, fullFilePath: null, fileExists: true } }) }
     : { locate: () => Promise.resolve({ kind: "empty" }) };
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
+  let contexts: ScopedBoardContexts<BrowserContext> | null = null;
   try {
-    const distDir = join(rootDir, "board-dist");
-    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const env = { ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: core.relayIn(rootDir), HC_SESSION: "isolated-u5-642-e2e", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data") };
-    server = await bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator, now }));
-    browser = await chromium.launch({ executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const [liveServer, liveBrowser] = [server, browser];
+    server = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+      bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator, now })));
+    contexts = createScopedBoardContexts(await getSharedBoardBrowser());
+    const [liveServer, liveContexts] = [server, contexts];
     await run({
       core,
       openPage: async ({ viewport, locale, blockMarkRead = false }) => {
-        const page = await (await liveBrowser.newContext({ viewport: { ...viewport }, locale })).newPage();
+        const page = await (await liveContexts.newContext({ viewport: { ...viewport }, locale })).newPage();
         if (blockMarkRead) await page.route(/\/agents\/[^/]+\/read(?:\?|$)/u, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
         await page.goto(`${liveServer.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(liveServer))}`);
         await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
@@ -266,7 +271,7 @@ export async function withU5Board(
       },
     });
   } finally {
-    if (browser !== null) await browser.close();
+    await contexts?.closeAll();
     if (server !== null) await server.stop();
     await core.close();
     rmSync(rootDir, { recursive: true, force: true });

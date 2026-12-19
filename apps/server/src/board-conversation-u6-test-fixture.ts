@@ -2,13 +2,20 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { BrowserContext, Page } from "playwright-core";
 import { z } from "zod";
 import type { LocatedSession, SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  createScopedBoardContexts,
+  getSharedBoardBrowser,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  type ScopedBoardContexts,
+} from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { expandAllIn } from "./board-conversation-u5-test-fixture.ts";
 import type { U6Record } from "./board-conversation-u6-records-test-fixture.ts";
@@ -34,7 +41,6 @@ interface U6Viewport {
 export const U6_MOBILE: U6Viewport = { width: 390, height: 844 };
 export const U6_DESKTOP: U6Viewport = { width: 1280, height: 800 };
 
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const BASE_MS = Date.parse("2026-12-10T09:00:00.000Z");
 const METHODS = ["hello", "events.subscribe", "terminal.list", "machine.list", "terminal.get", "terminal.read"];
 const RequestSchema = z.object({ id: z.union([z.number(), z.string()]).optional(), method: z.string(), params: z.record(z.string(), z.unknown()).optional() });
@@ -187,8 +193,12 @@ function buildLocator(specs: readonly U6TerminalSpec[], core: FakeU6Core, rootDi
   };
 }
 
-async function openPairedU6Page(browser: Browser, server: RunningServer, viewport: U6Viewport): Promise<Page> {
-  const context = await browser.newContext({ viewport: { ...viewport }, locale: "zh-CN" });
+async function openPairedU6Page(
+  contexts: ScopedBoardContexts<BrowserContext>,
+  server: RunningServer,
+  viewport: U6Viewport,
+): Promise<Page> {
+  const context = await contexts.newContext({ viewport: { ...viewport }, locale: "zh-CN" });
   const page = await context.newPage();
   const code = await mintBoardPairingCode(server);
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
@@ -205,17 +215,16 @@ export async function withU6Board(
   const core = await FakeU6Core.start(options.terminals, rootDir);
   const sessionLocator = buildLocator(options.terminals, core, rootDir);
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
+  let contexts: ScopedBoardContexts<BrowserContext> | null = null;
   try {
-    const distDir = join(rootDir, "board-dist");
-    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const env = { ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: core.relayIn(rootDir), HC_SESSION: "isolated-u6-643-e2e", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data") };
-    server = await bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator, now }));
-    browser = await chromium.launch({ executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const [liveServer, liveBrowser] = [server, browser];
-    await run({ core, openPage: (viewport) => openPairedU6Page(liveBrowser, liveServer, viewport) });
+    server = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+      bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator, now })));
+    contexts = createScopedBoardContexts(await getSharedBoardBrowser());
+    const [liveServer, liveContexts] = [server, contexts];
+    await run({ core, openPage: (viewport) => openPairedU6Page(liveContexts, liveServer, viewport) });
   } finally {
-    await browser?.close();
+    await contexts?.closeAll();
     await server?.stop();
     await core.close();
     rmSync(rootDir, { recursive: true, force: true });

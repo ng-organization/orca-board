@@ -1,11 +1,9 @@
-import type { Browser, Locator, Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import type { ResolvedBoardDist } from "./board-browser-test-fixture.ts";
 import {
-  buildBoardInto,
   listQuestions,
+  resolveObservedBoardDist,
   withObservedBoard,
   type FakeAiSpec,
   type FakeCore,
@@ -18,7 +16,6 @@ import {
   PHONE,
   SAFE_BOTTOM_PX,
   isAnswerPost,
-  launchBoardBrowser,
   openConversation,
   press,
   readLayout,
@@ -57,25 +54,15 @@ function askAi(cursor: number): FakeAiSpec {
   };
 }
 
-let buildRoot = "";
-let boardDist = "";
-let browser: Browser | null = null;
+let boardDist: ResolvedBoardDist | null = null;
 
 beforeAll(async () => {
-  buildRoot = mkdtempSync(join(tmpdir(), "orca-board-observed-keys-764-dist-"));
-  boardDist = await buildBoardInto(buildRoot);
-  browser = await launchBoardBrowser();
+  boardDist = await resolveObservedBoardDist();
 });
 
 afterAll(async () => {
-  if (browser !== null) await browser.close();
-  if (buildRoot !== "") rmSync(buildRoot, { recursive: true, force: true });
+  await boardDist?.cleanup();
 });
-
-function openBrowser(): Browser {
-  if (browser === null) throw new Error("the browser did not start");
-  return browser;
-}
 
 async function listedQuestionOf(server: RunningServer, agentId: string): Promise<ListedQuestion> {
   return vi.waitFor(async () => {
@@ -119,8 +106,8 @@ function expectCheckedThenPressed(report: KeyPressReport, core: FakeCore, ai: Fa
 
 it("#764 验收 1（手动起的 AI 带选项问题在 390×844 触屏下可点，核对终端画面后按键且终端选中正确项）：注入安全区、测一次 520px 键盘高度，手指 .tap() 第 2 项并提交，假终端选中的正是第 2 项", async () => {
   const ai = askAi(0);
-  await withObservedBoard([ai], boardDist, async ({ server, core }) => {
-    await withBoardPage(openBrowser(), server, "phone", async (page) => {
+  await withObservedBoard([ai], boardDist?.distDir ?? "", async ({ server, core }) => {
+    await withBoardPage(server, "phone", async (page) => {
       const view = await openConversation(page, "phone", "m1:t1", ai.name);
       const question = await listedQuestionOf(server, "m1:t1");
       expect(question.kind, "后台从对话文件认出的是带选项的问题").toBe("ask_user");
@@ -154,8 +141,8 @@ it("#764 验收 1（手动起的 AI 带选项问题在 390×844 触屏下可点�
 
 it("#764 验收 1（桌面 1280×800 鼠标点也可以；终端光标事先停在第 3 项，看板照屏幕上的光标算按键）：点第 1 项「main（主干）」，假终端选中的正是第 1 项", async () => {
   const ai = askAi(2);
-  await withObservedBoard([ai], boardDist, async ({ server, core }) => {
-    await withBoardPage(openBrowser(), server, "desktop", async (page) => {
+  await withObservedBoard([ai], boardDist?.distDir ?? "", async ({ server, core }) => {
+    await withBoardPage(server, "desktop", async (page) => {
       const view = await openConversation(page, "desktop", "m1:t1", ai.name);
       const question = await listedQuestionOf(server, "m1:t1");
       const dock = view.getByTestId(`ask-user-dock-${question.id}`);

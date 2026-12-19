@@ -6,18 +6,23 @@
 // data-testid used is the existing mobile drawer content.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { API_PREFIX, type ListQuotaOutput } from "@orca-board/contract";
-import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { BrowserContext, Locator, Page } from "playwright-core";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  createScopedBoardContexts,
+  getSharedBoardBrowser,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  type ScopedBoardContexts,
+} from "./board-browser-test-fixture.ts";
 import { FakeU5Core } from "./board-conversation-u5-test-fixture.ts";
 import { QUOTA_TIME_ZONE, agySwapStdout, claudeStandardStdout, type PlantedPrivacy } from "./board-quota-data-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { cleanupQuotaApi, writeFakeQuotaCommand } from "./quota-api-test-fixture.ts";
-
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const QUOTA_PATH = `${API_PREFIX}/quota`;
 
@@ -84,16 +89,15 @@ async function bootQuotaServer(rootDir: string, setup: QuotaBoardSetup, core: Fa
   mkdirSync(join(orcaHome, "config"), { recursive: true, mode: 0o700 });
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(orcaHome, "config", "config.toml"), configToml(setup, claude.argv, agy.argv), { encoding: "utf8", mode: 0o600 });
-  const distDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: core.relayIn(rootDir), HC_SESSION: "isolated-board-quota-e2e-771",
     XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  return bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env, homeDir }, sessionLocator: NO_SESSION, now }));
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+    bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env, homeDir }, sessionLocator: NO_SESSION, now })));
 }
 
-/** Starts the fake core, the server (fake quota commands configured) and a browser; `close` tears everything down. */
+/** Starts the fake core and the server (fake quota commands configured) using the shared browser; `close` tears everything down. */
 export async function startQuotaBoard(setup: QuotaBoardSetup): Promise<QuotaBoard> {
   const rootDir = realpathSync(mkdtempSync(join(tmpdir(), "orca-board-quota-771-")));
   const cleanups: (() => Promise<void>)[] = [
@@ -108,10 +112,9 @@ export async function startQuotaBoard(setup: QuotaBoardSetup): Promise<QuotaBoar
     cleanups.unshift(() => core.close());
     const server = await bootQuotaServer(rootDir, setup, core);
     cleanups.unshift(() => server.stop());
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    const browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    cleanups.unshift(() => browser.close());
-    return { openPage: (options) => openQuotaPage(browser, server, options), close: () => runCleanups(cleanups) };
+    const contexts = createScopedBoardContexts(await getSharedBoardBrowser());
+    cleanups.unshift(() => contexts.closeAll());
+    return { openPage: (options) => openQuotaPage(contexts, server, options), close: () => runCleanups(cleanups) };
   } catch (err: unknown) {
     await runCleanups(cleanups);
     throw err;
@@ -135,8 +138,12 @@ async function watchQuotaRequests(context: BrowserContext, respond: QuotaRespond
   return flags;
 }
 
-async function openQuotaPage(browser: Browser, server: RunningServer, options: OpenQuotaPageOptions): Promise<QuotaPageHandle> {
-  const context = await browser.newContext({
+async function openQuotaPage(
+  contexts: ScopedBoardContexts<BrowserContext>,
+  server: RunningServer,
+  options: OpenQuotaPageOptions,
+): Promise<QuotaPageHandle> {
+  const context = await contexts.newContext({
     viewport: { ...options.viewport }, locale: "zh-CN", timezoneId: QUOTA_TIME_ZONE, hasTouch: options.touch,
   });
   context.setDefaultTimeout(6_000);
