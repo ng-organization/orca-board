@@ -117,20 +117,18 @@ function bindSelectionSync(
       }
     },
     onMouseUp: (event) => { if (!isInside(event.target)) scheduler.schedule(0); },
-    onOutsideDown: (event) => { if (!isInside(event.target)) resetAndHide(); },
+    onOutsideDown: (event) => {
+      if (isInside(event.target) || (docked && evaluateSelectionQuote(refs.scrollRef.current, refs.buttonRef.current, true) !== null)) return;
+      resetAndHide();
+    },
     onRelease: (event) => {
-      if (isReleaseOutsideButton(event, refs.buttonRef.current, refs.barRef.current)) {
-        releaseAndSync();
-        return;
-      }
+      if (isReleaseOutsideButton(event, refs.buttonRef.current, refs.barRef.current)) { releaseAndSync(); return; }
       if (!refs.pressingRef.current) return;
       clearTimerRef(refs.releaseTimerRef);
       refs.releaseTimerRef.current = setTimeout(() => { refs.releaseTimerRef.current = null; releaseAndSync(); }, CLICK_FALLBACK_RELEASE_MS);
     },
     onKeyDown: (event) => { if (event.key === "Escape") resetAndHide(); },
-    onReposition: () => {
-      if (!docked && refs.activeRef.current) onUpdate(evaluateSelectionQuote(refs.scrollRef.current, refs.buttonRef.current, false));
-    },
+    onReposition: () => { if (!docked && refs.activeRef.current) onUpdate(evaluateSelectionQuote(refs.scrollRef.current, refs.buttonRef.current, false)); },
   };
   return { handlers, cleanup: () => { scheduler.clear(); clearTimerRef(refs.releaseTimerRef); } };
 }
@@ -242,6 +240,27 @@ function FloatingQuotePill(props: QuoteButtonViewProps): ReactElement {
   );
 }
 
+function useTouchHeldRef(enabled: boolean): RefObject<boolean> {
+  const heldRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (!enabled) { heldRef.current = false; return; }
+    const down = (): void => { heldRef.current = true; };
+    const end = (event: TouchEvent): void => { if (event.touches.length === 0) heldRef.current = false; };
+    const cancel = (): void => { heldRef.current = false; };
+    const opts = { passive: true } as const;
+    document.addEventListener("touchstart", down, opts);
+    document.addEventListener("touchend", end, opts);
+    document.addEventListener("touchcancel", cancel, opts);
+    return () => {
+      heldRef.current = false;
+      document.removeEventListener("touchstart", down);
+      document.removeEventListener("touchend", end);
+      document.removeEventListener("touchcancel", cancel);
+    };
+  }, [enabled]);
+  return heldRef;
+}
+
 export function ReplyQuoteButton(props: ReplyQuoteButtonProps): ReactElement | null {
   const { locale, scrollRef, onQuote } = props;
   const isCoarsePointer = useSyncExternalStore(subscribeCoarsePointer, readIsCoarsePointer, () => false);
@@ -250,6 +269,7 @@ export function ReplyQuoteButton(props: ReplyQuoteButtonProps): ReactElement | n
   const activeRef = useRef<boolean>(false);
   const pressingRef = useRef<boolean>(false);
   const releaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchHeldRef = useTouchHeldRef(onQuote !== undefined && isCoarsePointer);
   const [active, setActive] = useState<ActiveQuoteState | null>(null);
 
   const handleUpdate = useCallback((next: ActiveQuoteState | null): void => {
@@ -266,8 +286,10 @@ export function ReplyQuoteButton(props: ReplyQuoteButtonProps): ReactElement | n
   }, handleUpdate);
   useLayoutEffect(() => {
     if (onQuote === undefined || !isCoarsePointer || active === null || scrollRef.current === null) return;
+    // #817: do not mutate scrollTop while a finger is still held down during long-press selection.
+    if (touchHeldRef.current) return;
     scrollSelectionIntoDockedView(scrollRef.current);
-  }, [active, isCoarsePointer, onQuote, scrollRef]);
+  }, [active, isCoarsePointer, onQuote, scrollRef, touchHeldRef]);
   useButtonViewportClamp(onQuote !== undefined && !isCoarsePointer, active, scrollRef, buttonRef);
 
   if (onQuote === undefined || active === null) return null;
