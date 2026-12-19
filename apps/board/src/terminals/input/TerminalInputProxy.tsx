@@ -13,7 +13,9 @@ import {
 import {
   applyStickyCtrlToText,
   encodeBeforeInputType,
+  encodePastedText,
   encodeTerminalKeyDown,
+  type TerminalInputModes,
 } from "./terminal-key-encoding.ts";
 
 export interface TerminalInputProxyProps {
@@ -21,6 +23,7 @@ export interface TerminalInputProxyProps {
   readonly locale: Locale;
   readonly disabled: boolean;
   readonly ctrlActive: boolean;
+  readonly getModes?: () => TerminalInputModes;
   readonly onConsumeCtrl: () => void;
   readonly onSendInput: (data: string) => void;
 }
@@ -28,6 +31,7 @@ export interface TerminalInputProxyProps {
 interface ProxyActionOptions {
   readonly disabled: boolean;
   readonly ctrlActive: boolean;
+  readonly getModes?: (() => TerminalInputModes) | undefined;
   readonly onConsumeCtrl: () => void;
   readonly onSendInput: (data: string) => void;
 }
@@ -60,6 +64,12 @@ function sendEncodedText(opts: ProxyActionOptions, raw: string): void {
   opts.onSendInput(encoded);
 }
 
+function readImeKeyCode(nativeEvent: KeyboardEvent["nativeEvent"]): number {
+  // Safari emits a post-compositionend Enter keydown with isComposing=false and keyCode=229.
+  const raw: unknown = Reflect.get(nativeEvent, "keyCode");
+  return typeof raw === "number" ? raw : 0;
+}
+
 function dispatchKeyDownEvent(
   event: KeyboardEvent<HTMLTextAreaElement>,
   opts: ProxyActionOptions,
@@ -69,13 +79,17 @@ function dispatchKeyDownEvent(
     event.preventDefault();
     return;
   }
+  const modes = opts.getModes?.();
   const decision = encodeTerminalKeyDown({
     key: event.key,
+    keyCode: readImeKeyCode(event.nativeEvent),
+    shiftKey: event.shiftKey,
     ctrlKey: event.ctrlKey,
     altKey: event.altKey,
     metaKey: event.metaKey,
     isComposing: composing || event.nativeEvent.isComposing,
     stickyCtrl: opts.ctrlActive,
+    applicationCursorKeysMode: modes?.applicationCursorKeysMode === true,
   });
   if (decision.kind !== "send") return;
   event.preventDefault();
@@ -146,7 +160,9 @@ function useTerminalProxyEvents(opts: ProxyActionOptions) {
     event.currentTarget.value = "";
     if (opts.disabled) return;
     const text = event.clipboardData.getData("text/plain");
-    if (text.length > 0) sendEncodedText(opts, text);
+    if (text.length === 0) return;
+    const bracketed = opts.getModes?.().bracketedPasteMode === true;
+    opts.onSendInput(encodePastedText(text, bracketed));
   };
 
   return {
@@ -164,11 +180,18 @@ export function TerminalInputProxy({
   locale,
   disabled,
   ctrlActive,
+  getModes,
   onConsumeCtrl,
   onSendInput,
 }: TerminalInputProxyProps): ReactElement {
   const localRef = useRef<HTMLTextAreaElement | null>(null);
-  const events = useTerminalProxyEvents({ disabled, ctrlActive, onConsumeCtrl, onSendInput });
+  const events = useTerminalProxyEvents({
+    disabled,
+    ctrlActive,
+    getModes,
+    onConsumeCtrl,
+    onSendInput,
+  });
 
   useEffect(() => {
     if (!disabled) return;

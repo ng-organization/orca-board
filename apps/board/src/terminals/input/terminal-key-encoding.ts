@@ -1,12 +1,44 @@
+export type ArrowKeyDirection = "up" | "down" | "left" | "right";
+
+export interface TerminalInputModes {
+  readonly bracketedPasteMode: boolean;
+  readonly applicationCursorKeysMode: boolean;
+}
+
+export const DEFAULT_TERMINAL_INPUT_MODES: TerminalInputModes = {
+  bracketedPasteMode: false,
+  applicationCursorKeysMode: false,
+};
+
+const BRACKETED_PASTE_START = "\x1b[200~";
+const BRACKETED_PASTE_END = "\x1b[201~";
+
+const ARROW_KEY_MAP: Readonly<Record<string, ArrowKeyDirection>> = {
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowRight: "right",
+  ArrowLeft: "left",
+};
+
+const NORMAL_ARROW_SEQUENCES: Readonly<Record<ArrowKeyDirection, string>> = {
+  up: "\x1b[A",
+  down: "\x1b[B",
+  right: "\x1b[C",
+  left: "\x1b[D",
+};
+
+const APPLICATION_ARROW_SEQUENCES: Readonly<Record<ArrowKeyDirection, string>> = {
+  up: "\x1bOA",
+  down: "\x1bOB",
+  right: "\x1bOC",
+  left: "\x1bOD",
+};
+
 const SPECIAL_KEY_SEQUENCES: Readonly<Record<string, string>> = {
   Enter: "\r",
   Backspace: "\x7f",
   Tab: "\t",
   Escape: "\x1b",
-  ArrowUp: "\x1b[A",
-  ArrowDown: "\x1b[B",
-  ArrowRight: "\x1b[C",
-  ArrowLeft: "\x1b[D",
   Home: "\x1b[H",
   End: "\x1b[F",
   Delete: "\x1b[3~",
@@ -35,22 +67,46 @@ const BEFORE_INPUT_SEQUENCES: Readonly<Record<string, string>> = {
 
 export interface TerminalKeyDownDescriptor {
   readonly key: string;
+  readonly keyCode?: number;
+  readonly shiftKey?: boolean;
   readonly ctrlKey: boolean;
   readonly altKey: boolean;
   readonly metaKey: boolean;
   readonly isComposing: boolean;
   readonly stickyCtrl: boolean;
+  readonly applicationCursorKeysMode?: boolean;
 }
 
 export type TerminalKeyDownDecision =
   | { readonly kind: "passthrough" }
   | { readonly kind: "send"; readonly data: string; readonly consumedStickyCtrl: boolean };
 
+export function encodeArrowKey(
+  direction: ArrowKeyDirection,
+  applicationCursorKeysMode: boolean,
+): string {
+  return applicationCursorKeysMode
+    ? APPLICATION_ARROW_SEQUENCES[direction]
+    : NORMAL_ARROW_SEQUENCES[direction];
+}
+
+export function encodePastedText(text: string, bracketedPasteMode: boolean): string {
+  const normalized = text.replace(/\r\n|\n/gu, "\r");
+  if (!bracketedPasteMode) return normalized;
+  const sanitized = normalized
+    .replaceAll(BRACKETED_PASTE_START, "")
+    .replaceAll(BRACKETED_PASTE_END, "");
+  return `${BRACKETED_PASTE_START}${sanitized}${BRACKETED_PASTE_END}`;
+}
+
 export function encodeCtrlCharacter(ch: string): string | null {
   if (ch.length !== 1) return null;
-  const code = ch.toUpperCase().charCodeAt(0);
+  const code = ch.charCodeAt(0);
   if (code >= 65 && code <= 90) {
     return String.fromCharCode(code - 64);
+  }
+  if (code >= 97 && code <= 122) {
+    return String.fromCharCode(code - 96);
   }
   return CTRL_SYMBOL_SEQUENCES[ch] ?? null;
 }
@@ -87,6 +143,17 @@ function encodeUnmodifiedKey(input: TerminalKeyDownDescriptor): TerminalKeyDownD
       return { kind: "send", data: ctrlByte, consumedStickyCtrl: true };
     }
   }
+  if (input.key === "Tab" && input.shiftKey === true) {
+    return { kind: "send", data: "\x1b[Z", consumedStickyCtrl: false };
+  }
+  const arrowDir = ARROW_KEY_MAP[input.key];
+  if (arrowDir !== undefined) {
+    return {
+      kind: "send",
+      data: encodeArrowKey(arrowDir, input.applicationCursorKeysMode === true),
+      consumedStickyCtrl: false,
+    };
+  }
   const special = SPECIAL_KEY_SEQUENCES[input.key];
   if (special !== undefined) {
     return { kind: "send", data: special, consumedStickyCtrl: false };
@@ -95,7 +162,14 @@ function encodeUnmodifiedKey(input: TerminalKeyDownDescriptor): TerminalKeyDownD
 }
 
 export function encodeTerminalKeyDown(input: TerminalKeyDownDescriptor): TerminalKeyDownDecision {
-  if (input.isComposing || isNativePasteShortcut(input) || input.metaKey || input.altKey) {
+  if (
+    input.isComposing ||
+    input.keyCode === 229 ||
+    input.key === "Process" ||
+    isNativePasteShortcut(input) ||
+    input.metaKey ||
+    input.altKey
+  ) {
     return { kind: "passthrough" };
   }
   if (input.ctrlKey) {

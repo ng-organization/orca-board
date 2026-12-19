@@ -223,3 +223,67 @@ it("applies safe-area bottom padding once on key bar when keyboard is closed and
     Object.defineProperty(window, "visualViewport", { configurable: true, value: prevVv });
   }
 });
+
+it("ignores Safari CJK IME keyCode 229 and Process keydown, sends Shift+Tab, wraps bracketed paste without consuming sticky Ctrl, and uses application cursor arrows", async () => {
+  const h = createControlledTerminalHarness();
+  await act(async () => {
+    h.pushEvent({ kind: "init", cols: 80, rows: 24, streamId: "stream-modes-1" });
+    await Promise.resolve();
+  });
+
+  const proxy = screen.getByTestId("terminal-input-proxy");
+  fireEvent.click(screen.getByTestId("terminal-live-screen"));
+
+  const beforeIme = h.sentInputs.length;
+  fireEvent.keyDown(proxy, { key: "Enter", keyCode: 229, isComposing: false });
+  fireEvent.keyDown(proxy, { key: "Process", isComposing: false });
+  await Promise.resolve();
+  expect(h.sentInputs).toHaveLength(beforeIme);
+
+  fireEvent.keyDown(proxy, { key: "Tab", shiftKey: true });
+  await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("\x1b[Z"); });
+
+  // Turn off modes explicitly first; paste normalizes newlines and never consumes sticky Ctrl
+  const ctrlBtn = screen.getByTestId("terminal-key-ctrl");
+  fireEvent.click(ctrlBtn);
+  expect(ctrlBtn.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.paste(proxy, {
+    clipboardData: { getData: (mime: string) => (mime === "text/plain" ? "cmd1\r\ncmd2\n" : "") },
+  });
+  await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("cmd1\rcmd2\r"); });
+  expect(ctrlBtn.getAttribute("aria-pressed")).toBe("true");
+
+  // Enable bracketed paste mode (\x1b[?2004h) and application cursor keys mode (\x1b[?1h)
+  await act(async () => {
+    h.pushEvent({ kind: "output", data: btoa("\x1b[?2004h\x1b[?1hMODES_ON") });
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(screen.getByTestId("terminal-live-screen").textContent).toContain("MODES_ON");
+  });
+
+  fireEvent.paste(proxy, {
+    clipboardData: {
+      getData: (mime: string) => (mime === "text/plain" ? "cat\x1b[201~evil\x1b[200~\r\ndone\n" : ""),
+    },
+  });
+  await waitFor(() => {
+    expect(h.sentInputs.at(-1)?.data).toBe("\x1b[200~catevil\rdone\r\x1b[201~");
+  });
+  expect(ctrlBtn.getAttribute("aria-pressed")).toBe("true");
+
+  // Consume sticky Ctrl cleanly with a regular letter
+  fireEvent.keyDown(proxy, { key: "c" });
+  await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("\x03"); });
+  expect(ctrlBtn.getAttribute("aria-pressed")).toBe("false");
+
+  // Both physical arrows and key-bar arrows send SS3 sequences in application cursor keys mode
+  fireEvent.keyDown(proxy, { key: "ArrowUp" });
+  await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("\x1bOA"); });
+  fireEvent.click(screen.getByTestId("terminal-key-down"));
+  await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("\x1bOB"); });
+  fireEvent.click(screen.getByTestId("terminal-key-right"));
+  await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("\x1bOC"); });
+  fireEvent.click(screen.getByTestId("terminal-key-left"));
+  await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("\x1bOD"); });
+});

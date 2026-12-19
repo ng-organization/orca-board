@@ -196,7 +196,8 @@ export function TerminalScreenView(props: TerminalScreenViewProps): ReactElement
       <TerminalNotices locale={props.locale} noticeBanner={props.noticeBanner ?? null} ended={isEnded} reconnecting={streamState.reconnecting} />
       <TerminalInputProxy
         ref={inputProxyRef} locale={props.locale} disabled={isEnded}
-        ctrlActive={ctrlActive} onConsumeCtrl={clearCtrl} onSendInput={streamState.sendInput}
+        ctrlActive={ctrlActive} getModes={streamState.getModes}
+        onConsumeCtrl={clearCtrl} onSendInput={streamState.sendInput}
       />
       <div ref={bodyRef} className={bodyClass} onClick={handleBodyClick}>
         {!streamState.initialized && !isEnded ? (
@@ -207,6 +208,7 @@ export function TerminalScreenView(props: TerminalScreenViewProps): ReactElement
       {isEnded ? null : (
         <TerminalKeyBar
           locale={props.locale} ctrlActive={ctrlActive} safeBottom={useSafeBottom && !keyboardOpen}
+          getModes={streamState.getModes}
           onToggleCtrl={toggleCtrl} onPressKey={handlePressBarKey} onRefocusInput={focusInputProxy}
         />
       )}

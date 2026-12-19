@@ -1,5 +1,9 @@
 import type { TerminalId } from "@orca-board/contract";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  DEFAULT_TERMINAL_INPUT_MODES,
+  type TerminalInputModes,
+} from "../input/terminal-key-encoding.ts";
 import { measureTerminalContainerGrid } from "../viewport/terminal-viewport-size.ts";
 import {
   startTerminalScreenStream,
@@ -19,6 +23,7 @@ export interface LiveTerminalState {
   readonly reconnecting: boolean;
   readonly ended: boolean;
   readonly sendInput: (data: string) => void;
+  readonly getModes: () => TerminalInputModes;
 }
 
 interface LiveTerminalViewStatus {
@@ -188,6 +193,7 @@ export function useLiveTerminalStream(params: {
   const { bodyRef, containerRef, terminalId, adapter, onUnauthorized, onVersionMismatch } = params;
   const callbacksRef = useRef({ onUnauthorized, onVersionMismatch });
   const ctrlRef = useRef<StreamSessionController | null>(null);
+  const rendererRef = useRef<XtermDomRenderer | null>(null);
 
   useEffect(() => {
     callbacksRef.current = { onUnauthorized, onVersionMismatch };
@@ -200,6 +206,10 @@ export function useLiveTerminalStream(params: {
     }
   }, []);
 
+  const getModes = useCallback((): TerminalInputModes => {
+    return rendererRef.current?.getModes() ?? DEFAULT_TERMINAL_INPUT_MODES;
+  }, []);
+
   useEffect(() => {
     const bodyEl = bodyRef.current;
     const containerEl = containerRef.current;
@@ -207,6 +217,7 @@ export function useLiveTerminalStream(params: {
     setStatus(INITIAL_LIVE_STATUS);
     const doc = bodyEl.ownerDocument;
     const renderer = createXtermDomRenderer(containerEl);
+    rendererRef.current = renderer;
     const ctrl: StreamSessionController = {
       disposed: false, ended: false, activeHandle: null, resizeTimer: null, lastBox: null, lastMeasuredGrid: null,
     };
@@ -220,11 +231,12 @@ export function useLiveTerminalStream(params: {
     return (): void => {
       ctrl.disposed = true;
       if (ctrlRef.current === ctrl) ctrlRef.current = null;
+      if (rendererRef.current === renderer) rendererRef.current = null;
       stopSessionStream(ctrl);
       unbind();
       renderer.dispose();
     };
   }, [bodyRef, containerRef, terminalId, adapter]);
 
-  return { ...status, sendInput };
+  return { ...status, sendInput, getModes };
 }

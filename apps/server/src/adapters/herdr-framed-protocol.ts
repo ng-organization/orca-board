@@ -58,6 +58,26 @@ export const FramedTerminalPingSchema = z.object({
   rows: z.number().int().min(1).max(65535).optional(),
 });
 
+export function assertAllowedReadOnlyFrame(channel: number, kind: number): void {
+  if (
+    channel === 0 ||
+    kind === HERDR_FRAME_CREDIT ||
+    kind === HERDR_FRAME_CLOSE ||
+    kind === HERDR_FRAME_RESIZE
+  ) {
+    return;
+  }
+  const label =
+    kind === HERDR_FRAME_DATA
+      ? "DATA"
+      : kind === HERDR_FRAME_AUTOMATIC_INPUT
+        ? "AUTOMATIC_INPUT"
+        : String(kind);
+  throw new Error(
+    `Read-only guard: forbidden outbound frame kind ${label} on attach channel ${String(channel)}`,
+  );
+}
+
 export function encodeHerdrFrame(
   channel: number,
   kind: number,
