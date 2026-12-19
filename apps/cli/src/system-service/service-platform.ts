@@ -216,13 +216,13 @@ export async function probeServerHealth(baseUrl: string, fetchImpl: CliFetchFn):
       const parsed = parseJson(await res.text(), HealthPayloadSchema);
       const ok = res.status === 200 && parsed.ok;
       const tailscaleHost = toTailscaleHostSnapshot(parsed.tailscaleHost);
-  return {
-    reachable: true, ok, shuttingDown: parsed.shuttingDown ?? false,
-    pid: parsed.pid ?? null, startedAt: parsed.startedAt ?? null,
-    contractVersion: parsed.contractVersion ?? null, buildId: parsed.buildId ?? null,
-    releaseVersion: parsed.releaseVersion ?? null, releaseSeq: parsed.releaseSeq ?? null,
-    ...(tailscaleHost !== undefined ? { tailscaleHost } : {}), error: ok ? null : `HTTP ${String(res.status)}`,
-  };
+      return {
+        reachable: true, ok, shuttingDown: parsed.shuttingDown ?? false,
+        pid: parsed.pid ?? null, startedAt: parsed.startedAt ?? null,
+        contractVersion: parsed.contractVersion ?? null, buildId: parsed.buildId ?? null,
+        releaseVersion: parsed.releaseVersion ?? null, releaseSeq: parsed.releaseSeq ?? null,
+        ...(tailscaleHost !== undefined ? { tailscaleHost } : {}), error: ok ? null : `HTTP ${String(res.status)}`,
+      };
     } catch (err: unknown) {
       const parseErr = err instanceof Error ? err.message : String(err);
       return {

@@ -1,11 +1,15 @@
 import {
-  assertSafePathValue,
-  assertValidShebangBinary,
-  renderGhLauncherScript,
+  assertSafePathValue as assertSharedSafePathValue,
+  assertValidShebangBinary as assertSharedValidShebangBinary,
+  renderGhLauncherScript as renderSharedGhLauncherScript,
   renderGitLauncherScript as renderSharedGitLauncherScript,
-  shellSingleQuote,
+  shellSingleQuote as sharedShellSingleQuote,
+  type GhLauncherMessages,
   type GitLauncherFastPathPolicy,
+  type GitLauncherMessages,
   type LauncherRenderParams,
+  type PathValidationMessages,
+  type ShebangValidationMessages,
 } from "@orca-board/host-runtime";
 import {
   GIT_AI_ENV_WHITELIST,
@@ -17,12 +21,37 @@ import {
   GIT_GUARD_DENIED_ENV_KEYS,
 } from "@orca-board/outbound-args";
 
-export {
-  assertSafePathValue,
-  assertValidShebangBinary,
-  renderGhLauncherScript,
-  shellSingleQuote,
-  type LauncherRenderParams,
+export type { LauncherRenderParams };
+
+const ZH_PATH_MESSAGES: PathValidationMessages = {
+  mustBeAbsolute: (label, value) => `${label} 必须是绝对路径：${value}`,
+  noControlChars: (label) => `${label} 不能包含空字节或换行符`,
+};
+
+const ZH_SHEBANG_MESSAGES: ShebangValidationMessages = {
+  ...ZH_PATH_MESSAGES,
+  bashLabel: "bash 路径",
+  noWhitespace: (bashBin) => `bash 路径不能包含空白字符（shebang 不支持含空格的路径）：${bashBin}`,
+};
+
+const ZH_SINGLE_QUOTE_ERROR = "启动脚本字段不能包含空字节或换行符";
+
+const ZH_GIT_LAUNCHER_MESSAGES: GitLauncherMessages = {
+  headerGeneratedBy: (version) => `# 由 orca-board tools/install-shims.ts 生成（version: ${version}）`,
+  headerDescription: "# 内联纯 bash 快速分流，路径与快照 SHA-256 全部写死，不依赖 HOME 或 PATH。",
+  reinstallHint: "请运行 node tools/install-shims.ts 重新安装防泄露替身（见 docs/push-guard.md）。",
+  invalidDepth: "git 防泄露替身检测到非法的递归深度（ORCA_BOARD_GIT_DEPTH），已中止。",
+  recursiveCall: "git 防泄露替身检测到递归调用，已中止。",
+  invalidRealGit: "git 防泄露替身配置的 ORCA_BOARD_REAL_GIT 无效或指向替身自身（${real_git}）。",
+  shebang: ZH_SHEBANG_MESSAGES,
+  singleQuoteError: ZH_SINGLE_QUOTE_ERROR,
+};
+
+const ZH_GH_LAUNCHER_MESSAGES: GhLauncherMessages = {
+  headerGeneratedBy: (version) => `# 由 orca-board tools/install-shims.ts 生成（version: ${version}）`,
+  headerDescription: "# 路径与快照 SHA-256 全部写死，不依赖 HOME 或 PATH；升级或改动路径后请重新运行安装脚本。",
+  shebang: ZH_SHEBANG_MESSAGES,
+  singleQuoteError: ZH_SINGLE_QUOTE_ERROR,
 };
 
 const GIT_FAST_PATH_POLICY: GitLauncherFastPathPolicy = {
@@ -35,8 +64,24 @@ const GIT_FAST_PATH_POLICY: GitLauncherFastPathPolicy = {
   revParseFlags: GIT_FAST_PATH_REV_PARSE_FLAGS,
 };
 
+export function assertSafePathValue(value: string, label: string): void {
+  assertSharedSafePathValue(value, label, ZH_PATH_MESSAGES);
+}
+
+export function assertValidShebangBinary(bashBin: string): void {
+  assertSharedValidShebangBinary(bashBin, ZH_SHEBANG_MESSAGES);
+}
+
+export function shellSingleQuote(value: string): string {
+  return sharedShellSingleQuote(value, ZH_SINGLE_QUOTE_ERROR);
+}
+
 export function renderGitLauncherScript(params: LauncherRenderParams): string {
-  return renderSharedGitLauncherScript(params, GIT_FAST_PATH_POLICY);
+  return renderSharedGitLauncherScript(params, GIT_FAST_PATH_POLICY, ZH_GIT_LAUNCHER_MESSAGES);
+}
+
+export function renderGhLauncherScript(params: LauncherRenderParams): string {
+  return renderSharedGhLauncherScript(params, ZH_GH_LAUNCHER_MESSAGES);
 }
 
 export interface InstallShimsCliOptions {

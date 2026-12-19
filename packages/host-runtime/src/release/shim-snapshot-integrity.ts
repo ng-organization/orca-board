@@ -13,6 +13,22 @@ const EXECUTABLE_SNAPSHOT_FILES: ReadonlySet<string> = new Set([
   "git-push-hooks/pre-push",
 ]);
 
+export interface SnapshotIntegrityMessages {
+  readonly disallowedSymlink: (rel: string) => string;
+  readonly disallowedFileType: (rel: string) => string;
+  readonly notRegularDirectory: string;
+  readonly readFailed: (detail: string) => string;
+  readonly missingRequiredFile: (req: string) => string;
+}
+
+const DEFAULT_SNAPSHOT_MESSAGES: SnapshotIntegrityMessages = {
+  disallowedSymlink: (rel) => `snapshot directory contains disallowed symlink: ${rel}`,
+  disallowedFileType: (rel) => `snapshot directory contains disallowed file type: ${rel}`,
+  notRegularDirectory: "snapshot path is not a regular directory",
+  readFailed: (detail) => `failed to read snapshot directory (${detail})`,
+  missingRequiredFile: (req) => `snapshot missing required file: ${req}`,
+};
+
 export type SnapshotDigestResult =
   | { readonly ok: true; readonly digest: string; readonly files: readonly string[] }
   | { readonly ok: false; readonly reason: string };
@@ -30,6 +46,7 @@ async function collectSnapshotEntries(
   relPrefix: string,
   files: string[],
   dirs: string[],
+  messages: SnapshotIntegrityMessages = DEFAULT_SNAPSHOT_MESSAGES,
 ): Promise<string | null> {
   const currentDir = relPrefix.length > 0 ? join(rootDir, relPrefix) : rootDir;
   const entries = await readdir(currentDir);
@@ -37,15 +54,15 @@ async function collectSnapshotEntries(
     const rel = relPrefix.length > 0 ? `${relPrefix}/${name}` : name;
     const fullPath = join(rootDir, rel);
     const info = await lstat(fullPath);
-    if (info.isSymbolicLink()) return `snapshot directory contains disallowed symlink: ${rel}`;
+    if (info.isSymbolicLink()) return messages.disallowedSymlink(rel);
     if (info.isDirectory()) {
       dirs.push(rel);
-      const err = await collectSnapshotEntries(rootDir, rel, files, dirs);
+      const err = await collectSnapshotEntries(rootDir, rel, files, dirs, messages);
       if (err !== null) return err;
     } else if (info.isFile()) {
       files.push(rel);
     } else {
-      return `snapshot directory contains disallowed file type: ${rel}`;
+      return messages.disallowedFileType(rel);
     }
   }
   return null;
@@ -53,20 +70,21 @@ async function collectSnapshotEntries(
 
 export async function computeSnapshotDigest(
   releaseDir: string,
-  options?: { readonly requireManifest?: boolean },
+  options?: { readonly requireManifest?: boolean; readonly messages?: SnapshotIntegrityMessages },
 ): Promise<SnapshotDigestResult> {
+  const messages = options?.messages ?? DEFAULT_SNAPSHOT_MESSAGES;
   const files: string[] = [];
   const dirs: string[] = [];
   try {
     const rootInfo = await lstat(releaseDir);
     if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
-      return { ok: false, reason: "snapshot path is not a regular directory" };
+      return { ok: false, reason: messages.notRegularDirectory };
     }
-    const walkErr = await collectSnapshotEntries(releaseDir, "", files, dirs);
+    const walkErr = await collectSnapshotEntries(releaseDir, "", files, dirs, messages);
     if (walkErr !== null) return { ok: false, reason: walkErr };
   } catch (err: unknown) {
     const detail = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `failed to read snapshot directory (${detail})` };
+    return { ok: false, reason: messages.readFailed(detail) };
   }
 
   const fileSet = new Set(files);
@@ -76,7 +94,7 @@ export async function computeSnapshotDigest(
       : REQUIRED_SNAPSHOT_FILES;
   for (const req of required) {
     if (!fileSet.has(req)) {
-      return { ok: false, reason: `snapshot missing required file: ${req}` };
+      return { ok: false, reason: messages.missingRequiredFile(req) };
     }
   }
 
@@ -91,10 +109,13 @@ export async function computeSnapshotDigest(
   return { ok: true, digest: hash.digest("hex"), files: sortedFiles };
 }
 
-export async function lockSnapshotReadonly(releaseDir: string): Promise<void> {
+export async function lockSnapshotReadonly(
+  releaseDir: string,
+  messages: SnapshotIntegrityMessages = DEFAULT_SNAPSHOT_MESSAGES,
+): Promise<void> {
   const files: string[] = [];
   const dirs: string[] = [];
-  const walkErr = await collectSnapshotEntries(releaseDir, "", files, dirs);
+  const walkErr = await collectSnapshotEntries(releaseDir, "", files, dirs, messages);
   if (walkErr !== null) throw new Error(walkErr);
   for (const rel of files) {
     const mode = EXECUTABLE_SNAPSHOT_FILES.has(rel) ? 0o555 : 0o444;

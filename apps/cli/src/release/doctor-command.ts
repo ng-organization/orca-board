@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -83,21 +83,36 @@ function checkInstallLayout(installRoot: string, translator: CliTranslator): Dia
     : { id: "install_layout", status: "warn", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_LAYOUT_INCOMPLETE, { missing: missing.join(", ") }), data: { missing } };
 }
 
+function safeRealpath(targetPath: string | undefined): string | undefined {
+  if (targetPath === undefined || targetPath.trim().length === 0) return undefined;
+  try { return realpathSync(targetPath); } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && (err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EACCES")) return undefined;
+    throw err;
+  }
+}
+
+const RECEIPT_KIND_KEYS = {
+  missing: CLI_DETAIL_I18N_KEYS.DOCTOR_RECEIPT_KIND_MISSING,
+  invalid: CLI_DETAIL_I18N_KEYS.DOCTOR_RECEIPT_KIND_INVALID,
+  unreadable: CLI_DETAIL_I18N_KEYS.DOCTOR_RECEIPT_KIND_UNREADABLE,
+} as const;
+
 async function checkReceiptAndExternalPm(params: {
-  readonly installRoot: string;
-  readonly launcherPath: string;
-  readonly execPath: string;
-  readonly stateDir: string;
-  readonly translator: CliTranslator;
+  readonly installRoot: string; readonly launcherPath: string; readonly entryPath?: string;
+  readonly execPath: string; readonly stateDir: string; readonly translator: CliTranslator;
 }): Promise<{ readonly receipt: InstallReceipt | null; readonly external: ReturnType<typeof detectExternalPackageManager>; readonly checks: readonly DiagnosticCheckItem[] }> {
   const { translator } = params;
   const receiptRes = await readInstallReceipt(params.installRoot);
   const receipt = receiptRes.ok ? receiptRes.receipt : null;
-  const external = detectExternalPackageManager({ receipt, installRoot: params.installRoot, launcherPath: params.launcherPath, execPath: params.execPath });
+  const entryRealPath = safeRealpath(params.entryPath);
+  const external = detectExternalPackageManager({
+    receipt, installRoot: params.installRoot, launcherPath: params.launcherPath, execPath: params.execPath,
+    ...(params.entryPath !== undefined ? { entryPath: params.entryPath } : {}), ...(entryRealPath !== undefined ? { entryRealPath } : {}),
+  });
   const checks: DiagnosticCheckItem[] = [
     receiptRes.ok
       ? { id: "install_receipt", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_RECEIPT_VALID, { method: receiptRes.receipt.installMethod, version: receiptRes.receipt.version }), data: { ...receiptRes.receipt } }
-      : { id: "install_receipt", status: receiptRes.kind === "missing" ? "warn" : "fail", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_RECEIPT_MISSING_OR_INVALID, { kind: receiptRes.kind }), detail: receiptRes.detail },
+      : { id: "install_receipt", status: receiptRes.kind === "missing" ? "warn" : "fail", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_RECEIPT_MISSING_OR_INVALID, { kind: translator(RECEIPT_KIND_KEYS[receiptRes.kind]) }), detail: receiptRes.detail },
     checkInstallLayout(params.installRoot, translator),
     {
       id: "external_package_manager", status: external.external ? "warn" : "pass",
@@ -206,6 +221,7 @@ interface ExecuteDoctorCommandOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly homeDir: string;
   readonly realHomeDir: string;
+  readonly entryPath?: string;
   readonly orcaHomeOverride?: string;
   readonly portOverride?: string;
   readonly config: ResolvedCliConfig | null;
@@ -262,7 +278,12 @@ export async function executeDoctorCommand(options: ExecuteDoctorCommandOptions)
   const optHome = options.orcaHomeOverride !== undefined ? { orcaHomeOverride: options.orcaHomeOverride } : {};
   const installPaths = resolveInstallPaths({ env: options.env, homeDir: options.homeDir, ...optHome });
   const runtimePaths = resolveRuntimePaths({ env: options.env, homeDir: options.homeDir, ...optHome });
-  const installInfo = await checkReceiptAndExternalPm({ installRoot: installPaths.installRoot, launcherPath: installPaths.launcherFile, execPath: options.adapter.execPath, stateDir: options.config?.paths.stateDir ?? runtimePaths.stateDir, translator: options.translator });
+  const entryPath = options.entryPath ?? process.argv[1];
+  const installInfo = await checkReceiptAndExternalPm({
+    installRoot: installPaths.installRoot, launcherPath: installPaths.launcherFile, execPath: options.adapter.execPath,
+    ...(entryPath !== undefined ? { entryPath } : {}),
+    stateDir: options.config?.paths.stateDir ?? runtimePaths.stateDir, translator: options.translator,
+  });
   const configChecks = await checkConfigAndOrchestration(options, options.config?.paths.configDir ?? runtimePaths.configDir);
   const depChecks = await checkShimsAndDeps({ adapter: options.adapter, env: options.env, binDir: installPaths.binDir, installRoot: installPaths.installRoot, translator: options.translator });
   const dbChecks = checkDatabaseAndBackups(runtimePaths.dbFile, runtimePaths.backupsDir, options.translator);

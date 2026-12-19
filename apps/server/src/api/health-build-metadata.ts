@@ -4,6 +4,7 @@ import {
   ReleaseSeqSchema,
   ReleaseVersionSchema,
   deriveBoardBuildId,
+  extractBoardScriptPaths,
   type HealthBuildMetadata,
   type TailscaleHostStatus,
 } from "@orca-board/contract";
@@ -16,39 +17,6 @@ type BoardStaticAssetLookup = (
   pathname: string,
 ) => BoardStaticAssetLike | null;
 
-const SCRIPT_TAG_RE = /<script\b([^>]*)>/giu;
-const SCRIPT_SRC_ATTR_RE =
-  /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/iu;
-
-function normalizeLocalAssetPath(rawSrc: string): string | null {
-  const trimmed = rawSrc.trim();
-  if (trimmed.length === 0 || trimmed.startsWith("//")) return null;
-  const withoutHash = trimmed.split("#", 1)[0] ?? "";
-  const withoutQuery = withoutHash.split("?", 1)[0] ?? "";
-  if (withoutQuery.startsWith("/")) {
-    return withoutQuery.length > 1 ? withoutQuery : null;
-  }
-  if (withoutQuery.startsWith("./")) {
-    return withoutQuery.length > 2 ? `/${withoutQuery.slice(2)}` : null;
-  }
-  return null;
-}
-
-function extractLocalScriptPaths(indexHtml: string): readonly string[] {
-  const paths = new Set<string>();
-  for (const tagMatch of indexHtml.matchAll(SCRIPT_TAG_RE)) {
-    const attrs = tagMatch[1] ?? "";
-    const srcMatch = SCRIPT_SRC_ATTR_RE.exec(attrs);
-    const rawSrc = srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3];
-    if (rawSrc === undefined) continue;
-    const normalized = normalizeLocalAssetPath(rawSrc);
-    if (normalized !== null) {
-      paths.add(normalized);
-    }
-  }
-  return [...paths].sort();
-}
-
 function deriveBoardDistBuildId(
   readAsset: BoardStaticAssetLookup | undefined,
 ): string | null {
@@ -59,7 +27,7 @@ function deriveBoardDistBuildId(
   const indexHtml = decoder.decode(indexAsset.body);
   if (indexHtml.trim().length === 0) return null;
   const scriptContents: string[] = [];
-  for (const scriptPath of extractLocalScriptPaths(indexHtml)) {
+  for (const scriptPath of extractBoardScriptPaths(indexHtml)) {
     const scriptAsset = readAsset(scriptPath);
     if (scriptAsset !== null) {
       scriptContents.push(decoder.decode(scriptAsset.body));
