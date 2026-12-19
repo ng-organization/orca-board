@@ -88,13 +88,15 @@ function QuotaStageSubpage(props: {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
   readonly referenceNowMs: number;
+  readonly serverTimeOffsetMs: number;
   readonly subpages: MainSubpagesController;
   readonly alertsNode?: ReactElement | null | undefined;
   readonly onVersionMismatch: () => void;
 }): ReactElement {
-  const { locale, apiBundle, referenceNowMs, subpages, alertsNode, onVersionMismatch } = props;
+  const { locale, apiBundle, referenceNowMs, serverTimeOffsetMs, subpages, alertsNode, onVersionMismatch } = props;
   const { state, cooldownSeconds, refresh, retry } = useQuotaList({
     apiBundle,
+    serverTimeOffsetMs,
     onUnauthorized: subpages.onUnauthorized,
     onVersionMismatch,
   });
@@ -176,6 +178,7 @@ export interface MainStageSubpageInput {
   readonly projects: readonly ProjectGroup[];
   readonly apiBundle: BoardApiClientBundle;
   readonly referenceNowMs: number;
+  readonly serverTimeOffsetMs?: number;
   readonly subpages: MainSubpagesController;
   readonly issueDetailNode: ReactElement | null;
   readonly alertsNode?: ReactElement | null | undefined;
@@ -187,12 +190,9 @@ export function renderMainStageSubpage(input: MainStageSubpageInput): ReactEleme
   if (activeMainPage === "quota") {
     return (
       <QuotaStageSubpage
-        locale={locale}
-        apiBundle={apiBundle}
-        referenceNowMs={referenceNowMs}
-        subpages={subpages}
-        alertsNode={alertsNode}
-        onVersionMismatch={input.onVersionMismatch}
+        locale={locale} apiBundle={apiBundle} referenceNowMs={referenceNowMs}
+        serverTimeOffsetMs={input.serverTimeOffsetMs ?? 0}
+        subpages={subpages} alertsNode={alertsNode} onVersionMismatch={input.onVersionMismatch}
       />
     );
   }
