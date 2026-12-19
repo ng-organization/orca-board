@@ -9,7 +9,7 @@ import {
   isProjectCompatibleWithMachine,
   isScopedToMachine,
 } from "./identifiers.ts";
-import { WorkGroupRoleKindSchema } from "./vocabulary.ts";
+import { LIAISON_ROLE_ID, WorkGroupRoleIdSchema } from "./vocabulary.ts";
 
 export const OwnerIdentitySchema = z.strictObject({
   kind: z.literal("owner"),
@@ -38,7 +38,7 @@ function checkRoleProjectMachine(
 export const LiaisonRoleIdentitySchema = z
   .strictObject({
     kind: z.literal("role"),
-    role: z.literal("liaison"),
+    role: z.literal(LIAISON_ROLE_ID),
     machineCode: MachineCodeSchema,
     projectId: ProjectIdSchema,
     workGroupId: z.null(),
@@ -49,14 +49,14 @@ export const LiaisonRoleIdentitySchema = z
 export type LiaisonRoleIdentity = z.infer<typeof LiaisonRoleIdentitySchema>;
 
 /**
- * Work-group roles (planner, worker, verifier, auditor) are bound to a project,
+ * Work-group roles (e.g. lead, worker, reviewer, verifier) are bound to a project,
  * workGroupId, and issueNumber. For cross-machine remote_repo projects, a work
  * group created on one machine may spawn roles on another machine.
  */
 export const WorkGroupRoleIdentitySchema = z
   .strictObject({
     kind: z.literal("role"),
-    role: WorkGroupRoleKindSchema,
+    role: WorkGroupRoleIdSchema,
     machineCode: MachineCodeSchema,
     projectId: ProjectIdSchema,
     workGroupId: WorkGroupIdSchema,
@@ -79,7 +79,7 @@ export const WorkGroupRoleIdentitySchema = z
   });
 export type WorkGroupRoleIdentity = z.infer<typeof WorkGroupRoleIdentitySchema>;
 
-export const RoleIdentitySchema = z.discriminatedUnion("role", [
+export const RoleIdentitySchema = z.union([
   LiaisonRoleIdentitySchema,
   WorkGroupRoleIdentitySchema,
 ]);

@@ -294,4 +294,8 @@ export * from "./quota/quota-schemas.ts";
 export * from "./quota/quota-contract.ts";
 export * from "./quota/quota-functions.ts";
 export * from "./quota/quota-output-scrub.ts";
+export * from "./config/ai-programs.ts";
+export * from "./config/roles.ts";
+export * from "./config/workflow.ts";
+export * from "./config/project-merge.ts";
 

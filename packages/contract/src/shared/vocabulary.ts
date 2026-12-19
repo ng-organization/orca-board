@@ -100,22 +100,24 @@ export const IDENTITY_KINDS = [
 export const IdentityKindSchema = z.enum(IDENTITY_KINDS);
 export type IdentityKind = z.infer<typeof IdentityKindSchema>;
 
-export const WORK_GROUP_ROLE_KINDS = [
-  "planner",
-  "worker",
-  "verifier",
-  "auditor",
-  "plan_reviewer",
-  "diagnostician",
-  "panel_reviewer",
-  "panel_synthesizer",
-] as const;
-export const WorkGroupRoleKindSchema = z.enum(WORK_GROUP_ROLE_KINDS);
-export type WorkGroupRoleKind = z.infer<typeof WorkGroupRoleKindSchema>;
+/**
+ * Fixed role identifier recognized directly in code (decision #94②).
+ * All other roles are defined dynamically in the orchestration role table.
+ */
+export const LIAISON_ROLE_ID = "liaison" as const;
 
-export const ROLE_KINDS = ["liaison", ...WORK_GROUP_ROLE_KINDS] as const;
-export const RoleKindSchema = z.enum(ROLE_KINDS);
-export type RoleKind = z.infer<typeof RoleKindSchema>;
+const ROLE_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
+
+export const RoleIdSchema = z
+  .string()
+  .regex(ROLE_ID_PATTERN, "role id must match ^[a-z][a-z0-9_-]{0,31}$");
+export type RoleId = z.infer<typeof RoleIdSchema>;
+
+export const WorkGroupRoleIdSchema = RoleIdSchema.refine(
+  (id) => id !== LIAISON_ROLE_ID,
+  'work-group role id must not be "liaison"',
+);
+export type WorkGroupRoleId = z.infer<typeof WorkGroupRoleIdSchema>;
 
 export const EVENT_KINDS = [
   "snapshot",

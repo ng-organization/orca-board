@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { AgentProviderSchema, RoleKindSchema } from "../shared/vocabulary.ts";
+import { AgentProviderSchema, RoleIdSchema } from "../shared/vocabulary.ts";
 
 export const RoleEffortSchema = z.enum(["low", "medium", "high", "max"]);
 
 export const ModelAssignmentSchema = z.strictObject({
-  role: RoleKindSchema,
+  role: RoleIdSchema,
   provider: z.string().min(1).max(80),
   model: z.string().min(1).max(160),
   effort: RoleEffortSchema.optional(),

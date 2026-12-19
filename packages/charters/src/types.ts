@@ -1,8 +1,13 @@
-import type { RoleKind } from "@orca-board/contract";
+import type {
+  AiProgramAdapter,
+  AiProgramEntry,
+  AiProgramStatusReporting,
+  RoleEntry,
+  RoleId,
+  ToolPolicy,
+} from "@orca-board/contract";
 
 export type RoleEffortLevel = "low" | "medium" | "high" | "max";
-
-export type SupportedRoleProvider = "claude_code" | "agy";
 
 export interface ClaudeRolePermissionPolicy {
   readonly tools: readonly string[];
@@ -20,8 +25,8 @@ export interface AgyRolePermissionPolicy {
   readonly toolPermission: "request-review" | "auto";
 }
 
-export interface RoleToolPolicy {
-  readonly role: RoleKind;
+export interface ToolPolicyPreset {
+  readonly toolPolicy: ToolPolicy;
   readonly description: string;
   readonly claude: ClaudeRolePermissionPolicy;
   readonly agy: AgyRolePermissionPolicy;
@@ -39,9 +44,8 @@ export interface RenderedRoleFile {
 }
 
 export interface RenderRoleAssetsInput {
-  readonly provider: SupportedRoleProvider;
-  readonly role: RoleKind;
-  readonly model: string;
+  readonly role: RoleEntry;
+  readonly program: AiProgramEntry;
   readonly effort?: RoleEffortLevel;
   readonly roleDirPath: string;
   readonly settingsFilePath: string;
@@ -53,8 +57,12 @@ export interface RenderRoleAssetsInput {
 }
 
 export interface RenderedRoleLaunchAssets {
-  readonly provider: SupportedRoleProvider;
+  readonly roleId: RoleId;
+  readonly programId: string;
+  readonly adapter: AiProgramAdapter;
+  readonly statusReporting: AiProgramStatusReporting;
   readonly agentName: string;
+  readonly command: readonly string[];
   readonly files: readonly RenderedRoleFile[];
   readonly settingsJson: string;
   readonly cliArgs: readonly string[];
