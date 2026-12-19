@@ -12,7 +12,6 @@ import {
   type QuoteSyncOutcome,
 } from "./work-group-quote-sync-remote.ts";
 import {
-  heartbeatOrSyncRemoteSnapshot,
   prepareSnapshotBuffer,
   syncSnapshotToRemoteDevice,
   type PreparedSnapshotPayload,
@@ -75,31 +74,26 @@ async function resolveActiveConnectedMachines(
   deps: WorkGroupQuoteSyncDeps,
   removedMachines: ReadonlySet<string>,
 ): Promise<
-  | { readonly ok: true; readonly machines: readonly string[]; readonly skipped: readonly string[] }
+  | { readonly ok: true; readonly machines: readonly string[] }
   | { readonly ok: false; readonly reason: string }
 > {
   try {
     const [activeList, machines] = await Promise.all([deps.listActiveMemberMachines(), deps.client.listMachines()]);
     const connectedByToken = new Map<string, string>();
-    const knownByToken = new Map<string, string>();
     for (const m of machines) {
       if (m.name === LOCAL_MACHINE_CODE || removedMachines.has(m.name) || removedMachines.has(m.id)) continue;
-      knownByToken.set(m.name, m.name);
-      knownByToken.set(m.id, m.name);
       if (m.state === "connected") {
         connectedByToken.set(m.name, m.name);
         connectedByToken.set(m.id, m.name);
       }
     }
     const resolved = new Set<string>();
-    const skipped = new Set<string>();
     for (const entry of activeList) {
       if (entry === LOCAL_MACHINE_CODE || removedMachines.has(entry)) continue;
       const machineName = connectedByToken.get(entry);
       if (machineName !== undefined && !removedMachines.has(machineName)) resolved.add(machineName);
-      else skipped.add(knownByToken.get(entry) ?? entry);
     }
-    return { ok: true, machines: [...resolved], skipped: [...skipped] };
+    return { ok: true, machines: [...resolved] };
   } catch (err: unknown) {
     return { ok: false, reason: formatQuoteSyncError(err) };
   }
@@ -113,7 +107,6 @@ class WorkGroupQuoteSyncImpl implements WorkGroupQuoteSync {
   readonly #maxWaitMs: number;
   readonly #queue = new PerMachineSerialQueue();
   readonly #removedMachines = new Set<string>();
-  readonly #dirtyMachines = new Set<string>();
   readonly #machineEpochs = new Map<string, number>();
   #debounceTimer: ReturnType<typeof setTimeout> | null = null;
   #maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -142,7 +135,6 @@ class WorkGroupQuoteSyncImpl implements WorkGroupQuoteSync {
     for (const key of keys) {
       this.#bumpEpoch(key);
       this.#removedMachines.add(key);
-      this.#dirtyMachines.delete(key);
     }
   }
 
@@ -181,7 +173,6 @@ class WorkGroupQuoteSyncImpl implements WorkGroupQuoteSync {
   async #runActiveMachineOp(
     machineName: string,
     payload: PreparedSnapshotPayload,
-    mode: "heartbeat" | "push",
     failures?: string[],
   ): Promise<void> {
     if (this.#closed || this.#removedMachines.has(machineName)) return;
@@ -189,14 +180,11 @@ class WorkGroupQuoteSyncImpl implements WorkGroupQuoteSync {
     const isCancelled = (): boolean => this.#isMachineCancelled(machineName, epoch);
     await this.#queue.run(machineName, async () => {
       if (isCancelled()) return;
-      const fn = mode === "heartbeat" ? heartbeatOrSyncRemoteSnapshot : syncSnapshotToRemoteDevice;
-      const outcome = await fn(this.#deps.client, this.#deps.dispatch, machineName, payload, this.#deps.now(), isCancelled);
+      const outcome = await syncSnapshotToRemoteDevice(
+        this.#deps.client, this.#deps.dispatch, machineName, payload, this.#deps.now(), isCancelled,
+      );
       if (isCancelled()) return;
-      if (outcome.ok) this.#dirtyMachines.delete(machineName);
-      else {
-        this.#dirtyMachines.add(machineName);
-        failures?.push(`${machineName}: ${outcome.reason}`);
-      }
+      if (!outcome.ok) failures?.push(`${machineName}: ${outcome.reason}`);
     });
   }
 
@@ -223,9 +211,6 @@ class WorkGroupQuoteSyncImpl implements WorkGroupQuoteSync {
       if (this.#isRevokedSince(fullEpochs)) return this.#removedOutcome(target.machineName);
       if (outcome.ok) {
         for (const k of [target.machineName, target.machineId, machine]) this.#removedMachines.delete(k);
-        this.#dirtyMachines.delete(target.machineName);
-      } else {
-        this.#dirtyMachines.add(target.machineName);
       }
       return outcome;
     });
@@ -251,12 +236,11 @@ class WorkGroupQuoteSyncImpl implements WorkGroupQuoteSync {
     }
     const resolved = await resolveActiveConnectedMachines(this.#deps, this.#removedMachines);
     if (!resolved.ok) return resolved;
-    for (const skipped of resolved.skipped) this.#dirtyMachines.add(skipped);
     if (resolved.machines.length === 0) return { ok: true };
     const exported = await exportAndValidateSnapshot(this.#deps);
     if (!exported.ok) return exported;
     const failures: string[] = [];
-    await Promise.all(resolved.machines.map((m) => this.#runActiveMachineOp(m, exported.payload, "heartbeat", failures)));
+    await Promise.all(resolved.machines.map((m) => this.#runActiveMachineOp(m, exported.payload, failures)));
     return failures.length === 0 ? { ok: true } : { ok: false, reason: failures.join("; ") };
   }
 
@@ -292,11 +276,10 @@ class WorkGroupQuoteSyncImpl implements WorkGroupQuoteSync {
     if (this.#closed || this.#deps.dispatch.writeFile === undefined) return { ok: true };
     const resolved = await resolveActiveConnectedMachines(this.#deps, this.#removedMachines);
     if (!resolved.ok) return resolved;
-    for (const skipped of resolved.skipped) this.#dirtyMachines.add(skipped);
     if (resolved.machines.length === 0) return { ok: true };
     const exported = await exportAndValidateSnapshot(this.#deps);
     if (!exported.ok) return exported;
-    await Promise.all(resolved.machines.map((m) => this.#runActiveMachineOp(m, exported.payload, "push")));
+    await Promise.all(resolved.machines.map((m) => this.#runActiveMachineOp(m, exported.payload)));
     return { ok: true };
   }
 }

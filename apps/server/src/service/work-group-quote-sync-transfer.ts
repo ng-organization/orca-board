@@ -213,7 +213,6 @@ async function tryRefreshMatchingSnapshot(
   ctx: RemoteDeviceContext,
   payload: PreparedSnapshotPayload,
   heartbeatMs: number,
-  repairCorrupt: boolean,
   isCancelled?: IsSyncCancelled,
 ): Promise<QuoteSyncOutcome | null> {
   const existingMeta = await readExistingMeta(client, ctx);
@@ -228,9 +227,7 @@ async function tryRefreshMatchingSnapshot(
   }
   const check = await inspectExistingSnapshot(client, ctx, existingMeta.meta.fileSha256);
   if (check.kind === "error") return { ok: false, reason: check.reason };
-  if (check.kind !== "verified") {
-    return repairCorrupt ? null : { ok: false, reason: `Snapshot missing or corrupted on "${ctx.machineName}"` };
-  }
+  if (check.kind !== "verified") return null;
   const beforeMeta = cancelledOutcome(ctx.machineName, isCancelled);
   if (beforeMeta !== null) return beforeMeta;
   return writeAtomicMeta0600(
@@ -248,33 +245,16 @@ async function reconcileRemoteSnapshot(
   machineName: string,
   payload: PreparedSnapshotPayload,
   heartbeatMs: number,
-  repairCorrupt: boolean,
   isCancelled?: IsSyncCancelled,
 ): Promise<QuoteSyncOutcome> {
   const startCancel = cancelledOutcome(machineName, isCancelled);
   if (startCancel !== null) return startCancel;
   const resolved = await resolveRemoteContext(client, machineName);
   if (!resolved.ok) return resolved;
-  const dirReady = repairCorrupt
-    ? await ensurePrivateDir0700(client, resolved.ctx)
-    : await verifyExpectedMode(client, resolved.ctx, resolved.ctx.privateDir, 0o700);
-  if (repairCorrupt && !dirReady.ok) return dirReady;
-  if (dirReady.ok) {
-    const refreshed = await tryRefreshMatchingSnapshot(
-      client,
-      dispatch,
-      resolved.ctx,
-      payload,
-      heartbeatMs,
-      repairCorrupt,
-      isCancelled,
-    );
-    if (refreshed !== null) return refreshed;
-  }
-  if (!repairCorrupt) {
-    const ensured = await ensurePrivateDir0700(client, resolved.ctx);
-    if (!ensured.ok) return ensured;
-  }
+  const dirReady = await ensurePrivateDir0700(client, resolved.ctx);
+  if (!dirReady.ok) return dirReady;
+  const refreshed = await tryRefreshMatchingSnapshot(client, dispatch, resolved.ctx, payload, heartbeatMs, isCancelled);
+  if (refreshed !== null) return refreshed;
   return transferAndReplaceSnapshot(client, dispatch, resolved.ctx, payload, heartbeatMs, isCancelled);
 }
 
@@ -286,18 +266,7 @@ export function syncSnapshotToRemoteDevice(
   heartbeatMs: number,
   isCancelled?: IsSyncCancelled,
 ): Promise<QuoteSyncOutcome> {
-  return reconcileRemoteSnapshot(client, dispatch, machineName, payload, heartbeatMs, true, isCancelled);
-}
-
-export function heartbeatOrSyncRemoteSnapshot(
-  client: QuoteSyncClientPort,
-  dispatch: QuoteSyncDispatchPort,
-  machineName: string,
-  payload: PreparedSnapshotPayload,
-  heartbeatMs: number,
-  isCancelled?: IsSyncCancelled,
-): Promise<QuoteSyncOutcome> {
-  return reconcileRemoteSnapshot(client, dispatch, machineName, payload, heartbeatMs, false, isCancelled);
+  return reconcileRemoteSnapshot(client, dispatch, machineName, payload, heartbeatMs, isCancelled);
 }
 
 export function prepareSnapshotBuffer(snapshotSha256: string, data: Uint8Array): PreparedSnapshotPayload {

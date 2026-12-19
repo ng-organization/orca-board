@@ -164,24 +164,22 @@ describe("work-group-quote-sync command fallbacks and mode repair", () => {
     expectSynced(dev, snap, nowMs);
   });
 
-  it("repairs tampered 0644 snapshot mode on ensure and refuses heartbeat refresh on corrupted snapshot", async () => {
+  it("repairs tampered 0644 snapshot mode on sendHubHeartbeat and refreshes heartbeat", async () => {
     const fleet = new FakeFleet({ "dev-a": { os: "Linux" } });
     const dev = fleet.device("dev-a");
     const { svc, state } = buildFleetService({ fleet, active: ["dev-a"] });
 
     await expect(svc.ensureMachineQuoteSnapshot("dev-a")).resolves.toEqual({ ok: true });
     const initial = expectSynced(dev, state.snap, state.now);
-    const initialHeartbeat = state.now;
 
     dev.fs.chmod(initial.snapshot.path, 0o644);
     state.now += 10_000;
-    await svc.sendHubHeartbeat();
-    expect(dev.fs.get(initial.meta.path)?.data.toString("utf8")).toContain(String(initialHeartbeat));
+    await expect(svc.sendHubHeartbeat()).resolves.toEqual({ ok: true });
 
-    await expect(svc.ensureMachineQuoteSnapshot("dev-a")).resolves.toEqual({ ok: true });
     const repaired = expectSynced(dev, state.snap, state.now);
     expect(repaired.snapshot.mode & 0o7777).toBe(0o600);
     expect(repaired.snapshot.ino).not.toBe(initial.snapshot.ino);
+    expectSafeTransfers(dev, repaired);
   });
 });
 
