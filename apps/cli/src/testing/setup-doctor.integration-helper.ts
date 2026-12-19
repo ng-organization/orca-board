@@ -327,6 +327,7 @@ export async function runCli(sb: Sandbox, host: FakeHost, argv: readonly string[
 /** receipt 为收据内容（null 表示不写收据）；managed / db 为 false 时不铺托管安装 / 隔离库。 */
 export interface WorldOptions extends HostOptions { readonly hc?: string | null; readonly ai?: readonly string[]; readonly receipt?: unknown; readonly managed?: boolean; readonly db?: boolean; readonly tailscale?: TailscaleFixture }
 const [hosts, roots]: [FakeHost[], string[]] = [[], []];
+const NATIVE_FETCH = globalThis.fetch.bind(globalThis);
 
 /** 一键备好沙盒：假命令、托管安装与收据、隔离库、假服务平台 + /health 桩（端口写进 ORCA_PORT），并守住外联与进程环境。 */
 export async function createWorld(opts: WorldOptions = {}): Promise<{ readonly sb: Sandbox; readonly host: FakeHost }> {
@@ -340,10 +341,9 @@ export async function createWorld(opts: WorldOptions = {}): Promise<{ readonly s
   const host = new FakeHost(sb, opts);
   hosts.push(Object.assign(host, { tailscale: ts }));
   sb.env["ORCA_PORT"] = String(await host.listen());
-  const realFetch = globalThis.fetch.bind(globalThis);
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = new Request(input, init).url;
-    if (/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//u.test(url)) return realFetch(input, init);
+    if (/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//u.test(url)) return NATIVE_FETCH(input, init);
     outboundUrls.push(url);
     return Promise.reject(new Error(`outbound network blocked in test: ${url}`));
   });
