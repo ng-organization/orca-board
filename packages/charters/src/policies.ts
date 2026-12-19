@@ -103,7 +103,7 @@ const WORKER_PRESET: ToolPolicyPreset = {
     toolPermission: "auto",
   },
   codex: {
-    sandbox: "workspace-write",
+    sandbox: "danger-full-access",
     askForApproval: "never",
   },
 };

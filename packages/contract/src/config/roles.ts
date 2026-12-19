@@ -31,10 +31,13 @@ const AMBIGUOUS_MODEL_ALIASES: ReadonlySet<string> = new Set([
   "stable",
   "any",
   "none",
+  "best",
   "opus",
+  "opusplan",
   "sonnet",
   "haiku",
   "flash",
+  "flash-lite",
   "pro",
   "mini",
   "nano",
@@ -44,7 +47,17 @@ const AMBIGUOUS_MODEL_ALIASES: ReadonlySet<string> = new Set([
   "codex",
 ]);
 
+const BRACKET_CONTEXT_SUFFIX_PATTERN = /\[\d+[kKmM]?\]$/u;
 const FLOATING_MODEL_SUFFIX_PATTERN = /[-:]latest$/iu;
+
+function isFixedModelId(value: string): boolean {
+  const base = value.replace(BRACKET_CONTEXT_SUFFIX_PATTERN, "").toLowerCase();
+  return (
+    base.length > 0 &&
+    !AMBIGUOUS_MODEL_ALIASES.has(base) &&
+    !FLOATING_MODEL_SUFFIX_PATTERN.test(base)
+  );
+}
 
 export function validateRoleCharterText(text: string): string | null {
   const trimmed = text.trim();
@@ -80,10 +93,8 @@ export const FixedModelIdSchema = z
     "model must not contain whitespace or control characters",
   )
   .refine(
-    (value) =>
-      !AMBIGUOUS_MODEL_ALIASES.has(value.toLowerCase()) &&
-      !FLOATING_MODEL_SUFFIX_PATTERN.test(value),
-    "model must be a fixed model id, not an ambiguous or floating alias (e.g. latest/auto/default/*-latest/opus)",
+    isFixedModelId,
+    "model must be a fixed model id, not an ambiguous or floating alias (e.g. latest/auto/default/*-latest/opus/opusplan/best/flash-lite)",
   );
 
 export const AccountAliasSchema = z

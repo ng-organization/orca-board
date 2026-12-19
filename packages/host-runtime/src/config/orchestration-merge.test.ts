@@ -65,7 +65,7 @@ describe("orchestration merge validation and exact line tracking", () => {
     expect(err.issues[0]?.path).toContain("role");
   });
 
-  it("reads and validates report_contracts overrides", async () => {
+  it("rejects removed report_contracts section as unknown top-level section", async () => {
     const invalidContract = [
       "[report_contracts.done]",
       "required_fields = []",
@@ -74,8 +74,10 @@ describe("orchestration merge validation and exact line tracking", () => {
       localOverrideToml: invalidContract,
       localOverridePath: "override.toml",
     });
-    expect(err.issues[0]?.line).toBe(2);
-    expect(err.issues[0]?.path).toContain("report_contracts");
+    expect(err.issues[0]?.source).toBe("override.toml");
+    expect(err.issues[0]?.line).toBe(1);
+    expect(err.issues[0]?.message).toMatch(/Unknown top-level section/iu);
+    expect(err.issues[0]?.path).toBe("report_contracts");
   });
 });
 
@@ -113,6 +115,40 @@ describe("orchestration [[roles]] array-of-tables handling", () => {
     });
     expect(err.issues[0]?.source).toBe("override.toml");
     expect(err.issues[0]?.line).toBe(5);
+  });
+
+  it("points missing required fields on a new override row to the override table header", async () => {
+    const keyed = ["# header", "[roles.sec]", "layer = 2"].join("\n");
+    const keyedErr = await expectConfigError({ localOverrideToml: keyed, localOverridePath: "override.toml" });
+    expect(keyedErr.issues[0]?.source).toBe("override.toml");
+    expect(keyedErr.issues[0]?.line).toBe(2);
+
+    const arrayed = ["# header", "", "[[roles]]", 'id = "sec"', "layer = 2"].join("\n");
+    const arrayErr = await expectConfigError({ localOverrideToml: arrayed, localOverridePath: "override.toml" });
+    expect(arrayErr.issues[0]?.source).toBe("override.toml");
+    expect(arrayErr.issues[0]?.line).toBe(3);
+  });
+});
+
+describe("orchestration array element line tracking", () => {
+  it("points array element validation errors to the owning assignment line", async () => {
+    const override = [
+      "# header",
+      "[roles.reviewer]",
+      'must_differ_vendor_from = ["ghost_role"]',
+    ].join("\n");
+    const err = await expectConfigError({ localOverrideToml: override, localOverridePath: "override.toml" });
+    expect(err.issues[0]?.source).toBe("override.toml");
+    expect(err.issues[0]?.line).toBe(3);
+
+    const handoffOverride = [
+      "# header",
+      "[workflow.open_issue]",
+      'handoff_to = ["missing_node"]',
+    ].join("\n");
+    const handoffErr = await expectConfigError({ localOverrideToml: handoffOverride, localOverridePath: "override.toml" });
+    expect(handoffErr.issues[0]?.source).toBe("override.toml");
+    expect(handoffErr.issues[0]?.line).toBe(3);
   });
 });
 

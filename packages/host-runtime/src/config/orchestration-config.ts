@@ -11,7 +11,7 @@ import {
 import { findTomlPathLine } from "./toml-merge.ts";
 
 export const ORCHESTRATION_DEFAULTS_TOML_PATH = resolve(import.meta.dirname, "orchestration-tables.toml");
-const ALLOWED_TOP_LEVEL_SECTIONS: ReadonlySet<string> = new Set(["roles", "ai_programs", "workflow", "report_contracts"]);
+const ALLOWED_TOP_LEVEL_SECTIONS: ReadonlySet<string> = new Set(["roles", "ai_programs", "workflow"]);
 
 export interface OrchestrationConfigIssue {
   readonly source: string;
@@ -164,40 +164,8 @@ function collectOrigins(sections: readonly ReadonlyMap<string, MergedFieldOrigin
   return merged;
 }
 
-function validateReportContracts(
-  rows: Readonly<Record<string, Record<string, unknown>>>,
-  reportKinds: readonly string[],
-  schema: z.ZodType,
-  lookup: OrchestrationPathLookup,
-): void {
-  const list = rowsToArray(rows);
-  const issues: OrchestrationConfigIssue[] = [];
-  for (let i = 0; i < list.items.length; i += 1) {
-    const res = schema.safeParse(list.items[i]);
-    if (!res.success) {
-      issues.push(...buildZodIssues(res.error.issues.map((item) => ({ ...item, path: ["reportContracts", i, ...item.path] })), lookup));
-    }
-  }
-  for (const kind of reportKinds) {
-    if (rows[kind] === undefined) {
-      issues.push({
-        source: "orchestration-tables.toml", line: null, path: `report_contracts.${kind}`,
-        message: `Missing required report contract "${kind}"`,
-        hint: `Keep report contracts for: ${reportKinds.join(", ")}.`,
-      });
-    }
-  }
-  if (issues.length > 0) throw new OrchestrationConfigError(issues);
-}
-
-/**
- * Loads and validates the three-layer orchestration tables:
- * 1. Bundled `orchestration-tables.toml`
- * 2. Optional local override TOML (`localOverrideToml` or `localOverridePath`)
- * 3. Environment variable single-field overrides (`ORCA_ROLE_<ROLE>_*`)
- */
 export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigOptions): Promise<LoadedOrchestrationConfig> {
-  const { OrchestrationTablesSchema, REPORT_KINDS, ReportContractEntrySchema, sha256Hex } = await import("@orca-board/contract");
+  const { OrchestrationTablesSchema, REPORT_KINDS, sha256Hex } = await import("@orca-board/contract");
   const defaultsText = readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
   const defaultsDoc = parseTomlOrThrow("orchestration-tables.toml", defaultsText);
   assertKnownTopLevelSections(defaultsDoc, "orchestration-tables.toml", defaultsText);
@@ -210,20 +178,18 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
   const roleMerged = mergeSectionOrThrow("roles", defaultsDoc["roles"], overrideDoc["roles"], override.source, override.text, defaultsText);
   const progMerged = mergeSectionOrThrow("ai_programs", defaultsDoc["ai_programs"], overrideDoc["ai_programs"], override.source, override.text, defaultsText);
   const flowMerged = mergeSectionOrThrow("workflow", defaultsDoc["workflow"], overrideDoc["workflow"], override.source, override.text, defaultsText);
-  const contractMerged = mergeSectionOrThrow("report_contracts", defaultsDoc["report_contracts"], overrideDoc["report_contracts"], override.source, override.text, defaultsText);
   const envOverrides = applyRoleEnvOverrides(roleMerged.rows, options?.env ?? {});
 
   const rolesList = rowsToArray(roleMerged.rows);
   const programsList = rowsToArray(progMerged.rows);
   const workflowList = rowsToArray(flowMerged.rows);
-  const contractsList = rowsToArray(contractMerged.rows);
   const lookup: OrchestrationPathLookup = {
-    idsBySection: { roles: rolesList.ids, aiPrograms: programsList.ids, workflow: workflowList.ids, reportContracts: contractsList.ids },
-    fieldOrigins: collectOrigins([roleMerged.fieldOrigins, progMerged.fieldOrigins, flowMerged.fieldOrigins, contractMerged.fieldOrigins]),
+    idsBySection: { roles: rolesList.ids, aiPrograms: programsList.ids, workflow: workflowList.ids },
+    fieldOrigins: collectOrigins([roleMerged.fieldOrigins, progMerged.fieldOrigins, flowMerged.fieldOrigins]),
+    rowOrigins: collectOrigins([roleMerged.rowOrigins, progMerged.rowOrigins, flowMerged.rowOrigins]),
     envOverrides, overrideSource: override.source, overrideToml: override.text, defaultsToml: defaultsText,
   };
 
-  validateReportContracts(contractMerged.rows, REPORT_KINDS, ReportContractEntrySchema, lookup);
   const parsed = OrchestrationTablesSchema.safeParse({
     roles: rolesList.items, aiPrograms: programsList.items, workflow: workflowList.items, reportKinds: [...REPORT_KINDS],
   });
