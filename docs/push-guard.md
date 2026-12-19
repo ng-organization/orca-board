@@ -126,7 +126,7 @@ node tools/install-shims.ts
     ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> git push origin main
     ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> gh pr comment 5 --body-file comment.md
     ```
-  - 放行码认的范围：`git` 认本次推送的远端、提交和目标引用（换提交、改提交说明或换目标分支都会失效）；`gh` 认命令参数、实际要发的文字（含 `--body-file`、标准输入、`--fill`）、显式指定的目标（`-R`/`--repo`、`GH_REPO`、`GH_HOST`）以及本地分支/PR 上下文（改 git 远端或 `gh` 默认仓库不会让旧码失效）。
+  - 放行码认的范围：`git` 认本次推送的远端、提交和目标引用（换提交、改提交说明或换目标分支都会失效）；`gh` 认命令参数、实际要发的文字（含 `--body-file`、标准输入、`--fill`、`--recover`）、显式指定的目标（`-R`/`--repo`、`GH_REPO`、`GH_HOST`）以及本地分支/PR 上下文（改 git 远端或 `gh` 默认仓库不会让旧码失效）。
   - 放行码**只跳过交办人原话这一项**；若同一次推送或外发还夹带密钥或本机私人词，带着放行码仍会被照常拦下。
 
 ## 安装后自检

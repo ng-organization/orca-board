@@ -145,14 +145,25 @@ it("checkGhInvocation uses --head branch commit messages instead of current HEAD
   expect((await checkGhInvocation(["pr", "create", "-dfH", "feat-clean", "-B", "main"], buildDeps())).action).toBe("allow");
 });
 
-it("checkGhInvocation catches leaks in UTF-8 with control chars and BOM-less UTF-16 with ANSI codes", async () => {
+it("checkGhInvocation catches leaks in pure ASCII UTF-8 with control chars and BOM-less UTF-16 with ANSI codes", async () => {
+  let realGhCalls = 0;
+  const spyDeps = (): GuardDeps => ({
+    ...buildDeps(),
+    execRealGh: () => {
+      realGhCalls += 1;
+      return Promise.resolve({ exitCode: 0, signal: null });
+    },
+  });
+
+  // Pure ASCII with C0 control chars; old single-encoding heuristic misdecoded this as garbled UTF-16LE.
   const utf8CtrlFile = join(workDir, "utf8-ctrl.txt");
-  writeFileSync(utf8CtrlFile, `note\vdeploy fake-host-alpha-88\x1bplan ${SYNTHETIC_QUOTE}`, "utf8");
-  expect((await checkGhInvocation(["pr", "comment", "1", "--body-file", utf8CtrlFile], buildDeps())).action).toBe("deny");
+  writeFileSync(utf8CtrlFile, "note\vfake-host-alpha-88 \x1bplan", "utf8");
+  expect((await checkGhInvocation(["pr", "comment", "1", "--body-file", utf8CtrlFile], spyDeps())).action).toBe("deny");
 
   const utf16AnsiFile = join(workDir, "utf16-ansi.txt");
   writeFileSync(utf16AnsiFile, Buffer.from(`\x1b[31m${SYNTHETIC_QUOTE}\x1b[0m`, "utf16le"));
-  expect((await checkGhInvocation(["pr", "comment", "1", "--body-file", utf16AnsiFile], buildDeps())).action).toBe("deny");
+  expect((await checkGhInvocation(["pr", "comment", "1", "--body-file", utf16AnsiFile], spyDeps())).action).toBe("deny");
+  expect(realGhCalls).toBe(0);
 
   const cleanUtf8File = join(workDir, "clean-utf8.txt");
   writeFileSync(cleanUtf8File, CLEAN_NOTE, "utf8");
