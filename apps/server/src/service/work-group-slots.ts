@@ -172,11 +172,7 @@ function isProtectedHolder(
   protectedHolders: ReadonlySet<string> | undefined,
 ): boolean {
   if (protectedHolders === undefined || protectedHolders.size === 0) return false;
-  return (
-    protectedHolders.has(holder) ||
-    protectedHolders.has(resolved.terminalId) ||
-    protectedHolders.has(resolved.address)
-  );
+  return protectedHolders.has(holder) || protectedHolders.has(resolved.terminalId) || protectedHolders.has(resolved.address);
 }
 
 function shouldAutoReclaimHolder(
@@ -184,12 +180,23 @@ function shouldAutoReclaimHolder(
   machineCtx: MachineLookupContext,
   terminalsByAddress: ReadonlyMap<string, HerdrTerminal>,
   protectedHolders?: ReadonlySet<string>,
+  eligibleHolders?: ReadonlySet<string>,
 ): boolean {
+  if (eligibleHolders !== undefined && !eligibleHolders.has(holder)) return false;
   const resolved = resolveTerminalRef(holder, machineCtx);
-  if (isProtectedHolder(holder, resolved, protectedHolders)) return false;
-  if (resolved.isOffline) return false;
+  if (isProtectedHolder(holder, resolved, protectedHolders) || resolved.isOffline) return false;
   const terminal = terminalsByAddress.get(resolved.address);
   return terminal === undefined || terminal.state === "finished";
+}
+
+export async function readSlotHolderSnapshot(herdrClient: HerdrClientPort): Promise<ReadonlySet<string>> {
+  const { value } = await readDocOrNull(herdrClient, ORCA_SLOTS_DOC_NAME, parseSlotsDoc);
+  const holders = new Set<string>();
+  for (const s of value?.scopes ?? []) {
+    for (const h of s.holders) holders.add(h.holder);
+    for (const q of s.queue) holders.add(q.holder);
+  }
+  return holders;
 }
 
 function sweepSlotsDoc(
@@ -197,17 +204,13 @@ function sweepSlotsDoc(
   shouldDrop: (holder: string) => boolean,
 ): { readonly nextDoc: OrcaSlotsDoc; readonly droppedHolders: string[] } {
   const dropped: string[] = [];
+  const keep = (item: SlotQueueItem): boolean => {
+    if (shouldDrop(item.holder)) { dropped.push(item.holder); return false; }
+    return true;
+  };
   const nextScopes: SlotScopeRecord[] = [];
   for (const item of doc.scopes) {
-    const keptHolders = item.holders.filter((h) => {
-      if (shouldDrop(h.holder)) { dropped.push(h.holder); return false; }
-      return true;
-    });
-    const keptQueue = item.queue.filter((q) => {
-      if (shouldDrop(q.holder)) { dropped.push(q.holder); return false; }
-      return true;
-    });
-    const promoted = promoteQueue(item.limit, keptHolders, keptQueue);
+    const promoted = promoteQueue(item.limit, item.holders.filter(keep), item.queue.filter(keep));
     if (promoted.holders.length > 0 || promoted.queue.length > 0) {
       nextScopes.push({ scope: item.scope, limit: item.limit, holders: promoted.holders, queue: promoted.queue });
     }
@@ -220,26 +223,19 @@ export async function reconcileSlotsInDoc(
   machineCtx: MachineLookupContext,
   terminals: readonly HerdrTerminal[],
   protectedHolders?: ReadonlySet<string>,
+  eligibleHolders?: ReadonlySet<string>,
 ): Promise<void> {
+  if (eligibleHolders !== undefined && eligibleHolders.size === 0) return;
   const existing = await readDocOrNull(deps.herdrClient, ORCA_SLOTS_DOC_NAME, parseSlotsDoc);
   if (existing.value === null || existing.value.scopes.length === 0) return;
   const byAddress = new Map(terminals.map((t) => [t.address, t]));
-  const protectedSnapshot =
-    protectedHolders !== undefined && protectedHolders.size > 0
-      ? new Set(protectedHolders)
-      : undefined;
   await casUpdateDoc({
     ...deps,
     docName: ORCA_SLOTS_DOC_NAME,
     parseDoc: parseSlotsDoc,
     mutate: (current) => {
-      if (current === null || current.scopes.length === 0) {
-        return { nextDoc: current, shouldWrite: false, result: undefined };
-      }
-      const swept = sweepSlotsDoc(
-        current,
-        (h) => shouldAutoReclaimHolder(h, machineCtx, byAddress, protectedSnapshot),
-      );
+      if (current === null || current.scopes.length === 0) return { nextDoc: current, shouldWrite: false, result: undefined };
+      const swept = sweepSlotsDoc(current, (h) => shouldAutoReclaimHolder(h, machineCtx, byAddress, protectedHolders, eligibleHolders));
       return { nextDoc: swept.nextDoc, shouldWrite: swept.droppedHolders.length > 0, result: undefined };
     },
   });

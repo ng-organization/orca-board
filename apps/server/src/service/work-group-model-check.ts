@@ -65,8 +65,10 @@ function parseModelList(stdout: Buffer): ReadonlySet<string> {
   const text = stdout.toString("utf8");
   for (const rawLine of text.split(/\r?\n/u)) {
     const line = rawLine.trim();
-    if (line.length > 0) {
-      models.add(line);
+    if (line.length === 0) continue;
+    const id = line.split(/\s+/u)[0];
+    if (id !== undefined && id.length > 0) {
+      models.add(id);
     }
   }
   return models;
@@ -89,7 +91,7 @@ function cacheKey(
   return JSON.stringify([machine, programId, command]);
 }
 
-const NOT_INSTALLED_PATTERN = /\b(?:command not found|no such file or directory|ENOENT)\b/iu;
+const NOT_INSTALLED_PATTERN = /\b(?:command not found|ENOENT)\b/iu;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

@@ -8,7 +8,7 @@ import type { BoardService } from "./board-service.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { readAllWorkGroupRosters, reconcilePersistedOrphanMembers } from "./work-group-orphan-cleanup.ts";
 import { extractLabelsFromFactEvent, reconcileSingleTerminalReport } from "./work-group-report-labels.ts";
-import { reconcileSlotsInDoc } from "./work-group-slots.ts";
+import { readSlotHolderSnapshot, reconcileSlotsInDoc } from "./work-group-slots.ts";
 import {
   buildMachineLookupFromViews,
   buildStrictMachineLookupFromViews,
@@ -35,9 +35,13 @@ async function reconcileSlotsAndOrphans(params: {
   readonly eventTerminal?: string | null;
 }) {
   const { deps, nowIso } = params;
-  // Read persisted rosters BEFORE listTerminals(true) so a member committed
-  // after terminal.run cannot be misclassified as an orphan against a stale list.
-  const rosters = await readAllWorkGroupRosters(deps.herdrClient);
+  // Snapshot rosters, slot holders, and tracked cleanup entries BEFORE listTerminals(true)
+  // so roles spawned/rebound while listing cannot be misclassified as exited.
+  const eligibleTrackedEntries = deps.cleanupTracker.snapshotTrackedEntries();
+  const [rosters, eligibleSlotHolders] = await Promise.all([
+    readAllWorkGroupRosters(deps.herdrClient),
+    readSlotHolderSnapshot(deps.herdrClient),
+  ]);
   const listed = await deps.herdrClient.listTerminals(true);
   const ctx = {
     herdrClient: deps.herdrClient,
@@ -51,12 +55,17 @@ async function reconcileSlotsAndOrphans(params: {
     strictCtx,
     listed.terminals,
     deps.activePendingSlotHolders,
+    eligibleSlotHolders,
   );
   if (params.eventTerminal !== undefined && params.eventTerminal !== null) {
     const machineCtx = buildMachineLookupFromViews({ ...ctx, machines: listed.machines });
     await deps.cleanupTracker.cleanupTerminalRef(params.eventTerminal, machineCtx);
   }
-  await deps.cleanupTracker.reconcileLiveTerminals(listed.terminals, strictCtx);
+  await deps.cleanupTracker.reconcileLiveTerminals(
+    listed.terminals,
+    strictCtx,
+    eligibleTrackedEntries,
+  );
   await reconcilePersistedOrphanMembers({
     deps: {
       herdrClient: deps.herdrClient,

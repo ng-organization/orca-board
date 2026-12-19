@@ -49,6 +49,10 @@ export class WorkGroupCleanupTracker {
     this.entries.delete(agentId);
   }
 
+  snapshotTrackedEntries(): ReadonlySet<TrackedSpawnedRole> {
+    return new Set(this.entries.values());
+  }
+
   private async executeCleanup(entry: TrackedSpawnedRole): Promise<void> {
     this.entries.delete(entry.agentId);
     this.deps.authService?.revokeCredentialsForAgent(entry.agentId);
@@ -160,11 +164,14 @@ export class WorkGroupCleanupTracker {
   async reconcileLiveTerminals(
     terminals: readonly HerdrTerminal[],
     strictMachineCtx: MachineLookupContext,
+    eligibleEntries?: ReadonlySet<TrackedSpawnedRole>,
   ): Promise<void> {
     if (this.entries.size === 0) return;
+    if (eligibleEntries !== undefined && eligibleEntries.size === 0) return;
     const byAddress = new Map(terminals.map((t) => [t.address, t]));
     const exited: TrackedSpawnedRole[] = [];
     for (const entry of this.entries.values()) {
+      if (eligibleEntries !== undefined && !eligibleEntries.has(entry)) continue;
       const resolved = resolveTerminalRef(entry.terminalId, strictMachineCtx);
       if (resolved.isOffline) continue;
       const live = byAddress.get(resolved.address) ?? byAddress.get(entry.address);
