@@ -1,6 +1,6 @@
 import {
   Segment5BoardEventSchema, SubscribeEventsInputSchema, boardSettingsContract, ciContract, contract,
-  defineProcedure, issuesContract, pinTerminalProcedure, renameAgentProcedure,
+  defineProcedure, issuesContract, pinTerminalProcedure, quotaContract, renameAgentProcedure,
   segment3Contract, segment5Contract, type BoardLocale, type Identity, type Segment5BoardEvent,
 } from "@orca-board/contract";
 import { ORPCError, eventIterator, implement, withEventMeta } from "@orpc/server";
@@ -11,6 +11,7 @@ import { CiProjectNotFoundError, type CiService } from "../service/ci-service.ts
 import type { ConversationService } from "../service/conversation-service.ts";
 import type { IssuesService } from "../service/issues-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
+import type { QuotaService } from "../service/quota-service.ts";
 import { throwIssuesServiceError } from "./issues-handlers.ts";
 import { createContractAuthMiddleware, type ApiLogger, type RequestContext } from "./orpc-shared.ts";
 import {
@@ -25,6 +26,7 @@ export interface CreateOrpcRouterOptions {
   readonly defaultLocale?: BoardLocale | null;
   readonly ciService?: CiService;
   readonly issuesService?: IssuesService;
+  readonly quotaService?: QuotaService;
   readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService;
   readonly questionService?: QuestionService;
@@ -43,7 +45,7 @@ const serverContract = {
   board: boardSettingsContract.board,
   conversations: segment3Contract.conversations,
   terminals: { ...segment3Contract.terminals, pin: pinTerminalProcedure },
-  questions: segment5Contract.questions, ci: ciContract.ci, issues: issuesContract.issues,
+  questions: segment5Contract.questions, ci: ciContract.ci, issues: issuesContract.issues, quota: quotaContract.quota,
   events: { subscribe: serverEventsSubscribeProcedure }, pairing: contract.pairing, devices: contract.devices,
 } as const;
 
@@ -247,10 +249,7 @@ function buildPairingAndDeviceHandlers(guarded: GuardedImplementer, options: Cre
   return {
     pairing: {
       create: guarded.pairing.create.handler(({ input }) =>
-        options.authService.createPairing(
-          input,
-          options.getPairingBoardUrl !== undefined ? { boardUrl: options.getPairingBoardUrl() } : undefined,
-        ),
+        options.authService.createPairing(input, options.getPairingBoardUrl !== undefined ? { boardUrl: options.getPairingBoardUrl() } : undefined),
       ),
       exchange: guarded.pairing.exchange.handler(({ input, errors }) => {
         const exchanged = options.authService.exchangePairing(input);
@@ -279,14 +278,14 @@ function buildRouter(options: CreateOrpcRouterOptions) {
   const guarded = createGuardedImplementer(options);
   return guarded.router({
     agents: buildAgentHandlers(guarded, options),
-    board: {
-      getSettings: guarded.board.getSettings.handler(() => ({
-        defaultLocale: options.defaultLocale ?? null,
-      })),
-    },
+    board: { getSettings: guarded.board.getSettings.handler(() => ({ defaultLocale: options.defaultLocale ?? null })) },
     conversations: buildConversationHandlers(guarded, options),
     questions: buildQuestionHandlers(guarded, options),
     ...buildCiAndIssuesHandlers(guarded, options),
+    quota: { list: guarded.quota.list.handler(({ input }) => {
+      if (options.quotaService === undefined) throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+      return options.quotaService.listQuota(input);
+    }) },
     terminals: buildTerminalHandlers(guarded, options),
     events: {
       subscribe: guarded.events.subscribe.handler(async function* ({ input, context, signal }): AsyncGenerator<Segment5BoardEvent, void, void> {

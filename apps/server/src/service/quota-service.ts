@@ -1,0 +1,271 @@
+import {
+  LOCAL_MACHINE_CODE,
+  QUOTA_PROVIDERS,
+  scrubEmailFromQuotaOutput,
+  type ListQuotaInput,
+  type ListQuotaOutput,
+  type QuotaProvider,
+  type QuotaProviderGroup,
+  type QuotaUnavailableReason,
+} from "@orca-board/contract";
+import type { AccountsConfigMap, QuotaSectionConfig } from "../adapters/config-schema.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
+import { runQuotaCommand } from "../adapters/quota-command.ts";
+import { parseQuotaCommandOutput, type QuotaRunningInstance } from "../adapters/quota-parsers.ts";
+import {
+  resolveAgentQuotaAccount,
+  type ResolveAgentQuotaAccountInput,
+} from "./quota-resolve-account.ts";
+
+type ProviderQuotaCommands = Partial<Record<QuotaProvider, readonly string[] | undefined>>;
+
+export interface CreateQuotaServiceOptions {
+  readonly commands: ProviderQuotaCommands;
+  readonly quotaConfig: QuotaSectionConfig;
+  readonly accountsConfig: AccountsConfigMap;
+  readonly localMachineId?: string;
+  readonly logger: ServerLogger;
+  readonly now?: () => Date;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface QuotaService {
+  listQuota(input?: ListQuotaInput): Promise<ListQuotaOutput>;
+  resolveAgentQuotaAccount(input: ResolveAgentQuotaAccountInput): string | null;
+  dispose(): void;
+}
+
+interface ProviderFetchOutcome {
+  readonly group: QuotaProviderGroup;
+  readonly runningInstances: readonly QuotaRunningInstance[] | null;
+}
+
+interface CachedQuotaSnapshot {
+  readonly providers: readonly QuotaProviderGroup[];
+  readonly fetchedAt: string;
+  readonly cachedAtMs: number;
+}
+
+function unavailableGroup(provider: QuotaProvider, reason: QuotaUnavailableReason): QuotaProviderGroup {
+  return {
+    provider,
+    status: "unavailable",
+    unavailableReason: reason,
+    dataUpdatedAt: null,
+    accounts: [],
+  };
+}
+
+function staleGroupFromPrevious(previous: QuotaProviderGroup, reason: QuotaUnavailableReason): QuotaProviderGroup {
+  return {
+    ...previous,
+    stale: true,
+    refreshErrorReason: reason,
+  };
+}
+
+function buildFinalOutput(params: {
+  readonly providers: readonly QuotaProviderGroup[];
+  readonly fetchedAt: string;
+  readonly cacheTtlSeconds: number;
+  readonly nextManualRefreshAt: string | null;
+  readonly logger: ServerLogger;
+}): ListQuotaOutput {
+  const rawOutput: ListQuotaOutput = {
+    providers: [...params.providers],
+    fetchedAt: params.fetchedAt,
+    cacheTtlSeconds: params.cacheTtlSeconds,
+    nextManualRefreshAt: params.nextManualRefreshAt,
+  };
+  const scrubbed = scrubEmailFromQuotaOutput(rawOutput);
+  if (scrubbed.scrubbed) {
+    params.logger.warn("quota_output_email_scrubbed", {
+      hitCount: scrubbed.hitCount,
+      paths: scrubbed.scrubbedPaths,
+    });
+  }
+  return scrubbed.output;
+}
+
+class QuotaServiceImpl implements QuotaService {
+  private readonly commands: ProviderQuotaCommands;
+  private readonly quotaConfig: QuotaSectionConfig;
+  private readonly accountsConfig: AccountsConfigMap;
+  private readonly localMachineId: string;
+  private readonly logger: ServerLogger;
+  private readonly now: () => Date;
+  private readonly env: Readonly<Record<string, string | undefined>> | undefined;
+  private readonly activeCancels = new Set<() => void>();
+  private readonly lastGoodGroups = new Map<QuotaProvider, QuotaProviderGroup>();
+  private readonly runningInstancesByProvider = new Map<QuotaProvider, readonly QuotaRunningInstance[]>();
+  private cachedSnapshot: CachedQuotaSnapshot | null = null;
+  private lastRefreshAttemptMs: number | null = null;
+  private inflightPromise: Promise<CachedQuotaSnapshot> | null = null;
+  private disposed = false;
+
+  constructor(options: CreateQuotaServiceOptions) {
+    this.commands = options.commands;
+    this.quotaConfig = options.quotaConfig;
+    this.accountsConfig = options.accountsConfig;
+    this.localMachineId = options.localMachineId ?? LOCAL_MACHINE_CODE;
+    this.logger = options.logger;
+    this.now = options.now ?? (() => new Date());
+    this.env = options.env;
+  }
+
+  private computeNextManualRefreshAt(nowMs: number): string | null {
+    if (this.lastRefreshAttemptMs === null) return null;
+    const unlockMs = this.lastRefreshAttemptMs + this.quotaConfig.min_refresh_interval_seconds * 1_000;
+    return nowMs < unlockMs ? new Date(unlockMs).toISOString() : null;
+  }
+
+  private shouldUseCache(nowMs: number, refreshRequested: boolean): boolean {
+    if (this.cachedSnapshot === null) return false;
+    if (refreshRequested) {
+      return this.computeNextManualRefreshAt(nowMs) !== null;
+    }
+    const ttlMs = this.quotaConfig.cache_ttl_seconds * 1_000;
+    return nowMs - this.cachedSnapshot.cachedAtMs < ttlMs;
+  }
+
+  private buildFailureOutcome(provider: QuotaProvider, reason: QuotaUnavailableReason): ProviderFetchOutcome {
+    const previous = this.lastGoodGroups.get(provider);
+    if (previous !== undefined) {
+      return { group: staleGroupFromPrevious(previous, reason), runningInstances: null };
+    }
+    return { group: unavailableGroup(provider, reason), runningInstances: null };
+  }
+
+  private async fetchProvider(provider: QuotaProvider): Promise<ProviderFetchOutcome> {
+    const argv = this.commands[provider];
+    if (argv === undefined || argv.length === 0) {
+      return { group: unavailableGroup(provider, "not_configured"), runningInstances: null };
+    }
+
+    const cmdResult = await runQuotaCommand({
+      argv,
+      timeoutMs: this.quotaConfig.timeout_seconds * 1_000,
+      activeCancels: this.activeCancels,
+      ...(this.env !== undefined ? { env: this.env } : {}),
+    });
+    if (!cmdResult.ok) {
+      this.logger.warn("quota_command_failed", {
+        provider,
+        reason: cmdResult.reason,
+        errorCategory: cmdResult.errorCategory,
+        exitCode: cmdResult.exitCode,
+        elapsedMs: cmdResult.elapsedMs,
+        stdoutBytes: cmdResult.stdoutBytes,
+      });
+      return this.buildFailureOutcome(provider, cmdResult.reason);
+    }
+
+    const completedAtMs = this.now().getTime();
+    const parsed = parseQuotaCommandOutput({
+      stdout: cmdResult.stdout,
+      provider,
+      machineId: this.localMachineId,
+      accountsConfig: this.accountsConfig,
+      completedAtMs,
+    });
+    if (!parsed.ok) {
+      this.logger.warn("quota_parse_failed", {
+        provider,
+        reason: parsed.reason,
+        errorCategory: parsed.errorCategory,
+        exitCode: cmdResult.exitCode,
+        elapsedMs: cmdResult.elapsedMs,
+        stdoutBytes: cmdResult.stdoutBytes,
+        fieldPaths: parsed.fieldPaths,
+      });
+      return this.buildFailureOutcome(provider, parsed.reason);
+    }
+
+    const group: QuotaProviderGroup = {
+      provider,
+      status: "ok",
+      unavailableReason: null,
+      dataUpdatedAt: parsed.groupDataUpdatedAt ?? new Date(completedAtMs).toISOString(),
+      accounts: [...parsed.accounts],
+    };
+    return { group, runningInstances: parsed.runningInstances };
+  }
+
+  private async refreshAllProviders(attemptMs: number): Promise<CachedQuotaSnapshot> {
+    this.lastRefreshAttemptMs = attemptMs;
+    const outcomes = await Promise.all(
+      QUOTA_PROVIDERS.map((provider) => this.fetchProvider(provider)),
+    );
+    const providers: QuotaProviderGroup[] = [];
+    for (const outcome of outcomes) {
+      providers.push(outcome.group);
+      if (outcome.runningInstances !== null) {
+        this.runningInstancesByProvider.set(outcome.group.provider, outcome.runningInstances);
+        this.lastGoodGroups.set(outcome.group.provider, outcome.group);
+      }
+    }
+    const completedMs = this.now().getTime();
+    const snapshot: CachedQuotaSnapshot = {
+      providers,
+      fetchedAt: new Date(completedMs).toISOString(),
+      cachedAtMs: completedMs,
+    };
+    if (!this.disposed) {
+      this.cachedSnapshot = snapshot;
+    }
+    return snapshot;
+  }
+
+  async listQuota(input?: ListQuotaInput): Promise<ListQuotaOutput> {
+    const refreshRequested = input?.refresh === true;
+    const nowMs = this.now().getTime();
+    if (this.shouldUseCache(nowMs, refreshRequested) && this.cachedSnapshot !== null) {
+      return buildFinalOutput({
+        providers: this.cachedSnapshot.providers,
+        fetchedAt: this.cachedSnapshot.fetchedAt,
+        cacheTtlSeconds: this.quotaConfig.cache_ttl_seconds,
+        nextManualRefreshAt: this.computeNextManualRefreshAt(nowMs),
+        logger: this.logger,
+      });
+    }
+
+    if (this.inflightPromise === null) {
+      const task = this.refreshAllProviders(nowMs).finally(() => {
+        if (this.inflightPromise === task) {
+          this.inflightPromise = null;
+        }
+      });
+      this.inflightPromise = task;
+    }
+
+    const snapshot = await this.inflightPromise;
+    return buildFinalOutput({
+      providers: snapshot.providers,
+      fetchedAt: snapshot.fetchedAt,
+      cacheTtlSeconds: this.quotaConfig.cache_ttl_seconds,
+      nextManualRefreshAt: this.computeNextManualRefreshAt(this.now().getTime()),
+      logger: this.logger,
+    });
+  }
+
+  resolveAgentQuotaAccount(input: ResolveAgentQuotaAccountInput): string | null {
+    const runningInstances = this.runningInstancesByProvider.get(input.provider) ?? [];
+    return resolveAgentQuotaAccount(input, {
+      accounts: this.accountsConfig,
+      machineId: this.localMachineId,
+      runningInstances,
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.inflightPromise = null;
+    for (const cancel of [...this.activeCancels]) {
+      cancel();
+    }
+  }
+}
+
+export function createQuotaService(options: CreateQuotaServiceOptions): QuotaService {
+  return new QuotaServiceImpl(options);
+}
