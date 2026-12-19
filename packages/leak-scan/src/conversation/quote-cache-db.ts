@@ -17,21 +17,41 @@ import {
 } from "../shared/sqlite-cache-error.ts";
 import {
   openOrResetSqliteDb,
+  syncBloomOffLock,
   type OpenQuoteCacheOptions,
 } from "../shared/sqlite-wal-open.ts";
-import { syncQuoteBloomOffLock } from "./quote-cache-lock.ts";
 import {
   CACHE_DB_FILENAME,
   UPSERT_FILE_SQL,
   inspectQuoteDbReadOnly,
+  isBloomSizedAndValid,
   parseStoredFileRow,
+  readCacheMetaState,
+  toCacheSnapshot,
   validateAndRepairQuoteDbInTx,
   type CacheStateSnapshot,
   type StoredFileRow,
   type UpsertFileInput,
 } from "./quote-cache-schema.ts";
 
-export { CACHE_DB_FILENAME, syncQuoteBloomOffLock, type OpenQuoteCacheOptions };
+export { CACHE_DB_FILENAME, type OpenQuoteCacheOptions };
+
+export function syncQuoteBloomOffLock(
+  db: DatabaseSync,
+  dbPath: string,
+  operation: "repair" | "update" = "repair",
+  onSnapshotBuilt?: (attempt: number) => void,
+): CacheStateSnapshot | null {
+  return syncBloomOffLock({
+    db,
+    dbPath,
+    operation,
+    readMeta: readCacheMetaState,
+    isValid: isBloomSizedAndValid,
+    toSnapshot: toCacheSnapshot,
+    onSnapshotBuilt,
+  });
+}
 
 const INSERT_POSTING_CHUNK_ROWS = 64;
 const INSERT_POSTING_CHUNK_SQL = `INSERT OR IGNORE INTO postings (hash, pass, doc_id, pos) VALUES ${Array.from(

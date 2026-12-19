@@ -44,7 +44,9 @@ export type OwnerQuoteCacheErrorCode =
   | "transcript_unreadable"
   | "exclude_list_invalid"
   | "exclude_list_unreadable"
-  | "invalid_options";
+  | "invalid_options"
+  | "snapshot_invalid"
+  | "snapshot_stale";
 
 export class OwnerQuoteCacheError extends Error {
   readonly code: OwnerQuoteCacheErrorCode;
@@ -87,12 +89,23 @@ function isSqliteLockErrorCode(code: string | null): boolean {
   return code === "SQLITE_BUSY" || code === "SQLITE_LOCKED";
 }
 
-function extractSafeCacheErrorCode(err: unknown): string | null {
+export function extractSafeCacheErrorCode(err: unknown): string | null {
   const primary = readSqlitePrimaryErrorCode(err);
   if (primary !== null && SQLITE_SAFE_CODE_NAMES[primary] !== undefined) {
     return SQLITE_SAFE_CODE_NAMES[primary];
   }
   return getErrorCode(err) ?? null;
+}
+
+export function isMissingTranscriptPathError(err: unknown): boolean {
+  const code = getErrorCode(err);
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+export function toTranscriptUnreadableError(err: unknown): OwnerQuoteCacheError {
+  return err instanceof OwnerQuoteCacheError
+    ? err
+    : new OwnerQuoteCacheError("transcript_unreadable", getErrorCode(err) ?? null);
 }
 
 export function toCacheIoError(

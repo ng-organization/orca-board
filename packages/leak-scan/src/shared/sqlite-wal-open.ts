@@ -1,5 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import {
+  buildBloomFromPostings,
+  computeBloomSha256,
+  computeTargetBloomBytes,
+} from "./sqlite-bloom.ts";
+import {
   DEFAULT_CACHE_BUSY_TIMEOUT_MS,
   OwnerQuoteCacheError,
   acquireWriteLockWithHolder,
@@ -162,6 +167,111 @@ function attemptOpenSqliteDb<T>(params: SqliteOpenSpec<T>): OpenAttempt<T> {
  * and MUST NEVER delete the live database; they propagate fail-closed via
  * `toCacheIoError` with active lock-holder attribution.
  */
+export interface BloomMetaLike {
+  readonly writeGen: number;
+  readonly postingCount: number;
+  readonly bloom: Uint8Array | null;
+}
+
+interface PreparedBloomCandidate {
+  readonly writeGen: number;
+  readonly postingCount: number;
+  readonly rebuilt: Uint8Array | null;
+  readonly sha: Buffer | null;
+}
+
+export interface SyncBloomOffLockOptions<TMeta extends BloomMetaLike, TSnapshot> {
+  readonly db: DatabaseSync;
+  readonly dbPath: string;
+  readonly operation: "repair" | "update";
+  readonly readMeta: (db: DatabaseSync) => TMeta | null;
+  readonly isValid: (meta: TMeta) => boolean;
+  readonly toSnapshot: (meta: TMeta, bloom: Uint8Array | null) => TSnapshot & { readonly writeGen: number };
+  readonly onSnapshotBuilt?: ((attempt: number) => void) | undefined;
+}
+
+function buildBloomCandidateOffLock<TMeta extends BloomMetaLike, TSnapshot>(
+  opts: SyncBloomOffLockOptions<TMeta, TSnapshot>,
+):
+  | { readonly kind: "already_valid"; readonly state: TSnapshot & { readonly writeGen: number } }
+  | { readonly kind: "corrupt" }
+  | { readonly kind: "prepared"; readonly candidate: PreparedBloomCandidate } {
+  opts.db.exec("BEGIN DEFERRED;");
+  let inReadTx = true;
+  try {
+    const snap = opts.readMeta(opts.db);
+    if (snap === null) return { kind: "corrupt" };
+    if (opts.isValid(snap)) return { kind: "already_valid", state: opts.toSnapshot(snap, snap.bloom) };
+    const targetBytes = computeTargetBloomBytes(snap.postingCount);
+    const rebuilt = targetBytes > 0 ? buildBloomFromPostings(opts.db, targetBytes) : null;
+    const sha = rebuilt !== null ? computeBloomSha256(rebuilt) : null;
+    opts.db.exec("COMMIT;");
+    inReadTx = false;
+    return {
+      kind: "prepared",
+      candidate: { writeGen: snap.writeGen, postingCount: snap.postingCount, rebuilt, sha },
+    };
+  } finally {
+    if (inReadTx) rollbackQuietly(opts.db);
+  }
+}
+
+function tryCommitBloomCandidate<TMeta extends BloomMetaLike, TSnapshot>(
+  opts: SyncBloomOffLockOptions<TMeta, TSnapshot>,
+  candidate: PreparedBloomCandidate,
+):
+  | { readonly kind: "done"; readonly state: (TSnapshot & { readonly writeGen: number }) | null }
+  | { readonly kind: "retry" } {
+  const release = acquireWriteLockWithHolder(opts.dbPath, opts.operation, () => {
+    opts.db.exec("BEGIN IMMEDIATE;");
+  });
+  let inTx = true;
+  try {
+    const live = opts.readMeta(opts.db);
+    if (live === null) return { kind: "done", state: null };
+    if (opts.isValid(live)) return { kind: "done", state: opts.toSnapshot(live, live.bloom) };
+    if (live.writeGen !== candidate.writeGen || live.postingCount !== candidate.postingCount) {
+      return { kind: "retry" };
+    }
+    const putMeta = opts.db.prepare(
+      "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    );
+    const nextGen = live.writeGen + 1;
+    putMeta.run("write_gen", Buffer.from(String(nextGen), "utf8"));
+    if (candidate.rebuilt !== null && candidate.sha !== null) {
+      putMeta.run("bloom", candidate.rebuilt);
+      putMeta.run("bloom_sha256", candidate.sha);
+    } else {
+      opts.db.prepare("DELETE FROM meta WHERE key IN ('bloom', 'bloom_sha256')").run();
+    }
+    opts.db.exec("COMMIT;");
+    inTx = false;
+    tightenDbFilePermissions(opts.dbPath);
+    return { kind: "done", state: { ...opts.toSnapshot(live, candidate.rebuilt), writeGen: nextGen } };
+  } finally {
+    if (inTx) rollbackQuietly(opts.db);
+    release();
+  }
+}
+
+/**
+ * Builds or resizes a SQLite Bloom filter off-lock using a WAL read snapshot,
+ * then commits it under a sub-millisecond `write_gen` CAS check.
+ */
+export function syncBloomOffLock<TMeta extends BloomMetaLike, TSnapshot>(
+  opts: SyncBloomOffLockOptions<TMeta, TSnapshot>,
+): (TSnapshot & { readonly writeGen: number }) | null {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const res = buildBloomCandidateOffLock(opts);
+    if (res.kind === "corrupt") return null;
+    if (res.kind === "already_valid") return res.state;
+    opts.onSnapshotBuilt?.(attempt);
+    const committed = tryCommitBloomCandidate(opts, res.candidate);
+    if (committed.kind === "done") return committed.state;
+  }
+  return null;
+}
+
 export function openOrResetSqliteDb<T>(params: {
   readonly dbPath: string;
   readonly lockFileName?: string;

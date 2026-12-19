@@ -166,19 +166,33 @@ export {
 } from "./conversation/exclude-list.ts";
 export {
   DEFAULT_OWNER_QUOTE_DAYS,
+  DEFAULT_SNAPSHOT_MAX_STALENESS_MS,
+  checkSnapshotHeartbeatFreshness,
   checkTextAgainstOwnerQuoteCache,
   checkTextWithPublicMainCache,
+  openDualOwnerQuoteSession,
   openOwnerQuoteCacheSession,
   updateOwnerQuoteCache,
   type CheckOwnerQuoteAndPublicMainOptions,
   type CheckOwnerQuoteCacheOptions,
+  type DualOwnerQuoteSession,
+  type OpenDualOwnerQuoteSessionOptions,
   type OpenOwnerQuoteCacheSessionOptions,
   type OwnerQuoteCacheCheckResult,
   type OwnerQuoteCacheSession,
   type OwnerQuoteCacheUpdateResult,
   type PublicMainCheckTarget,
+  type SnapshotHeartbeatFreshnessInput,
+  type SnapshotHeartbeatFreshnessResult,
   type UpdateOwnerQuoteCacheOptions,
 } from "./conversation/owner-quote-cache.ts";
+export {
+  exportPureHashSnapshot,
+  verifyPureHashSnapshot,
+  type ExportPureHashSnapshotOptions,
+  type ExportPureHashSnapshotResult,
+  type VerifyPureHashSnapshotResult,
+} from "./conversation/quote-snapshot.ts";
 export {
   OwnerQuoteCacheError,
   type OwnerQuoteCacheErrorCode,

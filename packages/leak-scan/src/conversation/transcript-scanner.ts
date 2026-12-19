@@ -8,7 +8,7 @@ import {
 import {
   isMissingTranscriptPathError,
   toTranscriptUnreadableError,
-} from "./quote-cache-lock.ts";
+} from "../shared/sqlite-cache-error.ts";
 import type { CachedTranscriptMeta } from "./quote-cache-schema.ts";
 import {
   HEAD_FINGERPRINT_MAX_BYTES,
