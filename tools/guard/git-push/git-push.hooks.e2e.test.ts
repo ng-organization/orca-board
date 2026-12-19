@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
@@ -126,14 +126,13 @@ it(
 );
 
 it(
-  "git 往 stderr 写警告、密钥紧跟标点、提交说明含密钥、仓库含 .gitleaksignore 时均不能绕过（#41）",
+  "仓库含 .gitleaksignore 不能绕过（#41）",
   async () => {
     const remoteBefore = await fx.remoteRef();
     const fakeToken = buildFakeGitHubToken();
-    const fakeStripe = buildFakeStripeKey();
-
     const shaSecret = await fx.commitFile("s.txt", `token=${fakeToken}\n`, "secret commit");
     await writeFile(join(fx.localRepo, ".gitleaksignore"), `${shaSecret}:s.txt:github-pat:1\n`, "utf8");
+
     const blockedIgnore = await spawnCommand({
       bin: fx.shimGit,
       args: ["push", "origin", "main"],
@@ -143,14 +142,22 @@ it(
     expect(blockedIgnore.code).not.toBe(0);
     expect(blockedIgnore.stderr).toContain("github-pat");
     expect(await fx.remoteRef()).toBe(remoteBefore);
-    await rm(join(fx.localRepo, ".gitleaksignore"));
+  },
+);
 
+it(
+  "git 往 stderr 写警告不能绕过（#41）",
+  async () => {
+    const remoteBefore = await fx.remoteRef();
+    const fakeToken = buildFakeGitHubToken();
+    await fx.commitFile("s.txt", `token=${fakeToken}\n`, "secret commit");
     const warnGitDir = join(fx.tempDir, "warn-git-bin");
     const warnGitBin = await createWarningGitDir(
       warnGitDir,
       fx.realGitPath,
       "warning: simulated git stderr warning",
     );
+
     const blockedWarn = await spawnCommand({
       bin: fx.shimGit,
       args: ["push", "origin", "main"],
@@ -164,9 +171,16 @@ it(
     expect(blockedWarn.code).not.toBe(0);
     expect(blockedWarn.stderr).toContain("github-pat");
     expect(await fx.remoteRef()).toBe(remoteBefore);
+  },
+);
 
-    await fx.gitLocal(["reset", "--hard", remoteBefore]);
+it(
+  "密钥紧跟标点不能绕过（#41）",
+  async () => {
+    const remoteBefore = await fx.remoteRef();
+    const fakeStripe = buildFakeStripeKey();
     await fx.commitFile("punct.md", `请检查 (${fakeStripe}).\n`, "trailing punct");
+
     const blockedPunct = await spawnCommand({
       bin: fx.shimGit,
       args: ["push", "origin", "main"],
@@ -176,9 +190,16 @@ it(
     expect(blockedPunct.code).not.toBe(0);
     expect(blockedPunct.stderr).not.toContain(fakeStripe);
     expect(await fx.remoteRef()).toBe(remoteBefore);
+  },
+);
 
-    await fx.gitLocal(["reset", "--hard", remoteBefore]);
+it(
+  "提交说明含密钥不能绕过（#41）",
+  async () => {
+    const remoteBefore = await fx.remoteRef();
+    const fakeStripe = buildFakeStripeKey();
     await fx.commitFile("clean-body.txt", "文件本身干净\n", `提交说明误带 ${fakeStripe}.`);
+
     const blockedMsg = await spawnCommand({
       bin: fx.shimGit,
       args: ["push", "origin", "main"],
