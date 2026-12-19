@@ -23,7 +23,6 @@ import { createOrpcRouter, type CreateOrpcRouterOptions } from "./orpc-router.ts
 import {
   buildOpenApiHandlerOptions,
   type ApiLogger,
-  type ApiRouteHandler,
   type RequestContext,
 } from "./orpc-shared.ts";
 
@@ -40,7 +39,6 @@ type ReadBoardStaticAsset = (
 ) => BoardStaticAssetPayload | null;
 
 export interface CreateHttpAppOptions extends CreateOrpcRouterOptions {
-  readonly extraHandlers?: readonly ApiRouteHandler[];
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
   readonly getAllowedHosts?: () => ReadonlySet<string>;
@@ -174,61 +172,6 @@ function mountBoardStaticRoutes(
   });
 }
 
-function createPrimaryOpenApiHandler(
-  options: CreateHttpAppOptions,
-): ApiRouteHandler {
-  const router = createOrpcRouter({
-    authService: options.authService,
-    boardService: options.boardService,
-    ...(options.defaultLocale !== undefined ? { defaultLocale: options.defaultLocale } : {}),
-    ...(options.ciService !== undefined ? { ciService: options.ciService } : {}),
-    ...(options.issuesService !== undefined ? { issuesService: options.issuesService } : {}),
-    ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}),
-    ...(options.conversationService !== undefined
-      ? { conversationService: options.conversationService }
-      : {}),
-    ...(options.agentActionService !== undefined
-      ? { agentActionService: options.agentActionService }
-      : {}),
-    ...(options.questionService !== undefined
-      ? { questionService: options.questionService }
-      : {}),
-    ...(options.workGroupService !== undefined
-      ? { workGroupService: options.workGroupService }
-      : {}),
-    ...(options.getPairingBoardUrl !== undefined
-      ? { getPairingBoardUrl: options.getPairingBoardUrl }
-      : {}),
-    logger: options.logger,
-  });
-  const handler = new OpenAPIHandler(
-    router,
-    buildOpenApiHandlerOptions({
-      logger: options.logger,
-      sseHeartbeatSeconds: options.sseHeartbeatSeconds,
-    }),
-  );
-  return {
-    handle(request, handleOptions) {
-      return handler.handle(request, handleOptions);
-    },
-  };
-}
-
-async function dispatchApiHandlers(
-  handlers: readonly ApiRouteHandler[],
-  request: Request,
-  context: RequestContext,
-): Promise<Response | null> {
-  for (const handler of handlers) {
-    const result = await handler.handle(request, { prefix: API_PREFIX, context });
-    if (result.matched) {
-      return decorateSseResponse(result.response);
-    }
-  }
-  return null;
-}
-
 function buildApiRequestContext(c: Context): RequestContext {
   const ct = (c.req.header("content-type") ?? "").toLowerCase();
   const rawClone = c.req.method !== "GET" && c.req.method !== "HEAD" && ct.includes("application/json") ? c.req.raw.clone() : null;
@@ -247,10 +190,13 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
     options.allowedHosts,
     options.getAllowedHosts,
   );
-  const apiHandlers: readonly ApiRouteHandler[] = [
-    createPrimaryOpenApiHandler(options),
-    ...(options.extraHandlers ?? []),
-  ];
+  const apiHandler = new OpenAPIHandler(
+    createOrpcRouter(options),
+    buildOpenApiHandlerOptions({
+      logger: options.logger,
+      sseHeartbeatSeconds: options.sseHeartbeatSeconds,
+    }),
+  );
   const app = new Hono();
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const pid = options.pid ?? process.pid;
@@ -267,9 +213,12 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
     if (isShuttingDown()) {
       return buildBackendUnavailableResponse(c);
     }
-    const response = await dispatchApiHandlers(apiHandlers, c.req.raw, buildApiRequestContext(c));
-    if (response !== null) {
-      return response;
+    const result = await apiHandler.handle(c.req.raw, {
+      prefix: API_PREFIX,
+      context: buildApiRequestContext(c),
+    });
+    if (result.matched) {
+      return decorateSseResponse(result.response);
     }
     return c.json({ code: "NOT_FOUND", message: "NOT_FOUND" }, 404);
   });
