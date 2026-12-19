@@ -1,7 +1,8 @@
 import { join, resolve } from "node:path";
-import { chromium, type BrowserContext, type Page, type Route } from "playwright-core";
-import { afterAll, expect, it, vi } from "vitest";
+import { type BrowserContext, type Page, type Route } from "playwright-core";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { getSharedBoardBrowser } from "../board-browser-test-fixture.ts";
 import { U19_AI_PARAGRAPH, U19_DESKTOP, withU19Board } from "../board-u19-test-fixture.ts";
 
 // #835 验收测试（真实看板，确定性复现）：CI 上偶发 `missing paragraph Bar check bravo:`，
@@ -51,19 +52,17 @@ async function slowDownFromConversationOpen(context: BrowserContext, route: Rout
   await route.fallback();
 }
 
-// withU19Board 经 withServerAndBrowser 用 playwright-core 的 chromium.launch 起浏览器、browser.newContext 开窗口；
-// 在这两处套一层，给每个新窗口挂上记时脚本和「打开对话起放慢网络」的路由（先于夹具自己的路由注册，不影响它们）。
-const realLaunch = chromium.launch.bind(chromium);
-vi.spyOn(chromium, "launch").mockImplementation(async (options) => {
-  const browser = await realLaunch(options);
-  const realNewContext = browser.newContext.bind(browser);
-  vi.spyOn(browser, "newContext").mockImplementation(async (contextOptions) => {
+// withU19Board 经 withServerAndBrowser 从 getSharedBoardBrowser() 取共用浏览器并调用 browser.newContext 开窗口；
+// 在共用浏览器的 newContext 上套一层，给每个新窗口挂上记时脚本和「打开对话起放慢网络」的路由（先于夹具自己的路由注册，不影响它们）。
+beforeAll(async () => {
+  const shared = await getSharedBoardBrowser();
+  const realNewContext = shared.newContext.bind(shared);
+  vi.spyOn(shared, "newContext").mockImplementation(async (contextOptions) => {
     const context = await realNewContext(contextOptions);
     await context.addInitScript(TIMELINE_SCRIPT);
     await context.route((url) => CONVERSATION_EVENTS_PATH_RE.test(decodeURIComponent(url.pathname)), (route) => slowDownFromConversationOpen(context, route));
     return context;
   });
-  return browser;
 });
 
 afterAll(() => {
