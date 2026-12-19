@@ -1,6 +1,7 @@
 import { finalizeServiceStart, inspectInstalledServiceRuntime } from "./service-installed.ts";
 import {
   parseLaunchctlPrintOutput,
+  parseLaunchdPlistSessionType,
   type ParsedLaunchctlPrint,
 } from "./service-parsers.ts";
 import { assertServiceOpAllowed, withIsolatedRunServiceEnv } from "../shared/owner-copy-guard.ts";
@@ -37,33 +38,25 @@ interface ResolvedLaunchdDomain {
 
 async function resolveLaunchdDomain(
   ctx: ServiceOpContext,
+  preferUserDomain = false,
 ): Promise<{ readonly ok: true; readonly resolved: ResolvedLaunchdDomain } | ServiceOpError> {
   const uid = ctx.adapter.getUid();
-  if (uid === null) {
-    return {
-      ok: false,
-      errorKind: "manager_unavailable",
-      command: "launchctl",
-      detail: "unable to determine numeric account uid",
-    };
-  }
-  const desktopDomain = "gui/uid".replace("uid", String(uid));
-  const guiProbe = await ctx.adapter.runCommand("launchctl", ["print", desktopDomain], LAUNCHCTL_TIMEOUT_MS);
-  if (guiProbe.spawnErrorCode === "ENOENT") {
-    return formatManagerCommandError(`launchctl print ${desktopDomain}`, guiProbe, "launchctl not found");
-  }
-  if (guiProbe.exitCode === 0) {
-    return { ok: true, resolved: { domain: desktopDomain, fallbackToUserDomain: false } };
-  }
+  if (uid === null) return { ok: false, errorKind: "manager_unavailable", command: "launchctl", detail: "unable to determine numeric account uid" };
   const userDomain = `user/${String(uid)}`;
-  const userProbe = await ctx.adapter.runCommand("launchctl", ["print", userDomain], LAUNCHCTL_TIMEOUT_MS);
-  if (userProbe.exitCode === 0) {
-    return { ok: true, resolved: { domain: userDomain, fallbackToUserDomain: true } };
+  const desktopDomain = "gui/uid".replace("uid", String(uid));
+  const candidates = preferUserDomain ? [userDomain] : [desktopDomain, userDomain];
+  let lastProbe: CommandExecResult | null = null;
+  for (const domain of candidates) {
+    const probe = await ctx.adapter.runCommand("launchctl", ["print", domain], LAUNCHCTL_TIMEOUT_MS);
+    if (probe.spawnErrorCode === "ENOENT") return formatManagerCommandError(`launchctl print ${domain}`, probe, "launchctl not found");
+    if (probe.exitCode === 0) return { ok: true, resolved: { domain, fallbackToUserDomain: domain === userDomain } };
+    lastProbe ??= probe;
   }
-  return formatManagerCommandError(`launchctl print ${desktopDomain}`, guiProbe, "launchctl not found");
+  return formatManagerCommandError(`launchctl print ${candidates[0] ?? desktopDomain}`, lastProbe ?? { exitCode: 1, stdout: "", stderr: "", timedOut: false, spawnErrorCode: null }, "launchctl not found");
 }
 
 function isNotLoadedLaunchctlPrint(res: CommandExecResult): boolean {
+  if (res.exitCode === 113) return true;
   const combined = `${res.stderr}\n${res.stdout}`.toLowerCase();
   return (
     combined.includes("could not find service") ||
@@ -78,30 +71,16 @@ async function queryDarwinJobState(
   target: string,
 ): Promise<{
   readonly loaded: boolean;
+  readonly printed: CommandExecResult;
   readonly parsed: ParsedLaunchctlPrint;
   readonly snapshot: ManagerRuntimeSnapshot;
 }> {
   const printed = await ctx.adapter.runCommand("launchctl", ["print", target], LAUNCHCTL_TIMEOUT_MS);
   const loaded = printed.exitCode === 0 && !printed.timedOut && printed.spawnErrorCode === null;
-  const queryFailed =
-    printed.timedOut ||
-    printed.spawnErrorCode !== null ||
-    (!loaded && !isNotLoadedLaunchctlPrint(printed));
-  const parsed: ParsedLaunchctlPrint = loaded
-    ? parseLaunchctlPrintOutput(printed.stdout)
-    : { state: queryFailed ? "unknown" : "not-loaded", pid: null, lastExitCode: null };
+  const queryFailed = printed.timedOut || printed.spawnErrorCode !== null || (!loaded && !isNotLoadedLaunchctlPrint(printed));
+  const parsed: ParsedLaunchctlPrint = loaded ? parseLaunchctlPrintOutput(printed.stdout) : { state: queryFailed ? "unknown" : "not-loaded", pid: null, lastExitCode: null };
   const running = loaded && (parsed.state === "running" || parsed.pid !== null);
-  return {
-    loaded,
-    parsed,
-    snapshot: {
-      running,
-      pid: running ? parsed.pid : null,
-      state: parsed.state,
-      lastExitCode: parsed.lastExitCode,
-      ...(queryFailed ? { queryFailed: true } : {}),
-    },
-  };
+  return { loaded, printed, parsed, snapshot: { running, pid: running ? parsed.pid : null, state: parsed.state, lastExitCode: parsed.lastExitCode, ...(queryFailed ? { queryFailed: true } : {}) } };
 }
 
 function buildDarwinHints(
@@ -129,18 +108,15 @@ async function bootoutIfLoaded(
   target: string,
 ): Promise<{ readonly ok: true; readonly previousPid: number | null } | ServiceOpError> {
   const state = await queryDarwinJobState(ctx, target);
+  if (state.snapshot.queryFailed === true) return formatManagerCommandError(`launchctl print ${target}`, state.printed, "launchctl not found");
   if (!state.loaded) return { ok: true, previousPid: null };
   const cmd = `launchctl bootout ${target}`;
   const bootout = await ctx.adapter.runCommand("launchctl", ["bootout", target], LAUNCHCTL_TIMEOUT_MS);
   if (bootout.exitCode !== 0) return formatManagerCommandError(cmd, bootout, "launchctl not found");
   const deadlineMs = ctx.adapter.nowMs() + SERVICE_STOP_SETTLE_MS;
-  if (!(await waitUntilUnloaded(ctx, target, deadlineMs))) {
-    return buildStopTimeoutError(cmd, `service did not finish unloading within ${String(SERVICE_STOP_SETTLE_MS)}ms`);
-  }
+  if (!(await waitUntilUnloaded(ctx, target, deadlineMs))) return buildStopTimeoutError(cmd, `service did not finish unloading within ${String(SERVICE_STOP_SETTLE_MS)}ms`);
   const previousPid = state.snapshot.pid;
-  if (previousPid !== null && !(await waitUntilProcessExited({ adapter: ctx.adapter, pid: previousPid, deadlineMs }))) {
-    return buildPidExitTimeoutError(cmd, previousPid, SERVICE_STOP_SETTLE_MS);
-  }
+  if (previousPid !== null && !(await waitUntilProcessExited({ adapter: ctx.adapter, pid: previousPid, deadlineMs }))) return buildPidExitTimeoutError(cmd, previousPid, SERVICE_STOP_SETTLE_MS);
   return { ok: true, previousPid };
 }
 
@@ -200,58 +176,78 @@ export async function installDarwinService(
   });
 }
 
+async function bootoutAltDarwinDomain(
+  ctx: ServiceOpContext,
+  fallbackToUserDomain: boolean,
+  label: string,
+): Promise<{ readonly ok: true; readonly altDomain: string; readonly previousPid: number | null } | ServiceOpError> {
+  const uid = ctx.adapter.getUid();
+  if (uid === null) return { ok: true, altDomain: "", previousPid: null };
+  const altDomain = fallbackToUserDomain ? "gui/uid".replace("uid", String(uid)) : `user/${String(uid)}`;
+  const altProbe = await ctx.adapter.runCommand("launchctl", ["print", altDomain], LAUNCHCTL_TIMEOUT_MS);
+  if (altProbe.spawnErrorCode === "ENOENT") return formatManagerCommandError(`launchctl print ${altDomain}`, altProbe, "launchctl not found");
+  if (altProbe.exitCode !== 0) return { ok: true, altDomain, previousPid: null };
+  const alt = await bootoutIfLoaded(ctx, `${altDomain}/${label}`);
+  return alt.ok ? { ok: true, altDomain, previousPid: alt.previousPid } : alt;
+}
+
 async function bootoutInstalledDarwinService(ctx: ServiceOpContext): Promise<
   | {
       readonly ok: true;
       readonly domain: string;
+      readonly stoppedDomain: string;
       readonly fallbackToUserDomain: boolean;
       readonly runtime: Awaited<ReturnType<typeof inspectInstalledServiceRuntime>>;
       readonly previousPid: number | null;
     }
   | ServiceOpError
 > {
-  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
-  const domainRes = await resolveLaunchdDomain(ctx);
+  const plistText = await ctx.adapter.readFileIfExists(ctx.spec.paths.serviceFile);
+  const preferUserDomain = plistText !== null && parseLaunchdPlistSessionType(plistText) === "Background";
+  const domainRes = await resolveLaunchdDomain(ctx, preferUserDomain);
   if (!domainRes.ok) return domainRes;
   const { domain, fallbackToUserDomain } = domainRes.resolved;
   const runtime = await inspectInstalledServiceRuntime(ctx);
-  const unloaded = await bootoutIfLoaded(ctx, `${domain}/${ctx.spec.identity.darwinLabel}`);
-  if (!unloaded.ok) return unloaded;
-  return { ok: true, domain, fallbackToUserDomain, runtime, previousPid: unloaded.previousPid };
+  const label = ctx.spec.identity.darwinLabel;
+  const primary = await bootoutIfLoaded(ctx, `${domain}/${label}`);
+  if (!primary.ok) return primary;
+  const alt = await bootoutAltDarwinDomain(ctx, fallbackToUserDomain, label);
+  if (!alt.ok) return alt;
+  const usedAlt = primary.previousPid === null && alt.previousPid !== null;
+  return {
+    ok: true, domain, stoppedDomain: usedAlt ? alt.altDomain : domain,
+    fallbackToUserDomain, runtime, previousPid: usedAlt ? alt.previousPid : primary.previousPid,
+  };
 }
 
-export async function stopDarwinService(
-  ctx: ServiceOpContext,
-): Promise<ServiceOpResult<ServiceMutationOutput>> {
+export async function stopDarwinService(ctx: ServiceOpContext): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const stopped = await bootoutInstalledDarwinService(ctx);
   if (!stopped.ok) return stopped;
-  const extraHint = stopped.previousPid === null
-    ? (stopped.runtime.installed ? "already-stopped" : "not-installed")
-    : undefined;
+  const extraHint = stopped.previousPid === null ? (stopped.runtime.installed ? "already-stopped" : "not-installed") : undefined;
   return {
     ok: true,
     data: buildMutationOutput({
-      action: "stop", ctx, manager: "launchd", domain: stopped.domain,
+      action: "stop", ctx, manager: "launchd", domain: stopped.stoppedDomain,
       port: stopped.runtime.port, logDir: stopped.runtime.logDir, installed: stopped.runtime.installed,
       previousPid: stopped.previousPid, health: null, lingerEnabled: null,
-      hints: buildDarwinHints(stopped.fallbackToUserDomain, null, extraHint),
+      hints: buildDarwinHints(stopped.stoppedDomain.startsWith("user/"), null, extraHint),
     }),
   };
 }
 
-export async function uninstallDarwinService(
-  ctx: ServiceOpContext,
-): Promise<ServiceOpResult<ServiceMutationOutput>> {
+export async function uninstallDarwinService(ctx: ServiceOpContext): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const stopped = await bootoutInstalledDarwinService(ctx);
   if (!stopped.ok) return stopped;
   await ctx.adapter.removeFileIfExists(ctx.spec.paths.serviceFile);
   return {
     ok: true,
     data: buildMutationOutput({
-      action: "uninstall", ctx, manager: "launchd", domain: stopped.domain,
+      action: "uninstall", ctx, manager: "launchd", domain: stopped.stoppedDomain,
       port: stopped.runtime.port, logDir: stopped.runtime.logDir, installed: false,
       previousPid: stopped.previousPid, health: null, lingerEnabled: null,
-      hints: buildDarwinHints(stopped.fallbackToUserDomain),
+      hints: buildDarwinHints(stopped.stoppedDomain.startsWith("user/")),
     }),
   };
 }
@@ -289,25 +285,15 @@ export async function restartDarwinService(
   ctx: ServiceOpContext,
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
   assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
-  const runtime = await inspectInstalledServiceRuntime(ctx);
-  if (!runtime.installed) {
+  const runtimeCheck = await inspectInstalledServiceRuntime(ctx);
+  if (!runtimeCheck.installed) {
     return { ok: false, errorKind: "not_installed", command: "orca service restart", detail: `service plist not found at ${ctx.spec.paths.serviceFile}` };
   }
-  const domainRes = await resolveLaunchdDomain(ctx);
-  if (!domainRes.ok) return domainRes;
-  const { domain, fallbackToUserDomain } = domainRes.resolved;
-  const target = `${domain}/${ctx.spec.identity.darwinLabel}`;
-  const unloaded = await bootoutIfLoaded(ctx, target);
-  if (!unloaded.ok) return unloaded;
-
+  const stopped = await bootoutInstalledDarwinService(ctx);
+  if (!stopped.ok) return stopped;
+  const { domain, fallbackToUserDomain, runtime, previousPid } = stopped;
   const cmdDesc = `launchctl bootstrap ${domain} ${ctx.spec.paths.serviceFile}`;
   const bootstrap = await ctx.adapter.runCommand("launchctl", ["bootstrap", domain, ctx.spec.paths.serviceFile], LAUNCHCTL_TIMEOUT_MS);
-  if (bootstrap.exitCode !== 0) {
-    return formatManagerCommandError(cmdDesc, bootstrap, "launchctl not found");
-  }
-  return finalizeDarwinStart({
-    action: "restart", ctx, domain, fallbackToUserDomain, target,
-    baseUrl: runtime.baseUrl, port: runtime.port, logDir: runtime.logDir,
-    previousPid: unloaded.previousPid,
-  });
+  if (bootstrap.exitCode !== 0) return formatManagerCommandError(cmdDesc, bootstrap, "launchctl not found");
+  return finalizeDarwinStart({ action: "restart", ctx, domain, fallbackToUserDomain, target: `${domain}/${ctx.spec.identity.darwinLabel}`, baseUrl: runtime.baseUrl, port: runtime.port, logDir: runtime.logDir, previousPid });
 }

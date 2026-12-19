@@ -1,10 +1,12 @@
 import { resolve } from "node:path";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   parseLaunchctlPrintOutput,
+  parseLaunchdPlistSessionType,
   parseLingerOutput,
   parseSystemctlShowOutput,
 } from "./service-parsers.ts";
+import { defaultIsProcessAlive } from "./service-platform.ts";
 import {
   buildServiceEnvironment,
   normalizeServicePlatform,
@@ -182,6 +184,8 @@ it("renders macOS launchd plist with XML escaping, KeepAlive on failure, and /de
     { limitLoadToSessionType: "Background" },
   );
   expect(bgPlist).toMatch(/<key>LimitLoadToSessionType<\/key>\s*<string>Background<\/string>/u);
+  expect(parseLaunchdPlistSessionType(bgPlist)).toBe("Background");
+  expect(parseLaunchdPlistSessionType(plist)).toBeNull();
 });
 
 it("resolves managed install root safely and omits ORCA_BOARD_DIST_DIR inside install root", () => {
@@ -207,6 +211,28 @@ it("resolves managed install root safely and omits ORCA_BOARD_DIST_DIR inside in
     env: { ORCA_INSTALL_ROOT: "/tmp/orca-managed", ORCA_BOARD_DIST_DIR: "/tmp/custom-board-dist" },
   });
   expect(outside["ORCA_BOARD_DIST_DIR"]).toBe("/tmp/custom-board-dist");
+
+  const sibling = buildServiceEnvironment({
+    ...base,
+    env: { ORCA_INSTALL_ROOT: "/tmp/orca-managed", ORCA_BOARD_DIST_DIR: "/tmp/orca-managed2/dist" },
+  });
+  expect(sibling["ORCA_BOARD_DIST_DIR"]).toBe("/tmp/orca-managed2/dist");
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+it("defaultIsProcessAlive returns false for ESRCH and true for EPERM", () => {
+  vi.spyOn(process, "kill").mockImplementationOnce(() => {
+    throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+  });
+  expect(defaultIsProcessAlive(999_999)).toBe(false);
+
+  vi.spyOn(process, "kill").mockImplementationOnce(() => {
+    throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+  });
+  expect(defaultIsProcessAlive(999_999)).toBe(true);
 });
 
 it("parses systemctl show, loginctl linger, and launchctl print outputs", () => {

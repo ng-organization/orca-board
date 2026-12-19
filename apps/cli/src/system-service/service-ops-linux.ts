@@ -30,13 +30,15 @@ import {
 } from "./service-types.ts";
 
 const SYSTEMCTL_TIMEOUT_MS = 10_000;
+const SYSTEMCTL_STOP_TIMEOUT_MS = 18_000;
 const LOGINCTL_TIMEOUT_MS = 2_000;
 
 async function runSystemctl(
   ctx: ServiceOpContext,
   args: readonly string[],
+  timeoutMs = SYSTEMCTL_TIMEOUT_MS,
 ): Promise<CommandExecResult> {
-  return ctx.adapter.runCommand("systemctl", ["--user", ...args], SYSTEMCTL_TIMEOUT_MS);
+  return ctx.adapter.runCommand("systemctl", ["--user", ...args], timeoutMs);
 }
 
 async function queryLinuxUnitState(ctx: ServiceOpContext): Promise<{
@@ -218,7 +220,7 @@ export async function stopLinuxService(ctx: ServiceOpContext): Promise<ServiceOp
   const unit = ctx.spec.identity.systemdUnit;
   const runtime = await inspectInstalledServiceRuntime(ctx);
   const beforeState = await queryLinuxUnitState(ctx);
-  if (beforeState.showResult.spawnErrorCode === "ENOENT") {
+  if (beforeState.showResult.spawnErrorCode === "ENOENT" || beforeState.snapshot.queryFailed === true) {
     return formatManagerCommandError(`systemctl --user show ${unit}`, beforeState.showResult, "systemctl not found");
   }
   const previousPid = getLinuxKnownPid(beforeState.parsed);
@@ -226,7 +228,7 @@ export async function stopLinuxService(ctx: ServiceOpContext): Promise<ServiceOp
   if (!isLinuxActiveOrTransitioning(beforeState.parsed) && previousPid === null) {
     return { ok: true, data: buildMutationOutput({ ...common, previousPid: null, hints: [runtime.installed ? "already-stopped" : "not-installed"] }) };
   }
-  const stopRes = await runSystemctl(ctx, ["stop", unit]);
+  const stopRes = await runSystemctl(ctx, ["stop", unit], SYSTEMCTL_STOP_TIMEOUT_MS);
   if (stopRes.exitCode !== 0 && !isBenignSystemctlDisableError(stopRes)) {
     return formatManagerCommandError(`systemctl --user stop ${unit}`, stopRes, "systemctl not found");
   }

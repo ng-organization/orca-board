@@ -59,3 +59,9 @@ export function parseLaunchctlPrintOutput(stdout: string): ParsedLaunchctlPrint 
   }
   return { state, pid, lastExitCode };
 }
+
+export function parseLaunchdPlistSessionType(plistText: string): string | null {
+  const match = /<key>LimitLoadToSessionType<\/key>\s*<string>([^<]+)<\/string>/u.exec(plistText);
+  const value = match?.[1]?.trim();
+  return value !== undefined && value.length > 0 ? value : null;
+}
