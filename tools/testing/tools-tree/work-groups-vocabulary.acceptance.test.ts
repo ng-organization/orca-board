@@ -89,7 +89,11 @@ describe("功能词表增补 work-groups（#791）", () => {
       expect(FEATURE_NAME_SET.has(name), name).toBe(true);
       expect(byName.get(name)?.glossaryTerm, name).toBe(glossaryTerm);
     }
-    expect(FEATURE_VOCABULARY).toHaveLength(EXISTING_FEATURE_TERMS.length + 1);
+    // 不写死总数：主干后续可合法新增功能词（如 #781 的 quota）；既有词逐个严格核对、
+    // work-groups 存在、无重名（见字母序用例）已足以保证本单未删改既有词条。
+    expect(FEATURE_NAME_SET.has("work-groups")).toBe(true);
+    expect(FEATURE_VOCABULARY.length).toBeGreaterThanOrEqual(EXISTING_FEATURE_TERMS.length + 1);
+    expect(FEATURE_NAME_SET.size).toBe(FEATURE_VOCABULARY.length);
   });
 
   it("禁用技术分类目录全部保留，且 work-groups 不与之冲突", () => {
