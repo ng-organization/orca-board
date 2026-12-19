@@ -18,7 +18,7 @@ import { createBoardEventBus } from "../service/event-bus.ts";
 import { createQuestionService } from "../service/question-service.ts";
 import { wrapHerdrClientWithObserver, type HerdrActivityObserver } from "../service/work-group-report-labels.ts";
 import { createWorkGroupService } from "../service/work-group-service.ts";
-import { FakeWorkGroupCore } from "../service/work-groups-805-core-test-fixture.ts";
+import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
 import { createHttpApp } from "./http-app.ts";
 
 const REPO_PROJECT = ProjectIdSchema.parse("repo:abcdef0123456789");

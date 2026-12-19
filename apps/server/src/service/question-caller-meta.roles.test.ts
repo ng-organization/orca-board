@@ -7,7 +7,7 @@ import { createAuthService } from "./auth-service.ts";
 import { createBoardService } from "./board-service.ts";
 import { createBoardEventBus } from "./event-bus.ts";
 import { createQuestionService } from "./question-service.ts";
-import { FakeWorkGroupCore } from "./work-groups-805-core-test-fixture.ts";
+import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
 
 const DEMO_PROJECT = ProjectIdSchema.parse("repo:fedcba9876543210");
 const ASK_INPUT = {
