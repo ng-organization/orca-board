@@ -299,7 +299,7 @@ export function evaluateVendorDifference(
     if (!peerVendorRes.ok) return peerVendorRes;
     if (peerVendorRes.vendor !== roleVendorRes.vendor) continue;
 
-    if (input.role.model === peer.model) {
+    if (normalizeVendorName(input.role.model) === normalizeVendorName(peer.model)) {
       return {
         ok: false,
         reason: "same_model_conflict",

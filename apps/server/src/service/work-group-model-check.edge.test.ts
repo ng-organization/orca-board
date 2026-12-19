@@ -82,6 +82,15 @@ describe("work-group-model-check vendor edge cases (#819)", () => {
       }),
     ).toEqual({ ok: true, degradedToSameVendor: false });
   });
+
+  it("treats models differing only in case or whitespace as same_model_conflict", () => {
+    const res = evaluateVendorDifference({
+      role: { id: "reviewer", aiProgram: "claude_code", model: " Claude-Sonnet-4-6 ", mustDifferVendorFrom: ["worker"] },
+      peers: [{ roleId: "worker", aiProgram: "claude_code", model: "claude-sonnet-4-6" }],
+      programs: [CLAUDE], availableVendors: ["anthropic"],
+    });
+    expect(res).toMatchObject({ ok: false, reason: "same_model_conflict" });
+  });
 });
 
 describe("work-group-model-check single-vendor and cache edge cases (#819)", () => {
