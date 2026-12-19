@@ -112,6 +112,13 @@ export class FakeWorkGroupCore {
     await this.emit("finished", address, { reason: "exited", exit_code: 0, finished_ms: finishedMs });
   }
 
+  /** 终端被 rm 掉：从列表消失，并推一条 removed 事实事件（#855 退出清理）。 */
+  async remove(id: string): Promise<void> {
+    const address = toAddress(id);
+    this.terminals.delete(address);
+    await this.emit("removed", address, null);
+  }
+
   /** 终端从 herdr-core 消失（rm 掉），然后推一份重连快照。 */
   async drop(id: string): Promise<void> {
     this.terminals.delete(toAddress(id));

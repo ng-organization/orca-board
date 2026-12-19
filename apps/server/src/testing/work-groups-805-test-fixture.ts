@@ -59,8 +59,13 @@ export interface Booted {
   readonly configVersion: string;
 }
 
-/** 每次都用一个全新的数据目录（空 SQLite）起后台，状态只能从 herdr-core 重建。 */
-export async function boot(h: Harness, orchestrationToml?: string): Promise<Booted> {
+/**
+ * 每次都用一个全新的数据目录（空 SQLite）起后台，状态只能从 herdr-core 重建。
+ * `ports` 默认用 `h.core` 自己的端口；#855 起派角色的测试传入包了一层 terminal.run / file.write 的端口。
+ */
+export async function boot(
+  h: Harness, orchestrationToml?: string, ports: Pick<FakeWorkGroupCore, "client" | "dispatch"> = h.core,
+): Promise<Booted> {
   homeCount += 1;
   const home = join(h.root, `home-${String(homeCount)}`);
   const overridePath = join(home, "config", "orchestration.toml");
@@ -68,7 +73,7 @@ export async function boot(h: Harness, orchestrationToml?: string): Promise<Boot
   if (orchestrationToml !== undefined) writeFileSync(overridePath, orchestrationToml, "utf8");
   const server = await startServer({
     configOptions: { env: { ORCA_HOME: home, ORCA_PORT: "0" }, homeDir: home },
-    herdrClient: h.core.client, herdrDispatch: h.core.dispatch, sessionLocator: EMPTY_SESSIONS, boardDistDir: "",
+    herdrClient: ports.client, herdrDispatch: ports.dispatch, sessionLocator: EMPTY_SESSIONS, boardDistDir: "",
   });
   cleanups.push(() => server.stop());
   const loaded = await loadOrchestrationConfig({ localOverridePath: overridePath });
