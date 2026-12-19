@@ -4,8 +4,8 @@ import {
   matchBooleanLongFlag,
   matchValueFlag,
   scanArgsWithDoubleDash,
-} from "./flags.ts";
-import type { GhFileRefItem, GhInlineTextItem } from "./rules.ts";
+} from "../rules/flags.ts";
+import type { GhFileRefItem, GhInlineTextItem } from "../rules/rules.ts";
 
 interface GistScanState {
   readsStdin: boolean;

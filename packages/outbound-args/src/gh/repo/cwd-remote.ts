@@ -2,12 +2,12 @@ import {
   resolveBoundRepoSet,
   type BoundRepoAliasesInput,
   type BoundRepoSet,
-} from "../shared/bound-repo.ts";
+} from "./bound-repo.ts";
 import {
   GH_NON_REPO_CONTEXT_GROUPS,
   GH_NON_REPO_CONTEXT_SUBCOMMANDS,
-} from "./flags.ts";
-import { parseGhRepoRef } from "./repo.ts";
+} from "../rules/flags.ts";
+import { isShorthandGhRepoRef, parseGhRepoRef } from "./repo-ref.ts";
 
 export function hasNonEmptyGhRepoEnv(env: Readonly<Record<string, string | undefined>> | undefined): boolean {
   const envRepo = env?.["GH_REPO"]?.trim();
@@ -182,6 +182,22 @@ function checkRemoteMatchesBound(
   return checkRemoteUrlsMatchBound(remote.name, urls, boundSet);
 }
 
+function collectRemoteHosts(remote: GitRemoteConfigEntry): readonly string[] | null {
+  const urls = allRemoteUrls(remote);
+  if (urls.length === 0) return null;
+  const hosts: string[] = [];
+  const seen = new Set<string>();
+  for (const url of urls) {
+    const parsed = parseGhRepoRef(url);
+    if (parsed === null) return null;
+    if (!seen.has(parsed.host)) {
+      seen.add(parsed.host);
+      hosts.push(parsed.host);
+    }
+  }
+  return hosts;
+}
+
 function verifySingleGhResolvedValue(
   remote: GitRemoteConfigEntry,
   val: string,
@@ -192,6 +208,34 @@ function verifySingleGhResolvedValue(
     return { isBase: true, err: checkRemoteMatchesBound(remote, boundSet) };
   }
   if (lower === "other") return { isBase: false, err: null };
+  if (isShorthandGhRepoRef(val)) {
+    const remoteHosts = collectRemoteHosts(remote);
+    if (remoteHosts === null) {
+      return {
+        isBase: false,
+        err: mismatchResult(
+          boundSet,
+          `remote.${remote.name}.gh-resolved=${val} has no resolvable remote URL host`,
+          val,
+        ),
+      };
+    }
+    for (const host of remoteHosts) {
+      const parsed = parseGhRepoRef(val, host);
+      if (parsed === null || !boundSet.canonicals.has(parsed.canonical)) {
+        const actual = parsed?.canonical ?? val;
+        return {
+          isBase: false,
+          err: mismatchResult(
+            boundSet,
+            `remote.${remote.name}.gh-resolved=${val} !== ${boundSet.expectedLabel}`,
+            actual,
+          ),
+        };
+      }
+    }
+    return { isBase: false, err: null };
+  }
   const parsed = parseGhRepoRef(val);
   if (parsed !== null && boundSet.canonicals.has(parsed.canonical)) {
     return { isBase: false, err: null };

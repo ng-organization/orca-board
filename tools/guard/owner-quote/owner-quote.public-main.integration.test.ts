@@ -7,6 +7,7 @@ import { resolveNonShimGitBinary } from "@orca-board/leak-scan";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { runOwnerQuoteCli } from "./owner-quote.ts";
+import { openGhPublicMainSessionIfNeeded } from "./owner-quote-public-main.ts";
 
 const tempDirs: string[] = [];
 
@@ -100,4 +101,62 @@ it("supports --remote <name>, rejects --remote without --repo, and rejects --rep
 
   const rUpdateRepo = await runCli(["update", "--repo", repoDir], gitEnv);
   expect({ code: rUpdateRepo.code, stderr: rUpdateRepo.stderr.trim() }).toEqual({ code: 2, stderr: "owner-quote: unknown_option" });
+});
+
+it("openGhPublicMainSessionIfNeeded forwards ORCA_BOARD_BOUND_REPO and ORCA_BOARD_BOUND_REPO_ALIASES from env", async () => {
+  const realGit = resolveNonShimGitBinary("git", process.env);
+  const newRepo = "fake-new-org/fake-repo";
+  const oldRepo = "fake-old-org/fake-repo";
+  const quote = "每次发布之前都要确认所有远端分支的变更记录已经核对清楚再发版";
+  const { repoDir, cacheDir, gitEnv } = setupCliFixture(realGit, quote);
+  execFileSync(realGit, ["remote", "add", "origin", `https://github.com/${oldRepo}.git`], { cwd: repoDir, env: gitEnv });
+  const sha = execFileSync(realGit, ["rev-parse", "HEAD"], { cwd: repoDir, env: gitEnv, encoding: "utf8" }).trim();
+  execFileSync(realGit, ["update-ref", "refs/remotes/origin/main", sha], { cwd: repoDir, env: gitEnv });
+
+  const matchedSession = await openGhPublicMainSessionIfNeeded({
+    cacheDir,
+    cwd: repoDir,
+    targetRepo: newRepo,
+    env: {
+      ...gitEnv,
+      ORCA_BOARD_BOUND_REPO: newRepo,
+      ORCA_BOARD_BOUND_REPO_ALIASES: oldRepo,
+    },
+  });
+  try {
+    expect(matchedSession).toBeDefined();
+  } finally {
+    matchedSession?.close();
+  }
+
+  const noAliasSession = await openGhPublicMainSessionIfNeeded({
+    cacheDir,
+    cwd: repoDir,
+    targetRepo: newRepo,
+    env: {
+      ...gitEnv,
+      ORCA_BOARD_BOUND_REPO: newRepo,
+    },
+  });
+  try {
+    expect(noAliasSession).toBeUndefined();
+  } finally {
+    noAliasSession?.close();
+  }
+
+  const outsideSession = await openGhPublicMainSessionIfNeeded({
+    cacheDir,
+    cwd: repoDir,
+    targetRepo: "other-org/other-repo",
+    env: {
+      ...gitEnv,
+      ORCA_BOARD_BOUND_REPO: newRepo,
+      ORCA_BOARD_BOUND_REPO_ALIASES: oldRepo,
+    },
+  });
+  try {
+    expect(outsideSession).toBeUndefined();
+  } finally {
+    outsideSession?.close();
+  }
 });

@@ -1,7 +1,7 @@
 import {
-  extractGhRepoFromResourceUrl,
-  matchApiEndpointRepo,
   parseGhRepoRef,
+  parseGhRepoRefForHosts,
+  resolveEffectiveGhHosts,
   type GhRepoCheckResult,
   type ParsedGhRepoRef,
 } from "./repo-ref.ts";
@@ -34,6 +34,15 @@ function pushUniqueRepo(
   if (seen.has(entry.canonical)) return;
   seen.add(entry.canonical);
   target.push(entry);
+}
+
+/**
+ * Returns `true` when `boundRepoAliases` contains any non-empty input value
+ * (including invalid or whitespace-separated segments like `","`).
+ */
+export function hasNonEmptyBoundRepoAliases(raw: BoundRepoAliasesInput): boolean {
+  if (raw === undefined) return false;
+  return typeof raw === "string" ? raw.trim().length > 0 : raw.length > 0;
 }
 
 /**
@@ -110,7 +119,7 @@ function collectCandidateRepos(rawRepos: readonly string[], env?: EnvMap): reado
   return [];
 }
 
-function checkHostsAgainstBoundSet(
+export function checkHostsAgainstBoundSet(
   boundSet: BoundRepoSet,
   env: EnvMap | undefined,
   hostnames: readonly string[] | undefined,
@@ -143,32 +152,54 @@ function checkHostsAgainstBoundSet(
 function verifyAuxiliaryReposAgainstBoundSet(
   boundSet: BoundRepoSet,
   auxiliaryRepos: readonly string[] | undefined,
+  effectiveHosts: readonly string[],
 ): GhRepoCheckResult | null {
   if (auxiliaryRepos === undefined || auxiliaryRepos.length === 0) return null;
   for (const raw of auxiliaryRepos) {
-    const parsed = parseGhRepoRef(raw) ?? extractGhRepoFromResourceUrl(raw);
-    if (parsed === null) return { ok: false, code: "invalid_target_repo", detail: raw };
-    if (!boundSet.canonicals.has(parsed.canonical)) {
+    const parsedList = parseGhRepoRefForHosts(raw, effectiveHosts);
+    if (parsedList === null) return { ok: false, code: "invalid_target_repo", detail: raw };
+    const mismatch = parsedList.find((ref) => !boundSet.canonicals.has(ref.canonical));
+    if (mismatch !== undefined) {
       return {
         ok: false,
         code: "repo_mismatch",
-        detail: `${parsed.canonical} !== ${boundSet.expectedLabel}`,
+        detail: `${mismatch.canonical} !== ${boundSet.expectedLabel}`,
         expected: boundSet.expectedLabel,
-        actual: parsed.canonical,
+        actual: mismatch.canonical,
       };
     }
   }
   return null;
 }
 
+function checkRefsMatchBoundSet(
+  refs: readonly ParsedGhRepoRef[],
+  boundSet: BoundRepoSet,
+): GhRepoCheckResult | null {
+  const mismatch = refs.find((ref) => !boundSet.canonicals.has(ref.canonical));
+  if (mismatch === undefined) return null;
+  return {
+    ok: false,
+    code: "repo_mismatch",
+    detail: `${mismatch.canonical} !== ${boundSet.expectedLabel}`,
+    expected: boundSet.expectedLabel,
+    actual: mismatch.canonical,
+  };
+}
+
 function evaluateCandidateTargets(params: {
   readonly candidates: readonly string[];
+  readonly effectiveHosts: readonly string[];
   readonly boundSet: BoundRepoSet | undefined;
 }): GhRepoCheckResult {
   let targetRepo: ParsedGhRepoRef | undefined;
+  const allRefs: ParsedGhRepoRef[] = [];
   for (const raw of params.candidates) {
-    const parsed = parseGhRepoRef(raw) ?? extractGhRepoFromResourceUrl(raw);
-    if (parsed === null) return { ok: false, code: "invalid_target_repo", detail: raw };
+    const parsedList = parseGhRepoRefForHosts(raw, params.effectiveHosts);
+    const parsed = parsedList?.[0];
+    if (parsedList === null || parsed === undefined) {
+      return { ok: false, code: "invalid_target_repo", detail: raw };
+    }
     if (targetRepo !== undefined && targetRepo.canonical !== parsed.canonical) {
       const bothInBoundSet =
         params.boundSet !== undefined &&
@@ -184,29 +215,46 @@ function evaluateCandidateTargets(params: {
         };
       }
     }
+    allRefs.push(...parsedList);
     targetRepo = parsed;
   }
-  if (
-    params.boundSet !== undefined &&
-    targetRepo !== undefined &&
-    !params.boundSet.canonicals.has(targetRepo.canonical)
-  ) {
-    return {
-      ok: false,
-      code: "repo_mismatch",
-      detail: `${targetRepo.canonical} !== ${params.boundSet.expectedLabel}`,
-      expected: params.boundSet.expectedLabel,
-      actual: targetRepo.canonical,
-    };
+  if (params.boundSet !== undefined) {
+    const mismatch = checkRefsMatchBoundSet(allRefs, params.boundSet);
+    if (mismatch !== null) return mismatch;
   }
   return { ok: true, ...(targetRepo !== undefined ? { targetRepo } : {}) };
+}
+
+export function resolveOptionalBoundSet(
+  boundRepo: string | undefined,
+  boundRepoAliases: BoundRepoAliasesInput,
+): { readonly ok: true; readonly set?: BoundRepoSet } | { readonly ok: false; readonly err: GhRepoCheckResult } {
+  if (boundRepo === undefined) {
+    if (hasNonEmptyBoundRepoAliases(boundRepoAliases)) {
+      return {
+        ok: false,
+        err: {
+          ok: false,
+          code: "invalid_target_repo",
+          detail: "ORCA_BOARD_BOUND_REPO_ALIASES requires ORCA_BOARD_BOUND_REPO",
+        },
+      };
+    }
+    return { ok: true };
+  }
+  const resolved = resolveBoundRepoSet(boundRepo, boundRepoAliases);
+  if (!resolved.ok) {
+    return { ok: false, err: { ok: false, code: "invalid_target_repo", detail: resolved.detail } };
+  }
+  return { ok: true, set: resolved.set };
 }
 
 /**
  * Validates all extracted `-R`/`--repo`/repo-bearing positional targets (or `GH_REPO`
  * when no repo-overriding argument was supplied) and optional auxiliary positional URLs
  * against an optional bound project repository equivalence set (`boundRepo` plus
- * optional `boundRepoAliases`).
+ * optional `boundRepoAliases`). Shorthand `OWNER/REPO` targets resolve against all
+ * effective hosts (`--hostname` / `GH_HOST`, or `github.com` when neither is set).
  */
 export function verifyGhTargetRepo(params: {
   readonly rawRepos: readonly string[];
@@ -216,15 +264,14 @@ export function verifyGhTargetRepo(params: {
   readonly boundRepo?: string;
   readonly boundRepoAliases?: BoundRepoAliasesInput;
 }): GhRepoCheckResult {
-  let boundSet: BoundRepoSet | undefined;
-  if (params.boundRepo !== undefined) {
-    const resolved = resolveBoundRepoSet(params.boundRepo, params.boundRepoAliases);
-    if (!resolved.ok) return { ok: false, code: "invalid_target_repo", detail: resolved.detail };
-    boundSet = resolved.set;
-  }
+  const boundRes = resolveOptionalBoundSet(params.boundRepo, params.boundRepoAliases);
+  if (!boundRes.ok) return boundRes.err;
+  const boundSet = boundRes.set;
+  const effectiveHosts = resolveEffectiveGhHosts(params.hostnames, params.env);
 
   const candidateRes = evaluateCandidateTargets({
     candidates: collectCandidateRepos(params.rawRepos, params.env),
+    effectiveHosts,
     boundSet,
   });
   if (!candidateRes.ok || boundSet === undefined) return candidateRes;
@@ -232,108 +279,5 @@ export function verifyGhTargetRepo(params: {
   const hostErr = checkHostsAgainstBoundSet(boundSet, params.env, params.hostnames);
   if (hostErr !== null) return hostErr;
 
-  const auxErr = verifyAuxiliaryReposAgainstBoundSet(boundSet, params.auxiliaryRepos);
-  return auxErr ?? candidateRes;
-}
-
-function normalizeApiHost(rawHost: string | undefined, env?: EnvMap): string {
-  const candidate = rawHost?.trim() ?? env?.["GH_HOST"]?.trim();
-  return candidate !== undefined && candidate.length > 0 ? candidate.toLowerCase() : "github.com";
-}
-
-function verifySingleApiEndpoint(
-  endpoint: string,
-  defaultHost: string,
-  boundSet: BoundRepoSet,
-): GhRepoCheckResult {
-  let host = defaultHost;
-  let path = endpoint.trim();
-  const fullUrl = /^https?:\/\/([^/?#\s]+)(\/[^?#\s]*)?/iu.exec(path);
-  if (fullUrl !== null) {
-    host = (fullUrl[1] ?? "").toLowerCase();
-    path = fullUrl[2] ?? "";
-  }
-  const matchingBound = boundSet.entries.filter(
-    (entry) => host === entry.host || host === `api.${entry.host}`,
-  );
-  if (matchingBound.length === 0) {
-    return {
-      ok: false,
-      code: "repo_mismatch",
-      detail: `${host} not in ${boundSet.expectedLabel}`,
-      expected: boundSet.expectedLabel,
-      actual: host,
-    };
-  }
-  const cleanPath = path.replace(/^\/+/u, "").replace(/[?#].*$/u, "");
-  const matched = matchApiEndpointRepo(path);
-  if (matched === null) {
-    return {
-      ok: false,
-      code: "repo_mismatch",
-      detail: endpoint,
-      expected: boundSet.expectedLabel,
-      actual: cleanPath.length > 0 ? cleanPath : endpoint,
-    };
-  }
-  const fallbackHost = matchingBound[0]?.host ?? boundSet.primary.host;
-  if (matched.isPlaceholder) return { ok: true, targetRepo: matchingBound[0] ?? boundSet.primary };
-  const exactMatch = matchingBound.find(
-    (entry) => entry.owner === matched.epOwner && entry.repo === matched.epRepo,
-  );
-  if (exactMatch === undefined) {
-    const actual = `${fallbackHost}/${matched.epOwner}/${matched.epRepo}`;
-    return {
-      ok: false,
-      code: "repo_mismatch",
-      detail: `${actual} !== ${boundSet.expectedLabel}`,
-      expected: boundSet.expectedLabel,
-      actual,
-    };
-  }
-  return { ok: true, targetRepo: exactMatch };
-}
-
-/**
- * Verifies `gh api` endpoints and `--hostname`/`GH_HOST` when `boundRepo` is set:
- * every endpoint must target `repos/<owner>/<repo>/...` within the bound repository
- * equivalence set (rejecting `graphql` and non-repo/cross-repo endpoints).
- */
-export function verifyGhApiBoundRepo(params: {
-  readonly endpoints: readonly string[];
-  readonly hostname?: string;
-  readonly env?: EnvMap;
-  readonly boundRepo?: string;
-  readonly boundRepoAliases?: BoundRepoAliasesInput;
-}): GhRepoCheckResult {
-  if (params.boundRepo === undefined) return { ok: true };
-  const resolved = resolveBoundRepoSet(params.boundRepo, params.boundRepoAliases);
-  if (!resolved.ok) return { ok: false, code: "invalid_target_repo", detail: resolved.detail };
-  const boundSet = resolved.set;
-
-  const defaultHost = normalizeApiHost(params.hostname, params.env);
-  if (!boundSet.hosts.has(defaultHost)) {
-    return {
-      ok: false,
-      code: "repo_mismatch",
-      detail: `${defaultHost} not in ${boundSet.expectedLabel}`,
-      expected: boundSet.expectedLabel,
-      actual: defaultHost,
-    };
-  }
-  if (params.endpoints.length === 0) {
-    return {
-      ok: false,
-      code: "repo_mismatch",
-      detail: "missing api endpoint",
-      expected: boundSet.expectedLabel,
-    };
-  }
-  let lastTarget = boundSet.primary;
-  for (const endpoint of params.endpoints) {
-    const check = verifySingleApiEndpoint(endpoint, defaultHost, boundSet);
-    if (!check.ok) return check;
-    if (check.targetRepo !== undefined) lastTarget = check.targetRepo;
-  }
-  return { ok: true, targetRepo: lastTarget };
+  return verifyAuxiliaryReposAgainstBoundSet(boundSet, params.auxiliaryRepos, effectiveHosts) ?? candidateRes;
 }

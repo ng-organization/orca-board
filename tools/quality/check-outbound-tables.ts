@@ -28,10 +28,10 @@ import {
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
 const GIT_TABLE_PATH = resolve(REPO_ROOT, "packages/outbound-args/src/git/generated-options.ts");
-const GH_READ_TABLE_PATH = resolve(REPO_ROOT, "packages/outbound-args/src/gh/generated-read-rules.ts");
+const GH_READ_TABLE_PATH = resolve(REPO_ROOT, "packages/outbound-args/src/gh/rules/generated-read-rules.ts");
 const GH_NO_TEXT_WRITE_TABLE_PATH = resolve(
   REPO_ROOT,
-  "packages/outbound-args/src/gh/generated-no-text-write-rules.ts",
+  "packages/outbound-args/src/gh/rules/generated-no-text-write-rules.ts",
 );
 
 interface ExtractedCmdOpts {

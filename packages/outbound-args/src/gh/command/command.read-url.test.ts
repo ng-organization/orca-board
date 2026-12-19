@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { analyzeGhCommand } from "../index.ts";
+import { analyzeGhCommand } from "../../index.ts";
 
 const BOUND_REPO = "ng-technology-llc/orca-board";
 

@@ -4,7 +4,7 @@ import {
   isApiEndpointRepoPlaceholder,
   parseGitRemoteVerboseAndGhResolved,
   verifyCwdGitRemotesAgainstBoundRepo,
-} from "../index.ts";
+} from "../../index.ts";
 
 const BOUND = "fake-owner/fake-repo";
 const OTHER = "other-org/other-repo";

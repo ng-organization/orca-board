@@ -14,7 +14,7 @@ afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
 
-it("checkGhInvocation 支持 ORCA_BOARD_BOUND_REPO_ALIASES，仅设别名不设主绑定时不拦截，非法别名 fail-closed", async () => {
+it("checkGhInvocation 支持 ORCA_BOARD_BOUND_REPO_ALIASES，仅设别名不设主绑定或非法别名均 fail-closed", async () => {
   const newRepo = "fake-new-org/fake-repo";
   const oldRepo = "fake-old-org/fake-repo";
   let seenAliases: unknown;
@@ -38,12 +38,24 @@ it("checkGhInvocation 支持 ORCA_BOARD_BOUND_REPO_ALIASES，仅设别名不设�
     execRealGh: () => Promise.resolve({ exitCode: 0, signal: null }),
   };
 
-  // Aliases without ORCA_BOARD_BOUND_REPO leave bound-repo enforcement disabled.
-  const onlyAliases = await checkGhInvocation(
+  // Non-empty aliases without ORCA_BOARD_BOUND_REPO fail closed (both invalid and valid values).
+  for (const rawAliases of ["not-a-repo", oldRepo, ","]) {
+    const onlyAliases = await checkGhInvocation(
+      ["issue", "view", "1", "-R", "other-org/other-repo"],
+      { ...baseDeps, env: { ...baseDeps.env, ORCA_BOARD_BOUND_REPO_ALIASES: rawAliases } },
+    );
+    expect(onlyAliases.action, rawAliases).toBe("deny");
+    const reason = "reason" in onlyAliases ? onlyAliases.reason : "";
+    expect(reason, rawAliases).toContain("已拦下");
+    expect(reason, rawAliases).toContain("ORCA_BOARD_BOUND_REPO");
+  }
+
+  // Empty/whitespace aliases without ORCA_BOARD_BOUND_REPO keep unbound behavior.
+  const blankAliases = await checkGhInvocation(
     ["issue", "view", "1", "-R", "other-org/other-repo"],
-    { ...baseDeps, env: { ...baseDeps.env, ORCA_BOARD_BOUND_REPO_ALIASES: "not-a-repo" } },
+    { ...baseDeps, env: { ...baseDeps.env, ORCA_BOARD_BOUND_REPO_ALIASES: "   " } },
   );
-  expect(onlyAliases.action).toBe("allow");
+  expect(blankAliases.action).toBe("allow");
 
   // Forward env config allows alias and forwards aliases to checkCwdRemote.
   const boundEnv = {

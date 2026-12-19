@@ -4,8 +4,8 @@ import {
   matchBooleanLongFlag,
   matchValueFlag,
   scanArgsWithDoubleDash,
-} from "./flags.ts";
-import type { GhFileRefItem, GhInlineTextItem } from "./rules.ts";
+} from "../rules/flags.ts";
+import type { GhFileRefItem, GhInlineTextItem } from "../rules/rules.ts";
 
 export interface RawGhOutboundExtract {
   readonly isOutbound: boolean;
@@ -16,6 +16,7 @@ export interface RawGhOutboundExtract {
   readonly rawRepos: readonly string[];
   readonly endpoints?: readonly string[];
   readonly hostname?: string;
+  readonly hostnames?: readonly string[];
   readonly sawHelp?: boolean;
   readonly unrecognizedFlag?: string;
 }
@@ -34,7 +35,7 @@ const API_OTHER_VALUE_SHORT = new Set(["q", "p", "t"]);
 
 interface ApiScanState {
   explicitMethod: string | undefined;
-  hostname: string | undefined;
+  readonly hostnames: string[];
   hasWritePayload: boolean;
   hasHeader: boolean;
   readsStdin: boolean;
@@ -139,7 +140,7 @@ function stepApiLongFlag(
     return methodFlag.nextIndex;
   }
   const hostFlag = matchValueFlag(args, index, ["--hostname"], []);
-  if (hostFlag !== null) { state.hostname = hostFlag.value; return hostFlag.nextIndex; }
+  if (hostFlag !== null) { state.hostnames.push(hostFlag.value); return hostFlag.nextIndex; }
   const headerFlag = matchValueFlag(args, index, ["--header"], []);
   if (headerFlag !== null) {
     state.hasHeader = true;
@@ -156,7 +157,11 @@ function stepApiLongFlag(
 }
 
 function finalizeApiExtract(state: ApiScanState): RawGhOutboundExtract {
-  const hostPart = state.hostname !== undefined ? { hostname: state.hostname } : {};
+  const lastHost = state.hostnames[state.hostnames.length - 1];
+  const hostPart =
+    state.hostnames.length > 0
+      ? { hostnames: state.hostnames, ...(lastHost !== undefined ? { hostname: lastHost } : {}) }
+      : {};
   const helpPart = state.sawStandaloneHelp ? { sawHelp: true } : {};
   if (state.unrecognizedFlag !== undefined) {
     return {
@@ -195,7 +200,7 @@ function finalizeApiExtract(state: ApiScanState): RawGhOutboundExtract {
 
 export function inspectGhApiArgs(args: readonly string[]): RawGhOutboundExtract {
   const state: ApiScanState = {
-    explicitMethod: undefined, hostname: undefined, hasWritePayload: false,
+    explicitMethod: undefined, hostnames: [], hasWritePayload: false,
     hasHeader: false, readsStdin: false, sawStandaloneHelp: false,
     unrecognizedFlag: undefined, inlineTexts: [], endpoints: [], fileRefs: [],
   };

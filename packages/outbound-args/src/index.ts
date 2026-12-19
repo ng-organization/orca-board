@@ -70,41 +70,42 @@ export {
   type ResolveGitCommandOptions,
 } from "./git/command.ts";
 export {
+  hasNonEmptyBoundRepoAliases,
   parseBoundRepoAliases,
   resolveBoundRepoSet,
-  verifyGhApiBoundRepo,
   verifyGhTargetRepo,
   type BoundRepoAliasesInput,
   type BoundRepoAliasesResult,
   type BoundRepoSet,
   type BoundRepoSetResult,
-} from "./shared/bound-repo.ts";
+} from "./gh/repo/bound-repo.ts";
+export { verifyGhApiBoundRepo } from "./gh/repo/api-bound-repo.ts";
 export {
   extractGhRepoFromResourceUrl,
   isApiEndpointRepoPlaceholder,
   parseGhRepoRef,
   type GhRepoCheckResult,
   type ParsedGhRepoRef,
-} from "./gh/repo.ts";
+} from "./gh/repo/repo-ref.ts";
 export {
   parseGitRemoteVerboseAndGhResolved,
   verifyCwdGitRemotesAgainstBoundRepo,
   type CwdRemoteCheckResult,
   type GitRemoteConfigEntry,
   type ParseGitRemotesResult,
-} from "./gh/cwd-remote.ts";
-export { GENERATED_GH_NO_TEXT_WRITE_RULES } from "./gh/generated-no-text-write-rules.ts";
+} from "./gh/repo/cwd-remote.ts";
+export { GENERATED_GH_NO_TEXT_WRITE_RULES } from "./gh/rules/generated-no-text-write-rules.ts";
 export {
   GENERATED_GH_READ_RULES,
   type CompactGhReadRuleTuple,
-} from "./gh/generated-read-rules.ts";
+} from "./gh/rules/generated-read-rules.ts";
 export {
   getGhReadSubcommandRule,
   scanGhNoTextWriteSubcommandRest,
   scanGhReadSubcommandRest,
   type DecodedGhReadRule,
   type GhReadRestScanResult,
-} from "./gh/read-scan.ts";
+} from "./gh/rules/read-scan.ts";
 export {
   GH_API_READ_METHODS,
   GH_NON_REPO_CONTEXT_GROUPS,
@@ -113,16 +114,16 @@ export {
   GH_POSITIONAL_REPO_SLUG_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,
   GH_SAFE_ROOT_SUBCOMMANDS,
-} from "./gh/flags.ts";
+} from "./gh/rules/flags.ts";
 export type {
   GhFileRefItem,
   GhInlineTextItem,
   GhPayloadLabelKind,
-} from "./gh/rules.ts";
+} from "./gh/rules/rules.ts";
 export {
   analyzeGhCommand,
   type AnalyzeGhOptions,
   type GhCommandDecision,
   type GhDenyCode,
   type GhOutboundPlan,
-} from "./gh/command.ts";
+} from "./gh/command/command.ts";
