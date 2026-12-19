@@ -43,7 +43,7 @@ agy-worker = "2"
 ```
 
 数据来源规则：
-1. **已配置 `providers.<id>.quota_command`**：在后台所在本机以干净子进程环境（`buildScrubbedSubprocessEnv`）直接执行 argv（不经 shell 拼接），解析 stdout JSON。识别格式按 JSON 载荷结构特征判定，不按命令名写死：含 `orcaQuotaSchemaVersion: 1` 走标准格式；含 `schemaVersion: 1` 且带 `backend` 或 `gemini-*` 桶走 `agy-swap` 格式；含 `schemaVersion: 1` 且带 `usageStatus`、`plan`、`fiveHour` 或 `sevenDay` 走 `cswap` 格式。
+1. **已配置 `providers.<id>.quota_command`**：在后台所在本机以干净子进程环境（`buildScrubbedSubprocessEnv`）直接执行 argv（不经 shell 拼接），解析 stdout JSON。识别格式按 JSON 载荷结构特征判定，不按命令名写死，按标准格式 → `agy-swap` → `cswap` 的顺序判定，先命中为准：① 顶层含 `orcaQuotaSchemaVersion: 1` → 开放标准格式；② 顶层含 `schemaVersion: 1` 且顶层带 `backend`（或 `accounts[].usage` 含 `gemini-*` / `3p-*` 桶）→ `agy-swap` 格式；③ 顶层含 `schemaVersion: 1`、顶层不含 `backend` 且 `accounts[]` 含 `usageStatus` / `plan` / `usage.fiveHour` / `usage.sevenDay` → `cswap` 格式。
    - **公开标准 JSON 格式（第一公民，`orcaQuotaSchemaVersion: 1`）**：任何外部脚本或第三方工具按此结构输出 stdout 即可接入，不绑定任何个人本机工具。每个窗口必须显式声明 `status`（`"measured"` | `"unlimited"` | `"unavailable"` | `"not_reported"`）；缺失字段一律记为 `"not_reported"`（显示 `—`），绝不推断成 `"unlimited"`。
    - **内置兼容 `cswap list --json`（`schemaVersion: 1`）**：
      - 仅当 `usageStatus === "ok"` 且 `usage` 非空时读实测值；
@@ -161,4 +161,4 @@ agy-worker = "2"
 ## 盲审记录（决定第 8 条）
 
 - **第一轮**：另起另一家模型 Claude 盲审，结论为「改了再过」，提出 5 条必改与 5 条建议改；按意见修订后进入复审。
-- **第二轮**：按复审意见将账号短名表和 `orca.account` 认号与 ADR 0026 对齐，并按真实 `usageError` 字段映射限流原因，复审核过放行。
+- **第二轮**：按复审意见将账号短名表和 `orca.account` 认号与 ADR 0026 对齐，并按真实 `usageError` 字段映射限流原因，按第 2 轮复审意见修订后经对接核对放行。
