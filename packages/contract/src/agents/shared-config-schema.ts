@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AgentProviderSchema, RoleIdSchema } from "../shared/vocabulary.ts";
-import { resolveRemoteAliases } from "./remote-aliases.ts";
+import { resolveRemoteAliases } from "../git/remote-aliases.ts";
 
 export const RoleEffortSchema = z.enum(["low", "medium", "high", "max"]);
 
