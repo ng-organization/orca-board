@@ -1,14 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import {
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  realpath,
-  rm,
-  symlink,
-} from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, symlink } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
@@ -276,4 +269,25 @@ export async function extractTarGzToEmptyDir(
     return extracted;
   }
   return { ok: true, createdDest: prep.createdDest };
+}
+
+export async function replaceSymlinkAtomic(
+  linkPath: string,
+  target: string,
+): Promise<void> {
+  const parentDir = dirname(linkPath);
+  const tmpLink = join(parentDir, `.${basename(linkPath)}-${randomBytes(4).toString("hex")}.tmp`);
+  try {
+    await symlink(target, tmpLink);
+    await rename(tmpLink, linkPath);
+    const dirHandle = await open(parentDir, "r");
+    try {
+      await dirHandle.sync();
+    } finally {
+      await dirHandle.close();
+    }
+  } catch (err: unknown) {
+    await rm(tmpLink, { force: true });
+    throw err;
+  }
 }

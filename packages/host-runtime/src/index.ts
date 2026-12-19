@@ -191,6 +191,7 @@ export {
   cleanupExtractedDestination,
   extractTarGzToEmptyDir,
   inspectTarGzFile,
+  replaceSymlinkAtomic,
   type ExtractTarGzResult,
   type TarGzExtractErrorCode,
   type TarGzExtractFailure,
