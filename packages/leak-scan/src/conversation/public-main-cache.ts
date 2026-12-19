@@ -10,6 +10,7 @@ import {
   PUBLIC_MAIN_PASS_RAW,
   PUBLIC_MAIN_RESET_LOCK,
   findTreeIdByDigest,
+  inspectPublicMainDbReadOnly,
   keyedObjectDigest,
   loadExistingBlobMap,
   loadTreeBlobIds,
@@ -211,6 +212,7 @@ export async function openPublicMainSessionForTree(
     dbPath,
     lockFileName: PUBLIC_MAIN_RESET_LOCK,
     busyTimeoutMs: options.busyTimeoutMs ?? DEFAULT_CACHE_BUSY_TIMEOUT_MS,
+    inspectReadOnly: inspectPublicMainDbReadOnly,
     validateInTx: validateAndRepairPublicMainDbInTx,
   });
   try {

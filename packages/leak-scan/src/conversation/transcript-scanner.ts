@@ -31,7 +31,6 @@ export {
   mayContainOwnerMessageLine,
   toTranscriptStatSnapshot,
   type CachedTranscriptMeta,
-  type DatedOwnerMessage,
   type TranscriptStatSnapshot,
 };
 

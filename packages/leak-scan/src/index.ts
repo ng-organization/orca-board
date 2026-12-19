@@ -182,6 +182,8 @@ export {
 export {
   OwnerQuoteCacheError,
   type OwnerQuoteCacheErrorCode,
+  type OwnerQuoteLockHolder,
+  type OwnerQuoteLockOperation,
 } from "./conversation/quote-cache-store.ts";
 export {
   computePublicMainMask,

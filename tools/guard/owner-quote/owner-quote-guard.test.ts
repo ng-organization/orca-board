@@ -136,11 +136,33 @@ it("findMatchedLineRanges 精准定位单行与跨多行折行的原话，干净
   expect(wrappedHit).toEqual([{ startLine: 10, endLine: 12 }]);
 });
 
-it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，且绝不泄露路径或原话", async () => {
+it("缓存锁超时或缓存目录不可用时按 fail-closed 报错，写清占锁者且绝不泄露路径或原话", async () => {
   const busyMsg = formatSafeOwnerQuoteError(new OwnerQuoteCacheError("cache_io_error", "SQLITE_BUSY"), "推");
   expect(busyMsg).toContain("等待锁超时");
   expect(busyMsg).toContain("SQLITE_BUSY");
+  expect(busyMsg).toContain("未登记");
   expect(busyMsg).toContain("不能查就不推");
+
+  const registeredHolderMsg = formatSafeOwnerQuoteError(
+    new OwnerQuoteCacheError("cache_io_error", "SQLITE_BUSY", {
+      kind: "toolchain",
+      pid: 42424,
+      operation: "update",
+    }),
+    "发",
+  );
+  expect(registeredHolderMsg).toContain("pid=42424");
+  expect(registeredHolderMsg).toContain("同步更新原话库");
+  expect(registeredHolderMsg).toContain("SQLITE_BUSY");
+  expect(registeredHolderMsg).toContain("不能查就不发");
+
+  const unregisteredHolderMsg = formatSafeOwnerQuoteError(
+    new OwnerQuoteCacheError("cache_io_error", "SQLITE_LOCKED", { kind: "unregistered" }),
+    "发",
+  );
+  expect(unregisteredHolderMsg).toContain("未登记");
+  expect(unregisteredHolderMsg).toContain("SQLITE_LOCKED");
+  expect(unregisteredHolderMsg).toContain("不能查就不发");
 
   const dirMsg = formatSafeOwnerQuoteError(new OwnerQuoteCacheError("cache_dir_unavailable", "EACCES"), "发");
   expect(dirMsg).toContain("cache_dir_unavailable:EACCES");

@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
-import type { QuoteToken } from "../leak-guard/owner-quote-matcher.ts";
+import { buildShingleKey, stripCodeForProse, tokenizeMixedUnits, type QuoteToken } from "../shared/owner-quote-tokens.ts";
 
 export const SHINGLE_HASH_KEY_BYTES = 16;
+export const PASS_BOTH = 0;
+export const PASS_PROSE_ONLY = 1;
+export const PASS_RAW_ONLY = 2;
 const BLOOM_MIN_POSTINGS = 20_000;
 const BLOOM_MIN_BYTES = 64 * 1024;
 const BLOOM_MAX_BYTES = 4 * 1024 * 1024;
@@ -11,6 +14,25 @@ export interface ShingleHashSeed {
   readonly s1: number;
   readonly s2: number;
   readonly s3: number;
+}
+
+interface PreparedPosting {
+  readonly hash: bigint;
+  readonly pass: number;
+  readonly pos: number;
+}
+
+export interface PreparedDoc {
+  readonly atMs: number;
+  readonly hasTimestamp: boolean;
+  readonly postings: readonly PreparedPosting[];
+}
+
+export interface PostingInsertRow {
+  readonly hash: bigint;
+  readonly pass: number;
+  readonly docId: number;
+  readonly pos: number;
 }
 
 export function generateShingleHashKey(): Buffer {
@@ -28,6 +50,15 @@ export function createShingleHashSeed(keyBytes: Uint8Array): ShingleHashSeed {
     s2: view.getUint32(8, true),
     s3: view.getUint32(12, true),
   };
+}
+
+export function areSeedsEqual(a: ShingleHashSeed, b: ShingleHashSeed): boolean {
+  return a.s0 === b.s0 && a.s1 === b.s1 && a.s2 === b.s2 && a.s3 === b.s3;
+}
+
+export function comparePostingHashOrder(a: PostingInsertRow, b: PostingInsertRow): number {
+  if (a.hash < b.hash) return -1;
+  return a.hash > b.hash ? 1 : 0;
 }
 
 /**
@@ -53,13 +84,7 @@ export function hashShingleToInt64(shingleKey: string, seed: ShingleHashSeed): b
   return (BigInt(signedHi) << 32n) | BigInt(h1);
 }
 
-/**
- * Reports whether two token streams have identical normalized tokens and weights.
- */
-export function areTokenStreamsEqual(
-  a: readonly QuoteToken[],
-  b: readonly QuoteToken[],
-): boolean {
+export function areTokenStreamsEqual(a: readonly QuoteToken[], b: readonly QuoteToken[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
     const left = a[i];
@@ -68,6 +93,46 @@ export function areTokenStreamsEqual(
     if (left.norm !== right.norm || left.weight !== right.weight) return false;
   }
   return true;
+}
+
+function appendHashedStream(
+  tokens: readonly QuoteToken[],
+  pass: number,
+  seed: ShingleHashSeed,
+  shingleK: number,
+  out: PreparedPosting[],
+): void {
+  if (tokens.length < shingleK) return;
+  const lastStart = tokens.length - shingleK;
+  for (let pos = 0; pos <= lastStart; pos += 1) {
+    out.push({ hash: hashShingleToInt64(buildShingleKey(tokens, pos, shingleK), seed), pass, pos });
+  }
+}
+
+export function prepareHashedMessageDocs(
+  messages: readonly { readonly text: string; readonly atMs: number; readonly hasTimestamp: boolean }[],
+  seed: ShingleHashSeed,
+  shingleK: number,
+): { readonly docs: readonly PreparedDoc[]; readonly postingCount: number } {
+  const docs: PreparedDoc[] = [];
+  let postingCount = 0;
+  for (const rawMessage of messages) {
+    const trimmed = rawMessage.text.trim();
+    if (trimmed.length === 0) continue;
+    const proseTokens = tokenizeMixedUnits(stripCodeForProse(trimmed));
+    const rawTokens = tokenizeMixedUnits(trimmed);
+    if (proseTokens.length < shingleK && rawTokens.length < shingleK) continue;
+    const postings: PreparedPosting[] = [];
+    if (areTokenStreamsEqual(proseTokens, rawTokens)) {
+      appendHashedStream(proseTokens, PASS_BOTH, seed, shingleK, postings);
+    } else {
+      appendHashedStream(proseTokens, PASS_PROSE_ONLY, seed, shingleK, postings);
+      appendHashedStream(rawTokens, PASS_RAW_ONLY, seed, shingleK, postings);
+    }
+    postingCount += postings.length;
+    docs.push({ atMs: rawMessage.atMs, hasTimestamp: rawMessage.hasTimestamp, postings });
+  }
+  return { docs, postingCount };
 }
 
 export function isValidBloomByteLength(byteLength: number): boolean {
@@ -85,16 +150,9 @@ export function computeTargetBloomBytes(postingCount: number): number {
   return size;
 }
 
-function bloomBitPositions(
-  hash: bigint,
-  bitMask: bigint,
-): readonly [number, number, number] {
+function bloomBitPositions(hash: bigint, bitMask: bigint): readonly [number, number, number] {
   const u = BigInt.asUintN(64, hash);
-  return [
-    Number(u & bitMask),
-    Number((u >> 21n) & bitMask),
-    Number((u >> 42n) & bitMask),
-  ];
+  return [Number(u & bitMask), Number((u >> 21n) & bitMask), Number((u >> 42n) & bitMask)];
 }
 
 export function bloomAddHash(bloom: Uint8Array, hash: bigint): void {
