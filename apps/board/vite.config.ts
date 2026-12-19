@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build, defineConfig, type Plugin, type ResolvedConfig } from "vite";
@@ -83,10 +83,24 @@ async function buildStandaloneScript(outDir: string, entry: string, globalName: 
 
 function orcaBoardShellPlugin(): Plugin {
   let resolvedOutDir = resolve(BOARD_DIR, "dist");
+  let shouldWrite = true;
   return {
     name: "orca-board-shell-assets",
     configResolved(config: ResolvedConfig) {
       resolvedOutDir = resolve(config.root, config.build.outDir);
+      shouldWrite = config.build.write;
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        return {
+          html,
+          tags: [
+            { tag: "link", attrs: { rel: "stylesheet", href: "/boot-fallback.css" }, injectTo: "head-prepend" },
+            { tag: "script", attrs: { src: "/boot-fallback.js" }, injectTo: "head-prepend" },
+          ],
+        };
+      },
     },
     configureServer(server) {
       server.middlewares.use("/boot-fallback.css", (...[, res]) => {
@@ -95,8 +109,15 @@ function orcaBoardShellPlugin(): Plugin {
         res.end(renderBootFallbackCss());
       });
     },
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "boot-fallback.css",
+        source: renderBootFallbackCss(),
+      });
+    },
     async closeBundle() {
-      writeFileSync(resolve(resolvedOutDir, "boot-fallback.css"), renderBootFallbackCss(), "utf8");
+      if (!shouldWrite) return;
       await buildStandaloneScript(resolvedOutDir, SW_ENTRY, "OrcaBoardServiceWorker", "service-worker.js");
       await buildStandaloneScript(resolvedOutDir, BOOT_FALLBACK_ENTRY, "OrcaBoardBootFallback", "boot-fallback.js");
     },
