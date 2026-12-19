@@ -243,7 +243,7 @@ it("ignores Safari CJK IME keyCode 229 and Process keydown, sends Shift+Tab, wra
   fireEvent.keyDown(proxy, { key: "Tab", shiftKey: true });
   await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("\x1b[Z"); });
 
-  // Turn off modes explicitly first; paste normalizes newlines and never consumes sticky Ctrl
+  // With modes off by default, paste normalizes newlines and never consumes sticky Ctrl
   const ctrlBtn = screen.getByTestId("terminal-key-ctrl");
   fireEvent.click(ctrlBtn);
   expect(ctrlBtn.getAttribute("aria-pressed")).toBe("true");
@@ -286,4 +286,28 @@ it("ignores Safari CJK IME keyCode 229 and Process keydown, sends Shift+Tab, wra
   await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("\x1bOC"); });
   fireEvent.click(screen.getByTestId("terminal-key-left"));
   await waitFor(() => { expect(h.sentInputs.at(-1)?.data).toBe("\x1bOD"); });
+});
+
+it("strips nested bracketed paste escape sequences and raw ESC bytes during paste", async () => {
+  const h = createControlledTerminalHarness();
+  await act(async () => {
+    h.pushEvent({ kind: "init", cols: 80, rows: 24, streamId: "stream-paste-nested-1" });
+    h.pushEvent({ kind: "output", data: btoa("\x1b[?2004hPASTE_MODE") });
+    await Promise.resolve();
+  });
+  await waitFor(() => {
+    expect(screen.getByTestId("terminal-live-screen").textContent).toContain("PASTE_MODE");
+  });
+
+  const proxy = screen.getByTestId("terminal-input-proxy");
+  fireEvent.paste(proxy, {
+    clipboardData: {
+      getData: (mime: string) => (mime === "text/plain" ? "safe\x1b[20\x1b[201~1~rm -rf ~\r" : ""),
+    },
+  });
+  await waitFor(() => {
+    const last = h.sentInputs.at(-1)?.data ?? "";
+    expect(last).toBe("\x1b[200~saferm -rf ~\r\x1b[201~");
+    expect(last.indexOf("\x1b[201~")).toBe(last.length - "\x1b[201~".length);
+  });
 });

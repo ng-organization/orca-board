@@ -95,6 +95,30 @@ it("encodes physical navigation, editing, Shift+Tab, application cursor arrows, 
   });
 });
 
+it("encodes Home and End with SS3 sequences in application cursor keys mode and CSI otherwise", () => {
+  const base = { ctrlKey: false, altKey: false, metaKey: false, isComposing: false, stickyCtrl: false } as const;
+  expect(encodeTerminalKeyDown({ ...base, key: "Home", applicationCursorKeysMode: false })).toEqual({
+    kind: "send",
+    data: "\x1b[H",
+    consumedStickyCtrl: false,
+  });
+  expect(encodeTerminalKeyDown({ ...base, key: "End", applicationCursorKeysMode: false })).toEqual({
+    kind: "send",
+    data: "\x1b[F",
+    consumedStickyCtrl: false,
+  });
+  expect(encodeTerminalKeyDown({ ...base, key: "Home", applicationCursorKeysMode: true })).toEqual({
+    kind: "send",
+    data: "\x1bOH",
+    consumedStickyCtrl: false,
+  });
+  expect(encodeTerminalKeyDown({ ...base, key: "End", applicationCursorKeysMode: true })).toEqual({
+    kind: "send",
+    data: "\x1bOF",
+    consumedStickyCtrl: false,
+  });
+});
+
 it("passes through printable letters, IME composition, Safari keyCode 229, Process key, and Ctrl/Meta+V", () => {
   const base = { ctrlKey: false, altKey: false, metaKey: false, isComposing: false, stickyCtrl: false } as const;
   expect(encodeTerminalKeyDown({ ...base, key: "c" })).toEqual({ kind: "passthrough" });
@@ -113,6 +137,11 @@ it("normalizes pasted line endings and wraps/sanitizes bracketed paste mode", ()
   expect(encodePastedText("line1\r\nline2\nline3", false)).toBe("line1\rline2\rline3");
   expect(encodePastedText("line1\r\nline2\nline3", true)).toBe("\x1b[200~line1\rline2\rline3\x1b[201~");
   expect(encodePastedText("a\x1b[201~bad\x1b[200~b\nend", true)).toBe("\x1b[200~abadb\rend\x1b[201~");
+
+  const nestedBypass = encodePastedText("safe\x1b[20\x1b[201~1~rm -rf ~\r", true);
+  expect(nestedBypass).toBe("\x1b[200~saferm -rf ~\r\x1b[201~");
+  expect(nestedBypass.indexOf("\x1b[201~")).toBe(nestedBypass.length - "\x1b[201~".length);
+  expect(nestedBypass.slice("\x1b[200~".length, -"\x1b[201~".length)).not.toContain("\x1b");
 });
 
 it("maps soft-keyboard beforeinput deletion and newline types outside IME composition", () => {

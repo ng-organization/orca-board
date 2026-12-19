@@ -34,6 +34,11 @@ const APPLICATION_ARROW_SEQUENCES: Readonly<Record<ArrowKeyDirection, string>> =
   left: "\x1bOD",
 };
 
+const APPLICATION_HOME_END_SEQUENCES: Readonly<Record<string, string>> = {
+  Home: "\x1bOH",
+  End: "\x1bOF",
+};
+
 const SPECIAL_KEY_SEQUENCES: Readonly<Record<string, string>> = {
   Enter: "\r",
   Backspace: "\x7f",
@@ -93,9 +98,15 @@ export function encodeArrowKey(
 export function encodePastedText(text: string, bracketedPasteMode: boolean): string {
   const normalized = text.replace(/\r\n|\n/gu, "\r");
   if (!bracketedPasteMode) return normalized;
-  const sanitized = normalized
-    .replaceAll(BRACKETED_PASTE_START, "")
-    .replaceAll(BRACKETED_PASTE_END, "");
+  let sanitized = normalized;
+  let previous = "";
+  while (sanitized !== previous) {
+    previous = sanitized;
+    sanitized = sanitized
+      .replaceAll(BRACKETED_PASTE_START, "")
+      .replaceAll(BRACKETED_PASTE_END, "");
+  }
+  sanitized = sanitized.replaceAll("\x1b", "");
   return `${BRACKETED_PASTE_START}${sanitized}${BRACKETED_PASTE_END}`;
 }
 
@@ -153,6 +164,12 @@ function encodeUnmodifiedKey(input: TerminalKeyDownDescriptor): TerminalKeyDownD
       data: encodeArrowKey(arrowDir, input.applicationCursorKeysMode === true),
       consumedStickyCtrl: false,
     };
+  }
+  if (input.applicationCursorKeysMode === true) {
+    const appNav = APPLICATION_HOME_END_SEQUENCES[input.key];
+    if (appNav !== undefined) {
+      return { kind: "send", data: appNav, consumedStickyCtrl: false };
+    }
   }
   const special = SPECIAL_KEY_SEQUENCES[input.key];
   if (special !== undefined) {
