@@ -1,9 +1,9 @@
 import { areSeedsEqual, type ShingleHashSeed } from "../shared/shingle-hash.ts";
 import { collectDiscoveredTranscriptStats } from "./conversation-discovery.ts";
 import { emptyOwnerQuoteExcludeList, type OwnerQuoteExcludeList } from "./exclude-list.ts";
-import { collectCanonicalRootHashes } from "../shared/path-hash.ts";
 import {
   OwnerQuoteCacheError,
+  collectCanonicalRootHashes,
   toCacheIoError,
   yieldToPendingWriteWaiters,
 } from "../shared/sqlite-cache-error.ts";
@@ -26,6 +26,15 @@ const MAX_FALLBACK_LOCKED_POSTINGS = 16_000;
 
 export interface SyncStoreOptions {
   readonly excludeList?: OwnerQuoteExcludeList;
+}
+
+interface SyncPassContext {
+  readonly store: QuoteCacheStore;
+  readonly roots: readonly string[];
+  readonly activeRootHashes: ReadonlySet<string>;
+  readonly shingleK: number;
+  readonly excludeList: OwnerQuoteExcludeList;
+  readonly excludeHash: Buffer;
 }
 
 function commitPreparedBatch(
@@ -128,16 +137,25 @@ function shouldFlushBatch(actions: number, postings: number, deletes: number): b
   );
 }
 
-function runSingleSyncPass(
-  store: QuoteCacheStore,
-  roots: readonly string[],
-  shingleK: number,
-  excludeList: OwnerQuoteExcludeList,
-  excludeHash: Buffer,
-): { readonly files: number; readonly bytesRead: number; readonly hadConflict: boolean } {
+function finalizeStalePruning(
+  ctx: SyncPassContext,
+  initialCached: ReadonlyMap<string, StoredFileRow>,
+  seenHashes: ReadonlySet<string>,
+): boolean {
+  const { store, activeRootHashes, excludeList } = ctx;
+  const staleRows = collectStaleRows(initialCached, seenHashes, activeRootHashes, excludeList.digestHex);
+  if (staleRows.length === 0 && store.excludeHashHex === excludeList.digestHex) return false;
+  return pruneStaleFilesAndSyncExcludeHash(store, staleRows, excludeList.digestHex);
+}
+
+function runSingleSyncPass(ctx: SyncPassContext): {
+  readonly files: number;
+  readonly bytesRead: number;
+  readonly hadConflict: boolean;
+} {
+  const { store, roots, shingleK, excludeList, excludeHash } = ctx;
   store.refreshReadState();
   const initialCached = store.listFiles();
-  const activeRootHashes = collectCanonicalRootHashes(roots);
   const items = collectDiscoveredTranscriptStats(roots);
   const seenHashes = new Set<string>();
   const state = { files: 0, bytesRead: 0, hadConflict: false };
@@ -165,12 +183,7 @@ function runSingleSyncPass(
     seenHashes.add(item.pathHashHex);
     const cached = currentCached.get(item.pathHashHex);
     const prepared = prepareSingleFileOffLock({
-      item,
-      cached,
-      excludeList,
-      excludeHash,
-      seed: currentSeed,
-      shingleK,
+      item, cached, excludeList, excludeHash, seed: currentSeed, shingleK,
     });
     if (prepared.counted) state.files += 1;
     if (prepared.action === null) continue;
@@ -181,28 +194,19 @@ function runSingleSyncPass(
   }
   flushBatch();
 
-  const staleRows = collectStaleRows(initialCached, seenHashes, activeRootHashes);
-  if (!state.hadConflict && (staleRows.length > 0 || store.excludeHashHex !== excludeList.digestHex)) {
-    if (pruneStaleFilesAndSyncExcludeHash(store, staleRows, excludeList.digestHex)) {
-      state.hadConflict = true;
-    }
+  if (!state.hadConflict && finalizeStalePruning(ctx, initialCached, seenHashes)) {
+    state.hadConflict = true;
   }
   return state;
 }
 
-function collectRemainingPlanLocked(
-  store: QuoteCacheStore,
-  roots: readonly string[],
-  shingleK: number,
-  excludeList: OwnerQuoteExcludeList,
-  excludeHash: Buffer,
-): {
+function collectRemainingPlanLocked(ctx: SyncPassContext): {
   readonly files: number;
   readonly accepted: readonly AcceptedFileAction[];
   readonly staleIds: readonly number[];
 } | null {
+  const { store, roots, activeRootHashes, shingleK, excludeList, excludeHash } = ctx;
   const liveCached = store.listFiles();
-  const activeRootHashes = collectCanonicalRootHashes(roots);
   const seenHashes = new Set<string>();
   const accepted: AcceptedFileAction[] = [];
   let files = 0;
@@ -213,12 +217,7 @@ function collectRemainingPlanLocked(
     seenHashes.add(item.pathHashHex);
     const cached = liveCached.get(item.pathHashHex);
     const prepared = prepareSingleFileOffLock({
-      item,
-      cached,
-      excludeList,
-      excludeHash,
-      seed: store.seed,
-      shingleK,
+      item, cached, excludeList, excludeHash, seed: store.seed, shingleK,
     });
     if (prepared.counted) files += 1;
     if (prepared.action === null) continue;
@@ -233,23 +232,26 @@ function collectRemainingPlanLocked(
       return null;
     }
   }
-  const staleIds = collectStaleRows(liveCached, seenHashes, activeRootHashes).map(
-    (row) => row.fileId,
-  );
+  const staleIds = collectStaleRows(liveCached, seenHashes, activeRootHashes, excludeList.digestHex)
+    .map((row) => row.fileId);
   if (totalDeletes + staleIds.length > MAX_DELETE_BATCH_FILES) return null;
   return { files, accepted, staleIds };
 }
 
-function reconcileRemainingSyncLocked(
-  store: QuoteCacheStore,
-  roots: readonly string[],
-  shingleK: number,
-  excludeList: OwnerQuoteExcludeList,
-  excludeHash: Buffer,
-): { readonly files: number; readonly bytesRead: number } {
+/**
+ * Fallback executed when all `MAX_SYNC_PASSES` optimistic passes encountered
+ * concurrent row mutations: acquires a bounded short write lock (`busyTimeoutMs`)
+ * to reconcile small remaining deltas, or fails closed (`SQLITE_BUSY`) if the
+ * remaining work exceeds the short-lock budget—never silently returning unsynced quotes.
+ */
+function reconcileRemainingSyncLocked(ctx: SyncPassContext): {
+  readonly files: number;
+  readonly bytesRead: number;
+} {
+  const { store, excludeList } = ctx;
   store.beginWrite("update");
   try {
-    const plan = collectRemainingPlanLocked(store, roots, shingleK, excludeList, excludeHash);
+    const plan = collectRemainingPlanLocked(ctx);
     if (plan === null) {
       store.rollback();
       throw toCacheIoError(
@@ -281,12 +283,19 @@ export function syncStoreWithRoots(
   options?: SyncStoreOptions,
 ): { readonly files: number; readonly bytesRead: number } {
   const excludeList = options?.excludeList ?? emptyOwnerQuoteExcludeList();
-  const excludeHash = Buffer.from(excludeList.digestHex, "hex");
+  const ctx: SyncPassContext = {
+    store,
+    roots,
+    activeRootHashes: collectCanonicalRootHashes(roots),
+    shingleK,
+    excludeList,
+    excludeHash: Buffer.from(excludeList.digestHex, "hex"),
+  };
   let totalBytesRead = 0;
   let lastFiles = 0;
   let syncedCleanly = false;
   for (let pass = 0; pass < MAX_SYNC_PASSES; pass += 1) {
-    const res = runSingleSyncPass(store, roots, shingleK, excludeList, excludeHash);
+    const res = runSingleSyncPass(ctx);
     totalBytesRead += res.bytesRead;
     lastFiles = res.files;
     if (!res.hadConflict) {
@@ -295,7 +304,7 @@ export function syncStoreWithRoots(
     }
   }
   if (!syncedCleanly) {
-    const fallback = reconcileRemainingSyncLocked(store, roots, shingleK, excludeList, excludeHash);
+    const fallback = reconcileRemainingSyncLocked(ctx);
     totalBytesRead += fallback.bytesRead;
     lastFiles = fallback.files;
   }

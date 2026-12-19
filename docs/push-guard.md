@@ -21,7 +21,7 @@
 - **只在 `push` 时查提交**：
   - 核对写死的 `gitleaks` 与本机私人词配置可读且含 `[[rules]]` 规则；缺任何一样立刻拦下，别的 `git` 命令不受影响。
   - 推之前先查出当前仓库原本生效的 `pre-push` 钩子，再用 `-c core.hooksPath=...` 临时注入已安装快照里的 `git-push-hooks/pre-push` 调真 `git push`，让 Git 自己算出精确的 `(local_ref, local_sha, remote_ref, remote_sha)`。
-  - 查法同 `.githooks/pre-push`：删分支跳过；新分支查 `$local_sha --not --remotes`（只查远端还没有的提交）；更新分支查 `$remote_sha..$local_sha`（远端提交本地不存在时退回 `$local_sha --not --remotes`）。由共享扫描逻辑调真 `git` 提取提交说明和改动内容，交给 `gitleaks`（空工作目录隔离 `.gitleaksignore`，并附带标点规整副本）跑默认密钥规则和本机私人词规则各一遍，同时对照本机哈希原话库检查本次新带出去的提交说明、新增改动行和附注标签是否夹带交办人原话；任意一项命中即以非 0 退出中止推送（报错只点出提交、文件和行号，不打印原话和对话文件路径）。
+  - 查法同 `.githooks/pre-push`：删分支跳过；新分支查 `$local_sha --not --remotes`（只查远端还没有的提交）；更新分支查 `$remote_sha..$local_sha`（远端提交本地不存在时退回 `$local_sha --not --remotes`）。由共享扫描逻辑调真 `git` 提取提交说明和改动内容，交给 `gitleaks`（空工作目录隔离 `.gitleaksignore`，并附带标点规整副本）跑默认密钥规则和本机私人词规则各一遍，同时对照本机哈希原话库检查本次新带出去的提交说明、新增改动行、新增/重命名文件路径、分支名、标签名和附注标签说明是否夹带交办人原话；任意一项命中即以非 0 退出中止推送（报错只点出提交、文件和行号，不打印原话和对话文件路径）。
   - 缓存被其他进程长时间占锁超时或原话库不可用时一律按 fail-closed 拦下推送，不静默放行，也不放松现有的密钥与私人词检查。
 - **保留仓库自己的钩子**：
   - 非 `push` 命令完全不碰 `core.hooksPath`，仓库的 `pre-commit`、`commit-msg` 等钩子照常原生运行。
@@ -90,7 +90,7 @@ node tools/install-shims.ts
 
 - **原话库放在哪**：
   - 默认缓存目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/`（目录权限 `0700`，库文件与本机放行码盐文件权限 `0600`）。
-  - 默认扫描的对话根目录为 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`、`$HOME/.gemini/antigravity-cli`，以及 `${XDG_DATA_HOME:-$HOME/.local/share}/agy-swap/sessions/*/antigravity-cli`。
+  - 默认扫描的对话根目录同时包括 `$HOME/.claude` 与 `CLAUDE_CONFIG_DIR`（设置且规范路径与 `$HOME/.claude` 不同时）、`$HOME/.gemini/antigravity-cli`，以及 `${XDG_DATA_HOME:-$HOME/.local/share}/agy-swap/sessions/*/antigravity-cli`。
 - **跳过 hc 外壳、角色对话、14 天窗口与本机排除清单**：
   - **hc 外壳转来的消息**：经 herdr-core（`hc`）转发进对话的交办人消息里，成对的 `<hc …>…</hc>` 外壳整段不收进原话库，外壳之外交办人自己打的字照收；只有开头标记、没有 `</hc>` 的照旧整条收。
   - **角色对话记号**：对话中第一条交办人消息去掉开头空白后以 `[orca-board:role]` 开头（后面可跟一个空格和说明），整份对话（含后续追加消息）都会跳过、不进原话库。第一条消息外层若包着 herdr-core 的 `<hc …>` 发信标记，认记号时先去掉开头的这类标记，发信标记不影响认记号。

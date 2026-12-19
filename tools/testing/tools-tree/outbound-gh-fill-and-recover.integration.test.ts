@@ -115,7 +115,7 @@ function buildDeps(extraEnv?: Readonly<Record<string, string>>): GuardDeps {
   };
 }
 
-it("readLocalGitFillMessages reads target --head branch (including matching owner:branch) and fails closed on missing or cross-fork refs", async () => {
+it("readLocalGitFillMessages reads target --head branch including matching owner:branch", async () => {
   const quoteMsg = await readLocalGitFillMessages({ cwd: repoDir, env: gitEnv, headBranch: "feat-quote" });
   expect(quoteMsg).toContain(SYNTHETIC_QUOTE);
 
@@ -127,17 +127,40 @@ it("readLocalGitFillMessages reads target --head branch (including matching owne
   });
   expect(sameOwnerMsg).toContain(CLEAN_NOTE);
   expect(sameOwnerMsg).not.toContain(SYNTHETIC_QUOTE);
+});
 
+it("readLocalGitFillMessages fails closed on missing, invalid, or cross-fork --head refs", async () => {
   for (const badHead of ["", "no-such-branch", "other-owner:feat-clean", "other-owner:missing", "-bad"]) {
     await expect(
       readLocalGitFillMessages({ cwd: repoDir, env: gitEnv, headBranch: badHead }),
     ).rejects.toThrow();
   }
+});
 
-  // HEAD is on feat-clean while --head points to feat-quote -> blocked; HEAD on feat-quote while --head points to feat-clean -> allowed
+it("checkGhInvocation uses --head branch commit messages instead of current HEAD for --fill", async () => {
+  // HEAD is on feat-clean while --head points to feat-quote -> blocked
   expect((await checkGhInvocation(["pr", "create", "--fill", "-H", "feat-quote"], buildDeps())).action).toBe("deny");
+  // HEAD is on feat-quote while --head points to feat-clean -> allowed
   git(["checkout", "-q", "feat-quote"]);
   expect((await checkGhInvocation(["pr", "create", "-dfH", "feat-clean", "-B", "main"], buildDeps())).action).toBe("allow");
+});
+
+it("checkGhInvocation catches leaks in UTF-8 with control chars and BOM-less UTF-16 with ANSI codes", async () => {
+  const utf8CtrlFile = join(workDir, "utf8-ctrl.txt");
+  writeFileSync(utf8CtrlFile, `note\vdeploy fake-host-alpha-88\x1bplan ${SYNTHETIC_QUOTE}`, "utf8");
+  expect((await checkGhInvocation(["pr", "comment", "1", "--body-file", utf8CtrlFile], buildDeps())).action).toBe("deny");
+
+  const utf16AnsiFile = join(workDir, "utf16-ansi.txt");
+  writeFileSync(utf16AnsiFile, Buffer.from(`\x1b[31m${SYNTHETIC_QUOTE}\x1b[0m`, "utf16le"));
+  expect((await checkGhInvocation(["pr", "comment", "1", "--body-file", utf16AnsiFile], buildDeps())).action).toBe("deny");
+
+  const cleanUtf8File = join(workDir, "clean-utf8.txt");
+  writeFileSync(cleanUtf8File, CLEAN_NOTE, "utf8");
+  expect((await checkGhInvocation(["pr", "comment", "1", "--body-file", cleanUtf8File], buildDeps())).action).toBe("allow");
+
+  const cleanUtf16File = join(workDir, "clean-utf16.txt");
+  writeFileSync(cleanUtf16File, Buffer.from(CLEAN_NOTE, "utf16le"));
+  expect((await checkGhInvocation(["pr", "comment", "1", "--body-file", cleanUtf16File], buildDeps())).action).toBe("allow");
 });
 
 it("checkGhInvocation inspects --recover files across UTF-8 and UTF-16 encodings and binds pass codes to recover contents", async () => {

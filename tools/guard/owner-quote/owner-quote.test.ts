@@ -114,6 +114,7 @@ describe("owner-quote CLI", () => {
       expect(argRun.stderr).not.toContain(tmp);
     }
 
+    // Non-existent --exclude-file is treated as empty without leaking its path
     const missingExcludeRun = await invokeCli(["update", `--exclude-file=${secretDir}`], env);
     expect(missingExcludeRun.code).toBe(0);
     expect(missingExcludeRun.stdout).not.toContain(secretDir);

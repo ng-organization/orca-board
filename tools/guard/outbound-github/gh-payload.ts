@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
-import { decodeOutboundTextBytes } from "@orca-board/leak-scan";
+import { decodeOutboundTextCandidates } from "@orca-board/leak-scan";
 import { formatPathForDisplay } from "../git-push/shim-config.ts";
 import { formatUnknownError } from "../../guard-shared.ts";
 import type { OutboundCommandPlan } from "./gh-args.ts";
@@ -12,6 +12,12 @@ export interface OutboundPayloadDeps {
   readonly readStdinBytes: () => Promise<Buffer>;
   readonly readFileBytes: (filePath: string) => Promise<Buffer>;
   readonly readGitFillMessages?: (baseBranch?: string, headBranch?: string) => Promise<string>;
+}
+
+function pushDecodedCandidates(parts: OutboundTextPart[], label: string, bytes: Uint8Array): void {
+  for (const candidate of decodeOutboundTextCandidates(bytes)) {
+    parts.push({ label, text: candidate });
+  }
 }
 
 export async function collectOutboundParts(
@@ -27,8 +33,7 @@ export async function collectOutboundParts(
     const resolvedPath = isAbsolute(ref.pathText) ? ref.pathText : resolve(deps.cwd, ref.pathText);
     const displayPath = formatPathForDisplay(ref.pathText, deps.env, deps.homeDir);
     try {
-      const bytes = await deps.readFileBytes(resolvedPath);
-      parts.push({ label: `引用文件 ${displayPath}`, text: decodeOutboundTextBytes(bytes) });
+      pushDecodedCandidates(parts, `引用文件 ${displayPath}`, await deps.readFileBytes(resolvedPath));
     } catch (err: unknown) {
       return {
         ok: false,
@@ -47,7 +52,7 @@ export async function collectOutboundParts(
         reason: `已拦下 ${plan.summary}：无法读取标准输入（${formatUnknownError(err)}），不能查就不发。`,
       };
     }
-    parts.push({ label: "标准输入 (-)", text: decodeOutboundTextBytes(stdinBytes) });
+    pushDecodedCandidates(parts, "标准输入 (-)", stdinBytes);
   }
 
   if (plan.fillsFromGit === true) {

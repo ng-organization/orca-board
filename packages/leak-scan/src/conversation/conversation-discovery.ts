@@ -11,8 +11,6 @@ import type { OwnerQuoteConversationFormat } from "../leak-guard/owner-quote-con
 import {
   canonicalizeWithExistingAncestor,
   hashCanonicalPathSha256,
-} from "../shared/path-hash.ts";
-import {
   isMissingTranscriptPathError,
   toTranscriptUnreadableError,
 } from "../shared/sqlite-cache-error.ts";
@@ -190,6 +188,10 @@ function collectProjectJsonlFiles(
   }
 }
 
+/**
+ * Discovers top-level Claude Code session files under `<root>/projects/<project>/*.jsonl`,
+ * skipping nested `subagents/` directories.
+ */
 function discoverClaudeFilesInRoot(
   rootDir: string,
   canonicalRoot: string,
@@ -205,6 +207,10 @@ function discoverClaudeFilesInRoot(
   }
 }
 
+/**
+ * Discovers agy conversation transcripts under
+ * `<root>/brain/<session>/.system_generated/logs/transcript.jsonl`.
+ */
 function discoverAgyFilesInRoot(
   rootDir: string,
   canonicalRoot: string,
