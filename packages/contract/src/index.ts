@@ -7,12 +7,7 @@ export {
 } from "./agents/credentials.ts";
 export * from "./agents/owner-credential.ts";
 export * from "./agents/shared-config-schema.ts";
-export {
-  compareAgentSummaries,
-  compareProjectGroups,
-  groupAndSortProjectAgents,
-  groupAndSortProjectItems,
-} from "./agents/board-ordering.ts";
+export * from "./agents/board-ordering.ts";
 export {
   BoardSettingsOutputSchema,
   CONTRACT_COMMON_SCHEMAS,
