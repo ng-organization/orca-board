@@ -53,6 +53,7 @@ class HerdrClientImpl implements HerdrClientPort {
   private handlers: HerdrClientHandlers | null = null;
   private eventsConn: HerdrConnection | null = null;
   private rpcConn: HerdrConnection | null = null;
+  private docConn: HerdrConnection | null = null;
   private framedClient: HerdrFramedClient | null = null;
   private connected = false;
   private hasSyncedOnce = false;
@@ -120,6 +121,18 @@ class HerdrClientImpl implements HerdrClientPort {
       },
     });
     this.rpcConn = created;
+    return created;
+  }
+
+  private ensureDocConnection(): HerdrConnection {
+    if (this.docConn !== null && !this.docConn.isClosed()) return this.docConn;
+    const created = this.openLabeledConnection("doc", {
+      onClose: (reason) => {
+        if (this.docConn === created) this.docConn = null;
+        if (!this.scope.isClosed()) this.options.logger.warn("herdr_doc_connection_closed", { reason });
+      },
+    });
+    this.docConn = created;
     return created;
   }
 
@@ -278,7 +291,7 @@ class HerdrClientImpl implements HerdrClientPort {
 
   getDoc(params: HerdrDocGetParams): Promise<HerdrDocGetResult> {
     if (this.scope.isClosed()) return Promise.reject(new Error("herdr client is stopped"));
-    return callGetDoc(this.ensureRpcConnection(), params);
+    return callGetDoc(this.ensureDocConnection(), params);
   }
 
   readFile(params: HerdrFileReadParams): Promise<HerdrFileReadResult> {
@@ -304,9 +317,11 @@ class HerdrClientImpl implements HerdrClientPort {
     const closings: Promise<void>[] = this.remoteExecPool.closeAll();
     if (this.eventsConn !== null) closings.push(this.eventsConn.close());
     if (this.rpcConn !== null) closings.push(this.rpcConn.close());
+    if (this.docConn !== null) closings.push(this.docConn.close());
     if (this.framedClient !== null) closings.push(this.framedClient.close());
     this.eventsConn = null;
     this.rpcConn = null;
+    this.docConn = null;
     this.framedClient = null;
     closings.push(scopeClose);
     await Promise.all(closings);

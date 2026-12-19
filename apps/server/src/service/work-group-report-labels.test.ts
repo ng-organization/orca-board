@@ -3,6 +3,7 @@ import type {
   HerdrAttachSession,
   HerdrClientHandlers,
   HerdrClientPort,
+  HerdrExecResult,
   HerdrFactEvent,
   HerdrSnapshotPayload,
   HerdrTerminal,
@@ -14,6 +15,7 @@ import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { wrapHerdrClientWithObserver } from "./work-group-report-labels.ts";
 import { createWorkGroupService } from "./work-group-service.ts";
 import { createDeniedHerdrDispatch } from "../adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 
 class StubHerdrClient implements HerdrClientPort {
   private readonly tag: string;
@@ -50,9 +52,9 @@ class StubHerdrClient implements HerdrClientPort {
     return Promise.resolve([]);
   }
 
-  execOnMachine(): Promise<{ stdout: Buffer; stderr: Buffer; truncated: boolean; timed_out: boolean; ms: number }> {
+  execOnMachine(): Promise<HerdrExecResult> {
     this.calls.push(`execOnMachine:${this.tag}`);
-    return Promise.resolve({ stdout: Buffer.from(this.tag), stderr: Buffer.alloc(0), truncated: false, timed_out: false, ms: 1 });
+    return Promise.resolve(fakeHcExecResult({ stdout: this.tag }));
   }
 
   readTerminalScreen(): Promise<{ text: string; complete: boolean; how: string }> {
@@ -141,8 +143,8 @@ class MinimalHerdrClient implements HerdrClientPort {
     return Promise.resolve([]);
   }
 
-  execOnMachine(): Promise<{ stdout: Buffer; stderr: Buffer; truncated: boolean; timed_out: boolean; ms: number }> {
-    return Promise.resolve({ stdout: Buffer.from(this.tag), stderr: Buffer.alloc(0), truncated: false, timed_out: false, ms: 0 });
+  execOnMachine(): Promise<HerdrExecResult> {
+    return Promise.resolve(fakeHcExecResult({ stdout: this.tag }));
   }
 
   isConnected(): boolean {
