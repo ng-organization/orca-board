@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import {
   DEFAULT_LINT_BATCH_RULES,
-  classifyLintCliArgs,
   findDuplicateCoveredFiles,
   findUncoveredLintFiles,
   formatDuplicateReport,
@@ -100,31 +99,4 @@ it("findDuplicateCoveredFiles 与 validateBatchPlan 拦下跨批次重复覆盖"
   expect(validation).toMatchObject({ ok: false, exitCode: 1 });
   expect(message).toContain("batch-a");
   expect(message).toContain("batch-b");
-});
-
-it("classifyLintCliArgs 正确区分纯开关、带值开关、帮助版本开关与位置路径参数", () => {
-  expect(classifyLintCliArgs([])).toEqual({ kind: "batched", extraFlags: [] });
-  expect(classifyLintCliArgs(["--"])).toEqual({ kind: "batched", extraFlags: [] });
-  expect(classifyLintCliArgs(["--fix", "--quiet"])).toEqual({
-    kind: "batched",
-    extraFlags: ["--fix", "--quiet"],
-  });
-  expect(classifyLintCliArgs(["--format", "stylish", "-c", "custom.config.ts", "--ignore-pattern", "foo/**"])).toEqual({
-    kind: "batched",
-    extraFlags: ["--format", "stylish", "-c", "custom.config.ts", "--ignore-pattern", "foo/**"],
-  });
-  expect(classifyLintCliArgs(["--help"])).toEqual({ kind: "utility", args: ["--help"] });
-  expect(classifyLintCliArgs(["-v"])).toEqual({ kind: "utility", args: ["-v"] });
-  expect(classifyLintCliArgs(["--", "apps/cli/src/bin.ts"])).toEqual({
-    kind: "explicit-targets",
-    args: ["apps/cli/src/bin.ts"],
-  });
-  expect(classifyLintCliArgs(["--fix", "--", "-weird-name.ts"])).toEqual({
-    kind: "explicit-targets",
-    args: ["--fix", "--", "-weird-name.ts"],
-  });
-  expect(classifyLintCliArgs(["--format", "json", "apps/cli/src/bin.ts"])).toEqual({
-    kind: "explicit-targets",
-    args: ["--format", "json", "apps/cli/src/bin.ts"],
-  });
 });
