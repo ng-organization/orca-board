@@ -20,6 +20,7 @@ import {
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { createGeminiAppPreflightChecker, type GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
+import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
 import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot } from "./work-group-reconcile.ts";
 import { runReportWorkGroupOp, runWaitWorkGroupOp } from "./work-group-report-ops.ts";
 import {
@@ -64,6 +65,7 @@ export interface WorkGroupService {
   acquireSlot(identity: Identity, input: AcquireSlotInput): Promise<WorkGroupResult<AcquireSlotOutput>>;
   releaseSlot(identity: Identity, input: ReleaseSlotInput): Promise<WorkGroupResult<ReleaseSlotOutput>>;
   listSlots(identity: Identity): Promise<WorkGroupResult<ListSlotsOutput>>;
+  removeMachineQuoteSnapshot(machine: string): Promise<QuoteSyncOutcome>;
   handleHerdrSnapshot(snapshot: HerdrSnapshotPayload): Promise<void>;
   handleHerdrFactEvent(event: HerdrFactEvent): Promise<void>;
   close(): void;
@@ -258,6 +260,25 @@ class WorkGroupServiceImpl implements WorkGroupService {
   listSlots(identity: Identity): Promise<WorkGroupResult<ListSlotsOutput>> {
     if (identity.kind === "standalone_agent") return Promise.resolve(forbiddenError(identity, "slots.list"));
     return this.wrapCall(async () => ({ ok: true, output: await listSlotsFromDoc(this.opts.herdrClient, await this.freshMachineLookup()) }));
+  }
+
+  async removeMachineQuoteSnapshot(machine: string): Promise<QuoteSyncOutcome> {
+    if (this.opts.quoteSync === undefined) {
+      const reason = "Quote snapshot sync service is unavailable";
+      this.opts.logger.warn("work_group_quote_snapshot_remove_failed", { machine, reason });
+      return { ok: false, reason };
+    }
+    try {
+      const outcome = await this.opts.quoteSync.removeMachineQuoteSnapshot(machine);
+      if (!outcome.ok) {
+        this.opts.logger.warn("work_group_quote_snapshot_remove_failed", { machine, reason: outcome.reason });
+      }
+      return outcome;
+    } catch (err: unknown) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.opts.logger.warn("work_group_quote_snapshot_remove_failed", { machine, reason });
+      return { ok: false, reason };
+    }
   }
 
   handleHerdrSnapshot(snapshot: HerdrSnapshotPayload): Promise<void> {

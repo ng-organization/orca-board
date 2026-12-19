@@ -288,18 +288,22 @@ export function createCoreBoardAndWorkGroups(params: {
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
     homeDir: params.homeOpt.homeDir, ...(params.env !== undefined ? { env: params.env } : {}), ...params.nowOpt,
   });
-  params.authService.onDeviceRevoked((deviceId) => {
-    eventBus.closeSubscribersForDevice(deviceId);
-    void quoteSync.removeMachineQuoteSnapshot(deviceId).catch((err: unknown) => {
-      params.logger.warn("work_group_quote_revoke_cleanup_failed", { error: err instanceof Error ? err.message : String(err) });
-    });
-  });
   const workGroupService = createWorkGroupService({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
     configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms,
     workflow: params.orchestration.workflow, accountBindings: params.orchestration.accountBindings, quoteSync,
     authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
     allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
+  });
+  params.authService.onDeviceRevoked((deviceId) => {
+    eventBus.closeSubscribersForDevice(deviceId);
+    if (deviceId.startsWith("dev:")) return;
+    void workGroupService.removeMachineQuoteSnapshot(deviceId).catch((err: unknown) => {
+      params.logger.warn("work_group_quote_snapshot_remove_failed", {
+        machine: deviceId,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    });
   });
   observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
   return { boardService, workGroupService };
