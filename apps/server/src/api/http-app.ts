@@ -12,9 +12,8 @@ import {
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import {
-  buildHtmlErrorResponse,
-  isHtmlNavigationRequest,
-  type HttpErrorContextLike,
+  buildBackendUnavailableResponse,
+  buildForbiddenHostResponse,
 } from "./http-error-page.ts";
 import { createOrpcRouter, type CreateOrpcRouterOptions } from "./orpc-router.ts";
 import {
@@ -104,21 +103,6 @@ function buildAllowedHostsResolver(
   };
 }
 
-function buildBackendUnavailableResponse(c: HttpErrorContextLike): Response {
-  if (isHtmlNavigationRequest(c.req)) {
-    return buildHtmlErrorResponse("unavailable", 503, c.req.header("accept-language"));
-  }
-  c.header("retry-after", "1");
-  return c.json(
-    {
-      code: "BACKEND_UNAVAILABLE",
-      message: "BACKEND_UNAVAILABLE",
-      data: { params: { retryAfterMs: 1000 }, retryable: true, aiHint: "retry_with_backoff" },
-    },
-    503,
-  );
-}
-
 function createHostGuardMiddleware(
   resolveExtraAllowedHosts: () => ReadonlySet<string>,
   getTailscaleHostStatus: (() => TailscaleHostStatus) | undefined,
@@ -137,21 +121,7 @@ function createHostGuardMiddleware(
       logger.warn("http_rejected_host", {
         host: redactTailscaleDomains(hostHeader ?? "", extraAllowedHosts),
       });
-      if (isHtmlNavigationRequest(c.req)) {
-        return buildHtmlErrorResponse("forbidden", 403, c.req.header("accept-language"));
-      }
-      return c.json(
-        {
-          code: "FORBIDDEN",
-          message: "FORBIDDEN",
-          data: {
-            params: { identity: "owner", procedure: "host_check" },
-            retryable: false,
-            aiHint: "request_owner_action",
-          },
-        },
-        403,
-      );
+      return buildForbiddenHostResponse(c);
     }
     await next();
     return undefined;

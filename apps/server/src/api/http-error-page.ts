@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { API_PREFIX } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 
-export type HttpErrorPageKind = "forbidden" | "unavailable";
+type HttpErrorPageKind = "forbidden" | "unavailable";
 
-export interface HttpErrorContextLike {
+interface HttpErrorContextLike {
   readonly req: {
     readonly method: string;
     readonly path: string;
@@ -48,7 +48,7 @@ function isExcludedHtmlErrorPath(pathname: string): boolean {
   return pathname === "/health" || pathname.startsWith("/health/");
 }
 
-export function isHtmlNavigationRequest(req: HttpErrorContextLike["req"]): boolean {
+function isHtmlNavigationRequest(req: HttpErrorContextLike["req"]): boolean {
   if (req.method.toUpperCase() !== "GET") return false;
   if (isExcludedHtmlErrorPath(req.path)) return false;
   const accept = req.header("accept")?.toLowerCase() ?? "";
@@ -81,7 +81,7 @@ function renderHtmlErrorPage(kind: HttpErrorPageKind, locale: Locale): string {
   ].join("");
 }
 
-export function buildHtmlErrorResponse(
+function buildHtmlErrorResponse(
   kind: HttpErrorPageKind,
   status: 403 | 503,
   acceptLanguage: string | undefined,
@@ -98,4 +98,37 @@ export function buildHtmlErrorResponse(
     headers["retry-after"] = "1";
   }
   return new Response(renderHtmlErrorPage(kind, locale), { status, headers });
+}
+
+export function buildBackendUnavailableResponse(c: HttpErrorContextLike): Response {
+  if (isHtmlNavigationRequest(c.req)) {
+    return buildHtmlErrorResponse("unavailable", 503, c.req.header("accept-language"));
+  }
+  c.header("retry-after", "1");
+  return c.json(
+    {
+      code: "BACKEND_UNAVAILABLE",
+      message: "BACKEND_UNAVAILABLE",
+      data: { params: { retryAfterMs: 1000 }, retryable: true, aiHint: "retry_with_backoff" },
+    },
+    503,
+  );
+}
+
+export function buildForbiddenHostResponse(c: HttpErrorContextLike): Response {
+  if (isHtmlNavigationRequest(c.req)) {
+    return buildHtmlErrorResponse("forbidden", 403, c.req.header("accept-language"));
+  }
+  return c.json(
+    {
+      code: "FORBIDDEN",
+      message: "FORBIDDEN",
+      data: {
+        params: { identity: "owner", procedure: "host_check" },
+        retryable: false,
+        aiHint: "request_owner_action",
+      },
+    },
+    403,
+  );
 }
