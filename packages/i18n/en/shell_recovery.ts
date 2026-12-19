@@ -1,0 +1,16 @@
+import { defineTranslation } from "../src/types.ts";
+import type { zhCnShellRecovery } from "../zh-CN/shell_recovery.ts";
+
+export const enShellRecovery = defineTranslation<typeof zhCnShellRecovery>()({
+  "shell_recovery.boot_heading": "Board failed to load",
+  "shell_recovery.boot_body": "The server may be updating or temporarily unavailable. Reloading keeps your pairing credential.",
+  "shell_recovery.sw_heading": "Board is unavailable",
+  "shell_recovery.sw_body": "Unable to load the latest board shell right now. Please try again shortly.",
+  "shell_recovery.forbidden_title": "Unable to open orca-board",
+  "shell_recovery.forbidden_heading": "Unable to open board",
+  "shell_recovery.forbidden_body": "This address is not currently accepted by the server. If an upgrade or network switch just happened, please try again shortly.",
+  "shell_recovery.unavailable_title": "orca-board is starting up",
+  "shell_recovery.unavailable_heading": "Server is starting up",
+  "shell_recovery.unavailable_body": "The service is temporarily unavailable. Please try again in a few seconds.",
+  "shell_recovery.reload_action": "Reload",
+});

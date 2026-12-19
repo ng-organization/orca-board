@@ -10,6 +10,7 @@
     "@hono/node-server": "catalog:",
     "@orca-board/contract": "workspace:*",
     "@orca-board/host-runtime": "workspace:*",
+    "@orca-board/i18n": "workspace:*",
     "@orpc/json-schema": "catalog:",
     "@orpc/openapi": "catalog:",
     "@orpc/server": "catalog:",

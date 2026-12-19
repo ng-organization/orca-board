@@ -24,6 +24,16 @@ function syncDocumentThemeColor(): void {
   meta.setAttribute("content", pageBg);
 }
 
+function dismissBootFallback(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const dismiss: unknown = Reflect.get(window, "__ORCA_BOOT_FALLBACK_DISMISS__");
+  if (typeof dismiss === "function") {
+    Reflect.apply(dismiss, window, []);
+  }
+}
+
 export function mountBoardApp(
   container: HTMLElement,
   props: BoardAppProps = {},
@@ -36,5 +46,6 @@ export function mountBoardApp(
       <BoardApp {...props} />
     </StrictMode>,
   );
+  dismissBootFallback();
   return root;
 }

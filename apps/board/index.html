@@ -13,10 +13,13 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/boot-fallback.css" />
+    <script src="/boot-fallback.js"></script>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <div id="orca-board-root"></div>
+    <div id="orca-board-boot-fallback" class="boot-fallback" role="alert" hidden></div>
     <script type="module" src="/src/index.ts"></script>
   </body>
 </html>

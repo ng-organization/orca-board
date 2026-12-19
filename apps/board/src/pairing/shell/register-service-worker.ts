@@ -1,5 +1,6 @@
 import { subscribeForegroundReturn } from "../../shared/api/foreground-wake.ts";
-import serviceWorkerScriptUrl from "./service-worker.ts?worker&url";
+
+export const DEFAULT_SERVICE_WORKER_SCRIPT_URL = "/service-worker.js";
 
 interface ServiceWorkerStateTargetLike {
   readonly state?: string;
@@ -87,7 +88,7 @@ async function runRegistrationInternal(options?: {
     lastRegistrationOutcome = unsupported;
     return { outcome: unsupported, registration: null };
   }
-  const scriptUrl = options?.scriptUrl ?? serviceWorkerScriptUrl;
+  const scriptUrl = options?.scriptUrl ?? DEFAULT_SERVICE_WORKER_SCRIPT_URL;
   try {
     const registration = await container.register(scriptUrl, { scope: "/" });
     const succeeded: ServiceWorkerRegistrationOutcome = { ok: true, scriptUrl };

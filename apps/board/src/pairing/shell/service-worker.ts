@@ -1,4 +1,5 @@
 import { CONTRACT_VERSION } from "@orca-board/contract";
+import { t } from "@orca-board/i18n";
 import {
   SHELL_CACHE_PREFIX, buildShellCacheName, classifyShellRequest,
   discoverHtmlShellAssets, extractCssAssetUrls, extractManifestIconUrls,
@@ -23,8 +24,53 @@ export interface BoardServiceWorkerController {
 interface StagedShellEntry { readonly url: string; readonly response: Response }
 interface StagedShellBundle { readonly activeUrls: ReadonlySet<string>; readonly writes: readonly StagedShellEntry[] }
 
+const SW_ERROR_PAGE_CSP = "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+function buildSwErrorPageHtml(): string {
+  const heading = `${t("zh-CN", "shell_recovery.sw_heading")} / ${t("en", "shell_recovery.sw_heading")}`;
+  const body = `${t("zh-CN", "shell_recovery.sw_body")} / ${t("en", "shell_recovery.sw_body")}`;
+  const action = `${t("zh-CN", "shell_recovery.reload_action")} / ${t("en", "shell_recovery.reload_action")}`;
+  return [
+    '<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" />',
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
+    '<meta name="color-scheme" content="dark" /><title>orca-board</title></head><body><main>',
+    `<h1>${heading}</h1><p>${body}</p><a href="/">` + action + `</a></main></body></html>`,
+  ].join("");
+}
+
+function buildSwErrorPageResponse(status: number, reason: string): Response {
+  const safeStatus = status >= 400 && status <= 599 ? status : 503;
+  return new Response(buildSwErrorPageHtml(), {
+    status: safeStatus,
+    headers: {
+      "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+      "content-security-policy": SW_ERROR_PAGE_CSP, "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer", "x-orca-shell-fallback": reason,
+    },
+  });
+}
+
 function isImmutableAssetUrl(url: string, origin: string): boolean {
   return classifyShellRequest(new URL(url), origin, "GET", "same-origin") === "immutable_asset";
+}
+
+function isRequiredShellEntryUrl(url: string): boolean {
+  const pathname = new URL(url).pathname.toLowerCase();
+  return pathname.endsWith(".js") || pathname.endsWith(".mjs") || pathname.endsWith(".css");
+}
+
+async function matchIntactCachedRoot(
+  cache: Cache, rootUrl: string, origin: string,
+): Promise<Response | null> {
+  const cachedRoot = await cache.match(rootUrl);
+  if (cachedRoot === undefined) return null;
+  const htmlText = await cachedRoot.clone().text();
+  const discovered = discoverHtmlShellAssets(htmlText, rootUrl, origin);
+  const requiredUrls = discovered.assetUrls.filter(isRequiredShellEntryUrl);
+  for (const assetUrl of requiredUrls) {
+    if ((await cache.match(assetUrl)) === undefined) return null;
+  }
+  return cachedRoot;
 }
 
 async function fetchRequiredResponse(host: ServiceWorkerHost, url: string): Promise<Response> {
@@ -134,21 +180,38 @@ async function syncNavigationShellInBackground(
   }
 }
 
+function isHtmlResponse(response: Response): boolean {
+  return (response.headers.get("content-type") ?? "").toLowerCase().includes("text/html");
+}
+
+function buildNavigationHeaders(request: Request): Headers {
+  const headers = new Headers();
+  headers.set("accept", request.headers.get("accept") ?? "text/html");
+  const lang = request.headers.get("accept-language");
+  if (lang !== null) headers.set("accept-language", lang);
+  return headers;
+}
+
 async function respondShellNavigation(
   host: ServiceWorkerHost, cacheName: string, rootUrl: string,
-  scheduleBackground: (task: Promise<unknown>) => void,
+  request: Request, scheduleBackground: (task: Promise<unknown>) => void,
 ): Promise<Response> {
   const cache = await host.caches.open(cacheName);
   try {
-    const fresh = await host.fetch(new Request(rootUrl, { cache: "no-store" }));
-    if (!fresh.ok) return (await cache.match(rootUrl)) ?? fresh;
+    const fresh = await host.fetch(new Request(rootUrl, { cache: "no-store", headers: buildNavigationHeaders(request) }));
+    if (!fresh.ok) {
+      const intactCached = await matchIntactCachedRoot(cache, rootUrl, host.origin);
+      if (intactCached !== null) return intactCached;
+      return isHtmlResponse(fresh) ? fresh : buildSwErrorPageResponse(fresh.status, "upstream_error");
+    }
     const htmlForSync = fresh.clone();
     scheduleBackground(syncNavigationShellInBackground(host, cache, htmlForSync, rootUrl));
     return fresh;
   } catch (err: unknown) {
-    const cached = await cache.match(rootUrl);
-    if (cached !== undefined) return cached;
-    throw err;
+    const intactCached = await matchIntactCachedRoot(cache, rootUrl, host.origin);
+    if (intactCached !== null) return intactCached;
+    const reason = err instanceof TypeError ? "network_error" : "fetch_failed";
+    return buildSwErrorPageResponse(503, reason);
   }
 }
 
@@ -158,9 +221,9 @@ async function respondImmutableShellAsset(
   const cache = await host.caches.open(cacheName);
   const cached = await cache.match(canonicalUrl);
   if (cached !== undefined) return cached;
-  const res = await host.fetch(request);
-  if (res.ok) await cache.put(canonicalUrl, res.clone());
-  return res;
+  // Pass through uncached immutable assets without writing to the shared shell bucket;
+  // only commitStagedShell promotes a complete versioned set atomically.
+  return host.fetch(request);
 }
 
 async function respondRevalidateShellAsset(
@@ -195,7 +258,7 @@ export function createBoardServiceWorkerController(
       const kind = classifyShellRequest(parsed, host.origin, request.method, request.mode);
       switch (kind) {
         case "bypass": return null;
-        case "navigation": return respondShellNavigation(host, cacheName, rootUrl, scheduleBackground);
+        case "navigation": return respondShellNavigation(host, cacheName, rootUrl, request, scheduleBackground);
         case "immutable_asset":
           parsed.hash = "";
           return respondImmutableShellAsset(host, cacheName, request, parsed.toString());
@@ -225,23 +288,14 @@ interface WorkerGlobalLike {
 function isExtendableEvent(event: Event): event is Event & ExtendableEventLike {
   return "waitUntil" in event && typeof event.waitUntil === "function";
 }
-
 function isFetchEvent(event: Event): event is Event & FetchEventLike {
-  return (
-    isExtendableEvent(event) && "request" in event && event.request instanceof Request &&
-    "respondWith" in event && typeof event.respondWith === "function"
-  );
+  return isExtendableEvent(event) && "request" in event && event.request instanceof Request && "respondWith" in event && typeof event.respondWith === "function";
 }
-
 function isWorkerClients(value: unknown): value is WorkerClientsLike {
   return typeof value === "object" && value !== null && "claim" in value && typeof value.claim === "function";
 }
-
 function isServiceWorkerGlobal(scope: object): scope is WorkerGlobalLike {
-  return (
-    "ServiceWorkerGlobalScope" in scope && "skipWaiting" in scope && typeof scope.skipWaiting === "function" &&
-    "clients" in scope && isWorkerClients(scope.clients)
-  );
+  return "ServiceWorkerGlobalScope" in scope && "skipWaiting" in scope && typeof scope.skipWaiting === "function" && "clients" in scope && isWorkerClients(scope.clients);
 }
 
 function attachGlobalServiceWorker(): void {
