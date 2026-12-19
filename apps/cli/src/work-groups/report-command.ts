@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import {
   ReportWorkGroupInputSchema,
+  isHttpEvidenceUrl,
   type ReportWorkGroupInput,
 } from "@orca-board/contract";
 import { validateProcedureInput } from "../api-definition/arg-input.ts";
@@ -19,7 +20,6 @@ import {
 
 const HC_LABEL_TIMEOUT_MS = 10_000;
 const HC_LABEL_MAX_BUFFER_BYTES = 1024 * 1024;
-const WHITESPACE_PATTERN = /\s/u;
 
 interface LabelCommandOutcome {
   readonly ok: boolean;
@@ -82,79 +82,6 @@ function defaultLocalReportLabelRunner(params: {
   });
 }
 
-export function isValidHttpExternalLink(raw: string): boolean {
-  if (raw.length === 0 || WHITESPACE_PATTERN.test(raw)) {
-    return false;
-  }
-  const parsed = URL.parse(raw);
-  if (parsed === null) {
-    return false;
-  }
-  return (
-    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-    parsed.hostname.length > 0
-  );
-}
-
-function checkNonBlankFields(
-  fields: readonly (readonly [string, string])[],
-  translator?: CliTranslator,
-): CliFailure | null {
-  for (const [field, value] of fields) {
-    if (value.trim().length === 0) {
-      return invalidOptionFailure(field, "must_not_be_blank", translator);
-    }
-  }
-  return null;
-}
-
-function validateReportPayload(
-  report: ReportWorkGroupInput["report"],
-  translator?: CliTranslator,
-): CliFailure | null {
-  if (report.kind === "done") {
-    const textError = checkNonBlankFields(
-      [
-        ["report.summary", report.summary],
-        ["report.evidence", report.evidence],
-      ],
-      translator,
-    );
-    if (textError !== null) return textError;
-    for (let i = 0; i < report.links.length; i += 1) {
-      if (!isValidHttpExternalLink(report.links[i] ?? "")) {
-        return invalidOptionFailure(
-          `report.links.${String(i)}`,
-          "invalid_http_url",
-          translator,
-        );
-      }
-    }
-    return null;
-  }
-  if (report.kind === "decide") {
-    return checkNonBlankFields(
-      [
-        ["report.question", report.question],
-        ["report.recommendation", report.recommendation],
-        ["report.reason", report.reason],
-        ...report.options.map(
-          (opt, i) => [`report.options.${String(i)}`, opt] as const,
-        ),
-      ],
-      translator,
-    );
-  }
-  return checkNonBlankFields(
-    [
-      ["report.where", report.where],
-      ["report.tried", report.tried],
-      ["report.needs", report.needs],
-    ],
-    translator,
-  );
-}
-
 export function validateWorkGroupReportInput(
   rawInput: unknown,
   translator?: CliTranslator,
@@ -169,10 +96,21 @@ export function validateWorkGroupReportInput(
   if (!parsed.ok) {
     return parsed;
   }
-  const payloadFailure = validateReportPayload(parsed.data.report, translator);
-  return payloadFailure !== null
-    ? { ok: false, failure: payloadFailure }
-    : { ok: true, data: parsed.data };
+  if (parsed.data.report.kind === "done") {
+    for (let i = 0; i < parsed.data.report.links.length; i += 1) {
+      if (!isHttpEvidenceUrl(parsed.data.report.links[i] ?? "")) {
+        return {
+          ok: false,
+          failure: invalidOptionFailure(
+            `report.links.${String(i)}`,
+            "invalid_http_url",
+            translator,
+          ),
+        };
+      }
+    }
+  }
+  return parsed;
 }
 
 export function buildLocalReportLabelArgs(
@@ -185,11 +123,13 @@ export function buildLocalReportLabelArgs(
     `orca.report=${input.report.kind}`,
     `orca.report.seq=${String(input.seq)}`,
   ];
-  if (input.report.kind === "done" && input.report.links.length > 0) {
+  if (input.report.kind === "done") {
     const firstLink = input.report.links[0];
     if (firstLink !== undefined) {
       args.push(`orca.report.ref=${firstLink}`);
     }
+  } else {
+    args.push("orca.report.ref=");
   }
   return args;
 }
@@ -258,22 +198,15 @@ function attachLabelPreservedFailure(
 
 export interface ExecuteWorkGroupReportOptions extends OrcaClientOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
-  readonly rawInput: unknown;
+  readonly input: ReportWorkGroupInput;
   readonly labelRunner?: LocalReportLabelRunner;
 }
 
 export async function executeWorkGroupReportCommand(
   options: ExecuteWorkGroupReportOptions,
 ): Promise<RpcCallResult<unknown>> {
-  const validated = validateWorkGroupReportInput(
-    options.rawInput,
-    options.translator,
-  );
-  if (!validated.ok) {
-    return validated;
-  }
   const labelResult = await applyLocalReportLabels({
-    input: validated.data,
+    input: options.input,
     env: options.env,
     ...(options.labelRunner !== undefined
       ? { labelRunner: options.labelRunner }
@@ -288,15 +221,19 @@ export async function executeWorkGroupReportCommand(
   const rpcResult = await callContractProcedure(
     options,
     ["workGroups", "report"],
-    validated.data,
+    options.input,
   );
-  if (!rpcResult.ok && labelResult.labeled) {
-    const endpoint = `${options.apiBaseUrl}/work-groups/${encodeURIComponent(validated.data.groupId)}/report`;
+  if (
+    !rpcResult.ok &&
+    labelResult.labeled &&
+    rpcResult.failure.envelope.error.retryable
+  ) {
+    const endpoint = `${options.apiBaseUrl}/work-groups/${encodeURIComponent(options.input.groupId)}/report`;
     return {
       ok: false,
       failure: attachLabelPreservedFailure(
         rpcResult.failure,
-        validated.data,
+        options.input,
         endpoint,
         options.translator,
       ),
