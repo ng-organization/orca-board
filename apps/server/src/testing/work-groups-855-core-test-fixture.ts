@@ -10,6 +10,7 @@ import { HerdrRpcError } from "../adapters/herdr-rpc-protocol.ts";
 import type { HerdrClientPort, HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { FakeWorkGroupCore } from "./work-groups-805-core-test-fixture.ts";
 import { FakeDevices } from "./work-groups-855-device-test-fixture.ts";
+import { FakeFleet } from "./work-groups-874-fleet-test-fixture.ts";
 
 export interface FileWriteRecord {
   readonly machine: string;
@@ -38,15 +39,29 @@ export class SpawnCore {
   failRuns = false;
   beforeDocSet: ((name: string) => void) | null = null;
   private readonly base: FakeWorkGroupCore;
+  private readonly quoteTargets = new FakeFleet({ box2: { os: "Darwin" } });
   private count = 0;
 
   constructor(base: FakeWorkGroupCore) {
     this.base = base;
-    this.client = { ...base.client, execOnMachine: (params) => Promise.resolve(this.devices.exec(params)) };
+    this.client = {
+      ...base.client,
+      readFile: (params) => this.quoteTargets.client.readFile(params),
+      execOnMachine: (params) =>
+        params.onLocalCore !== true &&
+        params.machineName !== "m1" &&
+        (params.argv.some((a) => a.includes("hub-quote-snapshot")) ||
+          (params.argv[0] === "printenv" && params.argv[1] === "HOME"))
+          ? this.quoteTargets.client.execOnMachine(params)
+          : Promise.resolve(this.devices.exec(params)),
+    };
     this.dispatch = {
       ...base.dispatch,
       runTerminal: (params) => this.run(params),
-      writeFile: (params) => Promise.resolve(this.write(params)),
+      writeFile: (params) =>
+        machineOf(params.on) !== "m1" && params.path.includes("hub-quote-snapshot")
+          ? this.quoteTargets.dispatch.writeFile(params)
+          : Promise.resolve(this.write(params)),
       setDoc: (params) => {
         this.beforeDocSet?.(params.name);
         return base.dispatch.setDoc?.(params) ?? Promise.reject(new Error("fake core has no doc.set"));

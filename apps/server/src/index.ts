@@ -25,23 +25,22 @@ import { createOwnerSendRouteHandler } from "./api/owner-send-route.ts";
 import { createOwnerSlashCommandsRouteHandler } from "./api/owner-slash-commands-route.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, executeServerTeardown, isServiceModeEnv, listenHttpServer, recordStartupFailure, type ServerTeardownSteps } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
-import { buildSpawnUrlConfig, createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
+import { buildSpawnUrlConfig, createCoreBoardAndWorkGroups, createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAgentSlashCommandsService, type AgentSlashCommandsService } from "./service/agent-slash-commands-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
-import { createBoardService, type BoardService } from "./service/board-service.ts";
+import type { BoardService } from "./service/board-service.ts";
 import type { CiService } from "./service/ci-service.ts";
 import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
-import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
+import type { BoardEventBus } from "./service/event-bus.ts";
 import type { IssuesService } from "./service/issues-service.ts";
 import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
 import { createQuestionService, type QuestionService } from "./service/question-service.ts";
 import { createQuotaService, type QuotaService } from "./service/quota-service.ts";
 import { StagedImageStore } from "./service/staged-image-store.ts";
-import { wrapHerdrClientWithObserver, type HerdrActivityObserver } from "./service/work-group-report-labels.ts";
-import { createWorkGroupService, type WorkGroupService } from "./service/work-group-service.ts";
+import type { WorkGroupService } from "./service/work-group-service.ts";
 
 export {
   API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig, resolveAccountNumberByShortName, resolveAccountShortNameByNumber,
@@ -97,39 +96,6 @@ function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, option
   return { herdrScope, herdrClient, herdrDispatch };
 }
 
-function createCoreBoardAndWorkGroups(params: {
-  readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
-  readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
-  readonly projectResolver: ProjectResolverPort; readonly store: StoragePort; readonly authService: AuthService;
-  readonly getApiBaseUrl: () => string;
-  readonly getRemoteApiBaseUrl: () => string | null;
-  readonly allowInsecureRemoteSpawnUrl: boolean;
-  readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
-}) {
-  let observer: HerdrActivityObserver | null = null;
-  const observedHerdrClient = wrapHerdrClientWithObserver(params.herdrClient, () => observer, (err) => {
-    params.logger.warn("work_group_observer_failed", { error: err instanceof Error ? err.message : String(err) });
-  });
-  const eventBus = createBoardEventBus({
-    store: params.store, retentionMaxEvents: params.config.server.sse_retention_max_events, retentionMaxHours: params.config.server.sse_retention_max_hours, ...params.nowOpt,
-  });
-  params.authService.onDeviceRevoked((deviceId) => { eventBus.closeSubscribersForDevice(deviceId); });
-  const boardService = createBoardService({
-    herdrClient: observedHerdrClient, projectResolver: params.projectResolver, store: params.store, eventBus, logger: params.logger,
-    activityThrottleMs: params.config.server.activity_throttle_ms, crashedAgentRetentionHours: params.config.server.crashed_agent_retention_hours,
-    machinePollIntervalMs: params.config.herdr.machine_poll_interval_ms, extraKnownCommands: params.config.agents.known_commands,
-    remoteAliases: params.config.projects.remoteAliases, ...params.homeOpt, ...params.nowOpt,
-  });
-  const workGroupService = createWorkGroupService({
-    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
-    configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms, workflow: params.orchestration.workflow,
-    authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
-    allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
-  });
-  observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
-  return { boardService, workGroupService };
-}
-
 function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const quotaService = createQuotaService({
@@ -157,7 +123,9 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
   const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
     config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService,
-    getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, logger, homeOpt, nowOpt,
+    getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl,
+    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+    logger, homeOpt, nowOpt,
   });
   const remoteQueue = new PerMachineSerialQueue();
   const sessionLocator = options?.sessionLocator ?? createSessionLocator({

@@ -1,30 +1,10 @@
 import {
-  type AcquireSlotInput,
-  type AcquireSlotOutput,
-  type AgentId,
-  type AiProgramEntry,
-  type CheckWorkGroupDeviceInput,
-  type CheckWorkGroupDeviceOutput,
-  type DisbandWorkGroupInput,
-  type DisbandWorkGroupOutput,
-  type GetWorkGroupInput,
-  type GetWorkGroupOutput,
-  type Identity,
-  type ListSlotsOutput,
-  type ListWorkGroupsOutput,
-  type ReleaseSlotInput,
-  type ReleaseSlotOutput,
-  type ReportWorkGroupInput,
-  type ReportWorkGroupOutput,
-  type RoleEntry,
-  type SpawnWorkGroupInput,
-  type SpawnWorkGroupOutput,
-  type StartWorkGroupInput,
-  type StartWorkGroupOutput,
-  type WaitWorkGroupInput,
-  type WaitWorkGroupOutput,
-  type WorkGroupDocGroupId,
-  type WorkflowNode,
+  type AccountBindingEntry, type AcquireSlotInput, type AcquireSlotOutput, type AgentId, type AiProgramEntry,
+  type CheckWorkGroupDeviceInput, type CheckWorkGroupDeviceOutput, type DisbandWorkGroupInput, type DisbandWorkGroupOutput,
+  type GetWorkGroupInput, type GetWorkGroupOutput, type Identity, type ListSlotsOutput, type ListWorkGroupsOutput,
+  type ReleaseSlotInput, type ReleaseSlotOutput, type ReportWorkGroupInput, type ReportWorkGroupOutput, type RoleEntry,
+  type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type StartWorkGroupInput, type StartWorkGroupOutput,
+  type WaitWorkGroupInput, type WaitWorkGroupOutput, type WorkGroupDocGroupId, type WorkflowNode,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrFactEvent, HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
@@ -33,32 +13,22 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import {
-  checkDeviceWorkGroupAccess,
-  checkDisbandWorkGroupAccess,
-  checkForceReleaseAccess,
-  checkGroupAccess,
-  checkStartWorkGroupAccess,
-  extractCallerDocGroupId,
-  forbiddenError,
-  isCallerGroupHolder,
-  isValidMasterLeadTerminal,
-  readEffectiveGroupRoles,
-  type WorkGroupResult,
-  type WorkGroupServiceError,
+  checkDeviceWorkGroupAccess, checkDisbandWorkGroupAccess, checkForceReleaseAccess, checkGroupAccess,
+  checkStartWorkGroupAccess, extractCallerDocGroupId, forbiddenError, isCallerGroupHolder,
+  isValidMasterLeadTerminal, readEffectiveGroupRoles, type WorkGroupResult, type WorkGroupServiceError,
 } from "./work-group-access.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import { createGeminiAppPreflightChecker, type GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
+import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot } from "./work-group-reconcile.ts";
 import { runReportWorkGroupOp, runWaitWorkGroupOp } from "./work-group-report-ops.ts";
 import {
-  disbandWorkGroupInDocs,
-  getWorkGroupFromDocs,
-  listWorkGroupsFromDocs,
-  startWorkGroupInDocs,
-  type RosterOpContext,
+  disbandWorkGroupInDocs, getWorkGroupFromDocs, listWorkGroupsFromDocs, startWorkGroupInDocs, type RosterOpContext,
 } from "./work-group-roster-ops.ts";
 import { acquireSlotInDoc, listSlotsFromDoc, releaseSlotInDoc } from "./work-group-slots.ts";
 import { spawnWorkGroupRole } from "./work-group-spawn.ts";
 import { checkWorkGroupDeviceImpl } from "./work-group-spawn-checks.ts";
+import { probeGeminiAppLoggedIn } from "./work-group-spawn-wiring.ts";
 import { buildMachineLookupFromViews, loadFreshMachineLookup } from "./work-group-terminal-address.ts";
 
 export type { WorkGroupResult, WorkGroupServiceError };
@@ -72,6 +42,8 @@ export interface WorkGroupServiceOptions {
   readonly roles?: readonly RoleEntry[];
   readonly aiPrograms?: readonly AiProgramEntry[];
   readonly workflow?: readonly WorkflowNode[];
+  readonly accountBindings?: readonly AccountBindingEntry[];
+  readonly quoteSync?: WorkGroupQuoteSync;
   readonly authService?: AuthService;
   readonly getApiBaseUrl?: () => string;
   readonly getRemoteApiBaseUrl?: () => string | null;
@@ -102,58 +74,51 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private readonly roles: readonly RoleEntry[];
   private readonly aiPrograms: readonly AiProgramEntry[];
   private readonly workflow: readonly WorkflowNode[];
+  private readonly accountBindings: readonly AccountBindingEntry[];
   private readonly cleanupTracker: WorkGroupCleanupTracker;
+  private readonly geminiPreflight: GeminiAppPreflightChecker;
   private readonly now: () => Date;
   private readonly waitListeners = new Map<WorkGroupDocGroupId, Set<() => void>>();
   private readonly activePendingSlotHolders = new Set<string>();
   private readonly activeSpawningAgentIds = new Set<AgentId>();
+  private localCoreId: string | null = null;
 
   constructor(options: WorkGroupServiceOptions) {
     this.opts = options;
     this.roles = options.roles ?? [];
     this.aiPrograms = options.aiPrograms ?? [];
     this.workflow = options.workflow ?? [];
+    this.accountBindings = options.accountBindings ?? [];
     this.now = options.now ?? (() => new Date());
     this.cleanupTracker = new WorkGroupCleanupTracker({
-      herdrClient: options.herdrClient,
-      herdrDispatch: options.herdrDispatch,
-      ...(options.authService !== undefined ? { authService: options.authService } : {}),
-      logger: options.logger,
+      herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch,
+      ...(options.authService !== undefined ? { authService: options.authService } : {}), logger: options.logger,
+    });
+    this.geminiPreflight = createGeminiAppPreflightChecker({
+      client: options.herdrClient, dispatch: options.herdrDispatch,
+      isGeminiLoggedIn: ({ machine }) => probeGeminiAppLoggedIn(options.herdrClient, machine),
     });
   }
 
   private opContext(): RosterOpContext {
     return {
-      herdrClient: this.opts.herdrClient,
-      herdrDispatch: this.opts.herdrDispatch,
-      boardService: this.opts.boardService,
-      store: this.opts.store,
-      configVersion: this.opts.configVersion,
+      herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService,
+      store: this.opts.store, configVersion: this.opts.configVersion,
       pinnedTables: { roles: [...this.roles], aiPrograms: [...this.aiPrograms], workflow: [...this.workflow] },
       nowIso: this.now().toISOString(),
     };
   }
 
-  private slotDeps() {
-    return { herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch };
-  }
-
-  private freshMachineLookup() {
-    return loadFreshMachineLookup(this.opContext());
-  }
+  private slotDeps() { return { herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch }; }
+  private freshMachineLookup() { return loadFreshMachineLookup(this.opContext()); }
+  private effectiveLocalCoreId(): string | null { return this.localCoreId ?? this.opts.boardService.getLocalCoreId?.() ?? null; }
 
   private reconcileDeps() {
     return {
-      herdrClient: this.opts.herdrClient,
-      herdrDispatch: this.opts.herdrDispatch,
-      boardService: this.opts.boardService,
-      store: this.opts.store,
-      ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}),
-      cleanupTracker: this.cleanupTracker,
-      activePendingSlotHolders: this.activePendingSlotHolders,
-      activeSpawningAgentIds: this.activeSpawningAgentIds,
-      logger: this.opts.logger,
-      now: this.now,
+      herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService,
+      store: this.opts.store, ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}),
+      cleanupTracker: this.cleanupTracker, activePendingSlotHolders: this.activePendingSlotHolders,
+      activeSpawningAgentIds: this.activeSpawningAgentIds, logger: this.opts.logger, now: this.now,
       onReportAdvanced: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
     };
   }
@@ -217,20 +182,15 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return this.wrapCall(() =>
       spawnWorkGroupRole(
         {
-          ...this.opContext(),
-          ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}),
-          cleanupTracker: this.cleanupTracker,
-          activePendingSlotHolders: this.activePendingSlotHolders,
-          activeSpawningAgentIds: this.activeSpawningAgentIds,
-          callerIdentity: identity,
-          roles: this.roles,
-          aiPrograms: this.aiPrograms,
-          workflow: this.workflow,
+          ...this.opContext(), ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}),
+          cleanupTracker: this.cleanupTracker, activePendingSlotHolders: this.activePendingSlotHolders,
+          activeSpawningAgentIds: this.activeSpawningAgentIds, callerIdentity: identity,
+          roles: this.roles, aiPrograms: this.aiPrograms, workflow: this.workflow,
+          accountBindings: this.accountBindings, localCoreId: this.effectiveLocalCoreId(), geminiPreflight: this.geminiPreflight,
+          ...(this.opts.quoteSync !== undefined ? { quoteSync: this.opts.quoteSync } : {}),
           getApiBaseUrl: this.opts.getApiBaseUrl ?? (() => ""),
           ...(this.opts.getRemoteApiBaseUrl !== undefined ? { getRemoteApiBaseUrl: this.opts.getRemoteApiBaseUrl } : {}),
-          ...(this.opts.allowInsecureRemoteSpawnUrl !== undefined
-            ? { allowInsecureRemoteSpawnUrl: this.opts.allowInsecureRemoteSpawnUrl }
-            : {}),
+          ...(this.opts.allowInsecureRemoteSpawnUrl !== undefined ? { allowInsecureRemoteSpawnUrl: this.opts.allowInsecureRemoteSpawnUrl } : {}),
           logger: this.opts.logger,
         },
         input,
@@ -254,11 +214,8 @@ class WorkGroupServiceImpl implements WorkGroupService {
 
   private reportWaitDeps() {
     return {
-      ctx: this.opContext(),
-      herdrClient: this.opts.herdrClient,
-      herdrDispatch: this.opts.herdrDispatch,
-      waitListeners: this.waitListeners,
-      notifyWaiters: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
+      ctx: this.opContext(), herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch,
+      waitListeners: this.waitListeners, notifyWaiters: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
     };
   }
 
@@ -304,6 +261,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   }
 
   handleHerdrSnapshot(snapshot: HerdrSnapshotPayload): Promise<void> {
+    if (snapshot.localCore !== undefined) this.localCoreId = snapshot.localCore.id;
     return reconcileWorkGroupSnapshot(this.reconcileDeps(), snapshot);
   }
 
@@ -312,6 +270,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   }
 
   close(): void {
+    this.opts.quoteSync?.close();
     for (const set of this.waitListeners.values()) for (const fn of [...set]) fn();
     this.waitListeners.clear();
   }

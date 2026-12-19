@@ -25,10 +25,11 @@ import {
 import { evaluateSpawnVendorRules } from "./work-group-spawn-vendor.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
-interface ResolvedSpawnTargetMachine {
+export interface ResolvedSpawnTargetMachine {
   readonly isLocal: boolean;
   readonly machineCode: MachineCode;
   readonly hcMachineName: string;
+  readonly hcMachineId: string | null;
 }
 
 export interface ValidatedRoleAndTarget {
@@ -47,17 +48,23 @@ function invalidInput(field: string, message: string): WorkGroupServiceError {
   return { ok: false, code: "INVALID_INPUT", field, message };
 }
 
-function resolveTargetMachineFromViews(params: {
+export function resolveTargetMachineFromViews(params: {
   readonly rawMachine: string;
   readonly machines: readonly HerdrMachineView[];
   readonly boardService: BoardService;
   readonly store: StoragePort;
   readonly nowIso: string;
+  readonly localCoreId?: string | null;
 }): { readonly ok: true; readonly target: ResolvedSpawnTargetMachine } | WorkGroupServiceError {
   if (params.rawMachine === LOCAL_MACHINE_CODE) {
     return {
       ok: true,
-      target: { isLocal: true, machineCode: LOCAL_MACHINE_CODE, hcMachineName: LOCAL_MACHINE_CODE },
+      target: {
+        isLocal: true,
+        machineCode: LOCAL_MACHINE_CODE,
+        hcMachineName: LOCAL_MACHINE_CODE,
+        hcMachineId: params.localCoreId ?? null,
+      },
     };
   }
   for (const view of params.machines) {
@@ -68,7 +75,7 @@ function resolveTargetMachineFromViews(params: {
       if (view.state !== "connected") {
         return invalidInput("machine", `Target machine "${view.name}" is not connected (state: ${view.state}).`);
       }
-      return { ok: true, target: { isLocal: false, machineCode: code, hcMachineName: view.name } };
+      return { ok: true, target: { isLocal: false, machineCode: code, hcMachineName: view.name, hcMachineId: view.id } };
     }
   }
   const cached = params.boardService.listMachineStates().find(
@@ -78,7 +85,10 @@ function resolveTargetMachineFromViews(params: {
     if (cached.state !== "connected") {
       return invalidInput("machine", `Target machine "${cached.hcMachineName}" is not connected (state: ${cached.state}).`);
     }
-    return { ok: true, target: { isLocal: false, machineCode: cached.machineCode, hcMachineName: cached.hcMachineName } };
+    return {
+      ok: true,
+      target: { isLocal: false, machineCode: cached.machineCode, hcMachineName: cached.hcMachineName, hcMachineId: cached.hcMachineId },
+    };
   }
   return invalidInput("machine", `Unknown target machine "${params.rawMachine}".`);
 }
@@ -120,13 +130,14 @@ export function validateSpawnRoleAndTarget(params: {
   readonly boardService: BoardService;
   readonly store: StoragePort;
   readonly nowIso: string;
+  readonly localCoreId?: string | null;
 }): { readonly ok: true; readonly value: ValidatedRoleAndTarget } | WorkGroupServiceError {
   const role = params.roles.find((r) => r.id === params.input.role);
   if (role === undefined) return invalidInput("role", `Unknown role "${params.input.role}" in orchestration role table.`);
   const program = params.aiPrograms.find((p) => p.id === role.aiProgram);
   if (program === undefined) return invalidInput("role", `Role "${role.id}" references unknown AI program "${role.aiProgram}".`);
-  if (role.invocation !== "cli" || program.mode !== "cli") {
-    return invalidInput("role", `Role "${role.id}" uses non-CLI invocation "${role.invocation}" (program mode "${program.mode}").`);
+  if (role.invocation !== program.mode) {
+    return invalidInput("role", `Role "${role.id}" invocation "${role.invocation}" does not match AI program "${program.id}" mode "${program.mode}".`);
   }
   if (isMasterPinnedRole(role) && params.input.machine !== undefined && params.input.machine !== LOCAL_MACHINE_CODE) {
     return invalidInput("machine", `Role "${role.id}" is pinned to master machine m1 and cannot be spawned on remote machine "${params.input.machine}".`);
@@ -136,7 +147,8 @@ export function validateSpawnRoleAndTarget(params: {
     return invalidInput("machine", `Role "${role.id}" must run on master machine m1 (got "${effectiveRawMachine}").`);
   }
   const targetRes = resolveTargetMachineFromViews({
-    rawMachine: effectiveRawMachine, machines: params.machines, boardService: params.boardService, store: params.store, nowIso: params.nowIso,
+    rawMachine: effectiveRawMachine, machines: params.machines, boardService: params.boardService,
+    store: params.store, nowIso: params.nowIso, ...(params.localCoreId !== undefined ? { localCoreId: params.localCoreId } : {}),
   });
   if (!targetRes.ok) return targetRes;
   return { ok: true, value: { role, program, target: targetRes.target } };

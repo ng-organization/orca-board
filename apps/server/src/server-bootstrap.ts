@@ -34,9 +34,17 @@ import {
 } from "./adapters/tailscale/tailscale-host-resolver.ts";
 import { buildServerSanitizerContext } from "./server-lifecycle.ts";
 import type { BoardService } from "./service/board-service.ts";
+import { createBoardService } from "./service/board-service.ts";
 import type { CiService } from "./service/ci-service.ts";
 import { createWiredCiService } from "./service/ci-wiring.ts";
+import { createBoardEventBus } from "./service/event-bus.ts";
 import { createIssuesService, type IssuesService } from "./service/issues-service.ts";
+import type { AuthService } from "./service/auth-service.ts";
+import { createRuntimeWorkGroupQuoteSync } from "./service/work-group-quote-runtime.ts";
+import { wrapHerdrClientWithObserver, type HerdrActivityObserver } from "./service/work-group-report-labels.ts";
+import { createWorkGroupService, type WorkGroupService } from "./service/work-group-service.ts";
+import type { StoragePort } from "./adapters/sqlite-store.ts";
+import type { HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
 
 const DEFAULT_APP_ROOT_DIR = resolve(import.meta.dirname, "../../..");
 const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
@@ -245,4 +253,54 @@ export function buildSpawnUrlConfig(params: {
       params.env?.["NODE_ENV"] !== "production" &&
       process.env["VITEST"] === "true");
   return { getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl };
+}
+
+export function createCoreBoardAndWorkGroups(params: {
+  readonly config: ServerConfig;
+  readonly orchestration: LoadedOrchestrationConfig;
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly projectResolver: ProjectResolverPort;
+  readonly store: StoragePort;
+  readonly authService: AuthService;
+  readonly getApiBaseUrl: () => string;
+  readonly getRemoteApiBaseUrl: () => string | null;
+  readonly allowInsecureRemoteSpawnUrl: boolean;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly logger: ServerLogger;
+  readonly homeOpt: { readonly homeDir: string };
+  readonly nowOpt: { readonly now?: () => Date };
+}): { readonly boardService: BoardService; readonly workGroupService: WorkGroupService } {
+  let observer: HerdrActivityObserver | null = null;
+  const observedHerdrClient = wrapHerdrClientWithObserver(params.herdrClient, () => observer, (err) => {
+    params.logger.warn("work_group_observer_failed", { error: err instanceof Error ? err.message : String(err) });
+  });
+  const eventBus = createBoardEventBus({
+    store: params.store, retentionMaxEvents: params.config.server.sse_retention_max_events, retentionMaxHours: params.config.server.sse_retention_max_hours, ...params.nowOpt,
+  });
+  const boardService = createBoardService({
+    herdrClient: observedHerdrClient, projectResolver: params.projectResolver, store: params.store, eventBus, logger: params.logger,
+    activityThrottleMs: params.config.server.activity_throttle_ms, crashedAgentRetentionHours: params.config.server.crashed_agent_retention_hours,
+    machinePollIntervalMs: params.config.herdr.machine_poll_interval_ms, extraKnownCommands: params.config.agents.known_commands,
+    remoteAliases: params.config.projects.remoteAliases, ...params.homeOpt, ...params.nowOpt,
+  });
+  const quoteSync = createRuntimeWorkGroupQuoteSync({
+    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
+    homeDir: params.homeOpt.homeDir, ...(params.env !== undefined ? { env: params.env } : {}), ...params.nowOpt,
+  });
+  params.authService.onDeviceRevoked((deviceId) => {
+    eventBus.closeSubscribersForDevice(deviceId);
+    void quoteSync.removeMachineQuoteSnapshot(deviceId).catch((err: unknown) => {
+      params.logger.warn("work_group_quote_revoke_cleanup_failed", { error: err instanceof Error ? err.message : String(err) });
+    });
+  });
+  const workGroupService = createWorkGroupService({
+    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
+    configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms,
+    workflow: params.orchestration.workflow, accountBindings: params.orchestration.accountBindings, quoteSync,
+    authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
+    allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
+  });
+  observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
+  return { boardService, workGroupService };
 }

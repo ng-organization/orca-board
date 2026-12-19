@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REPORT_KINDS, parseJson } from "@orca-board/contract";
 import { loadOrchestrationConfig } from "@orca-board/host-runtime";
+import { updateOwnerQuoteCache } from "@orca-board/leak-scan";
 import { expect, vi } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
@@ -70,6 +71,7 @@ export async function boot(
   const home = join(h.root, `home-${String(homeCount)}`);
   const overridePath = join(home, "config", "orchestration.toml");
   mkdirSync(join(home, "config"), { recursive: true });
+  updateOwnerQuoteCache({ cacheDir: join(home, ".cache", "orca-board", "owner-quote"), roots: [] });
   if (orchestrationToml !== undefined) writeFileSync(overridePath, orchestrationToml, "utf8");
   const server = await startServer({
     configOptions: { env: { ORCA_HOME: home, ORCA_PORT: "0" }, homeDir: home },

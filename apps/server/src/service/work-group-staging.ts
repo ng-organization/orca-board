@@ -19,6 +19,8 @@ export interface StageRoleAssetsInput {
   readonly isLocal: boolean;
   readonly role: RoleEntry;
   readonly program: AiProgramEntry;
+  readonly wrapCliCommand?: (command: readonly string[]) => readonly string[];
+  readonly geminiRunner?: { readonly filename: string; readonly script: string };
   readonly token: string;
   readonly backendUrl: string;
   readonly cwd: string;
@@ -131,6 +133,30 @@ async function writeRenderedCharterFiles(
   }
 }
 
+async function resolveStagedLaunchCommand(
+  input: StageRoleAssetsInput,
+  dirPath: string,
+  renderedCommand: readonly string[],
+): Promise<readonly string[]> {
+  if (input.program.mode === "gemini_app" && input.geminiRunner !== undefined) {
+    const runnerPath = posix.join(dirPath, input.geminiRunner.filename);
+    await writeTargetFileWithMode({
+      client: input.herdrClient,
+      dispatch: input.herdrDispatch,
+      hcMachineName: input.hcMachineName,
+      isLocal: input.isLocal,
+      path: runnerPath,
+      content: input.geminiRunner.script,
+      modeOctal: "0700",
+    });
+    return ["node", runnerPath, "--role-dir", dirPath, "--model", input.role.model];
+  }
+  if (renderedCommand.length === 0) {
+    throw new Error(`Role "${input.role.id}" AI program "${input.program.id}" has no CLI command`);
+  }
+  return input.wrapCliCommand !== undefined ? input.wrapCliCommand(renderedCommand) : renderedCommand;
+}
+
 async function populateRoleDirectory(
   input: StageRoleAssetsInput,
   dirPath: string,
@@ -143,9 +169,7 @@ async function populateRoleDirectory(
   const rendered = renderRoleLaunchAssets({
     role: input.role, program: input.program, roleDirPath: dirPath, settingsFilePath, cwd: input.cwd,
   });
-  if (rendered.command.length === 0) {
-    throw new Error(`Role "${input.role.id}" AI program "${input.program.id}" has no CLI command`);
-  }
+  const launchCommand = await resolveStagedLaunchCommand(input, dirPath, rendered.command);
   const credentialJson = `${JSON.stringify({
     token: input.token, backendUrl: input.backendUrl, contractVersion: CONTRACT_VERSION,
     isWorkerRole: input.role.toolPolicy === "worker",
@@ -172,7 +196,7 @@ async function populateRoleDirectory(
   }
   return {
     dirPath, credentialFilePath, orcaScriptPath, settingsFilePath, devicePath,
-    command: rendered.command, providerEnv: rendered.providerEnv,
+    command: launchCommand, providerEnv: rendered.providerEnv,
   };
 }
 

@@ -74,6 +74,7 @@ export interface BoardService {
   subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void>;
   closeDeviceSubscribers?(deviceId: DeviceId): number;
   listMachineStates(): readonly MachineRuntimeInfo[];
+  getLocalCoreId?(): string | null;
   pollMachinesOnce(): Promise<void>;
   pruneExpiredCrashesOnce(): void;
   getAgentRuntime(agentId: AgentId): AgentRuntimeTarget | null;
