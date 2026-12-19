@@ -1,12 +1,9 @@
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import {
-  OrchestrationTablesSchema,
-  REPORT_KINDS,
-  sha256Hex,
-  type AiProgramTable,
-  type RoleTable,
-  type WorkflowTable,
+import type {
+  AiProgramTable,
+  RoleTable,
+  WorkflowTable,
 } from "@orca-board/contract";
 import { parse as parseToml, TomlError } from "smol-toml";
 import type { z } from "zod";
@@ -23,7 +20,7 @@ import {
 
 export const ORCHESTRATION_DEFAULTS_TOML_PATH = resolve(
   import.meta.dirname,
-  "orchestration-defaults.toml",
+  "orchestration-tables.toml",
 );
 
 export interface OrchestrationConfigIssue {
@@ -111,7 +108,7 @@ function hintForIssue(issue: z.core.$ZodIssue, pathText: string): string {
   if (issue.code === "unrecognized_keys") {
     return `Remove unknown keys (${issue.keys.join(", ")}) or check field spelling.`;
   }
-  return "Check the expected field type and constraints against orchestration-defaults.toml.";
+  return "Check the expected field type and constraints against orchestration-tables.toml.";
 }
 
 function buildZodIssues(
@@ -191,15 +188,18 @@ function rowsToArray(
 
 /**
  * Loads and validates the three-layer orchestration tables:
- * 1. Bundled `orchestration-defaults.toml`
+ * 1. Bundled `orchestration-tables.toml`
  * 2. Optional local override TOML (`localOverrideToml` or `localOverridePath`)
  * 3. Environment variable single-field overrides (`ORCA_ROLE_<ROLE>_*`)
  */
-export function loadOrchestrationConfig(
+export async function loadOrchestrationConfig(
   options?: LoadOrchestrationConfigOptions,
-): LoadedOrchestrationConfig {
+): Promise<LoadedOrchestrationConfig> {
+  const { OrchestrationTablesSchema, REPORT_KINDS, sha256Hex } = await import(
+    "@orca-board/contract"
+  );
   const defaultsText = readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
-  const defaultsDoc = parseTomlOrThrow("orchestration-defaults.toml", defaultsText);
+  const defaultsDoc = parseTomlOrThrow("orchestration-tables.toml", defaultsText);
   const override = resolveOverrideInput(options);
   const overrideDoc =
     override.text !== null && override.text.trim().length > 0

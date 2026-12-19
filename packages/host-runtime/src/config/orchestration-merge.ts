@@ -195,7 +195,7 @@ export function locateIssueSource(
     }
   }
   return {
-    source: "orchestration-defaults.toml",
+    source: "orchestration-tables.toml",
     line: findTomlPathLine(lookup.defaultsToml, tomlPath),
   };
 }
