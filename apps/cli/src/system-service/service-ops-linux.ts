@@ -47,28 +47,30 @@ async function queryLinuxUnitState(ctx: ServiceOpContext): Promise<{
     unit,
     "--property=LoadState,ActiveState,SubState,UnitFileState,MainPID,ExecMainStatus",
   ]);
-  const parsed: ParsedSystemdShow =
-    showResult.exitCode === 0
-      ? parseSystemctlShowOutput(showResult.stdout)
-      : {
-          loadState: "not-found",
-          activeState: "inactive",
-          subState: "dead",
-          unitFileState: "disabled",
-          mainPid: null,
-          execMainStatus: null,
-        };
-  const running = parsed.activeState === "active";
+  const queryFailed =
+    showResult.exitCode !== 0 || showResult.timedOut || showResult.spawnErrorCode !== null;
+  const parsed: ParsedSystemdShow = !queryFailed
+    ? parseSystemctlShowOutput(showResult.stdout)
+    : {
+        loadState: "not-found",
+        activeState: "inactive",
+        subState: "dead",
+        unitFileState: "disabled",
+        mainPid: null,
+        execMainStatus: null,
+      };
+  const running = !queryFailed && parsed.activeState === "active";
   return {
     showResult,
     parsed,
     snapshot: {
       running,
       pid: running ? parsed.mainPid : null,
-      state: `${parsed.activeState}/${parsed.subState}`,
+      state: queryFailed ? "unknown" : `${parsed.activeState}/${parsed.subState}`,
       activeState: parsed.activeState,
       subState: parsed.subState,
       execMainStatus: parsed.execMainStatus,
+      ...(queryFailed ? { queryFailed: true } : {}),
     },
   };
 }
@@ -139,7 +141,6 @@ async function finalizeLinuxInstall(params: {
       ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
       ctx.logDir,
       ready.failureKind,
-      ready.exitCode ?? null,
     );
   }
   const [settledHealth, lingerEnabled] = await Promise.all([
@@ -268,7 +269,7 @@ export async function restartLinuxService(
   assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const runtime = await inspectInstalledServiceRuntime(ctx);
   if (!runtime.installed) {
-    return { ok: false, errorKind: "not_installed", command: "orca service restart", detail: `service unit not found at ${ctx.spec.paths.serviceFile}`, exitCode: null };
+    return { ok: false, errorKind: "not_installed", command: "orca service restart", detail: `service unit not found at ${ctx.spec.paths.serviceFile}` };
   }
   const unit = ctx.spec.identity.systemdUnit;
   const beforeState = await queryLinuxUnitState(ctx);
@@ -292,7 +293,6 @@ export async function restartLinuxService(
       ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`,
       runtime.logDir,
       ready.failureKind,
-      ready.exitCode ?? null,
     );
   }
   const lingerEnabled = await checkLinuxLinger(ctx);

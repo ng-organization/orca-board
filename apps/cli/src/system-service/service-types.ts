@@ -74,7 +74,6 @@ export interface ServiceOpError {
   readonly errorKind: ServiceOpErrorKind;
   readonly command: string;
   readonly detail: string;
-  readonly exitCode: number | null;
   readonly logDir?: string;
 }
 
@@ -107,7 +106,6 @@ export function formatManagerCommandError(
       errorKind: "manager_unavailable",
       command,
       detail: stderr.length > 0 ? stderr : missingBinaryMessage,
-      exitCode: res.exitCode,
     };
   }
   const detail = res.timedOut
@@ -122,7 +120,6 @@ export function formatManagerCommandError(
     errorKind: "command_failed",
     command,
     detail,
-    exitCode: res.exitCode,
   };
 }
 
@@ -131,7 +128,6 @@ export function buildNotReadyError(
   reason: string,
   logDir?: string,
   failureKind: ServiceNotReadyKind = "other",
-  exitCode: number | null = null,
 ): ServiceOpError {
   const errorKind: ServiceOpErrorKind =
     failureKind === "exited" || failureKind === "still_starting"
@@ -142,7 +138,6 @@ export function buildNotReadyError(
     errorKind,
     command,
     detail: reason,
-    exitCode,
     ...(logDir !== undefined ? { logDir } : {}),
   };
 }

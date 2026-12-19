@@ -60,6 +60,7 @@ export interface ManagerRuntimeSnapshot {
   readonly subState?: string;
   readonly lastExitCode?: number | null;
   readonly execMainStatus?: number | null;
+  readonly queryFailed?: boolean;
 }
 
 export type ServiceNotReadyKind = "exited" | "still_starting" | "other";
@@ -71,7 +72,6 @@ export interface ServiceReadyOutcome {
   readonly managerState: string;
   readonly reason: string | null;
   readonly failureKind?: ServiceNotReadyKind;
-  readonly exitCode?: number | null;
 }
 
 const HealthTailscaleHostSchema = z.looseObject({
@@ -232,7 +232,7 @@ function getManagerExitCode(manager: ManagerRuntimeSnapshot): number | null {
 }
 
 function hasManagerProcessExited(manager: ManagerRuntimeSnapshot, observedNewPid: number | null): boolean {
-  if (manager.running) return false;
+  if (manager.queryFailed === true || manager.running) return false;
   if (observedNewPid !== null) return true;
   if (manager.activeState === "failed" || manager.subState === "failed" || manager.subState === "auto-restart") {
     return true;
@@ -251,7 +251,6 @@ function buildExitedOutcome(manager: ManagerRuntimeSnapshot, probe: HealthProbeR
     managerState: manager.state,
     reason: `service exited (state=${manager.state}${codeText})`,
     failureKind: "exited",
-    exitCode,
   };
 }
 
@@ -310,7 +309,6 @@ export async function waitForServiceReady(params: {
         ready: false, health: probe, managerPid: manager.pid, managerState: manager.state,
         reason: describeNotReadyReason({ manager, probe, previousPid: params.previousPid, timeoutMs: params.timeoutMs }),
         failureKind: classifyTimeoutFailure(manager, probe),
-        exitCode: getManagerExitCode(manager),
       };
     }
     await params.adapter.sleep(100);
