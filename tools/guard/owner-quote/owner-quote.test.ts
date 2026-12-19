@@ -2,8 +2,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseJson } from "@orca-board/contract";
+import { createOwnerQuoteMatcher, formatRefToken } from "@orca-board/leak-scan";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import {
+  checkGitPushOwnerQuotes,
+  collectGitPushQuoteFindings,
+  formatOwnerQuoteGuardFailure,
+  hasAnyGitAddedQuoteHit,
+} from "./owner-quote-guard.ts";
 import { runOwnerQuoteCli } from "./owner-quote.ts";
 
 const tempDirs: string[] = [];
@@ -107,10 +114,86 @@ describe("owner-quote CLI", () => {
       expect(argRun.stderr).not.toContain(tmp);
     }
 
-    // Non-existent --exclude-file is treated as empty without leaking its path
     const missingExcludeRun = await invokeCli(["update", `--exclude-file=${secretDir}`], env);
     expect(missingExcludeRun.code).toBe(0);
     expect(missingExcludeRun.stdout).not.toContain(secretDir);
     expect(missingExcludeRun.stderr).not.toContain(secretDir);
   });
+});
+
+it("detects and locates git push file paths, branch names, and tag names without echoing quotes", () => {
+  const pathQuote = "设置页里的通知开关默认要关掉，用户自己打开以后才发邮件，不要一上来就给人发一堆提醒";
+  const branchQuote = "导入联系人的时候遇到重复的手机号不要直接覆盖，先列出来让人逐条确认保留哪一份再合并";
+  const tagQuote = "评论区的回复改成按时间倒序排列，最新的放在最上面，被折叠的旧回复点开以后才加载全文";
+
+  const matcher = createOwnerQuoteMatcher();
+  for (const q of [pathQuote, branchQuote, tagQuote]) matcher.addOwnerMessage(q);
+  const check = (text: string) => matcher.inspect(text);
+
+  const sha = "1234567890abcdef1234567890abcdef12345678";
+  const subjects = {
+    commits: [
+      {
+        sha,
+        shortSha: sha.slice(0, 8),
+        message: "干净提交说明",
+        addedPaths: [`${pathQuote}/README.md`, "docs/clean.md"],
+        files: [{ path: `${pathQuote}/README.md`, addedLines: [{ lineNumber: 2, text: pathQuote }] }],
+      },
+    ],
+    refs: [
+      { kind: "branch" as const, name: branchQuote, refToken: formatRefToken(`refs/heads/${branchQuote}`) },
+      { kind: "tag" as const, name: tagQuote, refToken: formatRefToken(`refs/tags/${tagQuote}`) },
+    ],
+    tags: [
+      {
+        sha,
+        shortSha: sha.slice(0, 8),
+        refToken: formatRefToken(`refs/tags/${tagQuote}`),
+        tagName: tagQuote,
+        message: "干净标签说明",
+      },
+    ],
+    blobs: [],
+  };
+
+  expect(hasAnyGitAddedQuoteHit(subjects, check)).toBe(true);
+  const findings = collectGitPushQuoteFindings(subjects, check);
+  const formatted =
+    formatOwnerQuoteGuardFailure({
+      summary: "git push",
+      actionVerb: "推",
+      outcome: { kind: "matched", findings, passCode: "AbCdEf1234567890GhIjKlMnOpQrStUv", invalidPassProvided: false },
+    }) ?? "";
+
+  expect(findings.some((line) => line.includes("12345678") && /文件|路径|目录/u.test(line))).toBe(true);
+  expect(findings.some((line) => /分支/u.test(line))).toBe(true);
+  expect(findings.filter((line) => /标签/u.test(line))).toHaveLength(1);
+
+  for (const q of [pathQuote, branchQuote, tagQuote]) {
+    for (let i = 0; i + 6 <= q.length; i += 1) {
+      expect(formatted.includes(q.slice(i, i + 6))).toBe(false);
+    }
+  }
+});
+
+it("skips zero-SHA remote branch and tag deletions without invoking git even when ref names contain quotes", async () => {
+  const tmp = makeTempDir("oq-zero-sha-");
+  const quoteRef = "设置页里的通知开关默认要关掉，用户自己打开以后才发邮件，不要一上来就给人发一堆提醒";
+  const zero = "0".repeat(40);
+  const nonZero = "a".repeat(40);
+
+  const outcome = await checkGitPushOwnerQuotes({
+    updates: [
+      { localRef: "(delete)", localSha: zero, remoteRef: `refs/heads/${quoteRef}`, remoteSha: nonZero },
+      { localRef: "(delete)", localSha: zero, remoteRef: `refs/tags/${quoteRef}`, remoteSha: nonZero },
+    ],
+    remoteName: "origin",
+    remoteUrl: "https://example.invalid/org/repo.git",
+    gitBin: "/nonexistent/git-should-not-run",
+    cwd: tmp,
+    gitEnv: { HOME: tmp },
+    guardEnv: { HOME: tmp, XDG_CACHE_HOME: join(tmp, "cache") },
+  });
+  expect(outcome).toEqual({ kind: "clean" });
 });

@@ -1,4 +1,11 @@
-import type { OwnerQuoteCheckResult } from "@orca-board/leak-scan";
+import {
+  formatPathToken,
+  type OwnerQuoteCheckResult,
+  type PrePushAddedBlob,
+  type PrePushAddedCommit,
+  type PrePushAddedRef,
+  type PrePushAddedTag,
+} from "@orca-board/leak-scan";
 
 export interface NumberedLine {
   readonly lineNumber: number;
@@ -8,6 +15,22 @@ export interface NumberedLine {
 export interface LineRange {
   readonly startLine: number;
   readonly endLine: number;
+}
+
+export interface GitPushAddedSubjects {
+  readonly commits: readonly PrePushAddedCommit[];
+  readonly tags: readonly PrePushAddedTag[];
+  readonly blobs: readonly PrePushAddedBlob[];
+  readonly refs: readonly PrePushAddedRef[];
+}
+
+export function isGitPushSubjectsEmpty(subjects: GitPushAddedSubjects): boolean {
+  return (
+    subjects.commits.length === 0 &&
+    subjects.tags.length === 0 &&
+    subjects.blobs.length === 0 &&
+    subjects.refs.length === 0
+  );
 }
 
 function splitContiguousGroups(lines: readonly NumberedLine[]): readonly (readonly NumberedLine[])[] {
@@ -66,4 +89,133 @@ export function formatLineRangeLabel(range: LineRange): string {
   return range.startLine === range.endLine
     ? `第 ${String(range.startLine)} 行`
     : `第 ${String(range.startLine)}-${String(range.endLine)} 行`;
+}
+
+function formatSafeFileLabel(
+  filePath: string,
+  checkText: (text: string) => OwnerQuoteCheckResult,
+): string {
+  return checkText(filePath).matched ? `文件（${formatPathToken(filePath)}）` : `文件 ${filePath}`;
+}
+
+function collectCommitQuoteFindings(
+  commit: PrePushAddedCommit,
+  checkText: (text: string) => OwnerQuoteCheckResult,
+  findings: string[],
+): void {
+  if (commit.message.trim().length > 0 && checkText(commit.message).matched) {
+    findings.push(`- 提交 ${commit.shortSha} 的提交说明`);
+  }
+  for (const addedPath of commit.addedPaths ?? []) {
+    if (addedPath.trim().length > 0 && checkText(addedPath).matched) {
+      findings.push(`- 提交 ${commit.shortSha} 的新增或重命名文件路径（${formatPathToken(addedPath)}）`);
+    }
+  }
+  for (const file of commit.files) {
+    const ranges = findMatchedLineRanges(file.addedLines, checkText);
+    if (ranges.length === 0) continue;
+    const fileLabel = formatSafeFileLabel(file.path, checkText);
+    for (const range of ranges) {
+      findings.push(`- 提交 ${commit.shortSha}，${fileLabel} ${formatLineRangeLabel(range)}`);
+    }
+  }
+}
+
+function collectRefAndTagQuoteFindings(
+  refs: readonly PrePushAddedRef[],
+  tags: readonly PrePushAddedTag[],
+  checkText: (text: string) => OwnerQuoteCheckResult,
+  findings: string[],
+): void {
+  const matchedPushedTagNames = new Set<string>();
+  for (const ref of refs) {
+    if (ref.name.trim().length === 0 || !checkText(ref.name).matched) continue;
+    if (ref.kind === "branch") {
+      findings.push(`- 推送的目标分支名（${ref.refToken}）`);
+    } else if (ref.kind === "tag") {
+      matchedPushedTagNames.add(ref.name);
+      findings.push(`- 推送的目标标签名（${ref.refToken}）`);
+    } else {
+      findings.push(`- 推送的目标引用名（${ref.refToken}）`);
+    }
+  }
+  for (const tag of tags) {
+    if (
+      tag.tagName !== undefined &&
+      tag.tagName.trim().length > 0 &&
+      !matchedPushedTagNames.has(tag.tagName) &&
+      checkText(tag.tagName).matched
+    ) {
+      findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的标签名`);
+    }
+    if (tag.message.trim().length > 0 && checkText(tag.message).matched) {
+      findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的说明`);
+    }
+  }
+}
+
+function collectBlobQuoteFindings(
+  blobs: readonly PrePushAddedBlob[],
+  checkText: (text: string) => OwnerQuoteCheckResult,
+  findings: string[],
+): void {
+  for (const blob of blobs) {
+    const blobPath = blob.path;
+    const pathHit = blobPath !== undefined && blobPath.trim().length > 0 && checkText(blobPath).matched;
+    if (blobPath !== undefined && pathHit) {
+      findings.push(`- 对象 ${blob.shortSha}（${blob.refToken}）的文件路径（${formatPathToken(blobPath)}）`);
+    }
+    const ranges = findMatchedLineRanges(blob.lines, checkText);
+    for (const range of ranges) {
+      const target =
+        blobPath !== undefined
+          ? `对象 ${blob.shortSha}（${blob.refToken}），${pathHit ? `文件（${formatPathToken(blobPath)}）` : `文件 ${blobPath}`}`
+          : `对象 ${blob.shortSha}（${blob.refToken}）`;
+      findings.push(`- ${target} ${formatLineRangeLabel(range)}`);
+    }
+  }
+}
+
+function commitHasQuoteHit(
+  commit: PrePushAddedCommit,
+  checkText: (text: string) => OwnerQuoteCheckResult,
+): boolean {
+  if (commit.message.trim().length > 0 && checkText(commit.message).matched) return true;
+  if ((commit.addedPaths ?? []).some((p) => p.trim().length > 0 && checkText(p).matched)) {
+    return true;
+  }
+  return commit.files.some(
+    (file) => file.addedLines.length > 0 && checkText(file.addedLines.map((l) => l.text).join("\n")).matched,
+  );
+}
+
+export function hasAnyGitAddedQuoteHit(
+  subjects: GitPushAddedSubjects,
+  checkText: (text: string) => OwnerQuoteCheckResult,
+): boolean {
+  return (
+    subjects.refs.some((r) => r.name.trim().length > 0 && checkText(r.name).matched) ||
+    subjects.commits.some((c) => commitHasQuoteHit(c, checkText)) ||
+    subjects.tags.some(
+      (tag) =>
+        (tag.tagName !== undefined && tag.tagName.trim().length > 0 && checkText(tag.tagName).matched) ||
+        (tag.message.trim().length > 0 && checkText(tag.message).matched),
+    ) ||
+    subjects.blobs.some(
+      (b) =>
+        (b.path !== undefined && b.path.trim().length > 0 && checkText(b.path).matched) ||
+        (b.lines.length > 0 && checkText(b.lines.map((l) => l.text).join("\n")).matched),
+    )
+  );
+}
+
+export function collectGitPushQuoteFindings(
+  subjects: GitPushAddedSubjects,
+  checkText: (text: string) => OwnerQuoteCheckResult,
+): readonly string[] {
+  const findings: string[] = [];
+  for (const commit of subjects.commits) collectCommitQuoteFindings(commit, checkText, findings);
+  collectRefAndTagQuoteFindings(subjects.refs, subjects.tags, checkText, findings);
+  collectBlobQuoteFindings(subjects.blobs, checkText, findings);
+  return findings;
 }

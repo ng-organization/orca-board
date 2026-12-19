@@ -96,6 +96,8 @@ export function prepareQuoteStoreStatements(db: DatabaseSync): PreparedQuoteStor
 export function upsertStoredFileInDb(db: DatabaseSync, input: UpsertFileInput): number {
   const row = db.prepare(UPSERT_FILE_SQL).get(
     input.pathHash,
+    input.rootHash,
+    input.excludeHash,
     input.format,
     input.dev,
     input.ino,
@@ -116,7 +118,7 @@ export function listStoredFilesInDb(db: DatabaseSync, dbPath: string): Map<strin
   try {
     const stmt = db.prepare(
       [
-        "SELECT file_id, path_hash, format, dev, ino, size,",
+        "SELECT file_id, path_hash, root_hash, exclude_hash, format, dev, ino, size,",
         "mtime_ns, offset, head_len, head_hash, role_state, excluded FROM files",
       ].join(" "),
     );

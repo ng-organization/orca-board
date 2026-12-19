@@ -1,5 +1,6 @@
 export {
   decodeBytesToScanLines,
+  decodeOutboundTextBytes,
   detectBinaryBytes,
   detectTextEncoding,
   isValidUtf8Bytes,
@@ -58,6 +59,7 @@ export {
   type PrePushAddedCommit,
   type PrePushAddedFile,
   type PrePushAddedLine,
+  type PrePushAddedRef,
   type PrePushAddedTag,
 } from "./git/git-pre-push-added.ts";
 export {

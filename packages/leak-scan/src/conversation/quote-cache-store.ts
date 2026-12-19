@@ -185,6 +185,13 @@ export class QuoteCacheStore {
     return upsertStoredFileInDb(this.db, input);
   }
 
+  touchFileMeta(fileId: number, rootHash: Buffer, excludeHash: Buffer): void {
+    if (!this.inTx) this.beginWrite();
+    this.db
+      .prepare("UPDATE files SET root_hash = ?, exclude_hash = ? WHERE file_id = ?")
+      .run(rootHash, excludeHash, fileId);
+  }
+
   deleteFilesPostingsBatch(fileIds: readonly number[]): void {
     if (fileIds.length === 0) return;
     if (!this.inTx) this.beginWrite();
@@ -283,4 +290,18 @@ export class QuoteCacheStore {
     this.bloomDirty = next.bloomDirty;
     this.bloomNeedsRebuild = next.bloomNeedsRebuild;
   }
+}
+
+export function collectStaleRows(
+  cached: ReadonlyMap<string, StoredFileRow>,
+  seenHashes: ReadonlySet<string>,
+  activeRootHashes: ReadonlySet<string>,
+): readonly StoredFileRow[] {
+  const out: StoredFileRow[] = [];
+  for (const [hashHex, row] of cached.entries()) {
+    if (activeRootHashes.has(row.rootHashHex) && !seenHashes.has(hashHex)) {
+      out.push(row);
+    }
+  }
+  return out;
 }

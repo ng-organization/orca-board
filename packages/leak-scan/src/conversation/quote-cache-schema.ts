@@ -26,7 +26,8 @@ const EXCLUDE_HASH_HEX_RE = /^[0-9a-f]{64}$/u;
 export const REQUIRED_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   meta: ["key", "value"],
   files: [
-    "file_id", "path_hash", "format", "dev", "ino", "size",
+    "file_id", "path_hash", "root_hash", "exclude_hash",
+    "format", "dev", "ino", "size",
     "mtime_ns", "offset", "head_len", "head_hash", "role_state", "excluded",
   ],
   docs: ["doc_id", "file_id", "at_ms", "has_ts"],
@@ -38,6 +39,7 @@ const SCHEMA_SQL = [
   [
     "CREATE TABLE files (",
     "  file_id INTEGER PRIMARY KEY AUTOINCREMENT, path_hash BLOB NOT NULL UNIQUE,",
+    "  root_hash BLOB NOT NULL, exclude_hash BLOB NOT NULL,",
     "  format INTEGER NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL,",
     "  size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, offset INTEGER NOT NULL,",
     "  head_len INTEGER NOT NULL, head_hash BLOB NOT NULL,",
@@ -62,10 +64,11 @@ const SCHEMA_SQL = [
 
 export const UPSERT_FILE_SQL = [
   "INSERT INTO files (",
-  "  path_hash, format, dev, ino, size, mtime_ns,",
+  "  path_hash, root_hash, exclude_hash, format, dev, ino, size, mtime_ns,",
   "  offset, head_len, head_hash, role_state, excluded",
-  ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   "ON CONFLICT(path_hash) DO UPDATE SET",
+  "  root_hash = excluded.root_hash, exclude_hash = excluded.exclude_hash,",
   "  format = excluded.format, dev = excluded.dev, ino = excluded.ino,",
   "  size = excluded.size, mtime_ns = excluded.mtime_ns, offset = excluded.offset,",
   "  head_len = excluded.head_len, head_hash = excluded.head_hash,",
@@ -75,6 +78,8 @@ export const UPSERT_FILE_SQL = [
 
 export interface UpsertFileInput {
   readonly pathHash: Buffer;
+  readonly rootHash: Buffer;
+  readonly excludeHash: Buffer;
   readonly format: number;
   readonly dev: bigint;
   readonly ino: bigint;
@@ -103,6 +108,8 @@ export interface CachedTranscriptMeta {
 export interface StoredFileRow extends CachedTranscriptMeta {
   readonly fileId: number;
   readonly pathHashHex: string;
+  readonly rootHashHex: string;
+  readonly excludeHashHex: string;
 }
 
 export interface LoadedCacheMetaState {
@@ -128,11 +135,18 @@ export function isSameCachedRow(
 ): boolean {
   if (a === undefined || b === undefined) return a === b;
   return (
-    a.fileId === b.fileId && a.format === b.format &&
-    a.dev === b.dev && a.ino === b.ino &&
-    a.size === b.size && a.mtimeNs === b.mtimeNs &&
-    a.offset === b.offset && a.headLen === b.headLen &&
-    a.roleState === b.roleState && a.excluded === b.excluded &&
+    a.fileId === b.fileId &&
+    a.rootHashHex === b.rootHashHex &&
+    a.excludeHashHex === b.excludeHashHex &&
+    a.format === b.format &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.offset === b.offset &&
+    a.headLen === b.headLen &&
+    a.roleState === b.roleState &&
+    a.excluded === b.excluded &&
     a.headHash.equals(b.headHash)
   );
 }
@@ -212,6 +226,7 @@ function hasValidQuoteFileRows(db: DatabaseSync): boolean {
         "SELECT COUNT(*) AS cnt FROM files",
         "WHERE size < 0 OR offset < 0 OR offset > size",
         "OR head_len < 0 OR role_state NOT IN (0, 1, 2) OR excluded NOT IN (0, 1)",
+        "OR length(root_hash) != 32 OR length(exclude_hash) != 32",
       ].join(" "),
     )
     .get();
@@ -259,6 +274,8 @@ export function parseStoredFileRow(
 ): StoredFileRow | null {
   const fileId = toSafeNumber(row["file_id"]);
   const pathHash = toBuffer(row["path_hash"]);
+  const rootHash = toBuffer(row["root_hash"]);
+  const excludeHash = toBuffer(row["exclude_hash"]);
   const format = toSafeNumber(row["format"]);
   const dev = toBigIntVal(row["dev"]);
   const ino = toBigIntVal(row["ino"]);
@@ -270,15 +287,27 @@ export function parseStoredFileRow(
   const roleState = toSafeNumber(row["role_state"]);
   const excluded = toSafeNumber(row["excluded"]);
   if (
-    fileId === null || pathHash === null || format === null ||
-    dev === null || ino === null || size === null ||
+    fileId === null || pathHash === null || rootHash === null || excludeHash === null ||
+    format === null || dev === null || ino === null || size === null ||
     mtimeNs === null || offset === null || headLen === null ||
     headHash === null || roleState === null || excluded === null
   ) {
     return null;
   }
   return {
-    fileId, pathHashHex: pathHash.toString("hex"), format, dev, ino,
-    size, mtimeNs, offset, headLen, headHash, roleState, excluded,
+    fileId,
+    pathHashHex: pathHash.toString("hex"),
+    rootHashHex: rootHash.toString("hex"),
+    excludeHashHex: excludeHash.toString("hex"),
+    format,
+    dev,
+    ino,
+    size,
+    mtimeNs,
+    offset,
+    headLen,
+    headHash,
+    roleState,
+    excluded,
   };
 }

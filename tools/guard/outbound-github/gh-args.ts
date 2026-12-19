@@ -26,6 +26,7 @@ export interface OutboundCommandPlan {
   readonly readsStdin: boolean;
   readonly fillsFromGit?: boolean;
   readonly baseBranch?: string;
+  readonly headBranch?: string;
   readonly targetRepo?: ParsedGhRepoRef;
   readonly targetRepoRaw?: string;
   readonly usesCwdRepo?: boolean;
@@ -117,6 +118,7 @@ export function analyzeGhArgs(
     readsStdin: decision.readsStdin,
     ...(decision.fillsFromGit === true ? { fillsFromGit: true } : {}),
     ...(decision.baseBranch !== undefined ? { baseBranch: decision.baseBranch } : {}),
+    ...(decision.headBranch !== undefined ? { headBranch: decision.headBranch } : {}),
     ...(decision.targetRepo !== undefined ? { targetRepo: decision.targetRepo } : {}),
     ...(decision.targetRepoRaw !== undefined ? { targetRepoRaw: decision.targetRepoRaw } : {}),
     ...(decision.usesCwdRepo === true ? { usesCwdRepo: true } : {}),
