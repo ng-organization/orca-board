@@ -157,3 +157,56 @@ it("preserves sibling keys under projects when merging file config with remote_a
     remote_aliases: { [from]: to },
   });
 });
+
+it.each([
+  {
+    label: "HTTPS password containing unescaped slash",
+    badUrl: "https://alice:abc/def@localhost:3000/a/b.git",
+    secrets: ["alice", "abc/def"],
+  },
+  {
+    label: "missing scheme with userinfo",
+    badUrl: "alice:tok@localhost/org/repo",
+    secrets: ["alice", "tok"],
+  },
+])("redacts malformed credential-bearing URLs in TOML syntax and unknown key errors ($label)", ({
+  badUrl,
+  secrets,
+}) => {
+  const cases = [
+    {
+      name: "TOML syntax error with unclosed quote",
+      toml: `[projects.remote_aliases]\n"${badUrl} = "https://localhost:3000/a/b"\n`,
+    },
+    {
+      name: "unknown key under [projects]",
+      toml: `[projects]\n"${badUrl}" = "x"\n`,
+    },
+    {
+      name: "unknown top-level key",
+      toml: `"${badUrl}" = "x"\n`,
+    },
+  ];
+  for (const testCase of cases) {
+    let caught: unknown;
+    try {
+      loadServerConfig({
+        env: { ORCA_HOME: "/tmp/orca-alias-syntax-unknown-redact" },
+        readFileText: () => testCase.toml,
+      });
+    } catch (err: unknown) {
+      caught = err;
+    }
+    expect(caught, testCase.name).toBeInstanceOf(ConfigValidationError);
+    const err = caught instanceof ConfigValidationError ? caught : null;
+    expect(err?.issues.length, testCase.name).toBeGreaterThan(0);
+    for (const secret of secrets) {
+      expect(err?.message, testCase.name).not.toContain(secret);
+      for (const issue of err?.issues ?? []) {
+        expect(issue.path, testCase.name).not.toContain(secret);
+        expect(issue.message, testCase.name).not.toContain(secret);
+        expect(issue.hint, testCase.name).not.toContain(secret);
+      }
+    }
+  }
+});
