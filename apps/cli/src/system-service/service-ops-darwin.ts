@@ -79,7 +79,7 @@ async function queryDarwinJobState(
   return {
     loaded,
     parsed,
-    snapshot: { running, pid: running ? parsed.pid : null, state: parsed.state },
+    snapshot: { running, pid: running ? parsed.pid : null, state: parsed.state, lastExitCode: parsed.lastExitCode },
   };
 }
 
@@ -144,6 +144,8 @@ async function finalizeDarwinInstall(params: {
       `launchctl bootstrap ${domain} ${ctx.spec.paths.serviceFile}`,
       ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
       ctx.logDir,
+      ready.failureKind,
+      ready.exitCode ?? null,
     );
   }
   const settledHealth = await settleInstalledTailscaleHost({
@@ -278,6 +280,8 @@ export async function restartDarwinService(
       cmdDesc,
       ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`,
       runtime.logDir,
+      ready.failureKind,
+      ready.exitCode ?? null,
     );
   }
   return {

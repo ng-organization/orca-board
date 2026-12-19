@@ -9,9 +9,10 @@ import type { ServicePlatformAdapter } from "./service-platform.ts";
 import { buildServiceEnvironment, normalizeServicePlatform, resolveServiceFiles, resolveServiceIdentity, type ServiceDefinitionSpec } from "./service-spec.ts";
 import type { ServiceAction, ServiceMutationOutput, ServiceOpContext, ServiceOpError, ServiceOpResult, ServiceStatusOutput } from "./service-types.ts";
 
-export const DEFAULT_SERVICE_READY_TIMEOUT_MS = 10_000;
+// Under heavy load server startup can take 13-27s before listening; combined with fast-fail on exit, 60s covers slow starts while staying below systemd's 90s default.
+export const DEFAULT_SERVICE_READY_TIMEOUT_MS = 60_000;
 const MIN_READY_TIMEOUT_MS = 500;
-const MAX_READY_TIMEOUT_MS = 60_000;
+const MAX_READY_TIMEOUT_MS = 120_000;
 
 export type ServiceCommandArgsResult =
   | { readonly ok: true; readonly help: true }
@@ -99,6 +100,12 @@ export function formatServiceHelp(
   );
 }
 
+const NOT_READY_FAILURE_SPECS = {
+  exited: { retryable: false, aiHint: "report_internal_error", detailKey: CLI_DETAIL_I18N_KEYS.SERVICE_EXITED },
+  still_starting: { retryable: true, aiHint: "retry_with_backoff", detailKey: CLI_DETAIL_I18N_KEYS.SERVICE_STILL_STARTING },
+  not_ready: { retryable: true, aiHint: "retry_with_backoff", detailKey: CLI_DETAIL_I18N_KEYS.SERVICE_NOT_READY },
+} as const;
+
 function mapServiceOpErrorToFailure(
   err: ServiceOpError,
   logDir: string,
@@ -124,13 +131,13 @@ function mapServiceOpErrorToFailure(
         detailKey: CLI_DETAIL_I18N_KEYS.SERVICE_MANAGER_UNAVAILABLE,
         ...translatorOpt,
       });
+    case "exited":
+    case "still_starting":
     case "not_ready":
       return buildCliFailure({
         code: "BACKEND_UNAVAILABLE",
         params: { command: err.command, detail: err.detail, logDir },
-        retryable: true,
-        aiHint: "retry_with_backoff",
-        detailKey: CLI_DETAIL_I18N_KEYS.SERVICE_NOT_READY,
+        ...NOT_READY_FAILURE_SPECS[err.errorKind],
         ...translatorOpt,
       });
     case "command_failed":

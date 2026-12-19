@@ -8,6 +8,7 @@ import {
   type CommandExecResult,
   type HealthProbeResult,
   type HealthTailscaleHostSnapshot,
+  type ServiceNotReadyKind,
   type ServicePlatformAdapter,
 } from "./service-platform.ts";
 import type { ServiceDefinitionSpec, ServicePlatform } from "./service-spec.ts";
@@ -64,7 +65,9 @@ export type ServiceOpErrorKind =
   | "manager_unavailable"
   | "command_failed"
   | "not_installed"
-  | "not_ready";
+  | "not_ready"
+  | "exited"
+  | "still_starting";
 
 export interface ServiceOpError {
   readonly ok: false;
@@ -127,13 +130,19 @@ export function buildNotReadyError(
   command: string,
   reason: string,
   logDir?: string,
+  failureKind: ServiceNotReadyKind = "other",
+  exitCode: number | null = null,
 ): ServiceOpError {
+  const errorKind: ServiceOpErrorKind =
+    failureKind === "exited" || failureKind === "still_starting"
+      ? failureKind
+      : "not_ready";
   return {
     ok: false,
-    errorKind: "not_ready",
+    errorKind,
     command,
     detail: reason,
-    exitCode: null,
+    exitCode,
     ...(logDir !== undefined ? { logDir } : {}),
   };
 }

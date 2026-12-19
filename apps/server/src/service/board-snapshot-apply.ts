@@ -22,7 +22,7 @@ import {
 } from "./board-snapshot-pruner.ts";
 import {
   applyPreparedTerminalToBoard,
-  prepareSnapshotTerminalForBoard,
+  prepareSnapshotTerminalsBounded,
   prepareTerminalForBoard,
   type PrepareTerminalResult,
   type PreparedTerminal,
@@ -213,25 +213,16 @@ export async function applySnapshotToBoard(
     state.options.logger.registerRemoteMachines(diff.sanitizerEntries);
     for (const code of diff.removedCodes) removeMachineFromBoard(state, code);
   }
-  const seenAgentIds = new Set<AgentId>();
-  const liveAgentIds = new Set<AgentId>();
-  const seenMachines = new Set<MachineCode>();
-  const preparedList: PreparedTerminal[] = [];
-  for (const terminal of snapshot.terminals) {
-    await prepareSnapshotTerminalForBoard({
-      terminal,
+  const { seenAgentIds, liveAgentIds, seenMachines, preparedList } =
+    await prepareSnapshotTerminalsBounded({
+      terminals: snapshot.terminals,
       machines: state.machines,
       statusClearTracker: state.statusClearTracker,
       terminalsByAddress: state.terminalsByAddress,
       logger: state.options.logger,
       isRecognizedAgent: state.isRecognizedAgent,
       prepareTerminal: (t) => prepareTerminalOnBoard(state, t),
-      seenAgentIds,
-      liveAgentIds,
-      seenMachines,
-      preparedList,
     });
-  }
   pruneMissingAfterSnapshotOnState({ state, snapshot, seenAgentIds, seenMachines });
   for (const prepared of preparedList) {
     state.lineage.set(

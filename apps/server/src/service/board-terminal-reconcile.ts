@@ -100,19 +100,60 @@ async function runPrepareTerminalSafely(
   }
 }
 
-export async function prepareSnapshotTerminalForBoard(params: {
-  readonly terminal: HerdrTerminal;
+const SNAPSHOT_PREPARE_CONCURRENCY = 8;
+
+interface SnapshotPrepareSlot {
+  readonly seenAgentIds: Set<AgentId>;
+  readonly liveAgentIds: Set<AgentId>;
+  readonly seenMachines: Set<MachineCode>;
+  readonly preparedList: PreparedTerminal[];
+}
+
+interface SnapshotPrepareContext {
   readonly machines: MachineRegistry;
   readonly statusClearTracker: StatusClearTracker;
   readonly terminalsByAddress: Map<string, HerdrTerminal>;
   readonly logger: ServerLogger;
   readonly isRecognizedAgent: (terminal: HerdrTerminal) => boolean;
   readonly prepareTerminal: (terminal: HerdrTerminal) => Promise<PrepareTerminalResult>;
-  readonly seenAgentIds: Set<AgentId>;
-  readonly liveAgentIds: Set<AgentId>;
-  readonly seenMachines: Set<MachineCode>;
-  readonly preparedList: PreparedTerminal[];
-}): Promise<void> {
+}
+
+const createSnapshotSlot = (): SnapshotPrepareSlot => ({
+  seenAgentIds: new Set(), liveAgentIds: new Set(), seenMachines: new Set(), preparedList: [],
+});
+
+export async function prepareSnapshotTerminalsBounded(
+  params: SnapshotPrepareContext & { readonly terminals: readonly HerdrTerminal[] },
+): Promise<SnapshotPrepareSlot> {
+  const slots = params.terminals.map(createSnapshotSlot);
+  let nextIndex = 0;
+  const workerCount = Math.min(SNAPSHOT_PREPARE_CONCURRENCY, params.terminals.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < params.terminals.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const terminal = params.terminals[index];
+        const slot = slots[index];
+        if (terminal !== undefined && slot !== undefined) {
+          await prepareSnapshotTerminalForBoard({ ...params, terminal, ...slot });
+        }
+      }
+    }),
+  );
+  const merged = createSnapshotSlot();
+  for (const slot of slots) {
+    slot.seenAgentIds.forEach((id) => merged.seenAgentIds.add(id));
+    slot.liveAgentIds.forEach((id) => merged.liveAgentIds.add(id));
+    slot.seenMachines.forEach((code) => merged.seenMachines.add(code));
+    merged.preparedList.push(...slot.preparedList);
+  }
+  return merged;
+}
+
+async function prepareSnapshotTerminalForBoard(
+  params: SnapshotPrepareContext & SnapshotPrepareSlot & { readonly terminal: HerdrTerminal },
+): Promise<void> {
   const { terminal } = params;
   const info = params.machines.resolveForAddress(terminal.address);
   if (

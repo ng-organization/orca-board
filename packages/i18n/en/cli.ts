@@ -53,6 +53,8 @@ export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.error.service_not_installed": "Background service is not installed ({detail}). Run orca service install first.",
   "cli.error.service_manager_unavailable": "System service manager is unavailable while running {command} ({detail}).",
   "cli.error.service_not_ready": "Background service did not become healthy after {command} ({detail}). Check diagnostic logs in {logDir}.",
+  "cli.error.service_exited": "Background service has exited after {command} ({detail}). Check diagnostic logs in {logDir}.",
+  "cli.error.service_still_starting": "Background service is still starting after {command} and has not passed health checks yet ({detail}). Run orca service status to check progress, increase --timeout-ms to wait longer, or check diagnostic logs in {logDir}.",
   "cli.error.service_command_failed": "Service manager command failed ({command}): {detail}.",
   "cli.error.pair_requires_tty": "orca pair must be run in an interactive terminal so it can display the pairing code on the alternate screen and clear it on exit.",
   "cli.error.tailscale_not_ready": "Tailscale is not ready (missing: {missingChecks}): {details} Suggested commands: {commands}. The CLI never runs privileged commands on your behalf.",

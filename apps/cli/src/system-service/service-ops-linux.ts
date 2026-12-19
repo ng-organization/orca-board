@@ -66,6 +66,9 @@ async function queryLinuxUnitState(ctx: ServiceOpContext): Promise<{
       running,
       pid: running ? parsed.mainPid : null,
       state: `${parsed.activeState}/${parsed.subState}`,
+      activeState: parsed.activeState,
+      subState: parsed.subState,
+      execMainStatus: parsed.execMainStatus,
     },
   };
 }
@@ -135,6 +138,8 @@ async function finalizeLinuxInstall(params: {
       `systemctl --user ${startVerb} ${unit}`,
       ready.reason ?? `health check did not become ready within ${String(ctx.timeoutMs)}ms`,
       ctx.logDir,
+      ready.failureKind,
+      ready.exitCode ?? null,
     );
   }
   const [settledHealth, lingerEnabled] = await Promise.all([
@@ -286,6 +291,8 @@ export async function restartLinuxService(
       `systemctl --user restart ${unit}`,
       ready.reason ?? `health check did not recover within ${String(ctx.timeoutMs)}ms`,
       runtime.logDir,
+      ready.failureKind,
+      ready.exitCode ?? null,
     );
   }
   const lingerEnabled = await checkLinuxLinger(ctx);
