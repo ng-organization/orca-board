@@ -11,6 +11,10 @@ import {
   mintBoardPairingCode,
   resolveBoardBrowserExecutable,
 } from "./board-browser-test-fixture.ts";
+import {
+  DEFAULT_STATIC_FAKE_HC_METHODS,
+  fakeHcHelloWireResult,
+} from "./adapters/herdr-hello-test-fixture.ts";
 import { startServer } from "./index.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
@@ -74,34 +78,46 @@ function writeFakeHcScript(params: {
   readonly pidFile: string;
 }): string {
   const binPath = join(params.dir, "fake-hc");
+  const helloBase = fakeHcHelloWireResult({
+    methods: [...DEFAULT_STATIC_FAKE_HC_METHODS, "terminal.label"],
+  });
   const terminals = buildFakeTerminals(params.alphaDir, params.zebraDir);
   const script = [
     "#!/usr/bin/env node",
     'import { writeFileSync } from "node:fs";',
-    'import { createInterface } from "node:readline";',
     `writeFileSync(${JSON.stringify(params.sessionDumpFile)}, process.env.HC_SESSION ?? "", "utf8");`,
-    `const terminals = ${JSON.stringify(terminals)};`,
-    "let subscribed = false;",
-    "const rl = createInterface({ input: process.stdin });",
-    "rl.on('line', (line) => {",
-    "  if (!line.trim() || subscribed) return;",
-    "  const { id, method } = JSON.parse(line);",
-    "  if (method === 'events.subscribe') {",
-    "    subscribed = true;",
-    `    writeFileSync(${JSON.stringify(params.pidFile)}, String(process.pid), "utf8");`,
-    "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }) + '\\n');",
-    "  } else if (method === 'hello') {",
-    "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } }) + '\\n');",
-    "  } else if (method === 'terminal.list') {",
-    "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } }) + '\\n');",
-    "  } else if (method === 'machine.list') {",
-    "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { machines: [] } }) + '\\n');",
-    "  }",
+    `const helloBase = ${JSON.stringify(helloBase)};`,
+    `const pidFile = ${JSON.stringify(params.pidFile)};`,
+    `let terminals = ${JSON.stringify(terminals)};`,
+    "let framed = false, subscribed = false, nextChannel = 1, eventChannel = null, inbox = Buffer.alloc(0);",
+    "const writeFrame = (ch, kind, buf) => { const h = Buffer.alloc(9); h.writeUInt32LE(ch >>> 0, 0); h.writeUInt8(kind & 255, 4); h.writeUInt32LE(buf.length >>> 0, 5); process.stdout.write(Buffer.concat([h, buf])); };",
+    "const send = (msg) => { const raw = JSON.stringify({ jsonrpc: '2.0', ...msg }); if (framed) writeFrame(0, 0, Buffer.from(raw, 'utf8')); else process.stdout.write(raw + '\\n'); };",
+    "const reply = (id, result) => { if (id !== undefined && id !== null) send({ id, result }); };",
+    "const fail = (id, code, message, kind) => { if (id !== undefined && id !== null) send({ id, error: { code, message, data: { kind } } }); };",
+    "const handle = ({ id, method, params }) => {",
+    "  if (!framed && subscribed) return;",
+    "  if (method === 'hello') { const want = params?.framed === true; reply(id, { ...helloBase, framed: want }); if (want) framed = true; }",
+    "  else if (method === 'events.subscribe') { subscribed = true; writeFileSync(pidFile, String(process.pid), 'utf8'); eventChannel = framed ? nextChannel++ : null; reply(id, { seq: 1, terminals, channel: eventChannel }); }",
+    "  else if (method === 'terminal.list') reply(id, { terminals, hidden_finished: 0, machines: [] });",
+    "  else if (method === 'machine.list') reply(id, { machines: [] });",
+    "  else if (method === 'terminal.read') reply(id, { text: '', complete: true, how: 'screen', why: null });",
+    "  else if (method === 'terminal.label') {",
+    "    const target = terminals.find((t) => t.address === params?.terminal);",
+    "    if (!target) return fail(id, -32000, 'terminal not found: ' + params?.terminal, 'not_found');",
+    "    const updated = { ...target, labels: { ...target.labels, ...(params?.labels ?? {}) } };",
+    "    terminals = terminals.map((t) => (t.address === updated.address ? updated : t));",
+    "    reply(id, updated);",
+    "  } else fail(id, -32601, 'method not found: ' + method, 'unknown_method');",
+    "};",
+    "process.stdin.on('data', (chunk) => {",
+    "  inbox = Buffer.concat([inbox, chunk]);",
+    "  while (!framed) { const nl = inbox.indexOf(10); if (nl < 0) return; const line = inbox.subarray(0, nl).toString('utf8').trim(); inbox = inbox.subarray(nl + 1); if (line) handle(JSON.parse(line)); }",
+    "  while (inbox.length >= 9) { const len = inbox.readUInt32LE(5); if (inbox.length < 9 + len) return; const ch = inbox.readUInt32LE(0), kind = inbox.readUInt8(4), body = inbox.subarray(9, 9 + len); inbox = inbox.subarray(9 + len); if (ch === 0 && kind === 0) handle(JSON.parse(body.toString('utf8'))); else if (kind === 2) writeFrame(ch, 2, Buffer.alloc(0)); }",
     "});",
     "process.on('SIGUSR1', () => {",
     "  if (!subscribed) return;",
-    "  const notification = { jsonrpc: '2.0', method: 'event', params: { seq: 2, type: 'status', terminal: 't2', data: { status: { state: 'working', app: 'antigravity', msg: 'Live streaming update' }, reported: true, status_ms: Date.now() } } };",
-    "  process.stdout.write(JSON.stringify(notification) + '\\n');",
+    "  const line = JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { seq: 2, type: 'status', terminal: 't2', data: { status: { state: 'working', app: 'antigravity', msg: 'Live streaming update' }, reported: true, status_ms: Date.now() } } }) + '\\n';",
+    "  if (eventChannel !== null) writeFrame(eventChannel, 0, Buffer.from(line, 'utf8')); else if (!framed) process.stdout.write(line);",
     "});",
   ].join("\n");
   writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
