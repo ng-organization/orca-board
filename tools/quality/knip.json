@@ -8,7 +8,8 @@
         "tools/**/check-*.ts",
         "tools/guard/owner-quote/owner-quote.ts",
         "tools/quality/lint/run-lint.ts",
-        "tools/release/release-*.ts"
+        "tools/release/release-*.ts",
+        "tools/testing/ios-sim-check/ios-sim-check.ts"
       ],
       "project": ["tools/**/*.ts"]
     },

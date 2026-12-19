@@ -86,6 +86,7 @@ export const TESTING_SUBDIR_VOCABULARY: readonly VocabularyEntry[] = [
   { name: "boundary-rules", description: "跨包依赖边界与宿主运行时能力边界验收测试" },
   { name: "fixtures", description: "跨主题共用的测试夹具、运行器与规则测试辅助" },
   { name: "headless-browser", description: "无头浏览器固定版本安装脚本与校验测试" },
+  { name: "ios-sim-check", description: "iOS 模拟器 Safari 关键路径按需检查命令与验收测试" },
   { name: "real-verify", description: "隔离真机验证入口（verify:real）、计划与验收测试" },
   { name: "runner-isolation", description: "Vitest 测试运行器统一隔离配置、守卫与验收测试" },
   { name: "tools-tree", description: "tools/ 目录结构、根入口名、工具路径与布局检查验收测试" },

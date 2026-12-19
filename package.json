@@ -30,6 +30,7 @@
     "check:style-tokens": "node tools/run-with-ci-env.ts node tools/quality/check-style-tokens.ts",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run check:decisions && pnpm run test && pnpm run check:openapi && pnpm run check:layout && pnpm run check:deps && pnpm run check:dup && pnpm run check:unused && pnpm run check:stopgap && pnpm run check:adr && pnpm run check:glossary && pnpm run check:i18n && pnpm run check:docs && pnpm run check:workflows && pnpm run check:style-tokens",
     "verify:real": "node tools/testing/real-verify/real-verify.ts",
+    "verify:ios": "node tools/testing/ios-sim-check/ios-sim-check.ts",
     "release:preflight": "node tools/run-with-ci-env.ts node tools/release/release-preflight.ts",
     "release:package": "node tools/run-with-ci-env.ts node tools/release/release-package.ts",
     "release:keygen": "node tools/release/release-sign.ts keygen",

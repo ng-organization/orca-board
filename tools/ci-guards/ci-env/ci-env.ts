@@ -9,6 +9,7 @@ const NON_WRAPPED_SCRIPTS: ReadonlySet<string> = new Set([
   "prepare",
   "check",
   "verify:real",
+  "verify:ios",
   "release:keygen",
   "release:sign",
   "release:fingerprint",
