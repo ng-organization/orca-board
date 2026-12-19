@@ -1,22 +1,22 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   ConversationSessionIdSchema,
   LOCAL_MACHINE_CODE,
   parseJson,
 } from "@orca-board/contract";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { z } from "zod";
-import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
   expandCollapsedProjects,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 
 // #430 browser fixture: one board with five AIs on the local machine (m1), read from outside by test ids.
@@ -27,7 +27,6 @@ import {
 //   for it, with the terminal screen text below.
 // - login: a Claude Code AI blocked on login; the backend lists a login question for it.
 // Hook questions are registered with a hook token bound to one AI, the way the permission hook does it.
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 
 export interface FixtureAi {
   readonly agentId: string;
@@ -179,14 +178,13 @@ export async function openConversation(page: Page, ai: FixtureAi): Promise<Locat
 async function startBoardServer(rootDir: string): Promise<RunningServer> {
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
-  const outDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, workDir),
     HC_SESSION: "isolated-board-conversation-questions-e2e-430",
     XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  return bootWithBoardClock((now) => startServer({ boardDistDir: outDir, configOptions: { env }, sessionLocator: writeConversationFiles(rootDir), now }));
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+    bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator: writeConversationFiles(rootDir), now })));
 }
 
 export type BoardLocale = "zh-CN" | "en";
@@ -197,7 +195,7 @@ export interface QuestionsBoard {
 }
 
 /**
- * Builds the board, starts an isolated backend on the fake herdr-core, opens the board in a real browser
+ * Starts an isolated backend on the fake herdr-core, opens the board in a shared browser context
  * (1280x800, the given language) logged in on the project list, then hands it over. `prepare` runs on the
  * backend before the browser opens (to register questions). Everything is removed afterwards.
  */
@@ -208,25 +206,19 @@ export async function withQuestionsBoard(
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-conversation-questions-430-"));
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
   try {
     const running = await startBoardServer(rootDir);
     server = running;
     await prepare(running);
-    browser = await chromium.launch({
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-      headless: true, args: [...CHROMIUM_LAUNCH_ARGS],
+    await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale }, async (context) => {
+      context.setDefaultTimeout(8_000);
+      await context.addInitScript({ content: INBOX_WATCH_SCRIPT });
+      const page = await context.newPage();
+      await page.goto(`${running.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(running))}`);
+      await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
+      await run({ page, server: running });
     });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
-    // A wait that never comes true fails with the element it waited for, inside the test's own time limit.
-    context.setDefaultTimeout(8_000);
-    await context.addInitScript({ content: INBOX_WATCH_SCRIPT });
-    const page = await context.newPage();
-    await page.goto(`${running.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(running))}`);
-    await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
-    await run({ page, server: running });
   } finally {
-    if (browser !== null) await browser.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }

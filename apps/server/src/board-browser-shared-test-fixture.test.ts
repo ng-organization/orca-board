@@ -4,8 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  bootWithDistCleanup,
+  createScopedBoardContexts,
   createSharedBoardBrowserManager,
   resolvePrebuiltBoardDist,
+  withTrackedBrowserContexts,
   type SharedBrowserContextLike,
   type SharedBrowserLike,
 } from "./board-browser-shared-test-fixture.ts";
@@ -192,5 +195,40 @@ describe("createSharedBoardBrowserManager", () => {
     });
     expect(fake.closedContexts).toEqual([1]);
     await manager.closeSharedBoardBrowser();
+  });
+});
+
+describe("bootWithDistCleanup and scoped context helpers", () => {
+  it("cleans up dist on server stop or failed boot and closes scoped/tracked contexts", async () => {
+    let distCleanups = 0;
+    const dist = { distDir: "/prebuilt", prebuilt: true, cleanup: () => { distCleanups += 1; return Promise.resolve(); } };
+    await expect(bootWithDistCleanup(dist, () => Promise.reject(new Error("boot-fail")))).rejects.toThrow("boot-fail");
+    expect(distCleanups).toBe(1);
+
+    let stops = 0;
+    const rawServer = { stop: () => { stops += 1; return Promise.resolve(); } };
+    const booted = await bootWithDistCleanup(dist, () => Promise.resolve(rawServer));
+    expect(booted).toBe(rawServer);
+    await booted.stop();
+    await booted.stop();
+    expect(stops).toBe(2);
+    expect(distCleanups).toBe(2);
+
+    const fake = createFakeBrowser();
+    const scoped = createScopedBoardContexts(fake.browser);
+    await scoped.newContext();
+    await scoped.newContext();
+    await scoped.closeAll();
+    expect(fake.closedContexts).toEqual([1, 2]);
+
+    const closedTracked: string[] = [];
+    const baselineCtx = { close: () => { closedTracked.push("base"); return Promise.resolve(); } };
+    const addedCtx = { close: () => { closedTracked.push("added"); return Promise.resolve(); } };
+    const active: SharedBrowserContextLike[] = [baselineCtx];
+    await withTrackedBrowserContexts({ isConnected: () => true, contexts: () => active }, () => {
+      active.push(addedCtx);
+      return Promise.resolve();
+    });
+    expect(closedTracked).toEqual(["added"]);
   });
 });

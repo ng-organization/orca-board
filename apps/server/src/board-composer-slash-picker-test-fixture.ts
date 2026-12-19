@@ -1,21 +1,22 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   ConversationSessionIdSchema,
   type ListAgentSlashCommandsOutput,
   type SlashCommand,
 } from "@orca-board/contract";
-import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { Browser, BrowserContext, Page, Route } from "playwright-core";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
   expandCollapsedProjects,
+  getSharedBoardBrowser,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withTrackedBrowserContexts,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -27,7 +28,6 @@ import { startServer, type RunningServer } from "./index.ts";
 //   或者先压着不回（answer 返回一个还没兑现的 Promise）。
 // - 发话接口 `POST /api/agents/<id>/messages` 照常发到后台，浏览器里记下每次请求带的文字。
 // - 页面上的东西只用看得到的文字、role 和读屏属性找；发话框沿用已有的 `composer-textarea`，消息列表沿用已有的 `conversation-scroll`。
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const SLASH_PATH_RE = /^\/api\/agents\/([^/]+)\/slash-commands$/u;
 const SEND_PATH_RE = /^\/api\/agents\/[^/]+\/messages$/u;
 const FETCHED_AT = "2026-12-10T09:00:00.000Z";
@@ -174,9 +174,7 @@ export async function startBoardServer(rootDir: string, spec: BoardServerSpec): 
       }
       : { kind: "empty" as const }),
   };
-  const boardDistDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: boardDistDir, emptyOutDir: true } });
-  return bootWithBoardClock((now) => startServer({
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({
     boardDistDir, now,
     sessionLocator,
     configOptions: {
@@ -185,7 +183,7 @@ export async function startBoardServer(rootDir: string, spec: BoardServerSpec): 
         XDG_RUNTIME_DIR: join(rootDir, "xdg-runtime"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
-  }));
+  })));
 }
 
 function fulfillSlash(route: Route, answer: SlashAnswer): Promise<void> {
@@ -266,19 +264,15 @@ export async function withServerAndBrowser(
   body: (server: RunningServer, browser: Browser, rootDir: string) => Promise<void>,
 ): Promise<void> {
   const rootDir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-  const cleanups: (() => Promise<void>)[] = [];
+  let server: RunningServer | null = null;
   try {
-    const server = await boot(rootDir);
-    cleanups.unshift(() => server.stop());
-    const browser = await chromium.launch({
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-      headless: true,
-      args: [...CHROMIUM_LAUNCH_ARGS],
+    server = await boot(rootDir);
+    const running = server;
+    await withTrackedBrowserContexts(await getSharedBoardBrowser(), async (browser) => {
+      await body(running, browser, rootDir);
     });
-    cleanups.unshift(() => browser.close());
-    await body(server, browser, rootDir);
   } finally {
-    for (const cleanup of cleanups) await cleanup();
+    if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }
 }

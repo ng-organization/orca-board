@@ -1,12 +1,10 @@
-import type { Browser, Locator, Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import type { ResolvedBoardDist } from "./board-browser-test-fixture.ts";
 import {
-  buildBoardInto,
   listQuestions,
   postAnswer,
+  resolveObservedBoardDist,
   withObservedBoard,
   type FakeAiSpec,
   type ListedQuestion,
@@ -17,7 +15,6 @@ import { claudeAnsweredScreen, claudeAskScreen, reportKeyPresses } from "./board
 import {
   PHONE,
   isAnswerPost,
-  launchBoardBrowser,
   openConversation,
   readLayout,
   shownLines,
@@ -63,19 +60,14 @@ const OLD_TEXTS: readonly string[] = [
 ];
 const MISMATCH_WORDS = /对不上|不一致|不匹配|不符|变了|变化|换成|换了|核对|找不到|没找到|已经过去|已被|不是这道|没在等/u;
 
-let buildRoot = "";
-let boardDist = "";
-let browser: Browser | null = null;
+let boardDist: ResolvedBoardDist | null = null;
 
 beforeAll(async () => {
-  buildRoot = mkdtempSync(join(tmpdir(), "orca-board-observed-keys-764-mismatch-"));
-  boardDist = await buildBoardInto(buildRoot);
-  browser = await launchBoardBrowser();
+  boardDist = await resolveObservedBoardDist();
 });
 
 afterAll(async () => {
-  if (browser !== null) await browser.close();
-  if (buildRoot !== "") rmSync(buildRoot, { recursive: true, force: true });
+  await boardDist?.cleanup();
 });
 
 async function askQuestionOf(server: RunningServer): Promise<ListedQuestion> {
@@ -105,9 +97,8 @@ const PHONE_CASES = [
 ] as const;
 
 it.each(PHONE_CASES)("#764 验收 2（终端画面与卡片对不上时坚决不按键并在卡片上提示哪里对不上）：390×844 手指提交前「$label」，后台读了画面、0 次按键，卡片区域提示对不上且不溢出", async ({ screen }) => {
-  await withObservedBoard([ASK_AI], boardDist, async ({ server, core }) => {
-    if (browser === null) throw new Error("the browser did not start");
-    await withBoardPage(browser, server, "phone", async (page) => {
+  await withObservedBoard([ASK_AI], boardDist?.distDir ?? "", async ({ server, core }) => {
+    await withBoardPage(server, "phone", async (page) => {
       const view = await openConversation(page, "phone", "m1:t1", ASK_AI.name);
       const dock = view.getByTestId(`ask-user-dock-${(await askQuestionOf(server)).id}`);
       await dock.getByText("release-2026-12", { exact: true }).waitFor({ state: "visible" });

@@ -1,12 +1,9 @@
-import type { Browser } from "playwright-core";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import type { ResolvedBoardDist } from "./board-browser-test-fixture.ts";
 import {
-  buildBoardInto,
   listQuestions,
   postAnswer,
+  resolveObservedBoardDist,
   withObservedBoard,
   type FakeAiSpec,
   type FakeCore,
@@ -14,7 +11,7 @@ import {
   type ScreenSpec,
 } from "./board-observed-question-keys-test-fixture.ts";
 import { claudeIdlePromptScreen, claudePermissionScreen, reportKeyPresses } from "./board-observed-question-keys-screens-test-fixture.ts";
-import { PHONE, isAnswerPost, launchBoardBrowser, openConversation, readLayout, withBoardPage } from "./board-observed-question-keys-page-test-fixture.ts";
+import { PHONE, isAnswerPost, openConversation, readLayout, withBoardPage } from "./board-observed-question-keys-page-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 
 // #764 验收 3：手动起的 Claude Code 要跑 `pnpm run build`，终端弹出批准框（Yes / 不再问 / No）。
@@ -47,19 +44,14 @@ function bashAi(screen: ScreenSpec): FakeAiSpec {
   };
 }
 
-let buildRoot = "";
-let boardDist = "";
-let browser: Browser | null = null;
+let boardDist: ResolvedBoardDist | null = null;
 
 beforeAll(async () => {
-  buildRoot = mkdtempSync(join(tmpdir(), "orca-board-observed-keys-764-approval-"));
-  boardDist = await buildBoardInto(buildRoot);
-  browser = await launchBoardBrowser();
+  boardDist = await resolveObservedBoardDist();
 });
 
 afterAll(async () => {
-  if (browser !== null) await browser.close();
-  if (buildRoot !== "") rmSync(buildRoot, { recursive: true, force: true });
+  await boardDist?.cleanup();
 });
 
 async function approvalOf(server: RunningServer): Promise<ListedQuestion> {
@@ -85,9 +77,8 @@ const TAP_CASES = [
 
 it.each(TAP_CASES)("#764 验收 3（手动起的 AI 批准题可点批准/拒绝，且专门测试挡住 ADR 0017 记过的按错场景）：场景 A，390×844 手指轻触「$label」，核对命令与选项后只按选项键，终端记下的决定与所点一致", async ({ screen, button, expected }) => {
   const ai = bashAi(screen);
-  await withObservedBoard([ai], boardDist, async ({ server, core }) => {
-    if (browser === null) throw new Error("the browser did not start");
-    await withBoardPage(browser, server, "phone", async (page) => {
+  await withObservedBoard([ai], boardDist?.distDir ?? "", async ({ server, core }) => {
+    await withBoardPage(server, "phone", async (page) => {
       const view = await openConversation(page, "phone", "m1:t2", ai.name);
       const question = await approvalOf(server);
       expect(question.kind, "后台从对话文件认出的是批准题").toBe("approval");

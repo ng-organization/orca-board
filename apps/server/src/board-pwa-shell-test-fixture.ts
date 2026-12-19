@@ -1,13 +1,20 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { BrowserContext, Page } from "playwright-core";
 import { expect } from "vitest";
 import { z } from "zod";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  createScopedBoardContexts,
+  getSharedBoardBrowser,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  type ScopedBoardContexts,
+} from "./board-browser-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -16,7 +23,6 @@ import { startServer, type RunningServer } from "./index.ts";
 // 打出来由后台直接发。浏览器经过一条可以「拔线」的本机转发连到看板：拔线 = 浏览器上下文离线 + 转发口关掉、
 // 已有连接全断，相当于手机断开 Tailscale。所有判断都从外面读：响应头和内容、页面上看得到的东西、
 // 浏览器里的 Cache Storage / IndexedDB / localStorage、请求里带的凭证。
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const SIGNED_IN_TIMEOUT_MS = 8_000;
 
 /** 旧版看板把凭证原文存在 localStorage 的这个键下；已经在用的浏览器里就是这样。 */
@@ -89,10 +95,8 @@ export function describeCspProblems(label: string, policy: string | null): reado
 /** 起假 herdr-core 和真后台，看板照发布时的方式打包后由后台发。 */
 export async function startPwaServer(rootDir: string): Promise<RunningServer> {
   const fixture = createSeg3E2eFixture(rootDir);
-  const distDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-  return bootWithBoardClock((now) => startServer({
-    boardDistDir: distDir,
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({
+    boardDistDir,
     configOptions: {
       env: {
         ORCA_HOME: fixture.orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fixture.fakeHcBin,
@@ -101,7 +105,7 @@ export async function startPwaServer(rootDir: string): Promise<RunningServer> {
     },
     sessionLocator: fixture.sessionLocator,
     now,
-  }));
+  })));
 }
 
 interface CuttableLink {
@@ -178,9 +182,13 @@ export async function waitForSignedIn(page: Page): Promise<void> {
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: SIGNED_IN_TIMEOUT_MS });
 }
 
-async function openPwaPage(browser: Browser, origin: string, options: PwaPageOptions): Promise<PwaPage> {
+async function openPwaPage(
+  contexts: ScopedBoardContexts<BrowserContext>,
+  origin: string,
+  options: PwaPageOptions,
+): Promise<PwaPage> {
   const legacy = options.legacyToken;
-  const context = await browser.newContext({
+  const context = await contexts.newContext({
     viewport: { width: 1280, height: 800 },
     locale: "zh-CN",
     ...(legacy !== undefined
@@ -200,11 +208,11 @@ async function openPwaPage(browser: Browser, origin: string, options: PwaPageOpt
   return { page, context, bearerTokens: () => [...seen] };
 }
 
-function createEnv(server: RunningServer, link: CuttableLink, browser: Browser): PwaBoardEnv {
+function createEnv(server: RunningServer, link: CuttableLink, contexts: ScopedBoardContexts<BrowserContext>): PwaBoardEnv {
   return {
     origin: link.baseUrl,
     ownerToken: server.ownerToken,
-    openPage: (options: PwaPageOptions = {}) => openPwaPage(browser, link.baseUrl, options),
+    openPage: (options: PwaPageOptions = {}) => openPwaPage(contexts, link.baseUrl, options),
     async signIn(target: PwaPage): Promise<string> {
       const code = await mintBoardPairingCode(server);
       await target.page.goto(`${link.baseUrl}/#code=${encodeURIComponent(code)}`);
@@ -232,20 +240,19 @@ function createEnv(server: RunningServer, link: CuttableLink, browser: Browser):
   };
 }
 
-/** 起后台、可拔线的转发和浏览器；结束时全部关掉、删临时目录。 */
+/** 起后台、可拔线的转发并在共享浏览器上开上下文；结束时全部关掉、删临时目录。 */
 export async function withPwaBoard(run: (env: PwaBoardEnv) => Promise<void>): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-pwa-572-"));
   let server: RunningServer | null = null;
   let link: CuttableLink | null = null;
-  let browser: Browser | null = null;
+  let contexts: ScopedBoardContexts<BrowserContext> | null = null;
   try {
     server = await startPwaServer(rootDir);
     link = await startCuttableLink(new URL(server.baseUrl));
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    await run(createEnv(server, link, browser));
+    contexts = createScopedBoardContexts(await getSharedBoardBrowser());
+    await run(createEnv(server, link, contexts));
   } finally {
-    if (browser !== null) await browser.close();
+    await contexts?.closeAll();
     if (link !== null) link.cut();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });

@@ -1,10 +1,13 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
-import { build as viteBuild } from "vite";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { bootWithBoardClock } from "./board-browser-test-fixture.ts";
+import {
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  resolvePrebuiltBoardDist,
+} from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 // #448 fixture: Claude Code conversation files holding slash-command records, written the way Claude Code 2.1.332
@@ -187,17 +190,17 @@ export async function startSlashCommandServer(
     writeConversation(convFile, ai.records);
     return { ...ai, agentId: `m1:${ai.address}`, cwd, convFile };
   });
-  let boardDistDir: string | undefined;
-  if (options?.withBoard === true) {
-    boardDistDir = join(rootDir, "board-dist");
-    await viteBuild({ root: resolve(import.meta.dirname, "../../board"), logLevel: "silent", build: { outDir: boardDistDir, emptyOutDir: true } });
-  }
   const env = {
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, placed),
     HC_SESSION: "isolated-slash-command-448", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
+  if (options?.withBoard === true) {
+    const server = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+      bootWithBoardClock((now) => startServer({ configOptions: { env }, sessionLocator: locatorFor(placed), now, boardDistDir })));
+    return { server };
+  }
   const server = await bootWithBoardClock((now) => startServer({
-    configOptions: { env }, sessionLocator: locatorFor(placed), now, ...(boardDistDir !== undefined ? { boardDistDir } : {}),
+    configOptions: { env }, sessionLocator: locatorFor(placed), now,
   }));
   return { server };
 }

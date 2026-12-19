@@ -1,10 +1,15 @@
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
+} from "./board-browser-test-fixture.ts";
 import { expandAllCollapsed } from "./board-terminal-tree-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { z } from "zod";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { BrowserContext, Locator, Page } from "playwright-core";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -112,18 +117,16 @@ async function startLookServer(rootDir: string): Promise<RunningServer> {
   const hcBin = join(rootDir, "fake-hc-tree-look-472");
   writeFileSync(hcBin, fakeHcSource(LOOK_TERMINALS.map((spec, index) => hcRecord(rootDir, spec, index))), "utf8");
   chmodSync(hcBin, 0o755);
-  const distDir = join(rootDir, "dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "home"), ORCA_PORT: "0", ORCA_HC_BIN: hcBin, HC_SESSION: "isolated-board-tree-look-e2e-472",
     XDG_RUNTIME_DIR: join(rootDir, "runtime"), XDG_DATA_HOME: join(rootDir, "data"),
   };
-  return bootWithBoardClock((now) => startServer({ boardDistDir: distDir, configOptions: { env }, sessionLocator: NO_SESSIONS, now }));
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+    bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator: NO_SESSIONS, now })));
 }
 
-async function openLookPage(browser: Browser, server: RunningServer): Promise<{ readonly page: Page; readonly sidebar: Locator }> {
+async function openLookPage(context: BrowserContext, server: RunningServer): Promise<{ readonly page: Page; readonly sidebar: Locator }> {
   const code = await mintBoardPairingCode(server);
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN", colorScheme: "dark" });
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
   const sidebar = page.locator("aside.board-sidebar");
@@ -142,15 +145,13 @@ async function openLookPage(browser: Browser, server: RunningServer): Promise<{ 
 export async function withLookBoard(run: (board: { readonly page: Page; readonly sidebar: Locator }) => Promise<void>): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-tree-look-472-"));
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
   try {
-    server = await startLookServer(rootDir);
-    browser = await chromium.launch({
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS],
+    const running = await startLookServer(rootDir);
+    server = running;
+    await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN", colorScheme: "dark" }, async (context) => {
+      await run(await openLookPage(context, running));
     });
-    await run(await openLookPage(browser, server));
   } finally {
-    if (browser !== null) await browser.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }

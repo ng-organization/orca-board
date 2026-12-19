@@ -1,16 +1,16 @@
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { join } from "node:path";
+import type { BrowserContext, Page } from "playwright-core";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema } from "@orca-board/contract";
-import { build as viteBuild } from "vite";
 import { startServer, type RunningServer } from "./index.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
   expandCollapsedProjects,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 
@@ -21,7 +21,6 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 // a real browser at the given window size, showing that AI's conversation; everything else is read from outside
 // by the existing test ids (`conversation-view`, `block-*`, `delivery-badge-*`, `jump-latest-button`, ...).
 // No message text contains the role names (the Chinese "you", "You", "AI"), so they can be looked for anywhere.
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const SESSION_ID = "sess-style-400";
 const AGENT_NAME = "claude-style";
 const AGENT_ID = "m1:t1";
@@ -188,9 +187,8 @@ export interface ConversationBoard {
   readonly sendOwnerMessage: (text: string) => Promise<void>;
 }
 
-async function openConversation(browser: Browser, server: RunningServer, size: WindowSize, locale: BoardLocale): Promise<Page> {
+async function openConversation(context: BrowserContext, server: RunningServer): Promise<Page> {
   const code = await mintBoardPairingCode(server);
-  const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 1, locale });
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
@@ -204,18 +202,17 @@ async function openConversation(browser: Browser, server: RunningServer, size: W
 async function startStyleServer(rootDir: string, convFile: string): Promise<RunningServer> {
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
-  const outDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, workDir, convFile),
     HC_SESSION: "isolated-board-conversation-style-e2e-400", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  return bootWithBoardClock((now) => startServer({ boardDistDir: outDir, configOptions: { env }, sessionLocator: locatorFor(convFile), now }));
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+    bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator: locatorFor(convFile), now })));
 }
 
 /**
- * Builds the board, starts an isolated backend on the fake herdr-core and a browser, then for each locale opens
- * the board at `size`, opens the AI's conversation (waits for its last reply), parks the mouse at the top-left
+ * Starts an isolated backend on the fake herdr-core, then for each locale opens the board in a fresh context
+ * at `size`, opens the AI's conversation (waits for its last reply), parks the mouse at the top-left
  * corner and hands the board over. Everything is removed afterwards.
  */
 export async function withConversationBoard(
@@ -226,24 +223,21 @@ export async function withConversationBoard(
   const convFile = join(rootDir, `${SESSION_ID}.jsonl`);
   writeFileSync(convFile, `${conversationLines().join("\n")}\n`, "utf8");
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
   try {
     const running = await startStyleServer(rootDir, convFile);
     server = running;
-    browser = await chromium.launch({
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }), headless: true, args: [...CHROMIUM_LAUNCH_ARGS],
-    });
     const appendRecord = (record: ClaudeRecord): void => { appendFileSync(convFile, `${JSON.stringify(record)}\n`, "utf8"); };
     const sendOwnerMessage = async (text: string): Promise<void> => {
       await ownerPost(running, `/api/agents/${encodeURIComponent(AGENT_ID)}/messages`, { expectedStatus: "working", text });
     };
     for (const locale of options.locales ?? ["zh-CN"]) {
-      const page = await openConversation(browser, running, options.size, locale);
-      await run({ page, appendRecord, sendOwnerMessage }, locale);
-      await page.context().close();
+      const contextOpts = { viewport: { width: options.size.width, height: options.size.height }, deviceScaleFactor: 1, locale };
+      await withBoardBrowserContext(contextOpts, async (context) => {
+        const page = await openConversation(context, running);
+        await run({ page, appendRecord, sendOwnerMessage }, locale);
+      });
     }
   } finally {
-    if (browser !== null) await browser.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }

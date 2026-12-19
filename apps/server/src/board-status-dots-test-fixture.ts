@@ -1,16 +1,16 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { BrowserContext, Locator, Page } from "playwright-core";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { expandAllCollapsed } from "./board-terminal-tree-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
@@ -22,7 +22,6 @@ import { startServer, type RunningServer } from "./index.ts";
 // - `agents.markRead` calls are the board's `POST .../agents/<agentId>/read` requests, recorded in order;
 // - agent ids come from the server's own `GET /api/agents`.
 const MARK_READ_PATH = /\/agents\/([^/]+)\/read$/u;
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 
 type HcStatus = "blocked" | "error" | "working" | "done" | "idle" | "unreported" | "shell";
@@ -111,13 +110,12 @@ async function startDotServer(rootDir: string, terminals: readonly DotTerminal[]
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
   const fakeHcBin = writeFakeHc(rootDir, terminals.map((spec, index) => buildHcRecord(workDir, spec, index)));
-  const outDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir, emptyOutDir: true } });
   const env = {
     ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: fakeHcBin, HC_SESSION: "isolated-board-dots-e2e-386",
     XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  return bootWithBoardClock((now) => startServer({ boardDistDir: outDir, configOptions: { env }, sessionLocator: NO_SESSION, now }));
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+    bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator: NO_SESSION, now })));
 }
 
 async function ownerRequest(server: RunningServer, method: "GET" | "POST", path: string): Promise<string> {
@@ -150,9 +148,8 @@ interface OpenedBoard {
   readonly markReadCalls: () => readonly string[];
 }
 
-async function openBoard(browser: Browser, server: RunningServer, locale: BoardLocale, openByName: string): Promise<OpenedBoard> {
+async function openBoard(context: BrowserContext, server: RunningServer, openByName: string): Promise<OpenedBoard> {
   const code = await mintBoardPairingCode(server);
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale });
   const page = await context.newPage();
   const markReadCalls = recordMarkReads(page);
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
@@ -167,7 +164,7 @@ async function openBoard(browser: Browser, server: RunningServer, locale: BoardL
 }
 
 /**
- * Starts the server and a browser once, then for each locale opens the board, clicks `openByName` (an AI
+ * Starts the server once, then for each locale opens the board in a fresh context, clicks `openByName` (an AI
  * that is not `new_reply`, so nothing is marked read on the way in), expands every collapsed place in the
  * left column, parks the mouse in the bottom-right corner and hands the board over.
  */
@@ -178,26 +175,24 @@ export async function withDotBoard(
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-dots-386-"));
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
   try {
     server = await startDotServer(rootDir, terminals);
-    const agentIds = await listAgentIds(server);
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
+    const running = server;
+    const agentIds = await listAgentIds(running);
     for (const locale of options.locales) {
-      const { page, markReadCalls } = await openBoard(browser, server, locale, options.openByName);
-      const sidebar = page.locator("aside.board-sidebar");
-      const row = (address: string): Locator => sidebar.locator(`[role="treeitem"][data-terminal-id="${terminalId(address)}"]`);
-      const agentIdOf = (name: string): string => {
-        const id = agentIds.get(name);
-        if (id === undefined) throw new Error(`the server lists no AI named ${name}`);
-        return id;
-      };
-      await run({ page, sidebar, row, dot: (address) => row(address).locator("[data-status-dot]"), agentIdOf, markReadCalls }, locale);
-      await page.context().close();
+      await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale }, async (context) => {
+        const { page, markReadCalls } = await openBoard(context, running, options.openByName);
+        const sidebar = page.locator("aside.board-sidebar");
+        const row = (address: string): Locator => sidebar.locator(`[role="treeitem"][data-terminal-id="${terminalId(address)}"]`);
+        const agentIdOf = (name: string): string => {
+          const id = agentIds.get(name);
+          if (id === undefined) throw new Error(`the server lists no AI named ${name}`);
+          return id;
+        };
+        await run({ page, sidebar, row, dot: (address) => row(address).locator("[data-status-dot]"), agentIdOf, markReadCalls }, locale);
+      });
     }
   } finally {
-    if (browser !== null) await browser.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }

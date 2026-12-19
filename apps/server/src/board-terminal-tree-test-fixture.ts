@@ -1,14 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { Locator, Page } from "playwright-core";
 import { startServer, type RunningServer } from "./index.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { fakeHcHelloWireResult } from "./adapters/herdr-hello-test-fixture.ts";
-import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
+import {
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
+} from "./board-browser-test-fixture.ts";
 
 // #352 browser fixture: a fake herdr-core whose terminal records carry `parent` and `labels`, so the
 // backend half (#351) and the board half (#352) are both exercised; the left column is read from the DOM.
@@ -20,8 +25,6 @@ import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolve
 //   a parent row comes before its children in document order (flat list or nested `role="group"` both work);
 // - the `role=` / `group=` values are shown in elements carrying `data-label-key="role"` / `"group"`;
 // - a collapsed place is opened by a `button` (or `role="button"`) with `aria-expanded="false"`.
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
 const EMPTY_SESSION_LOCATOR: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const COLLAPSED_TOGGLE = 'button[aria-expanded="false"], [role="button"][aria-expanded="false"]';
 const MAX_EXPAND_CLICKS = 30;
@@ -140,10 +143,8 @@ async function startTreeServer(rootDir: string, terminals: readonly TreeTerminal
     execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
   }
   const fakeHcBin = writeFakeHc(rootDir, terminals.map((spec, index) => buildHcRecord(rootDir, spec, index)));
-  const distDir = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
-  return bootWithBoardClock((now) => startServer({
-    boardDistDir: distDir, now,
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({
+    boardDistDir, now,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"),
@@ -155,7 +156,7 @@ async function startTreeServer(rootDir: string, terminals: readonly TreeTerminal
       },
     },
     sessionLocator: EMPTY_SESSION_LOCATOR,
-  }));
+  })));
 }
 
 /** Opens the board, clicks `openByName` (an AI) so the left column appears, and hands over the page. */
@@ -166,36 +167,35 @@ export async function withTreeBoard(
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-tree-352-"));
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
   try {
-    server = await startTreeServer(rootDir, terminals);
-    const code = await mintBoardPairingCode(server);
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-    const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" })).newPage();
-    await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
-    const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
-    await list.waitFor({ state: "visible", timeout: 8_000 });
-    const ownerProject = terminals.find((spec) => spec.name === openByName)?.project;
-    const ownerScope = ownerProject !== undefined
-      ? list.locator(`[data-testid^="project-section-"][data-project-name="${ownerProject}"]`)
-      : list;
-    const toggle = ownerScope.locator('[data-testid^="project-row-"] [aria-expanded="false"]').first();
-    if ((await toggle.count()) > 0) await toggle.click();
-    await ownerScope.getByText(openByName, { exact: true }).first().click();
-    const sidebar = page.locator("aside.board-sidebar");
-    await sidebar.waitFor({ state: "visible", timeout: 8_000 });
-    await run({
-      page,
-      sidebar,
-      hcRecord: (spec) => buildHcRecord(rootDir, spec, 50),
-      pushEvents: (events) => {
-        writeFileSync(join(rootDir, "hc-events.json"), JSON.stringify(events), "utf8");
-        process.kill(Number.parseInt(readFileSync(join(rootDir, "hc-events.pid"), "utf8").trim(), 10), "SIGUSR1");
-      },
+    const running = await startTreeServer(rootDir, terminals);
+    server = running;
+    const code = await mintBoardPairingCode(running);
+    await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" }, async (context) => {
+      const page = await context.newPage();
+      await page.goto(`${running.baseUrl}/#code=${encodeURIComponent(code)}`);
+      const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+      await list.waitFor({ state: "visible", timeout: 8_000 });
+      const ownerProject = terminals.find((spec) => spec.name === openByName)?.project;
+      const ownerScope = ownerProject !== undefined
+        ? list.locator(`[data-testid^="project-section-"][data-project-name="${ownerProject}"]`)
+        : list;
+      const toggle = ownerScope.locator('[data-testid^="project-row-"] [aria-expanded="false"]').first();
+      if ((await toggle.count()) > 0) await toggle.click();
+      await ownerScope.getByText(openByName, { exact: true }).first().click();
+      const sidebar = page.locator("aside.board-sidebar");
+      await sidebar.waitFor({ state: "visible", timeout: 8_000 });
+      await run({
+        page,
+        sidebar,
+        hcRecord: (spec) => buildHcRecord(rootDir, spec, 50),
+        pushEvents: (events) => {
+          writeFileSync(join(rootDir, "hc-events.json"), JSON.stringify(events), "utf8");
+          process.kill(Number.parseInt(readFileSync(join(rootDir, "hc-events.pid"), "utf8").trim(), 10), "SIGUSR1");
+        },
+      });
     });
   } finally {
-    if (browser !== null) await browser.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }

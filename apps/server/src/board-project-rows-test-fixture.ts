@@ -1,17 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, type Locator, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import { join } from "node:path";
+import type { Locator, Page } from "playwright-core";
 import { z } from "zod";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -30,7 +30,6 @@ import { startServer, type RunningServer } from "./index.ts";
 //   the project's tree; every terminal row is `[role="treeitem"][data-terminal-id="m1:<address>"]` (#352);
 // - the bottom entry bar `[data-testid="sidebar-bottom-entries"]` sits below the project rows with four buttons (`role="tablist"` removed in #648).
 // Project ids come from the server's own `GET /api/agents`.
-const BOARD_ROOT = resolve(import.meta.dirname, "../../board");
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const FIRST_CREATED_MS = Date.parse("2026-12-09T09:00:00.000Z");
 const WIDE = { width: 1280, height: 800 } as const;
@@ -163,14 +162,13 @@ async function startRowsServer(rootDir: string): Promise<RunningServer> {
     execFileSync("git", ["init", "-q", join(rootDir, project)], { stdio: "ignore" });
   }
   const fakeCore = await writeFakeCore(rootDir);
-  const boardDist = join(rootDir, "board-dist");
-  await viteBuild({ root: BOARD_ROOT, logLevel: "silent", build: { emptyOutDir: true, outDir: boardDist } });
   const env = {
     ORCA_HC_BIN: fakeCore, ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0",
     HC_SESSION: "isolated-board-project-rows-e2e-457",
     XDG_DATA_HOME: join(rootDir, "xdg-data"), XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
   };
-  return bootWithBoardClock((now) => startServer({ sessionLocator: NO_SESSION, boardDistDir: boardDist, configOptions: { env }, now }));
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+    bootWithBoardClock((now) => startServer({ sessionLocator: NO_SESSION, boardDistDir, configOptions: { env }, now })));
 }
 
 async function asOwner(server: RunningServer, method: "GET" | "POST", path: string): Promise<string> {
@@ -234,26 +232,23 @@ export async function withRowsBoard(options: RowsBoardOptions, run: (board: Rows
     cleanups.unshift(() => server.stop());
     const projectId = await projectIds(server);
     const code = await mintBoardPairingCode(server);
-    const browser = await chromium.launch({
-      args: [...CHROMIUM_LAUNCH_ARGS], headless: true,
-      executablePath: resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() }),
-    });
-    cleanups.unshift(() => browser.close());
-    const page = await browser.newPage({ locale: options.locale ?? "zh-CN", viewport: WIDE });
-    await page.goto(new URL(`/#code=${encodeURIComponent(code)}`, server.baseUrl).href);
-    await clickOpenByNameInSidebar(page, options.openByName);
-    await page.locator("aside.board-sidebar").waitFor({ state: "visible", timeout: 8_000 });
-    await run({
-      page,
-      projectId,
-      projectRow: (project) => page.locator("aside.board-sidebar").getByTestId(`project-row-${projectId(project)}`),
-      setStatus: async (address, status) => {
-        pushes += 1;
-        const change = { terminal: address, data: statusEventData(status, Date.now()) };
-        await writeFile(join(rootDir, `push-${String(pushes)}.json`), JSON.stringify([change]), "utf8");
-        const pid = Number.parseInt((await readFile(join(rootDir, "core.pid"), "utf8")).trim(), 10);
-        process.kill(pid, "SIGUSR1");
-      },
+    await withBoardBrowserContext({ locale: options.locale ?? "zh-CN", viewport: WIDE }, async (context) => {
+      const page = await context.newPage();
+      await page.goto(new URL(`/#code=${encodeURIComponent(code)}`, server.baseUrl).href);
+      await clickOpenByNameInSidebar(page, options.openByName);
+      await page.locator("aside.board-sidebar").waitFor({ state: "visible", timeout: 8_000 });
+      await run({
+        page,
+        projectId,
+        projectRow: (project) => page.locator("aside.board-sidebar").getByTestId(`project-row-${projectId(project)}`),
+        setStatus: async (address, status) => {
+          pushes += 1;
+          const change = { terminal: address, data: statusEventData(status, Date.now()) };
+          await writeFile(join(rootDir, `push-${String(pushes)}.json`), JSON.stringify([change]), "utf8");
+          const pid = Number.parseInt((await readFile(join(rootDir, "core.pid"), "utf8")).trim(), 10);
+          process.kill(pid, "SIGUSR1");
+        },
+      });
     });
   } finally {
     for (const cleanup of cleanups) await cleanup();

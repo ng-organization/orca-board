@@ -96,6 +96,7 @@ export async function resolvePrebuiltBoardDist(
 
 export interface SharedBrowserContextLike {
   readonly close: () => Promise<void>;
+  readonly once?: (event: "close", listener: () => void) => unknown;
 }
 
 export interface SharedBrowserLike<TContext extends SharedBrowserContextLike> {
@@ -103,6 +104,96 @@ export interface SharedBrowserLike<TContext extends SharedBrowserContextLike> {
   readonly once: (event: "disconnected", listener: () => void) => unknown;
   readonly newContext: (options?: BrowserContextOptions) => Promise<TContext>;
   readonly close: () => Promise<void>;
+}
+
+export interface ScopedBoardContexts<TContext extends SharedBrowserContextLike> {
+  readonly newContext: (options?: BrowserContextOptions) => Promise<TContext>;
+  readonly closeAll: () => Promise<void>;
+}
+
+function attachServerStopCleanup<T extends { stop(): Promise<void> }>(
+  server: T,
+  cleanup: () => Promise<void>,
+): T {
+  const originalStop = server.stop.bind(server);
+  let cleanupPromise: Promise<void> | null = null;
+  return Object.assign(server, {
+    stop: async (): Promise<void> => {
+      try {
+        await originalStop();
+      } finally {
+        cleanupPromise ??= cleanup();
+        await cleanupPromise;
+      }
+    },
+  });
+}
+
+export async function bootWithDistCleanup<T extends { stop(): Promise<void> }>(
+  dist: ResolvedBoardDist,
+  boot: (boardDistDir: string) => Promise<T>,
+): Promise<T> {
+  try {
+    const server = await boot(dist.distDir);
+    return attachServerStopCleanup(server, dist.cleanup);
+  } catch (err: unknown) {
+    await dist.cleanup();
+    throw err;
+  }
+}
+
+export function createScopedBoardContexts<TContext extends SharedBrowserContextLike>(
+  browser: SharedBrowserLike<TContext>,
+): ScopedBoardContexts<TContext> {
+  const opened = new Set<TContext>();
+  return {
+    newContext: async (options?: BrowserContextOptions): Promise<TContext> => {
+      const context = await browser.newContext(options);
+      opened.add(context);
+      context.once?.("close", () => {
+        opened.delete(context);
+      });
+      return context;
+    },
+    closeAll: async (): Promise<void> => {
+      if (!browser.isConnected()) {
+        opened.clear();
+        return;
+      }
+      for (const context of [...opened]) {
+        opened.delete(context);
+        await context.close();
+      }
+    },
+  };
+}
+
+async function closeAddedBrowserContexts(
+  browser: { readonly isConnected: () => boolean; readonly contexts: () => readonly SharedBrowserContextLike[] },
+  baseline: ReadonlySet<SharedBrowserContextLike>,
+): Promise<void> {
+  if (!browser.isConnected()) return;
+  for (const context of browser.contexts()) {
+    if (!baseline.has(context)) await context.close();
+  }
+}
+
+export async function withTrackedBrowserContexts<
+  TBrowser extends {
+    readonly isConnected: () => boolean;
+    readonly contexts: () => readonly SharedBrowserContextLike[];
+  },
+  T,
+>(
+  browser: TBrowser,
+  fn: (browser: TBrowser) => Promise<T>,
+): Promise<T> {
+  const baseline = new Set<SharedBrowserContextLike>(browser.contexts());
+  try {
+    return await fn(browser);
+  } finally {
+    await closeAddedBrowserContexts(browser, baseline);
+  }
 }
 
 export interface SharedBoardBrowserManager<

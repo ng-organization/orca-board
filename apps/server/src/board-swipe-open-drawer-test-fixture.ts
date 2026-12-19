@@ -1,16 +1,18 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { BrowserContext, Page } from "playwright-core";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
-  CHROMIUM_LAUNCH_ARGS,
   bootWithBoardClock,
+  bootWithDistCleanup,
+  createScopedBoardContexts,
+  getSharedBoardBrowser,
   mintBoardPairingCode,
-  resolveBoardBrowserExecutable,
+  resolvePrebuiltBoardDist,
+  type ScopedBoardContexts,
 } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import {
@@ -29,8 +31,6 @@ import { startServer, type RunningServer } from "./index.ts";
 export { U12_AGENT_ID, U12_AGENT_SCREEN_MARK, U12_PROJECT };
 export const SWIPE_DIFF_FILE_PATH = "src/swipe-drawer-wide-diff.ts";
 export const SWIPE_PLAIN_READY_MARK = "SWIPE_DRAWER_PLAIN_READY";
-
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const DIFF_TOOL_ID = "toolu_swipe_diff_1";
 const SESSION_ID = "sess-swipe-722";
 const BASE_MS = Date.parse("2026-12-10T09:00:00.000Z");
@@ -213,8 +213,11 @@ export interface SwipeDrawerBoardEnv {
   readonly openDesktopBoard: () => Promise<Page>;
 }
 
-async function openPairedMobileConversation(browser: Browser, server: RunningServer): Promise<Page> {
-  const ctx = await browser.newContext({
+async function openPairedMobileConversation(
+  contexts: ScopedBoardContexts<BrowserContext>,
+  server: RunningServer,
+): Promise<Page> {
+  const ctx = await contexts.newContext({
     viewport: { ...U5_MOBILE },
     hasTouch: true,
     isMobile: true,
@@ -230,8 +233,11 @@ async function openPairedMobileConversation(browser: Browser, server: RunningSer
   return page;
 }
 
-async function openPairedDesktopBoard(browser: Browser, server: RunningServer): Promise<Page> {
-  const ctx = await browser.newContext({ viewport: { ...U5_DESKTOP }, locale: "zh-CN" });
+async function openPairedDesktopBoard(
+  contexts: ScopedBoardContexts<BrowserContext>,
+  server: RunningServer,
+): Promise<Page> {
+  const ctx = await contexts.newContext({ viewport: { ...U5_DESKTOP }, locale: "zh-CN" });
   const page = await ctx.newPage();
   const code = await mintBoardPairingCode(server);
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
@@ -240,13 +246,11 @@ async function openPairedDesktopBoard(browser: Browser, server: RunningServer): 
   return page;
 }
 
-async function bootSwipeServerAndBrowser(
+async function bootSwipeServer(
   rootDir: string,
   relayPath: string,
   convFile: string,
-): Promise<{ readonly server: RunningServer; readonly browser: Browser }> {
-  const outDir = join(rootDir, "swipe-board-dist");
-  await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir, emptyOutDir: true } });
+): Promise<RunningServer> {
   const locator: SessionLocatorPort = {
     locate: () => Promise.resolve({
       kind: "located",
@@ -259,8 +263,8 @@ async function bootSwipeServerAndBrowser(
       },
     }),
   };
-  const server = await bootWithBoardClock((now) => startServer({
-    boardDistDir: outDir,
+  return bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({
+    boardDistDir,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"),
@@ -273,10 +277,7 @@ async function bootSwipeServerAndBrowser(
     },
     sessionLocator: locator,
     now,
-  }));
-  const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-  const browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS] });
-  return { server, browser };
+  })));
 }
 
 export async function withSwipeDrawerBoard(run: (env: SwipeDrawerBoardEnv) => Promise<void>): Promise<void> {
@@ -284,17 +285,19 @@ export async function withSwipeDrawerBoard(run: (env: SwipeDrawerBoardEnv) => Pr
   const core = await FakeU12Core.start(rootDir);
   const convFile = join(rootDir, `${SESSION_ID}.jsonl`);
   writeFileSync(convFile, buildSwipeConversationJsonl(), "utf8");
-  let runtime: { readonly server: RunningServer; readonly browser: Browser } | null = null;
+  let server: RunningServer | null = null;
+  let contexts: ScopedBoardContexts<BrowserContext> | null = null;
   try {
-    runtime = await bootSwipeServerAndBrowser(rootDir, core.writeRelay(rootDir), convFile);
-    const { server, browser } = runtime;
+    server = await bootSwipeServer(rootDir, core.writeRelay(rootDir), convFile);
+    contexts = createScopedBoardContexts(await getSharedBoardBrowser());
+    const [liveServer, liveContexts] = [server, contexts];
     await run({
-      openMobileConversation: () => openPairedMobileConversation(browser, server),
-      openDesktopBoard: () => openPairedDesktopBoard(browser, server),
+      openMobileConversation: () => openPairedMobileConversation(liveContexts, liveServer),
+      openDesktopBoard: () => openPairedDesktopBoard(liveContexts, liveServer),
     });
   } finally {
-    await runtime?.browser.close();
-    await runtime?.server.stop();
+    await contexts?.closeAll();
+    await server?.stop();
     await core.close();
     rmSync(rootDir, { recursive: true, force: true });
   }

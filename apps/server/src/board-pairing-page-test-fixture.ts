@@ -1,21 +1,23 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { API_PREFIX, type CreatePairingOutput } from "@orca-board/contract";
 import { CONFIG_FILE_NAME } from "@orca-board/host-runtime";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import { build as viteBuild } from "vite";
+import type { Browser, BrowserContext, Page } from "playwright-core";
 import { expect } from "vitest";
 import { z } from "zod";
 import {
-  CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, mintBoardPairingCode, resolveBoardBrowserExecutable,
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  getSharedBoardBrowser,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  withTrackedBrowserContexts,
 } from "./board-browser-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
 import { byCode, createPairingOk, exchangeNow } from "./device-pairing-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
-
-const BOARD_DIR = resolve(import.meta.dirname, "../../board");
 const CLOCK_START_MS = Date.parse("2026-12-15T08:00:00.000Z");
 const RATE_LIMIT_GAP_MS = 1_100;
 
@@ -258,15 +260,13 @@ function prepareTailscaleFixture(rootDir: string, orcaHome: string, options: Wit
   return { tsBin, portFile };
 }
 
-function resolvePairingOriginAndArgs(
+function resolvePairingOrigin(
   server: RunningServer,
   options: WithPairingBoardOptions,
-): { readonly origin: string; readonly extraArgs: readonly string[] } {
+): string {
   const host = options.tailscaleDnsName?.replace(/\.$/u, "");
-  if (host === undefined || options.useLoopbackOrigin === true) return { origin: server.baseUrl, extraArgs: [] };
-  const origin = `${["http", "://"].join("")}${host}:${String(server.port)}`;
-  const extraArgs = [`--host-resolver-rules=MAP ${host} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${origin}`];
-  return { origin, extraArgs };
+  if (host === undefined || options.useLoopbackOrigin === true) return server.baseUrl;
+  return `${["http", "://"].join("")}${host}:${String(server.port)}`;
 }
 
 export async function withPairingBoard(
@@ -275,39 +275,37 @@ export async function withPairingBoard(
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-pairing-page-577-"));
   let server: RunningServer | null = null;
-  let browser: Browser | null = null;
   let baseMs = CLOCK_START_MS;
   try {
     const fixture = createSeg3E2eFixture(rootDir);
-    const distDir = join(rootDir, "board-dist");
-    await viteBuild({ root: BOARD_DIR, logLevel: "silent", build: { outDir: distDir, emptyOutDir: true } });
     const { tsBin, portFile } = prepareTailscaleFixture(rootDir, fixture.orcaHome, options);
-    const runningServer = await bootWithBoardClock(
-      (now) =>
-        startServer({
-          boardDistDir: distDir, sessionLocator: fixture.sessionLocator, now,
-          configOptions: {
-            env: {
-              PATH: process.env["PATH"], ORCA_HOME: fixture.orcaHome, ORCA_PORT: "0",
-              ORCA_HC_BIN: fixture.fakeHcBin, HC_SESSION: "isolated-board-pairing-577",
-              XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
-              ORCA_TAILSCALE_BIN: tsBin,
+    const runningServer = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) =>
+      bootWithBoardClock(
+        (now) =>
+          startServer({
+            boardDistDir, sessionLocator: fixture.sessionLocator, now,
+            configOptions: {
+              env: {
+                PATH: process.env["PATH"], ORCA_HOME: fixture.orcaHome, ORCA_PORT: "0",
+                ORCA_HC_BIN: fixture.fakeHcBin, HC_SESSION: "isolated-board-pairing-577",
+                XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
+                ORCA_TAILSCALE_BIN: tsBin,
+              },
             },
-          },
-        }),
-      () => new Date(baseMs),
+          }),
+        () => new Date(baseMs),
+      ),
     );
     server = runningServer;
     if (portFile !== null) {
       writeFileSync(portFile, `${String(runningServer.port)}\n`, "utf8");
       await expect.poll(async () => (await createPairingOk(runningServer)).boardUrl !== null, { timeout: 5_000, interval: 100 }).toBe(true);
     }
-    const { origin, extraArgs } = resolvePairingOriginAndArgs(runningServer, options);
-    const executablePath = resolveBoardBrowserExecutable({ bundledExecutablePath: chromium.executablePath() });
-    browser = await chromium.launch({ executablePath, headless: true, args: [...CHROMIUM_LAUNCH_ARGS, ...extraArgs] });
-    await run(createPairingBoardHelpers(runningServer, browser, origin, { getMs: () => baseMs, advanceMs: (d) => { baseMs += d; } }));
+    const origin = resolvePairingOrigin(runningServer, options);
+    await withTrackedBrowserContexts(await getSharedBoardBrowser(), async (browser) => {
+      await run(createPairingBoardHelpers(runningServer, browser, origin, { getMs: () => baseMs, advanceMs: (d) => { baseMs += d; } }));
+    });
   } finally {
-    if (browser !== null) await browser.close();
     if (server !== null) await server.stop();
     rmSync(rootDir, { recursive: true, force: true });
   }
