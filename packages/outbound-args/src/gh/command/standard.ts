@@ -4,8 +4,8 @@ import {
   matchValueFlag,
   partitionPositionalUrlRepos,
   scanArgsWithDoubleDash,
-} from "./flags.ts";
-import type { FlagSpec, GhFileRefItem, GhInlineTextItem, SubcommandRule } from "./rules.ts";
+} from "../rules/flags.ts";
+import type { FlagSpec, GhFileRefItem, GhInlineTextItem, SubcommandRule } from "../rules/rules.ts";
 
 const FILL_LONG_FLAGS = new Set([
   "--fill",

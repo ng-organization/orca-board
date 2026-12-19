@@ -3,7 +3,7 @@ import {
   GH_NO_TEXT_WRITE_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,
   analyzeGhCommand,
-} from "../index.ts";
+} from "../../index.ts";
 
 const BOUND_REPO = "ng-technology-llc/orca-board";
 

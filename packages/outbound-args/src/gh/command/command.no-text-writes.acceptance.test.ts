@@ -13,8 +13,8 @@
  * 标准 3 里「PR 里列出清单和依据」、标准 4「pnpm run check 与 CI 全绿」由验收对着 PR 核对，不在这里测。
  */
 import { expect, it } from "vitest";
-import * as outboundArgs from "../index.ts";
-import { analyzeGhCommand } from "../index.ts";
+import * as outboundArgs from "../../index.ts";
+import { analyzeGhCommand } from "../../index.ts";
 
 const BOUND_REPO = "fake-owner/fake-repo";
 

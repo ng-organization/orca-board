@@ -1,14 +1,14 @@
+import { verifyGhApiBoundRepo } from "../repo/api-bound-repo.ts";
 import {
-  verifyGhApiBoundRepo,
   verifyGhTargetRepo,
   type BoundRepoAliasesInput,
-} from "../shared/bound-repo.ts";
-import type { EnvRecord } from "../git/argv.ts";
+} from "../repo/bound-repo.ts";
+import type { EnvRecord } from "../../git/argv.ts";
 import { inspectGhApiArgs } from "./api.ts";
-import { hasNonEmptyGhRepoEnv, resolveUsesCwdRepoPart } from "./cwd-remote.ts";
+import { hasNonEmptyGhRepoEnv, resolveUsesCwdRepoPart } from "../repo/cwd-remote.ts";
 import { inspectGhGistArgs } from "./gist.ts";
-import { isApiEndpointRepoPlaceholder, type ParsedGhRepoRef } from "./repo.ts";
-import type { GhFileRefItem, GhInlineTextItem } from "./rules.ts";
+import { isApiEndpointRepoPlaceholder, type ParsedGhRepoRef } from "../repo/repo-ref.ts";
+import type { GhFileRefItem, GhInlineTextItem } from "../rules/rules.ts";
 
 export type GhDenyCode =
   | "unrecognized_global_flag"
@@ -124,12 +124,18 @@ export function evaluateApiCommand(
   if (extracted.unrecognizedFlag !== undefined) {
     return { kind: "deny", code: "unrecognized_flag", detail: extracted.unrecognizedFlag, summary };
   }
-  const repoCheck = checkRepoOrDeny({ rawRepos: [...leadingRepos, ...extracted.rawRepos], options, summary });
+  const repoCheck = checkRepoOrDeny({
+    rawRepos: [...leadingRepos, ...extracted.rawRepos],
+    ...(extracted.hostnames !== undefined ? { hostnames: extracted.hostnames } : {}),
+    options,
+    summary,
+  });
   if (!repoCheck.ok) return repoCheck.decision;
 
   const apiBoundCheck = verifyGhApiBoundRepo({
     endpoints: extracted.endpoints ?? [],
     ...(extracted.hostname !== undefined ? { hostname: extracted.hostname } : {}),
+    ...(extracted.hostnames !== undefined ? { hostnames: extracted.hostnames } : {}),
     ...(options?.env !== undefined ? { env: options.env } : {}),
     ...(options?.boundRepo !== undefined ? { boundRepo: options.boundRepo } : {}),
     ...(options?.boundRepoAliases !== undefined

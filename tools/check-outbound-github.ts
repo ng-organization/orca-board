@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { parseBoundRepoAliases, type BoundRepoAliasesInput } from "@orca-board/outbound-args";
+import { hasNonEmptyBoundRepoAliases, parseBoundRepoAliases, type BoundRepoAliasesInput } from "@orca-board/outbound-args";
 import { runCliIfMain } from "./quality/check-shared.ts";
 import { analyzeGhArgs, type OutboundCommandPlan } from "./guard/outbound-github/gh-args.ts";
 import { checkCwdGitRemoteAgainstBoundRepo } from "./guard/outbound-github/gh-cwd-remote.ts";
@@ -119,8 +119,12 @@ function resolveBoundRepoConfig(deps: GuardDeps):
   | { readonly ok: true; readonly boundRepo?: string; readonly rawAliases?: BoundRepoAliasesInput }
   | { readonly ok: false; readonly reason: string } {
   const boundRepo = deps.boundRepo ?? deps.env["ORCA_BOARD_BOUND_REPO"]?.trim();
-  if (boundRepo === undefined || boundRepo.length === 0) return { ok: true };
   const rawAliases = deps.boundRepoAliases ?? deps.env["ORCA_BOARD_BOUND_REPO_ALIASES"];
+  if (boundRepo === undefined || boundRepo.length === 0) {
+    return hasNonEmptyBoundRepoAliases(rawAliases)
+      ? { ok: false, reason: "已拦下 gh 命令：设置了绑定仓库别名（ORCA_BOARD_BOUND_REPO_ALIASES），但未同时设置 ORCA_BOARD_BOUND_REPO，已拒绝。" }
+      : { ok: true };
+  }
   const aliasesRes = parseBoundRepoAliases(rawAliases);
   if (!aliasesRes.ok) {
     return {

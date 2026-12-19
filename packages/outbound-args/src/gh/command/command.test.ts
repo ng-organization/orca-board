@@ -5,7 +5,7 @@ import {
   analyzeGhCommand,
   parseGhRepoRef,
   verifyGhTargetRepo,
-} from "../index.ts";
+} from "../../index.ts";
 
 it("parseGhRepoRef 与 verifyGhTargetRepo 归一化多种仓库格式并精确校验绑定项目", () => {
   expect(parseGhRepoRef("Org/Repo")).toEqual({

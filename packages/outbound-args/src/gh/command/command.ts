@@ -1,4 +1,4 @@
-import { ArgvSchema } from "../git/argv.ts";
+import { ArgvSchema } from "../../git/argv.ts";
 import {
   checkRepoOrDeny,
   evaluateApiCommand,
@@ -9,20 +9,20 @@ import {
   type GhDenyCode,
   type GhOutboundPlan,
 } from "./command-special.ts";
-import { hasNonEmptyGhRepoEnv, resolveUsesCwdRepoPart } from "./cwd-remote.ts";
+import { hasNonEmptyGhRepoEnv, resolveUsesCwdRepoPart } from "../repo/cwd-remote.ts";
 import {
   GH_NO_TEXT_WRITE_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,
   GH_SAFE_ROOT_SUBCOMMANDS,
   isRootHelpOrVersion,
   scanLeadingGhFlags,
-} from "./flags.ts";
+} from "../rules/flags.ts";
 import {
   scanGhNoTextWriteSubcommandRest,
   scanGhReadSubcommandRest,
   type GhReadRestScanResult,
-} from "./read-scan.ts";
-import { STANDARD_GH_RULES } from "./rules.ts";
+} from "../rules/read-scan.ts";
+import { STANDARD_GH_RULES } from "../rules/rules.ts";
 import { scanStandardGhRule } from "./standard.ts";
 
 export type { AnalyzeGhOptions, GhCommandDecision, GhDenyCode, GhOutboundPlan };

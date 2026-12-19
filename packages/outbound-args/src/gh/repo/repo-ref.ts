@@ -92,10 +92,22 @@ export function extractGhRepoFromResourceUrl(raw: string): ParsedGhRepoRef | nul
 }
 
 /**
- * Parses a GitHub CLI repository specifier (`OWNER/REPO`, `HOST/OWNER/REPO`,
- * HTTPS URL, or SSH URL) into a normalized canonical form.
+ * Returns `true` when `raw` is a hostless `OWNER/REPO` shorthand specifier whose
+ * target host depends on `--hostname`, `GH_HOST`, or the enclosing remote URL.
  */
-export function parseGhRepoRef(raw: string): ParsedGhRepoRef | null {
+export function isShorthandGhRepoRef(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || /[\s?#]/u.test(trimmed)) return false;
+  if (trimmed.includes("://") || /^[^/]+:/u.test(trimmed)) return false;
+  return trimmed.split("/").length === 2;
+}
+
+/**
+ * Parses a GitHub CLI repository specifier (`OWNER/REPO`, `HOST/OWNER/REPO`,
+ * HTTPS URL, or SSH URL) into a normalized canonical form. Shorthand
+ * `OWNER/REPO` inputs resolve against `defaultHost` (defaults to `github.com`).
+ */
+export function parseGhRepoRef(raw: string, defaultHost = "github.com"): ParsedGhRepoRef | null {
   const trimmed = raw.trim();
   if (trimmed.length === 0 || /[\s?#]/u.test(trimmed)) return null;
 
@@ -104,7 +116,7 @@ export function parseGhRepoRef(raw: string): ParsedGhRepoRef | null {
   }
   const parts = trimmed.split("/");
   if (parts.length === 2) {
-    return buildNormalizedRepoRef("github.com", parts[0] ?? "", parts[1] ?? "");
+    return buildNormalizedRepoRef(defaultHost.trim(), parts[0] ?? "", parts[1] ?? "");
   }
   if (parts.length === 3) {
     const host = parts[0] ?? "";
@@ -112,6 +124,50 @@ export function parseGhRepoRef(raw: string): ParsedGhRepoRef | null {
     return buildNormalizedRepoRef(host, parts[1] ?? "", parts[2] ?? "");
   }
   return null;
+}
+
+/**
+ * Resolves a repository target or resource URL against a list of effective hosts:
+ * shorthand `OWNER/REPO` inputs expand once per host; explicit refs resolve once.
+ */
+export function parseGhRepoRefForHosts(
+  raw: string,
+  effectiveHosts: readonly string[],
+): readonly ParsedGhRepoRef[] | null {
+  if (!isShorthandGhRepoRef(raw)) {
+    const parsed = parseGhRepoRef(raw) ?? extractGhRepoFromResourceUrl(raw);
+    return parsed === null ? null : [parsed];
+  }
+  const refs: ParsedGhRepoRef[] = [];
+  for (const host of effectiveHosts) {
+    const parsed = parseGhRepoRef(raw, host);
+    if (parsed === null) return null;
+    refs.push(parsed);
+  }
+  return refs;
+}
+
+/**
+ * Returns the deduplicated list of non-empty lowercased hosts implied by
+ * explicit `--hostname` flags and `GH_HOST`, falling back to `["github.com"]`.
+ */
+export function resolveEffectiveGhHosts(
+  hostnames: readonly string[] | undefined,
+  env: Readonly<Record<string, string | undefined>> | undefined,
+): readonly string[] {
+  const hosts: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string | undefined): void => {
+    const norm = raw?.trim().toLowerCase() ?? "";
+    if (norm.length === 0 || seen.has(norm)) return;
+    seen.add(norm);
+    hosts.push(norm);
+  };
+  if (hostnames !== undefined) {
+    for (const h of hostnames) add(h);
+  }
+  add(env?.["GH_HOST"]);
+  return hosts.length > 0 ? hosts : ["github.com"];
 }
 
 function hasUnsafeApiPath(rawPath: string, cleanPath: string): boolean {
