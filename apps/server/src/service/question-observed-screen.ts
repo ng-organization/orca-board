@@ -14,7 +14,9 @@ import {
 
 const ALLOW_ONCE_LABEL_RE = /^(?:yes|allow|allow once|yes,\s*allow once)$/iu;
 const DENY_LABEL_RE = /^(?:no\b|deny\b)/iu;
-const SUBMIT_ROW_LABEL_RE = /^(?:submit|confirm|done|next)\b/iu;
+// Matches English and CJK ("提交", "确认", "下一步") submit rows using escapes for lint rule compliance.
+const SUBMIT_ROW_LABEL_RE =
+  /^(?:submit|confirm|done|next)\b|^(?:\u63d0\u4ea4|\u786e\u8ba4|\u4e0b\u4e00\u6b65)/iu;
 
 export type ScreenKeyPlanResult =
   | { readonly ok: true; readonly keys: readonly string[] }
@@ -42,7 +44,19 @@ function buildMultiSelectKeys(
   screenOptions: readonly ParsedScreenOption[],
   selectedLabels: readonly string[],
   cursorIndex: number,
-): readonly string[] {
+): ScreenKeyPlanResult {
+  for (let idx = 0; idx < item.options.length; idx += 1) {
+    const checked = screenOptions[idx]?.checked;
+    if (checked === null || checked === undefined) {
+      return { ok: false, reason: "option_missing" };
+    }
+  }
+  const submitRow = screenOptions
+    .slice(item.options.length)
+    .find((opt) => SUBMIT_ROW_LABEL_RE.test(opt.cleanLabel));
+  if (submitRow === undefined) {
+    return { ok: false, reason: "option_missing" };
+  }
   const wanted = new Set(selectedLabels);
   const keys: string[] = [];
   let current = cursorIndex;
@@ -53,12 +67,8 @@ function buildMultiSelectKeys(
       current = idx;
     }
   }
-  const trailing = screenOptions[item.options.length];
-  if (trailing !== undefined && SUBMIT_ROW_LABEL_RE.test(trailing.cleanLabel)) {
-    keys.push(...buildMoveKeys(current, trailing.index));
-  }
-  keys.push("enter");
-  return keys;
+  keys.push(...buildMoveKeys(current, submitRow.index), "enter");
+  return { ok: true, keys };
 }
 
 export function planAskUserKeysForScreen(
@@ -90,10 +100,7 @@ export function planAskUserKeysForScreen(
     if (targetIndex < 0) return { ok: false, reason: "option_missing" };
     return { ok: true, keys: [...buildMoveKeys(cursorIndex, targetIndex), "enter"] };
   }
-  return {
-    ok: true,
-    keys: buildMultiSelectKeys(item, parsed.options, entry.selectedLabels, cursorIndex),
-  };
+  return buildMultiSelectKeys(item, parsed.options, entry.selectedLabels, cursorIndex);
 }
 
 export function planApprovalKeysForScreen(

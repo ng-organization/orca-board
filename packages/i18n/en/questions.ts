@@ -61,7 +61,11 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
     "Could not identify the active cursor position on the terminal screen. No keys were sent.",
   "questions.mismatch_screen_read_failed":
     "Could not read the terminal screen to verify this prompt. No keys were sent.",
+  "questions.mismatch_post_key_send_failed":
+    "An error occurred while sending keys. Keys may have been sent, and the terminal result cannot be confirmed. Check the terminal screen.",
+  "questions.mismatch_post_key_screen_read_failed":
+    "Keys were sent, but re-reading the terminal screen failed. The terminal result cannot be confirmed. Check the terminal screen.",
   "questions.mismatch_unchanged_after_keys":
-    "The terminal screen did not advance after sending keys. Check the terminal screen directly.",
+    "Keys were sent, but the terminal screen did not change. Check the terminal screen to confirm the result.",
   "questions.error_stale_dismiss": "Dismiss",
 });

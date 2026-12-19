@@ -183,6 +183,10 @@ export function formatObservedScreenMismatchError(
       return t(locale, "questions.mismatch_cursor");
     case "screen_read_failed":
       return t(locale, "questions.mismatch_screen_read_failed");
+    case "post_key_send_failed":
+      return t(locale, "questions.mismatch_post_key_send_failed");
+    case "post_key_screen_read_failed":
+      return t(locale, "questions.mismatch_post_key_screen_read_failed");
     case "screen_unchanged_after_keys":
       return t(locale, "questions.mismatch_unchanged_after_keys");
   }

@@ -38,6 +38,10 @@ interface InternalQuestionRecord {
   readonly listeners: Set<() => void>;
 }
 
+/**
+ * Strictly shorter than the hook's 30s disconnect grace so the backend stops
+ * accepting board answers BEFORE a disconnected hook exits to the terminal.
+ */
 const DEFAULT_HOOK_IDLE_GRACE_MS = 15_000;
 const DEFAULT_RESOLVED_RETENTION_MS = 60_000;
 const DEFAULT_SWEEP_INTERVAL_MS = 5_000;

@@ -1,9 +1,10 @@
 import { stripVTControlCharacters } from "node:util";
 import {
-  parseJson,
-  type ApprovalQuestionDetail,
-} from "@orca-board/contract";
-import { z } from "zod";
+  matchesApprovalPromptHeader,
+  stripBoxSideBorders,
+} from "./question-observed-command-match.ts";
+
+export { matchesApprovalPromptHeader };
 
 const ESC_CSI_PREFIX = `${String.fromCharCode(0x1b)}[`;
 const REVERSE_VIDEO_SGR_RE = /^(?:\d+;)*7(?:;\d+)*m/u;
@@ -14,13 +15,7 @@ const RULE_LINE_RE = /^\s*[─━═╭╮╰╯┌┐└┘+=-]{4,}\s*$/u;
 const TRANSCRIPT_MARKER_RE = /^(?:\s*●\s+|\s*⎿|\s*[✻✶✽✢]\s+)/u;
 const PROMPT_FOOTER_RE =
   /to select|to navigate|to cancel|to confirm|additional instructions|shortcuts|↑\/↓|\besc\b|\benter\b|\btab\b|\bspace\b/iu;
-
-const RawPreviewTargetsSchema = z.object({
-  file_path: z.string().min(1).optional(),
-  Path: z.string().min(1).optional(),
-  pattern: z.string().min(1).optional(),
-  url: z.string().min(1).optional(),
-});
+const WORKING_STATUS_LINE_RE = /esc to interrupt|ctrl\+c to interrupt/iu;
 
 export interface ParsedScreenOption {
   readonly index: number;
@@ -119,11 +114,14 @@ function isTrailingRegionPromptChrome(
   for (let idx = lastOptionLine + 1; idx < lines.length; idx += 1) {
     const plain = lines[idx]?.plain ?? "";
     const trimmed = plain.trim();
-    if (
-      trimmed.length === 0 ||
-      RULE_LINE_RE.test(plain) ||
-      PROMPT_FOOTER_RE.test(trimmed)
-    ) {
+    if (trimmed.length === 0 || RULE_LINE_RE.test(plain)) {
+      descBudget = 0;
+      continue;
+    }
+    if (TRANSCRIPT_MARKER_RE.test(plain) || WORKING_STATUS_LINE_RE.test(trimmed)) {
+      return false;
+    }
+    if (PROMPT_FOOTER_RE.test(trimmed)) {
       descBudget = 0;
       continue;
     }
@@ -188,84 +186,21 @@ export function matchesQuestionText(
   aboveLines: readonly string[],
   expectedQuestion: string,
 ): boolean {
-  const aboveCollapsed = aboveLines.join(" ").replace(/\s+/gu, " ").trim();
   const expectedCollapsed = expectedQuestion.replace(/\s+/gu, " ").trim();
-  if (expectedCollapsed.length === 0) return false;
-  if (aboveCollapsed.includes(expectedCollapsed)) return true;
-  const aboveCompact = aboveLines.join("").replace(/\s+/gu, "");
   const expectedCompact = expectedQuestion.replace(/\s+/gu, "");
-  return expectedCompact.length >= 4 && aboveCompact.includes(expectedCompact);
-}
-
-function stripBoxSideBorders(line: string): string {
-  return line.replace(/^\s*[│|]\s*/u, "").replace(/\s*[│|]\s*$/u, "").trim();
-}
-
-function matchesWrappedSingleCommandLine(
-  actualLines: readonly string[],
-  target: string,
-): boolean {
+  if (expectedCollapsed.length === 0) return false;
+  const actualLines = aboveLines.map(stripBoxSideBorders).filter((l) => l.length > 0);
   for (let start = 0; start < actualLines.length; start += 1) {
-    let joinedDirect = "";
     let joinedSpaced = "";
-    const limit = Math.min(actualLines.length, start + 6);
+    let joinedCompact = "";
+    const limit = Math.min(actualLines.length, start + 8);
     for (let end = start; end < limit; end += 1) {
       const seg = actualLines[end] ?? "";
-      joinedDirect += seg;
       joinedSpaced = end === start ? seg : `${joinedSpaced} ${seg}`;
-      if (end > start && (joinedDirect === target || joinedSpaced === target)) {
-        return true;
-      }
+      joinedCompact += seg.replace(/\s+/gu, "");
+      if (joinedSpaced.replace(/\s+/gu, " ").trim() === expectedCollapsed) return true;
+      if (expectedCompact.length >= 4 && joinedCompact === expectedCompact) return true;
     }
   }
   return false;
-}
-
-function matchesExactCommandLines(
-  aboveLines: readonly string[],
-  command: string,
-): boolean {
-  const expectedLines = command
-    .split(/\r?\n/u)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-  if (expectedLines.length === 0) return false;
-  const actualLines = aboveLines.map(stripBoxSideBorders).filter((l) => l.length > 0);
-  for (let start = 0; start + expectedLines.length <= actualLines.length; start += 1) {
-    if (expectedLines.every((exp, offset) => actualLines[start + offset] === exp)) {
-      return true;
-    }
-  }
-  return expectedLines.length === 1
-    ? matchesWrappedSingleCommandLine(actualLines, expectedLines[0] ?? "")
-    : false;
-}
-
-function extractNonCommandApprovalTarget(detail: ApprovalQuestionDetail): string | null {
-  if (detail.summary !== null && detail.summary.trim().length > 0) {
-    return detail.summary.trim();
-  }
-  if (detail.inputPreview !== null && detail.inputPreview.trim().length > 0) {
-    try {
-      const parsed = parseJson(detail.inputPreview, RawPreviewTargetsSchema);
-      return parsed.file_path ?? parsed.Path ?? parsed.pattern ?? parsed.url ?? null;
-    } catch (err: unknown) {
-      if (err instanceof Error) return detail.inputPreview.trim().slice(0, 120);
-      throw err;
-    }
-  }
-  return null;
-}
-
-export function matchesApprovalPromptHeader(
-  aboveLines: readonly string[],
-  detail: ApprovalQuestionDetail,
-): boolean {
-  if (detail.command !== null && detail.command.trim().length > 0) {
-    return matchesExactCommandLines(aboveLines, detail.command);
-  }
-  const target = extractNonCommandApprovalTarget(detail);
-  if (target === null) return false;
-  const joined = aboveLines.join(" ").toLowerCase();
-  return joined.includes(detail.toolName.toLowerCase()) && matchesQuestionText(aboveLines, target);
 }

@@ -273,3 +273,42 @@ it("marks extracted observed manual questions answerable, keeps fallback/login r
   h.service.close();
   h.store.close();
 });
+
+it("keeps multi-item observed ask_user questions read-only and rejects key answering", async () => {
+  const h = makeHarness({
+    agents: [
+      { id: AGENT_2, terminalId: TerminalIdSchema.parse(AGENT_2), machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: PROJECT_1, name: "claude-multi", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code", status: "waiting", waitingKind: "answer", statusSince: "2026-12-07T05:57:00.000Z", activity: "Asking batch", turnSeq: 1 },
+    ],
+    conversationBlocksByAgent: new Map([[
+      AGENT_2,
+      [{
+        kind: "tool_call", id: "tc-multi", sessionId: "sess-1", timestamp: "2026-12-07T05:57:00.000Z",
+        toolCallId: "call-multi", toolName: "AskUserQuestion", status: "running", summary: "Ask batch",
+        inputPreview: JSON.stringify({
+          questions: [
+            { question: "First?", options: ["A", "B"] },
+            { question: "Second?", options: ["C", "D"] },
+          ],
+        }),
+        inputTruncated: false, inputOutputId: null, fileDiff: null, outputPreview: null, outputTruncated: false, outputTotalBytes: null, outputId: null,
+      }],
+    ]]),
+  });
+
+  const listed = await h.service.listQuestions();
+  expect(listed.questions[0]).toMatchObject({ source: "observed", answerableOnBoard: false, kind: "ask_user", agentId: AGENT_2 });
+  const multiId = listed.questions[0]?.id ?? "q:obs_multi";
+  const boardAuth = { identity: { kind: "owner" as const }, origin: "board_device" as const, boundAgentId: null };
+  expect(await h.service.answerQuestion(boardAuth, {
+    questionId: multiId,
+    answer: {
+      kind: "ask_user",
+      answers: [
+        { question: "First?", selectedLabels: ["A"] },
+        { question: "Second?", selectedLabels: ["C"] },
+      ],
+    },
+  })).toMatchObject({ ok: false, code: "QUESTION_NOT_ANSWERABLE_ON_BOARD", reason: "observed_terminal_only" });
+  h.service.close();
+  h.store.close();
+});

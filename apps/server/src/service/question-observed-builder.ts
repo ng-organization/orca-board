@@ -146,7 +146,7 @@ function canAnswerObservedExtraction(
     return false;
   }
   if (extracted.kind === "ask_user") {
-    return extracted.askUser.items.length > 0 && extracted.askUser.items.every((item) => item.options.length > 0);
+    return extracted.askUser.items.length === 1 && (extracted.askUser.items[0]?.options.length ?? 0) > 0;
   }
   return hasVerifiableApprovalTarget(extracted.approval);
 }

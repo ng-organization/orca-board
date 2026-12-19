@@ -102,3 +102,14 @@ it("Intl 辅助函数产出带 LocalizedText 类型的日期、数字与相对�
   expect(enRel).toContain("5");
   expect(zhRel).toContain("5");
 });
+
+it("按键后失败提示绝不谎称「未发送任何按键 / No keys were sent」", () => {
+  for (const key of [
+    "questions.mismatch_post_key_send_failed",
+    "questions.mismatch_post_key_screen_read_failed",
+    "questions.mismatch_unchanged_after_keys",
+  ] as const) {
+    expect(zhCnMessages[key]).not.toContain("未发送任何按键");
+    expect(enMessages[key]).not.toContain("No keys were sent");
+  }
+});

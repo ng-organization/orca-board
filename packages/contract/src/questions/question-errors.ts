@@ -156,6 +156,8 @@ export const OBSERVED_SCREEN_MISMATCH_REASONS = [
   "approval_options_mismatch",
   "cursor_not_found",
   "screen_read_failed",
+  "post_key_send_failed",
+  "post_key_screen_read_failed",
   "screen_unchanged_after_keys",
 ] as const;
 export type ObservedScreenMismatchReason =
