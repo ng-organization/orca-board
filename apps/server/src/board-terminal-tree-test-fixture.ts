@@ -24,6 +24,17 @@ import {
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
 
+// #352 browser fixture: a fake herdr-core whose terminal records carry `parent` and `labels`, so the
+// backend half (#351) and the board half (#352) are both exercised; the left column is read from the DOM.
+//
+// Selector contract the board follows (see the commit message of the #352 acceptance tests):
+// - the left column is `aside.board-sidebar`; each project block in it carries `data-project-name`;
+// - every terminal row (AI or plain) is `[role="treeitem"][data-terminal-id="<terminal id, e.g. m1:t3>"]`
+//   with `aria-level` (tree roots of a project = 1, a child = its parent + 1), inside its project block;
+//   a parent row comes before its children in document order (flat list or nested `role="group"` both work);
+// - the `role=` / `group=` values are shown in elements carrying `data-label-key="role"` / `"group"`;
+// - a collapsed place is opened by a `button` (or `role="button"`) with `aria-expanded="false"`.
+
 const EMPTY_SESSION_LOCATOR: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const COLLAPSED_TOGGLE = 'button[aria-expanded="false"], [role="button"][aria-expanded="false"]';
 const MAX_EXPAND_CLICKS = 30;
@@ -73,6 +84,7 @@ function toTreeTerminalSpec(rootDir: string, spec: TreeTerminal, index: number):
   return wireTerminalToSpec(buildHcRecord(rootDir, spec, index), TREE_SCREEN);
 }
 
+// The fake core keeps its terminal list in step with the events it pushes, so a later terminal.list agrees.
 function applyPushedEvent(fakeHerdr: FakeHerdrServerHandle, ev: HcEvent): void {
   if (ev.type === "created") {
     fakeHerdr.upsertTerminal(wireTerminalToSpec(ev.data, TREE_SCREEN), true);
@@ -195,6 +207,7 @@ const SidebarRowSchema = z.object({
 });
 type SidebarRow = z.infer<typeof SidebarRowSchema>;
 
+// Own content of a row = what is inside it but not inside a nested treeitem (its children).
 const READ_SIDEBAR_ROWS = `(() => {
   const sidebar = document.querySelector("aside.board-sidebar");
   if (sidebar === null) return [];
@@ -234,10 +247,15 @@ const READ_SIDEBAR_ROWS = `(() => {
 })()`;
 
 export interface SidebarTree {
+  /** terminal id -> where it hangs: `root of project <name>` or `under <parent id>` (first row of that id). */
   readonly placement: Readonly<Record<string, string>>;
+  /** terminal id -> how many rows carry it. */
   readonly counts: Readonly<Record<string, number>>;
+  /** ids whose row is visible now (sorted). */
   readonly shown: readonly string[];
+  /** children not indented further than, or not placed below, their parent. */
   readonly indentProblems: readonly string[];
+  /** terminal id -> label key -> shown text (first row of that id). */
   readonly labels: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 

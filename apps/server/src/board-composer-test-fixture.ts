@@ -4,15 +4,25 @@ import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import { z } from "zod";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
+import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import {
+  bootWithBoardClock,
+  bootWithDistCleanup,
+  expandCollapsedProjects,
+  mintBoardPairingCode,
+  resolvePrebuiltBoardDist,
+  withBoardBrowserContext,
+} from "./board-browser-test-fixture.ts";
 import { colorDistance, decodePng } from "./board-live-terminal-pixels-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { startFakeHerdrServer, type FakeHerdrServerHandle } from "./testing/fake-herdr-server.ts";
-import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import {
-  bootWithBoardClock, bootWithDistCleanup, expandCollapsedProjects,
-  mintBoardPairingCode, resolvePrebuiltBoardDist, withBoardBrowserContext,
-} from "./board-browser-test-fixture.ts";
 
+// #401 acceptance fixture: one working AI (`composer-ai`, terminal m1:t1) with a short located conversation,
+// the board opened in a real browser on that AI's conversation. Everything is read from outside:
+// - the composer's controls are the existing `composer-add-image-button` / `composer-textarea` / `composer-send-button`;
+// - "the capsule" is the nearest box that is drawn (background, border or shadow) around all three controls,
+//   or, if none is drawn, the smallest element holding all three; "the main area" is `conversation-view`;
+// - what reached the terminal is what the fake herdr-core got through `terminal.send` / `terminal.interrupt`.
 const COMPOSER_AGENT_NAME = "composer-ai";
 const COMPOSER_TERMINAL_ID = "m1:t1";
 const SEPARATOR_SCAN_PX = 80;
@@ -214,6 +224,13 @@ export interface SeparatorRow {
   readonly coverage: number;
 }
 
+/**
+ * Looks, in the picture, for a thin horizontal line across the main area from 80px above the capsule down to
+ * its top edge (a box drawn across the whole main area has its top border there): a pixel row that differs
+ * from the rows 3px above and 3px below it over at least 90% of the main area's width. A change of background
+ * colour (an edge, not a line) does not count, and a 720px capsule is narrower than that, so only a separator
+ * drawn across the main area is found.
+ */
 export async function findSeparatorsAboveCapsule(page: Page, geometry: ComposerGeometry): Promise<readonly SeparatorRow[]> {
   const capsuleTop = Math.floor(geometry.capsule.top);
   const top = Math.max(0, capsuleTop - SEPARATOR_SCAN_PX);

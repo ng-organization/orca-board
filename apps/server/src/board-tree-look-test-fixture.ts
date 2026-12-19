@@ -20,6 +20,17 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
+// #472 browser fixture: #461's "standard set" (liaison Q, dispatcher S, base B, groups g1/g2 with lead, worker,
+// reviewer, verifier, and an unlabelled AI X under W1) built from herdr-core records in project alpha-repo, plus
+// two more top-level AIs (claude, agy), one top-level plain terminal and a second project beta-repo with one AI.
+// The board is opened by clicking `opener-ai` in the overview; then every collapsed place of the left column is
+// opened and the mouse is parked. Everything is read from outside:
+// - left column `aside.board-sidebar`, project block `[data-project-name]`, project row `[data-testid^="project-row-"]`;
+// - a row is a `[role="treeitem"]` (terminal rows carry `data-terminal-id`); its own box stops at a nested treeitem;
+// - a row's "name" is its own visible text node equal to the terminal name / project name, or holding the group
+//   name (g1, g2) as a word; else its first own visible text (the "plain terminals (N)" toggle);
+// - tree lines are drawn in #461's `.tree-guide` slots (the element and its ::before / ::after, or svg strokes inside).
+
 export const ALPHA = "alpha-repo";
 export const BETA = "beta-repo";
 const OPENER = "opener-ai";
@@ -59,6 +70,7 @@ const LOOK_TERMINALS: readonly LookTerminal[] = [
   { address: "t40", name: "beta-ai", kind: "claude", project: BETA, parent: null },
 ];
 
+/** Terminal id on the board (`m1:<address>`) -> name; base B is left out (it must not show). */
 const NAMES_BY_ID: Readonly<Record<string, string>> = Object.fromEntries(
   LOOK_TERMINALS.filter((s) => s.labels?.["role"] !== "base").map((s) => [`m1:${s.address}`, s.name]),
 );
@@ -66,6 +78,7 @@ export const AI_NAMES: ReadonlySet<string> = new Set(LOOK_TERMINALS.filter((s) =
 export const PLAIN_NAMES: ReadonlySet<string> = new Set(["loose-tty"]);
 export const GROUP_NAMES = ["g1", "g2"] as const;
 
+/** #461 issue, acceptance 1: layer of each row of the standard set (group rows by group name). */
 export const STANDARD_LAYERS: Readonly<Record<string, number>> = {
   "liaison-q": 1, "dispatch-s": 2, g1: 3, g2: 3, "lead-1": 4, "lead-2": 4,
   "worker-1": 5, "review-1": 5, "verify-1": 5, "worker-2": 5, "review-2": 5, "verify-2": 5, "helper-x": 6,
@@ -212,6 +225,8 @@ export async function readTreeLook(page: Page): Promise<readonly LookBlock[]> {
   return z.array(LookBlockSchema).parse(await page.evaluate(`(${READ_LOOK})(${JSON.stringify(arg)})`));
 }
 
+// Height-shaping declarations (height, min-height, line-height, ...) that apply to a row of the left column or to
+// an own element covering at least half the row's height, written with a raw non-zero length instead of a token.
 const READ_RAW_ROW_HEIGHTS = `() => {
   const PROPS = ["height", "min-height", "max-height", "line-height", "block-size", "min-block-size"];
   const RAW = /(?:^|[^\\w.-])([+-]?(?:\\d+\\.?\\d*|\\.\\d+))(px|rem|em|pt|pc|cm|mm|in|q|ch|ex|lh|rlh|vh|vw|svh|lvh|dvh|vmin|vmax)(?![\\w-])/gi;

@@ -5,18 +5,9 @@ import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import {
-  HERDR_FRAME_DATA,
-  HERDR_FRAME_RESIZE,
-  encodeHerdrFrame,
-  encodeHerdrResizePayload,
-  type HerdrFramedParser,
+  HERDR_FRAME_DATA, HERDR_FRAME_RESIZE, encodeHerdrFrame, encodeHerdrResizePayload, type HerdrFramedParser,
 } from "../adapters/herdr-framed-protocol.ts";
-import type {
-  HerdrCoreInfo,
-  HerdrForegroundSchema,
-  HerdrMachineState,
-  HerdrStatus,
-} from "../adapters/herdr-types.ts";
+import type { HerdrCoreInfo, HerdrForegroundSchema, HerdrMachineState, HerdrStatus } from "../adapters/herdr-types.ts";
 
 type HerdrForeground = z.infer<typeof HerdrForegroundSchema>;
 
@@ -299,6 +290,7 @@ export function writeDeferredFakeHcRelay(
     'const { existsSync, readFileSync, unwatchFile, watchFile } = require("node:fs");',
     'const { connect } = require("node:net");',
     `const portFile = ${JSON.stringify(portFile)};`,
+    "const deadline = setTimeout(() => { unwatchFile(portFile); process.exit(1); }, 10_000);",
     "const finish = (code, socket) => { if (socket) socket.destroy(); process.exit(code); };",
     "const openPort = (port) => {",
     '  const socket = connect({ host: "127.0.0.1", port });',
@@ -310,9 +302,12 @@ export function writeDeferredFakeHcRelay(
     "  socket.pipe(process.stdout);",
     "};",
     "const tryOpen = () => {",
-    '  const port = existsSync(portFile) ? Number.parseInt(readFileSync(portFile, "utf8").trim(), 10) : NaN;',
-    "  if (!Number.isInteger(port) || port <= 0) return false;",
+    "  if (!existsSync(portFile)) return false;",
+    '  const port = Number.parseInt(readFileSync(portFile, "utf8").trim(), 10);',
+    "  if (!Number.isInteger(port)) return false;",
     "  unwatchFile(portFile);",
+    "  clearTimeout(deadline);",
+    "  if (port <= 0) process.exit(1);",
     "  openPort(port);",
     "  return true;",
     "};",

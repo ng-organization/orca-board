@@ -23,6 +23,17 @@ import {
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
 
+// #398 browser fixture (shell, top bar, empty states, global error, disconnected grey).
+// A fake herdr-core serves a fixed list of terminals (one project per working directory); the board is
+// built and served by the real server and opened in a real browser *through* the SSE drop proxy, so a test
+// can cut the board off from the backend (`proxy.dropActiveSseAndGateNextReconnect()`) and let it back in.
+//
+// Everything is read from outside, the way a person sees it:
+// - the left column is the page's complementary landmark (`<aside>` / `role="complementary"`);
+//   on narrow screens it is not shown at all;
+// - "in the main area" means: visible and to the right of the left column;
+// - other elements are found by their existing `data-testid`, by `data-status-dot`, or by their text.
+
 const EMPTY_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 
 type ShellStatus = "blocked" | "working" | "done" | "idle" | "error" | "unreported";

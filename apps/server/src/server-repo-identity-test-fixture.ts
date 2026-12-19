@@ -14,6 +14,14 @@ import {
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
 
+// #433 fixture: real git repositories built in a temporary folder, AI terminals placed in them through a fake
+// herdr-core, and the backend's grouping read back from `/api/agents`.
+//
+// The remote machine `box2` keeps its repositories in `box2Disk` on this disk, but box2 itself sees them under
+// `box2View`, a path that does not exist on this machine. The fake `machine.exec` runs the command here and
+// translates paths both ways (arguments and working folder: view -> disk; output: disk -> view), so box2's
+// repositories can only be resolved by running commands on box2 through `machine.exec`.
+
 export const BOX2 = "box2";
 
 const EMPTY_SESSIONS: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
@@ -30,9 +38,13 @@ const ExecParamsSchema = z.object({
 });
 
 export interface RepoSandbox {
+  /** Temporary root; everything of one test lives below it. */
   readonly root: string;
+  /** Where this machine's repositories go (a real path). */
   readonly here: string;
+  /** Where box2's repositories go on this disk (a real path). box2 sees this folder as `box2View`. */
   readonly box2Disk: string;
+  /** The same folder as box2 sees it; it does not exist on this machine. */
   readonly box2View: string;
 }
 
@@ -41,6 +53,7 @@ const sandboxes: RepoSandbox[] = [];
 /** A fresh temporary sandbox; `disposeSandboxes` removes it. */
 export function createSandbox(): RepoSandbox {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-repo-identity-")));
+  // Nesting rules (criterion 3) would pull every fixture repo into an enclosing repository, so refuse to run inside one.
   if (spawnSync("git", ["-C", root, "rev-parse", "--git-dir"], { env: gitEnv(), stdio: "ignore" }).status === 0) {
     throw new Error("the temporary folder lies inside a git repository; point TMPDIR elsewhere");
   }
@@ -66,15 +79,19 @@ function gitEnv(): NodeJS.ProcessEnv {
   return { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), ...GIT_IDENTITY };
 }
 
+/** Runs git in `cwd` with a throwaway identity; returns trimmed stdout. */
 function git(cwd: string, args: readonly string[]): string {
   return execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
 export interface RepoOptions {
+  /** The `origin` remote URL; no remote when left out. */
   readonly origin?: string;
+  /** Lines of the repo's `.gitignore` (written, not committed). */
   readonly ignored?: readonly string[];
 }
 
+/** `git init` at `dir` (created if missing) with one empty commit, plus an untracked subfolder `src/deep`. Returns `dir`. */
 export function makeRepo(dir: string, options: RepoOptions = {}): string {
   mkdirSync(dir, { recursive: true });
   git(dir, ["init", "-q"]);
@@ -87,17 +104,20 @@ export function makeRepo(dir: string, options: RepoOptions = {}): string {
   return dir;
 }
 
+/** `git clone <source> <dest>`; `source` is a path or a URL. Returns `dest`. */
 export function cloneRepo(source: string, dest: string): string {
   git(tmpdir(), ["clone", "-q", source, dest]);
   mkdirSync(join(dest, "src", "deep"), { recursive: true });
   return dest;
 }
 
+/** `git worktree add` of `repo` at `dest` on a new branch. Returns `dest`. */
 export function addWorktree(repo: string, dest: string, branch: string): string {
   git(repo, ["worktree", "add", "-q", "-b", branch, dest]);
   return dest;
 }
 
+/** An AI terminal (Claude Code, idle) opened at `cwd`, on this machine or on box2 (`cwd` then lies under `box2Disk`). */
 export interface TerminalAt {
   readonly name: string;
   readonly cwd: string;
@@ -161,6 +181,7 @@ function execOnBox2(sandbox: RepoSandbox, rawParams: unknown): FakeHcExecWireRes
   });
 }
 
+/** One project group as the board lists it, with the names of every terminal in it. */
 export interface BoardGroup {
   readonly kind: string;
   readonly id: string;

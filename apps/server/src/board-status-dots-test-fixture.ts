@@ -21,6 +21,13 @@ import {
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
 
+// #386 browser fixture: a fake herdr-core whose terminals carry every status the board knows, one project
+// (`demo-repo`, local machine m1), the board opened in a real browser. Everything is read from outside:
+// - a left-column row is `aside.board-sidebar [role="treeitem"][data-terminal-id="m1:<address>"]` (#352 contract);
+// - its status dot is the `[data-status-dot]` element inside that row (value waiting / working / unseen / seen);
+// - `agents.markRead` calls are the board's `POST .../agents/<agentId>/read` requests, recorded in order;
+// - agent ids come from the server's own `GET /api/agents`.
+
 const MARK_READ_PATH = /\/agents\/([^/]+)\/read$/u;
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 
