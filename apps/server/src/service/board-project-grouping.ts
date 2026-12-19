@@ -31,11 +31,11 @@ function buildGroupKey(
   return `${machineCode}:${groupLabel}`;
 }
 
-function pickGroupProject(
+function countCandidateProjects(
   members: ReadonlySet<TerminalId>,
   ownProjects: ReadonlyMap<TerminalId, ProjectSummary>,
   remoteRepoOnly: boolean,
-): ProjectSummary | null {
+): Map<string, { readonly project: ProjectSummary; count: number }> {
   const counts = new Map<string, { readonly project: ProjectSummary; count: number }>();
   for (const tid of members) {
     const own = ownProjects.get(tid);
@@ -48,6 +48,12 @@ function pickGroupProject(
       existing.count += 1;
     }
   }
+  return counts;
+}
+
+function pickBestProject(
+  counts: ReadonlyMap<string, { readonly project: ProjectSummary; readonly count: number }>,
+): ProjectSummary | null {
   let best: { readonly project: ProjectSummary; readonly count: number } | undefined;
   for (const entry of counts.values()) {
     if (
@@ -61,6 +67,18 @@ function pickGroupProject(
   return best?.project ?? null;
 }
 
+function pickGroupProject(
+  members: ReadonlySet<TerminalId>,
+  ownProjects: ReadonlyMap<TerminalId, ProjectSummary>,
+  preferRemoteRepo: boolean,
+): ProjectSummary | null {
+  if (preferRemoteRepo) {
+    const remoteWinner = pickBestProject(countCandidateProjects(members, ownProjects, true));
+    if (remoteWinner !== null) return remoteWinner;
+  }
+  return pickBestProject(countCandidateProjects(members, ownProjects, false));
+}
+
 function lookupMemberGroupProject(
   terminalId: TerminalId,
   groupKeys: ReadonlyMap<TerminalId, string | null> | undefined,
@@ -70,6 +88,14 @@ function lookupMemberGroupProject(
   return key !== null ? groupProjects?.get(key) : undefined;
 }
 
+function compatibleProjectForMachine(
+  project: ProjectSummary | undefined,
+  machineCode: string,
+): ProjectSummary | null {
+  if (project === undefined) return null;
+  return isProjectCompatibleWithMachine(project.id, machineCode) ? project : null;
+}
+
 export function resolveEffectiveProject(params: {
   readonly terminalId: TerminalId;
   readonly ownProjects: ReadonlyMap<TerminalId, ProjectSummary>;
@@ -77,6 +103,7 @@ export function resolveEffectiveProject(params: {
   readonly groupKeys?: ReadonlyMap<TerminalId, string | null>;
   readonly groupProjects?: ReadonlyMap<string, ProjectSummary>;
 }): ProjectSummary {
+  const terminalMachineCode = extractMachineCode(params.terminalId);
   const visited = new Set<TerminalId>();
   let current: TerminalId | null = params.terminalId;
   while (current !== null) {
@@ -84,18 +111,14 @@ export function resolveEffectiveProject(params: {
     visited.add(current);
     const own = params.ownProjects.get(current);
     if (own === undefined) return OTHER_PROJECT_SUMMARY;
-    const groupProject = lookupMemberGroupProject(
-      current,
-      params.groupKeys,
-      params.groupProjects,
+    const groupProject = compatibleProjectForMachine(
+      lookupMemberGroupProject(current, params.groupKeys, params.groupProjects),
+      terminalMachineCode,
     );
-    if (
-      groupProject !== undefined &&
-      isProjectCompatibleWithMachine(groupProject.id, extractMachineCode(params.terminalId))
-    ) {
-      return groupProject;
-    }
-    if (own.kind !== "other") return own;
+    if (groupProject !== null) return groupProject;
+    const compatibleOwn =
+      own.kind !== "other" ? compatibleProjectForMachine(own, terminalMachineCode) : null;
+    if (compatibleOwn !== null) return compatibleOwn;
     current = params.parentTerminalIds.get(current) ?? null;
   }
   return OTHER_PROJECT_SUMMARY;

@@ -140,8 +140,8 @@ export type HerdrInterruptResult = z.infer<typeof HerdrInterruptResultSchema>;
 export const HerdrEventNotificationParamsSchema = z.object({
   seq: z.number().int().nonnegative(),
   type: z.string().min(1),
-  terminal: z.string().min(1).optional(),
-  machine: z.string().min(1).optional(),
+  terminal: z.string().min(1).nullable().optional(),
+  machine: z.string().min(1).nullable().optional(),
   data: z.unknown(),
 });
 

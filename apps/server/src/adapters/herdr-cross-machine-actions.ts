@@ -13,7 +13,8 @@ import {
 } from "./herdr-cross-machine-types.ts";
 
 const RPC_CALL_TIMEOUT_MS = 10_000;
-const WAIT_DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_WAIT_TIMEOUT_SECONDS = 180;
+const WAIT_TIMEOUT_GRACE_MS = 15_000;
 
 export function callGetDoc(
   rpcConn: HerdrConnection,
@@ -50,10 +51,8 @@ export function callWaitTerminal(
   openDedicated: (label: string) => HerdrConnection,
   params: HerdrWaitParams,
 ): Promise<HerdrWaitResult> {
-  const timeoutMs =
-    params.timeout !== undefined
-      ? (params.timeout + 5) * 1000
-      : WAIT_DEFAULT_TIMEOUT_MS;
+  const timeoutSeconds = params.timeout ?? DEFAULT_WAIT_TIMEOUT_SECONDS;
+  const timeoutMs = timeoutSeconds * 1000 + WAIT_TIMEOUT_GRACE_MS;
   return callOnDedicatedConnection(
     openDedicated,
     "wait",
@@ -63,7 +62,7 @@ export function callWaitTerminal(
       ...(params.children !== undefined ? { children: params.children } : {}),
       ...(params.output !== undefined ? { output: params.output } : {}),
       ...(params.caller !== undefined ? { caller: params.caller } : {}),
-      ...(params.timeout !== undefined ? { timeout: params.timeout } : {}),
+      timeout: timeoutSeconds,
     },
     HerdrWaitResultSchema,
     timeoutMs,

@@ -32,6 +32,7 @@ export type HerdrRemoveResult = z.infer<typeof HerdrRemoveResultSchema>;
 
 export interface HerdrWaitResult {
   readonly terminal?: string | undefined;
+  readonly from?: string | null | undefined;
   readonly ended: boolean;
   readonly reason: string;
   readonly status?: string | null | undefined;
@@ -44,6 +45,7 @@ export interface HerdrWaitResult {
 export const HerdrWaitResultSchema: z.ZodType<HerdrWaitResult> = z.lazy(() =>
   z.object({
     terminal: z.string().min(1).optional(),
+    from: z.string().nullable().optional(),
     ended: z.boolean(),
     reason: z.string(),
     status: z.string().nullable().optional(),
