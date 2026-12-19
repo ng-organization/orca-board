@@ -133,6 +133,30 @@ it("#782 R2: handles root commit whose message body contains a parent line", asy
     expect(bad.ok ? "" : bad.message).toContain("apps/x/root.test.ts");
   });
 
+it("#782 R3: ignores .git/info/grafts fake parent on root commit", async () => {
+  const repo = join(root, "root-grafts-repo");
+  mkdirSync(repo, { recursive: true });
+  git(repo, "init", "-q");
+  put(repo, "a.test.ts", "it('strict', () => {});\n");
+  const fakeParent = commit(repo, "fake parent with original a.test.ts");
+  git(repo, "checkout", "-q", "--orphan", "root-pretests");
+  git(repo, "rm", "-rf", "-q", ".");
+  put(repo, "a.test.ts", "it('strict', () => {});\n");
+  put(repo, "b.test.ts", "it('b', () => {});\n");
+  const rootPretests = commit(repo, "root pretests");
+  put(repo, "a.test.ts", "it('loosened', () => {});\n");
+  const weakened = commit(repo, "feat: weaken a.test.ts");
+  // Graft root commit onto fakeParent so single-arg `diff-tree --root R` omits a.test.ts.
+  put(repo, ".git/info/grafts", `${rootPretests} ${fakeParent}\n`);
+
+  const res = await checkPretestsUnchanged(
+    { client: makeLocalGitClient() },
+    { machine: "box2", repoPath: repo, pretestsCommit: rootPretests, headCommit: weakened },
+  );
+  expect(res).toMatchObject({ ok: false, reason: "pretests_modified" });
+  expect(res.ok ? "" : res.message).toContain("a.test.ts");
+});
+
 it("#782 R2: rejects regular file replaced with symlink (120000) carrying identical blob bytes", async () => {
     const repo = join(root, "symlink-repo");
     mkdirSync(repo, { recursive: true });
