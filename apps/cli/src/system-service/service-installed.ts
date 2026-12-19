@@ -6,7 +6,20 @@ import {
   resolveRuntimePort,
 } from "@orca-board/host-runtime";
 import { parse as parseToml } from "smol-toml";
-import type { ServiceOpContext } from "./service-types.ts";
+import {
+  waitForServiceReady,
+  type HealthTailscaleHostSnapshot,
+  type ManagerRuntimeSnapshot,
+} from "./service-platform.ts";
+import {
+  buildMutationOutput,
+  buildNotReadyError,
+  settleInstalledTailscaleHost,
+  type ServiceManagerKind,
+  type ServiceMutationOutput,
+  type ServiceOpContext,
+  type ServiceOpResult,
+} from "./service-types.ts";
 
 export { parseLaunchdPlistEnvironment };
 
@@ -240,5 +253,46 @@ export async function inspectInstalledServiceRuntime(
     port: effectivePort,
     baseUrl: `http://${LOOPBACK_HOST}:${String(effectivePort)}`,
     logDir: ownPaths.logDir,
+  };
+}
+
+export async function finalizeServiceStart(params: {
+  readonly action: "install" | "restart";
+  readonly ctx: ServiceOpContext;
+  readonly manager: ServiceManagerKind;
+  readonly command: string;
+  readonly domain: string | null;
+  readonly envFile?: string | null;
+  readonly baseUrl: string;
+  readonly port: number;
+  readonly logDir: string;
+  readonly previousPid: number | null;
+  readonly deadlineMs: number;
+  readonly readManagerState: () => Promise<ManagerRuntimeSnapshot>;
+  readonly buildPostStart: (tailscaleHost: HealthTailscaleHostSnapshot | undefined) => Promise<{
+    readonly lingerEnabled: boolean | null;
+    readonly hints: readonly string[];
+  }>;
+}): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  const { action, ctx, manager, command, domain, envFile, baseUrl, port, logDir, previousPid, deadlineMs } = params;
+  const ready = await waitForServiceReady({
+    baseUrl, adapter: ctx.adapter, timeoutMs: ctx.timeoutMs, previousPid,
+    readManagerState: params.readManagerState,
+  });
+  if (!ready.ready) {
+    const fallbackVerb = action === "install" ? "become ready" : "recover";
+    return buildNotReadyError(command, ready.reason ?? `health check did not ${fallbackVerb} within ${String(ctx.timeoutMs)}ms`, logDir, ready.failureKind);
+  }
+  const settledHealth = await settleInstalledTailscaleHost({
+    baseUrl, adapter: ctx.adapter, initialHealth: ready.health, deadlineMs,
+  });
+  const post = await params.buildPostStart(settledHealth.tailscaleHost);
+  return {
+    ok: true,
+    data: buildMutationOutput({
+      action, ctx, manager, domain, port, logDir, installed: true,
+      ...(envFile !== undefined ? { envFile } : {}),
+      previousPid, health: settledHealth, lingerEnabled: post.lingerEnabled, hints: post.hints,
+    }),
   };
 }

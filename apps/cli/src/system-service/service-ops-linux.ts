@@ -1,4 +1,4 @@
-import { inspectInstalledServiceRuntime } from "./service-installed.ts";
+import { finalizeServiceStart, inspectInstalledServiceRuntime } from "./service-installed.ts";
 import {
   parseLingerOutput,
   parseSystemctlShowOutput,
@@ -11,19 +11,16 @@ import {
   type CommandExecResult,
   type ManagerRuntimeSnapshot,
 } from "./service-platform.ts";
-import {
-  buildPidExitTimeoutError,
-  buildStopTimeoutError,
-  finalizeServiceStart,
-  pollUntil,
-} from "./service-lifecycle.ts";
 import { renderSystemdEnvFile, renderSystemdUnit } from "./service-spec.ts";
 import {
   SERVICE_STOP_SETTLE_MS,
   appendInstallTailscaleHint,
   buildMutationOutput,
+  buildPidExitTimeoutError,
+  buildStopTimeoutError,
   evaluateServiceHealthOwnership,
   formatManagerCommandError,
+  pollUntil,
   waitUntilProcessExited,
   type ServiceMutationOutput,
   type ServiceOpContext,
