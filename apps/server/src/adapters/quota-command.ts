@@ -216,7 +216,6 @@ function createTerminationController(params: {
       settle.unref();
       timers.push(settle);
     }, QUOTA_SIGKILL_GRACE_MS);
-    sigkillTimer.unref();
   };
   return {
     isSettled: () => settled,
