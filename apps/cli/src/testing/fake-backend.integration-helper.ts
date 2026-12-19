@@ -294,7 +294,7 @@ export async function startFakeContractBackend(options?: FakeBackendOptions): Pr
   const pairingTtlSeconds = options?.pairingTtlSeconds ?? PAIRING_TTL_SECONDS;
   const devices = createInitialDevices();
   const createdPairingDeviceNames: Array<string | undefined> = [];
-  const router = os.router({
+  const router = {
     agents: createFakeAgentsHandlers(serverVersion),
     events: {
       subscribe: os.events.subscribe.handler(async function* () {
@@ -305,6 +305,6 @@ export async function startFakeContractBackend(options?: FakeBackendOptions): Pr
     pairing: createFakePairingHandlers(serverVersion, pairingTtlSeconds, createdPairingDeviceNames),
     devices: createFakeDeviceHandlers(serverVersion, devices),
     ...createFakeWorkGroupAndSlotHandlers(),
-  });
+  };
   return startOpenApiHttpServer(new OpenAPIHandler(router), createdPairingDeviceNames);
 }

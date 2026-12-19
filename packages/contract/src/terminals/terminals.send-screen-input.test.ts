@@ -3,12 +3,12 @@ import {
   MAX_TERMINAL_SCREEN_INPUT_BYTES,
   SendTerminalScreenInputSchema,
   SendTerminalScreenOutputSchema,
-  segment3Contract,
+  contract,
   validateContractMetadata,
 } from "../index.ts";
 
 it("defines terminals.sendScreenInput as an owner-only non-CLI POST procedure with device credential and stream errors", () => {
-  const proc = segment3Contract.terminals.sendScreenInput;
+  const proc = contract.terminals.sendScreenInput;
   const def = proc["~orpc"];
 
   expect(def.route.method).toBe("POST");
@@ -25,7 +25,7 @@ it("defines terminals.sendScreenInput as an owner-only non-CLI POST procedure wi
     ]),
   );
   expect(
-    validateContractMetadata(segment3Contract).filter(
+    validateContractMetadata(contract).filter(
       (v) => v.procedure === "terminals.sendScreenInput",
     ),
   ).toEqual([]);

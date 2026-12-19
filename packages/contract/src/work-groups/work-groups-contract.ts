@@ -1,7 +1,3 @@
-import type {
-  InferContractRouterInputs,
-  InferContractRouterOutputs,
-} from "@orpc/contract";
 import { defineProcedure } from "../api-definition/procedure.ts";
 import {
   AcquireSlotInputSchema,
@@ -207,30 +203,6 @@ export const listSlotsProcedure = defineProcedure({
   scope: WORK_GROUP_BOUND_SCOPE,
   cli: { exposeToAiCli: true },
 }).output(ListSlotsOutputSchema);
-
-export const workGroupsContract = {
-  workGroups: {
-    start: startWorkGroupProcedure,
-    list: listWorkGroupsProcedure,
-    get: getWorkGroupProcedure,
-    checkDevice: checkWorkGroupDeviceProcedure,
-    spawn: spawnWorkGroupProcedure,
-    report: reportWorkGroupProcedure,
-    wait: waitWorkGroupProcedure,
-    disband: disbandWorkGroupProcedure,
-  },
-  slots: {
-    acquire: acquireSlotProcedure,
-    release: releaseSlotProcedure,
-    list: listSlotsProcedure,
-  },
-} as const;
-
-export type WorkGroupsContract = typeof workGroupsContract;
-export type WorkGroupsContractInputs =
-  InferContractRouterInputs<WorkGroupsContract>;
-export type WorkGroupsContractOutputs =
-  InferContractRouterOutputs<WorkGroupsContract>;
 
 export const WORK_GROUPS_COMMON_SCHEMAS = {
   SlotQueueItem: { schema: SlotQueueItemSchema },

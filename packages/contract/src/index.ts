@@ -10,10 +10,6 @@ export * from "./agents/shared-config-schema.ts";
 export * from "./agents/board-ordering.ts";
 export {
   BoardSettingsOutputSchema,
-  CONTRACT_COMMON_SCHEMAS,
-  CONTRACT_VERSION,
-  boardSettingsContract,
-  contract,
   createPairingProcedure,
   exchangePairingProcedure,
   getBoardSettingsProcedure,
@@ -22,12 +18,16 @@ export {
   markAgentReadProcedure,
   revokeDeviceProcedure,
   subscribeEventsProcedure,
-  type BoardSettingsContract,
   type BoardSettingsOutput,
+} from "./agents/contract.ts";
+export {
+  CONTRACT_COMMON_SCHEMAS,
+  CONTRACT_VERSION,
+  contract,
   type Contract,
   type ContractInputs,
   type ContractOutputs,
-} from "./agents/contract.ts";
+} from "./api-definition/contract.ts";
 export * from "./agents/devices.ts";
 export * from "./api-definition/errors.ts";
 export {
@@ -134,7 +134,6 @@ export {
   type ProcedureCli,
   type ProcedureMeta,
   type ProcedureRateLimit,
-  type ProcedureRouteOptions,
   type ProcedureScope,
 } from "./api-definition/procedure.ts";
 export {
@@ -188,13 +187,32 @@ export * from "./conversation/conversation-events.ts";
 export * from "./agents/agent-actions.ts";
 export * from "./conversation/slash-commands.ts";
 export * from "./conversation/agent-files.ts";
-export * from "./conversation/conversation-contract.ts";
+export {
+  getConversationOutputProcedure,
+  getConversationProcedure,
+  interruptAgentProcedure,
+  listConversationSessionsProcedure,
+  readTerminalScreenProcedure,
+  resizeTerminalScreenProcedure,
+  sendAgentMessageProcedure,
+  sendTerminalScreenInputProcedure,
+  subscribeConversationProcedure,
+  uploadAgentImageProcedure,
+  watchTerminalScreenProcedure,
+} from "./conversation/conversation-contract.ts";
 export * from "./questions/question-identifiers.ts";
 export * from "./questions/question-errors.ts";
 export * from "./questions/question-types.ts";
 export * from "./questions/questions.ts";
 export * from "./questions/question-events.ts";
-export * from "./questions/questions-contract.ts";
+export {
+  answerQuestionProcedure,
+  cancelQuestionProcedure,
+  launchAgentProcedure,
+  listQuestionsProcedure,
+  registerQuestionProcedure,
+  waitQuestionProcedure,
+} from "./questions/questions-contract.ts";
 export * from "./shared/collaboration-identifiers.ts";
 export * from "./config/release.ts";
 export * from "./config/install-receipt.ts";
@@ -214,4 +232,16 @@ export * from "./config/project-merge.ts";
 export * from "./work-groups/slot-schemas.ts";
 export * from "./work-groups/work-group-schemas.ts";
 export * from "./work-groups/work-group-spawn-schemas.ts";
-export * from "./work-groups/work-groups-contract.ts";
+export {
+  acquireSlotProcedure,
+  checkWorkGroupDeviceProcedure,
+  disbandWorkGroupProcedure,
+  getWorkGroupProcedure,
+  listSlotsProcedure,
+  listWorkGroupsProcedure,
+  releaseSlotProcedure,
+  reportWorkGroupProcedure,
+  spawnWorkGroupProcedure,
+  startWorkGroupProcedure,
+  waitWorkGroupProcedure,
+} from "./work-groups/work-groups-contract.ts";

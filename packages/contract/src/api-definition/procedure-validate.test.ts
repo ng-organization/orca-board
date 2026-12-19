@@ -39,13 +39,7 @@ it("validates every exported contract router in @orca-board/contract", () => {
     .filter(([name]) => name === "contract" || /^segment\d+Contract$/u.test(name))
     .map(([name, value]) => ({ name, value }));
 
-  expect(exportedRouters.map((entry) => entry.name)).toEqual(
-    expect.arrayContaining([
-      "contract",
-      "segment3Contract",
-      "segment5Contract",
-    ]),
-  );
+  expect(exportedRouters.map((entry) => entry.name)).toEqual(["contract"]);
 
   const report = exportedRouters.map((entry) => ({
     name: entry.name,

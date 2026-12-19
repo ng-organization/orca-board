@@ -55,6 +55,9 @@ it("generates only exposeToAiCli=true procedures from contract and excludes hidd
   const commands = generateCliCommands(contract, { aliases: DEFAULT_CLI_ALIASES });
   expect(commands.map((c) => c.keyPath)).toEqual([
     "agents.list",
+    "questions.cancel",
+    "questions.register",
+    "questions.wait",
     "slots.acquire",
     "slots.list",
     "slots.release",

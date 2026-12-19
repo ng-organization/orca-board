@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
 import {
-  AGENT_FILES_CONTRACT_VERSION,
   AGENT_FILES_DEFAULT_LIMIT,
   AGENT_FILES_MAX_LIMIT,
   AGENT_FILES_PATH_MAX_LENGTH,
@@ -9,18 +8,12 @@ import {
   AgentFilesUnavailableReasonSchema,
   ListAgentFilesInputSchema,
   ListAgentFilesOutputSchema,
-  agentFilesContract,
+  contract,
   listAgentFilesProcedure,
-  listContractProcedures,
-  validateContractMetadata,
 } from "../index.ts";
 
-it("registers owner-only access and exposeToAiCli=false on agentFilesContract with expected errors", () => {
-  expect(listContractProcedures(agentFilesContract).map((e) => e.keyPath)).toEqual([
-    "agents.listFiles",
-  ]);
-  expect(validateContractMetadata(agentFilesContract)).toEqual([]);
-  expect(AGENT_FILES_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
+it("registers owner-only access and exposeToAiCli=false on contract.agents.listFiles with expected errors", () => {
+  expect(contract.agents.listFiles).toBe(listAgentFilesProcedure);
   expect(listAgentFilesProcedure["~orpc"].meta).toEqual({
     access: { auth: "bearer", allowedIdentities: ["owner"] },
     cli: { exposeToAiCli: false },

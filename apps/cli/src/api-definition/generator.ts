@@ -49,6 +49,7 @@ export const DEFAULT_CLI_ALIASES: Readonly<
   Record<string, readonly (readonly string[])[]>
 > = {
   "agents.list": [["ls"]],
+  "questions.register": [["ask"]],
   "workGroups.start": [["work-group", "start"]],
   "workGroups.list": [["work-group", "list"]],
   "workGroups.get": [["work-group", "get"]],

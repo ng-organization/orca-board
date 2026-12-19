@@ -1,9 +1,4 @@
-import type {
-  InferContractRouterInputs,
-  InferContractRouterOutputs,
-} from "@orpc/contract";
 import { defineProcedure } from "../api-definition/procedure.ts";
-import { computeContractVersion } from "../api-definition/version.ts";
 import {
   ListQuotaInputSchema,
   ListQuotaOutputSchema,
@@ -24,19 +19,3 @@ export const listQuotaProcedure = defineProcedure({
 })
   .input(ListQuotaInputSchema)
   .output(ListQuotaOutputSchema);
-
-/**
- * AI provider account quota sub-contract (#769 / #738).
- * Mounted by `apps/server` under the shared API prefix.
- */
-export const quotaContract = {
-  quota: {
-    list: listQuotaProcedure,
-  },
-} as const;
-
-export type QuotaContract = typeof quotaContract;
-export type QuotaContractInputs = InferContractRouterInputs<QuotaContract>;
-export type QuotaContractOutputs = InferContractRouterOutputs<QuotaContract>;
-
-export const QUOTA_CONTRACT_VERSION = computeContractVersion(quotaContract);

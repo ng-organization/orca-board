@@ -5,8 +5,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AgentIdSchema, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, LaunchAgentOutputSchema, ListAgentFilesOutputSchema,
-  ListAgentSlashCommandsOutputSchema, RemoteRepoProjectIdSchema, SendAgentMessageOutputSchema, agentFilesContract,
-  deriveLocalProjectId, parseJson, segment3Contract, segment5Contract, slashCommandsContract, validateContractMetadata,
+  ListAgentSlashCommandsOutputSchema, RemoteRepoProjectIdSchema, SendAgentMessageOutputSchema, contract,
+  deriveLocalProjectId, parseJson, validateContractMetadata,
 } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { implement, type ContractProcedure, type ErrorMap, type Meta, type Schema } from "@orpc/server";
@@ -249,10 +249,10 @@ function withoutAccess<TIn extends Schema<unknown, unknown>, TOut extends Schema
 
 const BROKEN_CONTRACT = {
   agents: {
-    sendMessage: withoutAccess(segment3Contract.agents.sendMessage),
-    launch: withoutAccess(segment5Contract.agents.launch),
-    listSlashCommands: withoutAccess(slashCommandsContract.agents.listSlashCommands),
-    listFiles: withoutAccess(agentFilesContract.agents.listFiles),
+    sendMessage: withoutAccess(contract.agents.sendMessage),
+    launch: withoutAccess(contract.agents.launch),
+    listSlashCommands: withoutAccess(contract.agents.listSlashCommands),
+    listFiles: withoutAccess(contract.agents.listFiles),
   },
 };
 

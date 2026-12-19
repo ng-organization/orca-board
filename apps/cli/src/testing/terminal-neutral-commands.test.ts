@@ -7,10 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { implement } from "@orpc/server";
-import {
-  contract,
-  segment5Contract,
-} from "@orca-board/contract";
+import { contract } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import {
   CLI_EXIT_CODES,
@@ -109,10 +106,10 @@ function createOwnerProcedures() {
 }
 
 function createLaunchProcedures() {
-  const seg5 = implement(segment5Contract);
+  const base = implement(contract);
   return {
     agents: {
-      launch: seg5.agents.launch.handler(() => ({
+      launch: base.agents.launch.handler(() => ({
         agentId: "m1:t5",
         terminalId: "m1:t5",
         machineCode: "m1",

@@ -12,7 +12,6 @@ export {
   callContractProcedure,
   createOrcaOpenApiLink,
   normalizeTransportError,
-  resolveSegment5Router,
   type CliFetchFn,
   type OrcaClientOptions,
   type RpcCallResult,

@@ -12,41 +12,39 @@ import {
   PendingQuestionSchema,
   QUESTION_CANCEL_REASONS,
   QUESTION_KINDS,
+  CONTRACT_COMMON_SCHEMAS,
+  CONTRACT_VERSION,
   QUESTION_SOURCES,
   QUESTION_STATUSES,
   RegisterQuestionInputSchema,
-  SEGMENT5_COMMON_SCHEMAS,
-  SEGMENT5_CONTRACT_VERSION,
   SEGMENT5_EVENT_KINDS,
   WaitQuestionInputSchema,
   WaitQuestionOutputSchema,
-  computeContractVersion,
   contract,
   listContractProcedures,
-  segment3Contract,
-  segment5Contract,
   shouldApplySegment5BoardEvent,
   validateContractMetadata,
-  type AnyContractRouter,
 } from "../index.ts";
 
-it("exports all 6 Segment 5 procedures with explicit caller access, scopes, and AI CLI flags", () => {
-  expect(listContractProcedures(segment5Contract).map((e) => e.keyPath)).toEqual([
-    "agents.launch",
-    "questions.answer",
-    "questions.cancel",
-    "questions.list",
-    "questions.register",
-    "questions.wait",
-  ]);
-  expect(SEGMENT5_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
-  expect(validateContractMetadata(segment5Contract)).toEqual([]);
-  expect(Object.keys(SEGMENT5_COMMON_SCHEMAS).length).toBeGreaterThanOrEqual(18);
+it("includes all 6 Segment 5 procedures in contract with explicit caller access, scopes, and AI CLI flags", () => {
+  expect(listContractProcedures(contract).map((e) => e.keyPath)).toEqual(
+    expect.arrayContaining([
+      "agents.launch",
+      "questions.answer",
+      "questions.cancel",
+      "questions.list",
+      "questions.register",
+      "questions.wait",
+    ]),
+  );
+  expect(CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
+  expect(validateContractMetadata(contract)).toEqual([]);
+  expect(Object.keys(CONTRACT_COMMON_SCHEMAS).length).toBeGreaterThanOrEqual(40);
 
   for (const hookOrRoleProc of [
-    segment5Contract.questions.register,
-    segment5Contract.questions.wait,
-    segment5Contract.questions.cancel,
+    contract.questions.register,
+    contract.questions.wait,
+    contract.questions.cancel,
   ]) {
     expect(hookOrRoleProc["~orpc"].meta).toEqual({
       access: { auth: "bearer", allowedIdentities: ["role", "standalone_agent"] },
@@ -56,31 +54,15 @@ it("exports all 6 Segment 5 procedures with explicit caller access, scopes, and 
   }
 
   for (const ownerOnlyProc of [
-    segment5Contract.questions.list,
-    segment5Contract.questions.answer,
-    segment5Contract.agents.launch,
+    contract.questions.list,
+    contract.questions.answer,
+    contract.agents.launch,
   ]) {
     expect(ownerOnlyProc["~orpc"].meta).toEqual({
       access: { auth: "bearer", allowedIdentities: ["owner"] },
       cli: { exposeToAiCli: false },
     });
   }
-});
-
-it("validates combined Segments 1+2+3+5 router metadata", () => {
-  const combinedRouter: AnyContractRouter = {
-    ...contract,
-    agents: {
-      ...contract.agents,
-      ...segment3Contract.agents,
-      ...segment5Contract.agents,
-    },
-    conversations: segment3Contract.conversations,
-    terminals: segment3Contract.terminals,
-    questions: segment5Contract.questions,
-  };
-  expect(validateContractMetadata(combinedRouter)).toEqual([]);
-  expect(computeContractVersion(combinedRouter)).toMatch(/^v1-[0-9a-f]{16}$/u);
 });
 
 it("accepts valid hook and observed approvals while rejecting login screen leaks or answerable logins", () => {
@@ -263,7 +245,7 @@ it("avoids all GLOSSARY.md forbidden terms across Segment 5 enums, paths, and er
     ...ALL_SEGMENT5_EVENT_KINDS,
     ...ALL_ERROR_CODES,
     ...ALL_AI_HINT_CODES,
-    ...listContractProcedures(segment5Contract).flatMap((entry) => [
+    ...listContractProcedures(contract).flatMap((entry) => [
       ...entry.keyPath.split("."),
       ...(entry.procedure["~orpc"].route.path ?? "").split("/"),
       ...(entry.procedure["~orpc"].route.tags ?? []),

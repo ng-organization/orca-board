@@ -1,8 +1,4 @@
-import {
-  eventIterator,
-  type InferContractRouterInputs,
-  type InferContractRouterOutputs,
-} from "@orpc/contract";
+import { eventIterator } from "@orpc/contract";
 import { z } from "zod";
 import {
   AGENT_NOT_FOUND_ERROR,
@@ -11,13 +7,10 @@ import {
   RATE_LIMITED_ERROR,
 } from "../api-definition/errors.ts";
 import { defineProcedure } from "../api-definition/procedure.ts";
-import { computeContractVersion } from "../api-definition/version.ts";
-import { IdentitySchema, OwnerIdentitySchema } from "../shared/identity.ts";
-import { PlainTerminalSummarySchema } from "../terminals/terminals.ts";
+import { Segment5BoardEventSchema } from "../questions/question-events.ts";
 import {
   CreatePairingInputSchema,
   CreatePairingOutputSchema,
-  DeviceSummarySchema,
   ExchangePairingInputSchema,
   ExchangePairingOutputSchema,
   ListDevicesOutputSchema,
@@ -25,27 +18,13 @@ import {
   RevokeDeviceInputSchema,
   RevokeDeviceOutputSchema,
 } from "./devices.ts";
+import { SubscribeEventsInputSchema } from "./events.ts";
 import {
-  AgentActivityEventSchema,
-  AgentRemovedEventSchema,
-  AgentUpsertedEventSchema,
-  BoardEventSchema,
-  SnapshotEventSchema,
-  SubscribeEventsInputSchema,
-} from "./events.ts";
-import {
-  AgentSummarySchema,
   ListAgentsOutputSchema,
   MarkAgentReadInputSchema,
   MarkAgentReadOutputSchema,
-  ProjectGroupSchema,
-  ProjectSummarySchema,
 } from "./schemas.ts";
 import { BoardLocaleSchema } from "./shared-config-schema.ts";
-import {
-  WORK_GROUPS_COMMON_SCHEMAS,
-  workGroupsContract,
-} from "../work-groups/work-groups-contract.ts";
 
 export const BoardSettingsOutputSchema = z.strictObject({
   defaultLocale: BoardLocaleSchema.nullable(),
@@ -65,14 +44,6 @@ export const getBoardSettingsProcedure = defineProcedure({
   },
   cli: { exposeToAiCli: false },
 }).output(BoardSettingsOutputSchema);
-
-export const boardSettingsContract = {
-  board: {
-    getSettings: getBoardSettingsProcedure,
-  },
-} as const;
-
-export type BoardSettingsContract = typeof boardSettingsContract;
 
 export const listAgentsProcedure = defineProcedure({
   method: "GET",
@@ -119,7 +90,7 @@ export const subscribeEventsProcedure = defineProcedure({
   cli: { exposeToAiCli: false },
 })
   .input(SubscribeEventsInputSchema)
-  .output(eventIterator(BoardEventSchema));
+  .output(eventIterator(Segment5BoardEventSchema));
 
 export const createPairingProcedure = defineProcedure({
   method: "POST",
@@ -188,60 +159,3 @@ export const revokeDeviceProcedure = defineProcedure({
   .errors(DEVICE_NOT_FOUND_ERROR)
   .input(RevokeDeviceInputSchema)
   .output(RevokeDeviceOutputSchema);
-
-/**
- * Primary contract router shared by the backend, CLI, board, and OpenAPI spec.
- * `pairing.exchange` is the sole unauthenticated API procedure (ADR 0014).
- */
-export const contract = {
-  agents: {
-    list: listAgentsProcedure,
-    markRead: markAgentReadProcedure,
-  },
-  events: {
-    subscribe: subscribeEventsProcedure,
-  },
-  pairing: {
-    create: createPairingProcedure,
-    exchange: exchangePairingProcedure,
-  },
-  devices: {
-    list: listDevicesProcedure,
-    revoke: revokeDeviceProcedure,
-  },
-  workGroups: workGroupsContract.workGroups,
-  slots: workGroupsContract.slots,
-} as const;
-
-export type Contract = typeof contract;
-export type ContractInputs = InferContractRouterInputs<Contract>;
-export type ContractOutputs = InferContractRouterOutputs<Contract>;
-
-export const CONTRACT_VERSION = computeContractVersion(contract);
-
-export const CONTRACT_COMMON_SCHEMAS = {
-  OwnerIdentity: { schema: OwnerIdentitySchema },
-  Identity: { schema: IdentitySchema },
-  AgentSummary: { schema: AgentSummarySchema },
-  PlainTerminalSummary: { schema: PlainTerminalSummarySchema },
-  ProjectSummary: { schema: ProjectSummarySchema },
-  ProjectGroup: { schema: ProjectGroupSchema },
-  ListAgentsOutput: { schema: ListAgentsOutputSchema },
-  SubscribeEventsInput: { schema: SubscribeEventsInputSchema },
-  SnapshotEvent: { schema: SnapshotEventSchema },
-  AgentUpsertedEvent: { schema: AgentUpsertedEventSchema },
-  AgentRemovedEvent: { schema: AgentRemovedEventSchema },
-  AgentActivityEvent: { schema: AgentActivityEventSchema },
-  BoardEvent: { schema: BoardEventSchema },
-  MarkAgentReadInput: { schema: MarkAgentReadInputSchema },
-  MarkAgentReadOutput: { schema: MarkAgentReadOutputSchema },
-  DeviceSummary: { schema: DeviceSummarySchema },
-  CreatePairingInput: { schema: CreatePairingInputSchema },
-  CreatePairingOutput: { schema: CreatePairingOutputSchema },
-  ExchangePairingInput: { schema: ExchangePairingInputSchema },
-  ExchangePairingOutput: { schema: ExchangePairingOutputSchema },
-  ListDevicesOutput: { schema: ListDevicesOutputSchema },
-  RevokeDeviceInput: { schema: RevokeDeviceInputSchema },
-  RevokeDeviceOutput: { schema: RevokeDeviceOutputSchema },
-  ...WORK_GROUPS_COMMON_SCHEMAS,
-} as const;

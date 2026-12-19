@@ -2,8 +2,6 @@ import {
   CONTRACT_VERSION,
   computeContractVersion,
   contract,
-  segment5Contract,
-  type AnyContractRouter,
 } from "@orca-board/contract";
 import { executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./agents/run-command.ts";
 import { parseGeneratedCommandArgs } from "./api-definition/arg-input.ts";
@@ -40,7 +38,7 @@ import {
   runAuthenticatedCliAction,
   type CliRuntimeDeps,
 } from "./runtime-deps.ts";
-import { callContractProcedure, resolveSegment5Router } from "./shared/client.ts";
+import { callContractProcedure } from "./shared/client.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "./shared/exit-codes.ts";
 import { buildCliFailure } from "./shared/messages.ts";
 import {
@@ -139,22 +137,14 @@ async function handleGeneratedCommand(
       executeWorkGroupReportCommand({ ...opts, env: deps.env, input: validated.data }),
     );
   }
-  return runAuthenticatedCliAction(deps, globals, parsed, contractVersion, (opts) => {
-    const targetRouter =
-      command.pathSegments[0] === "questions"
-        ? resolveSegment5Router(opts.router, "questions")
-        : opts.router;
-    return callContractProcedure({ ...opts, router: targetRouter }, command.pathSegments, parsed.input);
-  });
+  return runAuthenticatedCliAction(deps, globals, parsed, contractVersion, (opts) =>
+    callContractProcedure(opts, command.pathSegments, parsed.input),
+  );
 }
 
 async function dispatchCli(argv: readonly string[], deps: CliRuntimeDeps): Promise<CliExitCode> {
   const ver = deps.router === contract ? CONTRACT_VERSION : computeContractVersion(deps.router);
-  const effectiveRouter: AnyContractRouter =
-    deps.router === contract ? { ...contract, questions: segment5Contract.questions } : deps.router;
-  const effectiveAliases: Readonly<Record<string, readonly (readonly string[])[]>> =
-    deps.router === contract ? { "questions.register": [["ask"]], ...deps.aliases } : deps.aliases;
-  const commands = generateCliCommands(effectiveRouter, { aliases: effectiveAliases });
+  const commands = generateCliCommands(deps.router, { aliases: deps.aliases });
   const routed = routeCliArgv(argv, commands, deps.translator);
   if (!routed.ok) return emitCliFailure(deps, routed.failure);
   maybeEmitResidualUpgradeStateNotice(routed.match, deps);

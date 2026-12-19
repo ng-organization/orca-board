@@ -1,16 +1,14 @@
 import { expect, it } from "vitest";
 import {
+  CONTRACT_VERSION,
   GetIssueInputSchema,
   GetIssueOutputSchema,
   ISSUE_GROUP_KEYS,
-  ISSUES_CONTRACT_VERSION,
   ListIssuesInputSchema,
   ListIssuesOutputSchema,
+  contract,
   getIssueProcedure,
-  issuesContract,
-  listContractProcedures,
   listIssuesProcedure,
-  validateContractMetadata,
 } from "../index.ts";
 
 const REPO_PROJECT_ID = "repo:0123456789abcdef0123456789abcdef";
@@ -40,12 +38,9 @@ function makeIssue(number: number) {
 }
 
 it("exports valid owner-only issues.list and issues.get procedures", () => {
-  expect(listContractProcedures(issuesContract).map((entry) => entry.keyPath)).toEqual([
-    "issues.get",
-    "issues.list",
-  ]);
-  expect(validateContractMetadata(issuesContract)).toEqual([]);
-  expect(ISSUES_CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
+  expect(contract.issues.get).toBe(getIssueProcedure);
+  expect(contract.issues.list).toBe(listIssuesProcedure);
+  expect(CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);
   expect(listIssuesProcedure["~orpc"].route.method).toBe("GET");
   expect(listIssuesProcedure["~orpc"].route.path).toBe("/projects/{projectId}/issues");
   expect(getIssueProcedure["~orpc"].route.method).toBe("GET");

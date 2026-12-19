@@ -1,11 +1,6 @@
-import type {
-  ErrorMap,
-  InferContractRouterInputs,
-  InferContractRouterOutputs,
-} from "@orpc/contract";
+import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
 import { defineProcedure } from "../api-definition/procedure.ts";
-import { computeContractVersion } from "../api-definition/version.ts";
 import {
   AgentIdSchema,
   IsoTimestampSchema,
@@ -207,19 +202,4 @@ export const getIssueProcedure = defineProcedure({
   .input(GetIssueInputSchema)
   .output(GetIssueOutputSchema);
 
-/**
- * GitHub issues board sub-contract (#533 / #426).
- * Mounted by `apps/server` under the shared API prefix.
- */
-export const issuesContract = {
-  issues: {
-    list: listIssuesProcedure,
-    get: getIssueProcedure,
-  },
-} as const;
 
-export type IssuesContract = typeof issuesContract;
-export type IssuesContractInputs = InferContractRouterInputs<IssuesContract>;
-export type IssuesContractOutputs = InferContractRouterOutputs<IssuesContract>;
-
-export const ISSUES_CONTRACT_VERSION = computeContractVersion(issuesContract);

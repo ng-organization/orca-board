@@ -1,7 +1,6 @@
 import { BOARD_ROOT_ELEMENT_ID, mountBoardApp } from "./mount.tsx";
 
 export {
-  boardClientContract,
   classifyApiError,
   createBoardApiClient,
   extractAlreadyResolvedStatus,
@@ -9,7 +8,6 @@ export {
   type BoardApiClientBundle,
   type BoardApiErrorCode,
   type BoardClientContext,
-  type BoardClientContract,
   type BoardContractClient,
   type BoardOrpcQueryUtils,
   type CreateBoardApiClientOptions,
