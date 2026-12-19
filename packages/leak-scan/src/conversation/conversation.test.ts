@@ -2,12 +2,16 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { parseJson } from "@orca-board/contract";
+import { extractClaudeOwnerMessageFromRecord } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
 import {
   OwnerQuoteCacheError,
   buildShingleKey,
   checkTextAgainstOwnerQuoteCache,
   loadOwnerQuoteExcludeList,
+  mayContainOwnerMessageLine,
   parseOwnerQuoteExcludeListText,
   resolveDefaultOwnerQuoteExcludeFile,
   tokenizeMixedUnits,
@@ -167,4 +171,49 @@ it("resets v3 cache automatically so previously indexed <hc> wrapper text stops 
 
   expect(checkTextAgainstOwnerQuoteCache({ roots: [claudeRoot], cacheDir, text: relayedQuote }).matched).toBe(false);
   expect(checkTextAgainstOwnerQuoteCache({ roots: [claudeRoot], cacheDir, text: typedQuote }).matched).toBe(true);
+});
+
+const QueuedRecordFixtureSchema = z.object({
+  type: z.string(),
+  operation: z.unknown().optional(),
+  content: z.unknown().optional(),
+  attachment: z.record(z.string(), z.unknown()).optional(),
+});
+
+it("keeps mayContainOwnerMessageLine lossless for every accepted queued record format", () => {
+  const dir = makeTempDir("oq-queued-lossless-");
+  const claudeRoot = join(dir, "claude");
+  const cacheDir = join(dir, "cache");
+  const ts = "2026-12-10T09:00:00.000Z";
+  const nowMs = Date.parse("2026-12-10T12:00:00.000Z");
+  const quotes = [
+    "紧凑入队格式里的这条交办要求应当被预过滤放行并命中原话库",
+    "冒号两侧带空格写法的入队记录里的这条要求也应当命中原话库",
+    "操作字段前后带空白字符的入队记录同样应当被预过滤放行并命中",
+    "紧凑排队附件格式里的这条补充说明应当被预过滤放行并命中原话库",
+    "冒号两侧带空格写法的排队附件记录里的这条说明也应当命中原话库",
+    "附件类型前后带空白字符的排队记录同样应当被预过滤放行并命中",
+  ] as const;
+  const lines = [
+    JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: ts, content: quotes[0] }),
+    `{"type" : "queue-operation", "operation" : "enqueue", "timestamp" : "${ts}", "content" : ${JSON.stringify(quotes[1])}}`,
+    JSON.stringify({ type: "queue-operation", operation: " enqueue ", timestamp: ts, content: quotes[2] }),
+    JSON.stringify({ type: "attachment", timestamp: ts, attachment: { type: "queued_command", origin: { kind: "human" }, prompt: quotes[3] } }),
+    `{"type" : "attachment", "timestamp" : "${ts}", "attachment" : {"type" : "queued_command", "origin" : {"kind" : "human"}, "prompt" : ${JSON.stringify(quotes[4])}}}`,
+    JSON.stringify({ type: "attachment", timestamp: ts, attachment: { type: " queued_command ", origin: { kind: "human" }, prompt: quotes[5] } }),
+  ];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    expect(extractClaudeOwnerMessageFromRecord(parseJson(line, QueuedRecordFixtureSchema))).toBe(quotes[i]);
+    expect(mayContainOwnerMessageLine("claude_code", Buffer.from(line, "utf8"))).toBe(true);
+  }
+
+  const sessionFile = join(claudeRoot, "projects", "-demo-repo", "sess-lossless.jsonl");
+  mkdirSync(dirname(sessionFile), { recursive: true });
+  writeFileSync(sessionFile, lines.map((line) => `${line}\n`).join(""), "utf8");
+  updateOwnerQuoteCache({ roots: [claudeRoot], cacheDir });
+  for (const quote of quotes) {
+    expect(checkTextAgainstOwnerQuoteCache({ roots: [claudeRoot], cacheDir, nowMs, text: quote }).matched).toBe(true);
+  }
 });
