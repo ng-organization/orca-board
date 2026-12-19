@@ -104,16 +104,32 @@ it("第 3 条：夹具自检——六份对话各一句，都被挑成交办人�
   expect(selfCheckProbes(workspace(), Object.values(c), probes)).toEqual(expectedSelfCheck(probes));
 });
 
-it("第 3 条：清单不存在时行为跟现在一样——六句都查得到，#320 的正例查到、负例查不到", async () => {
+it("第 3 条：清单不存在时行为跟现在一样——六句都查得到", async () => {
   const w = workspace();
   const opts = { cacheDir: freshCache(w, "missing") };
   expect(await checkAll(w, opts)).toEqual(expectHidden());
+});
+
+it("第 3 条：清单不存在时行为跟现在一样——#320 的正例全部查得到", async () => {
+  const w = workspace();
+  const opts = { cacheDir: freshCache(w, "missing-positives") };
   const verdicts = [];
-  for (const s of [...POSITIVES, ...NEGATIVES]) {
+  for (const s of POSITIVES) {
     const run = await runSub(w, "check", s.text, opts);
     verdicts.push(run.exitCode);
   }
-  expect(verdicts).toEqual([...POSITIVES.map(() => 1), ...NEGATIVES.map(() => 0)]);
+  expect(verdicts).toEqual(POSITIVES.map(() => 1));
+});
+
+it("第 3 条：清单不存在时行为跟现在一样——#320 的负例全部查不到", async () => {
+  const w = workspace();
+  const opts = { cacheDir: freshCache(w, "missing-negatives") };
+  const verdicts = [];
+  for (const s of NEGATIVES) {
+    const run = await runSub(w, "check", s.text, opts);
+    verdicts.push(run.exitCode);
+  }
+  expect(verdicts).toEqual(NEGATIVES.map(() => 0));
 });
 
 it("第 3 条：清单为空（默认位置有个 0 字节的文件）时行为跟现在一样——六句都查得到", async () => {
