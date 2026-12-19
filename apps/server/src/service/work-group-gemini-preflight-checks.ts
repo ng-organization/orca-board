@@ -71,20 +71,24 @@ export function buildNotApplicable(id: GeminiAppCheckId, osName: string): Gemini
 export async function checkMacOs(
   client: GeminiAppPreflightDeps["client"],
   machine: string,
-): Promise<{ readonly item: GeminiAppCheckItem; readonly osName: string }> {
+): Promise<{
+  readonly item: GeminiAppCheckItem;
+  readonly osName: string;
+  readonly isNonMacOs: boolean;
+}> {
   const res = await runDeviceExec(client, machine, ["uname", "-s"]);
   if (!res.ok) {
-    return { osName: "unknown", item: failItem("macos", `Failed to detect OS on "${machine}": ${res.reason}`, NON_MACOS_GUIDANCE) };
+    return { osName: "unknown", isNonMacOs: false, item: failItem("macos", `Failed to detect OS on "${machine}": ${res.reason}`, NON_MACOS_GUIDANCE) };
   }
   const osName = res.result.stdout.toString("utf8").trim();
   if (res.result.code !== 0 || osName.length === 0) {
     const shown = osName.length > 0 ? osName : "unknown";
-    return { osName: shown, item: failItem("macos", `OS check failed on "${machine}": ${execFailureDetail(res.result)}`, NON_MACOS_GUIDANCE) };
+    return { osName: shown, isNonMacOs: false, item: failItem("macos", `OS check failed on "${machine}": ${execFailureDetail(res.result)}`, NON_MACOS_GUIDANCE) };
   }
   if (osName !== "Darwin") {
-    return { osName, item: failItem("macos", `Target "${machine}" runs ${osName}; Gemini App requires macOS (Darwin).`, NON_MACOS_GUIDANCE) };
+    return { osName, isNonMacOs: true, item: failItem("macos", `Target "${machine}" runs ${osName}; Gemini App requires macOS (Darwin).`, NON_MACOS_GUIDANCE) };
   }
-  return { osName, item: { id: "macos", status: "pass", message: `macOS (Darwin) detected on "${machine}".` } };
+  return { osName, isNonMacOs: false, item: { id: "macos", status: "pass", message: `macOS (Darwin) detected on "${machine}".` } };
 }
 
 export async function checkGeminiApp(
