@@ -4,15 +4,18 @@ import {
   checkGeminiApp,
   checkMacOs,
   checkScreenUnlocked,
+  summarizePreflightFailure,
+} from "./work-group-gemini-preflight-checks.ts";
+import {
   installDependencyToHome,
   probeMissingDependencies,
   resolveHomeDir,
-  summarizePreflightFailure,
   type GeminiAppCheckItem,
   type GeminiAppConsentStore,
   type GeminiAppDependency,
   type GeminiAppPreflightDeps,
-} from "./work-group-gemini-preflight-checks.ts";
+  type InstallFailure,
+} from "./work-group-gemini-preflight-deps.ts";
 
 export type {
   GeminiAppCheckItem,
@@ -27,6 +30,7 @@ export interface GeminiAppPreflightResult {
   readonly checks: readonly GeminiAppCheckItem[];
   readonly missingDependencies: readonly GeminiAppDependency[];
   readonly needsInstallConsent: boolean;
+  readonly probeErrors?: readonly string[];
   readonly message?: string;
 }
 
@@ -34,7 +38,9 @@ interface GeminiAppConsentResult {
   readonly machine: string;
   readonly consent: boolean;
   readonly installed: readonly GeminiAppDependency[];
+  readonly failed: readonly InstallFailure[];
   readonly message: string;
+  readonly retryHint?: string;
 }
 
 export interface GeminiAppPreflightChecker {
@@ -45,19 +51,80 @@ export interface GeminiAppPreflightChecker {
   }): Promise<GeminiAppConsentResult>;
 }
 
+interface ConsentTracker {
+  hasAnswered(machine: string): boolean;
+  hasAsked(machine: string): boolean;
+  markAsked(machine: string): void;
+  recordAnswer(machine: string, consent: boolean): void;
+  getLastInstallError(machine: string): string | undefined;
+  setLastInstallError(machine: string, reason: string | undefined): void;
+}
+
 function createInMemoryConsentStore(): GeminiAppConsentStore {
   const answered = new Map<string, boolean>();
+  const asked = new Set<string>();
   return {
     hasAnswered: (machine) => answered.has(machine),
     recordAnswer: (machine, consent) => {
+      asked.delete(machine);
       answered.set(machine, consent);
+    },
+    hasAsked: (machine) => asked.has(machine),
+    markAsked: (machine) => {
+      asked.add(machine);
     },
   };
 }
 
+function wrapConsentStore(store: GeminiAppConsentStore): ConsentTracker {
+  const localAsked = new Set<string>();
+  const lastInstallErrors = new Map<string, string>();
+  return {
+    hasAnswered: (machine) => store.hasAnswered(machine),
+    hasAsked: (machine) => store.hasAsked?.(machine) ?? localAsked.has(machine),
+    markAsked: (machine) => {
+      if (store.markAsked !== undefined) {
+        store.markAsked(machine);
+        return;
+      }
+      localAsked.add(machine);
+    },
+    recordAnswer: (machine, consent) => {
+      localAsked.delete(machine);
+      store.recordAnswer(machine, consent);
+    },
+    getLastInstallError: (machine) => lastInstallErrors.get(machine),
+    setLastInstallError: (machine, reason) => {
+      if (reason === undefined) {
+        lastInstallErrors.delete(machine);
+        return;
+      }
+      lastInstallErrors.set(machine, reason);
+    },
+  };
+}
+
+function appendConsentNote(
+  baseMessage: string,
+  tracker: ConsentTracker,
+  machine: string,
+  needsInstallConsent: boolean,
+  hasMissing: boolean,
+): string {
+  if (!hasMissing || needsInstallConsent) return baseMessage;
+  if (!tracker.hasAnswered(machine) && tracker.hasAsked(machine)) {
+    return `${baseMessage}; install consent is already pending reply on "${machine}".`;
+  }
+  const lastError = tracker.getLastInstallError(machine);
+  if (lastError !== undefined) {
+    return `${baseMessage}; prior consented install failed (${lastError}). Retry answerInstallConsent with consent: true after fixing the cause.`;
+  }
+  return baseMessage;
+}
+
 async function runPreflightCheck(
   deps: GeminiAppPreflightDeps,
-  consentStore: GeminiAppConsentStore,
+  tracker: ConsentTracker,
   machine: string,
 ): Promise<GeminiAppPreflightResult> {
   const macOs = await checkMacOs(deps.client, machine);
@@ -74,39 +141,107 @@ async function runPreflightCheck(
       checks,
       missingDependencies: [],
       needsInstallConsent: false,
-      message: summarizePreflightFailure(machine, checks, []),
+      message: summarizePreflightFailure(machine, checks, [], []),
     };
   }
-  const home = await resolveHomeDir(deps.client, machine);
-  const gemini = await checkGeminiApp(deps, machine, home);
+  const homeResult = await resolveHomeDir(deps.client, machine);
+  const gemini = await checkGeminiApp(deps, machine, homeResult);
   const accessibility = await checkAccessibilityInFreshTerminal(deps, machine);
   const unlocked = await checkScreenUnlocked(deps.client, machine);
-  const missingDependencies = await probeMissingDependencies(deps.client, machine, home);
+  const depProbe = await probeMissingDependencies(deps.client, machine, homeResult);
   const checks: readonly GeminiAppCheckItem[] = [macOs.item, gemini, accessibility, unlocked];
-  const ok = checks.every((item) => item.status === "pass") && missingDependencies.length === 0;
-  const needsInstallConsent = missingDependencies.length > 0 && !consentStore.hasAnswered(machine);
+  const ok =
+    checks.every((item) => item.status === "pass") &&
+    depProbe.missing.length === 0 &&
+    depProbe.probeErrors.length === 0;
+  const shouldAsk =
+    depProbe.missing.length > 0 &&
+    depProbe.probeErrors.length === 0 &&
+    !tracker.hasAnswered(machine) &&
+    !tracker.hasAsked(machine);
+  if (shouldAsk) tracker.markAsked(machine);
+  const baseMessage = ok
+    ? undefined
+    : summarizePreflightFailure(machine, checks, depProbe.missing, depProbe.probeErrors);
+  const message =
+    baseMessage === undefined
+      ? undefined
+      : appendConsentNote(baseMessage, tracker, machine, shouldAsk, depProbe.missing.length > 0);
   return {
     ok,
     machine,
     checks,
-    missingDependencies,
-    needsInstallConsent,
-    ...(ok ? {} : { message: summarizePreflightFailure(machine, checks, missingDependencies) }),
+    missingDependencies: depProbe.missing,
+    needsInstallConsent: shouldAsk,
+    ...(depProbe.probeErrors.length > 0 ? { probeErrors: depProbe.probeErrors } : {}),
+    ...(message !== undefined ? { message } : {}),
+  };
+}
+
+function buildInstallMessage(
+  machine: string,
+  installed: readonly GeminiAppDependency[],
+  failed: readonly InstallFailure[],
+): { readonly message: string; readonly retryHint?: string } {
+  const parts: string[] = [];
+  if (installed.length > 0) {
+    parts.push(`Installed helper dependencies into home directory on "${machine}": ${installed.join(", ")}.`);
+  }
+  if (failed.length > 0) {
+    const detail = failed.map((item) => `${item.dependency}: ${item.reason}`).join("; ");
+    parts.push(`Failed to install helper dependencies on "${machine}": ${detail}`);
+    return {
+      message: parts.join(" "),
+      retryHint: `Resolve the reported cause(s) above and re-run answerInstallConsent({ machine: "${machine}", consent: true }) or install manually under the target user's home directory.`,
+    };
+  }
+  if (parts.length > 0) return { message: parts.join(" ") };
+  return { message: `No missing helper dependencies required installation on "${machine}".` };
+}
+
+async function installMissingDependencies(
+  deps: GeminiAppPreflightDeps,
+  tracker: ConsentTracker,
+  machine: string,
+  home: string,
+  missing: readonly GeminiAppDependency[],
+): Promise<GeminiAppConsentResult> {
+  const installed: GeminiAppDependency[] = [];
+  const failed: InstallFailure[] = [];
+  for (const dep of missing) {
+    const outcome = await installDependencyToHome(deps, machine, home, dep);
+    if (outcome.ok) installed.push(dep);
+    else failed.push({ dependency: dep, reason: outcome.reason });
+  }
+  tracker.setLastInstallError(
+    machine,
+    failed.length > 0 ? failed.map((item) => `${item.dependency}: ${item.reason}`).join("; ") : undefined,
+  );
+  const summary = buildInstallMessage(machine, installed, failed);
+  return {
+    machine,
+    consent: true,
+    installed,
+    failed,
+    message: summary.message,
+    ...(summary.retryHint !== undefined ? { retryHint: summary.retryHint } : {}),
   };
 }
 
 async function runAnswerInstallConsent(
   deps: GeminiAppPreflightDeps,
-  consentStore: GeminiAppConsentStore,
+  tracker: ConsentTracker,
   machine: string,
   consent: boolean,
 ): Promise<GeminiAppConsentResult> {
-  consentStore.recordAnswer(machine, consent);
+  tracker.recordAnswer(machine, consent);
   if (!consent) {
+    tracker.setLastInstallError(machine, undefined);
     return {
       machine,
       consent: false,
       installed: [],
+      failed: [],
       message: `Skipped installing optional Gemini App helper dependencies on "${machine}".`,
     };
   }
@@ -116,22 +251,36 @@ async function runAnswerInstallConsent(
       machine,
       consent: true,
       installed: [],
+      failed: [],
       message: `Cannot install Gemini App dependencies on non-macOS device "${machine}".`,
     };
   }
-  const home = await resolveHomeDir(deps.client, machine);
-  const missing = await probeMissingDependencies(deps.client, machine, home);
-  const installed: GeminiAppDependency[] = [];
-  for (const dep of missing) {
-    if (await installDependencyToHome(deps.client, machine, home, dep)) {
-      installed.push(dep);
-    }
+  const homeResult = await resolveHomeDir(deps.client, machine);
+  if (!homeResult.ok) {
+    tracker.setLastInstallError(machine, homeResult.reason);
+    return {
+      machine,
+      consent: true,
+      installed: [],
+      failed: [],
+      message: `Refused to install helper dependencies on "${machine}" because an absolute HOME path could not be resolved: ${homeResult.reason}`,
+      retryHint: `Ensure "printenv HOME" returns an absolute path starting with "/" on "${machine}", then re-run answerInstallConsent({ machine: "${machine}", consent: true }).`,
+    };
   }
-  const message =
-    installed.length > 0
-      ? `Installed helper dependencies into home directory on "${machine}": ${installed.join(", ")}.`
-      : `No missing helper dependencies were installed on "${machine}".`;
-  return { machine, consent: true, installed, message };
+  const depProbe = await probeMissingDependencies(deps.client, machine, homeResult);
+  if (depProbe.probeErrors.length > 0) {
+    const reason = depProbe.probeErrors.join("; ");
+    tracker.setLastInstallError(machine, reason);
+    return {
+      machine,
+      consent: true,
+      installed: [],
+      failed: [],
+      message: `Failed to probe helper dependencies on "${machine}" before installing: ${reason}`,
+      retryHint: `Fix the probe error above and re-run answerInstallConsent({ machine: "${machine}", consent: true }).`,
+    };
+  }
+  return installMissingDependencies(deps, tracker, machine, homeResult.path, depProbe.missing);
 }
 
 /**
@@ -141,10 +290,10 @@ async function runAnswerInstallConsent(
 export function createGeminiAppPreflightChecker(
   deps: GeminiAppPreflightDeps,
 ): GeminiAppPreflightChecker {
-  const consentStore = deps.consentStore ?? createInMemoryConsentStore();
+  const tracker = wrapConsentStore(deps.consentStore ?? createInMemoryConsentStore());
   return {
-    check: (input) => runPreflightCheck(deps, consentStore, input.machine),
+    check: (input) => runPreflightCheck(deps, tracker, input.machine),
     answerInstallConsent: (input) =>
-      runAnswerInstallConsent(deps, consentStore, input.machine, input.consent),
+      runAnswerInstallConsent(deps, tracker, input.machine, input.consent),
   };
 }
