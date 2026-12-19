@@ -1,16 +1,15 @@
 import {
   chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
-  readlinkSync, rmSync, statSync, symlinkSync, writeFileSync,
+  readlinkSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseJson } from "@orca-board/contract";
 import {
-  REQUIRED_SNAPSHOT_FILES, computeHighestOfficialReleaseSeq, computeSnapshotDigest,
-  installShimsFromSnapshot, readInstallReceipt, readUpgradeState, resolveInstallPaths,
-  resolveRuntimePaths, rotateUpgradeBeforeBackups, writeInstallReceiptAtomic,
-  writeUpgradeStateAtomic, type GitLauncherFastPathPolicy,
+  computeHighestOfficialReleaseSeq, readInstallReceipt, readUpgradeState,
+  resolveInstallPaths, resolveRuntimePaths, rotateUpgradeBeforeBackups,
+  writeInstallReceiptAtomic, writeUpgradeStateAtomic,
 } from "@orca-board/host-runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -18,56 +17,48 @@ import { resolveCliConfig } from "../config/config.ts";
 import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
 import type { ServicePlatformAdapter } from "../system-service/service-platform.ts";
 import { resolveManagedInstallPaths, resolveServiceFiles, resolveServiceIdentity } from "../system-service/service-spec.ts";
+import { stageCheckoutIntoDir } from "./setup-adopt-checkout.ts";
 import type { ReleaseBuiltinContext } from "./setup-command.ts";
 import { executeUpgradeBuiltinWithOptions } from "./upgrade-command.ts";
 
 const tempDirs: string[] = [];
 const ORCH_REL = join("app", "packages", "host-runtime", "src", "config", "orchestration-tables.toml");
 const MetaSchema = z.object({ buildId: z.string(), releaseSeq: z.number().nullable() });
-const MIN_POLICY: GitLauncherFastPathPolicy = {
-  deniedEnvKeys: new Set<string>(), envWhitelist: new Set<string>(),
-  globalValueFlags: new Set<string>(), globalExitFlags: new Set<string>(),
-  globalBooleanFlags: new Set<string>(), globalEqualsFlags: new Set<string>(),
-  revParseFlags: new Set<string>(),
-};
+const FullMetaSchema = z.looseObject({ version: z.string(), releaseSeq: z.number().nullable(), commitSha: z.string(), buildId: z.string() });
+const noTailscale = () => Promise.resolve({ ok: false as const, kind: "not_installed" as const, detail: "none" });
+const okCmd = (stdout = "") => Promise.resolve({ exitCode: 0, stdout, stderr: "", timedOut: false, spawnErrorCode: null });
 
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+afterEach(() => { for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 function createSandbox() {
   const root = mkdtempSync(join(tmpdir(), "orca-rework-unit-"));
   tempDirs.push(root);
   const [home, orcaHome] = [join(root, "home"), join(root, "orca-home")];
-  const env: Record<string, string> = {
-    HOME: home, ORCA_HOME: orcaHome, ORCA_ISOLATED_RUN: "1", ORCA_LANG: "en", PATH: "/usr/bin:/bin",
-  };
+  const env: Record<string, string> = { HOME: home, ORCA_HOME: orcaHome, ORCA_ISOLATED_RUN: "1", ORCA_LANG: "en", PATH: "/usr/bin:/bin" };
   const [installPaths, rt] = [resolveInstallPaths({ env, homeDir: home }), resolveRuntimePaths({ env, homeDir: home })];
   env["ORCA_INSTALL_ROOT"] = installPaths.installRoot;
-  for (const d of [home, rt.dataDir, rt.stateDir, rt.configDir, rt.backupsDir, rt.logDir, installPaths.binDir, installPaths.shimsDir]) {
-    mkdirSync(d, { recursive: true });
-  }
+  for (const d of [home, rt.dataDir, rt.stateDir, rt.configDir, rt.backupsDir, rt.logDir, installPaths.binDir, installPaths.shimsDir]) mkdirSync(d, { recursive: true });
   return { root, home, orcaHome, env, installPaths, rt };
+}
+
+function writeMinimalNodeAndServer(dir: string): void {
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  mkdirSync(join(dir, "app", "apps", "server", "src"), { recursive: true });
+  writeFileSync(join(dir, "bin", "node"), "#!/bin/sh\necho v26.1.0\n", { mode: 0o755 });
+  chmodSync(join(dir, "bin", "node"), 0o755);
+  writeFileSync(join(dir, "app", "apps", "server", "src", "index.ts"), "export {};\n", "utf8");
 }
 
 function seedVersion(installRoot: string, version: string, buildId: string, seq: number | null): void {
   const dir = join(installRoot, "versions", version);
-  mkdirSync(join(dir, "bin"), { recursive: true });
-  mkdirSync(join(dir, "app", "apps", "server", "src"), { recursive: true });
+  writeMinimalNodeAndServer(dir);
   mkdirSync(join(dir, "app", "apps", "board", "dist", "assets"), { recursive: true });
   mkdirSync(join(dir, ORCH_REL, ".."), { recursive: true });
-  writeFileSync(join(dir, "bin", "node"), "#!/bin/sh\necho v26.1.0\n", { mode: 0o755 });
-  chmodSync(join(dir, "bin", "node"), 0o755);
-  writeFileSync(join(dir, "app", "apps", "server", "src", "index.ts"), "export {};\n", "utf8");
   const script = `main-${version}.js`;
   writeFileSync(join(dir, "app", "apps", "board", "dist", "index.html"), `<html><script type="module" src="/assets/${script}"></script></html>`, "utf8");
   writeFileSync(join(dir, "app", "apps", "board", "dist", "assets", script), "export {};\n", "utf8");
   writeFileSync(join(dir, ORCH_REL), '[roles.lead]\nmodel = "claude-opus-4-5"\n', "utf8");
-  const meta = {
-    schemaVersion: 1, version, releaseSeq: seq, tag: `v${version}`,
-    target: "linux-x64", commitSha: "a".repeat(40), nodeVersion: "26.1.0",
-    builtAt: "2026-12-19T00:00:00.000Z", buildId,
-  };
+  const meta = { schemaVersion: 1, version, releaseSeq: seq, tag: `v${version}`, target: "linux-x64", commitSha: "a".repeat(40), nodeVersion: "26.1.0", builtAt: "2026-12-19T00:00:00.000Z", buildId };
   writeFileSync(join(dir, "release-metadata.json"), `${JSON.stringify(meta)}\n`, "utf8");
 }
 
@@ -89,8 +80,6 @@ function seedSqliteAndUnit(sb: ReturnType<typeof createSandbox>, marker: string)
 
 interface FakeSvc { running: boolean; pid: number | null; stops: number; starts: number }
 
-const okCmd = (stdout = "") => Promise.resolve({ exitCode: 0, stdout, stderr: "", timedOut: false, spawnErrorCode: null });
-
 function handleMockCommand(svc: FakeSvc, bin: string, args: readonly string[]) {
   const cmd = `${bin} ${args.join(" ")}`;
   if (args[0] === "--version" && bin.endsWith("/bin/node")) return okCmd("v26.1.0\n");
@@ -99,13 +88,9 @@ function handleMockCommand(svc: FakeSvc, bin: string, args: readonly string[]) {
   if (cmd.includes("rev-parse --short=12")) return okCmd("abcdef012345\n");
   if (cmd.includes("rev-parse HEAD")) return okCmd(`${"b".repeat(40)}\n`);
   if (cmd.includes("systemctl --user stop")) { svc.stops += 1; svc.running = false; return okCmd(); }
-  if (cmd.includes("systemctl --user start") || cmd.includes("systemctl --user restart")) {
-    svc.starts += 1; svc.running = true; svc.pid = 4000 + svc.starts; return okCmd();
-  }
+  if (cmd.includes("systemctl --user start") || cmd.includes("systemctl --user restart")) { svc.starts += 1; svc.running = true; svc.pid = 4000 + svc.starts; return okCmd(); }
   if (cmd.includes("systemctl --user show")) {
-    return okCmd(svc.running
-      ? `LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=${String(svc.pid ?? 0)}\nUnitFileState=enabled\nExecMainStatus=0\n`
-      : "LoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nUnitFileState=enabled\nExecMainStatus=0\n");
+    return okCmd(`${svc.running ? `LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=${String(svc.pid ?? 0)}\n` : "LoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\n"}UnitFileState=enabled\nExecMainStatus=0\n`);
   }
   return okCmd();
 }
@@ -120,8 +105,7 @@ function handleMockFetch(sb: ReturnType<typeof createSandbox>, svc: FakeSvc, inp
     const body = { ok: true, pid: svc.pid, buildId: meta.buildId, releaseVersion: ver, releaseSeq: meta.releaseSeq, contractVersion: "1.0.0", startedAt: "2026-12-19T00:00:00.000Z" };
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
   }
-  const html = readFileSync(join(curDir, "app", "apps", "board", "dist", "index.html"), "utf8");
-  return Promise.resolve(new Response(html, { status: 200, headers: { "content-type": "text/html" } }));
+  return Promise.resolve(new Response(readFileSync(join(curDir, "app", "apps", "board", "dist", "index.html"), "utf8"), { status: 200, headers: { "content-type": "text/html" } }));
 }
 
 function createFakeLinuxAdapter(sb: ReturnType<typeof createSandbox>, svc: FakeSvc): ServicePlatformAdapter {
@@ -138,63 +122,25 @@ function createFakeLinuxAdapter(sb: ReturnType<typeof createSandbox>, svc: FakeS
   };
 }
 
-async function prepareShimSnapshot(sb: ReturnType<typeof createSandbox>) {
-  const snapSrc = join(sb.root, "snap-src");
-  for (const rel of REQUIRED_SNAPSHOT_FILES) {
-    mkdirSync(join(snapSrc, rel, ".."), { recursive: true });
-    writeFileSync(join(snapSrc, rel), `// ${rel}\n`, "utf8");
-  }
-  const baseDigest = await computeSnapshotDigest(snapSrc);
-  if (!baseDigest.ok) throw new Error(baseDigest.reason);
-  writeFileSync(join(snapSrc, "manifest.json"), `${JSON.stringify({ version: "v1-shim", digest: baseDigest.digest, files: REQUIRED_SNAPSHOT_FILES })}\n`, "utf8");
-  const fakeNode = join(sb.root, "bundled-node");
-  writeFileSync(fakeNode, "#!/bin/sh\necho v26.1.0\n", { mode: 0o755 });
-  const fakeGit = join(sb.root, "sys-bin", "git");
-  mkdirSync(join(fakeGit, ".."), { recursive: true });
-  writeFileSync(fakeGit, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  return { snapSrc, fakeNode, envPath: join(fakeGit, "..") };
-}
-
-function buildPostStopFailureCtx(sb: ReturnType<typeof createSandbox>, adapter: ServicePlatformAdapter): ReleaseBuiltinContext {
+function buildUpgradeCtx(sb: ReturnType<typeof createSandbox>, adapter: ServicePlatformAdapter, args: readonly string[], isInteractiveTty: boolean): ReleaseBuiltinContext {
   const deps = createDefaultCliDeps({
     env: sb.env, homeDir: sb.home, realHomeDir: sb.home, serviceAdapter: adapter,
-    writeStdout: () => {}, writeStderr: () => {},
-    runTailscaleCommand: () => Promise.resolve({ ok: false, kind: "not_installed", detail: "none" }),
+    isInteractiveTty, confirmPrompt: () => Promise.resolve(false),
+    writeStdout: () => {}, writeStderr: () => {}, runTailscaleCommand: noTailscale,
   });
   return {
-    env: sb.env, homeDir: sb.home, realHomeDir: sb.home,
-    args: ["--from-checkout", join(sb.root, "repo"), "--yes"],
+    env: sb.env, homeDir: sb.home, realHomeDir: sb.home, args,
     globals: { help: false, version: false }, contractVersion: "v1",
     adapter, runTailscaleCommand: deps.runTailscaleCommand, translator: deps.translator,
     writeStdout: deps.writeStdout, writeStderr: deps.writeStderr,
-    isInteractiveTty: false, confirmPrompt: () => Promise.resolve(false),
+    isInteractiveTty, confirmPrompt: () => Promise.resolve(false),
     emitJsonStdout: () => {}, emitFailure: (f) => f.exitCode,
     resolveConfig: (ov) => resolveCliConfig({ ...deps, ...ov }),
   };
 }
 
-describe("Round-1 review rework regressions", () => {
-  it("installs <shimsDir>/runtime/node via hardlink or copy fallback and folds nodeVersion into shim digest", async () => {
-    const sb = createSandbox();
-    const { snapSrc, fakeNode, envPath } = await prepareShimSnapshot(sb);
-    const common = {
-      snapshotSourceDir: snapSrc, gitleaksSourcePath: null, installRoot: sb.installPaths.installRoot,
-      binDir: sb.installPaths.binDir, shimsDir: sb.installPaths.shimsDir,
-      privateConfigPath: join(sb.rt.configDir, "gitleaks-private.toml"),
-      fastPathPolicy: MIN_POLICY, nodeSourcePath: fakeNode, envPath,
-    };
-    const r1 = await installShimsFromSnapshot({ ...common, nodeVersion: "26.1.0" });
-    expect(r1.nodeBinPath).toBe(join(sb.installPaths.shimsDir, "runtime", "node"));
-    expect(statSync(r1.nodeBinPath).ino).toBe(statSync(fakeNode).ino);
-    expect(readFileSync(r1.gitShimPath, "utf8")).toContain(r1.nodeBinPath);
-    expect(readFileSync(r1.ghShimPath, "utf8")).toContain(`ORCA_BOARD_NODE_BIN='${r1.nodeBinPath}'`);
-    const r2 = await installShimsFromSnapshot({ ...common, nodeVersion: "26.2.0", forceCopyNode: true });
-    expect(r2.changed).toBe(true);
-    expect(r2.digest).not.toBe(r1.digest);
-    expect(statSync(r2.nodeBinPath).ino).not.toBe(statSync(fakeNode).ino);
-  });
-
-  it("prioritizes upgrade-state.json over install-receipt.json during manual rollback and refuses missing backup before stopping service", async () => {
+describe("Round-1 review rework regressions: rollback", () => {
+  it("prioritizes upgrade-state.json over install-receipt.json and refuses missing backup", async () => {
     const sb = createSandbox();
     seedVersion(sb.installPaths.installRoot, "0.8.0", "build-080", 8);
     seedVersion(sb.installPaths.installRoot, "0.9.0", "build-090", 9);
@@ -211,21 +157,22 @@ describe("Round-1 review rework regressions", () => {
     const svc: FakeSvc = { running: true, pid: 5001, stops: 0, starts: 0 };
     const adapter = createFakeLinuxAdapter(sb, svc);
     const runRb = () => runOrcaCli(["upgrade", "--rollback", "--yes"], createDefaultCliDeps({
-      env: sb.env, homeDir: sb.home, realHomeDir: sb.home, serviceAdapter: adapter, writeStdout: () => {}, writeStderr: () => {},
-      runTailscaleCommand: () => Promise.resolve({ ok: false, kind: "not_installed", detail: "none" }),
+      env: sb.env, homeDir: sb.home, realHomeDir: sb.home, serviceAdapter: adapter,
+      writeStdout: () => {}, writeStderr: () => {}, runTailscaleCommand: noTailscale,
     }));
-    writeUpgradeStateAtomic(sb.rt.stateDir, { phase: "starting", fromVersion: "0.9.0", toVersion: "1.0.0", backupPath: join(sb.rt.backupsDir, "does-not-exist.sqlite"), startedAt: "2026-12-19T00:00:00.000Z" });
+    const startedAt = "2026-12-19T00:00:00.000Z";
+    writeUpgradeStateAtomic(sb.rt.stateDir, { phase: "starting", fromVersion: "0.9.0", toVersion: "1.0.0", backupPath: join(sb.rt.backupsDir, "missing.sqlite"), startedAt });
     expect(await runRb()).not.toBe(0);
     expect(svc.stops).toBe(0);
-    writeUpgradeStateAtomic(sb.rt.stateDir, { phase: "starting", fromVersion: "0.9.0", toVersion: "1.0.0", backupPath: backup090, startedAt: "2026-12-19T00:00:00.000Z" });
+    writeUpgradeStateAtomic(sb.rt.stateDir, { phase: "starting", fromVersion: "0.9.0", toVersion: "1.0.0", backupPath: backup090, startedAt });
     expect(await runRb()).toBe(0);
     expect(readlinkSync(join(sb.installPaths.installRoot, "current"))).toContain("0.9.0");
     expect((await readUpgradeState(sb.rt.stateDir)).ok).toBe(false);
   });
 });
 
-describe("Round-1 review rework regressions: tty and recovery", () => {
-  it("enforces interactive TTY confirmation, recovers old service on post-stop failure, and protects backups", async () => {
+describe("Round-1 review rework regressions: tty and backups", () => {
+  it("enforces uninstall TTY confirmation, recovers old service on failure, and protects backups", async () => {
     const sb = createSandbox();
     seedVersion(sb.installPaths.installRoot, "0.9.0", "build-090", 9);
     symlinkSync(join("versions", "0.9.0"), join(sb.installPaths.installRoot, "current"));
@@ -236,27 +183,25 @@ describe("Round-1 review rework regressions: tty and recovery", () => {
     const svc: FakeSvc = { running: true, pid: 6001, stops: 0, starts: 0 };
     const adapter = createFakeLinuxAdapter(sb, svc);
     const outLines: string[] = [];
-    let sawTargetsBeforePrompt = false;
+    let sawTargets = false;
     const declinedCode = await runOrcaCli(["uninstall", "--purge"], createDefaultCliDeps({
       env: sb.env, homeDir: sb.home, realHomeDir: sb.home, serviceAdapter: adapter, isInteractiveTty: true,
-      writeStdout: (t) => { outLines.push(t); }, writeStderr: () => {},
-      confirmPrompt: () => { sawTargetsBeforePrompt = outLines.join("").includes(sb.rt.dataDir); return Promise.resolve(false); },
-      runTailscaleCommand: () => Promise.resolve({ ok: false, kind: "not_installed", detail: "none" }),
+      writeStdout: (t) => { outLines.push(t); }, writeStderr: () => {}, runTailscaleCommand: noTailscale,
+      confirmPrompt: () => { sawTargets = outLines.join("").includes(sb.rt.dataDir); return Promise.resolve(false); },
     }));
     expect(declinedCode).not.toBe(0);
-    expect(sawTargetsBeforePrompt).toBe(true);
+    expect(sawTargets).toBe(true);
     expect(existsSync(sb.rt.dbFile)).toBe(true);
     chmodSync(sb.rt.backupsDir, 0o500);
     try {
-      const errCode = await executeUpgradeBuiltinWithOptions(buildPostStopFailureCtx(sb, adapter), ({ versionDir }) => {
+      const ctx = buildUpgradeCtx(sb, adapter, ["--from-checkout", join(sb.root, "repo"), "--yes"], false);
+      const errCode = await executeUpgradeBuiltinWithOptions(ctx, ({ versionDir }) => {
         seedVersion(join(versionDir, "..", ".."), "tmp-unused", "build-chk", null);
         return Promise.resolve({ ok: true, buildId: "build-chk" });
       });
       expect(errCode).not.toBe(0);
       expect(svc.running).toBe(true);
-    } finally {
-      chmodSync(sb.rt.backupsDir, 0o700);
-    }
+    } finally { chmodSync(sb.rt.backupsDir, 0o700); }
     const rRes = await readInstallReceipt(sb.installPaths.installRoot);
     expect(computeHighestOfficialReleaseSeq({ installedMetaSeq: null, receipt: rRes.ok ? rRes.receipt : null })).toBe(9);
     const protectPrev = join(sb.rt.backupsDir, "upgrade-before-0.9.0-2026-12-01T00-00-00-000Z.sqlite");
@@ -264,5 +209,64 @@ describe("Round-1 review rework regressions: tty and recovery", () => {
     for (const i of [2, 3, 4]) writeFileSync(join(sb.rt.backupsDir, `upgrade-before-0.9.0-2026-12-0${String(i)}T00-00-00-000Z.sqlite`), "x", "utf8");
     await rotateUpgradeBeforeBackups({ backupsDir: sb.rt.backupsDir, stateDir: sb.rt.stateDir, installRoot: sb.installPaths.installRoot, extraProtectedPaths: [protectPrev] });
     expect(existsSync(protectPrev)).toBe(true);
+  });
+});
+
+describe("Round-2 review rework regressions: metadata", () => {
+  it("overwrites official-shaped 0.0.0/1 packager metadata in stageCheckoutIntoDir", async () => {
+    const sb = createSandbox();
+    const svc: FakeSvc = { running: false, pid: null, stops: 0, starts: 0 };
+    const adapter = createFakeLinuxAdapter(sb, svc);
+    const commitSha = "c".repeat(40);
+    const shortSha = commitSha.slice(0, 12);
+    const stagingDir = join(sb.installPaths.installRoot, "staging", `checkout-${shortSha}`);
+    const res = await stageCheckoutIntoDir({
+      checkoutPath: join(sb.root, "repo"), shortSha, commitSha,
+      installRoot: sb.installPaths.installRoot, stagingDir, adapter,
+      checkoutBuilder: ({ versionDir }) => {
+        writeMinimalNodeAndServer(versionDir);
+        const officialMeta = { schemaVersion: 1, version: "0.0.0", releaseSeq: 1, tag: "v0.0.0", target: "linux-x64", commitSha: "d".repeat(40), nodeVersion: "26.1.0", builtAt: "2026-12-19T00:00:00.000Z", buildId: "build-official-pack" };
+        writeFileSync(join(versionDir, "release-metadata.json"), `${JSON.stringify(officialMeta)}\n`, "utf8");
+        return Promise.resolve({ ok: true, buildId: "build-real-checkout" });
+      },
+    });
+    expect(res).toEqual({ ok: true, versionId: `checkout-${shortSha}`, buildId: "build-real-checkout" });
+    const written = parseJson(readFileSync(join(stagingDir, "release-metadata.json"), "utf8"), FullMetaSchema);
+    expect(written).toMatchObject({ version: `checkout-${shortSha}`, releaseSeq: null, commitSha, buildId: "build-real-checkout" });
+  });
+});
+
+describe("Round-2 review rework regressions: tty decline", () => {
+  it("aborts upgrade and upgrade --rollback without stopping service when TTY prompt is declined", async () => {
+    const sb = createSandbox();
+    seedVersion(sb.installPaths.installRoot, "0.9.0", "build-090", 9);
+    seedVersion(sb.installPaths.installRoot, "1.0.0", "build-100", 10);
+    symlinkSync(join("versions", "1.0.0"), join(sb.installPaths.installRoot, "current"));
+    seedSqliteAndUnit(sb, "untouched-db");
+    const beforeDb = readFileSync(sb.rt.dbFile);
+    const backup090 = join(sb.rt.backupsDir, "upgrade-before-0.9.0.sqlite");
+    writeFileSync(backup090, "old-backup-bytes", "utf8");
+    await writeInstallReceiptAtomic(sb.installPaths.installRoot, {
+      installMethod: "official-script", version: "1.0.0", releaseSeq: 10, buildId: "build-100",
+      installedAt: "2026-12-19T00:00:00.000Z", previousVersion: "0.9.0", previousBackupPath: backup090,
+    });
+    const svc: FakeSvc = { running: true, pid: 7001, stops: 0, starts: 0 };
+    const adapter = createFakeLinuxAdapter(sb, svc);
+    const upCode = await executeUpgradeBuiltinWithOptions(buildUpgradeCtx(sb, adapter, ["--from-checkout", join(sb.root, "repo")], true), ({ versionDir }) => {
+      writeMinimalNodeAndServer(versionDir);
+      return Promise.resolve({ ok: true, buildId: "build-new-declined" });
+    });
+    expect(upCode).not.toBe(0);
+    expect(svc.stops).toBe(0);
+    expect(readlinkSync(join(sb.installPaths.installRoot, "current"))).toContain("1.0.0");
+    const rbCode = await runOrcaCli(["upgrade", "--rollback"], createDefaultCliDeps({
+      env: sb.env, homeDir: sb.home, realHomeDir: sb.home, serviceAdapter: adapter,
+      isInteractiveTty: true, confirmPrompt: () => Promise.resolve(false),
+      writeStdout: () => {}, writeStderr: () => {}, runTailscaleCommand: noTailscale,
+    }));
+    expect(rbCode).not.toBe(0);
+    expect(svc.stops).toBe(0);
+    expect(readlinkSync(join(sb.installPaths.installRoot, "current"))).toContain("1.0.0");
+    expect(Buffer.compare(readFileSync(sb.rt.dbFile), beforeDb)).toBe(0);
   });
 });

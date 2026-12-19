@@ -2,10 +2,18 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { DiagnosticCheckItem } from "@orca-board/contract";
 import {
-  MIN_HC_VERSION_TEXT, OwnerCopyCollisionError, PINNED_GITLEAKS_VERSION,
-  checkGitleaksVersionOutput, evaluateHcVersionOutput, findExecutableOnPath,
-  installShimsFromSnapshot, resolveInstallPaths, resolvePrivateGitleaksConfigFile,
-  writeSudoHelperScript, type GitLauncherFastPathPolicy, type ResolvedInstallPaths,
+  MIN_HC_VERSION_TEXT,
+  PINNED_GITLEAKS_VERSION,
+  ensureLinuxLingerOrScript,
+  evaluateHcVersionOutput,
+  findExecutableOnPath,
+  installShimsForVersionDirectory,
+  isNonRecoverableShimError,
+  probeInstalledGitleaksVersion,
+  resolveInstallPaths,
+  writeSudoHelperScript,
+  type GitLauncherFastPathPolicy,
+  type ResolvedInstallPaths,
 } from "@orca-board/host-runtime";
 import {
   GIT_AI_ENV_WHITELIST, GIT_FAST_PATH_REV_PARSE_FLAGS, GIT_GLOBAL_BOOLEAN_FLAGS,
@@ -21,9 +29,7 @@ import type { ServicePlatformAdapter } from "../system-service/service-platform.
 
 export { findExecutableOnPath };
 
-const LOGINCTL_TIMEOUT_MS = 3_000;
 const HC_PROBE_TIMEOUT_MS = 3_000;
-const SAFE_USERNAME_RE = /^[a-zA-Z0-9._-]+$/u;
 
 const GIT_FAST_PATH_POLICY: GitLauncherFastPathPolicy = {
   deniedEnvKeys: GIT_GUARD_DENIED_ENV_KEYS,
@@ -72,42 +78,6 @@ interface InvokeShimsParams {
   readonly adapter: ServicePlatformAdapter;
 }
 
-async function invokeInstallShimsForVersionDir(params: InvokeShimsParams): Promise<{
-  readonly gitleaksSourcePath: string | null;
-  readonly installed: Awaited<ReturnType<typeof installShimsFromSnapshot>>;
-}> {
-  const bundledGl = join(params.versionDir, "bin", "gitleaks");
-  const gitleaksSourcePath = existsSync(bundledGl)
-    ? bundledGl
-    : findExecutableOnPath("gitleaks", params.env["PATH"]);
-  const installed = await installShimsFromSnapshot({
-    snapshotSourceDir: join(params.versionDir, "app", "shims"),
-    gitleaksSourcePath,
-    installRoot: params.installPaths.installRoot,
-    binDir: params.installPaths.binDir,
-    shimsDir: params.installPaths.shimsDir,
-    privateConfigPath: resolvePrivateGitleaksConfigFile({ env: params.env, homeDir: params.homeDir }),
-    fastPathPolicy: GIT_FAST_PATH_POLICY,
-    nodeSourcePath: join(params.versionDir, "bin", "node"),
-    probeNodeVersion: async (nodePath) => {
-      const out = await params.adapter.runCommand(nodePath, ["--version"], HC_PROBE_TIMEOUT_MS);
-      return out.spawnErrorCode === null && !out.timedOut && out.exitCode === 0 ? out.stdout.trim() : null;
-    },
-    ...(params.env["PATH"] !== undefined ? { envPath: params.env["PATH"] } : {}),
-  });
-  return { gitleaksSourcePath, installed };
-}
-
-function isNonRecoverableShimError(err: unknown): boolean {
-  return (
-    err instanceof OwnerCopyCollisionError ||
-    err instanceof TypeError ||
-    err instanceof ReferenceError ||
-    err instanceof RangeError ||
-    !(err instanceof Error)
-  );
-}
-
 export async function refreshShimsFromVersionDir(
   params: InvokeShimsParams & {
     readonly translator: CliTranslator;
@@ -118,26 +88,23 @@ export async function refreshShimsFromVersionDir(
     return { changed: false, warnings: [] };
   }
   try {
-    const { installed } = await invokeInstallShimsForVersionDir(params);
+    const { installed } = await installShimsForVersionDirectory({
+      versionDir: params.versionDir,
+      installPaths: params.installPaths,
+      env: params.env,
+      homeDir: params.homeDir,
+      fastPathPolicy: GIT_FAST_PATH_POLICY,
+      runCommand: (bin, args, timeoutMs) => params.adapter.runCommand(bin, args, timeoutMs),
+    });
     return { changed: installed.changed, warnings: [] };
   } catch (err: unknown) {
     if (isNonRecoverableShimError(err) || !(err instanceof Error)) throw err;
-    const msg = params.translator(CLI_DETAIL_I18N_KEYS.UPGRADE_SHIM_REFRESH_WARN, { detail: err.message });
+    const msg = params.translator(CLI_DETAIL_I18N_KEYS.UPGRADE_SHIM_REFRESH_WARN, {
+      detail: err.message,
+    });
     params.writeStderr(`${msg}\n`);
     return { changed: false, warnings: [msg] };
   }
-}
-
-async function probeInstalledGitleaks(
-  adapter: ServicePlatformAdapter,
-  gitleaksPath: string,
-  sourcePresent: boolean,
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly actual: string | null }> {
-  if (!sourcePresent && !existsSync(gitleaksPath)) return { ok: false, actual: null };
-  const res = await adapter.runCommand(gitleaksPath, ["version"], HC_PROBE_TIMEOUT_MS);
-  if (res.spawnErrorCode !== null || res.exitCode !== 0) return { ok: false, actual: null };
-  const checked = checkGitleaksVersionOutput(res.stdout, PINNED_GITLEAKS_VERSION);
-  return checked.ok ? { ok: true } : { ok: false, actual: checked.actual };
 }
 
 export async function runInstallShimsStep(params: {
@@ -159,10 +126,19 @@ export async function runInstallShimsStep(params: {
       hint: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_SHIMS_SNAPSHOT_MISSING_HINT),
     };
   }
-  const { gitleaksSourcePath, installed } = await invokeInstallShimsForVersionDir({
-    versionDir: currentDir, installPaths, env: params.env, homeDir: params.homeDir, adapter: params.adapter,
+  const { gitleaksSourcePath, installed } = await installShimsForVersionDirectory({
+    versionDir: currentDir,
+    installPaths,
+    env: params.env,
+    homeDir: params.homeDir,
+    fastPathPolicy: GIT_FAST_PATH_POLICY,
+    runCommand: (bin, args, timeoutMs) => params.adapter.runCommand(bin, args, timeoutMs),
   });
-  const glCheck = await probeInstalledGitleaks(params.adapter, installed.gitleaksPath, gitleaksSourcePath !== null);
+  const glCheck = await probeInstalledGitleaksVersion(
+    (bin, args, timeoutMs) => params.adapter.runCommand(bin, args, timeoutMs),
+    installed.gitleaksPath,
+    gitleaksSourcePath !== null,
+  );
   const data = {
     version: installed.version, digest: installed.digest,
     nodeBin: installed.nodeBinPath, gitleaksPath: installed.gitleaksPath, changed: installed.changed,
@@ -181,27 +157,22 @@ export async function runInstallShimsStep(params: {
   return { id: "leak_guard_shims", status: "pass", summary, data };
 }
 
-async function ensureLinuxLinger(params: {
-  readonly adapter: ServicePlatformAdapter;
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly stateDir: string;
-  readonly translator: CliTranslator;
-}): Promise<{ readonly sudoScriptPath?: string; readonly notice?: string }> {
-  const uid = params.adapter.getUid();
-  const user = (params.env["USER"] ?? params.env["LOGNAME"] ?? (uid !== null ? String(uid) : "")).trim();
-  const showArgs = uid !== null ? ["show-user", String(uid), "-p", "Linger"] : ["show-user", "-p", "Linger"];
-  const showRes = await params.adapter.runCommand("loginctl", showArgs, LOGINCTL_TIMEOUT_MS);
-  if (showRes.exitCode === 0 && parseLingerOutput(showRes.stdout) === true) return {};
-  const enableTarget = user.length > 0 ? user : String(uid ?? "");
-  const enableArgs = ["--no-ask-password", "enable-linger", enableTarget];
-  const enableRes = await params.adapter.runCommand("loginctl", enableArgs, LOGINCTL_TIMEOUT_MS);
-  if (enableRes.exitCode === 0 && !enableRes.timedOut && enableRes.spawnErrorCode === null) return {};
-  if (!SAFE_USERNAME_RE.test(enableTarget)) {
-    return { notice: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_SUDO_USERNAME_INVALID, { user: enableTarget }) };
+async function resolveLinuxLingerNotice(
+  adapter: ServicePlatformAdapter,
+  env: Readonly<Record<string, string | undefined>>,
+  stateDir: string,
+  translator: CliTranslator,
+): Promise<{ readonly sudoScriptPath?: string; readonly notice?: string }> {
+  const outcome = await ensureLinuxLingerOrScript({
+    uid: adapter.getUid(), env, stateDir, parseLinger: parseLingerOutput, writeScript: writeSudoHelperScript,
+    runCommand: (bin, args, timeoutMs) => adapter.runCommand(bin, args, timeoutMs),
+  });
+  if (outcome.kind === "ok") return {};
+  if (outcome.kind === "invalid_user") {
+    return { notice: translator(CLI_DETAIL_I18N_KEYS.SETUP_SUDO_USERNAME_INVALID, { user: outcome.target }) };
   }
-  const scriptPath = await writeSudoHelperScript(params.stateDir, enableTarget);
-  const notice = params.translator(CLI_DETAIL_I18N_KEYS.SETUP_SUDO_SCRIPT_NOTICE, { path: scriptPath });
-  return { sudoScriptPath: scriptPath, notice };
+  const notice = translator(CLI_DETAIL_I18N_KEYS.SETUP_SUDO_SCRIPT_NOTICE, { path: outcome.scriptPath });
+  return { sudoScriptPath: outcome.scriptPath, notice };
 }
 
 export interface RunServiceStepOutcome {
@@ -210,49 +181,81 @@ export interface RunServiceStepOutcome {
   readonly notices: readonly string[];
 }
 
+function formatServiceStepOutcome(
+  serviceRes: Awaited<ReturnType<typeof executeServiceCommand>>,
+  sudoScriptPath: string | undefined,
+  notices: readonly string[],
+  translator: CliTranslator,
+): RunServiceStepOutcome {
+  const sudoOpt = sudoScriptPath !== undefined ? { sudoScriptPath } : {};
+  if (!serviceRes.ok) {
+    const detail =
+      serviceRes.failure.envelope.error.detail ?? serviceRes.failure.envelope.error.message;
+    const summary = translator(CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_FAILED);
+    return { check: { id: "service", status: "warn", summary, detail }, ...sudoOpt, notices };
+  }
+  const hasSudo = sudoScriptPath !== undefined;
+  const sumKey = hasSudo
+    ? CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_READY_WITH_SUDO
+    : CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_READY;
+  const hintKey = CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_READY_WITH_SUDO_HINT;
+  const hint = hasSudo ? { hint: translator(hintKey, { path: sudoScriptPath }) } : {};
+  const data = {
+    manager: serviceRes.data.manager,
+    serviceFile: serviceRes.data.serviceFile,
+    ...sudoOpt,
+  };
+  const check: DiagnosticCheckItem = {
+    id: "service",
+    status: hasSudo ? "warn" : "pass",
+    summary: translator(sumKey),
+    ...hint,
+    data,
+  };
+  return { check, ...sudoOpt, notices };
+}
+
 export async function runServiceStep(params: {
   readonly env: Readonly<Record<string, string | undefined>>;
-  readonly homeDir: string; readonly config: ResolvedCliConfig;
-  readonly adapter: ServicePlatformAdapter; readonly translator: CliTranslator;
-  readonly orcaHomeOverride?: string; readonly portOverride?: string;
-  readonly timeoutMs?: number; readonly skipService: boolean;
+  readonly homeDir: string;
+  readonly config: ResolvedCliConfig;
+  readonly adapter: ServicePlatformAdapter;
+  readonly translator: CliTranslator;
+  readonly orcaHomeOverride?: string;
+  readonly portOverride?: string;
+  readonly timeoutMs?: number;
+  readonly skipService: boolean;
 }): Promise<RunServiceStepOutcome> {
   if (params.skipService) {
-    return { check: { id: "service", status: "not_applicable", summary: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_SKIPPED) }, notices: [] };
+    const summary = params.translator(CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_SKIPPED);
+    return { check: { id: "service", status: "not_applicable", summary }, notices: [] };
   }
   const notices: string[] = [];
   let sudoScriptPath: string | undefined;
   if (params.adapter.platform === "darwin") {
     notices.push(params.translator(CLI_DETAIL_I18N_KEYS.SETUP_MACOS_BACKGROUND_NOTICE));
   } else if (params.adapter.platform === "linux") {
-    const linger = await ensureLinuxLinger({
-      adapter: params.adapter, env: params.env, stateDir: params.config.paths.stateDir, translator: params.translator,
-    });
+    const linger = await resolveLinuxLingerNotice(
+      params.adapter,
+      params.env,
+      params.config.paths.stateDir,
+      params.translator,
+    );
     sudoScriptPath = linger.sudoScriptPath;
     if (linger.notice !== undefined) notices.push(linger.notice);
   }
   const serviceRes = await executeServiceCommand({
-    action: "install", env: params.env, homeDir: params.homeDir, config: params.config,
+    action: "install",
+    env: params.env,
+    homeDir: params.homeDir,
+    config: params.config,
     ...(params.orcaHomeOverride !== undefined ? { orcaHomeOverride: params.orcaHomeOverride } : {}),
     ...(params.portOverride !== undefined ? { portOverride: params.portOverride } : {}),
     timeoutMs: params.timeoutMs ?? DEFAULT_SERVICE_READY_TIMEOUT_MS,
-    adapter: params.adapter, translator: params.translator,
+    adapter: params.adapter,
+    translator: params.translator,
   });
-  const sudoOpt = sudoScriptPath !== undefined ? { sudoScriptPath } : {};
-  if (!serviceRes.ok) {
-    const detail = serviceRes.failure.envelope.error.detail ?? serviceRes.failure.envelope.error.message;
-    return { check: { id: "service", status: "warn", summary: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_FAILED), detail }, ...sudoOpt, notices };
-  }
-  const sumKey = sudoScriptPath !== undefined ? CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_READY_WITH_SUDO : CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_READY;
-  return {
-    check: {
-      id: "service", status: sudoScriptPath !== undefined ? "warn" : "pass",
-      summary: params.translator(sumKey),
-      ...(sudoScriptPath !== undefined ? { hint: params.translator(CLI_DETAIL_I18N_KEYS.SETUP_SERVICE_READY_WITH_SUDO_HINT, { path: sudoScriptPath }) } : {}),
-      data: { manager: serviceRes.data.manager, serviceFile: serviceRes.data.serviceFile, ...sudoOpt },
-    },
-    ...sudoOpt, notices,
-  };
+  return formatServiceStepOutcome(serviceRes, sudoScriptPath, notices, params.translator);
 }
 
 export async function runTailscaleCheckStep(params: {

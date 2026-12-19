@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -108,4 +108,47 @@ it("replaces an existing read-only (0555/0444) snapshot cleanly without EACCES",
   const digest = await computeSnapshotDigest(updated.releaseDir);
   expect(digest.ok && digest.digest === updated.digest).toBe(true);
   expect(existsSync(updated.gitShimPath)).toBe(true);
+});
+
+it("installs <shimsDir>/runtime/node via hardlink or copy fallback and folds nodeVersion into shim digest", async () => {
+  const root = makeTempDir("orca-shim-node-");
+  const snapSrc = join(root, "src-shims");
+  const installRoot = join(root, "install");
+  const binDir = join(root, "bin");
+  const shimsDir = join(root, "shims");
+  const fakeNode = join(root, "bundled-node");
+  seedSnapshot(snapSrc, "1.0.0");
+  writeFileSync(fakeNode, "#!/bin/sh\necho v26.1.0\n", { mode: 0o755 });
+  const r1 = await installShimsFromSnapshot({
+    snapshotSourceDir: snapSrc,
+    gitleaksSourcePath: null,
+    installRoot,
+    binDir,
+    shimsDir,
+    privateConfigPath: join(root, "private.toml"),
+    fastPathPolicy: FAST_PATH_POLICY,
+    nodeSourcePath: fakeNode,
+    nodeVersion: "26.1.0",
+    envPath: "/usr/bin:/bin",
+  });
+  expect(r1.nodeBinPath).toBe(join(shimsDir, "runtime", "node"));
+  expect(statSync(r1.nodeBinPath).ino).toBe(statSync(fakeNode).ino);
+  expect(readFileSync(r1.gitShimPath, "utf8")).toContain(r1.nodeBinPath);
+  expect(readFileSync(r1.ghShimPath, "utf8")).toContain(`ORCA_BOARD_NODE_BIN='${r1.nodeBinPath}'`);
+  const r2 = await installShimsFromSnapshot({
+    snapshotSourceDir: snapSrc,
+    gitleaksSourcePath: null,
+    installRoot,
+    binDir,
+    shimsDir,
+    privateConfigPath: join(root, "private.toml"),
+    fastPathPolicy: FAST_PATH_POLICY,
+    nodeSourcePath: fakeNode,
+    nodeVersion: "26.2.0",
+    forceCopyNode: true,
+    envPath: "/usr/bin:/bin",
+  });
+  expect(r2.changed).toBe(true);
+  expect(r2.digest).not.toBe(r1.digest);
+  expect(statSync(r2.nodeBinPath).ino).not.toBe(statSync(fakeNode).ino);
 });

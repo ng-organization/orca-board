@@ -232,7 +232,10 @@ export async function installShimsFromSnapshot(
   const [gitShimPath, ghShimPath] = [join(options.binDir, "git"), join(options.binDir, "gh")];
   const [gitleaksPath, runtimeDir] = [join(options.shimsDir, "bin", "gitleaks"), join(options.shimsDir, "runtime")];
   const nodeBinPath = join(runtimeDir, "node");
-  assertNotOwnerCopyInIsolatedRun({ dirs: [options.shimsDir, runtimeDir], files: [gitShimPath, ghShimPath, gitleaksPath, nodeBinPath] });
+  assertNotOwnerCopyInIsolatedRun({
+    dirs: [options.shimsDir, runtimeDir],
+    files: [gitShimPath, ghShimPath, gitleaksPath, nodeBinPath],
+  });
 
   const srcDigestRes = await computeSnapshotDigest(options.snapshotSourceDir);
   if (!srcDigestRes.ok) throw new Error(`Shim snapshot invalid: ${srcDigestRes.reason}`);
@@ -240,16 +243,48 @@ export async function installShimsFromSnapshot(
   const manifestRes = await verifyShimManifestJson(rawManifest);
   if (!manifestRes.ok) throw new Error(`Shim snapshot manifest.json invalid: ${manifestRes.reason}`);
 
-  const { realSrcNode, nodeVersion, manifestText } = await prepareRuntimeNodeAndManifest(options, rawManifest);
+  const { realSrcNode, nodeVersion, manifestText } = await prepareRuntimeNodeAndManifest(
+    options,
+    rawManifest,
+  );
+  const nodeChanged = await installRuntimeNodeAtomic({
+    realSrcNode,
+    runtimeNodePath: nodeBinPath,
+    forceCopy: options.forceCopyNode === true,
+  });
   const releaseDir = join(options.shimsDir, "releases", manifestRes.version);
   const snapOutcome = await stageAndCommitSnapshotAtomic({
-    sourceDir: options.snapshotSourceDir, releaseDir, shimsDir: options.shimsDir,
-    version: manifestRes.version, files: srcDigestRes.files, manifestText,
+    sourceDir: options.snapshotSourceDir,
+    releaseDir,
+    shimsDir: options.shimsDir,
+    version: manifestRes.version,
+    files: srcDigestRes.files,
+    manifestText,
   });
-  let changed = (await installRuntimeNodeAtomic({ realSrcNode, runtimeNodePath: nodeBinPath, forceCopy: options.forceCopyNode === true })) || snapOutcome.changed;
+  let changed = nodeChanged || snapOutcome.changed;
   if (options.gitleaksSourcePath !== null && existsSync(options.gitleaksSourcePath)) {
     changed = (await copyFileAtomicIfChanged(options.gitleaksSourcePath, gitleaksPath, 0o755)) || changed;
   }
-  changed = (await renderAndWriteShimLaunchers({ version: manifestRes.version, digest: snapOutcome.digest, releaseDir, nodeBinPath, gitleaksPath, gitShimPath, ghShimPath, options })) || changed;
-  return { version: manifestRes.version, nodeVersion, digest: snapOutcome.digest, releaseDir, gitShimPath, ghShimPath, gitleaksPath, nodeBinPath, changed };
+  const launchersChanged = await renderAndWriteShimLaunchers({
+    version: manifestRes.version,
+    digest: snapOutcome.digest,
+    releaseDir,
+    nodeBinPath,
+    gitleaksPath,
+    gitShimPath,
+    ghShimPath,
+    options,
+  });
+  changed = launchersChanged || changed;
+  return {
+    version: manifestRes.version,
+    nodeVersion,
+    digest: snapOutcome.digest,
+    releaseDir,
+    gitShimPath,
+    ghShimPath,
+    gitleaksPath,
+    nodeBinPath,
+    changed,
+  };
 }

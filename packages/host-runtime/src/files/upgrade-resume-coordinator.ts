@@ -108,7 +108,7 @@ export async function executeUpgradeResumeCoordinator<TFailure, TService>(params
       fromVersion: st.fromVersion,
       backupPath: st.backupPath ?? null,
       previousReceipt: prevReceipt,
-      restoreOldShims: false,
+      restoreOldShims: true,
       missingTarget: resumed.missingTarget,
       reason: resumed.reason,
     });

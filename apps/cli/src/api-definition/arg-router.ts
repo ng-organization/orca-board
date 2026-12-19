@@ -16,18 +16,18 @@ export interface GlobalCliFlags {
   readonly orcaHome?: string;
 }
 
-export type BuiltinCommandName =
-  | "open"
-  | "serve"
-  | "service"
-  | "pair"
-  | "device"
-  | "tailscale"
-  | "run"
-  | "setup"
-  | "doctor"
-  | "upgrade"
-  | "uninstall";
+const BUILTIN_COMMAND_NAMES = [
+  "open", "serve", "service", "pair", "device", "tailscale",
+  "run", "setup", "doctor", "upgrade", "uninstall",
+] as const;
+
+export type BuiltinCommandName = (typeof BUILTIN_COMMAND_NAMES)[number];
+
+const BUILTIN_COMMAND_SET: ReadonlySet<string> = new Set(BUILTIN_COMMAND_NAMES);
+
+function isBuiltinCommandName(value: string): value is BuiltinCommandName {
+  return BUILTIN_COMMAND_SET.has(value);
+}
 
 export type MatchedCommand =
   | { readonly kind: "root_help" }
@@ -119,7 +119,11 @@ function consumeSingleGlobalFlag(
   }
   return {
     ok: false,
-    failure: invalidOptionFailure(token ?? "", "unknown_global_option", translator),
+    failure: invalidOptionFailure(
+      token ?? "",
+      "unknown_global_option",
+      translator,
+    ),
   };
 }
 
@@ -127,7 +131,11 @@ function consumeGlobalPrefix(
   argv: readonly string[],
   translator?: CliTranslator,
 ):
-  | { readonly ok: true; readonly globals: GlobalCliFlags; readonly rest: readonly string[] }
+  | {
+      readonly ok: true;
+      readonly globals: GlobalCliFlags;
+      readonly rest: readonly string[];
+    }
   | { readonly ok: false; readonly failure: CliFailure } {
   const state: GlobalPrefixState = {
     help: false,
@@ -159,7 +167,10 @@ function consumeGlobalPrefix(
   };
 }
 
-function matchPathPrefix(tokens: readonly string[], target: readonly string[]): boolean {
+function matchPathPrefix(
+  tokens: readonly string[],
+  target: readonly string[],
+): boolean {
   if (tokens.length < target.length) {
     return false;
   }
@@ -175,32 +186,25 @@ function findGeneratedCommandMatch(
   tokens: readonly string[],
   commands: readonly GeneratedCommandSpec[],
 ): { readonly command: GeneratedCommandSpec; readonly consumed: number } | null {
-  let best: { readonly command: GeneratedCommandSpec; readonly consumed: number } | null = null;
+  let best: {
+    readonly command: GeneratedCommandSpec;
+    readonly consumed: number;
+  } | null = null;
   for (const command of commands) {
-    const candidates: readonly (readonly string[])[] = [command.commandPath, ...command.aliases];
+    const candidates: readonly (readonly string[])[] = [
+      command.commandPath,
+      ...command.aliases,
+    ];
     for (const candidate of candidates) {
-      if (matchPathPrefix(tokens, candidate) && (best === null || candidate.length > best.consumed)) {
+      if (
+        matchPathPrefix(tokens, candidate) &&
+        (best === null || candidate.length > best.consumed)
+      ) {
         best = { command, consumed: candidate.length };
       }
     }
   }
   return best;
-}
-
-function isBuiltinName(value: string): value is BuiltinCommandName {
-  return (
-    value === "open" ||
-    value === "serve" ||
-    value === "service" ||
-    value === "pair" ||
-    value === "device" ||
-    value === "tailscale" ||
-    value === "run" ||
-    value === "setup" ||
-    value === "doctor" ||
-    value === "upgrade" ||
-    value === "uninstall"
-  );
 }
 
 export function routeCliArgv(
@@ -223,7 +227,7 @@ export function routeCliArgv(
   if (first === undefined || first === "help") {
     return { ok: true, match: { kind: "root_help" } };
   }
-  if (isBuiltinName(first)) {
+  if (isBuiltinCommandName(first)) {
     return { ok: true, match: { kind: "builtin", name: first, args: rest.slice(1), globals } };
   }
   const matched = findGeneratedCommandMatch(rest, commands);
@@ -240,12 +244,19 @@ export function routeCliArgv(
   }
   const nonFlags = rest.filter((t) => !t.startsWith("-")).join(" ");
   const unknownName = nonFlags.length > 0 ? nonFlags : first;
-  return { ok: false, failure: unknownCommandFailure(unknownName, translator) };
+  return {
+    ok: false,
+    failure: unknownCommandFailure(unknownName, translator),
+  };
 }
 
 export type ParsedStrictFlagsResult =
   | { readonly ok: true; readonly help: true }
-  | { readonly ok: true; readonly help: false; readonly values: Readonly<Record<string, string | undefined>> }
+  | {
+      readonly ok: true;
+      readonly help: false;
+      readonly values: Readonly<Record<string, string | undefined>>;
+    }
   | { readonly ok: false; readonly failure: CliFailure };
 
 export function parseStrictStringFlags(
@@ -253,12 +264,19 @@ export function parseStrictStringFlags(
   flagNames: readonly string[],
   translator?: CliTranslator,
 ): ParsedStrictFlagsResult {
-  const options: ParseArgsOptionsConfig = { help: { type: "boolean", short: "h" } };
+  const options: ParseArgsOptionsConfig = {
+    help: { type: "boolean", short: "h" },
+  };
   for (const name of flagNames) {
     options[name] = { type: "string" };
   }
   try {
-    const parsed = parseArgs({ args: [...args], options, strict: true, allowPositionals: false });
+    const parsed = parseArgs({
+      args: [...args],
+      options,
+      strict: true,
+      allowPositionals: false,
+    });
     if (parsed.values["help"] === true) {
       return { ok: true, help: true };
     }
@@ -270,7 +288,10 @@ export function parseStrictStringFlags(
     return { ok: true, help: false, values };
   } catch (err: unknown) {
     const detail = err instanceof Error ? err.message : "parse_error";
-    return { ok: false, failure: invalidOptionFailure("args", detail, translator) };
+    return {
+      ok: false,
+      failure: invalidOptionFailure("args", detail, translator),
+    };
   }
 }
 
