@@ -38,23 +38,8 @@ const KEYS_CALL_TIMEOUT_MS = 15_000;
 const SAFE_TERMINAL_KEY_ALLOWLIST: ReadonlySet<string> = new Set([
   "up",
   "down",
-  "left",
-  "right",
   "enter",
-  "return",
-  "esc",
-  "escape",
-  "tab",
   "space",
-  "1",
-  "2",
-  "3",
-  "4",
-  "5",
-  "6",
-  "7",
-  "8",
-  "9",
 ]);
 
 export class HerdrUnsafeKeyError extends Error {

@@ -106,11 +106,11 @@ it("createHerdrDispatch routes sendToTerminal, sendTerminalKeys, and runTerminal
   const sendRes = await dispatch.sendToTerminal({ terminal: "t1", text: "hello", ifStatus: "idle" });
   expect(sendRes).toEqual({ started: true, status: "working", turn: 3 });
 
-  const keysRes = await dispatch.sendTerminalKeys?.({ terminal: "t1", keys: ["Down", "enter", "2"] });
+  const keysRes = await dispatch.sendTerminalKeys?.({ terminal: "t1", keys: ["Down", "space", "enter"] });
   expect(keysRes).toEqual({ status: "working", turn: 4 });
-  expect(calls[1]?.params).toEqual({ terminal: "t1", keys: ["down", "enter", "2"] });
+  expect(calls[1]?.params).toEqual({ terminal: "t1", keys: ["down", "space", "enter"] });
 
-  for (const unsafe of [[], ["no thanks"], ["rm -rf /"], ["0"], ["10"], ["a"], ["enter\n"], [" up"]]) {
+  for (const unsafe of [[], ["no thanks"], ["rm -rf /"], ["tab"], ["esc"], ["escape"], ["left"], ["right"], ["return"], ["1"], ["2"], ["9"], ["0"], ["10"], ["a"], ["enter\n"], [" up"]]) {
     await expect(dispatch.sendTerminalKeys?.({ terminal: "t1", keys: unsafe })).rejects.toThrow(HerdrUnsafeKeyError);
   }
 

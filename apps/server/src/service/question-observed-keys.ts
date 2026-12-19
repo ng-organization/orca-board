@@ -24,9 +24,7 @@ import {
   planAskUserKeysForScreen,
 } from "./question-observed-screen.ts";
 
-const OBSERVED_SCREEN_READ_LINES = 120;
-const POST_KEYS_MAX_RETRIES = 3;
-const POST_KEYS_RETRY_DELAY_MS = 40;
+const POST_KEYS_RETRY_DELAYS_MS: readonly number[] = [50, 100, 150, 200];
 
 interface AnswerObservedQuestionParams {
   readonly question: PendingQuestion;
@@ -70,8 +68,26 @@ function checkObservedFreeTextGuard(
 }
 
 async function readScreenText(boardService: BoardService, terminalId: TerminalId): Promise<string | null> {
-  const res = await boardService.readTerminalScreen(terminalId, OBSERVED_SCREEN_READ_LINES);
-  return res.ok ? res.output.content : null;
+  try {
+    const res = await boardService.readTerminalScreen(terminalId);
+    if (!res.ok || res.output.incomplete) return null;
+    return res.output.content;
+  } catch (err: unknown) {
+    return err instanceof Error ? null : null;
+  }
+}
+
+async function sendKeysSafely(
+  sendKeys: NonNullable<HerdrDispatchPort["sendTerminalKeys"]>,
+  hcAddress: string,
+  keys: readonly string[],
+): Promise<boolean> {
+  try {
+    await sendKeys({ terminal: hcAddress, keys });
+    return true;
+  } catch (err: unknown) {
+    return err instanceof Error ? false : false;
+  }
 }
 
 async function confirmPromptClearedAfterKeys(params: {
@@ -80,10 +96,10 @@ async function confirmPromptClearedAfterKeys(params: {
   readonly isStillSamePrompt: (screenText: string) => boolean;
   readonly sleep: (ms: number) => Promise<void>;
 }): Promise<ObservedScreenMismatchReason | null> {
-  for (let attempt = 0; attempt <= POST_KEYS_MAX_RETRIES; attempt += 1) {
-    if (attempt > 0) await params.sleep(POST_KEYS_RETRY_DELAY_MS);
+  for (let attempt = 0; attempt <= POST_KEYS_RETRY_DELAYS_MS.length; attempt += 1) {
+    if (attempt > 0) await params.sleep(POST_KEYS_RETRY_DELAYS_MS[attempt - 1] ?? 200);
     const afterScreen = await readScreenText(params.boardService, params.terminalId);
-    if (afterScreen === null) return "screen_read_failed";
+    if (afterScreen === null) return "post_key_screen_read_failed";
     if (!params.isStillSamePrompt(afterScreen)) return null;
   }
   return "screen_unchanged_after_keys";
@@ -104,7 +120,9 @@ async function verifyAndPressApproval(params: {
   if (beforeScreen === null) return "screen_read_failed";
   const plan = planApprovalKeysForScreen(beforeScreen, detail, params.payload);
   if (!plan.ok) return plan.reason;
-  await params.sendKeys({ terminal: params.hcAddress, keys: plan.keys });
+  if (!(await sendKeysSafely(params.sendKeys, params.hcAddress, plan.keys))) {
+    return "post_key_send_failed";
+  }
   return confirmPromptClearedAfterKeys({
     boardService: params.boardService, terminalId: params.terminalId,
     isStillSamePrompt: (after) => isSameApprovalStillOnScreen(after, detail),
@@ -133,7 +151,9 @@ async function verifyAndPressAskBatch(params: {
     if (beforeScreen === null) return "screen_read_failed";
     const plan = planAskUserKeysForScreen(beforeScreen, item, entry);
     if (!plan.ok) return plan.reason;
-    await params.sendKeys({ terminal: params.hcAddress, keys: plan.keys });
+    if (!(await sendKeysSafely(params.sendKeys, params.hcAddress, plan.keys))) {
+      return "post_key_send_failed";
+    }
     const postErr = await confirmPromptClearedAfterKeys({
       boardService: params.boardService, terminalId: params.terminalId,
       isStillSamePrompt: (after) => isSameAskItemStillOnScreen(after, item),
@@ -152,7 +172,8 @@ async function executeObservedQuestionAnswer(
   params: AnswerObservedQuestionParams,
 ): Promise<AnswerQuestionResult> {
   const { question, payload, boardService, herdrDispatch, answeredAt } = params;
-  if (question.kind === "login" || !question.answerableOnBoard || question.agentId === null) {
+  const isMultiItemAsk = question.kind === "ask_user" && (question.askUser?.items.length ?? 0) > 1;
+  if (question.kind === "login" || !question.answerableOnBoard || question.agentId === null || isMultiItemAsk) {
     return {
       ok: false, code: "QUESTION_NOT_ANSWERABLE_ON_BOARD", questionId: question.id,
       reason: question.kind === "login" ? "login_on_machine" : "observed_terminal_only",
@@ -247,6 +268,7 @@ export class ObservedQuestionTracker {
     readonly now: () => Date;
     readonly countPendingInMemory: () => number;
     readonly ensureCollectedOnce: () => Promise<void>;
+    readonly sleep?: (ms: number) => Promise<void>;
   }): Promise<AnswerQuestionResult> {
     const { questionId } = params;
     if (questionId.startsWith("q:login_")) {
@@ -264,13 +286,22 @@ export class ObservedQuestionTracker {
     if (question === undefined || agentId === null) {
       return { ok: false, code: "QUESTION_NOT_FOUND", questionId };
     }
+    const fingerprint = buildObservedFingerprint(question);
     return this.enqueueForAgent(agentId, async () => {
+      if (this.answeredFingerprintByAgent.get(agentId) === fingerprint) {
+        return { ok: false, code: "QUESTION_ALREADY_RESOLVED", questionId, status: "answered" };
+      }
+      const current = this.answerableById.get(questionId);
+      if (current === undefined || buildObservedFingerprint(current) !== fingerprint) {
+        return { ok: false, code: "QUESTION_ALREADY_RESOLVED", questionId, status: "cancelled" };
+      }
       const res = await executeObservedQuestionAnswer({
         question, payload: params.payload, boardService: params.boardService,
         herdrDispatch: params.herdrDispatch, answeredAt: params.now().toISOString(),
+        ...(params.sleep !== undefined ? { sleep: params.sleep } : {}),
       });
       if (res.ok) {
-        this.answeredFingerprintByAgent.set(agentId, buildObservedFingerprint(question));
+        this.answeredFingerprintByAgent.set(agentId, fingerprint);
         this.answerableById.delete(questionId);
         params.boardService.notifyQuestionsChanged?.("answered", questionId, params.countPendingInMemory());
         params.logger.operation("observed_question_answered", { questionId, kind: question.kind, agentId });

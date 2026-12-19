@@ -60,7 +60,11 @@ export const zhCnQuestions = {
     "终端画面上找不到当前光标位置，核对未通过，未发送任何按键。",
   "questions.mismatch_screen_read_failed":
     "无法读取终端画面完成核对，未发送任何按键。",
+  "questions.mismatch_post_key_send_failed":
+    "按键发送过程中出错，按键可能已部分发出，无法确认终端结果，请打开终端画面核对。",
+  "questions.mismatch_post_key_screen_read_failed":
+    "按键已发出，但复读终端画面失败，无法确认终端结果，请打开终端画面核对。",
   "questions.mismatch_unchanged_after_keys":
-    "按键后终端画面未变化，这个问题仍停在原地，请打开终端画面核对。",
+    "按键已发出，但终端画面未变化，无法确认结果，请打开终端画面核对。",
   "questions.error_stale_dismiss": "知道了",
 } as const;
