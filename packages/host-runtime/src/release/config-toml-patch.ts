@@ -1,0 +1,111 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { parse as parseToml } from "smol-toml";
+import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
+
+export interface ConfigPathEntry {
+  readonly section: string;
+  readonly key: string;
+  readonly value: string;
+}
+
+function escapeTomlString(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+}
+
+function hasSectionKey(parsed: Readonly<Record<string, unknown>>, section: string, key: string): boolean {
+  const secVal = parsed[section];
+  if (typeof secVal !== "object" || secVal === null || Array.isArray(secVal)) return false;
+  return Object.hasOwn(secVal, key);
+}
+
+function isSectionHeaderLine(line: string, targetHeader: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed === targetHeader) return true;
+  if (!trimmed.startsWith(targetHeader)) return false;
+  return trimmed.slice(targetHeader.length).trim().startsWith("#");
+}
+
+function groupEntriesBySection(entries: readonly ConfigPathEntry[]): Map<string, ConfigPathEntry[]> {
+  const grouped = new Map<string, ConfigPathEntry[]>();
+  for (const entry of entries) {
+    const list = grouped.get(entry.section) ?? [];
+    list.push(entry);
+    grouped.set(entry.section, list);
+  }
+  return grouped;
+}
+
+function appendMissingSections(base: string, appendedSections: readonly string[]): string {
+  if (appendedSections.length === 0) {
+    return base.endsWith("\n") ? base : `${base}\n`;
+  }
+  const sep = base.length === 0 ? "" : base.endsWith("\n\n") ? "" : base.endsWith("\n") ? "\n" : "\n\n";
+  return `${base}${sep}${appendedSections.join("\n\n")}\n`;
+}
+
+/**
+ * Computes updated TOML text by inserting missing `[section]` keys while
+ * preserving existing comments, formatting, and hand-written values.
+ * Returns `null` when no change is needed (idempotent).
+ */
+export function applyMissingConfigTomlEntries(
+  existingText: string,
+  entries: readonly ConfigPathEntry[],
+): string | null {
+  const parsed = existingText.trim().length > 0 ? parseToml(existingText) : {};
+  const missing = entries.filter((entry) => !hasSectionKey(parsed, entry.section, entry.key));
+  if (missing.length === 0) return null;
+
+  let lines = existingText.length > 0 ? existingText.replace(/\r\n/gu, "\n").split("\n") : [];
+  const appendedSections: string[] = [];
+
+  for (const [section, sectionEntries] of groupEntriesBySection(missing)) {
+    const headerIdx = lines.findIndex((line) => isSectionHeaderLine(line, `[${section}]`));
+    const newLines = sectionEntries.map((e) => `${e.key} = "${escapeTomlString(e.value)}"`);
+    if (headerIdx >= 0) {
+      lines = [...lines.slice(0, headerIdx + 1), ...newLines, ...lines.slice(headerIdx + 1)];
+    } else {
+      appendedSections.push(`[${section}]\n${newLines.join("\n")}`);
+    }
+  }
+
+  const result = appendMissingSections(lines.join("\n"), appendedSections);
+  return result === existingText ? null : result;
+}
+
+export function patchConfigTomlPaths(
+  configFilePath: string,
+  entries: readonly ConfigPathEntry[],
+): { readonly changed: boolean; readonly updatedKeys: readonly string[] } {
+  assertNotOwnerCopyInIsolatedRun({ files: [configFilePath] });
+  if (entries.length === 0) return { changed: false, updatedKeys: [] };
+  const existing = existsSync(configFilePath) ? readFileSync(configFilePath, "utf8") : "";
+  const updated = applyMissingConfigTomlEntries(existing, entries);
+  if (updated === null) return { changed: false, updatedKeys: [] };
+
+  const parsedBefore = existing.trim().length > 0 ? parseToml(existing) : {};
+  const updatedKeys = entries
+    .filter((entry) => !hasSectionKey(parsedBefore, entry.section, entry.key))
+    .map((entry) => `${entry.section}.${entry.key}`);
+
+  const dirPath = dirname(configFilePath);
+  mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  const tmpPath = join(dirPath, `.config.toml.${randomBytes(6).toString("hex")}.tmp`);
+  let fd: number | null = null;
+  try {
+    fd = openSync(tmpPath, "w", 0o600);
+    writeSync(fd, updated, 0, "utf8");
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = null;
+    chmodSync(tmpPath, 0o600);
+    renameSync(tmpPath, configFilePath);
+  } catch (err: unknown) {
+    if (fd !== null) closeSync(fd);
+    rmSync(tmpPath, { force: true });
+    throw err;
+  }
+  return { changed: true, updatedKeys };
+}

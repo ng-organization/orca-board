@@ -1,4 +1,8 @@
 import {
+  MIN_HC_VERSION_TEXT,
+  evaluateHcVersionOutput,
+} from "@orca-board/host-runtime";
+import {
   execFailureDetail,
   failCheck,
   passCheck,
@@ -10,7 +14,6 @@ import {
 
 export type { DeviceCheckItem, DevicePreflightDeps };
 
-const MIN_HC_VERSION = [0, 1, 23] as const;
 const DEFAULT_CACHE_TTL_MS = 60_000;
 const RUNTIME_BINS: readonly string[] = ["node", "pnpm"];
 
@@ -39,27 +42,13 @@ interface CachedPreflightResult {
   readonly expiresAt: number;
 }
 
-function parseSemver(raw: string): readonly [number, number, number] | null {
-  const match = /(\d+)\.(\d+)\.(\d+)/u.exec(raw);
-  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) {
-    return null;
-  }
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function isAtLeastMinHcVersion(version: readonly [number, number, number]): boolean {
-  if (version[0] !== MIN_HC_VERSION[0]) return version[0] > MIN_HC_VERSION[0];
-  if (version[1] !== MIN_HC_VERSION[1]) return version[1] > MIN_HC_VERSION[1];
-  return version[2] >= MIN_HC_VERSION[2];
-}
-
 async function checkHcVersion(
   deps: DevicePreflightDeps,
   machine: string,
   onLocalCore: boolean,
 ): Promise<DeviceCheckItem> {
   const roleLabel = onLocalCore ? "controller" : `target "${machine}"`;
-  const minText = MIN_HC_VERSION.join(".");
+  const minText = MIN_HC_VERSION_TEXT;
   const fix = onLocalCore
     ? `Upgrade local herdr-core to >= ${minText} (or run \`hc machine update\`).`
     : `Run \`hc machine update ${machine}\` to upgrade herdr-core to >= ${minText}.`;
@@ -75,18 +64,18 @@ async function checkHcVersion(
     );
   }
   const stdout = res.result.stdout.toString("utf8").trim();
-  const parsed = parseSemver(stdout);
-  if (parsed === null) {
-    return failCheck("hc_version", `${roleLabel} hc version could not be parsed from "${stdout}"`, fix);
-  }
-  if (!isAtLeastMinHcVersion(parsed)) {
+  const evaluation = evaluateHcVersionOutput(stdout);
+  if (!evaluation.ok) {
+    if (evaluation.reason === "unparseable") {
+      return failCheck("hc_version", `${roleLabel} hc version could not be parsed from "${stdout}"`, fix);
+    }
     return failCheck(
       "hc_version",
-      `${roleLabel} herdr-core ${parsed.join(".")} is older than required ${minText}`,
+      `${roleLabel} herdr-core ${evaluation.version ?? "unknown"} is older than required ${minText}`,
       fix,
     );
   }
-  return passCheck("hc_version", `${roleLabel} herdr-core ${parsed.join(".")} >= ${minText}`);
+  return passCheck("hc_version", `${roleLabel} herdr-core ${evaluation.version} >= ${minText}`);
 }
 
 async function checkGhAuth(deps: DevicePreflightDeps, machine: string): Promise<DeviceCheckItem> {

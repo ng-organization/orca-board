@@ -164,11 +164,19 @@ export function resolveServiceFiles(params: {
   };
 }
 
+function isPathInsideInstallVersions(candidate: string, installRoot: string | null | undefined): boolean {
+  if (installRoot === null || installRoot === undefined) return false;
+  const versionsDir = join(resolve(installRoot), "versions");
+  const resolvedCandidate = resolve(candidate);
+  return resolvedCandidate === versionsDir || resolvedCandidate.startsWith(`${versionsDir}/`);
+}
+
 export function buildServicePath(params: {
   readonly platform: ServicePlatform;
   readonly envPath: string | undefined;
   readonly nodePath: string;
   readonly homeDir: string;
+  readonly installRoot?: string | null;
 }): string {
   const candidates: string[] = [dirname(params.nodePath)];
   if (params.envPath !== undefined) {
@@ -185,10 +193,10 @@ export function buildServicePath(params: {
   const unique: string[] = [];
   for (const seg of candidates) {
     const trimmed = seg.trim();
-    if (trimmed.length > 0 && !seen.has(trimmed)) {
-      seen.add(trimmed);
-      unique.push(trimmed);
-    }
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    if (isPathInsideInstallVersions(trimmed, params.installRoot)) continue;
+    seen.add(trimmed);
+    unique.push(trimmed);
   }
   return unique.join(":");
 }
@@ -202,6 +210,7 @@ export function buildServiceEnvironment(params: {
   readonly portOverride?: number;
 }): Readonly<Record<string, string>> {
   const effectiveHome = resolveEffectiveHomeDir(params.env, params.homeDir);
+  const installRoot = resolveManagedInstallRoot(params.env);
   const out: Record<string, string> = {
     HOME: effectiveHome,
     PATH: buildServicePath({
@@ -209,6 +218,7 @@ export function buildServiceEnvironment(params: {
       envPath: params.env["PATH"],
       nodePath: params.nodePath,
       homeDir: effectiveHome,
+      installRoot,
     }),
     ORCA_SERVICE_MODE: "1",
   };
@@ -216,7 +226,7 @@ export function buildServiceEnvironment(params: {
   if (orcaHome !== undefined) out[ORCA_HOME_ENV] = orcaHome;
   const portVal = params.portOverride !== undefined ? String(params.portOverride) : readNonEmptyEnv(params.env, ORCA_PORT_ENV);
   if (portVal !== undefined) out[ORCA_PORT_ENV] = portVal;
-  copyServiceEnvEntries(params.env, out, resolveManagedInstallRoot(params.env));
+  copyServiceEnvEntries(params.env, out, installRoot);
   return out;
 }
 

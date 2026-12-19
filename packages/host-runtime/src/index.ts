@@ -200,3 +200,43 @@ export {
   type SnapshotTarGzResult,
   type TarSnapshotEntry,
 } from "./tar/tar-gz-snapshot.ts";
+export {
+  detectExternalPackageManager,
+  readInstallReceipt,
+  resolveInstallReceiptPath,
+  writeInstallReceiptAtomic,
+  type ReadInstallReceiptResult,
+} from "./release/install-receipt.ts";
+export {
+  MIN_HC_VERSION,
+  MIN_HC_VERSION_TEXT,
+  PINNED_GITLEAKS_VERSION,
+  SHIM_BINS,
+  SHIM_DIGEST_PATTERN,
+  SUPPORTED_SQLITE_SCHEMA_VERSION,
+  ShimManifestSchema,
+  checkGitleaksVersionOutput,
+  evaluateHcVersionOutput,
+  extractShimExecLine,
+  extractShimSnapshotDir,
+  isAtLeastMinHcVersion,
+  matchSingleQuotedVar,
+  normalizeToolVersion,
+  parseSemverTuple,
+  pathReferencesVersionsDir,
+  validateShimLauncherContent,
+  verifyShimManifestJson,
+  type HcVersionEvaluation,
+  type ParsedShimLauncherInfo,
+} from "./release/dependency-checks.ts";
+export {
+  computeShimSnapshotDigest,
+  installShimsFromSnapshot,
+  type InstallShimsFromSnapshotOptions,
+  type InstallShimsFromSnapshotResult,
+} from "./release/shim-snapshot-install.ts";
+export {
+  applyMissingConfigTomlEntries,
+  patchConfigTomlPaths,
+  type ConfigPathEntry,
+} from "./release/config-toml-patch.ts";

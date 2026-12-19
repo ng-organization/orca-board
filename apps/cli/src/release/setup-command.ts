@@ -1,0 +1,203 @@
+import { parseArgs } from "node:util";
+import type { DiagnosticCheckItem, SetupCommandReport } from "@orca-board/contract";
+import { resolveInstallPaths } from "@orca-board/host-runtime";
+import { formatBuiltinCommandHelp, invalidOptionFailure, type GlobalCliFlags } from "../api-definition/arg-router.ts";
+import type { ResolvedCliConfig, ResolveCliConfigResult } from "../config/config.ts";
+import type { TailscaleCommandRunner } from "../pairing/tailscale.ts";
+import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
+import { CLI_DETAIL_I18N_KEYS, defaultCliTranslator, type CliFailure, type CliTranslator } from "../shared/messages.ts";
+import { DEFAULT_SERVICE_READY_TIMEOUT_MS } from "../system-service/service-command.ts";
+import type { ServicePlatformAdapter } from "../system-service/service-platform.ts";
+import { executeSetupAdopt } from "./setup-adopt.ts";
+import { runAiProgramsCheckStep, runConfigPathsStep, runHcCheckStep, runInstallShimsStep, runServiceStep, runTailscaleCheckStep } from "./setup-checks.ts";
+
+interface ParsedSetupArgs {
+  readonly help: false;
+  readonly nonInteractive: boolean;
+  readonly json: boolean;
+  readonly adopt: boolean;
+  readonly fromCheckout?: string;
+  readonly skipService: boolean;
+  readonly skipTailscale: boolean;
+  readonly skipPair: boolean;
+  readonly orcaHomeOverride?: string;
+  readonly portOverride?: string;
+  readonly timeoutMs?: number;
+}
+
+type SetupCommandArgsResult =
+  | { readonly ok: true; readonly help: true }
+  | { readonly ok: true; readonly help: false; readonly data: ParsedSetupArgs }
+  | { readonly ok: false; readonly failure: CliFailure };
+
+function parseOptionalTimeout(raw: string | undefined, translator?: CliTranslator): { readonly ok: true; readonly value: number | undefined } | { readonly ok: false; readonly failure: CliFailure } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  const trimmed = raw.trim();
+  if (!/^\d+$/u.test(trimmed)) return { ok: false, failure: invalidOptionFailure("timeout-ms", "expected_integer", translator) };
+  const value = Number.parseInt(trimmed, 10);
+  if (value < 500 || value > 120_000) return { ok: false, failure: invalidOptionFailure("timeout-ms", "out_of_range", translator) };
+  return { ok: true, value };
+}
+
+function parseSetupCommandArgs(args: readonly string[], translator?: CliTranslator): SetupCommandArgsResult {
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      options: {
+        help: { type: "boolean", short: "h" },
+        "non-interactive": { type: "boolean" },
+        json: { type: "boolean" },
+        adopt: { type: "boolean" },
+        "from-checkout": { type: "string" },
+        "skip-service": { type: "boolean" },
+        "skip-tailscale": { type: "boolean" },
+        "skip-pair": { type: "boolean" },
+        "orca-home": { type: "string" },
+        port: { type: "string" },
+        "timeout-ms": { type: "string" },
+      },
+      strict: true,
+      allowPositionals: false,
+    });
+    if (parsed.values.help === true) return { ok: true, help: true };
+    const timeout = parseOptionalTimeout(parsed.values["timeout-ms"], translator);
+    if (!timeout.ok) return timeout;
+    const { "from-checkout": fromCheckout, "orca-home": orcaHomeOverride, port: portOverride } = parsed.values;
+    return {
+      ok: true,
+      help: false,
+      data: {
+        help: false,
+        nonInteractive: parsed.values["non-interactive"] === true,
+        json: parsed.values.json === true,
+        adopt: parsed.values.adopt === true,
+        ...(fromCheckout !== undefined ? { fromCheckout } : {}),
+        skipService: parsed.values["skip-service"] === true,
+        skipTailscale: parsed.values["skip-tailscale"] === true,
+        skipPair: parsed.values["skip-pair"] === true,
+        ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
+        ...(portOverride !== undefined ? { portOverride } : {}),
+        ...(timeout.value !== undefined ? { timeoutMs: timeout.value } : {}),
+      },
+    };
+  } catch (err: unknown) {
+    return { ok: false, failure: invalidOptionFailure("args", err instanceof Error ? err.message : "parse_error", translator) };
+  }
+}
+
+function formatSetupHelp(contractVersion: string, translator: CliTranslator = defaultCliTranslator): string {
+  return formatBuiltinCommandHelp(
+    "setup [options]",
+    CLI_DETAIL_I18N_KEYS.COMMAND_SETUP_SUMMARY,
+    [
+      `  --non-interactive       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_NON_INTERACTIVE)}`,
+      `  --json                  ${translator(CLI_DETAIL_I18N_KEYS.OPTION_JSON)}`,
+      `  --adopt                 ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ADOPT)}`,
+      `  --from-checkout <path>  ${translator(CLI_DETAIL_I18N_KEYS.OPTION_FROM_CHECKOUT)}`,
+      `  --skip-service          ${translator(CLI_DETAIL_I18N_KEYS.OPTION_SKIP_SERVICE)}`,
+      `  --skip-tailscale        ${translator(CLI_DETAIL_I18N_KEYS.OPTION_SKIP_TAILSCALE)}`,
+      `  --skip-pair             ${translator(CLI_DETAIL_I18N_KEYS.OPTION_SKIP_PAIR)}`,
+      `  --orca-home <dir>       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ORCA_HOME)}`,
+      `  --timeout-ms <ms>       ${translator(CLI_DETAIL_I18N_KEYS.OPTION_TIMEOUT_MS, { timeoutMs: DEFAULT_SERVICE_READY_TIMEOUT_MS })}`,
+    ],
+    contractVersion,
+    translator,
+  );
+}
+
+interface ExecuteSetupCommandOptions {
+  readonly args: ParsedSetupArgs;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly homeDir: string;
+  readonly realHomeDir: string;
+  readonly config: ResolvedCliConfig;
+  readonly adapter: ServicePlatformAdapter;
+  readonly runTailscaleCommand: TailscaleCommandRunner;
+  readonly translator: CliTranslator;
+}
+
+function buildPairStep(args: ParsedSetupArgs, translator: CliTranslator): DiagnosticCheckItem {
+  if (args.skipPair) return { id: "pair", status: "not_applicable", summary: "Pairing guide skipped" };
+  return { id: "pair", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.SETUP_PAIR_GUIDE) };
+}
+
+async function executeSetupCommand(options: ExecuteSetupCommandOptions): Promise<SetupCommandReport> {
+  const { args, env, homeDir, realHomeDir, config, adapter, runTailscaleCommand, translator } = options;
+  const optHome = args.orcaHomeOverride !== undefined ? { orcaHomeOverride: args.orcaHomeOverride } : {};
+  if (args.adopt) {
+    return executeSetupAdopt({
+      env, homeDir, config, adapter, translator, ...optHome,
+      ...(args.fromCheckout !== undefined ? { fromCheckout: args.fromCheckout } : {}),
+      ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+    });
+  }
+  const installPaths = resolveInstallPaths({ env, homeDir, ...optHome });
+  const hcCheck = await runHcCheckStep(adapter, env);
+  const aiCheck = runAiProgramsCheckStep(env);
+  const shimCheck = await runInstallShimsStep({ env, homeDir, ...optHome });
+  const configCheck = runConfigPathsStep({ env, configFile: config.paths.configFilePath });
+  const serviceStep = await runServiceStep({
+    env, homeDir, config, adapter, translator, ...optHome,
+    ...(args.portOverride !== undefined ? { portOverride: args.portOverride } : {}),
+    ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+    skipService: args.skipService,
+  });
+  const extraHomeDirs = config.paths.orcaHomeRoot !== null ? [homeDir, realHomeDir, config.paths.orcaHomeRoot] : [homeDir, realHomeDir];
+  const tsStep = await runTailscaleCheckStep({ backendPort: config.port, runTailscaleCommand, extraHomeDirs, translator, skipTailscale: args.skipTailscale });
+  const checks: readonly DiagnosticCheckItem[] = [hcCheck, aiCheck, shimCheck, configCheck, serviceStep.check, tsStep.check, buildPairStep(args, translator)];
+  const notices = [...serviceStep.notices, ...tsStep.notices];
+  return {
+    ok: checks.every((c) => c.status !== "fail"), mode: "setup", installRoot: installPaths.installRoot, checks,
+    ...(serviceStep.sudoScriptPath !== undefined ? { sudoScriptPath: serviceStep.sudoScriptPath } : {}),
+    ...(notices.length > 0 ? { notices } : {}),
+  };
+}
+
+function formatSetupReportText(report: SetupCommandReport): string {
+  const lines = report.checks.map((c) => {
+    const tail = c.fix ?? c.hint ?? c.detail;
+    return `[${c.status.toUpperCase()}] ${c.id}: ${c.summary}${tail !== undefined ? ` — ${tail}` : ""}`;
+  });
+  if (report.notices !== undefined) lines.push(...report.notices);
+  if (report.sudoScriptPath !== undefined) lines.push(`sudo script: ${report.sudoScriptPath}`);
+  return `${lines.join("\n")}\n`;
+}
+
+export interface ReleaseBuiltinContext {
+  readonly args: readonly string[];
+  readonly globals: GlobalCliFlags;
+  readonly contractVersion: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly homeDir: string;
+  readonly realHomeDir: string;
+  readonly adapter: ServicePlatformAdapter;
+  readonly runTailscaleCommand: TailscaleCommandRunner;
+  readonly translator: CliTranslator;
+  readonly writeStdout: (text: string) => void;
+  readonly emitJsonStdout: (value: unknown) => void;
+  readonly emitFailure: (failure: CliFailure) => CliExitCode;
+  readonly resolveConfig: (overrides: { readonly orcaHomeOverride?: string; readonly portOverride?: string }) => Promise<ResolveCliConfigResult>;
+}
+
+export async function handleSetupBuiltin(params: ReleaseBuiltinContext): Promise<CliExitCode> {
+  const parsed = parseSetupCommandArgs(params.args, params.translator);
+  if (!parsed.ok) return params.emitFailure(parsed.failure);
+  if (parsed.help || params.globals.help) {
+    params.writeStdout(formatSetupHelp(params.contractVersion, params.translator));
+    return CLI_EXIT_CODES.OK;
+  }
+  const orcaHomeOverride = parsed.data.orcaHomeOverride ?? params.globals.orcaHome;
+  const resolved = await params.resolveConfig({
+    ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
+    ...(parsed.data.portOverride !== undefined ? { portOverride: parsed.data.portOverride } : {}),
+  });
+  if (!resolved.ok) return params.emitFailure(resolved.failure);
+  const report = await executeSetupCommand({
+    args: { ...parsed.data, ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}) },
+    env: params.env, homeDir: params.homeDir, realHomeDir: params.realHomeDir, config: resolved.config,
+    adapter: params.adapter, runTailscaleCommand: params.runTailscaleCommand, translator: params.translator,
+  });
+  if (parsed.data.json) params.emitJsonStdout(report);
+  else params.writeStdout(formatSetupReportText(report));
+  return report.ok ? CLI_EXIT_CODES.OK : CLI_EXIT_CODES.ERROR;
+}
