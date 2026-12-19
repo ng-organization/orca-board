@@ -93,17 +93,17 @@ it("reconstructs work groups across empty-SQLite restarts, prunes inbox window, 
   await core.addTerminal("m2:t5", { group: started.groupId, "orca.role": "worker" });
 
   const badRes = await bootA.sendHttp("POST", `/work-groups/${started.groupId}/report`, {
-    from: "m2:t5", seq: 0, report: { kind: "done", summary: "bad", links: ["pr#1"], evidence: "ev" },
+    from: "m2:t5", seq: 0, report: { kind: "done", summary: "bad", links: ["https://example.com/org/repo/pull/1"], evidence: "ev" },
   });
   expect(badRes.status).toBe(400);
   const strSeqRes = await bootA.sendHttp("POST", `/work-groups/${started.groupId}/report`, {
-    from: "m2:t5", seq: "1", report: { kind: "done", summary: "bad", links: ["pr#1"], evidence: "ev" },
+    from: "m2:t5", seq: "1", report: { kind: "done", summary: "bad", links: ["https://example.com/org/repo/pull/1"], evidence: "ev" },
   });
   expect(strSeqRes.status).toBe(400);
 
   for (let seq = 1; seq <= 55; seq += 1) {
     const res = await bootA.sendHttp("POST", `/work-groups/${started.groupId}/report`, {
-      from: "m2:t5", seq, report: { kind: "done", summary: `step-${String(seq)}`, links: ["pr#2"], evidence: "LONG-BODY" },
+      from: "m2:t5", seq, report: { kind: "done", summary: `step-${String(seq)}`, links: ["https://example.com/org/repo/pull/2"], evidence: "LONG-BODY" },
     });
     expect(res.status).toBe(200);
   }
@@ -237,13 +237,13 @@ it("enforces role permissions, cross-group isolation, leadTerminalId validity, a
   expect(listA.workGroups.map((w) => w.groupId)).toEqual([gA]);
   expect((await booted.sendHttp("GET", `/work-groups/${gB}`, undefined, workerA)).status).toBe(403);
   expect((await booted.sendHttp("POST", `/work-groups/${gB}/wait`, { timeoutSeconds: 1 }, workerA)).status).toBe(403);
-  expect((await booted.sendHttp("POST", `/work-groups/${gB}/report`, { from: "m2:t6", seq: 1, report: { kind: "done", summary: "x", links: ["pr#1"], evidence: "e" } }, workerA)).status).toBe(403);
-  expect((await booted.sendHttp("POST", `/work-groups/${gA}/report`, { from: "m1:t88", seq: 1, report: { kind: "done", summary: "x", links: ["pr#1"], evidence: "e" } })).status).toBe(400);
+  expect((await booted.sendHttp("POST", `/work-groups/${gB}/report`, { from: "m2:t6", seq: 1, report: { kind: "done", summary: "x", links: ["https://example.com/org/repo/pull/1"], evidence: "e" } }, workerA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", `/work-groups/${gA}/report`, { from: "m1:t88", seq: 1, report: { kind: "done", summary: "x", links: ["https://example.com/org/repo/pull/1"], evidence: "e" } })).status).toBe(400);
   expect((await booted.sendHttp("POST", `/work-groups/${gA}/disband`, {}, workerA)).status).toBe(403);
   expect((await booted.sendHttp("POST", `/work-groups/${gB}/disband`, {}, leadA)).status).toBe(403);
 
   const scope = "resource:box2-core-id:gemini_app";
-  expect((await booted.sendHttp("POST", `/work-groups/${gA}/report`, { from: "m2:t5", seq: 1, report: { kind: "done", summary: "ok", links: ["pr#5"], evidence: "e" } }, workerA)).status).toBe(200);
+  expect((await booted.sendHttp("POST", `/work-groups/${gA}/report`, { from: "m2:t5", seq: 1, report: { kind: "done", summary: "ok", links: ["https://example.com/org/repo/pull/5"], evidence: "e" } }, workerA)).status).toBe(200);
   expect((await booted.sendHttp("POST", "/slots/acquire", { scope, holder: "m2:t6" }, workerA)).status).toBe(403);
   expect((await booted.sendHttp("POST", "/slots/acquire", { scope, holder: "m9:ghost" }, leadA)).status).toBe(403);
   expect((await booted.sendHttp("POST", "/slots/acquire", { scope, holder: "m2:t5" }, workerA)).status).toBe(200);
