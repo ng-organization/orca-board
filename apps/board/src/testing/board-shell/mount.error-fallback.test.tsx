@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { mountBoardApp } from "./mount.tsx";
+import { mountBoardApp } from "../../mount.tsx";
 
 const mountedRoots: Array<{ unmount(): void }> = [];
 
