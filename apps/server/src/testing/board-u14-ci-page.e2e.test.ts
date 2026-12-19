@@ -5,7 +5,6 @@ import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import {
   assertViewportMetaUnlocked,
-  readBoardTailwindCheckedDirs,
 } from "../board-u15-test-fixture.ts";
 import {
   readViewportMetrics,
@@ -253,12 +252,9 @@ it("#651 验收 3（最下面汇总列自托管机器，无机器时不显示该
   );
 });
 
-it("#651 验收 4（删 gh/ci.css、Tailwind 检查清单与彻底脱离 ci-* 类）：样式文件已删、清单含两块、正常态与错误态无 ci-* 类", async () => {
+it("#651 验收 4（删 gh/ci.css 与彻底脱离 ci-* 类）：样式文件已删、正常态与错误态无 ci-* 类", async () => {
   expect.soft(existsSync(resolve(BOARD_ROOT, "src/gh/ci/ci.css")), "apps/board/src/gh/ci/ci.css 应已删除").toBe(false);
   expect.soft(readFileSync(resolve(BOARD_ROOT, "src/styles.css"), "utf8"), "styles.css 不再导入 ci.css").not.toMatch(/ci\.css/u);
-  const checkedDirs = readBoardTailwindCheckedDirs();
-  expect.soft(checkedDirs, "tailwind-checked-dirs.json 包含 gh/issues").toContain("gh/issues");
-  expect.soft(checkedDirs, "tailwind-checked-dirs.json 包含 gh/ci").toContain("gh/ci");
 
   await withU14CiBoard(
     (ids) => ({ kind: "ok", projects: buildStandardProjects(ids) }),

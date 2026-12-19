@@ -92,11 +92,19 @@ function collectColorViolationsFromNodes(file: string, line: number, prop: strin
   }
 }
 
+function isAllowedFontSizeVarName(name: string): boolean {
+  return name.startsWith("--text-") && name.length > "--text-".length;
+}
+
+function isAllowedSpacingVarName(name: string): boolean {
+  return name === "--spacing" || (name.startsWith("--space-safe-") && name.length > "--space-safe-".length);
+}
+
 function isAllowedFontSizeNode(node: ValueNode): boolean {
   if (node.type === "word") return GLOBAL_KEYWORDS.has(node.value.toLowerCase());
   if (node.type !== "function" || node.value.toLowerCase() !== "var") return false;
   const parts = extractVarParts(node);
-  if (parts.name === null) return false;
+  if (parts.name === null || !isAllowedFontSizeVarName(parts.name)) return false;
   if (parts.fallback.length === 0) return true;
   const fb = parts.fallback[0];
   return parts.fallback.length === 1 && fb !== undefined && isAllowedFontSizeNode(fb);
@@ -123,16 +131,19 @@ function isObliqueAnglePair(tokens: readonly ValueNode[], idx: number): boolean 
   return token?.type === "word" && token.value.toLowerCase() === "oblique" && next?.type === "word" && ANGLE_UNIT_RE.test(next.value);
 }
 
-function isAllowedFontShorthandVar(fn: FunctionNode): boolean {
+function isAllowedNonSizeShorthandVar(fn: FunctionNode): boolean {
   const parts = extractVarParts(fn);
-  if (parts.name === null) return false;
-  return parts.fallback.every((fb) => !isLiteralFontSizeToken(fb) && (fb.type !== "function" || fb.value.toLowerCase() !== "var" || isAllowedFontShorthandVar(fb)));
+  if (parts.name === null || parts.name.startsWith("--font-size-")) return false;
+  return parts.fallback.every((fb) => !isLiteralFontSizeToken(fb) && (fb.type !== "function" || fb.value.toLowerCase() !== "var" || isAllowedNonSizeShorthandVar(fb)));
 }
 
 function classifyFontHeadToken(token: ValueNode): "bad" | "var" | "other" {
   if (isLiteralFontSizeToken(token)) return "bad";
-  if (token.type === "function" && token.value.toLowerCase() === "var") return isAllowedFontShorthandVar(token) ? "var" : "bad";
-  return "other";
+  if (token.type !== "function" || token.value.toLowerCase() !== "var") return "other";
+  const parts = extractVarParts(token);
+  if (parts.name === null || parts.name.startsWith("--font-size-")) return "bad";
+  if (isAllowedFontSizeVarName(parts.name)) return isAllowedFontSizeNode(token) ? "var" : "bad";
+  return isAllowedNonSizeShorthandVar(token) ? "other" : "bad";
 }
 
 function locateNonPrefixFontToken(tokens: readonly ValueNode[]): ValueNode | null {
@@ -163,20 +174,20 @@ function checkFontDeclaration(file: string, line: number, prop: string, rawValue
   const only = tokens[0];
   if (tokens.length === 1 && only !== undefined && isAllowedFontSizeNode(only)) return;
   if (prop === "font-size") {
-    out.push({ file, line, value: rawValue, message: `属性 "font-size" 禁止写字面值 "${rawValue}"；请改用 ${TOKENS_FILE_REL} 中的 var(--font-size-*) 或全局关键字（inherit / initial / unset / revert）。` });
+    out.push({ file, line, value: rawValue, message: `属性 "font-size" 禁止写 "${rawValue}"；请改用 ${TOKENS_FILE_REL} 中的 var(--text-*) 或全局关键字（inherit / initial / unset / revert）。` });
     return;
   }
   const badNode = findDisallowedFontShorthandNode(tokens);
   if (badNode === null) return;
   const badValue = valueParser.stringify(badNode);
-  out.push({ file, line, value: badValue, message: `属性 "font" 简写里的字号 "${badValue}" 不能写字面值；请改用 ${TOKENS_FILE_REL} 中的 var(--font-size-*) 或全局关键字（如 font: inherit）。` });
+  out.push({ file, line, value: badValue, message: `属性 "font" 简写里的字号 "${badValue}" 不合法；请改用 ${TOKENS_FILE_REL} 中的 var(--text-*) 或全局关键字（如 font: inherit）。` });
 }
 
 function formatSpacingHint(badNode: ValueNode): string {
   if (badNode.type === "function" && badNode.value.toLowerCase() === "env") {
-    return `env() 这类请放进取值表 ${TOKENS_FILE_REL}（如 --space-*）再通过 var(--space-*) 引用`;
+    return `env() 这类请放进取值表 ${TOKENS_FILE_REL}（如 --space-safe-*）再通过 var(--space-safe-*) 引用`;
   }
-  return `请改用 ${TOKENS_FILE_REL} 中的 var(--space-*)、0、auto、全局关键字，或只含这些与无单位系数的 calc()`;
+  return `请改用 ${TOKENS_FILE_REL} 中的 var(--spacing)（或安全区 var(--space-safe-*)）、0、auto、全局关键字，或只含这些与无单位系数的 calc()`;
 }
 
 function isAllowedCalcWord(word: string): boolean {
@@ -208,7 +219,7 @@ function validateCalcFunctionNode(fn: FunctionNode): ValueNode | null {
 
 function validateSpacingVarFunction(fn: FunctionNode): ValueNode | null {
   const parts = extractVarParts(fn);
-  return parts.name === null ? fn : findDisallowedSpacingToken(parts.fallback);
+  return parts.name === null || !isAllowedSpacingVarName(parts.name) ? fn : findDisallowedSpacingToken(parts.fallback);
 }
 
 function validateSpacingSingleToken(token: ValueNode): ValueNode | null {
@@ -242,7 +253,7 @@ export function checkCssDeclaration(file: string, line: number, rawProp: string,
   const prop = rawProp.trim().toLowerCase();
   const value = rawValue.trim();
   if (prop.startsWith("--")) {
-    return [{ file, line, value: `${prop}: ${value}`, message: `禁止在取值表以外定义自定义属性 "${prop}"；请移到 ${TOKENS_FILE_REL}（颜色用 --color-*，字号用 --font-size-*，间距用 --space-*）。` }];
+    return [{ file, line, value: `${prop}: ${value}`, message: `禁止在取值表以外定义自定义属性 "${prop}"；请移到 ${TOKENS_FILE_REL}（颜色用 --color-*，字号用 --text-*，间距用 --spacing 或 --space-safe-*）。` }];
   }
   const violations: StyleTokenViolation[] = [];
   const parsed = valueParser(value);

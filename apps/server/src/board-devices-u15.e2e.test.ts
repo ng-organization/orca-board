@@ -13,7 +13,7 @@ import { withPairingBoard } from "./board-pairing-page-test-fixture.ts";
 import { boxOf, readLeftColumnBox, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 import {
   U15_DESKTOP, U15_MOBILE, U15_SAFE_BOTTOM_PX, U15_SAFE_TOP_PX,
-  assertViewportMetaUnlocked, inspectQuietButtonStyle, isLocatorFocused, readBoardTailwindCheckedDirs, setSafeAreaInsets,
+  assertViewportMetaUnlocked, inspectQuietButtonStyle, isLocatorFocused, setSafeAreaInsets,
 } from "./board-u15-test-fixture.ts";
 
 // #652（U15）设备页验收测试：页头三条杠抽屉与桌面左栏、添加设备与 390 宽二维码完整、31 天 vs 29 天边界、
@@ -296,9 +296,7 @@ it("#652 验收 3（本机无撤掉、他机低调按钮 + AlertDialog）：本�
   });
 });
 
-it("#652 验收 4 & 6（设备页 #613 安全区视口与 Tailwind 清单）：390×844 注入 59px/34px 页头与底部安全区正确且不锁缩放，清单含 pairing/devices", async () => {
-  expect.soft(readBoardTailwindCheckedDirs(), "tailwind-checked-dirs.json 包含 pairing/devices").toContain("pairing/devices");
-
+it("#652 验收 4（设备页 #613 安全区视口）：390×844 注入 59px/34px 页头与底部安全区正确且不锁缩放", async () => {
   await withPairingBoard(async (env) => {
     for (let i = 1; i <= 16; i += 1) {
       await seedNamedDevice(env, { name: `List Device ${String(i).padStart(2, "0")}`, pairedAgoDays: 10, lastUsedAgoDays: i });

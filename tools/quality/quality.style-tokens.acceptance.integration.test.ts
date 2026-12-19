@@ -14,7 +14,7 @@ const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const ENTRY = join(REPO_ROOT, "tools/quality/check-style-tokens.ts");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-324-cli-");
 const TOKENS_PATH = "apps/board/src/shared/tokens.css";
-const BASE_TOKENS = [":root {", "  --color-text-primary: #0f172a;", "  --space-2: 8px;", "}"];
+const BASE_TOKENS = ["@theme static {", "  --color-text-primary: #0f172a;", "  --spacing: 4px;", "}"];
 
 interface FixtureFile {
   readonly path: string;
@@ -32,16 +32,16 @@ interface RunResult {
 }
 
 const RED_CASES: readonly RedCase[] = [
-  { name: ".css 里 color: #123456", path: "apps/board/src/agents/agent-card.css", line: 3, lines: [".agent-card {", "  display: flex;", "  color: #123456;", "}"] },
-  { name: ".css 里 background: rgba(0, 0, 0, 0.5)", path: "apps/board/src/questions/question-dialog.css", line: 2, lines: [".overlay {", "  background: rgba(0, 0, 0, 0.5);", "}"] },
-  { name: ".css 里 border: 1px solid red", path: "apps/board/src/front-gate/blocked-item.css", line: 3, lines: ["/* 拦下的条目 */", ".blocked-item {", "  border: 1px solid red;", "}"] },
-  { name: ".css 里 box-shadow: 0 1px 2px hsl(0 0% 0% / 20%)", path: "apps/board/src/shared/card.css", line: 4, lines: [".card {", "  position: relative;", "  overflow: hidden;", "  box-shadow: 0 1px 2px hsl(0 0% 0% / 20%);", "}"] },
-  { name: ".css 里 font-size: 13px", path: "apps/board/src/conversation/message.css", line: 2, lines: [".message {", "  font-size: 13px;", "}"] },
-  { name: ".css 里 font: 12px/1.4 monospace", path: "apps/board/src/terminals/terminal-view.css", line: 3, lines: [".terminal-view {", "  white-space: pre;", "  font: 12px/1.4 monospace;", "}"] },
-  { name: ".css 里 padding: 4px", path: "apps/board/src/pairing/pairing-panel.css", line: 2, lines: [".pairing-panel {", "  padding: 4px;", "}"] },
-  { name: ".css 里 margin-top: 0.5rem", path: "apps/board/src/agents/agent-list.css", line: 3, lines: [".agent-list {", "  display: grid;", "  margin-top: 0.5rem;", "}"] },
-  { name: ".css 里 gap: 6px", path: "apps/board/src/shared/toolbar.css", line: 3, lines: [".toolbar {", "  display: flex;", "  gap: 6px;", "}"] },
-  { name: ".css 里定义 --x: 1px", path: "apps/board/src/shared/layout.css", line: 2, lines: [".layout {", "  --x: 1px;", "}"] },
+  { name: ".css 里 color: #123456", path: "apps/board/src/styles.css", line: 3, lines: [".agent-card {", "  display: flex;", "  color: #123456;", "}"] },
+  { name: ".css 里 background: rgba(0, 0, 0, 0.5)", path: "apps/board/src/agents/shell/shell-drawer.css", line: 2, lines: [".overlay {", "  background: rgba(0, 0, 0, 0.5);", "}"] },
+  { name: ".css 里 border: 1px solid red", path: "apps/board/src/shared/markdown/safe-markdown.css", line: 3, lines: ["/* 拦下的条目 */", ".blocked-item {", "  border: 1px solid red;", "}"] },
+  { name: ".css 里 box-shadow: 0 1px 2px hsl(0 0% 0% / 20%)", path: "apps/board/src/styles.css", line: 4, lines: [".card {", "  position: relative;", "  overflow: hidden;", "  box-shadow: 0 1px 2px hsl(0 0% 0% / 20%);", "}"] },
+  { name: ".css 里 font-size: 13px", path: "apps/board/src/shared/markdown/safe-markdown.css", line: 2, lines: [".message {", "  font-size: 13px;", "}"] },
+  { name: ".css 里 font: 12px/1.4 monospace", path: "apps/board/src/terminals/screen/terminal-screen.css", line: 3, lines: [".terminal-view {", "  white-space: pre;", "  font: 12px/1.4 monospace;", "}"] },
+  { name: ".css 里 padding: 4px", path: "apps/board/src/styles.css", line: 2, lines: [".pairing-panel {", "  padding: 4px;", "}"] },
+  { name: ".css 里 margin-top: 0.5rem", path: "apps/board/src/agents/shell/shell-drawer.css", line: 3, lines: [".agent-list {", "  display: grid;", "  margin-top: 0.5rem;", "}"] },
+  { name: ".css 里 gap: 6px", path: "apps/board/src/styles.css", line: 3, lines: [".toolbar {", "  display: flex;", "  gap: 6px;", "}"] },
+  { name: ".css 里定义 --x: 1px", path: "apps/board/src/styles.css", line: 2, lines: [".layout {", "  --x: 1px;", "}"] },
   { name: ".tsx 里 style={{ color: \"#fff\" }}", path: "apps/board/src/agents/AgentBadge.tsx", line: 2, lines: ["export function AgentBadge() {", "  return <span style={{ color: \"#fff\" }}>AI</span>;", "}"] },
   { name: ".tsx 里 style={{ fontSize: 12 }}", path: "apps/board/src/conversation/MessageMeta.tsx", line: 3, lines: ["export function MessageMeta() {", "  return (", "    <small style={{ fontSize: 12 }}>meta</small>", "  );", "}"] },
   { name: ".tsx 里 style={{ padding: \"4px 8px\" }}", path: "apps/board/src/questions/QuestionActions.tsx", line: 2, lines: ["export function QuestionActions() {", "  return <div style={{ padding: \"4px 8px\" }}>ok</div>;", "}"] },
@@ -53,19 +53,19 @@ const RED_CSS_DECLARATIONS = RED_CASES.filter((c) => c.path.endsWith(".css")).ma
 const GREEN_FILES: readonly FixtureFile[] = [
   { path: TOKENS_PATH, lines: [...BASE_TOKENS.slice(0, -1), "  --x: 1px;", "}", ".sample {", ...RED_CSS_DECLARATIONS, "}"] },
   {
-    path: "apps/board/src/shared/allowed.css",
+    path: "apps/board/src/styles.css",
     lines: [
       ".title { color: var(--color-text-primary); }",
       ".overlay { background: transparent; }",
       ".icon { color: currentColor; }",
       ".layout { margin: 0 auto; }",
       ".pairing-panel { padding: 0; }",
-      ".agent-list { margin-left: calc(-1 * var(--space-2)); }",
+      ".agent-list { margin-left: calc(-1 * var(--spacing)); }",
       ".message { font-size: inherit; }",
     ],
   },
   { path: "apps/board/src/agents/agent-poll.ts", lines: ["// 见 #205", "export const pollIntervalMs = 1000;"] },
-  { path: "apps/board/src/shared/toolbar.css", lines: ["/* #110 */", ".toolbar {", "  display: flex;", "}"] },
+  { path: "apps/board/src/agents/shell/shell-drawer.css", lines: ["/* #110 */", ".toolbar {", "  display: flex;", "}"] },
   { path: "apps/board/src/agents/AgentBadge.test.tsx", lines: ["export const expectedColor = \"#123456\";", "export const badge = <span style={{ color: \"#fff\" }}>AI</span>;"] },
   { path: "apps/board/src/agents/agent-card-test-fixture.ts", lines: ["export const sampleColor = \"rgb(1, 2, 3)\";", "export const sampleBorder = \"#1a2b3c\";"] },
   { path: "apps/board/src/testing/palette.ts", lines: ["export const palette = { fg: \"#1a2b3c\", bg: \"rgb(0 0 0)\" };"] },
