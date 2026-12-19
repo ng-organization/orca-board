@@ -3,7 +3,7 @@ import {
   type AgentId, type AgentProvider, type AgentSummary, type DeviceId,
   type Identity, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
   type PinTerminalOutput, type ProjectSummary, type QuestionId,
-  type QuestionsChangedEvent, type ReadTerminalScreenOutput, type RenameAgentOutput,
+  type QuestionsChangedEvent, type ReadTerminalScreenOutput, type RemoteAliases, type RenameAgentOutput,
   type Segment5BoardEvent, type TerminalId, type TerminalScreenIncompleteReason,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
@@ -41,6 +41,7 @@ export interface BoardServiceOptions {
   readonly machinePollIntervalMs: number;
   readonly statusClearGraceMs?: number;
   readonly extraKnownCommands?: readonly KnownCommandRule[];
+  readonly remoteAliases?: RemoteAliases;
   readonly homeDir?: string;
   readonly now?: () => Date;
 }

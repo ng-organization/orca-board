@@ -4,6 +4,7 @@ import {
   HerdrSectionSchema,
   LoggingSectionSchema,
   ModelAssignmentSchema,
+  ProjectsSectionSchema,
   REMOVED_CONFIG_SECTION_SCHEMAS,
   ServerSectionSchema,
   TailscaleSectionSchema,
@@ -166,6 +167,7 @@ export const RawConfigSchema = z
     tailscale: TailscaleSectionSchema,
     logging: LoggingSectionSchema,
     board: BoardSectionSchema.optional(),
+    projects: ProjectsSectionSchema.optional(),
     models: z.array(ModelAssignmentSchema).optional(),
     providers: ProvidersSectionSchema.optional(),
     quota: QuotaSectionSchema.default(QUOTA_CONFIG_DEFAULTS),
@@ -183,6 +185,7 @@ export const PartialOverrideConfigSchema = z.strictObject({
   tailscale: TailscaleSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
   board: BoardSectionSchema.optional(),
+  projects: ProjectsSectionSchema.optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   providers: ProvidersSectionSchema.partial().optional(),
   quota: PartialQuotaSectionSchema.optional(),
@@ -214,6 +217,9 @@ export function hintForConfigZodIssue(
   }
   if (pathText === "board.default_locale") {
     return `Set board.default_locale to "zh-CN" or "en", or omit it to fall back to browser language (override via ${ORCA_DEFAULT_LOCALE_ENV}).`;
+  }
+  if (pathText === "projects.remote_aliases" || pathText.startsWith("projects.remote_aliases.")) {
+    return "Map valid git remote URLs to canonical replacement URLs without self-loops or cycles (HTTPS, HTTP, SSH, SCP-style, or git://).";
   }
   const quotaHint = QUOTA_RANGE_HINTS[pathText];
   if (quotaHint !== undefined) {

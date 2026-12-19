@@ -179,6 +179,17 @@ export function normalizeGitRemoteUrl(rawUrl: string): string | null {
 
 /**
  * Derives an opaque cross-machine `remote_repo` project ID (`repo:<24 hex>`)
+ * from an already-normalized remote URL (`<host[:port]>/<lowercase-path>`).
+ */
+export function deriveRemoteProjectIdFromNormalized(
+  normalizedRemote: string,
+): RemoteRepoProjectId {
+  const hash = sha256Hex(`remote_repo:${normalizedRemote}`).slice(0, 24);
+  return RemoteRepoProjectIdSchema.parse(`repo:${hash}`);
+}
+
+/**
+ * Derives an opaque cross-machine `remote_repo` project ID (`repo:<24 hex>`)
  * from a git `origin` remote URL. Returns `null` when the URL is invalid or
  * points to a local filesystem path.
  */
@@ -189,8 +200,7 @@ export function deriveRemoteProjectId(
   if (normalized === null) {
     return null;
   }
-  const hash = sha256Hex(`remote_repo:${normalized}`).slice(0, 24);
-  return RemoteRepoProjectIdSchema.parse(`repo:${hash}`);
+  return deriveRemoteProjectIdFromNormalized(normalized);
 }
 
 /**

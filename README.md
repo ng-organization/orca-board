@@ -43,7 +43,7 @@ openssl pkey -pubin -in apps/cli/src/release/release-signing.pub.pem -outform DE
 Compare the resulting 64-character hex digest against `keyFingerprint` in `release-manifest.sig.json` and the fingerprint announced on the official GitHub Release page. If you have the GitHub CLI (`gh`) installed, you can additionally verify the build provenance attestation of any release archive with:
 
 ```bash
-gh attestation verify orca-board-v<version>-<target>.tar.gz --repo ng-technology-llc/orca-board
+gh attestation verify orca-board-v<version>-<target>.tar.gz --repo ng-organization/orca-board
 ```
 
 ### If the Signing Key Is Lost or Compromised

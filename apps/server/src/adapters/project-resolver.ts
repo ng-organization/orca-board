@@ -8,6 +8,7 @@ import {
   type MachineCode,
   type ProjectId,
   type ProjectSummary,
+  type RemoteAliases,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "./herdr-actions.ts";
 import type { HerdrClientPort } from "./herdr-types.ts";
@@ -44,6 +45,7 @@ export interface ProjectResolverOptions {
   readonly herdrClient: HerdrClientPort;
   readonly cacheTtlMs: number;
   readonly remoteExecTimeoutSeconds: number;
+  readonly remoteAliases?: RemoteAliases;
   readonly logger: ServerLogger;
   readonly now?: () => number;
   readonly runLocalGit?: (cwd: string, args: readonly string[]) => Promise<GitCommandOutcome>;
@@ -167,6 +169,9 @@ class ProjectResolverImpl implements ProjectResolverPort {
       machineCode,
       initialCommonDir: commonDirRes.stdout,
       initialProbeCwd: canonicalCwd,
+      ...(this.options.remoteAliases !== undefined
+        ? { remoteAliases: this.options.remoteAliases }
+        : {}),
       runGit,
     });
     if (!outcome.cacheable) {

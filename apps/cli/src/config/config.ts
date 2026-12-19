@@ -1,5 +1,10 @@
 import { dirname, join } from "node:path";
-import { API_PREFIX } from "@orca-board/contract";
+import {
+  API_PREFIX,
+  ProjectsSectionSchema,
+  mergeAndResolveRemoteAliases,
+  type RemoteAliasLayer,
+} from "@orca-board/contract";
 import {
   DEFAULT_TAILSCALE_BIN, DEFAULTS_TOML_PATH, ORCA_PORT_ENV, ORCA_TAILSCALE_BIN_ENV,
   ORCHESTRATION_OVERRIDE_FILE_NAME, resolveEffectiveOrchestrationRoleIds,
@@ -132,6 +137,26 @@ async function validateConfiguredModelRoles(
   return null;
 }
 
+function mergeLayeredProjectsAliases(
+  defaultsData: Record<string, unknown>,
+  overrideData: Record<string, unknown>,
+  merged: Record<string, unknown>,
+): Record<string, unknown> {
+  const layers: RemoteAliasLayer[] = [];
+  const defProjects = ProjectsSectionSchema.safeParse(defaultsData["projects"]);
+  if (defProjects.success && defProjects.data.remote_aliases !== undefined) {
+    layers.push({ source: "defaults.toml", entries: defProjects.data.remote_aliases });
+  }
+  const ovrProjects = ProjectsSectionSchema.safeParse(overrideData["projects"]);
+  if (ovrProjects.success && ovrProjects.data.remote_aliases !== undefined) {
+    layers.push({ source: CONFIG_FILE_NAME, entries: ovrProjects.data.remote_aliases });
+  }
+  if (layers.length === 0) return merged;
+  const resolved = mergeAndResolveRemoteAliases(layers);
+  if (!resolved.ok) return merged;
+  return { ...merged, projects: { remote_aliases: resolved.mergedRaw } };
+}
+
 async function loadLayeredTomlConfig(
   options: ResolveCliConfigOptions,
   paths: CliPaths,
@@ -148,7 +173,8 @@ async function loadLayeredTomlConfig(
   if (!defaultsParsed.ok) return defaultsParsed;
   const override = await loadOverrideTomlLayer(options, paths, readFileOutcome);
   if (!override.ok) return override;
-  const merged = override.data !== null ? mergeConfigRecords(defaultsParsed.data, override.data) : defaultsParsed.data;
+  const rawMerged = override.data !== null ? mergeConfigRecords(defaultsParsed.data, override.data) : defaultsParsed.data;
+  const merged = override.data !== null ? mergeLayeredProjectsAliases(defaultsParsed.data, override.data, rawMerged) : rawMerged;
   const sourceLabel = override.text !== null ? CONFIG_FILE_NAME : "defaults.toml";
   const sourceText = override.text ?? defaultsRead.text;
   const validatedMerged = validateTomlSchema(sourceLabel, sourceText, merged, CliMergedTomlSchema, options.translator);

@@ -1,10 +1,10 @@
 import { basename, dirname, posix } from "node:path";
 import {
   deriveLocalProjectId,
-  deriveRemoteProjectId,
-  normalizeGitRemoteUrl,
+  resolveRemoteOriginIdentity,
   type MachineCode,
   type ProjectSummary,
+  type RemoteAliases,
 } from "@orca-board/contract";
 
 export type GitCommandOutcome =
@@ -214,25 +214,22 @@ interface StepContext {
   readonly hops: number;
   readonly maxHops: number;
   readonly visitedRepoRoots: ReadonlySet<string>;
+  readonly remoteAliases: RemoteAliases | undefined;
   readonly runGit: GitRunner;
 }
 
 async function resolveOriginStep(ctx: StepContext, originUrl: string): Promise<StepResult> {
-  const normalizedRemote = normalizeGitRemoteUrl(originUrl);
-  const remoteId = deriveRemoteProjectId(originUrl);
-  if (remoteId !== null && normalizedRemote !== null) {
+  const remote = resolveRemoteOriginIdentity(originUrl, ctx.remoteAliases);
+  if (remote !== null) {
+    const project: ProjectSummary = {
+      kind: "remote_repo",
+      id: remote.id,
+      machineCode: null,
+      name: remote.aliasName ?? extractRemoteProjectName(originUrl),
+    };
     return {
       done: true,
-      outcome: {
-        project: {
-          kind: "remote_repo",
-          id: remoteId,
-          machineCode: null,
-          name: extractRemoteProjectName(originUrl),
-        },
-        cacheable: true,
-        normalizedRemote,
-      },
+      outcome: { project, cacheable: true, normalizedRemote: remote.canonicalRemote },
     };
   }
   const localTarget = parseLocalOriginTarget(originUrl, ctx.currentRepoRoot);
@@ -283,6 +280,7 @@ export async function resolveGitRepositoryProject(params: {
   readonly machineCode: MachineCode;
   readonly initialCommonDir: string;
   readonly initialProbeCwd: string;
+  readonly remoteAliases?: RemoteAliases;
   readonly runGit: GitRunner;
   readonly maxHops?: number;
 }): Promise<UncachedProjectOutcome> {
@@ -305,6 +303,7 @@ export async function resolveGitRepositoryProject(params: {
       hops,
       maxHops,
       visitedRepoRoots,
+      remoteAliases: params.remoteAliases,
       runGit: params.runGit,
     };
     const step =

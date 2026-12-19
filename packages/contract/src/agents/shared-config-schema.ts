@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AgentProviderSchema, RoleIdSchema } from "../shared/vocabulary.ts";
+import { resolveRemoteAliases } from "./remote-aliases.ts";
 
 export const RoleEffortSchema = z.enum(["low", "medium", "high", "max"]);
 
@@ -103,6 +104,25 @@ export const BoardSectionSchema = z.strictObject({
 });
 export type BoardSectionConfig = z.infer<typeof BoardSectionSchema>;
 
+export const ProjectsSectionSchema = z
+  .strictObject({
+    remote_aliases: z.record(z.string(), z.string()).optional(),
+  })
+  .superRefine((section, ctx) => {
+    if (section.remote_aliases === undefined) return;
+    const result = resolveRemoteAliases(section.remote_aliases);
+    if (!result.ok) {
+      for (const issue of result.issues) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["remote_aliases", issue.key],
+          message: issue.message,
+        });
+      }
+    }
+  });
+export type ProjectsSectionConfig = z.infer<typeof ProjectsSectionSchema>;
+
 export const SharedMergedConfigSchema = z
   .looseObject({
     server: ServerSectionSchema,
@@ -110,6 +130,7 @@ export const SharedMergedConfigSchema = z
     tailscale: TailscaleSectionSchema,
     logging: LoggingSectionSchema,
     board: BoardSectionSchema.optional(),
+    projects: ProjectsSectionSchema.optional(),
     models: z.array(ModelAssignmentSchema).optional(),
     agents: AgentsSectionSchema.optional(),
     ...REMOVED_CONFIG_SECTION_SCHEMAS,
@@ -124,6 +145,7 @@ export const SharedOverrideConfigSchema = z.looseObject({
   tailscale: TailscaleSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
   board: BoardSectionSchema.optional(),
+  projects: ProjectsSectionSchema.optional(),
   models: z.array(ModelAssignmentSchema).optional(),
   agents: AgentsSectionSchema.partial().optional(),
   ...REMOVED_CONFIG_SECTION_SCHEMAS,

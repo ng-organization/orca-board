@@ -2,12 +2,15 @@ import {
   LOCAL_MACHINE_CODE,
   OTHER_PROJECT_ID,
   OTHER_PROJECT_SUMMARY,
+  RemoteRepoProjectIdSchema,
   type AgentId,
   type AgentProvider,
   type AgentSummary,
   type MachineCode,
   type PlainTerminalSummary,
   type ProjectSummary,
+  type RemoteProjectAliasTarget,
+  type RemoteRepoProjectId,
   type TerminalId,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
@@ -79,6 +82,7 @@ function computeStatusSinceIso(params: {
 
 export function buildRestoredProject(
   record: StoredAgentRecord,
+  remoteProjectAliases?: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>,
 ): ProjectSummary | null {
   if (
     record.lastProjectId === null ||
@@ -91,11 +95,13 @@ export function buildRestoredProject(
     record.lastProjectKind === "remote_repo" &&
     record.lastProjectId.startsWith("repo:")
   ) {
+    const parsedId = RemoteRepoProjectIdSchema.safeParse(record.lastProjectId);
+    const aliasTarget = parsedId.success ? remoteProjectAliases?.get(parsedId.data) : undefined;
     return {
       kind: "remote_repo",
-      id: record.lastProjectId,
+      id: aliasTarget?.id ?? record.lastProjectId,
       machineCode: null,
-      name: record.lastProjectName,
+      name: aliasTarget?.name ?? record.lastProjectName,
     };
   }
   if (

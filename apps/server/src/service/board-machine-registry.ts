@@ -5,6 +5,8 @@ import {
   type AgentSummary,
   type MachineCode,
   type ProjectSummary,
+  type RemoteProjectAliasTarget,
+  type RemoteRepoProjectId,
   type TerminalId,
 } from "@orca-board/contract";
 import type { HerdrCoreInfo, HerdrMachineState, HerdrMachineView, HerdrTerminal } from "../adapters/herdr-types.ts";
@@ -227,13 +229,14 @@ export class MachineRegistry {
 export function loadActiveCrashEntries(
   store: StoragePort,
   nowIso: string,
+  remoteProjectAliases?: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>,
 ): readonly { readonly agentId: AgentId; readonly entry: PublishedEntry }[] {
   const restored: { readonly agentId: AgentId; readonly entry: PublishedEntry }[] = [];
   for (const record of store.listAgentRecords()) {
     if (record.crashExpiresAt === null || record.crashExpiresAt <= nowIso) {
       continue;
     }
-    const project = buildRestoredProject(record);
+    const project = buildRestoredProject(record, remoteProjectAliases);
     if (project === null) continue;
     const summary: AgentSummary = {
       id: record.agentId,
