@@ -202,7 +202,7 @@ it("#258 C③ 现有命令帮助不变：orca questions wait --help", async () =
 });
 
 it("#878 归一化仅放行 ADR 0026 新增命令与 device check，仍拦住篡改和无关新增", async () => {
-  const baseline = await captureHelp(["--help"]);
+  const baseline = normalizeAdr0026RootHelp(await captureHelp(["--help"]));
   const withAdr0026 = baseline
     .replace(
       "  questions wait  短窗口等待交办人对这个问题的回答\n",
