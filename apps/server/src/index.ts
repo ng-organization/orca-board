@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerType } from "@hono/node-server";
-import { ConfigValidationError, loadServerConfig, type LoadConfigOptions, type ServerConfig } from "./adapters/config.ts";
+import { ConfigValidationError, loadServerConfig, resolveAccountNumberByShortName, resolveAccountShortNameByNumber, type AccountsConfigMap, type LoadConfigOptions, type QuotaSectionConfig, type ServerConfig } from "./adapters/config.ts";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
 import type { GithubCliAdapter } from "./adapters/github-cli.ts";
@@ -40,10 +40,10 @@ import { createQuestionService, type QuestionService } from "./service/question-
 import { StagedImageStore } from "./service/staged-image-store.ts";
 
 export {
-  API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig,
-  type AgentActionService, type AgentFilesService, type AgentLaunchService, type AgentSlashCommandsService, type AuthService, type BoardEventBus, type BoardService, type ConversationService,
+  API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig, resolveAccountNumberByShortName, resolveAccountShortNameByNumber,
+  type AccountsConfigMap, type AgentActionService, type AgentFilesService, type AgentLaunchService, type AgentSlashCommandsService, type AuthService, type BoardEventBus, type BoardService, type ConversationService,
   type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort, type IssuesService, type LoadConfigOptions, type OwnerSendService, type ProjectResolverPort,
-  type QuestionService, type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort,
+  type QuestionService, type QuotaSectionConfig, type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
 
 type StartServerProjectResolverOption =

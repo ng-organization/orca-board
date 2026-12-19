@@ -1,0 +1,163 @@
+import { z } from "zod";
+import { IsoTimestampSchema } from "../shared/identifiers.ts";
+import { containsEmailLikeText } from "./quota-email-scrub.ts";
+
+export const QUOTA_PROVIDERS = ["claude_code", "agy", "codex"] as const;
+export const QuotaProviderSchema = z.enum(QUOTA_PROVIDERS);
+export type QuotaProvider = z.infer<typeof QuotaProviderSchema>;
+
+export const QUOTA_UNAVAILABLE_REASONS = [
+  "not_configured",
+  "command_not_found",
+  "not_logged_in",
+  "login_expired",
+  "rate_limited",
+  "free_plan",
+  "timeout",
+  "parse_error",
+  "command_failed",
+  "no_data",
+] as const;
+export const QuotaUnavailableReasonSchema = z.enum(QUOTA_UNAVAILABLE_REASONS);
+export type QuotaUnavailableReason = z.infer<typeof QuotaUnavailableReasonSchema>;
+
+/**
+ * Explicit mapping from QuotaUnavailableReason to bilingual dictionary keys
+ * (`errors.quota.<reason>`), allowing `check:i18n` to verify usage statically.
+ */
+export const QUOTA_UNAVAILABLE_REASON_I18N_KEYS = {
+  not_configured: "errors.quota.not_configured",
+  command_not_found: "errors.quota.command_not_found",
+  not_logged_in: "errors.quota.not_logged_in",
+  login_expired: "errors.quota.login_expired",
+  rate_limited: "errors.quota.rate_limited",
+  free_plan: "errors.quota.free_plan",
+  timeout: "errors.quota.timeout",
+  parse_error: "errors.quota.parse_error",
+  command_failed: "errors.quota.command_failed",
+  no_data: "errors.quota.no_data",
+} as const satisfies Readonly<
+  Record<QuotaUnavailableReason, `errors.quota.${string}`>
+>;
+export type QuotaUnavailableReasonI18nKey =
+  (typeof QUOTA_UNAVAILABLE_REASON_I18N_KEYS)[QuotaUnavailableReason];
+
+export const QUOTA_PLAN_LABELS = [
+  "Pro",
+  "Max",
+  "Ultra",
+  "Free",
+  "Team",
+  "Plus",
+] as const;
+export const QuotaPlanLabelSchema = z.enum(QUOTA_PLAN_LABELS);
+export type QuotaPlanLabel = z.infer<typeof QuotaPlanLabelSchema>;
+
+export const QUOTA_STATUSES = ["ok", "unavailable"] as const;
+export const QuotaStatusSchema = z.enum(QUOTA_STATUSES);
+export type QuotaStatus = z.infer<typeof QuotaStatusSchema>;
+
+const POSITIVE_ACCOUNT_NUMBER_PATTERN = /^[1-9]\d*$/u;
+
+export const QuotaAccountIdSchema = z.union([
+  z.literal("default"),
+  z
+    .string()
+    .min(1)
+    .max(32)
+    .regex(
+      POSITIVE_ACCOUNT_NUMBER_PATTERN,
+      'accountId must be "default" or a positive integer string such as "1"',
+    ),
+]);
+export type QuotaAccountId = z.infer<typeof QuotaAccountIdSchema>;
+
+const NonEmailShortTextSchema = z
+  .string()
+  .min(1)
+  .max(80)
+  .refine(
+    (text) => !containsEmailLikeText(text),
+    "Quota display fields must not contain email-like text",
+  );
+
+export const QuotaMeasuredWindowSchema = z.strictObject({
+  status: z.literal("measured"),
+  usedPct: z.number().min(0).max(100),
+  resetsAt: IsoTimestampSchema.nullable(),
+});
+export type QuotaMeasuredWindow = z.infer<typeof QuotaMeasuredWindowSchema>;
+
+export const QuotaUnlimitedWindowSchema = z.strictObject({
+  status: z.literal("unlimited"),
+});
+export type QuotaUnlimitedWindow = z.infer<typeof QuotaUnlimitedWindowSchema>;
+
+export const QuotaNotReportedWindowSchema = z.strictObject({
+  status: z.literal("not_reported"),
+});
+export type QuotaNotReportedWindow = z.infer<typeof QuotaNotReportedWindowSchema>;
+
+export const QuotaUnavailableWindowSchema = z.strictObject({
+  status: z.literal("unavailable"),
+  reason: QuotaUnavailableReasonSchema,
+});
+export type QuotaUnavailableWindow = z.infer<typeof QuotaUnavailableWindowSchema>;
+
+export const QuotaWindowSchema = z.discriminatedUnion("status", [
+  QuotaMeasuredWindowSchema,
+  QuotaUnlimitedWindowSchema,
+  QuotaNotReportedWindowSchema,
+  QuotaUnavailableWindowSchema,
+]);
+export type QuotaWindow = z.infer<typeof QuotaWindowSchema>;
+
+export const QuotaExtraPoolSchema = z.strictObject({
+  poolKey: NonEmailShortTextSchema,
+  label: NonEmailShortTextSchema.nullable().optional(),
+  fiveHour: QuotaWindowSchema,
+  sevenDay: QuotaWindowSchema,
+});
+export type QuotaExtraPool = z.infer<typeof QuotaExtraPoolSchema>;
+
+export const QuotaAccountSchema = z.strictObject({
+  accountId: QuotaAccountIdSchema,
+  slotNumber: z.number().int().positive().nullable(),
+  shortName: NonEmailShortTextSchema.nullable(),
+  active: z.boolean(),
+  disabled: z.boolean(),
+  planLabel: QuotaPlanLabelSchema.nullable(),
+  fiveHour: QuotaWindowSchema,
+  sevenDay: QuotaWindowSchema,
+  extraPools: z.array(QuotaExtraPoolSchema),
+  status: QuotaStatusSchema,
+  unavailableReason: QuotaUnavailableReasonSchema.nullable(),
+  dataUpdatedAt: IsoTimestampSchema.nullable(),
+  lastKnownAt: IsoTimestampSchema.nullable(),
+  retryAt: IsoTimestampSchema.nullable(),
+});
+export type QuotaAccount = z.infer<typeof QuotaAccountSchema>;
+
+export const QuotaProviderGroupSchema = z.strictObject({
+  provider: QuotaProviderSchema,
+  status: QuotaStatusSchema,
+  unavailableReason: QuotaUnavailableReasonSchema.nullable(),
+  dataUpdatedAt: IsoTimestampSchema.nullable(),
+  lastKnownAt: IsoTimestampSchema.nullable().optional(),
+  retryAt: IsoTimestampSchema.nullable().optional(),
+  accounts: z.array(QuotaAccountSchema),
+});
+export type QuotaProviderGroup = z.infer<typeof QuotaProviderGroupSchema>;
+
+export const ListQuotaInputSchema = z.strictObject({
+  refresh: z.boolean().optional(),
+});
+export type ListQuotaInput = z.infer<typeof ListQuotaInputSchema>;
+
+export const ListQuotaOutputSchema = z.strictObject({
+  providers: z.array(QuotaProviderGroupSchema),
+  fetchedAt: IsoTimestampSchema,
+  cacheTtlSeconds: z.number().int().positive(),
+  nextManualRefreshAt: IsoTimestampSchema.nullable(),
+});
+export type ListQuotaOutput = z.infer<typeof ListQuotaOutputSchema>;
