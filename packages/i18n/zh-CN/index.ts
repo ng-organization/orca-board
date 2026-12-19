@@ -5,6 +5,7 @@ import { zhCnConversation } from "./conversation.ts";
 import { zhCnErrors } from "./errors.ts";
 import { zhCnQuestions } from "./questions.ts";
 import { zhCnQuota } from "./quota.ts";
+import { zhCnShellRecovery } from "./shell_recovery.ts";
 
 export const zhCnMessages = {
   ...zhCnBoard,
@@ -14,4 +15,5 @@ export const zhCnMessages = {
   ...zhCnErrors,
   ...zhCnQuestions,
   ...zhCnQuota,
+  ...zhCnShellRecovery,
 } as const;

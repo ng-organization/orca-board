@@ -577,6 +577,9 @@ importers:
       '@orca-board/host-runtime':
         specifier: workspace:*
         version: link:../../packages/host-runtime
+      '@orca-board/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@orpc/json-schema':
         specifier: 'catalog:'
         version: 1.16.4(ws@8.23.0)

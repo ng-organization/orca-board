@@ -1,7 +1,108 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { build, defineConfig, type Plugin, type ResolvedConfig } from "vite";
+
+const BOARD_DIR = import.meta.dirname;
+const SW_ENTRY = resolve(BOARD_DIR, "src/pairing/shell/service-worker.ts");
+const BOOT_FALLBACK_ENTRY = resolve(BOARD_DIR, "src/pairing/shell/boot-fallback.ts");
+const TOKENS_CSS_PATH = resolve(BOARD_DIR, "src/shared/tokens.css");
+
+function readTokenValues(): ReadonlyMap<string, string> {
+  const source = readFileSync(TOKENS_CSS_PATH, "utf8");
+  const map = new Map<string, string>();
+  for (const match of source.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/giu)) {
+    const key = match[1]?.trim();
+    const val = match[2]?.trim();
+    if (key !== undefined && val !== undefined) {
+      map.set(key, val);
+    }
+  }
+  return map;
+}
+
+function token(tokens: ReadonlyMap<string, string>, name: string): string {
+  const value = tokens.get(name);
+  if (value === undefined) {
+    throw new Error(`Missing token ${name} in tokens.css`);
+  }
+  return value;
+}
+
+function renderBootFallbackCss(): string {
+  const tokens = readTokenValues();
+  const bgPage = token(tokens, "--color-bg-page");
+  const bgSurface = token(tokens, "--color-bg-surface");
+  const borderSubtle = token(tokens, "--color-border-subtle");
+  const textPrimary = token(tokens, "--color-text-primary");
+  const textSecondary = token(tokens, "--color-text-secondary");
+  const textOnAccent = token(tokens, "--color-text-on-accent");
+  const accent = token(tokens, "--color-accent");
+  const fontSans = token(tokens, "--font-sans");
+  const textProject = token(tokens, "--text-project");
+  const textBody = token(tokens, "--text-body");
+  const radiusLg = token(tokens, "--radius-lg");
+  const radiusXl = token(tokens, "--radius-xl");
+  const spacing = token(tokens, "--spacing");
+  const safeTop = token(tokens, "--space-safe-top");
+  const safeBottom = token(tokens, "--space-safe-bottom");
+
+  return [
+    `*{box-sizing:border-box}`,
+    `html,body{margin:0;padding:0;background:${bgPage};color:${textPrimary};font-family:${fontSans}}`,
+    `.boot-fallback[hidden]{display:none}`,
+    `.boot-fallback{position:fixed;inset:0;z-index:9999;min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:${bgPage};color:${textPrimary};padding:calc(${spacing} * 6 + ${safeTop}) calc(${spacing} * 5 + env(safe-area-inset-right,0px)) calc(${spacing} * 6 + ${safeBottom}) calc(${spacing} * 5 + env(safe-area-inset-left,0px))}`,
+    `.boot-fallback-card{width:100%;max-width:420px;background:${bgSurface};border:1px solid ${borderSubtle};border-radius:${radiusXl};padding:calc(${spacing} * 6);display:flex;flex-direction:column;gap:calc(${spacing} * 3)}`,
+    `.boot-fallback-title{margin:0;font-size:${textProject};line-height:1.35;font-weight:650;color:${textPrimary}}`,
+    `.boot-fallback-body{margin:0;font-size:${textBody};line-height:1.6;color:${textSecondary}}`,
+    `.boot-fallback-actions{padding-top:calc(${spacing} * 2)}`,
+    `.boot-fallback-btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:120px;padding:calc(${spacing} * 2.5) calc(${spacing} * 5);border:0;border-radius:${radiusLg};background:${accent};color:${textOnAccent};font-family:inherit;font-size:${textBody};font-weight:600;cursor:pointer}`,
+    `.boot-fallback-btn:disabled{opacity:0.6;cursor:default}`,
+  ].join("\n");
+}
+
+async function buildStandaloneScript(outDir: string, entry: string, globalName: string, fileName: string): Promise<void> {
+  await build({
+    configFile: false,
+    root: BOARD_DIR,
+    logLevel: "silent",
+    build: {
+      outDir,
+      emptyOutDir: false,
+      copyPublicDir: false,
+      lib: {
+        entry,
+        formats: ["iife"],
+        name: globalName,
+        fileName: () => fileName,
+      },
+    },
+  });
+}
+
+function orcaBoardShellPlugin(): Plugin {
+  let resolvedOutDir = resolve(BOARD_DIR, "dist");
+  return {
+    name: "orca-board-shell-assets",
+    configResolved(config: ResolvedConfig) {
+      resolvedOutDir = resolve(config.root, config.build.outDir);
+    },
+    configureServer(server) {
+      server.middlewares.use("/boot-fallback.css", (...[, res]) => {
+        res.setHeader("content-type", "text/css; charset=utf-8");
+        res.setHeader("cache-control", "no-cache");
+        res.end(renderBootFallbackCss());
+      });
+    },
+    async closeBundle() {
+      writeFileSync(resolve(resolvedOutDir, "boot-fallback.css"), renderBootFallbackCss(), "utf8");
+      await buildStandaloneScript(resolvedOutDir, SW_ENTRY, "OrcaBoardServiceWorker", "service-worker.js");
+      await buildStandaloneScript(resolvedOutDir, BOOT_FALLBACK_ENTRY, "OrcaBoardBootFallback", "boot-fallback.js");
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), orcaBoardShellPlugin()],
 });

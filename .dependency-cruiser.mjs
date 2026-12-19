@@ -108,6 +108,7 @@ export default {
         "apps/board 运行在浏览器中，禁止引用 Node 内置模块（node:*）。涉及本机文件、进程或后端逻辑请移到 apps/server，通过 packages/contract 定义接口调用（见 docs/adr/0012-code-standards-layout-docs.md）。",
       from: {
         path: "^apps/board/",
+        pathNot: "(?:^apps/board/vite\\.config\\.ts$|\\.integration\\.test\\.ts$)",
       },
       to: {
         dependencyTypes: ["core"],

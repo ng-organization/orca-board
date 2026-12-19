@@ -94,7 +94,7 @@ export function createBoardStaticAssetReader(
     const ext = extname(resolvedFile).toLowerCase();
     const contentType = MIME_BY_EXTENSION[ext] ?? "application/octet-stream";
     const cacheControl =
-      ext === ".html"
+      ext === ".html" || rel === "service-worker.js"
         ? "no-store"
         : rel.startsWith("assets/")
           ? "public, max-age=31536000, immutable"

@@ -7,6 +7,7 @@ import { enConversation } from "./conversation.ts";
 import { enErrors } from "./errors.ts";
 import { enQuestions } from "./questions.ts";
 import { enQuota } from "./quota.ts";
+import { enShellRecovery } from "./shell_recovery.ts";
 
 export const enMessages = defineTranslation<typeof zhCnMessages>()({
   ...enBoard,
@@ -16,4 +17,5 @@ export const enMessages = defineTranslation<typeof zhCnMessages>()({
   ...enErrors,
   ...enQuestions,
   ...enQuota,
+  ...enShellRecovery,
 });

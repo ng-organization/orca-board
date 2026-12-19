@@ -11,6 +11,11 @@ import {
 } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import {
+  buildHtmlErrorResponse,
+  isHtmlNavigationRequest,
+  type HttpErrorContextLike,
+} from "./http-error-page.ts";
 import { createOrpcRouter, type CreateOrpcRouterOptions } from "./orpc-router.ts";
 import {
   buildOpenApiHandlerOptions,
@@ -99,7 +104,10 @@ function buildAllowedHostsResolver(
   };
 }
 
-function buildBackendUnavailableResponse(c: { header(name: string, value: string): void; json(data: unknown, status: 503): Response }): Response {
+function buildBackendUnavailableResponse(c: HttpErrorContextLike): Response {
+  if (isHtmlNavigationRequest(c.req)) {
+    return buildHtmlErrorResponse("unavailable", 503, c.req.header("accept-language"));
+  }
   c.header("retry-after", "1");
   return c.json(
     {
@@ -129,6 +137,9 @@ function createHostGuardMiddleware(
       logger.warn("http_rejected_host", {
         host: redactTailscaleDomains(hostHeader ?? "", extraAllowedHosts),
       });
+      if (isHtmlNavigationRequest(c.req)) {
+        return buildHtmlErrorResponse("forbidden", 403, c.req.header("accept-language"));
+      }
       return c.json(
         {
           code: "FORBIDDEN",
