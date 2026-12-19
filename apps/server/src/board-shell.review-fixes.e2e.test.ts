@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Page } from "playwright-core";
@@ -22,6 +22,7 @@ import {
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
+import { writeFakeHcRelay } from "./testing/fake-herdr-protocol.ts";
 
 const LONG_NAME = "shell-topbar-detail-header-long-name-398";
 const EMPTY_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
@@ -87,14 +88,6 @@ it("#398 审查 1 叫停确认条：390/1024/1280 宽下点叫停后确认条完
   });
 });
 
-function writeRelay(dir: string, port: number): string {
-  const path = join(dir, "hc-relay");
-  const body = `import { connect } from "node:net"; const s = connect(${String(port)}, "127.0.0.1"); process.stdin.pipe(s); s.pipe(process.stdout);`
-    + ' s.on("error", () => process.exit(1)); s.on("close", () => process.exit(0)); process.stdin.on("end", () => s.end());';
-  writeFileSync(path, `#!/usr/bin/env node\n${body}\n`, { encoding: "utf8", mode: 0o755 });
-  return path;
-}
-
 interface RemountCheckResult {
   readonly draftBeforeExit: string;
   readonly markedBeforeExit: boolean;
@@ -143,6 +136,7 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
   let server: RunningServer | null = null;
   let core: FakeHerdrCore | null = null;
   let tap: HerdrCoreTap | null = null;
+  let relayDir: string | null = null;
 
   try {
     const solo = { address: "t1", name: "solo-claude", cols: 100, rows: 30 } as const;
@@ -150,12 +144,13 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
     core = fakeCore;
     const looks = new Map<string, AgentLook>([[solo.address, { pid: 4102, app: "claude-code", command: "claude" }]]);
     tap = await HerdrCoreTap.start(fakeCore.port, looks);
-    const relayBin = writeRelay(dir, tap.port);
+    const relay = writeFakeHcRelay(tap.port);
+    relayDir = relay.dir;
     const runningServer = await bootWithBoardClock((now) => startServer({
       boardDistDir: dist.distDir, now, sessionLocator: EMPTY_SESSION,
       configOptions: {
         env: {
-          ORCA_HOME: join(dir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: relayBin,
+          ORCA_HOME: join(dir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: relay.bin,
           HC_SESSION: "isolated-board-shell-remount-398", XDG_RUNTIME_DIR: join(dir, "xdg-rt"), XDG_DATA_HOME: join(dir, "xdg-data"),
         },
         homeDir: "/home/dev",
@@ -182,6 +177,7 @@ it("#398 审查 3 详情防重挂：详情开着时唯一的 AI 退出使项目�
     await dist.cleanup();
     if (tap !== null) await tap.close();
     if (core !== null) await core.close();
+    if (relayDir !== null) rmSync(relayDir, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   }
 });

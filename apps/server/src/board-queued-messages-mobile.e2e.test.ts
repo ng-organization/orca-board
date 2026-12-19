@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
@@ -15,6 +15,7 @@ import {
 } from "./board-browser-test-fixture.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import { startFakeHerdrServer, type FakeHerdrServerHandle } from "./testing/fake-herdr-server.ts";
 
 const MOBILE_390 = { width: 390, height: 844 } as const;
 const AGENT_ID = "m1:t1";
@@ -45,6 +46,7 @@ const MobileQueueProbeSchema = z.object({
 type MobileQueueProbe = z.infer<typeof MobileQueueProbeSchema>;
 
 const tempDirs: string[] = [];
+const fakeHerdrHandles: FakeHerdrServerHandle[] = [];
 
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "orca-board-610-mobile-e2e-"));
@@ -56,29 +58,23 @@ function appendJsonl(filePath: string, records: readonly Readonly<Record<string,
   appendFileSync(filePath, `${records.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
 }
 
-function writeFakeHc(rootDir: string, workDir: string): string {
+async function startFakeHc(workDir: string): Promise<FakeHerdrServerHandle> {
   const now = Date.parse("2026-12-10T09:00:00.000Z");
-  const terminal = {
-    address: "t1", name: "claude-worker", labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
-    created_ms: now, status_ms: now + 1_000, title: "", turn: 1, reported: true, pid: process.pid,
-    status: { state: "working", app: "claude-code", msg: "Running checks" },
-    foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
-  };
-  const source = [
-    "#!/usr/bin/env node", 'import { createInterface } from "node:readline";', `const terminals = [${JSON.stringify(terminal)}];`,
-    "const answers = {", '  "hello": () => ({ core: { id: "local-core", name: "local-host" } }),',
-    '  "events.subscribe": () => ({ seq: 1, terminals }),', '  "terminal.list": () => ({ terminals, hidden_finished: 0, machines: [] }),',
-    '  "machine.list": () => ({ machines: [] }),', '  "terminal.read": () => ({ text: "MOBILE_QUEUE_SCREEN", complete: true, how: "screen", why: null }),',
-    '  "terminal.send": () => ({ started: false, status: "working", turn: 1 }),', '  "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }),',
-    "};", 'createInterface({ input: process.stdin }).on("line", (line) => {',
-    '  if (line.trim() === "") return; const req = JSON.parse(line); const fn = answers[req.method];',
-    '  if (fn !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: fn(req.params) }) + "\\n");',
-    "});",
-  ].join("\n");
-  const binPath = join(rootDir, "fake-hc-queue-610");
-  writeFileSync(binPath, `${source}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+  const handle = await startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: [{
+      address: "t1", name: "claude-worker", labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
+      createdMs: now, statusMs: now + 1_000, turn: 1, reported: true, pid: process.pid, screen: "MOBILE_QUEUE_SCREEN",
+      status: { state: "working", app: "claude-code", msg: "Running checks" },
+      foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
+    }],
+    handlers: {
+      "terminal.send": () => ({ started: false, status: "working", turn: 1 }),
+      "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }),
+    },
+  });
+  fakeHerdrHandles.push(handle);
+  return handle;
 }
 
 async function startMobileQueueServer(rootDir: string, boardDist: string): Promise<{ readonly server: RunningServer; readonly convFile: string }> {
@@ -96,11 +92,12 @@ async function startMobileQueueServer(rootDir: string, boardDist: string): Promi
       session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse(SESSION_ID), filePath: convFile, fullFilePath: null, fileExists: true },
     }),
   };
+  const fakeHerdr = await startFakeHc(workDir);
   const server = await bootWithBoardClock((now) => startServer({
     boardDistDir: boardDist, now, sessionLocator,
     configOptions: {
       env: {
-        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir, workDir),
+        ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: fakeHerdr.hcBin,
         HC_SESSION: "isolated-board-queue-610-e2e", XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
       },
     },
@@ -210,7 +207,8 @@ function assertSettledMobileProbe(probe: MobileQueueProbe, label: string): void 
   expect(probe.markerOrderOk, `${label}: 按真实读到顺序排在前后 AI 回复之间`).toBe(true);
 }
 
-afterEach(() => {
+afterEach(async () => {
+  while (fakeHerdrHandles.length > 0) await fakeHerdrHandles.pop()?.close();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });

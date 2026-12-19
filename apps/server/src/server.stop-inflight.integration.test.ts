@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema } from "@orca-board/contract";
@@ -6,6 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import { startFakeHerdrServer, type FakeHerdrServerHandle } from "./testing/fake-herdr-server.ts";
 import { findRunningProcessesByCmdline } from "./testing/host-process-inspection-test-fixture.ts";
 
 // #480 验收标准 1、2：后台已经接下交办人的操作（发消息、叫停、传图），这些操作要另起一个 `hc connect` 进程去找
@@ -31,6 +32,7 @@ interface Fixture {
 const tempDirs: string[] = [];
 const fakeBins: string[] = [];
 const servers: RunningServer[] = [];
+const fakeHerdrs: FakeHerdrServerHandle[] = [];
 
 function errorCode(err: unknown): string | undefined {
   return err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : undefined;
@@ -60,44 +62,27 @@ function whenLineAppears(dir: string, file: string, line: string): { readonly se
   return { seen, close: () => { watcher?.close(); } };
 }
 
-function writeFakeHc(rootDir: string, workDir: string, receivedLog: string): string {
-  const bin = join(rootDir, "fake-hc-stop-inflight-480");
+async function startFakeHc(workDir: string, receivedLog: string): Promise<FakeHerdrServerHandle> {
   // 发消息前后台要确认 AI 的进程活着，所以终端的 pid 指向这个测试进程。
-  const terminal = {
-    address: "t1", name: "claude-480", labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
-    created_ms: Date.parse("2026-12-10T08:00:00.000Z"), status_ms: Date.parse("2026-12-10T08:00:01.000Z"),
-    title: "", turn: 1, reported: true, pid: process.pid,
-    status: { state: "working", app: "claude-code" },
-    foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
+  const hold = (method: string) => () => {
+    appendFileSync(receivedLog, `${method}\n`);
+    return new Promise<never>(() => undefined);
   };
-  const source = `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
-import { createInterface } from "node:readline";
-if (process.argv[2] !== "connect") process.exit(2);
-const terminals = ${JSON.stringify([terminal])};
-const receivedLog = ${JSON.stringify(receivedLog)};
-const held = new Set(["terminal.send", "terminal.interrupt", "terminal.put"]);
-const answers = {
-  hello: () => ({ core: { id: "local-core", name: "local-host" } }),
-  "events.subscribe": () => ({ seq: 1, terminals }),
-  "terminal.list": () => ({ terminals, hidden_finished: 0, machines: [] }),
-  "machine.list": () => ({ machines: [] }),
-  "terminal.read": () => ({ text: "SCREEN_480", complete: true, how: "screen", why: null }),
-};
-createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() === "") return;
-  const req = JSON.parse(line);
-  if (held.has(req.method)) { appendFileSync(receivedLog, req.method + "\\n"); return; }
-  const answer = answers[req.method];
-  const payload = answer === undefined
-    ? { error: { code: -32601, message: "unknown method", data: { kind: "unknown_method" } } }
-    : { result: answer() };
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, ...payload }) + "\\n");
-});
-`;
-  writeFileSync(bin, source, { encoding: "utf8", mode: 0o755 });
-  chmodSync(bin, 0o755);
-  return bin;
+  return startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: [{
+      address: "t1", name: "claude-480", labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
+      createdMs: Date.parse("2026-12-10T08:00:00.000Z"), statusMs: Date.parse("2026-12-10T08:00:01.000Z"),
+      turn: 1, reported: true, pid: process.pid, screen: "SCREEN_480",
+      status: { state: "working", app: "claude-code" },
+      foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
+    }],
+    handlers: {
+      "terminal.send": hold("terminal.send"),
+      "terminal.interrupt": hold("terminal.interrupt"),
+      "terminal.put": hold("terminal.put"),
+    },
+  });
 }
 
 function locatorFor(workDir: string, convFile: string): SessionLocatorPort {
@@ -125,7 +110,9 @@ async function startFixture(prefix: string, localFileReader?: FileSliceReaderPor
     message: { role: "assistant", content: [{ type: "text", text: "ready" }] },
   })}\n`, "utf8");
   const receivedLog = join(rootDir, "hc-received.log");
-  const fakeHcBin = writeFakeHc(rootDir, workDir, receivedLog);
+  const fakeHerdr = await startFakeHc(workDir, receivedLog);
+  fakeHerdrs.push(fakeHerdr);
+  const fakeHcBin = fakeHerdr.hcBin;
   fakeBins.push(fakeHcBin);
   const server = await startServer({
     configOptions: {
@@ -193,6 +180,7 @@ function killIfRunning(pid: number): void {
 
 afterEach(async () => {
   while (servers.length > 0) await servers.pop()?.stop();
+  while (fakeHerdrs.length > 0) await fakeHerdrs.pop()?.close();
   // 没过的时候（现在的代码）会留下还活着的假 hc：先收掉、等它们真的退出，再删目录。
   for (const bin of fakeBins.splice(0)) {
     for (const proc of runningProcessesOf(bin)) killIfRunning(Number(proc.split(" ")[0]));

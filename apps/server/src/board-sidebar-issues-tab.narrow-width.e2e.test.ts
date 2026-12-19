@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Locator, type Page } from "playwright-core";
@@ -14,6 +14,11 @@ import {
   withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 // #532 验收标准第 6 条（真浏览器 + 假 herdr-core，手机宽 390×844）：能切到工单页、能用项目筛选控件，整页不出现横向滚动。
 // 造的看板：两个带 GitHub origin 的仓库（remote_repo）、一个没 origin 的本地仓库（local）、一个不在仓库里的目录（其他），
@@ -39,54 +44,40 @@ const DIRS: readonly DirSpec[] = [
   { dir: "loose-dir", origin: null, git: false, ai: "loose-ai", address: "t4" },
 ];
 
-function coreRecord(rootDir: string, spec: DirSpec, index: number): Record<string, unknown> {
+function coreRecord(rootDir: string, spec: DirSpec, index: number): FakeHerdrTerminalSpec {
   const cwd = join(rootDir, spec.dir);
   const createdMs = FIRST_CREATED_MS + index * 1_000;
   return {
-    address: spec.address, name: spec.ai, labels: {}, parent: null, cwd, state: "live", title: "",
-    created_ms: createdMs, pid: 5_200 + index, argv: ["claude"],
+    address: spec.address, name: spec.ai, labels: {}, parent: null, cwd, state: "live",
+    createdMs, pid: 5_200 + index, argv: ["claude"], screen: "ISSUES_TAB_532",
     foreground: { pid: 6_200 + index, name: "claude", argv: ["claude"], cwd },
-    turn: 1, reported: true, status: { state: "idle", app: "claude-code" }, status_ms: createdMs + 60_000,
+    turn: 1, reported: true, status: { state: "idle", app: "claude-code" }, statusMs: createdMs + 60_000,
   };
 }
 
-async function writeFakeCore(rootDir: string): Promise<string> {
-  const terminals = DIRS.map((spec, index) => coreRecord(rootDir, spec, index));
-  const script = [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    `const terminals = ${JSON.stringify(terminals)};`,
-    "const send = (obj) => process.stdout.write(JSON.stringify(Object.assign({ jsonrpc: '2.0' }, obj)) + '\\n');",
-    "if (process.argv[2] !== 'connect') { process.stderr.write('fake hc (#532): only connect\\n'); process.exit(2); }",
-    "createInterface({ input: process.stdin }).on('line', (line) => {",
-    "  if (!line.trim()) return;",
-    "  const { id, method } = JSON.parse(line);",
-    "  if (method === 'hello') return send({ id, result: { core: { id: 'local-core', name: 'local-host' } } });",
-    "  if (method === 'events.subscribe') return send({ id, result: { seq: 1, terminals } });",
-    "  if (method === 'terminal.list') return send({ id, result: { terminals, hidden_finished: 0, machines: [] } });",
-    "  if (method === 'machine.list') return send({ id, result: { machines: [] } });",
-    "  if (method === 'terminal.read') return send({ id, result: { text: 'ISSUES_TAB_532', complete: true, how: 'screen', why: null } });",
-    "});",
-  ].join("\n");
-  const binPath = join(rootDir, "fake-hc-issues-tab");
-  await writeFile(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  return binPath;
-}
-
-async function startIssuesTabServer(rootDir: string, boardDist: string): Promise<RunningServer> {
+async function startIssuesTabServer(rootDir: string, boardDist: string): Promise<{ readonly server: RunningServer; readonly fakeHerdr: FakeHerdrServerHandle }> {
   for (const spec of DIRS) {
     const dir = join(rootDir, spec.dir);
     await mkdir(dir, { recursive: true });
     if (spec.git) execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
     if (spec.origin !== null) execFileSync("git", ["-C", dir, "remote", "add", "origin", spec.origin], { stdio: "ignore" });
   }
-  const fakeCore = await writeFakeCore(rootDir);
+  const fakeHerdr = await startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: DIRS.map((spec, index) => coreRecord(rootDir, spec, index)),
+  });
   const env = {
-    ORCA_HC_BIN: fakeCore, ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0",
+    ORCA_HC_BIN: fakeHerdr.hcBin, ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0",
     HC_SESSION: "isolated-board-issues-tab-e2e-532",
     XDG_DATA_HOME: join(rootDir, "xdg-data"), XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
   };
-  return bootWithBoardClock((now) => startServer({ sessionLocator: NO_SESSION, boardDistDir: boardDist, configOptions: { env }, now }));
+  try {
+    const server = await bootWithBoardClock((now) => startServer({ sessionLocator: NO_SESSION, boardDistDir: boardDist, configOptions: { env }, now }));
+    return { server, fakeHerdr };
+  } catch (err: unknown) {
+    await fakeHerdr.close();
+    throw err;
+  }
 }
 
 async function asOwner(server: RunningServer, method: "GET" | "POST", path: string): Promise<string> {
@@ -157,7 +148,8 @@ it("#532 第 6 条（按 #648 U11 更新）：手机宽度 390px 下能从底部
   try {
     const dist = await resolvePrebuiltBoardDist();
     cleanups.unshift(() => dist.cleanup());
-    const server = await startIssuesTabServer(rootDir, dist.distDir);
+    const { server, fakeHerdr } = await startIssuesTabServer(rootDir, dist.distDir);
+    cleanups.unshift(() => fakeHerdr.close());
     cleanups.unshift(() => server.stop());
     const projects = parseJson(await asOwner(server, "GET", "/api/agents"), ProjectsSchema).projects;
     const remote = projects.filter((p) => p.kind === "remote_repo").map((p) => p.name);

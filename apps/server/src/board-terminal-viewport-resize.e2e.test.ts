@@ -1,6 +1,6 @@
 // 验收测试：#625（#608 之 2）看板终端画面按视口与字号改宽度、缩放与横竖屏联动、多屏顺序、非正常关闭还原与只读守卫。
 // 只测外部可观察行为：浏览器视口与滚动宽度、假 herdr-core 记录的终端尺寸、以及发往 herdr-core 的 RPC 与帧。
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import { HerdrCoreTap, NetworkCut, type AgentLook } from "./board-live-terminal-
 import { eventually, holdsFor, liveScreen, waitScreenShows } from "./board-live-terminal-test-fixture.ts";
 import { startServer } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
+import { writeFakeHcRelay } from "./testing/fake-herdr-protocol.ts";
 
 const DESKTOP_SIZE = { cols: 148, rows: 40 } as const;
 const SHELL_SPEC = { address: "t1", name: "vt625-shell", cols: 148, rows: 40 } as const;
@@ -59,14 +60,6 @@ afterAll(async () => {
   if (dist !== null) await dist.cleanup();
 });
 
-function writeRelay(dir: string, port: number): string {
-  const path = join(dir, "hc-relay");
-  const body = `import { connect } from "node:net"; const s = connect(${String(port)}, "127.0.0.1"); process.stdin.pipe(s); s.pipe(process.stdout);`
-    + " s.on(\"error\", () => process.exit(1)); s.on(\"close\", () => process.exit(0)); process.stdin.on(\"end\", () => s.end());";
-  writeFileSync(path, `#!/usr/bin/env node\n${body}\n`, { encoding: "utf8", mode: 0o755 });
-  return path;
-}
-
 async function connectFakeDesktopViewer(port: number, addresses: readonly string[]): Promise<{ readonly close: () => void }> {
   const socket: Socket = connect(port, "127.0.0.1");
   let replies = 0;
@@ -102,12 +95,13 @@ async function withResizeBoard(run: (env: ResizeBoardEnv) => Promise<void>): Pro
   const core = await FakeHerdrCore.start(workDir, [SHELL_SPEC, CLAUDE_SPEC]);
   const desktop = await connectFakeDesktopViewer(core.port, [SHELL_SPEC.address, CLAUDE_SPEC.address]);
   const tap = await HerdrCoreTap.start(core.port, AGENT_LOOKS);
+  const relay = writeFakeHcRelay(tap.port);
   const server = await bootWithBoardClock((now) => startServer({
     boardDistDir: distDir,
     sessionLocator: { locate: () => Promise.resolve({ kind: "empty" }) },
     configOptions: {
       env: {
-        ORCA_HOME: join(dir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeRelay(dir, tap.port),
+        ORCA_HOME: join(dir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: relay.bin,
         HC_SESSION: "orca-vt625-board", XDG_RUNTIME_DIR: join(dir, "xdg-rt"), XDG_DATA_HOME: join(dir, "xdg-data"),
       },
       homeDir: "/home/dev",
@@ -133,6 +127,7 @@ async function withResizeBoard(run: (env: ResizeBoardEnv) => Promise<void>): Pro
     await net.close();
     await tap.close();
     await core.close();
+    rmSync(relay.dir, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   }
 }

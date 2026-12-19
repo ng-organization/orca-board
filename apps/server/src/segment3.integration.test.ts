@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,6 +12,11 @@ import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 const tempDirs: string[] = [];
 const SECRET_CONV_BODY = "CONVERSATION_BODY_NEVER_PERSISTED_IN_DB_OR_LOGS";
@@ -22,73 +27,58 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-function buildFakeSeg3Terminals(workDir: string) {
+function buildFakeSeg3Terminals(workDir: string): readonly FakeHerdrTerminalSpec[] {
   return [
     {
       address: "t1", name: "claude-live", labels: {}, argv: ["claude"], cwd: workDir, state: "live",
-      created_ms: Date.parse("2026-12-06T10:00:00.000Z"), title: "", turn: 1, reported: true, pid: process.pid,
-      status: { state: "working", app: "claude-code" }, status_ms: Date.parse("2026-12-06T10:00:01.000Z"),
+      createdMs: Date.parse("2026-12-06T10:00:00.000Z"), turn: 1, reported: true, pid: process.pid, screen: "SCREEN_OK",
+      status: { state: "working", app: "claude-code" }, statusMs: Date.parse("2026-12-06T10:00:01.000Z"),
       foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
     },
     {
       address: "t2", name: "claude-waiting", labels: {}, argv: ["claude"], cwd: workDir, state: "live",
-      created_ms: Date.parse("2026-12-06T10:00:02.000Z"), title: "", turn: 1, reported: true, pid: 200,
+      createdMs: Date.parse("2026-12-06T10:00:02.000Z"), turn: 1, reported: true, pid: 200, screen: "SCREEN_OK",
       status: { state: "blocked", kind: "permission", app: "claude-code", msg: "Approve?" },
-      status_ms: Date.parse("2026-12-06T10:00:03.000Z"),
+      statusMs: Date.parse("2026-12-06T10:00:03.000Z"),
       foreground: { pid: 201, name: "claude", argv: ["claude"], cwd: workDir },
     },
     {
       address: "t3", name: "plain-shell", labels: {}, argv: ["zsh"], cwd: workDir, state: "live",
-      created_ms: Date.parse("2026-12-06T10:00:04.000Z"), title: "zsh /home/dev/work", turn: 0,
+      createdMs: Date.parse("2026-12-06T10:00:04.000Z"), turn: 0, screen: "SCREEN_OK",
       reported: false, pid: 300, status: null,
       foreground: { pid: 301, name: "/usr/bin/htop", argv: ["htop"], cwd: workDir },
     },
   ];
 }
 
-function writeFakeSeg3Hc(dir: string, workDir: string, stagedDir: string, transcriptPath: string): string {
-  const binPath = join(dir, "fake-hc-seg3");
-  const flagFile = join(dir, "send-attempt.flag");
-  const script = [
-    "#!/usr/bin/env node",
-    'import { appendFileSync, existsSync, writeFileSync } from "node:fs";',
-    'import { join } from "node:path";',
-    'import { createInterface } from "node:readline";',
-    `const terminals = ${JSON.stringify(buildFakeSeg3Terminals(workDir))};`,
-    `const stagedDir = ${JSON.stringify(stagedDir)};`,
-    `const flagFile = ${JSON.stringify(flagFile)};`,
-    `const transcriptPath = ${JSON.stringify(transcriptPath)};`,
-    "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
-    "const rl = createInterface({ input: process.stdin });",
-    "let subscribed = false;",
-    "rl.on('line', (line) => {",
-    "  if (!line.trim() || subscribed) return;",
-    "  const { id, method, params } = JSON.parse(line);",
-    "  if (method === 'events.subscribe') { subscribed = true; return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }); }",
-    "  if (method === 'hello') return send({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } });",
-    "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
-    "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
-    "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'SCREEN_OK', complete: true, how: 'screen', why: null } });",
-    "  if (method === 'terminal.put') {",
-    "    const p = join(stagedDir, params.name);",
-    "    const buf = Buffer.from(params.data, 'base64');",
-    "    writeFileSync(p, buf);",
-    "    return send({ jsonrpc: '2.0', id, result: { path: p, bytes: buf.length } });",
-    "  }",
-    "  if (method === 'terminal.send') {",
-    "    if (!existsSync(flagFile)) {",
-    "      writeFileSync(flagFile, '1');",
-    "      return send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'settling', data: { kind: 'unavailable' } } });",
-    "    }",
-    "    appendFileSync(transcriptPath, JSON.stringify({ type: 'user', message: { content: params.text } }) + '\\n');",
-    "    return send({ jsonrpc: '2.0', id, result: { started: true, status: 'working', turn: 2 } });",
-    "  }",
-    "  if (method === 'terminal.interrupt') return send({ jsonrpc: '2.0', id, result: { outcome: 'stopped', key: 'ctrl-c' } });",
-    "});",
-  ].join("\n");
-  writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+const PutParamsSchema = z.object({ name: z.string(), data: z.string() });
+const SendParamsSchema = z.object({ text: z.string() });
+
+async function startFakeSeg3Hc(workDir: string, stagedDir: string, transcriptPath: string): Promise<FakeHerdrServerHandle> {
+  let sendAttempted = false;
+  return startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: buildFakeSeg3Terminals(workDir),
+    handlers: {
+      "terminal.put": (params) => {
+        const parsed = PutParamsSchema.parse(params);
+        const p = join(stagedDir, parsed.name);
+        const buf = Buffer.from(parsed.data, "base64");
+        writeFileSync(p, buf);
+        return { path: p, bytes: buf.length };
+      },
+      "terminal.send": (params) => {
+        if (!sendAttempted) {
+          sendAttempted = true;
+          throw { code: -32000, message: "settling", data: { kind: "unavailable" } };
+        }
+        const parsed = SendParamsSchema.parse(params);
+        appendFileSync(transcriptPath, `${JSON.stringify({ type: "user", message: { content: parsed.text } })}\n`);
+        return { started: true, status: "working", turn: 2 };
+      },
+      "terminal.interrupt": () => ({ outcome: "stopped", key: "ctrl-c" }),
+    },
+  });
 }
 
 function authHeaders(token: string, json = false): Record<string, string> {
@@ -217,7 +207,7 @@ it("serves all Segment 3 HTTP/SSE endpoints end-to-end with isolated fake hc and
     `${JSON.stringify({ type: "user", message: { content: SECRET_CONV_BODY } })}\n`,
     "utf8",
   );
-  const fakeHc = writeFakeSeg3Hc(dir, workDir, stagedDir, transcriptPath);
+  const fakeHerdr = await startFakeSeg3Hc(workDir, stagedDir, transcriptPath);
   const sessionLocator: SessionLocatorPort = {
     locate: (target) =>
       Promise.resolve(
@@ -236,26 +226,28 @@ it("serves all Segment 3 HTTP/SSE endpoints end-to-end with isolated fake hc and
       ),
   };
 
-  const server = await startServer({
-    configOptions: {
-      env: {
-        ORCA_HOME: orcaHome,
-        ORCA_PORT: "0",
-        ORCA_HC_BIN: fakeHc,
-        HC_SESSION: "orca-seg3-int-isolated",
-        XDG_RUNTIME_DIR: join(dir, "xdg-rt"),
-        XDG_DATA_HOME: join(dir, "xdg-data"),
-      },
-      homeDir: "/home/dev",
-    },
-    sessionLocator,
-  });
+  let server: RunningServer | null = null;
   try {
+    server = await startServer({
+      configOptions: {
+        env: {
+          ORCA_HOME: orcaHome,
+          ORCA_PORT: "0",
+          ORCA_HC_BIN: fakeHerdr.hcBin,
+          HC_SESSION: "orca-seg3-int-isolated",
+          XDG_RUNTIME_DIR: join(dir, "xdg-rt"),
+          XDG_DATA_HOME: join(dir, "xdg-data"),
+        },
+        homeDir: "/home/dev",
+      },
+      sessionLocator,
+    });
     await exerciseConversationAndScreenEndpoints(server);
     const { sseText, messageId } = await exerciseImageSendAndInterrupt(server);
     expect(sseText).toContain(messageId);
     assertConversationBodyOffDisk(server);
   } finally {
-    await server.stop();
+    if (server !== null) await server.stop();
+    await fakeHerdr.close();
   }
 });

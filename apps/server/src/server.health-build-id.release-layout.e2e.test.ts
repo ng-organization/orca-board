@@ -11,7 +11,7 @@ import { basename, join, relative, resolve } from "node:path";
 import { CONTRACT_VERSION, RELEASE_METADATA_FILENAME, parseJson, resolveReleaseTarget } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { writeStaticFakeHcConnectBin } from "./adapters/herdr-hello-test-fixture.ts";
+import { startFakeHerdrServer } from "./testing/fake-herdr-server.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const PROBE_TS_LABEL = "probe826-release";
@@ -65,9 +65,14 @@ function writeFakeTailscale(root: string): string {
   return bin;
 }
 
-function stageReleaseLayout(): ReleaseLayout {
+async function stageReleaseLayout(): Promise<ReleaseLayout> {
   const root = mkdtempSync(join(tmpdir(), "orca-826-release-"));
   cleanups.push(() => { rmSync(root, { recursive: true, force: true }); });
+  const fakeHerdr = await startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: [],
+  });
+  cleanups.push(() => fakeHerdr.close());
   const versionDir = join(root, "versions", "0.4.0-probe826");
   const appDir = join(versionDir, "app");
   mkdirSync(join(appDir, "apps", "board"), { recursive: true });
@@ -87,7 +92,7 @@ function stageReleaseLayout(): ReleaseLayout {
     ORCA_LANG: "en",
     ORCA_HOME: join(root, "orca-home-probe826"),
     ORCA_PORT: "0",
-    ORCA_HC_BIN: writeStaticFakeHcConnectBin(join(root, "fake-hc"), { terminals: [] }),
+    ORCA_HC_BIN: fakeHerdr.hcBin,
     ORCA_TAILSCALE_BIN: writeFakeTailscale(root),
     HC_SESSION: `orca-826-release-${String(process.pid)}`,
   };
@@ -151,7 +156,7 @@ async function fetchReleaseHealth(layout: ReleaseLayout): Promise<{ readonly tex
 }
 
 it("AC2/AC4: in a release layout, /health returns release-metadata.json's releaseVersion / releaseSeq / buildId, keeps every existing field, and leaks no path, directory name, host name or ts.net domain", async () => {
-  const layout = stageReleaseLayout();
+  const layout = await stageReleaseLayout();
   writeReleaseMetadata(layout, { buildId: "0.4.0-7-rel826" });
   writeBoardDist(layout, "index-Rr826one.js", "console.log('release board one');\n");
   const { text, body, childPid } = await fetchReleaseHealth(layout);
@@ -173,7 +178,7 @@ it("AC2/AC4: in a release layout, /health returns release-metadata.json's releas
 });
 
 it("AC3: in a release layout whose release-metadata.json has no buildId, /health keeps its releaseVersion / releaseSeq and derives a non-empty buildId from the loaded board dist that changes with the entry script", async () => {
-  const layout = stageReleaseLayout();
+  const layout = await stageReleaseLayout();
   writeReleaseMetadata(layout, {});
   writeBoardDist(layout, "index-Rr826one.js", "console.log('release board one');\n");
   const first = await fetchReleaseHealth(layout);

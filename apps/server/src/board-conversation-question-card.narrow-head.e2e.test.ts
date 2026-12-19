@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Page } from "playwright-core";
@@ -12,6 +12,7 @@ import {
   withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import { startFakeHerdrServer, type FakeHerdrServerHandle } from "./testing/fake-herdr-server.ts";
 
 // #432 验收标准 4（窄屏布局，按 #654 U18 同步）：
 // 一台远程电脑（名字 120 字）上的 AI（名字 19 字）处于等登录状态，360×800 窄屏打开它的对话页，
@@ -23,47 +24,21 @@ const NARROW_VIEWPORT = { width: 360, height: 800 } as const;
 const MIN_AGENT_VISIBLE_WIDTH_PX = 48;
 const TOLERANCE_PX = 1;
 
-function fakeHcResults(projectDir: string): Record<string, unknown> {
-  const askedMs = Date.parse("2026-12-07T10:00:00.000Z");
-  const machines = [{
-    id: "remote-long-1", name: LONG_MACHINE_NAME, host: "remote.example.invalid", target: "x86_64-unknown-linux-gnu",
-    state: "connected", session: "remote-sess-1", version: "1.0.0",
-  }];
-  const terminals = [{
-    address: `${LONG_MACHINE_NAME}/t1`, name: LONG_AGENT_NAME, cwd: projectDir, labels: {}, parent: null, argv: ["claude"],
-    state: "live", title: "", turn: 1, reported: true, created_ms: askedMs - 600_000, status_ms: askedMs,
-    status: { state: "blocked", kind: "auth", app: "claude-code", msg: "Waiting login" },
-    pid: 310, foreground: { pid: 310, name: "claude", argv: ["claude"], cwd: projectDir },
-  }];
-  return {
-    hello: { core: { id: "local-core", name: "local-host" } },
-    "events.subscribe": { seq: 1, terminals },
-    "terminal.list": { terminals, hidden_finished: 0, machines },
-    "machine.list": { machines },
-    "terminal.read": { text: "LONG_NAME_PROMPT\nAllow?", complete: true, how: "screen", why: null },
-  };
-}
-
-function writeFakeHc(rootDir: string): string {
+async function startNarrowFakeHc(rootDir: string): Promise<FakeHerdrServerHandle> {
   const projectDir = join(rootDir, "proj-narrow");
   mkdirSync(projectDir, { recursive: true });
-  const bin = join(rootDir, "fake-hc-narrow-head-432");
-  writeFileSync(bin, [
-    "#!/usr/bin/env node",
-    'import { createInterface } from "node:readline";',
-    `const results = ${JSON.stringify(fakeHcResults(projectDir))};`,
-    "if (process.argv[2] !== 'connect') process.exit(2);",
-    "createInterface({ input: process.stdin }).on('line', (line) => {",
-    "  const call = line.trim() === '' ? null : JSON.parse(line);",
-    "  if (call === null || call.id === undefined) return;",
-    "  const body = Object.hasOwn(results, call.method)",
-    "    ? { result: results[call.method] }",
-    "    : { error: { code: -32601, message: 'method not found' } };",
-    "  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: call.id, ...body }) + '\\n');",
-    "});",
-    "",
-  ].join("\n"), { encoding: "utf8", mode: 0o755 });
-  return bin;
+  const askedMs = Date.parse("2026-12-07T10:00:00.000Z");
+  return startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    machines: [{ id: "remote-long-1", name: LONG_MACHINE_NAME, state: "connected", session: "remote-sess-1" }],
+    terminals: [{
+      address: `${LONG_MACHINE_NAME}/t1`, name: LONG_AGENT_NAME, cwd: projectDir, labels: {}, parent: null, argv: ["claude"],
+      state: "live", turn: 1, reported: true, createdMs: askedMs - 600_000, statusMs: askedMs,
+      screen: "LONG_NAME_PROMPT\nAllow?",
+      status: { state: "blocked", kind: "auth", app: "claude-code", msg: "Waiting login" },
+      pid: 310, foreground: { pid: 310, name: "claude", argv: ["claude"], cwd: projectDir },
+    }],
+  });
 }
 
 const NarrowLoginLockSchema = z.object({
@@ -136,15 +111,18 @@ async function withNarrowBoard(run: (server: RunningServer) => Promise<void>): P
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-narrow-head-432-"));
   const dist = await resolvePrebuiltBoardDist();
   let server: RunningServer | null = null;
+  let fakeHerdr: FakeHerdrServerHandle | null = null;
   try {
+    fakeHerdr = await startNarrowFakeHc(rootDir);
     const env = {
-      ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: writeFakeHc(rootDir), HC_SESSION: "isolated-board-narrow-head-432",
+      ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: fakeHerdr.hcBin, HC_SESSION: "isolated-board-narrow-head-432",
       XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
     };
     server = await bootWithBoardClock((now) => startServer({ boardDistDir: dist.distDir, configOptions: { env }, now }));
     await run(server);
   } finally {
     if (server !== null) await server.stop();
+    await fakeHerdr?.close();
     await dist.cleanup();
     rmSync(rootDir, { recursive: true, force: true });
   }

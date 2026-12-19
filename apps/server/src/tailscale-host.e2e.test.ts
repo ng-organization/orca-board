@@ -6,6 +6,7 @@ import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-boar
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { startServer, type RunningServer } from "./index.ts";
+import { startFakeHerdrServer } from "./testing/fake-herdr-server.ts";
 
 // #576 acceptance tests: the server resolves this machine's Tailscale name via `tailscale status --json`,
 // refreshes it every [tailscale].refresh_seconds, and only accepts loopback plus that name as the Host.
@@ -51,25 +52,6 @@ if (mode.kind === "hang") {
     CertDomains: [mode.dnsName.replace(/\\.$/, "")], Self: { DNSName: mode.dnsName },
   }) + "\\n");
 }
-`;
-}
-
-function fakeHcScript(): string {
-  return `#!/usr/bin/env node
-import { createInterface } from "node:readline";
-if (process.argv[2] !== "connect") process.exit(2);
-const answers = {
-  "hello": () => ({ core: { id: "local-core", name: "local-host" } }),
-  "events.subscribe": () => ({ seq: 1, terminals: [] }),
-  "terminal.list": () => ({ terminals: [], hidden_finished: 0, machines: [] }),
-  "machine.list": () => ({ machines: [] }),
-};
-createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() === "") return;
-  const m = JSON.parse(line);
-  const a = answers[m.method];
-  if (a !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: a() }) + "\\n");
-});
 `;
 }
 
@@ -139,14 +121,16 @@ async function startWithFakeTailscale(initial: FakeMode, options: StartOptions):
   if (options.installed) installFake();
   const tsCfg = buildTailscaleConfig(options.binSource ?? "env", tsBin, join(root, "bin", "missing-tailscale"));
   writeFileSync(join(orcaHome, "config", "config.toml"), tsCfg.toml, "utf8");
-  const hcBin = join(root, "fake-hc");
-  writeFileSync(hcBin, fakeHcScript(), { encoding: "utf8", mode: 0o755 });
-  chmodSync(hcBin, 0o755);
+  const fakeHerdr = await startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: [],
+  });
+  cleanups.push(() => fakeHerdr.close());
   const env: Record<string, string | undefined> = {
     PATH: process.env["PATH"],
     ORCA_HOME: orcaHome,
     ORCA_PORT: "0",
-    ORCA_HC_BIN: hcBin,
+    ORCA_HC_BIN: fakeHerdr.hcBin,
     ...(tsCfg.envBin !== undefined ? { ORCA_TAILSCALE_BIN: tsCfg.envBin } : {}),
     HC_SESSION: "isolated-tailscale-host-576",
     XDG_RUNTIME_DIR: join(root, "xdg-rt"),

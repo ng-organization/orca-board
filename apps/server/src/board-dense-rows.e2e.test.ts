@@ -1,10 +1,11 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Locator, type Page } from "playwright-core";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
+import type { HerdrStatus } from "./adapters/herdr-types.ts";
 import {
   bootWithBoardClock,
   mintBoardPairingCode,
@@ -12,6 +13,11 @@ import {
   withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 // #323 3（行高口径按决定第 78、81、83 条更新）：按 1280×800 打开看板，展开项目卡并选中一项后左栏 aside.board-sidebar 里：
 // 单行终端（普通终端行与无第二行说明的空着 AI 行）高度不超过 44px；带第二行活动说明或未知提示的 AI 行高度受控不超过 64px；
@@ -22,6 +28,7 @@ const MAX_BODY_FONT_PX = 13;
 const AI_ROW_COUNT = 6;
 const PLAIN_ROW_COUNT = 2;
 const tempDirs: string[] = [];
+const fakeHerdrHandles: FakeHerdrServerHandle[] = [];
 
 const EMPTY_SESSION_LOCATOR: SessionLocatorPort = {
   locate: () => Promise.resolve({ kind: "empty" }),
@@ -33,13 +40,13 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-function buildTerminals(workDir: string): readonly Record<string, unknown>[] {
+function buildTerminals(workDir: string): readonly FakeHerdrTerminalSpec[] {
   const createdMs = Date.parse("2026-12-09T09:00:00.000Z");
-  const base = (address: string, name: string, offset: number): Record<string, unknown> => ({
-    address, name, labels: {}, cwd: workDir, state: "live", created_ms: createdMs + offset,
-    status_ms: createdMs + offset + 60_000, turn: 1, reported: true, title: "", pid: 300 + offset,
+  const base = (address: string, name: string, offset: number): FakeHerdrTerminalSpec => ({
+    address, name, labels: {}, cwd: workDir, state: "live", createdMs: createdMs + offset,
+    statusMs: createdMs + offset + 60_000, turn: 1, reported: true, pid: 300 + offset, screen: "DENSE_ROWS_SCREEN",
   });
-  const ai = (address: string, name: string, offset: number, cmd: string, status: Record<string, unknown> | null): Record<string, unknown> => ({
+  const ai = (address: string, name: string, offset: number, cmd: string, status: HerdrStatus | null): FakeHerdrTerminalSpec => ({
     ...base(address, name, offset), argv: [cmd], status,
     foreground: { pid: 400 + offset, name: cmd, argv: [cmd], cwd: workDir },
   });
@@ -49,53 +56,32 @@ function buildTerminals(workDir: string): readonly Record<string, unknown>[] {
     ai("t3", "claude-reply", 3, "claude", { state: "done", app: "claude-code", msg: "Patch ready for review" }),
     ai("t4", "codex-error", 4, "codex", { state: "error", app: "codex", msg: "Request failed, will retry" }),
     ai("t5", "claude-idle", 5, "claude", { state: "idle", app: "claude-code" }),
-    { ...ai("t6", "claude-unreported", 6, "claude", null), reported: false, turn: 0, title: "Claude Code" },
-    { ...base("t7", "dev-shell", 7), argv: ["zsh"], status: null, reported: false, turn: 0, title: "zsh work",
+    { ...ai("t6", "claude-unreported", 6, "claude", null), reported: false, turn: 0 },
+    { ...base("t7", "dev-shell", 7), argv: ["zsh"], status: null, reported: false, turn: 0,
       foreground: { pid: 507, name: "/usr/bin/htop", argv: ["htop"], cwd: workDir } },
-    { ...base("t8", "build-log", 8), argv: ["bash"], status: null, reported: false, turn: 0, title: "tail build.log",
+    { ...base("t8", "build-log", 8), argv: ["bash"], status: null, reported: false, turn: 0,
       foreground: { pid: 508, name: "tail", argv: ["tail", "-f", "build.log"], cwd: workDir } },
   ];
-}
-
-function writeFakeHc(rootDir: string, workDir: string): string {
-  const binPath = join(rootDir, "fake-hc-dense-rows");
-  const script = [
-    "#!/usr/bin/env node",
-    `const terminals = ${JSON.stringify(buildTerminals(workDir))};`,
-    "let framed = false, buf = Buffer.alloc(0), chSeq = 1;",
-    "const sendFrame = (ch, k, p) => { const h = Buffer.alloc(9); h.writeUInt32LE(ch, 0); h.writeUInt8(k, 4); h.writeUInt32LE(p.length, 5); process.stdout.write(Buffer.concat([h, p])); };",
-    "const send = (obj) => { const raw = JSON.stringify(obj); if (framed) sendFrame(0, 0, Buffer.from(raw, 'utf8')); else process.stdout.write(raw + '\\n'); };",
-    "const onReq = ({ id, method, params }) => {",
-    "  if (method === 'hello') { const f = params?.framed === true; process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' }, framed: f, version: '0.1.23', generation: 1, features: ['framed', 'attach'], methods: ['hello', 'terminal.attach', 'terminal.list', 'terminal.read', 'events.subscribe', 'machine.list'] } }) + '\\n'); framed = f; return; }",
-    "  if (method === 'events.subscribe') return send({ jsonrpc: '2.0', id, result: { seq: 1, terminals } });",
-    "  if (method === 'terminal.list') return send({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } });",
-    "  if (method === 'machine.list') return send({ jsonrpc: '2.0', id, result: { machines: [] } });",
-    "  if (method === 'terminal.read') return send({ jsonrpc: '2.0', id, result: { text: 'DENSE_ROWS_SCREEN', complete: true, how: 'screen', why: null } });",
-    "  if (method === 'terminal.attach') { const ch = chSeq++; send({ jsonrpc: '2.0', id, result: { channel: ch, resize_notifications: true, automatic_input: true, terminal: { ...terminals[6], cols: 80, rows: 24 } } }); sendFrame(ch, 0, Buffer.from('DENSE_ROWS_SCREEN\\r\\n', 'utf8')); }",
-    "};",
-    "process.stdin.on('data', (chunk) => {",
-    "  buf = Buffer.concat([buf, chunk]);",
-    "  while (!framed) { const nl = buf.indexOf(10); if (nl < 0) return; const s = buf.subarray(0, nl).toString('utf8').trim(); buf = buf.subarray(nl + 1); if (s) onReq(JSON.parse(s)); }",
-    "  while (buf.length >= 9) { const n = buf.readUInt32LE(5); if (buf.length < 9 + n) return; const ch = buf.readUInt32LE(0), k = buf.readUInt8(4), p = buf.subarray(9, 9 + n); buf = buf.subarray(9 + n); if (ch === 0 && k === 0) onReq(JSON.parse(p.toString('utf8'))); else if (k === 2) sendFrame(ch, 2, Buffer.alloc(0)); }",
-    "});",
-  ].join("\n");
-  writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
 }
 
 async function startDenseBoard(distDir: string): Promise<RunningServer> {
   const rootDir = makeTempDir("orca-board-dense-rows-e2e-");
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
-  const fakeHcBin = writeFakeHc(rootDir, workDir);
+  const fakeHerdr = await startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    framed: true,
+    terminals: buildTerminals(workDir),
+    initialAttachOutput: () => "DENSE_ROWS_SCREEN\r\n",
+  });
+  fakeHerdrHandles.push(fakeHerdr);
   return bootWithBoardClock((now) => startServer({
     boardDistDir: distDir, now,
     configOptions: {
       env: {
         ORCA_HOME: join(rootDir, "orca-home"),
         ORCA_PORT: "0",
-        ORCA_HC_BIN: fakeHcBin,
+        ORCA_HC_BIN: fakeHerdr.hcBin,
         HC_SESSION: "isolated-board-dense-rows-e2e-323",
         XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
         XDG_DATA_HOME: join(rootDir, "xdg-data"),
@@ -155,7 +141,8 @@ async function measureSidebar(page: Page): Promise<{ readonly ai: RowHeight[]; r
   };
 }
 
-afterEach(() => {
+afterEach(async () => {
+  while (fakeHerdrHandles.length > 0) await fakeHerdrHandles.pop()?.close();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
