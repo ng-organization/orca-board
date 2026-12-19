@@ -81,8 +81,14 @@ export function hasUpgradeStateFile(stateDir: string): boolean {
   return existsSync(resolveUpgradeStatePath(stateDir));
 }
 
-function tryCreateExclusiveLock(lockPath: string, pid: number, startedAt: string): number | null {
-  const payload = `${JSON.stringify({ pid, startedAt })}\n`;
+interface OwnedLock {
+  readonly ino: number;
+  readonly payload: string;
+}
+
+function tryCreateExclusiveLock(lockPath: string, pid: number, startedAt: string): OwnedLock | null {
+  const lockId = randomBytes(16).toString("hex");
+  const payload = `${JSON.stringify({ pid, startedAt, lockId })}\n`;
   let fd: number | null = null;
   try {
     fd = openSync(lockPath, "wx", 0o600);
@@ -91,7 +97,7 @@ function tryCreateExclusiveLock(lockPath: string, pid: number, startedAt: string
     closeSync(fd);
     fd = null;
     syncDirectory(dirname(lockPath));
-    return statSync(lockPath).ino;
+    return { ino: statSync(lockPath).ino, payload };
   } catch (err: unknown) {
     if (fd !== null) closeSync(fd);
     if (isErrnoCode(err, "EEXIST")) return null;
@@ -118,13 +124,15 @@ async function readExistingLock(lockPath: string): Promise<UpgradeLockRecord | n
   }
 }
 
-function createInodeReleaseCallback(lockPath: string, ownedIno: number): () => void {
+function createLockReleaseCallback(lockPath: string, owned: OwnedLock): () => void {
   let released = false;
   return () => {
     if (released) return;
     released = true;
     try {
-      if (statSync(lockPath).ino === ownedIno) {
+      // Compare both inode and exact payload (with unique lockId): Linux ext4/tmpfs
+      // frequently reuses an unlinked file's inode on the very next open(O_CREAT).
+      if (statSync(lockPath).ino === owned.ino && readFileSync(lockPath, "utf8") === owned.payload) {
         rmSync(lockPath, { force: true });
       }
     } catch (err: unknown) {
@@ -145,9 +153,9 @@ export async function acquireUpgradeLock(options: {
   const ownerPid = options.pid ?? process.pid;
   const startedAt = options.nowIso ?? new Date().toISOString();
 
-  const firstIno = tryCreateExclusiveLock(lockPath, ownerPid, startedAt);
-  if (firstIno !== null) {
-    return { ok: true, lockPath, pid: ownerPid, reclaimedDeadPid: null, release: createInodeReleaseCallback(lockPath, firstIno) };
+  const firstLock = tryCreateExclusiveLock(lockPath, ownerPid, startedAt);
+  if (firstLock !== null) {
+    return { ok: true, lockPath, pid: ownerPid, reclaimedDeadPid: null, release: createLockReleaseCallback(lockPath, firstLock) };
   }
 
   const existing = await readExistingLock(lockPath);
@@ -159,9 +167,9 @@ export async function acquireUpgradeLock(options: {
   }
 
   rmSync(lockPath, { force: true });
-  const retryIno = tryCreateExclusiveLock(lockPath, ownerPid, startedAt);
-  if (retryIno !== null) {
-    return { ok: true, lockPath, pid: ownerPid, reclaimedDeadPid: existing.pid, release: createInodeReleaseCallback(lockPath, retryIno) };
+  const retryLock = tryCreateExclusiveLock(lockPath, ownerPid, startedAt);
+  if (retryLock !== null) {
+    return { ok: true, lockPath, pid: ownerPid, reclaimedDeadPid: existing.pid, release: createLockReleaseCallback(lockPath, retryLock) };
   }
   const raced = await readExistingLock(lockPath);
   return { ok: false, lockPath, holderPid: raced?.pid ?? null, startedAt: raced?.startedAt ?? null };
