@@ -132,3 +132,21 @@ it("merges valid orca work group labels across machines using remote_repo only a
   lineage.set(tid("m1:t2"), OTHER_PROJECT_SUMMARY, null, "wg-746-abc123");
   expect(lineage.resolve(tid("m1:t2"))).toEqual(OTHER_PROJECT_SUMMARY);
 });
+
+it("falls back to local repo for single-machine orca work group while keeping other machines compatible", () => {
+  const m1 = MachineCodeSchema.parse("m1");
+  const localM1: ProjectSummary = {
+    kind: "local",
+    id: deriveLocalProjectId(m1, "/work/local-only"),
+    machineCode: m1,
+    name: "local-only",
+  };
+  const lineage = new ProjectLineageTracker();
+  lineage.set(tid("m1:t1"), OTHER_PROJECT_SUMMARY, null, "wg-746-xyz789");
+  lineage.set(tid("m1:t2"), localM1, tid("m1:t1"), "wg-746-xyz789");
+  lineage.set(tid("m2:t4"), OTHER_PROJECT_SUMMARY, tid("m1:t1"), "wg-746-xyz789");
+
+  expect(lineage.resolve(tid("m1:t1"))).toEqual(localM1);
+  expect(lineage.resolve(tid("m1:t2"))).toEqual(localM1);
+  expect(lineage.resolve(tid("m2:t4"))).toEqual(OTHER_PROJECT_SUMMARY);
+});

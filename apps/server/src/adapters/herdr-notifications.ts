@@ -61,7 +61,9 @@ function parseHerdrNotification(
       seq: parsed.data.seq,
       type: parsed.data.type,
       terminal: parsed.data.terminal ?? null,
-      ...(parsed.data.machine !== undefined ? { machine: parsed.data.machine } : {}),
+      ...(parsed.data.machine !== undefined && parsed.data.machine !== null
+        ? { machine: parsed.data.machine }
+        : {}),
       data: parsed.data.data,
     },
   };
