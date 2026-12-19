@@ -37,13 +37,14 @@ import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts"
 import type { IssuesService } from "./service/issues-service.ts";
 import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
 import { createQuestionService, type QuestionService } from "./service/question-service.ts";
+import { createQuotaService, type QuotaService } from "./service/quota-service.ts";
 import { StagedImageStore } from "./service/staged-image-store.ts";
 
 export {
   API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig, resolveAccountNumberByShortName, resolveAccountShortNameByNumber,
   type AccountsConfigMap, type AgentActionService, type AgentFilesService, type AgentLaunchService, type AgentSlashCommandsService, type AuthService, type BoardEventBus, type BoardService, type ConversationService,
   type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort, type IssuesService, type LoadConfigOptions, type OwnerSendService, type ProjectResolverPort,
-  type QuestionService, type QuotaSectionConfig, type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort,
+  type QuestionService, type QuotaSectionConfig, type QuotaService, type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort,
 };
 
 type StartServerProjectResolverOption =
@@ -67,7 +68,7 @@ export interface RunningServer {
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
-  readonly agentLaunchService: AgentLaunchService; readonly issuesService: IssuesService;
+  readonly agentLaunchService: AgentLaunchService; readonly issuesService: IssuesService; readonly quotaService: QuotaService;
   readonly store: StoragePort; readonly logger: ServerLogger;
   isShuttingDown(): boolean; stop(): Promise<void>;
 }
@@ -76,7 +77,7 @@ interface AssembledRuntime {
   readonly herdrScope: HerdrProcessScope; readonly tailscaleHostResolver: TailscaleHostResolver;
   readonly githubCliAdapter: GithubCliAdapter;
   readonly store: StoragePort; readonly authService: AuthService;
-  readonly ownerToken: string; readonly boardService: BoardService; readonly ciService: CiService; readonly issuesService: IssuesService;
+  readonly ownerToken: string; readonly boardService: BoardService; readonly ciService: CiService; readonly issuesService: IssuesService; readonly quotaService: QuotaService;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService;
@@ -123,8 +124,17 @@ function resolveProjectResolver(
   };
 }
 
-function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
+function buildRuntimeServices(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions) {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
+  const quotaService = createQuotaService({
+    commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
+    quotaConfig: config.quota, accountsConfig: config.accounts, logger, ...nowOpt,
+  });
+  return { nowOpt, quotaService };
+}
+
+function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
+  const { nowOpt, quotaService } = buildRuntimeServices(config, logger, options);
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const boundPortRef = { port: config.server.port };
   const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
@@ -180,17 +190,14 @@ function assembleRuntime(config: ServerConfig, logger: ServerLogger, options?: S
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
     boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}), ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
-  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, agentLaunchService, boundPortRef };
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, agentLaunchService, boundPortRef };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
-  const tailscaleStopPromise = runtime.tailscaleHostResolver.stop();
-  const herdrClosePromise = runtime.herdrScope.close();
-  runtime.githubCliAdapter.dispose();
-  runtime.agentLaunchService.close();
-  runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
-  await runtime.boardService.stop();
-  await Promise.all([herdrClosePromise, tailscaleStopPromise]);
+  const tailscaleStopPromise = runtime.tailscaleHostResolver.stop(); const herdrClosePromise = runtime.herdrScope.close();
+  runtime.githubCliAdapter.dispose(); runtime.quotaService.dispose();
+  runtime.agentLaunchService.close(); runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
+  await runtime.boardService.stop(); await Promise.all([herdrClosePromise, tailscaleStopPromise]);
 }
 
 function buildRuntimeTeardown(runtime: AssembledRuntime): NonNullable<ServerTeardownSteps["runtime"]> {
@@ -219,7 +226,7 @@ function createRunningServerHandle(params: {
     conversationService: params.runtime.conversationService, agentActionService: params.runtime.agentActionService,
     agentSlashCommandsService: params.runtime.agentSlashCommandsService, agentFilesService: params.runtime.agentFilesService,
     ownerSendService: params.runtime.ownerSendService, questionService: params.runtime.questionService,
-    agentLaunchService: params.runtime.agentLaunchService, issuesService: params.runtime.issuesService,
+    agentLaunchService: params.runtime.agentLaunchService, issuesService: params.runtime.issuesService, quotaService: params.runtime.quotaService,
     store: params.runtime.store, logger: params.logger,
     isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
     stop(): Promise<void> { stopPromise ??= performStop(); return stopPromise; },
@@ -242,11 +249,9 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     await Promise.all([activeRuntime.boardService.start(), activeRuntime.tailscaleHostResolver.start()]);
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
-      authService: activeRuntime.authService, boardService: activeRuntime.boardService,
-      defaultLocale: config.board.defaultLocale,
-      ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService,
-      conversationService: activeRuntime.conversationService, agentActionService: activeRuntime.agentActionService,
-      questionService: activeRuntime.questionService,
+      authService: activeRuntime.authService, boardService: activeRuntime.boardService, defaultLocale: config.board.defaultLocale,
+      ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService, quotaService: activeRuntime.quotaService,
+      conversationService: activeRuntime.conversationService, agentActionService: activeRuntime.agentActionService, questionService: activeRuntime.questionService,
       extraHandlers: [
         createOwnerSendRouteHandler({ authService: activeRuntime.authService, ownerSendService: activeRuntime.ownerSendService, logger }),
         createOwnerLaunchRouteHandler({ authService: activeRuntime.authService, agentLaunchService: activeRuntime.agentLaunchService, logger }),

@@ -6,19 +6,11 @@ import {
   isAllowedRequestHostHeader,
   normalizeTailscaleDnsName,
   redactTailscaleDomains,
-  type BoardLocale,
   type TailscaleHostStatus,
 } from "@orca-board/contract";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import { Hono, type MiddlewareHandler } from "hono";
-import type { AgentActionService } from "../service/agent-action-service.ts";
-import type { AuthService } from "../service/auth-service.ts";
-import type { BoardService } from "../service/board-service.ts";
-import type { CiService } from "../service/ci-service.ts";
-import type { ConversationService } from "../service/conversation-service.ts";
-import type { IssuesService } from "../service/issues-service.ts";
-import type { QuestionService } from "../service/question-service.ts";
-import { createOrpcRouter } from "./orpc-router.ts";
+import { createOrpcRouter, type CreateOrpcRouterOptions } from "./orpc-router.ts";
 import {
   buildOpenApiHandlerOptions,
   type ApiLogger,
@@ -38,22 +30,12 @@ type ReadBoardStaticAsset = (
   pathname: string,
 ) => BoardStaticAssetPayload | null;
 
-export interface CreateHttpAppOptions {
-  readonly authService: AuthService;
-  readonly boardService: BoardService;
-  readonly defaultLocale?: BoardLocale | null;
-  readonly ciService?: CiService;
-  readonly issuesService?: IssuesService;
-  readonly conversationService?: ConversationService;
-  readonly agentActionService?: AgentActionService;
-  readonly questionService?: QuestionService;
+export interface CreateHttpAppOptions extends CreateOrpcRouterOptions {
   readonly extraHandlers?: readonly ApiRouteHandler[];
-  readonly logger: ApiLogger;
   readonly sseHeartbeatSeconds: number;
   readonly allowedHosts?: readonly string[];
   readonly getAllowedHosts?: () => ReadonlySet<string>;
   readonly getTailscaleHostStatus?: () => TailscaleHostStatus;
-  readonly getPairingBoardUrl?: () => string | null;
   readonly readBoardStaticAsset?: ReadBoardStaticAsset;
   readonly isShuttingDown?: () => boolean;
   readonly pid?: number;
@@ -195,6 +177,7 @@ function createPrimaryOpenApiHandler(
     ...(options.defaultLocale !== undefined ? { defaultLocale: options.defaultLocale } : {}),
     ...(options.ciService !== undefined ? { ciService: options.ciService } : {}),
     ...(options.issuesService !== undefined ? { issuesService: options.issuesService } : {}),
+    ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}),
     ...(options.conversationService !== undefined
       ? { conversationService: options.conversationService }
       : {}),
