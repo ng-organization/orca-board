@@ -130,10 +130,14 @@ async function startTailscaleServer(scenario: FakeTailscaleScenario, withBoard: 
     HC_SESSION: "isolated-qr-tailscale-640",
     XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
   };
-  if (withBoard && sharedDist === null) throw new Error("board dist not initialized");
+  let boardDistDir = minDist;
+  if (withBoard) {
+    if (sharedDist === null) throw new Error("board dist not initialized");
+    boardDistDir = sharedDist.distDir;
+  }
   const server = await bootWithBoardClock(
     (now) => startServer({
-      boardDistDir: withBoard ? (sharedDist?.distDir ?? minDist) : minDist,
+      boardDistDir,
       ...(fixture !== null ? { sessionLocator: fixture.sessionLocator } : { herdrClient: createStubHerdrClient() }),
       now, configOptions: { env, homeDir: orcaHome },
     }),
@@ -214,6 +218,7 @@ async function openAddDeviceFromLoopback(server: RunningServer, locale: "zh-CN" 
 }> {
   const shared = await getSharedBoardBrowser();
   const handle = await openDevicePage(shared, "desktop_chrome", { locale });
+  cleanups.push(() => handle.close());
   const requestUrls: string[] = [];
   const pairings: RawCreatePairing[] = [];
   const pendingReads: Promise<void>[] = [];

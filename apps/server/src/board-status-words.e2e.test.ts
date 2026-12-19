@@ -10,10 +10,10 @@ import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import {
   bootWithBoardClock,
   expandCollapsedProjects,
-  getSharedBoardBrowser,
   mintBoardPairingCode,
   resolvePrebuiltBoardDist,
   type ResolvedBoardDist,
+  withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
@@ -166,25 +166,25 @@ async function hasLeftColumn(page: Page): Promise<boolean> {
   return z.boolean().parse(await page.evaluate(`${LEFT_COLUMN_JS}() !== null`));
 }
 
-/** Opens the board in `locale` with the left column showing and every collapsed place in it opened. */
-async function openBoard(locale: Locale): Promise<Page> {
-  const shared = await getSharedBoardBrowser();
-  const context = await shared.newContext({ viewport: { width: 1280, height: 800 }, locale });
-  const page = await context.newPage();
-  await page.route(MARK_READ_URL, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
-  const code = await mintBoardPairingCode(running());
-  await page.goto(`${running().baseUrl}/#code=${encodeURIComponent(code)}`);
-  await expandCollapsedProjects(page);
-  if (!(await hasLeftColumn(page))) {
-    await expandAll(page.locator("body"));
-    await page.getByText(AIS[0]?.name ?? "", { exact: true }).first().click();
-  }
-  await expect.poll(() => hasLeftColumn(page), { message: `${locale}：左栏出来了`, timeout: 5_000 }).toBe(true);
-  const column = page.locator("aside, [role=complementary]").filter({ visible: true }).first();
-  await expandAll(column);
-  for (const ai of AIS) await column.getByText(ai.name, { exact: true }).first().waitFor({ state: "visible", timeout: 5_000 });
-  await page.mouse.move(1_279, 799);
-  return page;
+/** Opens the board in `locale` with the left column showing and every collapsed place in it opened, closing its context automatically. */
+async function withBoard(locale: Locale, fn: (page: Page) => Promise<void>): Promise<void> {
+  await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale }, async (context) => {
+    const page = await context.newPage();
+    await page.route(MARK_READ_URL, (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+    const code = await mintBoardPairingCode(running());
+    await page.goto(`${running().baseUrl}/#code=${encodeURIComponent(code)}`);
+    await expandCollapsedProjects(page);
+    if (!(await hasLeftColumn(page))) {
+      await expandAll(page.locator("body"));
+      await page.getByText(AIS[0]?.name ?? "", { exact: true }).first().click();
+    }
+    await expect.poll(() => hasLeftColumn(page), { message: `${locale}：左栏出来了`, timeout: 5_000 }).toBe(true);
+    const column = page.locator("aside, [role=complementary]").filter({ visible: true }).first();
+    await expandAll(column);
+    for (const ai of AIS) await column.getByText(ai.name, { exact: true }).first().waitFor({ state: "visible", timeout: 5_000 });
+    await page.mouse.move(1_279, 799);
+    await fn(page);
+  });
 }
 
 async function expandAll(scope: Locator): Promise<void> {
@@ -234,13 +234,13 @@ it("#458 标准 2 看板上·左栏：六种状态的 AI 在中、英文下，�
   const got: Record<string, unknown> = {};
   const detail: Record<string, Row> = {};
   for (const locale of LOCALES) {
-    const page = await openBoard(locale);
-    for (const ai of AIS) {
-      const row = await readSidebarRow(page, ai.name);
-      detail[`${locale} ${ai.name}`] = row;
-      got[`${locale} ${ai.name}`] = sidebarVerdict(row, ai, locale);
-    }
-    await page.context().close();
+    await withBoard(locale, async (page) => {
+      for (const ai of AIS) {
+        const row = await readSidebarRow(page, ai.name);
+        detail[`${locale} ${ai.name}`] = row;
+        got[`${locale} ${ai.name}`] = sidebarVerdict(row, ai, locale);
+      }
+    });
   }
   expect(got, `左栏 AI 行（量到 ${JSON.stringify(detail)}）`).toEqual(everyAi(want));
 });
@@ -281,17 +281,17 @@ it("#458 标准 2 看板上·对话页头：六种状态的 AI 在中、英文�
   const got: Record<string, unknown> = {};
   const detail: Record<string, Header> = {};
   for (const locale of LOCALES) {
-    const page = await openBoard(locale);
-    for (const ai of AIS) {
-      const header = await openConversation(page, ai, locale);
-      detail[`${locale} ${ai.name}`] = header;
-      got[`${locale} ${ai.name}`] = {
-        页头有新叫法: header.text.includes(headerVisibleStatusWord(ai, locale)),
-        读屏与悬停有完整叫法: header.ariaLabels.some((s) => s.includes(ai.words[locale])) && header.titles.some((s) => s.includes(ai.words[locale])),
-        旧叫法: [header.text, ...header.ariaLabels, ...header.titles].filter((text) => OLD_WORDS[locale].test(text)),
-      };
-    }
-    await page.context().close();
+    await withBoard(locale, async (page) => {
+      for (const ai of AIS) {
+        const header = await openConversation(page, ai, locale);
+        detail[`${locale} ${ai.name}`] = header;
+        got[`${locale} ${ai.name}`] = {
+          页头有新叫法: header.text.includes(headerVisibleStatusWord(ai, locale)),
+          读屏与悬停有完整叫法: header.ariaLabels.some((s) => s.includes(ai.words[locale])) && header.titles.some((s) => s.includes(ai.words[locale])),
+          旧叫法: [header.text, ...header.ariaLabels, ...header.titles].filter((text) => OLD_WORDS[locale].test(text)),
+        };
+      }
+    });
   }
   expect(got, `对话页头（量到 ${JSON.stringify(detail)}）`).toEqual(everyAi(want));
 });
