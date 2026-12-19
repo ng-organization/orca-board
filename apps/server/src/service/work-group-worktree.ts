@@ -1,175 +1,104 @@
 import {
-  LOCAL_MACHINE_CODE,
   ORIGIN_REMOTE_NAME,
   normalizeGitRemoteUrl,
 } from "@orca-board/contract";
-import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type {
-  HerdrClientPort,
-  HerdrExecResult,
-  HerdrRunParams,
-  RemoteExecParams,
-} from "../adapters/herdr-types.ts";
+import {
+  CLONE_EXEC_TIMEOUT_SECONDS,
+  FETCH_TIMEOUT_SECONDS,
+  SHORT_GIT_TIMEOUT_SECONDS,
+  buildExecParams,
+  cloneViaTempTerminal,
+  fail,
+  formatExecFailure,
+  hasUnsafeText,
+  runExec,
+  validateProvisionInput,
+  type CleanupWorkGroupWorktreeInput,
+  type CleanupWorkGroupWorktreeResult,
+  type FailureResult,
+  type ProvisionWorkGroupWorktreeInput,
+  type ProvisionWorkGroupWorktreeResult,
+  type WorktreeDeps,
+} from "./work-group-worktree-helpers.ts";
 
-const SHORT_GIT_TIMEOUT_SECONDS = 60;
-const FETCH_TIMEOUT_SECONDS = 300;
-const CLONE_EXEC_TIMEOUT_SECONDS = 600;
-const TERMINAL_CLONE_WAIT_TIMEOUT_SECONDS = 1800;
+import type { HerdrExecResult } from "../adapters/herdr-types.ts";
 
-export interface WorktreeDeps {
-  readonly client: Pick<HerdrClientPort, "execOnMachine" | "waitTerminal">;
-  readonly dispatch: Pick<HerdrDispatchPort, "runTerminal" | "removeTerminal">;
-}
-
-type WorktreeBaseSpec =
-  | { readonly kind: "new_branch"; readonly baseRef: string }
-  | { readonly kind: "remote_branch" };
-
-export interface ProvisionWorkGroupWorktreeInput {
-  readonly machine: string;
-  readonly repoPath: string;
-  readonly originUrl: string;
-  readonly worktreePath: string;
-  readonly branch: string;
-  readonly base: WorktreeBaseSpec;
-}
-
-export type ProvisionWorkGroupWorktreeResult =
-  | { readonly ok: true; readonly worktreePath: string; readonly branch: string }
-  | { readonly ok: false; readonly reason: string; readonly message: string };
-
-export interface CleanupWorkGroupWorktreeInput {
-  readonly machine: string;
-  readonly repoPath: string;
-  readonly worktreePath: string;
-  readonly force?: boolean;
-}
-
-export interface CleanupWorkGroupWorktreeResult {
-  readonly status: "removed" | "dirty_preserved" | "already_absent";
-  readonly worktreePath: string;
-}
-
-type FailureResult = {
-  readonly ok: false;
-  readonly reason: string;
-  readonly message: string;
+export type {
+  CleanupWorkGroupWorktreeInput,
+  CleanupWorkGroupWorktreeResult,
+  ProvisionWorkGroupWorktreeInput,
+  ProvisionWorkGroupWorktreeResult,
+  WorktreeDeps,
 };
 
-function fail(reason: string, message: string): FailureResult {
-  return { ok: false, reason, message };
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function hasUnsafeText(value: string): boolean {
-  return value.length === 0 || value.includes("\0");
-}
-
-function buildExecParams(
-  machine: string,
-  argv: readonly string[],
-  timeoutSeconds: number,
-): RemoteExecParams {
-  const isLocal = machine === LOCAL_MACHINE_CODE;
-  return {
-    machineName: machine,
-    ...(isLocal ? { onLocalCore: true } : {}),
-    argv,
-    timeoutSeconds,
-  };
-}
-
-function formatExecFailure(
-  action: string,
-  machine: string,
-  res: HerdrExecResult,
-): string {
-  if (res.timed_out) {
-    return `${action} timed out on machine "${machine}"`;
-  }
-  const stderr = res.stderr.toString("utf8").trim();
-  const detail = stderr.length > 0 ? stderr : `exit code ${String(res.code ?? "null")}`;
-  return `${action} failed on machine "${machine}": ${detail}`;
-}
-
-async function runExec(
+async function verifyAndFetchExistingRepo(
   deps: WorktreeDeps,
-  machine: string,
-  argv: readonly string[],
-  timeoutSeconds: number,
-): Promise<{ readonly ok: true; readonly res: HerdrExecResult } | FailureResult> {
-  try {
-    const res = await deps.client.execOnMachine(buildExecParams(machine, argv, timeoutSeconds));
-    return { ok: true, res };
-  } catch (err: unknown) {
-    return fail("exec_failed", `Failed to execute "${argv[0] ?? ""}" on machine "${machine}": ${errorMessage(err)}`);
-  }
-}
-
-function validateProvisionInput(
   input: ProvisionWorkGroupWorktreeInput,
-): { readonly ok: true; readonly normalizedOrigin: string } | FailureResult {
-  if (hasUnsafeText(input.machine) || input.machine.trim() !== input.machine) {
-    return fail("invalid_machine", "Target machine identifier must be non-empty without surrounding whitespace");
-  }
-  if (hasUnsafeText(input.repoPath) || hasUnsafeText(input.worktreePath)) {
-    return fail("invalid_path", "Repository path and worktree path must be non-empty without NUL bytes");
-  }
-  if (hasUnsafeText(input.branch) || input.branch.startsWith("-")) {
-    return fail("invalid_branch", `Invalid branch name "${input.branch}"`);
-  }
-  if (input.base.kind === "new_branch" && (hasUnsafeText(input.base.baseRef) || input.base.baseRef.startsWith("-"))) {
-    return fail("invalid_base_ref", `Invalid base ref "${input.base.baseRef}"`);
-  }
-  const normalizedOrigin = normalizeGitRemoteUrl(input.originUrl);
-  if (normalizedOrigin === null || hasUnsafeText(input.originUrl) || input.originUrl.startsWith("-")) {
-    return fail("invalid_origin_url", `Invalid origin URL "${input.originUrl}"`);
-  }
-  return { ok: true, normalizedOrigin };
-}
-
-async function removeTempTerminal(dispatch: WorktreeDeps["dispatch"], address: string): Promise<string | null> {
-  if (dispatch.removeTerminal === undefined) return "removeTerminal capability is not available";
-  try {
-    await dispatch.removeTerminal({ terminal: address });
-    return null;
-  } catch (err: unknown) {
-    return errorMessage(err);
-  }
-}
-
-async function cloneViaTempTerminal(
-  deps: WorktreeDeps,
-  machine: string,
-  argv: readonly string[],
+  originRes: HerdrExecResult,
+  normalizedOrigin: string,
 ): Promise<{ readonly ok: true } | FailureResult> {
-  const waitTerminal = deps.client.waitTerminal;
-  if (waitTerminal === undefined || deps.dispatch.removeTerminal === undefined) {
-    return fail("clone_timeout_no_fallback", `git clone timed out on machine "${machine}" and waitTerminal/removeTerminal capability is missing`);
+  const existingRaw = originRes.stdout.toString("utf8").trim();
+  if (normalizeGitRemoteUrl(existingRaw) !== normalizedOrigin) {
+    return fail(
+      "origin_mismatch",
+      `Repository at "${input.repoPath}" on machine "${input.machine}" points to "${existingRaw}", expected "${input.originUrl}"`,
+    );
   }
-  let address: string;
-  try {
-    const runParams: HerdrRunParams = { argv, ...(machine === LOCAL_MACHINE_CODE ? {} : { on: machine }), noNotify: true, keep: true };
-    address = (await deps.dispatch.runTerminal(runParams)).address;
-  } catch (err: unknown) {
-    return fail("clone_terminal_start_failed", `Failed to start temporary clone terminal on machine "${machine}": ${errorMessage(err)}`);
+  const fetchExec = await runExec(
+    deps,
+    input.machine,
+    ["git", "-C", input.repoPath, "fetch", ORIGIN_REMOTE_NAME],
+    FETCH_TIMEOUT_SECONDS,
+  );
+  if (!fetchExec.ok) return fetchExec;
+  if (fetchExec.res.timed_out || fetchExec.res.code !== 0) {
+    return fail(
+      "fetch_failed",
+      formatExecFailure("git fetch origin", input.machine, fetchExec.res),
+    );
   }
-  let cloneResult: { readonly ok: true } | FailureResult;
-  try {
-    const waited = await waitTerminal({ terminal: address, timeout: TERMINAL_CLONE_WAIT_TIMEOUT_SECONDS });
-    cloneResult = waited.ended && waited.exit_code === 0
-      ? { ok: true }
-      : fail("clone_failed", `Temporary git clone terminal "${address}" on machine "${machine}" failed (ended=${String(waited.ended)}, exit_code=${String(waited.exit_code ?? "null")}, reason=${waited.reason})`);
-  } catch (err: unknown) {
-    cloneResult = fail("clone_terminal_wait_failed", `Waiting for temporary clone terminal "${address}" on machine "${machine}" failed: ${errorMessage(err)}`);
+  return { ok: true };
+}
+
+async function ensureMissingRepoCloned(
+  deps: WorktreeDeps,
+  input: ProvisionWorkGroupWorktreeInput,
+  originRes: HerdrExecResult,
+): Promise<{ readonly ok: true } | FailureResult> {
+  const existsExec = await runExec(
+    deps,
+    input.machine,
+    ["test", "-e", input.repoPath],
+    SHORT_GIT_TIMEOUT_SECONDS,
+  );
+  if (!existsExec.ok) return existsExec;
+  if (existsExec.res.timed_out) {
+    return fail(
+      "repo_check_failed",
+      formatExecFailure("test -e", input.machine, existsExec.res),
+    );
   }
-  const cleanupError = await removeTempTerminal(deps.dispatch, address);
-  if (!cloneResult.ok) return cloneResult;
-  if (cleanupError !== null) {
-    return fail("clone_terminal_cleanup_failed", `git clone succeeded on machine "${machine}", but removing temporary terminal "${address}" failed: ${cleanupError}`);
+  if (existsExec.res.code === 0) {
+    const detail = formatExecFailure("git remote get-url", input.machine, originRes);
+    return fail(
+      "existing_repo_invalid",
+      `Path "${input.repoPath}" already exists on machine "${input.machine}" but remote "${ORIGIN_REMOTE_NAME}" could not be read (${detail})`,
+    );
+  }
+  if (existsExec.res.code !== 1) {
+    return fail(
+      "repo_check_failed",
+      formatExecFailure("test -e", input.machine, existsExec.res),
+    );
+  }
+  const cloneArgv = ["git", "clone", "--", input.originUrl, input.repoPath];
+  const cloneExec = await runExec(deps, input.machine, cloneArgv, CLONE_EXEC_TIMEOUT_SECONDS);
+  if (!cloneExec.ok) return cloneExec;
+  if (cloneExec.res.timed_out) {
+    return cloneViaTempTerminal(deps, input.machine, cloneArgv);
+  }
+  if (cloneExec.res.code !== 0) {
+    return fail("clone_failed", formatExecFailure("git clone", input.machine, cloneExec.res));
   }
   return { ok: true };
 }
@@ -187,50 +116,89 @@ async function ensureRepoClone(
   );
   if (!originExec.ok) return originExec;
   if (originExec.res.timed_out) {
-    return fail("origin_check_failed", formatExecFailure("git remote get-url", input.machine, originExec.res));
-  }
-  if (originExec.res.code === 0) {
-    const existingRaw = originExec.res.stdout.toString("utf8").trim();
-    const existingNormalized = normalizeGitRemoteUrl(existingRaw);
-    if (existingNormalized !== normalizedOrigin) {
-      return fail(
-        "origin_mismatch",
-        `Repository at "${input.repoPath}" on machine "${input.machine}" points to "${existingRaw}", expected "${input.originUrl}"`,
-      );
-    }
-    const fetchExec = await runExec(
-      deps,
-      input.machine,
-      ["git", "-C", input.repoPath, "fetch", ORIGIN_REMOTE_NAME],
-      FETCH_TIMEOUT_SECONDS,
-    );
-    if (!fetchExec.ok) return fetchExec;
-    if (fetchExec.res.timed_out || fetchExec.res.code !== 0) {
-      return fail("fetch_failed", formatExecFailure("git fetch origin", input.machine, fetchExec.res));
-    }
-    return { ok: true };
-  }
-  const existsExec = await runExec(deps, input.machine, ["test", "-e", input.repoPath], SHORT_GIT_TIMEOUT_SECONDS);
-  if (!existsExec.ok) return existsExec;
-  if (existsExec.res.timed_out) {
-    return fail("repo_check_failed", formatExecFailure("test -e", input.machine, existsExec.res));
-  }
-  if (existsExec.res.code === 0) {
     return fail(
-      "existing_repo_invalid",
-      `Path "${input.repoPath}" already exists on machine "${input.machine}" but remote "${ORIGIN_REMOTE_NAME}" could not be read`,
+      "origin_check_failed",
+      formatExecFailure("git remote get-url", input.machine, originExec.res),
     );
   }
-  const cloneArgv = ["git", "clone", "--", input.originUrl, input.repoPath];
-  const cloneExec = await runExec(deps, input.machine, cloneArgv, CLONE_EXEC_TIMEOUT_SECONDS);
-  if (!cloneExec.ok) return cloneExec;
-  if (cloneExec.res.timed_out) {
-    return cloneViaTempTerminal(deps, input.machine, cloneArgv);
+  return originExec.res.code === 0
+    ? verifyAndFetchExistingRepo(deps, input, originExec.res, normalizedOrigin)
+    : ensureMissingRepoCloned(deps, input, originExec.res);
+}
+
+async function fastForwardLocalBranch(
+  deps: WorktreeDeps,
+  input: ProvisionWorkGroupWorktreeInput,
+  localRef: string,
+  remoteRef: string,
+): Promise<{ readonly ok: true } | FailureResult> {
+  const ancestor = await runExec(
+    deps,
+    input.machine,
+    ["git", "-C", input.repoPath, "merge-base", "--is-ancestor", localRef, remoteRef],
+    SHORT_GIT_TIMEOUT_SECONDS,
+  );
+  if (!ancestor.ok) return ancestor;
+  if (ancestor.res.timed_out) {
+    return fail("branch_check_failed", formatExecFailure("git merge-base", input.machine, ancestor.res));
   }
-  if (cloneExec.res.code !== 0) {
-    return fail("clone_failed", formatExecFailure("git clone", input.machine, cloneExec.res));
+  if (ancestor.res.code === 1) {
+    return fail(
+      "local_branch_has_unpushed_commits",
+      `Local branch "${input.branch}" on machine "${input.machine}" has commits not present in "${ORIGIN_REMOTE_NAME}/${input.branch}"; refusing to overwrite`,
+    );
+  }
+  if (ancestor.res.code !== 0) {
+    return fail("branch_check_failed", formatExecFailure("git merge-base", input.machine, ancestor.res));
+  }
+  const ffExec = await runExec(
+    deps,
+    input.machine,
+    ["git", "-C", input.repoPath, "fetch", ORIGIN_REMOTE_NAME, `${localRef}:${localRef}`],
+    FETCH_TIMEOUT_SECONDS,
+  );
+  if (!ffExec.ok) return ffExec;
+  if (ffExec.res.timed_out || ffExec.res.code !== 0) {
+    return fail("fetch_failed", formatExecFailure("git fetch fast-forward", input.machine, ffExec.res));
   }
   return { ok: true };
+}
+
+async function resolveResumeBranchArgv(
+  deps: WorktreeDeps,
+  input: ProvisionWorkGroupWorktreeInput,
+): Promise<{ readonly ok: true; readonly argv: readonly string[] } | FailureResult> {
+  const localRef = `refs/heads/${input.branch}`;
+  const remoteRef = `refs/remotes/${ORIGIN_REMOTE_NAME}/${input.branch}`;
+  const showRef = await runExec(
+    deps,
+    input.machine,
+    ["git", "-C", input.repoPath, "show-ref", "--verify", "--quiet", localRef],
+    SHORT_GIT_TIMEOUT_SECONDS,
+  );
+  if (!showRef.ok) return showRef;
+  if (showRef.res.timed_out || (showRef.res.code !== 0 && showRef.res.code !== 1)) {
+    return fail("branch_check_failed", formatExecFailure("git show-ref", input.machine, showRef.res));
+  }
+  if (showRef.res.code === 1) {
+    return {
+      ok: true,
+      argv: [
+        "git", "-C", input.repoPath, "worktree", "add",
+        "-b", input.branch, "--track", "--", input.worktreePath,
+        `${ORIGIN_REMOTE_NAME}/${input.branch}`,
+      ],
+    };
+  }
+  const ff = await fastForwardLocalBranch(deps, input, localRef, remoteRef);
+  if (!ff.ok) return ff;
+  return {
+    ok: true,
+    argv: [
+      "git", "-C", input.repoPath, "worktree", "add",
+      "--", input.worktreePath, input.branch,
+    ],
+  };
 }
 
 export async function provisionWorkGroupWorktree(
@@ -243,15 +211,25 @@ export async function provisionWorkGroupWorktree(
   const ready = await ensureRepoClone(deps, input, valid.normalizedOrigin);
   if (!ready.ok) return ready;
 
-  const addArgv =
-    input.base.kind === "new_branch"
-      ? ["git", "-C", input.repoPath, "worktree", "add", "-b", input.branch, "--", input.worktreePath, input.base.baseRef]
-      : ["git", "-C", input.repoPath, "worktree", "add", "-B", input.branch, "--", input.worktreePath, `${ORIGIN_REMOTE_NAME}/${input.branch}`];
+  let addArgv: readonly string[];
+  if (input.base.kind === "new_branch") {
+    addArgv = [
+      "git", "-C", input.repoPath, "worktree", "add",
+      "-b", input.branch, "--no-track", "--", input.worktreePath, input.base.baseRef,
+    ];
+  } else {
+    const resolved = await resolveResumeBranchArgv(deps, input);
+    if (!resolved.ok) return resolved;
+    addArgv = resolved.argv;
+  }
 
   const addExec = await runExec(deps, input.machine, addArgv, SHORT_GIT_TIMEOUT_SECONDS);
   if (!addExec.ok) return addExec;
   if (addExec.res.timed_out || addExec.res.code !== 0) {
-    return fail("worktree_add_failed", formatExecFailure("git worktree add", input.machine, addExec.res));
+    return fail(
+      "worktree_add_failed",
+      formatExecFailure("git worktree add", input.machine, addExec.res),
+    );
   }
   return { ok: true, worktreePath: input.worktreePath, branch: input.branch };
 }
@@ -260,11 +238,21 @@ export async function cleanupWorkGroupWorktree(
   deps: WorktreeDeps,
   input: CleanupWorkGroupWorktreeInput,
 ): Promise<CleanupWorkGroupWorktreeResult> {
-  if (hasUnsafeText(input.machine) || hasUnsafeText(input.repoPath) || hasUnsafeText(input.worktreePath)) {
-    throw new Error("machine, repoPath, and worktreePath must be non-empty without NUL bytes");
+  if (
+    hasUnsafeText(input.machine) ||
+    hasUnsafeText(input.repoPath) ||
+    hasUnsafeText(input.worktreePath)
+  ) {
+    throw new Error(
+      "machine, repoPath, and worktreePath must be non-empty without NUL bytes",
+    );
   }
   const existsRes = await deps.client.execOnMachine(
-    buildExecParams(input.machine, ["test", "-e", input.worktreePath], SHORT_GIT_TIMEOUT_SECONDS),
+    buildExecParams(
+      input.machine,
+      ["test", "-e", input.worktreePath],
+      SHORT_GIT_TIMEOUT_SECONDS,
+    ),
   );
   if (existsRes.timed_out) {
     throw new Error(formatExecFailure("test -e", input.machine, existsRes));
@@ -277,10 +265,16 @@ export async function cleanupWorkGroupWorktree(
   }
   if (input.force !== true) {
     const statusRes = await deps.client.execOnMachine(
-      buildExecParams(input.machine, ["git", "-C", input.worktreePath, "status", "--porcelain"], SHORT_GIT_TIMEOUT_SECONDS),
+      buildExecParams(
+        input.machine,
+        ["git", "-C", input.worktreePath, "status", "--porcelain"],
+        SHORT_GIT_TIMEOUT_SECONDS,
+      ),
     );
     if (statusRes.timed_out || statusRes.code !== 0) {
-      throw new Error(formatExecFailure("git status --porcelain", input.machine, statusRes));
+      throw new Error(
+        formatExecFailure("git status --porcelain", input.machine, statusRes),
+      );
     }
     if (statusRes.stdout.toString("utf8").trim().length > 0) {
       return { status: "dirty_preserved", worktreePath: input.worktreePath };
@@ -294,7 +288,9 @@ export async function cleanupWorkGroupWorktree(
     buildExecParams(input.machine, removeArgv, SHORT_GIT_TIMEOUT_SECONDS),
   );
   if (removeRes.timed_out || removeRes.code !== 0) {
-    throw new Error(formatExecFailure("git worktree remove", input.machine, removeRes));
+    throw new Error(
+      formatExecFailure("git worktree remove", input.machine, removeRes),
+    );
   }
   return { status: "removed", worktreePath: input.worktreePath };
 }
