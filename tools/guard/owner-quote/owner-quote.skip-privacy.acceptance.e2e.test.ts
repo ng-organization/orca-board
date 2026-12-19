@@ -55,10 +55,16 @@ const CWD = {
 } as const;
 const EXCLUDED_PREFIX = "/tmp/shop-old-roles";
 
+interface RecordedRun {
+  readonly what: string;
+  readonly run: CliRun;
+}
+
 let ws: RoleWorkspace | undefined;
 let excludeFile = "";
 let now = 0;
-const runs: { readonly what: string; readonly run: CliRun }[] = [];
+let runsPromise: Promise<void> | undefined;
+const runs: RecordedRun[] = [];
 const verdicts: Record<string, Verdict> = {};
 
 function workspace(): RoleWorkspace {
@@ -66,7 +72,7 @@ function workspace(): RoleWorkspace {
   return ws;
 }
 
-beforeAll(async () => {
+beforeAll(() => {
   now = Date.now();
   const w = createRoleWorkspace();
   ws = w;
@@ -79,29 +85,49 @@ beforeAll(async () => {
   writeClaudeConversation(w, { sessionId: SESSION.normal, cwd: CWD.normal, turns: [{ text: Q.normal, at: recent }] });
   excludeFile = join(w.dir, "private-config", "exclude-list.txt");
   writeExcludeList(excludeFile, [`session ${SESSION.excludedSession}`, `cwd ${EXCLUDED_PREFIX}`]);
-
-  const base = ["--days", "14", "--now", new Date(now).toISOString(), "--exclude-file", excludeFile];
-  const record = async (what: string, sub: "update" | "check", stdin: string, args: readonly string[]): Promise<CliRun> => {
-    const run = await runSub(w, sub, stdin, { args });
-    runs.push({ what, run });
-    return run;
-  };
-  await record("update 冷建", "update", "", base);
-  await record("update 热建", "update", "", base);
-  for (const [key, quote] of Object.entries(Q)) {
-    const run = await record(`check ${key}`, "check", probeOf(quote), base);
-    verdicts[key] = { exitCode: run.exitCode, matched: run.stdout.includes('"matched":true') };
-  }
-  const days30 = ["--days", "30", "--now", new Date(now).toISOString(), "--exclude-file", excludeFile];
-  await record("check old（--days 30）", "check", probeOf(Q.old), days30);
-  const shifted = ["--now", new Date(now + 2 * DAY_MS).toISOString(), "--exclude-file", excludeFile];
-  await record("update（--now 往后拨 2 天）", "update", "", shifted);
-  await record("check normal（--now 往后拨 2 天）", "check", probeOf(Q.normal), shifted);
 });
 
 afterAll(() => {
   removeWorkspace(ws);
 });
+
+async function runCli(w: RoleWorkspace, what: string, sub: "update" | "check", stdin: string, args: readonly string[]): Promise<RecordedRun> {
+  return { what, run: await runSub(w, sub, stdin, { args }) };
+}
+
+async function executeAllRuns(): Promise<void> {
+  const w = workspace();
+  const nowIso = new Date(now).toISOString();
+  const base = ["--days", "14", "--now", nowIso, "--exclude-file", excludeFile];
+  const days30 = ["--days", "30", "--now", nowIso, "--exclude-file", excludeFile];
+  const shifted = ["--now", new Date(now + 2 * DAY_MS).toISOString(), "--exclude-file", excludeFile];
+
+  runs.push(await runCli(w, "update 冷建", "update", "", base));
+  runs.push(await runCli(w, "update 热建", "update", "", base));
+
+  const [quoteChecks, old30Check] = await Promise.all([
+    Promise.all(
+      Object.entries(Q).map(async ([key, quote]) => ({
+        key,
+        recorded: await runCli(w, `check ${key}`, "check", probeOf(quote), base),
+      })),
+    ),
+    runCli(w, "check old（--days 30）", "check", probeOf(Q.old), days30),
+  ]);
+  for (const { key, recorded } of quoteChecks) {
+    runs.push(recorded);
+    verdicts[key] = { exitCode: recorded.run.exitCode, matched: recorded.run.stdout.includes('"matched":true') };
+  }
+  runs.push(old30Check);
+
+  runs.push(await runCli(w, "update（--now 往后拨 2 天）", "update", "", shifted));
+  runs.push(await runCli(w, "check normal（--now 往后拨 2 天）", "check", probeOf(Q.normal), shifted));
+}
+
+async function ensureRuns(): Promise<void> {
+  runsPromise ??= executeAllRuns();
+  await runsPromise;
+}
 
 const HAN_RE = /\p{Script=Han}/u;
 
@@ -135,7 +161,8 @@ function locationStrings(w: RoleWorkspace): { readonly what: string; readonly te
   ];
 }
 
-it("第 5 条：前提——新功能都用上时 update 都退出 0；角色对话、15 天前、清单排除的原话查不到，普通对话的查得到；--days 30 时 15 天前的查得到", () => {
+it("第 5 条：前提——新功能都用上时 update 都退出 0；角色对话、15 天前、清单排除的原话查不到，普通对话的查得到；--days 30 时 15 天前的查得到", async () => {
+  await ensureRuns();
   expect({
     updates: runs.filter((r) => r.what.startsWith("update")).map((r) => r.run.exitCode),
     verdicts,
@@ -156,7 +183,8 @@ it("第 5 条：前提——新功能都用上时 update 都退出 0；角色对
   });
 });
 
-it("第 5 条：缓存目录任何文件里都搜不到这些对话的原话及其中任意连续 6 个字，也搜不到会话号、工作目录、清单路径、对话根目录", () => {
+it("第 5 条：缓存目录任何文件里都搜不到这些对话的原话及其中任意连续 6 个字，也搜不到会话号、工作目录、清单路径、对话根目录", async () => {
+  await ensureRuns();
   const w = workspace();
   const files = listCacheFiles(w.cacheDir).map((path) => ({ rel: relative(w.cacheDir, path), bytes: readFileSync(path) }));
   expect(files.reduce((sum, f) => sum + f.bytes.length, 0)).toBeGreaterThan(0);
@@ -173,7 +201,8 @@ it("第 5 条：缓存目录任何文件里都搜不到这些对话的原话及�
   expect(leaks).toEqual([]);
 });
 
-it("第 5 条：每次 update、check 的标准输出和标准错误里都没有原话、对话根目录、缓存目录、清单路径、工作目录和会话号", () => {
+it("第 5 条：每次 update、check 的标准输出和标准错误里都没有原话、对话根目录、缓存目录、清单路径、工作目录和会话号", async () => {
+  await ensureRuns();
   const w = workspace();
   const needles = [
     ...Object.values(Q).flatMap((quote) => [
