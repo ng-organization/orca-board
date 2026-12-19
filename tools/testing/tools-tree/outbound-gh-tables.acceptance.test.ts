@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseGhHelpFlags } from "../../quality/outbound-gh-tables.ts";
+import { parseGhHelpFlags } from "../../quality/outbound-tables/outbound-gh-tables.ts";
 
 // 验收测试：#498 验收标准 1。
 // 两份夹具是 `gh auth setup-git --help`（stdout 非终端）的原文，不依赖本机装了哪个 gh。

@@ -9,7 +9,7 @@ import {
   createSyntaxOnlyRepoEslint,
   lintRepoSnippetSyntaxOnly,
   warmRepoEslint,
-} from "../testing/fixtures/eslint-runner.ts";
+} from "../../testing/fixtures/eslint-runner.ts";
 
 const BIN_DIR = join(REPO_ROOT, "node_modules", ".bin");
 const syntaxEslint = createSyntaxOnlyRepoEslint();

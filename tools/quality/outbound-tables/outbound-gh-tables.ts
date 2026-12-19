@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { findRealBinary } from "../guard-shared.ts";
-import { GH_WRAPPER_MARKERS, GIT_WRAPPER_MARKERS } from "../guard/git-push/shim-config.ts";
+import { findRealBinary } from "../../guard-shared.ts";
+import { GH_WRAPPER_MARKERS, GIT_WRAPPER_MARKERS } from "../../guard/git-push/shim-config.ts";
 import {
   GH_NO_TEXT_WRITE_SUBCOMMANDS,
   GH_READ_SUBCOMMANDS,

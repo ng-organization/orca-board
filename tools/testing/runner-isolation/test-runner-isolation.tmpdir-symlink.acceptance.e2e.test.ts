@@ -28,7 +28,7 @@ const CHILD_TIMEOUT_MS = 18_000;
 /** 单子表里的文件，去掉 apps-layout（见文件头）。 */
 const TABLE_FILES = [
   "tools/layout/layout.allowed-names.acceptance.e2e.test.ts",
-  "tools/quality/quality.deps.integration.test.ts",
+  "tools/quality/deps/deps.integration.test.ts",
   "tools/layout/layout.opening.acceptance.e2e.test.ts",
   "tools/layout/layout.test-dirs.acceptance.e2e.test.ts",
   "tools/testing/boundary-rules/check-deps.acceptance.integration.test.ts",

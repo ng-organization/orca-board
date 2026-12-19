@@ -7,7 +7,7 @@ import {
   generateGhRulesTableSource,
   resolveRealBinOrThrow,
   runRealHelpText,
-} from "./outbound-gh-tables.ts";
+} from "./outbound-tables/outbound-gh-tables.ts";
 import {
   ALLOWED_GIT_SUBCOMMANDS,
   DIFF_CAPABLE_CMDS,
@@ -24,7 +24,7 @@ import {
   SHARED_REV_BOOL_SHORT,
   SHARED_REV_VAL_LONG,
   SHARED_REV_VAL_SHORT,
-} from "./outbound-tables-config.ts";
+} from "./outbound-tables/outbound-tables-config.ts";
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
 const GIT_TABLE_PATH = resolve(REPO_ROOT, "packages/outbound-args/src/git/generated-options.ts");

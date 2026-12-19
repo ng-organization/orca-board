@@ -14,7 +14,7 @@ import {
   formatViolationReport,
   generateOpenApiDocument,
   renderOpenApiJson,
-} from "./check-openapi.ts";
+} from "../check-openapi.ts";
 
 const SEGMENT_1_2_BASE_PATHS = [
   "/agents",

@@ -9,7 +9,7 @@ import {
   type FetchLike,
   type RepoSlug,
   type StopgapCheckSource,
-} from "./check-stopgap.ts";
+} from "../check-stopgap.ts";
 
 const TEST_REPO: RepoSlug = { owner: "ng-technology-llc", repo: "orca-board" };
 const TEST_TOKEN = "test-token-value";

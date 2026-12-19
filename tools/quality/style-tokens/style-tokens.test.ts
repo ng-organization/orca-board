@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ALLOWED_BOARD_SRC_CSS_FILES, checkHtmlText, checkStyleTokens, formatStyleTokenViolations, type StyleTokenViolation } from "./check-style-tokens.ts";
+import { ALLOWED_BOARD_SRC_CSS_FILES, checkHtmlText, checkStyleTokens, formatStyleTokenViolations, type StyleTokenViolation } from "../check-style-tokens.ts";
 import { TOKENS_FILE_REL, checkCssDeclaration, checkCssText } from "./style-tokens-css.ts";
 import { checkTsText } from "./style-tokens-ts.ts";
 

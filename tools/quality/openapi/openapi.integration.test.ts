@@ -14,7 +14,7 @@ import {
   checkOpenApi,
   createDefaultSource,
   writeOpenApiSpec,
-} from "./check-openapi.ts";
+} from "../check-openapi.ts";
 
 describe("checkOpenApi git repository integration", () => {
   it("verifies real git repo tracking, writeOpenApiSpec, and drift end-to-end", async () => {

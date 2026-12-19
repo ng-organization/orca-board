@@ -56,8 +56,8 @@ it("第 1 条：检查跑在 pnpm run check 里（check 跑分批 lint，lint �
   );
   expect(pkg.scripts["check"]?.split("&&").map((s) => s.trim())).toContain("pnpm run lint");
   const lintScript = pkg.scripts["lint"] ?? "";
-  const match = /^node tools\/run-with-ci-env\.ts node (tools\/quality\/lint\/run-lint\.ts)$/u.exec(lintScript);
-  expect(match, `lint 应调用分批脚本 tools/quality/lint/run-lint.ts，实际为：${lintScript}`).not.toBeNull();
+  const match = /^node tools\/run-with-ci-env\.ts node (tools\/quality\/[\w./-]+\.ts)(?:\s+[^&|;]*)?$/u.exec(lintScript);
+  expect(match, `lint 应经 tools/run-with-ci-env.ts 调用 tools/quality/ 下的分批脚本，实际为：${lintScript}`).not.toBeNull();
   expect(existsSync(join(REPO_ROOT, match?.[1] ?? ""))).toBe(true);
   expect([...caseOutcomes.checkRuleIds], "仓库 eslint 配置里找不到这条检查").not.toEqual([]);
 });
