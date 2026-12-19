@@ -1,0 +1,13 @@
+{
+  "threshold": 3.8,
+  "minLines": 10,
+  "minTokens": 50,
+  "gitignore": false,
+  "reporters": ["console"],
+  "pattern": "**/*.test.{ts,tsx}",
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/coverage/**"
+  ]
+}
