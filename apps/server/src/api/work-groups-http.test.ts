@@ -22,6 +22,7 @@ import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.
 import { createHttpApp } from "./http-app.ts";
 
 const REPO_PROJECT = ProjectIdSchema.parse("repo:abcdef0123456789");
+const OTHER_PROJECT = ProjectIdSchema.parse("repo:0123456789abcdef");
 const tearDowns: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
@@ -229,6 +230,8 @@ it("enforces role permissions, cross-group isolation, leadTerminalId validity, a
   const liaison = issueRole("liaison", null, null);
 
   expect((await booted.sendHttp("POST", "/work-groups", { projectId: REPO_PROJECT, issueNumber: 805013, leadTerminalId: "m1:t1" }, workerA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", "/work-groups", { projectId: OTHER_PROJECT, issueNumber: 805013, leadTerminalId: "m1:t1" }, liaison)).status).toBe(403);
+  expect((await booted.sendHttp("POST", "/work-groups", { projectId: OTHER_PROJECT, issueNumber: 805013, leadTerminalId: "m1:t1" }, leadA)).status).toBe(403);
   expect((await booted.sendHttp("POST", "/work-groups", { projectId: REPO_PROJECT, issueNumber: 805013, leadTerminalId: "m1:t1" }, liaison)).status).toBe(200);
   const listA = parseJson((await booted.sendHttp("GET", "/work-groups", undefined, workerA)).text, z.object({ workGroups: z.array(z.object({ groupId: z.string() })) }));
   expect(listA.workGroups.map((w) => w.groupId)).toEqual([gA]);
@@ -240,10 +243,16 @@ it("enforces role permissions, cross-group isolation, leadTerminalId validity, a
   expect((await booted.sendHttp("POST", `/work-groups/${gB}/disband`, {}, leadA)).status).toBe(403);
 
   const scope = "resource:box2-core-id:gemini_app";
+  expect((await booted.sendHttp("POST", `/work-groups/${gA}/report`, { from: "m2:t5", seq: 1, report: { kind: "done", summary: "ok", links: ["pr#5"], evidence: "e" } }, workerA)).status).toBe(200);
+  expect((await booted.sendHttp("POST", "/slots/acquire", { scope, holder: "m2:t6" }, workerA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", "/slots/acquire", { scope, holder: "m9:ghost" }, leadA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", "/slots/acquire", { scope, holder: "m2:t5" }, workerA)).status).toBe(200);
   expect((await booted.sendHttp("POST", "/slots/acquire", { scope, holder: "m2:t6" })).status).toBe(200);
   expect((await booted.sendHttp("POST", "/slots/release", { scope, holder: "m2:t6" }, workerA)).status).toBe(403);
   await core.setRemoteState("unreachable");
   expect((await booted.sendHttp("POST", "/slots/release", { scope, holder: "m2:t6", force: true }, workerA)).status).toBe(403);
-  expect((await booted.sendHttp("POST", "/slots/release", { scope, holder: "m2:t6", force: true }, leadA)).status).toBe(200);
+  expect((await booted.sendHttp("POST", "/slots/release", { scope, holder: "m2:t6", force: true }, leadA)).status).toBe(403);
+  expect((await booted.sendHttp("POST", "/slots/release", { scope, holder: "m2:t5", force: true }, leadA)).status).toBe(200);
+  expect((await booted.sendHttp("POST", "/slots/release", { scope, holder: "m2:t6", force: true })).status).toBe(200);
   expect((await booted.sendHttp("POST", `/work-groups/${gA}/disband`, {}, leadA)).status).toBe(200);
 });

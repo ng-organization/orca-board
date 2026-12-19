@@ -105,7 +105,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   }
 
   startWorkGroup(identity: Identity, input: StartWorkGroupInput): Promise<WorkGroupResult<StartWorkGroupOutput>> {
-    const denied = checkStartWorkGroupAccess(identity, this.roles);
+    const denied = checkStartWorkGroupAccess(identity, input.projectId, this.roles);
     if (denied !== null) return Promise.resolve(denied);
     return this.wrapCall(async () => {
       const listed = await this.opts.herdrClient.listTerminals(true);
@@ -218,9 +218,22 @@ class WorkGroupServiceImpl implements WorkGroupService {
     }
   }
 
+  private async checkSlotHolder(identity: Identity, holder: string, procedure: string): Promise<WorkGroupServiceError | null> {
+    if (identity.kind !== "role") return null;
+    const owns = await isCallerGroupHolder({
+      identity, holder, herdrClient: this.opts.herdrClient,
+      boardService: this.opts.boardService, store: this.opts.store, nowIso: this.now().toISOString(),
+    });
+    return owns ? null : forbiddenError(identity, procedure);
+  }
+
   acquireSlot(identity: Identity, input: AcquireSlotInput): Promise<WorkGroupResult<AcquireSlotOutput>> {
     if (identity.kind === "standalone_agent") return Promise.resolve(forbiddenError(identity, "slots.acquire"));
-    return this.wrapCall(async () => ({ ok: true, output: await acquireSlotInDoc(this.slotDeps(), input, await this.freshMachineLookup()) }));
+    return this.wrapCall(async () => {
+      const denied = await this.checkSlotHolder(identity, input.holder, "slots.acquire");
+      if (denied !== null) return denied;
+      return { ok: true, output: await acquireSlotInDoc(this.slotDeps(), input, await this.freshMachineLookup()) };
+    });
   }
 
   releaseSlot(identity: Identity, input: ReleaseSlotInput): Promise<WorkGroupResult<ReleaseSlotOutput>> {
@@ -229,13 +242,8 @@ class WorkGroupServiceImpl implements WorkGroupService {
       if (denied !== null) return Promise.resolve(denied);
     }
     return this.wrapCall(async () => {
-      if (identity.kind === "role" && input.force !== true) {
-        const owns = await isCallerGroupHolder({
-          identity, holder: input.holder, herdrClient: this.opts.herdrClient,
-          boardService: this.opts.boardService, store: this.opts.store, nowIso: this.now().toISOString(),
-        });
-        if (!owns) return forbiddenError(identity, "slots.release");
-      }
+      const denied = await this.checkSlotHolder(identity, input.holder, "slots.release");
+      if (denied !== null) return denied;
       const outcome = await releaseSlotInDoc(this.slotDeps(), input, await this.freshMachineLookup());
       return outcome.ok ? { ok: true, output: outcome.output } : { ok: false, code: "INVALID_INPUT", field: "force" };
     });
