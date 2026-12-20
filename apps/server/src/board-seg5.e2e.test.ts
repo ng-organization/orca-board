@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
 import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
+import { SEG5_PHASES, createPhaseTimer, type PhaseTimer } from "./board-seg5-timing.ts";
 import {
   SEG5_XSS_COMMAND,
   cancelSeg5Question,
@@ -23,6 +24,7 @@ const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
 const tempDirs: string[] = [];
 let sharedDistDir = "";
 let sharedBrowser: Browser | null = null;
+let activeTimer: PhaseTimer | null = null;
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -91,34 +93,24 @@ async function verifyDoubleClickAndXssAndDeviceAuth(
 
 async function verifyWithdrawnQuestionOnSubmit(
   page: Page,
+  proxy: SseDropProxy,
   server: RunningServer,
   hookToken: string,
   withdrawnId: string,
 ): Promise<void> {
   const dock = page.getByTestId(`approval-dock-${withdrawnId}`);
   await dock.waitFor({ state: "visible" });
-
-  let holdList = true;
-  const listGate = Promise.withResolvers<undefined>();
-  const matchList = (url: URL): boolean => url.pathname === "/api/questions";
-  await page.route(matchList, async (route) => {
-    if (holdList) {
-      holdList = false;
-      await listGate.promise;
-    }
-    await route.continue();
-  });
-
-  await cancelSeg5Question(server, hookToken, withdrawnId);
-  await page.getByTestId(`question-allow-once-${withdrawnId}`).click();
-  listGate.resolve(undefined);
-
-  await page
-    .getByTestId("questions-feedback-banner")
-    .filter({ hasText: "已被撤回" })
-    .waitFor({ state: "visible" });
-  await page.unroute(matchList);
-  await dock.waitFor({ state: "detached" });
+  const questionsGate = proxy.gateRequests("GET", "/api/questions");
+  try {
+    await questionsGate.drained;
+    await cancelSeg5Question(server, hookToken, withdrawnId);
+    await page.getByTestId(`question-allow-once-${withdrawnId}`).click();
+    questionsGate.release();
+    await page.getByTestId("questions-feedback-banner").filter({ hasText: "已被撤回" }).waitFor({ state: "visible" });
+    await dock.waitFor({ state: "detached" });
+  } finally {
+    questionsGate.release();
+  }
 }
 
 async function pickSeg5AgentInMobileDrawer(page: Page, agentId: string): Promise<void> {
@@ -275,6 +267,8 @@ afterAll(async () => {
 });
 
 afterEach(() => {
+  activeTimer?.reportIfIncomplete("afterEach");
+  activeTimer = null;
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -283,45 +277,43 @@ afterEach(() => {
 
 it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guard, withdrawn 409, reconnect sync, and memory-only privacy", async () => {
   if (sharedBrowser === null) throw new Error("shared browser not initialized");
+  const timer = createPhaseTimer({ expectedPhases: SEG5_PHASES });
+  activeTimer = timer;
   const rootDir = makeTempDir("orca-board-seg5-e2e-");
   const fixture = createSeg5BrowserFixture(rootDir);
-
-  const server = await bootWithBoardClock((now) => startServer({
-    boardDistDir: sharedDistDir, now,
-    configOptions: {
-      env: {
-        ORCA_HOME: fixture.orcaHome,
-        ORCA_PORT: "0",
-        ORCA_HC_BIN: fixture.fakeHcBin,
-        HC_SESSION: "isolated-board-seg5-e2e-90",
-        XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"),
-        XDG_DATA_HOME: join(rootDir, "xdg-data"),
-      },
-    },
-  }));
-
-  const proxy = await startSseDropProxy(server.baseUrl);
-  const context = await sharedBrowser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
+  const env = {
+    ORCA_HOME: fixture.orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fixture.fakeHcBin,
+    HC_SESSION: "isolated-board-seg5-e2e-90",
+    XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
+  };
+  const server = await timer.run("startServer", () => bootWithBoardClock((now) => startServer({
+    boardDistDir: sharedDistDir, now, configOptions: { env },
+  })));
+  const proxy = await timer.run("startProxy", () => startSseDropProxy(server.baseUrl));
+  const browser = sharedBrowser;
+  const context = await timer.run("openContext", () => browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" }));
   try {
     const hookToken = issueSeg5HookToken(server);
-    const { approvalId, withdrawnId, askId } = await seedInitialQuestions(server, hookToken);
-
-    const code = await mintBoardPairingCode(server);
+    const { approvalId, withdrawnId, askId } = await timer.run("seedQuestions", () => seedInitialQuestions(server, hookToken));
     const page = await context.newPage();
-
-    await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(code)}`);
-    await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
-    expect(page.url()).toBe(`${proxy.baseUrl}/`);
-
-    await expandCollapsedProjects(page);
-    await page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
-    await page.getByTestId("conversation-view").waitFor({ state: "visible" });
-
-    await verifyDoubleClickAndXssAndDeviceAuth(page, server, hookToken, approvalId);
-    await verifyWithdrawnQuestionOnSubmit(page, server, hookToken, withdrawnId);
-    await verifyMobileAskUserAndReadOnlyInConversations(page, server, hookToken, askId);
-    await verifyReconnectSyncAndPrivacy(page, proxy, server, hookToken);
+    await timer.run("pair", async () => {
+      const code = await mintBoardPairingCode(server);
+      await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(code)}`);
+      await page.getByTestId("sidebar-project-list").waitFor({ state: "visible" });
+      expect(page.url()).toBe(`${proxy.baseUrl}/`);
+    });
+    await timer.run("openConversation", async () => {
+      await expandCollapsedProjects(page);
+      await page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
+      await page.getByTestId("conversation-view").waitFor({ state: "visible" });
+    });
+    await timer.run("seg1_doubleClickAndXss", async () => { await verifyDoubleClickAndXssAndDeviceAuth(page, server, hookToken, approvalId); });
+    await timer.run("seg2_withdrawnQuestion", async () => { await verifyWithdrawnQuestionOnSubmit(page, proxy, server, hookToken, withdrawnId); });
+    await timer.run("seg3_mobileAskUserReadOnly", async () => { await verifyMobileAskUserAndReadOnlyInConversations(page, server, hookToken, askId); });
+    await timer.run("seg4_reconnectSyncPrivacy", async () => { await verifyReconnectSyncAndPrivacy(page, proxy, server, hookToken); });
+    timer.complete();
   } finally {
+    timer.reportIfIncomplete("finally");
     await context.close();
     await proxy.close();
     await server.stop();
