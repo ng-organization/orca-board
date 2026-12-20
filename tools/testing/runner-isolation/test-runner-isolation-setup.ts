@@ -9,8 +9,10 @@ import {
 } from "@orca-board/host-runtime";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
 import {
+  UNIT_PORT_VIOLATIONS_DIR_NAME,
   installOwnerPortGuard,
   registerUnitPortGuardHooks,
+  setUnitPortViolationsDir,
 } from "./test-runner-isolation-port-guard.ts";
 import { installSubprocessIsolationGuard } from "./test-runner-isolation-subprocess-guard.ts";
 
@@ -115,6 +117,12 @@ function setupFileIsolation(): void {
   const { dirs, markerValue } = applyIsolatedTestEnvToProcess(fileRoot, process.env);
   ensureFileIsolationDirs(dirs);
 
+  const runParent = dirname(baseDir);
+  setUnitPortViolationsDir(
+    basename(runParent).startsWith(RUN_ROOT_PREFIX)
+      ? join(runParent, UNIT_PORT_VIOLATIONS_DIR_NAME)
+      : null,
+  );
   installOwnerPortGuard();
   installSubprocessIsolationGuard({
     markerValue,

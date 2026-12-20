@@ -1,5 +1,9 @@
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Server, Socket } from "node:net";
+import { join } from "node:path";
 import { DEFAULT_SERVER_PORT, ORCA_PORT_ENV } from "@orca-board/host-runtime";
+
+export const UNIT_PORT_VIOLATIONS_DIR_NAME = "unit-port-violations";
 
 const INSTALLED_KEY = Symbol.for("orca-board.test-runner-isolation.port-guard");
 const STATE_KEY = Symbol.for("orca-board.test-runner-isolation.unit-port-guard-state");
@@ -26,14 +30,12 @@ interface UnitPortViolation {
 }
 
 interface UnitPortGuardState {
-  readonly registeredHookFiles: Set<string>;
-  readonly cleanupCompletedFiles: Set<string>;
+  violationsDir: string | null;
   readonly pendingViolations: Map<string, UnitPortViolation>;
 }
 
 const localState: UnitPortGuardState = {
-  registeredHookFiles: new Set<string>(),
-  cleanupCompletedFiles: new Set<string>(),
+  violationsDir: null,
   pendingViolations: new Map<string, UnitPortViolation>(),
 };
 
@@ -41,8 +43,7 @@ function isUnitPortGuardState(value: unknown): value is UnitPortGuardState {
   return (
     typeof value === "object" &&
     value !== null &&
-    Reflect.get(value, "registeredHookFiles") instanceof Set &&
-    Reflect.get(value, "cleanupCompletedFiles") instanceof Set &&
+    "violationsDir" in value &&
     Reflect.get(value, "pendingViolations") instanceof Map
   );
 }
@@ -172,47 +173,81 @@ function createViolationsSummaryError(violations: readonly UnitPortViolation[]):
   );
 }
 
-function sendUnhandledViolation(worker: object | null, err: Error, violation: UnitPortViolation): unknown {
-  if (worker === null) return undefined;
-  const rpc: unknown = Reflect.get(worker, "rpc");
-  if (typeof rpc !== "object" || rpc === null) return undefined;
-  const onUnhandledError: unknown = Reflect.get(rpc, "onUnhandledError");
-  if (typeof onUnhandledError !== "function") return undefined;
-  const payload = Object.assign(err, {
-    VITEST_TEST_PATH: violation.filePath,
-    ...(violation.testName.length > 0 ? { VITEST_TEST_NAME: violation.testName } : {}),
-  });
-  return Reflect.apply(onUnhandledError, rpc, [payload, "Unit Port Isolation Violation"]);
+function getProcessViolationFile(violationsDir: string): string {
+  return join(violationsDir, `${String(process.pid)}.tsv`);
+}
+
+function encodeViolationLine(v: UnitPortViolation): string {
+  return [v.code, String(v.count), encodeURIComponent(v.filePath), encodeURIComponent(v.testName), encodeURIComponent(v.message)].join("\t");
+}
+
+function persistPendingViolations(state: UnitPortGuardState): void {
+  if (state.violationsDir === null) return;
+  const filePath = getProcessViolationFile(state.violationsDir);
+  if (state.pendingViolations.size === 0) {
+    rmSync(filePath, { force: true });
+    return;
+  }
+  mkdirSync(state.violationsDir, { recursive: true, mode: 0o700 });
+  const content = [...state.pendingViolations.values()].map(encodeViolationLine).join("\n");
+  writeFileSync(filePath, content, "utf8");
+}
+
+function parsePersistedViolationLine(line: string): UnitPortViolation | null {
+  const parts = line.split("\t");
+  const [code, rawCount, encFile, encTest, encMessage] = parts;
+  if (
+    parts.length !== 5 ||
+    (code !== "ERR_ORCA_OWNER_PORT_BLOCKED" && code !== "ERR_ORCA_UNIT_PORT_BLOCKED") ||
+    rawCount === undefined ||
+    !/^\d+$/u.test(rawCount) ||
+    encFile === undefined ||
+    encTest === undefined ||
+    encMessage === undefined
+  ) {
+    return null;
+  }
+  const count = Number.parseInt(rawCount, 10);
+  if (count < 1) return null;
+  return {
+    code,
+    count,
+    filePath: decodeURIComponent(encFile),
+    testName: decodeURIComponent(encTest),
+    message: decodeURIComponent(encMessage),
+  };
+}
+
+function readPersistedViolationsFromFile(filePath: string): UnitPortViolation[] {
+  const results: UnitPortViolation[] = [];
+  for (const line of readFileSync(filePath, "utf8").split("\n")) {
+    if (line.length === 0) continue;
+    const entry = parsePersistedViolationLine(line);
+    if (entry !== null) results.push(entry);
+  }
+  return results;
 }
 
 function recordUnitPortViolation(code: GuardErrorCode, target: ConnectTarget, error: Error): void {
   const { filePath, testName } = getCurrentTestLocation();
-  const violation: UnitPortViolation = { code, filePath, testName, message: error.message, count: 1 };
   const state = getGuardState();
-  if (state.cleanupCompletedFiles.has(filePath)) {
-    void sendUnhandledViolation(getWorkerObject(), error, violation);
-    return;
-  }
   const key = `${filePath}\0${testName}\0${target.endpoint}`;
   const existing = state.pendingViolations.get(key);
   if (existing !== undefined) {
     existing.count += 1;
-    return;
+  } else {
+    state.pendingViolations.set(key, { code, filePath, testName, message: error.message, count: 1 });
   }
-  state.pendingViolations.set(key, violation);
-}
-
-function drainPendingViolations(): UnitPortViolation[] {
-  const state = getGuardState();
-  if (state.pendingViolations.size === 0) return [];
-  const list = [...state.pendingViolations.values()];
-  state.pendingViolations.clear();
-  return list;
+  persistPendingViolations(state);
 }
 
 function flushPendingViolationsOrThrow(): void {
-  const violations = drainPendingViolations();
-  if (violations.length > 0) throw createViolationsSummaryError(violations);
+  const state = getGuardState();
+  if (state.pendingViolations.size === 0) return;
+  const list = [...state.pendingViolations.values()];
+  state.pendingViolations.clear();
+  persistPendingViolations(state);
+  throw createViolationsSummaryError(list);
 }
 
 function checkPortAccess(methodName: "listen" | "connect", args: readonly unknown[]): Error | null {
@@ -251,6 +286,23 @@ function patchPrototypeMethod(
   });
 }
 
+export function setUnitPortViolationsDir(dir: string | null): void {
+  getGuardState().violationsDir = dir;
+}
+
+export function assertNoPersistedUnitPortViolations(runRoot: string): void {
+  const dir = join(runRoot, UNIT_PORT_VIOLATIONS_DIR_NAME);
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith(".tsv")).sort();
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") return;
+    throw err;
+  }
+  const violations = names.flatMap((name) => readPersistedViolationsFromFile(join(dir, name)));
+  if (violations.length > 0) throw createViolationsSummaryError(violations);
+}
+
 export function installOwnerPortGuard(): void {
   if (Reflect.get(globalThis, INSTALLED_KEY) === true) return;
   patchPrototypeMethod(
@@ -273,28 +325,7 @@ export function installOwnerPortGuard(): void {
 
 export async function registerUnitPortGuardHooks(): Promise<void> {
   if (!isUnitTestContext()) return;
-  const worker = getWorkerObject();
-  if (worker === null) return;
-  const fileKey = nonEmptyString(Reflect.get(worker, "filepath")) ?? "<unknown-file>";
-  const state = getGuardState();
-  if (state.registeredHookFiles.has(fileKey)) return;
-  state.registeredHookFiles.add(fileKey);
-
   const { afterAll, afterEach } = await import("vitest");
   afterEach(flushPendingViolationsOrThrow);
   afterAll(flushPendingViolationsOrThrow);
-
-  const onCleanup: unknown = Reflect.get(worker, "onCleanup");
-  if (typeof onCleanup === "function") {
-    Reflect.apply(onCleanup, worker, [
-      async () => {
-        state.cleanupCompletedFiles.add(fileKey);
-        const remaining = drainPendingViolations();
-        const first = remaining[0];
-        if (first !== undefined) {
-          await sendUnhandledViolation(worker, createViolationsSummaryError(remaining), first);
-        }
-      },
-    ]);
-  }
 }
