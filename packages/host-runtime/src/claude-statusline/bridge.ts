@@ -8,32 +8,45 @@ const MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 const SIGTERM_GRACE_MS = 1_000;
 const SIGKILL_EXIT_FALLBACK_MS = 200;
 const FORWARDED_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
-const INTERNAL_ENV_KEYS = ["ORCA_CLAUDE_STATUSLINE_PREV_CMD", "ORCA_CLAUDE_STATUSLINE_STATE_DIR", "ORCA_CLAUDE_STATUSLINE_WRAPPER", "ORCA_STATUSLINE_SHELL"] as const;
+const INTERNAL_ENV_KEYS = [
+  "ORCA_CLAUDE_STATUSLINE_PREV_CMD",
+  "ORCA_CLAUDE_STATUSLINE_STATE_DIR",
+  "ORCA_CLAUDE_STATUSLINE_WRAPPER",
+  "ORCA_STATUSLINE_SHELL",
+] as const;
+
+function errorCode(err: unknown): unknown {
+  return err instanceof Error && "code" in err ? err.code : undefined;
+}
 
 function isExecutable(filePath: string): boolean {
   try {
     accessSync(filePath, fsConstants.X_OK);
     return true;
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err) {
-      const code = err.code;
-      if (code === "ENOENT" || code === "EACCES" || code === "ENOTDIR") return false;
-    }
+    const code = errorCode(err);
+    if (code === "ENOENT" || code === "EACCES" || code === "ENOTDIR") return false;
     throw err;
   }
 }
 
 function resolveDownstreamShell(): string {
   const raw = process.env["ORCA_STATUSLINE_SHELL"];
-  if (typeof raw === "string" && raw.length > 0 && isExecutable(raw)) return raw;
+  if (typeof raw === "string" && raw.length > 0 && isExecutable(raw)) {
+    return raw;
+  }
   return isExecutable("/bin/bash") ? "/bin/bash" : "/bin/sh";
 }
 
 function unquoteOuter(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length >= 2) {
-    if (trimmed.startsWith("'") && trimmed.endsWith("'")) return trimmed.slice(1, -1).replaceAll("'\\''", "'");
-    if (trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed.slice(1, -1);
+    if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
+      return trimmed.slice(1, -1).replaceAll("'\\''", "'");
+    }
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+      return trimmed.slice(1, -1);
+    }
   }
   return trimmed;
 }
@@ -52,9 +65,8 @@ function canonicalOrResolved(filePath: string): CanonicalPathResult {
   try {
     return { ok: true, path: realpathSync(abs) };
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
-      return { ok: true, path: abs };
-    }
+    const code = errorCode(err);
+    if (code === "ENOENT" || code === "ENOTDIR") return { ok: true, path: abs };
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
 }
@@ -88,7 +100,8 @@ function killSinglePid(pid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(pid, signal);
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && (err.code === "ESRCH" || err.code === "EPERM")) return;
+    const code = errorCode(err);
+    if (code === "ESRCH" || code === "EPERM") return;
     throw err;
   }
 }
@@ -98,8 +111,9 @@ function killProcessGroup(pid: number | undefined, signal: NodeJS.Signals): void
   try {
     process.kill(-pid, signal);
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ESRCH") return;
-    if (err instanceof Error && "code" in err && err.code === "EPERM") {
+    const code = errorCode(err);
+    if (code === "ESRCH") return;
+    if (code === "EPERM") {
       killSinglePid(pid, signal);
       return;
     }
@@ -108,8 +122,8 @@ function killProcessGroup(pid: number | undefined, signal: NodeJS.Signals): void
 }
 
 function isIgnorablePipeError(err: unknown): boolean {
-  if (!(err instanceof Error) || !("code" in err)) return false;
-  return err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED";
+  const code = errorCode(err);
+  return code === "EPIPE" || code === "ERR_STREAM_DESTROYED";
 }
 
 function startStdinCollector(onChunk: (chunk: Buffer) => void, onEnd: () => void): Promise<Buffer | null> {
@@ -203,12 +217,9 @@ function attachDownstreamPipes(
     killProcessGroup(child.pid, "SIGTERM");
     process.exit(0);
   });
-  process.stderr.on("error", (err: unknown) => {
-    if (!isIgnorablePipeError(err)) return;
-  });
-  child.stdin.on("error", (err: unknown) => {
+  process.stderr.on("error", () => undefined);
+  child.stdin.on("error", () => {
     childStdinBroken = true;
-    if (!isIgnorablePipeError(err)) return;
   });
   child.stdout.on("data", (chunk: Buffer) => {
     if (!stdoutClosed) process.stdout.write(chunk);
@@ -229,24 +240,21 @@ function forwardStdinToChild(
   child: ChildProcessWithoutNullStreams,
   pipeState: { readonly isStdinBroken: () => boolean; readonly markStdinBroken: () => void },
 ): Promise<Buffer | null> {
+  const writeChildStdin = (action: () => void): void => {
+    if (pipeState.isStdinBroken() || child.stdin.destroyed || !child.stdin.writable) return;
+    try {
+      action();
+    } catch (err: unknown) {
+      pipeState.markStdinBroken();
+      if (!isIgnorablePipeError(err)) throw err;
+    }
+  };
   return startStdinCollector(
     (buf) => {
-      if (pipeState.isStdinBroken() || child.stdin.destroyed || !child.stdin.writable) return;
-      try {
-        child.stdin.write(buf);
-      } catch (err: unknown) {
-        pipeState.markStdinBroken();
-        if (!isIgnorablePipeError(err)) throw err;
-      }
+      writeChildStdin(() => child.stdin.write(buf));
     },
     () => {
-      if (pipeState.isStdinBroken() || child.stdin.destroyed || !child.stdin.writable) return;
-      try {
-        child.stdin.end();
-      } catch (err: unknown) {
-        pipeState.markStdinBroken();
-        if (!isIgnorablePipeError(err)) throw err;
-      }
+      writeChildStdin(() => child.stdin.end());
     },
   );
 }
@@ -278,8 +286,7 @@ async function runWithDownstream(
   );
   const sig = signals.getTerminatedSignal();
   if (sig !== null) {
-    process.stdin.pause();
-    process.stdin.unref();
+    process.stdin.destroy();
     return 128 + signalNumberOf(sig);
   }
   const rawBuffer = await stdinDone;
@@ -294,7 +301,10 @@ async function main(): Promise<void> {
   const stateDir = process.env["ORCA_CLAUDE_STATUSLINE_STATE_DIR"] ?? "";
   const wrapperPath = process.env["ORCA_CLAUDE_STATUSLINE_WRAPPER"] ?? "";
 
-  if (process.env["ORCA_CLAUDE_STATUSLINE_ACTIVE"] === "1" || commandPointsToWrapper(prevCmd, wrapperPath)) {
+  if (
+    process.env["ORCA_CLAUDE_STATUSLINE_ACTIVE"] === "1" ||
+    commandPointsToWrapper(prevCmd, wrapperPath)
+  ) {
     process.exitCode = 0;
     return;
   }
@@ -305,7 +315,9 @@ async function main(): Promise<void> {
     return;
   }
   const code = await runWithDownstream(prevCmd, stateDir, signals);
-  if (process.exitCode === undefined) process.exitCode = code;
+  if (process.exitCode === undefined) {
+    process.exitCode = code;
+  }
 }
 
 await main();
