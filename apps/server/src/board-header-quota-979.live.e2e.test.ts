@@ -85,13 +85,13 @@ for (const c of CLOCK_CASES) {
       await expect.poll(() => sheetTextNow(win), { message: "越过 staleAt 之前显示「截至 14 分钟前」", timeout: 8_000 }).toMatch(c.asOf);
       expect.soft(await sheetTextNow(win), "越过 staleAt 之前不标已过期").not.toMatch(/已过期|Expired/u);
       const reds = await redsOf(win);
-      await expect.poll(() => countRedDots(win.trigger, reds), { message: "越过 staleAt 之前：7 天 85% 让页头小红点亮着", timeout: 4_000 }).toBe(1);
+      await expect.poll(() => countRedDots(win.triggerBehindSheet, reds), { message: "越过 staleAt 之前：7 天 85% 让页头小红点亮着", timeout: 4_000 }).toBe(1);
       await win.page.evaluate("window.__quota979NoReload = true");
       await win.cutQuota();
       await liveBoard().advance(win, 75_000);
       await expect.poll(() => sheetTextNow(win), { message: "越过 staleAt 之后自动换成「已过期 · 截至 …」", timeout: 8_000 }).toMatch(c.expired);
       expect.soft(await sheetTextNow(win), "已过期后旧的 7 天 85% 照样显示").toContain("85%");
-      await expect.poll(() => countRedDots(win.trigger, reds), { message: "越过 staleAt 之后页头小红点消失", timeout: 4_000 }).toBe(0);
+      await expect.poll(() => countRedDots(win.triggerBehindSheet, reds), { message: "越过 staleAt 之后页头小红点消失", timeout: 4_000 }).toBe(0);
       expect(await win.page.evaluate("window.__quota979NoReload === true"), "整个过程页面没有刷新").toBe(true);
     } finally {
       await win.close();

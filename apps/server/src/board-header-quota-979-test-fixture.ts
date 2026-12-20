@@ -51,6 +51,11 @@ export interface QuotaWindow979 {
   readonly page: Page;
   /** 页头里的上下文圆圈按钮（小红点画在它旁边）。 */
   readonly trigger: Locator;
+  /**
+   * 还是页头里这个圆圈按钮，但找的时候不跳过读屏隐藏的元素：手机底部抽屉是 modal，开着时背景（含页头）被加上 aria-hidden，
+   * getByRole 默认就找不到它了。只用来量（小红点），不用来点；不取 first，页头里同名按钮不止一个就直接报错，不会量错按钮。
+   */
+  readonly triggerBehindSheet: Locator;
   /** 点圆圈弹出的「模型与用量」详情（电脑 Popover / 手机底部抽屉）。 */
   readonly sheet: Locator;
   /** 触屏窗口用手指 tap，电脑用鼠标 click。 */
@@ -144,6 +149,7 @@ async function openQuotaWindow(live: Live, vp: HeaderViewport, locale: HeaderLoc
   const press = (target: Locator): Promise<void> => (vp.touch ? target.tap() : target.click());
   return {
     page, press, trigger: header.getByRole("button", { name: live.labels[locale].trigger }).first(),
+    triggerBehindSheet: header.getByRole("button", { name: live.labels[locale].trigger, includeHidden: true }),
     sheet: page.getByRole("dialog").filter({ hasText: live.labels[locale].title }).first(),
     openAgent: async (address) => {
       const seat = live.seats.find((s) => s.spec.address === address);
