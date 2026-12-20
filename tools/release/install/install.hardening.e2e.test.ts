@@ -2,7 +2,7 @@
 // 包外 Ed25519 验签（宿主机 node / OpenSSL 3+）在执行候选 bin/node 前拦下伪造签名，
 // 以及缺少 release-metadata.json buildId 直接拒装（不走 index.html 不同源兜底）。
 import { existsSync } from "node:fs";
-import { mkdir, symlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, symlink } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -150,6 +150,27 @@ it("rejects a forged signature using host node before executing candidate bin/no
   expect(existsSync(sentinel)).toBe(false);
 });
 
+async function setupOpensslOnlyEnv(sb: Sandbox, opensslBin: string): Promise<Env> {
+  const extBin = join(sb.root, "ext-openssl-bin");
+  await mkdir(extBin, { recursive: true });
+  await symlink(opensslBin, join(extBin, "openssl"));
+  const sysDirs: string[] = [];
+  for (const dir of ["/usr/bin", "/bin"]) {
+    if (!existsSync(join(dir, "node"))) {
+      sysDirs.push(dir);
+      continue;
+    }
+    const filtered = join(sb.root, `no-node-${dir.slice(1).replaceAll("/", "-")}`);
+    await mkdir(filtered, { recursive: true });
+    for (const entry of await readdir(dir)) {
+      if (entry === "node") continue;
+      await symlink(join(dir, entry), join(filtered, entry));
+    }
+    sysDirs.push(filtered);
+  }
+  return { ...sb.env, PATH: `${extBin}:${sb.fakeBin}:${sysDirs.join(":")}` };
+}
+
 it("rejects a forged signature using external OpenSSL 3+ without host node before executing candidate bin/node", async () => {
   const opensslBin = await findEd25519Openssl();
   if (opensslBin === null) return;
@@ -167,18 +188,39 @@ it("rejects a forged signature using external OpenSSL 3+ without host node befor
     claimedKey: KEY_A,
     archive,
   });
-  const extBin = join(sb.root, "ext-openssl-bin");
-  await mkdir(extBin, { recursive: true });
-  await symlink(opensslBin, join(extBin, "openssl"));
-  const env: Env = { ...sb.env, PATH: `${extBin}:${sb.fakeBin}:/usr/bin:/bin` };
+  const env = await setupOpensslOnlyEnv(sb, opensslBin);
   const res = await runInstallSh(
     sb,
     ["--base-url", server.urlFor(rel.dir), "--expected-key-fingerprint", FP_A, "--no-setup"],
     env,
   );
   expect(refusalOf(res), outputOf(res)).toEqual(REFUSED);
-  expect(outputOf(res)).toContain("Ed25519 verification failed");
+  expect(outputOf(res)).toContain("orca-board install error: Ed25519 verification failed");
   expect(existsSync(sentinel)).toBe(false);
+});
+
+it("installs a validly signed release using external OpenSSL 3+ without host node", async () => {
+  const opensslBin = await findEd25519Openssl();
+  if (opensslBin === null) return;
+  const sb = await createSandbox("orca-hardening-ssl-ok-");
+  await seedFakeTools(sb);
+  const server = await startReleaseServer(join(sb.root, "rel"));
+  opened.push({ sb, server });
+  const rel = await writeRelease(join(sb.root, "rel", "r1"), { version: VERSION, seq: 1, bundledKey: KEY_A });
+  const env = await setupOpensslOnlyEnv(sb, opensslBin);
+  const res = await runInstallSh(
+    sb,
+    ["--base-url", server.urlFor(rel.dir), "--expected-key-fingerprint", FP_A, "--no-setup"],
+    env,
+  );
+  expect(res.code, outputOf(res)).toBe(0);
+  expect(outputOf(res)).not.toContain("no external Ed25519 verifier found");
+  const receiptPath = join(sb.installRoot, "install-receipt.json");
+  expect(existsSync(receiptPath)).toBe(true);
+  expect(existsSync(join(sb.binDir, "orca"))).toBe(true);
+  const receipt = parseJson(await readFile(receiptPath, "utf8"), z.object({ version: z.string(), releaseSeq: z.number() }));
+  expect(receipt.version).toBe(VERSION);
+  expect(receipt.releaseSeq).toBe(1);
 });
 
 it("refuses installation when release-metadata.json is missing buildId (no index.html fallback)", async () => {

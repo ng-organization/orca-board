@@ -17,7 +17,7 @@ curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64位
 `install.sh` 的安全校验流程：
 
 - 先核对 `SHA256SUMS.txt` 摘要，再在解包前扫描全部 `tar` 归档条目，发现越界路径、软链逃逸、硬链接或特殊设备文件立即拒装，绝不先解包落盘。
-- 在执行待装包内任何程序之前，由包外系统工具独立计算、打印并硬比对 `--expected-key-fingerprint` 公钥指纹。首次全新安装时，若宿主机已有 `node` 或 OpenSSL 3+，则在包外优先完成 `release-manifest.sig.json` Ed25519 验签；若裸机 macOS 仅自带 LibreSSL 且无宿主机 `node`，首装仍依赖 HTTPS、`SHA256SUMS.txt` 与包外指纹核对，再使用包内 Node 做清单自检。已装机器重跑时严格只用本地已装的 `current/bin/node` 与固定公钥验签，并拒绝 `releaseSeq` 降级包。
+- 在执行待装包内任何程序之前，由包外系统工具独立计算、打印并硬比对 `--expected-key-fingerprint` 公钥指纹。当宿主机已有 `node` 或 OpenSSL 3+ 时，在执行包内任何程序前于包外完成 `release-manifest.sig.json` Ed25519 验签，可拦截被替换的恶意包。若宿主机既没有 `node` 又没有 OpenSSL 3+（如裸机 macOS 仅带 LibreSSL），没有包外验签器，只能退回用待装包自带的 `node` 自查——此时首装只靠发行源本身加 HTTPS，包外指纹比对防不了换包（攻击者可原样带上真公钥骗过指纹比对、再用包自带的 `node` 跳过验签）；需要真正的首装独立防换包保护，请先安装宿主机 `node` 或 OpenSSL 3+。首次安装完成后，所有后续重装与 `orca upgrade` 均改用本地已装的 `current/bin/node` 与钉死公钥验签，不再信任待装包自带程序，并拒绝 `releaseSeq` 降级包。
 - 原子切换 `current` 软链、写入 `~/.local/bin/orca` POSIX 包装启动脚本（若不在 `PATH` 中请按终端提示加入）与 `install-receipt.json` 收据。自动化脚本可传 `--no-setup` 跳过后续提示。
 
 ## 首次配置与接管现有源码服务
