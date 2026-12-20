@@ -38,6 +38,8 @@ export interface U16BoardEnv {
     readonly viewport: U16Viewport;
     readonly locale: U16Locale;
     readonly useClock?: boolean;
+    /** Opens a touch-screen phone window (hasTouch + isMobile), for tests that tap like a finger. */
+    readonly touch?: boolean;
   }) => Promise<Page>;
 }
 
@@ -59,9 +61,10 @@ async function openBoardPage(
   browser: Browser,
   server: RunningServer,
   proxy: OfflineProxy,
-  options: { readonly viewport: U16Viewport; readonly locale: U16Locale; readonly useClock?: boolean },
+  options: { readonly viewport: U16Viewport; readonly locale: U16Locale; readonly useClock?: boolean; readonly touch?: boolean },
 ): Promise<Page> {
-  const context = await browser.newContext({ viewport: { ...options.viewport }, locale: options.locale });
+  const touch = options.touch === true ? { hasTouch: true, isMobile: true } : {};
+  const context = await browser.newContext({ viewport: { ...options.viewport }, locale: options.locale, ...touch });
   const page = await context.newPage();
   page.setDefaultTimeout(6_000);
   if (options.useClock === true) await page.clock.install();
