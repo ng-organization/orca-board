@@ -146,14 +146,13 @@ function HeaderStatusGroup(props: {
 }
 
 function ConversationHeaderSubtitle(props: {
-  readonly locale: Locale;
-  readonly agent: AgentSummary;
-  readonly telemetry: ConversationTelemetry | null;
-  readonly isDisconnected: boolean;
+  readonly locale: Locale; readonly agent: AgentSummary; readonly displayName: string;
+  readonly telemetry: ConversationTelemetry | null; readonly isDisconnected: boolean;
 }): ReactElement {
-  const { locale, agent, telemetry, isDisconnected } = props;
-  const { roleLabel } = resolveTreeRowLabels(locale, agent.roleLabel, null, true);
-  const roleText = roleLabel !== null && roleLabel.length > 0 ? t(locale, "board.terminal_role_tag", { value: roleLabel }) : null;
+  const { locale, agent, displayName, telemetry, isDisconnected } = props;
+  const { roleLabel, hideRoleTag } = resolveTreeRowLabels(locale, agent.roleLabel, null, true, displayName);
+  const role = roleLabel !== null && roleLabel.length > 0 ? roleLabel : null;
+  const roleText = role !== null ? t(locale, "board.terminal_role_tag", { value: role }) : null;
   const separator = t(locale, "conversation.header_meta_separator");
   const rawShortModel = telemetry?.modelShortName?.trim() ?? "";
   const modelShortName = rawShortModel.length > 0 ? rawShortModel : null;
@@ -164,7 +163,8 @@ function ConversationHeaderSubtitle(props: {
       data-testid="conversation-header-meta"
       className="flex min-w-0 items-center gap-0.5 overflow-hidden text-compact leading-tight whitespace-nowrap text-text-muted lg:gap-1.5 lg:text-caption"
     >
-      {roleText !== null ? (
+      {role !== null && hideRoleTag ? <span className="sr-only">{t(locale, "board.terminal_role_aria", { value: role })}</span> : null}
+      {roleText !== null && !hideRoleTag ? (
         <>
           <span title={roleText} className={isLongRoleLabel(roleText) ? "meta-role-long truncate" : "shrink-0"}>{roleText}</span>
           <span className={META_SEP_CLASS}>{separator}</span>
@@ -221,7 +221,7 @@ interface ResolvedHeaderChrome {
   readonly showMenu: boolean;
 }
 
-function resolveHeaderChrome(props: ConversationHeaderBarProps, isDisconnected: boolean): ResolvedHeaderChrome {
+function resolveHeaderChrome(props: ConversationHeaderBarProps, displayName: string, isDisconnected: boolean): ResolvedHeaderChrome {
   const { locale, agent } = props;
   if (props.manualTerminalMode) {
     return {
@@ -254,9 +254,9 @@ function resolveHeaderChrome(props: ConversationHeaderBarProps, isDisconnected: 
   return {
     surfaceClass: "bg-bg-page",
     leftControl: <MobileDrawerTrigger locale={locale} />,
-    subtitle: agent !== null ? (
-      <ConversationHeaderSubtitle locale={locale} agent={agent} telemetry={props.telemetry ?? null} isDisconnected={isDisconnected} />
-    ) : null,
+    subtitle: agent !== null
+      ? <ConversationHeaderSubtitle locale={locale} agent={agent} displayName={displayName} telemetry={props.telemetry ?? null} isDisconnected={isDisconnected} />
+      : null,
     showMenu: true,
   };
 }
@@ -267,7 +267,7 @@ export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactE
   const rename = useRenameDialogController(agent, props.onRenameAgent);
   const isDisconnected = props.isDisconnected === true;
   const displayName = agent !== null ? formatAgentDisplayName(locale, agent) : t(locale, "board.agent_exited_fallback_name");
-  const chrome = resolveHeaderChrome(props, isDisconnected);
+  const chrome = resolveHeaderChrome(props, displayName, isDisconnected);
 
   return (
     <header
