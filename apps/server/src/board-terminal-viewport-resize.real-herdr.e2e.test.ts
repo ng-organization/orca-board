@@ -1,20 +1,13 @@
 // 验收测试：#625 第 2 条（真实隔离 herdr-core 浏览器端到端）：
 // 独立桌面观看方保持 148×40 → 浏览器 390×844 打开终端画面 → 真实 herdr-core 列数变为手机宽度（20–65）且零横向滚动 → 关闭画面后还原回 148×40。
-import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Readable, Writable } from "node:stream";
 import { parseJson } from "@orca-board/contract";
-import { ORCA_HC_BIN_ENV, readNonEmptyEnv } from "@orca-board/host-runtime";
 import { type BrowserContext } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import {
-  HERDR_FRAME_DATA,
-  HerdrFramedParser,
-  encodeHerdrFrame,
-} from "./adapters/herdr-framed-protocol.ts";
 import {
   bootWithBoardClock,
   expandCollapsedProjects,
@@ -24,151 +17,18 @@ import {
 } from "./board-browser-test-fixture.ts";
 import { eventually, waitScreenShows } from "./board-live-terminal-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
-import { waitUntil } from "./terminal-screen-stream-test-fixture.ts";
+import {
+  RealHcDesktopViewer,
+  buildIsolatedHcEnv,
+  resolveRealHcBin,
+} from "./real-herdr-desktop-viewer-test-fixture.ts";
 
 const TERMINAL_NAME = "vt625-real";
 const DESKTOP_SIZE = { cols: 148, rows: 40 } as const;
 const MOBILE_VIEWPORT = { width: 390, height: 844 } as const;
 
 const RunOutputSchema = z.object({ address: z.string().min(1) });
-const SizeDataSchema = z.object({ cols: z.number().int(), rows: z.number().int() });
 const OverflowSchema = z.object({ doc: z.number(), body: z.number(), inner: z.number() });
-const RpcFrameSchema = z.object({
-  id: z.number().int().optional(),
-  method: z.string().optional(),
-  params: z.object({
-    type: z.string().optional(),
-    terminal: z.string().optional(),
-    data: z.unknown().optional(),
-  }).optional(),
-  result: z.unknown().optional(),
-});
-
-interface Dimensions {
-  readonly cols: number;
-  readonly rows: number;
-}
-
-function resolveRealHcBin(): string | null {
-  const candidate = readNonEmptyEnv(process.env, ORCA_HC_BIN_ENV) ?? "hc";
-  const probe = spawnSync(candidate, ["--version"], { stdio: "ignore", timeout: 2000 });
-  if (probe.error === undefined && probe.status === 0) return candidate;
-  if (process.env["ORCA_REQUIRE_REAL_HC"] === "1") {
-    throw new Error(`ORCA_REQUIRE_REAL_HC=1 is set, but "${candidate}" binary is not available`);
-  }
-  return null;
-}
-
-function buildIsolatedHcEnv(runtimeDir: string, rootDir: string, session: string): Record<string, string> {
-  const dirs = {
-    XDG_STATE_HOME: join(rootDir, "xdg-state"),
-    XDG_DATA_HOME: join(rootDir, "xdg-data"),
-    XDG_CONFIG_HOME: join(rootDir, "xdg-config"),
-    HOME: join(rootDir, "home"),
-  };
-  for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return {
-    PATH: process.env["PATH"] ?? "",
-    XDG_RUNTIME_DIR: runtimeDir,
-    HC_SESSION: session,
-    ...dirs,
-  };
-}
-
-class RealHcDesktopViewer {
-  private readonly address: string;
-  private readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
-  private readonly parser: HerdrFramedParser;
-  private readonly pending = new Map<number, (result: unknown) => void>();
-  private readonly listeners = new Set<() => void>();
-  private helloDone = false;
-  private nextId = 1;
-  private subChannel: number | null = null;
-  latestSize: Dimensions | null = null;
-
-  constructor(hcBin: string, env: Readonly<Record<string, string>>, address: string) {
-    this.address = address;
-    this.child = spawn(hcBin, ["connect"], { env: { ...env }, stdio: ["pipe", "pipe", "pipe"] });
-    this.parser = new HerdrFramedParser({
-      onHelloLine: () => { this.helloDone = true; this.notify(); },
-      onFrame: (frame) => { this.onFrame(frame.channel, frame.kind, frame.payload); },
-      onProtocolError: () => undefined,
-    });
-    this.child.stdout.on("data", (chunk: Buffer) => { this.parser.push(chunk); });
-    this.child.stdin.write('{"jsonrpc":"2.0","id":0,"method":"hello","params":{"framed":true}}\n');
-  }
-
-  onChange(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
-  }
-
-  async attachDesktop(cols: number, rows: number): Promise<void> {
-    await waitUntil(this, () => this.helloDone, 2000, "real hc hello");
-    const sub = await this.call("events.subscribe", { terminal: this.address });
-    this.subChannel = z.object({ channel: z.number().int() }).parse(sub).channel;
-    await this.call("terminal.attach", {
-      terminal: this.address,
-      cols,
-      rows,
-      observe: false,
-      resize_notifications: true,
-    });
-    this.latestSize = await this.getSize();
-    this.notify();
-  }
-
-  async getSize(): Promise<Dimensions> {
-    const raw = await this.call("terminal.get", { terminal: this.address });
-    return SizeDataSchema.parse(raw);
-  }
-
-  close(): void {
-    this.child.stdin.end();
-    this.child.kill("SIGTERM");
-  }
-
-  private call(method: string, params: Readonly<Record<string, unknown>>): Promise<unknown> {
-    const id = this.nextId;
-    this.nextId += 1;
-    const payload = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }), "utf8");
-    return new Promise<unknown>((resolveReply) => {
-      this.pending.set(id, resolveReply);
-      this.child.stdin.write(encodeHerdrFrame(0, HERDR_FRAME_DATA, payload));
-    });
-  }
-
-  private onFrame(channel: number, kind: number, payload: Buffer): void {
-    if (kind !== HERDR_FRAME_DATA) return;
-    if (channel === 0) {
-      const parsed = RpcFrameSchema.safeParse(parseJson(payload.toString("utf8"), z.unknown()));
-      if (parsed.success && parsed.data.id !== undefined) {
-        const resolveReply = this.pending.get(parsed.data.id);
-        this.pending.delete(parsed.data.id);
-        resolveReply?.(parsed.data.result);
-      }
-      return;
-    }
-    if (channel === this.subChannel) this.handleSubscriptionData(payload);
-  }
-
-  private handleSubscriptionData(payload: Buffer): void {
-    for (const line of payload.toString("utf8").split("\n")) {
-      if (line.trim().length === 0) continue;
-      const ev = RpcFrameSchema.safeParse(parseJson(line, z.unknown()));
-      if (!ev.success || ev.data.params?.type !== "size" || ev.data.params.terminal !== this.address) continue;
-      const size = SizeDataSchema.safeParse(ev.data.params.data);
-      if (size.success) {
-        this.latestSize = size.data;
-        this.notify();
-      }
-    }
-  }
-
-  private notify(): void {
-    for (const listener of [...this.listeners]) listener();
-  }
-}
 
 async function verifyMobileResizeOnRealCore(
   context: BrowserContext,
@@ -188,9 +48,10 @@ async function verifyMobileResizeOnRealCore(
   await waitScreenShows(page, "vt625-real-ready", 5000);
 
   const narrowed = await eventually(
-    () => viewer.latestSize !== null && viewer.latestSize.cols >= 20 && viewer.latestSize.cols <= 65,
+    () => viewer.getFatalError() !== null || (viewer.latestSize !== null && viewer.latestSize.cols >= 20 && viewer.latestSize.cols <= 65),
     2500,
   );
+  viewer.assertHealthy();
   const mobileSize = await viewer.getSize();
   if (!narrowed || mobileSize.cols < 20 || mobileSize.cols > 65 || mobileSize.cols >= DESKTOP_SIZE.cols) {
     throw new Error(`Expected mobile cols in [20, 65] on real herdr-core, got ${String(mobileSize.cols)}x${String(mobileSize.rows)}`);
@@ -212,9 +73,10 @@ async function verifyMobileResizeOnRealCore(
   await drawer.getByTestId("devices-open-button").click();
   await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
   const restored = await eventually(
-    () => viewer.latestSize?.cols === DESKTOP_SIZE.cols && viewer.latestSize.rows === DESKTOP_SIZE.rows,
+    () => viewer.getFatalError() !== null || (viewer.latestSize?.cols === DESKTOP_SIZE.cols && viewer.latestSize.rows === DESKTOP_SIZE.rows),
     2500,
   );
+  viewer.assertHealthy();
   const afterClose = await viewer.getSize();
   if (!restored || afterClose.cols !== DESKTOP_SIZE.cols || afterClose.rows !== DESKTOP_SIZE.rows) {
     throw new Error(`Expected restore to ${String(DESKTOP_SIZE.cols)}x${String(DESKTOP_SIZE.rows)}, got ${String(afterClose.cols)}x${String(afterClose.rows)}`);
@@ -261,6 +123,7 @@ async function runRealHerdrBrowserFlow(hcBin: string): Promise<"real_herdr_core"
     await withBoardBrowserContext({ viewport: MOBILE_VIEWPORT, deviceScaleFactor: 1, locale: "zh-CN" }, async (context) => {
       await verifyMobileResizeOnRealCore(context, runningServer, activeViewer);
     });
+    activeViewer.assertHealthy();
     return "real_herdr_core";
   } finally {
     viewer?.close();
