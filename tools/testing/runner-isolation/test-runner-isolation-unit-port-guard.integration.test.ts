@@ -1,7 +1,7 @@
 // #967 审查补测：覆盖延迟连接不卡死收尾、零真实连接 + 错误码断言、afterAll 与多条违规合并。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -127,8 +127,36 @@ function hostExpr(kind: "ipv4" | "localhost"): string {
   return kind === "ipv4" ? '["127", "0", "0", "1"].join(".")' : '["local", "host"].join("")';
 }
 
-function delayedProbeSource(scheduler: "setTimeout" | "setImmediate", marker: string): string {
-  const scheduleCall = scheduler === "setTimeout" ? "setTimeout(attempt, 0)" : "setImmediate(attempt)";
+/** 只在报错行（排除 ✓ 通过行与汇总行）里同时找到文件名与目标地址端口。 */
+function hasViolationLine(output: string, fileName: string, endpointPattern: RegExp): boolean {
+  return output.split("\n").some((line) => {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith("✓") || /^(?:Test Files|Tests|Start at|Duration|filter:)\b/u.test(trimmed)) return false;
+    return trimmed.includes(fileName) && endpointPattern.test(trimmed);
+  });
+}
+
+async function listLeftoverRunDirs(ws: ChildWorkspace): Promise<string[]> {
+  return (await readdir(join(ws.root, "tmp"))).filter((name) => name.startsWith("orca-test-run-"));
+}
+
+function delayedProbeSource(scheduler: "setTimeout" | "setImmediate" | "setTimeoutThen1ms", marker: string): string {
+  const triggerBody =
+    scheduler === "setTimeoutThen1ms"
+      ? "setTimeout(() => { void (async () => { await new Promise((r) => setTimeout(r, 1)); attempt(); })(); }, 0);"
+      : scheduler === "setTimeout"
+        ? "setTimeout(attempt, 0);"
+        : "setImmediate(attempt);";
+  const attemptLines =
+    scheduler === "setTimeoutThen1ms"
+      ? [
+          '    const s = new Socket(); s.on("error", () => {}); s.connect(port, host);',
+          `    writeFileSync(${JSON.stringify(marker)}, "fired");`,
+        ]
+      : [
+          `    writeFileSync(${JSON.stringify(marker)}, "fired");`,
+          '    const s = new Socket(); s.on("error", () => {}); s.connect(port, host);',
+        ];
   return [
     'import { writeFileSync } from "node:fs";',
     'import { Socket } from "node:net";',
@@ -137,10 +165,9 @@ function delayedProbeSource(scheduler: "setTimeout" | "setImmediate", marker: st
     "const port = 2999 + 1;",
     'it("delayed-case", () => {',
     "  const attempt = () => {",
-    `    writeFileSync(${JSON.stringify(marker)}, "fired");`,
-    '    const s = new Socket(); s.on("error", () => {}); s.connect(port, host);',
+    ...attemptLines,
     "  };",
-    `  ${scheduleCall};`,
+    `  ${triggerBody}`,
     "});",
     "",
   ].join("\n");
@@ -167,7 +194,7 @@ function zeroConnectProbeSource(port: number, reportPath: string): string {
 }
 
 it.for(["setTimeout", "setImmediate"] as const)(
-  "#967 补测：最后一条测试用 %s 在测试结束后才连真端口并吞错：非 0 退出、点名文件与地址且快速收尾",
+  "#967 补测：最后一条测试用 %s 在测试结束后才连真端口并吞错：非 0 退出、报错行点名文件与地址、无残余目录且快速收尾",
   async (scheduler, { signal }) => {
     const ws = await setupWorkspace();
     const fileName = `delayed-${scheduler.toLowerCase()}.test.ts`;
@@ -177,20 +204,42 @@ it.for(["setTimeout", "setImmediate"] as const)(
     expect({
       fired: existsSync(marker),
       nonZero: res.code !== null && res.code !== 0,
-      namesFile: res.output.includes(fileName),
-      namesEndpoint: res.output.includes("127.0.0.1:3000"),
+      hasViolation: hasViolationLine(res.output, fileName, /127\.0\.0\.1:3000/u),
       noWorkerHang: !res.output.includes("Failed to terminate forks worker"),
       fastFinish: res.elapsedMs < 8_000,
+      leftoverRunDirs: await listLeftoverRunDirs(ws),
     }, res.output).toEqual({
       fired: true,
       nonZero: true,
-      namesFile: true,
-      namesEndpoint: true,
+      hasViolation: true,
       noWorkerHang: true,
       fastFinish: true,
+      leftoverRunDirs: [],
     });
   },
 );
+
+it("#967 补测：setTimeout(0) 后再等 1ms 才连真端口：若回调触发必非 0 退出且报错点名，无残余目录", async ({ signal }) => {
+  const ws = await setupWorkspace();
+  const fileName = "delayed-settimeout-then-1ms.test.ts";
+  const marker = join(ws.evidenceDir, "setTimeoutThen1ms");
+  await writeFile(join(ws.root, "tools", fileName), delayedProbeSource("setTimeoutThen1ms", marker), "utf8");
+  const res = await runProbe(ws, fileName, signal);
+  const fired = existsSync(marker);
+  expect({
+    leftoverRunDirs: await listLeftoverRunDirs(ws),
+    nonZero: !fired || (res.code !== null && res.code !== 0),
+    hasViolation: !fired || hasViolationLine(res.output, fileName, /127\.0\.0\.1:3000/u),
+    noWorkerHang: !res.output.includes("Failed to terminate forks worker"),
+    fastFinish: res.elapsedMs < 8_000,
+  }, res.output).toEqual({
+    leftoverRunDirs: [],
+    nonZero: true,
+    hasViolation: true,
+    noWorkerHang: true,
+    fastFinish: true,
+  });
+});
 
 it("#967 补测：unit 测试连外层真在听的端口：外层收到 0 个连接且错误码为 ERR_ORCA_UNIT_PORT_BLOCKED", async ({ signal }) => {
   const ws = await setupWorkspace();
@@ -204,12 +253,12 @@ it("#967 补测：unit 测试连外层真在听的端口：外层收到 0 个连
     nonZero: res.code !== null && res.code !== 0,
     errorCode: seenCode,
     serverConnections: server.connections(),
-    namesEndpoint: res.output.includes(`127.0.0.1:${String(server.port)}`),
+    hasViolation: hasViolationLine(res.output, fileName, new RegExp(`127\\.0\\.0\\.1:${String(server.port)}`, "u")),
   }, res.output).toEqual({
     nonZero: true,
     errorCode: "ERR_ORCA_UNIT_PORT_BLOCKED",
     serverConnections: 0,
-    namesEndpoint: true,
+    hasViolation: true,
   });
 });
 
@@ -229,9 +278,8 @@ it("#967 补测：afterAll 中连真端口并吞错：子 vitest 非 0 退出并
   const res = await runProbe(ws, fileName, signal);
   expect({
     nonZero: res.code !== null && res.code !== 0,
-    namesFile: res.output.includes(fileName),
-    namesEndpoint: /localhost:3000|127\.0\.0\.1:3000/u.test(res.output),
-  }, res.output).toEqual({ nonZero: true, namesFile: true, namesEndpoint: true });
+    hasViolation: hasViolationLine(res.output, fileName, /localhost:3000|127\.0\.0\.1:3000/u),
+  }, res.output).toEqual({ nonZero: true, hasViolation: true });
 });
 
 it("#967 补测：同一测试内连多个真端口并吞错：合并报错并同时列出全部目标地址与端口", async ({ signal }) => {
@@ -253,7 +301,7 @@ it("#967 补测：同一测试内连多个真端口并吞错：合并报错并�
   expect({
     nonZero: res.code !== null && res.code !== 0,
     namesCount: res.output.includes("Blocked 2 TCP connect attempt(s)"),
-    namesFirst: res.output.includes("127.0.0.1:3000"),
-    namesSecond: res.output.includes("localhost:3001"),
-  }, res.output).toEqual({ nonZero: true, namesCount: true, namesFirst: true, namesSecond: true });
+    hasFirst: hasViolationLine(res.output, fileName, /127\.0\.0\.1:3000/u),
+    hasSecond: hasViolationLine(res.output, fileName, /localhost:3001/u),
+  }, res.output).toEqual({ nonZero: true, namesCount: true, hasFirst: true, hasSecond: true });
 });
