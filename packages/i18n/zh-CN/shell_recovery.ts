@@ -1,4 +1,6 @@
 export const zhCnShellRecovery = {
+  "shell_recovery.slow_boot_heading": "正在加载看板…",
+  "shell_recovery.slow_boot_body": "当前网络较慢，正在下载页面资源，请稍候。",
   "shell_recovery.boot_heading": "看板未完成加载",
   "shell_recovery.boot_body": "可能是后台升级中或暂时连不上。重新载入不会清除配对凭证。",
   "shell_recovery.sw_heading": "暂时连不上看板",

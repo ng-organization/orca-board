@@ -2,6 +2,8 @@ import { defineTranslation } from "../src/types.ts";
 import type { zhCnShellRecovery } from "../zh-CN/shell_recovery.ts";
 
 export const enShellRecovery = defineTranslation<typeof zhCnShellRecovery>()({
+  "shell_recovery.slow_boot_heading": "Loading board…",
+  "shell_recovery.slow_boot_body": "The connection is slow and page assets are still downloading. Please wait.",
   "shell_recovery.boot_heading": "Board failed to load",
   "shell_recovery.boot_body": "The server may be updating or temporarily unavailable. Reloading keeps your pairing credential.",
   "shell_recovery.sw_heading": "Board is unavailable",
