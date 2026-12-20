@@ -140,23 +140,8 @@ async function listLeftoverRunDirs(ws: ChildWorkspace): Promise<string[]> {
   return (await readdir(join(ws.root, "tmp"))).filter((name) => name.startsWith("orca-test-run-"));
 }
 
-function delayedProbeSource(scheduler: "setTimeout" | "setImmediate" | "setTimeoutThen1ms", marker: string): string {
-  const triggerBody =
-    scheduler === "setTimeoutThen1ms"
-      ? "setTimeout(() => { void (async () => { await new Promise((r) => setTimeout(r, 1)); attempt(); })(); }, 0);"
-      : scheduler === "setTimeout"
-        ? "setTimeout(attempt, 0);"
-        : "setImmediate(attempt);";
-  const attemptLines =
-    scheduler === "setTimeoutThen1ms"
-      ? [
-          '    const s = new Socket(); s.on("error", () => {}); s.connect(port, host);',
-          `    writeFileSync(${JSON.stringify(marker)}, "fired");`,
-        ]
-      : [
-          `    writeFileSync(${JSON.stringify(marker)}, "fired");`,
-          '    const s = new Socket(); s.on("error", () => {}); s.connect(port, host);',
-        ];
+function delayedProbeSource(scheduler: "setTimeout" | "setImmediate", marker: string): string {
+  const triggerBody = scheduler === "setTimeout" ? "setTimeout(attempt, 0);" : "setImmediate(attempt);";
   return [
     'import { writeFileSync } from "node:fs";',
     'import { Socket } from "node:net";',
@@ -165,10 +150,32 @@ function delayedProbeSource(scheduler: "setTimeout" | "setImmediate" | "setTimeo
     "const port = 2999 + 1;",
     'it("delayed-case", () => {',
     "  const attempt = () => {",
-    ...attemptLines,
+    `    writeFileSync(${JSON.stringify(marker)}, "fired");`,
+    '    const s = new Socket(); s.on("error", () => {}); s.connect(port, host);',
     "  };",
     `  ${triggerBody}`,
     "});",
+    "",
+  ].join("\n");
+}
+
+function stopHookProbeSource(marker: string): string {
+  return [
+    'import { writeFileSync } from "node:fs";',
+    'import { Socket } from "node:net";',
+    'import { it } from "vitest";',
+    `const host = ${hostExpr("ipv4")};`,
+    "const port = 2999 + 1;",
+    "let ran = false;",
+    'process.on("message", (msg) => {',
+    '  if (ran || typeof msg !== "object" || msg === null || msg.type !== "stop") return;',
+    "  ran = true;",
+    "  const until = Date.now() + 500;",
+    "  while (Date.now() < until) { /* wait past early globalSetup teardown */ }",
+    '  const s = new Socket(); s.on("error", () => {}); s.connect(port, host);',
+    `  writeFileSync(${JSON.stringify(marker)}, "fired");`,
+    "});",
+    'it("stop-hook-case", () => {});',
     "",
   ].join("\n");
 }
@@ -219,20 +226,21 @@ it.for(["setTimeout", "setImmediate"] as const)(
   },
 );
 
-it("#967 补测：setTimeout(0) 后再等 1ms 才连真端口：若回调触发必非 0 退出且报错点名，无残余目录", async ({ signal }) => {
+it("#967 补测：worker 收到 stop 消息忙 500ms 后才连真端口并吞错：必触发、非 0 退出、报错行点名且无残余目录", async ({ signal }) => {
   const ws = await setupWorkspace();
-  const fileName = "delayed-settimeout-then-1ms.test.ts";
-  const marker = join(ws.evidenceDir, "setTimeoutThen1ms");
-  await writeFile(join(ws.root, "tools", fileName), delayedProbeSource("setTimeoutThen1ms", marker), "utf8");
+  const fileName = "delayed-on-stop.test.ts";
+  const marker = join(ws.evidenceDir, "onStop");
+  await writeFile(join(ws.root, "tools", fileName), stopHookProbeSource(marker), "utf8");
   const res = await runProbe(ws, fileName, signal);
-  const fired = existsSync(marker);
   expect({
+    fired: existsSync(marker),
     leftoverRunDirs: await listLeftoverRunDirs(ws),
-    nonZero: !fired || (res.code !== null && res.code !== 0),
-    hasViolation: !fired || hasViolationLine(res.output, fileName, /127\.0\.0\.1:3000/u),
+    nonZero: res.code !== null && res.code !== 0,
+    hasViolation: hasViolationLine(res.output, fileName, /127\.0\.0\.1:3000/u),
     noWorkerHang: !res.output.includes("Failed to terminate forks worker"),
     fastFinish: res.elapsedMs < 8_000,
   }, res.output).toEqual({
+    fired: true,
     leftoverRunDirs: [],
     nonZero: true,
     hasViolation: true,
