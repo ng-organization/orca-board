@@ -4,7 +4,7 @@ import type { ConversationEvent, Segment5BoardEvent } from "@orca-board/contract
 import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
+import type { EventStreamAdapter } from "../state/event-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
@@ -13,7 +13,7 @@ import {
   createFakeSeg3Fetch,
   createMemoryStorage,
   makeSeg3BoardSnapshot,
-} from "../conversation/board-conversation-test-fixture.ts";
+} from "../../testing/conversation/board-conversation-test-fixture.ts";
 
 const ZH_HINT = zhCnShellRecovery["shell_recovery.unreachable_tailscale_hint"];
 const EN_HINT = enShellRecovery["shell_recovery.unreachable_tailscale_hint"];
