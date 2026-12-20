@@ -7,62 +7,51 @@ const LOCALE_KEY = "orca-board.locale";
 const SHELL_CACHE_PREFIX = "orca-board-shell:";
 const DISMISS_GLOBAL_KEY = "__ORCA_BOOT_FALLBACK_DISMISS__";
 const MAIN_SCRIPT_SELECTOR = 'script[type="module"][src*="/assets/index-"]';
+const HEALTH_PROBE_PATH = "/health";
 const BOOT_TIMEOUT_MS = 10_000;
 const SLOW_BOOT_MAX_MS = 120_000;
+const HEALTH_PROBE_TIMEOUT_MS = 3_000;
 const RUNTIME_ERROR_GRACE_MS = 50;
 const CACHE_CLEAR_TIMEOUT_MS = 3_000;
 
 type FallbackLocale = "zh-CN" | "en";
-type FallbackMode = "idle" | "slow" | "failed" | "dismissed";
+type FailureKind = "failed" | "unreachable";
+type FallbackMode = "idle" | "slow" | FailureKind | "dismissed";
 
 interface SlowCopy { readonly heading: string; readonly body: string }
 interface FailureCopy extends SlowCopy { readonly action: string }
 interface CacheClearResult { readonly ok: boolean; readonly reason: string | null }
 
 interface FallbackState {
-  mode: FallbackMode;
-  reloading: boolean;
-  mainScriptLoaded: boolean;
-  mainScriptErrored: boolean;
-  windowLoaded: boolean;
-  runtimeErrored: boolean;
-  bootTimer: number | null;
-  hardTimeoutTimer: number | null;
-  graceTimer: number | null;
-  observer: MutationObserver | null;
+  mode: FallbackMode; reloading: boolean;
+  mainScriptLoaded: boolean; mainScriptErrored: boolean; windowLoaded: boolean; runtimeErrored: boolean;
+  bootTimer: number | null; hardTimeoutTimer: number | null; graceTimer: number | null;
+  probeTimer: number | null; probeController: AbortController | null; observer: MutationObserver | null;
 }
 
-interface FallbackContext {
-  readonly state: FallbackState;
-  detachListeners: () => void;
+interface FallbackContext { readonly state: FallbackState; detachListeners: () => void }
+
+const dict = (locale: FallbackLocale): typeof zhCnShellRecovery | typeof enShellRecovery =>
+  locale === "en" ? enShellRecovery : zhCnShellRecovery;
+
+function readSlowCopy(locale: FallbackLocale): SlowCopy {
+  const d = dict(locale);
+  return { heading: d["shell_recovery.slow_boot_heading"], body: d["shell_recovery.slow_boot_body"] };
 }
 
-const SLOW_COPY: Readonly<Record<FallbackLocale, SlowCopy>> = {
-  "zh-CN": {
-    heading: zhCnShellRecovery["shell_recovery.slow_boot_heading"],
-    body: zhCnShellRecovery["shell_recovery.slow_boot_body"],
-  },
-  en: {
-    heading: enShellRecovery["shell_recovery.slow_boot_heading"],
-    body: enShellRecovery["shell_recovery.slow_boot_body"],
-  },
-};
+function readFailureCopy(locale: FallbackLocale, kind: FailureKind): FailureCopy {
+  const d = dict(locale);
+  return kind === "unreachable"
+    ? { heading: d["shell_recovery.unreachable_heading"], body: d["shell_recovery.unreachable_boot_body"], action: d["shell_recovery.reload_action"] }
+    : { heading: d["shell_recovery.boot_heading"], body: d["shell_recovery.boot_body"], action: d["shell_recovery.reload_action"] };
+}
 
-const FAILURE_COPY: Readonly<Record<FallbackLocale, FailureCopy>> = {
-  "zh-CN": {
-    heading: zhCnShellRecovery["shell_recovery.boot_heading"],
-    body: zhCnShellRecovery["shell_recovery.boot_body"],
-    action: zhCnShellRecovery["shell_recovery.reload_action"],
-  },
-  en: {
-    heading: enShellRecovery["shell_recovery.boot_heading"],
-    body: enShellRecovery["shell_recovery.boot_body"],
-    action: enShellRecovery["shell_recovery.reload_action"],
-  },
-};
+const formatError = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+const isNavigatorOffline = (): boolean => typeof navigator !== "undefined" && !navigator.onLine;
+const isTerminalMode = (mode: FallbackMode): boolean => mode === "dismissed" || mode === "failed" || mode === "unreachable";
 
-function formatError(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+function isFetchNetworkError(err: unknown): boolean {
+  return err instanceof TypeError || (typeof err === "object" && err !== null && "name" in err && err.name === "TypeError");
 }
 
 function resolveLocale(): FallbackLocale {
@@ -92,13 +81,9 @@ function clearShellCachesOnly(): Promise<CacheClearResult> {
   if (typeof caches === "undefined" || typeof caches.keys !== "function") {
     return Promise.resolve({ ok: true, reason: null });
   }
-  return caches
-    .keys()
+  return caches.keys()
     .then((keys) => Promise.all(keys.filter((key) => key.startsWith(SHELL_CACHE_PREFIX)).map((key) => caches.delete(key))))
-    .then(
-      () => ({ ok: true, reason: null }),
-      (err: unknown) => ({ ok: false, reason: formatError(err) }),
-    );
+    .then(() => ({ ok: true, reason: null }), (err: unknown) => ({ ok: false, reason: formatError(err) }));
 }
 
 function ensureFallbackContainer(): HTMLElement | null {
@@ -125,6 +110,13 @@ function clearTimers(state: FallbackState): void {
   state.graceTimer = clearTimer(state.graceTimer);
 }
 
+function cancelHealthProbe(state: FallbackState): void {
+  state.probeTimer = clearTimer(state.probeTimer);
+  const controller = state.probeController;
+  state.probeController = null;
+  if (controller !== null && !controller.signal.aborted) controller.abort();
+}
+
 function buildCardShell(copy: SlowCopy): HTMLDivElement {
   const card = document.createElement("div");
   card.className = "boot-fallback-card";
@@ -134,8 +126,7 @@ function buildCardShell(copy: SlowCopy): HTMLDivElement {
   const desc = document.createElement("p");
   desc.className = "boot-fallback-body";
   desc.textContent = copy.body;
-  card.appendChild(heading);
-  card.appendChild(desc);
+  card.append(heading, desc);
   return card;
 }
 
@@ -163,6 +154,7 @@ function presentCard(container: HTMLElement, role: "status" | "alert", card: HTM
 function triggerReload(state: FallbackState, button: HTMLButtonElement): void {
   if (state.reloading) return;
   state.reloading = true;
+  cancelHealthProbe(state);
   button.disabled = true;
   let navigated = false;
   const navigate = (): void => {
@@ -177,33 +169,27 @@ function triggerReload(state: FallbackState, button: HTMLButtonElement): void {
       if (!result.ok && result.reason !== null) button.dataset["cacheClearError"] = result.reason;
       navigate();
     },
-    (err: unknown) => {
-      button.dataset["cacheClearError"] = formatError(err);
-      navigate();
-    },
+    (err: unknown) => { button.dataset["cacheClearError"] = formatError(err); navigate(); },
   );
 }
 
 function createInitialState(): FallbackState {
   return {
-    mode: "idle", reloading: false,
-    mainScriptLoaded: false, mainScriptErrored: false, windowLoaded: false, runtimeErrored: false,
-    bootTimer: null, hardTimeoutTimer: null, graceTimer: null, observer: null,
+    mode: "idle", reloading: false, mainScriptLoaded: false, mainScriptErrored: false, windowLoaded: false, runtimeErrored: false,
+    bootTimer: null, hardTimeoutTimer: null, graceTimer: null, probeTimer: null, probeController: null, observer: null,
   };
 }
 
 function dismissFallback(ctx: FallbackContext): void {
   if (ctx.state.mode === "dismissed") return;
   ctx.state.mode = "dismissed";
+  cancelHealthProbe(ctx.state);
   clearTimers(ctx.state);
   ctx.detachListeners();
   ctx.state.observer?.disconnect();
   ctx.state.observer = null;
   const container = document.getElementById(FALLBACK_ID);
-  if (container !== null) {
-    container.hidden = true;
-    container.textContent = "";
-  }
+  if (container !== null) { container.hidden = true; container.textContent = ""; }
 }
 
 function watchRoot(ctx: FallbackContext): void {
@@ -216,39 +202,73 @@ function watchRoot(ctx: FallbackContext): void {
   }
 }
 
-function scheduleFailureGrace(ctx: FallbackContext): void {
+function scheduleFailureGrace(ctx: FallbackContext, kind: FailureKind = "failed", probe = false): void {
   const { state } = ctx;
-  if (state.mode === "dismissed" || state.mode === "failed" || state.graceTimer !== null) return;
-  state.graceTimer = window.setTimeout(() => { state.graceTimer = null; showFailed(ctx); }, RUNTIME_ERROR_GRACE_MS);
+  if (isTerminalMode(state.mode) || state.graceTimer !== null) return;
+  state.graceTimer = window.setTimeout(() => { state.graceTimer = null; presentFailure(ctx, kind, probe); }, RUNTIME_ERROR_GRACE_MS);
 }
 
-function showFailed(ctx: FallbackContext): void {
+function handleHealthProbeError(ctx: FallbackContext, controller: AbortController | null, didTimeout: () => boolean, err: unknown): void {
   const { state } = ctx;
-  if (state.mode === "dismissed" || state.mode === "failed") return;
+  if (state.probeController !== controller) return;
+  state.probeTimer = clearTimer(state.probeTimer);
+  state.probeController = null;
+  if (state.reloading || state.mode === "dismissed" || state.mode === "unreachable") return;
+  if (isBoardMounted()) { dismissFallback(ctx); return; }
+  const aborted = controller !== null && controller.signal.aborted;
+  if (isNavigatorOffline() || (!didTimeout() && !aborted && isFetchNetworkError(err))) presentFailure(ctx, "unreachable");
+}
+
+function startHealthProbe(ctx: FallbackContext): void {
+  const { state } = ctx;
+  cancelHealthProbe(state);
+  if (isNavigatorOffline()) { presentFailure(ctx, "unreachable"); return; }
+  if (typeof window.fetch !== "function") return;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  let timedOut = false;
+  state.probeController = controller;
+  state.probeTimer = window.setTimeout(() => {
+    state.probeTimer = null;
+    timedOut = true;
+    if (controller !== null && !controller.signal.aborted) controller.abort();
+    else if (isNavigatorOffline()) handleHealthProbeError(ctx, controller, () => timedOut, new Error("offline"));
+  }, HEALTH_PROBE_TIMEOUT_MS);
+  const init: RequestInit = controller === null ? { cache: "no-store" } : { cache: "no-store", signal: controller.signal };
+  window.fetch(HEALTH_PROBE_PATH, init).then(
+    () => { if (state.probeController === controller) { state.probeTimer = clearTimer(state.probeTimer); state.probeController = null; } },
+    (err: unknown) => { handleHealthProbeError(ctx, controller, () => timedOut, err); },
+  );
+}
+
+function presentFailure(ctx: FallbackContext, kind: FailureKind = "failed", probe = false): void {
+  const { state } = ctx;
+  const resolvedKind: FailureKind = isNavigatorOffline() ? "unreachable" : kind;
+  const blocked = state.reloading || state.mode === "dismissed" || state.mode === "unreachable" || (resolvedKind === "failed" && state.mode === "failed");
+  if (blocked) return;
   if (isBoardMounted()) { dismissFallback(ctx); return; }
   watchRoot(ctx);
   const container = ensureFallbackContainer();
-  if (container === null) { scheduleFailureGrace(ctx); return; }
-  state.mode = "failed";
+  if (container === null) { scheduleFailureGrace(ctx, resolvedKind, probe); return; }
+  state.mode = resolvedKind;
+  cancelHealthProbe(state);
   clearTimers(state);
   ctx.detachListeners();
-  const card = buildFailureCard(FAILURE_COPY[resolveLocale()], (btn) => { triggerReload(state, btn); });
-  presentCard(container, "alert", card);
+  presentCard(container, "alert", buildFailureCard(readFailureCopy(resolveLocale(), resolvedKind), (btn) => { triggerReload(state, btn); }));
+  if (probe && resolvedKind === "failed") startHealthProbe(ctx);
 }
 
 function showSlow(ctx: FallbackContext): void {
   const { state } = ctx;
   if (state.mode !== "idle") return;
   if (isBoardMounted()) { dismissFallback(ctx); return; }
+  if (isNavigatorOffline()) { presentFailure(ctx, "unreachable"); return; }
   watchRoot(ctx);
   const container = ensureFallbackContainer();
-  if (container === null) {
-    state.bootTimer = window.setTimeout(() => { onBootTimeout(ctx); }, RUNTIME_ERROR_GRACE_MS);
-    return;
-  }
+  if (container === null) { state.bootTimer = window.setTimeout(() => { onBootTimeout(ctx); }, RUNTIME_ERROR_GRACE_MS); return; }
   state.mode = "slow";
-  presentCard(container, "status", buildCardShell(SLOW_COPY[resolveLocale()]));
-  state.hardTimeoutTimer = window.setTimeout(() => { showFailed(ctx); }, SLOW_BOOT_MAX_MS - BOOT_TIMEOUT_MS);
+  presentCard(container, "status", buildCardShell(readSlowCopy(resolveLocale())));
+  state.hardTimeoutTimer = window.setTimeout(() => { presentFailure(ctx); }, SLOW_BOOT_MAX_MS - BOOT_TIMEOUT_MS);
+  startHealthProbe(ctx);
 }
 
 function onBootTimeout(ctx: FallbackContext): void {
@@ -256,15 +276,15 @@ function onBootTimeout(ctx: FallbackContext): void {
   if (ctx.state.mode !== "idle") return;
   if (isBoardMounted()) { dismissFallback(ctx); return; }
   if (isMainScriptDownloading(ctx.state)) showSlow(ctx);
-  else showFailed(ctx);
+  else presentFailure(ctx, "failed", true);
 }
 
 function handleWindowError(ctx: FallbackContext, event: Event): void {
   const { state } = ctx;
-  if (state.mode === "dismissed" || state.mode === "failed") return;
+  if (isTerminalMode(state.mode)) return;
   if (isMainScriptElement(event.target)) {
     state.mainScriptErrored = true;
-    showFailed(ctx);
+    presentFailure(ctx, "failed", true);
   } else if (!(event.target instanceof Element)) {
     state.runtimeErrored = true;
     if (!isBoardMounted()) scheduleFailureGrace(ctx);
@@ -274,21 +294,13 @@ function handleWindowError(ctx: FallbackContext, event: Event): void {
 function attachListeners(ctx: FallbackContext): void {
   const onError = (event: Event): void => { handleWindowError(ctx, event); };
   const onRejection = (): void => {
-    if (ctx.state.mode === "dismissed" || ctx.state.mode === "failed") return;
-    ctx.state.runtimeErrored = true;
-    if (!isBoardMounted()) scheduleFailureGrace(ctx);
+    if (!isTerminalMode(ctx.state.mode)) { ctx.state.runtimeErrored = true; if (!isBoardMounted()) scheduleFailureGrace(ctx); }
   };
   const onDocLoad = (event: Event): void => {
-    if (!isMainScriptElement(event.target)) return;
-    ctx.state.mainScriptLoaded = true;
-    if (ctx.state.mode === "slow" && !isBoardMounted()) scheduleFailureGrace(ctx);
+    if (isMainScriptElement(event.target)) { ctx.state.mainScriptLoaded = true; if (ctx.state.mode === "slow" && !isBoardMounted()) scheduleFailureGrace(ctx); }
   };
-  const onWinLoad = (): void => {
-    ctx.state.windowLoaded = true;
-    if (ctx.state.mode === "slow" && !isBoardMounted()) scheduleFailureGrace(ctx);
-  };
+  const onWinLoad = (): void => { ctx.state.windowLoaded = true; if (ctx.state.mode === "slow" && !isBoardMounted()) scheduleFailureGrace(ctx); };
   const onReady = (): void => { watchRoot(ctx); };
-
   window.addEventListener("error", onError, true);
   window.addEventListener("unhandledrejection", onRejection);
   window.addEventListener("load", onWinLoad);
