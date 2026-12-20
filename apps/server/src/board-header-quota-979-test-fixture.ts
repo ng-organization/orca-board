@@ -1,6 +1,6 @@
 // #979 验收测试夹具（#972 对话额度 3/4）：真后台读真转存文件 + 预打包看板 + 进程内假 herdr-core，共享浏览器。
 // - 终端一律是没打 orca.account 的手工 Claude Code，没配 quota_command；每个终端一棵真起的两层进程树（终端 pid = 根，
-//   前台 Claude 进程 = 子进程），herdr-core 的 machine.exec 里只有 ps 真在本机跑，后台按进程树把子进程 pid 对上 by-pid 索引。
+//   终端里跑的 Claude 进程 = 子进程），herdr-core 的 machine.exec 里只有 ps 真在本机跑，后台按进程树把子进程 pid 对上 by-pid 索引。
 // - 会话定位按 cwd 指到每个终端自己的对话记录，会话号 sess-979-<地址>；by-pid 索引也指向同一个会话号，所以不管后台
 //   先走 by-pid 还是回落对话服务的当前对话，读到的都是同一份转存。
 // - 浏览器里不拦额度请求（GET /quota/agents/{agentId} 真打到后台），只记每个 AI 被问了几次；cutQuota 之后一律按断网失败。
@@ -69,7 +69,7 @@ export interface QuotaWindow979 {
 
 export interface QuotaBoard979 {
   readonly open: (vp: HeaderViewport, locale: HeaderLocale, options?: { readonly clock?: boolean }) => Promise<QuotaWindow979>;
-  /** 按后台现在的钟放（或改写）这个 AI 的转存，并让它前台进程的 by-pid 索引指向这份转存。 */
+  /** 按后台现在的钟放（或改写）这个 AI 的转存，并让它终端里 Claude 进程的 by-pid 索引指向这份转存。 */
   readonly report: (address: string, spec: ReportSpec) => Promise<void>;
   /** 往这个 AI 的对话记录末尾追加一行（后台经对话流推遥测更新）。 */
   readonly append: (address: string, record: JsonRecord) => void;
