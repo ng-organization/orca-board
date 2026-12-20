@@ -333,7 +333,7 @@ verify_manifest_with_openssl() {
           found++
           if (match(obj, /"filename":"[^"]*"/)) fn = substr(obj, RSTART + 12, RLENGTH - 13)
           if (match(obj, /"sha256":"[^"]*"/)) sha = tolower(substr(obj, RSTART + 10, RLENGTH - 11))
-          if (match(obj, /"sizeBytes":[0-9]+/)) sz = substr(obj, RSTART + 13, RLENGTH - 13)
+          if (match(obj, /"sizeBytes":[0-9]+/)) sz = substr(obj, RSTART + 12, RLENGTH - 12)
         }
       }
       if (found != 1) exit 4
