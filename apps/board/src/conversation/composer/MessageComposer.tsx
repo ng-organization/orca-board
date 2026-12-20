@@ -38,7 +38,6 @@ export interface MessageComposerProps {
   readonly onBackToCurrentSession: () => void;
   readonly onOpenTerminalFallback: () => void;
   readonly onMessageSent: (output: SendAgentMessageOutput, sentText: string) => void;
-  readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -117,8 +116,7 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
   const agentName = agent !== null ? formatAgentDisplayName(locale, agent) : "";
   const ctrl = useComposerController({
     apiBundle: props.apiBundle, agent,
-    isLocked: isInputBlocked, postDenyUnlock: postDenyPrompt, quotes: props.quotes,
-    draft: props.draft, onComposerDraftChange: props.onComposerDraftChange,
+    isLocked: isInputBlocked, postDenyUnlock: postDenyPrompt, quotes: props.quotes, draft: props.draft,
     onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });

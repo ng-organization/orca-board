@@ -13,11 +13,7 @@ import { formatAgentDisplayName, formatBoardApiError, formatFallbackReasonLabel 
 import { ApprovalDockPanel } from "../../questions/ApprovalDockPanel.tsx";
 import { AskUserDockPanel } from "../../questions/AskUserDockPanel.tsx";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
-import {
-  selectEarliestPendingDockQuestion,
-  selectEarliestPendingLoginQuestion,
-  type ApprovalDecisionRecord,
-} from "../../questions/question-store.ts";
+import { selectEarliestPendingDockQuestion, selectEarliestPendingLoginQuestion, type ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { QuestionsController } from "../../questions/use-questions.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { useForegroundNetworkErrorQuiet } from "../../shared/api/foreground-wake.ts";
@@ -26,7 +22,7 @@ import type { TerminalScreenStreamAdapter } from "../../terminals/screen/termina
 import { TerminalScreenView } from "../../terminals/screen/TerminalScreenView.tsx";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
-import { useComposerDraft, type ComposerDraft } from "../composer/use-composer.ts";
+import { useComposerDraft } from "../composer/use-composer.ts";
 import { ConversationHeaderBar } from "../header/ConversationHeaderBar.tsx";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { SessionSelector, formatSessionStartedAt } from "../session/SessionSelector.tsx";
@@ -212,11 +208,20 @@ function canRenderInteractiveQuestionDock(
 }
 
 function ConversationComposerDock(props: {
-  readonly viewProps: ConversationViewProps; readonly conv: ReturnType<typeof useConversation>; readonly isTerminalScreen: boolean;
-  readonly sessionSwitchBus: EventTarget; readonly composerDraft: ComposerDraft; readonly quotes: ReturnType<typeof useAgentQuoteHandlers>;
-  readonly onBackToCurrent: () => void; readonly onOpenTerminal: () => void; readonly onBumpScroll: () => void;
+  readonly viewProps: ConversationViewProps;
+  readonly conv: ReturnType<typeof useConversation>;
+  readonly isTerminalScreen: boolean;
+  readonly sessionSwitchBus: EventTarget;
+  readonly quotes: ReturnType<typeof useAgentQuoteHandlers>;
+  readonly onBackToCurrent: () => void;
+  readonly onOpenTerminal: () => void;
+  readonly onBumpScroll: () => void;
 }): ReactElement {
   const { viewProps, conv, quotes } = props;
+  const composerDraft = useComposerDraft({
+    apiBundle: viewProps.apiBundle, onUnauthorized: viewProps.onUnauthorized,
+    onVersionMismatch: viewProps.onVersionMismatch, onComposerDraftChange: viewProps.onComposerDraftChange,
+  });
   const viewingPrevious = conv.viewingSessionId !== null;
   const { snapshot, submitAnswer, clearPostDenyPrompt } = viewProps.questionsController;
   const machineCode = viewProps.agent?.machineCode ?? extractMachineCode(viewProps.agentId);
@@ -239,7 +244,7 @@ function ConversationComposerDock(props: {
       <AskUserDockPanel
         key={activeQuestion.id} locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.askUser}
         isSubmitting={snapshot.submittingIds.has(activeQuestion.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
-        onComposerDraftChange={props.composerDraft.setAskHasDraft}
+        onComposerDraftChange={composerDraft.setAskHasDraft}
         onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer); }} onOpenTerminal={props.onOpenTerminal}
       />
     );
@@ -247,7 +252,7 @@ function ConversationComposerDock(props: {
 
   return (
     <MessageComposer
-      locale={viewProps.locale} apiBundle={viewProps.apiBundle} draft={props.composerDraft}
+      locale={viewProps.locale} apiBundle={viewProps.apiBundle} draft={composerDraft}
       agent={viewProps.agent} projectName={viewProps.projectName} viewingPreviousSession={viewingPrevious}
       isDisconnected={viewProps.isDisconnected === true} loginQuestion={loginQuestion}
       postDenyPrompt={!viewingPrevious && snapshot.postDenyByAgent[viewProps.agentId] !== undefined}
@@ -266,7 +271,6 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const [quotaDetailsOpenNonce, setQuotaDetailsOpenNonce] = useState<number>(0);
   const conv = useConversation({ agentId, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter, onUnauthorized, onVersionMismatch });
   const { sessionSwitchBus, selectSession } = useSessionSwitch(conv.selectSession);
-  const composerDraft = useComposerDraft({ apiBundle, onUnauthorized, onVersionMismatch, onComposerDraftChange: props.onComposerDraftChange });
   const quotes = useAgentQuoteHandlers(agentId, props.quotesController);
   const stage = useStageLayoutState(agent, conv, manualTerminalMode);
   const isMainConversation = !stage.showManualTerminal && !stage.showSessionsList && conv.viewingSessionId === null;
@@ -281,7 +285,10 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   useEffect(() => () => { clearPostDenyPrompt(agentId); }, [agentId, clearPostDenyPrompt]);
 
   const openTerminal = (): void => { conv.closeSessions(); setManualTerminalMode(true); };
-  const closeSessionsToChat = (): void => { if (conv.viewingSessionId !== null) selectSession(null); else conv.closeSessions(); };
+  const closeSessionsToChat = (): void => {
+    if (conv.viewingSessionId !== null) selectSession(null);
+    else conv.closeSessions();
+  };
 
   return (
     <section className={stage.isShowingTerminal ? "conversation-view conversation-view--terminal" : "conversation-view"} data-testid="conversation-view">
@@ -301,7 +308,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
       <div hidden={stage.hideBottomDock} className={stage.hideBottomDock ? "hidden" : "flex min-h-0 flex-col"}>
         <ConversationComposerDock
           viewProps={props} conv={conv} isTerminalScreen={stage.isShowingTerminal} sessionSwitchBus={sessionSwitchBus}
-          composerDraft={composerDraft} quotes={quotes} onBackToCurrent={() => { selectSession(null); }} onOpenTerminal={openTerminal}
+          quotes={quotes} onBackToCurrent={() => { selectSession(null); }} onOpenTerminal={openTerminal}
           onBumpScroll={() => { setScrollNonce((n) => n + 1); }}
         />
       </div>
