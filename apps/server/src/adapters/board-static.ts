@@ -1,14 +1,26 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
+import {
+  createStaticCompressionCache,
+  getStaticCompressionMode,
+  negotiateStaticContentEncoding,
+  type StaticCompressionCache,
+  type StaticCompressionMode,
+  type StaticContentEncoding,
+  type StaticFileIdentity,
+} from "./board-static-compression.ts";
 
 interface BoardStaticAsset {
   readonly body: Uint8Array;
   readonly contentType: string;
   readonly cacheControl: string;
+  readonly contentEncoding?: StaticContentEncoding;
+  readonly varyAcceptEncoding?: boolean;
 }
 
 export type BoardStaticAssetReader = (
   pathname: string,
+  acceptEncoding?: string,
 ) => BoardStaticAsset | null;
 
 const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
@@ -55,21 +67,79 @@ function decodeSafeRelativePath(pathname: string): string | null {
 function resolveContainedFile(
   realRoot: string,
   relativePath: string,
-): string | null {
+): StaticFileIdentity | null {
   const candidate = resolve(realRoot, relativePath);
   if (!existsSync(candidate)) {
     return null;
   }
-  const realCandidate = realpathSync(candidate);
-  const rootPrefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`;
-  if (realCandidate !== realRoot && !realCandidate.startsWith(rootPrefix)) {
+  let realCandidate: string;
+  let stats: ReturnType<typeof statSync>;
+  try {
+    realCandidate = realpathSync(candidate);
+    const rootPrefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`;
+    if (realCandidate !== realRoot && !realCandidate.startsWith(rootPrefix)) {
+      return null;
+    }
+    stats = statSync(realCandidate);
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+  if (!stats.isFile()) {
     return null;
   }
-  return statSync(realCandidate).isFile() ? realCandidate : null;
+  return {
+    realPath: realCandidate,
+    mtimeMs: stats.mtimeMs,
+    size: stats.size,
+  };
+}
+
+function buildStaticAssetPayload(params: {
+  readonly file: StaticFileIdentity;
+  readonly contentType: string;
+  readonly cacheControl: string;
+  readonly compressionMode: StaticCompressionMode | null;
+  readonly acceptEncoding: string | undefined;
+  readonly cache: StaticCompressionCache;
+}): BoardStaticAsset {
+  const readRaw = (): Uint8Array =>
+    new Uint8Array(readFileSync(params.file.realPath));
+  if (params.compressionMode === null) {
+    return {
+      body: readRaw(),
+      contentType: params.contentType,
+      cacheControl: params.cacheControl,
+    };
+  }
+  const encoding = negotiateStaticContentEncoding(params.acceptEncoding);
+  if (encoding === null) {
+    return {
+      body: readRaw(),
+      contentType: params.contentType,
+      cacheControl: params.cacheControl,
+      varyAcceptEncoding: true,
+    };
+  }
+  return {
+    body: params.cache.readCompressed(
+      params.file,
+      encoding,
+      params.compressionMode,
+      readRaw,
+    ),
+    contentType: params.contentType,
+    cacheControl: params.cacheControl,
+    contentEncoding: encoding,
+    varyAcceptEncoding: true,
+  };
 }
 
 export function createBoardStaticAssetReader(
   distDir: string,
+  options?: { readonly maxCacheEntries?: number },
 ): BoardStaticAssetReader | null {
   if (!existsSync(distDir)) {
     return null;
@@ -78,8 +148,12 @@ export function createBoardStaticAssetReader(
   if (!statSync(realRoot).isDirectory()) {
     return null;
   }
+  const cache = createStaticCompressionCache(options?.maxCacheEntries);
 
-  return (pathname: string): BoardStaticAsset | null => {
+  return (
+    pathname: string,
+    acceptEncoding?: string,
+  ): BoardStaticAsset | null => {
     const rel = decodeSafeRelativePath(pathname);
     if (rel === null) {
       return null;
@@ -87,11 +161,12 @@ export function createBoardStaticAssetReader(
     const exact = resolveContainedFile(realRoot, rel);
     const hasExtension = extname(rel).length > 0;
     const resolvedFile =
-      exact ?? (!hasExtension ? resolveContainedFile(realRoot, "index.html") : null);
+      exact ??
+      (!hasExtension ? resolveContainedFile(realRoot, "index.html") : null);
     if (resolvedFile === null) {
       return null;
     }
-    const ext = extname(resolvedFile).toLowerCase();
+    const ext = extname(resolvedFile.realPath).toLowerCase();
     const contentType = MIME_BY_EXTENSION[ext] ?? "application/octet-stream";
     const cacheControl =
       ext === ".html" || rel === "service-worker.js"
@@ -99,10 +174,13 @@ export function createBoardStaticAssetReader(
         : rel.startsWith("assets/")
           ? "public, max-age=31536000, immutable"
           : "no-cache";
-    return {
-      body: new Uint8Array(readFileSync(resolvedFile)),
+    return buildStaticAssetPayload({
+      file: resolvedFile,
       contentType,
       cacheControl,
-    };
+      compressionMode: getStaticCompressionMode(ext),
+      acceptEncoding,
+      cache,
+    });
   };
 }
