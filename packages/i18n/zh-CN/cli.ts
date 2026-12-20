@@ -230,6 +230,7 @@ export const zhCnCli = {
   "cli.help.command.questions.register": "登记一个需要交办人回答的问题",
   "cli.help.command.questions.wait": "短窗口等待交办人对这个问题的回答",
   "cli.help.command.questions.cancel": "撤回自己登记的待答问题",
+  "cli.help.command.alerts.rotate_vapid": "轮换 VAPID 密钥并作废全部旧推送订阅",
   "cli.error.backend_not_running": "无法连接后台（{endpoint}），请先在 herdr-core 终端外运行 {startCommand} 启动后台。",
   "cli.error.report_label_preserved": "本机标签已保留（orca.report={kind}，orca.report.seq={seq}），但后台上报失败（{endpoint}）。请勿清除标签，可重试或等待重连对账。",
   "cli.error.report_label_failed": "写入本机汇报标签失败（{detail}）。未向后台发送汇报，请检查 herdr-core 状态后重试。",

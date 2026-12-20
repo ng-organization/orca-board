@@ -230,6 +230,7 @@ export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.help.command.questions.register": "Register a pending question for the owner to answer",
   "cli.help.command.questions.wait": "Wait for the owner's answer to a pending question",
   "cli.help.command.questions.cancel": "Withdraw a pending question you registered",
+  "cli.help.command.alerts.rotate_vapid": "Rotate VAPID keys and invalidate all existing push subscriptions",
   "cli.error.backend_not_running": "Cannot reach the backend ({endpoint}). Start it outside a herdr-core terminal with {startCommand}.",
   "cli.error.report_label_preserved": "Local label preserved (orca.report={kind}, orca.report.seq={seq}), but backend report delivery failed ({endpoint}). Do not clear the label; retry or wait for reconnection reconciliation.",
   "cli.error.report_label_failed": "Failed to write local report label ({detail}). Report was not sent to the backend; check herdr-core status and retry.",

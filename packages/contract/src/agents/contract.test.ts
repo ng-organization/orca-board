@@ -159,11 +159,11 @@ const INVALID_CONTRACT_CASES: readonly {
 describe("merged primary contract structure and metadata validation", () => {
   it("merges pairing.* and devices.* into contract with pairing.exchange as the sole unauthenticated procedure", () => {
     const entries = listContractProcedures(contract);
-    expect(entries).toHaveLength(45);
+    expect(entries).toHaveLength(51);
     expect(entries.map((e) => e.keyPath)).toEqual(
       expect.arrayContaining([
-        "agents.list", "agents.markRead", "board.getSettings", "devices.list", "devices.revoke",
-        "events.subscribe", "pairing.create", "pairing.exchange", "quota.forAgent",
+        "agents.list", "agents.markRead", "alerts.getPushConfig", "alerts.rotateVapid", "board.getSettings",
+        "devices.list", "devices.revoke", "events.subscribe", "pairing.create", "pairing.exchange", "quota.forAgent",
       ]),
     );
     expect(CONTRACT_VERSION).toMatch(/^v1-[0-9a-f]{16}$/u);

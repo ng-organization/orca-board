@@ -45,7 +45,14 @@ function hydrateLiveActivity(persisted: DurableBoardEvent, liveActivity: string 
 
 function shouldEmitQueuedEvent(event: Segment5BoardEvent, watermarkSeq: number): boolean {
   if (event.kind === "snapshot") return true;
-  if (event.kind === "agent_activity" || event.kind === "conversation_updated" || event.kind === "questions_changed") {
+  if (
+    event.kind === "agent_activity" ||
+    event.kind === "conversation_updated" ||
+    event.kind === "questions_changed" ||
+    event.kind === "alert_triggered" ||
+    event.kind === "vapid_rotated" ||
+    event.kind === "push_delivery_alert"
+  ) {
     return event.seq >= watermarkSeq;
   }
   return event.seq > watermarkSeq;

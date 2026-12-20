@@ -25,6 +25,7 @@ interface LayerEntryRegistration {
  */
 export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "agents", glossaryTerm: null, description: "AI 实例清单、运行状态与动作控制" },
+  { name: "alerts", glossaryTerm: "提醒", description: "提醒规则、网页推送订阅、VAPID 密钥与设备推送状态" },
   { name: "api-definition", glossaryTerm: null, description: "跨端接口清单、契约定义与错误码；命令工具里：按接口定义生成命令行参数" },
   { name: "claude-statusline", glossaryTerm: null, description: "Claude Code 状态栏透明包装层、桥接转存与生命周期管理" },
   { name: "config", glossaryTerm: null, description: "共享配置文件合并与端口解析" },

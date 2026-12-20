@@ -25,10 +25,9 @@ const ACCESS = {
 } as const;
 
 type AccessKey = keyof typeof ACCESS;
-type Row = readonly [keyPath: string, method: string, path: string, access: AccessKey, exposeToAiCli: boolean];
+type Row = readonly [keyPath: string, method: string, path: string, access: AccessKey, exposeToAiCli: boolean, exposeToOwnerCli?: boolean];
 
-// 改前 44 个接口（原主契约 18 个 + 11 份子契约 / 独立 procedure 26 个）的元数据；exposeToAiCli 列为改后期望值，
-// 仅 conversations.{get,getOutput,listSessions} 三处由改前的 true 修正为 false。
+// 全量接口元数据：原 45 个接口 + #988 新增 6 个 alerts 接口（共 51 个操作、48 条路径）。
 const EXPECTED: readonly Row[] = [
   ["agents.interrupt", "POST", "/agents/{agentId}/interrupt", "owner", false],
   ["agents.launch", "POST", "/agents/launch", "owner", false],
@@ -39,6 +38,12 @@ const EXPECTED: readonly Row[] = [
   ["agents.rename", "POST", "/agents/{agentId}/rename", "owner", false],
   ["agents.sendMessage", "POST", "/agents/{agentId}/messages", "owner", false],
   ["agents.uploadImage", "POST", "/agents/{agentId}/images", "owner", false],
+  ["alerts.getPushConfig", "GET", "/alerts/push/config", "owner", false],
+  ["alerts.reportPresence", "POST", "/alerts/presence", "owner", false],
+  ["alerts.rotateVapid", "POST", "/alerts/push/rotate-vapid", "owner", false, true],
+  ["alerts.sendTestPush", "POST", "/alerts/push/test", "owner", false],
+  ["alerts.subscribePush", "POST", "/alerts/push/subscribe", "owner", false],
+  ["alerts.unsubscribePush", "DELETE", "/alerts/push/subscribe", "owner", false],
   ["board.getSettings", "GET", "/board/settings", "owner", false],
   ["ci.list", "GET", "/ci", "owner", false],
   ["conversations.get", "GET", "/agents/{agentId}/conversation", "anyCaller", false],
@@ -78,7 +83,7 @@ const EXPECTED: readonly Row[] = [
 ];
 
 const CLI_VISIBLE_BEFORE: readonly string[] = [
-  "agents.list", "questions.cancel", "questions.register", "questions.wait", "slots.acquire", "slots.list", "slots.release",
+  "agents.list", "alerts.rotateVapid", "questions.cancel", "questions.register", "questions.wait", "slots.acquire", "slots.list", "slots.release",
   "workGroups.checkDevice", "workGroups.disband", "workGroups.get", "workGroups.list", "workGroups.report",
   "workGroups.spawn", "workGroups.start", "workGroups.wait",
 ];
@@ -110,7 +115,10 @@ function sorted(items: Iterable<string>): string[] {
 }
 
 function expectedMetadata(row: Row): { access: unknown; cli: unknown } {
-  return { access: ACCESS[row[3]], cli: { exposeToAiCli: row[4] } };
+  return {
+    access: ACCESS[row[3]],
+    cli: row[5] !== undefined ? { exposeToAiCli: row[4], exposeToOwnerCli: row[5] } : { exposeToAiCli: row[4] },
+  };
 }
 
 function unifiedProcedures(): { keyPath: string; def: z.infer<typeof ProcedureDefSchema> }[] {
@@ -154,14 +162,14 @@ it("标准1：包入口只导出唯一契约 contract（及 CONTRACT_VERSION、C
   expect(Object.keys(contractExports).filter((name) => /_CONTRACT_VERSION$/u.test(name)), "各自独立的 *CONTRACT_VERSION").toEqual([]);
 });
 
-it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 45 个接口", () => {
+it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 51 个接口", () => {
   expect(contractExports.validateContractMetadata(contractExports.contract)).toEqual([]);
   const keyPaths = contractExports.listContractProcedures(contractExports.contract).map((entry) => entry.keyPath);
-  expect(EXPECTED).toHaveLength(45);
+  expect(EXPECTED).toHaveLength(51);
   expect(sorted(keyPaths)).toEqual(sorted(EXPECTED.map((row) => row[0])));
 });
 
-it("标准1：contract 中 45 个接口的 method / path / access / cli 元数据与改前一致（仅 conversations 三处 exposeToAiCli 修正为 false）", () => {
+it("标准1：contract 中 51 个接口的 method / path / access / cli 元数据与契约一致", () => {
   const actual = Object.fromEntries(unifiedProcedures().map(({ keyPath, def }) => [
     keyPath, { method: def.route.method, path: def.route.path, access: def.meta.access, cli: def.meta.cli },
   ]));
@@ -233,11 +241,11 @@ function listSpecOperations(spec: z.infer<typeof OpenApiSpecSchema>): { key: str
     .map(([method, operation]) => ({ key: `${method.toUpperCase()} ${path}`, operation })));
 }
 
-it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 43 条路径、45 个操作", () => {
+it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 48 条路径、51 个操作", () => {
   const spec = readOpenApiSpec();
   expect(spec.info.version).toBe(contractExports.CONTRACT_VERSION);
   expect(sorted(Object.keys(spec.paths))).toEqual(sorted(new Set(EXPECTED.map((row) => row[2]))));
-  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(43);
+  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(48);
   expect(sorted(listSpecOperations(spec).map((entry) => entry.key))).toEqual(sorted(EXPECTED.map((row) => `${row[1]} ${row[2]}`)));
 });
 
@@ -252,10 +260,10 @@ it("标准3：openapi.json 每个操作的 x-orca-access 与改前一字不差�
   expect(actual).toEqual(expected);
 });
 
-it("标准4：contract 中命令行可见（exposeToAiCli 或 exposeToOwnerCli 为 true）的接口集合与改前 15 个严格一致", () => {
+it("标准4：contract 中命令行可见（exposeToAiCli 或 exposeToOwnerCli 为 true）的接口集合与当前 16 个严格一致", () => {
   const visible = unifiedProcedures()
     .filter(({ def }) => def.meta.cli.exposeToAiCli || def.meta.cli.exposeToOwnerCli === true)
     .map(({ keyPath }) => keyPath);
-  expect(CLI_VISIBLE_BEFORE).toHaveLength(15);
+  expect(CLI_VISIBLE_BEFORE).toHaveLength(16);
   expect(sorted(visible)).toEqual(sorted(CLI_VISIBLE_BEFORE));
 });

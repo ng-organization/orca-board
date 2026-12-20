@@ -94,16 +94,34 @@ export function computeServerOffset(
   return Number.isFinite(serverMs) ? serverMs - localNowMs : fallbackOffsetMs;
 }
 
+type EphemeralBoardEventKind =
+  | "agent_activity"
+  | "conversation_updated"
+  | "questions_changed"
+  | "alert_triggered"
+  | "vapid_rotated"
+  | "push_delivery_alert";
+
+export type DurableBoardEvent = Exclude<
+  Segment5BoardEvent,
+  { readonly kind: EphemeralBoardEventKind }
+>;
+
+export function isAlertEphemeralEvent(
+  event: Segment5BoardEvent,
+): event is Extract<
+  Segment5BoardEvent,
+  { readonly kind: "alert_triggered" | "vapid_rotated" | "push_delivery_alert" }
+> {
+  return (
+    event.kind === "alert_triggered" ||
+    event.kind === "vapid_rotated" ||
+    event.kind === "push_delivery_alert"
+  );
+}
+
 export function durableEventAffectsQuestions(
-  event: Exclude<
-    Segment5BoardEvent,
-    {
-      readonly kind:
-        | "agent_activity"
-        | "conversation_updated"
-        | "questions_changed";
-    }
-  >,
+  event: DurableBoardEvent,
   previousAgent: AgentSummary | undefined,
 ): boolean {
   if (event.kind === "snapshot") return true;

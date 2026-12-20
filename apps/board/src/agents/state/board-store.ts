@@ -16,8 +16,10 @@ import {
   computeServerOffset,
   durableEventAffectsQuestions,
   extractProjectSummary,
+  isAlertEphemeralEvent,
   patchGroupAgent,
   summarizeProjectGroups,
+  type DurableBoardEvent,
 } from "./board-store-projection.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
 
@@ -88,16 +90,6 @@ const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
   totalTerminalCount: 0,
   questionsSyncTrigger: 0,
 };
-
-type DurableBoardEvent = Exclude<
-  Segment5BoardEvent,
-  {
-    readonly kind:
-      | "agent_activity"
-      | "conversation_updated"
-      | "questions_changed";
-  }
->;
 
 class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements BoardStore {
   private readonly projectsById = new Map<ProjectId, ProjectSummary>();
@@ -228,6 +220,14 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     if (!decision.apply) return "ignored";
     if (event.kind === "questions_changed") {
       return this.applyQuestionsChanged(event.serverTime, localNowMs);
+    }
+    if (isAlertEphemeralEvent(event)) {
+      this.setSnapshot({
+        ...this.snapshot,
+        serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
+        errorCode: null,
+      });
+      return "applied";
     }
     if (event.kind === "agent_activity") {
       return this.applyEphemeralAgentPatch(event.agentId, event.serverTime, localNowMs, false, (a) =>

@@ -190,6 +190,8 @@ export function getErrorMessageKey(
     case "DEVICE_NOT_FOUND":
     case "RATE_LIMITED":
       return SEGMENT2_ERROR_MESSAGE_I18N_KEYS[code];
+    case "PUSH_SUBSCRIPTION_NOT_FOUND":
+      return ERROR_MESSAGE_I18N_KEYS.AGENT_NOT_FOUND;
     case "UNAUTHORIZED":
     case "FORBIDDEN":
     case "CONTRACT_VERSION_MISMATCH":
