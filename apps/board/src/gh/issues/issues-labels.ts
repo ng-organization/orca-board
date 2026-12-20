@@ -93,7 +93,7 @@ export function buildIssueSummaryMetaParts(
 export function formatIssuesFailureMessage(
   locale: Locale,
   failure: IssuesFetchFailure,
-  options?: { readonly suppressTailscaleHint?: boolean | undefined },
+  options: { readonly suppressTailscaleHint: boolean },
 ): LocalizedText {
   return failure.kind === "github"
     ? formatGithubErrorLabel(locale, failure.reason)

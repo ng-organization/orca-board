@@ -236,17 +236,17 @@ function formatConversationOrQuestionError(
 export function formatBoardApiError(
   locale: Locale,
   code: BoardApiErrorCode,
-  options?: {
+  options: {
     readonly retryAfterSeconds?: number | null | undefined;
     readonly isHostUnreachable?: boolean | undefined;
-    readonly suppressTailscaleHint?: boolean | undefined;
+    readonly suppressTailscaleHint: boolean;
   },
 ): LocalizedText {
   if (code === "NETWORK_ERROR") {
     const message = t(locale, "board.error_backend_unreachable");
     if (
-      options?.suppressTailscaleHint !== true &&
-      (options?.isHostUnreachable === true || isNavigatorOffline())
+      !options.suppressTailscaleHint &&
+      (options.isHostUnreachable === true || isNavigatorOffline())
     ) {
       return t(locale, "board.error_backend_unreachable_host", {
         message,
@@ -257,7 +257,7 @@ export function formatBoardApiError(
   }
   if (
     code === "RATE_LIMITED" &&
-    options?.retryAfterSeconds !== undefined &&
+    options.retryAfterSeconds !== undefined &&
     options.retryAfterSeconds !== null
   ) {
     return t(locale, "board.pairing_rate_limited_seconds", {

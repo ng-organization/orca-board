@@ -68,7 +68,7 @@ it("formats comment timestamps, fetch errors, and work-group AI statuses cleanly
   const ts2 = formatIssueTimestamp("en", "2026-12-07T09:47:00.000Z");
   expect(ts1).not.toBe(ts2);
   expect(formatIssueTimestamp("en", "not-a-timestamp")).toBe("not-a-timestamp");
-  expect(formatIssuesFailureMessage("en", { kind: "github", reason: "timeout" })).toContain("timed out");
+  expect(formatIssuesFailureMessage("en", { kind: "github", reason: "timeout" }, { suppressTailscaleHint: false })).toContain("timed out");
 
   const waitingAgent = AgentSummarySchema.parse({
     id: "m1:t1",
