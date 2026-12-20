@@ -9,6 +9,7 @@ import {
   type GitCommandPlan,
 } from "./guard/git-push/git-push-args.ts";
 import {
+  buildCheckedPushEnv,
   captureStdout,
   chainRepoPrePushHook,
   createGitAliasConfigLookup,
@@ -27,7 +28,6 @@ import {
   type AbsolutePathResult,
 } from "./guard/git-push/shim-config.ts";
 import { verifyRuntimeSnapshotIntegrity } from "./guard/install-shims/shim-integrity.ts";
-import { OWNER_QUOTE_PASS_ENV } from "./guard/owner-quote/owner-quote-guard.ts";
 import {
   checkPrivateConfigReadable,
   extractPrePushFiles,
@@ -142,11 +142,12 @@ async function checkPrerequisites(ctx: EnvContext): Promise<
 
 async function runCheckedGitPush(params: {
   readonly realGit: string;
+  readonly trustedGhPath?: string;
   readonly plan: Extract<GitCommandPlan, { readonly kind: "push" }>;
   readonly nextDepth: string;
   readonly ctx: EnvContext;
 }): Promise<number> {
-  const { realGit, plan, nextDepth, ctx } = params;
+  const { realGit, trustedGhPath, plan, nextDepth, ctx } = params;
   const prereq = await checkPrerequisites(ctx);
   if (!prereq.ok) {
     ctx.writeStderr(`${prereq.reason}\n`);
@@ -166,31 +167,23 @@ async function runCheckedGitPush(params: {
   );
   const origHookPath = hookLookup.exitCode === 0 ? hookLookup.stdout.trim() : "";
 
-  const shimVersion = ctx.env["ORCA_BOARD_SHIM_VERSION"];
-  const shimDigest = ctx.env["ORCA_BOARD_SHIM_DIGEST"];
-  const gitShimPath = ctx.env["ORCA_BOARD_GIT_SHIM"];
-  const ownerQuotePass = ctx.env[OWNER_QUOTE_PASS_ENV];
-  const claudeConfigDir = ctx.env["CLAUDE_CONFIG_DIR"];
   return spawnInherited(
     realGit,
     [...plan.globalArgs, "-c", `core.hooksPath=${HOOKS_DIR_PATH}`, "push", ...plan.sanitizedPushArgs],
     ctx.cwd,
-    {
-      ...cleanGitEnv,
-      ...(shimVersion !== undefined ? { ORCA_BOARD_SHIM_VERSION: shimVersion } : {}),
-      ...(shimDigest !== undefined ? { ORCA_BOARD_SHIM_DIGEST: shimDigest } : {}),
-      ...(gitShimPath !== undefined ? { ORCA_BOARD_GIT_SHIM: gitShimPath } : {}),
-      ...(ownerQuotePass !== undefined ? { [OWNER_QUOTE_PASS_ENV]: ownerQuotePass } : {}),
-      ...(claudeConfigDir !== undefined ? { CLAUDE_CONFIG_DIR: claudeConfigDir } : {}),
-      ORCA_BOARD_GIT_DEPTH: nextDepth,
-      ORCA_BOARD_NODE_BIN: process.execPath,
-      ORCA_BOARD_REAL_GIT: realGit,
-      ORCA_BOARD_GITLEAKS_BIN: prereq.gitleaksBin,
-      ORCA_BOARD_PRIVATE_GITLEAKS: prereq.privateConfigPath,
-      ORCA_BOARD_INJECTED_HOOKS_DIR: HOOKS_DIR_PATH,
-      ORCA_BOARD_ORIG_PRE_PUSH_HOOK: origHookPath,
-      ORCA_BOARD_PUSH_SKIP_REPO_HOOK: plan.skipRepoHook ? "1" : "0",
-    },
+    buildCheckedPushEnv({
+      cleanGitEnv,
+      rawEnv: ctx.env,
+      nextDepth,
+      nodeBin: process.execPath,
+      realGit,
+      ...(trustedGhPath !== undefined ? { trustedGhPath } : {}),
+      gitleaksBin: prereq.gitleaksBin,
+      privateConfigPath: prereq.privateConfigPath,
+      hooksDirPath: HOOKS_DIR_PATH,
+      origHookPath,
+      skipRepoHook: plan.skipRepoHook,
+    }),
   );
 }
 
@@ -228,7 +221,14 @@ export async function runGitWrapper(
       ORCA_BOARD_GIT_DEPTH: depthCheck.nextDepth,
     });
   }
-  return runCheckedGitPush({ realGit, plan, nextDepth: depthCheck.nextDepth, ctx });
+  const trustedGhPath = trustedGhRes.paths[0];
+  return runCheckedGitPush({
+    realGit,
+    ...(trustedGhPath !== undefined ? { trustedGhPath } : {}),
+    plan,
+    nextDepth: depthCheck.nextDepth,
+    ctx,
+  });
 }
 
 function tryParsePrePushUpdates(
@@ -249,22 +249,13 @@ async function runPrePushHook(
 ): Promise<number> {
   const ctx = resolveEnvContext(options);
   const prereq = await checkPrerequisites(ctx);
-  if (!prereq.ok) {
-    ctx.writeStderr(`${prereq.reason}\n`);
-    return 1;
-  }
+  if (!prereq.ok) { ctx.writeStderr(`${prereq.reason}\n`); return 1; }
   const realGitRes = await resolvePinnedGit(ctx.env);
-  if (!realGitRes.ok) {
-    ctx.writeStderr(`已拦下 git push：${realGitRes.reason}\n`);
-    return 1;
-  }
+  if (!realGitRes.ok) { ctx.writeStderr(`已拦下 git push：${realGitRes.reason}\n`); return 1; }
 
   const stdinBytes = options?.stdinBytes ?? (await readStreamToBuffer(process.stdin));
   const parsed = tryParsePrePushUpdates(stdinBytes);
-  if (!parsed.ok) {
-    ctx.writeStderr(parsed.reason);
-    return 1;
-  }
+  if (!parsed.ok) { ctx.writeStderr(parsed.reason); return 1; }
   const { updates } = parsed;
 
   const cleanGitEnv = sanitizeGitEnv(ctx.env, "guard");
@@ -293,6 +284,8 @@ async function runPrePushHook(
     ...(ctx.homeDir !== undefined ? { homeDir: ctx.homeDir } : {}),
     gitleaksBin: prereq.gitleaksBin,
     privateConfigPath: prereq.privateConfigPath,
+    selfGhScriptPaths: SELF_GH_SCRIPT_PATHS,
+    writeNotice: ctx.writeStderr,
   });
   if (failureText !== null) {
     ctx.writeStderr(failureText);
