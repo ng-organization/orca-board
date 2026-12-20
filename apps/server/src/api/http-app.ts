@@ -32,10 +32,13 @@ interface BoardStaticAssetPayload {
   readonly body: Uint8Array;
   readonly contentType: string;
   readonly cacheControl: string;
+  readonly contentEncoding?: "br" | "gzip";
+  readonly varyAcceptEncoding?: boolean;
 }
 
 type ReadBoardStaticAsset = (
   pathname: string,
+  acceptEncoding?: string,
 ) => BoardStaticAssetPayload | null;
 
 export interface CreateHttpAppOptions extends CreateOrpcRouterOptions {
@@ -151,21 +154,29 @@ function mountBoardStaticRoutes(
   readAsset: ReadBoardStaticAsset,
 ): void {
   app.get("*", (c) => {
-    const asset = readAsset(c.req.path);
+    const asset = readAsset(c.req.path, c.req.header("accept-encoding"));
     if (asset === null) {
       return c.json({ code: "NOT_FOUND", message: "NOT_FOUND" }, 404);
     }
+    const body = new Uint8Array(asset.body);
     const isJavaScript = asset.contentType
       .toLowerCase()
       .startsWith("text/javascript");
-    return new Response(new Uint8Array(asset.body), {
+    return new Response(body, {
       status: 200,
       headers: {
         "content-type": asset.contentType,
+        "content-length": String(body.byteLength),
         "cache-control": asset.cacheControl,
         "content-security-policy": BOARD_SHELL_CSP,
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
+        ...(asset.contentEncoding !== undefined
+          ? { "content-encoding": asset.contentEncoding }
+          : {}),
+        ...(asset.varyAcceptEncoding === true
+          ? { vary: "Accept-Encoding" }
+          : {}),
         ...(isJavaScript ? { "service-worker-allowed": "/" } : {}),
       },
     });
