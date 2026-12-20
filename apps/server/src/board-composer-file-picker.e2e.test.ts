@@ -41,10 +41,12 @@ const CJK_RE = /[\p{Script=Han}\u3000-\u303f\uff00-\uffef]/u;
 const LATIN_RE = /[A-Za-z]/u;
 
 async function expectInsertedThenSend(
-  board: FileBoard, how: string, parts: { readonly before: string; readonly path: string; readonly after: string },
+  board: FileBoard,
+  how: string,
+  parts: { readonly before: string; readonly path: string; readonly after: string },
+  beforeCount: number,
 ): Promise<void> {
   const { page } = board;
-  const beforeCount = board.sentTexts().length;
   const inserted = insertedFor(board.repoRoot, parts.path);
   const expected = `${parts.before}${inserted}${parts.after}`;
   await commandList(page).waitFor({ state: "hidden" });
@@ -177,18 +179,23 @@ it("验收 2、3、8 归并：表驱动三种选中方式、路径带空格自�
       },
     ];
     for (const c of cases) {
+      const beforeCount = board.sentTexts().length;
       await c.act();
-      await expectInsertedThenSend(board, c.how, c);
+      await expectInsertedThenSend(board, c.how, c, beforeCount);
     }
 
+    const beforeSubCalls = board.filesCalls().length;
     await board.openAgent("sub");
     await typeInComposer(page, "@");
     await commandList(page).waitFor({ state: "visible" });
     await waitForFiles(page, (files) => files.includes(README) && files.includes(COMPOSER_BOX), "子目录 AI 列出全仓文件");
-    expect(board.filesCalls().some((c) => c.agentId === board.agentId("sub")), "列文件接口问了 file-sub").toBe(true);
+    const subCalls = board.filesCalls().slice(beforeSubCalls);
+    expect(subCalls.length, "切到子目录 AI 后确实发出了列文件请求").toBeGreaterThan(0);
+    expect(subCalls.every((c) => c.agentId === board.agentId("sub")), "切到子目录 AI 后列文件请求全部问的是 file-sub").toBe(true);
+    const beforeSubSend = board.sentTexts().length;
     await openWithFile(page, "@ComposerBox", COMPOSER_BOX);
     await commandList(page).getByRole("option").filter({ hasText: baseName(COMPOSER_BOX) }).first().click();
-    await expectInsertedThenSend(board, "子目录 AI 选中", { before: "", path: COMPOSER_BOX, after: "" });
+    await expectInsertedThenSend(board, "子目录 AI 选中", { before: "", path: COMPOSER_BOX, after: "" }, beforeSubSend);
 
     await board.openAgent("agy");
     await typeInComposer(page, "@");

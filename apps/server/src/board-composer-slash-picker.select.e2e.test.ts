@@ -24,9 +24,8 @@ async function openWith(page: Page, typed: string): Promise<void> {
   await page.getByRole("option").first().waitFor({ state: "visible" });
 }
 
-async function expectPickedThenSend(board: PickerBoard, how: string): Promise<void> {
+async function expectPickedThenSend(board: PickerBoard, how: string, before: number): Promise<void> {
   const { page } = board;
-  const before = board.sentTexts().length;
   await commandList(page).waitFor({ state: "hidden" });
   const after = await readComposer(page);
   expect.soft(after.value, `${how}后发话框里是「${PICKED}」（末尾一个空格）`).toBe(PICKED);
@@ -72,8 +71,9 @@ it("验收 3 选中（表驱动：方向键+回车 / Tab / 鼠标点）：选中
       { how: "鼠标点选中", act: async () => { await openWith(page, "/gri"); await commandList(page).getByRole("option").filter({ hasText: "/grilling" }).click(); } },
     ];
     for (const c of cases) {
+      const before = board.sentTexts().length;
       await c.act();
-      await expectPickedThenSend(board, c.how);
+      await expectPickedThenSend(board, c.how, before);
     }
     expect(board.sentTexts().length, "三种选中方式各发出一次命令").toBe(cases.length);
   });

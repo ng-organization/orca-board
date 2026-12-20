@@ -73,6 +73,7 @@ async function verifyMultilineScrollAndResize(page: Page, convFile: string): Pro
 
 async function verifyStopConfirmEscAndHint(page: Page): Promise<void> {
   await page.getByTestId("composer-textarea").fill("");
+  await page.evaluate(`window.__orcaStopConfirmHeader = document.querySelector('[data-testid="conversation-view"] header')`);
   const beforeHeight = await readDetailHeaderHeight(page);
   await page.getByTestId("stop-agent-button").click();
   const dialog = page.getByTestId("stop-confirm-dialog");
@@ -86,6 +87,14 @@ async function verifyStopConfirmEscAndHint(page: Page): Promise<void> {
     "点叫停后焦点自动移进确认弹窗内",
   ).toBe(true);
   expect(await page.evaluate("document.activeElement?.getAttribute('data-testid')")).toBe("stop-cancel-button");
+  expect(
+    await page.evaluate(`(() => {
+      const saved = window.__orcaStopConfirmHeader;
+      const current = document.querySelector('[data-testid="conversation-view"] header');
+      return saved !== null && saved === current && saved.isConnected === true;
+    })()`),
+    "打开叫停确认弹窗后详情页头还是原来那个节点",
+  ).toBe(true);
 
   const afterHeight = await readDetailHeaderHeight(page);
   expect(Math.abs(afterHeight - beforeHeight)).toBeLessThanOrEqual(1);
