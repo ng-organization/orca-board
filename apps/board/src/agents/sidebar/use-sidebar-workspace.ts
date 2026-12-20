@@ -8,6 +8,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { z } from "zod";
 import type { SelectedIssueTarget } from "../../gh/issues/use-issue-detail.ts";
+import {
+  readBrowserStorageItem,
+  writeBrowserStorageItem,
+  type StorageOpResult,
+} from "../../shared/shell/safe-storage.ts";
 import { findProjectIdForSelection, type ProjectTreeSection } from "../tree/terminal-tree.ts";
 import { isIssueTargetInScope, resolveEffectiveProjectId } from "./SidebarProjectFilter.tsx";
 
@@ -17,10 +22,6 @@ export type WorkspaceSelection =
 
 const EXPANDED_PROJECTS_STORAGE_KEY = "orca-board.expanded-projects";
 const PersistedExpandMapSchema = z.record(z.string(), z.boolean());
-
-type StorageResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly reason: string };
 
 export function toggleIdInSet(prev: ReadonlySet<string>, toggleId: string): ReadonlySet<string> {
   const next = new Set(prev);
@@ -37,31 +38,23 @@ function formatErrorReason(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function tryReadPersistedMap(): StorageResult<Readonly<Record<string, boolean>>> {
+function tryParsePersistedMap(raw: string): StorageOpResult<Readonly<Record<string, boolean>>> {
   try {
-    const raw = globalThis.localStorage.getItem(EXPANDED_PROJECTS_STORAGE_KEY);
-    return { ok: true, value: raw === null ? {} : parseJson(raw, PersistedExpandMapSchema) };
-  } catch (err: unknown) {
-    return { ok: false, reason: formatErrorReason(err) };
-  }
-}
-
-function tryWritePersistedMap(overrides: Readonly<Record<string, boolean>>): StorageResult<true> {
-  try {
-    globalThis.localStorage.setItem(EXPANDED_PROJECTS_STORAGE_KEY, JSON.stringify(overrides));
-    return { ok: true, value: true };
+    return { ok: true, value: parseJson(raw, PersistedExpandMapSchema) };
   } catch (err: unknown) {
     return { ok: false, reason: formatErrorReason(err) };
   }
 }
 
 function readPersistedProjectOverrides(): Readonly<Record<string, boolean>> {
-  const res = tryReadPersistedMap();
+  const raw = readBrowserStorageItem("local", EXPANDED_PROJECTS_STORAGE_KEY);
+  if (raw === null) return {};
+  const res = tryParsePersistedMap(raw);
   return res.ok ? res.value : {};
 }
 
 function writePersistedProjectOverrides(overrides: Readonly<Record<string, boolean>>): void {
-  void tryWritePersistedMap(overrides);
+  writeBrowserStorageItem("local", EXPANDED_PROJECTS_STORAGE_KEY, JSON.stringify(overrides));
 }
 
 function defaultSectionExpanded(

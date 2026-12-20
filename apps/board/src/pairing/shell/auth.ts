@@ -1,19 +1,22 @@
 import {
+  tryGetBrowserStorage,
+  tryReadStorageItem,
+  tryRemoveStorageItem,
+  tryWriteStorageItem,
+  type StorageLike,
+} from "../../shared/shell/safe-storage.ts";
+import {
   deleteTokenFromIndexedDb, readTokenFromIndexedDb, requestPersistentStorage, writeTokenToIndexedDb,
   type IndexedDbFactoryLike, type PersistentStorageLike,
 } from "./indexed-db-credentials.ts";
+
+export type { StorageLike } from "../../shared/shell/safe-storage.ts";
 
 export interface CredentialStore {
   read(): string | null;
   write(token: string): void;
   clear(): void;
   hydrate?(): Promise<string | null>;
-}
-
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
 }
 
 export interface BrowserCredentialStoreOptions {
@@ -40,12 +43,8 @@ function isStorageLike(arg: StorageLike | BrowserCredentialStoreOptions): arg is
 }
 
 function resolveDefaultStorage(): StorageLike | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return { ok: true, storage: window.localStorage }.storage;
-  } catch (err: unknown) {
-    return { ok: false, reason: formatReason(err), storage: null }.storage;
-  }
+  const res = tryGetBrowserStorage("local");
+  return res.ok ? res.value : null;
 }
 
 function resolveDefaultIndexedDb(): IndexedDbFactoryLike | null {
@@ -75,44 +74,13 @@ function resolveStoreConfig(storageOrOptions?: StorageLike | BrowserCredentialSt
   };
 }
 
-type StorageOpResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
-
-function safeStorageGet(storage: StorageLike | null, key: string): StorageOpResult<string | null> {
-  if (storage === null) return { ok: true, value: null };
-  try {
-    return { ok: true, value: storage.getItem(key) };
-  } catch (err: unknown) {
-    return { ok: false, reason: formatReason(err) };
-  }
-}
-
-function safeStorageSet(storage: StorageLike | null, key: string, value: string): StorageOpResult<true> {
-  if (storage === null) return { ok: true, value: true };
-  try {
-    storage.setItem(key, value);
-    return { ok: true, value: true };
-  } catch (err: unknown) {
-    return { ok: false, reason: formatReason(err) };
-  }
-}
-
-function safeStorageRemove(storage: StorageLike | null, key: string): StorageOpResult<true> {
-  if (storage === null) return { ok: true, value: true };
-  try {
-    storage.removeItem(key);
-    return { ok: true, value: true };
-  } catch (err: unknown) {
-    return { ok: false, reason: formatReason(err) };
-  }
-}
-
 function normalizeToken(raw: string | null): string | null {
   const trimmed = raw?.trim() ?? "";
   return trimmed.length > 0 ? trimmed : null;
 }
 
 function readLegacyStorageToken(storage: StorageLike | null, onFailure?: (reason: string) => void): string | null {
-  const res = safeStorageGet(storage, OWNER_TOKEN_STORAGE_KEY);
+  const res = tryReadStorageItem(storage, OWNER_TOKEN_STORAGE_KEY);
   if (!res.ok) {
     onFailure?.(res.reason);
     return null;
@@ -138,7 +106,7 @@ function recordAsyncError(state: AsyncCredentialState, err: unknown): void {
 }
 
 function removeLegacyCopy(state: AsyncCredentialState): void {
-  const removed = safeStorageRemove(state.storage, OWNER_TOKEN_STORAGE_KEY);
+  const removed = tryRemoveStorageItem(state.storage, OWNER_TOKEN_STORAGE_KEY);
   if (!removed.ok) state.lastError = removed.reason;
 }
 
@@ -198,7 +166,7 @@ function scheduleWriteToken(state: AsyncCredentialState, trimmed: string): void 
       return;
     }
     state.lastError = writeRes.reason;
-    const saved = safeStorageSet(state.storage, OWNER_TOKEN_STORAGE_KEY, trimmed);
+    const saved = tryWriteStorageItem(state.storage, OWNER_TOKEN_STORAGE_KEY, trimmed);
     if (!saved.ok) state.lastError = saved.reason;
   }).catch((err: unknown) => { recordAsyncError(state, err); });
 }
@@ -254,7 +222,7 @@ function createStorageOnlyCredentialStore(storage: StorageLike | null): Credenti
   const readCurrent = (): string | null => {
     if (storage === null) return null;
     if (storageBlocked) return memoryToken;
-    const res = safeStorageGet(storage, OWNER_TOKEN_STORAGE_KEY);
+    const res = tryReadStorageItem(storage, OWNER_TOKEN_STORAGE_KEY);
     if (!res.ok) { storageBlocked = true; return memoryToken; }
     return normalizeToken(res.value);
   };
@@ -264,11 +232,11 @@ function createStorageOnlyCredentialStore(storage: StorageLike | null): Credenti
       const trimmed = token.trim();
       if (trimmed.length === 0) return;
       memoryToken = trimmed;
-      if (!safeStorageSet(storage, OWNER_TOKEN_STORAGE_KEY, trimmed).ok) storageBlocked = true;
+      if (!tryWriteStorageItem(storage, OWNER_TOKEN_STORAGE_KEY, trimmed).ok) storageBlocked = true;
     },
     clear(): void {
       memoryToken = null;
-      if (!safeStorageRemove(storage, OWNER_TOKEN_STORAGE_KEY).ok) storageBlocked = true;
+      if (!tryRemoveStorageItem(storage, OWNER_TOKEN_STORAGE_KEY).ok) storageBlocked = true;
     },
     hydrate: (): Promise<string | null> => Promise.resolve(readCurrent()),
   };

@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { subscribeForegroundReturn } from "../../shared/api/foreground-wake.ts";
+import {
+  tryGetBrowserStorage,
+  tryReadStorageItem,
+  tryWriteStorageItem,
+  type StorageOpResult,
+} from "../../shared/shell/safe-storage.ts";
 import { SHELL_CACHE_PREFIX } from "./shell-assets.ts";
 
 const AUTO_RELOAD_BUILD_ID_KEY = "orca-board.auto-reload-build-id";
 
 const BUILD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$/u;
 
-type OpResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly reason: string };
+type OpResult<T> = StorageOpResult<T>;
 
 function toErrorReason(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -69,37 +73,18 @@ async function clearShellCaches(): Promise<OpResult<number>> {
   }
 }
 
-function getSessionStorage(): OpResult<Storage | null> {
-  if (typeof window === "undefined") return { ok: true, value: null };
-  try {
-    return { ok: true, value: window.sessionStorage };
-  } catch (err: unknown) {
-    return { ok: false, reason: toErrorReason(err) };
-  }
-}
-
 function readAutoReloadedBuildId(): OpResult<string | null> {
-  const storageRes = getSessionStorage();
+  const storageRes = tryGetBrowserStorage("session");
   if (!storageRes.ok) return storageRes;
-  if (storageRes.value === null) return { ok: true, value: null };
-  try {
-    return { ok: true, value: storageRes.value.getItem(AUTO_RELOAD_BUILD_ID_KEY) };
-  } catch (err: unknown) {
-    return { ok: false, reason: toErrorReason(err) };
-  }
+  return tryReadStorageItem(storageRes.value, AUTO_RELOAD_BUILD_ID_KEY);
 }
 
 function writeAutoReloadedBuildId(buildId: string): OpResult<true> {
-  const storageRes = getSessionStorage();
+  const storageRes = tryGetBrowserStorage("session");
   if (!storageRes.ok || storageRes.value === null) {
     return { ok: false, reason: storageRes.ok ? "session_storage_unavailable" : storageRes.reason };
   }
-  try {
-    storageRes.value.setItem(AUTO_RELOAD_BUILD_ID_KEY, buildId);
-    return { ok: true, value: true };
-  } catch (err: unknown) {
-    return { ok: false, reason: toErrorReason(err) };
-  }
+  return tryWriteStorageItem(storageRes.value, AUTO_RELOAD_BUILD_ID_KEY, buildId);
 }
 
 function triggerPageReload(onReload?: () => void): void {

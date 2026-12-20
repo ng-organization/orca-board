@@ -15,6 +15,7 @@ import { detectInitialLocale, persistLocale, readStoredLocale, toggleLocale } fr
 import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./pairing/shell/visual-viewport.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
+import { readBrowserStorageItem, writeBrowserStorageItem } from "./shared/shell/safe-storage.ts";
 import { useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useServerDefaultLocaleEffect } from "./use-board-effects.ts";
 import { initBoardSession, useMarkReadAction, usePinTerminalAction, useQuoteDrafts, useRenameAgentAction, useSessionAuthHandlers, type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt } from "./use-board-session.ts";
 
@@ -42,8 +43,8 @@ function subscribeWideViewport(onStoreChange: () => void): () => void {
 }
 
 function defaultReloadPage(): void {
-  if (typeof window === "undefined" || window.sessionStorage.getItem(RELOAD_GUARD_KEY) === "1") return;
-  window.sessionStorage.setItem(RELOAD_GUARD_KEY, "1"); window.location.reload();
+  if (typeof window === "undefined" || readBrowserStorageItem("session", RELOAD_GUARD_KEY) === "1") return;
+  writeBrowserStorageItem("session", RELOAD_GUARD_KEY, "1"); window.location.reload();
 }
 
 interface BoardRuntimeProps {
