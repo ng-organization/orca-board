@@ -28,6 +28,7 @@ import { MessageComposer } from "../composer/MessageComposer.tsx";
 import { ConversationHeaderBar } from "../header/ConversationHeaderBar.tsx";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { SessionSelector, formatSessionStartedAt } from "../session/SessionSelector.tsx";
+import { useAgentQuota } from "../session/use-agent-quota.ts";
 import { useConversation } from "../session/use-conversation.ts";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
 
@@ -269,6 +270,13 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const { sessionSwitchBus, selectSession } = useSessionSwitch(conv.selectSession);
   const quotes = useAgentQuoteHandlers(agentId, props.quotesController);
   const stage = useStageLayoutState(agent, conv, manualTerminalMode);
+  const isMainConversation = !stage.showManualTerminal && !stage.showSessionsList && conv.viewingSessionId === null;
+  const agentQuota = useAgentQuota({
+    agentId: agent !== null ? agentId : null,
+    modelId: conv.snapshot.telemetry?.modelId ?? null,
+    enabled: isMainConversation && agent !== null,
+    apiBundle, onUnauthorized, onVersionMismatch,
+  });
   const { clearPostDenyPrompt } = props.questionsController;
   const decisionCount = props.questionsController.snapshot.decisionsByAgent[agentId]?.length ?? 0;
 
@@ -283,7 +291,8 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   return (
     <section className={stage.isShowingTerminal ? "conversation-view conversation-view--terminal" : "conversation-view"} data-testid="conversation-view">
       <ConversationHeaderBar
-        locale={locale} agent={agent} isDisconnected={props.isDisconnected === true}
+        locale={locale} agent={agent} telemetry={conv.snapshot.telemetry} quota={agentQuota}
+        referenceNowMs={props.referenceNowMs} isDisconnected={props.isDisconnected === true}
         manualTerminalMode={stage.showManualTerminal} sessionsOpen={stage.showSessionsList}
         viewingPreviousSession={conv.viewingSessionId !== null ? { order: stage.viewedSession?.order ?? null } : null}
         onToggleSessions={conv.toggleSessions} onCloseSessions={closeSessionsToChat}
