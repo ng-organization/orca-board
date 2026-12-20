@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 import { sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args";
 import type { PrePushUpdate, ScanVirtualFile } from "@orca-board/leak-scan";
 import { stripInjectedHooksPathParam } from "./git-push-args.ts";
-import { checkPrivateGitHubPushTarget } from "./private-repo.ts";
+import { checkPrivateGitHubPushTarget } from "../private-repo/private-repo.ts";
 import { REINSTALL_SHIMS_HINT, stripShimInternalEnv } from "./shim-config.ts";
 import {
   OWNER_QUOTE_PASS_ENV,
