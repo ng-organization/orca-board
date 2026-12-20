@@ -22,10 +22,10 @@ import {
 import { dispatchVisibility } from "./board-quota-measure-test-fixture.ts";
 
 // #968 验收预写（第 2 条，对照 iphone-pitfalls.md 第 6 条）：手机切到后台再切回来（visibilitychange 隐藏→显示），
-// 看板马上重连，回前台头 2 秒（#720 的宽限）里不同时出黄条红条；任何时刻 Tailscale 提示不超过一次。
+// 看板马上重连，回到页面头 2 秒（#720 的宽限）里不同时出黄条红条；任何时刻 Tailscale 提示不超过一次。
 // - 网络在后台时已恢复：切回来立即重连成功，之后也不出断线黄条；
 // - 切回来时后台仍连不上（Tailscale 还断着）：宽限内不同时出黄条红条，宽限过后断线黄条照常出现、不丢。
-// 页面时钟装上并停住，只由测试往前拨（切回来那一刻不拨钟，看到的新连接只能是「切回前台」触发的）。
+// 页面时钟装上并停住，只由测试往前拨（切回来那一刻不拨钟，看到的新连接只能是「切回可见页面」触发的）。
 
 const LINES: ConversationLines = {
   owner: "我先锁屏去开个会，回来再看你的结果；要是这期间连不上，别一回来就满屏报错。",
@@ -80,13 +80,13 @@ async function backgroundAndReturn(board: TailscaleBoard, steps: BackgroundSteps
   const sentBefore = board.net.sent(BOARD_EVENTS_PATH);
   await dispatchVisibility(page, "visible");
   await expect.poll(() => board.net.sent(BOARD_EVENTS_PATH), {
-    message: `${board.tag}: 切回前台立即重连（页面时钟没拨，新的事件流请求只能是切回前台触发的）`, timeout: 3_000,
+    message: `${board.tag}: 切回可见页面立即重连（页面时钟没拨，新的事件流请求只能是切回可见页面触发的）`, timeout: 3_000,
   }).toBeGreaterThan(sentBefore);
 }
 
 function expectNoYellowAndRedTogether(samples: readonly Sample[], tag: string): void {
   const together = samples.filter((s) => s.elapsedMs < FOREGROUND_GRACE_MS && s.state.offline.length > 0 && hasRed(s.state));
-  expect.soft(together, `${tag}: 回前台头 2 秒内不同时出黄条红条`).toEqual([]);
+  expect.soft(together, `${tag}: 回到页面头 2 秒内不同时出黄条红条`).toEqual([]);
   const repeatedHint = samples.filter((s) => s.state.tailscale > 1);
   expect.soft(repeatedHint, `${tag}: 任何时刻 Tailscale 提示不超过一次`).toEqual([]);
 }
@@ -98,7 +98,7 @@ async function openWithClock(open: OpenTailscaleBoard, locale: Locale): Promise<
   return board;
 }
 
-it("#968 第 2 条（手机 390×844 触屏，中英文）：切后台期间网络恢复，切回前台立即重连，不同时出黄条红条，之后也没有断线黄条", async () => {
+it("#968 第 2 条（手机 390×844 触屏，中英文）：切后台期间网络恢复，切回可见页面立即重连，不同时出黄条红条，之后也没有断线黄条", async () => {
   let finished = 0;
   await withTailscaleBoard(LINES, async (open) => {
     for (const locale of LOCALES) {
@@ -122,7 +122,7 @@ it("#968 第 2 条（手机 390×844 触屏，中英文）：切后台期间网�
   expect(finished, "中/英两组都跑完").toBe(LOCALES.length);
 });
 
-it("#968 第 2 条（手机 390×844 触屏，中英文）：切回前台时后台仍连不上，立即重连，头 2 秒不同时出黄条红条，之后断线黄条照常出现且 Tailscale 提示只一次", async () => {
+it("#968 第 2 条（手机 390×844 触屏，中英文）：切回可见页面时后台仍连不上，立即重连，头 2 秒不同时出黄条红条，之后断线黄条照常出现且 Tailscale 提示只一次", async () => {
   let finished = 0;
   await withTailscaleBoard(LINES, async (open) => {
     for (const locale of LOCALES) {
