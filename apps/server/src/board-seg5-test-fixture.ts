@@ -7,8 +7,9 @@ import {
   parseJson,
 } from "@orca-board/contract";
 import { z } from "zod";
-import { writeStaticFakeHcConnectBin } from "./adapters/herdr-hello-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
+import { registerDeferredFakeHerdrServer } from "./testing/fake-herdr-deferred.ts";
+import { startFakeHerdrServer, type FakeHerdrTerminalSpec } from "./testing/fake-herdr-server.ts";
 
 export const SEG5_XSS_COMMAND =
   `<img src=x onerror="window.__seg5Xss=1"><script>window.__seg5Xss=2</script>echo <b>safe</b>`;
@@ -23,7 +24,7 @@ export interface Seg5BrowserFixture {
   readonly fakeHcBin: string;
 }
 
-function buildSeg5Terminals(alphaDir: string, betaDir: string): readonly Record<string, unknown>[] {
+function buildSeg5Terminals(alphaDir: string, betaDir: string): readonly FakeHerdrTerminalSpec[] {
   return [
     {
       address: "t1",
@@ -32,13 +33,13 @@ function buildSeg5Terminals(alphaDir: string, betaDir: string): readonly Record<
       argv: ["claude"],
       cwd: alphaDir,
       state: "live",
-      created_ms: Date.parse("2026-12-07T09:50:00.000Z"),
-      title: "",
+      createdMs: Date.parse("2026-12-07T09:50:00.000Z"),
       turn: 1,
       reported: true,
       pid: process.pid,
+      screen: SEG5_MANUAL_SCREEN_TEXT,
       status: { state: "blocked", kind: "permission", app: "claude-code", msg: "Waiting approval" },
-      status_ms: Date.parse("2026-12-07T10:00:00.000Z"),
+      statusMs: Date.parse("2026-12-07T10:00:00.000Z"),
       foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: alphaDir },
     },
     {
@@ -48,13 +49,13 @@ function buildSeg5Terminals(alphaDir: string, betaDir: string): readonly Record<
       argv: ["agy"],
       cwd: betaDir,
       state: "live",
-      created_ms: Date.parse("2026-12-07T09:52:00.000Z"),
-      title: "",
+      createdMs: Date.parse("2026-12-07T09:52:00.000Z"),
       turn: 1,
       reported: true,
       pid: 310,
+      screen: SEG5_MANUAL_SCREEN_TEXT,
       status: { state: "blocked", kind: "permission", app: "antigravity", msg: "Approve manual step" },
-      status_ms: Date.parse("2026-12-07T10:03:00.000Z"),
+      statusMs: Date.parse("2026-12-07T10:03:00.000Z"),
       foreground: { pid: 311, name: "agy", argv: ["agy"], cwd: betaDir },
     },
     {
@@ -64,23 +65,34 @@ function buildSeg5Terminals(alphaDir: string, betaDir: string): readonly Record<
       argv: ["claude"],
       cwd: betaDir,
       state: "live",
-      created_ms: Date.parse("2026-12-07T09:54:00.000Z"),
-      title: "",
+      createdMs: Date.parse("2026-12-07T09:54:00.000Z"),
       turn: 1,
       reported: true,
       pid: 320,
+      screen: SEG5_MANUAL_SCREEN_TEXT,
       status: { state: "blocked", kind: "auth", app: "claude-code", msg: "Session expired" },
-      status_ms: Date.parse("2026-12-07T10:05:00.000Z"),
+      statusMs: Date.parse("2026-12-07T10:05:00.000Z"),
       foreground: { pid: 321, name: "claude", argv: ["claude"], cwd: betaDir },
     },
   ];
 }
 
-function writeSeg5FakeHcBin(dir: string, alphaDir: string, betaDir: string): string {
-  return writeStaticFakeHcConnectBin(join(dir, "fake-hc-board-seg5"), {
+function rejectUnknownMethod(): never {
+  throw Object.assign(new Error("unknown method"), { code: -32601, data: { kind: "unknown_method" } });
+}
+
+function startSeg5FakeHcBin(dir: string, alphaDir: string, betaDir: string): string {
+  return registerDeferredFakeHerdrServer(dir, "fake-hc-board-seg5", (portFile) => startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    framed: true,
     terminals: buildSeg5Terminals(alphaDir, betaDir),
-    screenText: SEG5_MANUAL_SCREEN_TEXT,
-  });
+    handlers: {
+      "terminal.attach": rejectUnknownMethod,
+      "machine.exec": rejectUnknownMethod,
+    },
+    portFile,
+    unrefServer: true,
+  }));
 }
 
 export function createSeg5BrowserFixture(rootDir: string): Seg5BrowserFixture {
@@ -89,7 +101,7 @@ export function createSeg5BrowserFixture(rootDir: string): Seg5BrowserFixture {
   const betaDir = join(rootDir, "proj-beta");
   mkdirSync(alphaDir, { recursive: true });
   mkdirSync(betaDir, { recursive: true });
-  const fakeHcBin = writeSeg5FakeHcBin(rootDir, alphaDir, betaDir);
+  const fakeHcBin = startSeg5FakeHcBin(rootDir, alphaDir, betaDir);
   return { orcaHome, alphaDir, betaDir, fakeHcBin };
 }
 

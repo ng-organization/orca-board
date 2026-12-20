@@ -1,18 +1,10 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { afterEach, expect, it } from "vitest";
+import { startFakeHerdrServer } from "../testing/fake-herdr-server.ts";
 import { createHerdrClient } from "./herdr-client.ts";
 import { createNoopLogger } from "./logger.ts";
-
-interface GateServer {
-  readonly port: number;
-  waitFor(tag: string): Promise<void>;
-  release(tag: string): void;
-  close(): Promise<void>;
-}
 
 const tempDirs: string[] = [];
 
@@ -42,109 +34,8 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-async function startGateServer(): Promise<GateServer> {
-  const peers = new Map<string, Socket>();
-  const waiters = new Map<string, (() => void)[]>();
-  const server = createServer((socket) => {
-    const rl = createInterface({ input: socket });
-    rl.once("line", (line) => {
-      const tag = line.trim();
-      rl.close();
-      if (tag.length === 0) return;
-      peers.set(tag, socket);
-      const list = waiters.get(tag);
-      if (list === undefined) return;
-      waiters.delete(tag);
-      for (const resolve of list) resolve();
-    });
-  });
-
-  const port = await new Promise<number>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", reject);
-      const addr = server.address();
-      if (addr === null || typeof addr === "string") {
-        reject(new Error("Gate server failed to bind IPv4 port"));
-        return;
-      }
-      resolve(addr.port);
-    });
-  });
-
-  return {
-    port,
-    waitFor(tag: string): Promise<void> {
-      if (peers.has(tag)) return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        const list = waiters.get(tag) ?? [];
-        list.push(resolve);
-        waiters.set(tag, list);
-      });
-    },
-    release(tag: string): void {
-      const peer = peers.get(tag);
-      if (peer === undefined) throw new Error(`No peer connected for ${tag}`);
-      peer.write("go\n");
-    },
-    close(): Promise<void> {
-      for (const peer of peers.values()) peer.destroy();
-      peers.clear();
-      return new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve();
-        });
-      });
-    },
-  };
-}
-
-function writeStopScopeFakeHc(params: {
-  readonly dir: string;
-  readonly spawnsFile: string;
-  readonly gatePort: number;
-  readonly framedBehavior: "hold_hello" | "reject_then_trap_sigterm";
-}): string {
-  const binPath = join(params.dir, "fake-hc-stop-scope");
-  const lines = [
-    "#!/usr/bin/env node",
-    'import { appendFileSync } from "node:fs";',
-    'import { createConnection } from "node:net";',
-    'import { createInterface } from "node:readline";',
-    `const spawnsFile = ${JSON.stringify(params.spawnsFile)};`,
-    `const gatePort = ${String(params.gatePort)};`,
-    `const framedBehavior = ${JSON.stringify(params.framedBehavior)};`,
-    'appendFileSync(spawnsFile, String(process.pid) + "\\n");',
-    "function signalGate(tag, onRelease) {",
-    '  const sock = createConnection({ host: "127.0.0.1", port: gatePort });',
-    '  sock.write(tag + "\\n");',
-    '  if (onRelease) createInterface({ input: sock }).once("line", () => onRelease());',
-    "}",
-    'createInterface({ input: process.stdin }).on("line", (line) => {',
-    "  if (line.trim().length === 0) return;",
-    "  const req = JSON.parse(line);",
-    '  if (req.method === "machine.exec") {',
-    '    signalGate("exec_inflight");',
-    "    return;",
-    "  }",
-    '  if (req.method === "hello" && req.params?.framed === true) {',
-    '    if (framedBehavior === "hold_hello") {',
-    '      signalGate("framed_inflight");',
-    "      return;",
-    "    }",
-    '    signalGate("framed_hold", () => process.exit(0));',
-    '    process.on("SIGTERM", () => {',
-    '      signalGate("framed_trapped");',
-    "    });",
-    "    process.stdout.write(",
-    '      JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "hello rejected" } }) + "\\n",',
-    "    );",
-    "  }",
-    "});",
-  ];
-  writeFileSync(binPath, `${lines.join("\n")}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+function isFramedHello(params: unknown): boolean {
+  return typeof params === "object" && params !== null && "framed" in params && params.framed === true;
 }
 
 afterEach(() => {
@@ -156,16 +47,27 @@ afterEach(() => {
 
 it("terminates in-flight remote exec and framed channel children on close and blocks post-close spawns", async () => {
   const dir = createTempDir("orca-hc-stop-scope-");
-  const gate = await startGateServer();
   const spawnsFile = join(dir, "spawns.log");
-  const fakeHc = writeStopScopeFakeHc({
-    dir,
-    spawnsFile,
-    gatePort: gate.port,
-    framedBehavior: "hold_hello",
+  const execInflight = Promise.withResolvers<undefined>();
+  const framedInflight = Promise.withResolvers<undefined>();
+  const fakeHerdr = await startFakeHerdrServer({
+    relay: { pidFile: spawnsFile },
+    handlers: {
+      "machine.exec": () => {
+        execInflight.resolve(undefined);
+        return new Promise<never>(() => undefined);
+      },
+      hello: (params) => {
+        if (isFramedHello(params)) {
+          framedInflight.resolve(undefined);
+          return new Promise<never>(() => undefined);
+        }
+        return { core: { id: "local-core", name: "local-host" }, framed: false };
+      },
+    },
   });
   const client = createHerdrClient({
-    bin: fakeHc,
+    bin: fakeHerdr.hcBin,
     reconnectInitialMs: 20,
     reconnectMaxMs: 100,
     heartbeatTimeoutMs: 10000,
@@ -182,7 +84,7 @@ it("terminates in-flight remote exec and framed channel children on close and bl
       client.attachTerminalObserve?.({ terminal: "t1" }) ??
         Promise.reject(new Error("missing attachTerminalObserve")),
     ]);
-    await Promise.all([gate.waitFor("exec_inflight"), gate.waitFor("framed_inflight")]);
+    await Promise.all([execInflight.promise, framedInflight.promise]);
 
     await client.close();
     expect((await inflight).map((item) => item.status)).toEqual(["rejected", "rejected"]);
@@ -204,22 +106,29 @@ it("terminates in-flight remote exec and framed channel children on close and bl
     expect(readSpawnedPids(spawnsFile)).toEqual(pidsAfterClose);
   } finally {
     await client.close();
-    await gate.close();
+    await fakeHerdr.close();
   }
 });
 
 it("waits for an already-disconnecting framed channel child to exit before close resolves", async () => {
   const dir = createTempDir("orca-hc-framed-race-");
-  const gate = await startGateServer();
   const spawnsFile = join(dir, "spawns.log");
-  const fakeHc = writeStopScopeFakeHc({
-    dir,
-    spawnsFile,
-    gatePort: gate.port,
-    framedBehavior: "reject_then_trap_sigterm",
+  const holdFile = join(dir, "hold-sigterm.flag");
+  const trappedFile = join(dir, "sigterm-trapped.log");
+  writeFileSync(holdFile, "hold\n", "utf8");
+  const fakeHerdr = await startFakeHerdrServer({
+    relay: { pidFile: spawnsFile, holdSigtermFile: holdFile, sigtermTrappedFile: trappedFile },
+    handlers: {
+      hello: (params) => {
+        if (isFramedHello(params)) {
+          throw Object.assign(new Error("hello rejected"), { code: -32000 });
+        }
+        return { core: { id: "local-core", name: "local-host" }, framed: false };
+      },
+    },
   });
   const client = createHerdrClient({
-    bin: fakeHc,
+    bin: fakeHerdr.hcBin,
     reconnectInitialMs: 20,
     reconnectMaxMs: 100,
     heartbeatTimeoutMs: 10000,
@@ -230,7 +139,7 @@ it("waits for an already-disconnecting framed channel child to exit before close
     await expect(
       client.attachTerminalObserve?.({ terminal: "t1" }) ?? Promise.resolve(),
     ).rejects.toThrow();
-    await Promise.all([gate.waitFor("framed_hold"), gate.waitFor("framed_trapped")]);
+    await expect.poll(() => existsSync(trappedFile)).toBe(true);
 
     let closeResolved = false;
     const closing = client.close().then(() => {
@@ -240,12 +149,13 @@ it("waits for an already-disconnecting framed channel child to exit before close
     await Promise.resolve();
     expect(closeResolved).toBe(false);
 
-    gate.release("framed_hold");
+    rmSync(holdFile, { force: true });
     await closing;
     expect(closeResolved).toBe(true);
     expect(readSpawnedPids(spawnsFile).filter(isPidAlive)).toEqual([]);
   } finally {
+    rmSync(holdFile, { force: true });
     await client.close();
-    await gate.close();
+    await fakeHerdr.close();
   }
 });

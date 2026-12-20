@@ -231,6 +231,16 @@ it("Review2 #2: REMOTE_LOCATE_PY allows bash/sh wrapper scripts and blocks bare 
   }
 });
 
+function makeMatrixLocator(transcript: string): SessionLocatorPort {
+  return {
+    locate: (t) => Promise.resolve(
+      t.foregroundPid === process.pid
+        ? { kind: "located", session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse("s1"), filePath: transcript, fullFilePath: null, fileExists: true } }
+        : { kind: "empty" },
+    ),
+  };
+}
+
 it("Review #1/#6/#7: enforces HTTP auth matrix, default HOME scrubbing, and blocks done-state dead PID", async () => {
   const dir = makeTempDir("orca-matrix-");
   const workDir = join(dir, "work");
@@ -242,13 +252,7 @@ it("Review #1/#6/#7: enforces HTTP auth matrix, default HOME scrubbing, and bloc
   const transcript = join(dir, "s1.jsonl");
   writeFileSync(transcript, `${JSON.stringify({ type: "user", message: { content: "hi /opt/custom-home/secret.txt" } })}\n`, "utf8");
   const fakeHerdr = await startFakeHcForMatrix(workDir, process.pid, deadPid);
-  const locator: SessionLocatorPort = {
-    locate: (t) => Promise.resolve(
-      t.foregroundPid === process.pid
-        ? { kind: "located", session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse("s1"), filePath: transcript, fullFilePath: null, fileExists: true } }
-        : { kind: "empty" },
-    ),
-  };
+  const locator = makeMatrixLocator(transcript);
 
   let server: Awaited<ReturnType<typeof startServer>> | null = null;
   try {
