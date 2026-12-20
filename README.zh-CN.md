@@ -14,10 +14,10 @@
 curl -fsSL <release-install.sh-url> | sh
 ```
 
-首次全新安装时，`install.sh` 会打印 Ed25519 发版公钥的 SHA-256 指纹供你与官方 GitHub Release 页面公布的指纹比对，也可通过 `--expected-key-fingerprint` 强制硬比对：
+首次全新安装时，`install.sh` 会在执行待装包内任何程序之前，由包外系统工具独立计算并打印 Ed25519 发版公钥的 SHA-256 指纹（传 `--expected-key-fingerprint` 时在包外直接硬比对），并在存在宿主机 `node` 或 OpenSSL 3+ 时优先于包外完成 `release-manifest.sig.json` Ed25519 验签（若裸机 macOS 仅自带 LibreSSL 且无宿主机 `node`，首装仍依赖 HTTPS、`SHA256SUMS.txt` 与包外指纹核对）：
 
 ```bash
-sh tools/release/install/install.sh --expected-key-fingerprint <64位十六进制公钥指纹>
+curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64位十六进制公钥指纹>
 ```
 
 安装完成后运行 `orca setup` 配置本机依赖、防泄露替身与后台常驻服务。完整的配置、体检、升级、退回与卸载说明见 [中文使用指南](docs/guide/zh-CN/index.md)。
@@ -68,7 +68,7 @@ gh attestation verify orca-board-v<version>-<target>.tar.gz --repo ng-organizati
 
 1. 交办人重新生成新的带密码保护的 Ed25519 钥匙对（`pnpm run release:keygen -- --force`），把新公钥提交到 `apps/cli/src/release/release-signing.pub.pem`，并在新版本发布说明中公示新公钥指纹与换钥说明。
 2. 已经装了旧版 `orca-board` 的机器仍认本地旧公钥，会自动拒绝由新钥匙签出的版本，不会静默接受。
-3. 已经装了的人核对新公钥指纹无误后，手动重装一次换钥后的新版本；之后的 `orca upgrade` 即可继续按新公钥验签。
+3. 已经装了的人核对新公钥指纹无误后，先卸载（`orca uninstall`），再带新公钥的 `--expected-key-fingerprint` 全新安装换钥后的版本；之后的 `orca upgrade` 即可继续按新公钥验签。
 
 ## 许可证
 

@@ -39,12 +39,11 @@
 1. **安装脚本（`tools/release/install/install.sh`）**：
    - POSIX `sh` 编写，支持 `curl -fsSL <url> | sh` 及 `--version vX.Y.Z`、`--install-dir`、`--bin-dir`、`--expected-key-fingerprint <sha256>`、`--no-setup`。
    - 仅支持 Linux (`x86_64`, `aarch64`) 与 macOS (`arm64`, `x86_64`)（决定第 50 条②）；只写家目录，**管道里绝不运行 `sudo`**，不附带统计查询参数（决定第 50 条⑤）。
-   - **信任边界与解包前扫描（按 ADR 0019）**：
-     - 首次全新安装时，公钥、清单与压缩包出自同一发行源，信任来自 GitHub Release 的 HTTPS 传输与装的人对照 README 核对屏幕打印的公钥 SHA-256 指纹（或显式传入 `--expected-key-fingerprint` 硬比对）；不把「用刚下载的公钥验刚下载的包」当作离线验签。
-     - 下载压缩包与 `SHA256SUMS.txt`、`release-manifest.json`、`release-manifest.sig.json` 到 `<install_root>/staging/`；兼容 Linux `sha256sum` 与 macOS `shasum -a 256` 校验包摘要。
-     - **先扫条目再解包**：调用 `tar -tzf` / `tar -tvf` 检查全部归档条目，发现 `..`、绝对路径、硬链接、设备或管道文件、越界软链或规范化后重复路径即直接拒绝，**绝不在扫描前解包或执行包内任何程序**。
-     - 扫描通过后再解包到临时目录，调用自带 Node 核对 `release-metadata.json` 一致性并打印公钥指纹，试跑 `--version` 通过后原子移入 `versions/<version>/`、原子切换 `current`、写 `install-receipt.json` 与 `~/.local/bin/orca` 包装脚本。
-   - **已装机器重跑防降级**：若 `<install_root>/current` 已存在，安装脚本必须用本地已装版本的钉死公钥对新包做真正的 Ed25519 验签，并校验 `candidate.releaseSeq >= installed.releaseSeq`（旧版直接拒绝，退回一律走 `orca upgrade --rollback`），堵住 `install.sh --version <旧版>` 绕过防降级。
+   - **信任边界与解包前扫描（按 ADR 0019 与 #925 审查决定）**：
+     - 下载压缩包与 `SHA256SUMS.txt`、`release-manifest.json`、`release-manifest.sig.json` 到临时目录；兼容 Linux `sha256sum` 与 macOS `shasum -a 256` 校验包摘要。
+     - **先扫条目再解包**：调用 `tar -tvzf` 检查全部归档条目，发现 `..`、绝对路径、硬链接、设备或管道文件、越界软链或规范化后重复路径即直接拒绝，**绝不在扫描前解包或执行包内任何程序**。
+     - **首装包外指纹核对与优先包外 Ed25519 验签**：扫描通过解包后，在**执行待装包内任何程序（含 `bin/node`）之前**，`install.sh` 一律先用包外系统工具（`openssl base64 -d -A` / `base64` + `sha256sum` / `shasum -a 256`）直接解码 `app/apps/cli/src/release/release-signing.pub.pem` 并计算、打印 SPKI DER SHA-256 指纹；传入 `--expected-key-fingerprint` 时在包外直接硬比对，不符立即拒装，绝不运行包内任何文件。随后按顺序探测包外可信 Ed25519 验签器（宿主机 `PATH` 上已有的 `node`，或支持 `pkeyutl -verify -rawin` 的 OpenSSL 3+），在执行包内任何程序前完成 `release-manifest.sig.json` 验签及文件名、摘要、体积核对。仅在既无宿主机 `node` 又无支持 Ed25519 的 OpenSSL（如裸机仅自带 LibreSSL 3.3.6 的 macOS）时，首次安装才在完成包外指纹核对后打印诚实提示（首装仍依赖 HTTPS 与 `SHA256SUMS.txt`），再由包内 `bin/node` 做清单完整性自检；试跑 `--version` 通过且 `release-metadata.json` 携带合法 `buildId` 后，原子移入 `versions/<version>/`、原子切换 `current`、写 `install-receipt.json` 与 `~/.local/bin/orca` 包装脚本。
+   - **已装机器重跑防降级**：若 `<install_root>/current` 已存在，安装脚本必须先在包外核对已装公钥指纹，再用本地已装版本的 `current/bin/node` 与钉死公钥对新包做真正的 Ed25519 验签，并校验 `candidate.releaseSeq >= installed.releaseSeq`（旧版直接拒绝，退回一律走 `orca upgrade --rollback`），绝不先执行新包任何代码，堵住 `install.sh --version <旧版>` 绕过防降级。
    - 仅在交互式 TTY 且未传 `--no-setup` 时引导继续执行 `orca setup`。
 2. **`orca setup`（分步检查、幂等可重跑、零多余外联）**：
    - 支持 `--non-interactive`、`--adopt`、`--skip-service`、`--skip-tailscale`、`--skip-pair`、`--orca-home <dir>`、`--json`。

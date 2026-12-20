@@ -174,12 +174,18 @@ export async function prepareStagedReleaseApp(params: {
   await copyFile(params.publicKeyPath, pubDest);
   unwrapAllSettled(
     await Promise.allSettled([
-      buildBoardStaticDist(params.repoRoot, join(params.stagingAppDir, "apps/board/dist")),
-      stageBundledShims({
-        sourceRoot: params.repoRoot,
-        stagingAppDir: params.stagingAppDir,
-        commitSha: null,
-      }),
+      (async () => {
+        // Run both Vite/Rolldown builds serially to avoid racing on global process.env.NODE_ENV.
+        await buildBoardStaticDist(
+          params.repoRoot,
+          join(params.stagingAppDir, "apps/board/dist"),
+        );
+        await stageBundledShims({
+          sourceRoot: params.repoRoot,
+          stagingAppDir: params.stagingAppDir,
+          commitSha: null,
+        });
+      })(),
       installProductionDependencies(params.stagingAppDir),
     ]),
   );
@@ -207,16 +213,16 @@ export async function exportCleanCommitAndStageApp(params: {
         installProductionDependencies(params.stagingAppDir),
         (async () => {
           await installCleanRepoBuildDependencies(cleanRepoDir);
-          unwrapAllSettled(
-            await Promise.allSettled([
-              buildBoardStaticDist(cleanRepoDir, join(params.stagingAppDir, "apps/board/dist")),
-              stageBundledShims({
-                sourceRoot: cleanRepoDir,
-                stagingAppDir: params.stagingAppDir,
-                commitSha: validSha,
-              }),
-            ]),
+          // Run both Vite/Rolldown builds serially to avoid racing on global process.env.NODE_ENV.
+          await buildBoardStaticDist(
+            cleanRepoDir,
+            join(params.stagingAppDir, "apps/board/dist"),
           );
+          await stageBundledShims({
+            sourceRoot: cleanRepoDir,
+            stagingAppDir: params.stagingAppDir,
+            commitSha: validSha,
+          });
         })(),
       ]),
     );

@@ -17,7 +17,7 @@ curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64位
 `install.sh` 的安全校验流程：
 
 - 先核对 `SHA256SUMS.txt` 摘要，再在解包前扫描全部 `tar` 归档条目，发现越界路径、软链逃逸、硬链接或特殊设备文件立即拒装，绝不先解包落盘。
-- 首次全新安装时打印包内 Ed25519 公钥指纹（若与 `--expected-key-fingerprint` 不符立即拒装）；已装机器重跑时只认本地已装版本的固定公钥验签 `release-manifest.sig.json`，并拒绝 `releaseSeq` 降级包。
+- 在执行待装包内任何程序之前，由包外系统工具独立计算、打印并硬比对 `--expected-key-fingerprint` 公钥指纹。首次全新安装时，若宿主机已有 `node` 或 OpenSSL 3+，则在包外优先完成 `release-manifest.sig.json` Ed25519 验签；若裸机 macOS 仅自带 LibreSSL 且无宿主机 `node`，首装仍依赖 HTTPS、`SHA256SUMS.txt` 与包外指纹核对，再使用包内 Node 做清单自检。已装机器重跑时严格只用本地已装的 `current/bin/node` 与固定公钥验签，并拒绝 `releaseSeq` 降级包。
 - 原子切换 `current` 软链、写入 `~/.local/bin/orca` POSIX 包装启动脚本（若不在 `PATH` 中请按终端提示加入）与 `install-receipt.json` 收据。自动化脚本可传 `--no-setup` 跳过后续提示。
 
 ## 首次配置与接管现有源码服务

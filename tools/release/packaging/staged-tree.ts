@@ -172,24 +172,9 @@ export async function validateStagedAppTree(stagingAppDir: string): Promise<void
 
 export async function deriveStagedAppBuildId(
   stagingAppDir: string,
-  fallbackCommitSha?: string,
 ): Promise<string> {
   const boardDistDir = join(stagingAppDir, "apps", "board", "dist");
-  let indexHtml: string;
-  try {
-    indexHtml = await readFile(join(boardDistDir, "index.html"), "utf8");
-  } catch (err: unknown) {
-    if (
-      err instanceof Error &&
-      "code" in err &&
-      err.code === "ENOENT" &&
-      fallbackCommitSha !== undefined &&
-      fallbackCommitSha.length >= 12
-    ) {
-      return ReleaseBuildIdSchema.parse(`commit-${fallbackCommitSha.slice(0, 12)}`);
-    }
-    throw err;
-  }
+  const indexHtml = await readFile(join(boardDistDir, "index.html"), "utf8");
   const scriptPaths = extractBoardScriptPaths(indexHtml);
   const scriptContents = await Promise.all(
     scriptPaths.map((relPath) => readFile(join(boardDistDir, relPath.slice(1)), "utf8")),

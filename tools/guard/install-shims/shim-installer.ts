@@ -151,8 +151,18 @@ async function resolveNodeBinaryVersion(
     return normalizeToolVersion(process.versions.node);
   }
   const probed = await captureCommand(realSrcNode, ["--version"], cwd, env);
-  const normalized = probed.exitCode === 0 ? normalizeToolVersion(probed.stdout) : "";
-  return normalized.length > 0 ? normalized : normalizeToolVersion(process.versions.node);
+  if (probed.exitCode !== 0) {
+    throw new Error(
+      `无法探测目标 Node 版本（${realSrcNode} --version 退出码 ${String(probed.exitCode)}）：${probed.stderr.trim()}`,
+    );
+  }
+  const normalized = normalizeToolVersion(probed.stdout);
+  if (normalized.length === 0) {
+    throw new Error(
+      `无法解析目标 Node 版本输出（${realSrcNode} --version）：${probed.stdout.trim()}`,
+    );
+  }
+  return normalized;
 }
 
 async function stageReleaseSnapshot(params: {

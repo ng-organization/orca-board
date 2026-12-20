@@ -14,10 +14,10 @@ Install the latest signed release bundle (including the pinned Node 26 runtime, 
 curl -fsSL <release-install.sh-url> | sh
 ```
 
-During a fresh install, `install.sh` prints the SHA-256 fingerprint of the Ed25519 release public key so you can verify it against the fingerprint published on the official GitHub Release page, or enforce an exact match with `--expected-key-fingerprint`:
+During a fresh install, `install.sh` computes and prints the SHA-256 fingerprint of the Ed25519 release public key outside the candidate bundle (enforcing `--expected-key-fingerprint` before executing anything from the archive), and verifies `release-manifest.sig.json` externally with host `node` or OpenSSL 3+ when available (on bare macOS with only LibreSSL and no host `node`, first install still relies on HTTPS, `SHA256SUMS.txt`, and external fingerprint verification):
 
 ```bash
-sh tools/release/install/install.sh --expected-key-fingerprint <64-char-sha256-hex>
+curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64-char-sha256-hex>
 ```
 
 After installation, run `orca setup` to configure dependencies, leak-guard shims, and the background service. See the [English Guide](docs/guide/en/index.md) for the full setup, diagnostics, upgrade, rollback, and uninstall walkthrough.
@@ -68,7 +68,7 @@ If the owner's offline signing key is lost or suspected of compromise:
 
 1. The owner generates a fresh passphrase-protected Ed25519 key pair (`pnpm run release:keygen -- --force`) and commits the new public key to `apps/cli/src/release/release-signing.pub.pem` with a public key-rotation notice and the new fingerprint.
 2. Existing installations still pin the old public key and will automatically reject future releases signed with the new key.
-3. People who already installed `orca-board` should verify the new public key fingerprint out of band and perform a one-time manual reinstall of the rotated release; subsequent `orca upgrade` runs will trust the new pinned key.
+3. People who already installed `orca-board` should verify the new public key fingerprint out of band, uninstall first (`orca uninstall`), and perform a fresh install of the rotated release with `--expected-key-fingerprint`; subsequent `orca upgrade` runs will trust the new pinned key.
 
 ## License
 

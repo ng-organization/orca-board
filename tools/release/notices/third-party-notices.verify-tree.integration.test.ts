@@ -160,7 +160,9 @@ async function packWithMinimalStage(params: {
     stageApp:
       params.stageApp ??
       (async ({ stagingAppDir }) => {
-        await mkdir(stagingAppDir, { recursive: true });
+        const boardDistDir = join(stagingAppDir, "apps", "board", "dist");
+        await mkdir(boardDistDir, { recursive: true });
+        await writeFile(join(boardDistDir, "index.html"), "<!doctype html><title>stub</title>\n", "utf8");
       }),
   });
 }

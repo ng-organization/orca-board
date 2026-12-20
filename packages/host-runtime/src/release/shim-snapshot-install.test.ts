@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { computeSnapshotDigest, lockSnapshotReadonly, unlockTreeWritable } from "./shim-snapshot-integrity.ts";
 import { installShimsFromSnapshot } from "./shim-snapshot-install.ts";
+import { installRuntimeNodeAtomic } from "../leak-guard/shim-runtime-node.ts";
 import type { GitLauncherFastPathPolicy } from "./shim-launcher-render.ts";
 
 const FAST_PATH_POLICY: GitLauncherFastPathPolicy = {
@@ -188,3 +189,47 @@ it("unlockTreeWritable leaves hard-linked file mode intact and preserves +x on s
   expect(existsSync(roDir)).toBe(false);
   expect(statSync(sourceFile).mode & 0o777).toBe(0o755);
 });
+
+it.each([false, true])(
+  "installRuntimeNodeAtomic syncs companion libnode files with 0644 mode and skips repeat writes (forceCopy=%s)",
+  async (forceCopy) => {
+    const root = makeTempDir("orca-libnode-sync-");
+    const srcBinDir = join(root, "src", "bin");
+    const srcLibDir = join(root, "src", "lib");
+    const runtimeDir = join(root, "runtime");
+    const srcNode = join(srcBinDir, "node");
+    const srcDylib = join(srcBinDir, "libnode.147.dylib");
+    const srcSo = join(srcLibDir, "libnode.so.1");
+
+    mkdirSync(srcBinDir, { recursive: true });
+    mkdirSync(srcLibDir, { recursive: true });
+    writeFileSync(srcNode, "#!/bin/sh\necho v26.13.1\n", { mode: 0o755 });
+    writeFileSync(srcDylib, "fake-dylib-bytes", { mode: 0o644 });
+    writeFileSync(srcSo, "fake-so-bytes", { mode: 0o644 });
+
+    const runtimeNode = join(runtimeDir, "node");
+    const first = await installRuntimeNodeAtomic({
+      realSrcNode: srcNode,
+      runtimeNodePath: runtimeNode,
+      forceCopy,
+    });
+    expect(first).toBe(true);
+    expect(existsSync(runtimeNode)).toBe(true);
+    expect(readFileSync(join(runtimeDir, "libnode.147.dylib"), "utf8")).toBe("fake-dylib-bytes");
+    expect(readFileSync(join(runtimeDir, "libnode.so.1"), "utf8")).toBe("fake-so-bytes");
+    expect(statSync(join(runtimeDir, "libnode.147.dylib")).mode & 0o777).toBe(0o644);
+    expect(statSync(join(runtimeDir, "libnode.so.1")).mode & 0o777).toBe(0o644);
+
+    const expectHardlinked = !forceCopy;
+    expect(statSync(runtimeNode).ino === statSync(srcNode).ino).toBe(expectHardlinked);
+    expect(statSync(join(runtimeDir, "libnode.147.dylib")).ino === statSync(srcDylib).ino).toBe(expectHardlinked);
+    expect(statSync(join(runtimeDir, "libnode.so.1")).ino === statSync(srcSo).ino).toBe(expectHardlinked);
+
+    const second = await installRuntimeNodeAtomic({
+      realSrcNode: srcNode,
+      runtimeNodePath: runtimeNode,
+      forceCopy: false,
+    });
+    expect(second).toBe(false);
+  },
+);
