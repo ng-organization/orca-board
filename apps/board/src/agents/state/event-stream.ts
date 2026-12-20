@@ -214,8 +214,13 @@ async function runSingleAttempt(
 }
 
 function markDisconnectedState(store: BoardStore, currentNow: number): void {
-  store.syncVisibility(isDocumentHidden(), currentNow);
-  const sinceMs = store.getSnapshot().disconnectedSinceMs ?? currentNow;
+  const hidden = isDocumentHidden();
+  store.syncVisibility(hidden, currentNow);
+  const snap = store.getSnapshot();
+  if (hidden && (snap.connectionState === "reconnecting" || snap.connectionState === "offline")) {
+    return;
+  }
+  const sinceMs = snap.disconnectedSinceMs ?? currentNow;
   store.setConnectionState(resolveDisconnectedState(sinceMs, currentNow), currentNow);
 }
 

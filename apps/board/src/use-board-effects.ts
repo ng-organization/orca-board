@@ -244,10 +244,10 @@ function syncOfflineClockTick(callbacks: {
   const snap = boardStore.getSnapshot();
   const sinceMs = snap.disconnectedSinceMs;
   if (sinceMs === null) return null;
+  if (hidden) return null;
   if (snap.connectionState === "reconnecting" || snap.connectionState === "offline") {
     boardStore.setConnectionState(resolveDisconnectedState(sinceMs, currentNow), currentNow);
   }
-  if (hidden) return null;
   const elapsedMs = Math.max(0, currentNow - sinceMs);
   return MS_PER_MINUTE - (elapsedMs % MS_PER_MINUTE);
 }
@@ -272,8 +272,10 @@ export function useOfflineClockEffect(params: {
     };
   });
 
+  const isDisconnected = params.disconnectedSinceMs !== null;
+
   useEffect(() => {
-    if (params.disconnectedSinceMs === null) return;
+    if (!isDisconnected) return;
     let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
     const clearTimer = (): void => {
       if (timer !== null) {
@@ -302,5 +304,5 @@ export function useOfflineClockEffect(params: {
         window.removeEventListener("online", syncAndSchedule);
       }
     };
-  }, [params.disconnectedSinceMs]);
+  }, [isDisconnected]);
 }
