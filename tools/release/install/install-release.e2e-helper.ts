@@ -158,7 +158,7 @@ export async function writeRelease(dir: string, o: WriteReleaseOptions): Promise
   await writeFile(paths.archivePath, shipped);
   await writeFile(paths.manifestPath, manifestText, "utf8");
   await writeFile(paths.signaturePath, signatureText, "utf8");
-  await writeFile(paths.checksumsPath, o.corruptChecksums === true ? sums.replace(sha256, "0".repeat(64)) : sums, "utf8");
+  await writeFile(paths.checksumsPath, o.corruptChecksums === true ? sums.replaceAll(sha256, "0".repeat(64)) : sums, "utf8");
   return paths;
 }
 
