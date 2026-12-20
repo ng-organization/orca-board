@@ -256,10 +256,11 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const { shellRef, isKeyboardOpen } = useDetailShellViewport(hasDetailOpen);
   const isForegroundQuiet = useForegroundQuietWindow({ sessionKey: !state.versionMismatch ? state.token : null, boardStore: props.session.boardStore });
   const visibleAlerts = resolveVisibleBoardAlerts({ isAuthenticated, disconnectedSinceMs: state.disconnectedSinceMs, isForegroundQuiet, bannerError: state.bannerError, storeError: state.snapshot.errorCode });
-  const offlineShowsTailscaleHint = doesOfflineNoticeShowTailscaleHint({ versionMismatch: state.versionMismatch, isOffline: visibleAlerts.showOfflineNotice, isHostUnreachable: state.snapshot.hostUnreachable });
+  const offlineNotice = { versionMismatch: state.versionMismatch, isOffline: visibleAlerts.showOfflineNotice, isHostUnreachable: state.snapshot.hostUnreachable };
+  const offlineShowsTailscaleHint = doesOfflineNoticeShowTailscaleHint(offlineNotice);
   const alertsNode = (
     <BoardAlerts
-      locale={props.locale} versionMismatch={state.versionMismatch} isOffline={visibleAlerts.showOfflineNotice} isHostUnreachable={state.snapshot.hostUnreachable}
+      locale={props.locale} {...offlineNotice}
       activeError={visibleAlerts.authenticatedError} rateLimitRetrySeconds={state.rateLimitRetrySeconds}
       updateAvailable={versionUpdate.updateAvailable} onReloadForUpdate={versionUpdate.reloadNow}
       onDismissError={() => { state.setErrorState(null, null); props.session.boardStore.setError(null); }}
