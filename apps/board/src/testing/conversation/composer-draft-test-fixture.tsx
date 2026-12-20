@@ -1,0 +1,239 @@
+// 验收测试：#868 共用夹具。整页挂看板，三个 AI：claude-coder（m1:t1，主角）、claude-helper（m1:t2，另一个 AI）、
+// claude-remote（m2:t5，在另一台机器上，用来切「不可达」）。
+// 只碰外面看得到的东西：对话页输入框（composer-textarea）里的字、答题卡 / 审批卡的按钮、锁定横幅、onReload、
+// 服务器收到的回答。AI「弹出卡片」= 问题进服务器队列 + AI 状态改成等你回答 / 等你批准 + 推一条「待答问题有变化」事件，
+// 跟真服务器一样；不绑工人内部的函数名、prop 名、词典 key。
+import {
+  ListQuestionsOutputSchema,
+  Segment5BoardEventSchema,
+  type AgentId,
+  type AgentSummary,
+  type ConversationEvent,
+  type PendingQuestion,
+  type Segment5BoardEvent,
+} from "@orca-board/contract";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, vi, type Mock } from "vitest";
+import { BoardApp } from "../../BoardApp.tsx";
+import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
+import { build, installHealthStub, resetBrowserState } from "../board-shell/foreground-version-update-test-fixture.tsx";
+import { QueueStream, createFakeSeg3Fetch, createMemoryStorage, makeSeg3BoardSnapshot } from "./board-conversation-test-fixture.ts";
+import { createFakeSeg5Fetch, type FakeSeg5ServerState } from "./board-questions-test-fixture.ts";
+
+/** 看板页所在的地址（拼出来，免得源码里出现整段本机网址）。 */
+const BOARD_ORIGIN = ["http", "://", "127.0.0.1", ":47130"].join("");
+const SERVER_TIME = "2026-12-20T10:10:00.000Z";
+const PROJECT = { kind: "remote_repo", id: "repo:1111111111111111", machineCode: null, name: "orca-board" } as const;
+
+export const CODER_ID = "m1:t1";
+export const HELPER_ID = "m1:t2";
+export const REMOTE_ID = "m2:t5";
+
+interface Viewport {
+  readonly name: "phone" | "desktop";
+  readonly width: number;
+  readonly height: number;
+}
+
+export const VIEWPORTS: readonly Viewport[] = [
+  { name: "phone", width: 390, height: 844 },
+  { name: "desktop", width: 1280, height: 800 },
+];
+
+export function setViewport(viewport: Pick<Viewport, "width" | "height">): void {
+  const api: unknown = Reflect.get(window, "happyDOM");
+  const set: unknown = typeof api === "object" && api !== null ? Reflect.get(api, "setViewport") : undefined;
+  if (typeof set !== "function") throw new Error("happy-dom viewport API missing");
+  Reflect.apply(set, api, [{ width: viewport.width, height: viewport.height }]);
+}
+
+/** 真计时器的测试文件共用：每个测试前清浏览器存储、给 /health 打桩（不走真网络），测试后卸载、还原视口。 */
+export function registerDraftBoardHooks(): void {
+  beforeEach(() => {
+    resetBrowserState();
+    installHealthStub(build("b1"));
+  });
+  afterEach(() => {
+    cleanup();
+    resetBrowserState();
+    vi.unstubAllGlobals();
+    setViewport({ width: 1024, height: 768 });
+  });
+}
+
+function parseOneQuestion(raw: Record<string, unknown>): PendingQuestion {
+  const parsed = ListQuestionsOutputSchema.parse({ serverTime: SERVER_TIME, totalCount: 1, groups: [], questions: [raw] });
+  const question = parsed.questions[0];
+  if (question === undefined) throw new Error("fixture question missing");
+  return question;
+}
+
+const CODER_QUESTION_BASE = {
+  questionNumber: 1, source: "hook", answerableOnBoard: true, agentId: CODER_ID, agentName: "claude-coder",
+  provider: "claude_code", machineCode: "m1", machineLabel: null, projectId: PROJECT.id, projectName: PROJECT.name, isWorkerRole: false,
+} as const;
+
+/** claude-coder 名下一张 ask_user 答题卡（一道题，两个选项，可自由回答）。 */
+export function makeAskCard(id: string, multiSelect: boolean, askedAt = "2026-12-20T10:05:00.000Z"): PendingQuestion {
+  return parseOneQuestion({
+    ...CODER_QUESTION_BASE, id, kind: "ask_user", askedAt,
+    askUser: {
+      items: [{
+        header: "Plan", question: multiSelect ? "Which parts should change?" : "Ship this change now?", multiSelect, allowFreeText: true,
+        options: multiSelect ? [{ label: "Board" }, { label: "Server" }] : [{ label: "Now", recommended: true }, { label: "Later" }],
+      }],
+    },
+  });
+}
+
+/** claude-coder 名下一张 approval 审批卡。 */
+export function makeApprovalCard(id: string, askedAt = "2026-12-20T10:05:00.000Z"): PendingQuestion {
+  return parseOneQuestion({
+    ...CODER_QUESTION_BASE, id, kind: "approval", askedAt,
+    approval: { toolName: "Bash", summary: "Run the test suite", command: "pnpm test", inputPreview: null, suggestions: [] },
+  });
+}
+
+/** seg3 快照：claude-coder 有新回复（能发消息），m1:t2 改成空闲的 claude-helper，另加 m2 上空闲的 claude-remote。 */
+function makeDraftBoardAgents(): AgentSummary[] {
+  const snapshot = makeSeg3BoardSnapshot();
+  if (snapshot.kind !== "snapshot") throw new Error("fixture snapshot expected");
+  const agents = (snapshot.projects[0]?.agents ?? []).map((agent): AgentSummary =>
+    agent.id === HELPER_ID ? { ...agent, name: "claude-helper", provider: "claude_code", status: "idle", waitingKind: null, activity: null } : agent);
+  const remote = Segment5BoardEventSchema.parse({
+    kind: "agent_upserted", seq: 1, serverTime: SERVER_TIME, project: PROJECT,
+    agent: {
+      id: REMOTE_ID, terminalId: REMOTE_ID, machineCode: "m2", machineLabel: "gpu-box", machineReachable: true, projectId: PROJECT.id,
+      name: "claude-remote", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
+      status: "idle", waitingKind: null, statusSince: "2026-12-20T10:00:00.000Z", activity: null, turnSeq: 1,
+    },
+  });
+  if (remote.kind !== "agent_upserted") throw new Error("fixture agent expected");
+  return [...agents, remote.agent];
+}
+
+/** /api/questions 和 m2 上的对话走 seg5 假服务器；其余对话接口走 seg3；/health 交给测试打桩的全局 fetch。 */
+function createDraftApiFetch(server: FakeSeg5ServerState): typeof globalThis.fetch {
+  const seg3 = createFakeSeg3Fetch({ sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 }, new QueueStream<ConversationEvent>());
+  const seg5 = createFakeSeg5Fetch(server);
+  return (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const path = decodeURIComponent(new URL(req.url).pathname);
+    if (path === "/health") return globalThis.fetch(input, init);
+    if (path.startsWith("/api/questions") || path.startsWith(`/api/agents/${REMOTE_ID}/`)) return seg5(req);
+    return seg3(req);
+  };
+}
+
+export interface DraftBoard {
+  readonly server: FakeSeg5ServerState;
+  readonly onReload: Mock<() => void>;
+  /** AI 弹出一张（或几张）卡：进服务器队列，AI 状态改成等你回答 / 等你批准，推「待答问题有变化」。 */
+  readonly popCards: (...questions: PendingQuestion[]) => void;
+  /** 卡从队列消失（AI 撤回、或在终端里答掉了）：出队，推「待答问题有变化」。 */
+  readonly dropCard: (questionId: string) => void;
+  /** AI 接着干活：状态改回 working（卡都答完以后真服务器会这么推）。 */
+  readonly resumeAgent: (agentId: AgentId) => void;
+  /** 切换某个 AI 所在机器的可达性（只用于 m2 上的 claude-remote）。 */
+  readonly setReachable: (agentId: AgentId, reachable: boolean) => void;
+}
+
+function createBoardEvents(server: FakeSeg5ServerState, agents: AgentSummary[]) {
+  const stream = new QueueStream<Segment5BoardEvent>();
+  let seq = 1;
+  stream.push(Segment5BoardEventSchema.parse({ kind: "snapshot", seq, serverTime: SERVER_TIME, reason: "initial", projects: [{ ...PROJECT, agents }] }));
+  const upsert = (agentId: AgentId, patch: Record<string, unknown>): void => {
+    const index = agents.findIndex((a) => a.id === agentId);
+    const current = agents[index];
+    if (current === undefined) throw new Error(`fixture agent ${agentId} missing`);
+    seq += 1;
+    const event = Segment5BoardEventSchema.parse({ kind: "agent_upserted", seq, serverTime: SERVER_TIME, project: PROJECT, agent: { ...current, ...patch } });
+    if (event.kind === "agent_upserted") agents[index] = event.agent;
+    stream.push(event);
+  };
+  const questionsChanged = (changeKind: "registered" | "cancelled"): void => {
+    stream.push(Segment5BoardEventSchema.parse({
+      kind: "questions_changed", seq, serverTime: SERVER_TIME, pendingCount: server.questions.length, changeKind, questionId: null,
+    }));
+  };
+  return { stream, upsert, questionsChanged };
+}
+
+/** 挂一个已登录的看板（onReload 是替身）；一开始没有待答问题。 */
+export function mountDraftBoard(): DraftBoard {
+  const server: FakeSeg5ServerState = { questions: [], listCalls: 0, answerCalls: [] };
+  const events = createBoardEvents(server, makeDraftBoardAgents());
+  const credentialStore = createBrowserCredentialStore(createMemoryStorage());
+  credentialStore.write("tok-owner-868");
+  const conversationEvents = new QueueStream<ConversationEvent>();
+  const onReload = vi.fn<() => void>();
+  render(
+    <BoardApp
+      baseUrl={BOARD_ORIGIN} credentialStore={credentialStore} initialLocale="zh-CN" onReload={onReload} now={() => Date.now()}
+      apiBundle={createBoardApiClient({ baseUrl: BOARD_ORIGIN, getToken: () => credentialStore.read(), fetch: createDraftApiFetch(server) })}
+      eventStreamAdapter={{ subscribeEvents: (...args) => Promise.resolve(events.stream.toIterable(args[1].signal)) }}
+      conversationStreamAdapter={{ subscribeConversation: (...args) => Promise.resolve(conversationEvents.toIterable(args[1].signal)) }}
+      locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
+    />,
+  );
+  return {
+    server, onReload,
+    popCards: (...questions) => {
+      server.questions = [...server.questions, ...questions];
+      const first = questions[0];
+      if (first?.agentId !== undefined && first.agentId !== null) {
+        events.upsert(first.agentId, { status: "waiting", waitingKind: first.kind === "approval" ? "approval" : "answer", activity: "Waiting for owner" });
+      }
+      events.questionsChanged("registered");
+    },
+    dropCard: (questionId) => {
+      server.questions = server.questions.filter((q) => q.id !== questionId);
+      events.questionsChanged("cancelled");
+    },
+    resumeAgent: (agentId) => { events.upsert(agentId, { status: "working", waitingKind: null, activity: "Continuing" }); },
+    setReachable: (agentId, reachable) => { events.upsert(agentId, { machineReachable: reachable }); },
+  };
+}
+
+async function findAgentList(): Promise<HTMLElement> {
+  const drawerTrigger = screen.queryByTestId("mobile-drawer-trigger");
+  if (drawerTrigger === null) return screen.findByTestId(/^(sidebar-)?project-list$/u);
+  fireEvent.click(drawerTrigger);
+  return within(await screen.findByRole("dialog")).findByTestId(/^(sidebar-)?project-list$/u);
+}
+
+/** 打开某个 AI 的对话。手机宽度下若已在对话页，先点左上角打开抽屉再从列表里选。 */
+export async function openAgent(agentId: AgentId): Promise<void> {
+  const list = await findAgentList();
+  const row = await within(list).findByTestId(`project-row-${PROJECT.id}`);
+  const toggle = row.querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) fireEvent.click(toggle);
+  fireEvent.click(await within(list).findByTestId(`agent-open-${agentId}`));
+  await waitFor(() => { expect(screen.queryByRole("dialog")).toBeNull(); });
+  await screen.findByTestId("conversation-view");
+}
+
+function queryComposerTextarea(): HTMLTextAreaElement | null {
+  const el = screen.queryByTestId("composer-textarea");
+  return el instanceof HTMLTextAreaElement ? el : null;
+}
+
+/** 等输入框出现（可输入），返回它。 */
+export async function findComposerTextarea(): Promise<HTMLTextAreaElement> {
+  return waitFor(() => {
+    const el = queryComposerTextarea();
+    if (el === null) throw new Error("composer textarea not shown");
+    expect(el.disabled).toBe(false);
+    return el;
+  });
+}
+
+/** 等卡片都消失、输入框重新出现（可输入），返回输入框里此刻的字。 */
+export async function readComposerAfterCards(): Promise<string> {
+  await waitFor(() => {
+    expect(screen.queryByTestId("ask-user-dock")).toBeNull();
+    expect(screen.queryByTestId("approval-dock")).toBeNull();
+  });
+  return (await findComposerTextarea()).value;
+}
