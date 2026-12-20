@@ -6,8 +6,8 @@ import {
   OFFLINE_STATE_THRESHOLD_MS,
   createBoardStore,
   type BoardStore,
-} from "./agents/state/board-store.ts";
-import { useOfflineClockEffect } from "./use-board-effects.ts";
+} from "./board-store.ts";
+import { useOfflineClockEffect } from "../../use-board-effects.ts";
 
 function setDocumentHidden(hidden: boolean): void {
   Object.defineProperty(document, "visibilityState", {
