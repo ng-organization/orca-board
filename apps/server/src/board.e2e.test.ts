@@ -82,8 +82,9 @@ function writeFakeHcScript(params: {
   const terminals = buildFakeTerminals(params.alphaDir, params.zebraDir);
   const script = [
     "#!/usr/bin/env node",
-    'import { writeFileSync } from "node:fs";',
-    `writeFileSync(${JSON.stringify(params.sessionDumpFile)}, process.env.HC_SESSION ?? "", "utf8");`,
+    'import { renameSync, writeFileSync } from "node:fs";',
+    "const writeFileAtomic = (target, text) => { const tmp = target + '.' + String(process.pid) + '.tmp'; writeFileSync(tmp, text, 'utf8'); renameSync(tmp, target); };",
+    `writeFileAtomic(${JSON.stringify(params.sessionDumpFile)}, process.env.HC_SESSION ?? "");`,
     `const helloBase = ${JSON.stringify(helloBase)};`,
     `const pidFile = ${JSON.stringify(params.pidFile)};`,
     `let terminals = ${JSON.stringify(terminals)};`,
@@ -95,7 +96,7 @@ function writeFakeHcScript(params: {
     "const handle = ({ id, method, params }) => {",
     "  if (!framed && subscribed) return;",
     "  if (method === 'hello') { const want = params?.framed === true; reply(id, { ...helloBase, framed: want }); if (want) framed = true; }",
-    "  else if (method === 'events.subscribe') { subscribed = true; writeFileSync(pidFile, String(process.pid), 'utf8'); eventChannel = framed ? nextChannel++ : null; reply(id, { seq: 1, terminals, channel: eventChannel }); }",
+    "  else if (method === 'events.subscribe') { subscribed = true; writeFileAtomic(pidFile, String(process.pid)); eventChannel = framed ? nextChannel++ : null; reply(id, { seq: 1, terminals, channel: eventChannel }); }",
     "  else if (method === 'terminal.list') reply(id, { terminals, hidden_finished: 0, machines: [] });",
     "  else if (method === 'machine.list') reply(id, { machines: [] });",
     "  else if (method === 'terminal.read') {",
