@@ -64,6 +64,8 @@ function emptyOutput(params: {
     dataUpdatedAt: params.account?.dataUpdatedAt ?? params.dataUpdatedAt,
     stale: params.stale,
     fetchedAt: params.fetchedAt,
+    source: params.account !== null ? "account_pool" : null,
+    staleAt: null,
   };
 }
 
@@ -127,6 +129,7 @@ function buildAccountOutput(params: {
     accountId: account.accountId, slotNumber: account.slotNumber, shortName: account.shortName,
     poolKey: selected.poolKey, fiveHour: selected.fiveHour, sevenDay: selected.sevenDay,
     hasHighUsage, dataUpdatedAt: account.dataUpdatedAt, stale: group.stale ?? false, fetchedAt: quotaOutput.fetchedAt,
+    source: "account_pool", staleAt: null,
   };
 }
 

@@ -1,19 +1,23 @@
 import { z } from "zod";
 import type { AgentId } from "./identifiers.ts";
+import {
+  SAFE_OPAQUE_ID_PATTERN,
+  hasControlOrFormatChars,
+  hasUnscrubbedHomePath,
+  isSafeOpaqueIdentifier,
+} from "./opaque-id-and-home-path.ts";
 
-const SAFE_OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+export {
+  hasControlOrFormatChars,
+  hasUnscrubbedHomePath,
+  isSafeOpaqueIdentifier,
+};
+
 const CONVERSATION_CURSOR_PATTERN =
   /^cur1\.[A-Za-z0-9_-]{8,180}\.[0-9a-f]{16,64}$/u;
 const IMAGE_ATTACHMENT_ID_PATTERN = /^img:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
 const OUTBOUND_MESSAGE_ID_PATTERN = /^msg:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/u;
 const EXECUTABLE_NAME_PATTERN = /^[A-Za-z0-9._+-][A-Za-z0-9._+@:-]{0,119}$/u;
-const CONTROL_OR_FORMAT_CHAR_PATTERN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-const FILE_URI_HOME_PATH_PATTERN =
-  /file:\/\/[^/\s"'`<>)}\],;]*\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;]+|root(?:\/|[\s"'`<>)}\],;]|$)|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;]+)/iu;
-const POSIX_HOME_PATH_PATTERN =
-  /(?:^|[^A-Za-z0-9_.~/-])\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;]+(?:\/|[\s"'`<>)}\],;]|$)|root(?:\/|[\s"'`<>)}\],;]|$))/u;
-const WINDOWS_HOME_PATH_PATTERN =
-  /(?:^|[^A-Za-z0-9_.~\\/-])[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;]+/iu;
 
 function createOpaqueRefSchema(kind: string): z.ZodString {
   return z
@@ -25,21 +29,9 @@ function createOpaqueRefSchema(kind: string): z.ZodString {
       `${kind} must be a safe opaque identifier without path separators or control characters`,
     )
     .refine(
-      (value) => !value.includes(".."),
+      (value) => isSafeOpaqueIdentifier(value),
       `${kind} must not contain path traversal sequences`,
     );
-}
-
-export function hasControlOrFormatChars(value: string): boolean {
-  return CONTROL_OR_FORMAT_CHAR_PATTERN.test(value);
-}
-
-export function hasUnscrubbedHomePath(value: string): boolean {
-  return (
-    FILE_URI_HOME_PATH_PATTERN.test(value) ||
-    POSIX_HOME_PATH_PATTERN.test(value) ||
-    WINDOWS_HOME_PATH_PATTERN.test(value)
-  );
 }
 
 /**

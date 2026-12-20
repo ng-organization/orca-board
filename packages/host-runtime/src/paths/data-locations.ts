@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import type { SharedMergedConfig } from "@orca-board/contract";
 import {
+  CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
   GH_SHIM_BIN_NAME,
   GIT_SHIM_BIN_NAME,
   LAUNCHER_BIN_NAME,
@@ -40,6 +41,7 @@ import {
 } from "./xdg-paths.ts";
 
 export {
+  CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
   GH_SHIM_BIN_NAME,
   GIT_SHIM_BIN_NAME,
   LAUNCHER_BIN_NAME,
@@ -87,6 +89,9 @@ export const OWNER_CREDENTIAL_FILE_NAME = "owner-credential.json";
 export const DB_FILE_NAME = "orca-board.sqlite";
 export const BACKUPS_DIR_NAME = "backups";
 export const LOCK_FILE_NAME = "server.lock";
+export const CLAUDE_STATUSLINE_STATE_FILE_NAME = "claude-statusline-state.json";
+export const CLAUDE_SESSION_QUOTA_DIR_NAME = "claude-session-quota";
+export const CLAUDE_SESSION_QUOTA_BY_PID_DIR_NAME = "by-pid";
 
 const ISOLATED_PORT_BASE = 15000;
 const ISOLATED_PORT_RANGE = 15000;
@@ -104,6 +109,13 @@ export interface ResolveRuntimePathsOptions {
   readonly orcaHomeOverride?: string;
 }
 
+export interface ResolveClaudeConfigDirOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly homeDir?: string;
+  readonly orcaHomeOverride?: string;
+  readonly claudeConfigDirOverride?: string;
+}
+
 export interface ResolvedRuntimePaths {
   readonly isolated: boolean;
   readonly orcaHomeRoot: string | null;
@@ -117,6 +129,8 @@ export interface ResolvedRuntimePaths {
   readonly stateDir: string;
   readonly logDir: string;
   readonly lockFile: string;
+  readonly claudeStatuslineStateFile: string;
+  readonly claudeSessionQuotaDir: string;
   readonly defaultPort: number;
 }
 
@@ -148,6 +162,29 @@ export function formatRemoteDefaultPath(
   const homePrefix = options?.homePrefix ?? "$HOME";
   const segments = [...getDefaultAppDirSegments(kind), ...(options?.subpaths ?? [])];
   return [homePrefix, ...segments].join("/");
+}
+
+/**
+ * Resolves the target Claude Code config directory for statusline installation.
+ * Normal mode defaults to `<effectiveHome>/.claude`, deliberately ignoring
+ * inherited `CLAUDE_CONFIG_DIR` unless `claudeConfigDirOverride` is explicitly
+ * supplied; isolated mode (`ORCA_HOME` or `orcaHomeOverride`) defaults to
+ * `<orcaHomeRoot>/claude`.
+ */
+export function resolveClaudeConfigDir(
+  options?: ResolveClaudeConfigDirOptions,
+): string {
+  const explicitOverride = options?.claudeConfigDirOverride?.trim();
+  if (explicitOverride !== undefined && explicitOverride.length > 0) {
+    return resolve(explicitOverride);
+  }
+  const env = options?.env ?? process.env;
+  const orcaHomeRoot = normalizeOrcaHome(options?.orcaHomeOverride, env) ?? null;
+  if (orcaHomeRoot !== null) {
+    return join(orcaHomeRoot, "claude");
+  }
+  const effectiveHome = resolveEffectiveHomeDir(env, options?.homeDir);
+  return join(effectiveHome, ".claude");
 }
 
 export function resolveRuntimePaths(
@@ -187,6 +224,8 @@ export function resolveRuntimePaths(
     stateDir,
     logDir,
     lockFile: join(stateDir, LOCK_FILE_NAME),
+    claudeStatuslineStateFile: join(stateDir, CLAUDE_STATUSLINE_STATE_FILE_NAME),
+    claudeSessionQuotaDir: join(stateDir, CLAUDE_SESSION_QUOTA_DIR_NAME),
     defaultPort:
       orcaHomeRoot !== null
         ? deriveIsolatedPort(orcaHomeRoot)

@@ -1,7 +1,18 @@
 import { z } from "zod";
 import { AgentIdSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
+import { hasUnscrubbedHomePath } from "../shared/opaque-id-and-home-path.ts";
 import { AgentProviderSchema } from "../shared/vocabulary.ts";
 import { containsEmailLikeText } from "./quota-email-scrub.ts";
+import {
+  SESSION_QUOTA_PID_INDEX_SCHEMA_VERSION,
+  SESSION_SELF_REPORTED_QUOTA_SCHEMA_VERSION,
+  isValidSessionQuotaId,
+  validateSessionQuotaPidIndex,
+  validateSessionQuotaRecord,
+  type SessionQuotaPidIndexRecord,
+  type SessionSelfReportedQuotaRecord,
+  type SessionSelfReportedQuotaWindow,
+} from "./session-quota-record.ts";
 
 export const QUOTA_PROVIDERS = ["claude_code", "agy", "codex"] as const;
 export const QuotaProviderSchema = z.enum(QUOTA_PROVIDERS);
@@ -83,6 +94,12 @@ const NonEmailShortTextSchema = z
       text.length > MAX_NON_EMAIL_SHORT_TEXT_LENGTH ||
       !containsEmailLikeText(text),
     "Quota display fields must not contain email-like text",
+  )
+  .refine(
+    (text) =>
+      text.length > MAX_NON_EMAIL_SHORT_TEXT_LENGTH ||
+      !hasUnscrubbedHomePath(text),
+    "Quota display fields must not contain unscrubbed home directory paths",
   );
 
 export const QuotaMeasuredWindowSchema = z.strictObject({
@@ -176,6 +193,13 @@ export const AGENT_QUOTA_STATUSES = [
 export const AgentQuotaStatusSchema = z.enum(AGENT_QUOTA_STATUSES);
 export type AgentQuotaStatus = z.infer<typeof AgentQuotaStatusSchema>;
 
+export const AGENT_QUOTA_SOURCES = [
+  "account_pool",
+  "session_self_reported",
+] as const;
+export const AgentQuotaSourceSchema = z.enum(AGENT_QUOTA_SOURCES);
+export type AgentQuotaSource = z.infer<typeof AgentQuotaSourceSchema>;
+
 export const GetAgentQuotaInputSchema = z.strictObject({
   agentId: AgentIdSchema,
   modelId: z.string().min(1).max(160).optional(),
@@ -198,5 +222,47 @@ export const GetAgentQuotaOutputSchema = z.strictObject({
   dataUpdatedAt: IsoTimestampSchema.nullable(),
   stale: z.boolean(),
   fetchedAt: IsoTimestampSchema,
+  source: AgentQuotaSourceSchema.nullable().optional(),
+  staleAt: IsoTimestampSchema.nullable().optional(),
 });
 export type GetAgentQuotaOutput = z.infer<typeof GetAgentQuotaOutputSchema>;
+
+export const SessionSelfReportedQuotaWindowSchema = z.discriminatedUnion(
+  "status",
+  [QuotaMeasuredWindowSchema, QuotaNotReportedWindowSchema],
+) satisfies z.ZodType<SessionSelfReportedQuotaWindow>;
+
+const SessionQuotaIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine(
+    (value) => isValidSessionQuotaId(value),
+    "sessionId must be a safe session quota identifier without path separators or traversal",
+  );
+
+export const SessionSelfReportedQuotaRecordSchema = z
+  .strictObject({
+    schemaVersion: z.literal(SESSION_SELF_REPORTED_QUOTA_SCHEMA_VERSION),
+    sessionId: SessionQuotaIdSchema,
+    receivedAt: IsoTimestampSchema,
+    fiveHour: SessionSelfReportedQuotaWindowSchema,
+    sevenDay: SessionSelfReportedQuotaWindowSchema,
+  })
+  .refine(
+    (record) => validateSessionQuotaRecord(record) !== null,
+    "Session quota record failed leaf integrity or leak validation",
+  ) satisfies z.ZodType<SessionSelfReportedQuotaRecord>;
+
+export const SessionQuotaPidIndexRecordSchema = z
+  .strictObject({
+    schemaVersion: z.literal(SESSION_QUOTA_PID_INDEX_SCHEMA_VERSION),
+    pid: z.number().int().positive(),
+    sessionId: SessionQuotaIdSchema,
+    updatedAt: IsoTimestampSchema,
+    procStartTicks: z.number().int().nonnegative().nullable(),
+  })
+  .refine(
+    (record) => validateSessionQuotaPidIndex(record) !== null,
+    "Session quota PID index failed leaf validation",
+  ) satisfies z.ZodType<SessionQuotaPidIndexRecord>;

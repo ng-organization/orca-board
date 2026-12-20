@@ -52,7 +52,13 @@ it("returns unidentified for remote agents and unsupported providers without cal
     logger: createNoopLogger(),
     input: { agentId: AgentIdSchema.parse("m2:t1") },
   });
-  expect(remoteRes.ok && remoteRes.output).toMatchObject({ status: "unidentified", accountId: null, hasHighUsage: false });
+  expect(remoteRes.ok && remoteRes.output).toMatchObject({
+    status: "unidentified",
+    accountId: null,
+    hasHighUsage: false,
+    source: null,
+    staleAt: null,
+  });
 
   const otherRes = await resolveAgentQuota({
     quotaService,
@@ -60,7 +66,13 @@ it("returns unidentified for remote agents and unsupported providers without cal
     logger: createNoopLogger(),
     input: { agentId: AgentIdSchema.parse("m1:t2") },
   });
-  expect(otherRes.ok && otherRes.output).toMatchObject({ status: "unidentified", provider: "other", hasHighUsage: false });
+  expect(otherRes.ok && otherRes.output).toMatchObject({
+    status: "unidentified",
+    provider: "other",
+    hasHighUsage: false,
+    source: null,
+    staleAt: null,
+  });
   expect(called).toBe(0);
 });
 
@@ -84,7 +96,7 @@ it("returns unavailable preserving account identity when the matched account its
   });
   expect(res.ok && res.output).toMatchObject({
     status: "unavailable", unavailableReason: "rate_limited", accountId: "3", slotNumber: 3, shortName: "claude-ltd",
-    fiveHour: null, sevenDay: null, hasHighUsage: false,
+    fiveHour: null, sevenDay: null, hasHighUsage: false, source: "account_pool", staleAt: null,
   });
 });
 
@@ -115,5 +127,6 @@ it("honors explicit input.modelId override over terminal model when selecting th
   expect(res.ok && res.output).toMatchObject({
     status: "matched", poolKey: "third_party",
     fiveHour: { status: "measured", usedPct: 88, resetsAt: FETCHED_AT }, hasHighUsage: true,
+    source: "account_pool", staleAt: null,
   });
 });

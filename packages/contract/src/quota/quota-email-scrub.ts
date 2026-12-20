@@ -1,3 +1,5 @@
+import { hasUnscrubbedHomePath } from "../shared/opaque-id-and-home-path.ts";
+
 export interface EmailScrubTracker {
   hitCount: number;
   readonly scrubbedPaths: string[];
@@ -117,6 +119,13 @@ export function containsEmailLikeText(value: string): boolean {
 }
 
 /**
+ * Detects whether a string contains email-like text or an unscrubbed home directory path.
+ */
+export function containsQuotaLeakText(value: string): boolean {
+  return containsEmailLikeText(value) || hasUnscrubbedHomePath(value);
+}
+
+/**
  * Replaces every email-like substring in `value` with `replacement` in linear time.
  */
 export function replaceEmailLikeSubstrings(
@@ -161,7 +170,7 @@ export function scrubNullableStringField(
     scanUnknownNodeForEmails(value, fieldPath, tracker);
     return null;
   }
-  if (containsEmailLikeText(value)) {
+  if (containsQuotaLeakText(value)) {
     recordEmailScrubHit(tracker, fieldPath);
     return null;
   }
@@ -178,12 +187,17 @@ export function scrubRequiredStringField(
     scanUnknownNodeForEmails(value, fieldPath, tracker);
     return fallback;
   }
-  if (!containsEmailLikeText(value)) {
+  if (!containsQuotaLeakText(value)) {
     return value;
   }
   recordEmailScrubHit(tracker, fieldPath);
+  if (hasUnscrubbedHomePath(value)) {
+    return fallback;
+  }
   const stripped = stripEmailSubstrings(value);
-  return stripped.length > 0 ? stripped : fallback;
+  return stripped.length > 0 && !containsQuotaLeakText(stripped)
+    ? stripped
+    : fallback;
 }
 
 export function scrubFiniteNumberField(
@@ -228,7 +242,7 @@ export function scrubBooleanField(
 }
 
 function appendFieldPath(basePath: string, key: string): string {
-  const safeKey = containsEmailLikeText(key) ? "<redacted-key>" : key;
+  const safeKey = containsQuotaLeakText(key) ? "<redacted-key>" : key;
   return basePath.length === 0 ? safeKey : `${basePath}.${safeKey}`;
 }
 
@@ -246,7 +260,7 @@ export function scanUnexpectedPropertiesForEmails(
       continue;
     }
     const nextPath = appendFieldPath(basePath, key);
-    if (containsEmailLikeText(key)) {
+    if (containsQuotaLeakText(key)) {
       recordEmailScrubHit(tracker, nextPath);
     }
     scanUnknownNodeForEmails(entryValue, nextPath, tracker);
@@ -259,7 +273,7 @@ export function scanUnknownNodeForEmails(
   tracker: EmailScrubTracker,
 ): void {
   if (typeof node === "string") {
-    if (containsEmailLikeText(node)) {
+    if (containsQuotaLeakText(node)) {
       recordEmailScrubHit(tracker, currentPath);
     }
     return;
@@ -273,7 +287,7 @@ export function scanUnknownNodeForEmails(
   if (typeof node === "object" && node !== null) {
     for (const [key, child] of Object.entries(node)) {
       const nextPath = appendFieldPath(currentPath, key);
-      if (containsEmailLikeText(key)) {
+      if (containsQuotaLeakText(key)) {
         recordEmailScrubHit(tracker, nextPath);
       }
       scanUnknownNodeForEmails(child, nextPath, tracker);

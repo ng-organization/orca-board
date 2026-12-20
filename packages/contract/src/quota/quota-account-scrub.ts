@@ -1,5 +1,5 @@
 import {
-  containsEmailLikeText,
+  containsQuotaLeakText,
   recordEmailScrubHit,
   scanUnexpectedPropertiesForEmails,
   scanUnknownNodeForEmails,
@@ -59,7 +59,7 @@ export function scrubSchemaField<T>(
   fieldPath: string,
   tracker: EmailScrubTracker,
 ): T {
-  if (typeof value === "string" && containsEmailLikeText(value)) {
+  if (typeof value === "string" && containsQuotaLeakText(value)) {
     recordEmailScrubHit(tracker, fieldPath);
     return fallback;
   }

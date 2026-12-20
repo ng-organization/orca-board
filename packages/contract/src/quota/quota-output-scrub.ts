@@ -1,3 +1,5 @@
+import { AgentIdSchema } from "../shared/identifiers.ts";
+import { AgentProviderSchema } from "../shared/vocabulary.ts";
 import {
   scrubAccount,
   scrubAccountIdField,
@@ -7,6 +9,7 @@ import {
 } from "./quota-account-scrub.ts";
 import {
   containsEmailLikeText,
+  containsQuotaLeakText,
   createEmailScrubTracker,
   replaceEmailLikeSubstrings,
   scanUnexpectedPropertiesForEmails,
@@ -18,16 +21,19 @@ import {
   type EmailScrubTracker,
 } from "./quota-email-scrub.ts";
 import {
+  AgentQuotaSourceSchema,
   AgentQuotaStatusSchema,
   QuotaProviderSchema,
   QuotaStatusSchema,
+  type AgentQuotaSource,
   type GetAgentQuotaOutput,
   type ListQuotaOutput,
   type QuotaProviderGroup,
 } from "./quota-schemas.ts";
-import { AgentProviderSchema } from "../shared/vocabulary.ts";
 
-export { containsEmailLikeText, replaceEmailLikeSubstrings };
+export { containsEmailLikeText, containsQuotaLeakText, replaceEmailLikeSubstrings };
+
+const FALLBACK_AGENT_ID = AgentIdSchema.parse("m1:redacted");
 
 const KNOWN_OUTPUT_KEYS = new Set([
   "providers",
@@ -84,11 +90,27 @@ function scrubProviderGroup(
       ? { stale: scrubBooleanField(group.stale, false, `${basePath}.stale`, tracker) }
       : {}),
     ...(group.refreshErrorReason !== undefined
-      ? { refreshErrorReason: scrubNullableReasonField(group.refreshErrorReason, `${basePath}.refreshErrorReason`, tracker) }
+      ? {
+          refreshErrorReason: scrubNullableReasonField(
+            group.refreshErrorReason,
+            `${basePath}.refreshErrorReason`,
+            tracker,
+          ),
+        }
       : {}),
-    dataUpdatedAt: scrubNullableStringField(group.dataUpdatedAt, `${basePath}.dataUpdatedAt`, tracker),
+    dataUpdatedAt: scrubNullableStringField(
+      group.dataUpdatedAt,
+      `${basePath}.dataUpdatedAt`,
+      tracker,
+    ),
     ...(group.lastKnownAt !== undefined
-      ? { lastKnownAt: scrubNullableStringField(group.lastKnownAt, `${basePath}.lastKnownAt`, tracker) }
+      ? {
+          lastKnownAt: scrubNullableStringField(
+            group.lastKnownAt,
+            `${basePath}.lastKnownAt`,
+            tracker,
+          ),
+        }
       : {}),
     ...(group.retryAt !== undefined
       ? { retryAt: scrubNullableStringField(group.retryAt, `${basePath}.retryAt`, tracker) }
@@ -101,8 +123,8 @@ function scrubProviderGroup(
 
 /**
  * Recursively inspects every string field in a `ListQuotaOutput` payload,
- * clearing any email-like text and returning a scrub report containing only
- * counts, boolean flag, and field paths (never raw email text).
+ * clearing any email-like text or unscrubbed home path and returning a report
+ * containing only counts, boolean flag, and field paths (never raw leak text).
  */
 export function scrubEmailFromQuotaOutput(
   output: ListQuotaOutput,
@@ -154,6 +176,8 @@ const KNOWN_AGENT_QUOTA_OUTPUT_KEYS = new Set([
   "dataUpdatedAt",
   "stale",
   "fetchedAt",
+  "source",
+  "staleAt",
 ]);
 
 export interface AgentQuotaEmailScrubResult {
@@ -163,9 +187,21 @@ export interface AgentQuotaEmailScrubResult {
   readonly scrubbedPaths: readonly string[];
 }
 
+function scrubNullableAgentQuotaSource(
+  source: unknown,
+  fieldPath: string,
+  tracker: EmailScrubTracker,
+): AgentQuotaSource | null {
+  if (source === null || source === undefined) {
+    return null;
+  }
+  return scrubSchemaField(source, AgentQuotaSourceSchema, null, fieldPath, tracker);
+}
+
 /**
- * Inspects every string field in a `GetAgentQuotaOutput` payload, clearing any
- * email-like text and returning counts and field paths (never raw email text).
+ * Inspects every string field and unexpected property in a `GetAgentQuotaOutput`
+ * payload, clearing any email-like text or unscrubbed home directory path and
+ * returning counts and field paths (never raw leak text).
  */
 export function scrubEmailFromAgentQuotaOutput(
   output: GetAgentQuotaOutput,
@@ -173,11 +209,24 @@ export function scrubEmailFromAgentQuotaOutput(
   const tracker = createEmailScrubTracker();
   scanUnexpectedPropertiesForEmails(output, KNOWN_AGENT_QUOTA_OUTPUT_KEYS, "", tracker);
   const scrubbedOutput: GetAgentQuotaOutput = {
-    agentId: output.agentId,
+    agentId: scrubSchemaField(output.agentId, AgentIdSchema, FALLBACK_AGENT_ID, "agentId", tracker),
     provider: scrubSchemaField(output.provider, AgentProviderSchema, "other", "provider", tracker),
-    status: scrubSchemaField(output.status, AgentQuotaStatusSchema, "unavailable", "status", tracker),
-    unavailableReason: scrubNullableReasonField(output.unavailableReason, "unavailableReason", tracker),
-    accountId: output.accountId !== null ? scrubAccountIdField(output.accountId, "accountId", tracker) : null,
+    status: scrubSchemaField(
+      output.status,
+      AgentQuotaStatusSchema,
+      "unavailable",
+      "status",
+      tracker,
+    ),
+    unavailableReason: scrubNullableReasonField(
+      output.unavailableReason,
+      "unavailableReason",
+      tracker,
+    ),
+    accountId:
+      output.accountId !== null
+        ? scrubAccountIdField(output.accountId, "accountId", tracker)
+        : null,
     slotNumber: scrubNullableNumberField(output.slotNumber, "slotNumber", tracker),
     shortName: scrubNullableStringField(output.shortName, "shortName", tracker),
     poolKey: scrubNullableStringField(output.poolKey, "poolKey", tracker),
@@ -186,7 +235,18 @@ export function scrubEmailFromAgentQuotaOutput(
     hasHighUsage: scrubBooleanField(output.hasHighUsage, false, "hasHighUsage", tracker),
     dataUpdatedAt: scrubNullableStringField(output.dataUpdatedAt, "dataUpdatedAt", tracker),
     stale: scrubBooleanField(output.stale, false, "stale", tracker),
-    fetchedAt: scrubRequiredStringField(output.fetchedAt, "1970-01-01T00:00:00Z", "fetchedAt", tracker),
+    fetchedAt: scrubRequiredStringField(
+      output.fetchedAt,
+      "1970-01-01T00:00:00Z",
+      "fetchedAt",
+      tracker,
+    ),
+    ...(output.source !== undefined
+      ? { source: scrubNullableAgentQuotaSource(output.source, "source", tracker) }
+      : {}),
+    ...(output.staleAt !== undefined
+      ? { staleAt: scrubNullableStringField(output.staleAt, "staleAt", tracker) }
+      : {}),
   };
   return {
     output: scrubbedOutput,
