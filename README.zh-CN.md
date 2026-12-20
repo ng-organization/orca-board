@@ -14,7 +14,7 @@
 curl -fsSL <release-install.sh-url> | sh
 ```
 
-首次全新安装时，`install.sh` 会在执行待装包内任何程序之前，由包外系统工具独立计算并打印 Ed25519 发版公钥的 SHA-256 指纹（传 `--expected-key-fingerprint` 时在包外直接硬比对），并在存在宿主机 `node` 或 OpenSSL 3+ 时优先于包外完成 `release-manifest.sig.json` Ed25519 验签（若裸机 macOS 仅自带 LibreSSL 且无宿主机 `node`，首装仍依赖 HTTPS、`SHA256SUMS.txt` 与包外指纹核对）：
+首次全新安装时，`install.sh` 会在执行待装包内任何程序之前，由包外系统工具独立计算并打印 Ed25519 发版公钥的 SHA-256 指纹（传 `--expected-key-fingerprint` 时在包外直接硬比对）。当宿主机已有 `node` 或 OpenSSL 3+ 时，`install.sh` 还会于执行包内任何程序前在包外完成 `release-manifest.sig.json` Ed25519 验签，可拦截被替换的恶意包。若宿主机既没有 `node` 又没有 OpenSSL 3+（如裸机 macOS 仅带 LibreSSL），没有包外验签器，只能退回用待装包自带的 `node` 自查——此时首装只靠发行源本身加 HTTPS，包外指纹比对防不了换包（攻击者可原样带上真公钥骗过指纹比对、再用包自带的 `node` 跳过验签）；需要真正的首装独立防换包保护，请先安装宿主机 `node` 或 OpenSSL 3+。首次安装完成后，所有后续重装与 `orca upgrade` 均改用本地已装节点与钉死公钥验签，不再信任待装包自带程序：
 
 ```bash
 curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64位十六进制公钥指纹>

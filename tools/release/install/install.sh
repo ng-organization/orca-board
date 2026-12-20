@@ -727,7 +727,7 @@ if [ "$IS_REINSTALL" -eq 0 ]; then
         "$ARCHIVE_PATH" "$ACTUAL_SHA256" "$ACTUAL_FP" "$TARGET" "$ARCHIVE_FILENAME"
     else
       printf '%s\n' \
-        "Note: no external Ed25519 verifier found (host node or OpenSSL 3+); first install relies on HTTPS and SHA256SUMS.txt after external key fingerprint verification and runs bundled Node for manifest self-check. Reinstalls and upgrades verify strictly with the locally pinned key." >&2
+        "Note: no external Ed25519 verifier found (host node or OpenSSL 3+). Without an external verifier, first install falls back to the candidate bundle's own node for self-check and relies only on the release source and HTTPS; external key fingerprint comparison cannot stop a substituted bundle (an attacker can bundle the real public key and skip verification in the replaced node). Install host node or OpenSSL 3+ first for independent protection on first install. After installation, all reinstalls and orca upgrade verify with the locally installed node and pinned key." >&2
     fi
   fi
 fi
