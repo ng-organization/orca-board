@@ -208,8 +208,9 @@ function computeDockedScrollDelta(params: {
   const { selectionRect, selectionTop, scrollerRect } = params;
   if (scrollerRect.width <= 0 || scrollerRect.height <= 0) return 0;
   if (selectionRect.width <= 0 && selectionRect.height <= 0) return 0;
+  // Skip margin-only scrolling when the selection is already visible so iOS Safari keeps the edit menu (#886).
+  if (selectionRect.bottom <= scrollerRect.bottom) return 0;
   const overflowBottom = selectionRect.bottom - (scrollerRect.bottom - DOCKED_SCROLL_MARGIN_PX);
-  if (overflowBottom <= 0) return 0;
   const maxDelta = Math.max(0, Math.floor(selectionTop - scrollerRect.top - DOCKED_SCROLL_MARGIN_PX));
   return Math.min(Math.ceil(overflowBottom), maxDelta);
 }
