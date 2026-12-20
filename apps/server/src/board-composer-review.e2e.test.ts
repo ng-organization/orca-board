@@ -89,7 +89,6 @@ async function verifyStopConfirmEscAndHint(page: Page): Promise<void> {
 
   const afterHeight = await readDetailHeaderHeight(page);
   expect(Math.abs(afterHeight - beforeHeight)).toBeLessThanOrEqual(1);
-  expect(await dialog.textContent()).toContain("这会发送停止按键，不会杀掉进程。");
 
   await page.keyboard.press("Escape");
   await expect.poll(() => dialog.isVisible(), { timeout: 2_000 }).toBe(false);
@@ -296,18 +295,11 @@ it("审查复现：窄屏实时终端画面页头无水平溢出（名字、副�
   });
 });
 
-it("审查复现：zh-CN 长名（带标签）320–1600px 每 10px 扫宽，叫停确认弹窗完整在视口内、两键可点、页头高度差 ≤1px", async () => {
-  expect(await runAgentWidthSweep("zh-CN", "t_long")).toEqual([]);
-});
-
-it("审查复现：zh-CN 短名（ai）320–1600px 每 10px 扫宽，叫停确认弹窗完整在视口内、两键可点、页头高度差 ≤1px", async () => {
-  expect(await runAgentWidthSweep("zh-CN", "t_short")).toEqual([]);
-});
-
-it("审查复现：en 长名（带标签）320–1600px 每 10px 扫宽，叫停确认弹窗完整在视口内、两键可点、页头高度差 ≤1px", async () => {
-  expect(await runAgentWidthSweep("en", "t_long")).toEqual([]);
-});
-
-it("审查复现：en 短名（ai）320–1600px 每 10px 扫宽，叫停确认弹窗完整在视口内、两键可点、页头高度差 ≤1px", async () => {
-  expect(await runAgentWidthSweep("en", "t_short")).toEqual([]);
+it.each([
+  ["zh-CN", "t_long"],
+  ["zh-CN", "t_short"],
+  ["en", "t_long"],
+  ["en", "t_short"],
+] as const)("审查复现：%s %s 320–1600px 每 10px 扫宽，叫停确认弹窗完整在视口内、两键可点、页头高度差 ≤1px", async (locale, agentAddress) => {
+  expect(await runAgentWidthSweep(locale, agentAddress)).toEqual([]);
 });

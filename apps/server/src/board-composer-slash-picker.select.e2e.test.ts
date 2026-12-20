@@ -13,8 +13,7 @@ import {
   type PickerBoard,
 } from "./board-composer-slash-picker-test-fixture.ts";
 
-// #450 验收标准第 3、4 条：选中（方向键 + 回车、Tab、鼠标点）和关掉 / 不弹。
-// 「高亮的那条」看发话框的 aria-activedescendant（没有再看 aria-selected="true"）。
+// #450 验收标准第 3、4 条：三种选中方式（表驱动共用同一窗口）与关掉 / 不弹（守住 #831 跨平台守卫）。
 const NAMES = PICKER_COMMANDS.map((c) => c.name);
 const PICKED = "/grilling ";
 
@@ -25,67 +24,58 @@ async function openWith(page: Page, typed: string): Promise<void> {
   await page.getByRole("option").first().waitFor({ state: "visible" });
 }
 
-/** 选中后：发话框里是「/grilling 」、光标在末尾、列表关掉、发话接口没被调用；再按回车才发出 /grilling。 */
 async function expectPickedThenSend(board: PickerBoard, how: string): Promise<void> {
   const { page } = board;
+  const before = board.sentTexts().length;
   await commandList(page).waitFor({ state: "hidden" });
   const after = await readComposer(page);
   expect.soft(after.value, `${how}后发话框里是「${PICKED}」（末尾一个空格）`).toBe(PICKED);
   expect.soft(after.focused, `${how}后光标在发话框里`).toBe(true);
   expect.soft([after.selectionStart, after.selectionEnd], `${how}后光标在末尾`).toEqual([PICKED.length, PICKED.length]);
-  expect.soft(board.sentTexts(), `${how}后什么都没发出去`).toEqual([]);
+  expect.soft(board.sentTexts().length, `${how}后什么都没发出去`).toBe(before);
 
-  const before = board.sentTexts().length;
   await page.keyboard.press("Enter");
   await expect.poll(() => board.sentTexts().length, { message: `${how}后再按回车才发出`, timeout: 3_000 }).toBe(before + 1);
-  expect(board.sentTexts().map((t) => t.trim()), `${how}后再按回车，发话接口收到的是 /grilling`).toEqual(["/grilling"]);
+  expect(board.sentTexts().at(-1)?.trim(), `${how}后再按回车，发话接口收到的是 /grilling`).toBe("/grilling");
   await expect.poll(async () => (await readComposer(page)).value, { message: "发出去后发话框清空", timeout: 3_000 }).toBe("");
 }
 
-it("验收 3 选中（方向键 + 回车）：方向键移动高亮，回车选中，发话框里是「/grilling 」，光标在末尾，列表关掉，没有发话；再回车才发", async () => {
+async function pickByArrowsAndEnter(page: Page): Promise<void> {
+  await openWith(page, "/");
+  const start = await readOptions(page, NAMES);
+  const target = start.options.findIndex((o) => o.name === "grilling");
+  expect(target, "列表里有 grilling").toBeGreaterThanOrEqual(0);
+
+  const from = start.highlightedIndex;
+  await page.keyboard.press("ArrowDown");
+  const moved = await readOptions(page, NAMES);
+  expect(moved.highlightedIndex, "按↓后高亮往下移一条").toBe(from < 0 ? 0 : Math.min(from + 1, start.options.length - 1));
+  await page.keyboard.press("ArrowUp");
+  const back = (await readOptions(page, NAMES)).highlightedIndex;
+  expect(from < 0 || back === from, "按↑后高亮回到原来那条").toBe(true);
+
+  for (let guard = 0; guard < start.options.length * 2; guard += 1) {
+    const now = (await readOptions(page, NAMES)).highlightedIndex;
+    if (now === target) break;
+    await page.keyboard.press(now < target ? "ArrowDown" : "ArrowUp");
+  }
+  expect((await readOptions(page, NAMES)).highlightedIndex, "方向键能把高亮移到 grilling").toBe(target);
+  await page.keyboard.press("Enter");
+}
+
+it("验收 3 选中（表驱动：方向键+回车 / Tab / 鼠标点）：选中后均为「/grilling 」、光标在末尾、列表关掉不发话，再回车才发", async () => {
   await withPickerBoard({}, async (board) => {
     const { page } = board;
-    await openWith(page, "/");
-    const start = await readOptions(page, NAMES);
-    const target = start.options.findIndex((o) => o.name === "grilling");
-    expect(target, "列表里有 grilling").toBeGreaterThanOrEqual(0);
-
-    // 先往下一格，确认高亮真的随方向键移动。
-    const from = start.highlightedIndex;
-    await page.keyboard.press("ArrowDown");
-    const moved = await readOptions(page, NAMES);
-    expect(moved.highlightedIndex, `按↓后高亮往下移一条（从 ${String(from)}）`).toBe(from < 0 ? 0 : Math.min(from + 1, start.options.length - 1));
-    await page.keyboard.press("ArrowUp");
-    const back = (await readOptions(page, NAMES)).highlightedIndex;
-    expect(from < 0 || back === from, `按↑后高亮回到原来那条（原来 ${String(from)}，现在 ${String(back)}）`).toBe(true);
-
-    // 再用方向键走到 grilling。
-    for (let guard = 0; guard < start.options.length * 2; guard += 1) {
-      const now = (await readOptions(page, NAMES)).highlightedIndex;
-      if (now === target) break;
-      await page.keyboard.press(now < target ? "ArrowDown" : "ArrowUp");
+    const cases: readonly { readonly how: string; readonly act: () => Promise<void> }[] = [
+      { how: "方向键 + 回车选中", act: () => pickByArrowsAndEnter(page) },
+      { how: "Tab 选中", act: async () => { await openWith(page, "/gri"); await page.keyboard.press("Tab"); } },
+      { how: "鼠标点选中", act: async () => { await openWith(page, "/gri"); await commandList(page).getByRole("option").filter({ hasText: "/grilling" }).click(); } },
+    ];
+    for (const c of cases) {
+      await c.act();
+      await expectPickedThenSend(board, c.how);
     }
-    expect((await readOptions(page, NAMES)).highlightedIndex, "方向键能把高亮移到 grilling").toBe(target);
-    await page.keyboard.press("Enter");
-    await expectPickedThenSend(board, "方向键 + 回车选中");
-  });
-});
-
-it("验收 3 选中（Tab）：打 /gri 按 Tab 选中，发话框里是「/grilling 」，光标在末尾，列表关掉，没有发话；再回车才发", async () => {
-  await withPickerBoard({}, async (board) => {
-    await openWith(board.page, "/gri");
-    expect((await readOptions(board.page, NAMES)).options.map((o) => o.name), "/gri 列表里有 grilling").toContain("grilling");
-    await board.page.keyboard.press("Tab");
-    await expectPickedThenSend(board, "Tab 选中");
-  });
-});
-
-it("验收 3 选中（鼠标点）：打 /gri 用鼠标点 grilling，发话框里是「/grilling 」，光标在末尾，列表关掉，没有发话；再回车才发", async () => {
-  await withPickerBoard({}, async (board) => {
-    await openWith(board.page, "/gri");
-    expect((await readOptions(board.page, NAMES)).options.map((o) => o.name), "/gri 列表里有 grilling").toContain("grilling");
-    await commandList(board.page).getByRole("option").filter({ hasText: "/grilling" }).click();
-    await expectPickedThenSend(board, "鼠标点选中");
+    expect(board.sentTexts().length, "三种选中方式各发出一次命令").toBe(cases.length);
   });
 });
 

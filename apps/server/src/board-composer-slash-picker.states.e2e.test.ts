@@ -13,12 +13,10 @@ import {
   type SlashAnswer,
 } from "./board-composer-slash-picker-test-fixture.ts";
 
-// #450 验收标准第 5 条：读取中、出错、重试、刷新。清单接口在浏览器里截住：压着不回 / 回 502 SLASH_COMMANDS_UNAVAILABLE /
-// 回造好的清单；看列表里显示的文字，以及清单接口和发话接口收到的请求。
+// #450 验收标准第 5 条 + #517 第 7 条打回归并：读取中、出错与重试、刷新，以及出错时不挡输入与多轮连续回车发送。
 const grillingOption = (page: Page): ReturnType<Page["getByRole"]> =>
   page.getByRole("option").filter({ hasText: "/grilling" }).first();
 
-/** 「重试」「刷新」：按钮的读屏名字或看得见的文字。 */
 const control = (page: Page, label: string): ReturnType<Page["getByRole"]> =>
   page.getByRole("button", { name: label, exact: true }).or(page.getByText(label, { exact: true })).filter({ visible: true }).first();
 
@@ -35,7 +33,7 @@ it("验收 5 读取中：清单接口还没回时列表显示读取中，回来�
   });
 });
 
-it("验收 5 出错：接口返回错误时列表显示词典里的报错和「重试」，点重试带 refresh=true 再问一次，成功后显示清单", async () => {
+it("验收 5 出错重试与刷新：出错显示报错和「重试」，点重试带 refresh=true 恢复清单；清单上点「刷新」再带 refresh=true 重问", async () => {
   const message = await unavailableMessagePrefix("zh-CN");
   await withPickerBoard({ answer: (call) => (call.refresh ? { commands: PICKER_COMMANDS } : "unavailable") }, async (board) => {
     const { page } = board;
@@ -47,34 +45,32 @@ it("验收 5 出错：接口返回错误时列表显示词典里的报错和「�
     await control(page, "重试").click();
     await expect.poll(() => board.listCalls().filter((c) => c.refresh).length, { message: "点重试后带 refresh=true 再问一次", timeout: 3_000 }).toBe(1);
     await grillingOption(page).waitFor({ state: "visible" });
-  });
-});
 
-it("验收 5 刷新：列表上有「刷新」，点了带 refresh=true 重问", async () => {
-  await withPickerBoard({}, async (board) => {
-    const { page } = board;
-    await typeInComposer(page, "/");
-    await grillingOption(page).waitFor({ state: "visible" });
-    expect(board.listCalls().filter((c) => c.refresh), "点刷新之前没有带 refresh=true 的请求").toEqual([]);
     await control(page, "刷新").click();
-    await expect.poll(() => board.listCalls().filter((c) => c.refresh).length, { message: "点刷新后带 refresh=true 重问", timeout: 3_000 }).toBe(1);
+    await expect.poll(() => board.listCalls().filter((c) => c.refresh).length, { message: "点刷新后带 refresh=true 重问", timeout: 3_000 }).toBe(2);
   });
 });
 
-it("验收 5 出错不挡：接口出错、列表显示报错时照样能打字、能发话", async () => {
+it("验收 5 出错不挡（含 #517 多轮回车回归）：报错时照样能打字发命令，清空再打普通话马上回车每轮均照常发出", async () => {
   const message = await unavailableMessagePrefix("zh-CN");
   await withPickerBoard({ answer: () => "unavailable" }, async (board) => {
     const { page } = board;
-    await typeInComposer(page, "/");
-    await page.getByText(message).first().waitFor({ state: "visible" });
-    await page.keyboard.type("grilling");
-    expect((await readComposer(page)).value, "出错时照样能接着打字").toBe("/grilling");
-    await page.keyboard.press("Enter");
-    await expect.poll(() => board.sentTexts(), { message: "出错时回车照样发出去", timeout: 3_000 }).toEqual(["/grilling"]);
+    const expected: string[] = [];
+    for (const second of ["出错也能发", "abc", "再来一句", "def"]) {
+      await clearComposer(page);
+      await typeInComposer(page, "/");
+      await page.getByText(message).first().waitFor({ state: "visible" });
+      await page.keyboard.type("grilling");
+      expect((await readComposer(page)).value, "出错时照样能接着打字").toBe("/grilling");
+      await page.keyboard.press("Enter");
+      expected.push("/grilling");
+      await expect.poll(() => board.sentTexts(), { message: "命令发出去", timeout: 3_000 }).toEqual(expected);
 
-    await clearComposer(page);
-    await typeInComposer(page, "出错也能发");
-    await page.keyboard.press("Enter");
-    await expect.poll(() => board.sentTexts(), { message: "普通的话也照样发出去", timeout: 3_000 }).toEqual(["/grilling", "出错也能发"]);
+      await clearComposer(page);
+      await typeInComposer(page, second);
+      await page.keyboard.press("Enter");
+      expected.push(second);
+      await expect.poll(() => board.sentTexts(), { message: `「${second}」马上回车也发出去`, timeout: 3_000 }).toEqual(expected);
+    }
   });
 });
