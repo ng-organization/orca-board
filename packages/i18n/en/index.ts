@@ -2,6 +2,7 @@ import { defineTranslation } from "../src/types.ts";
 import type { zhCnMessages } from "../zh-CN/index.ts";
 import { enBoard } from "./board.ts";
 import { enCli } from "./cli.ts";
+import { enCliStatusline } from "./cli_statusline.ts";
 import { enCommon } from "./common.ts";
 import { enConversation } from "./conversation.ts";
 import { enErrors } from "./errors.ts";
@@ -12,6 +13,7 @@ import { enShellRecovery } from "./shell_recovery.ts";
 export const enMessages = defineTranslation<typeof zhCnMessages>()({
   ...enBoard,
   ...enCli,
+  ...enCliStatusline,
   ...enCommon,
   ...enConversation,
   ...enErrors,

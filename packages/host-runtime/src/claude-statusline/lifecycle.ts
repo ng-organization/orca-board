@@ -1,7 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parseJson } from "@orca-board/contract";
-import { z } from "zod";
 import { findExecutableOnPath } from "../files/atomic-fs.ts";
 import {
   CLAUDE_STATUSLINE_STATE_FILE_NAME,
@@ -12,6 +10,8 @@ import {
 import { assertNotOwnerCopyInIsolatedRun, canonicalizePath } from "../paths/owner-copy.ts";
 import {
   isManagedStatuslineCommand,
+  isPlainObject,
+  parseJsonObject,
   readExistingCommandStatusLine,
   readSettingsSnapshot,
   updateSettingsJsonWithHashRetry,
@@ -26,16 +26,6 @@ import {
 
 export const CLAUDE_STATUSLINE_STATE_SCHEMA_VERSION = 1;
 
-const ClaudeStatuslineStateSchema = z.object({
-  schemaVersion: z.literal(CLAUDE_STATUSLINE_STATE_SCHEMA_VERSION),
-  wrapperPath: z.string().min(1),
-  managedCommand: z.string().min(1),
-  settingsPath: z.string().min(1),
-  resolvedSettingsPath: z.string().min(1),
-  stateDir: z.string().min(1),
-  previousStatusLine: z.record(z.string(), z.unknown()).nullable(),
-});
-
 export interface ClaudeStatuslineState {
   readonly schemaVersion: typeof CLAUDE_STATUSLINE_STATE_SCHEMA_VERSION;
   readonly wrapperPath: string;
@@ -46,12 +36,48 @@ export interface ClaudeStatuslineState {
   readonly previousStatusLine: SettingsJsonObject | null;
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function toClaudeStatuslineState(raw: SettingsJsonObject): ClaudeStatuslineState | null {
+  const {
+    schemaVersion,
+    wrapperPath,
+    managedCommand,
+    settingsPath,
+    resolvedSettingsPath,
+    stateDir,
+    previousStatusLine,
+  } = raw;
+  if (
+    schemaVersion !== CLAUDE_STATUSLINE_STATE_SCHEMA_VERSION ||
+    !isNonEmptyString(wrapperPath) ||
+    !isNonEmptyString(managedCommand) ||
+    !isNonEmptyString(settingsPath) ||
+    !isNonEmptyString(resolvedSettingsPath) ||
+    !isNonEmptyString(stateDir) ||
+    !(previousStatusLine === null || isPlainObject(previousStatusLine))
+  ) {
+    return null;
+  }
+  return {
+    schemaVersion,
+    wrapperPath,
+    managedCommand,
+    settingsPath,
+    resolvedSettingsPath,
+    stateDir,
+    previousStatusLine,
+  };
+}
+
 export function readClaudeStatuslineState(stateFile: string): ClaudeStatuslineState | null {
   if (!existsSync(stateFile)) return null;
   try {
-    return parseJson(readFileSync(stateFile, "utf8"), ClaudeStatuslineStateSchema);
+    return toClaudeStatuslineState(parseJsonObject(readFileSync(stateFile, "utf8")));
   } catch (err: unknown) {
-    if (err instanceof SyntaxError || err instanceof z.ZodError) return null;
+    if (err instanceof SyntaxError) return null;
     if (err instanceof Error && "code" in err) {
       const code = err.code;
       if (code === "ENOENT" || code === "ENOTDIR" || code === "EACCES") return null;
