@@ -12,10 +12,10 @@ import { PairingPage, type PairingViewMode } from "./pairing/exchange/PairingPag
 import { useExchangePairingAction } from "./pairing/exchange/use-pairing-exchange.ts";
 import { useForegroundVersionUpdate } from "./pairing/shell/foreground-version-update.ts";
 import { detectInitialLocale, persistLocale, readStoredLocale, toggleLocale } from "./pairing/shell/locale.ts";
-import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./pairing/shell/visual-viewport.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
 import { readBrowserStorageItem, writeBrowserStorageItem } from "./shared/shell/safe-storage.ts";
+import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./shared/shell/visual-viewport.ts";
 import { useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useServerDefaultLocaleEffect } from "./use-board-effects.ts";
 import { initBoardSession, useMarkReadAction, usePinTerminalAction, useQuoteDrafts, useRenameAgentAction, useSessionAuthHandlers, type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt } from "./use-board-session.ts";
 

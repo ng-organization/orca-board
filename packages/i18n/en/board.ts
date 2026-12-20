@@ -63,7 +63,8 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
     other: "Too fast; please wait {count} seconds before trying again.",
   },
   "board.error_backend_unreachable":
-    "Cannot connect to the backend. Check your network and Tailscale.",
+    "Cannot connect to the backend. Please try again later.",
+  "board.error_backend_unreachable_host": "{message} {hint}.",
   "board.version_mismatch_banner":
     "The server was updated. Reloading the board to match versions.",
   "board.update_available_banner": "A new version is available",

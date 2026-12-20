@@ -1,6 +1,6 @@
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { formatBoardShellClassName } from "../../pairing/shell/visual-viewport.ts";
+import { formatBoardShellClassName } from "../../shared/shell/visual-viewport.ts";
 import { listFilesByExtension, readTextFile, readTextFileIfExists } from "./board-files-test-fixture.ts";
 import { parseCss, resolveVars } from "./css-declarations-test-fixture.ts";
 import { scanScript } from "./source-scan-test-fixture.ts";

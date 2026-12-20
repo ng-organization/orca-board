@@ -34,6 +34,7 @@ afterEach(() => {
   dismissInstalledFallback();
   vi.clearAllTimers();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   window.localStorage.clear();
   document.head.innerHTML = "";
   document.body.innerHTML = "";
@@ -41,6 +42,7 @@ afterEach(() => {
 
 async function setupPendingBoot(): Promise<HTMLElement> {
   vi.useFakeTimers();
+  vi.spyOn(window, "fetch").mockResolvedValue(new Response("ok", { status: 200 }));
   document.documentElement.lang = "zh-CN";
   document.head.innerHTML = "";
   document.body.innerHTML = `<div id="orca-board-root"></div><div id="${FALLBACK_ID}" class="boot-fallback" role="alert" hidden></div>`;

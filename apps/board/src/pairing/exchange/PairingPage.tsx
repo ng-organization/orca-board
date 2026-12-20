@@ -4,7 +4,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useId, useState, type ReactElement, type SyntheticEvent } from "react";
 import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import { isPinchZoomed, type ViewportWindowLike } from "../shell/visual-viewport.ts";
+import { isPinchZoomed, type ViewportWindowLike } from "../../shared/shell/visual-viewport.ts";
 import {
   HomeScreenGuideCard,
   PairingExchangingCard,

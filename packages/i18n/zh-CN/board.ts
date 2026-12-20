@@ -60,8 +60,8 @@ export const zhCnBoard = {
   "board.pairing_rate_limited_seconds": {
     other: "请求太快，请等 {count} 秒后再试。",
   },
-  "board.error_backend_unreachable":
-    "连不上后台，请检查网络连接和 Tailscale 是否已开启。",
+  "board.error_backend_unreachable": "连不上后台，请稍后重试。",
+  "board.error_backend_unreachable_host": "{message}{hint}。",
   "board.version_mismatch_banner": "后台已更新，正在刷新看板以同步版本。",
   "board.update_available_banner": "后台有新版本",
   "board.update_available_action": "刷新看板",

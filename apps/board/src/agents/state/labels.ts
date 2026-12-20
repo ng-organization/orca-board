@@ -10,6 +10,7 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { getErrorMessageKey, type BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import { isNavigatorOffline } from "../../shared/shell/host-reachability.ts";
 import {
   formatSidebarRowAriaLabel,
   formatSidebarRowTitle,
@@ -234,10 +235,20 @@ function formatConversationOrQuestionError(
 export function formatBoardApiError(
   locale: Locale,
   code: BoardApiErrorCode,
-  options?: { readonly retryAfterSeconds?: number | null | undefined },
+  options?: {
+    readonly retryAfterSeconds?: number | null | undefined;
+    readonly isHostUnreachable?: boolean | undefined;
+  },
 ): LocalizedText {
   if (code === "NETWORK_ERROR") {
-    return t(locale, "board.error_backend_unreachable");
+    const message = t(locale, "board.error_backend_unreachable");
+    if (options?.isHostUnreachable === true || isNavigatorOffline()) {
+      return t(locale, "board.error_backend_unreachable_host", {
+        message,
+        hint: t(locale, "shell_recovery.unreachable_tailscale_hint"),
+      });
+    }
+    return message;
   }
   if (
     code === "RATE_LIMITED" &&
