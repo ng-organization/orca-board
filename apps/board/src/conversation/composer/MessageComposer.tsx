@@ -4,7 +4,7 @@ import {
   type SendAgentMessageOutput,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useEffect, type DragEvent, type ReactElement } from "react";
+import type { DragEvent, ReactElement } from "react";
 import { formatAgentDisplayName, formatBoardApiError } from "../../agents/state/labels.ts";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
@@ -19,7 +19,7 @@ import {
   type StopAgentController,
 } from "./ComposerStopConfirmDialog.tsx";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
-import { useComposerController, type ComposerController } from "./use-composer.ts";
+import { useComposerController, type ComposerController, type ComposerDraft } from "./use-composer.ts";
 
 export interface MessageComposerProps {
   readonly locale: Locale;
@@ -31,6 +31,7 @@ export interface MessageComposerProps {
   readonly postDenyPrompt?: boolean;
   readonly loginQuestion?: PendingQuestion | null | undefined;
   readonly sessionSwitchBus?: EventTarget;
+  readonly draft?: ComposerDraft | undefined;
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
@@ -108,7 +109,7 @@ function ComposerAttachmentStrips(props: {
 }
 
 export function MessageComposer(props: MessageComposerProps): ReactElement {
-  const { locale, agent, onComposerDraftChange } = props;
+  const { locale, agent } = props;
   const isDisconnected = props.isDisconnected === true;
   const postDenyPrompt = props.postDenyPrompt === true;
   const lockInfo = getComposerLockInfo(locale, agent, props.viewingPreviousSession, postDenyPrompt, props.loginQuestion ?? null);
@@ -117,16 +118,10 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
   const ctrl = useComposerController({
     apiBundle: props.apiBundle, agent,
     isLocked: isInputBlocked, postDenyUnlock: postDenyPrompt, quotes: props.quotes,
+    draft: props.draft, onComposerDraftChange: props.onComposerDraftChange,
     onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
   });
-  const hasComposerDraft = ctrl.text.trim().length > 0 || ctrl.images.length > 0;
-  useEffect(() => {
-    onComposerDraftChange?.(hasComposerDraft);
-  }, [hasComposerDraft, onComposerDraftChange]);
-  useEffect(() => () => {
-    onComposerDraftChange?.(false);
-  }, [onComposerDraftChange]);
   const stop = useStopAgentController({
     apiBundle: props.apiBundle, agent, isLocked: isInputBlocked, sending: ctrl.sending,
     ...(props.sessionSwitchBus !== undefined ? { sessionSwitchBus: props.sessionSwitchBus } : {}),

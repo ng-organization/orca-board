@@ -6,7 +6,7 @@ import {
   type SendableAgentStatus,
 } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   classifyApiError,
   type BoardApiClientBundle,
@@ -23,12 +23,23 @@ import {
   type ComposerQuote,
 } from "./composer-quote-format.ts";
 
+export interface ComposerDraft {
+  readonly text: string;
+  readonly setText: (next: string) => void;
+  readonly errorCode: BoardApiErrorCode | null;
+  readonly setErrorCode: (next: BoardApiErrorCode | null) => void;
+  readonly uploadQueue: ReturnType<typeof useImageUploadQueue>;
+  readonly setAskHasDraft: (hasDraft: boolean) => void;
+}
+
 export interface UseComposerControllerParams {
   readonly apiBundle: BoardApiClientBundle;
   readonly agent: AgentSummary | null;
   readonly isLocked: boolean;
   readonly postDenyUnlock?: boolean;
   readonly quotes: readonly ComposerQuote[];
+  readonly draft?: ComposerDraft | undefined;
+  readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
   readonly onMessageSent: (output: SendAgentMessageOutput, sentText: string) => void;
   readonly onUnauthorized: () => void;
@@ -237,12 +248,35 @@ function deriveSubmitState(params: {
   return { sendableStatus, hasFailedImage, readyImageIds, canSubmit };
 }
 
-export function useComposerController(params: UseComposerControllerParams): ComposerController {
-  const { apiBundle, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
+export function useComposerDraft(params: {
+  readonly apiBundle: BoardApiClientBundle;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+  readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
+}): ComposerDraft {
+  const { apiBundle, onUnauthorized, onVersionMismatch, onComposerDraftChange } = params;
   const [text, setText] = useState<string>("");
   const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
-  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [askHasDraft, setAskHasDraft] = useState<boolean>(false);
   const uploadQueue = useImageUploadQueue({ apiBundle, onUnauthorized, onVersionMismatch, onError: setErrorCode });
+  const hasAnyDraft = text.trim().length > 0 || uploadQueue.images.length > 0 || askHasDraft;
+  useEffect(() => {
+    onComposerDraftChange?.(hasAnyDraft);
+  }, [hasAnyDraft, onComposerDraftChange]);
+  useEffect(() => () => {
+    onComposerDraftChange?.(false);
+  }, [onComposerDraftChange]);
+  return { text, setText, errorCode, setErrorCode, uploadQueue, setAskHasDraft };
+}
+
+export function useComposerController(params: UseComposerControllerParams): ComposerController {
+  const { apiBundle, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
+  const internalDraft = useComposerDraft({
+    apiBundle, onUnauthorized, onVersionMismatch,
+    onComposerDraftChange: params.draft === undefined ? params.onComposerDraftChange : undefined,
+  });
+  const { text, setText, errorCode, setErrorCode, uploadQueue } = params.draft ?? internalDraft;
+  const [submitting, setSubmitting] = useState<boolean>(false);
   const sendMutation = useSendMessageMutation({
     apiBundle,
     onSuccess: (output, sentText, sentQuotes) => {
