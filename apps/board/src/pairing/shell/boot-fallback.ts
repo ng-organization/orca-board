@@ -6,7 +6,6 @@ const FALLBACK_ID = "orca-board-boot-fallback";
 const LOCALE_KEY = "orca-board.locale";
 const SHELL_CACHE_PREFIX = "orca-board-shell:";
 const DISMISS_GLOBAL_KEY = "__ORCA_BOOT_FALLBACK_DISMISS__";
-const RESET_EVENT = "orca-boot-fallback-reset";
 const MAIN_SCRIPT_SELECTOR = 'script[type="module"][src*="/assets/index-"]';
 const BOOT_TIMEOUT_MS = 10_000;
 const SLOW_BOOT_MAX_MS = 120_000;
@@ -23,7 +22,6 @@ interface CacheClearResult { readonly ok: boolean; readonly reason: string | nul
 interface FallbackState {
   mode: FallbackMode;
   reloading: boolean;
-  startedBeforeComplete: boolean;
   mainScriptLoaded: boolean;
   mainScriptErrored: boolean;
   windowLoaded: boolean;
@@ -87,8 +85,7 @@ function isMainScriptElement(target: EventTarget | null): boolean {
 
 function isMainScriptDownloading(state: FallbackState): boolean {
   if (document.querySelector<HTMLScriptElement>(MAIN_SCRIPT_SELECTOR) === null) return false;
-  if (state.mainScriptLoaded || state.mainScriptErrored || state.runtimeErrored || state.windowLoaded) return false;
-  return !(state.startedBeforeComplete && document.readyState === "complete");
+  return !state.mainScriptLoaded && !state.mainScriptErrored && !state.runtimeErrored && !state.windowLoaded;
 }
 
 function clearShellCachesOnly(): Promise<CacheClearResult> {
@@ -189,7 +186,7 @@ function triggerReload(state: FallbackState, button: HTMLButtonElement): void {
 
 function createInitialState(): FallbackState {
   return {
-    mode: "idle", reloading: false, startedBeforeComplete: document.readyState !== "complete",
+    mode: "idle", reloading: false,
     mainScriptLoaded: false, mainScriptErrored: false, windowLoaded: false, runtimeErrored: false,
     bootTimer: null, hardTimeoutTimer: null, graceTimer: null, observer: null,
   };
@@ -291,12 +288,10 @@ function attachListeners(ctx: FallbackContext): void {
     if (ctx.state.mode === "slow" && !isBoardMounted()) scheduleFailureGrace(ctx);
   };
   const onReady = (): void => { watchRoot(ctx); };
-  const onReset = (): void => { dismissFallback(ctx); };
 
   window.addEventListener("error", onError, true);
   window.addEventListener("unhandledrejection", onRejection);
   window.addEventListener("load", onWinLoad);
-  window.addEventListener(RESET_EVENT, onReset);
   document.addEventListener("load", onDocLoad, true);
   document.addEventListener("readystatechange", onReady);
   document.addEventListener("DOMContentLoaded", onReady);
@@ -304,7 +299,6 @@ function attachListeners(ctx: FallbackContext): void {
     window.removeEventListener("error", onError, true);
     window.removeEventListener("unhandledrejection", onRejection);
     window.removeEventListener("load", onWinLoad);
-    window.removeEventListener(RESET_EVENT, onReset);
     document.removeEventListener("load", onDocLoad, true);
     document.removeEventListener("readystatechange", onReady);
     document.removeEventListener("DOMContentLoaded", onReady);
@@ -312,7 +306,8 @@ function attachListeners(ctx: FallbackContext): void {
 }
 
 function installBootFallback(): void {
-  window.dispatchEvent(new Event(RESET_EVENT));
+  const previous: unknown = Reflect.get(window, DISMISS_GLOBAL_KEY);
+  if (typeof previous === "function") Reflect.apply(previous, undefined, []);
   const ctx: FallbackContext = { state: createInitialState(), detachListeners: () => undefined };
   const dismiss = (): void => { dismissFallback(ctx); };
   Reflect.set(window, DISMISS_GLOBAL_KEY, dismiss);
