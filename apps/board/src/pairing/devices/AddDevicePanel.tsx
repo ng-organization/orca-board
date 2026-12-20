@@ -2,6 +2,7 @@ import { formatPairingShortCode, type CreatePairingOutput } from "@orca-board/co
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import {
   classifyApiError,
   extractRateLimitRetrySeconds,
@@ -216,6 +217,7 @@ function AddDeviceReadyBody(props: {
 
 export function AddDevicePanel(props: AddDevicePanelProps): ReactElement {
   const headingId = useId();
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const { state, regenerate } = useAddDeviceSession(props);
   const { locale, onClose } = props;
 
@@ -249,7 +251,7 @@ export function AddDevicePanel(props: AddDevicePanelProps): ReactElement {
           role="alert"
         >
           <p className="m-0 min-w-0 wrap-anywhere">
-            {formatBoardApiError(locale, state.code, { retryAfterSeconds: state.retryAfterSeconds })}
+            {formatBoardApiError(locale, state.code, { retryAfterSeconds: state.retryAfterSeconds, suppressTailscaleHint })}
           </p>
           <button
             type="button"

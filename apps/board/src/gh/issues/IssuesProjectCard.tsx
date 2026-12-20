@@ -2,6 +2,7 @@ import { ISSUE_GROUP_KEYS, type IssueGroup, type IssueGroupKey } from "@orca-boa
 import { t, type Locale } from "@orca-board/i18n";
 import { Fragment, useId, type ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import {
   ISSUES_ACTION_BUTTON_CLASS,
   formatIssueGroupCount,
@@ -93,7 +94,8 @@ function ProjectErrorHeader(props: {
   readonly onRetry: () => void;
 }): ReactElement {
   const { locale, headingId, panelId, projectName, isExpanded, entry, onToggle, onRetry } = props;
-  const errorText = formatIssuesFailureMessage(locale, entry.failure);
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
+  const errorText = formatIssuesFailureMessage(locale, entry.failure, { suppressTailscaleHint });
   return (
     <div
       role="alert"

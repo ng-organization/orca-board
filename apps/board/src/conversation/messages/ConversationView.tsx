@@ -21,6 +21,7 @@ import {
 import type { QuestionsController } from "../../questions/use-questions.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { useForegroundNetworkErrorQuiet } from "../../shared/api/foreground-wake.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import { TerminalScreenView } from "../../terminals/screen/TerminalScreenView.tsx";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
@@ -61,6 +62,7 @@ function ConversationStatusBanners(props: {
   readonly viewedSession: ConversationSessionSummary | null;
   readonly errorCode: ReturnType<typeof useConversation>["snapshot"]["errorCode"];
 }): ReactElement {
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const startedAtText = props.viewedSession !== null ? formatSessionStartedAt(props.locale, props.viewedSession.startedAt) : null;
   const previousLabel = startedAtText !== null
     ? t(props.locale, "conversation.previous_session_history_banner", { time: startedAtText })
@@ -83,7 +85,7 @@ function ConversationStatusBanners(props: {
       ) : null}
       {props.errorCode !== null ? (
         <div data-testid="conversation-error" role="alert" className="shrink-0 border-b border-solid border-border-subtle bg-danger-bg px-3 py-2 text-caption text-danger-fg">
-          {formatBoardApiError(props.locale, props.errorCode)}
+          {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
         </div>
       ) : null}
     </>

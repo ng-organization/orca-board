@@ -5,6 +5,7 @@ import type {
 import { formatDate, t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 
@@ -108,6 +109,7 @@ function SessionListItem(props: {
 
 export function SessionSelector(props: SessionSelectorProps): ReactElement {
   const { locale, sessions, activeSessionId, loading, errorCode, onSelectSession } = props;
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const currentBadgeSessionId = findPrimaryCurrentSessionId(sessions);
 
   return (
@@ -122,7 +124,7 @@ export function SessionSelector(props: SessionSelectorProps): ReactElement {
           </p>
         ) : errorCode !== null ? (
           <p role="alert" className="m-0 rounded-xl bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg">
-            {formatBoardApiError(locale, errorCode)}
+            {formatBoardApiError(locale, errorCode, { suppressTailscaleHint })}
           </p>
         ) : sessions.length === 0 ? (
           <p className="m-0 py-6 text-center text-caption leading-body text-text-muted">

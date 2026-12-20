@@ -1,6 +1,7 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
 
 export function PairingTopBar(props: {
@@ -53,6 +54,7 @@ export function PairingInlineAlert(props: {
   readonly errorCode: BoardApiErrorCode;
   readonly rateLimitRetrySeconds?: number | null | undefined;
 }): ReactElement {
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   return (
     <div
       role="alert"
@@ -78,6 +80,7 @@ export function PairingInlineAlert(props: {
       <span className="min-w-0 wrap-anywhere">
         {formatBoardApiError(props.locale, props.errorCode, {
           retryAfterSeconds: props.rateLimitRetrySeconds,
+          suppressTailscaleHint,
         })}
       </span>
     </div>

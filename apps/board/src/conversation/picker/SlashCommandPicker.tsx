@@ -2,6 +2,7 @@ import type { SlashCommand } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import {
   ComposerPickerPopover,
@@ -22,6 +23,7 @@ export interface SlashCommandPickerProps {
 function formatSlashCommandsError(
   locale: Locale,
   error: SlashCommandsError | null,
+  suppressTailscaleHint: boolean,
 ): LocalizedText | null {
   if (error === null) return null;
   if (error.kind === "unavailable") {
@@ -29,7 +31,7 @@ function formatSlashCommandsError(
       reason: error.reason,
     });
   }
-  return formatBoardApiError(locale, error.code);
+  return formatBoardApiError(locale, error.code, { suppressTailscaleHint });
 }
 
 interface SlashCommandOptionProps {
@@ -85,6 +87,7 @@ export function SlashCommandPicker(
   props: SlashCommandPickerProps,
 ): ReactElement | null {
   const { locale, picker } = props;
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const header = (
     <div className={PICKER_HEAD_CLASS}>
       <span className={PICKER_HEAD_TITLE_CLASS}>
@@ -116,7 +119,7 @@ export function SlashCommandPicker(
       activeIndex={picker.activeIndex}
       activeOptionId={picker.activeOptionId}
       emptyLabel={t(locale, "conversation.slash_picker_empty")}
-      errorLabel={formatSlashCommandsError(locale, picker.error)}
+      errorLabel={formatSlashCommandsError(locale, picker.error, suppressTailscaleHint)}
       onRetry={picker.retry}
       header={header}
       renderOption={(command, optionId, active) => (

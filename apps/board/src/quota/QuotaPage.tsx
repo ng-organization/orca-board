@@ -1,6 +1,7 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../shared/shell/tailscale-hint-context.ts";
 import { QuotaProviderCard } from "./QuotaProviderCard.tsx";
 import { formatQuotaStaleBanner } from "./quota-labels.ts";
 import type { QuotaListState } from "./use-quota-list.ts";
@@ -37,13 +38,14 @@ function QuotaErrorAlert(props: {
   readonly isRefreshing: boolean;
   readonly onRetry: () => void;
 }): ReactElement {
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   return (
     <div
       role="alert"
       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2"
     >
       <p className="m-0 min-w-0 flex-1 text-caption leading-body wrap-anywhere text-danger-fg">
-        {formatBoardApiError(props.locale, props.errorCode)}
+        {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
       </p>
       <button
         type="button"
@@ -63,6 +65,7 @@ function QuotaReadyBody(props: {
   readonly referenceNowMs: number;
 }): ReactElement {
   const { locale, state, referenceNowMs } = props;
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const staleGroups = state.data.providers.filter((group) => group.stale === true);
 
   return (
@@ -87,7 +90,7 @@ function QuotaReadyBody(props: {
           role="status"
           className="rounded-lg border border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-body text-status-waiting-fg"
         >
-          {formatBoardApiError(locale, state.refreshError)}
+          {formatBoardApiError(locale, state.refreshError, { suppressTailscaleHint })}
         </div>
       ) : null}
 

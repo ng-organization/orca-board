@@ -2,7 +2,7 @@ import type { AgentSummary, DeviceName, ExchangePairingInput, PlainTerminalSumma
 import { t, type Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
-import { BoardAlerts, resolveVisibleBoardAlerts, useForegroundQuietWindow } from "./agents/alerts/BoardAlerts.tsx";
+import { BoardAlerts, doesOfflineNoticeShowTailscaleHint, resolveVisibleBoardAlerts, useForegroundQuietWindow } from "./agents/alerts/BoardAlerts.tsx";
 import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
@@ -15,6 +15,7 @@ import { detectInitialLocale, persistLocale, readStoredLocale, toggleLocale } fr
 import { useQuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
 import { readBrowserStorageItem, writeBrowserStorageItem } from "./shared/shell/safe-storage.ts";
+import { OfflineNoticeTailscaleHintContext } from "./shared/shell/tailscale-hint-context.ts";
 import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./shared/shell/visual-viewport.ts";
 import { useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useServerDefaultLocaleEffect } from "./use-board-effects.ts";
 import { initBoardSession, useMarkReadAction, usePinTerminalAction, useQuoteDrafts, useRenameAgentAction, useSessionAuthHandlers, type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt } from "./use-board-session.ts";
@@ -253,13 +254,9 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     hasSelection: state.selection !== null, isDevicesOpen: state.activeMainPage === "devices", hasMainSubpageOpen,
   });
   const { shellRef, isKeyboardOpen } = useDetailShellViewport(hasDetailOpen);
-  const isForegroundQuiet = useForegroundQuietWindow({
-    sessionKey: !state.versionMismatch ? state.token : null, boardStore: props.session.boardStore,
-  });
-  const visibleAlerts = resolveVisibleBoardAlerts({
-    isAuthenticated, disconnectedSinceMs: state.disconnectedSinceMs, isForegroundQuiet,
-    bannerError: state.bannerError, storeError: state.snapshot.errorCode,
-  });
+  const isForegroundQuiet = useForegroundQuietWindow({ sessionKey: !state.versionMismatch ? state.token : null, boardStore: props.session.boardStore });
+  const visibleAlerts = resolveVisibleBoardAlerts({ isAuthenticated, disconnectedSinceMs: state.disconnectedSinceMs, isForegroundQuiet, bannerError: state.bannerError, storeError: state.snapshot.errorCode });
+  const offlineShowsTailscaleHint = doesOfflineNoticeShowTailscaleHint({ versionMismatch: state.versionMismatch, isOffline: visibleAlerts.showOfflineNotice, isHostUnreachable: state.snapshot.hostUnreachable });
   const alertsNode = (
     <BoardAlerts
       locale={props.locale} versionMismatch={state.versionMismatch} isOffline={visibleAlerts.showOfflineNotice} isHostUnreachable={state.snapshot.hostUnreachable}
@@ -269,26 +266,28 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     />
   );
   return (
-    <div ref={shellRef} className={formatBoardShellClassName({ detailOpen: hasDetailOpen, keyboardOpen: isKeyboardOpen, offline: state.isDisconnected })}>
-      <main className="board-main flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col">
-        {!isAuthenticated ? alertsNode : null}
-        <BoardMainView
-          locale={props.locale} apiBundle={props.session.apiBundle}
-          conversationStreamAdapter={props.session.conversationStreamAdapter} terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
-          questionsController={state.questionsController} quotesController={state.quotesController} isAuthenticated={isAuthenticated}
-          pairingView={buildPairingView(props, state, !isAuthenticated && !state.versionMismatch ? visibleAlerts.rawActiveError : null)}
-          devicesView={buildDevicesView(props, state, alertsNode)} activeMainPage={state.activeMainPage}
-          onOpenMainPage={nav.openMainPage} onCloseMainPage={nav.closeMainPage} onToggleLocale={props.onToggleLocale}
-          isDisconnected={state.isDisconnected} isForegroundQuiet={isForegroundQuiet} versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
-          alertsNode={isAuthenticated ? alertsNode : null} snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
-          selection={state.selection} isAutoSelection={state.isAutoSelection}
-          onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById} onMarkReadAgent={state.markRead}
-          onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)} onTogglePin={state.pinTerminal}
-          onSelectTerminal={nav.selectTerminal} onClearSelection={nav.clearSelection} onComposerDraftChange={handleComposerDraftChange}
-          onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
-        />
-      </main>
-    </div>
+    <OfflineNoticeTailscaleHintContext value={offlineShowsTailscaleHint}>
+      <div ref={shellRef} className={formatBoardShellClassName({ detailOpen: hasDetailOpen, keyboardOpen: isKeyboardOpen, offline: state.isDisconnected })}>
+        <main className="board-main flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col">
+          {!isAuthenticated ? alertsNode : null}
+          <BoardMainView
+            locale={props.locale} apiBundle={props.session.apiBundle}
+            conversationStreamAdapter={props.session.conversationStreamAdapter} terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
+            questionsController={state.questionsController} quotesController={state.quotesController} isAuthenticated={isAuthenticated}
+            pairingView={buildPairingView(props, state, !isAuthenticated && !state.versionMismatch ? visibleAlerts.rawActiveError : null)}
+            devicesView={buildDevicesView(props, state, alertsNode)} activeMainPage={state.activeMainPage}
+            onOpenMainPage={nav.openMainPage} onCloseMainPage={nav.closeMainPage} onToggleLocale={props.onToggleLocale}
+            isDisconnected={state.isDisconnected} isForegroundQuiet={isForegroundQuiet} versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
+            alertsNode={isAuthenticated ? alertsNode : null} snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
+            selection={state.selection} isAutoSelection={state.isAutoSelection}
+            onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById} onMarkReadAgent={state.markRead}
+            onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)} onTogglePin={state.pinTerminal}
+            onSelectTerminal={nav.selectTerminal} onClearSelection={nav.clearSelection} onComposerDraftChange={handleComposerDraftChange}
+            onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
+          />
+        </main>
+      </div>
+    </OfflineNoticeTailscaleHintContext>
   );
 }
 

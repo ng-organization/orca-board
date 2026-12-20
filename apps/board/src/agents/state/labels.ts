@@ -232,17 +232,22 @@ function formatConversationOrQuestionError(
   return key !== undefined ? t(locale, key) : null;
 }
 
+/** Formats an API error code into localized copy; suppresses the Tailscale hint when the offline notice already shows it. */
 export function formatBoardApiError(
   locale: Locale,
   code: BoardApiErrorCode,
   options?: {
     readonly retryAfterSeconds?: number | null | undefined;
     readonly isHostUnreachable?: boolean | undefined;
+    readonly suppressTailscaleHint?: boolean | undefined;
   },
 ): LocalizedText {
   if (code === "NETWORK_ERROR") {
     const message = t(locale, "board.error_backend_unreachable");
-    if (options?.isHostUnreachable === true || isNavigatorOffline()) {
+    if (
+      options?.suppressTailscaleHint !== true &&
+      (options?.isHostUnreachable === true || isNavigatorOffline())
+    ) {
       return t(locale, "board.error_backend_unreachable_host", {
         message,
         hint: t(locale, "shell_recovery.unreachable_tailscale_hint"),

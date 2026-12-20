@@ -3,6 +3,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useRef, useState, type ReactElement } from "react";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { BoardApiClientBundle, BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import { AddDevicePanel } from "./AddDevicePanel.tsx";
 import { DeviceRevokeDialog } from "./DeviceRevokeDialog.tsx";
@@ -107,13 +108,14 @@ function DevicesErrorAlert(props: {
   readonly retryAfterSeconds: number | null;
   readonly onRetry?: () => void;
 }): ReactElement {
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   return (
     <div
       className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg"
       role="alert"
     >
       <p className="m-0 min-w-0 wrap-anywhere">
-        {formatBoardApiError(props.locale, props.code, { retryAfterSeconds: props.retryAfterSeconds })}
+        {formatBoardApiError(props.locale, props.code, { retryAfterSeconds: props.retryAfterSeconds, suppressTailscaleHint })}
       </p>
       {props.onRetry !== undefined ? (
         <button

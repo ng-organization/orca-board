@@ -93,10 +93,11 @@ export function buildIssueSummaryMetaParts(
 export function formatIssuesFailureMessage(
   locale: Locale,
   failure: IssuesFetchFailure,
+  options?: { readonly suppressTailscaleHint?: boolean | undefined },
 ): LocalizedText {
   return failure.kind === "github"
     ? formatGithubErrorLabel(locale, failure.reason)
-    : formatBoardApiError(locale, failure.code);
+    : formatBoardApiError(locale, failure.code, options);
 }
 
 /** Formats an ISO timestamp for an issue comment using built-in locale date/time formatting. */

@@ -6,6 +6,7 @@ import {
 import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, type DragEvent, type ReactElement } from "react";
 import { formatAgentDisplayName, formatBoardApiError } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
 import { ComposerInputBar } from "./ComposerInputBar.tsx";
@@ -48,6 +49,7 @@ function ComposerBelowNotices(props: {
   readonly stop: StopAgentController;
   readonly onRetrySend: () => void;
 }): ReactElement {
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const retryButtonClass =
     "shrink-0 cursor-pointer appearance-none rounded-md border border-border-strong bg-transparent px-1.5 py-0.5 text-caption leading-tight font-semibold text-text-primary hover:bg-bg-raised disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -57,7 +59,7 @@ function ComposerBelowNotices(props: {
       {props.ctrl.errorCode !== null ? (
         <div className="flex flex-wrap items-center gap-1.5 px-1.5 text-caption leading-body text-danger-fg" data-testid="composer-error" role="alert">
           <span className="shrink-0 leading-tight" aria-hidden="true">{t(props.locale, "conversation.error_marker")}</span>
-          <span className="min-w-0 wrap-anywhere">{formatBoardApiError(props.locale, props.ctrl.errorCode)}</span>
+          <span className="min-w-0 wrap-anywhere">{formatBoardApiError(props.locale, props.ctrl.errorCode, { suppressTailscaleHint })}</span>
           {props.ctrl.errorCode === "TERMINAL_NOT_READY" ? (
             props.ctrl.hasFailedImage ? (
               <button type="button" className={retryButtonClass} data-testid="composer-retry-upload-button" disabled={props.isLocked || props.ctrl.sending} onClick={props.ctrl.retryFailedImages}>

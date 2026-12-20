@@ -2,6 +2,7 @@ import type { AgentFileEntry } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import {
   ComposerPickerPopover,
@@ -23,6 +24,7 @@ export interface FileMentionPickerProps {
 function formatFileMentionError(
   locale: Locale,
   error: FileMentionError | null,
+  suppressTailscaleHint: boolean,
 ): LocalizedText | null {
   if (error === null || error.kind === "not_in_git_repo") return null;
   if (error.kind === "unavailable") {
@@ -30,7 +32,7 @@ function formatFileMentionError(
       reason: error.reason,
     });
   }
-  return formatBoardApiError(locale, error.code);
+  return formatBoardApiError(locale, error.code, { suppressTailscaleHint });
 }
 
 function extractRootDirName(root: string | null): string | null {
@@ -115,6 +117,7 @@ export function FileMentionPicker(
   props: FileMentionPickerProps,
 ): ReactElement | null {
   const { locale, picker } = props;
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const resolvedProject = resolveFilePickerProjectName(props.projectName, picker.root);
   const titleText =
     resolvedProject !== null
@@ -141,7 +144,7 @@ export function FileMentionPicker(
       activeOptionId={picker.activeOptionId}
       emptyLabel={t(locale, "conversation.file_picker_empty")}
       noticeLabel={t(locale, "conversation.file_picker_not_in_git_repo")}
-      errorLabel={formatFileMentionError(locale, picker.error)}
+      errorLabel={formatFileMentionError(locale, picker.error, suppressTailscaleHint)}
       onRetry={picker.retry}
       header={header}
       renderOption={(entry, optionId, active) => (
