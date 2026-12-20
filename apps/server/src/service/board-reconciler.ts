@@ -189,7 +189,7 @@ export function projectFinishedTerminal(params: {
 
   const { project } = params;
   const crashedAtIso = new Date(crashMs).toISOString();
-  const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir);
+  const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir, project.name);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   params.store.upsertAgentRecord({
     agentId: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
@@ -243,7 +243,7 @@ export function projectLiveTerminal(params: {
   readonly homeDir?: string;
 }): ReconcileOutcome {
   const { project } = params;
-  const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir);
+  const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir, project.name);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   const saved = params.store.upsertAgentRecord({
     agentId: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,

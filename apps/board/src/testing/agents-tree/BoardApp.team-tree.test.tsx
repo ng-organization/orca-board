@@ -208,14 +208,21 @@ function expectGroupTagsOnlyOnGroupRows(specs: readonly TermSpec[]): void {
   }
 }
 
-it.each(["zh-CN", "en"] as const)("标准7 角色标签（%s）：标准一套每个团队角色行上有照表的角色标签，W1 显示「工人」不显示 worker.simple；researcher 显示原值；组名只在组行上", async (locale) => {
-  const specs = [...standardSet(), spec("RS", "m1:t50", { role: "researcher", parent: IDS.Q })];
+it.each(["zh-CN", "en"] as const)("标准7 角色标签（%s）：标准一套每个团队角色行上有照表的角色标签，W1 显示「工人」不显示 worker.simple；researcher 显示翻译；未知角色显示原值；组名只在组行上", async (locale) => {
+  const specs = [
+    ...standardSet(),
+    spec("RS", "m1:t50", { role: "researcher", parent: IDS.Q }),
+    spec("HP", "m1:t51", { role: "helper", parent: IDS.Q }),
+  ];
   render(<BoardApp {...teamBoardProps(specs, locale).props} />);
   await waitForSidebar();
   expectRoleTags(specs, locale);
   expect(rowText(specs, "agent-w1"), "W1 不显示原值 worker.simple").not.toContain("worker.simple");
   expect(rowText(specs, "agent-w2"), "W2 不显示原值 worker.simple").not.toContain("worker.simple");
-  expect(rowText(specs, "agent-rs"), "role 不在表里的照现在显示原值").toContain("researcher");
+  const expectedResearcher = locale === "zh-CN" ? "调研" : "Researcher";
+  expect(rowText(specs, "agent-rs"), "researcher 显示翻译").toContain(expectedResearcher);
+  expect(rowText(specs, "agent-rs"), "researcher 不显示原值").not.toContain("researcher");
+  expect(rowText(specs, "agent-hp"), "role 不在表里的照现在显示原值").toContain("helper");
   expectGroupTagsOnlyOnGroupRows(specs);
 });
 
