@@ -6,9 +6,7 @@ import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { RectSchema, type Rect } from "./ios-sim-checks.ts";
 import { writeWdaStamp, type IosSimEnvResult } from "./ios-sim-env.ts";
-import { createProcessTreeTracker, pauseBriefly } from "./process-tree.ts";
-
-export { pauseBriefly };
+import { createProcessTreeTracker } from "./process-tree.ts";
 
 type ReadyEnv = Extract<IosSimEnvResult, { readonly ok: true }>;
 
@@ -17,6 +15,8 @@ const SessionValueSchema = z.object({ sessionId: z.string().min(1) });
 const ElementIdSchema = z.object({ "element-6066-11e4-a52e-4f735466cecf": z.string().min(1) });
 const StringArraySchema = z.array(z.string());
 const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf";
+const WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+export function pauseBriefly(ms: number): void { Atomics.wait(WAIT_BUFFER, 0, 0, ms); }
 
 export async function pollUntil<T>(
   deadlineMs: number,
@@ -280,7 +280,8 @@ export async function startSafariSession(
   const child = spawn(readyEnv.appiumBin, ["--address", "127.0.0.1", "--port", String(port), "--log-level", "info"], {
     env: { ...baseEnv, APPIUM_HOME: readyEnv.appiumDotHome }, stdio: ["ignore", "pipe", "pipe"],
   });
-  const processTree = createProcessTreeTracker(child.pid);
+  const processTree = createProcessTreeTracker(child);
+  processTree.capture();
   const stopAppium = onceAsync(async (): Promise<void> => {
     await processTree.stop();
     await waitForChildExit(child, 500);
