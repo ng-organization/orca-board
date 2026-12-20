@@ -5,7 +5,6 @@ import { RenamableAgentRowBody, useAgentRowRename } from "../../conversation/ren
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { formatStatusDuration } from "../../shared/store/duration.ts";
 import {
-  hasRolePrefixInName,
   resolveAgentDotKind,
   TerminalLabelTags,
   type TreeGuide,
@@ -53,9 +52,10 @@ function AgentRowPrimaryLine(props: {
   readonly displayName: string;
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
+  readonly hideRoleTag: boolean;
   readonly referenceNowMs: number;
 }): ReactElement {
-  const { locale, agent, displayName, roleLabel, groupLabel, referenceNowMs } = props;
+  const { locale, agent, displayName, roleLabel, groupLabel, hideRoleTag, referenceNowMs } = props;
   const machineReachable = isAgentMachineReachable(agent);
   return (
     <span className="flex w-full min-w-0 items-center gap-1.5">
@@ -70,7 +70,7 @@ function AgentRowPrimaryLine(props: {
           locale={locale}
           roleLabel={roleLabel}
           groupLabel={groupLabel}
-          hideRoleTag={hasRolePrefixInName(displayName, roleLabel)}
+          hideRoleTag={hideRoleTag}
         />
         {agent.machineLabel !== null ? (
           <span
@@ -154,6 +154,7 @@ function AgentRowView(props: AgentRowProps): ReactElement {
             <AgentRowPrimaryLine
               locale={locale} agent={agent} displayName={text.displayName}
               roleLabel={text.rowLabels.roleLabel} groupLabel={text.rowLabels.groupLabel}
+              hideRoleTag={text.rowLabels.hideRoleTag}
               referenceNowMs={referenceNowMs}
             />
             <AgentRowSecondaryLine locale={locale} agent={agent} />

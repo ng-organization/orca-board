@@ -87,3 +87,19 @@ it("resolveAgentDisplayParts strips project prefix from where label only, never 
     name: "orca-board / 自定义", customName: "orca-board / 自定义", defaultFolderName: null,
   });
 });
+
+it("resolveAgentDisplayParts strips project prefix from where label before truncating to MAX_AGENT_NAME_LENGTH", () => {
+  const withinLimit = "a".repeat(118);
+  expect(resolveAgentDisplayParts(makeTerminal({
+    labels: { where: `orca-board / ${withinLimit}` },
+  }), undefined, "orca-board")).toEqual({
+    name: withinLimit, customName: null, defaultFolderName: null,
+  });
+
+  const overLimit = "b".repeat(130);
+  expect(resolveAgentDisplayParts(makeTerminal({
+    labels: { where: `orca-board / ${overLimit}` },
+  }), undefined, "orca-board")).toEqual({
+    name: "b".repeat(120), customName: null, defaultFolderName: null,
+  });
+});

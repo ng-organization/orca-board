@@ -62,3 +62,51 @@ it("omits read-only text from plain terminal sidebar row tooltip and accessible 
   expect(enRow.getAttribute("aria-label")).toBe("dev-shell, Plain terminal (Role: Worker, Group: team-a)");
   expect(enContainer?.getAttribute("title")).toBe("Plain terminal · Role: Worker, Group: team-a");
 });
+
+it("hides duplicate role tag when plain terminal name starts with the role prefix in zh-CN and en while preserving aria-label", () => {
+  const { rerender } = render(
+    <ul>
+      <PlainTerminalRow
+        locale="zh-CN"
+        terminal={makePlainTerminal({ name: "负责人：首页项目卡", roleLabel: "lead" })}
+        isSidebar
+        selected={false}
+        onSelect={vi.fn()}
+      />
+    </ul>,
+  );
+  const zhRow = screen.getByTestId("plain-terminal-row-m1:t9");
+  expect(zhRow.querySelectorAll('[data-label-key="role"]')).toHaveLength(0);
+  expect(zhRow.getAttribute("aria-label")).toContain("角色：负责人");
+  expect(zhRow.querySelector("button.plain-terminal-row")?.getAttribute("aria-label")).toContain("角色：负责人");
+
+  rerender(
+    <ul>
+      <PlainTerminalRow
+        locale="en"
+        terminal={makePlainTerminal({ name: "负责人：首页项目卡", roleLabel: "lead" })}
+        isSidebar
+        selected={false}
+        onSelect={vi.fn()}
+      />
+    </ul>,
+  );
+  const enRow = screen.getByTestId("plain-terminal-row-m1:t9");
+  expect(enRow.querySelectorAll('[data-label-key="role"]')).toHaveLength(0);
+  expect(enRow.getAttribute("aria-label")).toContain("Role: Lead");
+  expect(enRow.querySelector("button.plain-terminal-row")?.getAttribute("aria-label")).toContain("Role: Lead");
+
+  rerender(
+    <ul>
+      <PlainTerminalRow
+        locale="en"
+        terminal={makePlainTerminal({ name: "dev-shell", roleLabel: "lead" })}
+        isSidebar
+        selected={false}
+        onSelect={vi.fn()}
+      />
+    </ul>,
+  );
+  const unprefixedRow = screen.getByTestId("plain-terminal-row-m1:t9");
+  expect(unprefixedRow.querySelectorAll('[data-label-key="role"]')).toHaveLength(1);
+});
