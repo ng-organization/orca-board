@@ -45,9 +45,12 @@ function removeStatuslineArtifacts(wrapperFile: string, stateFile: string, quota
   rmSync(quotaDir, { recursive: true, force: true });
 }
 
-function restoreSettingsFromState(targetSettings: string, state: ClaudeStatuslineState): UninstallStatuslineOutcome | "ok_restored" | "ok_skipped" {
+async function restoreSettingsFromState(
+  targetSettings: string,
+  state: ClaudeStatuslineState,
+): Promise<UninstallStatuslineOutcome | "ok_restored" | "ok_skipped"> {
   const tracker = { didRestore: false };
-  const updateRes = updateSettingsJsonWithHashRetry(targetSettings, (current) => {
+  const updateRes = await updateSettingsJsonWithHashRetry(targetSettings, (current) => {
     const info = readExistingCommandStatusLine(current);
     if (
       info.kind !== "command" ||
@@ -68,11 +71,11 @@ function restoreSettingsFromState(targetSettings: string, state: ClaudeStatuslin
   return tracker.didRestore ? "ok_restored" : "ok_skipped";
 }
 
-export function uninstallClaudeStatusline(options: {
+export async function uninstallClaudeStatusline(options: {
   readonly installPaths: ResolvedInstallPaths;
   readonly runtimePaths: ResolvedRuntimePaths;
   readonly serviceStateDir?: string | null;
-}): UninstallStatuslineOutcome {
+}): Promise<UninstallStatuslineOutcome> {
   const wrapperFile = options.installPaths.claudeStatuslineWrapperFile;
   const effectiveStateDir = resolveEffectiveStatuslineStateDir({
     wrapperFile,
@@ -84,10 +87,10 @@ export function uninstallClaudeStatusline(options: {
   if (!existsSync(wrapperFile) && !existsSync(stateFile)) {
     return { kind: "not_installed", wrapperKept: false };
   }
-  const state = readClaudeStatuslineState(stateFile);
+  const state = await readClaudeStatuslineState(stateFile);
   if (state === null) return { kind: "restore_failed", wrapperKept: true, code: "state_missing" };
   const targetSettings = existsSync(state.resolvedSettingsPath) ? state.resolvedSettingsPath : state.settingsPath;
-  const readRes = readSettingsSnapshot(targetSettings);
+  const readRes = await readSettingsSnapshot(targetSettings);
   if (!readRes.ok) {
     return { kind: "restore_failed", wrapperKept: true, code: readRes.reason, detail: readRes.detail };
   }
@@ -99,7 +102,7 @@ export function uninstallClaudeStatusline(options: {
     removeStatuslineArtifacts(wrapperFile, stateFile, quotaDir);
     return { kind: "skipped_user_modified", wrapperKept: false };
   }
-  const res = restoreSettingsFromState(targetSettings, state);
+  const res = await restoreSettingsFromState(targetSettings, state);
   if (res !== "ok_restored" && res !== "ok_skipped") return res;
   removeStatuslineArtifacts(wrapperFile, stateFile, quotaDir);
   return res === "ok_restored"
@@ -160,12 +163,12 @@ function inspectWrapperFile(wrapperFile: string): {
   }
 }
 
-function isSettingsStillManaged(state: ClaudeStatuslineState | null): boolean {
+async function isSettingsStillManaged(state: ClaudeStatuslineState | null): Promise<boolean> {
   if (state === null) return false;
   const preferred = existsSync(state.resolvedSettingsPath) ? state.resolvedSettingsPath : state.settingsPath;
   const target = resolveSettingsTargetPath(preferred);
   if (!target.exists) return false;
-  const readRes = readSettingsSnapshot(target.targetPath);
+  const readRes = await readSettingsSnapshot(target.targetPath);
   if (!readRes.ok) return false;
   const info = readExistingCommandStatusLine(readRes.snapshot.value);
   return info.kind === "command" && isManagedStatuslineCommand(info.command, state.managedCommand, state.wrapperPath);
@@ -175,11 +178,11 @@ function isSettingsStillManaged(state: ClaudeStatuslineState | null): boolean {
  * Pure diagnostic check of Claude Code statusline wrapper lifecycle.
  * NEVER returns previousStatusLine.command or any absolute local filesystem path.
  */
-export function diagnoseClaudeStatusline(options: {
+export async function diagnoseClaudeStatusline(options: {
   readonly installPaths: ResolvedInstallPaths;
   readonly runtimePaths: ResolvedRuntimePaths;
   readonly serviceStateDir?: string | null;
-}): readonly StatuslineDoctorCheck[] {
+}): Promise<readonly StatuslineDoctorCheck[]> {
   const wrapperFile = options.installPaths.claudeStatuslineWrapperFile;
   const effectiveStateDir = resolveEffectiveStatuslineStateDir({
     wrapperFile,
@@ -200,8 +203,8 @@ export function diagnoseClaudeStatusline(options: {
   const embeddedDir = wrapper.parsed?.stateDir ?? null;
   const stateDirOk = embeddedDir !== null && resolve(embeddedDir) === resolve(expectedDir);
 
-  const state = readClaudeStatuslineState(stateFile);
-  const settingsManaged = isSettingsStillManaged(state);
+  const state = await readClaudeStatuslineState(stateFile);
+  const settingsManaged = await isSettingsStillManaged(state);
   return [
     wrapper.check,
     { id: "claude_statusline_targets", status: targetsOk ? "pass" : "warn", code: targetsOk ? "targets_ok" : "targets_missing" },

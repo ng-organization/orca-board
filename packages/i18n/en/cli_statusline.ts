@@ -32,4 +32,5 @@ export const enCliStatusline = defineTranslation<typeof zhCnCliStatusline>()({
   "cli_statusline.uninstall_restored": "Restored Claude Code statusLine settings and removed wrapper script",
   "cli_statusline.uninstall_user_modified": "Claude Code statusLine was modified manually; existing settings were preserved",
   "cli_statusline.uninstall_restore_failed": "Could not restore Claude Code statusLine settings ({reason}); kept the wrapper script as fallback. Restore statusLine in settings.json manually before deleting the wrapper.",
+  "cli_statusline.upgrade_refresh_warn": "Warning: upgrade committed successfully, but could not refresh the Claude Code statusLine wrapper ({detail}).",
 });

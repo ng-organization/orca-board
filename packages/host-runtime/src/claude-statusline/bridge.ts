@@ -47,15 +47,24 @@ function unquoteOuter(value: string): string {
   return trimmed;
 }
 
-function canonicalOrResolved(filePath: string): string {
-  const abs = resolve(filePath);
+type CanonicalPathResult =
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly reason: string };
+
+function canonicalOrResolved(filePath: string): CanonicalPathResult {
+  let abs: string;
   try {
-    return realpathSync(abs);
+    abs = resolve(filePath);
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+  try {
+    return { ok: true, path: realpathSync(abs) };
   } catch (err: unknown) {
     if (err instanceof Error && "code" in err && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
-      return abs;
+      return { ok: true, path: abs };
     }
-    throw err;
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -63,7 +72,10 @@ function commandPointsToWrapper(prevCmd: string, wrapperPath: string): boolean {
   if (wrapperPath.length === 0 || prevCmd.trim().length === 0) return false;
   const candidate = unquoteOuter(prevCmd);
   if (candidate === wrapperPath) return true;
-  return canonicalOrResolved(candidate) === canonicalOrResolved(wrapperPath);
+  const resolvedCandidate = canonicalOrResolved(candidate);
+  const resolvedWrapper = canonicalOrResolved(wrapperPath);
+  if (!resolvedCandidate.ok || !resolvedWrapper.ok) return false;
+  return resolvedCandidate.path === resolvedWrapper.path;
 }
 
 function buildChildEnv(): NodeJS.ProcessEnv {
@@ -174,11 +186,11 @@ function attachDownstreamPipes(
     process.exit(0);
   });
   process.stderr.on("error", (err: unknown) => {
-    if (!isIgnorablePipeError(err)) throw err;
+    if (!isIgnorablePipeError(err)) return;
   });
   child.stdin.on("error", (err: unknown) => {
     childStdinBroken = true;
-    if (!isIgnorablePipeError(err)) throw err;
+    if (!isIgnorablePipeError(err)) return;
   });
   child.stdout.on("data", (chunk: Buffer) => {
     if (!stdoutClosed) process.stdout.write(chunk);

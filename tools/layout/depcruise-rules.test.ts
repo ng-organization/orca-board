@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import {
   HOST_RUNTIME_CAPABILITY_RULE,
+  HOST_RUNTIME_CAPABILITY_RULES,
+  HOST_RUNTIME_SUBPROCESS_ALLOWLIST,
+  HOST_RUNTIME_SUBPROCESS_RULE,
   TEST_DIR_PATH_PATTERN,
   buildSharedBoundaryRules,
 } from "./depcruise-rules.ts";
@@ -31,4 +34,26 @@ it("TEST_DIR_PATH_PATTERN 精确匹配 testing/，不误伤普通目录", () => 
   expect(re.test("packages/contract/src/testing/fake.ts")).toBe(true);
   expect(re.test("tools/testing/helper.ts")).toBe(true);
   expect(re.test("packages/contract/src/config/port.ts")).toBe(false);
+});
+
+it("HOST_RUNTIME_SUBPROCESS_RULE 仅放行 bridge.ts 与 bridge-quota-dump.ts 两个文件", () => {
+  expect(HOST_RUNTIME_CAPABILITY_RULES).toEqual([
+    HOST_RUNTIME_CAPABILITY_RULE,
+    HOST_RUNTIME_SUBPROCESS_RULE,
+  ]);
+  expect(HOST_RUNTIME_SUBPROCESS_ALLOWLIST).toEqual([
+    "packages/host-runtime/src/claude-statusline/bridge.ts",
+    "packages/host-runtime/src/claude-statusline/bridge-quota-dump.ts",
+  ]);
+  const pathNot = HOST_RUNTIME_SUBPROCESS_RULE.from.pathNot;
+  expect(typeof pathNot).toBe("string");
+  const allowRe = new RegExp(typeof pathNot === "string" ? pathNot : "", "u");
+  expect(allowRe.test("packages/host-runtime/src/claude-statusline/bridge.ts")).toBe(true);
+  expect(allowRe.test("packages/host-runtime/src/claude-statusline/bridge-quota-dump.ts")).toBe(true);
+  expect(allowRe.test("packages/host-runtime/src/claude-statusline/lifecycle.ts")).toBe(false);
+  expect(allowRe.test("packages/host-runtime/src/claude-statusline/lifecycle-teardown.ts")).toBe(false);
+  expect(allowRe.test("packages/host-runtime/src/claude-statusline/settings-file.ts")).toBe(false);
+  expect(allowRe.test("packages/host-runtime/src/claude-statusline/wrapper-script.ts")).toBe(false);
+  expect(allowRe.test("packages/host-runtime/src/claude-statusline/bridge.ts.bak")).toBe(false);
+  expect(allowRe.test("packages/host-runtime/src/index.ts")).toBe(false);
 });

@@ -9,9 +9,8 @@ import {
 } from "../paths/data-locations.ts";
 import { assertNotOwnerCopyInIsolatedRun, canonicalizePath } from "../paths/owner-copy.ts";
 import {
+  isInvalidJsonError,
   isManagedStatuslineCommand,
-  isPlainObject,
-  parseJsonObject,
   readExistingCommandStatusLine,
   readSettingsSnapshot,
   updateSettingsJsonWithHashRetry,
@@ -36,48 +35,28 @@ export interface ClaudeStatuslineState {
   readonly previousStatusLine: SettingsJsonObject | null;
 }
 
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-function toClaudeStatuslineState(raw: SettingsJsonObject): ClaudeStatuslineState | null {
-  const {
-    schemaVersion,
-    wrapperPath,
-    managedCommand,
-    settingsPath,
-    resolvedSettingsPath,
-    stateDir,
-    previousStatusLine,
-  } = raw;
-  if (
-    schemaVersion !== CLAUDE_STATUSLINE_STATE_SCHEMA_VERSION ||
-    !isNonEmptyString(wrapperPath) ||
-    !isNonEmptyString(managedCommand) ||
-    !isNonEmptyString(settingsPath) ||
-    !isNonEmptyString(resolvedSettingsPath) ||
-    !isNonEmptyString(stateDir) ||
-    !(previousStatusLine === null || isPlainObject(previousStatusLine))
-  ) {
-    return null;
-  }
-  return {
-    schemaVersion,
-    wrapperPath,
-    managedCommand,
-    settingsPath,
-    resolvedSettingsPath,
-    stateDir,
-    previousStatusLine,
-  };
-}
-
-export function readClaudeStatuslineState(stateFile: string): ClaudeStatuslineState | null {
+// Keep @orca-board/contract and zod dynamically imported so host-runtime stays
+// free of eager contract/zod loads during test-runner isolation setup (#257).
+export async function readClaudeStatuslineState(stateFile: string): Promise<ClaudeStatuslineState | null> {
   if (!existsSync(stateFile)) return null;
   try {
-    return toClaudeStatuslineState(parseJsonObject(readFileSync(stateFile, "utf8")));
+    const raw = readFileSync(stateFile, "utf8");
+    const [{ parseJson }, { z }] = await Promise.all([
+      import("@orca-board/contract"),
+      import("zod"),
+    ]);
+    const stateSchema = z.object({
+      schemaVersion: z.literal(CLAUDE_STATUSLINE_STATE_SCHEMA_VERSION),
+      wrapperPath: z.string().min(1),
+      managedCommand: z.string().min(1),
+      settingsPath: z.string().min(1),
+      resolvedSettingsPath: z.string().min(1),
+      stateDir: z.string().min(1),
+      previousStatusLine: z.record(z.string(), z.unknown()).nullable(),
+    });
+    return parseJson(raw, stateSchema);
   } catch (err: unknown) {
-    if (err instanceof SyntaxError) return null;
+    if (isInvalidJsonError(err)) return null;
     if (err instanceof Error && "code" in err) {
       const code = err.code;
       if (code === "ENOENT" || code === "ENOTDIR" || code === "EACCES") return null;
@@ -114,6 +93,7 @@ export interface InstallClaudeStatuslineOptions {
   readonly orcaHomeOverride?: string;
   readonly claudeConfigDirOverride?: string;
   readonly skip?: boolean;
+  readonly confirmInstall?: () => Promise<boolean>;
 }
 
 interface InstallContext {
@@ -153,11 +133,11 @@ function prevCmdOf(state: ClaudeStatuslineState): string {
   return typeof raw === "string" ? raw : "";
 }
 
-function refreshExistingManagedInstall(
+async function refreshExistingManagedInstall(
   options: InstallClaudeStatuslineOptions,
   ctx: InstallContext,
   resolvedSettingsPath: string,
-): InstallStatuslineOutcome {
+): Promise<InstallStatuslineOutcome> {
   const existingStateFile = join(
     resolveEffectiveStatuslineStateDir({
       wrapperFile: ctx.wrapperFile,
@@ -166,7 +146,7 @@ function refreshExistingManagedInstall(
     }),
     CLAUDE_STATUSLINE_STATE_FILE_NAME,
   );
-  const prevState = readClaudeStatuslineState(existingStateFile);
+  const prevState = await readClaudeStatuslineState(existingStateFile);
   if (prevState === null) return { status: "warn", code: "state_missing" };
   const wrapperContent = renderClaudeStatuslineWrapper({
     installRoot: options.installPaths.installRoot,
@@ -183,13 +163,13 @@ function refreshExistingManagedInstall(
   return { status: "pass", code: "refreshed", changed: true };
 }
 
-function applyFreshInstall(
+async function applyFreshInstall(
   options: InstallClaudeStatuslineOptions,
   ctx: InstallContext,
   resolvedSettingsPath: string,
   previousStatusLine: SettingsJsonObject | null,
   prevCmd: string,
-): InstallStatuslineOutcome {
+): Promise<InstallStatuslineOutcome> {
   const wrapperHadFile = existsSync(ctx.wrapperFile);
   const stateHadFile = existsSync(ctx.stateFile);
   writeWrapperScript(
@@ -210,7 +190,7 @@ function applyFreshInstall(
     stateDir: ctx.effectiveStateDir,
     previousStatusLine,
   });
-  const updateRes = updateSettingsJsonWithHashRetry(ctx.settingsPath, (current) => {
+  const updateRes = await updateSettingsJsonWithHashRetry(ctx.settingsPath, (current) => {
     const info = readExistingCommandStatusLine(current);
     if (info.kind === "unsupported") return { kind: "unsupported", detail: info.detail };
     const baseStatus = info.kind === "command" ? info.object : {};
@@ -227,7 +207,7 @@ function applyFreshInstall(
   return { status: "pass", code: "installed", changed: updateRes.changed };
 }
 
-export function installClaudeStatusline(options: InstallClaudeStatuslineOptions): InstallStatuslineOutcome {
+export async function installClaudeStatusline(options: InstallClaudeStatuslineOptions): Promise<InstallStatuslineOutcome> {
   if (options.skip === true) return { status: "not_applicable", code: "skipped" };
   const ctx = resolveInstallContext(options);
   if (!existsSync(join(options.installPaths.installRoot, "current"))) {
@@ -239,7 +219,7 @@ export function installClaudeStatusline(options: InstallClaudeStatuslineOptions)
   assertNotOwnerCopyInIsolatedRun({
     files: [canonicalizePath(ctx.settingsPath), canonicalizePath(ctx.wrapperFile)],
   });
-  const existingRead = readSettingsSnapshot(ctx.settingsPath);
+  const existingRead = await readSettingsSnapshot(ctx.settingsPath);
   if (!existingRead.ok) return { status: "warn", code: existingRead.reason, detail: existingRead.detail };
   const statusInfo = readExistingCommandStatusLine(existingRead.snapshot.value);
   if (statusInfo.kind === "unsupported") {
@@ -251,24 +231,27 @@ export function installClaudeStatusline(options: InstallClaudeStatuslineOptions)
   if (alreadyManaged) {
     return refreshExistingManagedInstall(options, ctx, existingRead.snapshot.targetPath);
   }
+  if (options.confirmInstall !== undefined && !(await options.confirmInstall())) {
+    return { status: "not_applicable", code: "skipped" };
+  }
   const previousStatusLine = statusInfo.kind === "command" ? statusInfo.object : null;
   const prevCmd = statusInfo.kind === "command" ? statusInfo.command : "";
   return applyFreshInstall(options, ctx, existingRead.snapshot.targetPath, previousStatusLine, prevCmd);
 }
 
-export function refreshClaudeStatuslineIfManaged(
+export async function refreshClaudeStatuslineIfManaged(
   options: Omit<InstallClaudeStatuslineOptions, "skip">,
-): boolean {
+): Promise<boolean> {
   const wrapperFile = options.installPaths.claudeStatuslineWrapperFile;
   const effectiveStateDir = resolveEffectiveStatuslineStateDir({
     wrapperFile,
     serviceStateDir: options.serviceStateDir ?? null,
     runtimeStateDir: options.runtimePaths.stateDir,
   });
-  const state = readClaudeStatuslineState(join(effectiveStateDir, CLAUDE_STATUSLINE_STATE_FILE_NAME));
+  const state = await readClaudeStatuslineState(join(effectiveStateDir, CLAUDE_STATUSLINE_STATE_FILE_NAME));
   if (state === null) return false;
   const targetSettings = existsSync(state.resolvedSettingsPath) ? state.resolvedSettingsPath : state.settingsPath;
-  const readRes = readSettingsSnapshot(targetSettings);
+  const readRes = await readSettingsSnapshot(targetSettings);
   if (!readRes.ok) return false;
   const statusInfo = readExistingCommandStatusLine(readRes.snapshot.value);
   if (

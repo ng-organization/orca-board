@@ -182,7 +182,7 @@ async function executeLockedUninstallCore(params: {
     ...(portOverrideNum !== undefined ? { portOverride: portOverrideNum } : {}),
     fallbackPort, adapter: ctx.adapter, translator: ctx.translator,
   });
-  const statuslineRes = runClaudeStatuslineUninstallStep({
+  const statuslineRes = await runClaudeStatuslineUninstallStep({
     installPaths,
     runtimePaths: rt,
     serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null,
