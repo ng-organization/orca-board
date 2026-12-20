@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -146,15 +146,25 @@ it.each(TEST_DIR_CASES)("第 4 条：覆盖率不算 $dir 里的文件（同包�
   expect(counted).not.toContain(c.fixture.path);
 });
 
+const BOARD_INDEX_HTML =
+  '<!doctype html>\n<html>\n  <body>\n    <script type="module" src="/src/index.ts"></script>\n  </body>\n</html>\n';
+
+// 发版打包还要现场打防泄露替身（app/shims/）：读根上的 .node-version，从 tools/ 里的替身入口打包，
+// 第三方依赖和 @orca-board/* 工作区包经根上的 node_modules 解析，所以把它链到本仓库已装好的 node_modules
+// （打包拷工作区目录时本就跳过 node_modules，不会进打出来的目录）。被测的两个文件最后写，不会被拷进来的源码盖掉。
 async function makeReleaseRepo(repo: string, extraFiles: Readonly<Record<string, string>>): Promise<void> {
   const dirs = await workspaceDirs();
-  const rootFiles = ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"];
-  await copyFromRepo(repo, [...rootFiles, ...dirs.map((dir) => `${dir}/package.json`), ...(await trackedFiles("packages/host-runtime"))]);
-  const stubs = Object.fromEntries(dirs.filter((dir) => dir !== "packages/host-runtime").map((dir) => [`${dir}/src/index.ts`, "export {};\n"]));
+  const rootFiles = ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", ".node-version"];
+  const manifests = dirs.map((dir) => `${dir}/package.json`);
+  const sources = [...(await trackedFiles("packages/host-runtime")), ...(await trackedFiles("tools"))];
+  await copyFromRepo(repo, [...rootFiles, ...manifests, ...sources]);
+  await symlink(join(REPO_ROOT, "node_modules"), join(repo, "node_modules"), "dir");
+  const stubDirs = dirs.filter((dir) => dir !== "packages/host-runtime");
+  const stubs = Object.fromEntries(stubDirs.map((dir) => [`${dir}/src/index.ts`, "export {};\n"]));
   await writeFiles(repo, {
     ...stubs,
     "apps/cli/src/bin.ts": "export {};\n",
-    "apps/board/index.html": '<!doctype html>\n<html>\n  <body>\n    <script type="module" src="/src/index.ts"></script>\n  </body>\n</html>\n',
+    "apps/board/index.html": BOARD_INDEX_HTML,
     ...extraFiles,
   });
 }
