@@ -197,6 +197,7 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
             <span className="min-w-0 wrap-anywhere">
               {formatBoardApiError(props.locale, props.activeError, {
                 retryAfterSeconds: props.rateLimitRetrySeconds,
+                isHostUnreachable: props.isHostUnreachable,
               })}
             </span>
           </div>

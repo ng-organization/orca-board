@@ -3,7 +3,7 @@ import {
   computeDetailViewportMetrics,
   type ViewportWindowLike,
   type VisualViewportLike,
-} from "../../pairing/shell/visual-viewport.ts";
+} from "../../shared/shell/visual-viewport.ts";
 
 function resolveVisualViewport(win: ViewportWindowLike): VisualViewportLike | null {
   return win.visualViewport ?? null;

@@ -2,6 +2,50 @@ import { Server, Socket } from "node:net";
 import { DEFAULT_SERVER_PORT, ORCA_PORT_ENV } from "@orca-board/host-runtime";
 
 const INSTALLED_KEY = Symbol.for("orca-board.test-runner-isolation.port-guard");
+const VITEST_WORKER_KEY = "__vitest_worker__";
+const NON_UNIT_TEST_FILE_PATTERN = /(?:\.integration|\.e2e)\.test\.[cm]?[jt]sx?$/u;
+const TEST_FILE_PATTERN = /\.test\.[cm]?[jt]sx?$/u;
+const ownedServers = new Map<Server, number>();
+
+function isUnitTestContext(): boolean {
+  const worker: unknown = Reflect.get(globalThis, VITEST_WORKER_KEY);
+  if (typeof worker !== "object" || worker === null) {
+    return false;
+  }
+  const config: unknown = Reflect.get(worker, "config");
+  if (typeof config === "object" && config !== null) {
+    const projectName: unknown = Reflect.get(config, "name");
+    if (typeof projectName === "string") {
+      return projectName === "unit";
+    }
+  }
+  const filepath: unknown = Reflect.get(worker, "filepath");
+  if (typeof filepath === "string") {
+    return TEST_FILE_PATTERN.test(filepath) && !NON_UNIT_TEST_FILE_PATTERN.test(filepath);
+  }
+  return false;
+}
+
+function isOwnedPort(port: number): boolean {
+  for (const ownedPort of ownedServers.values()) {
+    if (ownedPort === port) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function trackListeningServer(server: Server): void {
+  server.prependOnceListener("listening", () => {
+    const addr = server.address();
+    if (typeof addr === "object" && addr !== null && typeof addr.port === "number" && addr.port > 0) {
+      ownedServers.set(server, addr.port);
+      server.prependOnceListener("close", () => {
+        ownedServers.delete(server);
+      });
+    }
+  });
+}
 
 function parsePortCandidate(raw: unknown): number | null {
   if (typeof raw === "number") {
@@ -38,10 +82,32 @@ function createBlockedPortError(operation: "listen" | "connect"): Error {
   });
 }
 
+function createBlockedUnitPortError(port: number): Error {
+  const message =
+    `Blocked TCP connect to port ${String(port)} in unit test: ` +
+    `unit tests are isolated from external ports not opened by this process via server.listen(0). ` +
+    `Stub fetch/probes or move real-network tests to *.integration.test.ts / *.e2e.test.ts.`;
+  return Object.assign(new Error(message), {
+    code: "ERR_ORCA_UNIT_PORT_BLOCKED",
+  });
+}
+
+function checkPortAccess(methodName: "listen" | "connect", args: readonly unknown[]): Error | null {
+  const port = extractTargetPort(args);
+  if (port === DEFAULT_SERVER_PORT) {
+    return createBlockedPortError(methodName);
+  }
+  if (methodName === "connect" && port !== null && port > 0 && isUnitTestContext() && !isOwnedPort(port)) {
+    return createBlockedUnitPortError(port);
+  }
+  return null;
+}
+
 function patchPrototypeMethod(
   proto: object,
   methodName: "listen" | "connect",
   onBlocked: (instance: unknown, err: Error) => unknown,
+  onAllowed?: (instance: unknown) => void,
 ): void {
   const original: unknown = Reflect.get(proto, methodName);
   if (typeof original !== "function") {
@@ -51,9 +117,11 @@ function patchPrototypeMethod(
     configurable: true,
     writable: true,
     value: function patchedNetMethod(this: unknown, ...args: unknown[]): unknown {
-      if (extractTargetPort(args) === DEFAULT_SERVER_PORT) {
-        return onBlocked(this, createBlockedPortError(methodName));
+      const blockedErr = checkPortAccess(methodName, args);
+      if (blockedErr !== null) {
+        return onBlocked(this, blockedErr);
       }
+      onAllowed?.(this);
       const result: unknown = Reflect.apply(original, this, args);
       return result;
     },
@@ -64,14 +132,23 @@ export function installOwnerPortGuard(): void {
   if (Reflect.get(globalThis, INSTALLED_KEY) === true) {
     return;
   }
-  patchPrototypeMethod(Server.prototype, "listen", (self, err) => {
-    if (self instanceof Server) {
-      process.nextTick(() => {
-        self.emit("error", err);
-      });
-    }
-    return self;
-  });
+  patchPrototypeMethod(
+    Server.prototype,
+    "listen",
+    (self, err) => {
+      if (self instanceof Server) {
+        process.nextTick(() => {
+          self.emit("error", err);
+        });
+      }
+      return self;
+    },
+    (self) => {
+      if (self instanceof Server) {
+        trackListeningServer(self);
+      }
+    },
+  );
   patchPrototypeMethod(Socket.prototype, "connect", (self, err) => {
     if (self instanceof Socket) {
       process.nextTick(() => {

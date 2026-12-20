@@ -29,9 +29,11 @@ type SwErrorReason = "upstream_error" | "network_error" | "fetch_failed";
 const SW_ERROR_PAGE_CSP = "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 function swBilingual(key: keyof typeof zhCnShellRecovery): string {
-  const zh = formatWithTailscaleHint(zhCnShellRecovery[key], zhCnShellRecovery["shell_recovery.unreachable_tailscale_hint"]);
-  const en = formatWithTailscaleHint(enShellRecovery[key], enShellRecovery["shell_recovery.unreachable_tailscale_hint"]);
-  return `${zh} / ${en}`;
+  const format = (d: typeof zhCnShellRecovery | typeof enShellRecovery): string =>
+    key === "shell_recovery.unreachable_sw_body"
+      ? formatWithTailscaleHint(d[key], d["shell_recovery.unreachable_tailscale_hint"])
+      : d[key];
+  return `${format(zhCnShellRecovery)} / ${format(enShellRecovery)}`;
 }
 
 function buildSwErrorPageHtml(reason: SwErrorReason): string {
