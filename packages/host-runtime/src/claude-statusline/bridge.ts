@@ -6,12 +6,9 @@ import { dumpQuotaQuietly } from "./bridge-quota-dump.ts";
 
 const MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 const SIGTERM_GRACE_MS = 1_000;
-const INTERNAL_ENV_KEYS = [
-  "ORCA_CLAUDE_STATUSLINE_PREV_CMD",
-  "ORCA_CLAUDE_STATUSLINE_STATE_DIR",
-  "ORCA_CLAUDE_STATUSLINE_WRAPPER",
-  "ORCA_STATUSLINE_SHELL",
-] as const;
+const SIGKILL_EXIT_FALLBACK_MS = 200;
+const FORWARDED_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+const INTERNAL_ENV_KEYS = ["ORCA_CLAUDE_STATUSLINE_PREV_CMD", "ORCA_CLAUDE_STATUSLINE_STATE_DIR", "ORCA_CLAUDE_STATUSLINE_WRAPPER", "ORCA_STATUSLINE_SHELL"] as const;
 
 function isExecutable(filePath: string): boolean {
   try {
@@ -28,21 +25,15 @@ function isExecutable(filePath: string): boolean {
 
 function resolveDownstreamShell(): string {
   const raw = process.env["ORCA_STATUSLINE_SHELL"];
-  if (typeof raw === "string" && raw.length > 0 && isExecutable(raw)) {
-    return raw;
-  }
+  if (typeof raw === "string" && raw.length > 0 && isExecutable(raw)) return raw;
   return isExecutable("/bin/bash") ? "/bin/bash" : "/bin/sh";
 }
 
 function unquoteOuter(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length >= 2) {
-    if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
-      return trimmed.slice(1, -1).replaceAll("'\\''", "'");
-    }
-    if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-      return trimmed.slice(1, -1);
-    }
+    if (trimmed.startsWith("'") && trimmed.endsWith("'")) return trimmed.slice(1, -1).replaceAll("'\\''", "'");
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed.slice(1, -1);
   }
   return trimmed;
 }
@@ -97,9 +88,7 @@ function killSinglePid(pid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(pid, signal);
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && (err.code === "ESRCH" || err.code === "EPERM")) {
-      return;
-    }
+    if (err instanceof Error && "code" in err && (err.code === "ESRCH" || err.code === "EPERM")) return;
     throw err;
   }
 }
@@ -153,24 +142,53 @@ function startStdinCollector(onChunk: (chunk: Buffer) => void, onEnd: () => void
   });
 }
 
-function installSignalForwarders(
-  child: ChildProcessWithoutNullStreams,
-  onTerminating: (signal: NodeJS.Signals) => void,
-): void {
-  let terminating = false;
-  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-    process.on(sig, () => {
-      if (terminating) return;
-      terminating = true;
-      onTerminating(sig);
-      killProcessGroup(child.pid, sig);
-      const timer = setTimeout(() => {
-        killProcessGroup(child.pid, "SIGKILL");
+type SignalController = {
+  readonly getTerminatedSignal: () => NodeJS.Signals | null;
+  readonly attachChild: (child: ChildProcessWithoutNullStreams) => void;
+  readonly clearTimers: () => void;
+};
+
+function createSignalController(): SignalController {
+  let activeChild: ChildProcessWithoutNullStreams | null = null;
+  let terminatedBySignal: NodeJS.Signals | null = null;
+  let graceTimer: NodeJS.Timeout | null = null;
+  let forceExitTimer: NodeJS.Timeout | null = null;
+  const clearTimers = (): void => {
+    if (graceTimer !== null) clearTimeout(graceTimer);
+    if (forceExitTimer !== null) clearTimeout(forceExitTimer);
+    graceTimer = null;
+    forceExitTimer = null;
+  };
+  const beginShutdown = (child: ChildProcessWithoutNullStreams, sig: NodeJS.Signals): void => {
+    if (graceTimer !== null || forceExitTimer !== null) return;
+    killProcessGroup(child.pid, sig);
+    graceTimer = setTimeout(() => {
+      graceTimer = null;
+      killProcessGroup(child.pid, "SIGKILL");
+      forceExitTimer = setTimeout(() => {
+        forceExitTimer = null;
         process.exit(128 + signalNumberOf(sig));
-      }, SIGTERM_GRACE_MS);
-      timer.unref();
+      }, SIGKILL_EXIT_FALLBACK_MS);
+      forceExitTimer.unref();
+    }, SIGTERM_GRACE_MS);
+    graceTimer.unref();
+  };
+  for (const sig of FORWARDED_SIGNALS) {
+    process.on(sig, () => {
+      if (terminatedBySignal !== null) return;
+      terminatedBySignal = sig;
+      if (activeChild === null) process.exit(128 + signalNumberOf(sig));
+      beginShutdown(activeChild, sig);
     });
   }
+  return {
+    getTerminatedSignal: () => terminatedBySignal,
+    attachChild: (child) => {
+      activeChild = child;
+      if (terminatedBySignal !== null) beginShutdown(child, terminatedBySignal);
+    },
+    clearTimers,
+  };
 }
 
 function attachDownstreamPipes(
@@ -233,31 +251,37 @@ function forwardStdinToChild(
   );
 }
 
-async function runWithDownstream(prevCmd: string, stateDir: string): Promise<number> {
+async function runWithDownstream(
+  prevCmd: string,
+  stateDir: string,
+  signals: SignalController,
+): Promise<number> {
   const child = spawn(resolveDownstreamShell(), ["-c", prevCmd], {
     detached: true,
     stdio: ["pipe", "pipe", "pipe"],
     env: buildChildEnv(),
   });
+  signals.attachChild(child);
   const pipeState = attachDownstreamPipes(child);
-  let terminatedBySignal: NodeJS.Signals | null = null;
-  const getTerminatedSignal = (): NodeJS.Signals | null => terminatedBySignal;
-  installSignalForwarders(child, (sig) => {
-    terminatedBySignal = sig;
-  });
   const stdinDone = forwardStdinToChild(child, pipeState);
   const exitResult = await new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>(
     (resolveExit) => {
       child.on("error", () => {
+        signals.clearTimers();
         resolveExit({ code: 127, signal: null });
       });
       child.on("close", (code, signal) => {
+        signals.clearTimers();
         resolveExit({ code, signal });
       });
     },
   );
-  const sig = getTerminatedSignal();
-  if (sig !== null) return 128 + signalNumberOf(sig);
+  const sig = signals.getTerminatedSignal();
+  if (sig !== null) {
+    process.stdin.pause();
+    process.stdin.unref();
+    return 128 + signalNumberOf(sig);
+  }
   const rawBuffer = await stdinDone;
   await dumpQuotaQuietly(rawBuffer, stateDir);
   if (exitResult.signal !== null) return 128 + signalNumberOf(exitResult.signal);
@@ -265,14 +289,12 @@ async function runWithDownstream(prevCmd: string, stateDir: string): Promise<num
 }
 
 async function main(): Promise<void> {
+  const signals = createSignalController();
   const prevCmd = process.env["ORCA_CLAUDE_STATUSLINE_PREV_CMD"] ?? "";
   const stateDir = process.env["ORCA_CLAUDE_STATUSLINE_STATE_DIR"] ?? "";
   const wrapperPath = process.env["ORCA_CLAUDE_STATUSLINE_WRAPPER"] ?? "";
 
-  if (
-    process.env["ORCA_CLAUDE_STATUSLINE_ACTIVE"] === "1" ||
-    commandPointsToWrapper(prevCmd, wrapperPath)
-  ) {
+  if (process.env["ORCA_CLAUDE_STATUSLINE_ACTIVE"] === "1" || commandPointsToWrapper(prevCmd, wrapperPath)) {
     process.exitCode = 0;
     return;
   }
@@ -282,10 +304,8 @@ async function main(): Promise<void> {
     process.exitCode = 0;
     return;
   }
-  const code = await runWithDownstream(prevCmd, stateDir);
-  if (process.exitCode === undefined) {
-    process.exitCode = code;
-  }
+  const code = await runWithDownstream(prevCmd, stateDir, signals);
+  if (process.exitCode === undefined) process.exitCode = code;
 }
 
 await main();
