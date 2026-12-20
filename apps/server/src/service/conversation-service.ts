@@ -46,6 +46,7 @@ export interface ConversationService {
   getConversation(identity: Identity, input: GetConversationInput): Promise<GetConversationResult>;
   listSessions(identity: Identity, agentId: AgentId): Promise<ListSessionsResult>;
   getOutput(identity: Identity, input: GetConversationOutputInput): Promise<GetOutputResult>;
+  getCurrentSessionId?(agentId: AgentId): ConversationSessionId | null;
   subscribeConversation(agentId: AgentId, afterSeq: number | undefined, signal?: AbortSignal): SubscribeConversationResult;
   capturePreSendWatermark(agentId: AgentId): Promise<PreSendWatermark>;
   registerPendingOutboundMessage(params: OutboundMessageTrackParams): void;
@@ -261,6 +262,13 @@ class ConversationServiceImpl implements ConversationService {
     return { ok: true, output: { agentId: input.agentId, sessionId: entry.sessionId, outputId: entry.outputId, content: sliced.content, byteOffset: sliced.byteOffset, totalBytes: sliced.totalBytes, hasMore: sliced.hasMore, nextCursor } };
   }
 
+  getCurrentSessionId(agentId: AgentId): ConversationSessionId | null {
+    const live = this.activeTails.get(agentId)?.getCurrentSessionId() ?? null;
+    if (live !== null) return live;
+    const saved = this.options.store.listConversationSessions(agentId);
+    return (saved.find((s) => s.isCurrent) ?? saved.at(-1))?.sessionId ?? null;
+  }
+
   subscribeConversation(agentId: AgentId, afterSeq: number | undefined, signal?: AbortSignal): SubscribeConversationResult {
     const runtime = this.options.boardService.getAgentRuntime(agentId);
     if (runtime === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId };
@@ -300,10 +308,7 @@ class ConversationServiceImpl implements ConversationService {
     const tail = this.activeTails.get(agentId);
     if (tail !== undefined) tail.nudge(preSendSessionId === null || preSendSessionId !== tail.getCurrentSessionId());
   }
-  trackOutboundMessage(params: OutboundMessageTrackParams): void {
-    this.registerPendingOutboundMessage(params);
-    this.nudgeAfterSend(params.agentId, params.preSendSessionId);
-  }
+  trackOutboundMessage(params: OutboundMessageTrackParams): void { this.registerPendingOutboundMessage(params); this.nudgeAfterSend(params.agentId, params.preSendSessionId); }
 
   close(): void {
     this.unsubscribeLifecycle();

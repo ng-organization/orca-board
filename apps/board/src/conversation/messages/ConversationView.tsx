@@ -268,16 +268,16 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const { locale, apiBundle, agentId, agent, onUnauthorized, onVersionMismatch } = props;
   const [manualTerminalMode, setManualTerminalMode] = useState<boolean>(false);
   const [scrollNonce, setScrollNonce] = useState<number>(0);
+  const [quotaDetailsOpenNonce, setQuotaDetailsOpenNonce] = useState<number>(0);
   const conv = useConversation({ agentId, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter, onUnauthorized, onVersionMismatch });
   const { sessionSwitchBus, selectSession } = useSessionSwitch(conv.selectSession);
   const quotes = useAgentQuoteHandlers(agentId, props.quotesController);
   const stage = useStageLayoutState(agent, conv, manualTerminalMode);
   const isMainConversation = !stage.showManualTerminal && !stage.showSessionsList && conv.viewingSessionId === null;
   const agentQuota = useAgentQuota({
-    agentId: agent !== null ? agentId : null,
-    modelId: conv.snapshot.telemetry?.modelId ?? null,
-    enabled: isMainConversation && agent !== null,
-    apiBundle, onUnauthorized, onVersionMismatch,
+    agentId: agent !== null ? agentId : null, modelId: conv.snapshot.telemetry?.modelId ?? null,
+    enabled: isMainConversation && agent !== null, telemetryRefreshKey: conv.snapshot.telemetryVersion,
+    detailsOpenNonce: quotaDetailsOpenNonce, apiBundle, onUnauthorized, onVersionMismatch,
   });
   const { clearPostDenyPrompt } = props.questionsController;
   const decisionCount = props.questionsController.snapshot.decisionsByAgent[agentId]?.length ?? 0;
@@ -299,6 +299,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
         viewingPreviousSession={conv.viewingSessionId !== null ? { order: stage.viewedSession?.order ?? null } : null}
         onToggleSessions={conv.toggleSessions} onCloseSessions={closeSessionsToChat}
         onToggleTerminalMode={() => { setManualTerminalMode((prev) => !prev); }} onBackFromPreviousSession={conv.openSessions}
+        onQuotaDetailsOpen={() => { setQuotaDetailsOpenNonce((n) => n + 1); }}
         {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
         {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
       />

@@ -25,7 +25,7 @@ function stubBoard(params: {
       id === params.agentId
         ? {
             summary: { provider: params.provider, machineCode: params.machineCode ?? LOCAL_MACHINE_CODE },
-            terminal: { labels: { ...params.labels }, argv: [...(params.argv ?? [])], pid: 100, foreground: null },
+            terminal: { labels: { ...params.labels }, argv: [...(params.argv ?? [])], pid: 100, foreground: null, created_ms: 0 },
           }
         : null,
   };
@@ -129,4 +129,65 @@ it("honors explicit input.modelId override over terminal model when selecting th
     fiveHour: { status: "measured", usedPct: 88, resetsAt: FETCHED_AT }, hasHighUsage: true,
     source: "account_pool", staleAt: null,
   });
+});
+
+it("shares one process tree scan across tier-2 and tier-3 lookups and never falls back for labeled orca.account", async () => {
+  const unavailableOutput: ListQuotaOutput = {
+    fetchedAt: FETCHED_AT, cacheTtlSeconds: 180, nextManualRefreshAt: null,
+    providers: [{
+      provider: "claude_code", status: "unavailable", unavailableReason: "not_configured", dataUpdatedAt: null, accounts: [],
+    }],
+  };
+  let listProcessesCalls = 0;
+  let storeReadCalls = 0;
+  const sessionQuotaStore = {
+    readBySessionId: (sessionId: string) => {
+      storeReadCalls += 1;
+      if (sessionId !== "sess-1") return Promise.resolve(null);
+      return Promise.resolve({
+        schemaVersion: 1 as const,
+        sessionId: "sess-1",
+        receivedAt: FETCHED_AT,
+        fiveHour: { status: "measured" as const, usedPct: 95, resetsAt: "2026-12-19T11:59:00Z" },
+        sevenDay: { status: "measured" as const, usedPct: 82, resetsAt: "2026-12-25T12:00:00Z" },
+      });
+    },
+    findSessionIdByProcessNodes: () => Promise.resolve("sess-1"),
+  };
+  const quotaService: QuotaService = {
+    listQuota: () => Promise.resolve(unavailableOutput),
+    resolveAgentQuotaAccount: () => null,
+    listLocalProcesses: () => {
+      listProcessesCalls += 1;
+      return Promise.resolve([{ pid: 100, ppid: 1, startTimeTicks: null, comm: "claude" }]);
+    },
+    dispose: () => undefined,
+  };
+
+  // Labeled agent must never fall back to self-reported store.
+  const labeledRes = await resolveAgentQuota({
+    quotaService,
+    boardService: stubBoard({ agentId: "m1:labeled", provider: "claude_code", labels: { "orca.account": "claude-main" } }),
+    logger: createNoopLogger(),
+    input: { agentId: AgentIdSchema.parse("m1:labeled") },
+    sessionQuotaStore,
+    now: () => new Date(FETCHED_AT),
+  });
+  expect(labeledRes.ok && labeledRes.output).toMatchObject({ status: "unavailable", source: "account_pool", staleAt: null });
+  expect(storeReadCalls).toBe(0);
+
+  // Unlabeled agent falls back to tier-3 and scans processes only once.
+  const unlabeledRes = await resolveAgentQuota({
+    quotaService,
+    boardService: stubBoard({ agentId: "m1:manual", provider: "claude_code" }),
+    logger: createNoopLogger(),
+    input: { agentId: AgentIdSchema.parse("m1:manual") },
+    sessionQuotaStore,
+    now: () => new Date(FETCHED_AT),
+  });
+  expect(unlabeledRes.ok && unlabeledRes.output).toMatchObject({
+    status: "matched", source: "session_self_reported", stale: false, hasHighUsage: true,
+    staleAt: "2026-12-19T12:15:00.000Z",
+  });
+  expect(listProcessesCalls).toBe(1);
 });

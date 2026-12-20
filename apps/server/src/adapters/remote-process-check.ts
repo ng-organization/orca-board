@@ -12,6 +12,7 @@ export interface ProcessNodeInfo {
   readonly pid: number;
   readonly ppid: number;
   readonly startTimeTicks: number | null;
+  readonly comm?: string | null;
 }
 
 /**
@@ -47,12 +48,12 @@ export function parseLinuxProcStatWithState(raw: string): {
 
 export function parseLinuxProcStat(
   raw: string,
-): { readonly pid: number; readonly ppid: number; readonly startTimeTicks: number } | null {
+): { readonly pid: number; readonly ppid: number; readonly startTimeTicks: number; readonly comm: string } | null {
   const full = parseLinuxProcStatWithState(raw);
   if (full === null || full.state === "Z" || full.state === "X" || full.state === "x") {
     return null;
   }
-  return { pid: full.pid, ppid: full.ppid, startTimeTicks: full.startTimeTicks };
+  return { pid: full.pid, ppid: full.ppid, startTimeTicks: full.startTimeTicks, comm: full.comm };
 }
 
 export function buildProcessIndex(allProcesses: readonly ProcessNodeInfo[]): {

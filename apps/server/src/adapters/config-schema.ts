@@ -35,46 +35,34 @@ const QUOTA_MIN_REFRESH_INTERVAL_MIN_SECONDS = 5;
 const QUOTA_MIN_REFRESH_INTERVAL_MAX_SECONDS = 300;
 const QUOTA_TIMEOUT_MIN_SECONDS = 3;
 const QUOTA_TIMEOUT_MAX_SECONDS = 60;
+const QUOTA_SESSION_STALE_MIN_SECONDS = 60;
+const QUOTA_SESSION_STALE_MAX_SECONDS = 86_400;
 const MAX_ACCOUNT_SHORT_NAME_LENGTH = 80;
 
-const QUOTA_CONFIG_DEFAULTS = {
+export const QUOTA_CONFIG_DEFAULTS = {
   cache_ttl_seconds: 180,
   min_refresh_interval_seconds: 30,
   timeout_seconds: 30,
+  session_self_reported_stale_seconds: 900,
 } as const;
 
 const QUOTA_RANGE_HINTS: Readonly<Record<string, string>> = {
   "quota.cache_ttl_seconds": `Set quota.cache_ttl_seconds to an integer between ${String(QUOTA_CACHE_TTL_MIN_SECONDS)} and ${String(QUOTA_CACHE_TTL_MAX_SECONDS)} (default: ${String(QUOTA_CONFIG_DEFAULTS.cache_ttl_seconds)}).`,
   "quota.min_refresh_interval_seconds": `Set quota.min_refresh_interval_seconds to an integer between ${String(QUOTA_MIN_REFRESH_INTERVAL_MIN_SECONDS)} and ${String(QUOTA_MIN_REFRESH_INTERVAL_MAX_SECONDS)} (default: ${String(QUOTA_CONFIG_DEFAULTS.min_refresh_interval_seconds)}).`,
   "quota.timeout_seconds": `Set quota.timeout_seconds to an integer between ${String(QUOTA_TIMEOUT_MIN_SECONDS)} and ${String(QUOTA_TIMEOUT_MAX_SECONDS)} (default: ${String(QUOTA_CONFIG_DEFAULTS.timeout_seconds)}).`,
+  "quota.session_self_reported_stale_seconds": `Set quota.session_self_reported_stale_seconds to an integer between ${String(QUOTA_SESSION_STALE_MIN_SECONDS)} and ${String(QUOTA_SESSION_STALE_MAX_SECONDS)} (default: ${String(QUOTA_CONFIG_DEFAULTS.session_self_reported_stale_seconds)}).`,
 };
 
-const QuotaCacheTtlSecondsSchema = z
-  .number()
-  .int()
-  .min(QUOTA_CACHE_TTL_MIN_SECONDS)
-  .max(QUOTA_CACHE_TTL_MAX_SECONDS);
-const QuotaMinRefreshIntervalSecondsSchema = z
-  .number()
-  .int()
-  .min(QUOTA_MIN_REFRESH_INTERVAL_MIN_SECONDS)
-  .max(QUOTA_MIN_REFRESH_INTERVAL_MAX_SECONDS);
-const QuotaTimeoutSecondsSchema = z
-  .number()
-  .int()
-  .min(QUOTA_TIMEOUT_MIN_SECONDS)
-  .max(QUOTA_TIMEOUT_MAX_SECONDS);
+const QuotaCacheTtlSecondsSchema = z.number().int().min(QUOTA_CACHE_TTL_MIN_SECONDS).max(QUOTA_CACHE_TTL_MAX_SECONDS);
+const QuotaMinRefreshIntervalSecondsSchema = z.number().int().min(QUOTA_MIN_REFRESH_INTERVAL_MIN_SECONDS).max(QUOTA_MIN_REFRESH_INTERVAL_MAX_SECONDS);
+const QuotaTimeoutSecondsSchema = z.number().int().min(QUOTA_TIMEOUT_MIN_SECONDS).max(QUOTA_TIMEOUT_MAX_SECONDS);
+const QuotaSessionStaleSecondsSchema = z.number().int().min(QUOTA_SESSION_STALE_MIN_SECONDS).max(QUOTA_SESSION_STALE_MAX_SECONDS);
 
 const QuotaSectionSchema = z.strictObject({
-  cache_ttl_seconds: QuotaCacheTtlSecondsSchema.default(
-    QUOTA_CONFIG_DEFAULTS.cache_ttl_seconds,
-  ),
-  min_refresh_interval_seconds: QuotaMinRefreshIntervalSecondsSchema.default(
-    QUOTA_CONFIG_DEFAULTS.min_refresh_interval_seconds,
-  ),
-  timeout_seconds: QuotaTimeoutSecondsSchema.default(
-    QUOTA_CONFIG_DEFAULTS.timeout_seconds,
-  ),
+  cache_ttl_seconds: QuotaCacheTtlSecondsSchema.default(QUOTA_CONFIG_DEFAULTS.cache_ttl_seconds),
+  min_refresh_interval_seconds: QuotaMinRefreshIntervalSecondsSchema.default(QUOTA_CONFIG_DEFAULTS.min_refresh_interval_seconds),
+  timeout_seconds: QuotaTimeoutSecondsSchema.default(QUOTA_CONFIG_DEFAULTS.timeout_seconds),
+  session_self_reported_stale_seconds: QuotaSessionStaleSecondsSchema.default(QUOTA_CONFIG_DEFAULTS.session_self_reported_stale_seconds),
 });
 export type QuotaSectionConfig = z.infer<typeof QuotaSectionSchema>;
 
@@ -82,6 +70,7 @@ const PartialQuotaSectionSchema = z.strictObject({
   cache_ttl_seconds: QuotaCacheTtlSecondsSchema.optional(),
   min_refresh_interval_seconds: QuotaMinRefreshIntervalSecondsSchema.optional(),
   timeout_seconds: QuotaTimeoutSecondsSchema.optional(),
+  session_self_reported_stale_seconds: QuotaSessionStaleSecondsSchema.optional(),
 });
 
 const ProviderCommandConfigSchema = z.strictObject({

@@ -52,7 +52,7 @@ const INITIAL_SNAPSHOT: ConversationStoreSnapshot = {
   mode: "loading", sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
   conversationSeq: null, telemetry: null, blocks: [], queuedMessages: [], olderCursor: null, hasMoreOlder: false,
   fallbackReason: null, fallbackTerminalId: null, trackedMessages: [], deliveryByBlockId: {},
-  loadingOlder: false, errorCode: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0,
+  loadingOlder: false, errorCode: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0, telemetryVersion: 0,
 };
 
 type LiveConversationEvent = Exclude<ConversationEvent, { readonly kind: "conversation_reset" }>;
@@ -108,6 +108,7 @@ class ConversationStoreImpl
       liveAppendVersion: this.snapshot.liveAppendVersion,
       liveContentVersion: this.snapshot.liveContentVersion,
       prependVersion: this.snapshot.prependVersion,
+      telemetryVersion: this.snapshot.telemetryVersion,
     };
     if (page.mode === "empty") {
       this.setSnapshot({
@@ -246,7 +247,13 @@ class ConversationStoreImpl
           liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
         };
       case "conversation_telemetry_updated":
-        return { ...this.snapshot, conversationSeq: nextSeq, telemetry: event.telemetry, errorCode: null };
+        return {
+          ...this.snapshot,
+          conversationSeq: nextSeq,
+          telemetry: event.telemetry,
+          telemetryVersion: this.snapshot.telemetryVersion + 1,
+          errorCode: null,
+        };
     }
   }
 

@@ -1,6 +1,8 @@
 import {
   QUOTA_HIGH_USAGE_THRESHOLD_PCT,
   classifyContextUsageLevel,
+  classifyQuotaUsageLevel,
+  isQuotaWindowReset,
   type AgentProvider,
   type ContextUsageLevel,
   type ConversationContextUsage,
@@ -94,8 +96,79 @@ interface HighQuotaWindowAlert {
   readonly quotaPct: number;
 }
 
-function asMeasuredWindow(window: QuotaWindow | null): QuotaMeasuredWindow | null {
-  return window?.status === "measured" ? window : null;
+export function isSelfReportedQuota(
+  quota: GetAgentQuotaOutput | null | undefined,
+): boolean {
+  return quota?.source === "session_self_reported";
+}
+
+export function isAgentQuotaStale(
+  quota: GetAgentQuotaOutput | null | undefined,
+  referenceNowMs: number,
+): boolean {
+  if (quota === null || quota === undefined) return false;
+  if (quota.source === "session_self_reported" && typeof quota.staleAt === "string") {
+    const staleAtMs = Date.parse(quota.staleAt);
+    if (Number.isFinite(staleAtMs) && Number.isFinite(referenceNowMs) && referenceNowMs > 0) {
+      return referenceNowMs > staleAtMs;
+    }
+  }
+  return quota.stale;
+}
+
+export function computeEffectiveHasHighUsage(
+  quota: GetAgentQuotaOutput | null | undefined,
+  referenceNowMs?: number,
+): boolean {
+  if (quota === null || quota === undefined || quota.status !== "matched") return false;
+  if (quota.source !== "session_self_reported") return quota.hasHighUsage;
+  const nowMs = referenceNowMs ?? 0;
+  if (nowMs <= 0 || !Number.isFinite(nowMs)) return quota.hasHighUsage;
+  if (isAgentQuotaStale(quota, nowMs)) return false;
+  const isActiveHigh = (win: QuotaWindow | null): boolean =>
+    win !== null &&
+    win.status === "measured" &&
+    !isQuotaWindowReset(win, nowMs) &&
+    classifyQuotaUsageLevel(win) !== "normal";
+  return isActiveHigh(quota.fiveHour) || isActiveHigh(quota.sevenDay);
+}
+
+export function formatQuotaAsOfLabel(
+  locale: Locale,
+  dataUpdatedAt: string | null,
+  referenceNowMs: number,
+): LocalizedText | null {
+  if (dataUpdatedAt === null) return null;
+  const updatedMs = Date.parse(dataUpdatedAt);
+  if (!Number.isFinite(updatedMs)) return null;
+  const elapsedMs =
+    Number.isFinite(referenceNowMs) && referenceNowMs > 0
+      ? Math.max(0, referenceNowMs - updatedMs)
+      : 0;
+  const minutes = Math.floor(elapsedMs / 60_000);
+  if (minutes < 1) return t(locale, "quota.as_of_just_now");
+  if (minutes < 60) return t(locale, "quota.as_of_minutes_ago", { minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t(locale, "quota.as_of_hours_ago", { hours });
+  const days = Math.floor(hours / 24);
+  return t(locale, "quota.as_of_days_ago", { days });
+}
+
+function asActiveMeasuredWindow(
+  window: QuotaWindow | null,
+  isSelfReported: boolean,
+  referenceNowMs: number | undefined,
+): QuotaMeasuredWindow | null {
+  if (window?.status !== "measured") return null;
+  if (
+    isSelfReported &&
+    referenceNowMs !== undefined &&
+    referenceNowMs > 0 &&
+    isQuotaWindowReset(window, referenceNowMs)
+  ) {
+    return null;
+  }
+  return window;
 }
 
 function pickHigherQuotaCandidate(
@@ -115,12 +188,14 @@ function pickHigherQuotaCandidate(
 function resolveHighQuotaAlert(
   locale: Locale,
   quota: GetAgentQuotaOutput | null | undefined,
+  referenceNowMs?: number,
 ): HighQuotaWindowAlert | null {
-  if (quota?.hasHighUsage !== true) {
+  if (!computeEffectiveHasHighUsage(quota, referenceNowMs) || quota === null || quota === undefined) {
     return null;
   }
-  const fiveMeasured = asMeasuredWindow(quota.fiveHour);
-  const sevenMeasured = asMeasuredWindow(quota.sevenDay);
+  const selfReported = isSelfReportedQuota(quota);
+  const fiveMeasured = asActiveMeasuredWindow(quota.fiveHour, selfReported, referenceNowMs);
+  const sevenMeasured = asActiveMeasuredWindow(quota.sevenDay, selfReported, referenceNowMs);
   const fiveCandidate =
     fiveMeasured !== null
       ? { label: t(locale, "quota.window_five_hour"), window: fiveMeasured }
@@ -149,8 +224,9 @@ export function formatContextTriggerAriaLabel(
   locale: Locale,
   contextDisplay: ResolvedContextUsageDisplay,
   quota: GetAgentQuotaOutput | null | undefined,
+  referenceNowMs?: number,
 ): LocalizedText {
-  const highQuota = resolveHighQuotaAlert(locale, quota);
+  const highQuota = resolveHighQuotaAlert(locale, quota, referenceNowMs);
   if (contextDisplay.kind === "reported") {
     if (highQuota !== null) {
       return t(locale, "conversation.context_trigger_alert_label", {
