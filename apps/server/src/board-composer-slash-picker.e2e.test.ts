@@ -173,8 +173,14 @@ it("验收 8 位置、滚动与窄屏：浮层不挤消息列表且左右对齐�
         && cur.highlighted.top >= cur.scroller.top - EDGE_PX && cur.highlighted.bottom <= cur.scroller.bottom + EDGE_PX;
     }, { message: "高亮条目自动滚进列表可见范围", timeout: 2_000 }).toBe(true);
 
+    await page.keyboard.press("Escape");
+    await commandList(page).waitFor({ state: "hidden" });
     await page.setViewportSize(NARROW);
     await settleFrames(page);
+    await clearComposer(page);
+    await typeInComposer(page, "/");
+    await commandList(page).waitFor({ state: "visible" });
+    await page.getByRole("option").filter({ hasText: "/skill-01" }).first().waitFor({ state: "visible" });
     const ng = await readPickerGeometry(page);
     expect.soft(ng.panel.left >= -0.5 && ng.panel.right <= NARROW.width + 0.5, "窄屏列表左右不超出屏幕").toBe(true);
     expect.soft(ng.panel.top >= -0.5 && ng.panel.bottom <= NARROW.height + 0.5, "窄屏列表上下不超出屏幕").toBe(true);

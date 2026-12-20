@@ -146,19 +146,29 @@ async function verifyActionButtonsAndCleanHeader(page: Page): Promise<void> {
   expect(isStopName(emptyWorking.name) && !emptyWorking.disabled, "空框干活时右侧为可点停止键").toBe(true);
   const textarea = page.getByTestId("composer-textarea");
   await textarea.pressSequentially("好");
-  await expect.poll(async () => { const b = await readSingleRightButton(page); return isSendName(b.name) && !b.disabled; }, { timeout: 2_000 }).toBe(true);
+  await expect.poll(async () => { const b = await readSingleRightButton(page); return isSendName(b.name) && !b.disabled; }, { message: "干活时打字切换为可点发送键", timeout: 2_000 }).toBe(true);
   await textarea.press("Backspace");
-  await expect.poll(async () => { const b = await readSingleRightButton(page); return isStopName(b.name) && !b.disabled; }, { timeout: 2_000 }).toBe(true);
+  await expect.poll(async () => { const b = await readSingleRightButton(page); return isStopName(b.name) && !b.disabled; }, { message: "干活时删空恢复为可点停止键", timeout: 2_000 }).toBe(true);
 
   for (const [id, name, label] of [["m1:t2", "u7-idle", "idle"], ["m1:t3", "u7-done", "done"]] as const) {
     await switchToAgent(page, id, name);
     const emptyBtn = await readSingleRightButton(page);
     expect.soft(isSendName(emptyBtn.name) && emptyBtn.disabled, `${label} 空框右侧为禁用发送键`).toBe(true);
     await textarea.pressSequentially("好");
-    await expect.poll(async () => { const b = await readSingleRightButton(page); return isSendName(b.name) && !b.disabled; }, { timeout: 2_000 }).toBe(true);
+    await expect.poll(async () => { const b = await readSingleRightButton(page); return isSendName(b.name) && !b.disabled; }, { message: `${label} 打字后右侧切换为可点发送键`, timeout: 2_000 }).toBe(true);
     await textarea.fill("");
-    await expect.poll(async () => { const b = await readSingleRightButton(page); return isSendName(b.name) && b.disabled; }, { timeout: 2_000 }).toBe(true);
+    await expect.poll(async () => { const b = await readSingleRightButton(page); return isSendName(b.name) && b.disabled; }, { message: `${label} 删空后右侧恢复为禁用发送键`, timeout: 2_000 }).toBe(true);
   }
+}
+
+async function isActiveOnLeftPlusButton(page: Page): Promise<boolean> {
+  return z.boolean().parse(await page.evaluate(`(() => {
+    const composer = document.querySelector('[data-testid="message-composer"]');
+    const ta = document.querySelector('[data-testid="composer-textarea"]');
+    const active = document.activeElement;
+    if (composer === null || ta === null || active === null || !composer.contains(active)) return false;
+    return active.tagName === "BUTTON" && active.getBoundingClientRect().right <= ta.getBoundingClientRect().left + 4;
+  })()`));
 }
 
 async function verifyPlusMenuInteractions(page: Page): Promise<void> {
@@ -174,10 +184,7 @@ async function verifyPlusMenuInteractions(page: Page): Promise<void> {
 
   await page.keyboard.press("Escape");
   await waitForMenusClosed(page);
-  await expect.poll(async () => z.boolean().parse(await page.evaluate(`(() => {
-    const composer = document.querySelector('[data-testid="message-composer"]'), ta = document.querySelector('[data-testid="composer-textarea"]'), active = document.activeElement;
-    return composer !== null && ta !== null && active !== null && composer.contains(active) && active.tagName === "BUTTON" && active.getBoundingClientRect().right <= ta.getBoundingClientRect().left + 4;
-  })()`)), { message: "Esc 关菜单后焦点回到加号按钮", timeout: 2_000 }).toBe(true);
+  await expect.poll(() => isActiveOnLeftPlusButton(page), { message: "Esc 关菜单后焦点回到加号按钮", timeout: 2_000 }).toBe(true);
 
   await openPlusMenu(page);
   await page.mouse.click(24, Math.round(MOBILE.height / 2));
