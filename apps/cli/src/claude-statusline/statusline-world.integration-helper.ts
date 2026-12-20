@@ -12,7 +12,7 @@ import { dirname, join, relative } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { resolveInstallPaths, resolveRuntimePaths } from "@orca-board/host-runtime";
 import { z } from "zod";
-import { createWorld, listChecks, parseDoc, runCli, writeText, type CheckView, type CliRun, type FakeHost, type Sandbox, type WorldOptions } from "../setup-doctor.integration-helper.ts";
+import { createWorld, listChecks, parseDoc, runCli, writeText, type CheckView, type CliRun, type FakeHost, type Sandbox, type WorldOptions } from "../testing/setup-doctor.integration-helper.ts";
 import { BRIDGE_REL, REPO_ROOT } from "./statusline-bridge.integration-helper.ts";
 
 const SESSION_ID = "verify-978-cli-session";

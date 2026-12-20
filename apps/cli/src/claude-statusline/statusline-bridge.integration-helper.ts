@@ -17,7 +17,7 @@ import {
   CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
 } from "@orca-board/host-runtime";
 
-export const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
+export const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 export const BRIDGE_REL = join("packages", "host-runtime", "src", "claude-statusline", "bridge.ts");
 const BRIDGE_ENTRY = join(REPO_ROOT, BRIDGE_REL);
 const DOWNSTREAM_SHELL = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
