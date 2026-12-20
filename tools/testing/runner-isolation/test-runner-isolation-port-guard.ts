@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Server, Socket } from "node:net";
 import { join } from "node:path";
 import { DEFAULT_SERVER_PORT, ORCA_PORT_ENV } from "@orca-board/host-runtime";
@@ -188,7 +188,7 @@ function persistPendingViolations(state: UnitPortGuardState): void {
     rmSync(filePath, { force: true });
     return;
   }
-  mkdirSync(state.violationsDir, { recursive: true, mode: 0o700 });
+  if (!existsSync(state.violationsDir)) return;
   const content = [...state.pendingViolations.values()].map(encodeViolationLine).join("\n");
   writeFileSync(filePath, content, "utf8");
 }

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
+import type { TestProject } from "vitest/node";
 import {
   ORCA_ISOLATED_RUN_ENV,
   applyIsolatedTestEnvToProcess,
@@ -76,7 +77,7 @@ function assertServiceManagerUnreachable(): void {
   }
 }
 
-export default async function setupTestRunnerIsolation(): Promise<() => Promise<void>> {
+export default async function setupTestRunnerIsolation(project: TestProject): Promise<void> {
   pinTestRunnerCaches(process.env, { useSystemHome: false });
   const runRoot = await mkdtemp(join(tmpdir(), RUN_ROOT_PREFIX));
   try {
@@ -89,11 +90,11 @@ export default async function setupTestRunnerIsolation(): Promise<() => Promise<
     await cleanupRunRoot(runRoot);
     throw err;
   }
-  return async () => {
+  project.vitest.onClose(async () => {
     try {
       assertNoPersistedUnitPortViolations(runRoot);
     } finally {
       await cleanupRunRoot(runRoot);
     }
-  };
+  });
 }
