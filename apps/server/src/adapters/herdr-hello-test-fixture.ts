@@ -1,4 +1,3 @@
-import { chmodSync, writeFileSync } from "node:fs";
 import type { HerdrCoreInfo } from "./herdr-types.ts";
 
 export const DEFAULT_FAKE_HC_CORE: HerdrCoreInfo = {
@@ -177,19 +176,4 @@ export function buildStaticFakeHcConnectSource(
     `const STATIC_RESULTS = ${escapeBidiControlChars(JSON.stringify(staticResults))};`,
   ].join("\n");
   return `${header}\n${STATIC_FAKE_HC_RUNTIME.trim()}\n`;
-}
-
-/**
- * Writes an executable fake `hc` script built from `buildStaticFakeHcConnectSource` to `binPath`.
- */
-export function writeStaticFakeHcConnectBin(
-  binPath: string,
-  spec: StaticFakeHcConnectSpec,
-): string {
-  writeFileSync(binPath, buildStaticFakeHcConnectSource(spec), {
-    encoding: "utf8",
-    mode: 0o755,
-  });
-  chmodSync(binPath, 0o755);
-  return binPath;
 }

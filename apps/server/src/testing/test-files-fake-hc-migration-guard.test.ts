@@ -60,7 +60,6 @@ const KNOWN_HELPERS: ReadonlyMap<string, number> = new Map([
 /** 明确保留的例外：文件在，且原有的内联假脚本 / 握手异常夹具还在。 */
 const KEPT_EXCEPTIONS: readonly (readonly [file: string, mustKeep: RegExp])[] = [
   ["board.e2e.test.ts", /#!\/usr\/bin\/env node/u],
-  ["adapters/herdr-hello-test-fixture.ts", /\bexport function writeStaticFakeHcConnectBin\b/u],
   ["adapters/herdr-hello-test-fixture.test.ts", /\bbuildStaticFakeHcConnectSource\b/u],
   ["segment5.integration.test.ts", /canary-hc/u],
   ["segment5.e2e.test.ts", /#!\/usr\/bin\/env node/u],

@@ -4,6 +4,7 @@ export interface FakeHcRelayOptions {
   readonly pidFile?: string;
   readonly holdSigtermFile?: string;
   readonly sigtermTrappedFile?: string;
+  readonly sigtermHoldTickFile?: string;
 }
 
 function buildRelayFsPrelude(options: FakeHcRelayOptions): readonly string[] {
@@ -37,9 +38,13 @@ function buildRelayHoldSigtermLines(options: FakeHcRelayOptions): readonly strin
   const trappedLiteral = options.sigtermTrappedFile === undefined
     ? "null"
     : JSON.stringify(options.sigtermTrappedFile);
+  const holdTickLiteral = options.sigtermHoldTickFile === undefined
+    ? "null"
+    : JSON.stringify(options.sigtermHoldTickFile);
   return [
     `const holdSigtermFile = ${JSON.stringify(options.holdSigtermFile)};`,
     `const sigtermTrappedFile = ${trappedLiteral};`,
+    `const sigtermHoldTickFile = ${holdTickLiteral};`,
     "const isHolding = () => existsSync(holdSigtermFile);",
     "let waitingForRelease = false;",
     "const releaseWhenRemoved = () => {",
@@ -47,6 +52,7 @@ function buildRelayHoldSigtermLines(options: FakeHcRelayOptions): readonly strin
     "  waitingForRelease = true;",
     "  const poll = setInterval(() => {",
     "    if (!isHolding()) { clearInterval(poll); socket.destroy(); process.exit(0); }",
+    '    if (sigtermHoldTickFile !== null) appendFileSync(sigtermHoldTickFile, "1\\n");',
     "  }, 10);",
     "};",
     'process.on("SIGTERM", () => {',

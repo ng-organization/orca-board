@@ -14,6 +14,15 @@ function createTempDir(prefix: string): string {
   return dir;
 }
 
+const MIN_HOLD_TICKS_AFTER_CLOSE = 5;
+
+function readNonEmptyLineCount(filePath: string): number {
+  if (!existsSync(filePath)) return 0;
+  return readFileSync(filePath, "utf8")
+    .split("\n")
+    .filter((line) => line.trim().length > 0).length;
+}
+
 function readSpawnedPids(spawnsFile: string): number[] {
   if (!existsSync(spawnsFile)) return [];
   return readFileSync(spawnsFile, "utf8")
@@ -115,9 +124,15 @@ it("waits for an already-disconnecting framed channel child to exit before close
   const spawnsFile = join(dir, "spawns.log");
   const holdFile = join(dir, "hold-sigterm.flag");
   const trappedFile = join(dir, "sigterm-trapped.log");
+  const holdTickFile = join(dir, "sigterm-hold-ticks.log");
   writeFileSync(holdFile, "hold\n", "utf8");
   const fakeHerdr = await startFakeHerdrServer({
-    relay: { pidFile: spawnsFile, holdSigtermFile: holdFile, sigtermTrappedFile: trappedFile },
+    relay: {
+      pidFile: spawnsFile,
+      holdSigtermFile: holdFile,
+      sigtermTrappedFile: trappedFile,
+      sigtermHoldTickFile: holdTickFile,
+    },
     handlers: {
       hello: (params) => {
         if (isFramedHello(params)) {
@@ -140,14 +155,20 @@ it("waits for an already-disconnecting framed channel child to exit before close
       client.attachTerminalObserve?.({ terminal: "t1" }) ?? Promise.resolve(),
     ).rejects.toThrow();
     await expect.poll(() => existsSync(trappedFile)).toBe(true);
+    const ticksBeforeClose = readNonEmptyLineCount(holdTickFile);
 
     let closeResolved = false;
     const closing = client.close().then(() => {
       closeResolved = true;
     });
-    await Promise.resolve();
-    await Promise.resolve();
+    // Wait until the relay's SIGTERM hold loop advances multiple poll cycles after close().
+    await expect
+      .poll(() => readNonEmptyLineCount(holdTickFile))
+      .toBeGreaterThanOrEqual(ticksBeforeClose + MIN_HOLD_TICKS_AFTER_CLOSE);
+    const spawnedPids = readSpawnedPids(spawnsFile);
     expect(closeResolved).toBe(false);
+    expect(spawnedPids.length).toBeGreaterThan(0);
+    expect(spawnedPids.filter(isPidAlive)).toEqual(spawnedPids);
 
     rmSync(holdFile, { force: true });
     await closing;
