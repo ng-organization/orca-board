@@ -70,7 +70,7 @@ async function startFakeSeg3Hc(workDir: string, stagedDir: string, transcriptPat
       "terminal.send": (params) => {
         if (!sendAttempted) {
           sendAttempted = true;
-          throw { code: -32000, message: "settling", data: { kind: "unavailable" } };
+          throw Object.assign(new Error("settling"), { code: -32000, data: { kind: "unavailable" } });
         }
         const parsed = SendParamsSchema.parse(params);
         appendFileSync(transcriptPath, `${JSON.stringify({ type: "user", message: { content: parsed.text } })}\n`);

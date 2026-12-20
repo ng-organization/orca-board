@@ -8,6 +8,9 @@ import {
   HERDR_FRAME_DATA, HERDR_FRAME_RESIZE, encodeHerdrFrame, encodeHerdrResizePayload, type HerdrFramedParser,
 } from "../adapters/herdr-framed-protocol.ts";
 import type { HerdrCoreInfo, HerdrForegroundSchema, HerdrMachineState, HerdrStatus } from "../adapters/herdr-types.ts";
+import { buildFakeHcRelayScript, type FakeHcRelayOptions } from "./fake-herdr-relay.ts";
+
+export type { FakeHcRelayOptions };
 
 type HerdrForeground = z.infer<typeof HerdrForegroundSchema>;
 
@@ -77,6 +80,7 @@ interface FakeHerdrBehaviorOptions {
   readonly restoreSizeOnDetach?: { readonly cols: number; readonly rows: number };
   readonly portFile?: string;
   readonly unrefServer?: boolean;
+  readonly relay?: FakeHcRelayOptions;
 }
 
 interface FakeHerdrHookOptions {
@@ -258,23 +262,11 @@ export function writeFakeHcRelay(
   port: number,
   targetDir?: string,
   filename = "hc",
+  options?: FakeHcRelayOptions,
 ): { readonly dir: string; readonly bin: string; readonly port: number } {
   const dir = targetDir ?? mkdtempSync(join(tmpdir(), "orca-fake-herdr-"));
   const bin = join(dir, filename);
-  const script = [
-    "#!/usr/bin/env node",
-    'const { connect } = require("node:net");',
-    `const socket = connect({ host: "127.0.0.1", port: ${String(port)} });`,
-    "const finish = (code) => { socket.destroy(); process.exit(code); };",
-    'process.stdin.on("error", () => finish(0));',
-    'process.stdout.on("error", () => finish(0));',
-    'socket.on("error", () => finish(1));',
-    'socket.on("close", () => process.exit(0));',
-    "process.stdin.pipe(socket);",
-    "socket.pipe(process.stdout);",
-    "",
-  ].join("\n");
-  writeFileSync(bin, script, { encoding: "utf8", mode: 0o755 });
+  writeFileSync(bin, buildFakeHcRelayScript(port, options), { encoding: "utf8", mode: 0o755 });
   chmodSync(bin, 0o755);
   return { dir, bin, port };
 }

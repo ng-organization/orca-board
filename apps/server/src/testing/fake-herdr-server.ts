@@ -5,7 +5,7 @@ import { FakeHerdrAttachManager } from "./fake-herdr-attach.ts";
 import {
   copyFakeHcRelay, errorFromThrown, isPromiseLike, parseRpcText, rpcErr, rpcOk,
   writeDeferredFakeHcRelay, writeFakeHcRelay, writeRpcMessage,
-  type FakeClientState, type FakeHerdrAttachRecord, type FakeHerdrMachineSpec, type FakeHerdrServerHandle,
+  type FakeClientState, type FakeHcRelayOptions, type FakeHerdrAttachRecord, type FakeHerdrMachineSpec, type FakeHerdrServerHandle,
   type FakeHerdrServerOptions, type FakeHerdrTerminalSpec, type FakeRpcMethodHandler, type RpcOutcome, type RpcRequest,
 } from "./fake-herdr-protocol.ts";
 import { FakeHerdrState } from "./fake-herdr-state.ts";
@@ -13,7 +13,7 @@ import { FakeHerdrLabelCore, wireTerminalToSpec } from "./fake-herdr-wire.ts";
 
 export { FakeHerdrLabelCore, wireTerminalToSpec, writeDeferredFakeHcRelay, writeFakeHcRelay };
 export type {
-  FakeHerdrAttachRecord, FakeHerdrMachineSpec, FakeHerdrServerHandle, FakeHerdrServerOptions, FakeHerdrTerminalSpec,
+  FakeHcRelayOptions, FakeHerdrAttachRecord, FakeHerdrMachineSpec, FakeHerdrServerHandle, FakeHerdrServerOptions, FakeHerdrTerminalSpec,
 };
 
 type EnableFramedFn = (client: FakeClientState, leftover: Buffer) => void;
@@ -165,7 +165,7 @@ async function listenAndWriteRelay(
   }
   let relay: { readonly dir: string; readonly bin: string; readonly port: number } | null = null;
   try {
-    relay = writeFakeHcRelay(addr.port);
+    relay = writeFakeHcRelay(addr.port, undefined, "hc", options.relay);
     if (options.portFile !== undefined) {
       const tmp = `${options.portFile}.tmp`;
       writeFileSync(tmp, `${String(addr.port)}\n`, "utf8");

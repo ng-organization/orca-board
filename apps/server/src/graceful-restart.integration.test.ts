@@ -105,6 +105,17 @@ afterEach(() => {
   }
 });
 
+async function assertHealthOk(baseUrl: string): Promise<void> {
+  const health1 = await fetch(`${baseUrl}/health`);
+  expect(health1.status).toBe(200);
+  expect(
+    parseJson(
+      await health1.text(),
+      z.object({ ok: z.boolean(), shuttingDown: z.boolean(), pid: z.number().int().positive(), startedAt: z.string() }),
+    ),
+  ).toMatchObject({ ok: true, shuttingDown: false });
+}
+
 it("drains SSE cleanly on graceful stop and replays pre-stop and downtime events after restart", async () => {
   const root = makeTempDir("orca-graceful-restart-");
   const orcaHome = join(root, "orca-home");
@@ -123,15 +134,7 @@ it("drains SSE cleanly on graceful stop and replays pre-stop and downtime events
 
     const server1 = await startServer({ configOptions: { env } });
     const fixedEnv = { ...env, ORCA_PORT: String(server1.port) };
-
-    const health1 = await fetch(`${server1.baseUrl}/health`);
-    expect(health1.status).toBe(200);
-    expect(
-      parseJson(
-        await health1.text(),
-        z.object({ ok: z.boolean(), shuttingDown: z.boolean(), pid: z.number().int().positive(), startedAt: z.string() }),
-      ),
-    ).toMatchObject({ ok: true, shuttingDown: false });
+    await assertHealthOk(server1.baseUrl);
 
     const sseRes = await fetch(`${server1.baseUrl}/api/events`, {
       headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server1.ownerToken}` },

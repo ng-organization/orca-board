@@ -38,10 +38,10 @@ async function closeDeferredEntries(onlyRemovedDirs: boolean): Promise<void> {
 afterEach(() => closeDeferredEntries(true));
 afterAll(() => closeDeferredEntries(false));
 
-export function startDeferredFakeHerdrServer(
+export function registerDeferredFakeHerdrServer(
   dir: string,
   filename: string,
-  options: FakeHerdrServerOptions = {},
+  start: (portFile: string) => Promise<FakeHerdrServerHandle>,
 ): string {
   const previous = deferredServers.get(dir);
   const deferred = writeDeferredFakeHcRelay(dir, filename);
@@ -51,11 +51,7 @@ export function startDeferredFakeHerdrServer(
       if (prevOutcome.ok) await prevOutcome.handle.close();
     }
     try {
-      const handle = await startFakeHerdrServer({
-        ...options,
-        portFile: deferred.portFile,
-        unrefServer: true,
-      });
+      const handle = await start(deferred.portFile);
       return { ok: true, handle };
     } catch (err: unknown) {
       markDeferredPortFailed(dir, deferred.portFile);
@@ -66,4 +62,16 @@ export function startDeferredFakeHerdrServer(
   })();
   deferredServers.set(dir, pending);
   return deferred.bin;
+}
+
+export function startDeferredFakeHerdrServer(
+  dir: string,
+  filename: string,
+  options: FakeHerdrServerOptions = {},
+): string {
+  return registerDeferredFakeHerdrServer(dir, filename, (portFile) => startFakeHerdrServer({
+    ...options,
+    portFile,
+    unrefServer: true,
+  }));
 }

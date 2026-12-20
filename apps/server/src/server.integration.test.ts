@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import {
-  chmodSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -17,6 +16,11 @@ import {
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { ServerAlreadyRunningError, startServer, type RunningServer } from "./index.ts";
+import {
+  startFakeHerdrServer,
+  type FakeHerdrServerHandle,
+  type FakeHerdrTerminalSpec,
+} from "./testing/fake-herdr-server.ts";
 
 const tempDirs: string[] = [];
 
@@ -43,7 +47,7 @@ function createRepoWithWorktree(baseDir: string): {
   return { mainRepo, worktreeDir };
 }
 
-function buildFakeTerminals(mainRepo: string, worktreeDir: string) {
+function buildFakeTerminals(mainRepo: string, worktreeDir: string): readonly FakeHerdrTerminalSpec[] {
   return [
     {
       address: "t1",
@@ -52,12 +56,11 @@ function buildFakeTerminals(mainRepo: string, worktreeDir: string) {
       argv: ["claude"],
       cwd: mainRepo,
       state: "live",
-      created_ms: Date.parse("2026-12-06T10:00:00.000Z"),
-      title: "",
+      createdMs: Date.parse("2026-12-06T10:00:00.000Z"),
       turn: 1,
       reported: true,
       status: { state: "done", app: "claude-code", msg: "EPHEMERAL_ACTIVITY_NEVER_ON_DISK" },
-      status_ms: Date.parse("2026-12-06T10:00:01.000Z"),
+      statusMs: Date.parse("2026-12-06T10:00:01.000Z"),
       foreground: null,
     },
     {
@@ -67,39 +70,22 @@ function buildFakeTerminals(mainRepo: string, worktreeDir: string) {
       argv: ["agy"],
       cwd: worktreeDir,
       state: "live",
-      created_ms: Date.parse("2026-12-06T10:00:02.000Z"),
-      title: "",
+      createdMs: Date.parse("2026-12-06T10:00:02.000Z"),
       turn: 1,
       reported: true,
       status: { state: "blocked", kind: "permission", app: "antigravity", msg: "Approve Bash: secret_check" },
-      status_ms: Date.parse("2026-12-06T10:00:03.000Z"),
+      statusMs: Date.parse("2026-12-06T10:00:03.000Z"),
       foreground: null,
     },
   ];
 }
 
-function writeFakeHcWithAgents(dir: string, mainRepo: string, worktreeDir: string, envDumpFile: string): string {
-  const binPath = join(dir, "fake-hc");
-  const script = [
-    "#!/usr/bin/env node",
-    'import { writeFileSync } from "node:fs";',
-    'import { createInterface } from "node:readline";',
-    `writeFileSync(${JSON.stringify(envDumpFile)}, process.env.HC_SESSION ?? "", "utf8");`,
-    `const terminals = ${JSON.stringify(buildFakeTerminals(mainRepo, worktreeDir))};`,
-    "const rl = createInterface({ input: process.stdin });",
-    "let subscribed = false;",
-    "rl.on('line', (line) => {",
-    "  if (!line.trim() || subscribed) return;",
-    "  const { id, method } = JSON.parse(line);",
-    "  if (method === 'events.subscribe') { subscribed = true; process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { seq: 1, terminals } }) + '\\n'); }",
-    "  else if (method === 'hello') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { core: { id: 'local-core', name: 'local-host' } } }) + '\\n');",
-    "  else if (method === 'terminal.list') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { terminals, hidden_finished: 0, machines: [] } }) + '\\n');",
-    "  else if (method === 'machine.list') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { machines: [] } }) + '\\n');",
-    "});",
-  ].join("\n");
-  writeFileSync(binPath, `${script}\n`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(binPath, 0o755);
-  return binPath;
+async function startFakeHcWithAgents(mainRepo: string, worktreeDir: string, envDumpFile: string): Promise<FakeHerdrServerHandle> {
+  return startFakeHerdrServer({
+    coreInfo: { id: "local-core", name: "local-host" },
+    terminals: buildFakeTerminals(mainRepo, worktreeDir),
+    relay: { envDumpFile, envDumpVar: "HC_SESSION" },
+  });
 }
 
 async function exchangeBrowserToken(server: RunningServer): Promise<string> {
@@ -169,11 +155,12 @@ it("groups worktrees, enforces exclusive lock, streams SSE replay, and keeps act
   const orcaHome = join(rootDir, "orca-home");
   const envDumpFile = join(rootDir, "hc-session.txt");
   const { mainRepo, worktreeDir } = createRepoWithWorktree(rootDir);
-  const fakeHc = writeFakeHcWithAgents(rootDir, mainRepo, worktreeDir, envDumpFile);
-  const env = { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fakeHc, HC_SESSION: "isolated-review-session-55" };
+  const fakeHerdr = await startFakeHcWithAgents(mainRepo, worktreeDir, envDumpFile);
+  const env = { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_HC_BIN: fakeHerdr.hcBin, HC_SESSION: "isolated-review-session-55" };
 
-  const server = await startServer({ configOptions: { env } });
+  let server: RunningServer | null = null;
   try {
+    server = await startServer({ configOptions: { env } });
     expect(readFileSync(envDumpFile, "utf8")).toBe("isolated-review-session-55");
     await expect(startServer({ configOptions: { env } })).rejects.toThrow(ServerAlreadyRunningError);
     const token = await exchangeBrowserToken(server);
@@ -207,6 +194,7 @@ it("groups worktrees, enforces exclusive lock, streams SSE replay, and keeps act
     expect(ssePayload).toContain("EPHEMERAL_ACTIVITY_NEVER_ON_DISK");
     assertNoSecretsOrActivityOnDisk(server, token);
   } finally {
-    await server.stop();
+    if (server !== null) await server.stop();
+    await fakeHerdr.close();
   }
 });

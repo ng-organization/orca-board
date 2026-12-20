@@ -50,56 +50,59 @@ interface EventsInjectProxy {
   close(): Promise<void>;
 }
 
+function listenProxy(server: Server): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      const addr = server.address();
+      if (addr === null || typeof addr === "string") {
+        server.close();
+        reject(new Error("Events proxy did not bind to an IPv4 port"));
+        return;
+      }
+      resolve(addr.port);
+    });
+  });
+}
+
+function wireProxyPair(
+  client: Socket,
+  upstream: Socket,
+  sockets: Set<Socket>,
+  onFirstSubscriber: (socket: Socket) => void,
+): void {
+  sockets.add(client);
+  sockets.add(upstream);
+  let clientBuf = "";
+  const drop = (): void => {
+    client.destroy();
+    upstream.destroy();
+  };
+  client.on("data", (chunk: Buffer) => {
+    clientBuf += chunk.toString("utf8");
+    if (clientBuf.includes('"events.subscribe"')) onFirstSubscriber(client);
+    upstream.write(chunk);
+  });
+  upstream.on("data", (chunk: Buffer) => { client.write(chunk); });
+  client.on("error", drop);
+  upstream.on("error", drop);
+  client.on("close", () => { sockets.delete(client); upstream.destroy(); });
+  upstream.on("close", () => { sockets.delete(upstream); client.destroy(); });
+}
+
 async function startEventsInjectProxy(upstreamPort: number): Promise<EventsInjectProxy> {
   const sockets = new Set<Socket>();
   const firstSub = createSignal();
   let firstSubSocket: Socket | null = null;
   const server: Server = createServer((client) => {
-    const upstream = connect({ host: "127.0.0.1", port: upstreamPort });
-    sockets.add(client);
-    sockets.add(upstream);
-    let clientBuf = "";
-    const drop = (): void => {
-      client.destroy();
-      upstream.destroy();
-    };
-    client.on("data", (chunk: Buffer) => {
-      if (firstSubSocket === null) {
-        clientBuf += chunk.toString("utf8");
-        if (clientBuf.includes('"events.subscribe"')) {
-          firstSubSocket = client;
-          firstSub.trigger();
-        }
-      }
-      upstream.write(chunk);
-    });
-    upstream.on("data", (chunk: Buffer) => {
-      client.write(chunk);
-    });
-    client.on("error", drop);
-    upstream.on("error", drop);
-    client.on("close", () => {
-      sockets.delete(client);
-      upstream.destroy();
-    });
-    upstream.on("close", () => {
-      sockets.delete(upstream);
-      client.destroy();
+    wireProxyPair(client, connect({ host: "127.0.0.1", port: upstreamPort }), sockets, (sub) => {
+      if (firstSubSocket !== null) return;
+      firstSubSocket = sub;
+      firstSub.trigger();
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
-  const addr = server.address();
-  if (addr === null || typeof addr === "string") {
-    server.close();
-    throw new Error("Events proxy did not bind to an IPv4 port");
-  }
-  const relay = writeFakeHcRelay(addr.port);
+  const relay = writeFakeHcRelay(await listenProxy(server));
   return {
     hcBin: relay.bin,
     waitForFirstSubscriber: firstSub.promise,
@@ -114,17 +117,13 @@ async function startEventsInjectProxy(upstreamPort: number): Promise<EventsInjec
     async close(): Promise<void> {
       for (const socket of sockets) socket.destroy();
       sockets.clear();
-      await new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve();
-        });
-      });
+      await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
       rmSync(relay.dir, { recursive: true, force: true });
     },
   };
 }
 
-it("isolates slow remote machine.exec from main RPC channel and reconnects with snapshot alignment", async () => {
+async function startSlowExecFixture() {
   let subCount = 0;
   const execStarted = createSignal();
   const releaseExec = createSignal();
@@ -149,6 +148,11 @@ it("isolates slow remote machine.exec from main RPC channel and reconnects with 
     },
   });
   const proxy = await startEventsInjectProxy(fakeHerdr.port);
+  return { fakeHerdr, proxy, execStarted, releaseExec };
+}
+
+it("isolates slow remote machine.exec from main RPC channel and reconnects with snapshot alignment", async () => {
+  const { fakeHerdr, proxy, execStarted, releaseExec } = await startSlowExecFixture();
   const snapshots: HerdrSnapshotPayload[] = [];
   const initialSignal = createSignal();
   const missedSignal = createSignal();

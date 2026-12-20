@@ -1,3 +1,6 @@
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { FramedHelloResultSchema } from "./herdr-framed-protocol.ts";
 import {
@@ -8,6 +11,7 @@ import {
   DEFAULT_STATIC_FAKE_HC_METHODS,
   buildStaticFakeHcConnectSource,
   fakeHcHelloWireResult,
+  writeStaticFakeHcConnectBin,
   type FakeHcHelloOptions,
   type FakeHcHelloWireResult,
   type StaticFakeHcConnectSpec,
@@ -53,4 +57,16 @@ it("escapes BiDi control characters when embedding screen text into generated fa
   expect(source.startsWith("#!/usr/bin/env node\n")).toBe(true);
   expect(source).toContain("\\u202eAllow?\\u202c");
   expect(/[\u202a-\u202e\u2066-\u2069]/u.test(source)).toBe(false);
+});
+
+it("writes an executable fake hc script file containing the generated source", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orca-herdr-hello-fixture-"));
+  try {
+    const spec: StaticFakeHcConnectSpec = { terminals: [], screenText: "READY" };
+    const binPath = writeStaticFakeHcConnectBin(join(dir, "fake-hc"), spec);
+    expect(() => { accessSync(binPath, constants.F_OK | constants.X_OK); }).not.toThrow();
+    expect(readFileSync(binPath, "utf8")).toBe(buildStaticFakeHcConnectSource(spec));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
