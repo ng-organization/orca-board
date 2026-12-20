@@ -11,7 +11,7 @@ import type { ContractRouterClient } from "@orpc/contract";
 import { OpenAPILink } from "@orpc/openapi-client/fetch";
 import { createTanstackQueryUtils, type RouterUtils } from "@orpc/tanstack-query";
 import { z } from "zod";
-import { HEALTH_PROBE_PATH } from "../shell/host-reachability.ts";
+import { HEALTH_PROBE_PATH, isFetchNetworkError } from "../shell/host-reachability.ts";
 
 export interface BoardClientContext {
   readonly lastEventId?: string;
@@ -106,17 +106,9 @@ function classifyOrpcCodeAndStatus(code: unknown, status: unknown): BoardApiErro
   return "INTERNAL_ERROR";
 }
 
-function isNetworkFailureError(error: unknown): boolean {
-  if (error instanceof TypeError) return true;
-  if (typeof error === "object" && error !== null && "name" in error) {
-    return error.name === "TypeError" || error.name === "NetworkError";
-  }
-  return false;
-}
-
 export function classifyApiError(error: unknown): BoardApiErrorCode {
   if (error instanceof ORPCError) return classifyOrpcCodeAndStatus(error.code, error.status);
-  if (isNetworkFailureError(error)) return "NETWORK_ERROR";
+  if (isFetchNetworkError(error)) return "NETWORK_ERROR";
   return "UNKNOWN_ERROR";
 }
 

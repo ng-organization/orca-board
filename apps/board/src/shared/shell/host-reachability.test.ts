@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
+import { createBoardStore } from "../../agents/state/board-store.ts";
+import { startBoardEventStream } from "../../agents/state/event-stream.ts";
 import {
   HEALTH_PROBE_PATH,
   createHostReachabilityProbe,
@@ -17,6 +19,8 @@ it("classifies navigator offline state, TypeError fetch failures, and hint forma
   expect(HEALTH_PROBE_PATH).toBe("/health");
   expect(isFetchNetworkError(new TypeError("Failed to fetch"))).toBe(true);
   expect(isFetchNetworkError({ name: "TypeError" })).toBe(true);
+  expect(isFetchNetworkError({ name: "NetworkError" })).toBe(true);
+  expect(isFetchNetworkError(new DOMException("Network down", "NetworkError"))).toBe(true);
   expect(isFetchNetworkError(new Error("HTTP 503"))).toBe(false);
   expect(isFetchNetworkError(null)).toBe(false);
   expect(formatWithTailscaleHint("{hint}, then reload.", "Check Tailscale")).toBe(
@@ -73,4 +77,39 @@ it("distinguishes unreachable network failures, reachable HTTP responses, timeou
   resolvePending?.(new Response("ok", { status: 200 }));
   await vi.advanceTimersByTimeAsync(0);
   expect(verdicts).toEqual(["fail:unreachable", "http:reachable", "slow:indeterminate"]);
+});
+
+it("does not probe global fetch when startBoardEventStream omits fetchHealth", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const fetchSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("unexpected global fetch"));
+  const store = createBoardStore();
+  let markFailed: (() => void) | undefined;
+  const failed = new Promise<void>((resolve) => {
+    markFailed = resolve;
+  });
+
+  const stream = startBoardEventStream({
+    adapter: {
+      subscribeEvents: () => Promise.reject(new TypeError("Failed to fetch")),
+    },
+    store,
+    onUnauthorized: () => undefined,
+    onVersionMismatch: () => undefined,
+    waitForReconnect: async (...[, signal]) => {
+      markFailed?.();
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => { resolve(); }, { once: true });
+      });
+    },
+  });
+
+  await failed;
+  stream.stop();
+  await stream.done;
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(store.getSnapshot().errorCode).toBe("NETWORK_ERROR");
+  expect(store.getSnapshot().hostUnreachable).toBe(false);
 });
