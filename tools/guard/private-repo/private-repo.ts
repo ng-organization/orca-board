@@ -109,7 +109,7 @@ function killChildTree(pid: number | undefined, fallbackKill: () => void): void 
   }
 }
 
-function runGhVisibilityCommand(params: {
+export function runGhVisibilityCommand(params: {
   readonly ghBin: string;
   readonly args: readonly string[];
   readonly cwd: string;
@@ -138,6 +138,7 @@ function runGhVisibilityCommand(params: {
     }, params.timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
+      if (settled) return;
       totalBytes += chunk.length;
       if (totalBytes > MAX_VISIBILITY_STDOUT_BYTES) {
         killChildTree(child.pid, () => { child.kill("SIGKILL"); });
@@ -146,8 +147,8 @@ function runGhVisibilityCommand(params: {
       }
       chunks.push(chunk);
     });
-    child.on("error", () => {
-      finish({ ok: false, reason: "执行 gh 失败" });
+    child.on("error", (err: unknown) => {
+      finish({ ok: false, reason: `无法运行 gh 校验仓库可见性：${formatUnknownError(err)}` });
     });
     child.on("close", (code) => {
       if (code !== 0) {

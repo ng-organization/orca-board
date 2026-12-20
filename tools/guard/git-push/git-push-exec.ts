@@ -90,6 +90,16 @@ export function buildCheckedPushEnv(params: {
   };
 }
 
+function hasPrivateWordScanFailure(outcome: LinesScanResult): boolean {
+  if (outcome.kind === "leaks") {
+    return outcome.findings.some((finding) => finding.includes("[本机私人词规则]"));
+  }
+  if (outcome.kind === "error") {
+    return outcome.message.startsWith("本机私人词规则");
+  }
+  return false;
+}
+
 export async function runPrePushLeakAndQuoteChecks(params: {
   readonly files: readonly ScanVirtualFile[];
   readonly updates: readonly PrePushUpdate[];
@@ -114,8 +124,8 @@ export async function runPrePushLeakAndQuoteChecks(params: {
           gitEnv: params.gitEnv,
           selfGhScriptPaths: params.selfGhScriptPaths,
         })
-      : { isPrivate: false as const, reason: "未启用私有仓库判定或仅删除引用" };
-  if (privateRepoCheck.isPrivate) {
+      : null;
+  if (privateRepoCheck?.isPrivate === true) {
     params.writeNotice?.(
       `[git 防泄露替身] 目标是 GitHub 私有仓库（${privateRepoCheck.repo}），已跳过本机私人词检查；默认密钥规则和交办人原话照查。\n`,
     );
@@ -125,7 +135,7 @@ export async function runPrePushLeakAndQuoteChecks(params: {
     files: params.files,
     env: params.guardEnv,
     gitleaksBin: params.gitleaksBin,
-    ...(privateRepoCheck.isPrivate ? {} : { privateConfigPath: params.privateConfigPath }),
+    ...(privateRepoCheck?.isPrivate === true ? {} : { privateConfigPath: params.privateConfigPath }),
     timeoutMs: DEFAULT_GIT_GITLEAKS_TIMEOUT_MS,
   });
   const quoteOutcome = await checkGitPushOwnerQuotes({
@@ -138,8 +148,15 @@ export async function runPrePushLeakAndQuoteChecks(params: {
     guardEnv: params.guardEnv,
     ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
   });
+  const privateRepoFailureNote =
+    privateRepoCheck !== null &&
+    !privateRepoCheck.isPrivate &&
+    hasPrivateWordScanFailure(gitleaksOutcome)
+      ? `未确认目标是 GitHub 私有仓库（${privateRepoCheck.reason}），已照旧执行私人词检查。`
+      : undefined;
   const failures = [
     formatPrePushScanFailure(gitleaksOutcome)?.trimEnd(),
+    privateRepoFailureNote,
     formatOwnerQuoteGuardFailure({ summary: "git push", actionVerb: "推", outcome: quoteOutcome }),
   ].filter((msg): msg is string => msg !== undefined && msg !== null && msg.length > 0);
   return failures.length > 0 ? `${failures.join("\n\n")}\n` : null;
