@@ -193,9 +193,33 @@ function extractFolderDisplayName(terminal: HerdrTerminal, homeDir?: string): st
 }
 
 /**
+ * Strips a leading `<projectName> / ` prefix from a Herdr `where` label so rows already
+ * nested under that project do not repeat the project name.
+ * Leaves other project prefixes, internal slashes, and values that would become empty intact.
+ */
+export function stripProjectPrefixFromWhere(
+  whereLabel: string,
+  projectName: string | null | undefined,
+): string {
+  if (projectName === undefined || projectName === null) {
+    return whereLabel;
+  }
+  const trimmedProject = projectName.trim();
+  if (trimmedProject.length === 0) {
+    return whereLabel;
+  }
+  const prefix = `${trimmedProject} / `;
+  if (!whereLabel.startsWith(prefix)) {
+    return whereLabel;
+  }
+  const stripped = whereLabel.slice(prefix.length).trim();
+  return stripped.length > 0 ? stripped : whereLabel;
+}
+
+/**
  * Resolves an AI conversation's display parts in four tiers:
  * 1. `orca.name` terminal label (`customName`)
- * 2. Herdr `where` terminal label
+ * 2. Herdr `where` terminal label (with leading `<projectName> / ` stripped when matched)
  * 3. herdr-core's terminal name, when it is not an address (someone named it on purpose,
  *    e.g. `hc run --name`; kept so that information is not lost)
  * 4. the terminal's folder name (`defaultFolderName`); the front end joins it with the
@@ -205,6 +229,7 @@ function extractFolderDisplayName(terminal: HerdrTerminal, homeDir?: string): st
 export function resolveAgentDisplayParts(
   terminal: HerdrTerminal,
   homeDir?: string,
+  projectName?: string | null,
 ): AgentDisplayParts {
   const customName = normalizeDisplayText(terminal.labels[ORCA_NAME_LABEL], MAX_AGENT_NAME_LENGTH);
   if (customName !== null) {
@@ -212,7 +237,11 @@ export function resolveAgentDisplayParts(
   }
   const whereLabel = normalizeDisplayText(terminal.labels[HERDR_WHERE_LABEL], MAX_AGENT_NAME_LENGTH);
   if (whereLabel !== null) {
-    return { name: whereLabel, customName: null, defaultFolderName: null };
+    return {
+      name: stripProjectPrefixFromWhere(whereLabel, projectName),
+      customName: null,
+      defaultFolderName: null,
+    };
   }
   const terminalName = normalizeNonAddressName(terminal.name, terminal.address);
   if (terminalName !== null) {

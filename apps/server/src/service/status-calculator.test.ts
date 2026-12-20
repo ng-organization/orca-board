@@ -1,7 +1,11 @@
 import { expect, it } from "vitest";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { ORCA_NAME_LABEL } from "./board-helpers.ts";
-import { extractPlainTerminalDisplayName, resolveAgentDisplayParts } from "./status-calculator.ts";
+import {
+  extractPlainTerminalDisplayName,
+  resolveAgentDisplayParts,
+  stripProjectPrefixFromWhere,
+} from "./status-calculator.ts";
 
 function makeTerminal(overrides: Partial<HerdrTerminal> = {}): HerdrTerminal {
   return {
@@ -56,4 +60,30 @@ it("resolveAgentDisplayParts never shows an address-like terminal name and retur
 it("extractPlainTerminalDisplayName keeps plain terminal names unchanged", () => {
   expect(extractPlainTerminalDisplayName(makeTerminal({ address: "t2", name: "   " }))).toBe("t2");
   expect(extractPlainTerminalDisplayName(makeTerminal({ address: "box2/t9", name: "shell" }))).toBe("shell");
+});
+
+it("stripProjectPrefixFromWhere strips only the owning project prefix and keeps non-empty values", () => {
+  expect(stripProjectPrefixFromWhere("orca-board / 负责人：首页项目卡", "orca-board")).toBe("负责人：首页项目卡");
+  expect(stripProjectPrefixFromWhere("orca-board / A / B", "orca-board")).toBe("A / B");
+  expect(stripProjectPrefixFromWhere("修复登录页", "orca-board")).toBe("修复登录页");
+  expect(stripProjectPrefixFromWhere("other-repo / 负责人：首页项目卡", "orca-board")).toBe("other-repo / 负责人：首页项目卡");
+  expect(stripProjectPrefixFromWhere("orca-board2 / 负责人", "orca-board")).toBe("orca-board2 / 负责人");
+  expect(stripProjectPrefixFromWhere("orca-board/负责人", "orca-board")).toBe("orca-board/负责人");
+  expect(stripProjectPrefixFromWhere("orca-board /   ", "orca-board")).toBe("orca-board /   ");
+  expect(stripProjectPrefixFromWhere("orca-board / 负责人", null)).toBe("orca-board / 负责人");
+  expect(stripProjectPrefixFromWhere("orca-board / 负责人", "   ")).toBe("orca-board / 负责人");
+});
+
+it("resolveAgentDisplayParts strips project prefix from where label only, never from orca.name", () => {
+  expect(resolveAgentDisplayParts(makeTerminal({
+    labels: { where: "orca-board / 负责人：首页项目卡" },
+  }), undefined, "orca-board")).toEqual({
+    name: "负责人：首页项目卡", customName: null, defaultFolderName: null,
+  });
+
+  expect(resolveAgentDisplayParts(makeTerminal({
+    labels: { [ORCA_NAME_LABEL]: "orca-board / 自定义", where: "orca-board / 负责人：首页项目卡" },
+  }), undefined, "orca-board")).toEqual({
+    name: "orca-board / 自定义", customName: "orca-board / 自定义", defaultFolderName: null,
+  });
 });

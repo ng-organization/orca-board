@@ -4,7 +4,12 @@ import { memo, useRef, type KeyboardEvent, type ReactElement } from "react";
 import { RenamableAgentRowBody, useAgentRowRename } from "../../conversation/rename/AgentRowRename.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { formatStatusDuration } from "../../shared/store/duration.ts";
-import { resolveAgentDotKind, TerminalLabelTags, type TreeGuide } from "../../terminals/tree/TerminalTreeParts.tsx";
+import {
+  hasRolePrefixInName,
+  resolveAgentDotKind,
+  TerminalLabelTags,
+  type TreeGuide,
+} from "../../terminals/tree/TerminalTreeParts.tsx";
 import { resolveAgentRowText } from "../state/labels.ts";
 
 export interface AgentRowProps {
@@ -61,7 +66,12 @@ function AgentRowPrimaryLine(props: {
         {agent.pinnedAt !== undefined ? (
           <span data-pin-icon="true" aria-hidden="true" className="terminal-pin-icon shrink-0 text-accent" />
         ) : null}
-        <TerminalLabelTags locale={locale} roleLabel={roleLabel} groupLabel={groupLabel} />
+        <TerminalLabelTags
+          locale={locale}
+          roleLabel={roleLabel}
+          groupLabel={groupLabel}
+          hideRoleTag={hasRolePrefixInName(displayName, roleLabel)}
+        />
         {agent.machineLabel !== null ? (
           <span
             className={mergeClassNames("machine-tag", !machineReachable && "machine-tag--offline")}

@@ -7,15 +7,15 @@ export type TreeGuide = "pipe" | "tee" | "elbow" | "blank";
 export type TerminalFamily = AgentProvider | "plain";
 export type SidebarStatusDotKind = "waiting" | "error" | "working" | "unseen" | "seen" | "unreported";
 export type KnownTeamRoleKey = "liaison" | "dispatcher" | "lead" | "worker" | "reviewer" | "verifier";
+type KnownDisplayRoleKey = KnownTeamRoleKey | "researcher" | "side_reviewer" | "prototyper";
 
-const TEAM_ROLE_MESSAGE_KEYS = {
-  liaison: "board.team_role_liaison",
-  dispatcher: "board.team_role_dispatcher",
-  lead: "board.team_role_lead",
-  worker: "board.team_role_worker",
-  reviewer: "board.team_role_reviewer",
-  verifier: "board.team_role_verifier",
-} as const;
+const DISPLAY_ROLE_MESSAGE_KEYS = {
+  liaison: "board.team_role_liaison", dispatcher: "board.team_role_dispatcher",
+  lead: "board.team_role_lead", worker: "board.team_role_worker",
+  reviewer: "board.team_role_reviewer", verifier: "board.team_role_verifier",
+  researcher: "board.team_role_researcher", side_reviewer: "board.team_role_side_reviewer",
+  prototyper: "board.team_role_prototyper",
+} as const satisfies Readonly<Record<KnownDisplayRoleKey, `board.team_role_${KnownDisplayRoleKey}`>>;
 
 const TREE_GUIDE_CLASS: Readonly<Record<TreeGuide, string>> = {
   pipe: "tree-guide tree-guide--pipe",
@@ -60,15 +60,25 @@ export function parseKnownTeamRole(roleLabel: string | null): KnownTeamRoleKey |
   return roleLabel === "worker" || roleLabel.startsWith("worker.") ? "worker" : null;
 }
 
+function parseKnownDisplayRole(roleLabel: string | null): KnownDisplayRoleKey | null {
+  if (roleLabel === "researcher" || roleLabel === "side_reviewer" || roleLabel === "prototyper") return roleLabel;
+  return parseKnownTeamRole(roleLabel);
+}
+
+/** True when the visible display name already begins with `<roleLabel>：`. */
+export function hasRolePrefixInName(displayName: string, roleLabel: string | null): boolean {
+  return roleLabel !== null && roleLabel.length > 0 && displayName.startsWith(`${roleLabel}：`);
+}
+
 export function resolveTreeRowLabels(
   locale: Locale,
   roleLabel: string | null,
   groupLabel: string | null,
   suppressGroupLabel: boolean,
 ): { readonly roleLabel: string | null; readonly groupLabel: string | null } {
-  const known = parseKnownTeamRole(roleLabel);
+  const known = parseKnownDisplayRole(roleLabel);
   return {
-    roleLabel: known !== null ? t(locale, TEAM_ROLE_MESSAGE_KEYS[known]) : roleLabel,
+    roleLabel: known !== null ? t(locale, DISPLAY_ROLE_MESSAGE_KEYS[known]) : roleLabel,
     groupLabel: suppressGroupLabel ? null : groupLabel,
   };
 }
@@ -108,17 +118,19 @@ export interface TerminalLabelTagsProps {
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
   readonly full?: boolean;
+  readonly hideRoleTag?: boolean;
 }
 
 export function TerminalLabelTags(
   props: TerminalLabelTagsProps,
 ): ReactElement | null {
-  const { locale, roleLabel, groupLabel, full = false } = props;
-  if (roleLabel === null && groupLabel === null) return null;
+  const { locale, roleLabel, groupLabel, full = false, hideRoleTag = false } = props;
+  const showRoleTag = roleLabel !== null && !hideRoleTag;
+  if (!showRoleTag && groupLabel === null) return null;
 
   return (
     <>
-      {roleLabel !== null ? (
+      {showRoleTag ? (
         <span
           className={mergeClassNames("terminal-label-tag terminal-label-tag--role", full && "terminal-label-tag--full")}
           data-label-key="role"

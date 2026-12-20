@@ -9,6 +9,7 @@ import {
   formatSidebarRowTitle,
   formatTerminalFamilyLabel,
   formatTerminalLabelSummary,
+  hasRolePrefixInName,
   resolveTreeRowLabels,
   SidebarStatusDot,
   TerminalFamilyIcon,
@@ -60,7 +61,12 @@ function PlainTerminalContent(props: {
       {isPinned ? (
         <span data-pin-icon="true" aria-hidden="true" className="terminal-pin-icon shrink-0 text-accent" />
       ) : null}
-      <TerminalLabelTags locale={locale} roleLabel={roleLabel} groupLabel={groupLabel} />
+      <TerminalLabelTags
+        locale={locale}
+        roleLabel={roleLabel}
+        groupLabel={groupLabel}
+        hideRoleTag={hasRolePrefixInName(terminal.name, roleLabel)}
+      />
       {terminal.command !== null ? (
         <code className="plain-terminal-command min-w-0 shrink truncate rounded-sm bg-bg-raised px-1 font-mono text-caption leading-tight text-text-secondary">
           {t(locale, "board.plain_terminal_command", { command: terminal.command })}
