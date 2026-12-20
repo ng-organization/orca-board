@@ -1,5 +1,6 @@
 import { zhCnBoard } from "./board.ts";
 import { zhCnCli } from "./cli.ts";
+import { zhCnCliStatusline } from "./cli_statusline.ts";
 import { zhCnCommon } from "./common.ts";
 import { zhCnConversation } from "./conversation.ts";
 import { zhCnErrors } from "./errors.ts";
@@ -10,6 +11,7 @@ import { zhCnShellRecovery } from "./shell_recovery.ts";
 export const zhCnMessages = {
   ...zhCnBoard,
   ...zhCnCli,
+  ...zhCnCliStatusline,
   ...zhCnCommon,
   ...zhCnConversation,
   ...zhCnErrors,

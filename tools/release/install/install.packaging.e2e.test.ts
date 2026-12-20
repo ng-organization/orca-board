@@ -89,6 +89,7 @@ const isValidator = (value: unknown): value is StagedTreeValidator => typeof val
 async function stagedAppFixture(root: string, omit: "none" | "shims" | "orch"): Promise<string> {
   const files: Record<string, string> = {
     "apps/cli/src/bin.ts": "export {};\n", "apps/server/src/index.ts": "export {};\n", "apps/board/dist/index.html": "<!doctype html>\n",
+    "packages/host-runtime/src/claude-statusline/bridge.ts": "export {};\n",
     [DEFAULTS_TOML_REPO_PATH]: readFileSync(join(REPO_ROOT, DEFAULTS_TOML_REPO_PATH), "utf8"), [RELEASE_PUBLIC_KEY_REPO_PATH]: pemOf(newKeyPair()),
     [ORCH_TABLE]: readFileSync(join(REPO_ROOT, ORCH_TABLE), "utf8"),
     ...Object.fromEntries(SHIM_FILES.map((rel) => [`shims/${rel}`, rel === "manifest.json" ? `${JSON.stringify({ version: "snap-925", sourceCommit: null, nodeVersion: NODE_VERSION })}\n` : "export {};\n"])),

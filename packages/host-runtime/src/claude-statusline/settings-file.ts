@@ -14,13 +14,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { parseJson } from "@orca-board/contract";
-import { z } from "zod";
 import { fsyncFileOrDir } from "../files/atomic-fs.ts";
 import { assertNotOwnerCopyInIsolatedRun, canonicalizePath } from "../paths/owner-copy.ts";
 
 const MAX_CONCURRENCY_RETRIES = 3;
-const JsonObjectSchema = z.record(z.string(), z.unknown());
 
 export type SettingsJsonObject = Record<string, unknown>;
 
@@ -51,8 +48,16 @@ export type SettingsUpdateResult =
       readonly detail: string;
     };
 
-function isPlainObject(value: unknown): value is SettingsJsonObject {
+export function isPlainObject(value: unknown): value is SettingsJsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function parseJsonObject(text: string): SettingsJsonObject {
+  const parsed: unknown = JSON.parse(text);
+  if (!isPlainObject(parsed)) {
+    throw new SyntaxError("Expected a JSON object");
+  }
+  return parsed;
 }
 
 function sha256Hex(raw: string | Buffer): string {
@@ -152,7 +157,7 @@ export function readSettingsSnapshot(settingsPath: string): SettingsReadResult {
     const raw = readFileSync(resolved.targetPath);
     const mode = statSync(resolved.targetPath).mode & 0o777;
     const text = raw.toString("utf8");
-    const value = text.trim().length === 0 ? {} : parseJson(text, JsonObjectSchema);
+    const value = text.trim().length === 0 ? {} : parseJsonObject(text);
     return {
       ok: true,
       snapshot: {
@@ -165,7 +170,7 @@ export function readSettingsSnapshot(settingsPath: string): SettingsReadResult {
       },
     };
   } catch (err: unknown) {
-    if (err instanceof SyntaxError || err instanceof z.ZodError) {
+    if (err instanceof SyntaxError) {
       return { ok: false, reason: "invalid_json", detail: err.message };
     }
     return {
