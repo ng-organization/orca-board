@@ -2,7 +2,11 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
 import { ZodError } from "zod";
-import { HERDR_FRAME_DATA, encodeHerdrFrame } from "./adapters/herdr-framed-protocol.ts";
+import {
+  HERDR_FRAME_DATA,
+  MAX_HERDR_FRAME_BYTES,
+  encodeHerdrFrame,
+} from "./adapters/herdr-framed-protocol.ts";
 import { RealHcDesktopViewer, type ViewerProcess } from "./real-herdr-desktop-viewer-test-fixture.ts";
 
 class InMemoryViewerHarness {
@@ -15,10 +19,8 @@ class InMemoryViewerHarness {
     this.process = {
       stdin: this.stdin,
       stdout: this.stdout,
-      once: (event, listener) => {
-        if (event === "error") this.emitter.once("error", listener);
-        else this.emitter.once("close", listener);
-      },
+      on: (event, listener) => { this.emitter.on(event, listener); },
+      once: (event, listener) => { this.emitter.once(event, listener); },
       kill: () => true,
     };
   }
@@ -58,6 +60,14 @@ class InMemoryViewerHarness {
 
   emitClose(code: number | null, signal: NodeJS.Signals | null = null): void {
     this.emitter.emit("close", code, signal);
+  }
+
+  emitProcessError(err: Error): void {
+    this.emitter.emit("error", err);
+  }
+
+  emitStdinError(err: Error): void {
+    this.stdin.emit("error", err);
   }
 }
 
@@ -138,21 +148,91 @@ it("订阅通道收到非法 JSON 时捕获 SyntaxError 并让 assertHealthy 立
 it("协议错误或意外退出会拒绝待决 RPC 并记入 fatalError", async () => {
   const harness = new InMemoryViewerHarness();
   const viewer = new RealHcDesktopViewer("hc", {}, "t1", () => harness.process);
-  harness.sendHello();
-  const req1 = harness.waitForControlRequest(1);
-  const attach = viewer.attachDesktop(80, 24);
-  await req1;
-  harness.sendControlError(1, -32000, "not_found");
-  await expect(attach).rejects.toThrow("not_found");
+  try {
+    harness.sendHello();
+    const req1 = harness.waitForControlRequest(1);
+    const attach = viewer.attachDesktop(80, 24);
+    await req1;
+    harness.sendControlError(1, -32000, "not_found");
+    await expect(attach).rejects.toThrow("not_found");
+  } finally {
+    viewer.close();
+  }
 
   const harness2 = new InMemoryViewerHarness();
   const viewer2 = new RealHcDesktopViewer("hc", {}, "t1", () => harness2.process);
-  harness2.sendHello();
-  const req2 = harness2.waitForControlRequest(1);
-  const attach2 = viewer2.attachDesktop(80, 24);
-  await req2;
-  harness2.emitClose(1, null);
-  await expect(attach2).rejects.toThrow("exited unexpectedly");
+  try {
+    harness2.sendHello();
+    const req2 = harness2.waitForControlRequest(1);
+    const attach2 = viewer2.attachDesktop(80, 24);
+    await req2;
+    harness2.emitClose(1, null);
+    await expect(attach2).rejects.toThrow("exited unexpectedly");
+  } finally {
+    viewer2.close();
+  }
+});
+
+it("stdin EPIPE、进程 error 和协议帧超限都会记入 fatalError 并拒绝待决 RPC", async () => {
+  const epipeHarness = new InMemoryViewerHarness();
+  const epipeViewer = new RealHcDesktopViewer("hc", {}, "t1", () => epipeHarness.process);
+  try {
+    epipeHarness.sendHello();
+    const req = epipeHarness.waitForControlRequest(1);
+    const attach = epipeViewer.attachDesktop(80, 24);
+    await req;
+    epipeHarness.emitStdinError(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    await expect(attach).rejects.toThrow("EPIPE");
+    expect(() => { epipeViewer.assertHealthy(); }).toThrow("EPIPE");
+  } finally {
+    epipeViewer.close();
+  }
+
+  const procErrHarness = new InMemoryViewerHarness();
+  const procErrViewer = new RealHcDesktopViewer("hc", {}, "t1", () => procErrHarness.process);
+  try {
+    procErrHarness.sendHello();
+    const req = procErrHarness.waitForControlRequest(1);
+    const attach = procErrViewer.attachDesktop(80, 24);
+    await req;
+    procErrHarness.emitProcessError(new Error("spawn ENOENT"));
+    await expect(attach).rejects.toThrow("spawn ENOENT");
+    expect(() => { procErrViewer.assertHealthy(); }).toThrow("spawn ENOENT");
+  } finally {
+    procErrViewer.close();
+  }
+
+  const protoHarness = new InMemoryViewerHarness();
+  const protoViewer = new RealHcDesktopViewer("hc", {}, "t1", () => protoHarness.process);
+  try {
+    protoHarness.sendHello();
+    const req = protoHarness.waitForControlRequest(1);
+    const attach = protoViewer.attachDesktop(80, 24);
+    await req;
+    const oversized = Buffer.alloc(9);
+    oversized.writeUInt32LE(0, 0);
+    oversized.writeUInt8(HERDR_FRAME_DATA, 4);
+    oversized.writeUInt32LE(MAX_HERDR_FRAME_BYTES + 1, 5);
+    protoHarness.stdout.write(oversized);
+    await expect(attach).rejects.toThrow("real hc framed protocol error");
+    expect(() => { protoViewer.assertHealthy(); }).toThrow("real hc framed protocol error");
+  } finally {
+    protoViewer.close();
+  }
+});
+
+it("主动 close() 拒绝待决 RPC、后续 getSize() 直接拒绝，且之后的 close/stdin error 不判红", async () => {
+  const harness = new InMemoryViewerHarness();
+  const viewer = new RealHcDesktopViewer("hc", {}, "t1", () => harness.process);
+  harness.sendHello();
+  const req = harness.waitForControlRequest(1);
+  const attach = viewer.attachDesktop(80, 24);
+  await req;
   viewer.close();
-  viewer2.close();
+  await expect(attach).rejects.toThrow("closed");
+  await expect(viewer.getSize()).rejects.toThrow("closed");
+  harness.emitStdinError(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+  harness.emitClose(0, "SIGTERM");
+  expect(viewer.getFatalError()).toBeNull();
+  expect(() => { viewer.assertHealthy(); }).not.toThrow();
 });

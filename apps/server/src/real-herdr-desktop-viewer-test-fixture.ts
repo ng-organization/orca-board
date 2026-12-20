@@ -32,7 +32,7 @@ export interface Dimensions {
 export interface ViewerProcess {
   readonly stdin: Writable;
   readonly stdout: Readable;
-  once(event: "error", listener: (err: Error) => void): unknown;
+  on(event: "error", listener: (err: Error) => void): unknown;
   once(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
   kill(signal?: NodeJS.Signals): unknown;
 }
@@ -124,7 +124,10 @@ export class RealHcDesktopViewer {
         this.recordFatalError(err);
       }
     });
-    this.child.once("error", (err) => { this.recordFatalError(err); });
+    this.child.stdin.on("error", (err) => {
+      if (!this.closing) this.recordFatalError(err);
+    });
+    this.child.on("error", (err) => { this.recordFatalError(err); });
     this.child.once("close", (code, signal) => {
       if (!this.closing) {
         this.recordFatalError(
@@ -192,12 +195,15 @@ export class RealHcDesktopViewer {
   close(): void {
     if (this.closing) return;
     this.closing = true;
+    this.rejectPending(new Error("real hc desktop viewer is closed"));
+    this.notify();
     this.child.stdin.end();
     this.child.kill("SIGTERM");
   }
 
   private call(method: string, params: Readonly<Record<string, unknown>>): Promise<unknown> {
     if (this.fatalError !== null) return Promise.reject(this.fatalError);
+    if (this.closing) return Promise.reject(new Error("real hc desktop viewer is closed"));
     const id = this.nextId;
     this.nextId += 1;
     const payload = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }), "utf8");
@@ -237,14 +243,18 @@ export class RealHcDesktopViewer {
     }
   }
 
+  private rejectPending(err: Error): void {
+    for (const [id, call] of this.pending.entries()) {
+      this.pending.delete(id);
+      call.reject(err);
+    }
+  }
+
   private recordFatalError(err: unknown): void {
     if (this.fatalError !== null) return;
     const normalized = toError(err);
     this.fatalError = normalized;
-    for (const [id, call] of this.pending.entries()) {
-      this.pending.delete(id);
-      call.reject(normalized);
-    }
+    this.rejectPending(normalized);
     this.notify();
   }
 
