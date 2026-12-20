@@ -15,6 +15,12 @@ import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
 import { SqliteDeviceRepo } from "./sqlite-devices.ts";
 import {
+  SqlitePushSubscriptionRepo,
+  type RecordPushDeliveryReceiptInput,
+  type StoredPushSubscription,
+  type UpsertPushSubscriptionInput,
+} from "./sqlite-push-subscriptions.ts";
+import {
   assertSqliteSchemaVersionSupported,
   runSqliteMigrations,
   type MigrationRunResult,
@@ -119,6 +125,7 @@ export class SqliteStorage implements StoragePort {
   private readonly isMemory: boolean;
   private readonly authEvents: SqliteAuthAndEventRepo;
   private readonly devices: SqliteDeviceRepo;
+  private readonly pushSubscriptions: SqlitePushSubscriptionRepo;
   private readonly sessions: SqliteConversationSessionRepo;
   private readonly migrationResult: MigrationRunResult;
 
@@ -128,6 +135,7 @@ export class SqliteStorage implements StoragePort {
     this.migrationResult = params.migrationResult;
     this.authEvents = new SqliteAuthAndEventRepo(params.db);
     this.devices = new SqliteDeviceRepo(params.db);
+    this.pushSubscriptions = new SqlitePushSubscriptionRepo(params.db);
     this.sessions = new SqliteConversationSessionRepo(params.db);
   }
 
@@ -267,6 +275,12 @@ export class SqliteStorage implements StoragePort {
   listActiveDevices(): readonly StoredDevice[] { return this.devices.listActiveDevices(); }
   updateDeviceLastUsedAt(deviceId: DeviceId, lastUsedAt: string): boolean { return this.devices.updateDeviceLastUsedAt(deviceId, lastUsedAt); }
   revokeDevice(deviceId: DeviceId, revokedAt: string): StoredDevice | null { return this.devices.revokeDevice(deviceId, revokedAt); }
+  upsertPushSubscription(input: UpsertPushSubscriptionInput): StoredPushSubscription { return this.pushSubscriptions.upsert(input); }
+  getPushSubscription(deviceId: DeviceId): StoredPushSubscription | null { return this.pushSubscriptions.get(deviceId); }
+  listPushSubscriptions(): readonly StoredPushSubscription[] { return this.pushSubscriptions.list(); }
+  deletePushSubscription(deviceId: DeviceId): boolean { return this.pushSubscriptions.delete(deviceId); }
+  clearAllPushSubscriptions(): number { return this.pushSubscriptions.clearAll(); }
+  recordPushDeliveryReceipt(input: RecordPushDeliveryReceiptInput): StoredPushSubscription | null { return this.pushSubscriptions.recordDeliveryReceipt(input); }
   saveStagedHookAssets(record: StoredStagedHookAssets): void { this.authEvents.saveStagedHookAssets(record); }
   getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null { return this.authEvents.getStagedHookAssets(agentId); }
   listStagedHookAssets(): readonly StoredStagedHookAssets[] { return this.authEvents.listStagedHookAssets(); }

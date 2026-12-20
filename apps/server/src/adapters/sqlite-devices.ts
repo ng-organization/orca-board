@@ -114,6 +114,9 @@ export class SqliteDeviceRepo {
           "UPDATE credentials SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
         )
         .run(revokedAt, existing.tokenHash);
+      this.db
+        .prepare("DELETE FROM push_subscriptions WHERE device_id = ?")
+        .run(deviceId);
       this.db.exec("COMMIT");
       return {
         ...existing,

@@ -15,6 +15,7 @@ import { resolveAgentQuota } from "../service/quota-agent.ts";
 import type { QuotaService } from "../service/quota-service.ts";
 import type { SessionQuotaStore } from "../service/quota-session-store.ts";
 import type { WorkGroupService } from "../service/work-group-service.ts";
+import { requireAlertsService, type AlertsRouterService } from "./alerts-handlers.ts";
 import { throwIssuesServiceError } from "./issues-handlers.ts";
 import {
   attachLeaseToStream, createContractAuthMiddleware, parseOptionalAfterSeq, requireAuth, requireIdentity,
@@ -39,6 +40,7 @@ export { attachLeaseToStream };
 export interface CreateOrpcRouterOptions {
   readonly authService: AuthService; readonly boardService: BoardService; readonly logger: ApiLogger;
   readonly defaultLocale?: BoardLocale | null; readonly ciService?: CiService; readonly issuesService?: IssuesService;
+  readonly alertsService?: AlertsRouterService;
   readonly quotaService?: QuotaService; readonly sessionQuotaStore?: SessionQuotaStore;
   readonly sessionQuotaStaleSeconds?: number; readonly now?: () => Date;
   readonly conversationService?: ConversationService;
@@ -251,6 +253,18 @@ function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: Cre
   };
 }
 
+function buildAlertsHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+  const svc = () => requireAlertsService(options.alertsService);
+  return {
+    getPushConfig: guarded.alerts.getPushConfig.handler(() => svc().getPushConfig()),
+    subscribePush: guarded.alerts.subscribePush.handler(({ input, context }) => svc().subscribePush(context.auth?.deviceId ?? null, input)),
+    unsubscribePush: guarded.alerts.unsubscribePush.handler(({ context }) => svc().unsubscribePush(context.auth?.deviceId ?? null)),
+    sendTestPush: guarded.alerts.sendTestPush.handler(({ input }) => svc().sendTestPush(input)),
+    rotateVapid: guarded.alerts.rotateVapid.handler(() => svc().rotateVapid()),
+    reportPresence: guarded.alerts.reportPresence.handler(({ input, context }) => svc().reportPresence(context.auth?.deviceId ?? null, input)),
+  };
+}
+
 function buildRouter(options: CreateOrpcRouterOptions) {
   const guarded = createGuardedImplementer(options);
   return guarded.router({
@@ -258,21 +272,17 @@ function buildRouter(options: CreateOrpcRouterOptions) {
     board: { getSettings: guarded.board.getSettings.handler(() => ({ defaultLocale: options.defaultLocale ?? null })) },
     conversations: buildConversationHandlers(guarded, options),
     questions: buildQuestionHandlers(guarded, options),
+    alerts: buildAlertsHandlers(guarded, options),
     ...buildCiAndIssuesHandlers(guarded, options),
     ...buildWorkGroupAndSlotHandlers(guarded, options),
     quota: {
       list: guarded.quota.list.handler(({ input }) => requireService(options.quotaService).listQuota(input)),
       forAgent: guarded.quota.forAgent.handler(async ({ input, errors }) => {
         const res = await resolveAgentQuota({
-          quotaService: requireService(options.quotaService),
-          boardService: options.boardService,
-          logger: options.logger,
-          input,
+          quotaService: requireService(options.quotaService), boardService: options.boardService, logger: options.logger, input,
           ...(options.sessionQuotaStore !== undefined ? { sessionQuotaStore: options.sessionQuotaStore } : {}),
           ...(options.sessionQuotaStaleSeconds !== undefined ? { staleAfterSeconds: options.sessionQuotaStaleSeconds } : {}),
-          ...(options.conversationService !== undefined
-            ? { getCurrentSessionId: (agentId) => options.conversationService?.getCurrentSessionId?.(agentId) ?? null }
-            : {}),
+          ...(options.conversationService !== undefined ? { getCurrentSessionId: (id) => options.conversationService?.getCurrentSessionId?.(id) ?? null } : {}),
           ...(options.now !== undefined ? { now: options.now } : {}),
         });
         if (!res.ok) throw errors.AGENT_NOT_FOUND({ data: { params: { agentId: res.agentId }, retryable: false, aiHint: "verify_agent_id" } });

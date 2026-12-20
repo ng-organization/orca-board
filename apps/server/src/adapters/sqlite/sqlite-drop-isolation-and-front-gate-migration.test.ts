@@ -47,7 +47,7 @@ it("drops isolation and front-gate tables and cleans board_events on v16 upgrade
 
     const upgrade = runSqliteMigrations({ db, dbFile: ":memory:", backupsDir: "" });
     expect(upgrade.fromVersion).toBe(15);
-    expect(upgrade.appliedVersions).toEqual([16, 17]);
+    expect(upgrade.appliedVersions).toEqual([16, 17, 18]);
 
     const tables = listUserTables(db);
     expect(tables).not.toContain("isolation_status");

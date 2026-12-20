@@ -9,6 +9,7 @@ import {
   PairingShortCodeSchema,
 } from "../shared/identifiers.ts";
 import { OwnerIdentitySchema } from "../shared/identity.ts";
+import { DevicePushStatusSchema } from "../alerts/push-schemas.ts";
 import type { ProcedureRateLimit } from "../api-definition/procedure.ts";
 
 /**
@@ -74,6 +75,7 @@ export const DeviceSummarySchema = z
     name: DeviceNameSchema,
     pairedAt: IsoTimestampSchema,
     lastUsedAt: IsoTimestampSchema,
+    push: DevicePushStatusSchema.optional(),
   })
   .superRefine((device, ctx) => {
     if (Date.parse(device.lastUsedAt) < Date.parse(device.pairedAt)) {

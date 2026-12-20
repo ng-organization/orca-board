@@ -2,6 +2,10 @@ import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
 import { AgentIdSchema, DeviceIdSchema } from "../shared/identifiers.ts";
 import {
+  ALERTS_AI_HINT_CODES, ALERTS_AI_HINT_I18N_KEYS, ALERTS_ERROR_CODES,
+  ALERTS_ERROR_EXIT_CATEGORIES, ALERTS_ERROR_MESSAGE_I18N_KEYS,
+} from "../alerts/alert-errors.ts";
+import {
   SEGMENT3_AI_HINT_CODES, SEGMENT3_AI_HINT_I18N_KEYS, SEGMENT3_ERROR_CODES,
   SEGMENT3_ERROR_EXIT_CATEGORIES, SEGMENT3_ERROR_MESSAGE_I18N_KEYS,
 } from "../conversation/conversation-errors.ts";
@@ -33,6 +37,7 @@ export const ALL_ERROR_CODES = [
   ...SEGMENT2_ERROR_CODES,
   ...SEGMENT3_ERROR_CODES,
   ...SEGMENT5_ERROR_CODES,
+  ...ALERTS_ERROR_CODES,
   ...SLASH_COMMANDS_ERROR_CODES,
   ...AGENT_FILES_ERROR_CODES,
   ...ISSUES_ERROR_CODES,
@@ -56,6 +61,7 @@ export const ALL_AI_HINT_CODES = [
   ...SEGMENT2_AI_HINT_CODES,
   ...SEGMENT3_AI_HINT_CODES,
   ...SEGMENT5_AI_HINT_CODES,
+  ...ALERTS_AI_HINT_CODES,
 ] as const;
 
 export const AllAiHintCodeSchema = z.enum(ALL_AI_HINT_CODES);
@@ -105,6 +111,7 @@ export const ALL_ERROR_MESSAGE_I18N_KEYS = {
   ...SEGMENT2_ERROR_MESSAGE_I18N_KEYS,
   ...SEGMENT3_ERROR_MESSAGE_I18N_KEYS,
   ...SEGMENT5_ERROR_MESSAGE_I18N_KEYS,
+  ...ALERTS_ERROR_MESSAGE_I18N_KEYS,
   ...SLASH_COMMANDS_ERROR_MESSAGE_I18N_KEYS,
   ...AGENT_FILES_ERROR_MESSAGE_I18N_KEYS,
   ...ISSUES_ERROR_MESSAGE_I18N_KEYS,
@@ -141,6 +148,7 @@ export const ALL_AI_HINT_I18N_KEYS = {
   ...SEGMENT2_AI_HINT_I18N_KEYS,
   ...SEGMENT3_AI_HINT_I18N_KEYS,
   ...SEGMENT5_AI_HINT_I18N_KEYS,
+  ...ALERTS_AI_HINT_I18N_KEYS,
 } as const satisfies Readonly<Record<AllAiHintCode, `errors.hint.${string}`>>;
 
 export type AllAiHintI18nKey = (typeof ALL_AI_HINT_I18N_KEYS)[AllAiHintCode];
@@ -177,6 +185,7 @@ export const ERROR_EXIT_CATEGORIES = {
   INTERNAL_ERROR: "backend_error",
   ...SEGMENT3_ERROR_EXIT_CATEGORIES,
   ...SEGMENT5_ERROR_EXIT_CATEGORIES,
+  ...ALERTS_ERROR_EXIT_CATEGORIES,
   ...SLASH_COMMANDS_ERROR_EXIT_CATEGORIES,
   ...AGENT_FILES_ERROR_EXIT_CATEGORIES,
   ...ISSUES_ERROR_EXIT_CATEGORIES,
@@ -214,65 +223,14 @@ export type AllApiError = z.infer<typeof AllApiErrorSchema>;
 
 export const EmptyErrorParamsSchema = z.strictObject({});
 
-export const UnauthorizedErrorDataSchema = z.strictObject({
-  params: EmptyErrorParamsSchema,
-  retryable: z.literal(false),
-  aiHint: z.literal("check_credentials"),
-});
-
-export const ForbiddenErrorDataSchema = z.strictObject({
-  params: z.strictObject({
-    identity: IdentityKindSchema,
-    procedure: z.string().min(1),
-  }),
-  retryable: z.literal(false),
-  aiHint: z.literal("request_owner_action"),
-});
-
-export const ContractVersionMismatchErrorDataSchema = z.strictObject({
-  params: z.strictObject({
-    clientVersion: z.string().min(1),
-    serverVersion: z.string().min(1),
-  }),
-  retryable: z.literal(false),
-  aiHint: z.literal("restart_cli"),
-});
-
-export const InvalidInputErrorDataSchema = z.strictObject({
-  params: z.strictObject({
-    field: z.string().min(1).optional(),
-  }),
-  retryable: z.literal(false),
-  aiHint: z.literal("fix_input"),
-});
-
-export const AgentNotFoundErrorDataSchema = z.strictObject({
-  params: z.strictObject({
-    agentId: AgentIdSchema,
-  }),
-  retryable: z.literal(false),
-  aiHint: z.literal("verify_agent_id"),
-});
-
-export const InvalidOneTimeCodeErrorDataSchema = z.strictObject({
-  params: EmptyErrorParamsSchema,
-  retryable: z.literal(false),
-  aiHint: z.literal("refresh_one_time_code"),
-});
-
-export const BackendUnavailableErrorDataSchema = z.strictObject({
-  params: z.strictObject({
-    retryAfterMs: z.number().int().min(1).optional(),
-  }),
-  retryable: z.literal(true),
-  aiHint: z.literal("retry_with_backoff"),
-});
-
-export const InternalErrorDataSchema = z.strictObject({
-  params: EmptyErrorParamsSchema,
-  retryable: z.literal(false),
-  aiHint: z.literal("report_internal_error"),
-});
+export const UnauthorizedErrorDataSchema = z.strictObject({ params: EmptyErrorParamsSchema, retryable: z.literal(false), aiHint: z.literal("check_credentials") });
+export const ForbiddenErrorDataSchema = z.strictObject({ params: z.strictObject({ identity: IdentityKindSchema, procedure: z.string().min(1) }), retryable: z.literal(false), aiHint: z.literal("request_owner_action") });
+export const ContractVersionMismatchErrorDataSchema = z.strictObject({ params: z.strictObject({ clientVersion: z.string().min(1), serverVersion: z.string().min(1) }), retryable: z.literal(false), aiHint: z.literal("restart_cli") });
+export const InvalidInputErrorDataSchema = z.strictObject({ params: z.strictObject({ field: z.string().min(1).optional() }), retryable: z.literal(false), aiHint: z.literal("fix_input") });
+export const AgentNotFoundErrorDataSchema = z.strictObject({ params: z.strictObject({ agentId: AgentIdSchema }), retryable: z.literal(false), aiHint: z.literal("verify_agent_id") });
+export const InvalidOneTimeCodeErrorDataSchema = z.strictObject({ params: EmptyErrorParamsSchema, retryable: z.literal(false), aiHint: z.literal("refresh_one_time_code") });
+export const BackendUnavailableErrorDataSchema = z.strictObject({ params: z.strictObject({ retryAfterMs: z.number().int().min(1).optional() }), retryable: z.literal(true), aiHint: z.literal("retry_with_backoff") });
+export const InternalErrorDataSchema = z.strictObject({ params: EmptyErrorParamsSchema, retryable: z.literal(false), aiHint: z.literal("report_internal_error") });
 
 export const COMMON_ERRORS = {
   UNAUTHORIZED: {

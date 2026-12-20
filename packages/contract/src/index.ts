@@ -29,6 +29,35 @@ export {
   type ContractOutputs,
 } from "./api-definition/contract.ts";
 export * from "./agents/devices.ts";
+export * from "./alerts/push-schemas.ts";
+export * from "./alerts/alert-errors.ts";
+export * from "./alerts/alert-events.ts";
+export {
+  GetPushConfigOutputSchema,
+  ReportPresenceInputSchema,
+  ReportPresenceOutputSchema,
+  RotateVapidOutputSchema,
+  SendTestPushInputSchema,
+  SendTestPushOutputSchema,
+  SubscribePushInputSchema,
+  SubscribePushOutputSchema,
+  UnsubscribePushOutputSchema,
+  getPushConfigProcedure,
+  reportPresenceProcedure,
+  rotateVapidProcedure,
+  sendTestPushProcedure,
+  subscribePushProcedure,
+  unsubscribePushProcedure,
+  type GetPushConfigOutput,
+  type ReportPresenceInput,
+  type ReportPresenceOutput,
+  type RotateVapidOutput,
+  type SendTestPushInput,
+  type SendTestPushOutput,
+  type SubscribePushInput,
+  type SubscribePushOutput,
+  type UnsubscribePushOutput,
+} from "./alerts/alerts-contract.ts";
 export * from "./api-definition/errors.ts";
 export {
   AgentActivityEventSchema,
@@ -219,8 +248,8 @@ export * from "./config/release.ts";
 export * from "./config/install-receipt.ts";
 export * from "./gh/ci.ts";
 export * from "./gh/issues.ts";
-export * from "./pairing/tailscale-status.ts";
-export * from "./pairing/tailscale-serve.ts";
+export * from "./config/tailscale-status.ts";
+export * from "./config/tailscale-serve.ts";
 export * from "./quota/session-quota-record.ts";
 export * from "./quota/quota-schemas.ts";
 export * from "./quota/quota-contract.ts";

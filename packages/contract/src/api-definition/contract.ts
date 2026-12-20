@@ -33,6 +33,15 @@ import {
 } from "../agents/events.ts";
 import { renameAgentProcedure } from "../agents/rename.ts";
 import {
+  ALERTS_COMMON_SCHEMAS,
+  getPushConfigProcedure,
+  reportPresenceProcedure,
+  rotateVapidProcedure,
+  sendTestPushProcedure,
+  subscribePushProcedure,
+  unsubscribePushProcedure,
+} from "../alerts/alerts-contract.ts";
+import {
   AgentSummarySchema,
   ListAgentsOutputSchema,
   MarkAgentReadInputSchema,
@@ -131,6 +140,14 @@ export const contract = {
     list: listQuestionsProcedure,
     answer: answerQuestionProcedure,
   },
+  alerts: {
+    getPushConfig: getPushConfigProcedure,
+    subscribePush: subscribePushProcedure,
+    unsubscribePush: unsubscribePushProcedure,
+    sendTestPush: sendTestPushProcedure,
+    rotateVapid: rotateVapidProcedure,
+    reportPresence: reportPresenceProcedure,
+  },
   ci: {
     list: listCiProcedure,
   },
@@ -206,5 +223,6 @@ export const CONTRACT_COMMON_SCHEMAS = {
   RevokeDeviceOutput: { schema: RevokeDeviceOutputSchema },
   ...SEGMENT3_COMMON_SCHEMAS,
   ...SEGMENT5_COMMON_SCHEMAS,
+  ...ALERTS_COMMON_SCHEMAS,
   ...WORK_GROUPS_COMMON_SCHEMAS,
 } as const;

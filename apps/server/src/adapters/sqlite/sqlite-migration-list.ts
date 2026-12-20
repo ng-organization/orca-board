@@ -124,4 +124,28 @@ export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
       `);
     },
   },
+  {
+    version: 18,
+    name: "create_push_subscriptions",
+    up(db: DatabaseSync): void {
+      db.exec(`
+        CREATE TABLE push_subscriptions (
+          device_id TEXT PRIMARY KEY REFERENCES devices(device_id),
+          endpoint TEXT,
+          p256dh TEXT,
+          auth TEXT,
+          vapid_public_key TEXT,
+          client_kind TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          last_push_status TEXT,
+          last_push_at TEXT,
+          last_success_at TEXT,
+          consecutive_failures INTEGER NOT NULL DEFAULT 0,
+          last_http_status INTEGER,
+          last_error_code TEXT
+        ) STRICT;
+      `);
+    },
+  },
 ];

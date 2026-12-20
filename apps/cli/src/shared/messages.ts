@@ -80,6 +80,7 @@ export const CLI_DETAIL_I18N_KEYS = {
   COMMAND_QUESTIONS_REGISTER_SUMMARY: "cli.help.command.questions.register",
   COMMAND_QUESTIONS_WAIT_SUMMARY: "cli.help.command.questions.wait",
   COMMAND_QUESTIONS_CANCEL_SUMMARY: "cli.help.command.questions.cancel",
+  COMMAND_ALERTS_ROTATE_VAPID_SUMMARY: "cli.help.command.alerts.rotate_vapid",
   BACKEND_NOT_RUNNING: "cli.error.backend_not_running",
   CREDENTIAL_MISSING: "cli.error.credential_missing",
   CREDENTIAL_INVALID: "cli.error.credential_invalid",
@@ -169,6 +170,7 @@ export const PROCEDURE_SUMMARY_I18N_KEYS: Readonly<
   "questions.register": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_REGISTER_SUMMARY,
   "questions.wait": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_WAIT_SUMMARY,
   "questions.cancel": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_CANCEL_SUMMARY,
+  "alerts.rotateVapid": CLI_DETAIL_I18N_KEYS.COMMAND_ALERTS_ROTATE_VAPID_SUMMARY,
   ...WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS,
 };
 

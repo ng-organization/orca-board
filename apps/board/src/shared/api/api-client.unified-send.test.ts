@@ -176,6 +176,7 @@ const EXPECTED_MESSAGE_KEYS: Readonly<Record<BoardApiErrorCode, string>> = {
   INTERNAL_ERROR: "errors.message.internal_error",
   DEVICE_NOT_FOUND: "errors.message.device_not_found",
   RATE_LIMITED: "errors.message.rate_limited",
+  PUSH_SUBSCRIPTION_NOT_FOUND: "errors.message.agent_not_found",
   TERMINAL_NOT_FOUND: "errors.message.agent_not_found",
   CONVERSATION_SESSION_NOT_FOUND: "errors.message.agent_not_found",
   CONVERSATION_OUTPUT_NOT_FOUND: "errors.message.agent_not_found",
