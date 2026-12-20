@@ -19,12 +19,21 @@ import { dirname, join } from "node:path";
 import { normalizeToolVersion } from "../release/dependency-checks.ts";
 
 const HARDLINK_FALLBACK_CODES: ReadonlySet<string> = new Set([
-  "EXDEV", "EPERM", "EACCES", "ENOTSUP", "EMLINK",
+  "EXDEV",
+  "EPERM",
+  "EACCES",
+  "ENOTSUP",
+  "EMLINK",
 ]);
 const LIBNODE_SHARED_RE = /^libnode(?:\.[A-Za-z0-9_-]+)*\.(?:dylib|so(?:\.[0-9]+)*)$/u;
 
 function isErrnoInSet(err: unknown, codes: ReadonlySet<string>): boolean {
-  return err instanceof Error && "code" in err && typeof err.code === "string" && codes.has(err.code);
+  return (
+    err instanceof Error &&
+    "code" in err &&
+    typeof err.code === "string" &&
+    codes.has(err.code)
+  );
 }
 
 async function fsyncFilePath(filePath: string): Promise<void> {

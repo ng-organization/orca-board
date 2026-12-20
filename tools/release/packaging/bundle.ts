@@ -72,7 +72,9 @@ interface CommitRootTexts {
 }
 
 function unwrapSettledResult<T>(result: PromiseSettledResult<T>): T {
-  if (result.status === "fulfilled") return result.value;
+  if (result.status === "fulfilled") {
+    return result.value;
+  }
   const reason: unknown = result.reason;
   throw reason instanceof Error ? reason : new Error(formatUnknownError(reason));
 }
@@ -83,7 +85,9 @@ async function readRequiredCommitText(
   repoRelPath: string,
 ): Promise<string> {
   const content = await readGitFileAtCommit(repoRoot, commitSha, repoRelPath);
-  if (content === null) throw new Error(`目标提交 ${commitSha} 缺少 ${repoRelPath} 文件。`);
+  if (content === null) {
+    throw new Error(`目标提交 ${commitSha} 缺少 ${repoRelPath} 文件。`);
+  }
   return content;
 }
 
@@ -257,17 +261,32 @@ export async function packageReleaseTargets(
   try {
     const stagingAppDir = join(workDir, "app");
     const nodeBinaries = await prepareReleaseWorkDir({
-      options, activeTargets, stageApp, workDir, stagingAppDir,
+      options,
+      activeTargets,
+      stageApp,
+      workDir,
+      stagingAppDir,
     });
-    const buildId = await deriveStagedAppBuildId(stagingAppDir, options.commitSha);
+    const buildId = await deriveStagedAppBuildId(stagingAppDir);
     const { artifacts, archivePaths } = await packSelectedTargets({
-      options, activeTargets, publishedAt, buildId, stagingAppDir,
-      bundleBaseDir: join(workDir, "bundles"), commitTexts, nodeBinaries,
+      options,
+      activeTargets,
+      publishedAt,
+      buildId,
+      stagingAppDir,
+      bundleBaseDir: join(workDir, "bundles"),
+      commitTexts,
+      nodeBinaries,
     });
     const manifest: PackagedManifestSummary = {
-      schemaVersion: 1, version: options.version, releaseSeq: options.releaseSeq,
-      tag: options.tag, commitSha: options.commitSha, publishedAt,
-      nodeVersion: options.nodeVersion, artifacts,
+      schemaVersion: 1,
+      version: options.version,
+      releaseSeq: options.releaseSeq,
+      tag: options.tag,
+      commitSha: options.commitSha,
+      publishedAt,
+      nodeVersion: options.nodeVersion,
+      artifacts,
     };
     const isFullRelease = activeTargets.length === RELEASE_TARGETS.length;
     const { manifestText, checksumsText } = formatManifestAndChecksums(manifest, isFullRelease);

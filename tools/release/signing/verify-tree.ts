@@ -160,7 +160,7 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
     ]);
     const [appSnapshot, buildId] = await Promise.all([
       snapshotDirectoryTree(stagingAppDir),
-      deriveStagedAppBuildId(stagingAppDir, params.manifest.commitSha),
+      deriveStagedAppBuildId(stagingAppDir),
     ]);
     await verifyAllTargetSnapshots({
       manifest: params.manifest,

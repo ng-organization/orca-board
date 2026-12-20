@@ -17,7 +17,7 @@ curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64-ch
 What `install.sh` guarantees:
 
 - Verifies `SHA256SUMS.txt` first and scans every `tar` archive entry for unsafe paths or symlinks before extracting anything to disk.
-- Prints the bundled Ed25519 public key fingerprint on first install (refusing if `--expected-key-fingerprint` does not match); on machines with an existing installation, verifies `release-manifest.sig.json` strictly against the locally pinned public key and blocks any `releaseSeq` downgrade.
+- Computes, prints, and enforces `--expected-key-fingerprint` outside the candidate bundle before running any binary inside it. On fresh install, verifies `release-manifest.sig.json` externally when host `node` or OpenSSL 3+ is available; on bare macOS with only LibreSSL and no host `node`, first install relies on HTTPS, `SHA256SUMS.txt`, and external key fingerprint verification before running bundled Node for manifest self-check. On machines with an existing installation, verifies strictly with the locally pinned `current/bin/node` and public key and blocks any `releaseSeq` downgrade.
 - Writes a POSIX wrapper launcher at `~/.local/bin/orca` (add `~/.local/bin` to your `PATH` if needed) and an atomic `install-receipt.json`. Pass `--no-setup` in automated scripts when you want to run setup later.
 
 ## First-Time Setup and Adopting an Existing Checkout

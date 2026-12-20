@@ -45,6 +45,7 @@ async function bundleGuardEntries(
       emptyOutDir: true,
       target: "node22",
       ssr: true,
+      // Rolldown emits non-deterministic chunk hashes across export paths when minify is false.
       minify: true,
       rolldownOptions: {
         cwd: sourceRoot,
