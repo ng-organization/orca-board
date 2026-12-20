@@ -1,4 +1,10 @@
 import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
+import {
+  createHostReachabilityProbe,
+  formatWithTailscaleHint,
+  isNavigatorOffline,
+  type HostReachabilityProbe,
+} from "../../shared/shell/host-reachability.ts";
 import { readBrowserStorageItem } from "../../shared/shell/safe-storage.ts";
 
 const ROOT_ID = "orca-board-root";
@@ -7,10 +13,8 @@ const LOCALE_KEY = "orca-board.locale";
 const SHELL_CACHE_PREFIX = "orca-board-shell:";
 const DISMISS_GLOBAL_KEY = "__ORCA_BOOT_FALLBACK_DISMISS__";
 const MAIN_SCRIPT_SELECTOR = 'script[type="module"][src*="/assets/index-"]';
-const HEALTH_PROBE_PATH = "/health";
 const BOOT_TIMEOUT_MS = 10_000;
 const SLOW_BOOT_MAX_MS = 120_000;
-const HEALTH_PROBE_TIMEOUT_MS = 3_000;
 const RUNTIME_ERROR_GRACE_MS = 50;
 const CACHE_CLEAR_TIMEOUT_MS = 3_000;
 
@@ -26,7 +30,7 @@ interface FallbackState {
   mode: FallbackMode; reloading: boolean;
   mainScriptLoaded: boolean; mainScriptErrored: boolean; windowLoaded: boolean; runtimeErrored: boolean;
   bootTimer: number | null; hardTimeoutTimer: number | null; graceTimer: number | null;
-  probeTimer: number | null; probeController: AbortController | null; observer: MutationObserver | null;
+  reachabilityProbe: HostReachabilityProbe; observer: MutationObserver | null;
 }
 
 interface FallbackContext { readonly state: FallbackState; detachListeners: () => void }
@@ -42,17 +46,16 @@ function readSlowCopy(locale: FallbackLocale): SlowCopy {
 function readFailureCopy(locale: FallbackLocale, kind: FailureKind): FailureCopy {
   const d = dict(locale);
   return kind === "unreachable"
-    ? { heading: d["shell_recovery.unreachable_heading"], body: d["shell_recovery.unreachable_boot_body"], action: d["shell_recovery.reload_action"] }
+    ? {
+        heading: d["shell_recovery.unreachable_heading"],
+        body: formatWithTailscaleHint(d["shell_recovery.unreachable_boot_body"], d["shell_recovery.unreachable_tailscale_hint"]),
+        action: d["shell_recovery.reload_action"],
+      }
     : { heading: d["shell_recovery.boot_heading"], body: d["shell_recovery.boot_body"], action: d["shell_recovery.reload_action"] };
 }
 
 const formatError = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-const isNavigatorOffline = (): boolean => typeof navigator !== "undefined" && !navigator.onLine;
 const isTerminalMode = (mode: FallbackMode): boolean => mode === "dismissed" || mode === "failed" || mode === "unreachable";
-
-function isFetchNetworkError(err: unknown): boolean {
-  return err instanceof TypeError || (typeof err === "object" && err !== null && "name" in err && err.name === "TypeError");
-}
 
 function resolveLocale(): FallbackLocale {
   const stored = readBrowserStorageItem("local", LOCALE_KEY);
@@ -110,13 +113,6 @@ function clearTimers(state: FallbackState): void {
   state.graceTimer = clearTimer(state.graceTimer);
 }
 
-function cancelHealthProbe(state: FallbackState): void {
-  state.probeTimer = clearTimer(state.probeTimer);
-  const controller = state.probeController;
-  state.probeController = null;
-  if (controller !== null && !controller.signal.aborted) controller.abort();
-}
-
 function buildCardShell(copy: SlowCopy): HTMLDivElement {
   const card = document.createElement("div");
   card.className = "boot-fallback-card";
@@ -154,7 +150,7 @@ function presentCard(container: HTMLElement, role: "status" | "alert", card: HTM
 function triggerReload(state: FallbackState, button: HTMLButtonElement): void {
   if (state.reloading) return;
   state.reloading = true;
-  cancelHealthProbe(state);
+  state.reachabilityProbe.cancel();
   button.disabled = true;
   let navigated = false;
   const navigate = (): void => {
@@ -176,14 +172,14 @@ function triggerReload(state: FallbackState, button: HTMLButtonElement): void {
 function createInitialState(): FallbackState {
   return {
     mode: "idle", reloading: false, mainScriptLoaded: false, mainScriptErrored: false, windowLoaded: false, runtimeErrored: false,
-    bootTimer: null, hardTimeoutTimer: null, graceTimer: null, probeTimer: null, probeController: null, observer: null,
+    bootTimer: null, hardTimeoutTimer: null, graceTimer: null, reachabilityProbe: createHostReachabilityProbe(), observer: null,
   };
 }
 
 function dismissFallback(ctx: FallbackContext): void {
   if (ctx.state.mode === "dismissed") return;
   ctx.state.mode = "dismissed";
-  cancelHealthProbe(ctx.state);
+  ctx.state.reachabilityProbe.cancel();
   clearTimers(ctx.state);
   ctx.detachListeners();
   ctx.state.observer?.disconnect();
@@ -208,36 +204,13 @@ function scheduleFailureGrace(ctx: FallbackContext, kind: FailureKind = "failed"
   state.graceTimer = window.setTimeout(() => { state.graceTimer = null; presentFailure(ctx, kind, probe); }, RUNTIME_ERROR_GRACE_MS);
 }
 
-function handleHealthProbeError(ctx: FallbackContext, controller: AbortController | null, didTimeout: () => boolean, err: unknown): void {
-  const { state } = ctx;
-  if (state.probeController !== controller) return;
-  state.probeTimer = clearTimer(state.probeTimer);
-  state.probeController = null;
-  if (state.reloading || state.mode === "dismissed" || state.mode === "unreachable") return;
-  if (isBoardMounted()) { dismissFallback(ctx); return; }
-  const aborted = controller !== null && controller.signal.aborted;
-  if (isNavigatorOffline() || (!didTimeout() && !aborted && isFetchNetworkError(err))) presentFailure(ctx, "unreachable");
-}
-
 function startHealthProbe(ctx: FallbackContext): void {
-  const { state } = ctx;
-  cancelHealthProbe(state);
-  if (isNavigatorOffline()) { presentFailure(ctx, "unreachable"); return; }
-  if (typeof window.fetch !== "function") return;
-  const controller = typeof AbortController === "function" ? new AbortController() : null;
-  let timedOut = false;
-  state.probeController = controller;
-  state.probeTimer = window.setTimeout(() => {
-    state.probeTimer = null;
-    timedOut = true;
-    if (controller !== null && !controller.signal.aborted) controller.abort();
-    else if (isNavigatorOffline()) handleHealthProbeError(ctx, controller, () => timedOut, new Error("offline"));
-  }, HEALTH_PROBE_TIMEOUT_MS);
-  const init: RequestInit = controller === null ? { cache: "no-store" } : { cache: "no-store", signal: controller.signal };
-  window.fetch(HEALTH_PROBE_PATH, init).then(
-    () => { if (state.probeController === controller) { state.probeTimer = clearTimer(state.probeTimer); state.probeController = null; } },
-    (err: unknown) => { handleHealthProbeError(ctx, controller, () => timedOut, err); },
-  );
+  ctx.state.reachabilityProbe.start((verdict) => {
+    const { state } = ctx;
+    if (state.reloading || state.mode === "dismissed" || state.mode === "unreachable") return;
+    if (isBoardMounted()) { dismissFallback(ctx); return; }
+    if (verdict === "unreachable") presentFailure(ctx, "unreachable");
+  });
 }
 
 function presentFailure(ctx: FallbackContext, kind: FailureKind = "failed", probe = false): void {
@@ -250,7 +223,7 @@ function presentFailure(ctx: FallbackContext, kind: FailureKind = "failed", prob
   const container = ensureFallbackContainer();
   if (container === null) { scheduleFailureGrace(ctx, resolvedKind, probe); return; }
   state.mode = resolvedKind;
-  cancelHealthProbe(state);
+  state.reachabilityProbe.cancel();
   clearTimers(state);
   ctx.detachListeners();
   presentCard(container, "alert", buildFailureCard(readFailureCopy(resolveLocale(), resolvedKind), (btn) => { triggerReload(state, btn); }));

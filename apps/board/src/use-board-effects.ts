@@ -197,6 +197,7 @@ export function useEventStreamEffect(params: {
     const streamHandle = startBoardEventStream({
       adapter: params.session.eventStreamAdapter,
       store: params.session.boardStore,
+      fetchHealth: (init) => params.session.apiBundle.fetchHealth(init),
       now: () => callbacksRef.current.now(),
       onUnauthorized: () => { callbacksRef.current.onUnauthorized(); },
       onVersionMismatch: () => { callbacksRef.current.onVersionMismatch(); },

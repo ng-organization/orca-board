@@ -1,5 +1,6 @@
 import { CONTRACT_VERSION } from "@orca-board/contract";
 import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
+import { formatWithTailscaleHint, isFetchNetworkError } from "../../shared/shell/host-reachability.ts";
 import {
   SHELL_CACHE_PREFIX, buildShellCacheName, classifyShellRequest,
   discoverHtmlShellAssets, extractCssAssetUrls, extractManifestIconUrls,
@@ -28,7 +29,9 @@ type SwErrorReason = "upstream_error" | "network_error" | "fetch_failed";
 const SW_ERROR_PAGE_CSP = "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 function swBilingual(key: keyof typeof zhCnShellRecovery): string {
-  return `${zhCnShellRecovery[key]} / ${enShellRecovery[key]}`;
+  const zh = formatWithTailscaleHint(zhCnShellRecovery[key], zhCnShellRecovery["shell_recovery.unreachable_tailscale_hint"]);
+  const en = formatWithTailscaleHint(enShellRecovery[key], enShellRecovery["shell_recovery.unreachable_tailscale_hint"]);
+  return `${zh} / ${en}`;
 }
 
 function buildSwErrorPageHtml(reason: SwErrorReason): string {
@@ -213,7 +216,7 @@ async function respondShellNavigation(
   } catch (err: unknown) {
     const intactCached = await matchIntactCachedRoot(cache, rootUrl, host.origin);
     if (intactCached !== null) return intactCached;
-    const reason = err instanceof TypeError ? "network_error" : "fetch_failed";
+    const reason = isFetchNetworkError(err) ? "network_error" : "fetch_failed";
     return buildSwErrorPageResponse(503, reason);
   }
 }

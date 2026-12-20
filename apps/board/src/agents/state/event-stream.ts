@@ -13,6 +13,11 @@ import {
   subscribeDocumentVisibility,
 } from "../../shared/api/foreground-wake.ts";
 import { startAbortableReconnectLoop } from "../../shared/api/reconnect-stream.ts";
+import {
+  createHostReachabilityProbe,
+  isFetchNetworkError,
+  type HostReachabilityProbe,
+} from "../../shared/shell/host-reachability.ts";
 import { resolveDisconnectedState, type BoardStore } from "./board-store.ts";
 
 export interface EventStreamAdapter {
@@ -27,6 +32,7 @@ export interface BoardEventStreamOptions {
   readonly store: BoardStore;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+  readonly fetchHealth?: ((init: RequestInit) => Promise<Response>) | undefined;
   readonly now?: () => number;
   readonly initialBackoffMs?: number;
   readonly maxBackoffMs?: number;
@@ -46,6 +52,7 @@ type StreamAttemptOutcome =
       readonly resetBackoff: boolean;
       readonly immediate: boolean;
       readonly errorCode: BoardApiErrorCode | null;
+      readonly isNetworkFailure: boolean;
     };
 
 export function createOrpcEventStreamAdapter(
@@ -76,6 +83,7 @@ interface ConsumeStreamResult {
 async function consumeStreamOnce(
   adapter: EventStreamAdapter,
   store: BoardStore,
+  reachabilityProbe: HostReachabilityProbe,
   outerSignal: AbortSignal,
   now: () => number,
   progress: { connected: boolean },
@@ -96,6 +104,7 @@ async function consumeStreamOnce(
       return { connected: false, resyncRequested: false };
     }
     progress.connected = true;
+    reachabilityProbe.cancel();
     store.setConnectionState("connected", now());
     for await (const rawEvent of stream) {
       if (isSignalAborted(outerSignal)) {
@@ -117,6 +126,7 @@ async function consumeStreamOnce(
 
 async function runSingleAttempt(
   options: BoardEventStreamOptions,
+  reachabilityProbe: HostReachabilityProbe,
   signal: AbortSignal,
   now: () => number,
 ): Promise<StreamAttemptOutcome> {
@@ -125,6 +135,7 @@ async function runSingleAttempt(
     const result = await consumeStreamOnce(
       options.adapter,
       options.store,
+      reachabilityProbe,
       signal,
       now,
       progress,
@@ -137,6 +148,7 @@ async function runSingleAttempt(
       resetBackoff: result.connected && !result.resyncRequested,
       immediate: result.resyncRequested,
       errorCode: null,
+      isNetworkFailure: false,
     };
   } catch (err: unknown) {
     if (isSignalAborted(signal)) {
@@ -144,11 +156,14 @@ async function runSingleAttempt(
     }
     const code = classifyApiError(err);
     if (code === "UNAUTHORIZED") {
+      reachabilityProbe.cancel();
       options.store.clearAll();
       options.onUnauthorized();
       return { action: "stop", reason: code };
     }
     if (code === "CONTRACT_VERSION_MISMATCH") {
+      reachabilityProbe.cancel();
+      options.store.setHostUnreachable(false);
       options.store.setError(code);
       options.onVersionMismatch();
       return { action: "stop", reason: code };
@@ -159,6 +174,7 @@ async function runSingleAttempt(
       resetBackoff: progress.connected,
       immediate: false,
       errorCode: code,
+      isNetworkFailure: isFetchNetworkError(err),
     };
   }
 }
@@ -169,6 +185,25 @@ function markDisconnectedState(store: BoardStore, currentNow: number): void {
   store.setConnectionState(resolveDisconnectedState(sinceMs, currentNow), currentNow);
 }
 
+function syncDisconnectedReachability(
+  store: BoardStore,
+  reachabilityProbe: HostReachabilityProbe,
+  isNetworkFailure: boolean,
+): void {
+  if (!isNetworkFailure) {
+    reachabilityProbe.cancel();
+    store.setHostUnreachable(false);
+    return;
+  }
+  reachabilityProbe.start((verdict) => {
+    if (verdict === "unreachable") {
+      store.setHostUnreachable(true);
+    } else if (verdict === "reachable") {
+      store.setHostUnreachable(false);
+    }
+  });
+}
+
 export function startBoardEventStream(options: BoardEventStreamOptions): {
   readonly stop: () => void;
   readonly done: Promise<void>;
@@ -176,6 +211,9 @@ export function startBoardEventStream(options: BoardEventStreamOptions): {
   const initialMs = options.initialBackoffMs ?? DEFAULT_INITIAL_BACKOFF_MS;
   const maxMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
   const now = options.now ?? Date.now;
+  const reachabilityProbe = createHostReachabilityProbe({
+    fetchHealth: options.fetchHealth,
+  });
   options.store.syncVisibility(isDocumentHidden(), now());
   const unsubscribeVisibility = subscribeDocumentVisibility((hidden) => {
     options.store.syncVisibility(hidden, now());
@@ -190,11 +228,13 @@ export function startBoardEventStream(options: BoardEventStreamOptions): {
       } else {
         markDisconnectedState(options.store, now());
       }
-      const outcome = await runSingleAttempt(options, signal, now);
+      const outcome = await runSingleAttempt(options, reachabilityProbe, signal, now);
       if (outcome.action === "stop") {
+        reachabilityProbe.cancel();
         return { action: "stop" };
       }
       markDisconnectedState(options.store, now());
+      syncDisconnectedReachability(options.store, reachabilityProbe, outcome.isNetworkFailure);
       return {
         action: "retry",
         resetBackoff: outcome.resetBackoff,
@@ -208,13 +248,16 @@ export function startBoardEventStream(options: BoardEventStreamOptions): {
       : {}),
   });
 
-  const done = loop.done.finally(() => {
+  const cleanup = (): void => {
+    reachabilityProbe.cancel();
     unsubscribeVisibility();
-  });
+  };
+
+  const done = loop.done.finally(cleanup);
 
   return {
     stop(): void {
-      unsubscribeVisibility();
+      cleanup();
       loop.stop();
     },
     done,
