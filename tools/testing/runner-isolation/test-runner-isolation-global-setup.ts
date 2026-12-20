@@ -11,6 +11,10 @@ import {
   type IsolatedTestEnvDirs,
 } from "@orca-board/host-runtime";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
+import {
+  UNIT_PORT_VIOLATIONS_DIR_NAME,
+  assertNoPersistedUnitPortViolations,
+} from "./test-runner-isolation-port-guard.ts";
 
 const RUN_ROOT_PREFIX = "orca-test-run-";
 const SYSTEMCTL_PROBE_TIMEOUT_MS = 5_000;
@@ -24,6 +28,7 @@ async function ensureIsolationDirs(dirs: IsolatedTestEnvDirs): Promise<void> {
     dirs.xdgCacheHome,
     dirs.xdgRuntimeDir,
     join(dirs.rootDir, "files"),
+    join(dirs.rootDir, UNIT_PORT_VIOLATIONS_DIR_NAME),
   ];
   for (const dir of dirList) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -85,6 +90,10 @@ export default async function setupTestRunnerIsolation(): Promise<() => Promise<
     throw err;
   }
   return async () => {
-    await cleanupRunRoot(runRoot);
+    try {
+      assertNoPersistedUnitPortViolations(runRoot);
+    } finally {
+      await cleanupRunRoot(runRoot);
+    }
   };
 }
