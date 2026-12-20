@@ -7,6 +7,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -48,16 +49,22 @@ export type SettingsUpdateResult =
       readonly detail: string;
     };
 
-export function isPlainObject(value: unknown): value is SettingsJsonObject {
+function isPlainObject(value: unknown): value is SettingsJsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function parseJsonObject(text: string): SettingsJsonObject {
-  const parsed: unknown = JSON.parse(text);
-  if (!isPlainObject(parsed)) {
-    throw new SyntaxError("Expected a JSON object");
-  }
-  return parsed;
+// Keep @orca-board/contract and zod dynamically imported so host-runtime stays
+// free of eager contract/zod loads during test-runner isolation setup (#257).
+async function parseJsonObject(text: string): Promise<SettingsJsonObject> {
+  const [{ parseJson }, { z }] = await Promise.all([
+    import("@orca-board/contract"),
+    import("zod"),
+  ]);
+  return parseJson(text, z.record(z.string(), z.unknown()));
+}
+
+export function isInvalidJsonError(err: unknown): boolean {
+  return err instanceof SyntaxError || (err instanceof Error && err.name === "ZodError");
 }
 
 function sha256Hex(raw: string | Buffer): string {
@@ -73,6 +80,24 @@ function isMissingError(err: unknown): boolean {
   return err instanceof Error && "code" in err && err.code === "ENOENT";
 }
 
+function resolveDanglingSymlinkTarget(settingsPath: string): string {
+  let current = resolve(settingsPath);
+  const seen = new Set<string>();
+  while (!seen.has(current) && seen.size < 40) {
+    seen.add(current);
+    let isLink: boolean;
+    try {
+      isLink = lstatSync(current).isSymbolicLink();
+    } catch (err: unknown) {
+      if (isMissingError(err)) return current;
+      throw err;
+    }
+    if (!isLink) return current;
+    current = resolve(dirname(current), readlinkSync(current));
+  }
+  return current;
+}
+
 function resolveSymlinkRealpath(settingsPath: string): {
   readonly targetPath: string;
   readonly exists: boolean;
@@ -80,7 +105,9 @@ function resolveSymlinkRealpath(settingsPath: string): {
   try {
     return { targetPath: realpathSync(settingsPath), exists: true };
   } catch (err: unknown) {
-    if (isMissingError(err)) return { targetPath: resolve(settingsPath), exists: false };
+    if (isMissingError(err)) {
+      return { targetPath: resolveDanglingSymlinkTarget(settingsPath), exists: false };
+    }
     throw err;
   }
 }
@@ -141,23 +168,25 @@ function defaultSnapshot(targetPath: string): LoadedSettingsSnapshot {
   };
 }
 
-export function readSettingsSnapshot(settingsPath: string): SettingsReadResult {
+function toReadFailure(err: unknown): SettingsReadResult {
+  const detail = err instanceof Error ? err.message : String(err);
+  if (isInvalidJsonError(err)) return { ok: false, reason: "invalid_json", detail };
+  return { ok: false, reason: isPermissionError(err) ? "read_only" : "unreadable", detail };
+}
+
+export async function readSettingsSnapshot(settingsPath: string): Promise<SettingsReadResult> {
   let resolved: { readonly targetPath: string; readonly exists: boolean };
   try {
     resolved = resolveSettingsTargetPath(settingsPath);
   } catch (err: unknown) {
-    return {
-      ok: false,
-      reason: isPermissionError(err) ? "read_only" : "unreadable",
-      detail: err instanceof Error ? err.message : String(err),
-    };
+    return toReadFailure(err);
   }
   if (!resolved.exists) return { ok: true, snapshot: defaultSnapshot(resolved.targetPath) };
   try {
     const raw = readFileSync(resolved.targetPath);
     const mode = statSync(resolved.targetPath).mode & 0o777;
     const text = raw.toString("utf8");
-    const value = text.trim().length === 0 ? {} : parseJsonObject(text);
+    const value = text.trim().length === 0 ? {} : await parseJsonObject(text);
     return {
       ok: true,
       snapshot: {
@@ -170,14 +199,7 @@ export function readSettingsSnapshot(settingsPath: string): SettingsReadResult {
       },
     };
   } catch (err: unknown) {
-    if (err instanceof SyntaxError) {
-      return { ok: false, reason: "invalid_json", detail: err.message };
-    }
-    return {
-      ok: false,
-      reason: isPermissionError(err) ? "read_only" : "unreadable",
-      detail: err instanceof Error ? err.message : String(err),
-    };
+    return toReadFailure(err);
   }
 }
 
@@ -222,11 +244,11 @@ export type SettingsTransformDecision =
   | { readonly kind: "unsupported"; readonly detail: string }
   | { readonly kind: "write"; readonly nextValue: SettingsJsonObject };
 
-function attemptSettingsWrite(
+async function attemptSettingsWrite(
   settingsPath: string,
   transform: (current: SettingsJsonObject) => SettingsTransformDecision,
-): SettingsUpdateResult | "retry" {
-  const readRes = readSettingsSnapshot(settingsPath);
+): Promise<SettingsUpdateResult | "retry"> {
+  const readRes = await readSettingsSnapshot(settingsPath);
   if (!readRes.ok) return readRes;
   const { snapshot } = readRes;
   const decision = transform(snapshot.value);
@@ -247,12 +269,12 @@ function attemptSettingsWrite(
   }
 }
 
-export function updateSettingsJsonWithHashRetry(
+export async function updateSettingsJsonWithHashRetry(
   settingsPath: string,
   transform: (current: SettingsJsonObject) => SettingsTransformDecision,
-): SettingsUpdateResult {
+): Promise<SettingsUpdateResult> {
   for (let attempt = 0; attempt < MAX_CONCURRENCY_RETRIES; attempt += 1) {
-    const res = attemptSettingsWrite(settingsPath, transform);
+    const res = await attemptSettingsWrite(settingsPath, transform);
     if (res !== "retry") return res;
   }
   return {

@@ -131,14 +131,8 @@ async function refreshStatuslineAfterSwitch(
     const res = await ctx.adapter.runCommand(newOrcaBin, argv, 10_000, { env: ctx.env });
     if (res.spawnErrorCode === null && !res.timedOut && res.exitCode === 0) return;
   }
-  const svcCtxRes = await buildReleaseServiceOpContext({
-    env: ctx.env, homeDir: ctx.homeDir, installRoot: installPaths.installRoot, ...optHome,
-    fallbackPort: port, adapter: ctx.adapter, translator: ctx.translator,
-  });
-  refreshClaudeStatuslineIfManaged({
-    installPaths, runtimePaths: rt, serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null,
-    env: ctx.env, homeDir: ctx.homeDir, ...optHome,
-  });
+  const svcCtxRes = await buildReleaseServiceOpContext({ env: ctx.env, homeDir: ctx.homeDir, installRoot: installPaths.installRoot, ...optHome, fallbackPort: port, adapter: ctx.adapter, translator: ctx.translator });
+  await refreshClaudeStatuslineIfManaged({ installPaths, runtimePaths: rt, serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null, env: ctx.env, homeDir: ctx.homeDir, ...optHome });
 }
 
 export async function finalizeVerifiedUpgrade(params: {
@@ -163,8 +157,14 @@ export async function finalizeVerifiedUpgrade(params: {
     toSeq: params.toSeq, toBuildId: params.toBuildId, method: params.method,
     backupPath: params.backupPath, previousReceipt: params.previousReceipt, modelDiff: params.modelDiff,
   });
-  await refreshStatuslineAfterSwitch(params.installPaths, params.rt, params.port, params.ctx);
   const notices = [...params.extraNotices];
+  try {
+    await refreshStatuslineAfterSwitch(params.installPaths, params.rt, params.port, params.ctx);
+  } catch (err: unknown) {
+    const msg = params.ctx.translator(CLI_DETAIL_I18N_KEYS.UPGRADE_STATUSLINE_REFRESH_WARN, { detail: err instanceof Error ? err.message : String(err) });
+    params.ctx.writeStderr(`${msg}\n`);
+    notices.push(msg);
+  }
   if (committed.modelDiffChanges !== null) {
     const key = CLI_DETAIL_I18N_KEYS.UPGRADE_MODEL_DIFF_SUMMARY;
     notices.push(params.ctx.translator(key, { changes: committed.modelDiffChanges }));

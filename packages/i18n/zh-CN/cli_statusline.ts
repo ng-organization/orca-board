@@ -32,4 +32,5 @@ export const zhCnCliStatusline = {
   "cli_statusline.uninstall_restored": "已还原 Claude Code 状态栏设置并清理状态栏包装脚本",
   "cli_statusline.uninstall_user_modified": "检测到 Claude Code 状态栏已被手动更改，未覆盖现有设置",
   "cli_statusline.uninstall_restore_failed": "未能还原 Claude Code 状态栏设置（{reason}），已保留包装脚本作为兜底；请手动恢复 settings.json 的 statusLine 字段后自行删除包装脚本。",
+  "cli_statusline.upgrade_refresh_warn": "警告：升级已提交成功，但未能刷新 Claude Code 状态栏包装脚本（{detail}）。",
 } as const;

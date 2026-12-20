@@ -272,7 +272,7 @@ async function handleRefreshStatuslineOnly(
     env: params.env, homeDir: params.homeDir, installRoot: installPaths.installRoot, ...optHome,
     fallbackPort, adapter: params.adapter, translator: params.translator,
   });
-  const refreshed = refreshClaudeStatuslineIfManaged({
+  const refreshed = await refreshClaudeStatuslineIfManaged({
     installPaths, runtimePaths, serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null,
     env: params.env, homeDir: params.homeDir, ...optHome,
   });

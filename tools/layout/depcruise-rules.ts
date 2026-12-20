@@ -10,8 +10,21 @@ export const TEST_DIR_PATH_PATTERN = "(?:^|/)testing/";
 const TEST_FILE_EXEMPT_PATTERN =
   "(?:(?:\\.test|\\.(?:integration|e2e)-helper|-test-fixture)\\.tsx?$|(?:^|/)testing/)";
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
 /**
- * ADR 0012「程序内部」：packages/host-runtime 不准有起进程、连数据库和联网的能力。
+ * 照决定第 70 条（docs/adr/0029-claude-statusline-session-quota.md）：
+ * packages/host-runtime 仅允许以下两个状态栏桥接文件使用 node:child_process。
+ */
+export const HOST_RUNTIME_SUBPROCESS_ALLOWLIST = [
+  "packages/host-runtime/src/claude-statusline/bridge.ts",
+  "packages/host-runtime/src/claude-statusline/bridge-quota-dump.ts",
+] as const;
+
+/**
+ * ADR 0012「程序内部」：packages/host-runtime 不准连数据库和联网。
  */
 export const HOST_RUNTIME_CAPABILITY_RULE: IForbiddenRuleType = {
   name: "host-runtime-no-subprocess-network-db",
@@ -23,7 +36,6 @@ export const HOST_RUNTIME_CAPABILITY_RULE: IForbiddenRuleType = {
   },
   to: {
     path: [
-      "^(?:node:)?child_process$",
       "^(?:node:)?sqlite$",
       "^(?:node:)?(?:http|https|http2|net|tls|dns|dgram)$",
       "^(?:undici|web-push)(?:/|$)",
@@ -33,9 +45,24 @@ export const HOST_RUNTIME_CAPABILITY_RULE: IForbiddenRuleType = {
   },
 };
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-}
+export const HOST_RUNTIME_SUBPROCESS_RULE: IForbiddenRuleType = {
+  name: "host-runtime-no-subprocess-except-statusline-bridge",
+  severity: "error",
+  comment:
+    "packages/host-runtime 除 claude-statusline/bridge.ts 与 claude-statusline/bridge-quota-dump.ts 外，禁止使用 node:child_process（照决定第 70 条，见 docs/adr/0029-claude-statusline-session-quota.md）。",
+  from: {
+    path: "^packages/host-runtime/",
+    pathNot: `^(?:${HOST_RUNTIME_SUBPROCESS_ALLOWLIST.map(escapeRegExp).join("|")})$`,
+  },
+  to: {
+    path: ["^(?:node:)?child_process$"],
+  },
+};
+
+export const HOST_RUNTIME_CAPABILITY_RULES: readonly IForbiddenRuleType[] = [
+  HOST_RUNTIME_CAPABILITY_RULE,
+  HOST_RUNTIME_SUBPROCESS_RULE,
+];
 
 function buildServerSharedRules(slug: string): readonly IForbiddenRuleType[] {
   return [

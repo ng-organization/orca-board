@@ -5,7 +5,11 @@ import { join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { HOST_RUNTIME_CAPABILITY_RULE } from "../../layout/depcruise-rules.ts";
+import {
+  HOST_RUNTIME_CAPABILITY_RULE,
+  HOST_RUNTIME_SUBPROCESS_ALLOWLIST,
+  HOST_RUNTIME_SUBPROCESS_RULE,
+} from "../../layout/depcruise-rules.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const HOST_RUNTIME_DIR = join(REPO_ROOT, "packages/host-runtime");
@@ -40,4 +44,23 @@ it('criterion 4: host-runtime exposes a single entry ("exports" has only ".")', 
   const pkg = parseJson(readFileSync(pkgFile, "utf8"), z.object({ name: z.string(), exports: z.record(z.string(), z.unknown()) }));
   expect(pkg.name).toBe("@orca-board/host-runtime");
   expect(Object.keys(pkg.exports)).toEqual(["."]);
+});
+
+it("criterion 4: host-runtime subprocess rule exempts only bridge.ts and bridge-quota-dump.ts", () => {
+  const expected = [
+    "packages/host-runtime/src/claude-statusline/bridge-quota-dump.ts",
+    "packages/host-runtime/src/claude-statusline/bridge.ts",
+  ];
+  expect([...HOST_RUNTIME_SUBPROCESS_ALLOWLIST].sort()).toEqual(expected);
+  const files = hostRuntimeSourcePaths();
+  const from = RuleFromSchema.parse(HOST_RUNTIME_SUBPROCESS_RULE.from);
+  const governed = new RegExp(from.path, "u");
+  const allowlist = from.pathNot !== undefined ? new RegExp(from.pathNot, "u") : null;
+  const exempted = files
+    .filter((file) => !governed.test(file) || (allowlist !== null && allowlist.test(file)))
+    .sort();
+  expect(exempted).toEqual(expected);
+  const depcruiseConfig = readFileSync(join(REPO_ROOT, ".dependency-cruiser.mjs"), "utf8");
+  expect(depcruiseConfig).toContain("...HOST_RUNTIME_CAPABILITY_RULES,");
+  expect(depcruiseConfig).not.toContain("host-runtime-no-subprocess-except-statusline-bridge");
 });

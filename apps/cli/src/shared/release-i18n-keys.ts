@@ -74,6 +74,7 @@ export const RELEASE_I18N_KEYS = {
   UNINSTALL_STATUSLINE_RESTORED: "cli_statusline.uninstall_restored",
   UNINSTALL_STATUSLINE_USER_MODIFIED: "cli_statusline.uninstall_user_modified",
   UNINSTALL_STATUSLINE_RESTORE_FAILED: "cli_statusline.uninstall_restore_failed",
+  UPGRADE_STATUSLINE_REFRESH_WARN: "cli_statusline.upgrade_refresh_warn",
   SETUP_ADOPT_SCHEMA_TOO_NEW: "cli.setup.adopt_schema_too_new",
   SETUP_ADOPT_CHECKOUT_INVALID: "cli.setup.adopt_checkout_invalid",
   SETUP_ADOPT_UNSUPPORTED_PLATFORM: "cli.setup.adopt_unsupported_platform",

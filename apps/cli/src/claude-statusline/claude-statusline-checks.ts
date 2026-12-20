@@ -77,28 +77,28 @@ export async function runClaudeStatuslineSetupCheck(params: InstallClaudeStatusl
   readonly confirmPrompt: (message: string) => Promise<boolean>;
   readonly translator: CliTranslator;
 }): Promise<DiagnosticCheckItem> {
-  if (params.skip === true) {
-    return formatInstallOutcomeCheck({ status: "not_applicable", code: "skipped" }, params.translator);
-  }
-  if (!params.nonInteractive && params.isInteractiveTty) {
-    const accepted = await params.confirmPrompt(
-      params.translator(CLI_DETAIL_I18N_KEYS.SETUP_STATUSLINE_CONFIRM_PROMPT),
-    );
-    if (!accepted) {
-      return formatInstallOutcomeCheck({ status: "not_applicable", code: "skipped" }, params.translator);
-    }
-  }
-  const outcome = installClaudeStatusline(params);
+  const shouldConfirm = !params.nonInteractive && params.isInteractiveTty;
+  const outcome = await installClaudeStatusline({
+    ...params,
+    ...(shouldConfirm
+      ? {
+          confirmInstall: () =>
+            params.confirmPrompt(
+              params.translator(CLI_DETAIL_I18N_KEYS.SETUP_STATUSLINE_CONFIRM_PROMPT),
+            ),
+        }
+      : {}),
+  });
   return formatInstallOutcomeCheck(outcome, params.translator);
 }
 
-export function buildClaudeStatuslineDoctorChecks(params: {
+export async function buildClaudeStatuslineDoctorChecks(params: {
   readonly installPaths: ResolvedInstallPaths;
   readonly runtimePaths: ResolvedRuntimePaths;
   readonly serviceStateDir: string | null;
   readonly translator: CliTranslator;
-}): readonly DiagnosticCheckItem[] {
-  const results = diagnoseClaudeStatusline({
+}): Promise<readonly DiagnosticCheckItem[]> {
+  const results = await diagnoseClaudeStatusline({
     installPaths: params.installPaths,
     runtimePaths: params.runtimePaths,
     serviceStateDir: params.serviceStateDir,
@@ -110,13 +110,13 @@ export function buildClaudeStatuslineDoctorChecks(params: {
   }));
 }
 
-export function runClaudeStatuslineUninstallStep(params: {
+export async function runClaudeStatuslineUninstallStep(params: {
   readonly installPaths: ResolvedInstallPaths;
   readonly runtimePaths: ResolvedRuntimePaths;
   readonly serviceStateDir: string | null;
   readonly translator: CliTranslator;
-}): { readonly outcome: UninstallStatuslineOutcome; readonly warnings: readonly string[] } {
-  const outcome = uninstallClaudeStatusline({
+}): Promise<{ readonly outcome: UninstallStatuslineOutcome; readonly warnings: readonly string[] }> {
+  const outcome = await uninstallClaudeStatusline({
     installPaths: params.installPaths,
     runtimePaths: params.runtimePaths,
     serviceStateDir: params.serviceStateDir,

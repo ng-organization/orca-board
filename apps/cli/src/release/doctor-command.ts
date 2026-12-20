@@ -281,7 +281,7 @@ export async function executeDoctorCommand(options: ExecuteDoctorCommandOptions)
     fallbackPort: options.config?.port ?? runtimePaths.defaultPort,
     adapter: options.adapter, translator: options.translator,
   });
-  const statuslineChecks = buildClaudeStatuslineDoctorChecks({
+  const statuslineChecks = await buildClaudeStatuslineDoctorChecks({
     installPaths,
     runtimePaths,
     serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null,
