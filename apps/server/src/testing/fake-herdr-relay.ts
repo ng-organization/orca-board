@@ -11,14 +11,17 @@ function buildRelayFsPrelude(options: FakeHcRelayOptions): readonly string[] {
     || options.pidFile !== undefined
     || options.holdSigtermFile !== undefined;
   if (!needsFs) return [];
-  const lines = ['const { appendFileSync, existsSync, writeFileSync } = require("node:fs");'];
+  const lines = ['const { appendFileSync, existsSync, renameSync, writeFileSync } = require("node:fs");'];
   if (options.pidFile !== undefined) {
     lines.push(`appendFileSync(${JSON.stringify(options.pidFile)}, String(process.pid) + "\\n");`);
   }
   if (options.envDumpFile !== undefined) {
     const envVar = options.envDumpVar ?? "HC_SESSION";
+    const targetLiteral = JSON.stringify(options.envDumpFile);
     lines.push(
-      `writeFileSync(${JSON.stringify(options.envDumpFile)}, process.env[${JSON.stringify(envVar)}] ?? "", "utf8");`,
+      `const envTmp = ${targetLiteral} + "." + String(process.pid) + ".tmp";`,
+      `writeFileSync(envTmp, process.env[${JSON.stringify(envVar)}] ?? "", "utf8");`,
+      `renameSync(envTmp, ${targetLiteral});`,
     );
   }
   return lines;
