@@ -8,6 +8,8 @@ import {
   mkdir,
   open,
   readFile,
+  readdir,
+  realpath,
   rename,
   rm,
   stat,
@@ -17,20 +19,12 @@ import { dirname, join } from "node:path";
 import { normalizeToolVersion } from "../release/dependency-checks.ts";
 
 const HARDLINK_FALLBACK_CODES: ReadonlySet<string> = new Set([
-  "EXDEV",
-  "EPERM",
-  "EACCES",
-  "ENOTSUP",
-  "EMLINK",
+  "EXDEV", "EPERM", "EACCES", "ENOTSUP", "EMLINK",
 ]);
+const LIBNODE_SHARED_RE = /^libnode(?:\.[A-Za-z0-9_-]+)*\.(?:dylib|so(?:\.[0-9]+)*)$/u;
 
 function isErrnoInSet(err: unknown, codes: ReadonlySet<string>): boolean {
-  return (
-    err instanceof Error &&
-    "code" in err &&
-    typeof err.code === "string" &&
-    codes.has(err.code)
-  );
+  return err instanceof Error && "code" in err && typeof err.code === "string" && codes.has(err.code);
 }
 
 async function fsyncFilePath(filePath: string): Promise<void> {
@@ -171,40 +165,106 @@ export async function buildShimManifestWithNodeVersion(
     : `${JSON.stringify({ ...record, nodeVersion })}\n`;
 }
 
-async function isAlreadyMatchingRuntimeNode(
-  realSrcNode: string,
-  srcSize: number,
-  srcDev: number,
-  srcIno: number,
-  runtimeNodePath: string,
+async function isAlreadyMatchingRuntimeFile(
+  realSrc: string,
+  srcInfo: { readonly size: number; readonly dev: number; readonly ino: number },
+  destPath: string,
+  expectedMode?: number,
 ): Promise<boolean> {
-  if (!existsSync(runtimeNodePath)) return false;
-  const dstInfo = await lstat(runtimeNodePath);
-  if (!dstInfo.isFile() || dstInfo.isSymbolicLink() || (dstInfo.mode & 0o777) !== 0o755) {
-    return false;
-  }
-  if (dstInfo.dev === srcDev && dstInfo.ino === srcIno) return true;
-  if (dstInfo.size !== srcSize) return false;
-  return (await readFile(runtimeNodePath)).equals(await readFile(realSrcNode));
+  if (!existsSync(destPath)) return false;
+  const dstInfo = await lstat(destPath);
+  if (!dstInfo.isFile() || dstInfo.isSymbolicLink()) return false;
+  if (expectedMode !== undefined && (dstInfo.mode & 0o777) !== expectedMode) return false;
+  if (dstInfo.dev === srcInfo.dev && dstInfo.ino === srcInfo.ino) return true;
+  if (dstInfo.size !== srcInfo.size) return false;
+  return (await readFile(destPath)).equals(await readFile(realSrc));
 }
 
-async function linkOrCopyToTempFile(
-  realSrcNode: string,
-  tmpNodePath: string,
-  forceCopy: boolean,
-): Promise<boolean> {
-  if (forceCopy) {
-    await copyFile(realSrcNode, tmpNodePath);
+async function linkOrCopyToTempFile(params: {
+  readonly realSrc: string;
+  readonly tmpPath: string;
+  readonly forceCopy: boolean;
+  readonly canHardlinkMode: boolean;
+}): Promise<boolean> {
+  if (params.forceCopy || !params.canHardlinkMode) {
+    await copyFile(params.realSrc, params.tmpPath);
     return true;
   }
   try {
-    await link(realSrcNode, tmpNodePath);
+    await link(params.realSrc, params.tmpPath);
     return false;
   } catch (err: unknown) {
     if (!isErrnoInSet(err, HARDLINK_FALLBACK_CODES)) throw err;
-    await copyFile(realSrcNode, tmpNodePath);
+    await copyFile(params.realSrc, params.tmpPath);
     return true;
   }
+}
+
+async function linkOrCopyFileAtomic(params: {
+  readonly realSrc: string;
+  readonly destPath: string;
+  readonly forceCopy: boolean;
+  readonly mode?: number;
+}): Promise<boolean> {
+  const srcInfo = await stat(params.realSrc);
+  if (!srcInfo.isFile()) {
+    throw new Error(`Bundled node source is not a regular file: ${params.realSrc}`);
+  }
+  if (!params.forceCopy) {
+    const matches = await isAlreadyMatchingRuntimeFile(
+      params.realSrc,
+      srcInfo,
+      params.destPath,
+      params.mode,
+    );
+    if (matches) return false;
+  }
+  const dir = dirname(params.destPath);
+  await mkdir(dir, { recursive: true, mode: 0o755 });
+  const rand = randomBytes(4).toString("hex");
+  const tmpPath = join(dir, `.runtime.tmp.${String(process.pid)}.${rand}`);
+  const targetMode = params.mode ?? 0o644;
+  const canHardlinkMode = params.mode === undefined || (srcInfo.mode & 0o777) === params.mode;
+  try {
+    const copied = await linkOrCopyToTempFile({
+      realSrc: params.realSrc,
+      tmpPath,
+      forceCopy: params.forceCopy,
+      canHardlinkMode,
+    });
+    if (copied) {
+      await chmod(tmpPath, targetMode);
+      await fsyncFilePath(tmpPath);
+    }
+    await rename(tmpPath, params.destPath);
+    return true;
+  } catch (err: unknown) {
+    await rm(tmpPath, { force: true });
+    throw err;
+  }
+}
+
+async function syncCompanionLibnodeFiles(
+  realSrcNode: string,
+  runtimeDir: string,
+  forceCopy: boolean,
+): Promise<boolean> {
+  const srcBinDir = dirname(realSrcNode);
+  let changed = false;
+  for (const candidateDir of [srcBinDir, join(srcBinDir, "..", "lib")]) {
+    if (!existsSync(candidateDir)) continue;
+    for (const name of await readdir(candidateDir)) {
+      if (!LIBNODE_SHARED_RE.test(name)) continue;
+      const realLib = await realpath(join(candidateDir, name));
+      const libChanged = await linkOrCopyFileAtomic({
+        realSrc: realLib,
+        destPath: join(runtimeDir, name),
+        forceCopy,
+      });
+      changed = libChanged || changed;
+    }
+  }
+  return changed;
 }
 
 export async function installRuntimeNodeAtomic(params: {
@@ -212,34 +272,20 @@ export async function installRuntimeNodeAtomic(params: {
   readonly runtimeNodePath: string;
   readonly forceCopy: boolean;
 }): Promise<boolean> {
-  const srcInfo = await stat(params.realSrcNode);
-  if (!srcInfo.isFile()) {
-    throw new Error(`Bundled node source is not a regular file: ${params.realSrcNode}`);
-  }
-  if (!params.forceCopy) {
-    const matches = await isAlreadyMatchingRuntimeNode(
-      params.realSrcNode,
-      srcInfo.size,
-      srcInfo.dev,
-      srcInfo.ino,
-      params.runtimeNodePath,
-    );
-    if (matches) return false;
-  }
-
   const runtimeDir = dirname(params.runtimeNodePath);
-  await mkdir(runtimeDir, { recursive: true, mode: 0o755 });
-  const rand = randomBytes(4).toString("hex");
-  const tmpNodePath = join(runtimeDir, `.node.tmp.${String(process.pid)}.${rand}`);
-  try {
-    const copied = await linkOrCopyToTempFile(params.realSrcNode, tmpNodePath, params.forceCopy);
-    await chmod(tmpNodePath, 0o755);
-    if (copied) await fsyncFilePath(tmpNodePath);
-    await rename(tmpNodePath, params.runtimeNodePath);
+  const nodeChanged = await linkOrCopyFileAtomic({
+    realSrc: params.realSrcNode,
+    destPath: params.runtimeNodePath,
+    forceCopy: params.forceCopy,
+    mode: 0o755,
+  });
+  const libsChanged = await syncCompanionLibnodeFiles(
+    params.realSrcNode,
+    runtimeDir,
+    params.forceCopy,
+  );
+  if (nodeChanged || libsChanged) {
     await fsyncDirectoryPath(runtimeDir);
-    return true;
-  } catch (err: unknown) {
-    await rm(tmpNodePath, { force: true });
-    throw err;
   }
+  return nodeChanged || libsChanged;
 }

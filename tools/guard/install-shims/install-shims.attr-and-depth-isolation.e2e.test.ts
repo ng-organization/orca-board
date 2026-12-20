@@ -119,7 +119,7 @@ it("复核 #3：不传 --node-bin 与 --gitleaks-bin 时，真实自动发现（
       HOME: process.env["HOME"],
     },
   });
-  expect(installed.resolvedPaths.nodeBin).toBe(process.execPath);
+  expect(installed.resolvedPaths.nodeBin).toBe(join(fx.installDir, "runtime", "node"));
   expect(installed.resolvedPaths.gitleaksBin).toContain("gitleaks");
   expect(installed.resolvedPaths.realGit).not.toBe(join(fx.binDir, "git"));
   expect(installed.resolvedPaths.realGh).not.toBe(join(fx.binDir, "gh"));

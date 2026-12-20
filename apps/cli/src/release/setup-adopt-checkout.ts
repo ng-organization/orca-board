@@ -134,17 +134,9 @@ async function defaultCheckoutBuilder(
   mkdirSync(stagingOut, { recursive: true, mode: 0o700 });
   try {
     const pkgArgs = [
-      pkgScript,
-      "--tag",
-      `v${CHECKOUT_PACK_VERSION}`,
-      "--commit",
-      fullSha,
-      "--seq",
-      "1",
-      "--out-dir",
-      stagingOut,
-      "--local-node-bin",
-      adapter.execPath,
+      pkgScript, "--tag", `v${CHECKOUT_PACK_VERSION}`, "--commit", fullSha,
+      "--seq", "1", "--target", target, "--out-dir", stagingOut,
+      "--local-node-bin", adapter.execPath,
     ];
     const res = await adapter.runCommand(adapter.execPath, pkgArgs, 120_000);
     if (res.exitCode !== 0) {

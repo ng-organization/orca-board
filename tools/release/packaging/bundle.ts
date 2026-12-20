@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import {
   InstalledReleaseMetadataSchema,
   RELEASE_CHECKSUMS_FILENAME,
@@ -10,17 +8,12 @@ import {
   RELEASE_METADATA_FILENAME,
   RELEASE_TARGETS,
   formatReleaseArchiveFilename,
-  formatReleaseChecksums,
-  parseJson,
   resolveReleaseTarget,
-  serializeReleaseManifest,
   type InstalledReleaseMetadata,
   type ReleaseArtifactEntry,
-  type ReleaseManifest,
   type ReleaseTarget,
 } from "@orca-board/contract";
-import { ORCA_HOME_ENV, computeFileSha256AndSize } from "@orca-board/host-runtime";
-import { z } from "zod";
+import { computeFileSha256AndSize } from "@orca-board/host-runtime";
 import {
   RELEASE_THIRD_PARTY_NOTICES_FILENAME,
   THIRD_PARTY_NOTICES_REPO_PATH,
@@ -28,46 +21,25 @@ import {
 import { formatUnknownError } from "../../quality/check-shared.ts";
 import { readGitFileAtCommit } from "./git-ops.ts";
 import { resolveOfficialNodeBinaries, type ResolvedNodeBinary } from "./node-dist.ts";
+import {
+  deriveStagedAppBuildId,
+  formatManifestAndChecksums,
+  renderOrcaLauncherScript,
+  smokeTestPackedArchive,
+  type PackagedManifestSummary,
+} from "./staged-tree.ts";
 import { exportCleanCommitAndStageApp, isExcludedFromReleaseCopy } from "./staging.ts";
 import {
   collectDirectoryTarEntries,
-  extractStrictTarGz,
   packEntriesToStrictTarGz,
   type CollectedTarTreeEntry,
 } from "./tar-fs.ts";
 
-export { isExcludedFromReleaseCopy };
-
-const execFileAsync = promisify(execFile);
-
-const SmokeVersionSchema = z.object({
-  contractVersion: z.string().min(1),
-});
-
-export function renderOrcaLauncherScript(): string {
-  return [
-    "#!/bin/sh",
-    "set -eu",
-    'SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)',
-    'exec "$SCRIPT_DIR/node" "$SCRIPT_DIR/../app/apps/cli/src/bin.ts" "$@"',
-    "",
-  ].join("\n");
-}
-
-async function smokeTestPackedArchive(archivePath: string): Promise<void> {
-  const smokeDir = await mkdtemp(join(tmpdir(), "orca-release-smoke-"));
-  try {
-    await extractStrictTarGz(archivePath, smokeDir);
-    const orcaBin = join(smokeDir, "bin", "orca");
-    const { stdout } = await execFileAsync(orcaBin, ["--version"], {
-      env: { PATH: "/usr/bin:/bin", HOME: smokeDir, [ORCA_HOME_ENV]: join(smokeDir, "orca-home") },
-      timeout: 10_000,
-    });
-    parseJson(stdout, SmokeVersionSchema);
-  } finally {
-    await rm(smokeDir, { recursive: true, force: true });
-  }
-}
+export {
+  deriveStagedAppBuildId,
+  isExcludedFromReleaseCopy,
+  renderOrcaLauncherScript,
+};
 
 export interface PackageReleaseOptions {
   readonly repoRoot: string;
@@ -79,6 +51,7 @@ export interface PackageReleaseOptions {
   readonly publishedAt?: string;
   readonly outDir: string;
   readonly publicKeyPath: string;
+  readonly targets?: readonly ReleaseTarget[];
   readonly cacheDir?: string;
   readonly localNodeBin?: string;
   readonly skipSmokeTest?: boolean;
@@ -87,7 +60,7 @@ export interface PackageReleaseOptions {
 
 export interface PackageReleaseResult {
   readonly outDir: string;
-  readonly manifest: ReleaseManifest;
+  readonly manifest: PackagedManifestSummary;
   readonly manifestPath: string;
   readonly checksumsPath: string;
   readonly archivePaths: readonly string[];
@@ -99,9 +72,7 @@ interface CommitRootTexts {
 }
 
 function unwrapSettledResult<T>(result: PromiseSettledResult<T>): T {
-  if (result.status === "fulfilled") {
-    return result.value;
-  }
+  if (result.status === "fulfilled") return result.value;
   const reason: unknown = result.reason;
   throw reason instanceof Error ? reason : new Error(formatUnknownError(reason));
 }
@@ -112,9 +83,7 @@ async function readRequiredCommitText(
   repoRelPath: string,
 ): Promise<string> {
   const content = await readGitFileAtCommit(repoRoot, commitSha, repoRelPath);
-  if (content === null) {
-    throw new Error(`目标提交 ${commitSha} 缺少 ${repoRelPath} 文件。`);
-  }
+  if (content === null) throw new Error(`目标提交 ${commitSha} 缺少 ${repoRelPath} 文件。`);
   return content;
 }
 
@@ -191,9 +160,11 @@ async function packSingleTargetArchive(params: {
   };
 }
 
-async function packAllTargets(params: {
+async function packSelectedTargets(params: {
   readonly options: PackageReleaseOptions;
+  readonly activeTargets: readonly ReleaseTarget[];
   readonly publishedAt: string;
+  readonly buildId: string;
   readonly stagingAppDir: string;
   readonly bundleBaseDir: string;
   readonly commitTexts: CommitRootTexts;
@@ -205,7 +176,7 @@ async function packAllTargets(params: {
   const hostTarget = resolveReleaseTarget(process.platform, process.arch);
   const appEntries = await collectDirectoryTarEntries(params.stagingAppDir, "app");
   const settledTargets = await Promise.allSettled(
-    RELEASE_TARGETS.map(async (target) => {
+    params.activeTargets.map(async (target) => {
       const nodeBin = params.nodeBinaries.get(target);
       if (nodeBin === undefined) throw new Error(`缺少目标 ${target} 的 Node 可执行文件。`);
       const packed = await packSingleTargetArchive({
@@ -225,6 +196,7 @@ async function packAllTargets(params: {
           target,
           nodeVersion: params.options.nodeVersion,
           builtAt: params.publishedAt,
+          buildId: params.buildId,
         },
       });
       if (params.options.skipSmokeTest !== true && target === hostTarget) {
@@ -242,11 +214,12 @@ async function packAllTargets(params: {
 
 async function prepareReleaseWorkDir(params: {
   readonly options: PackageReleaseOptions;
+  readonly activeTargets: readonly ReleaseTarget[];
   readonly stageApp: typeof exportCleanCommitAndStageApp;
   readonly workDir: string;
   readonly stagingAppDir: string;
 }): Promise<ReadonlyMap<ReleaseTarget, ResolvedNodeBinary>> {
-  const { options, stageApp, workDir, stagingAppDir } = params;
+  const { options, activeTargets, stageApp, workDir, stagingAppDir } = params;
   const [stageResult, nodeBinariesResult, outDirResult] = await Promise.allSettled([
     stageApp({
       repoRoot: options.repoRoot,
@@ -256,7 +229,7 @@ async function prepareReleaseWorkDir(params: {
     }),
     resolveOfficialNodeBinaries({
       nodeVersion: options.nodeVersion,
-      targets: RELEASE_TARGETS,
+      targets: activeTargets,
       cacheDir: options.cacheDir ?? join(workDir, "node-cache"),
       ...(options.localNodeBin !== undefined
         ? { localNodeBin: options.localNodeBin, localLicensePath: join(options.repoRoot, "LICENSE") }
@@ -273,6 +246,10 @@ async function prepareReleaseWorkDir(params: {
 export async function packageReleaseTargets(
   options: PackageReleaseOptions,
 ): Promise<PackageReleaseResult> {
+  const activeTargets =
+    options.targets !== undefined && options.targets.length > 0
+      ? [...new Set(options.targets)]
+      : RELEASE_TARGETS;
   const publishedAt = options.publishedAt ?? new Date().toISOString();
   const stageApp = options.stageApp ?? exportCleanCommitAndStageApp;
   const commitTexts = await readCommitRootTexts(options.repoRoot, options.commitSha);
@@ -280,33 +257,24 @@ export async function packageReleaseTargets(
   try {
     const stagingAppDir = join(workDir, "app");
     const nodeBinaries = await prepareReleaseWorkDir({
-      options,
-      stageApp,
-      workDir,
-      stagingAppDir,
+      options, activeTargets, stageApp, workDir, stagingAppDir,
     });
-    const { artifacts, archivePaths } = await packAllTargets({
-      options,
-      publishedAt,
-      stagingAppDir,
-      bundleBaseDir: join(workDir, "bundles"),
-      commitTexts,
-      nodeBinaries,
+    const buildId = await deriveStagedAppBuildId(stagingAppDir, options.commitSha);
+    const { artifacts, archivePaths } = await packSelectedTargets({
+      options, activeTargets, publishedAt, buildId, stagingAppDir,
+      bundleBaseDir: join(workDir, "bundles"), commitTexts, nodeBinaries,
     });
-    const manifest: ReleaseManifest = {
-      schemaVersion: 1,
-      version: options.version,
-      releaseSeq: options.releaseSeq,
-      tag: options.tag,
-      commitSha: options.commitSha,
-      publishedAt,
-      nodeVersion: options.nodeVersion,
-      artifacts: [...artifacts],
+    const manifest: PackagedManifestSummary = {
+      schemaVersion: 1, version: options.version, releaseSeq: options.releaseSeq,
+      tag: options.tag, commitSha: options.commitSha, publishedAt,
+      nodeVersion: options.nodeVersion, artifacts,
     };
+    const isFullRelease = activeTargets.length === RELEASE_TARGETS.length;
+    const { manifestText, checksumsText } = formatManifestAndChecksums(manifest, isFullRelease);
     const manifestPath = join(options.outDir, RELEASE_MANIFEST_FILENAME);
     const checksumsPath = join(options.outDir, RELEASE_CHECKSUMS_FILENAME);
-    await writeFile(manifestPath, serializeReleaseManifest(manifest), "utf8");
-    await writeFile(checksumsPath, formatReleaseChecksums(manifest), "utf8");
+    await writeFile(manifestPath, manifestText, "utf8");
+    await writeFile(checksumsPath, checksumsText, "utf8");
     return { outDir: options.outDir, manifest, manifestPath, checksumsPath, archivePaths };
   } finally {
     await rm(workDir, { recursive: true, force: true });

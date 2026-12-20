@@ -1,7 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { build as viteBuild } from "vite";
+import {
+  assertNotOwnerCopyInIsolatedRun,
+  installRuntimeNodeAtomic,
+  normalizeToolVersion,
+} from "@orca-board/host-runtime";
 import { isEnoentError } from "../../quality/check-shared.ts";
 import {
   resolveAllInstallPaths,
@@ -11,11 +15,9 @@ import {
 import {
   renderGhLauncherScript,
   renderGitLauncherScript,
-  rewriteScriptShebang,
 } from "./shim-installer-render.ts";
 import {
   computeSnapshotDigest,
-  lockSnapshotReadonly,
   unlockTreeWritable,
   verifySnapshotReadonlyPermissions,
 } from "./shim-integrity.ts";
@@ -23,6 +25,7 @@ import {
   migrateLegacyShimsIfNeeded,
   type LegacyMigrationOutcome,
 } from "./shim-location-migration.ts";
+import { bundleShimSnapshotToDir } from "./shim-snapshot-bundle.ts";
 import { captureCommand } from "../scan/types.ts";
 
 const MAX_KEPT_RELEASES = 5;
@@ -47,36 +50,6 @@ export interface InstallShimsResult {
     readonly gitleaksBin: string;
     readonly privateConfig: string;
   };
-}
-
-async function bundleGuardEntries(sourceRoot: string, stagingDir: string): Promise<void> {
-  await viteBuild({
-    root: sourceRoot,
-    configFile: false,
-    logLevel: "silent",
-    resolve: { conditions: ["node", "import", "default"] },
-    build: {
-      outDir: stagingDir,
-      emptyOutDir: true,
-      target: "node22",
-      ssr: true,
-      minify: false,
-      rolldownOptions: {
-        input: {
-          "check-git-push": join(sourceRoot, "tools", "check-git-push.ts"),
-          "check-outbound-github": join(sourceRoot, "tools", "check-outbound-github.ts"),
-          "owner-quote": join(sourceRoot, "tools", "guard", "owner-quote", "owner-quote.ts"),
-        },
-        external: [/^node:/u],
-        output: {
-          format: "es",
-          entryFileNames: "[name].mjs",
-          chunkFileNames: "chunks/[name]-[hash].mjs",
-        },
-      },
-    },
-    ssr: { noExternal: true },
-  });
 }
 
 async function writeAtomicFile(targetPath: string, content: string, mode: number): Promise<void> {
@@ -168,94 +141,135 @@ async function pruneOldReleases(releasesRoot: string, activeVersion: string): Pr
   }
 }
 
-async function stageReleaseSnapshot(
-  paths: ResolvedInstallPaths,
-  releasesRoot: string,
+async function resolveNodeBinaryVersion(
+  realSrcNode: string,
+  cwd: string,
   env: Readonly<Record<string, string | undefined>>,
-): Promise<{
+): Promise<string> {
+  const currentExecReal = await realpath(process.execPath);
+  if (realSrcNode === currentExecReal) {
+    return normalizeToolVersion(process.versions.node);
+  }
+  const probed = await captureCommand(realSrcNode, ["--version"], cwd, env);
+  const normalized = probed.exitCode === 0 ? normalizeToolVersion(probed.stdout) : "";
+  return normalized.length > 0 ? normalized : normalizeToolVersion(process.versions.node);
+}
+
+async function stageReleaseSnapshot(params: {
+  readonly paths: ResolvedInstallPaths;
+  readonly releasesRoot: string;
+  readonly nodeVersion: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): Promise<{
   readonly version: string;
   readonly digest: string;
   readonly sourceCommit: string | null;
   readonly releaseDir: string;
 }> {
+  const { paths, releasesRoot, nodeVersion, env } = params;
   const stagingDir = join(
     releasesRoot,
     `.staging-${String(process.pid)}-${randomBytes(4).toString("hex")}`,
   );
   await mkdir(stagingDir, { recursive: true });
   try {
-    await bundleGuardEntries(paths.sourceRoot, stagingDir);
-    const rawHook = await readFile(join(paths.sourceRoot, "tools", "git-push-hooks", "pre-push"), "utf8");
-    await mkdir(join(stagingDir, "git-push-hooks"), { recursive: true });
-    const hookDest = join(stagingDir, "git-push-hooks", "pre-push");
-    await writeFile(hookDest, rewriteScriptShebang(rawHook, paths.bashBin), "utf8");
-    await chmod(hookDest, 0o555);
-
-    const preManifestDigest = await computeSnapshotDigest(stagingDir, { requireManifest: false });
-    if (!preManifestDigest.ok) {
-      throw new Error(`打包快照校验失败：${preManifestDigest.reason}`);
-    }
-    const rev = await captureCommand(paths.realGit, ["rev-parse", "--short=8", "HEAD"], paths.sourceRoot, env);
-    const sourceCommit = rev.exitCode === 0 && rev.stdout.trim().length > 0 ? rev.stdout.trim() : null;
-    const version = `${sourceCommit ?? "nogit"}-${preManifestDigest.digest.slice(0, 8)}`;
-
-    await writeFile(
-      join(stagingDir, "manifest.json"),
-      `${JSON.stringify({ version, sourceCommit }, null, 2)}\n`,
-      "utf8",
+    const rev = await captureCommand(
+      paths.realGit,
+      ["rev-parse", "--short=8", "HEAD"],
+      paths.sourceRoot,
+      env,
     );
-    const finalDigest = await computeSnapshotDigest(stagingDir);
-    if (!finalDigest.ok) {
-      throw new Error(`计算快照最终摘要失败：${finalDigest.reason}`);
-    }
-    await lockSnapshotReadonly(stagingDir);
-
-    const releaseDir = join(releasesRoot, version);
+    const sourceCommit =
+      rev.exitCode === 0 && rev.stdout.trim().length > 0 ? rev.stdout.trim() : null;
+    const bundled = await bundleShimSnapshotToDir({
+      sourceRoot: paths.sourceRoot,
+      stagingDir,
+      bashBin: paths.bashBin,
+      sourceCommit,
+      nodeVersion,
+      lockReadonly: true,
+    });
+    const releaseDir = join(releasesRoot, bundled.version);
     await commitStagedRelease({
       stagingDir,
       releaseDir,
       releasesRoot,
-      version,
-      expectedDigest: finalDigest.digest,
+      version: bundled.version,
+      expectedDigest: bundled.digest,
     });
-    return { version, digest: finalDigest.digest, sourceCommit, releaseDir };
+    return {
+      version: bundled.version,
+      digest: bundled.digest,
+      sourceCommit,
+      releaseDir,
+    };
   } catch (err: unknown) {
     await removeTreeSafely(stagingDir);
     throw err;
   }
 }
 
+async function writeLaunchersAndCurrentPointer(params: {
+  readonly paths: ResolvedInstallPaths;
+  readonly runtimeNodePath: string;
+  readonly version: string;
+  readonly digest: string;
+  readonly releaseDir: string;
+  readonly releasesRoot: string;
+}): Promise<{ readonly gitShimPath: string; readonly ghShimPath: string; readonly currentLinkPath: string }> {
+  const gitShimPath = join(params.paths.binDir, "git");
+  const ghShimPath = join(params.paths.binDir, "gh");
+  const renderParams = {
+    version: params.version,
+    digest: params.digest,
+    bashBin: params.paths.bashBin,
+    nodeBin: params.runtimeNodePath,
+    realGit: params.paths.realGit,
+    realGh: params.paths.realGh,
+    gitleaksBin: params.paths.gitleaksBin,
+    privateConfig: params.paths.privateConfig,
+    gitShimPath,
+    ghShimPath,
+    releaseDir: params.releaseDir,
+  };
+  await writeAtomicFile(gitShimPath, renderGitLauncherScript(renderParams), 0o755);
+  await writeAtomicFile(ghShimPath, renderGhLauncherScript(renderParams), 0o755);
+  const currentLinkPath = join(params.paths.installDir, "current");
+  await writeAtomicSymlink(currentLinkPath, join("releases", params.version));
+  await pruneOldReleases(params.releasesRoot, params.version);
+  return { gitShimPath, ghShimPath, currentLinkPath };
+}
+
 export async function installShims(params: InstallShimsParams = {}): Promise<InstallShimsResult> {
   const env = params.env ?? process.env;
+  const cwd = params.cwd ?? process.cwd();
   const paths = await resolveAllInstallPaths(params);
   const releasesRoot = join(paths.installDir, "releases");
+  const runtimeDir = join(paths.installDir, "runtime");
+  const runtimeNodePath = join(runtimeDir, "node");
+  assertNotOwnerCopyInIsolatedRun({
+    dirs: [paths.installDir, releasesRoot, runtimeDir],
+    files: [join(paths.binDir, "git"), join(paths.binDir, "gh"), runtimeNodePath],
+  });
+
   await mkdir(releasesRoot, { recursive: true });
   await chmod(paths.installDir, 0o755);
   await chmod(releasesRoot, 0o755);
   await mkdir(paths.binDir, { recursive: true });
 
-  const { version, digest, sourceCommit, releaseDir } = await stageReleaseSnapshot(paths, releasesRoot, env);
-  const gitShimPath = join(paths.binDir, "git");
-  const ghShimPath = join(paths.binDir, "gh");
-  const renderParams = {
-    version,
-    digest,
-    bashBin: paths.bashBin,
-    nodeBin: paths.nodeBin,
-    realGit: paths.realGit,
-    realGh: paths.realGh,
-    gitleaksBin: paths.gitleaksBin,
-    privateConfig: paths.privateConfig,
-    gitShimPath,
-    ghShimPath,
-    releaseDir,
-  };
+  const realSrcNode = await realpath(paths.nodeBin);
+  const nodeVersion = await resolveNodeBinaryVersion(realSrcNode, cwd, env);
+  await installRuntimeNodeAtomic({ realSrcNode, runtimeNodePath, forceCopy: false });
 
-  await writeAtomicFile(gitShimPath, renderGitLauncherScript(renderParams), 0o755);
-  await writeAtomicFile(ghShimPath, renderGhLauncherScript(renderParams), 0o755);
-  const currentLinkPath = join(paths.installDir, "current");
-  await writeAtomicSymlink(currentLinkPath, join("releases", version));
-  await pruneOldReleases(releasesRoot, version);
+  const staged = await stageReleaseSnapshot({ paths, releasesRoot, nodeVersion, env });
+  const { gitShimPath, ghShimPath, currentLinkPath } = await writeLaunchersAndCurrentPointer({
+    paths,
+    runtimeNodePath,
+    version: staged.version,
+    digest: staged.digest,
+    releaseDir: staged.releaseDir,
+    releasesRoot,
+  });
   const legacyMigration = await migrateLegacyShimsIfNeeded({
     legacyDir: paths.legacyInstallDir,
     installDir: paths.installDir,
@@ -263,18 +277,18 @@ export async function installShims(params: InstallShimsParams = {}): Promise<Ins
   });
 
   return {
-    version,
-    digest,
-    sourceCommit,
+    version: staged.version,
+    digest: staged.digest,
+    sourceCommit: staged.sourceCommit,
     installDir: paths.installDir,
-    releaseDir,
+    releaseDir: staged.releaseDir,
     currentLinkPath,
     gitShimPath,
     ghShimPath,
     legacyMigration,
     resolvedPaths: {
       bashBin: paths.bashBin,
-      nodeBin: paths.nodeBin,
+      nodeBin: runtimeNodePath,
       realGit: paths.realGit,
       realGh: paths.realGh,
       gitleaksBin: paths.gitleaksBin,

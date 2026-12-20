@@ -6,6 +6,22 @@ A tool for directing multiple AI coding assistants on your own machine, built on
 
 > Status: v1 is currently under active development.
 
+## Quick Install
+
+Install the latest signed release bundle (including the pinned Node 26 runtime, default orchestration tables, and bundled leak-guard shims) into your home directory on Linux (`x86_64`, `aarch64`) or macOS (`arm64`, `x86_64`) without `sudo` using `install.sh`:
+
+```bash
+curl -fsSL <release-install.sh-url> | sh
+```
+
+During a fresh install, `install.sh` prints the SHA-256 fingerprint of the Ed25519 release public key so you can verify it against the fingerprint published on the official GitHub Release page, or enforce an exact match with `--expected-key-fingerprint`:
+
+```bash
+sh tools/release/install/install.sh --expected-key-fingerprint <64-char-sha256-hex>
+```
+
+After installation, run `orca setup` to configure dependencies, leak-guard shims, and the background service. See the [English Guide](docs/guide/en/index.md) for the full setup, diagnostics, upgrade, rollback, and uninstall walkthrough.
+
 ## Documentation
 
 - User guides: [English Guide](docs/guide/en/index.md) · [中文使用指南](docs/guide/zh-CN/index.md)
