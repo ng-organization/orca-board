@@ -19,6 +19,7 @@ import {
   type OpenTailscaleBoard,
   type TailscaleBoard,
 } from "./board-offline-notice-tailscale-test-fixture.ts";
+import { settleRendering } from "./board-offline-notice-test-fixture.ts";
 import { dispatchVisibility } from "./board-quota-measure-test-fixture.ts";
 
 // #968 验收预写（第 2 条，对照 iphone-pitfalls.md 第 6 条）：手机切到后台再切回来（visibilitychange 隐藏→显示），
@@ -32,6 +33,7 @@ const LINES: ConversationLines = {
   ai: "明白。你切回来时我会马上重新连上；真连不上，过两秒再提示「连接已断开」，不会一下子冒出一堆红条。",
 };
 const STEP_MS = 400;
+const BACKGROUND_MS = 30_000;
 const WATCH_MS = 4_000;
 const FOREGROUND_GRACE_MS = 2_000;
 
@@ -66,15 +68,39 @@ interface BackgroundSteps {
 }
 
 /**
- * Hides the page, cuts the connection, lets 30 s of page time pass in the background (the board's own retry fails too),
- * optionally restores the connection, then brings the page back; resolves once the board has sent a new event-stream request.
+ * Advances the paused clock through `durationMs` in STEP_MS slices (below the 500 ms minimum reconnect backoff)
+ * and waits for every started event-stream fetch to fail and settle before advancing again, so no retry races
+ * past `restore()` or stays in flight when the page returns to the foreground.
+ */
+async function advanceBackgroundClock(board: TailscaleBoard, durationMs: number): Promise<void> {
+  let seenStarted = (await board.eventFetches()).started;
+  for (let elapsedMs = 0; elapsedMs < durationMs; elapsedMs += STEP_MS) {
+    await board.page.clock.runFor(Math.min(STEP_MS, durationMs - elapsedMs));
+    const counts = await board.eventFetches();
+    if (counts.started > seenStarted) {
+      await expect.poll(async () => (await board.eventFetches()).inFlight, {
+        message: `${board.tag}: in-flight event-stream retry should settle before advancing the clock`, timeout: 8_000,
+      }).toBe(0);
+      await waitForFailures(board, BOARD_EVENTS_PATH, counts.started);
+      await settleRendering(board.page);
+      seenStarted = counts.started;
+    }
+  }
+}
+
+/**
+ * Hides the page, cuts the connection, waits for the open stream to fail and schedule its backoff timer,
+ * steps 30 s of page time in the background (waiting for each retry to fail and settle), optionally restores
+ * the connection, then brings the page back; resolves once the board has sent a new event-stream request.
  */
 async function backgroundAndReturn(board: TailscaleBoard, steps: BackgroundSteps): Promise<void> {
   const { page } = board;
   await page.clock.pauseAt((await pageNow(page)) + 1_000);
   await dispatchVisibility(page, "hidden");
   await steps.cut();
-  await page.clock.runFor(30_000);
+  await waitForFailures(board, BOARD_EVENTS_PATH, 1);
+  await settleRendering(page);
+  await advanceBackgroundClock(board, BACKGROUND_MS);
   await waitForFailures(board, BOARD_EVENTS_PATH, 2);
   await steps.restore?.();
   const sentBefore = board.net.sent(BOARD_EVENTS_PATH);
