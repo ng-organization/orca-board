@@ -103,16 +103,34 @@ const EntryTargetSchema = z
 
 /**
  * 按子包目录精准白名单放行的额外子路径导出（照决定第 70 条，带 check-adjustment）：
- * - packages/contract 允许 "./session-quota-leaf"，专用于无 zod 冷启动的状态栏桥接（#972 / #974）。
+ * - packages/contract 允许 "./session-quota-leaf" -> "./src/quota/session-quota-record.ts"，
+ *   专用于无 zod 冷启动的状态栏桥接（#972 / #974）。
  * 其他所有子包仍严格限制只能暴露单一入口 "."。
  */
-const ALLOWED_EXTRA_EXPORT_SUBPATHS: Readonly<Record<string, ReadonlySet<string>>> = {
-  "packages/contract": new Set(["./session-quota-leaf"]),
+const ALLOWED_EXTRA_EXPORT_SUBPATHS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "packages/contract": {
+    "./session-quota-leaf": "./src/quota/session-quota-record.ts",
+  },
 };
 
 export type ValidatedPackageExports =
   | { readonly ok: true; readonly entries: readonly (readonly [string, string])[] }
   | { readonly ok: false; readonly detail: string };
+
+function getPinnedExportTarget(
+  allowedExtra: Readonly<Record<string, string>> | undefined,
+  key: string,
+): string | undefined {
+  return allowedExtra !== undefined && Object.hasOwn(allowedExtra, key)
+    ? allowedExtra[key]
+    : undefined;
+}
+
+function formatAllowedExportsDesc(allowedExtra: Readonly<Record<string, string>> | undefined): string {
+  if (allowedExtra === undefined) return '单一入口 "."';
+  const entries = Object.entries(allowedExtra).map(([key, target]) => `${key} -> ${target}`);
+  return entries.length > 0 ? `"."（以及白名单子路径 ${entries.join("、")}）` : '单一入口 "."';
+}
 
 export function validatePackageExportsMap(
   pkgDir: string,
@@ -125,15 +143,11 @@ export function validatePackageExportsMap(
   const exportsMap = recordParsed.data;
   const keys = Object.keys(exportsMap);
   const allowedExtra = ALLOWED_EXTRA_EXPORT_SUBPATHS[pkgDir];
-  const disallowed = keys.filter((key) => key !== "." && !(allowedExtra?.has(key) ?? false));
+  const disallowed = keys.filter((key) => key !== "." && getPinnedExportTarget(allowedExtra, key) === undefined);
   if (!keys.includes(".") || disallowed.length > 0) {
-    const allowedDesc =
-      allowedExtra !== undefined
-        ? `"."（以及白名单子路径 ${[...allowedExtra].join("、")}）`
-        : '单一入口 "."';
     return {
       ok: false,
-      detail: `exports 只能暴露 ${allowedDesc}，当前键为：${keys.length > 0 ? keys.join("、") : "（空）"}`,
+      detail: `exports 只能暴露 ${formatAllowedExportsDesc(allowedExtra)}，当前键为：${keys.length > 0 ? keys.join("、") : "（空）"}`,
     };
   }
   const entries: (readonly [string, string])[] = [];
@@ -143,6 +157,13 @@ export function validatePackageExportsMap(
       return {
         ok: false,
         detail: `exports["${key}"] 必须是指向包内单一入口文件的相对路径（如 "./src/index.ts"），不能含通配符`,
+      };
+    }
+    const pinnedTarget = getPinnedExportTarget(allowedExtra, key);
+    if (pinnedTarget !== undefined && parsedTarget.data !== pinnedTarget) {
+      return {
+        ok: false,
+        detail: `exports["${key}"] 在 ${pkgDir} 的白名单中只能指向 "${pinnedTarget}"，当前为 "${parsedTarget.data}"`,
       };
     }
     entries.push([key, parsedTarget.data]);

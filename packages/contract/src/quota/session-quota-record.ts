@@ -112,22 +112,21 @@ function normalizeStatusLineResetSeconds(rawResetsAt: unknown): string | null {
 function parseStatusLineRateWindow(rawWindow: unknown): SessionSelfReportedQuotaWindow {
   if (!isPlainRecord(rawWindow)) return { status: "not_reported" };
   const rawPct = rawWindow["used_percentage"];
-  if (typeof rawPct !== "number" || !Number.isFinite(rawPct) || rawPct < 0) {
+  if (typeof rawPct !== "number" || !Number.isFinite(rawPct)) {
     return { status: "not_reported" };
   }
   return {
     status: "measured",
-    usedPct: Math.min(100, rawPct),
+    usedPct: Math.min(100, Math.max(0, rawPct)),
     resetsAt: normalizeStatusLineResetSeconds(rawWindow["resets_at"]),
   };
 }
 
 export function parseSessionQuotaFromStatusLinePayload(
   raw: unknown,
-  receivedAt?: string,
+  receivedAt: string,
 ): SessionSelfReportedQuotaRecord | null {
-  const effectiveReceivedAt = receivedAt ?? new Date().toISOString();
-  if (!isValidIsoTimestampWithOffset(effectiveReceivedAt) || !isPlainRecord(raw)) return null;
+  if (!isValidIsoTimestampWithOffset(receivedAt) || !isPlainRecord(raw)) return null;
   const sessionId = raw["session_id"];
   const rateLimits = raw["rate_limits"];
   if (!isValidSessionQuotaId(sessionId) || !isPlainRecord(rateLimits)) return null;
@@ -137,7 +136,7 @@ export function parseSessionQuotaFromStatusLinePayload(
   return {
     schemaVersion: SESSION_SELF_REPORTED_QUOTA_SCHEMA_VERSION,
     sessionId,
-    receivedAt: effectiveReceivedAt,
+    receivedAt,
     fiveHour,
     sevenDay,
   };
@@ -299,7 +298,7 @@ export function assertNoQuotaLeak(
   }
 }
 
-export function isQuotaWindowReset(window: unknown, nowMs: number = Date.now()): boolean {
+export function isQuotaWindowReset(window: unknown, nowMs: number): boolean {
   if (!Number.isFinite(nowMs) || !isPlainRecord(window) || window["status"] !== "measured") {
     return false;
   }

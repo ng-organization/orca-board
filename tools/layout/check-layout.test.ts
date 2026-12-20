@@ -259,13 +259,13 @@ it("仅针对 @orca-board/contract 白名单放行 ./session-quota-leaf，其他
   const otherSubpathResult = await checkLayout(
     makeValidRepoFixture({
       extraTrackedFiles: [
-        "packages/contract/src/other.ts",
+        "packages/contract/src/quota/other.ts",
         "packages/host-runtime/src/quota/session-quota-record.ts",
       ],
       packageJsonOverrides: {
         "packages/contract/package.json": makePackageJsonText("@orca-board/contract", {
           ".": "./src/index.ts",
-          "./other": "./src/other.ts",
+          "./other": "./src/quota/other.ts",
         }),
         "packages/host-runtime/package.json": makePackageJsonText("@orca-board/host-runtime", {
           ".": "./src/index.ts",
@@ -278,6 +278,27 @@ it("仅针对 @orca-board/contract 白名单放行 ./session-quota-leaf，其他
   const blockedPaths = otherSubpathResult.violations.map((v) => v.path);
   expect(blockedPaths).toContain("packages/contract/package.json");
   expect(blockedPaths).toContain("packages/host-runtime/package.json");
+  const otherSubpathReport = formatViolationReport(otherSubpathResult.violations);
+  expect(otherSubpathReport).toContain("./session-quota-leaf");
+  expect(otherSubpathReport).toContain("./src/quota/session-quota-record.ts");
+});
+
+it("拦下 @orca-board/contract 的 ./session-quota-leaf 指向非白名单目标文件", async () => {
+  const wrongTargetResult = await checkLayout(
+    makeValidRepoFixture({
+      extraTrackedFiles: ["packages/contract/src/quota/other.ts"],
+      packageJsonOverrides: {
+        "packages/contract/package.json": makePackageJsonText("@orca-board/contract", {
+          ".": "./src/index.ts",
+          "./session-quota-leaf": "./src/quota/other.ts",
+        }),
+      },
+    }),
+  );
+  expect(wrongTargetResult.ok).toBe(false);
+  const wrongTargetReport = formatViolationReport(wrongTargetResult.violations);
+  expect(wrongTargetReport).toContain('exports["./session-quota-leaf"]');
+  expect(wrongTargetReport).toContain("./src/quota/session-quota-record.ts");
 });
 
 it("GitTrackedFilesSchema 拒绝绝对路径和 .. 越界路径", () => {

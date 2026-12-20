@@ -123,32 +123,26 @@ export async function workspaceDirs(groups: readonly ("apps" | "packages")[] = [
 }
 
 export async function writeFiles(repo: string, files: Readonly<Record<string, string>>): Promise<void> {
-  await Promise.all(
-    Object.entries(files).map(async ([rel, text]) => {
-      const full = join(repo, rel);
-      await mkdir(dirname(full), { recursive: true });
-      await writeFile(full, text);
-    }),
-  );
+  await Promise.all(Object.entries(files).map(async ([rel, text]) => {
+    const full = join(repo, rel);
+    await mkdir(dirname(full), { recursive: true });
+    await writeFile(full, text);
+  }));
 }
 
 async function copyFilesBetween(fromRoot: string, toRoot: string, rels: readonly string[]): Promise<void> {
-  await Promise.all(
-    rels.map(async (rel) => {
-      const full = join(toRoot, rel);
-      await mkdir(dirname(full), { recursive: true });
-      await copyFile(join(fromRoot, rel), full);
-    }),
-  );
+  await Promise.all(rels.map(async (rel) => {
+    const full = join(toRoot, rel);
+    await mkdir(dirname(full), { recursive: true });
+    await copyFile(join(fromRoot, rel), full);
+  }));
 }
 
 async function listHostRuntimeFiles(): Promise<readonly string[]> {
   if (cachedHostRuntimeFiles === undefined) {
     const { shared } = await loadBaseModules();
     const all = await shared.listGitWorkspaceFiles(REPO_ROOT);
-    cachedHostRuntimeFiles = all.filter(
-      (rel) => rel.startsWith("packages/host-runtime/") && existsSync(join(REPO_ROOT, rel)),
-    );
+    cachedHostRuntimeFiles = all.filter((rel) => rel.startsWith("packages/host-runtime/") && existsSync(join(REPO_ROOT, rel)));
   }
   return cachedHostRuntimeFiles;
 }
@@ -158,18 +152,31 @@ async function linkWorkspaceNodeModules(repo: string, pkgDirs: readonly string[]
   const scopeDir = join(nm, "@orca-board");
   await mkdir(scopeDir, { recursive: true });
   const rootEntries = await readdir(join(REPO_ROOT, "node_modules"));
-  await Promise.all(
-    rootEntries
-      .filter((name) => name !== "@orca-board")
-      .map((name) => symlink(join(REPO_ROOT, "node_modules", name), join(nm, name))),
-  );
-  await Promise.all(
-    pkgDirs.map((dir) => {
-      const pkgName = dir.split("/")[1] ?? dir;
-      const target = dir === "packages/contract" ? join(REPO_ROOT, dir) : join(repo, dir);
-      return symlink(target, join(scopeDir, pkgName), "dir");
-    }),
-  );
+  await Promise.all(rootEntries.filter((n) => n !== "@orca-board").map((n) => symlink(join(REPO_ROOT, "node_modules", n), join(nm, n))));
+  await Promise.all(pkgDirs.map((dir) => {
+    const target = dir === "packages/contract" ? join(REPO_ROOT, dir) : join(repo, dir);
+    return symlink(target, join(scopeDir, dir.split("/")[1] ?? dir), "dir");
+  }));
+}
+
+function collectPackageExportPaths(dir: string, exportsField: unknown): string[] {
+  const targets = typeof exportsField === "string" ? [exportsField] : exportsField !== null && typeof exportsField === "object" ? Object.values(exportsField) : [];
+  return targets
+    .filter((t): t is string => typeof t === "string" && t.startsWith("./") && !t.includes("*") && !t.slice(2).split("/").some((s) => s.length === 0 || s === "." || s === ".."))
+    .map((t) => `${dir}/${t.slice(2)}`);
+}
+
+async function collectExportStubEntries(pkgDirs: readonly string[]): Promise<Record<string, string>> {
+  const { contract, zod } = await loadBaseModules();
+  const pkgSchema = zod.z.object({ exports: zod.z.unknown().optional() });
+  const stubs: Record<string, string> = {};
+  const docs = await Promise.all(pkgDirs.map((dir) => readFile(join(REPO_ROOT, dir, "package.json"), "utf8")));
+  pkgDirs.forEach((dir, idx) => {
+    stubs[`${dir}/src/index.ts`] = "export {};\n";
+    const parsed = contract.parseJson(docs[idx] ?? "{}", pkgSchema);
+    for (const rel of collectPackageExportPaths(dir, parsed.exports)) stubs[rel] = "export {};\n";
+  });
+  return stubs;
 }
 
 export async function createSmallLayoutRepo(params: {
@@ -181,18 +188,9 @@ export async function createSmallLayoutRepo(params: {
   const repo = join(work, "repo");
   const pkgDirs = await workspaceDirs();
   const hostFiles = params.includeHostRuntime === true ? await listHostRuntimeFiles() : [];
-  const otherPkgJsons = pkgDirs
-    .filter((dir) => !(params.includeHostRuntime === true && dir === "packages/host-runtime"))
-    .map((dir) => `${dir}/package.json`);
-
-  await copyFilesBetween(REPO_ROOT, repo, [...REAL_CHECK_FILES, ...hostFiles, ...otherPkgJsons]);
-  const stubEntries = pkgDirs
-    .filter((dir) => !(params.includeHostRuntime === true && dir === "packages/host-runtime"))
-    .map((dir): readonly [string, string] => [`${dir}/src/index.ts`, "export {};\n"]);
-  await writeFiles(repo, {
-    ...Object.fromEntries(stubEntries),
-    ...(params.extraStubs ?? {}),
-  });
+  const stubPkgDirs = pkgDirs.filter((dir) => !(params.includeHostRuntime === true && dir === "packages/host-runtime"));
+  await copyFilesBetween(REPO_ROOT, repo, [...REAL_CHECK_FILES, ...hostFiles, ...stubPkgDirs.map((d) => `${d}/package.json`)]);
+  await writeFiles(repo, { ...(await collectExportStubEntries(stubPkgDirs)), ...(params.extraStubs ?? {}) });
   await linkWorkspaceNodeModules(repo, pkgDirs);
   return { work, repo, openedBlocksRevision: 0 };
 }

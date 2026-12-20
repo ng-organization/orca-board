@@ -1,7 +1,7 @@
 // #205 验收测试（host-runtime 一侧）：隔离运行标记、交办人那份的清单、判断函数；1a 的四种来路由判断函数给结论。
 // 纯函数测试，不起进程，也不读写交办人那份的任何文件（只在临时目录里建一个指向系统账号家目录的符号链接）。
 // 交办人那份一律按系统账号家目录算（userInfo），不看 HOME 变量。
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join, relative, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import {
   DEFAULT_DARWIN_LABEL,
   DEFAULT_SERVICE_NAME,
   ORCA_ISOLATED_RUN_ENV,
+  canonicalizePath,
   findOwnerCopyCollisions,
   isIsolatedRun,
   resolveRuntimePaths,
@@ -159,6 +160,51 @@ describe("#205 1d 判断函数：本套配置文件和凭证、数据和状态�
       expect(summarize({ files: [file] }, [file])).toEqual(ONE_NAMED_COLLISION);
     },
   );
+
+  it("#974 悬空符号链接指向交办人 ~/.claude/settings.json 或 ~/.local/bin/orca-claude-statusline 时被拦下", () => {
+    const dir = tempDir();
+    const claudeSettings = join(SYS, ".claude", "settings.json");
+    const statuslineBin = join(SYS, ".local", "bin", "orca-claude-statusline");
+    const settingsLink = join(dir, "dangling-settings.json");
+    const statuslineLink = join(dir, "dangling-statusline");
+    symlinkSync(claudeSettings, settingsLink);
+    symlinkSync(statuslineBin, statuslineLink);
+    expect(summarize({ files: [settingsLink] }, [canonicalizePath(claudeSettings)])).toEqual(ONE_NAMED_COLLISION);
+    expect(summarize({ files: [statuslineLink] }, [canonicalizePath(statuslineBin)])).toEqual(ONE_NAMED_COLLISION);
+  });
+
+  it("#974 经符号链接目录的相对悬空符号链接先真实化父目录再解析目标，不漏过隔离守卫", () => {
+    const root = tempDir();
+    const realHome = join(root, "real-home");
+    const subDir = join(realHome, "sub");
+    const otherDir = join(root, "other", "a", "b", "c", "d", "e");
+    mkdirSync(subDir, { recursive: true });
+    mkdirSync(otherDir, { recursive: true });
+    symlinkSync(join("..", ".claude", "settings.json"), join(subDir, "dangling-settings"));
+    symlinkSync(subDir, join(otherDir, "L"));
+    const viaSymlinkDir = join(otherDir, "L", "dangling-settings");
+    expect(canonicalizePath(viaSymlinkDir)).toBe(join(realpathSync(realHome), ".claude", "settings.json"));
+
+    const nonExistentOwnerFile = join(canonicalizePath(OWNER.dataDir), "non-existent-dangling-target-974.sqlite");
+    const relToOwner = relative(realpathSync(subDir), nonExistentOwnerFile);
+    symlinkSync(relToOwner, join(subDir, "dangling-owner"));
+    const viaOwnerSymlinkDir = join(otherDir, "L", "dangling-owner");
+    expect(canonicalizePath(viaOwnerSymlinkDir)).toBe(nonExistentOwnerFile);
+    expect(summarize({ files: [viaOwnerSymlinkDir] }, [nonExistentOwnerFile])).toEqual(ONE_NAMED_COLLISION);
+  });
+
+  it("#974 循环符号链接不会死循环，并能稳定返回规范路径", () => {
+    const root = tempDir();
+    const selfLink = join(root, "self");
+    const linkA = join(root, "loop-a");
+    const linkB = join(root, "loop-b");
+    symlinkSync(selfLink, selfLink);
+    symlinkSync(linkB, linkA);
+    symlinkSync(linkA, linkB);
+    expect(() => canonicalizePath(selfLink)).not.toThrow();
+    expect(() => canonicalizePath(linkA)).not.toThrow();
+    expect(() => findOwnerCopyCollisions({ files: [selfLink, linkA] })).not.toThrow();
+  });
 
   it("#205 1d 发版私钥 release-keys/ 不算撞上；私人词 gitleaks-private.toml 按 #825 / ADR 0028 拦截", () => {
     const releaseKey = join(OWNER.configDir, "release-keys", "release-signing.key.pem");

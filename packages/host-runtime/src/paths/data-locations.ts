@@ -89,6 +89,7 @@ export const OWNER_CREDENTIAL_FILE_NAME = "owner-credential.json";
 export const DB_FILE_NAME = "orca-board.sqlite";
 export const BACKUPS_DIR_NAME = "backups";
 export const LOCK_FILE_NAME = "server.lock";
+export const CLAUDE_CONFIG_DIR_BASENAME = ".claude";
 export const CLAUDE_STATUSLINE_STATE_FILE_NAME = "claude-statusline-state.json";
 export const CLAUDE_SESSION_QUOTA_DIR_NAME = "claude-session-quota";
 export const CLAUDE_SESSION_QUOTA_BY_PID_DIR_NAME = "by-pid";
@@ -184,7 +185,7 @@ export function resolveClaudeConfigDir(
     return join(orcaHomeRoot, "claude");
   }
   const effectiveHome = resolveEffectiveHomeDir(env, options?.homeDir);
-  return join(effectiveHome, ".claude");
+  return join(effectiveHome, CLAUDE_CONFIG_DIR_BASENAME);
 }
 
 export function resolveRuntimePaths(

@@ -1,6 +1,7 @@
 import { readlinkSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import {
+  CLAUDE_CONFIG_DIR_BASENAME,
   CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
   CONFIG_FILE_NAME,
   DEFAULT_SERVER_PORT,
@@ -21,7 +22,6 @@ export const DEFAULT_SERVICE_NAME = "orca-board";
 export const DEFAULT_DARWIN_LABEL = "io.orca-board.server";
 
 const APP_DIR_NAME = "orca-board";
-const CLAUDE_CONFIG_DIR_BASENAME = ".claude";
 const CLAUDE_SETTINGS_FILE_NAME = "settings.json";
 const MAX_SYMLINK_HOPS = 32;
 const SYSTEMD_UNIT_FILE_NAME = `${DEFAULT_SERVICE_NAME}.service`;
@@ -96,9 +96,9 @@ function tryRealpath(absPath: string): { readonly ok: true; readonly path: strin
   }
 }
 
-function tryReadlinkTarget(absPath: string): string | null {
+function tryReadlinkRaw(absPath: string): string | null {
   try {
-    return stripTrailingSeparators(resolve(dirname(absPath), readlinkSync(absPath)));
+    return readlinkSync(absPath);
   } catch (err: unknown) {
     const code = getFsErrorCode(err);
     if (code !== null && READLINK_FALLBACK_CODES.has(code)) return null;
@@ -106,28 +106,47 @@ function tryReadlinkTarget(absPath: string): string | null {
   }
 }
 
-export function canonicalizePath(inputPath: string): string {
+interface SymlinkHopBudget {
+  remaining: number;
+}
+
+function resolveNextSymlinkTarget(current: string, parent: string, budget: SymlinkHopBudget): string | null {
+  if (budget.remaining <= 0) return null;
+  const rawTarget = tryReadlinkRaw(current);
+  if (rawTarget === null) return null;
+  budget.remaining -= 1;
+  const linked = stripTrailingSeparators(
+    isAbsolute(rawTarget)
+      ? resolve(rawTarget)
+      : resolve(canonicalizePathWithBudget(parent, budget), rawTarget),
+  );
+  return linked !== current ? linked : null;
+}
+
+function canonicalizePathWithBudget(inputPath: string, budget: SymlinkHopBudget): string {
   const fallback = stripTrailingSeparators(resolve(inputPath));
   let current = fallback;
   const missingTail: string[] = [];
-  let symlinkHops = 0;
 
   for (;;) {
     const resolved = tryRealpath(current);
     if (resolved.ok) return joinMissingTail(resolved.path, missingTail);
     if (!resolved.climbable) return joinMissingTail(current, missingTail);
 
-    const linked = symlinkHops < MAX_SYMLINK_HOPS ? tryReadlinkTarget(current) : null;
-    if (linked !== null && linked !== current) {
+    const parent = stripTrailingSeparators(dirname(current));
+    const linked = resolveNextSymlinkTarget(current, parent, budget);
+    if (linked !== null) {
       current = linked;
-      symlinkHops += 1;
       continue;
     }
-    const parent = stripTrailingSeparators(dirname(current));
     if (parent === current) return fallback;
     missingTail.push(basename(current));
     current = parent;
   }
+}
+
+export function canonicalizePath(inputPath: string): string {
+  return canonicalizePathWithBudget(inputPath, { remaining: MAX_SYMLINK_HOPS });
 }
 
 function resolveOwnerCopyLocations(): OwnerCopyLocations {
