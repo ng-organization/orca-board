@@ -8,6 +8,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 import { orcaPlugin } from "./tools/eslint-rules/index.ts";
+import { createBoardStorageRestrictionConfig } from "./tools/quality/lint/board-storage-rule.ts";
 
 const reactRecommended = eslintReact.configs["recommended-type-checked"];
 const BOARD_TAILWIND_ENTRY_POINT = join(
@@ -182,6 +183,7 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
       ],
     },
   },
+  createBoardStorageRestrictionConfig(SINGLE_SOURCE_TEST_AND_FIXTURE_IGNORES),
   {
     files: ["vitest.config.ts"],
     rules: {

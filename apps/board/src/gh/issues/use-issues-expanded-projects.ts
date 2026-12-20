@@ -1,6 +1,11 @@
 import { parseJson, type ProjectId } from "@orca-board/contract";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
+import {
+  readBrowserStorageItem,
+  writeBrowserStorageItem,
+  type StorageOpResult,
+} from "../../shared/shell/safe-storage.ts";
 import type { SelectedIssueTarget } from "./use-issue-detail.ts";
 
 const ISSUES_EXPANDED_PROJECTS_STORAGE_KEY =
@@ -8,36 +13,18 @@ const ISSUES_EXPANDED_PROJECTS_STORAGE_KEY =
 
 const StoredProjectIdListSchema = z.array(z.string());
 
-type IssuesStorageOutcome<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly reason: string };
-
-function readStoredProjectIdList(): IssuesStorageOutcome<readonly string[]> {
+function parseStoredProjectIdList(raw: string): StorageOpResult<readonly string[]> {
   try {
-    const raw = globalThis.localStorage.getItem(ISSUES_EXPANDED_PROJECTS_STORAGE_KEY);
-    if (raw === null) {
-      return { ok: true, value: [] };
-    }
     return { ok: true, value: parseJson(raw, StoredProjectIdListSchema) };
   } catch (err: unknown) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
 }
 
-function writeStoredProjectIdList(projectIds: ReadonlySet<string>): IssuesStorageOutcome<true> {
-  try {
-    globalThis.localStorage.setItem(
-      ISSUES_EXPANDED_PROJECTS_STORAGE_KEY,
-      JSON.stringify([...projectIds]),
-    );
-    return { ok: true, value: true };
-  } catch (err: unknown) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
-  }
-}
-
 function loadInitialPersistedIds(): ReadonlySet<string> {
-  const outcome = readStoredProjectIdList();
+  const raw = readBrowserStorageItem("local", ISSUES_EXPANDED_PROJECTS_STORAGE_KEY);
+  if (raw === null) return new Set();
+  const outcome = parseStoredProjectIdList(raw);
   return outcome.ok ? new Set(outcome.value) : new Set();
 }
 
@@ -101,7 +88,11 @@ export function useIssuesExpandedProjects(
   useEffect(() => {
     if (lastSavedRef.current === persistedIds) return;
     lastSavedRef.current = persistedIds;
-    void writeStoredProjectIdList(persistedIds);
+    writeBrowserStorageItem(
+      "local",
+      ISSUES_EXPANDED_PROJECTS_STORAGE_KEY,
+      JSON.stringify([...persistedIds]),
+    );
   }, [persistedIds]);
 
   const expandedProjectIds = useMemo(() => {

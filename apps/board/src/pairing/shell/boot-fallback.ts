@@ -1,4 +1,5 @@
 import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
+import { readBrowserStorageItem } from "../../shared/shell/safe-storage.ts";
 
 const ROOT_ID = "orca-board-root";
 const FALLBACK_ID = "orca-board-boot-fallback";
@@ -47,17 +48,9 @@ function formatError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function readStoredLocale(): { readonly ok: true; readonly value: string | null } | { readonly ok: false; readonly reason: string } {
-  try {
-    return { ok: true, value: window.localStorage.getItem(LOCALE_KEY) };
-  } catch (err: unknown) {
-    return { ok: false, reason: formatError(err) };
-  }
-}
-
 function resolveLocale(): FallbackLocale {
-  const stored = readStoredLocale();
-  const preferred = stored.ok && stored.value !== null && stored.value.length > 0 ? stored.value : document.documentElement.lang;
+  const stored = readBrowserStorageItem("local", LOCALE_KEY);
+  const preferred = stored !== null && stored.length > 0 ? stored : document.documentElement.lang;
   const raw = (preferred.length > 0 ? preferred : navigator.language).toLowerCase();
   return raw.startsWith("en") ? "en" : "zh-CN";
 }
