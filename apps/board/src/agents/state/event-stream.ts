@@ -15,7 +15,6 @@ import {
 import { startAbortableReconnectLoop } from "../../shared/api/reconnect-stream.ts";
 import {
   createHostReachabilityProbe,
-  isFetchNetworkError,
   type HostReachabilityProbe,
 } from "../../shared/shell/host-reachability.ts";
 import { resolveDisconnectedState, type BoardStore } from "./board-store.ts";
@@ -44,6 +43,11 @@ export interface BoardEventStreamOptions {
 
 const DEFAULT_INITIAL_BACKOFF_MS = 500;
 const DEFAULT_MAX_BACKOFF_MS = 10_000;
+
+const NOOP_REACHABILITY_PROBE: HostReachabilityProbe = {
+  start: () => undefined,
+  cancel: () => undefined,
+};
 
 type StreamAttemptOutcome =
   | { readonly action: "stop"; readonly reason: "aborted" | BoardApiErrorCode }
@@ -174,7 +178,7 @@ async function runSingleAttempt(
       resetBackoff: progress.connected,
       immediate: false,
       errorCode: code,
-      isNetworkFailure: isFetchNetworkError(err),
+      isNetworkFailure: code === "NETWORK_ERROR",
     };
   }
 }
@@ -211,9 +215,10 @@ export function startBoardEventStream(options: BoardEventStreamOptions): {
   const initialMs = options.initialBackoffMs ?? DEFAULT_INITIAL_BACKOFF_MS;
   const maxMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
   const now = options.now ?? Date.now;
-  const reachabilityProbe = createHostReachabilityProbe({
-    fetchHealth: options.fetchHealth,
-  });
+  const reachabilityProbe =
+    options.fetchHealth !== undefined
+      ? createHostReachabilityProbe({ fetchHealth: options.fetchHealth })
+      : NOOP_REACHABILITY_PROBE;
   options.store.syncVisibility(isDocumentHidden(), now());
   const unsubscribeVisibility = subscribeDocumentVisibility((hidden) => {
     options.store.syncVisibility(hidden, now());

@@ -24,10 +24,11 @@ export function isNavigatorOffline(): boolean {
 }
 
 export function isFetchNetworkError(err: unknown): boolean {
-  return (
-    err instanceof TypeError ||
-    (typeof err === "object" && err !== null && "name" in err && err.name === "TypeError")
-  );
+  if (err instanceof TypeError) return true;
+  if (typeof err === "object" && err !== null && "name" in err) {
+    return err.name === "TypeError" || err.name === "NetworkError";
+  }
+  return false;
 }
 
 export function formatWithTailscaleHint(template: string, hint: string): string {
