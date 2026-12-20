@@ -6,6 +6,9 @@ import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { RectSchema, type Rect } from "./ios-sim-checks.ts";
 import { writeWdaStamp, type IosSimEnvResult } from "./ios-sim-env.ts";
+import { createProcessTreeTracker, pauseBriefly } from "./process-tree.ts";
+
+export { pauseBriefly };
 
 type ReadyEnv = Extract<IosSimEnvResult, { readonly ok: true }>;
 
@@ -14,11 +17,6 @@ const SessionValueSchema = z.object({ sessionId: z.string().min(1) });
 const ElementIdSchema = z.object({ "element-6066-11e4-a52e-4f735466cecf": z.string().min(1) });
 const StringArraySchema = z.array(z.string());
 const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf";
-const WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
-
-export function pauseBriefly(ms: number): void {
-  Atomics.wait(WAIT_BUFFER, 0, 0, ms);
-}
 
 export async function pollUntil<T>(
   deadlineMs: number,
@@ -136,6 +134,7 @@ function bootSimulatorIfNeeded(udid: string, currentState: string): boolean {
   }
   const status = spawnSync("xcrun", ["simctl", "bootstatus", udid, "-b"], { encoding: "utf8", timeout: 120_000 });
   if (status.status !== 0) {
+    shutdownSimulator(udid);
     throw new Error(`等待 iOS 模拟器就绪失败：${status.stderr.trim()}`);
   }
   return true;
@@ -264,14 +263,6 @@ export function onceAsync(fn: () => Promise<void>): () => Promise<void> {
   return (): Promise<void> => (pending ??= fn());
 }
 
-function createProcessStopper(child: ChildProcess): () => Promise<void> {
-  return onceAsync(async (): Promise<void> => {
-    child.kill("SIGTERM");
-    await waitForChildExit(child, 5_000);
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-  });
-}
-
 export async function startSafariSession(
   readyEnv: ReadyEnv,
   initialUrl: string,
@@ -289,7 +280,11 @@ export async function startSafariSession(
   const child = spawn(readyEnv.appiumBin, ["--address", "127.0.0.1", "--port", String(port), "--log-level", "info"], {
     env: { ...baseEnv, APPIUM_HOME: readyEnv.appiumDotHome }, stdio: ["ignore", "pipe", "pipe"],
   });
-  const stopAppium = createProcessStopper(child);
+  const processTree = createProcessTreeTracker(child.pid);
+  const stopAppium = onceAsync(async (): Promise<void> => {
+    await processTree.stop();
+    await waitForChildExit(child, 500);
+  });
   registerCleanup?.(stopAppium);
   let sessionId: string | null = null;
   const deleteSession = onceAsync(async (): Promise<void> => {
@@ -299,14 +294,17 @@ export async function startSafariSession(
     });
   });
   const cleanup = onceAsync(async (): Promise<void> => {
-    await deleteSession();
-    await stopAppium();
-    if (bootedByUs) await shutdownIfNeeded();
+    try { await deleteSession(); } finally {
+      try { await stopAppium(); } finally {
+        if (bootedByUs) await shutdownIfNeeded();
+      }
+    }
   });
   try {
     await waitForChildReady(child, "Appium", 45_000, (buf) => buf.includes("Appium REST http interface listener started"));
     const timeoutMs = readyEnv.usePrebuiltWda ? SESSION_CREATE_PREBUILT_TIMEOUT_MS : SESSION_CREATE_BUILD_TIMEOUT_MS;
     const created = await wdCall(port, "POST", "/session", SessionValueSchema, buildCapabilities(readyEnv, initialUrl), timeoutMs);
+    processTree.capture();
     sessionId = created.sessionId;
     registerCleanup?.(deleteSession);
     writeWdaStamp(readyEnv.wdaDerivedDataPath, readyEnv.xcodeVersion, readyEnv.xcuitestVersion);

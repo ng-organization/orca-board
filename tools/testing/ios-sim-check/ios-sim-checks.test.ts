@@ -16,6 +16,7 @@ import {
 import { acquireSingletonLock, validateLoopbackUrl, validateOutDir } from "./ios-sim-env.ts";
 import { onceAsync } from "./appium-safari-session.ts";
 import { createCleanupCoordinator } from "./ios-sim-check.ts";
+import { collectDescendantPidsPostOrder, isZombieStat, parsePsTable } from "./process-tree.ts";
 
 const VALID_SAMPLE: IosCheckSample = {
   zoomCheck: {
@@ -190,5 +191,49 @@ describe("ios-sim-env 安全校验与单例锁", () => {
     writeFileSync(lockPath, "", "utf8");
     expect(acquireSingletonLock({}, lockPath).ok).toBe(false);
     expect(existsSync(lockPath)).toBe(true);
+  });
+});
+
+describe("process-tree 纯解析与后序收集", () => {
+  it("parsePsTable 解析 ps -axo pid=,ppid=,stat=,lstart= 并跳过畸形行", () => {
+    const sample = [
+      "    1     0 Ss   Tue Dec  1 20:19:01 2026    ",
+      "  100     1 S    Sun Dec 20 13:00:00 2026",
+      "  200   100 Z    Sun Dec 20 13:00:01 2026",
+      "bad line",
+      "    0     0 S    Sun Dec 20 13:00:00 2026",
+    ].join("\n");
+    expect(parsePsTable(sample)).toEqual([
+      { pid: 1, ppid: 0, stat: "Ss", lstart: "Tue Dec  1 20:19:01 2026" },
+      { pid: 100, ppid: 1, stat: "S", lstart: "Sun Dec 20 13:00:00 2026" },
+      { pid: 200, ppid: 100, stat: "Z", lstart: "Sun Dec 20 13:00:01 2026" },
+    ]);
+    expect(isZombieStat("Z")).toBe(true);
+    expect(isZombieStat("Z+")).toBe(true);
+    expect(isZombieStat("Ss")).toBe(false);
+  });
+
+  it("collectDescendantPidsPostOrder 叶子在前根在后、跳过僵尸并处理已孤儿化子孙", () => {
+    const table = [
+      { pid: 100, ppid: 1, stat: "S", lstart: "T1" },
+      { pid: 200, ppid: 100, stat: "Ss", lstart: "T2" },
+      { pid: 300, ppid: 200, stat: "S", lstart: "T3" },
+      { pid: 400, ppid: 100, stat: "Z", lstart: "T4" },
+      { pid: 500, ppid: 400, stat: "S", lstart: "T5" },
+      { pid: 600, ppid: 1, stat: "Ss", lstart: "T6" },
+      { pid: 700, ppid: 600, stat: "S", lstart: "T7" },
+      { pid: 900, ppid: 1, stat: "S", lstart: "T9" },
+    ];
+    expect(collectDescendantPidsPostOrder(table, [100])).toEqual([300, 200, 100]);
+    expect(collectDescendantPidsPostOrder(table, [100, 200, 600])).toEqual([300, 200, 100, 700, 600]);
+  });
+
+  it("collectDescendantPidsPostOrder 遇到循环 ppid 不会死循环", () => {
+    const table = [
+      { pid: 10, ppid: 20, stat: "S", lstart: "T1" },
+      { pid: 20, ppid: 10, stat: "S", lstart: "T2" },
+    ];
+    const result = collectDescendantPidsPostOrder(table, [10]);
+    expect([...result].sort((a, b) => a - b)).toEqual([10, 20]);
   });
 });
