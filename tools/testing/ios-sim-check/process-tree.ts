@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 
 export interface ProcessEntry { readonly pid: number; readonly ppid: number; readonly stat: string; readonly lstart: string; }
 
@@ -146,11 +147,8 @@ function defaultSignalPid(pid: number, signal: NodeJS.Signals): void {
   try { process.kill(pid, signal); } catch (err: unknown) { if (!isIgnorableKillError(err)) throw err; }
 }
 
-function defaultWaitInterval(ms: number): Promise<void> {
-  const signal = AbortSignal.timeout(ms);
-  return new Promise((resolvePromise) => {
-    signal.addEventListener("abort", () => { resolvePromise(); }, { once: true });
-  });
+async function defaultWaitInterval(ms: number): Promise<void> {
+  await delay(ms);
 }
 
 function defaultWarn(message: string): void { process.stderr.write(message); }
@@ -253,14 +251,17 @@ export function createProcessTreeTracker(root: RootProcessRef, deps: ProcessTree
 
   const tracked = new Map<number, string>();
   let lastKnownPids: readonly number[] = [];
+  let lastPsError: string | null = null;
   let rootState: RootState = isValidRootPid(root.pid) ? "unseen" : "retired";
 
   const snapshot = (): CaptureResult => {
     const result = readPs();
     if (!result.ok) {
-      warn(`[verify:ios] warning: failed to read process table: ${result.error}\n`);
+      if (result.error !== lastPsError) warn(`[verify:ios] warning: failed to read process table: ${result.error}\n`);
+      lastPsError = result.error;
       return { ok: false, pids: lastKnownPids };
     }
+    lastPsError = null;
     const byPid = new Map<number, ProcessEntry>();
     for (const entry of result.entries) byPid.set(entry.pid, entry);
     const updated = pruneAndCollectSeeds(root, rootState, tracked, byPid);
