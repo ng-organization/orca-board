@@ -65,7 +65,7 @@ afterEach(() => {
 describe.each(VIEWPORTS)("$name $width×$height", (viewport) => {
   beforeEach(() => { setViewport(viewport); });
 
-  it.each(CARD_CASES)("标准 6：有未发草稿时前台更新保护不误失——打了真实草稿没发、AI 弹出 $label，切回页面发现新版本：不自动刷新、顶上出提示条；卡片消失后草稿一字不差、仍没自动刷新", async ({ card, dockTestId }) => {
+  it.each(CARD_CASES)("标准 6：有未发草稿时页面更新保护不误失——打了真实草稿没发、AI 弹出 $label，切回页面发现新版本：不自动刷新、顶上出提示条；卡片消失后草稿一字不差、仍没自动刷新", async ({ card, dockTestId }) => {
     const health = installHealthStub(build("b1"));
     const board = mountDraftBoard();
     await openAgent(CODER_ID);
@@ -87,7 +87,7 @@ describe.each(VIEWPORTS)("$name $width×$height", (viewport) => {
     expectStoragesFreeOf(DRAFT_FRAGMENTS);
   });
 
-  it.each(CARD_CASES)("标准 6：有未发草稿时前台更新保护不误失——$label 还在屏上时从后台恢复（pageshow）发现新版本，不自动刷新；点提示条里的刷新才刷新", async ({ card, dockTestId }) => {
+  it.each(CARD_CASES)("标准 6：有未发草稿时页面更新保护不误失——$label 还在屏上时从后台恢复（pageshow）发现新版本，不自动刷新；点提示条里的刷新才刷新", async ({ card, dockTestId }) => {
     const health = installHealthStub(build("b1"));
     const board = mountDraftBoard();
     await openAgent(CODER_ID);
