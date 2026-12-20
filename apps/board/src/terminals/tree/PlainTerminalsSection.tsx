@@ -9,7 +9,6 @@ import {
   formatSidebarRowTitle,
   formatTerminalFamilyLabel,
   formatTerminalLabelSummary,
-  hasRolePrefixInName,
   resolveTreeRowLabels,
   SidebarStatusDot,
   TerminalFamilyIcon,
@@ -51,8 +50,9 @@ function PlainTerminalContent(props: {
   readonly isPinned: boolean;
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
+  readonly hideRoleTag: boolean;
 }): ReactElement {
-  const { locale, terminal, isPinned, roleLabel, groupLabel } = props;
+  const { locale, terminal, isPinned, roleLabel, groupLabel, hideRoleTag } = props;
   return (
     <span className="plain-terminal-content flex w-full min-w-0 items-center gap-1.5">
       <span className="min-w-0 shrink truncate text-agent leading-tight font-medium text-text-primary">
@@ -65,7 +65,7 @@ function PlainTerminalContent(props: {
         locale={locale}
         roleLabel={roleLabel}
         groupLabel={groupLabel}
-        hideRoleTag={hasRolePrefixInName(terminal.name, roleLabel)}
+        hideRoleTag={hideRoleTag}
       />
       {terminal.command !== null ? (
         <code className="plain-terminal-command min-w-0 shrink truncate rounded-sm bg-bg-raised px-1 font-mono text-caption leading-tight text-text-secondary">
@@ -94,7 +94,13 @@ function resolvePlainTerminalRowDisplay(
   suppressGroupLabel: boolean,
 ) {
   const familyText = formatTerminalFamilyLabel(locale, "plain");
-  const rowLabels = resolveTreeRowLabels(locale, terminal.roleLabel, terminal.groupLabel, suppressGroupLabel || isSidebar);
+  const rowLabels = resolveTreeRowLabels(
+    locale,
+    terminal.roleLabel,
+    terminal.groupLabel,
+    suppressGroupLabel || isSidebar,
+    terminal.name,
+  );
   const rowTitle = formatSidebarRowTitle(locale, familyText, null, rowLabels.roleLabel, rowLabels.groupLabel);
   const ariaLabel = formatSidebarRowAriaLabel(locale, terminal.name, familyText, null, rowLabels.roleLabel, rowLabels.groupLabel);
   return { rowLabels, rowTitle, ariaLabel };
@@ -141,7 +147,14 @@ function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
             <TerminalFamilyIcon family="plain" />
           </span>
           <span className="flex min-w-0 flex-1 items-center py-1">
-            <PlainTerminalContent locale={locale} terminal={terminal} isPinned={isPinned} roleLabel={display.rowLabels.roleLabel} groupLabel={display.rowLabels.groupLabel} />
+            <PlainTerminalContent
+              locale={locale}
+              terminal={terminal}
+              isPinned={isPinned}
+              roleLabel={display.rowLabels.roleLabel}
+              groupLabel={display.rowLabels.groupLabel}
+              hideRoleTag={display.rowLabels.hideRoleTag}
+            />
           </span>
         </button>
       </div>

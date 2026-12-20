@@ -299,7 +299,7 @@ export function resolveAgentRowText(
   const familyText = formatTerminalFamilyLabel(locale, agent.provider);
   // The left column never tags rows with their group: the tree already shows it.
   const hidesGroup = suppressGroupLabel || isSidebar;
-  const rowLabels = resolveTreeRowLabels(locale, agent.roleLabel, agent.groupLabel, hidesGroup);
+  const rowLabels = resolveTreeRowLabels(locale, agent.roleLabel, agent.groupLabel, hidesGroup, displayName);
   const { roleLabel, groupLabel } = rowLabels;
   const summary = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
   return {

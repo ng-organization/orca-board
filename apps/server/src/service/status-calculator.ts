@@ -150,7 +150,7 @@ export interface AgentDisplayParts {
 const MAX_DEFAULT_FOLDER_LENGTH = 80;
 const TERMINAL_ADDRESS_NAME_RE = /^(?:[A-Za-z0-9._-]+[:/])?t\d+p?$/iu;
 
-function normalizeDisplayText(raw: string | null | undefined, maxLength: number): string | null {
+function normalizeDisplayText(raw: string | null | undefined, maxLength?: number): string | null {
   if (raw === undefined || raw === null) {
     return null;
   }
@@ -158,7 +158,7 @@ function normalizeDisplayText(raw: string | null | undefined, maxLength: number)
   if (cleaned.length === 0) {
     return null;
   }
-  return cleaned.slice(0, maxLength);
+  return maxLength === undefined ? cleaned : cleaned.slice(0, maxLength);
 }
 
 function isTerminalAddressLike(candidate: string, address: string): boolean {
@@ -235,10 +235,10 @@ export function resolveAgentDisplayParts(
   if (customName !== null) {
     return { name: customName, customName, defaultFolderName: null };
   }
-  const whereLabel = normalizeDisplayText(terminal.labels[HERDR_WHERE_LABEL], MAX_AGENT_NAME_LENGTH);
-  if (whereLabel !== null) {
+  const rawWhere = normalizeDisplayText(terminal.labels[HERDR_WHERE_LABEL]);
+  if (rawWhere !== null) {
     return {
-      name: stripProjectPrefixFromWhere(whereLabel, projectName),
+      name: stripProjectPrefixFromWhere(rawWhere, projectName).slice(0, MAX_AGENT_NAME_LENGTH),
       customName: null,
       defaultFolderName: null,
     };

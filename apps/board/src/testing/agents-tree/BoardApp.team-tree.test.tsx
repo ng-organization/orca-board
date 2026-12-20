@@ -136,10 +136,12 @@ it("标准4 底座不显示：只有普通终端的项目里，底座 B2 不显�
   expect(screen.getByTestId("sidebar-project-list").textContent).not.toContain("pipe-base-two");
 });
 
-it("标准5 没标签照旧：没有 role（含只有 group 没有 role）、role 不在表里（researcher）、负责人缺 group 的终端都照 parent 挂", async () => {
+it("标准5 没标签照旧：没有 role（含只有 group 没有 role）、旁活角色（researcher / side_reviewer / prototyper，只进翻译表不算工作组角色）、负责人缺 group 的终端都照 parent 挂", async () => {
   const specs = [
     ...standardSet(),
     spec("RS", "m1:t50", { role: "researcher", parent: IDS.Q }),
+    spec("SR", "m1:t55", { role: "side_reviewer", parent: IDS.Q }),
+    spec("PT", "m1:t56", { role: "prototyper", parent: IDS.Q }),
     spec("LX", "m1:t51", { role: "lead", parent: IDS.W2 }),
     spec("GX", "m1:t53", { group: "g1", parent: IDS.R2 }),
     spec("NX", "m1:t54", {}),
@@ -148,6 +150,8 @@ it("标准5 没标签照旧：没有 role（含只有 group 没有 role）、rol
   expect(...shapeOf(PROJECT_A, specs)).toEqual({
     ...STANDARD_SHAPE,
     "agent-rs": [2, "agent-q"],
+    "agent-sr": [2, "agent-q"],
+    "agent-pt": [2, "agent-q"],
     "agent-lx": [6, "agent-w2"],
     "agent-gx": [6, "agent-r2"],
     "agent-nx": [1, null],
