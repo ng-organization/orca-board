@@ -141,7 +141,7 @@ function jsonReply(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 }
 
-/** 复用切回前台查版本的假接口（GET /health 落到 installHealthStub 打桩的全局 fetch），另外让服务端默认语言为空，语言只看浏览器。 */
+/** 复用切回页面查版本的假接口（GET /health 落到 installHealthStub 打桩的全局 fetch），另外让服务端默认语言为空，语言只看浏览器。 */
 function createApiFetchWithoutServerLocale(): typeof globalThis.fetch {
   const base = createApiFetch();
   return (input, init) => {
@@ -181,7 +181,7 @@ function setPageVisibility(state: DocumentVisibilityState): void {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-/** 切到后台；during() 在后台期间执行（例如服务端换了新版本）；停 60 秒后切回前台，再给重连留 5 秒。 */
+/** 切到后台；during() 在后台期间执行（例如服务端换了新版本）；停 60 秒后切回页面，再给重连留 5 秒。 */
 export async function backgroundWhile(during: () => void): Promise<void> {
   act(() => { setPageVisibility("hidden"); });
   during();
