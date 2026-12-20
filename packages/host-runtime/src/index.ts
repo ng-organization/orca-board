@@ -292,3 +292,6 @@ export * from "./release/upgrade-table-diff.ts";
 export * from "./release/uninstall-tailscale-serve.ts";
 export * from "./release/upgrade-precheck.ts";
 export * from "./release/upgrade-runtime.ts";
+export * from "./claude-statusline/wrapper-script.ts";
+export * from "./claude-statusline/lifecycle.ts";
+export * from "./claude-statusline/lifecycle-teardown.ts";

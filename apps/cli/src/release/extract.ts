@@ -270,7 +270,7 @@ export async function buildReleaseServiceOpContext(params: {
   readonly adapter: ServicePlatformAdapter;
   readonly translator: CliTranslator;
 }): Promise<
-  | { readonly ok: true; readonly opCtx: ServiceOpContext; readonly platform: ServicePlatform }
+  | { readonly ok: true; readonly opCtx: ServiceOpContext; readonly platform: ServicePlatform; readonly serviceStateDir: string | null }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
   const platform = normalizeServicePlatform(params.adapter.platform);
@@ -305,5 +305,5 @@ export async function buildReleaseServiceOpContext(params: {
     inspected.installed && !baseCtx.explicitPortOverride
       ? { ...baseCtx, port: inspected.port, baseUrl: inspected.baseUrl, logDir: inspected.logDir }
       : baseCtx;
-  return { ok: true, opCtx, platform };
+  return { ok: true, opCtx, platform, serviceStateDir: inspected.stateDir };
 }

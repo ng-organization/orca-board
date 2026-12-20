@@ -251,7 +251,31 @@ export default {
         path: "(?:^tools/testing/fixtures/(?:eslint-runner|check-deps-fixture|guard-runner)\\.ts$|^tools/guard/.+-test-fixture\\.ts$|\\.(?:integration|e2e)-helper\\.tsx?$)",
       },
     },
-    HOST_RUNTIME_CAPABILITY_RULE,
+    {
+      ...HOST_RUNTIME_CAPABILITY_RULE,
+      to: {
+        path: [
+          "^(?:node:)?sqlite$",
+          "^(?:node:)?(?:http|https|http2|net|tls|dns|dgram)$",
+          "^(?:undici|web-push)(?:/|$)",
+          "^node_modules/(?:undici|web-push)(?:/|$)",
+          "^(?:apps|packages)/[^/]+/node_modules/(?:undici|web-push)(?:/|$)",
+        ],
+      },
+    },
+    {
+      name: "host-runtime-no-subprocess-except-statusline-bridge",
+      severity: "error",
+      comment:
+        "packages/host-runtime 除 claude-statusline/ 状态栏桥接与父进程探测外，禁止使用 node:child_process（照决定第 70 条，见 docs/adr/0029-claude-statusline-session-quota.md）。",
+      from: {
+        path: "^packages/host-runtime/",
+        pathNot: "^packages/host-runtime/src/claude-statusline/",
+      },
+      to: {
+        path: ["^(?:node:)?child_process$"],
+      },
+    },
     ...LAYOUT_DEPCRUISE_RULES,
   ],
   options: {

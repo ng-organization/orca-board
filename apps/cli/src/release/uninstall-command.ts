@@ -13,6 +13,7 @@ import {
 import { invalidOptionFailure } from "../api-definition/arg-router.ts";
 import type { TailscaleCommandRunner } from "../pairing/tailscale.ts";
 import { redactSensitiveDetail } from "../pairing/tailscale-schemas.ts";
+import { runClaudeStatuslineUninstallStep } from "../shared/claude-statusline-checks.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 import { CLI_DETAIL_I18N_KEYS, type CliFailure, type CliTranslator } from "../shared/messages.ts";
 import { stopInstalledService } from "../system-service/service-command.ts";
@@ -176,6 +177,17 @@ async function executeLockedUninstallCore(params: {
   const tailscaleBin = cfgRes.ok
     ? cfgRes.config.tailscaleBin
     : (readNonEmptyEnv(ctx.env, ORCA_TAILSCALE_BIN_ENV) ?? DEFAULT_TAILSCALE_BIN);
+  const svcCtxRes = await buildReleaseServiceOpContext({
+    env: ctx.env, homeDir: ctx.homeDir, installRoot: installPaths.installRoot, ...optHome,
+    ...(portOverrideNum !== undefined ? { portOverride: portOverrideNum } : {}),
+    fallbackPort, adapter: ctx.adapter, translator: ctx.translator,
+  });
+  const statuslineRes = runClaudeStatuslineUninstallStep({
+    installPaths,
+    runtimePaths: rt,
+    serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null,
+    translator: ctx.translator,
+  });
   const svcRes = await stopAndRemoveManagedService({
     installRoot: installPaths.installRoot, ...optHome,
     ...(portOverrideNum !== undefined ? { portOverrideNum } : {}), fallbackPort, ctx,
@@ -193,7 +205,9 @@ async function executeLockedUninstallCore(params: {
   if (args.purge) purgeNonProtectedDataHoldingLock(rt, guarded.protectedSet, STATE_LOCK_BASENAME_SET);
   const code = emitUninstallSuccess({
     purge: args.purge, json: args.json, installPaths,
-    displayList: guarded.displayList, warnings: [...tsWarnings, ...fileWarnings], ctx,
+    displayList: guarded.displayList,
+    warnings: [...statuslineRes.warnings, ...tsWarnings, ...fileWarnings],
+    ctx,
   });
   return { code, purgeCompleted: args.purge };
 }

@@ -1,9 +1,10 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { InstallMethod, InstallReceipt } from "@orca-board/contract";
 import {
   acquireUpgradeLock, applyRollbackSwitchWithCallbacks, commitVerifiedUpgradeDiskState,
-  resolveInstallPaths, resolvePrevalidatedRollbackPlan, resolveRuntimePaths,
-  runLockedManualRollbackSequence, runPreviousReleaseRecoverySequence,
+  refreshClaudeStatuslineIfManaged, resolveInstallPaths, resolvePrevalidatedRollbackPlan,
+  resolveRuntimePaths, runLockedManualRollbackSequence, runPreviousReleaseRecoverySequence,
   validatePreLockManualRollback, type OrchestrationTableModelDiff,
   type PostStopUpgradeProgress, type PreviousReleaseRecoveryOutcome,
   type PreviousReleaseRecoveryParams,
@@ -113,6 +114,33 @@ export async function executeAutoRollbackAfterFailure(params: {
   return buildReleaseFailure(key, p, params.ctx.translator, "BACKEND_UNAVAILABLE");
 }
 
+async function refreshStatuslineAfterSwitch(
+  installPaths: ResolvedInstallPaths,
+  rt: ResolvedRuntimePaths,
+  port: number,
+  ctx: ReleaseBuiltinContext,
+): Promise<void> {
+  if (!existsSync(installPaths.claudeStatuslineWrapperFile)) return;
+  const optHome = rt.orcaHomeRoot !== null ? { orcaHomeOverride: rt.orcaHomeRoot } : {};
+  const newOrcaBin = join(installPaths.installRoot, "current", "bin", "orca");
+  if (existsSync(newOrcaBin)) {
+    const argv = [
+      "setup", "--refresh-claude-statusline", "--non-interactive", "--json",
+      ...(rt.orcaHomeRoot !== null ? ["--orca-home", rt.orcaHomeRoot] : []),
+    ];
+    const res = await ctx.adapter.runCommand(newOrcaBin, argv, 10_000, { env: ctx.env });
+    if (res.spawnErrorCode === null && !res.timedOut && res.exitCode === 0) return;
+  }
+  const svcCtxRes = await buildReleaseServiceOpContext({
+    env: ctx.env, homeDir: ctx.homeDir, installRoot: installPaths.installRoot, ...optHome,
+    fallbackPort: port, adapter: ctx.adapter, translator: ctx.translator,
+  });
+  refreshClaudeStatuslineIfManaged({
+    installPaths, runtimePaths: rt, serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null,
+    env: ctx.env, homeDir: ctx.homeDir, ...optHome,
+  });
+}
+
 export async function finalizeVerifiedUpgrade(params: {
   readonly installPaths: ResolvedInstallPaths;
   readonly rt: ResolvedRuntimePaths;
@@ -135,6 +163,7 @@ export async function finalizeVerifiedUpgrade(params: {
     toSeq: params.toSeq, toBuildId: params.toBuildId, method: params.method,
     backupPath: params.backupPath, previousReceipt: params.previousReceipt, modelDiff: params.modelDiff,
   });
+  await refreshStatuslineAfterSwitch(params.installPaths, params.rt, params.port, params.ctx);
   const notices = [...params.extraNotices];
   if (committed.modelDiffChanges !== null) {
     const key = CLI_DETAIL_I18N_KEYS.UPGRADE_MODEL_DIFF_SUMMARY;

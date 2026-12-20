@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join, posix } from "node:path";
 import type { InstallMethod, InstallReceipt } from "@orca-board/contract";
 import { parse as parseToml } from "smol-toml";
+import { CLAUDE_STATUSLINE_WRAPPER_BIN_NAME } from "../paths/install-locations.ts";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
 import { writeInstallReceiptAtomic } from "./install-receipt.ts";
 import {
@@ -157,7 +158,7 @@ export function pruneOldVersionDirectories(options: {
 }): OldVersionCleanupPlan {
   const versionsRoot = join(options.installRoot, "versions");
   if (!existsSync(versionsRoot)) return { deleteIds: [], skippedReferencedIds: [] };
-  const shimContents = ["git", "gh"]
+  const shimContents = ["git", "gh", CLAUDE_STATUSLINE_WRAPPER_BIN_NAME]
     .map((bin) => join(options.binDir, bin))
     .filter((p) => existsSync(p))
     .map((p) => readFileSync(p, "utf8"));
