@@ -7,6 +7,7 @@ import { useEffect, useId, type ReactElement } from "react";
 import { formatAgentDisplayName } from "../../agents/state/labels.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import { AgentStatusBadge } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { formatCiTextValue } from "../ci/ci-labels.ts";
 import {
@@ -225,13 +226,14 @@ function IssueDetailBody(props: {
   readonly projects: readonly ProjectGroup[]; readonly onRetry: () => void; readonly onOpenAgent: (agentId: AgentId) => void;
 }): ReactElement {
   const { locale, entry, projectName, projects, onRetry, onOpenAgent } = props;
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   if (entry.status === "loading") {
     return <p role="status" className="m-0 rounded-xl bg-bg-subtle px-4 py-4 text-agent leading-body text-text-muted">{t(locale, "board.issues_detail_loading")}</p>;
   }
   if (entry.status === "error") {
     return (
       <div role="alert" className="flex w-full max-w-full min-w-0 flex-col items-start gap-2 rounded-xl border border-danger-border bg-danger-bg px-4 py-3">
-        <p className="m-0 min-w-0 text-agent leading-body wrap-anywhere text-danger-fg">{formatIssuesFailureMessage(locale, entry.failure)}</p>
+        <p className="m-0 min-w-0 text-agent leading-body wrap-anywhere text-danger-fg">{formatIssuesFailureMessage(locale, entry.failure, { suppressTailscaleHint })}</p>
         <button type="button" className={ISSUES_ACTION_BUTTON_CLASS} onClick={onRetry}>{t(locale, "board.ci_retry")}</button>
       </div>
     );

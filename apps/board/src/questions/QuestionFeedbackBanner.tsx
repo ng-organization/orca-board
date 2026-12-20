@@ -4,6 +4,7 @@ import {
   formatBoardApiError,
   formatObservedScreenMismatchError,
 } from "../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../shared/shell/tailscale-hint-context.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import type { QuestionFeedbackNotice } from "./question-store.ts";
 
@@ -41,6 +42,7 @@ export function CoralErrorGlyph(): ReactElement {
 function formatFeedbackText(
   locale: Locale,
   feedback: QuestionFeedbackNotice,
+  suppressTailscaleHint: boolean,
 ): LocalizedText {
   switch (feedback.kind) {
     case "already_answered":
@@ -51,7 +53,7 @@ function formatFeedbackText(
       if (feedback.errorCode === "OBSERVED_SCREEN_MISMATCH") {
         return formatObservedScreenMismatchError(locale, feedback.mismatchReason ?? null);
       }
-      return formatBoardApiError(locale, feedback.errorCode);
+      return formatBoardApiError(locale, feedback.errorCode, { suppressTailscaleHint });
   }
 }
 
@@ -65,6 +67,7 @@ export function QuestionFeedbackBanner(
   props: QuestionFeedbackBannerProps,
 ): ReactElement {
   const { locale, feedback } = props;
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const isError = feedback.kind === "error";
 
   return (
@@ -81,7 +84,7 @@ export function QuestionFeedbackBanner(
             isError ? "text-danger-fg" : "text-text-secondary",
           )}
         >
-          {formatFeedbackText(locale, feedback)}
+          {formatFeedbackText(locale, feedback, suppressTailscaleHint)}
         </span>
       </div>
       <button

@@ -11,6 +11,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useState, type ReactElement } from "react";
 import { formatBoardApiError, formatDeliveryStateLabel } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import {
   classifyApiError,
   type BoardApiClientBundle,
@@ -87,6 +88,7 @@ function TruncatedOutputLoader(props: TruncatedOutputLoaderProps): ReactElement 
       ? t(props.locale, "conversation.load_more_content")
       : t(props.locale, "conversation.load_full_content");
 
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   return (
     <div data-testid={props.testId} className="mt-1 flex min-w-0 flex-col gap-1.5">
       {loadedAny ? (
@@ -99,7 +101,7 @@ function TruncatedOutputLoader(props: TruncatedOutputLoaderProps): ReactElement 
         </pre>
       ) : null}
       {state.errorCode !== null ? (
-        <p role="alert" className="m-0 text-caption text-danger-fg">{formatBoardApiError(props.locale, state.errorCode)}</p>
+        <p role="alert" className="m-0 text-caption text-danger-fg">{formatBoardApiError(props.locale, state.errorCode, { suppressTailscaleHint })}</p>
       ) : null}
       {state.hasMore ? (
         <button

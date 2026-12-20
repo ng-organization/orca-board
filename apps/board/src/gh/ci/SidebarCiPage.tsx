@@ -2,6 +2,7 @@ import type { ProjectId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useMemo, type ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type {
   BoardApiClientBundle,
   BoardApiErrorCode,
@@ -33,13 +34,14 @@ function SidebarCiErrorAlert(props: {
   readonly isRefreshing: boolean;
   readonly onRetry: () => void;
 }): ReactElement {
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   return (
     <div
       role="alert"
       className="flex w-full max-w-full min-w-0 flex-col items-start gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-3"
     >
       <p className="m-0 min-w-0 text-agent leading-body wrap-anywhere text-danger-fg">
-        {formatBoardApiError(props.locale, props.errorCode)}
+        {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
       </p>
       <button
         type="button"

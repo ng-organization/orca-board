@@ -7,6 +7,7 @@ import {
   subscribeDocumentVisibility,
   subscribeForegroundReturn,
 } from "../../shared/api/foreground-wake.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { BoardStore } from "../state/board-store.ts";
 import { formatBoardApiError } from "../state/labels.ts";
 
@@ -158,7 +159,17 @@ function formatOfflineNoticeText(locale: Locale, isHostUnreachable: boolean): Lo
   });
 }
 
+export function doesOfflineNoticeShowTailscaleHint(params: {
+  readonly versionMismatch: boolean;
+  readonly isOffline: boolean;
+  readonly isHostUnreachable?: boolean | undefined;
+}): boolean {
+  return !params.versionMismatch && params.isOffline && params.isHostUnreachable === true;
+}
+
 export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
+  const offlineNoticeShowsHint = doesOfflineNoticeShowTailscaleHint(props);
+  const suppressFromContext = useOfflineNoticeShowsTailscaleHint();
   if (props.versionMismatch) {
     return (
       <div className={WARNING_SLIM_BANNER_CLASS} role="alert">
@@ -198,6 +209,7 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
               {formatBoardApiError(props.locale, props.activeError, {
                 retryAfterSeconds: props.rateLimitRetrySeconds,
                 isHostUnreachable: props.isHostUnreachable,
+                suppressTailscaleHint: offlineNoticeShowsHint || suppressFromContext,
               })}
             </span>
           </div>

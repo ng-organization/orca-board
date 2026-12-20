@@ -19,6 +19,7 @@ import {
   type RefObject,
 } from "react";
 import { formatBoardApiError, formatInterruptOutcomeLabel } from "../../agents/state/labels.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import {
   classifyApiError,
   type BoardApiClientBundle,
@@ -193,6 +194,7 @@ export function ComposerStopFeedback(props: {
     };
   }, [hasFeedback, clearFeedback]);
 
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   if (outcome === null && errorCode === null) return null;
 
   return (
@@ -205,7 +207,7 @@ export function ComposerStopFeedback(props: {
       {errorCode !== null ? (
         <span data-testid="stop-error" role="alert" className="inline-flex min-w-0 items-baseline gap-1.5 wrap-anywhere text-danger-fg">
           <span aria-hidden="true" className="shrink-0 leading-tight">{t(locale, "conversation.error_marker")}</span>
-          <span className="min-w-0 wrap-anywhere">{formatBoardApiError(locale, errorCode)}</span>
+          <span className="min-w-0 wrap-anywhere">{formatBoardApiError(locale, errorCode, { suppressTailscaleHint })}</span>
         </span>
       ) : null}
     </div>
