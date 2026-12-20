@@ -1,12 +1,14 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { runPrePushLeakAndQuoteChecks } from "../git-push/git-push-exec.ts";
 import {
   DEFAULT_VISIBILITY_TIMEOUT_MS,
   checkPrivateGitHubPushTarget,
   isVerifiedPrivateRepoResponse,
   parseGitHubRemoteRepo,
+  runGhVisibilityCommand,
   type GhVisibilityRunOutcome,
 } from "./private-repo.ts";
 
@@ -191,4 +193,123 @@ it("checkPrivateGitHubPushTarget 在缺 ORCA_BOARD_REAL_GH、不可信路径或 
       })
     ).isPrivate,
   ).toBe(false);
+});
+
+it("runGhVisibilityCommand 在 gh 启动报错时把错误消息带进 reason", async () => {
+  const missingGhPath = join(tempDir, "missing-gh");
+  const outcome = await runGhVisibilityCommand({
+    ghBin: missingGhPath,
+    args: ["repo", "view", "github.com/acme/ops-private"],
+    cwd: tempDir,
+    env: {},
+    timeoutMs: 2_000,
+  });
+  expect(outcome.ok).toBe(false);
+  const reason = outcome.ok ? "" : outcome.reason;
+  expect(reason).toContain("无法运行 gh 校验仓库可见性：");
+  expect(reason).toContain("ENOENT");
+});
+
+async function writeFakeGitleaksForPrivateCheck(
+  binPath: string,
+  mode: "private-leak" | "clean",
+): Promise<void> {
+  const body = `#!${process.execPath}
+const args = process.argv.slice(2);
+const isPrivate = args.includes("--config");
+const exitIdx = args.indexOf("--exit-code");
+const leakExit = exitIdx >= 0 ? Number(args[exitIdx + 1]) : 1;
+if (${JSON.stringify(mode)} === "private-leak" && isPrivate) {
+  process.stdout.write(JSON.stringify([{ RuleID: "test-private-word", Description: "private word hit", File: "notes.txt", StartLine: 1 }]));
+  process.exit(leakExit);
+}
+process.stdout.write("[]");
+process.exit(0);
+`;
+  await writeFile(binPath, body, "utf8");
+  await chmod(binPath, 0o755);
+}
+
+const ZERO_SHA = "0".repeat(40);
+const NON_ZERO_SHA = "a".repeat(40);
+
+async function setupPrePushCheckFixture(gitleaksMode: "private-leak" | "clean"): Promise<{
+  readonly ghMarker: string;
+  readonly fakeGitleaks: string;
+  readonly commonParams: Parameters<typeof runPrePushLeakAndQuoteChecks>[0];
+}> {
+  const ghMarker = join(tempDir, "gh-called.txt");
+  const recordedGhPath = join(tempDir, "recorded-gh");
+  await writeFile(recordedGhPath, `#!/bin/sh\necho called >> "${ghMarker}"\nexit 1\n`, "utf8");
+  await chmod(recordedGhPath, 0o755);
+
+  const fakeGitPath = join(tempDir, "fake-git");
+  await writeFile(
+    fakeGitPath,
+    '#!/bin/sh\ncase " $* " in *" --version "*) echo "git version 2.45.0" ;; *" cat-file -t "*) echo "commit" ;; esac\nexit 0\n',
+    "utf8",
+  );
+  await chmod(fakeGitPath, 0o755);
+
+  const fakeGitleaks = join(tempDir, "fake-gitleaks");
+  await writeFakeGitleaksForPrivateCheck(fakeGitleaks, gitleaksMode);
+
+  const homeDir = join(tempDir, "home");
+  await mkdir(homeDir, { recursive: true });
+  const privateConfigPath = join(tempDir, "private.toml");
+  await writeFile(privateConfigPath, '[[rules]]\nid = "test-private-word"\n', "utf8");
+
+  return {
+    ghMarker,
+    fakeGitleaks,
+    commonParams: {
+      files: [
+        {
+          relPath: "notes.txt",
+          locationPrefix: "文件 notes.txt",
+          lines: [{ text: "sample", location: "文件 notes.txt 第 1 行" }],
+        },
+      ],
+      updates: [
+        { localRef: "refs/heads/main", localSha: NON_ZERO_SHA, remoteRef: "refs/heads/main", remoteSha: ZERO_SHA },
+      ],
+      remoteName: "origin",
+      remoteUrl: "git@github.com:acme/ops-private.git",
+      realGitPath: fakeGitPath,
+      cwd: tempDir,
+      gitEnv: { HOME: homeDir },
+      guardEnv: { HOME: homeDir, ORCA_BOARD_REAL_GH: recordedGhPath },
+      homeDir,
+      gitleaksBin: fakeGitleaks,
+      privateConfigPath,
+      selfGhScriptPaths: [],
+    },
+  };
+}
+
+it("runPrePushLeakAndQuoteChecks 仅删分支时不调用 gh，也不打印未确认私有仓库提示", async () => {
+  const { ghMarker, commonParams } = await setupPrePushCheckFixture("private-leak");
+  const failure = await runPrePushLeakAndQuoteChecks({
+    ...commonParams,
+    updates: [
+      { localRef: "(delete)", localSha: ZERO_SHA, remoteRef: "refs/heads/old", remoteSha: NON_ZERO_SHA },
+    ],
+  });
+  expect(failure).toContain("[本机私人词规则]");
+  expect(failure).not.toContain("未确认目标是 GitHub 私有仓库");
+  await expect(readFile(ghMarker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("runPrePushLeakAndQuoteChecks 在私人词拦下且未确认私有时透出原因，无命中时不刷屏", async () => {
+  const { ghMarker, fakeGitleaks, commonParams } = await setupPrePushCheckFixture("private-leak");
+  const blockedFailure = await runPrePushLeakAndQuoteChecks(commonParams);
+  expect(blockedFailure).toContain("[本机私人词规则]");
+  expect(blockedFailure).toContain(
+    "未确认目标是 GitHub 私有仓库（gh 退出码 1），已照旧执行私人词检查。",
+  );
+  expect(await readFile(ghMarker, "utf8")).toContain("called");
+
+  await writeFakeGitleaksForPrivateCheck(fakeGitleaks, "clean");
+  const cleanFailure = await runPrePushLeakAndQuoteChecks(commonParams);
+  expect(cleanFailure).toBeNull();
 });
