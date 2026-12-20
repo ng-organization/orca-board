@@ -10,8 +10,8 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_STATUSLINE_WRAPPER_BIN_NAME } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
-import { CLI_EXIT_CODES, parseSystemdUnitEnvironmentFile } from "../../index.ts";
-import { anomalies, disposeWorlds, findCheck, isPass, parseDoc, readText, runCli, writeText, type CheckView, type CliRun } from "../setup-doctor.integration-helper.ts";
+import { CLI_EXIT_CODES, parseSystemdUnitEnvironmentFile } from "../index.ts";
+import { anomalies, disposeWorlds, findCheck, isPass, parseDoc, readText, runCli, writeText, type CheckView, type CliRun } from "../testing/setup-doctor.integration-helper.ts";
 import {
   SETUP_CHECK_ID, byteView, createStatuslineWorld, managedCommand, parseObject, previousStatusLine, readSettingsText, runSetup, runStatusCommand, settingsLink,
   statusPayload, statuslineChecks, useRealNode, writeSettings, type StatuslineWorld,

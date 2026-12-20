@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { afterEach, expect, it } from "vitest";
-import { disposeWorlds, findCheck, isPass } from "../setup-doctor.integration-helper.ts";
+import { disposeWorlds, findCheck, isPass } from "../testing/setup-doctor.integration-helper.ts";
 import {
   SETUP_CHECK_ID, byteView, createStatuslineWorld, managedCommand, runSetup, runStatusCommand, statusPayload, useRealNode, writeSettings, type StatuslineWorld,
 } from "./statusline-world.integration-helper.ts";
