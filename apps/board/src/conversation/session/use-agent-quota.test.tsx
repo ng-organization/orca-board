@@ -205,3 +205,52 @@ it("silently retains existing quota and never throws when foreground refresh fai
   expect(onUnauthorized).not.toHaveBeenCalled();
   expect(onVersionMismatch).not.toHaveBeenCalled();
 });
+
+it("debounces refetch on details open and telemetry update only for self-reported or unidentified quota", async () => {
+  vi.useFakeTimers();
+  try {
+    let calls = 0;
+    let source: "session_self_reported" | "account_pool" = "session_self_reported";
+    const apiBundle = makeAgentQuotaApiBundle((req) => {
+      calls += 1;
+      const isSelf = source === "session_self_reported";
+      return Promise.resolve(jsonResponse({
+        ...makeMatchedAgentQuota(req.agentId, 20 + calls * 10), source,
+        accountId: isSelf ? null : "2", slotNumber: isSelf ? null : 2,
+        shortName: isSelf ? null : "claude-pro",
+        staleAt: isSelf ? "2026-12-19T08:15:00.000Z" : null,
+      }));
+    });
+    const renderQuota = (detailsOpenNonce: number, telemetryRefreshKey: number) => ({
+      agentId: "m1:t1", modelId: "claude-opus-5-5", enabled: true, detailsOpenNonce, telemetryRefreshKey,
+      apiBundle, onUnauthorized: vi.fn(), onVersionMismatch: vi.fn(),
+    });
+    const { rerender } = renderHook(
+      (props: { readonly open: number; readonly tel: number }) => useAgentQuota(renderQuota(props.open, props.tel)),
+      { initialProps: { open: 0, tel: 0 } },
+    );
+    await flushAsync();
+    expect(calls).toBe(1);
+
+    rerender({ open: 1, tel: 0 });
+    rerender({ open: 1, tel: 1 });
+    act(() => { vi.advanceTimersByTime(249); });
+    expect(calls).toBe(1);
+    act(() => { vi.advanceTimersByTime(10); });
+    await flushAsync();
+    expect(calls).toBe(2);
+
+    source = "account_pool";
+    rerender({ open: 2, tel: 1 });
+    act(() => { vi.advanceTimersByTime(500); });
+    await flushAsync();
+    expect(calls).toBe(3);
+
+    rerender({ open: 3, tel: 2 });
+    act(() => { vi.advanceTimersByTime(500); });
+    await flushAsync();
+    expect(calls).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

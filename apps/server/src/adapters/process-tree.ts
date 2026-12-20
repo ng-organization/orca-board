@@ -89,14 +89,15 @@ export function parsePsPidPpidOutput(stdout: string): ProcessNodeInfo[] {
     const pid = Number.parseInt(parts[0] ?? "", 10);
     const ppid = Number.parseInt(parts[1] ?? "", 10);
     if (Number.isSafeInteger(pid) && Number.isSafeInteger(ppid)) {
-      out.push({ pid, ppid, startTimeTicks: null });
+      const comm = parts.length >= 3 ? parts.slice(2).join(" ") : undefined;
+      out.push({ pid, ppid, startTimeTicks: null, ...(comm !== undefined ? { comm } : {}) });
     }
   }
   return out;
 }
 
 async function listPsProcesses(): Promise<readonly ProcessNodeInfo[]> {
-  const { stdout } = await execFileAsync("ps", ["-eo", "pid=,ppid="], {
+  const { stdout } = await execFileAsync("ps", ["-eo", "pid=,ppid=,comm="], {
     timeout: 3000,
     maxBuffer: 1024 * 1024,
   });

@@ -36,6 +36,7 @@ import type { IssuesService } from "./service/issues-service.ts";
 import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
 import { createQuestionService, type QuestionService } from "./service/question-service.ts";
 import { createQuotaService, type QuotaService } from "./service/quota-service.ts";
+import { createSessionQuotaStore, type SessionQuotaStore } from "./service/quota-session-store.ts";
 import { StagedImageStore } from "./service/staged-image-store.ts";
 import type { WorkGroupService } from "./service/work-group-service.ts";
 
@@ -72,7 +73,7 @@ export interface RunningServer {
 interface AssembledRuntime {
   readonly herdrScope: HerdrProcessScope; readonly tailscaleHostResolver: TailscaleHostResolver;
   readonly githubCliAdapter: GithubCliAdapter; readonly store: StoragePort; readonly authService: AuthService;
-  readonly ownerToken: string; readonly boardService: BoardService; readonly ciService: CiService; readonly issuesService: IssuesService; readonly quotaService: QuotaService;
+  readonly ownerToken: string; readonly boardService: BoardService; readonly ciService: CiService; readonly issuesService: IssuesService; readonly quotaService: QuotaService; readonly sessionQuotaStore: SessionQuotaStore;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService; readonly workGroupService: WorkGroupService;
@@ -103,7 +104,7 @@ function createQuotaServiceForRuntime(
     commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
     quotaConfig: config.quota, accountsConfig: config.accounts, logger, ...nowOpt,
     listLocalProcesses: async () => {
-      const res = await herdrClient.execOnMachine({ machineName: "m1", onLocalCore: true, argv: ["ps", "-eo", "pid=,ppid="], timeoutSeconds: 3 });
+      const res = await herdrClient.execOnMachine({ machineName: "m1", onLocalCore: true, argv: ["ps", "-eo", "pid=,ppid=,comm="], timeoutSeconds: 3 });
       return !res.timed_out && res.code === 0 ? parsePsPidPpidOutput(res.stdout.toString("utf8")) : [];
     },
   });
@@ -114,6 +115,10 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
   const quotaService = createQuotaServiceForRuntime(config, herdrClient, logger, nowOpt);
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
+  const sessionQuotaStore = createSessionQuotaStore({
+    stateDir: config.paths.stateDir,
+    extraHomePrefixes: [homeOpt.homeDir],
+  });
   const boundPortRef = { port: config.server.port };
   const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
   const { getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl } = buildSpawnUrlConfig({
@@ -161,7 +166,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}),
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
-  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, workGroupService, agentLaunchService, boundPortRef };
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, workGroupService, agentLaunchService, boundPortRef };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
@@ -219,7 +224,11 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
       authService: activeRuntime.authService, boardService: activeRuntime.boardService, defaultLocale: config.board.defaultLocale,
-      ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService, quotaService: activeRuntime.quotaService,
+      ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService,
+      quotaService: activeRuntime.quotaService,
+      sessionQuotaStore: activeRuntime.sessionQuotaStore,
+      sessionQuotaStaleSeconds: config.quota.session_self_reported_stale_seconds,
+      ...(options?.now !== undefined ? { now: options.now } : {}),
       conversationService: activeRuntime.conversationService, agentActionService: activeRuntime.agentActionService,
       ownerSendService: activeRuntime.ownerSendService, agentLaunchService: activeRuntime.agentLaunchService,
       agentSlashCommandsService: activeRuntime.agentSlashCommandsService, agentFilesService: activeRuntime.agentFilesService,

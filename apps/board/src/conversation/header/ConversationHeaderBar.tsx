@@ -47,6 +47,7 @@ export interface ConversationHeaderBarProps {
   readonly onBackFromPreviousSession?: () => void;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
+  readonly onQuotaDetailsOpen?: () => void;
 }
 
 const META_SEP_CLASS = "shrink-0 font-latin text-tree-guide select-none";
@@ -292,6 +293,7 @@ export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactE
               agentKey={agent.id} locale={locale} provider={agent.provider}
               telemetry={props.telemetry ?? null} quota={props.quota ?? null}
               referenceNowMs={props.referenceNowMs ?? 0}
+              {...(props.onQuotaDetailsOpen !== undefined ? { onDetailsOpen: props.onQuotaDetailsOpen } : {})}
             />
           ) : null}
           <ConversationMenu

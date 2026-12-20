@@ -56,6 +56,7 @@ export interface ConversationStoreSnapshot {
   readonly liveAppendVersion: number;
   readonly liveContentVersion: number;
   readonly prependVersion: number;
+  readonly telemetryVersion: number;
 }
 
 const CLOCK_SKEW_TOLERANCE_MS = 1000;

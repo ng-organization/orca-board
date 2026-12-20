@@ -1,9 +1,10 @@
 import {
   GetAgentQuotaOutputSchema,
   type AgentId,
+  type AgentQuotaSource,
   type GetAgentQuotaOutput,
 } from "@orca-board/contract";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   classifyApiError,
   type BoardApiClientBundle,
@@ -11,24 +12,23 @@ import {
 } from "../../shared/api/api-client.ts";
 import { subscribeForegroundReturn } from "../../shared/api/foreground-wake.ts";
 
+const SELF_REPORTED_REFETCH_DEBOUNCE_MS = 250;
+
 export interface UseAgentQuotaParams {
   readonly agentId: AgentId | null;
   readonly modelId: string | null;
   readonly enabled: boolean;
+  readonly telemetryRefreshKey?: number;
+  readonly detailsOpenNonce?: number;
   readonly apiBundle: BoardApiClientBundle;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
 
-interface ScopedAgentQuota {
-  readonly agentId: AgentId;
-  readonly data: GetAgentQuotaOutput;
-}
-
-interface AuthCallbacks {
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
-}
+interface ScopedAgentQuota { readonly agentId: AgentId; readonly data: GetAgentQuotaOutput }
+interface AuthCallbacks { readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void }
+interface LastOutcome { readonly agentId: AgentId; readonly source: AgentQuotaSource | null | undefined }
+type TimerHandle = ReturnType<typeof globalThis.setTimeout>;
 
 type AgentQuotaFetchOutcome =
   | { readonly ok: true; readonly data: GetAgentQuotaOutput }
@@ -50,9 +50,7 @@ async function fetchAgentQuotaSafe(
       ? { ok: true, data: parsed.data }
       : { ok: false, aborted: false, code: "INTERNAL_ERROR" };
   } catch (err: unknown) {
-    if (signal.aborted) {
-      return { ok: false, aborted: true, code: null };
-    }
+    if (signal.aborted) return { ok: false, aborted: true, code: null };
     return { ok: false, aborted: false, code: classifyApiError(err) };
   }
 }
@@ -63,38 +61,72 @@ function dispatchAgentQuotaOutcome(
   auth: AuthCallbacks,
   onSuccess: (next: ScopedAgentQuota) => void,
 ): void {
-  if (outcome.ok) {
-    onSuccess({ agentId, data: outcome.data });
-    return;
-  }
-  if (outcome.code === "UNAUTHORIZED") {
-    auth.onUnauthorized();
-  } else if (outcome.code === "CONTRACT_VERSION_MISMATCH") {
-    auth.onVersionMismatch();
+  if (outcome.ok) { onSuccess({ agentId, data: outcome.data }); return; }
+  if (outcome.code === "UNAUTHORIZED") auth.onUnauthorized();
+  else if (outcome.code === "CONTRACT_VERSION_MISMATCH") auth.onVersionMismatch();
+}
+
+function shouldRefetchForLiveSignal(hasResolved: boolean, source: AgentQuotaSource | null | undefined): boolean {
+  return hasResolved && (source === "session_self_reported" || source === null);
+}
+
+function clearTimerRef(timerRef: RefObject<TimerHandle | null>): void {
+  if (timerRef.current !== null) {
+    globalThis.clearTimeout(timerRef.current);
+    timerRef.current = null;
   }
 }
 
-export function useAgentQuota(params: UseAgentQuotaParams): GetAgentQuotaOutput | null {
-  const { agentId, modelId, enabled, apiBundle } = params;
-  const [scopedQuota, setScopedQuota] = useState<ScopedAgentQuota | null>(null);
-  const authRef = useRef<AuthCallbacks>({
-    onUnauthorized: params.onUnauthorized,
-    onVersionMismatch: params.onVersionMismatch,
-  });
+function useLiveQuotaRefetch(params: {
+  readonly agentId: AgentId | null;
+  readonly enabled: boolean;
+  readonly telemetryRefreshKey: number;
+  readonly detailsOpenNonce: number;
+  readonly lastOutcomeRef: RefObject<LastOutcome | null>;
+  readonly runFetchRef: RefObject<(() => void) | null>;
+  readonly debounceTimerRef: RefObject<TimerHandle | null>;
+}): void {
+  const { agentId, enabled, telemetryRefreshKey, detailsOpenNonce, lastOutcomeRef, runFetchRef, debounceTimerRef } = params;
+  const lastSignalsRef = useRef({ agentId, telemetryRefreshKey, detailsOpenNonce });
 
   useEffect(() => {
-    authRef.current = {
-      onUnauthorized: params.onUnauthorized,
-      onVersionMismatch: params.onVersionMismatch,
+    const prev = lastSignalsRef.current;
+    lastSignalsRef.current = { agentId, telemetryRefreshKey, detailsOpenNonce };
+    if (!enabled || agentId === null || prev.agentId !== agentId) return;
+    if (telemetryRefreshKey === prev.telemetryRefreshKey && detailsOpenNonce === prev.detailsOpenNonce) return;
+    const last = lastOutcomeRef.current;
+    if (!shouldRefetchForLiveSignal(last?.agentId === agentId, last?.source)) return;
+    clearTimerRef(debounceTimerRef);
+    const timer = globalThis.setTimeout(() => {
+      debounceTimerRef.current = null;
+      runFetchRef.current?.();
+    }, SELF_REPORTED_REFETCH_DEBOUNCE_MS);
+    debounceTimerRef.current = timer;
+    return () => {
+      globalThis.clearTimeout(timer);
+      if (debounceTimerRef.current === timer) debounceTimerRef.current = null;
     };
+  }, [agentId, debounceTimerRef, detailsOpenNonce, enabled, lastOutcomeRef, runFetchRef, telemetryRefreshKey]);
+}
+
+export function useAgentQuota(params: UseAgentQuotaParams): GetAgentQuotaOutput | null {
+  const { agentId, modelId, enabled, apiBundle, telemetryRefreshKey = 0, detailsOpenNonce = 0 } = params;
+  const [scopedQuota, setScopedQuota] = useState<ScopedAgentQuota | null>(null);
+  const authRef = useRef<AuthCallbacks>({ onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch });
+  const lastOutcomeRef = useRef<LastOutcome | null>(null);
+  const runFetchRef = useRef<(() => void) | null>(null);
+  const debounceTimerRef = useRef<TimerHandle | null>(null);
+
+  useEffect(() => {
+    authRef.current = { onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch };
   });
 
   useEffect(() => {
-    if (!enabled || agentId === null) return;
+    if (!enabled || agentId === null) { runFetchRef.current = null; return; }
     let activeController: AbortController | null = null;
     let requestSeq = 0;
-
     const runFetch = (): void => {
+      clearTimerRef(debounceTimerRef);
       requestSeq += 1;
       const currentSeq = requestSeq;
       activeController?.abort();
@@ -102,25 +134,26 @@ export function useAgentQuota(params: UseAgentQuotaParams): GetAgentQuotaOutput 
       activeController = controller;
       const apply = (outcome: AgentQuotaFetchOutcome): void => {
         if (controller.signal.aborted || currentSeq !== requestSeq) return;
+        if (outcome.ok) lastOutcomeRef.current = { agentId, source: outcome.data.source };
         dispatchAgentQuotaOutcome(agentId, outcome, authRef.current, setScopedQuota);
       };
       fetchAgentQuotaSafe(apiBundle, agentId, modelId, controller.signal).then(
-        apply,
-        (err: unknown) => {
-          apply({ ok: false, aborted: controller.signal.aborted, code: classifyApiError(err) });
-        },
+        apply, (err: unknown) => { apply({ ok: false, aborted: controller.signal.aborted, code: classifyApiError(err) }); },
       );
     };
-
+    runFetchRef.current = runFetch;
     runFetch();
     const unsubscribeForeground = subscribeForegroundReturn(runFetch);
     return () => {
+      clearTimerRef(debounceTimerRef);
       unsubscribeForeground();
+      runFetchRef.current = null;
       requestSeq += 1;
       activeController?.abort();
       activeController = null;
     };
   }, [agentId, apiBundle, enabled, modelId]);
 
+  useLiveQuotaRefetch({ agentId, enabled, telemetryRefreshKey, detailsOpenNonce, lastOutcomeRef, runFetchRef, debounceTimerRef });
   return enabled && agentId !== null && scopedQuota?.agentId === agentId ? scopedQuota.data : null;
 }

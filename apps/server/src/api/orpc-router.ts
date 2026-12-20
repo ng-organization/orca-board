@@ -13,6 +13,7 @@ import type { OwnerSendService } from "../service/owner-send-service.ts";
 import type { QuestionService } from "../service/question-service.ts";
 import { resolveAgentQuota } from "../service/quota-agent.ts";
 import type { QuotaService } from "../service/quota-service.ts";
+import type { SessionQuotaStore } from "../service/quota-session-store.ts";
 import type { WorkGroupService } from "../service/work-group-service.ts";
 import { throwIssuesServiceError } from "./issues-handlers.ts";
 import {
@@ -38,7 +39,9 @@ export { attachLeaseToStream };
 export interface CreateOrpcRouterOptions {
   readonly authService: AuthService; readonly boardService: BoardService; readonly logger: ApiLogger;
   readonly defaultLocale?: BoardLocale | null; readonly ciService?: CiService; readonly issuesService?: IssuesService;
-  readonly quotaService?: QuotaService; readonly conversationService?: ConversationService;
+  readonly quotaService?: QuotaService; readonly sessionQuotaStore?: SessionQuotaStore;
+  readonly sessionQuotaStaleSeconds?: number; readonly now?: () => Date;
+  readonly conversationService?: ConversationService;
   readonly agentActionService?: AgentActionService; readonly ownerSendService?: OwnerSendService;
   readonly agentLaunchService?: AgentLaunchService; readonly agentSlashCommandsService?: AgentSlashCommandsService;
   readonly agentFilesService?: AgentFilesService; readonly questionService?: QuestionService;
@@ -265,6 +268,12 @@ function buildRouter(options: CreateOrpcRouterOptions) {
           boardService: options.boardService,
           logger: options.logger,
           input,
+          ...(options.sessionQuotaStore !== undefined ? { sessionQuotaStore: options.sessionQuotaStore } : {}),
+          ...(options.sessionQuotaStaleSeconds !== undefined ? { staleAfterSeconds: options.sessionQuotaStaleSeconds } : {}),
+          ...(options.conversationService !== undefined
+            ? { getCurrentSessionId: (agentId) => options.conversationService?.getCurrentSessionId?.(agentId) ?? null }
+            : {}),
+          ...(options.now !== undefined ? { now: options.now } : {}),
         });
         if (!res.ok) throw errors.AGENT_NOT_FOUND({ data: { params: { agentId: res.agentId }, retryable: false, aiHint: "verify_agent_id" } });
         return res.output;

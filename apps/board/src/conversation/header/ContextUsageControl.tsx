@@ -7,10 +7,11 @@ import type {
   GetAgentQuotaOutput,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { ContextUsageDetails } from "./ContextUsageDetails.tsx";
 import {
+  computeEffectiveHasHighUsage,
   formatContextTriggerAriaLabel,
   resolveContextUsageDisplay,
   type ResolvedContextUsageDisplay,
@@ -23,6 +24,7 @@ export interface ContextUsageControlProps {
   readonly telemetry: ConversationTelemetry | null;
   readonly quota: GetAgentQuotaOutput | null;
   readonly referenceNowMs: number;
+  readonly onDetailsOpen?: () => void;
 }
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)";
@@ -228,21 +230,65 @@ function MobileContextBottomSheet(props: OverlayCommonProps): ReactElement {
   );
 }
 
+const MAX_BOUNDARY_TIMER_MS = 86_400_000;
+
+function useQuotaBoundaryNowMs(
+  referenceNowMs: number,
+  quota: GetAgentQuotaOutput | null,
+): number {
+  const [reached, setReached] = useState<{ readonly base: number; readonly now: number } | null>(null);
+  useEffect(() => {
+    if (quota?.source !== "session_self_reported" || !Number.isFinite(referenceNowMs) || referenceNowMs <= 0) {
+      return;
+    }
+    const candidates: number[] = [];
+    for (const iso of [
+      quota.staleAt ?? null,
+      quota.fiveHour?.status === "measured" ? quota.fiveHour.resetsAt : null,
+      quota.sevenDay?.status === "measured" ? quota.sevenDay.resetsAt : null,
+    ]) {
+      if (typeof iso !== "string") continue;
+      const ms = Date.parse(iso);
+      if (Number.isFinite(ms) && ms > referenceNowMs) candidates.push(ms);
+    }
+    if (candidates.length === 0) return;
+    const nextMs = Math.min(...candidates);
+    const delayMs = nextMs - referenceNowMs + 1;
+    if (delayMs > MAX_BOUNDARY_TIMER_MS) return;
+    const timer = globalThis.setTimeout(() => {
+      setReached({ base: referenceNowMs, now: nextMs + 1 });
+    }, delayMs);
+    return () => {
+      globalThis.clearTimeout(timer);
+    };
+  }, [referenceNowMs, quota]);
+
+  if (reached !== null && reached.base === referenceNowMs) {
+    return Math.max(referenceNowMs, reached.now);
+  }
+  return referenceNowMs;
+}
+
 export function ContextUsageControl(props: ContextUsageControlProps): ReactElement {
-  const { agentKey, locale, provider, telemetry, quota, referenceNowMs } = props;
+  const { agentKey, locale, provider, telemetry, quota, referenceNowMs, onDetailsOpen } = props;
   const [openAgentKey, setOpenAgentKey] = useState<string | null>(null);
   const open = openAgentKey === agentKey;
   const isDesktop = useSyncExternalStore(subscribeDesktopViewport, readDesktopViewport, () => false);
+  const effectiveNowMs = useQuotaBoundaryNowMs(referenceNowMs, quota);
   const display = resolveContextUsageDisplay(telemetry?.contextUsage);
+  const hasHighQuota = computeEffectiveHasHighUsage(quota, effectiveNowMs);
   const overlayProps: OverlayCommonProps = {
     open,
-    onOpenChange: (nextOpen) => { setOpenAgentKey(nextOpen ? agentKey : null); },
-    triggerAria: formatContextTriggerAriaLabel(locale, display, quota),
+    onOpenChange: (nextOpen) => {
+      setOpenAgentKey(nextOpen ? agentKey : null);
+      if (nextOpen) onDetailsOpen?.();
+    },
+    triggerAria: formatContextTriggerAriaLabel(locale, display, quota, effectiveNowMs),
     sheetTitle: t(locale, "conversation.context_sheet_title"),
     closeLabel: t(locale, "conversation.context_sheet_close"),
-    hasHighQuota: quota?.hasHighUsage === true,
+    hasHighQuota,
     display,
-    detailProps: { locale, provider, telemetry, quota, referenceNowMs },
+    detailProps: { locale, provider, telemetry, quota, referenceNowMs: effectiveNowMs },
   };
   return isDesktop ? <DesktopContextPopover {...overlayProps} /> : <MobileContextBottomSheet {...overlayProps} />;
 }

@@ -167,3 +167,16 @@ it("#769 标准 5：quota_command 留在服务端配置，packages/host-runtime 
     .filter((file) => /\bquota_command\b/u.test(readFileSync(file, "utf8")));
   expect(leaked).toEqual([]);
 });
+
+it("#979: [quota].session_self_reported_stale_seconds defaults to 900 and enforces 60..86400", () => {
+  expect(loadWith(null).quota.session_self_reported_stale_seconds).toBe(900);
+  expect(loadWith(["[quota]", "session_self_reported_stale_seconds = 60"].join("\n")).quota.session_self_reported_stale_seconds).toBe(60);
+  expect(loadWith(["[quota]", "session_self_reported_stale_seconds = 86400"].join("\n")).quota.session_self_reported_stale_seconds).toBe(86400);
+  for (const invalid of [59, 86401]) {
+    const toml = ["# quota override", "[quota]", `session_self_reported_stale_seconds = ${String(invalid)}`].join("\n");
+    const issue = captureConfigError(toml)?.issues.find((item) => item.path === "quota.session_self_reported_stale_seconds");
+    expect(issue?.line).toBe(3);
+    expect(`${issue?.message ?? ""} ${issue?.hint ?? ""}`).toContain("60");
+    expect(`${issue?.message ?? ""} ${issue?.hint ?? ""}`).toContain("86400");
+  }
+});
