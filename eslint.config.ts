@@ -220,6 +220,13 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
     },
   },
   {
+    // verify:ios 运行时进程树清理工具（非测试代码），需要会保持 Node 事件循环存活的 setTimeout
+    files: ["tools/testing/ios-sim-check/process-tree.ts"],
+    rules: {
+      "orca/no-fixed-sleep-in-test": "off",
+    },
+  },
+  {
     files: ["**/*.test.{ts,tsx}"],
     ignores: [
       "**/*.integration.test.{ts,tsx}",
