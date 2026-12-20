@@ -148,7 +148,10 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
     },
   },
   {
-    files: ["packages/contract/src/api-definition/parse-json.ts"],
+    files: [
+      "packages/contract/src/api-definition/parse-json.ts",
+      "packages/host-runtime/src/claude-statusline/bridge-quota-dump.ts",
+    ],
     rules: {
       "orca/no-direct-json-parse": "off",
     },

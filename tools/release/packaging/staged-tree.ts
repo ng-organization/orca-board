@@ -15,7 +15,11 @@ import {
   type ReleaseArtifactEntry,
   type ReleaseManifest,
 } from "@orca-board/contract";
-import { DEFAULTS_TOML_REPO_PATH, ORCA_HOME_ENV } from "@orca-board/host-runtime";
+import {
+  CLAUDE_STATUSLINE_BRIDGE_REL_PATH,
+  DEFAULTS_TOML_REPO_PATH,
+  ORCA_HOME_ENV,
+} from "@orca-board/host-runtime";
 import { z } from "zod";
 import { extractStrictTarGz } from "./tar-fs.ts";
 
@@ -160,6 +164,7 @@ export async function validateStagedAppTree(stagingAppDir: string): Promise<void
     RELEASE_PUBLIC_KEY_REPO_PATH,
     "apps/server/src/index.ts",
     "apps/board/dist/index.html",
+    CLAUDE_STATUSLINE_BRIDGE_REL_PATH,
     ...REQUIRED_BUNDLED_SHIM_FILES,
   ];
   for (const rel of requiredFiles) {

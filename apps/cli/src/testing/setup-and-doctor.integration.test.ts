@@ -24,7 +24,7 @@ const CJK = /[一-鿿]/u;
 const READ_ONLY_TS = /^(?:status|serve status) --json$/u;
 const FORBIDDEN_CALL = /^(?:curl|wget|sudo) |^tailscale (?!status --json|serve status --json|version)|^(?:hc|claude|codex|agy|gitleaks) .*\b(?:install|update|upgrade|login|logout|auth|whoami)\b|install\.sh/u;
 const OWNER_HOME = userInfo().homedir;
-const ownerStamp = (): readonly string[] => [".local/bin/git", ".local/bin/gh", ".local/bin/orca", ".local/share/orca-board-shims"].map((rel) => join(OWNER_HOME, rel)).map((p) => (existsSync(p) ? String(lstatSync(p).mtimeMs) : "absent"));
+const ownerStamp = (): readonly string[] => [".local/bin/git", ".local/bin/gh", ".local/bin/orca", ".local/bin/orca-claude-statusline", ".local/share/orca-board-shims", ".claude/settings.json"].map((rel) => join(OWNER_HOME, rel)).map((p) => (existsSync(p) ? String(lstatSync(p).mtimeMs) : "absent"));
 const json = async (sb: Sandbox, host: FakeHost, argv: readonly string[], env = {}): Promise<unknown> => parseDoc((await runCli(sb, host, argv, env)).stdout);
 const everyCall = async (sb: Sandbox, host: FakeHost): Promise<readonly string[]> => [...(await calls(sb)), ...host.commands.map((c) => c.cmd)];
 const switches = (host: FakeHost): readonly string[] => host.commands.filter((c) => isStartCmd(c.cmd) || isStopCmd(c.cmd)).map((c) => c.cmd);

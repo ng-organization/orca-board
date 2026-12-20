@@ -29,6 +29,7 @@ export interface InstalledServiceRuntime {
   readonly port: number;
   readonly baseUrl: string;
   readonly logDir: string;
+  readonly stateDir: string | null;
 }
 
 type SystemdServiceDirective =
@@ -218,6 +219,7 @@ export async function inspectInstalledServiceRuntime(
       port: ctx.port,
       baseUrl: ctx.baseUrl,
       logDir: ctx.logDir,
+      stateDir: null,
     };
   }
 
@@ -253,6 +255,7 @@ export async function inspectInstalledServiceRuntime(
     port: effectivePort,
     baseUrl: `http://${LOOPBACK_HOST}:${String(effectivePort)}`,
     logDir: ownPaths.logDir,
+    stateDir: ownPaths.stateDir,
   };
 }
 

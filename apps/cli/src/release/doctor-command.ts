@@ -16,10 +16,12 @@ import { formatBuiltinCommandHelp, invalidOptionFailure } from "../api-definitio
 import type { ResolvedCliConfig } from "../config/config.ts";
 import { checkTailscaleSetup, toPublicTailscaleReport } from "../pairing/tailscale.ts";
 import { redactSensitiveDetail } from "../pairing/tailscale-schemas.ts";
+import { buildClaudeStatuslineDoctorChecks } from "../shared/claude-statusline-checks.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 import { CLI_DETAIL_I18N_KEYS, defaultCliTranslator, type CliFailure, type CliTranslator } from "../shared/messages.ts";
 import { executeServiceCommand } from "../system-service/service-command.ts";
 import { probeServerHealth, type ServicePlatformAdapter } from "../system-service/service-platform.ts";
+import { buildReleaseServiceOpContext } from "./extract.ts";
 import { findExecutableOnPath } from "./setup-checks.ts";
 import type { ReleaseBuiltinContext } from "./setup-command.ts";
 
@@ -274,9 +276,20 @@ export async function executeDoctorCommand(options: ExecuteDoctorCommandOptions)
   });
   const configChecks = await checkConfigAndOrchestration(options, options.config?.paths.configDir ?? runtimePaths.configDir);
   const depChecks = await checkShimsAndDeps({ adapter: options.adapter, env: options.env, binDir: installPaths.binDir, installRoot: installPaths.installRoot, translator: options.translator });
+  const svcCtxRes = await buildReleaseServiceOpContext({
+    env: options.env, homeDir: options.homeDir, installRoot: installPaths.installRoot, ...optHome,
+    fallbackPort: options.config?.port ?? runtimePaths.defaultPort,
+    adapter: options.adapter, translator: options.translator,
+  });
+  const statuslineChecks = buildClaudeStatuslineDoctorChecks({
+    installPaths,
+    runtimePaths,
+    serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null,
+    translator: options.translator,
+  });
   const dbChecks = checkDatabaseAndBackups(runtimePaths.dbFile, runtimePaths.backupsDir, options.translator);
   const liveChecks = options.config !== null ? await checkServiceHealthAndTailscale(options, options.config, installInfo.receipt?.buildId ?? null) : [];
-  const checks: readonly DiagnosticCheckItem[] = [...installInfo.checks, ...configChecks, ...depChecks, ...liveChecks, ...dbChecks];
+  const checks: readonly DiagnosticCheckItem[] = [...installInfo.checks, ...configChecks, ...depChecks, ...statuslineChecks, ...liveChecks, ...dbChecks];
   return { ok: checks.every((c) => c.status !== "fail"), readOnly: true, installRoot: installPaths.installRoot, externalPackageManager: installInfo.external.external, externalPackageManagerKind: installInfo.external.kind, receipt: installInfo.receipt, checks };
 }
 

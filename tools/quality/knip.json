@@ -22,6 +22,10 @@
     },
     "packages/*": {
       "project": ["src/**/*.{ts,tsx}", "zh-CN/**/*.ts", "en/**/*.ts"]
+    },
+    "packages/host-runtime": {
+      "entry": ["src/claude-statusline/bridge.ts"],
+      "project": ["src/**/*.{ts,tsx}"]
     }
   }
 }
