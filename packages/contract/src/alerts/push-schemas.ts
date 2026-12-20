@@ -35,18 +35,19 @@ function hasValidDnsLabels(hostname: string): boolean {
   return labels.length >= 2 && labels.every((label) => DNS_LABEL_PATTERN.test(label));
 }
 
+function matchesAllowedHostPattern(hostname: string, pattern: string): boolean {
+  if (pattern.startsWith("*.")) {
+    return hostname.endsWith(pattern.slice(1));
+  }
+  return hostname === pattern;
+}
+
 function isAllowedPushHostname(hostname: string): boolean {
   if (hostname === "localhost" || !hasValidDnsLabels(hostname)) return false;
   if (DISALLOWED_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) return false;
-  if (hostname === "web.push.apple.com" || hostname.endsWith(".push.apple.com")) return true;
-  if (hostname === "fcm.googleapis.com" || hostname === "android.googleapis.com") return true;
-  if (
-    hostname === "updates.push.services.mozilla.com" ||
-    hostname.endsWith(".push.services.mozilla.com")
-  ) {
-    return true;
-  }
-  return hostname.endsWith(".notify.windows.com");
+  return ALLOWED_PUSH_ENDPOINT_HOSTS.some((pattern) =>
+    matchesAllowedHostPattern(hostname, pattern),
+  );
 }
 
 /**

@@ -1,6 +1,7 @@
 import {
   AgentIdSchema,
   DeviceIdSchema,
+  DeviceNameSchema,
   MachineCodeSchema,
   RemoteRepoProjectIdSchema,
   TerminalIdSchema,
@@ -176,6 +177,45 @@ it("disconnects only subscribers registered to a revoked device without leaking 
   expect((await iterB.next()).value).toMatchObject({ kind: "agent_upserted", seq: 2 });
   expect((await iterOwner.next()).value).toMatchObject({ kind: "agent_upserted", seq: 2 });
 
+  bus.closeAllSubscribers();
+  store.close();
+});
+
+it("emits ephemeral alert_triggered, vapid_rotated, and push_delivery_alert events without advancing durable seq", async () => {
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const bus = createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24, now: () => new Date("2026-12-20T12:00:00.000Z") });
+  const source = { getSnapshotProjects: () => [], getLiveActivities: () => new Map<AgentId, string | null>() };
+  const ac = new AbortController();
+  const iter = bus.subscribe(undefined, source, ac.signal);
+  expect((await iter.next()).value).toMatchObject({ kind: "snapshot", seq: 0 });
+
+  const projectId = RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567");
+  bus.publishAlertEvent({
+    kind: "alert_triggered", tag: "waiting-approval", severity: "waiting", waitingKind: "approval",
+    merged: false, agentCount: 1,
+    items: [{
+      agentId: AgentIdSchema.parse("m1:t1"), agentName: "worker", provider: "claude_code",
+      projectId, projectName: "demo", status: "waiting", waitingKind: "approval", questionId: null,
+    }],
+    unreadCounts: { total: 1, waiting: 1, error: 0, newReply: 0 },
+  });
+  bus.publishAlertEvent({ kind: "vapid_rotated", vapidPublicKey: `BA${"vapid988".repeat(10)}orcaA` });
+  bus.publishAlertEvent({
+    kind: "push_delivery_alert", deviceId: DeviceIdSchema.parse("dev:alerts988test1"),
+    deviceName: DeviceNameSchema.parse("Phone"), reason: "consecutive_failures", consecutiveFailures: 3,
+  });
+
+  const received: Segment5BoardEvent[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    const next = await iter.next();
+    if (next.done !== true) received.push(next.value);
+  }
+  expect(received.map((ev) => `${ev.kind}:${String(ev.seq)}`)).toEqual([
+    "alert_triggered:0", "vapid_rotated:0", "push_delivery_alert:0",
+  ]);
+  expect(bus.getLatestSeq()).toBe(0);
+  expect(store.getEventRetentionBounds()).toEqual({ oldestRetainedSeq: null, latestSeq: 0 });
+  ac.abort();
   bus.closeAllSubscribers();
   store.close();
 });

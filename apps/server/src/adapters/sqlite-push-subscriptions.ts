@@ -21,6 +21,7 @@ export interface UpsertPushSubscriptionInput {
 
 export interface RecordPushDeliveryReceiptInput {
   readonly deviceId: DeviceId;
+  readonly endpoint?: string;
   readonly status: PushDeliveryStatus;
   readonly attemptedAt: string;
   readonly httpStatus?: number | null;
@@ -97,6 +98,60 @@ function mapPushSubscriptionRow(raw: unknown): StoredPushSubscription {
   };
 }
 
+const RECEIPT_SQL_BY_STATUS: Readonly<Record<PushDeliveryStatus, string>> = {
+  ok: `
+    UPDATE push_subscriptions SET
+      last_push_status = 'ok',
+      last_push_at = ?,
+      last_success_at = ?,
+      consecutive_failures = 0,
+      last_http_status = ?,
+      last_error_code = NULL,
+      updated_at = ?
+    WHERE device_id = ?`,
+  expired: `
+    UPDATE push_subscriptions SET
+      endpoint = NULL,
+      p256dh = NULL,
+      auth = NULL,
+      vapid_public_key = NULL,
+      last_push_status = 'expired',
+      last_push_at = ?,
+      consecutive_failures = consecutive_failures + 1,
+      last_http_status = ?,
+      last_error_code = ?,
+      updated_at = ?
+    WHERE device_id = ?`,
+  failed: `
+    UPDATE push_subscriptions SET
+      last_push_status = 'failed',
+      last_push_at = ?,
+      consecutive_failures = consecutive_failures + 1,
+      last_http_status = ?,
+      last_error_code = ?,
+      updated_at = ?
+    WHERE device_id = ?`,
+};
+
+function runReceiptUpdate(
+  db: DatabaseSync,
+  input: RecordPushDeliveryReceiptInput,
+): number {
+  const httpStatus = input.httpStatus ?? null;
+  const errorCode = input.errorCode ?? null;
+  const endpointClause = input.endpoint !== undefined ? " AND endpoint = ?" : "";
+  const whereParams =
+    input.endpoint !== undefined ? [input.deviceId, input.endpoint] : [input.deviceId];
+  const values =
+    input.status === "ok"
+      ? [input.attemptedAt, input.attemptedAt, httpStatus, input.attemptedAt]
+      : [input.attemptedAt, httpStatus, errorCode, input.attemptedAt];
+  const res = db
+    .prepare(`${RECEIPT_SQL_BY_STATUS[input.status]}${endpointClause}`)
+    .run(...values, ...whereParams);
+  return Number(res.changes);
+}
+
 export class SqlitePushSubscriptionRepo {
   private readonly db: DatabaseSync;
 
@@ -135,6 +190,9 @@ export class SqlitePushSubscriptionRepo {
           auth = excluded.auth,
           vapid_public_key = excluded.vapid_public_key,
           client_kind = excluded.client_kind,
+          last_push_status = NULL,
+          last_http_status = NULL,
+          last_error_code = NULL,
           consecutive_failures = 0,
           updated_at = excluded.updated_at
       `)
@@ -170,56 +228,11 @@ export class SqlitePushSubscriptionRepo {
   recordDeliveryReceipt(
     input: RecordPushDeliveryReceiptInput,
   ): StoredPushSubscription | null {
-    const existing = this.get(input.deviceId);
-    if (existing === null) {
+    if (this.get(input.deviceId) === null) {
       return null;
     }
-    const httpStatus = input.httpStatus ?? null;
-    const errorCode = input.errorCode ?? null;
-    if (input.status === "ok") {
-      this.db
-        .prepare(`
-          UPDATE push_subscriptions SET
-            last_push_status = 'ok',
-            last_push_at = ?,
-            last_success_at = ?,
-            consecutive_failures = 0,
-            last_http_status = ?,
-            last_error_code = NULL,
-            updated_at = ?
-          WHERE device_id = ?
-        `)
-        .run(input.attemptedAt, input.attemptedAt, httpStatus, input.attemptedAt, input.deviceId);
-    } else if (input.status === "expired") {
-      this.db
-        .prepare(`
-          UPDATE push_subscriptions SET
-            endpoint = NULL,
-            p256dh = NULL,
-            auth = NULL,
-            vapid_public_key = NULL,
-            last_push_status = 'expired',
-            last_push_at = ?,
-            consecutive_failures = consecutive_failures + 1,
-            last_http_status = ?,
-            last_error_code = ?,
-            updated_at = ?
-          WHERE device_id = ?
-        `)
-        .run(input.attemptedAt, httpStatus, errorCode, input.attemptedAt, input.deviceId);
-    } else {
-      this.db
-        .prepare(`
-          UPDATE push_subscriptions SET
-            last_push_status = 'failed',
-            last_push_at = ?,
-            consecutive_failures = consecutive_failures + 1,
-            last_http_status = ?,
-            last_error_code = ?,
-            updated_at = ?
-          WHERE device_id = ?
-        `)
-        .run(input.attemptedAt, httpStatus, errorCode, input.attemptedAt, input.deviceId);
+    if (runReceiptUpdate(this.db, input) === 0) {
+      return null;
     }
     return this.get(input.deviceId);
   }

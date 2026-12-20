@@ -152,7 +152,11 @@ export function extractGithubUnavailableReason(error: unknown): GithubUnavailabl
 
 export function getErrorMessageKey(
   code: BoardApiErrorCode,
-): ErrorMessageI18nKey | Segment2ErrorMessageI18nKey | "board.issues_not_found" {
+):
+  | ErrorMessageI18nKey
+  | Segment2ErrorMessageI18nKey
+  | "board.issues_not_found"
+  | "board.push_subscription_not_found" {
   switch (code) {
     case "NETWORK_ERROR":
     case "TERMINAL_NOT_READY":
@@ -191,7 +195,7 @@ export function getErrorMessageKey(
     case "RATE_LIMITED":
       return SEGMENT2_ERROR_MESSAGE_I18N_KEYS[code];
     case "PUSH_SUBSCRIPTION_NOT_FOUND":
-      return ERROR_MESSAGE_I18N_KEYS.AGENT_NOT_FOUND;
+      return "board.push_subscription_not_found";
     case "UNAUTHORIZED":
     case "FORBIDDEN":
     case "CONTRACT_VERSION_MISMATCH":
