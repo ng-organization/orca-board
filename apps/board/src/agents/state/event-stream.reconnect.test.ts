@@ -110,3 +110,58 @@ it("clears 10s historical backoff after connecting and reconnects immediately wh
     await handle.done;
   }
 });
+
+it("keeps reconnecting and avoids shifting disconnectedSinceMs during repeated background retries", async () => {
+  vi.useFakeTimers();
+  const startMs = Date.parse("2026-12-07T10:10:00.000Z");
+  vi.setSystemTime(startMs);
+  const store = createBoardStore();
+  let calls = 0;
+  let disconnectSinceChanges = 0;
+  let prevSince = store.getSnapshot().disconnectedSinceMs;
+  const unsub = store.subscribe(() => {
+    const nextSince = store.getSnapshot().disconnectedSinceMs;
+    if (nextSince !== prevSince) {
+      prevSince = nextSince;
+      disconnectSinceChanges += 1;
+    }
+  });
+
+  const handle = startBoardEventStream({
+    store,
+    now: () => Date.now(),
+    onUnauthorized: () => { throw new Error("unexpected 401"); },
+    onVersionMismatch: () => { throw new Error("unexpected 426"); },
+    adapter: {
+      subscribeEvents: () => {
+        calls += 1;
+        return Promise.reject(new TypeError("Failed to fetch"));
+      },
+    },
+  });
+
+  try {
+    setBoardDocVisibility(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot().connectionState).toBe("reconnecting");
+    expect(store.getSnapshot().disconnectedSinceMs).toBe(startMs);
+    expect(disconnectSinceChanges).toBe(1);
+
+    // Run multiple failing retries past the 1-minute threshold while still hidden.
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(calls).toBeGreaterThan(3);
+    expect(store.getSnapshot().connectionState).toBe("reconnecting");
+    expect(store.getSnapshot().disconnectedSinceMs).toBe(startMs);
+    expect(disconnectSinceChanges).toBe(1);
+
+    // Returning to visible deducts the full hidden duration.
+    setBoardDocVisibility(false);
+    expect(store.getSnapshot().connectionState).toBe("reconnecting");
+    expect(store.getSnapshot().disconnectedSinceMs).toBe(startMs + 90_000);
+  } finally {
+    unsub();
+    handle.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    await handle.done;
+  }
+});

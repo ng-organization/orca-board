@@ -283,14 +283,19 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
 
   syncVisibility(isHidden: boolean, localNowMs: number = Date.now()): void {
     const prevHiddenAt = this.hiddenAtMs;
+    if (isHidden) {
+      if (prevHiddenAt === null) {
+        this.hiddenAtMs = localNowMs;
+      }
+      return;
+    }
+    this.hiddenAtMs = null;
     const sinceMs = this.snapshot.disconnectedSinceMs;
     if (prevHiddenAt === null || sinceMs === null) {
-      this.hiddenAtMs = isHidden ? (prevHiddenAt ?? localNowMs) : null;
       return;
     }
     const hiddenDelta = Math.max(0, localNowMs - Math.max(sinceMs, prevHiddenAt));
     const nextSinceMs = Math.min(localNowMs, sinceMs + hiddenDelta);
-    this.hiddenAtMs = isHidden ? localNowMs : null;
     const isDisc = this.snapshot.connectionState === "reconnecting" || this.snapshot.connectionState === "offline";
     const nextState = isDisc ? resolveDisconnectedState(nextSinceMs, localNowMs) : this.snapshot.connectionState;
     if (nextSinceMs === sinceMs && nextState === this.snapshot.connectionState) return;
