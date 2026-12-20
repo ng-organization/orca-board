@@ -46,6 +46,11 @@ export interface ConversationLines {
   readonly ai: string;
 }
 
+interface EventFetchCounts {
+  readonly started: number;
+  readonly inFlight: number;
+}
+
 export interface TailscaleBoard {
   readonly page: Page;
   readonly lines: ConversationLines;
@@ -53,6 +58,7 @@ export interface TailscaleBoard {
   readonly device: BoardDevice;
   readonly locale: Locale;
   readonly net: NetworkLog;
+  readonly eventFetches: () => Promise<EventFetchCounts>;
   readonly tag: string;
 }
 
@@ -118,6 +124,28 @@ interface WindowSpec {
   readonly lines: ConversationLines;
 }
 
+const EventFetchCountsSchema = z.object({ started: z.number(), inFlight: z.number() });
+
+const EVENT_FETCH_OBSERVER_JS = `(() => {
+  const counts = { started: 0, inFlight: 0 };
+  const origFetch = globalThis.fetch.bind(globalThis);
+  globalThis.__orcaEventFetchCounts = counts;
+  globalThis.fetch = (input, init) => {
+    const raw = typeof input === "string" ? input : (input instanceof URL ? input.href : input.url);
+    if (decodeURIComponent(new URL(raw, location.href).pathname) === ${JSON.stringify(BOARD_EVENTS_PATH)}) {
+      counts.started += 1;
+      counts.inFlight += 1;
+      const done = () => { counts.inFlight -= 1; };
+      return origFetch(input, init).then((res) => { done(); return res; }, (err) => { done(); throw err; });
+    }
+    return origFetch(input, init);
+  };
+})()`;
+
+async function readEventFetches(page: Page): Promise<EventFetchCounts> {
+  return EventFetchCountsSchema.parse(await page.evaluate("globalThis.__orcaEventFetchCounts"));
+}
+
 async function openWindow(browser: Browser, server: RunningServer, spec: WindowSpec): Promise<TailscaleBoard> {
   const { device, locale } = spec;
   const proxy = await startOfflineProxy(server.baseUrl);
@@ -128,11 +156,16 @@ async function openWindow(browser: Browser, server: RunningServer, spec: WindowS
   page.setDefaultTimeout(6_000);
   const net = watchNetwork(page);
   if (spec.clock) await page.clock.install();
+  await page.addInitScript(EVENT_FETCH_OBSERVER_JS);
   const login = new URL(await freshLoginUrl(server));
   await page.goto(`${proxy.baseUrl}/${login.hash}`);
   await page.locator(LIST_SELECTOR).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
   await expandCollapsedProjects(page);
-  return { page, lines: spec.lines, proxy, device, locale, net, tag: `${device.name} ${String(device.viewport.width)}×${String(device.viewport.height)} ${locale}` };
+  return {
+    page, lines: spec.lines, proxy, device, locale, net,
+    eventFetches: () => readEventFetches(page),
+    tag: `${device.name} ${String(device.viewport.width)}×${String(device.viewport.height)} ${locale}`,
+  };
 }
 
 /** Boots the fake core and the real backend once with `lines` as the conversation; every `open` gets its own window and its own proxy. */
