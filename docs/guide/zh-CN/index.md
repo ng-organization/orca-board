@@ -2,8 +2,82 @@
 
 # orca-board 使用指南
 
-本目录存放面向安装与使用 `orca-board` 的对外说明（安装、升级与日常使用）。
+本指南介绍如何在 Linux（`x86_64`、`aarch64`）与 macOS（`arm64`、`x86_64`）上安装、配置、体检、升级、退回以及卸载 `orca-board`。
 
-## 当前状态
+## 一键安装与核对公钥指纹
 
-第一版正在按阶段开发中。随着各阶段落地，安装与使用步骤会同步补充到这里。
+`orca-board` 全部装入家目录（默认位于 `~/.local/share/orca-board` 与 `~/.local/bin/orca`），安装管道内绝不执行 `sudo`。
+
+运行 `install.sh` 并传入官方 GitHub Release 页面公布的 Ed25519 发版公钥 SHA-256 指纹完成安装与硬比对：
+
+```bash
+curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64位十六进制公钥指纹>
+```
+
+`install.sh` 的安全校验流程：
+
+- 先核对 `SHA256SUMS.txt` 摘要，再在解包前扫描全部 `tar` 归档条目，发现越界路径、软链逃逸、硬链接或特殊设备文件立即拒装，绝不先解包落盘。
+- 首次全新安装时打印包内 Ed25519 公钥指纹（若与 `--expected-key-fingerprint` 不符立即拒装）；已装机器重跑时只认本地已装版本的固定公钥验签 `release-manifest.sig.json`，并拒绝 `releaseSeq` 降级包。
+- 原子切换 `current` 软链、写入 `~/.local/bin/orca` POSIX 包装启动脚本（若不在 `PATH` 中请按终端提示加入）与 `install-receipt.json` 收据。自动化脚本可传 `--no-setup` 跳过后续提示。
+
+## 首次配置与接管现有源码服务
+
+安装完成后运行初始化引导（脚本环境可加 `--non-interactive`）：
+
+```bash
+orca setup
+```
+
+`orca setup` 会依次检查 `herdr-core`（`hc >= 0.1.23`）与本机已装 AI 程序（不发任何外网请求查登录态），从版本包内置快照安装 `git` / `gh` 防泄露替身（绑定独立运行时 `~/.local/share/orca-board-shims/runtime/node` 与固定版本 `gitleaks`），将未解析的稳定命令路径写入 `~/.config/orca-board/config.toml`，安装后台常驻服务（Linux `systemd --user` 或 macOS `launchd`；macOS 13+ 会弹出显示名为 “Node.js Foundation” 的「后台项目」系统提示，请保持开启），检查可选的 Tailscale HTTPS 接入，并引导配对首台设备（`orca pair` 或 `orca open`）。
+
+如果这台机器此前一直从本地源码检出目录手工运行后台服务，可原位平滑接管迁入，完整保留现有数据库、自定义环境变量与已配对设备：
+
+```bash
+orca setup --adopt --from-checkout /path/to/orca-board
+```
+
+`orca setup --adopt` 会先备份原服务文件与 SQLite 数据库，就地从干净的 `origin/main` 检出仅打包当前本机平台，将服务启动入口重写为 `<install_root>/current/bin/node`，并核对新服务 `buildId` 与关键表数据一致。
+
+## 全面体检（orca doctor）
+
+随时运行只读体检（不改任何文件、不发外网请求），一次核查收据与目录完整性、三层配置与编排默认表、防泄露替身、常驻服务健康与 `buildId` 一致性、SQLite `user_version` 与备份状态以及 Tailscale 状态：
+
+```bash
+orca doctor
+orca doctor --json
+```
+
+## 升级与退回上一版
+
+支持从官方签名 GitHub Release 升级，也支持在开发机上从干净的本地 `origin/main` 检出直接打包升级：
+
+```bash
+# 检查或安装官方签名新版本
+orca upgrade --check
+orca upgrade
+
+# 从已合入 origin/main 的干净本地检出打包升级当前平台
+orca upgrade --from-checkout /path/to/orca-board
+```
+
+停止现行服务前，`orca upgrade` 会先在暂存目录完成离线预检（试跑 `orca --version`、校验 `config.toml` 与编排表、在 `VACUUM INTO` 临时副本上试跑数据库迁移、提前列出默认模型表变更）。切换 `current` 并拉起新服务后，强制核对 `/health`（新进程 PID、`buildId`、`releaseVersion`）与看板首页静态入口资源一致；任一步失败会自动停新服并恢复升级前备份与上一版程序。
+
+如需手动退回上一版（含退回 `--adopt` 迁入前的原服务），恢复升级前数据库备份并将当前库另存为 `backups/pre-rollback-<时间戳>.sqlite`：
+
+```bash
+orca upgrade --rollback
+```
+
+## 卸载与防泄露替身独立保留说明
+
+卸载常驻服务、按端口精准撤回指向本服务的 `tailscale serve` 转发、删除 `~/.local/bin/orca` 与 `<install_root>` 程序目录：
+
+```bash
+# 默认卸载：保留配置、已配对设备、SQLite 数据库、备份与日志
+orca uninstall
+
+# 彻底清理：确认后一并删除配置、凭证、数据库、备份与日志
+orca uninstall --purge
+```
+
+无论执行 `orca uninstall` 还是 `orca uninstall --purge`，命令都会一律跳过并原样保留全部防泄露组件：`~/.local/bin/git`、`~/.local/bin/gh`、`~/.local/share/orca-board-shims/`（含独立运行时 `runtime/node` 与 `bin/gitleaks`）、`~/.config/orca-board/gitleaks-private.toml` 以及 `~/.config/orca-board/owner-quote-exclude.txt`。由于替身绑定的是独立运行时 `runtime/node`，删空 `<install_root>` 后整机 `git push` 与 `gh` 外发防泄露检查依旧完好可用。放松或撤除防泄露必须由交办人单独决定：若确需撤除防泄露替身，请单独手动删除 `~/.local/bin/git`、`~/.local/bin/gh` 与 `~/.local/share/orca-board-shims/`。

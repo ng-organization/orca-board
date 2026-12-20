@@ -1,4 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -151,4 +161,30 @@ it("installs <shimsDir>/runtime/node via hardlink or copy fallback and folds nod
   expect(r2.changed).toBe(true);
   expect(r2.digest).not.toBe(r1.digest);
   expect(statSync(r2.nodeBinPath).ino).not.toBe(statSync(fakeNode).ino);
+});
+
+it("unlockTreeWritable leaves hard-linked file mode intact and preserves +x on single-link files", async () => {
+  const root = makeTempDir("orca-unlock-hardlink-");
+  const sourceFile = join(root, "source-node");
+  const roDir = join(root, "ro-dir");
+  const linkedFile = join(roDir, "node");
+  const singleExec = join(roDir, "single-exec");
+
+  writeFileSync(sourceFile, "#!/bin/sh\necho ok\n", "utf8");
+  chmodSync(sourceFile, 0o755);
+  mkdirSync(roDir);
+  linkSync(sourceFile, linkedFile);
+  writeFileSync(singleExec, "#!/bin/sh\necho ok\n", "utf8");
+  chmodSync(singleExec, 0o555);
+  chmodSync(roDir, 0o555);
+
+  await unlockTreeWritable(roDir);
+
+  expect(statSync(roDir).mode & 0o777).toBe(0o700);
+  expect(statSync(sourceFile).mode & 0o777).toBe(0o755);
+  expect(statSync(linkedFile).mode & 0o777).toBe(0o755);
+  expect(statSync(singleExec).mode & 0o777).toBe(0o755);
+  rmSync(roDir, { recursive: true, force: true });
+  expect(existsSync(roDir)).toBe(false);
+  expect(statSync(sourceFile).mode & 0o777).toBe(0o755);
 });

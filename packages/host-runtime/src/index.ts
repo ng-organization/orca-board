@@ -276,6 +276,7 @@ export {
 } from "./files/upgrade-flow.ts";
 export * from "./leak-guard/protected-paths.ts";
 export * from "./leak-guard/shim-refresh.ts";
+export { installRuntimeNodeAtomic } from "./leak-guard/shim-runtime-node.ts";
 export * from "./paths/release-cli-flags.ts";
 export * from "./tar/release-archive.ts";
 export * from "./files/checkout-metadata.ts";

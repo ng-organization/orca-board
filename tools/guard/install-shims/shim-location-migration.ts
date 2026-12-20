@@ -1,9 +1,10 @@
 import { lstat, rm } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
 import {
   canonicalizePath,
   resolveDefaultAppDirs,
   resolveEffectiveHomeDir,
+  resolveInstallPaths,
   resolveLegacyShimsInstallDir,
   resolveShimsInstallDir,
   type DefaultAppDirs,
@@ -39,7 +40,7 @@ function resolveOptionalDir(raw: string | undefined, cwd: string): string | null
 
 function assertInstallDirNotInOrcaDefaultDirs(params: {
   readonly installDir: string;
-  readonly defaultInstallDir: string;
+  readonly accountShimsDir: string;
   readonly defaultAppDirs: DefaultAppDirs;
 }): void {
   const canonicalInstall = canonicalizePath(params.installDir);
@@ -52,7 +53,7 @@ function assertInstallDirNotInOrcaDefaultDirs(params: {
     const canonicalOwner = canonicalizePath(ownerDir);
     if (isSameOrInsideDir(canonicalInstall, canonicalOwner)) {
       throw new Error(
-        `拒绝将防泄露替身安装到 orca-board 默认${label}内（${params.installDir} 命中 ${ownerDir}）；请改用账号级默认位置：${params.defaultInstallDir}（或不传 --install-dir）。`,
+        `拒绝将防泄露替身安装到 orca-board 默认${label}内（${params.installDir} 命中 ${ownerDir}）；请改用账号级默认位置：${params.accountShimsDir}（或不传 --install-dir）。`,
       );
     }
   }
@@ -65,19 +66,21 @@ export function resolveInstallLocationPlan(params: {
   readonly installDir?: string;
 }): ResolvedInstallLocationPlan {
   const homeDir = resolveEffectiveHomeDir(params.env);
-  const defaultBinDir = join(homeDir, ".local", "bin");
-  const defaultInstallDir = resolveShimsInstallDir({ env: params.env });
+  const installPaths = resolveInstallPaths({ env: params.env, homeDir });
+  const accountShimsDir = resolveShimsInstallDir({ env: params.env });
   const legacyInstallDir = resolveLegacyShimsInstallDir({ env: params.env });
   const defaultAppDirs = resolveDefaultAppDirs({ env: params.env });
 
   const explicitBinDir = resolveOptionalDir(params.binDir, params.cwd);
-  const binDir = explicitBinDir ?? defaultBinDir;
+  const binDir = explicitBinDir ?? installPaths.binDir;
   const isDefaultBinDir =
-    explicitBinDir === null || canonicalizePath(binDir) === canonicalizePath(defaultBinDir);
+    !installPaths.isolated &&
+    (explicitBinDir === null ||
+      canonicalizePath(binDir) === canonicalizePath(installPaths.binDir));
   const explicitInstallDir = resolveOptionalDir(params.installDir, params.cwd);
-  const installDir = explicitInstallDir ?? defaultInstallDir;
+  const installDir = explicitInstallDir ?? installPaths.shimsDir;
 
-  assertInstallDirNotInOrcaDefaultDirs({ installDir, defaultInstallDir, defaultAppDirs });
+  assertInstallDirNotInOrcaDefaultDirs({ installDir, accountShimsDir, defaultAppDirs });
   return { homeDir, binDir, isDefaultBinDir, installDir, legacyInstallDir };
 }
 

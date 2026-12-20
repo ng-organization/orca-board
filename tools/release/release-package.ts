@@ -2,8 +2,11 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   GitCommitShaSchema,
+  RELEASE_TARGETS,
+  ReleaseTargetSchema,
   ReleaseVersionSchema,
   parseReleaseTagToVersion,
+  type ReleaseTarget,
 } from "@orca-board/contract";
 import { formatUnknownError, runCliIfMain } from "../quality/check-shared.ts";
 import {
@@ -22,6 +25,20 @@ function requireStringOption(value: string | undefined, name: string): string {
   return trimmed;
 }
 
+function parseOptionalTargetOption(raw: string | undefined): ReleaseTarget | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  const parsed = ReleaseTargetSchema.safeParse(trimmed);
+  if (!parsed.success) {
+    throw new Error(
+      `非法 --target "${raw}"，支持的目标：${RELEASE_TARGETS.join(", ")}。`,
+    );
+  }
+  return parsed.data;
+}
+
 function parsePackageCliArgs(argv: readonly string[]) {
   const normalized = argv[0] === "--" ? argv.slice(1) : argv;
   const parsed = parseArgs({
@@ -30,6 +47,7 @@ function parsePackageCliArgs(argv: readonly string[]) {
       tag: { type: "string" },
       commit: { type: "string" },
       seq: { type: "string" },
+      target: { type: "string" },
       "out-dir": { type: "string" },
       "node-version": { type: "string" },
       "public-key": { type: "string" },
@@ -57,6 +75,7 @@ function parsePackageCliArgs(argv: readonly string[]) {
     version,
     commitSha,
     releaseSeq: Number.parseInt(seqRaw, 10),
+    target: parseOptionalTargetOption(parsed.values["target"]),
     outDir: resolve(requireStringOption(parsed.values["out-dir"], "out-dir")),
     nodeVersionOverride: parsed.values["node-version"]?.trim(),
     publicKeyOverride: parsed.values["public-key"],
@@ -85,6 +104,7 @@ async function runCli(): Promise<void> {
     nodeVersion,
     outDir: args.outDir,
     publicKeyPath: pinnedKey.filePath,
+    ...(args.target !== undefined ? { targets: [args.target] } : {}),
     ...(args.cacheDir !== undefined ? { cacheDir: resolve(args.cacheDir) } : {}),
     ...(args.localNodeBin !== undefined
       ? { localNodeBin: resolve(args.localNodeBin) }

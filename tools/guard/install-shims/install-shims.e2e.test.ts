@@ -186,7 +186,7 @@ it("已有旧替身排在 PATH 前面时，再次运行安装脚本能自动跳�
   });
   expect(reinstall.resolvedPaths.realGit).not.toBe(join(fx.binDir, "git"));
   expect(reinstall.resolvedPaths.realGh).not.toBe(join(fx.binDir, "gh"));
-  expect(reinstall.resolvedPaths.nodeBin).toBe(process.execPath);
+  expect(reinstall.resolvedPaths.nodeBin).toBe(join(fx.installDir, "runtime", "node"));
   expect(reinstall.resolvedPaths.gitleaksBin).toContain("gitleaks");
   expect(reinstall.digest).toMatch(/^[0-9a-f]{64}$/u);
   expect(reinstall.releaseDir).toContain(firstInstall.installDir);

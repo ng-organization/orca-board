@@ -159,7 +159,9 @@ export async function unlockTreeWritable(rootDir: string): Promise<void> {
   }
   if (rootInfo.isSymbolicLink()) return;
   if (!rootInfo.isDirectory()) {
-    await chmod(rootDir, 0o600);
+    // Hard links share an inode; unlinking only needs a writable parent dir.
+    if (rootInfo.nlink > 1) return;
+    await chmod(rootDir, (rootInfo.mode & 0o777) | 0o600);
     return;
   }
   await chmod(rootDir, 0o700);

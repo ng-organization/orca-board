@@ -1,27 +1,17 @@
 import { execFile } from "node:child_process";
-import {
-  copyFile,
-  cp,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readlink,
-  realpath,
-  rm,
-  stat,
-} from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import {
-  GitCommitShaSchema,
-  RELEASE_PUBLIC_KEY_REPO_PATH,
-} from "@orca-board/contract";
-import { DEFAULTS_TOML_REPO_PATH } from "@orca-board/host-runtime";
+import { GitCommitShaSchema, RELEASE_PUBLIC_KEY_REPO_PATH } from "@orca-board/contract";
 import { build as viteBuild } from "vite";
+import { bundleShimSnapshotToDir } from "../../guard/install-shims/shim-snapshot-bundle.ts";
+import { formatUnknownError } from "../../quality/check-shared.ts";
 import { streamGitArchiveToDirectory } from "./git-ops.ts";
+import { NON_REPRODUCIBLE_PNPM_FILES, validateStagedAppTree } from "./staged-tree.ts";
 import { resolveReleaseWorkspaceDirs } from "./workspace-closure.ts";
+
+export { validateStagedAppTree };
 
 const execFileAsync = promisify(execFile);
 
@@ -35,6 +25,15 @@ const EXCLUDED_DIR_NAMES: ReadonlySet<string> = new Set([
   "testing",
 ]);
 
+function unwrapAllSettled(results: readonly PromiseSettledResult<unknown>[]): void {
+  for (const res of results) {
+    if (res.status === "rejected") {
+      const reason: unknown = res.reason;
+      throw reason instanceof Error ? reason : new Error(formatUnknownError(reason));
+    }
+  }
+}
+
 export function isExcludedFromReleaseCopy(relPath: string): boolean {
   const normalized = relPath.replaceAll("\\", "/");
   const segments = normalized.split("/");
@@ -44,10 +43,7 @@ export function isExcludedFromReleaseCopy(relPath: string): boolean {
   return TEST_OR_FIXTURE_RE.test(normalized);
 }
 
-async function buildBoardStaticDist(
-  repoRoot: string,
-  outDir: string,
-): Promise<void> {
+async function buildBoardStaticDist(repoRoot: string, outDir: string): Promise<void> {
   await rm(outDir, { recursive: true, force: true });
   const prevNodeEnv = process.env["NODE_ENV"];
   process.env["NODE_ENV"] = "production";
@@ -68,6 +64,24 @@ async function buildBoardStaticDist(
       process.env["NODE_ENV"] = prevNodeEnv;
     }
   }
+}
+
+async function stageBundledShims(params: {
+  readonly sourceRoot: string;
+  readonly stagingAppDir: string;
+  readonly commitSha: string | null;
+}): Promise<void> {
+  const nodeVersion = (await readFile(join(params.sourceRoot, ".node-version"), "utf8")).trim();
+  const sourceCommit = params.commitSha !== null ? params.commitSha.slice(0, 8) : null;
+  await bundleShimSnapshotToDir({
+    sourceRoot: params.sourceRoot,
+    stagingDir: join(params.stagingAppDir, "shims"),
+    bashBin: "/bin/bash",
+    sourceCommit,
+    nodeVersion,
+    fallbackCommitLabel: "release",
+    lockReadonly: false,
+  });
 }
 
 async function copyWorkspaceProductionFiles(
@@ -97,29 +111,10 @@ async function copyWorkspaceProductionFiles(
   }
 }
 
-const NON_REPRODUCIBLE_PNPM_FILES = [
-  "node_modules/.modules.yaml",
-  "node_modules/.pnpm-workspace-state-v1.json",
-] as const;
-
-async function stripNonReproduciblePnpmMetadata(
-  stagingAppDir: string,
-): Promise<void> {
+async function stripNonReproduciblePnpmMetadata(stagingAppDir: string): Promise<void> {
   for (const rel of NON_REPRODUCIBLE_PNPM_FILES) {
     await rm(join(stagingAppDir, rel), { force: true });
   }
-}
-
-async function assertPathAbsent(fullPath: string, rel: string): Promise<void> {
-  try {
-    await lstat(fullPath);
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return;
-    }
-    throw err;
-  }
-  throw new Error(`打包产物仍残留含构建机路径/时间戳的非确定性文件：${rel}`);
 }
 
 async function installWorkspaceDepsWithOfflineFallback(
@@ -153,7 +148,7 @@ async function installProductionDependencies(stagingAppDir: string): Promise<voi
   ]);
 }
 
-async function installBoardBuildDependencies(cleanRepoDir: string): Promise<void> {
+async function installCleanRepoBuildDependencies(cleanRepoDir: string): Promise<void> {
   await installWorkspaceDepsWithOfflineFallback(cleanRepoDir, [
     "install",
     "--prod",
@@ -163,63 +158,9 @@ async function installBoardBuildDependencies(cleanRepoDir: string): Promise<void
     ".",
     "--filter",
     "@orca-board/board...",
+    "--filter",
+    "@orca-board/host-runtime...",
   ]);
-}
-
-async function validateStagedEntry(
-  rootReal: string,
-  fullPath: string,
-  name: string,
-): Promise<void> {
-  const st = await lstat(fullPath);
-  if (st.isSymbolicLink()) {
-    const linkTarget = await readlink(fullPath);
-    if (isAbsolute(linkTarget)) {
-      throw new Error(`打包产物包含绝对符号链接（${fullPath} -> ${linkTarget}），已拒绝。`);
-    }
-    const resolvedTarget = await realpath(fullPath);
-    const rel = relative(rootReal, resolvedTarget);
-    if (rel.startsWith("..") || isAbsolute(rel)) {
-      throw new Error(`打包产物符号链接越出目录边界（${fullPath} -> ${resolvedTarget}）。`);
-    }
-    return;
-  }
-  if (st.isFile() && name.endsWith(".node")) {
-    throw new Error(`打包产物发现原生扩展 ${fullPath}，跨平台打包必须零原生扩展。`);
-  }
-}
-
-async function validateStagedAppTree(stagingAppDir: string): Promise<void> {
-  const rootReal = await realpath(stagingAppDir);
-  const stack: string[] = [rootReal];
-  while (stack.length > 0) {
-    const dir = stack.pop();
-    if (dir === undefined) continue;
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = join(dir, entry.name);
-      await validateStagedEntry(rootReal, fullPath, entry.name);
-      if (entry.isDirectory() && !entry.isSymbolicLink()) {
-        stack.push(fullPath);
-      }
-    }
-  }
-  const requiredFiles = [
-    "apps/cli/src/bin.ts",
-    DEFAULTS_TOML_REPO_PATH,
-    RELEASE_PUBLIC_KEY_REPO_PATH,
-    "apps/server/src/index.ts",
-    "apps/board/dist/index.html",
-  ];
-  for (const rel of requiredFiles) {
-    const target = join(rootReal, rel);
-    if (!(await stat(target)).isFile()) {
-      throw new Error(`打包产物缺少必需文件：${rel}`);
-    }
-  }
-  for (const rel of NON_REPRODUCIBLE_PNPM_FILES) {
-    await assertPathAbsent(join(rootReal, rel), rel);
-  }
 }
 
 export async function prepareStagedReleaseApp(params: {
@@ -231,13 +172,17 @@ export async function prepareStagedReleaseApp(params: {
   const pubDest = join(params.stagingAppDir, RELEASE_PUBLIC_KEY_REPO_PATH);
   await mkdir(dirname(pubDest), { recursive: true });
   await copyFile(params.publicKeyPath, pubDest);
-  await Promise.all([
-    buildBoardStaticDist(
-      params.repoRoot,
-      join(params.stagingAppDir, "apps/board/dist"),
-    ),
-    installProductionDependencies(params.stagingAppDir),
-  ]);
+  unwrapAllSettled(
+    await Promise.allSettled([
+      buildBoardStaticDist(params.repoRoot, join(params.stagingAppDir, "apps/board/dist")),
+      stageBundledShims({
+        sourceRoot: params.repoRoot,
+        stagingAppDir: params.stagingAppDir,
+        commitSha: null,
+      }),
+      installProductionDependencies(params.stagingAppDir),
+    ]),
+  );
   await stripNonReproduciblePnpmMetadata(params.stagingAppDir);
   await validateStagedAppTree(params.stagingAppDir);
 }
@@ -257,16 +202,24 @@ export async function exportCleanCommitAndStageApp(params: {
     const pubDest = join(params.stagingAppDir, RELEASE_PUBLIC_KEY_REPO_PATH);
     await mkdir(dirname(pubDest), { recursive: true });
     await copyFile(params.publicKeyPath, pubDest);
-    await Promise.all([
-      installProductionDependencies(params.stagingAppDir),
-      (async () => {
-        await installBoardBuildDependencies(cleanRepoDir);
-        await buildBoardStaticDist(
-          cleanRepoDir,
-          join(params.stagingAppDir, "apps/board/dist"),
-        );
-      })(),
-    ]);
+    unwrapAllSettled(
+      await Promise.allSettled([
+        installProductionDependencies(params.stagingAppDir),
+        (async () => {
+          await installCleanRepoBuildDependencies(cleanRepoDir);
+          unwrapAllSettled(
+            await Promise.allSettled([
+              buildBoardStaticDist(cleanRepoDir, join(params.stagingAppDir, "apps/board/dist")),
+              stageBundledShims({
+                sourceRoot: cleanRepoDir,
+                stagingAppDir: params.stagingAppDir,
+                commitSha: validSha,
+              }),
+            ]),
+          );
+        })(),
+      ]),
+    );
     await stripNonReproduciblePnpmMetadata(params.stagingAppDir);
     await validateStagedAppTree(params.stagingAppDir);
   } finally {

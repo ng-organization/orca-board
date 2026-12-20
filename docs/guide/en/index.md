@@ -2,8 +2,82 @@
 
 # orca-board Guide
 
-This directory contains installation, upgrade, and usage guides for people running `orca-board` on their own machines.
+This guide walks through installing, configuring, diagnosing, upgrading, rolling back, and uninstalling `orca-board` on Linux (`x86_64`, `aarch64`) and macOS (`arm64`, `x86_64`).
 
-## Current Status
+## Install and Verify the Public Key Fingerprint
 
-v1 is under active development. Installation and usage walkthroughs will be added here alongside each milestone.
+`orca-board` installs entirely into your home directory (`~/.local/share/orca-board` and `~/.local/bin/orca` by default) and never runs `sudo` inside the installer pipeline.
+
+Run `install.sh` and enforce the Ed25519 release public key SHA-256 fingerprint published on the official GitHub Release page:
+
+```bash
+curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64-char-sha256-hex>
+```
+
+What `install.sh` guarantees:
+
+- Verifies `SHA256SUMS.txt` first and scans every `tar` archive entry for unsafe paths or symlinks before extracting anything to disk.
+- Prints the bundled Ed25519 public key fingerprint on first install (refusing if `--expected-key-fingerprint` does not match); on machines with an existing installation, verifies `release-manifest.sig.json` strictly against the locally pinned public key and blocks any `releaseSeq` downgrade.
+- Writes a POSIX wrapper launcher at `~/.local/bin/orca` (add `~/.local/bin` to your `PATH` if needed) and an atomic `install-receipt.json`. Pass `--no-setup` in automated scripts when you want to run setup later.
+
+## First-Time Setup and Adopting an Existing Checkout
+
+After installing, run interactive setup (or pass `--non-interactive` in scripts):
+
+```bash
+orca setup
+```
+
+`orca setup` checks `herdr-core` (`hc >= 0.1.23`) and local AI programs without making outbound login calls, installs the bundled `git`/`gh` leak-guard shims (bound to an independent runtime at `~/.local/share/orca-board-shims/runtime/node` alongside pinned `gitleaks`), records stable command paths in `~/.config/orca-board/config.toml`, registers the background service (`systemd --user` on Linux or `launchd` on macOS, where macOS 13+ shows a "Node.js Foundation" Background Items prompt that should remain enabled), checks optional Tailscale HTTPS access, and guides first-device pairing (`orca pair` or `orca open`).
+
+If you previously ran the server manually from a local git checkout, migrate that service in place without losing your database, environment overrides, or paired devices:
+
+```bash
+orca setup --adopt --from-checkout /path/to/orca-board
+```
+
+`orca setup --adopt` backs up the previous service unit/plist and SQLite database, packages the clean `origin/main` checkout for your current platform, rewrites the service to `<install_root>/current/bin/node`, and verifies that the live `buildId` and database row counts match.
+
+## Health Diagnostics
+
+Run a read-only check across installation layout, receipt, configuration, orchestration tables, leak-guard shims, background service `buildId` consistency, SQLite schema/backups, and Tailscale status:
+
+```bash
+orca doctor
+orca doctor --json
+```
+
+## Upgrading and Rolling Back
+
+Upgrade from official signed GitHub Releases, or package directly from a clean local `origin/main` checkout on developer machines:
+
+```bash
+# Check or upgrade from official signed releases
+orca upgrade --check
+orca upgrade
+
+# Upgrade from a clean local checkout on origin/main
+orca upgrade --from-checkout /path/to/orca-board
+```
+
+Before stopping the running service, `orca upgrade` stages the candidate version, tests `orca --version`, validates your configuration and orchestration tables, dry-runs SQLite migrations on a `VACUUM INTO` copy, and previews default model table changes. After switching `current`, it verifies `/health` (`pid`, `buildId`, `releaseVersion`) and the served board entry assets, automatically rolling back on failure.
+
+To manually return to the previous version (or the pre-adopt service backup) and restore its pre-upgrade database backup (saving the current database to `backups/pre-rollback-<timestamp>.sqlite`):
+
+```bash
+orca upgrade --rollback
+```
+
+## Uninstalling and Separate Leak-Guard Removal
+
+Remove the managed background service, port-matched `tailscale serve` rules, `~/.local/bin/orca`, and `<install_root>`:
+
+```bash
+# Keep configuration, paired devices, SQLite database, backups, and logs
+orca uninstall
+
+# Also remove configuration, credentials, SQLite database, backups, and logs
+orca uninstall --purge
+```
+
+Both `orca uninstall` and `orca uninstall --purge` deliberately skip and preserve all outbound leak-guard components: `~/.local/bin/git`, `~/.local/bin/gh`, `~/.local/share/orca-board-shims/` (including `runtime/node` and `bin/gitleaks`), `~/.config/orca-board/gitleaks-private.toml`, and `~/.config/orca-board/owner-quote-exclude.txt`. Because the shims run on their own independent `runtime/node`, `git push` and `gh` leak-guard checks keep working cleanly after `orca-board` is uninstalled. Relaxing or removing leak-guard protection is always an independent decision: if you ever choose to remove those shims, delete `~/.local/bin/git`, `~/.local/bin/gh`, and `~/.local/share/orca-board-shims/` separately by hand.
