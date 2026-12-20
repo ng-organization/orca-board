@@ -97,7 +97,8 @@ function seatTerminal(seat: Seat, createdMs: number): HerdrTerminal {
   };
 }
 
-function coreOf(terminals: readonly HerdrTerminal[]): HerdrClientPort {
+/** 进程内假 herdr-core：给定终端快照，machine.exec 里只让 ps 真在本机跑（#986 复用）。 */
+export function coreOf(terminals: readonly HerdrTerminal[]): HerdrClientPort {
   const snapshot = { terminals: [...terminals], hidden_finished: 0, machines: [] };
   return {
     start: async (handlers) => { await handlers.onSnapshot({ source: "initial", seq: 1, terminals, machines: [] }); },
@@ -126,11 +127,12 @@ interface Live {
   readonly seats: readonly Seat[];
 }
 
-async function pairedPage(live: Live, context: BrowserContext, clock: boolean): Promise<Page> {
+/** 开新页面、按需装 Playwright 时钟、用配对码登进看板，等侧栏项目列表出来（#986 复用）。 */
+export async function pairedPage(server: RunningServer, context: BrowserContext, clock: boolean): Promise<Page> {
   const page = await context.newPage();
   if (clock) await page.clock.install();
-  const code = await mintBoardPairingCode(live.server);
-  await page.goto(`${live.server.baseUrl}/#code=${encodeURIComponent(code)}`);
+  const code = await mintBoardPairingCode(server);
+  await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
   const list = page.locator('[data-testid="sidebar-project-list"], [data-testid="project-list"]').filter({ visible: true });
   await list.first().waitFor({ state: "visible", timeout: 8_000 });
   return page;
@@ -144,7 +146,7 @@ async function openQuotaWindow(live: Live, vp: HeaderViewport, locale: HeaderLoc
     const hit = QUOTA_PATH_RE.exec(new URL(request.url()).pathname)?.[1];
     if (hit !== undefined) asks.set(decodeURIComponent(hit), (asks.get(decodeURIComponent(hit)) ?? 0) + 1);
   });
-  const page = await pairedPage(live, context, clock);
+  const page = await pairedPage(live.server, context, clock);
   const header = page.getByTestId("conversation-view").locator("header").first();
   const press = (target: Locator): Promise<void> => (vp.touch ? target.tap() : target.click());
   return {
