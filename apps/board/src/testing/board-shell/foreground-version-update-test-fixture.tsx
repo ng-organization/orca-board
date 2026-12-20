@@ -99,7 +99,7 @@ export function installShellCaches(events: string[], names: readonly string[], f
   return stub;
 }
 
-function createApiFetch(): typeof globalThis.fetch {
+export function createApiFetch(): typeof globalThis.fetch {
   const seg3 = createFakeSeg3Fetch(
     { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 },
     new QueueStream<ConversationEvent>(),
