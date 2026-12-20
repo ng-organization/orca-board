@@ -4,7 +4,7 @@ import { parseJson } from "@orca-board/contract";
 import { parseGhRepoRef, type ParsedGhRepoRef } from "@orca-board/outbound-args";
 import { z } from "zod";
 import { formatUnknownError } from "../scan/types.ts";
-import { resolvePinnedTrustedGhPaths } from "./shim-config.ts";
+import { resolvePinnedTrustedGhPaths } from "../git-push/shim-config.ts";
 
 const GITHUB_HOST = "github.com";
 export const DEFAULT_VISIBILITY_TIMEOUT_MS = 6_000;
