@@ -5,33 +5,52 @@ const ROOT_ID = "orca-board-root";
 const FALLBACK_ID = "orca-board-boot-fallback";
 const LOCALE_KEY = "orca-board.locale";
 const SHELL_CACHE_PREFIX = "orca-board-shell:";
+const DISMISS_GLOBAL_KEY = "__ORCA_BOOT_FALLBACK_DISMISS__";
+const RESET_EVENT = "orca-boot-fallback-reset";
+const MAIN_SCRIPT_SELECTOR = 'script[type="module"][src*="/assets/index-"]';
 const BOOT_TIMEOUT_MS = 10_000;
+const SLOW_BOOT_MAX_MS = 120_000;
 const RUNTIME_ERROR_GRACE_MS = 50;
 const CACHE_CLEAR_TIMEOUT_MS = 3_000;
 
 type FallbackLocale = "zh-CN" | "en";
+type FallbackMode = "idle" | "slow" | "failed" | "dismissed";
 
-interface FallbackCopy {
-  readonly heading: string;
-  readonly body: string;
-  readonly action: string;
-}
-
-interface CacheClearResult {
-  readonly ok: boolean;
-  readonly reason: string | null;
-}
+interface SlowCopy { readonly heading: string; readonly body: string }
+interface FailureCopy extends SlowCopy { readonly action: string }
+interface CacheClearResult { readonly ok: boolean; readonly reason: string | null }
 
 interface FallbackState {
-  dismissed: boolean;
-  shown: boolean;
+  mode: FallbackMode;
   reloading: boolean;
-  timeoutTimer: number | null;
-  errorTimer: number | null;
+  startedBeforeComplete: boolean;
+  mainScriptLoaded: boolean;
+  mainScriptErrored: boolean;
+  windowLoaded: boolean;
+  runtimeErrored: boolean;
+  bootTimer: number | null;
+  hardTimeoutTimer: number | null;
+  graceTimer: number | null;
   observer: MutationObserver | null;
 }
 
-const COPY: Readonly<Record<FallbackLocale, FallbackCopy>> = {
+interface FallbackContext {
+  readonly state: FallbackState;
+  detachListeners: () => void;
+}
+
+const SLOW_COPY: Readonly<Record<FallbackLocale, SlowCopy>> = {
+  "zh-CN": {
+    heading: zhCnShellRecovery["shell_recovery.slow_boot_heading"],
+    body: zhCnShellRecovery["shell_recovery.slow_boot_body"],
+  },
+  en: {
+    heading: enShellRecovery["shell_recovery.slow_boot_heading"],
+    body: enShellRecovery["shell_recovery.slow_boot_body"],
+  },
+};
+
+const FAILURE_COPY: Readonly<Record<FallbackLocale, FailureCopy>> = {
   "zh-CN": {
     heading: zhCnShellRecovery["shell_recovery.boot_heading"],
     body: zhCnShellRecovery["shell_recovery.boot_body"],
@@ -60,6 +79,18 @@ function isBoardMounted(): boolean {
   return root !== null && root.children.length > 0;
 }
 
+function isMainScriptElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLScriptElement)) return false;
+  const attrSrc = target.getAttribute("src") ?? "";
+  return attrSrc.includes("/assets/index-") || target.src.includes("/assets/index-") || target.type === "module";
+}
+
+function isMainScriptDownloading(state: FallbackState): boolean {
+  if (document.querySelector<HTMLScriptElement>(MAIN_SCRIPT_SELECTOR) === null) return false;
+  if (state.mainScriptLoaded || state.mainScriptErrored || state.runtimeErrored || state.windowLoaded) return false;
+  return !(state.startedBeforeComplete && document.readyState === "complete");
+}
+
 function clearShellCachesOnly(): Promise<CacheClearResult> {
   if (typeof caches === "undefined" || typeof caches.keys !== "function") {
     return Promise.resolve({ ok: true, reason: null });
@@ -86,24 +117,18 @@ function ensureFallbackContainer(): HTMLElement | null {
   return el;
 }
 
-function isMainScriptFailure(event: Event): boolean {
-  const target = event.target;
-  if (!(target instanceof HTMLScriptElement)) return false;
-  return target.src.includes("/assets/index-") || target.type === "module";
+function clearTimer(timerId: number | null): null {
+  if (timerId !== null) window.clearTimeout(timerId);
+  return null;
 }
 
 function clearTimers(state: FallbackState): void {
-  if (state.timeoutTimer !== null) {
-    window.clearTimeout(state.timeoutTimer);
-    state.timeoutTimer = null;
-  }
-  if (state.errorTimer !== null) {
-    window.clearTimeout(state.errorTimer);
-    state.errorTimer = null;
-  }
+  state.bootTimer = clearTimer(state.bootTimer);
+  state.hardTimeoutTimer = clearTimer(state.hardTimeoutTimer);
+  state.graceTimer = clearTimer(state.graceTimer);
 }
 
-function buildFallbackCard(copy: FallbackCopy, onReload: (button: HTMLButtonElement) => void): HTMLDivElement {
+function buildCardShell(copy: SlowCopy): HTMLDivElement {
   const card = document.createElement("div");
   card.className = "boot-fallback-card";
   const heading = document.createElement("h1");
@@ -112,6 +137,13 @@ function buildFallbackCard(copy: FallbackCopy, onReload: (button: HTMLButtonElem
   const desc = document.createElement("p");
   desc.className = "boot-fallback-body";
   desc.textContent = copy.body;
+  card.appendChild(heading);
+  card.appendChild(desc);
+  return card;
+}
+
+function buildFailureCard(copy: FailureCopy, onReload: (button: HTMLButtonElement) => void): HTMLDivElement {
+  const card = buildCardShell(copy);
   const actions = document.createElement("div");
   actions.className = "boot-fallback-actions";
   const button = document.createElement("button");
@@ -120,10 +152,15 @@ function buildFallbackCard(copy: FallbackCopy, onReload: (button: HTMLButtonElem
   button.textContent = copy.action;
   button.addEventListener("click", () => { onReload(button); });
   actions.appendChild(button);
-  card.appendChild(heading);
-  card.appendChild(desc);
   card.appendChild(actions);
   return card;
+}
+
+function presentCard(container: HTMLElement, role: "status" | "alert", card: HTMLDivElement): void {
+  container.setAttribute("role", role);
+  container.textContent = "";
+  container.appendChild(card);
+  container.hidden = false;
 }
 
 function triggerReload(state: FallbackState, button: HTMLButtonElement): void {
@@ -140,9 +177,7 @@ function triggerReload(state: FallbackState, button: HTMLButtonElement): void {
   const timer = window.setTimeout(navigate, CACHE_CLEAR_TIMEOUT_MS);
   clearShellCachesOnly().then(
     (result) => {
-      if (!result.ok && result.reason !== null) {
-        button.dataset["cacheClearError"] = result.reason;
-      }
+      if (!result.ok && result.reason !== null) button.dataset["cacheClearError"] = result.reason;
       navigate();
     },
     (err: unknown) => {
@@ -152,73 +187,139 @@ function triggerReload(state: FallbackState, button: HTMLButtonElement): void {
   );
 }
 
-function createFallbackController() {
-  const state: FallbackState = {
-    dismissed: false, shown: false, reloading: false, timeoutTimer: null, errorTimer: null, observer: null,
+function createInitialState(): FallbackState {
+  return {
+    mode: "idle", reloading: false, startedBeforeComplete: document.readyState !== "complete",
+    mainScriptLoaded: false, mainScriptErrored: false, windowLoaded: false, runtimeErrored: false,
+    bootTimer: null, hardTimeoutTimer: null, graceTimer: null, observer: null,
   };
-  const onWindowError = (event: Event): void => {
-    if (state.dismissed) return;
-    if (isMainScriptFailure(event)) show();
-    else if (!isBoardMounted()) scheduleErrorCheck();
-  };
-  const onUnhandledRejection = (): void => {
-    if (!state.dismissed && !isBoardMounted()) scheduleErrorCheck();
-  };
-  const dismiss = (): void => {
-    if (state.dismissed) return;
-    state.dismissed = true;
-    state.shown = false;
-    clearTimers(state);
-    window.removeEventListener("error", onWindowError, true);
-    window.removeEventListener("unhandledrejection", onUnhandledRejection);
-    state.observer?.disconnect();
-    state.observer = null;
-    const container = document.getElementById(FALLBACK_ID);
-    if (container !== null) {
-      container.hidden = true;
-      container.textContent = "";
-    }
-  };
-  const show = (): void => {
-    if (state.dismissed || state.shown) return;
-    if (isBoardMounted()) { dismiss(); return; }
-    const container = ensureFallbackContainer();
-    if (container === null) { scheduleErrorCheck(); return; }
-    state.shown = true;
-    clearTimers(state);
+}
+
+function dismissFallback(ctx: FallbackContext): void {
+  if (ctx.state.mode === "dismissed") return;
+  ctx.state.mode = "dismissed";
+  clearTimers(ctx.state);
+  ctx.detachListeners();
+  ctx.state.observer?.disconnect();
+  ctx.state.observer = null;
+  const container = document.getElementById(FALLBACK_ID);
+  if (container !== null) {
+    container.hidden = true;
     container.textContent = "";
-    container.appendChild(buildFallbackCard(COPY[resolveLocale()], (btn) => { triggerReload(state, btn); }));
-    container.hidden = false;
+  }
+}
+
+function watchRoot(ctx: FallbackContext): void {
+  if (isBoardMounted()) { dismissFallback(ctx); return; }
+  if (ctx.state.observer !== null || ctx.state.mode === "dismissed") return;
+  const root = document.getElementById(ROOT_ID);
+  if (root !== null && typeof MutationObserver === "function") {
+    ctx.state.observer = new MutationObserver(() => { if (isBoardMounted()) dismissFallback(ctx); });
+    ctx.state.observer.observe(root, { childList: true });
+  }
+}
+
+function scheduleFailureGrace(ctx: FallbackContext): void {
+  const { state } = ctx;
+  if (state.mode === "dismissed" || state.mode === "failed" || state.graceTimer !== null) return;
+  state.graceTimer = window.setTimeout(() => { state.graceTimer = null; showFailed(ctx); }, RUNTIME_ERROR_GRACE_MS);
+}
+
+function showFailed(ctx: FallbackContext): void {
+  const { state } = ctx;
+  if (state.mode === "dismissed" || state.mode === "failed") return;
+  if (isBoardMounted()) { dismissFallback(ctx); return; }
+  watchRoot(ctx);
+  const container = ensureFallbackContainer();
+  if (container === null) { scheduleFailureGrace(ctx); return; }
+  state.mode = "failed";
+  clearTimers(state);
+  ctx.detachListeners();
+  const card = buildFailureCard(FAILURE_COPY[resolveLocale()], (btn) => { triggerReload(state, btn); });
+  presentCard(container, "alert", card);
+}
+
+function showSlow(ctx: FallbackContext): void {
+  const { state } = ctx;
+  if (state.mode !== "idle") return;
+  if (isBoardMounted()) { dismissFallback(ctx); return; }
+  watchRoot(ctx);
+  const container = ensureFallbackContainer();
+  if (container === null) {
+    state.bootTimer = window.setTimeout(() => { onBootTimeout(ctx); }, RUNTIME_ERROR_GRACE_MS);
+    return;
+  }
+  state.mode = "slow";
+  presentCard(container, "status", buildCardShell(SLOW_COPY[resolveLocale()]));
+  state.hardTimeoutTimer = window.setTimeout(() => { showFailed(ctx); }, SLOW_BOOT_MAX_MS - BOOT_TIMEOUT_MS);
+}
+
+function onBootTimeout(ctx: FallbackContext): void {
+  ctx.state.bootTimer = null;
+  if (ctx.state.mode !== "idle") return;
+  if (isBoardMounted()) { dismissFallback(ctx); return; }
+  if (isMainScriptDownloading(ctx.state)) showSlow(ctx);
+  else showFailed(ctx);
+}
+
+function handleWindowError(ctx: FallbackContext, event: Event): void {
+  const { state } = ctx;
+  if (state.mode === "dismissed" || state.mode === "failed") return;
+  if (isMainScriptElement(event.target)) {
+    state.mainScriptErrored = true;
+    showFailed(ctx);
+  } else if (!(event.target instanceof Element)) {
+    state.runtimeErrored = true;
+    if (!isBoardMounted()) scheduleFailureGrace(ctx);
+  }
+}
+
+function attachListeners(ctx: FallbackContext): void {
+  const onError = (event: Event): void => { handleWindowError(ctx, event); };
+  const onRejection = (): void => {
+    if (ctx.state.mode === "dismissed" || ctx.state.mode === "failed") return;
+    ctx.state.runtimeErrored = true;
+    if (!isBoardMounted()) scheduleFailureGrace(ctx);
   };
-  const scheduleErrorCheck = (): void => {
-    if (state.dismissed || state.shown || state.errorTimer !== null) return;
-    state.errorTimer = window.setTimeout(() => { state.errorTimer = null; show(); }, RUNTIME_ERROR_GRACE_MS);
+  const onDocLoad = (event: Event): void => {
+    if (!isMainScriptElement(event.target)) return;
+    ctx.state.mainScriptLoaded = true;
+    if (ctx.state.mode === "slow" && !isBoardMounted()) scheduleFailureGrace(ctx);
   };
-  const watchRoot = (): void => {
-    if (state.observer !== null) return;
-    const root = document.getElementById(ROOT_ID);
-    if (root !== null && typeof MutationObserver === "function") {
-      state.observer = new MutationObserver(() => { if (isBoardMounted()) dismiss(); });
-      state.observer.observe(root, { childList: true });
-    }
+  const onWinLoad = (): void => {
+    ctx.state.windowLoaded = true;
+    if (ctx.state.mode === "slow" && !isBoardMounted()) scheduleFailureGrace(ctx);
   };
-  const start = (): void => {
-    if (isBoardMounted()) { dismiss(); return; }
-    watchRoot();
-    window.addEventListener("error", onWindowError, true);
-    window.addEventListener("unhandledrejection", onUnhandledRejection);
-    state.timeoutTimer = window.setTimeout(show, BOOT_TIMEOUT_MS);
+  const onReady = (): void => { watchRoot(ctx); };
+  const onReset = (): void => { dismissFallback(ctx); };
+
+  window.addEventListener("error", onError, true);
+  window.addEventListener("unhandledrejection", onRejection);
+  window.addEventListener("load", onWinLoad);
+  window.addEventListener(RESET_EVENT, onReset);
+  document.addEventListener("load", onDocLoad, true);
+  document.addEventListener("readystatechange", onReady);
+  document.addEventListener("DOMContentLoaded", onReady);
+  ctx.detachListeners = (): void => {
+    window.removeEventListener("error", onError, true);
+    window.removeEventListener("unhandledrejection", onRejection);
+    window.removeEventListener("load", onWinLoad);
+    window.removeEventListener(RESET_EVENT, onReset);
+    document.removeEventListener("load", onDocLoad, true);
+    document.removeEventListener("readystatechange", onReady);
+    document.removeEventListener("DOMContentLoaded", onReady);
   };
-  return { start, watchRoot, dismiss };
 }
 
 function installBootFallback(): void {
-  const controller = createFallbackController();
-  Reflect.set(window, "__ORCA_BOOT_FALLBACK_DISMISS__", controller.dismiss);
-  controller.start();
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", controller.watchRoot, { once: true });
-  }
+  window.dispatchEvent(new Event(RESET_EVENT));
+  const ctx: FallbackContext = { state: createInitialState(), detachListeners: () => undefined };
+  const dismiss = (): void => { dismissFallback(ctx); };
+  Reflect.set(window, DISMISS_GLOBAL_KEY, dismiss);
+  if (isBoardMounted()) { dismiss(); return; }
+  watchRoot(ctx);
+  attachListeners(ctx);
+  ctx.state.bootTimer = window.setTimeout(() => { onBootTimeout(ctx); }, BOOT_TIMEOUT_MS);
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
