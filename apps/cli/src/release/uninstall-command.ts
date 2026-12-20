@@ -11,9 +11,9 @@ import {
   type ParsedUninstallCliFlags, type ResolvedInstallPaths, type ResolvedRuntimePaths,
 } from "@orca-board/host-runtime";
 import { invalidOptionFailure } from "../api-definition/arg-router.ts";
+import { runClaudeStatuslineUninstallStep } from "../claude-statusline/claude-statusline-checks.ts";
 import type { TailscaleCommandRunner } from "../pairing/tailscale.ts";
 import { redactSensitiveDetail } from "../pairing/tailscale-schemas.ts";
-import { runClaudeStatuslineUninstallStep } from "../shared/claude-statusline-checks.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 import { CLI_DETAIL_I18N_KEYS, type CliFailure, type CliTranslator } from "../shared/messages.ts";
 import { stopInstalledService } from "../system-service/service-command.ts";

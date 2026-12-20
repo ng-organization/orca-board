@@ -10,7 +10,7 @@ import {
   type StatuslineDoctorCode,
   type UninstallStatuslineOutcome,
 } from "@orca-board/host-runtime";
-import { CLI_DETAIL_I18N_KEYS, type CliTranslator } from "./messages.ts";
+import { CLI_DETAIL_I18N_KEYS, type CliTranslator } from "../shared/messages.ts";
 
 const INSTALL_WARN_KEY_BY_CODE = {
   state_missing: CLI_DETAIL_I18N_KEYS.SETUP_STATUSLINE_STATE_MISSING,
