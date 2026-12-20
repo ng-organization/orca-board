@@ -11,12 +11,12 @@ import type {
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { getErrorMessageKey, type BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import { isNavigatorOffline } from "../../shared/shell/host-reachability.ts";
+import { resolveTreeRowLabels } from "../../terminals/tree/role-labels.ts";
 import {
   formatSidebarRowAriaLabel,
   formatSidebarRowTitle,
   formatTerminalFamilyLabel,
   formatTerminalLabelSummary,
-  resolveTreeRowLabels,
 } from "../../terminals/tree/TerminalTreeParts.tsx";
 
 /** The parts any place that shows a conversation's name needs; the dictionary joins them. */

@@ -3,13 +3,13 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type KeyboardEvent, type ReactElement } from "react";
 import { PinToggleButton } from "../../conversation/pin/PinToggleButton.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { resolveTreeRowLabels } from "./role-labels.ts";
 import {
   focusEnclosingTreeItem,
   formatSidebarRowAriaLabel,
   formatSidebarRowTitle,
   formatTerminalFamilyLabel,
   formatTerminalLabelSummary,
-  resolveTreeRowLabels,
   SidebarStatusDot,
   TerminalFamilyIcon,
   TerminalLabelTags,

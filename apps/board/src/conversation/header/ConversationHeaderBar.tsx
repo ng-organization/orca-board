@@ -16,10 +16,10 @@ import {
   formatProviderLabel,
 } from "../../agents/state/labels.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { resolveTreeRowLabels } from "../../terminals/tree/role-labels.ts";
 import {
   StatusDotIcon,
   resolveAgentDotKind,
-  resolveTreeRowLabels,
   type SidebarStatusDotKind,
 } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { ContextUsageControl } from "./ContextUsageControl.tsx";

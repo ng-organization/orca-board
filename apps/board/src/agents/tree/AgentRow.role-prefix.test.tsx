@@ -62,15 +62,15 @@ describe("AgentRow role prefix hiding across locales", () => {
   it("hides role tag in English UI when name starts with Chinese role prefix and preserves English aria-label", () => {
     const { roleTags, rowAria, openAria } = renderAgentRow("en", makeAgent("负责人：首页项目卡", "lead"), true);
     expect(roleTags).toHaveLength(0);
-    expect(rowAria).toContain("Lead");
-    expect(openAria).toContain("Lead");
+    expect(rowAria).toContain("Role: Lead");
+    expect(openAria).toContain("Role: Lead");
   });
 
   it("hides role tag in English UI when name starts with English role prefix and preserves English aria-label", () => {
     const { roleTags, rowAria, openAria } = renderAgentRow("en", makeAgent("Lead：Home cards", "lead"), false);
     expect(roleTags).toHaveLength(0);
-    expect(rowAria).toContain("Lead");
-    expect(openAria).toContain("Lead");
+    expect(rowAria).toContain("Role: Lead");
+    expect(openAria).toContain("Role: Lead");
   });
 
   it("hides role tag in English UI for side role and dotted worker role with Chinese prefix", () => {
@@ -88,7 +88,7 @@ describe("AgentRow role prefix hiding across locales", () => {
     const { roleTags, rowAria } = renderAgentRow("en", makeAgent("验收：首页项目卡", "lead"), true);
     expect(roleTags).toHaveLength(1);
     expect((roleTags[0]?.textContent ?? "").trim()).toBe("Lead");
-    expect(rowAria).toContain("Lead");
+    expect(rowAria).toContain("Role: Lead");
   });
 
   it("hides role tag in Chinese UI when name starts with Chinese role prefix and keeps aria-label", () => {
