@@ -20,6 +20,7 @@ import {
   checkI18nSubtreeViolation,
   suggestDestinationForRootDir,
   suggestDestinationForRootFile,
+  validatePackageExportsMap,
 } from "./layout-rules.ts";
 
 export {
@@ -33,42 +34,6 @@ export {
 };
 
 const PackageJsonObjectSchema = z.record(z.string(), z.unknown());
-
-const EntryTargetSchema = z
-  .string()
-  .min(1)
-  .refine((target) => {
-    if (!target.startsWith("./src/")) {
-      return false;
-    }
-    if (target.includes("*") || target.includes("\\") || target.includes("\0")) {
-      return false;
-    }
-    const segments = target.slice(2).split("/");
-    return !segments.some(
-      (seg) => seg.length === 0 || seg === "." || seg === "..",
-    );
-  }, '入口路径必须是 "./src/..." 且不含通配符或越界段');
-
-const SingleEntryExportsSchema = z
-  .record(z.string(), z.unknown())
-  .superRefine((exportsMap, ctx) => {
-    const keys = Object.keys(exportsMap);
-    if (keys.length !== 1 || keys[0] !== ".") {
-      ctx.addIssue({
-        code: "custom",
-        message: `exports 只能暴露单一入口 "."，当前键为：${keys.length > 0 ? keys.join("、") : "（空）"}`,
-      });
-      return;
-    }
-    const parsedTarget = EntryTargetSchema.safeParse(exportsMap["."]);
-    if (!parsedTarget.success) {
-      ctx.addIssue({
-        code: "custom",
-        message: 'exports["."] 必须是指向包内单一入口文件的相对路径（如 "./src/index.ts"），不能含通配符',
-      });
-    }
-  });
 
 export interface LayoutViolation {
   readonly path: string;
@@ -113,9 +78,7 @@ function checkScopedWorkspacePath(
   violations: LayoutViolation[],
 ): void {
   const second = segments[1];
-  if (second === undefined) {
-    return;
-  }
+  if (second === undefined) return;
   if (segments.length === 2) {
     violations.push({ path: filePath, message: looseMessage });
   } else if (!allowedSet.has(second)) {
@@ -254,21 +217,21 @@ async function checkSinglePackageExports(
       message: `${pkgJsonPath} 不是合法 JSON 对象（${formatUnknownError(err)}）；请修正后重试。`,
     };
   }
-  const parsedExports = SingleEntryExportsSchema.safeParse(pkgJson["exports"]);
-  if (!parsedExports.success) {
-    const detail = parsedExports.error.issues.map((issue) => issue.message).join("；");
+  const parsedExports = validatePackageExportsMap(pkgDir, pkgJson["exports"]);
+  if (!parsedExports.ok) {
     return {
       path: pkgJsonPath,
-      message: `${pkgJsonPath} 的 "exports" 不符合「只露入口」规范（${detail}）；请改为仅含 "." 的对象（例如 { ".": "./src/index.ts" }）。`,
+      message: `${pkgJsonPath} 的 "exports" 不符合「只露入口」规范（${parsedExports.detail}）；请改为仅含 "." 的对象（例如 { ".": "./src/index.ts" }）。`,
     };
   }
-  const entryTarget = EntryTargetSchema.parse(parsedExports.data["."]);
-  const entryRepoPath = `${pkgDir}/${entryTarget.slice(2)}`;
-  if (!trackedSet.has(entryRepoPath)) {
-    return {
-      path: pkgJsonPath,
-      message: `${pkgJsonPath} 的 exports["."] 指向 "${entryTarget}"，但仓库中未跟踪 ${entryRepoPath}；请创建该入口文件并纳入 git 跟踪。`,
-    };
+  for (const [exportKey, entryTarget] of parsedExports.entries) {
+    const entryRepoPath = `${pkgDir}/${entryTarget.slice(2)}`;
+    if (!trackedSet.has(entryRepoPath)) {
+      return {
+        path: pkgJsonPath,
+        message: `${pkgJsonPath} 的 exports["${exportKey}"] 指向 "${entryTarget}"，但仓库中未跟踪 ${entryRepoPath}；请创建该入口文件并纳入 git 跟踪。`,
+      };
+    }
   }
   return null;
 }

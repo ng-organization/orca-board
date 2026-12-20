@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export const ALLOWED_ROOT_DIRS: ReadonlySet<string> = new Set([
   ".githooks",
   ".github",
@@ -86,6 +88,67 @@ export const WORKSPACE_PACKAGES: readonly string[] = [
   "packages/leak-scan",
   "packages/outbound-args",
 ];
+
+const ExportsObjectSchema = z.record(z.string(), z.unknown());
+
+const EntryTargetSchema = z
+  .string()
+  .min(1)
+  .refine((target) => {
+    if (!target.startsWith("./src/")) return false;
+    if (target.includes("*") || target.includes("\\") || target.includes("\0")) return false;
+    const segments = target.slice(2).split("/");
+    return !segments.some((seg) => seg.length === 0 || seg === "." || seg === "..");
+  }, '入口路径必须是 "./src/..." 且不含通配符或越界段');
+
+/**
+ * 按子包目录精准白名单放行的额外子路径导出（照决定第 70 条，带 check-adjustment）：
+ * - packages/contract 允许 "./session-quota-leaf"，专用于无 zod 冷启动的状态栏桥接（#972 / #974）。
+ * 其他所有子包仍严格限制只能暴露单一入口 "."。
+ */
+const ALLOWED_EXTRA_EXPORT_SUBPATHS: Readonly<Record<string, ReadonlySet<string>>> = {
+  "packages/contract": new Set(["./session-quota-leaf"]),
+};
+
+export type ValidatedPackageExports =
+  | { readonly ok: true; readonly entries: readonly (readonly [string, string])[] }
+  | { readonly ok: false; readonly detail: string };
+
+export function validatePackageExportsMap(
+  pkgDir: string,
+  rawExports: unknown,
+): ValidatedPackageExports {
+  const recordParsed = ExportsObjectSchema.safeParse(rawExports);
+  if (!recordParsed.success) {
+    return { ok: false, detail: 'exports 必须是含 "." 入口的对象' };
+  }
+  const exportsMap = recordParsed.data;
+  const keys = Object.keys(exportsMap);
+  const allowedExtra = ALLOWED_EXTRA_EXPORT_SUBPATHS[pkgDir];
+  const disallowed = keys.filter((key) => key !== "." && !(allowedExtra?.has(key) ?? false));
+  if (!keys.includes(".") || disallowed.length > 0) {
+    const allowedDesc =
+      allowedExtra !== undefined
+        ? `"."（以及白名单子路径 ${[...allowedExtra].join("、")}）`
+        : '单一入口 "."';
+    return {
+      ok: false,
+      detail: `exports 只能暴露 ${allowedDesc}，当前键为：${keys.length > 0 ? keys.join("、") : "（空）"}`,
+    };
+  }
+  const entries: (readonly [string, string])[] = [];
+  for (const key of keys) {
+    const parsedTarget = EntryTargetSchema.safeParse(exportsMap[key]);
+    if (!parsedTarget.success) {
+      return {
+        ok: false,
+        detail: `exports["${key}"] 必须是指向包内单一入口文件的相对路径（如 "./src/index.ts"），不能含通配符`,
+      };
+    }
+    entries.push([key, parsedTarget.data]);
+  }
+  return { ok: true, entries };
+}
 
 export function suggestDestinationForRootFile(fileName: string): string {
   if (ALLOWED_ROOT_DIRS.has(fileName)) {

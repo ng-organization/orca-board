@@ -78,6 +78,10 @@ export {
 } from "./env/test-isolation-env.ts";
 export {
   BACKUPS_DIR_NAME,
+  CLAUDE_SESSION_QUOTA_BY_PID_DIR_NAME,
+  CLAUDE_SESSION_QUOTA_DIR_NAME,
+  CLAUDE_STATUSLINE_STATE_FILE_NAME,
+  CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
   CONFIG_FILE_NAME,
   DB_FILE_NAME,
   DEFAULT_SERVER_PORT,
@@ -109,6 +113,7 @@ export {
   readAbsoluteEnvPath,
   readNonEmptyEnv,
   resolveAccountConfigDir,
+  resolveClaudeConfigDir,
   resolveDefaultAppDirs,
   resolveEffectiveHomeDir,
   resolveInstallPaths,
@@ -124,6 +129,7 @@ export {
   type DefaultAppDirs,
   type FormatRemoteDefaultPathOptions,
   type ResolveAccountConfigDirOptions,
+  type ResolveClaudeConfigDirOptions,
   type ResolveInstallPathsOptions,
   type ResolveRuntimePathsOptions,
   type ResolvedInstallPaths,

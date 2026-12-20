@@ -221,6 +221,7 @@ export * from "./gh/ci.ts";
 export * from "./gh/issues.ts";
 export * from "./pairing/tailscale-status.ts";
 export * from "./pairing/tailscale-serve.ts";
+export * from "./quota/session-quota-record.ts";
 export * from "./quota/quota-schemas.ts";
 export * from "./quota/quota-contract.ts";
 export * from "./quota/quota-functions.ts";

@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./session-quota-leaf": "./src/quota/session-quota-record.ts"
   },
   "dependencies": {
     "@orpc/contract": "catalog:",

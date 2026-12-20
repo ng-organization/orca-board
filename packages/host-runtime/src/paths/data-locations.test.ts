@@ -47,6 +47,12 @@ it("ignores relative XDG variables and uses absolute XDG variables", () => {
   expect(abs.dataDir).toBe("/virtual/xd/orca-board");
   expect(abs.stateDir).toBe("/virtual/xs/orca-board");
   expect(abs.logDir).toBe("/virtual/xs/orca-board/logs");
+  expect(abs.claudeStatuslineStateFile).toBe(
+    "/virtual/xs/orca-board/claude-statusline-state.json",
+  );
+  expect(abs.claudeSessionQuotaDir).toBe(
+    "/virtual/xs/orca-board/claude-session-quota",
+  );
 });
 
 it("falls back to system account home when HOME is empty, blank, relative, or unset", () => {

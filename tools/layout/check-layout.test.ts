@@ -226,6 +226,60 @@ it("拦下非 *.test.* 的测试后缀（如 *.spec.*）与 packages/i18n/ 下�
   expect(report).toContain("packages/i18n/extra/foo.ts");
 });
 
+it("仅针对 @orca-board/contract 白名单放行 ./session-quota-leaf，其他子路径与其他子包一律拦下", async () => {
+  const allowedResult = await checkLayout(
+    makeValidRepoFixture({
+      extraTrackedFiles: ["packages/contract/src/quota/session-quota-record.ts"],
+      packageJsonOverrides: {
+        "packages/contract/package.json": makePackageJsonText("@orca-board/contract", {
+          ".": "./src/index.ts",
+          "./session-quota-leaf": "./src/quota/session-quota-record.ts",
+        }),
+      },
+    }),
+  );
+  expect(allowedResult.ok).toBe(true);
+  expect(allowedResult.violations).toEqual([]);
+
+  const untrackedLeafResult = await checkLayout(
+    makeValidRepoFixture({
+      packageJsonOverrides: {
+        "packages/contract/package.json": makePackageJsonText("@orca-board/contract", {
+          ".": "./src/index.ts",
+          "./session-quota-leaf": "./src/quota/session-quota-record.ts",
+        }),
+      },
+    }),
+  );
+  expect(untrackedLeafResult.ok).toBe(false);
+  expect(formatViolationReport(untrackedLeafResult.violations)).toContain(
+    'exports["./session-quota-leaf"]',
+  );
+
+  const otherSubpathResult = await checkLayout(
+    makeValidRepoFixture({
+      extraTrackedFiles: [
+        "packages/contract/src/other.ts",
+        "packages/host-runtime/src/quota/session-quota-record.ts",
+      ],
+      packageJsonOverrides: {
+        "packages/contract/package.json": makePackageJsonText("@orca-board/contract", {
+          ".": "./src/index.ts",
+          "./other": "./src/other.ts",
+        }),
+        "packages/host-runtime/package.json": makePackageJsonText("@orca-board/host-runtime", {
+          ".": "./src/index.ts",
+          "./session-quota-leaf": "./src/quota/session-quota-record.ts",
+        }),
+      },
+    }),
+  );
+  expect(otherSubpathResult.ok).toBe(false);
+  const blockedPaths = otherSubpathResult.violations.map((v) => v.path);
+  expect(blockedPaths).toContain("packages/contract/package.json");
+  expect(blockedPaths).toContain("packages/host-runtime/package.json");
+});
+
 it("GitTrackedFilesSchema 拒绝绝对路径和 .. 越界路径", () => {
   expect(() => GitTrackedFilesSchema.parse(["/etc/passwd"])).toThrow();
   expect(() => GitTrackedFilesSchema.parse(["../outside.ts"])).toThrow();

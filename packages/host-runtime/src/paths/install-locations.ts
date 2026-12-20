@@ -13,6 +13,7 @@ export const ORCA_INSTALL_ROOT_ENV = "ORCA_INSTALL_ROOT";
 export const LAUNCHER_BIN_NAME = "orca";
 export const GIT_SHIM_BIN_NAME = "git";
 export const GH_SHIM_BIN_NAME = "gh";
+export const CLAUDE_STATUSLINE_WRAPPER_BIN_NAME = "orca-claude-statusline";
 
 export interface ResolveInstallPathsOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -29,12 +30,14 @@ export interface ResolvedInstallPaths {
   readonly shimsDir: string;
   readonly gitShimFile: string;
   readonly ghShimFile: string;
+  readonly claudeStatuslineWrapperFile: string;
 }
 
 /**
  * Resolves managed program install, launcher, and outbound leak-guard shim paths.
  * Normal mode defaults to `<XDG_DATA_HOME>/orca-board` (or `ORCA_INSTALL_ROOT`),
- * `<HOME>/.local/bin/{orca,git,gh}`, and `<XDG_DATA_HOME>/orca-board-shims`.
+ * `<HOME>/.local/bin/{orca,git,gh,orca-claude-statusline}`, and
+ * `<XDG_DATA_HOME>/orca-board-shims`.
  * Isolated mode (`ORCA_HOME` or `orcaHomeOverride`) anchors all paths under
  * `<ORCA_HOME>/{install,bin,shims}` so they never fall back to owner defaults.
  */
@@ -73,5 +76,6 @@ export function resolveInstallPaths(
     shimsDir,
     gitShimFile: join(binDir, GIT_SHIM_BIN_NAME),
     ghShimFile: join(binDir, GH_SHIM_BIN_NAME),
+    claudeStatuslineWrapperFile: join(binDir, CLAUDE_STATUSLINE_WRAPPER_BIN_NAME),
   };
 }

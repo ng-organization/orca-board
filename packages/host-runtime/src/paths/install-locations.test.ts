@@ -16,6 +16,7 @@ it("resolves normal-mode defaults from XDG_DATA_HOME and HOME when ORCA_HOME is 
     shimsDir: "/virtual/home/.local/share/orca-board-shims",
     gitShimFile: "/virtual/home/.local/bin/git",
     ghShimFile: "/virtual/home/.local/bin/gh",
+    claudeStatuslineWrapperFile: "/virtual/home/.local/bin/orca-claude-statusline",
   });
 
   const xdgPaths = resolveInstallPaths({
@@ -30,6 +31,9 @@ it("resolves normal-mode defaults from XDG_DATA_HOME and HOME when ORCA_HOME is 
   expect(xdgPaths.shimsDir).toBe("/virtual/xdg-data/orca-board-shims");
   expect(xdgPaths.gitShimFile).toBe("/virtual/home/.local/bin/git");
   expect(xdgPaths.ghShimFile).toBe("/virtual/home/.local/bin/gh");
+  expect(xdgPaths.claudeStatuslineWrapperFile).toBe(
+    "/virtual/home/.local/bin/orca-claude-statusline",
+  );
 });
 
 it("honors absolute ORCA_INSTALL_ROOT and ignores relative ORCA_INSTALL_ROOT or XDG_DATA_HOME", () => {
@@ -73,5 +77,6 @@ it("anchors install, bin, and shims paths under ORCA_HOME in isolated mode", () 
     shimsDir: "/virtual/orca-home/shims",
     gitShimFile: "/virtual/orca-home/bin/git",
     ghShimFile: "/virtual/orca-home/bin/gh",
+    claudeStatuslineWrapperFile: "/virtual/orca-home/bin/orca-claude-statusline",
   });
 });

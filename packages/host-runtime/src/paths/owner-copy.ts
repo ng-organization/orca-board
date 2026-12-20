@@ -1,6 +1,7 @@
-import { realpathSync } from "node:fs";
+import { readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import {
+  CLAUDE_STATUSLINE_WRAPPER_BIN_NAME,
   CONFIG_FILE_NAME,
   DEFAULT_SERVER_PORT,
   GH_SHIM_BIN_NAME,
@@ -20,8 +21,13 @@ export const DEFAULT_SERVICE_NAME = "orca-board";
 export const DEFAULT_DARWIN_LABEL = "io.orca-board.server";
 
 const APP_DIR_NAME = "orca-board";
+const CLAUDE_CONFIG_DIR_BASENAME = ".claude";
+const CLAUDE_SETTINGS_FILE_NAME = "settings.json";
+const MAX_SYMLINK_HOPS = 32;
 const SYSTEMD_UNIT_FILE_NAME = `${DEFAULT_SERVICE_NAME}.service`;
 const DARWIN_PLIST_FILE_NAME = `${DEFAULT_DARWIN_LABEL}.plist`;
+const CLIMBABLE_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
+const READLINK_FALLBACK_CODES = new Set(["EINVAL", "ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
 
 export type OwnerCopyCollisionCode =
   | "OWNER_COPY_DIR_COLLISION"
@@ -63,11 +69,9 @@ export function isIsolatedRun(): boolean {
   return raw !== undefined && raw.trim().length > 0;
 }
 
-function isPathMissingError(err: unknown): boolean {
-  if (!(err instanceof Error) || !("code" in err)) {
-    return false;
-  }
-  return err.code === "ENOENT" || err.code === "ENOTDIR";
+function getFsErrorCode(err: unknown): string | null {
+  if (!(err instanceof Error) || !("code" in err)) return null;
+  return typeof err.code === "string" ? err.code : null;
 }
 
 function stripTrailingSeparators(absPath: string): string {
@@ -79,31 +83,50 @@ function stripTrailingSeparators(absPath: string): string {
 }
 
 function joinMissingTail(base: string, missingTail: readonly string[]): string {
-  if (missingTail.length === 0) {
-    return base;
-  }
+  if (missingTail.length === 0) return base;
   return stripTrailingSeparators(resolve(base, ...[...missingTail].reverse()));
 }
 
+function tryRealpath(absPath: string): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly climbable: boolean } {
+  try {
+    return { ok: true, path: stripTrailingSeparators(realpathSync(absPath)) };
+  } catch (err: unknown) {
+    const code = getFsErrorCode(err);
+    return { ok: false, climbable: code !== null && CLIMBABLE_CODES.has(code) };
+  }
+}
+
+function tryReadlinkTarget(absPath: string): string | null {
+  try {
+    return stripTrailingSeparators(resolve(dirname(absPath), readlinkSync(absPath)));
+  } catch (err: unknown) {
+    const code = getFsErrorCode(err);
+    if (code !== null && READLINK_FALLBACK_CODES.has(code)) return null;
+    throw err;
+  }
+}
+
 export function canonicalizePath(inputPath: string): string {
-  let current = stripTrailingSeparators(resolve(inputPath));
+  const fallback = stripTrailingSeparators(resolve(inputPath));
+  let current = fallback;
   const missingTail: string[] = [];
+  let symlinkHops = 0;
 
   for (;;) {
-    try {
-      const real = stripTrailingSeparators(realpathSync(current));
-      return joinMissingTail(real, missingTail);
-    } catch (err: unknown) {
-      if (!isPathMissingError(err)) {
-        return joinMissingTail(current, missingTail);
-      }
-      const parent = stripTrailingSeparators(dirname(current));
-      if (parent === current) {
-        return stripTrailingSeparators(resolve(inputPath));
-      }
-      missingTail.push(basename(current));
-      current = parent;
+    const resolved = tryRealpath(current);
+    if (resolved.ok) return joinMissingTail(resolved.path, missingTail);
+    if (!resolved.climbable) return joinMissingTail(current, missingTail);
+
+    const linked = symlinkHops < MAX_SYMLINK_HOPS ? tryReadlinkTarget(current) : null;
+    if (linked !== null && linked !== current) {
+      current = linked;
+      symlinkHops += 1;
+      continue;
     }
+    const parent = stripTrailingSeparators(dirname(current));
+    if (parent === current) return fallback;
+    missingTail.push(basename(current));
+    current = parent;
   }
 }
 
@@ -119,9 +142,11 @@ function resolveOwnerCopyLocations(): OwnerCopyLocations {
     canonicalizePath(join(configDir, OWNER_CREDENTIAL_FILE_NAME)),
     canonicalizePath(join(configDir, PRIVATE_GITLEAKS_CONFIG_FILE_NAME)),
     canonicalizePath(join(configDir, OWNER_QUOTE_EXCLUDE_FILE_NAME)),
+    canonicalizePath(join(sysHome, CLAUDE_CONFIG_DIR_BASENAME, CLAUDE_SETTINGS_FILE_NAME)),
     canonicalizePath(join(binDir, LAUNCHER_BIN_NAME)),
     canonicalizePath(join(binDir, GIT_SHIM_BIN_NAME)),
     canonicalizePath(join(binDir, GH_SHIM_BIN_NAME)),
+    canonicalizePath(join(binDir, CLAUDE_STATUSLINE_WRAPPER_BIN_NAME)),
   ]);
   return {
     protectedDirs: [configDir, dataDir, stateDir, shimsDir],
@@ -129,33 +154,21 @@ function resolveOwnerCopyLocations(): OwnerCopyLocations {
     dataDir,
     stateDir,
     shimsDir,
-    systemdUnitFile: canonicalizePath(
-      join(sysHome, ".config", "systemd", "user", SYSTEMD_UNIT_FILE_NAME),
-    ),
-    darwinPlistFile: canonicalizePath(
-      join(sysHome, "Library", "LaunchAgents", DARWIN_PLIST_FILE_NAME),
-    ),
+    systemdUnitFile: canonicalizePath(join(sysHome, ".config", "systemd", "user", SYSTEMD_UNIT_FILE_NAME)),
+    darwinPlistFile: canonicalizePath(join(sysHome, "Library", "LaunchAgents", DARWIN_PLIST_FILE_NAME)),
   };
 }
 
 function isSameOrInside(candidate: string, ancestor: string): boolean {
-  if (candidate === ancestor) {
-    return true;
-  }
-  if (ancestor === sep) {
-    return candidate.startsWith(sep);
-  }
-  return candidate.startsWith(`${ancestor}${sep}`);
+  if (candidate === ancestor) return true;
+  return ancestor === sep ? candidate.startsWith(sep) : candidate.startsWith(`${ancestor}${sep}`);
 }
 
 export function pathsOverlap(a: string, b: string): boolean {
   return isSameOrInside(a, b) || isSameOrInside(b, a);
 }
 
-function checkDirs(
-  dirs: readonly string[],
-  owner: OwnerCopyLocations,
-): OwnerCopyCollision[] {
+function checkDirs(dirs: readonly string[], owner: OwnerCopyLocations): OwnerCopyCollision[] {
   const collisions: OwnerCopyCollision[] = [];
   for (const rawDir of dirs) {
     const canonical = canonicalizePath(rawDir);
@@ -167,20 +180,13 @@ function checkDirs(
         canonical === matched
           ? `Directory "${canonical}" collides with the owner's copy`
           : `Directory "${canonical}" collides with the owner's copy (${matched})`;
-      collisions.push({
-        code: "OWNER_COPY_DIR_COLLISION",
-        message: detail,
-        target: canonical,
-      });
+      collisions.push({ code: "OWNER_COPY_DIR_COLLISION", message: detail, target: canonical });
     }
   }
   return collisions;
 }
 
-function checkFiles(
-  files: readonly string[],
-  owner: OwnerCopyLocations,
-): OwnerCopyCollision[] {
+function checkFiles(files: readonly string[], owner: OwnerCopyLocations): OwnerCopyCollision[] {
   const collisions: OwnerCopyCollision[] = [];
   for (const rawFile of files) {
     const canonical = canonicalizePath(rawFile);
@@ -201,17 +207,13 @@ function checkFiles(
 }
 
 function checkPorts(ports: readonly number[]): OwnerCopyCollision[] {
-  const collisions: OwnerCopyCollision[] = [];
-  for (const port of ports) {
-    if (port === DEFAULT_SERVER_PORT) {
-      collisions.push({
-        code: "OWNER_COPY_PORT_COLLISION",
-        message: `Port ${String(port)} collides with the owner's copy default port`,
-        target: String(port),
-      });
-    }
-  }
-  return collisions;
+  return ports
+    .filter((port) => port === DEFAULT_SERVER_PORT)
+    .map((port) => ({
+      code: "OWNER_COPY_PORT_COLLISION",
+      message: `Port ${String(port)} collides with the owner's copy default port`,
+      target: String(port),
+    }));
 }
 
 function isOwnerServiceName(rawName: string): boolean {
@@ -225,23 +227,16 @@ function isOwnerServiceName(rawName: string): boolean {
 }
 
 function checkServiceNames(serviceNames: readonly string[]): OwnerCopyCollision[] {
-  const collisions: OwnerCopyCollision[] = [];
-  for (const rawName of serviceNames) {
-    if (isOwnerServiceName(rawName)) {
-      collisions.push({
-        code: "OWNER_COPY_SERVICE_NAME_COLLISION",
-        message: `Service name "${rawName}" collides with the owner's copy`,
-        target: rawName,
-      });
-    }
-  }
-  return collisions;
+  return serviceNames
+    .filter((rawName) => isOwnerServiceName(rawName))
+    .map((rawName) => ({
+      code: "OWNER_COPY_SERVICE_NAME_COLLISION",
+      message: `Service name "${rawName}" collides with the owner's copy`,
+      target: rawName,
+    }));
 }
 
-function checkServiceFiles(
-  serviceFiles: readonly string[],
-  owner: OwnerCopyLocations,
-): OwnerCopyCollision[] {
+function checkServiceFiles(serviceFiles: readonly string[], owner: OwnerCopyLocations): OwnerCopyCollision[] {
   const collisions: OwnerCopyCollision[] = [];
   for (const rawFile of serviceFiles) {
     const canonical = canonicalizePath(rawFile);
@@ -256,9 +251,7 @@ function checkServiceFiles(
   return collisions;
 }
 
-export function findOwnerCopyCollisions(
-  input: OwnerCopyCheckInput,
-): readonly OwnerCopyCollision[] {
+export function findOwnerCopyCollisions(input: OwnerCopyCheckInput): readonly OwnerCopyCollision[] {
   const owner = resolveOwnerCopyLocations();
   return [
     ...(input.dirs !== undefined ? checkDirs(input.dirs, owner) : []),
@@ -276,34 +269,21 @@ export function extractPortFromUrl(rawUrl: string): number | null {
       const port = Number.parseInt(parsed.port, 10);
       return Number.isInteger(port) ? port : null;
     }
-    if (parsed.protocol === "https:") {
-      return 443;
-    }
-    if (parsed.protocol === "http:") {
-      return 80;
-    }
-    return null;
+    if (parsed.protocol === "https:") return 443;
+    return parsed.protocol === "http:" ? 80 : null;
   } catch (err: unknown) {
-    if (err instanceof TypeError) {
-      return null;
-    }
+    if (err instanceof TypeError) return null;
     throw err;
   }
 }
 
-export function formatOwnerCopyCollisionMessage(
-  collisions: readonly OwnerCopyCollision[],
-): string {
+export function formatOwnerCopyCollisionMessage(collisions: readonly OwnerCopyCollision[]): string {
   const details = collisions.map((item) => item.message).join("; ");
   const hasPort = collisions.some((item) => item.code === "OWNER_COPY_PORT_COLLISION");
   const hasNonPort = collisions.some((item) => item.code !== "OWNER_COPY_PORT_COLLISION");
   const hints: string[] = [];
-  if (hasNonPort) {
-    hints.push(`set ${ORCA_HOME_ENV} to a temporary directory`);
-  }
-  if (hasPort) {
-    hints.push(`use port 0 (e.g. --port 0 or ${ORCA_PORT_ENV}=0)`);
-  }
+  if (hasNonPort) hints.push(`set ${ORCA_HOME_ENV} to a temporary directory`);
+  if (hasPort) hints.push(`use port 0 (e.g. --port 0 or ${ORCA_PORT_ENV}=0)`);
   hints.push('for real-machine verification run "pnpm run verify:real"');
   return `Refused in isolated run (${ORCA_ISOLATED_RUN_ENV}): ${details}. Fix: ${hints.join("; ")}.`;
 }
@@ -319,11 +299,7 @@ export class OwnerCopyCollisionError extends Error {
 }
 
 export function assertNotOwnerCopyInIsolatedRun(input: OwnerCopyCheckInput): void {
-  if (!isIsolatedRun()) {
-    return;
-  }
+  if (!isIsolatedRun()) return;
   const collisions = findOwnerCopyCollisions(input);
-  if (collisions.length > 0) {
-    throw new OwnerCopyCollisionError(collisions);
-  }
+  if (collisions.length > 0) throw new OwnerCopyCollisionError(collisions);
 }
