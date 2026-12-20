@@ -124,7 +124,9 @@ it("AC2: tools/install-shims.ts under ORCA_ISOLATED_RUN=1 + ORCA_HOME installs i
     };
     await mkdir(home, { recursive: true });
     await cp(fx.privateConfigPath, join(account, "private.toml"));
-    const res = await runProcess(process.execPath, [INSTALL_SHIMS_SCRIPT, "--real-gh", fx.realGhPath, "--private-config", join(account, "private.toml")], { env, cwd: account, timeoutMs: 15_000 });
+    const res = await runProcess(process.execPath, [
+      INSTALL_SHIMS_SCRIPT, "--real-gh", fx.realGhPath, "--gitleaks-bin", fx.gitleaksPath, "--private-config", join(account, "private.toml"),
+    ], { env, cwd: account, timeoutMs: 15_000 });
     expect(res.code, `${res.stdout}\n${res.stderr}`).toBe(0);
     const runtimeNode = join(orcaHome, "shims", "runtime", "node");
     for (const shim of ["git", "gh"]) {
