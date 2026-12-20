@@ -78,6 +78,7 @@ export const zhCnBoard = {
   "board.issues_empty": "暂无工单",
   "board.issues_detail_loading": "正在读取工单详情…",
   "board.issues_not_found": "未找到这张工单",
+  "board.push_subscription_not_found": "未找到这台设备的推送订阅，或订阅已过期",
   "board.issues_open_on_github": "在 GitHub 打开",
   "board.issues_detail_close": "返回",
   "board.issues_detail_no_body": "没有正文说明",

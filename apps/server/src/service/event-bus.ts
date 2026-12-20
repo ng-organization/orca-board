@@ -1,10 +1,21 @@
 import {
   decideSseResumeAction,
-  type AgentActivityEvent, type AgentId, type ConversationUpdatedEvent,
-  type DeviceId, type ProjectGroup, type QuestionId,
-  type QuestionsChangedEvent, type Segment5BoardEvent, type SnapshotEvent,
+  type AgentActivityEvent, type AgentId, type AlertTriggeredEvent,
+  type ConversationUpdatedEvent, type DeviceId, type ProjectGroup,
+  type PushDeliveryAlertEvent, type QuestionId, type QuestionsChangedEvent,
+  type Segment5BoardEvent, type SnapshotEvent, type VapidRotatedEvent,
 } from "@orca-board/contract";
 import type { DurableBoardEvent, DurableBoardEventDraft, StoragePort } from "../adapters/sqlite-store.ts";
+
+type AlertEphemeralEvent =
+  | AlertTriggeredEvent
+  | VapidRotatedEvent
+  | PushDeliveryAlertEvent;
+
+type AlertEphemeralEventDraft =
+  | Omit<AlertTriggeredEvent, "seq" | "serverTime">
+  | Omit<VapidRotatedEvent, "seq" | "serverTime">
+  | Omit<PushDeliveryAlertEvent, "seq" | "serverTime">;
 
 export interface EventBusOptions {
   readonly store: StoragePort;
@@ -30,6 +41,7 @@ export interface BoardEventBus {
   publishActivity(agentId: AgentId, activity: string | null): AgentActivityEvent;
   publishConversationUpdated(agentId: AgentId, conversationSeq: number): ConversationUpdatedEvent;
   publishQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): QuestionsChangedEvent;
+  publishAlertEvent(draft: AlertEphemeralEventDraft): AlertEphemeralEvent;
   getLatestSeq(): number;
   subscribe(afterSeq: number | undefined, source: SnapshotSource, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void>;
   closeSubscribersForDevice(deviceId: DeviceId): number;
@@ -143,6 +155,16 @@ class BoardEventBusImpl implements BoardEventBus {
       pendingCount,
       changeKind,
       questionId,
+    };
+    this.pushToAll(event);
+    return event;
+  }
+
+  publishAlertEvent(draft: AlertEphemeralEventDraft): AlertEphemeralEvent {
+    const event: AlertEphemeralEvent = {
+      ...draft,
+      seq: this.options.store.getEventRetentionBounds().latestSeq,
+      serverTime: this.now().toISOString(),
     };
     this.pushToAll(event);
     return event;

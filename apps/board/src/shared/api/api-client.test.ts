@@ -311,4 +311,9 @@ it("serializes terminals.pin POST /api/terminals/{terminalId}/pin", async () => 
 
   expect(classifyApiError(new ORPCError("RATE_LIMITED", { status: 429 }))).toBe("RATE_LIMITED");
   expect(getErrorMessageKey("RATE_LIMITED")).toBe("errors.message.rate_limited");
+  expect(classifyApiError(new ORPCError("PUSH_SUBSCRIPTION_NOT_FOUND", { status: 404 }))).toBe(
+    "PUSH_SUBSCRIPTION_NOT_FOUND",
+  );
+  expect(getErrorMessageKey("PUSH_SUBSCRIPTION_NOT_FOUND")).toBe("board.push_subscription_not_found");
+  expect(getErrorMessageKey("PUSH_SUBSCRIPTION_NOT_FOUND")).not.toBe("errors.message.agent_not_found");
 });

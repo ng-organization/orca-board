@@ -82,6 +82,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.issues_empty": "No issues",
   "board.issues_detail_loading": "Loading issue…",
   "board.issues_not_found": "This issue was not found on GitHub",
+  "board.push_subscription_not_found": "Push subscription not found or expired for this device",
   "board.issues_open_on_github": "Open on GitHub",
   "board.issues_detail_close": "Back",
   "board.issues_detail_no_body": "No description provided",
