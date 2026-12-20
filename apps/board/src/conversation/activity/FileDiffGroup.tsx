@@ -15,7 +15,7 @@ import {
   computeLineDiff,
   type DiffLine,
   type LineDiffResult,
-} from "../messages/line-diff.ts";
+} from "./line-diff.ts";
 
 export interface FileDiffGroupProps extends BlockLoaderContext {
   readonly blocks: readonly ToolCallBlock[];

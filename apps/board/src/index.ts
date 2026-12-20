@@ -56,7 +56,7 @@ export {
   type DiffLine,
   type LineDiffKind,
   type LineDiffResult,
-} from "./conversation/messages/line-diff.ts";
+} from "./conversation/activity/line-diff.ts";
 export {
   LOCALE_STORAGE_KEY,
   detectInitialLocale,
