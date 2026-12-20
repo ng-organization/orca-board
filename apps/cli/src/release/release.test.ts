@@ -88,7 +88,7 @@ it("doctor reads a closed WAL-mode SQLite database without creating -wal or -shm
   const deps = createDefaultCliDeps({ env: sb.env, homeDir: sb.home, realHomeDir: sb.home, runTailscaleCommand: () => Promise.resolve({ ok: false, kind: "not_installed", detail: "none" }) });
   const cfg = await resolveCliConfig(deps);
   if (!cfg.ok) throw new Error("expected config ok");
-  const report = await executeDoctorCommand({ env: sb.env, homeDir: sb.home, realHomeDir: sb.home, config: cfg.config, configFailure: null, adapter: deps.serviceAdapter, runTailscaleCommand: deps.runTailscaleCommand, translator: deps.translator });
+  const report = await executeDoctorCommand({ env: sb.env, homeDir: sb.home, realHomeDir: sb.home, config: cfg.config, configFailure: null, adapter: { ...deps.serviceAdapter, fetchImpl: () => Promise.reject(new TypeError("stubbed offline")) }, runTailscaleCommand: deps.runTailscaleCommand, translator: deps.translator });
   expect(report.checks.find((c) => c.id === "sqlite_database")?.status).toBe("pass");
   expect(readdirSync(sb.runtimePaths.dataDir)).toEqual(["orca-board.sqlite"]);
 });

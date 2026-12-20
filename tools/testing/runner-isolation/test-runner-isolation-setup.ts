@@ -8,7 +8,10 @@ import {
   type IsolatedTestEnvDirs,
 } from "@orca-board/host-runtime";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
-import { installOwnerPortGuard } from "./test-runner-isolation-port-guard.ts";
+import {
+  installOwnerPortGuard,
+  registerUnitPortGuardHooks,
+} from "./test-runner-isolation-port-guard.ts";
 import { installSubprocessIsolationGuard } from "./test-runner-isolation-subprocess-guard.ts";
 
 const RUN_ROOT_PREFIX = "orca-test-run-";
@@ -122,3 +125,4 @@ function setupFileIsolation(): void {
 }
 
 setupFileIsolation();
+await registerUnitPortGuardHooks();
