@@ -313,7 +313,7 @@ it("标准1后半：连不上电脑后 Tailscale 先恢复、后台回 503 时�
   expect(TAILSCALE_RE.test(visibleAlertsText())).toBe(false);
 });
 
-it("标准1/3 · iPhone 坑 #6：切后台期间连不上电脑，切回前台 2 秒内不出黄条红条，过 2 秒仍未重连才出带 Tailscale 的断线提示", async () => {
+it("标准1/3 · iPhone 坑 #6：切后台期间连不上电脑，切回页面 2 秒内不出黄条红条，过 2 秒仍未重连才出带 Tailscale 的断线提示", async () => {
   const { feed } = await mountConnectedBoard("zh-CN");
   act(() => { setDocumentVisibility("hidden"); });
   cutComputerOff(feed);
