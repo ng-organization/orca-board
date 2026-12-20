@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // 验收测试：#944「看板读写浏览器存储统一走安全模块，存储被禁时不报错」验收第 1 条：
-// 存储被禁时：切回前台有新版本能照常换新；语言、工单页展开状态等照默认工作，不报错。
+// 存储被禁时：切回页面有新版本能照常换新；语言、工单页展开状态等照默认工作，不报错。
 // 「存储被禁」测两种：一取 window.localStorage / sessionStorage 就抛 SecurityError；取得到但 getItem / setItem / removeItem 都抛。
 // 两种存储同时被禁。整页挂 BoardApp 时故意不传 onReload，刷新必须走看板自己的默认做法；用 window.location.reload 的计数替身观察。
 // 只看外面看得到的：是否刷新、页面语言（<html lang>）、折叠按钮的 aria-expanded、页面上的错误提示、控制台与未捕获的 SecurityError。
@@ -57,7 +57,7 @@ afterEach(() => {
 });
 
 it.each(BLOCK_MODES)(
-  "验收 1（复现）：存储被禁（$label）时，后台期间服务端换了新版本、切回前台重连收到 426 版本不一致 → 照常刷新换新，不报 SecurityError",
+  "验收 1（复现）：存储被禁（$label）时，后台期间服务端换了新版本、切回页面重连收到 426 版本不一致 → 照常刷新换新，不报 SecurityError",
   async ({ mode }) => {
     blockBrowserStorages(mode);
     const reload = stubPageReload();
@@ -76,7 +76,7 @@ it.each(BLOCK_MODES)(
 );
 
 it.each(BLOCK_MODES)(
-  "验收 1：存储被禁（$label）时，切回前台 /health 拿到新的构建版本 → 照常自动刷新换新，不报 SecurityError",
+  "验收 1：存储被禁（$label）时，切回页面 /health 拿到新的构建版本 → 照常自动刷新换新，不报 SecurityError",
   async ({ mode }) => {
     blockBrowserStorages(mode);
     const reload = stubPageReload();
