@@ -24,29 +24,27 @@ export interface BoardServiceWorkerController {
 interface StagedShellEntry { readonly url: string; readonly response: Response }
 interface StagedShellBundle { readonly activeUrls: ReadonlySet<string>; readonly writes: readonly StagedShellEntry[] }
 
+type SwErrorReason = "upstream_error" | "network_error" | "fetch_failed";
 const SW_ERROR_PAGE_CSP = "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
-function buildSwErrorPageHtml(): string {
-  const heading = `${zhCnShellRecovery["shell_recovery.sw_heading"]} / ${enShellRecovery["shell_recovery.sw_heading"]}`;
-  const body = `${zhCnShellRecovery["shell_recovery.sw_body"]} / ${enShellRecovery["shell_recovery.sw_body"]}`;
-  const action = `${zhCnShellRecovery["shell_recovery.reload_action"]} / ${enShellRecovery["shell_recovery.reload_action"]}`;
+function swBilingual(key: keyof typeof zhCnShellRecovery): string {
+  return `${zhCnShellRecovery[key]} / ${enShellRecovery[key]}`;
+}
+
+function buildSwErrorPageHtml(reason: SwErrorReason): string {
+  const heading = swBilingual(reason === "network_error" ? "shell_recovery.unreachable_heading" : "shell_recovery.sw_heading");
+  const body = swBilingual(reason === "network_error" ? "shell_recovery.unreachable_sw_body" : "shell_recovery.sw_body");
   return [
-    '<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" />',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
-    '<meta name="color-scheme" content="dark" /><title>orca-board</title>',
-    '<link rel="stylesheet" href="/boot-fallback.css" /></head><body>',
-    '<main class="boot-fallback" role="alert"><div class="boot-fallback-card">',
-    `<h1 class="boot-fallback-title">${heading}</h1>`,
-    `<p class="boot-fallback-body">${body}</p>`,
-    `<div class="boot-fallback-actions"><a class="boot-fallback-btn" href="/">` + action + `</a></div>`,
-    `</div></main></body></html>`,
+    '<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />',
+    '<meta name="color-scheme" content="dark" /><title>orca-board</title><link rel="stylesheet" href="/boot-fallback.css" /></head><body>',
+    `<main class="boot-fallback" role="alert"><div class="boot-fallback-card"><h1 class="boot-fallback-title">${heading}</h1>`,
+    `<p class="boot-fallback-body">${body}</p><div class="boot-fallback-actions"><a class="boot-fallback-btn" href="/">${swBilingual("shell_recovery.reload_action")}</a></div></div></main></body></html>`,
   ].join("");
 }
 
-function buildSwErrorPageResponse(status: number, reason: string): Response {
-  const safeStatus = status >= 400 && status <= 599 ? status : 503;
-  return new Response(buildSwErrorPageHtml(), {
-    status: safeStatus,
+function buildSwErrorPageResponse(status: number, reason: SwErrorReason): Response {
+  return new Response(buildSwErrorPageHtml(reason), {
+    status: status >= 400 && status <= 599 ? status : 503,
     headers: {
       "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
       "content-security-policy": SW_ERROR_PAGE_CSP, "x-content-type-options": "nosniff",
