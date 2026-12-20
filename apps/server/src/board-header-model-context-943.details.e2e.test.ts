@@ -187,7 +187,7 @@ it("#943 第 4 条（第 3 条）手机触屏：注入 --space-safe-bottom: 34px
   });
 });
 
-it("#943 第 4 条（第 6 条）手机触屏：切后台再回前台时额度请求断网失败，也不弹出报错红条或断网黄条，圆圈照常显示", async () => {
+it("#943 第 4 条（第 6 条）手机触屏：切后台再切回页面时额度请求断网失败，也不弹出报错红条或断网黄条，圆圈照常显示", async () => {
   await withWindow(PHONE, "zh-CN", async (win) => {
     await win.openAgent("t1");
     await expect.poll(() => win.quotaCalls("t1"), { message: "先读到一次额度", timeout: 8_000 }).toBeGreaterThan(0);
@@ -197,7 +197,7 @@ it("#943 第 4 条（第 6 条）手机触屏：切后台再回前台时额度�
     await dispatchVisibility(win.page, "hidden");
     await dispatchVisibility(win.page, "visible");
     await win.page.waitForTimeout(2_500);
-    expect.soft(await readAlarmBars(win.page), "回前台后没有报错红条、断网黄条或别的 role=alert 横幅").toEqual([]);
+    expect.soft(await readAlarmBars(win.page), "切回页面后没有报错红条、断网黄条或别的 role=alert 横幅").toEqual([]);
     expect((await readTriggerPaint(win.trigger)).visibleText, "圆圈照常显示 24%").toContain("24%");
   });
 });
