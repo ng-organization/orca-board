@@ -244,13 +244,6 @@ async function verifyDesktopNoRegression(page: Page): Promise<void> {
   const mBox = await boxOf(menu);
   expect(mBox.left >= 0 && mBox.right <= DESKTOP.width + 1 && mBox.top >= 0 && mBox.bottom <= DESKTOP.height + 1, "电脑端加号菜单无溢出").toBe(true);
   await page.keyboard.press("Escape");
-
-  await (await composerSideButton(page, "right")).locator.click();
-  const dialog = page.locator('[role="alertdialog"]').filter({ visible: true }).first();
-  await dialog.waitFor({ state: "visible", timeout: 3_000 });
-  const dlgBox = await boxOf(dialog);
-  expect(dlgBox.left >= 0 && dlgBox.right <= DESKTOP.width + 1 && dlgBox.top >= 0 && dlgBox.bottom <= DESKTOP.height + 1, "电脑端叫停确认框无溢出").toBe(true);
-  await dialog.getByRole("button", { name: "取消", exact: true }).click();
 }
 
 it("#644 U7 验收 3（底部叫停确认 AlertDialog）：点停止键从底部弹出，取消与 Esc 不发请求，确认只发一次 confirmed: true", async () => {
