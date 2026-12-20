@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createPhaseTimer } from "./board-seg5-timing.ts";
+import { createPhaseTimer } from "./board-seg5-timing-test-fixture.ts";
 
 function makeFakeClock(initial = 0): { readonly now: () => number; advance: (ms: number) => void } {
   let current = initial;

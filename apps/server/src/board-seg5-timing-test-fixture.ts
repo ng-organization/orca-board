@@ -3,12 +3,14 @@ export const SEG5_PHASES = [
   "startProxy",
   "openContext",
   "seedQuestions",
+  "newPage",
   "pair",
   "openConversation",
   "seg1_doubleClickAndXss",
   "seg2_withdrawnQuestion",
   "seg3_mobileAskUserReadOnly",
   "seg4_reconnectSyncPrivacy",
+  "cleanup",
 ] as const;
 
 export interface PhaseTimer {

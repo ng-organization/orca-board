@@ -193,6 +193,19 @@ function createPathGate(state: ProxyState, method: string, pathname: string): Re
   return { drained, release: activeGate.release };
 }
 
+export async function withQuestionsListGate<T>(
+  proxy: SseDropProxy,
+  run: (releaseGate: () => void) => Promise<T>,
+): Promise<T> {
+  const questionsGate = proxy.gateRequests("GET", `${API_PREFIX}/questions`);
+  try {
+    await questionsGate.drained;
+    return await run(questionsGate.release);
+  } finally {
+    questionsGate.release();
+  }
+}
+
 export async function startSseDropProxy(targetBaseUrl: string): Promise<SseDropProxy> {
   const state: ProxyState = {
     target: new URL(targetBaseUrl),

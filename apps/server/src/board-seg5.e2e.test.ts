@@ -7,8 +7,8 @@ import { build as viteBuild } from "vite";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { CHROMIUM_LAUNCH_ARGS, bootWithBoardClock, expandCollapsedProjects, mintBoardPairingCode, resolveBoardBrowserExecutable } from "./board-browser-test-fixture.ts";
-import { startSseDropProxy, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
-import { SEG5_PHASES, createPhaseTimer, type PhaseTimer } from "./board-seg5-timing.ts";
+import { startSseDropProxy, withQuestionsListGate, type SseDropProxy } from "./board-seg5-sse-proxy.ts";
+import { SEG5_PHASES, createPhaseTimer, type PhaseTimer } from "./board-seg5-timing-test-fixture.ts";
 import {
   SEG5_XSS_COMMAND,
   cancelSeg5Question,
@@ -100,17 +100,13 @@ async function verifyWithdrawnQuestionOnSubmit(
 ): Promise<void> {
   const dock = page.getByTestId(`approval-dock-${withdrawnId}`);
   await dock.waitFor({ state: "visible" });
-  const questionsGate = proxy.gateRequests("GET", "/api/questions");
-  try {
-    await questionsGate.drained;
+  await withQuestionsListGate(proxy, async (releaseGate) => {
     await cancelSeg5Question(server, hookToken, withdrawnId);
     await page.getByTestId(`question-allow-once-${withdrawnId}`).click();
-    questionsGate.release();
+    releaseGate();
     await page.getByTestId("questions-feedback-banner").filter({ hasText: "已被撤回" }).waitFor({ state: "visible" });
     await dock.waitFor({ state: "detached" });
-  } finally {
-    questionsGate.release();
-  }
+  });
 }
 
 async function pickSeg5AgentInMobileDrawer(page: Page, agentId: string): Promise<void> {
@@ -292,10 +288,11 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
   const proxy = await timer.run("startProxy", () => startSseDropProxy(server.baseUrl));
   const browser = sharedBrowser;
   const context = await timer.run("openContext", () => browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" }));
+  let bodySucceeded = false;
   try {
     const hookToken = issueSeg5HookToken(server);
     const { approvalId, withdrawnId, askId } = await timer.run("seedQuestions", () => seedInitialQuestions(server, hookToken));
-    const page = await context.newPage();
+    const page = await timer.run("newPage", () => context.newPage());
     await timer.run("pair", async () => {
       const code = await mintBoardPairingCode(server);
       await page.goto(`${proxy.baseUrl}/#code=${encodeURIComponent(code)}`);
@@ -311,11 +308,10 @@ it("verifies Segment 5 board desktop/mobile queue, XSS safety, double-click guar
     await timer.run("seg2_withdrawnQuestion", async () => { await verifyWithdrawnQuestionOnSubmit(page, proxy, server, hookToken, withdrawnId); });
     await timer.run("seg3_mobileAskUserReadOnly", async () => { await verifyMobileAskUserAndReadOnlyInConversations(page, server, hookToken, askId); });
     await timer.run("seg4_reconnectSyncPrivacy", async () => { await verifyReconnectSyncAndPrivacy(page, proxy, server, hookToken); });
-    timer.complete();
+    bodySucceeded = true;
   } finally {
-    timer.reportIfIncomplete("finally");
-    await context.close();
-    await proxy.close();
-    await server.stop();
+    await timer.run("cleanup", async () => { await context.close(); await proxy.close(); await server.stop(); });
+    if (bodySucceeded) timer.complete();
+    else timer.reportIfIncomplete("finally");
   }
 });
