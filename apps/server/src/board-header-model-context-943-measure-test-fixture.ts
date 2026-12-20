@@ -183,11 +183,18 @@ export async function readSheetLayout(sheet: Locator): Promise<SheetLayout> {
 
 const TypableSchema = z.array(z.object({ label: z.string(), fontSize: z.number() }));
 
-/** 页面上所有看得见的可输入控件（input / textarea / select / contenteditable）及其计算字号。 */
+// 不能打字的 input 类型，与 apps/board/src/styles.css 手机段 16px 规则排除的清单一致。
+const NON_TYPABLE_INPUT_TYPES = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+const TYPABLE_SELECTOR = [
+  `input${NON_TYPABLE_INPUT_TYPES.map((type) => `:not([type="${type}" i])`).join("")}`,
+  "textarea", "select", `[contenteditable]:not([contenteditable="false" i])`,
+].join(", ");
+
+/** 页面上所有看得见的可打字控件（可打字的 input / textarea / select / contenteditable；读屏专用的隐藏控件不算）及其计算字号。 */
 export async function readTypableFonts(page: Page): Promise<z.infer<typeof TypableSchema>> {
   await settleFrames(page);
   return TypableSchema.parse(await page.evaluate(`(() => {${HELPERS}
-    const typable = document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable=""], [contenteditable="true"]');
-    return [...typable].filter(shown).map((el) => ({ label: el.tagName.toLowerCase() + (el.getAttribute("aria-label") ? "[" + el.getAttribute("aria-label") + "]" : ""), fontSize: parseFloat(getComputedStyle(el).fontSize) }));
+    const typable = document.querySelectorAll(${JSON.stringify(TYPABLE_SELECTOR)});
+    return [...typable].filter((el) => shown(el) && !srOnly(el, document.body)).map((el) => ({ label: el.tagName.toLowerCase() + (el.getAttribute("aria-label") ? "[" + el.getAttribute("aria-label") + "]" : ""), fontSize: parseFloat(getComputedStyle(el).fontSize) }));
   })()`));
 }
