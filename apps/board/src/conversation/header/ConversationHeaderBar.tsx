@@ -1,4 +1,11 @@
-import { MAX_AGENT_NAME_LENGTH, type AgentStatus, type AgentSummary, type TerminalId } from "@orca-board/contract";
+import {
+  MAX_AGENT_NAME_LENGTH,
+  type AgentStatus,
+  type AgentSummary,
+  type ConversationTelemetry,
+  type GetAgentQuotaOutput,
+  type TerminalId,
+} from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useRef, useState, type ReactElement } from "react";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
@@ -15,6 +22,8 @@ import {
   resolveTreeRowLabels,
   type SidebarStatusDotKind,
 } from "../../terminals/tree/TerminalTreeParts.tsx";
+import { ContextUsageControl } from "./ContextUsageControl.tsx";
+import { formatReasoningEffortLabel, isLongRoleLabel } from "./context-usage-format.ts";
 import { ConversationMenu } from "./ConversationMenu.tsx";
 import { ConversationRenameDialog } from "./ConversationRenameDialog.tsx";
 
@@ -25,6 +34,9 @@ export interface ViewingPreviousSessionHeaderInfo {
 export interface ConversationHeaderBarProps {
   readonly locale: Locale;
   readonly agent: AgentSummary | null;
+  readonly telemetry?: ConversationTelemetry | null | undefined;
+  readonly quota?: GetAgentQuotaOutput | null | undefined;
+  readonly referenceNowMs?: number | undefined;
   readonly isDisconnected?: boolean;
   readonly manualTerminalMode: boolean;
   readonly sessionsOpen?: boolean;
@@ -37,39 +49,29 @@ export interface ConversationHeaderBarProps {
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
 }
 
+const META_SEP_CLASS = "shrink-0 font-latin text-tree-guide select-none";
+
 function resolveStatusTextColorClass(status: AgentStatus, isDisconnected: boolean): string {
   if (isDisconnected) return "text-text-muted";
   switch (status) {
-    case "working":
-      return "text-status-working-fg";
-    case "waiting":
-      return "text-status-waiting-fg";
-    case "new_reply":
-      return "text-status-reply-fg";
-    case "error":
-      return "text-status-error-fg";
-    case "idle":
-      return "text-status-done-fg";
-    case "unreported":
-      return "text-status-unreported-fg";
+    case "working": return "text-status-working-fg";
+    case "waiting": return "text-status-waiting-fg";
+    case "new_reply": return "text-status-reply-fg";
+    case "error": return "text-status-error-fg";
+    case "idle": return "text-status-done-fg";
+    case "unreported": return "text-status-unreported-fg";
   }
 }
 
 function resolveStatusDotColorClass(kind: SidebarStatusDotKind, isDisconnected: boolean): string {
   if (isDisconnected) return "text-text-muted";
   switch (kind) {
-    case "waiting":
-      return "text-status-waiting-fg";
-    case "error":
-      return "text-status-error-fg";
-    case "working":
-      return "text-status-working-fg";
-    case "unseen":
-      return "text-status-reply-fg";
-    case "seen":
-      return "text-status-done-fg";
-    case "unreported":
-      return "text-status-unreported-fg";
+    case "waiting": return "text-status-waiting-fg";
+    case "error": return "text-status-error-fg";
+    case "working": return "text-status-working-fg";
+    case "unseen": return "text-status-reply-fg";
+    case "seen": return "text-status-done-fg";
+    case "unreported": return "text-status-unreported-fg";
   }
 }
 
@@ -78,10 +80,7 @@ function resolveVisibleHeaderStatusLabel(locale: Locale, agent: AgentSummary): L
   return formatNonWaitingAgentStatusLabel(locale, agent.status);
 }
 
-function HeaderBackButton(props: {
-  readonly label: LocalizedText;
-  readonly onClick: () => void;
-}): ReactElement {
+function HeaderBackButton(props: { readonly label: LocalizedText; readonly onClick: () => void }): ReactElement {
   return (
     <button
       type="button"
@@ -92,13 +91,7 @@ function HeaderBackButton(props: {
       className="inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary"
     >
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="size-5 shrink-0">
-        <polyline
-          points="15 18 9 12 15 6"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        <polyline points="15 18 9 12 15 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </button>
   );
@@ -118,7 +111,7 @@ function SubpageSubtitleRow(props: {
       <span className="min-w-0 truncate">{props.primary}</span>
       {props.readonlyBadge === true ? (
         <>
-          <span className="shrink-0">{separator}</span>
+          <span className={META_SEP_CLASS}>{separator}</span>
           <span className="shrink-0">{t(props.locale, "board.plain_terminal_readonly")}</span>
         </>
       ) : null}
@@ -126,47 +119,72 @@ function SubpageSubtitleRow(props: {
   );
 }
 
-function ConversationHeaderSubtitle(props: {
+function HeaderStatusGroup(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly isDisconnected: boolean;
 }): ReactElement {
   const { locale, agent, isDisconnected } = props;
-  const { roleLabel } = resolveTreeRowLabels(locale, agent.roleLabel, null, true);
-  const separator = t(locale, "conversation.header_meta_separator");
   const fullStatusLabel = formatAgentStatusLabel(locale, agent);
   const visibleStatusLabel = resolveVisibleHeaderStatusLabel(locale, agent);
   const dotKind = resolveAgentDotKind(agent.status);
   const dotColorClass = resolveStatusDotColorClass(dotKind, isDisconnected);
   const statusTextColorClass = resolveStatusTextColorClass(agent.status, isDisconnected);
+  return (
+    <span
+      role="group"
+      aria-label={fullStatusLabel}
+      title={fullStatusLabel}
+      className={mergeClassNames("inline-flex shrink-0 items-center gap-0.5 lg:gap-1", statusTextColorClass)}
+    >
+      <span aria-hidden="true" className={mergeClassNames("inline-flex size-3 shrink-0 items-center justify-center", dotColorClass)}>
+        <StatusDotIcon kind={dotKind} className="size-3 shrink-0" />
+      </span>
+      <span>{visibleStatusLabel}</span>
+    </span>
+  );
+}
+
+function ConversationHeaderSubtitle(props: {
+  readonly locale: Locale;
+  readonly agent: AgentSummary;
+  readonly telemetry: ConversationTelemetry | null;
+  readonly isDisconnected: boolean;
+}): ReactElement {
+  const { locale, agent, telemetry, isDisconnected } = props;
+  const { roleLabel } = resolveTreeRowLabels(locale, agent.roleLabel, null, true);
+  const roleText = roleLabel !== null && roleLabel.length > 0 ? t(locale, "board.terminal_role_tag", { value: roleLabel }) : null;
+  const separator = t(locale, "conversation.header_meta_separator");
+  const rawShortModel = telemetry?.modelShortName?.trim() ?? "";
+  const modelShortName = rawShortModel.length > 0 ? rawShortModel : null;
+  const effort = modelShortName !== null ? (telemetry?.effort ?? null) : null;
 
   return (
     <div
       data-testid="conversation-header-meta"
-      className="flex min-w-0 items-center gap-1.5 text-caption leading-tight text-text-muted"
+      className="flex min-w-0 items-center gap-0.5 overflow-hidden text-compact leading-tight whitespace-nowrap text-text-muted lg:gap-1.5 lg:text-caption"
     >
-      {roleLabel !== null && roleLabel.length > 0 ? (
+      {roleText !== null ? (
         <>
-          <span className="min-w-0 truncate">{t(locale, "board.terminal_role_tag", { value: roleLabel })}</span>
-          <span className="shrink-0">{separator}</span>
+          <span title={roleText} className={isLongRoleLabel(roleText) ? "meta-role-long truncate" : "shrink-0"}>{roleText}</span>
+          <span className={META_SEP_CLASS}>{separator}</span>
         </>
       ) : null}
-      <span className="shrink-0">{formatProviderLabel(locale, agent.provider)}</span>
-      <span className="shrink-0">{separator}</span>
-      <span
-        role="group"
-        aria-label={fullStatusLabel}
-        title={fullStatusLabel}
-        className={mergeClassNames("inline-flex shrink-0 items-center gap-1", statusTextColorClass)}
-      >
-        <span
-          aria-hidden="true"
-          className={mergeClassNames("inline-flex size-3 shrink-0 items-center justify-center", dotColorClass)}
-        >
-          <StatusDotIcon kind={dotKind} className="size-3 shrink-0" />
-        </span>
-        <span>{visibleStatusLabel}</span>
-      </span>
+      <span className="min-w-0 shrink truncate">{formatProviderLabel(locale, agent.provider)}</span>
+      {modelShortName !== null ? (
+        <>
+          <span className={META_SEP_CLASS}>{separator}</span>
+          <span className="shrink-0 tracking-tight text-text-secondary">{t(locale, "conversation.raw_text", { text: modelShortName })}</span>
+        </>
+      ) : null}
+      {effort !== null ? (
+        <>
+          <span className={META_SEP_CLASS}>{separator}</span>
+          <span className="shrink-0 text-text-secondary">{formatReasoningEffortLabel(locale, effort)}</span>
+        </>
+      ) : null}
+      <span className={META_SEP_CLASS}>{separator}</span>
+      <HeaderStatusGroup locale={locale} agent={agent} isDisconnected={isDisconnected} />
     </div>
   );
 }
@@ -182,32 +200,17 @@ function useRenameDialogController(
   const canRename = agent !== null && onRenameAgent !== undefined;
   if (!canRename && open && !saving) setOpen(false);
 
-  const finishSubmit = (): void => {
-    submittingRef.current = false;
-    setSaving(false);
-  };
-
+  const finishSubmit = (): void => { submittingRef.current = false; setSaving(false); };
   const openForAgent = (): void => {
     if (agent === null || onRenameAgent === undefined) return;
-    finishSubmit();
-    setDraft(agent.customName ?? "");
-    setOpen(true);
+    finishSubmit(); setDraft(agent.customName ?? ""); setOpen(true);
   };
-
   const submit = (): void => {
     if (submittingRef.current || agent === null || onRenameAgent === undefined) return;
-    submittingRef.current = true;
-    setSaving(true);
+    submittingRef.current = true; setSaving(true);
     const trimmed = draft.trim().slice(0, MAX_AGENT_NAME_LENGTH);
-    onRenameAgent(agent, trimmed).then(
-      () => {
-        finishSubmit();
-        setOpen(false);
-      },
-      finishSubmit,
-    );
+    onRenameAgent(agent, trimmed).then(() => { finishSubmit(); setOpen(false); }, finishSubmit);
   };
-
   return { open, draft, saving, canRename, openForAgent, setOpen, setDraft, submit };
 }
 
@@ -218,10 +221,7 @@ interface ResolvedHeaderChrome {
   readonly showMenu: boolean;
 }
 
-function resolveHeaderChrome(
-  props: ConversationHeaderBarProps,
-  isDisconnected: boolean,
-): ResolvedHeaderChrome {
+function resolveHeaderChrome(props: ConversationHeaderBarProps, isDisconnected: boolean): ResolvedHeaderChrome {
   const { locale, agent } = props;
   if (props.manualTerminalMode) {
     return {
@@ -234,12 +234,7 @@ function resolveHeaderChrome(
   if (props.sessionsOpen === true) {
     return {
       surfaceClass: "bg-bg-page",
-      leftControl: (
-        <HeaderBackButton
-          label={t(locale, "conversation.back_to_chat")}
-          onClick={props.onCloseSessions ?? props.onToggleSessions}
-        />
-      ),
+      leftControl: <HeaderBackButton label={t(locale, "conversation.back_to_chat")} onClick={props.onCloseSessions ?? props.onToggleSessions} />,
       subtitle: <SubpageSubtitleRow locale={locale} primary={t(locale, "conversation.previous_sessions")} />,
       showMenu: false,
     };
@@ -251,12 +246,7 @@ function resolveHeaderChrome(
       : t(locale, "conversation.previous_sessions");
     return {
       surfaceClass: "bg-bg-page",
-      leftControl: (
-        <HeaderBackButton
-          label={t(locale, "conversation.back_to_previous_sessions")}
-          onClick={props.onBackFromPreviousSession ?? props.onToggleSessions}
-        />
-      ),
+      leftControl: <HeaderBackButton label={t(locale, "conversation.back_to_previous_sessions")} onClick={props.onBackFromPreviousSession ?? props.onToggleSessions} />,
       subtitle: <SubpageSubtitleRow locale={locale} primary={primary} readonlyBadge />,
       showMenu: false,
     };
@@ -264,7 +254,9 @@ function resolveHeaderChrome(
   return {
     surfaceClass: "bg-bg-page",
     leftControl: <MobileDrawerTrigger locale={locale} />,
-    subtitle: agent !== null ? <ConversationHeaderSubtitle locale={locale} agent={agent} isDisconnected={isDisconnected} /> : null,
+    subtitle: agent !== null ? (
+      <ConversationHeaderSubtitle locale={locale} agent={agent} telemetry={props.telemetry ?? null} isDisconnected={isDisconnected} />
+    ) : null,
     showMenu: true,
   };
 }
@@ -274,18 +266,17 @@ export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactE
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const rename = useRenameDialogController(agent, props.onRenameAgent);
   const isDisconnected = props.isDisconnected === true;
-  const displayName =
-    agent !== null ? formatAgentDisplayName(locale, agent) : t(locale, "board.agent_exited_fallback_name");
+  const displayName = agent !== null ? formatAgentDisplayName(locale, agent) : t(locale, "board.agent_exited_fallback_name");
   const chrome = resolveHeaderChrome(props, isDisconnected);
 
   return (
     <header
       className={mergeClassNames(
-        "relative z-10 flex w-full max-w-full min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5",
+        "relative z-10 flex w-full max-w-full min-w-0 shrink-0 items-center justify-between gap-1 border-b border-border-subtle px-1.5 py-1.5 lg:gap-2 lg:px-3",
         chrome.surfaceClass,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1 lg:gap-2">
         {chrome.leftControl}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h2 className="m-0 min-w-0 truncate text-project leading-tight font-semibold text-text-primary">
@@ -295,7 +286,14 @@ export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactE
         </div>
       </div>
       {chrome.showMenu ? (
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-0.5 lg:gap-1.5">
+          {agent !== null ? (
+            <ContextUsageControl
+              agentKey={agent.id} locale={locale} provider={agent.provider}
+              telemetry={props.telemetry ?? null} quota={props.quota ?? null}
+              referenceNowMs={props.referenceNowMs ?? 0}
+            />
+          ) : null}
           <ConversationMenu
             ref={menuTriggerRef} locale={locale} agent={agent}
             onToggleTerminalMode={props.onToggleTerminalMode} onToggleSessions={props.onToggleSessions}

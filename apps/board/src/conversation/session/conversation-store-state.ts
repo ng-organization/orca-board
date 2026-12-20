@@ -5,6 +5,7 @@ import type {
   ConversationDeliveryUpdatedEvent,
   ConversationFallbackReason,
   ConversationSessionId,
+  ConversationTelemetry,
   MessageDeliveryState,
   OutboundMessageId,
   OwnerMessageBlock,
@@ -41,6 +42,7 @@ export interface ConversationStoreSnapshot {
   readonly isCurrentSession: boolean;
   readonly hasPreviousSessions: boolean;
   readonly conversationSeq: number | null;
+  readonly telemetry: ConversationTelemetry | null;
   readonly blocks: readonly ConversationBlock[];
   readonly queuedMessages: readonly QueuedConversationMessage[];
   readonly olderCursor: ConversationCursor | null;

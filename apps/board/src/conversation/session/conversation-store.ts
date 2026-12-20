@@ -50,7 +50,7 @@ export interface ConversationStore {
 
 const INITIAL_SNAPSHOT: ConversationStoreSnapshot = {
   mode: "loading", sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
-  conversationSeq: null, blocks: [], queuedMessages: [], olderCursor: null, hasMoreOlder: false,
+  conversationSeq: null, telemetry: null, blocks: [], queuedMessages: [], olderCursor: null, hasMoreOlder: false,
   fallbackReason: null, fallbackTerminalId: null, trackedMessages: [], deliveryByBlockId: {},
   loadingOlder: false, errorCode: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0,
 };
@@ -103,6 +103,7 @@ class ConversationStoreImpl
 
   applyInitialPage(page: GetConversationOutput): void {
     const { keepTracked, baseDelivery } = this.prepareInitialPageState(page);
+    const telemetry = page.telemetry ?? null;
     const baseVersions = {
       liveAppendVersion: this.snapshot.liveAppendVersion,
       liveContentVersion: this.snapshot.liveContentVersion,
@@ -111,7 +112,7 @@ class ConversationStoreImpl
     if (page.mode === "empty") {
       this.setSnapshot({
         ...INITIAL_SNAPSHOT, ...baseVersions, mode: "empty", isCurrentSession: true,
-        hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
+        hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
         trackedMessages: keepTracked, deliveryByBlockId: baseDelivery,
       });
       return;
@@ -120,7 +121,7 @@ class ConversationStoreImpl
       this.setSnapshot({
         ...INITIAL_SNAPSHOT, ...baseVersions, mode: "terminal_fallback",
         sessionId: page.sessionId, isCurrentSession: page.isCurrentSession,
-        hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
+        hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
         fallbackReason: page.fallbackReason, fallbackTerminalId: page.terminalId,
         trackedMessages: keepTracked, deliveryByBlockId: baseDelivery,
       });
@@ -135,7 +136,7 @@ class ConversationStoreImpl
     this.setSnapshot({
       ...INITIAL_SNAPSHOT, ...baseVersions, mode: "conversation",
       sessionId: page.sessionId, isCurrentSession: page.isCurrentSession,
-      hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
+      hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
       blocks: page.blocks, queuedMessages: nextQueued,
       olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder,
       trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
@@ -164,6 +165,7 @@ class ConversationStoreImpl
     this.dequeuedTracked = [];
     this.setSnapshot({
       ...cur, hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
+      telemetry: page.telemetry !== undefined ? page.telemetry : cur.telemetry,
       blocks: mergedBlocks, queuedMessages: nextQueued,
       trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: addedNewBlock ? cur.liveAppendVersion + 1 : cur.liveAppendVersion,
@@ -237,13 +239,14 @@ class ConversationStoreImpl
         return {
           ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
           isCurrentSession: true, hasPreviousSessions: true, conversationSeq: nextSeq,
+          telemetry: this.snapshot.telemetry !== null ? { ...this.snapshot.telemetry, contextUsage: null } : null,
           blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.divider]),
           queuedMessages: [], trackedMessages: dropQueueBoundTracked(this.snapshot.trackedMessages),
           liveAppendVersion: this.snapshot.liveAppendVersion + 1,
           liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
         };
       case "conversation_telemetry_updated":
-        return { ...this.snapshot, conversationSeq: nextSeq };
+        return { ...this.snapshot, conversationSeq: nextSeq, telemetry: event.telemetry, errorCode: null };
     }
   }
 

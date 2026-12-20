@@ -59,10 +59,7 @@ type FetchPageResult =
   | { readonly ok: false; readonly aborted: boolean; readonly code: BoardApiErrorCode | null };
 
 async function fetchPageSafe(
-  apiBundle: BoardApiClientBundle,
-  agentId: AgentId,
-  sessionId: ConversationSessionId | null,
-  signal: AbortSignal,
+  apiBundle: BoardApiClientBundle, agentId: AgentId, sessionId: ConversationSessionId | null, signal: AbortSignal,
 ): Promise<FetchPageResult> {
   try {
     const page = await apiBundle.client.conversations.get(
@@ -126,9 +123,7 @@ interface SessionsCacheState {
 const INITIAL_SESSIONS_CACHE: SessionsCacheState = { agentId: null, items: [], loading: false, error: null };
 
 function useSessionsListLoader(
-  agentId: AgentId,
-  apiBundle: BoardApiClientBundle,
-  handleApiError: (err: unknown) => BoardApiErrorCode | null,
+  agentId: AgentId, apiBundle: BoardApiClientBundle, handleApiError: (err: unknown) => BoardApiErrorCode | null,
 ) {
   const [cache, setCache] = useState<SessionsCacheState>(INITIAL_SESSIONS_CACHE);
   const cacheRef = useRef<{ agentId: AgentId | null; items: readonly ConversationSessionSummary[] }>({ agentId: null, items: [] });
@@ -182,27 +177,31 @@ function useSessionsListLoader(
 }
 
 function useSessionsDrawer(
-  agentId: AgentId,
-  apiBundle: BoardApiClientBundle,
-  handleApiError: (err: unknown) => BoardApiErrorCode | null,
+  agentId: AgentId, apiBundle: BoardApiClientBundle, handleApiError: (err: unknown) => BoardApiErrorCode | null,
 ) {
-  const [viewingSessionId, setViewingSessionId] = useState<ConversationSessionId | null>(null);
-  const [sessionsOpen, setSessionsOpen] = useState<boolean>(false);
+  const [drawerState, setDrawerState] = useState<{
+    readonly agentId: AgentId; readonly viewingSessionId: ConversationSessionId | null; readonly sessionsOpen: boolean;
+  }>(() => ({ agentId, viewingSessionId: null, sessionsOpen: false }));
+  const viewingSessionId = drawerState.agentId === agentId ? drawerState.viewingSessionId : null;
+  const sessionsOpen = drawerState.agentId === agentId && drawerState.sessionsOpen;
   const { sessions, sessionsLoading, sessionsError, fetchSessions, hasCachedSession } = useSessionsListLoader(
     agentId, apiBundle, handleApiError,
   );
 
-  const openSessions = useCallback((): void => { setSessionsOpen(true); fetchSessions(); }, [fetchSessions]);
-  const closeSessions = useCallback((): void => { setSessionsOpen(false); }, []);
+  const openSessions = useCallback((): void => {
+    setDrawerState((p) => ({ agentId, viewingSessionId: p.agentId === agentId ? p.viewingSessionId : null, sessionsOpen: true }));
+    fetchSessions();
+  }, [agentId, fetchSessions]);
+  const closeSessions = useCallback((): void => {
+    setDrawerState((p) => ({ agentId, viewingSessionId: p.agentId === agentId ? p.viewingSessionId : null, sessionsOpen: false }));
+  }, [agentId]);
   const toggleSessions = useCallback((): void => {
-    if (sessionsOpen) setSessionsOpen(false);
-    else { setSessionsOpen(true); fetchSessions(); }
-  }, [fetchSessions, sessionsOpen]);
+    if (sessionsOpen) closeSessions(); else openSessions();
+  }, [closeSessions, openSessions, sessionsOpen]);
   const selectSession = useCallback((sessionId: ConversationSessionId | null): void => {
-    setViewingSessionId(sessionId);
-    setSessionsOpen(false);
+    setDrawerState({ agentId, viewingSessionId: sessionId, sessionsOpen: false });
     if (sessionId !== null && !hasCachedSession(sessionId)) fetchSessions();
-  }, [fetchSessions, hasCachedSession]);
+  }, [agentId, fetchSessions, hasCachedSession]);
 
   return {
     viewingSessionId, sessionsOpen, sessions, sessionsLoading, sessionsError,
@@ -211,11 +210,8 @@ function useSessionsDrawer(
 }
 
 function useConversationLifecycle(params: {
-  readonly agentId: AgentId;
-  readonly viewingSessionId: ConversationSessionId | null;
-  readonly apiBundle: BoardApiClientBundle;
-  readonly adapter: ConversationStreamAdapter;
-  readonly store: ConversationStore;
+  readonly agentId: AgentId; readonly viewingSessionId: ConversationSessionId | null;
+  readonly apiBundle: BoardApiClientBundle; readonly adapter: ConversationStreamAdapter; readonly store: ConversationStore;
   readonly authRef: React.RefObject<{ readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void }>;
 }): void {
   const { agentId, viewingSessionId, apiBundle, adapter, store, authRef } = params;
@@ -244,28 +240,18 @@ function useConversationLifecycle(params: {
 }
 
 function useLoadOlderAction(params: {
-  readonly agentId: AgentId;
-  readonly apiBundle: BoardApiClientBundle;
-  readonly store: ConversationStore;
-  readonly viewingSessionId: ConversationSessionId | null;
-  readonly handleApiError: (err: unknown) => BoardApiErrorCode | null;
+  readonly agentId: AgentId; readonly apiBundle: BoardApiClientBundle; readonly store: ConversationStore;
+  readonly viewingSessionId: ConversationSessionId | null; readonly handleApiError: (err: unknown) => BoardApiErrorCode | null;
 }): (callbacks?: LoadOlderCallbacks) => void {
   const { agentId, apiBundle, store, viewingSessionId, handleApiError } = params;
   const olderMutation = useMutation({
     mutationFn: (req: {
-      readonly cursor: ConversationCursor;
-      readonly sessionId: ConversationSessionId | null;
-      readonly callbacks: LoadOlderCallbacks | undefined;
+      readonly cursor: ConversationCursor; readonly sessionId: ConversationSessionId | null; readonly callbacks: LoadOlderCallbacks | undefined;
     }) =>
       apiBundle.client.conversations.get({
-        agentId, limit: DEFAULT_PAGE_LIMIT, beforeCursor: req.cursor,
-        ...(req.sessionId !== null ? { sessionId: req.sessionId } : {}),
+        agentId, limit: DEFAULT_PAGE_LIMIT, beforeCursor: req.cursor, ...(req.sessionId !== null ? { sessionId: req.sessionId } : {}),
       }),
-    onSuccess: (page, req) => {
-      req.callbacks?.onBeforePrepend?.();
-      store.prependOlderPage(page);
-      req.callbacks?.onSettled?.(true);
-    },
+    onSuccess: (page, req) => { req.callbacks?.onBeforePrepend?.(); store.prependOlderPage(page); req.callbacks?.onSettled?.(true); },
     onError: (err: unknown, req) => {
       store.setLoadingOlder(false);
       const code = handleApiError(err);
@@ -276,10 +262,7 @@ function useLoadOlderAction(params: {
 
   return useCallback((callbacks?: LoadOlderCallbacks): void => {
     const cur = store.getSnapshot();
-    if (cur.loadingOlder || !cur.hasMoreOlder || cur.olderCursor === null) {
-      callbacks?.onSettled?.(false);
-      return;
-    }
+    if (cur.loadingOlder || !cur.hasMoreOlder || cur.olderCursor === null) { callbacks?.onSettled?.(false); return; }
     store.setLoadingOlder(true);
     olderMutation.mutate({ cursor: cur.olderCursor, sessionId: viewingSessionId, callbacks });
   }, [olderMutation, store, viewingSessionId]);
@@ -289,9 +272,7 @@ export function useConversation(params: UseConversationParams): UseConversationR
   const { agentId, apiBundle, conversationStreamAdapter } = params;
   const [store] = useState<ConversationStore>(() => createConversationStore());
   const authRef = useRef({ onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch });
-  useEffect(() => {
-    authRef.current = { onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch };
-  });
+  useEffect(() => { authRef.current = { onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch }; });
 
   const handleApiError = useCallback((err: unknown): BoardApiErrorCode | null => {
     const code = classifyApiError(err);
@@ -301,19 +282,13 @@ export function useConversation(params: UseConversationParams): UseConversationR
   }, []);
 
   const sessionState = useSessionsDrawer(agentId, apiBundle, handleApiError);
-  useConversationLifecycle({
-    agentId, viewingSessionId: sessionState.viewingSessionId, apiBundle,
-    adapter: conversationStreamAdapter, store, authRef,
-  });
+  useConversationLifecycle({ agentId, viewingSessionId: sessionState.viewingSessionId, apiBundle, adapter: conversationStreamAdapter, store, authRef });
   const snapshot = useSyncExternalStore((listener) => store.subscribe(listener), () => store.getSnapshot());
-  const loadOlder = useLoadOlderAction({
-    agentId, apiBundle, store, viewingSessionId: sessionState.viewingSessionId, handleApiError,
-  });
+  const loadOlder = useLoadOlderAction({ agentId, apiBundle, store, viewingSessionId: sessionState.viewingSessionId, handleApiError });
   const recordSentMessage = useCallback(
     (output: SendAgentMessageOutput, sentText: string): void => {
       store.recordOutboundMessage({
-        messageId: output.messageId, text: sentText, imageCount: output.imageCount,
-        sentAt: output.sentAt, deliveryState: output.deliveryState,
+        messageId: output.messageId, text: sentText, imageCount: output.imageCount, sentAt: output.sentAt, deliveryState: output.deliveryState,
       });
     },
     [store],

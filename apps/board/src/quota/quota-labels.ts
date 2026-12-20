@@ -65,7 +65,16 @@ export function floorQuotaPct(usedPct: number): number {
   return Math.max(0, Math.min(100, Math.floor(usedPct)));
 }
 
-export function formatQuotaAccountLabel(locale: Locale, account: QuotaAccount): LocalizedText {
+export interface QuotaAccountLabelTarget {
+  readonly accountId: QuotaAccount["accountId"] | null;
+  readonly slotNumber: number | null;
+  readonly shortName: string | null;
+}
+
+export function formatQuotaAccountLabel(
+  locale: Locale,
+  account: QuotaAccountLabelTarget,
+): LocalizedText {
   if (account.slotNumber !== null) {
     if (account.shortName !== null && account.shortName.trim().length > 0) {
       return t(locale, "quota.account_label_named", {
@@ -77,6 +86,9 @@ export function formatQuotaAccountLabel(locale: Locale, account: QuotaAccount): 
   }
   if (account.accountId === "default") {
     return t(locale, "quota.account_label_default");
+  }
+  if (account.accountId === null) {
+    return t(locale, "quota.window_not_reported");
   }
   if (account.shortName !== null && account.shortName.trim().length > 0) {
     return t(locale, "quota.account_label_named", {

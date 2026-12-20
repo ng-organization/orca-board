@@ -23,6 +23,29 @@ export const zhCnConversation = {
   "conversation.back_to_chat": "返回对话",
   "conversation.previous_sessions": "之前的对话",
   "conversation.header_meta_separator": "·",
+  "conversation.effort_label": "思考强度",
+  "conversation.effort_low": "低",
+  "conversation.effort_medium": "中",
+  "conversation.effort_high": "高",
+  "conversation.effort_xhigh": "超高",
+  "conversation.effort_max": "最高",
+  "conversation.context_sheet_title": "模型与用量",
+  "conversation.context_sheet_close": "关闭",
+  "conversation.detail_model": "模型",
+  "conversation.detail_context": "上下文用量",
+  "conversation.detail_context_ratio": "{used} / {limit}",
+  "conversation.detail_context_unreported_by_provider":
+    "{provider} 不报上下文用量",
+  "conversation.detail_context_unreported": "不报上下文用量",
+  "conversation.detail_account_quota": "账号额度",
+  "conversation.context_trigger_label":
+    "上下文用量 {percent}%，查看模型与账号额度",
+  "conversation.context_trigger_alert_label":
+    "上下文用量 {percent}%，账号 {window} 额度已用 {quotaPct}%",
+  "conversation.context_trigger_unreported_label":
+    "不报上下文用量，查看模型与账号额度",
+  "conversation.context_trigger_unreported_alert_label":
+    "不报上下文用量，账号 {window} 额度已用 {quotaPct}%",
   "conversation.more_actions_aria": "更多操作",
   "conversation.rename_title": "改名",
   "conversation.rename_clear_aria": "清空名字",

@@ -22,6 +22,29 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.back_to_chat": "Back to conversation",
   "conversation.previous_sessions": "Previous conversations",
   "conversation.header_meta_separator": "·",
+  "conversation.effort_label": "Thinking effort",
+  "conversation.effort_low": "Low",
+  "conversation.effort_medium": "Medium",
+  "conversation.effort_high": "High",
+  "conversation.effort_xhigh": "XHigh",
+  "conversation.effort_max": "Max",
+  "conversation.context_sheet_title": "Model & usage",
+  "conversation.context_sheet_close": "Close",
+  "conversation.detail_model": "Model",
+  "conversation.detail_context": "Context usage",
+  "conversation.detail_context_ratio": "{used} / {limit}",
+  "conversation.detail_context_unreported_by_provider":
+    "{provider} does not report context usage",
+  "conversation.detail_context_unreported": "Context usage not reported",
+  "conversation.detail_account_quota": "Account quota",
+  "conversation.context_trigger_label":
+    "Context usage {percent}%, view model and account quota",
+  "conversation.context_trigger_alert_label":
+    "Context usage {percent}%, account {window} quota {quotaPct}% used",
+  "conversation.context_trigger_unreported_label":
+    "Context usage not reported, view model and account quota",
+  "conversation.context_trigger_unreported_alert_label":
+    "Context usage not reported, account {window} quota {quotaPct}% used",
   "conversation.more_actions_aria": "More actions",
   "conversation.rename_title": "Rename",
   "conversation.rename_clear_aria": "Clear name",

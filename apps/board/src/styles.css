@@ -199,6 +199,7 @@ body:has(.board-shell--detail-open) {
 @utility terminal-label-tag--role { background: var(--color-accent-bg); color: var(--color-accent); border: var(--size-border-width) solid var(--color-accent-border); }
 @utility terminal-label-tag--group { background: var(--color-bg-raised); color: var(--color-text-secondary); border: var(--size-border-width) solid var(--color-border-subtle); }
 @utility terminal-label-tag--full { flex: 0 0 auto; min-width: 0; max-width: none; padding: calc(var(--spacing) * 0.25) calc(var(--spacing) * 1.5); }
+@utility meta-role-long { flex: 0 999 auto; min-width: var(--size-meta-role-min-width); }
 
 @utility terminal-pin-icon {
   width: var(--size-status-dot); height: var(--size-status-dot); display: block; background: currentColor;
