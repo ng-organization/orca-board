@@ -7,7 +7,7 @@ import {
   type ProjectId,
   type TerminalId,
 } from "@orca-board/contract";
-import { parseKnownTeamRole } from "./TerminalTreeParts.tsx";
+import { parseKnownTeamRole } from "./role-labels.ts";
 
 export interface PinOrderKey {
   readonly pinnedAt: string;
