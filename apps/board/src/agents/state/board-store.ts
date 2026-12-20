@@ -54,6 +54,7 @@ export interface BoardStoreSnapshot {
   readonly serverTimeOffsetMs: number;
   readonly connectionState: BoardConnectionState;
   readonly disconnectedSinceMs: number | null;
+  readonly hostUnreachable: boolean;
   readonly errorCode: BoardApiErrorCode | null;
   readonly totalAgentCount: number;
   readonly waitingAgentCount: number;
@@ -67,6 +68,7 @@ export interface BoardStore {
   applyEvent(event: Segment5BoardEvent, localNowMs?: number): BoardEventApplyStatus;
   resetCursorForResync(): void;
   setConnectionState(state: BoardConnectionState, localNowMs?: number): void;
+  setHostUnreachable(unreachable: boolean): void;
   syncVisibility(isHidden: boolean, localNowMs?: number): void;
   setError(code: BoardApiErrorCode | null): void;
   clearAll(): void;
@@ -79,6 +81,7 @@ const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
   serverTimeOffsetMs: 0,
   connectionState: "idle",
   disconnectedSinceMs: null,
+  hostUnreachable: false,
   errorCode: null,
   totalAgentCount: 0,
   waitingAgentCount: 0,
@@ -250,13 +253,13 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
   setConnectionState(state: BoardConnectionState, localNowMs: number = Date.now()): void {
     const becameConnected = state === "connected" && this.snapshot.connectionState !== "connected";
     const isInitialConnecting = state === "connecting" && this.snapshot.disconnectedSinceMs === null;
-    const disconnectedSinceMs =
-      state === "connected" || state === "idle" || isInitialConnecting
-        ? null
-        : (this.snapshot.disconnectedSinceMs ?? localNowMs);
+    const clearsDisconnect = state === "connected" || state === "idle" || isInitialConnecting;
+    const disconnectedSinceMs = clearsDisconnect ? null : (this.snapshot.disconnectedSinceMs ?? localNowMs);
+    const hostUnreachable = clearsDisconnect ? false : this.snapshot.hostUnreachable;
     if (
       this.snapshot.connectionState === state &&
       this.snapshot.disconnectedSinceMs === disconnectedSinceMs &&
+      this.snapshot.hostUnreachable === hostUnreachable &&
       !(state === "connected" && this.snapshot.errorCode !== null)
     ) {
       return;
@@ -265,9 +268,17 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       ...this.snapshot,
       connectionState: state,
       disconnectedSinceMs,
+      hostUnreachable,
       questionsSyncTrigger: becameConnected ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger,
       ...(state === "connected" ? { errorCode: null } : {}),
     });
+  }
+
+  setHostUnreachable(unreachable: boolean): void {
+    const isActiveDisconnect = this.snapshot.connectionState === "reconnecting" || this.snapshot.connectionState === "offline";
+    const next = unreachable && isActiveDisconnect;
+    if (this.snapshot.hostUnreachable === next) return;
+    this.setSnapshot({ ...this.snapshot, hostUnreachable: next });
   }
 
   syncVisibility(isHidden: boolean, localNowMs: number = Date.now()): void {

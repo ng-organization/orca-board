@@ -262,7 +262,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   });
   const alertsNode = (
     <BoardAlerts
-      locale={props.locale} versionMismatch={state.versionMismatch} isOffline={visibleAlerts.showOfflineNotice}
+      locale={props.locale} versionMismatch={state.versionMismatch} isOffline={visibleAlerts.showOfflineNotice} isHostUnreachable={state.snapshot.hostUnreachable}
       activeError={visibleAlerts.authenticatedError} rateLimitRetrySeconds={state.rateLimitRetrySeconds}
       updateAvailable={versionUpdate.updateAvailable} onReloadForUpdate={versionUpdate.reloadNow}
       onDismissError={() => { state.setErrorState(null, null); props.session.boardStore.setError(null); }}

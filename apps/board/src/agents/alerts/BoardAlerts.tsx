@@ -1,4 +1,4 @@
-import { t, type Locale } from "@orca-board/i18n";
+import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useEffect, useState, type ReactElement } from "react";
 import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import {
@@ -14,6 +14,7 @@ export interface BoardAlertsProps {
   readonly locale: Locale;
   readonly versionMismatch: boolean;
   readonly isOffline: boolean;
+  readonly isHostUnreachable?: boolean | undefined;
   readonly activeError: BoardApiErrorCode | null;
   readonly rateLimitRetrySeconds?: number | null | undefined;
   readonly updateAvailable?: boolean | undefined;
@@ -148,6 +149,15 @@ function ErrorAlertIcon(): ReactElement {
   );
 }
 
+function formatOfflineNoticeText(locale: Locale, isHostUnreachable: boolean): LocalizedText {
+  const notice = t(locale, "board.offline_notice");
+  if (!isHostUnreachable) return notice;
+  return t(locale, "board.offline_notice_unreachable", {
+    notice,
+    hint: t(locale, "shell_recovery.unreachable_tailscale_hint"),
+  });
+}
+
 export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
   if (props.versionMismatch) {
     return (
@@ -175,7 +185,9 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
       {props.isOffline ? (
         <div className={WARNING_SLIM_BANNER_CLASS} role="status" aria-atomic="true" data-testid="offline-notice">
           <OfflineSpinnerIcon />
-          <span className="min-w-0 wrap-anywhere">{t(props.locale, "board.offline_notice")}</span>
+          <span className="min-w-0 wrap-anywhere">
+            {formatOfflineNoticeText(props.locale, props.isHostUnreachable === true)}
+          </span>
         </div>
       ) : null}
       {props.activeError !== null ? (

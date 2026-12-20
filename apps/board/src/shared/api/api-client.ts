@@ -11,6 +11,7 @@ import type { ContractRouterClient } from "@orpc/contract";
 import { OpenAPILink } from "@orpc/openapi-client/fetch";
 import { createTanstackQueryUtils, type RouterUtils } from "@orpc/tanstack-query";
 import { z } from "zod";
+import { HEALTH_PROBE_PATH } from "../shell/host-reachability.ts";
 
 export interface BoardClientContext {
   readonly lastEventId?: string;
@@ -44,7 +45,7 @@ export interface BoardApiClientBundle {
   readonly client: BoardContractClient;
   readonly orpc: BoardOrpcQueryUtils;
   readonly getBoardSettings: () => Promise<BoardSettingsOutput>;
-  readonly fetchHealth: () => Promise<Response>;
+  readonly fetchHealth: (options?: { readonly signal?: AbortSignal | null | undefined }) => Promise<Response>;
 }
 
 function normalizeBoardApiUrl(baseUrl: string): string {
@@ -54,7 +55,7 @@ function normalizeBoardApiUrl(baseUrl: string): string {
 
 function normalizeBoardHealthUrl(baseUrl: string): string {
   const trimmed = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
-  return `${trimmed}/health`;
+  return `${trimmed}${HEALTH_PROBE_PATH}`;
 }
 
 function buildBoardApiHeaders(
@@ -82,11 +83,12 @@ export function createBoardApiClient(options: CreateBoardApiClientOptions): Boar
     client,
     orpc,
     getBoardSettings: () => client.board.getSettings(),
-    fetchHealth: () => {
+    fetchHealth: (init) => {
       const fetchImpl = options.fetch ?? globalThis.fetch;
       return fetchImpl(healthUrl, {
         cache: "no-store",
         headers: buildBoardApiHeaders(options.getToken),
+        ...(init?.signal !== undefined ? { signal: init.signal } : {}),
       });
     },
   };

@@ -217,6 +217,7 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
     "Missed startup status handshake; restart this AI to report status",
   "board.error_banner_dismiss": "Dismiss",
   "board.offline_notice": "Connection lost, reconnecting…",
+  "board.offline_notice_unreachable": "{notice} {hint}.",
   "board.duration_under_minute": "< 1m",
   "board.duration_minutes": { other: "{count}m" },
   "board.duration_hours": { other: "{count}h" },
