@@ -5,9 +5,9 @@ import {
   resolveInstallPaths, resolveRuntimePaths, type ConfigPathEntry,
 } from "@orca-board/host-runtime";
 import { formatBuiltinCommandHelp, invalidOptionFailure, type GlobalCliFlags } from "../api-definition/arg-router.ts";
+import { runClaudeStatuslineSetupCheck } from "../claude-statusline/claude-statusline-checks.ts";
 import type { ResolvedCliConfig, ResolveCliConfigResult } from "../config/config.ts";
 import type { TailscaleCommandRunner } from "../pairing/tailscale.ts";
-import { runClaudeStatuslineSetupCheck } from "../shared/claude-statusline-checks.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 import { CLI_DETAIL_I18N_KEYS, defaultCliTranslator, type CliFailure, type CliTranslator } from "../shared/messages.ts";
 import { DEFAULT_SERVICE_READY_TIMEOUT_MS } from "../system-service/service-command.ts";

@@ -13,10 +13,10 @@ import {
 } from "@orca-board/host-runtime";
 import { z } from "zod";
 import { formatBuiltinCommandHelp, invalidOptionFailure } from "../api-definition/arg-router.ts";
+import { buildClaudeStatuslineDoctorChecks } from "../claude-statusline/claude-statusline-checks.ts";
 import type { ResolvedCliConfig } from "../config/config.ts";
 import { checkTailscaleSetup, toPublicTailscaleReport } from "../pairing/tailscale.ts";
 import { redactSensitiveDetail } from "../pairing/tailscale-schemas.ts";
-import { buildClaudeStatuslineDoctorChecks } from "../shared/claude-statusline-checks.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 import { CLI_DETAIL_I18N_KEYS, defaultCliTranslator, type CliFailure, type CliTranslator } from "../shared/messages.ts";
 import { executeServiceCommand } from "../system-service/service-command.ts";
