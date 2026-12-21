@@ -52,8 +52,6 @@ const HEAD_MISMATCH_PATTERNS: readonly RegExp[] = [
   /head branch was modified/iu,
   /expected head oid/iu,
   /head commit.*(?:changed|modified|mismatch)/iu,
-  /does not match.*head/iu,
-  /--match-head-commit/iu,
 ];
 const NOT_FOUND_PATTERNS: readonly RegExp[] = [/\bHTTP 404\b/iu, /\bRepository not found\b/iu, /Could not resolve to a Repository\b/iu];
 const NO_ACCESS_PATTERNS: readonly RegExp[] = [/\bHTTP 403\b/iu, /\bResource not accessible\b/iu, /\bneeds the "[^"]+" scope\b/iu];
@@ -181,25 +179,26 @@ export function classifyInspectGhFailure(params: {
   readonly timedOut: boolean;
   readonly spawnErrorCode?: string;
 }): ClassifiedGhFailure {
-  const combined = [params.stderr.trim(), params.stdout.trim()].filter((part) => part.length > 0).join("\n");
+  const stderrText = params.stderr.trim();
   if (params.timedOut) {
-    return { transient: true, kind: "transient_unavailable", message: nonEmpty(combined, "gh api graphql timed out") };
+    return { transient: true, kind: "transient_unavailable", message: nonEmpty(stderrText, "gh api graphql timed out") };
   }
   if (params.spawnErrorCode === "ENOENT") {
-    return { transient: false, kind: "failed", message: nonEmpty(combined, "gh command not found") };
+    return { transient: false, kind: "failed", message: nonEmpty(stderrText, "gh command not found") };
   }
   if (isHtmlOrNonJsonError(params.stderr) || isHtmlOrNonJsonError(params.stdout)) {
-    return { transient: true, kind: "transient_unavailable", message: nonEmpty(combined, "GitHub returned HTML instead of JSON") };
+    const htmlHint = nonEmpty(stderrText, params.stdout.trim().slice(0, 200));
+    return { transient: true, kind: "transient_unavailable", message: nonEmpty(htmlHint, "GitHub returned HTML instead of JSON") };
   }
-  if (TRANSIENT_ERROR_PATTERNS.some((p) => p.test(combined))) {
-    return { transient: true, kind: "transient_unavailable", message: nonEmpty(combined, "GitHub temporarily unavailable") };
+  if (TRANSIENT_ERROR_PATTERNS.some((p) => p.test(stderrText))) {
+    return { transient: true, kind: "transient_unavailable", message: nonEmpty(stderrText, "GitHub temporarily unavailable") };
   }
-  const deterministic = classifyDeterministicFailure(params.exitCode, combined);
+  const deterministic = classifyDeterministicFailure(params.exitCode, stderrText);
   if (deterministic !== null) return deterministic;
   if (params.spawnErrorCode !== undefined) {
-    return { transient: true, kind: "transient_unavailable", message: nonEmpty(combined, `gh spawn error: ${params.spawnErrorCode}`) };
+    return { transient: true, kind: "transient_unavailable", message: nonEmpty(stderrText, `gh spawn error: ${params.spawnErrorCode}`) };
   }
-  return { transient: false, kind: "failed", message: nonEmpty(combined, `gh api graphql exited with code ${String(params.exitCode)}`) };
+  return { transient: false, kind: "failed", message: nonEmpty(stderrText, `gh api graphql exited with code ${String(params.exitCode)}`) };
 }
 
 export { RollupSchema };

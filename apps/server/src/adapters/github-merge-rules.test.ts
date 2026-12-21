@@ -56,11 +56,20 @@ describe("github-merge-rules argv and retry helpers", () => {
     expect(computeRetryBackoffMs(2, 0)).toBe(0);
   });
 
-  it("builds GraphQL and gh pr checks arguments without --jq or aliases", () => {
+  it("builds GraphQL with real GitHub fields and gh pr checks args without --jq or aliases", () => {
     const target = { owner: "acme", repo: "widgets", slug: "acme/widgets" };
     const gqlArgv = buildPrMergeStateGraphqlArgv(target, 42);
     expect(gqlArgv.slice(0, 2)).toEqual(["api", "graphql"]);
     expect(gqlArgv).not.toContain("--jq");
+    const queryArg = gqlArgv.find((arg) => arg.startsWith("query=")) ?? "";
+    expect(queryArg).toContain("rebaseMergeAllowed");
+    expect(queryArg).toContain("squashMergeAllowed");
+    expect(queryArg).toContain("mergeCommitAllowed");
+    expect(queryArg).toContain("isMergeQueueEnabled");
+    expect(queryArg).not.toContain("allowRebaseMerge");
+    expect(queryArg).not.toContain("allowSquashMerge");
+    expect(queryArg).not.toContain("allowMergeCommit");
+    expect(queryArg).not.toContain("requiresMergeQueue");
     expect(gqlArgv.some((arg) => arg.includes("owner=acme"))).toBe(true);
     expect(gqlArgv.some((arg) => arg.includes("name=widgets"))).toBe(true);
     expect(gqlArgv.some((arg) => arg.includes("number=42"))).toBe(true);
@@ -110,7 +119,72 @@ describe("github-merge-rules error classification", () => {
     expect(classifyInspectGhFailure({ exitCode: 1, stdout: "", stderr: "HTTP 503 Service Unavailable", timedOut: false })).toMatchObject({ transient: true, kind: "transient_unavailable" });
     expect(classifyInspectGhFailure({ exitCode: null, stdout: "", stderr: "", timedOut: true })).toMatchObject({ transient: true, kind: "transient_unavailable" });
     expect(isHeadMismatchError("GraphQL: Head branch was modified. Review and try again.")).toBe(true);
+    expect(isHeadMismatchError("expected head oid did not match")).toBe(true);
+    expect(isHeadMismatchError("unknown flag: --match-head-commit")).toBe(false);
+    expect(isHeadMismatchError("flag needs an argument: --match-head-commit")).toBe(false);
     expect(isHeadMismatchError("unrelated error")).toBe(false);
+  });
+
+  it("ignores non-HTML stdout during deterministic/transient error classification", () => {
+    expect(
+      classifyInspectGhFailure({
+        exitCode: 1,
+        stdout: JSON.stringify({ data: { repository: { pullRequest: { name: "e2e-timeout" } } } }),
+        stderr: "HTTP 403: Resource not accessible by integration",
+        timedOut: false,
+      }),
+    ).toMatchObject({ transient: false, kind: "no_access" });
+    expect(
+      classifyInspectGhFailure({
+        exitCode: 1,
+        stdout: JSON.stringify({ name: "rate limit check" }),
+        stderr: "HTTP 404: Not Found",
+        timedOut: false,
+      }),
+    ).toMatchObject({ transient: false, kind: "not_found" });
+    expect(
+      classifyInspectGhFailure({
+        exitCode: 0,
+        stdout: "<html>502 Bad Gateway</html>",
+        stderr: "",
+        timedOut: false,
+      }),
+    ).toMatchObject({ transient: true, kind: "transient_unavailable" });
+  });
+});
+
+describe("github-merge-rules GraphQL payload parsing", () => {
+  it("ignores repository.mergeQueue and requires PR-level merge queue flag", () => {
+    const parsed = parseGraphqlMergeState({
+      remote: "github.com/acme/widgets",
+      repoSlug: "acme/widgets",
+      stdout: JSON.stringify({
+        data: {
+          repository: {
+            rebaseMergeAllowed: true,
+            squashMergeAllowed: true,
+            mergeCommitAllowed: true,
+            autoMergeAllowed: true,
+            mergeQueue: { id: "MQ_DEFAULT_BRANCH" },
+            pullRequest: {
+              number: 42,
+              url: "https://github.com/acme/widgets/pull/42",
+              state: "OPEN",
+              headRefOid: HEAD_SHA,
+              baseRefName: "release",
+              baseRef: { name: "release" },
+              isMergeQueueEnabled: false,
+              isInMergeQueue: false,
+              mergeQueueEntry: null,
+              autoMergeRequest: null,
+              mergeQueue: null,
+              statusCheckRollup: { state: "SUCCESS", contexts: { nodes: [] } },
+            },
+          },
+        },
+      }),
+    });
+    expect(parsed).toMatchObject({ ok: true, snapshot: { requiresMergeQueue: false, baseRefName: "release" } });
   });
 
   it("classifies GraphQL errors payloads accurately even with exitCode 0", () => {
