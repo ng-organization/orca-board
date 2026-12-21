@@ -103,8 +103,7 @@ function createQuotaServiceForRuntime(
 ): QuotaService {
   return createQuotaService({
     commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
-    quotaTools: config.quotaTools, quotaConfig: config.quota, accountsConfig: config.accounts,
-    accountBindings: orchestration.accountBindings, getLocalCoreId, logger, ...nowOpt,
+    quotaTools: config.quotaTools, quotaConfig: config.quota, accountsConfig: config.accounts, accountBindings: orchestration.accountBindings, getLocalCoreId, logger, ...nowOpt,
     listLocalProcesses: (opts) => localProbe.listProcesses(opts).catch((err: unknown) => {
       if (!isProcessCommandFailure(err)) throw err;
       logger.debug("quota_process_list_failed", { error: err }); return [];
@@ -113,17 +112,13 @@ function createQuotaServiceForRuntime(
 }
 
 function createRuntimeAlertsService(params: {
-  readonly config: ServerConfig; readonly store: StoragePort; readonly authService: AuthService;
-  readonly boardService: BoardService; readonly questionService: QuestionService; readonly eventBus: BoardEventBus;
-  readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
-  readonly options?: StartServerOptions;
+  readonly config: ServerConfig; readonly store: StoragePort; readonly authService: AuthService; readonly boardService: BoardService; readonly questionService: QuestionService;
+  readonly eventBus: BoardEventBus; readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date }; readonly options?: StartServerOptions;
 }): AlertsService {
   return createAlertsService({
-    dataDir: params.config.paths.dataDir, defaultLocale: params.config.board.defaultLocale, store: params.store,
-    authService: params.authService, boardService: params.boardService, questionService: params.questionService,
-    eventBus: params.eventBus, logger: params.logger, ...params.homeOpt, ...params.nowOpt,
-    ...(params.options?.configOptions?.env !== undefined ? { env: params.options.configOptions.env } : {}),
-    ...(params.options?.alerts !== undefined ? { alerts: params.options.alerts } : {}),
+    dataDir: params.config.paths.dataDir, defaultLocale: params.config.board.defaultLocale, store: params.store, authService: params.authService,
+    boardService: params.boardService, questionService: params.questionService, eventBus: params.eventBus, logger: params.logger, ...params.homeOpt, ...params.nowOpt,
+    ...(params.options?.configOptions?.env !== undefined ? { env: params.options.configOptions.env } : {}), ...(params.options?.alerts !== undefined ? { alerts: params.options.alerts } : {}),
   });
 }
 
@@ -255,10 +250,8 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
       authService: activeRuntime.authService, boardService: activeRuntime.boardService, defaultLocale: config.board.defaultLocale,
-      ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService,
-      quotaService: activeRuntime.quotaService, sessionQuotaStore: activeRuntime.sessionQuotaStore,
-      sessionQuotaStaleSeconds: config.quota.session_self_reported_stale_seconds,
-      ...(options?.now !== undefined ? { now: options.now } : {}),
+      ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService, quotaService: activeRuntime.quotaService,
+      sessionQuotaStore: activeRuntime.sessionQuotaStore, sessionQuotaStaleSeconds: config.quota.session_self_reported_stale_seconds, ...(options?.now !== undefined ? { now: options.now } : {}),
       conversationService: activeRuntime.conversationService, agentActionService: activeRuntime.agentActionService,
       ownerSendService: activeRuntime.ownerSendService, agentLaunchService: activeRuntime.agentLaunchService,
       agentSlashCommandsService: activeRuntime.agentSlashCommandsService, agentFilesService: activeRuntime.agentFilesService,
