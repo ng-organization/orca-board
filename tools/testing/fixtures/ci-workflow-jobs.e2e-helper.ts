@@ -51,6 +51,8 @@ export interface JobRun {
 }
 
 interface SimulatedJob {
+  /** 上游结果：job 的 if 判假、一个组合都没跑时为 skipped，否则 success（模拟里上游都算成功跑完）。 */
+  readonly result: NeedResult;
   readonly runs: readonly JobRun[];
   readonly outputs: Readonly<Record<string, unknown>>;
 }
@@ -188,11 +190,12 @@ function simulateJob(
   needs: Readonly<Record<string, unknown>>,
 ): SimulatedJob {
   const job = ci.jobs[jobId];
-  if (job === undefined) return { runs: [], outputs: {} };
+  if (job === undefined) return { result: "skipped", runs: [], outputs: {} };
   const base: Scope = { scenario, needs, matrix: {}, strategy: {}, steps: {}, env: {}, status: ALL_OK };
   const combos = expandMatrix(job, base);
   const simulated = combos.map((combo) => simulateCombo(ci, jobId, job, base, combo));
   return {
+    result: simulated.some(({ run }) => run.active) ? "success" : "skipped",
     runs: simulated.map(({ run }, comboIndex) => ({ ...run, comboIndex, comboCount: combos.length })),
     outputs: simulated[0]?.outputs ?? {},
   };
@@ -206,7 +209,10 @@ export function simulateWorkflow(ci: CiWorkflow, scenario: ScenarioName): readon
     if (hit !== undefined) return hit;
     if (trail.includes(jobId)) throw new Error(`ci.yml 的 needs 成环：${[...trail, jobId].join(" → ")}`);
     const needs = Object.fromEntries(
-      needsOf(ci.jobs[jobId]).map((n) => [n, { result: "success", outputs: visit(n, [...trail, jobId]).outputs }]),
+      needsOf(ci.jobs[jobId]).map((n) => {
+        const upstream = visit(n, [...trail, jobId]);
+        return [n, { result: upstream.result, outputs: upstream.outputs }];
+      }),
     );
     const simulated = simulateJob(ci, jobId, scenario, needs);
     memo.set(jobId, simulated);
@@ -228,10 +234,14 @@ export interface GateOutcome {
   readonly trace: readonly string[];
 }
 
-function gateBaseScope(scenario: ScenarioName, results: Readonly<Record<string, NeedResult>>): Scope {
+function gateBaseScope(
+  scenario: ScenarioName,
+  results: Readonly<Record<string, NeedResult>>,
+  guardOutputsOverride?: Readonly<Record<string, string>>,
+): Scope {
   const values = Object.values(results);
-  // PR 触发下 pr-guard 的 outputs 取 evaluate-local 写出的模拟值（is_bug 为 true），check 的事件感知核对要读它（#1107）。
-  const guardOutputs = prGuardOutputs(scenario) ?? {};
+  // pr-guard 只有结果为 success（真跑过 evaluate-local）时才有输出；PR 触发下取模拟值（is_bug 为 true），check 的事件感知核对要读它（#1107）。
+  const guardOutputs = results["pr-guard"] === "success" ? (guardOutputsOverride ?? prGuardOutputs(scenario) ?? {}) : {};
   const needs = Object.fromEntries(
     Object.entries(results).map(([n, result]) => [n, { result, outputs: n === "pr-guard" ? guardOutputs : {} }]),
   );
@@ -270,10 +280,15 @@ function runGateStep(ci: CiWorkflow, job: CiJob, step: CiStep, index: number, pr
 }
 
 /** 按给定的上游结果真跑汇总 job（node 用真的，pnpm 等仍是替身），逐步按 if / continue-on-error 推进。 */
-export function runGate(ci: CiWorkflow, scenario: ScenarioName, results: Readonly<Record<string, NeedResult>>): GateOutcome {
+export function runGate(
+  ci: CiWorkflow,
+  scenario: ScenarioName,
+  results: Readonly<Record<string, NeedResult>>,
+  guardOutputsOverride?: Readonly<Record<string, string>>,
+): GateOutcome {
   const job = ci.jobs[checkJobIds(ci)[0] ?? ""];
   if (job === undefined) return { ran: false, red: false, trace: ["ci.yml 没有检查名为 check 的 job"] };
-  const base = gateBaseScope(scenario, results);
+  const base = gateBaseScope(scenario, results, guardOutputsOverride);
   if (!isActive(job.if, base)) return { ran: false, red: false, trace: ["check 的 if 判假，整个 job 被跳过"] };
   let state: GateStepResult = { failed: false, steps: {}, line: null };
   const trace: string[] = [];

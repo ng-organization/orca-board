@@ -1,0 +1,62 @@
+// #1107 补充守卫测试（与 #617 的验收测试分文件放，避免单文件超行数上限）：
+// check 对 pr-guard 输出 is_bug 的显式校验，以及运行被取消时测试 job 不再起。只读真仓库的 .github/workflows/ci.yml。
+import { describe, expect, it } from "vitest";
+import {
+  ALL_OK,
+  SCENARIOS,
+  isActive,
+  loadCi,
+  needsOf,
+  type ScenarioName,
+  type Scope,
+} from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
+import { checkJobIds, runGate, type NeedResult } from "../testing/fixtures/ci-workflow-jobs.e2e-helper.ts";
+
+const PR_SCENARIOS: ReadonlySet<ScenarioName> = new Set(["pr-normal", "pr-check-adjustment"]);
+const PR_ONLY_JOBS: ReadonlySet<string> = new Set(["pr-guard", "bug-regression"]);
+const TEST_JOBS = ["test-unit", "test-integration", "test-e2e"] as const;
+
+const ci = loadCi();
+const CHECK_ID = checkJobIds(ci)[0] ?? "check";
+
+function requiredResult(scenario: ScenarioName, jobId: string): NeedResult {
+  return PR_ONLY_JOBS.has(jobId) && !PR_SCENARIOS.has(scenario) ? "skipped" : "success";
+}
+
+describe("#1107 check 对 PR 守卫输出 is_bug 的显式校验", () => {
+  it("PR 下 pr-guard 输出的 is_bug 不是 true / false（缺失、空、别的值）时，即使上游结果都「符合」也判红；is_bug 为 false 时 bug-regression 只能是 skipped（#1107）", () => {
+    const upstream = needsOf(ci.jobs[CHECK_ID]);
+    const problems: string[] = [];
+    for (const scenario of PR_SCENARIOS) {
+      const required = Object.fromEntries(upstream.map((n): [string, NeedResult] => [n, requiredResult(scenario, n)]));
+      for (const isBug of [undefined, "", "TRUE", "yes", "1"]) {
+        const outputs = isBug === undefined ? {} : { is_bug: isBug };
+        const gate = runGate(ci, scenario, required, outputs);
+        if (!gate.ran || !gate.red) problems.push(`${scenario}：is_bug 为 ${JSON.stringify(isBug)} 时 check 没判红（${gate.trace.join("；")}）`);
+      }
+      const nonBug = runGate(ci, scenario, { ...required, "bug-regression": "skipped" }, { is_bug: "false" });
+      if (!nonBug.ran || nonBug.red) problems.push(`${scenario}：is_bug 为 false 且 bug-regression 为 skipped 时 check 没判绿（${nonBug.trace.join("；")}）`);
+      const mismatch = runGate(ci, scenario, required, { is_bug: "false" });
+      if (!mismatch.ran || !mismatch.red) problems.push(`${scenario}：is_bug 为 false 但 bug-regression 为 success 时 check 没判红`);
+    }
+    expect(problems).toEqual([]);
+  });
+});
+
+describe("#1107 运行被取消时不再起测试 job", () => {
+  it("test-unit / test-integration / test-e2e 在四种触发下，运行被取消（cancelled()）时 job 级 if 判假；未取消且 PR 守卫结果符合时判真", () => {
+    const problems: string[] = [];
+    const cancelledStatus = { success: false, failure: false, cancelled: true };
+    for (const scenario of SCENARIOS) {
+      const guard = requiredResult(scenario, "pr-guard");
+      const needs = { "pr-guard": { result: guard, outputs: {} } };
+      const scope: Scope = { scenario, needs, matrix: {}, strategy: {}, steps: {}, env: {}, status: ALL_OK };
+      for (const jobId of TEST_JOBS) {
+        const cond = ci.jobs[jobId]?.if;
+        if (!isActive(cond, scope)) problems.push(`${scenario}：${jobId} 未取消且 pr-guard=${guard} 时应激活`);
+        if (isActive(cond, { ...scope, status: cancelledStatus })) problems.push(`${scenario}：${jobId} 在运行被取消时仍会起（if 缺 !cancelled()）`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+});

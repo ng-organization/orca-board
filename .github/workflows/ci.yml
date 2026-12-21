@@ -6,7 +6,7 @@
 # 本地 pnpm run check 与本工作流调用同一批经 tools/run-with-ci-env.ts 注入 CI=true GITHUB_ACTIONS=true 的脚本，请勿为了本地方便去掉环境变量包装（见 Issue #60）。
 # #1107（合并队列提速，见 ADR 0030）：pr-guard 与 bug-regression 的全部步骤本来就只在 pull_request（bug-regression 还要 is_bug 为 true）下执行，
 # 在 merge_group / push 上只跑 4 秒空框架却各排队 4–6 分钟并阻塞后续 9 个测试 job，故改为 job 级 if 直接跳过（0 台机器）；
-# test-unit / test-integration / test-e2e 仍 needs pr-guard，用 always() 加事件判断：PR 下必须 pr-guard 成功才跑，merge_group / push 下与 static 同时启动。
+# test-unit / test-integration / test-e2e 仍 needs pr-guard，用 always() && !cancelled() 加事件判断：PR 下必须 pr-guard 成功才跑，merge_group / push 下与 static 同时启动；运行被取消（人工或僵尸清理）时不再起新的测试 job。
 # check 事件感知严格核对：static / test-unit / test-integration / test-e2e 任何事件都必须 success；pr-guard 在 PR 必须 success、非 PR 必须 skipped；
 # bug-regression 在 bug PR 必须 success、非 bug PR 与非 PR 必须 skipped；其余结果一律判红。merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行，不受本次改动影响。
 # concurrency：同一 PR 的新推送取消旧的 pull_request 运行；merge_group 与 push 按各自 ref 加提交号独立成组且绝不取消（组内带 sha，避免同组排队时旧的等待运行被替换）。
@@ -174,7 +174,7 @@ jobs:
 
   test-unit:
     needs: [pr-guard]
-    if: always() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
+    if: always() && !cancelled() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -217,7 +217,7 @@ jobs:
 
   test-integration:
     needs: [pr-guard]
-    if: always() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
+    if: always() && !cancelled() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -260,7 +260,7 @@ jobs:
 
   test-e2e:
     needs: [pr-guard]
-    if: always() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
+    if: always() && !cancelled() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -394,6 +394,10 @@ jobs:
           const needs = JSON.parse(process.env.NEEDS_JSON || "{}");
           const isPr = process.env.EVENT_NAME === "pull_request";
           const isBug = isPr && process.env.IS_BUG === "true";
+          const problems = [];
+          if (isPr && process.env.IS_BUG !== "true" && process.env.IS_BUG !== "false") {
+            problems.push(`pr-guard output is_bug must be "true" or "false" for pull_request, got "${String(process.env.IS_BUG)}"`);
+          }
           const expected = {
             static: "success",
             "test-unit": "success",
@@ -402,7 +406,6 @@ jobs:
             "pr-guard": isPr ? "success" : "skipped",
             "bug-regression": isBug ? "success" : "skipped",
           };
-          const problems = [];
           for (const [job, want] of Object.entries(expected)) {
             const got = needs[job]?.result;
             if (got !== want) problems.push(`Job "${job}" finished with result "${String(got)}", expected "${want}" for event "${process.env.EVENT_NAME}"`);
