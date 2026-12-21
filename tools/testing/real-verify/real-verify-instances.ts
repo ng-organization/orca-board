@@ -92,7 +92,7 @@ function isProcessAlive(pid: number): boolean {
 
 function isExpectedVerifyProcess(pid: number, role: VerifyProcessRole): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  const ps = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
+  const ps = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
   if (ps.error !== undefined || ps.status !== 0) return false;
   const command = ps.stdout.trim();
   return role === "entry" ? command.includes("real-verify") : command.replaceAll("\\", "/").includes("apps/cli/src/bin.ts");

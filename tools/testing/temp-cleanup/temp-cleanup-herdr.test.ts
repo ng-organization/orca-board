@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+  buildIsolatedStopEnv,
   discoverHerdrCoreSockets,
   stopHerdrCoreSessionsInRootSync,
   type DiscoveredHerdrSocket,
@@ -73,4 +74,17 @@ it("returns empty array for missing, null, or empty roots", () => {
   expect(stopHerdrCoreSessionsInRootSync(null)).toEqual([]);
   expect(stopHerdrCoreSessionsInRootSync("")).toEqual([]);
   expect(stopHerdrCoreSessionsInRootSync("/nonexistent-orca-hc-root-1102")).toEqual([]);
+});
+
+it("keeps XDG_STATE_HOME and HOME inside the isolated dir when the target has no state dir", () => {
+  const target: DiscoveredHerdrSocket = {
+    session: "iso-x",
+    socketPath: "/iso/rt/herdr-core/iso-x.sock",
+    xdgRuntimeDir: "/iso/rt",
+    xdgStateHome: null,
+  };
+  const env = buildIsolatedStopEnv(target, { HOME: "/real/home", XDG_STATE_HOME: "/real/home/.local/state" });
+  expect(env["XDG_STATE_HOME"]).toBe("/iso/rt/state");
+  expect(env["HOME"]).toBe("/iso/rt");
+  expect(env["HOME"]).not.toBe("/real/home");
 });
