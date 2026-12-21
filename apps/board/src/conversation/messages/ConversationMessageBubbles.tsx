@@ -1,7 +1,6 @@
 import type {
   AssistantReplyBlock,
   MessageDeliveryState,
-  MessageDeliveryTracking,
   OutboundMessageId,
   OwnerMessageBlock,
 } from "@orca-board/contract";
@@ -11,22 +10,20 @@ import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
 import { parseLeadingQuotedMessage, type ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
-import type { RetryingFailureCode } from "../session/conversation-store-state.ts";
 import { OptionalTruncatedLoader, type BlockLoaderContext } from "../session/TruncatedOutputLoader.tsx";
-import { OwnerDeliveryStatus } from "../session/OwnerDeliveryStatus.tsx";
+import { OwnerDeliveryStatus, type OwnerDeliveryStatusProps } from "../delivery/OwnerDeliveryStatus.tsx";
 import { trimCodeBlankEdgeLines } from "./quote-selection-dom.ts";
 
 const OWNER_BUBBLE_CLASS =
   "max-w-(--size-owner-bubble-max-mobile) rounded-xl rounded-br-sm border-0 bg-bg-raised px-3 py-2 text-body leading-body text-text-primary md:max-w-(--size-owner-bubble-max-desktop)";
 
-function OwnerMessageFooter(props: {
-  readonly locale: Locale; readonly loadedSkill?: string | undefined; readonly loadedSkillTestId?: string | undefined;
-  readonly imageCount: number; readonly delivery: MessageDeliveryState | undefined;
-  readonly deliveryTracking?: MessageDeliveryTracking | undefined; readonly retrying?: boolean | undefined;
-  readonly retryMessageId?: OutboundMessageId | undefined; readonly failed?: boolean | undefined;
-  readonly failureCode?: RetryingFailureCode | undefined; readonly onCancelRetry?: ((messageId: OutboundMessageId) => void) | undefined;
-  readonly deliveryTestId: string; readonly isLastOwnerMessage: boolean;
-}): ReactElement | null {
+function OwnerMessageFooter(
+  props: OwnerDeliveryStatusProps & {
+    readonly loadedSkill?: string | undefined;
+    readonly loadedSkillTestId?: string | undefined;
+    readonly imageCount: number;
+  },
+): ReactElement | null {
   const { locale, loadedSkill, loadedSkillTestId, imageCount, delivery, retrying, failed } = props;
   if (loadedSkill === undefined && imageCount === 0 && delivery === undefined && retrying !== true && failed !== true) return null;
   return (

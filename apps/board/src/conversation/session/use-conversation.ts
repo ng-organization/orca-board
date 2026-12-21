@@ -1,41 +1,11 @@
-import type {
-  AgentId,
-  AgentSummary,
-  ConversationCursor,
-  ConversationSessionId,
-  ConversationSessionSummary,
-  GetConversationOutput,
-  OutboundMessageId,
-  SendAgentMessageOutput,
-} from "@orca-board/contract";
+import type { AgentId, AgentSummary, ConversationCursor, ConversationSessionId, ConversationSessionSummary, GetConversationOutput, OutboundMessageId, SendAgentMessageOutput } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import {
-  classifyApiError,
-  extractInternalErrorDetail,
-  type BoardApiClientBundle,
-  type BoardApiErrorCode,
-  type InternalErrorDetail,
-} from "../../shared/api/api-client.ts";
-import {
-  createHydratedConversationStore,
-  hydrateOrResetCurrentConversation,
-  reloadCurrentConversationPage,
-  type ConversationPageCache,
-} from "./conversation-page-cache.ts";
-import type {
-  ConversationStore,
-  ConversationStoreSnapshot,
-} from "./conversation-store.ts";
-import {
-  startConversationEventStream,
-  type ConversationStreamAdapter,
-  type ConversationSyncReason,
-} from "./conversation-stream.ts";
-import {
-  useOutboundSendRetry,
-  type PendingRetryMessageInput,
-} from "./outbound-send-retry.ts";
+import { classifyApiError, extractInternalErrorDetail, type BoardApiClientBundle, type BoardApiErrorCode, type InternalErrorDetail } from "../../shared/api/api-client.ts";
+import { createHydratedConversationStore, hydrateOrResetCurrentConversation, reloadCurrentConversationPage, type ConversationPageCache } from "./conversation-page-cache.ts";
+import type { ConversationStore, ConversationStoreSnapshot } from "./conversation-store.ts";
+import { startConversationEventStream, type ConversationStreamAdapter, type ConversationSyncReason } from "./conversation-stream.ts";
+import { useOutboundSendRetry, type PendingRetryMessageInput } from "../delivery/outbound-send-retry.ts";
 
 export interface UseConversationParams {
   readonly agentId: AgentId;

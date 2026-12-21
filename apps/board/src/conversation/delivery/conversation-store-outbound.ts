@@ -7,7 +7,7 @@ import {
   pruneDequeuedForNewOutbound,
   reconcileQueuedAndTrackedWithBlocks,
   syncTrackedWithQueuedMessages,
-} from "./conversation-queue-view.ts";
+} from "../session/conversation-queue-view.ts";
 import {
   collectBaselineOwnerBlockIds,
   type ConversationStoreSnapshot,
@@ -15,7 +15,7 @@ import {
   type RetryingFailureCode,
   type RetryingOutboundMessage,
   type TrackedOutboundMessage,
-} from "./conversation-store-state.ts";
+} from "../session/conversation-store-state.ts";
 
 export const INITIAL_CONVERSATION_SNAPSHOT: ConversationStoreSnapshot = {
   mode: "loading", sessionId: null, isCurrentSession: true, hasPreviousSessions: false,

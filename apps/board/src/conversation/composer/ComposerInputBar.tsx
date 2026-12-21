@@ -252,7 +252,7 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
       <SlashCommandPicker locale={locale} picker={pickers.slashPicker} />
       <FileMentionPicker locale={locale} picker={pickers.filePicker} projectName={props.projectName} />
       <input
-        ref={fileInputRef} type="file" tabIndex={-1} className="sr-only" data-testid="composer-image-input"
+        ref={fileInputRef} type="file" tabIndex={-1} className="hidden" data-testid="composer-image-input"
         accept={ALLOWED_IMAGE_MIME_TYPES.join(",")} multiple disabled={isDisabled}
         onChange={(event) => {
           if (event.currentTarget.files !== null && event.currentTarget.files.length > 0) ctrl.addFiles(Array.from(event.currentTarget.files));

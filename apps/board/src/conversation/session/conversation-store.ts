@@ -11,7 +11,7 @@ import {
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
 import { dropQueueBoundTracked, pruneStaleDequeuedAfterAppend, reconcileQueuedAndTrackedWithBlocks, syncTrackedWithQueuedMessages } from "./conversation-queue-view.ts";
-import { INITIAL_CONVERSATION_SNAPSHOT, appendRetryingMessage, buildMergedOutboundSnapshot, markAllRetryingMessagesFailed, markRetryingMessageFailed, removeRetryingMessage, toRecordOutboundInput, type RecordOutboundMessageInput } from "./conversation-store-outbound.ts";
+import { INITIAL_CONVERSATION_SNAPSHOT, appendRetryingMessage, buildMergedOutboundSnapshot, markAllRetryingMessagesFailed, markRetryingMessageFailed, removeRetryingMessage, toRecordOutboundInput, type RecordOutboundMessageInput } from "../delivery/conversation-store-outbound.ts";
 import { applyDeliveryUpdatedEvent, computePageApplyVersions, mergeAppendedBlocks, mergePrependedBlocks, mergeResyncedBlocks, updateTrackedListForDelivery, type ConversationStoreSnapshot, type ConversationViewMode, type RecordedDeliveryEvent, type RetryingFailureCode, type RetryingOutboundMessage, type TrackedOutboundMessage } from "./conversation-store-state.ts";
 
 export type { ConversationStoreSnapshot, ConversationViewMode, TrackedOutboundMessage };

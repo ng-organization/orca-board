@@ -14,7 +14,7 @@ import {
   type BoardApiClientBundle,
   type BoardApiErrorCode,
 } from "../../shared/api/api-client.ts";
-import type { ConversationStore } from "./conversation-store.ts";
+import type { ConversationStore } from "../session/conversation-store.ts";
 
 const RETRY_BACKOFF_DELAYS_MS = [500, 1_000, 2_000, 4_000] as const;
 const MAX_RETRY_DURATION_MS = 5 * 60_000;

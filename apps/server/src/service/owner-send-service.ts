@@ -1,13 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-  OutboundMessageIdSchema,
-  SLASH_COMMAND_NAME_MAX_LENGTH,
-  type AgentId,
-  type OutboundMessageId,
-  type SendAgentMessageInput,
-  type SendableAgentStatus,
-  type SlashCommand,
-} from "@orca-board/contract";
+import { OutboundMessageIdSchema, SLASH_COMMAND_NAME_MAX_LENGTH, type AgentId, type OutboundMessageId, type SendAgentMessageInput, type SendableAgentStatus, type SlashCommand } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import { SLASH_COMMAND_TOKEN_PATTERN, type HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
@@ -15,13 +7,7 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import { inspectLocalProcess, type LocalProcessStatus } from "../adapters/process-tree.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
 import { createRemoteProcessInspector, type RemoteProcessInspector } from "../adapters/remote-process-check.ts";
-import {
-  checkSendableRuntime,
-  composeMessagePayload,
-  mapPutOrSendRpcError,
-  verifyLiveAgentProcessBeforeSend,
-  type AgentActionError,
-} from "./agent-action-guards.ts";
+import { checkSendableRuntime, composeMessagePayload, mapPutOrSendRpcError, verifyLiveAgentProcessBeforeSend, type AgentActionError } from "./agent-action-guards.ts";
 import type { AgentSlashCommandsService } from "./agent-slash-commands-service.ts";
 import type { AgentRuntimeTarget, BoardService } from "./board-service.ts";
 import type { ConversationService, PreSendWatermark } from "./conversation-service.ts";
