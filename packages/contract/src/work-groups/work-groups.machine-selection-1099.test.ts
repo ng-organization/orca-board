@@ -30,6 +30,7 @@
 // - 标准 1「packages/contract/src/config/ 零新增/修改」不写成常驻测试（钉死该目录内容会卡住以后合法改它的单），
 //   审查时用 git diff 核对；本文件只常驻检查 work-groups/ 目录的 check:layout 文件数上限。
 import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import * as contractNamespace from "../index.ts";
@@ -179,7 +180,7 @@ describe("标准 1：MachineSelectionRecordSchema 严格拒收负载数值、真
   });
 
   it("标准 1 machine-selection.ts 落在 packages/contract/src/work-groups/，该目录直接放的非测试文件不超过 12 个、文件总数不超过 24 个（check:layout 上限）", () => {
-    const files = readdirSync(import.meta.dirname, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
+    const files = readdirSync(join(import.meta.dirname, "."), { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
     const nonTest = files.filter((name) => !TEST_FILE.test(name));
     expect(nonTest).toContain("machine-selection.ts");
     expect(nonTest.length, nonTest.join(", ")).toBeLessThanOrEqual(12);
