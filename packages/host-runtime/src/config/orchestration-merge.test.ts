@@ -231,3 +231,54 @@ describe("orchestration [merge] and [projects] overrides", () => {
     expect(nonTableErr.issues[0]).toMatchObject({ source: "override.toml", line: 1, path: "merge" });
   });
 });
+
+describe("orchestration dotted assignment keys and range hints", () => {
+  it("locates dotted assignment keys and reports concrete [merge] valid ranges in hints", async () => {
+    const invalidMerge = await expectConfigError({
+      localOverrideToml: "# header\nmerge.poll_interval_seconds = 0\n",
+      localOverridePath: "override.toml",
+    });
+    expect(invalidMerge.issues[0]).toMatchObject({
+      source: "override.toml",
+      line: 2,
+      path: "merge.poll_interval_seconds",
+    });
+    expect(invalidMerge.issues[0]?.hint).toContain("1..600");
+
+    const invalidWait = await expectConfigError({
+      localOverrideToml: "[merge]\ndefault_wait_minutes = 1441\n",
+      localOverridePath: "override.toml",
+    });
+    expect(invalidWait.issues[0]?.hint).toContain("1..1440");
+
+    const invalidProject = await expectConfigError({
+      localOverrideToml: '# header\n[projects]\n"example/repo".merge_method = "fast-forward"\n',
+      localOverridePath: "override.toml",
+    });
+    expect(invalidProject.issues[0]).toMatchObject({
+      source: "override.toml",
+      line: 3,
+      path: "projects.example/repo.merge_method",
+    });
+
+    const validDotted = await loadOrchestrationConfig({
+      localOverrideToml: '# header\n[projects]\n"example/repo".merge_method = "squash"\n',
+      localOverridePath: "override.toml",
+    });
+    expect(validDotted.projectMergeMethodOrigins["example/repo"]).toEqual({
+      source: "override.toml",
+      line: 3,
+      path: "projects.example/repo.merge_method",
+    });
+
+    const unicodeKey = await loadOrchestrationConfig({
+      localOverrideToml: '[projects]\n"\\u0065xample/repo".merge_method = "merge"\n',
+      localOverridePath: "override.toml",
+    });
+    expect(unicodeKey.projectMergeMethodOrigins["example/repo"]).toEqual({
+      source: "override.toml",
+      line: 2,
+      path: "projects.example/repo.merge_method",
+    });
+  });
+});

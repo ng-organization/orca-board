@@ -61,14 +61,16 @@ export const ProjectOverridesTableSchema = z
     for (let i = 0; i < entries.length; i += 1) {
       const entry = entries[i];
       if (entry === undefined) continue;
-      if (seen.has(entry.id)) {
+      const trimmed = entry.id.trim();
+      const dedupeKey = trimmed.includes("/") ? trimmed.toLowerCase() : trimmed;
+      if (seen.has(dedupeKey)) {
         ctx.addIssue({
           code: "custom",
           path: [i, "id"],
           message: `duplicate project override id "${entry.id}"`,
         });
       }
-      seen.add(entry.id);
+      seen.add(dedupeKey);
     }
   });
 export type ProjectOverridesTable = z.infer<typeof ProjectOverridesTableSchema>;

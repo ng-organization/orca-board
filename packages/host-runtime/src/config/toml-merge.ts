@@ -47,6 +47,29 @@ const TOML_BASIC_ESCAPES: Readonly<Record<string, string>> = {
   "\\": "\\",
 };
 
+function readUnicodeEscape(
+  raw: string,
+  start: number,
+  digits: number,
+): { readonly value: string; readonly next: number } | null {
+  const hex = raw.slice(start, start + digits);
+  if (hex.length !== digits || !/^[0-9a-fA-F]+$/u.test(hex)) return null;
+  const codePoint = Number.parseInt(hex, 16);
+  if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return null;
+  return { value: String.fromCodePoint(codePoint), next: start + digits };
+}
+
+function readBasicEscape(
+  raw: string,
+  index: number,
+): { readonly value: string; readonly next: number } | null {
+  const esc = raw[index + 1];
+  if (esc === undefined) return null;
+  if (esc === "u") return readUnicodeEscape(raw, index + 2, 4);
+  if (esc === "U") return readUnicodeEscape(raw, index + 2, 8);
+  return { value: TOML_BASIC_ESCAPES[esc] ?? esc, next: index + 2 };
+}
+
 function readQuotedSegment(
   raw: string,
   start: number,
@@ -58,10 +81,10 @@ function readQuotedSegment(
     const ch = raw[i];
     if (ch === undefined) break;
     if (quote === '"' && ch === "\\") {
-      const esc = raw[i + 1];
-      if (esc === undefined) return null;
-      out += TOML_BASIC_ESCAPES[esc] ?? esc;
-      i += 2;
+      const decoded = readBasicEscape(raw, i);
+      if (decoded === null) return null;
+      out += decoded.value;
+      i = decoded.next;
       continue;
     }
     if (ch === quote) {
@@ -147,7 +170,7 @@ function matchesSectionPath(
   return sectionPath.every((seg, idx) => seg === targetPath[idx]);
 }
 
-function readAssignmentKey(trimmed: string): string | null {
+function readAssignmentKey(trimmed: string): readonly string[] | null {
   let quote: "'" | '"' | null = null;
   let escaped = false;
   let eqIdx = -1;
@@ -169,21 +192,19 @@ function readAssignmentKey(trimmed: string): string | null {
   if (eqIdx <= 0) {
     return null;
   }
-  const rawKey = trimmed.slice(0, eqIdx).trim();
-  const parsed = parseTomlKeyPath(rawKey);
-  return parsed !== null && parsed.length === 1 ? (parsed[0] ?? null) : rawKey;
+  return parseTomlKeyPath(trimmed.slice(0, eqIdx).trim());
 }
 
 function isTargetPathMatch(
   sectionPath: readonly string[],
   arrayIndex: number | null,
-  key: string,
+  keyPath: readonly string[],
   target: readonly string[],
 ): boolean {
   const fullPath =
     arrayIndex === null
-      ? [...sectionPath, key]
-      : [...sectionPath, String(arrayIndex), key];
+      ? [...sectionPath, ...keyPath]
+      : [...sectionPath, String(arrayIndex), ...keyPath];
   if (matchesSectionPath(fullPath, target)) {
     return true;
   }

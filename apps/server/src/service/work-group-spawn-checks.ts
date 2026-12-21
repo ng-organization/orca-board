@@ -185,8 +185,14 @@ export interface RunSpawnPreChecksParams {
 
 function runMergeMethodWorkflowGate(params: RunSpawnPreChecksParams): WorkGroupServiceError | null {
   const node = params.workflowNode;
-  if (node === undefined || !node.checks.includes("merge_method_allowed") || params.repoAllowedMergeMethods === undefined) {
+  if (node === undefined || !node.checks.includes("merge_method_allowed")) {
     return null;
+  }
+  if (params.repoAllowedMergeMethods === undefined) {
+    return invalidInput(
+      "workflowNode",
+      `Workflow node "${node.id}" check "merge_method_allowed" requires repository allowed merge methods (repoAllowedMergeMethods).`,
+    );
   }
   const mergeRes = checkMergeMethodAllowed({
     repoAllowed: params.repoAllowedMergeMethods,
