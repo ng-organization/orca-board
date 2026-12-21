@@ -15,6 +15,8 @@ const DISPLAY_ROLE_MESSAGE_KEYS = {
 } as const satisfies Record<KnownTeamRoleKey, MessageKey> & Partial<Record<string, MessageKey>>;
 
 const DIRECT_TEAM_ROLES = new Set<KnownTeamRoleKey>(["liaison", "dispatcher", "lead", "reviewer", "verifier"]);
+const SIDE_ROLES = new Set<string>(["researcher", "side_reviewer", "prototyper"]);
+const SIDE_GROUP_LABEL = "side";
 
 export function parseKnownTeamRole(roleLabel: string | null): KnownTeamRoleKey | null {
   if (roleLabel === null) return null;
@@ -22,6 +24,12 @@ export function parseKnownTeamRole(roleLabel: string | null): KnownTeamRoleKey |
     return DIRECT_TEAM_ROLES.has(roleLabel) ? roleLabel : null;
   }
   return roleLabel === "worker" || roleLabel.startsWith("worker.") ? "worker" : null;
+}
+
+export function isSideRole(roleLabel: string | null, groupLabel: string | null): boolean {
+  if (roleLabel === "base" || parseKnownTeamRole(roleLabel) !== null) return false;
+  if (roleLabel !== null && SIDE_ROLES.has(roleLabel)) return true;
+  return groupLabel !== null && groupLabel.trim() === SIDE_GROUP_LABEL;
 }
 
 function lookupDisplayRoleMessageKey(roleLabel: string | null) {
@@ -52,9 +60,11 @@ export function resolveTreeRowLabels(
   const messageKey = lookupDisplayRoleMessageKey(roleLabel);
   const localizedRoleLabel = messageKey !== null ? t(locale, messageKey) : roleLabel;
   const zhRoleLabel = messageKey !== null ? t("zh-CN", messageKey) : roleLabel;
+  const hideSideGroup =
+    isSideRole(roleLabel, groupLabel) && groupLabel !== null && groupLabel.trim() === SIDE_GROUP_LABEL;
   return {
     roleLabel: localizedRoleLabel,
-    groupLabel: suppressGroupLabel ? null : groupLabel,
+    groupLabel: suppressGroupLabel || hideSideGroup ? null : groupLabel,
     hideRoleTag: displayName !== undefined && hasRolePrefixInName(displayName, localizedRoleLabel, zhRoleLabel),
   };
 }

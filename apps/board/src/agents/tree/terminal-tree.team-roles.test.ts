@@ -4,6 +4,7 @@ import type {
   ProjectGroup,
 } from "@orca-board/contract";
 import { expect, it } from "vitest";
+import { resolveTreeRowLabels } from "../../terminals/tree/role-labels.ts";
 import {
   flattenProjectTreeRows,
   resolveTreeKeyAction,
@@ -20,7 +21,7 @@ function agent(
 ): AgentSummary {
   return {
     id, terminalId: opts.terminalId ?? id, machineCode: "m1", machineLabel: null,
-    projectId: ALPHA_ID, name, provider: "claude_code",
+    projectId: opts.projectId ?? ALPHA_ID, name, provider: "claude_code",
     statusSince: "2026-12-09T09:00:00.000Z", activity: null, turnSeq: 1,
     parentTerminalId: opts.parentTerminalId ?? null,
     roleLabel: opts.roleLabel ?? null, groupLabel: opts.groupLabel ?? null,
@@ -126,4 +127,103 @@ it("collapses plain-only groups behind parent plain toggle and expands them with
     "m1:c@2:blank,elbow",
     "m1:q2@0:",
   ]);
+});
+
+it("places side roles and non-team groupLabel=side entries under primary liaison without creating a side group row", () => {
+  const project: ProjectGroup = {
+    kind: "local",
+    id: ALPHA_ID,
+    machineCode: "m1",
+    name: "alpha",
+    agents: [
+      agent("m1:q2", "z-liaison", { roleLabel: "liaison" }),
+      agent("m1:q1", "a-liaison", { roleLabel: "liaison" }),
+      agent("m1:s1", "a-disp", { roleLabel: "dispatcher" }),
+      agent("m1:rs", "b-researcher", { roleLabel: "researcher", groupLabel: "side", parentTerminalId: "m1:s1" }),
+      agent("m1:custom", "c-custom-side", { roleLabel: "ad_hoc", groupLabel: "side", parentTerminalId: "m1:s1" }),
+      agent("m1:unlabeled", "d-unlabeled-side", { roleLabel: null, groupLabel: "side" }),
+    ],
+  };
+  const [section] = buildTerminalTree([project]);
+  expect(section).toBeDefined();
+  if (section === undefined) return;
+  const rows = flattenProjectTreeRows(section, new Set());
+  expect(formatRows(rows)).toEqual([
+    "m1:q1@0:",
+    "m1:s1@1:tee",
+    "m1:rs@1:tee",
+    "m1:custom@1:tee",
+    "m1:unlabeled@1:elbow",
+    "m1:q2@0:",
+  ]);
+});
+
+it("keeps known team roles with groupLabel=side in a regular team group and falls back side entries to root without liaison", () => {
+  const betaId = "local:m1:bbbbbbbbbbbbbbbb";
+  const withKnownTeamSideGroup: ProjectGroup = {
+    kind: "local",
+    id: ALPHA_ID,
+    machineCode: "m1",
+    name: "alpha",
+    agents: [
+      agent("m1:q1", "a-liaison", { roleLabel: "liaison" }),
+      agent("m1:w1", "a-worker", { roleLabel: "worker.simple", groupLabel: "side" }),
+    ],
+  };
+  const withoutLiaison: ProjectGroup = {
+    kind: "local",
+    id: betaId,
+    machineCode: "m1",
+    name: "beta",
+    agents: [
+      agent("m1:s2", "a-disp", { projectId: betaId, roleLabel: "dispatcher" }),
+      agent("m1:pt", "b-proto", { projectId: betaId, roleLabel: "prototyper", groupLabel: "side", parentTerminalId: "m1:s2" }),
+      agent("m1:ad", "c-adhoc", { projectId: betaId, roleLabel: "helper", groupLabel: "side", parentTerminalId: "m1:s2" }),
+    ],
+  };
+  const sections = buildTerminalTree([withKnownTeamSideGroup, withoutLiaison]);
+  const alpha = sections.find((s) => s.project.id === ALPHA_ID);
+  const beta = sections.find((s) => s.project.id === betaId);
+  expect(alpha).toBeDefined();
+  expect(beta).toBeDefined();
+  if (alpha === undefined || beta === undefined) return;
+
+  expect(formatRows(flattenProjectTreeRows(alpha, new Set()))).toEqual([
+    "m1:q1@0:",
+    "group(side)@1:elbow",
+    "m1:w1@2:blank,elbow",
+  ]);
+  expect(formatRows(flattenProjectTreeRows(beta, new Set()))).toEqual([
+    "m1:s2@0:",
+    "m1:pt@0:",
+    "m1:ad@0:",
+  ]);
+});
+
+it("suppresses redundant side group label for side roles while keeping localized role labels and non-side groups", () => {
+  expect(resolveTreeRowLabels("zh-CN", "researcher", "side", false)).toEqual({
+    roleLabel: "调研",
+    groupLabel: null,
+    hideRoleTag: false,
+  });
+  expect(resolveTreeRowLabels("en", "side_reviewer", "side", false)).toEqual({
+    roleLabel: "Side reviewer",
+    groupLabel: null,
+    hideRoleTag: false,
+  });
+  expect(resolveTreeRowLabels("zh-CN", "prototyper", "side", false)).toEqual({
+    roleLabel: "原型",
+    groupLabel: null,
+    hideRoleTag: false,
+  });
+  expect(resolveTreeRowLabels("zh-CN", "ad_hoc", "side", false)).toEqual({
+    roleLabel: "ad_hoc",
+    groupLabel: null,
+    hideRoleTag: false,
+  });
+  expect(resolveTreeRowLabels("zh-CN", "worker.simple", "side", false)).toEqual({
+    roleLabel: "工人",
+    groupLabel: "side",
+    hideRoleTag: false,
+  });
 });
