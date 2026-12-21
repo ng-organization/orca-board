@@ -12,7 +12,7 @@ import {
 } from "@orca-board/contract";
 import type { AccountsConfigMap, QuotaSectionConfig } from "../adapters/config-schema.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
-import type { ProcessNodeInfo } from "../adapters/process-tree.ts";
+import type { ListProcessesOptions, ProcessNodeInfo } from "../adapters/process-tree.ts";
 import { runQuotaCommand } from "../adapters/quota-command.ts";
 import { parseQuotaCommandOutput, type QuotaRunningInstance } from "../adapters/quota-parsers.ts";
 import {
@@ -31,13 +31,13 @@ export interface CreateQuotaServiceOptions {
   readonly logger: ServerLogger;
   readonly now?: () => Date;
   readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly listLocalProcesses?: () => Promise<readonly ProcessNodeInfo[]>;
+  readonly listLocalProcesses?: (options?: ListProcessesOptions) => Promise<readonly ProcessNodeInfo[]>;
 }
 
 export interface QuotaService {
   listQuota(input?: ListQuotaInput): Promise<ListQuotaOutput>;
   resolveAgentQuotaAccount(input: ResolveAgentQuotaAccountInput): string | null;
-  listLocalProcesses?(): Promise<readonly ProcessNodeInfo[]>;
+  listLocalProcesses?(options?: ListProcessesOptions): Promise<readonly ProcessNodeInfo[]>;
   dispose(): void;
 }
 
@@ -102,7 +102,7 @@ class QuotaServiceImpl implements QuotaService {
   private readonly logger: ServerLogger;
   private readonly now: () => Date;
   private readonly env: Readonly<Record<string, string | undefined>> | undefined;
-  private readonly listLocalProcessesFn: (() => Promise<readonly ProcessNodeInfo[]>) | undefined;
+  private readonly listLocalProcessesFn: ((options?: ListProcessesOptions) => Promise<readonly ProcessNodeInfo[]>) | undefined;
   private readonly activeCancels = new Set<() => void>();
   private readonly lastGoodGroups = new Map<QuotaProvider, QuotaProviderGroup>();
   private readonly runningInstancesByProvider = new Map<QuotaProvider, readonly QuotaRunningInstance[]>();
@@ -290,8 +290,8 @@ class QuotaServiceImpl implements QuotaService {
     });
   }
 
-  async listLocalProcesses(): Promise<readonly ProcessNodeInfo[]> {
-    return (await this.listLocalProcessesFn?.()) ?? [];
+  async listLocalProcesses(options?: ListProcessesOptions): Promise<readonly ProcessNodeInfo[]> {
+    return (await this.listLocalProcessesFn?.(options)) ?? [];
   }
 
   dispose(): void {

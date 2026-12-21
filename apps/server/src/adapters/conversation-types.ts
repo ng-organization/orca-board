@@ -53,8 +53,51 @@ export interface SessionLocateTarget {
   readonly cwd: string;
 }
 
+export type LocatedSessionMeta =
+  | {
+      readonly provider: "claude_code";
+      readonly matchedPid: number;
+      readonly startTimeTicks: number | null;
+      readonly sessionFilePath: string;
+      readonly fallbackCwd: string;
+    }
+  | {
+      readonly provider: "agy";
+      readonly matchedPid: number;
+      readonly lockPath: string;
+      readonly lockDir: string;
+      readonly knownLockNames: ReadonlySet<string>;
+    };
+
+export interface SessionLocateWithMetaResult {
+  readonly result: SessionLocateResult;
+  readonly meta: LocatedSessionMeta | null;
+}
+
+export interface CachedSessionRecheckOptions {
+  readonly checkPidAlive: boolean;
+  readonly checkNewLocks: boolean;
+}
+
+export type CachedSessionRecheckResult =
+  | { readonly kind: "unchanged" }
+  | {
+      readonly kind: "located";
+      readonly session: LocatedSession;
+      readonly meta: LocatedSessionMeta;
+      readonly foregroundAlive?: boolean;
+    }
+  | { readonly kind: "invalidated" };
+
 export interface SessionLocatorPort {
   locate(target: SessionLocateTarget): Promise<SessionLocateResult>;
+  locateWithMeta?(target: SessionLocateTarget): Promise<SessionLocateWithMetaResult>;
+  recheckCached?(
+    target: SessionLocateTarget,
+    meta: LocatedSessionMeta,
+    cachedSession: LocatedSession,
+    options: CachedSessionRecheckOptions,
+  ): Promise<CachedSessionRecheckResult>;
 }
 
 export type AgyFullField =

@@ -15,7 +15,7 @@ import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { ServerAlreadyRunningError, type ExclusiveFileLock } from "./adapters/lock.ts";
 import type { ServerLogger } from "./adapters/logger.ts";
-import { parsePsPidPpidOutput } from "./adapters/process-tree.ts";
+import { createLocalProcessProbe, isProcessCommandFailure, type LocalProcessProbe } from "./adapters/process-tree.ts";
 import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
@@ -99,15 +99,16 @@ function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, option
 }
 
 function createQuotaServiceForRuntime(
-  config: ServerConfig, herdrClient: HerdrClientPort, logger: ServerLogger, nowOpt: { readonly now?: () => Date },
+  config: ServerConfig, localProbe: LocalProcessProbe, logger: ServerLogger, nowOpt: { readonly now?: () => Date },
 ): QuotaService {
   return createQuotaService({
     commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
     quotaTools: config.quotaTools, quotaConfig: config.quota, accountsConfig: config.accounts, logger, ...nowOpt,
-    listLocalProcesses: async () => {
-      const res = await herdrClient.execOnMachine({ machineName: "m1", onLocalCore: true, argv: ["ps", "-eo", "pid=,ppid=,comm="], timeoutSeconds: 3 });
-      return !res.timed_out && res.code === 0 ? parsePsPidPpidOutput(res.stdout.toString("utf8")) : [];
-    },
+    listLocalProcesses: (opts) => localProbe.listProcesses(opts).catch((err: unknown) => {
+      if (!isProcessCommandFailure(err)) throw err;
+      logger.debug("quota_process_list_failed", { error: err });
+      return [];
+    }),
   });
 }
 
@@ -128,16 +129,16 @@ function createRuntimeAlertsService(params: {
 
 function createRuntimeAgentAndAlertsServices(params: {
   readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
-  readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
+  readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort; readonly localProbe: LocalProcessProbe;
   readonly store: StoragePort; readonly authService: AuthService; readonly boardService: BoardService;
   readonly eventBus: BoardEventBus; readonly logger: ServerLogger; readonly boundPortRef: { port: number };
   readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
   readonly options?: StartServerOptions;
 }) {
-  const { config, orchestration, herdrClient, herdrDispatch, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, options } = params;
+  const { config, orchestration, herdrClient, herdrDispatch, localProbe, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, options } = params;
   const remoteQueue = new PerMachineSerialQueue();
   const sessionLocator = options?.sessionLocator ?? createSessionLocator({
-    herdrClient, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
+    herdrClient, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, localProbe,
     ...(options?.claudeHomeDir !== undefined ? { claudeHomeDir: options.claudeHomeDir } : {}),
   });
   const conversationService = createConversationService({
@@ -162,7 +163,8 @@ function createRuntimeAgentAndAlertsServices(params: {
 function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
-  const quotaService = createQuotaServiceForRuntime(config, herdrClient, logger, nowOpt);
+  const localProbe = createLocalProcessProbe();
+  const quotaService = createQuotaServiceForRuntime(config, localProbe, logger, nowOpt);
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const sessionQuotaStore = createSessionQuotaStore({ stateDir: config.paths.stateDir, extraHomePrefixes: [homeOpt.homeDir] });
   const boundPortRef = { port: config.server.port };
@@ -185,7 +187,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
   });
-  const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, herdrClient, herdrDispatch, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
+  const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, herdrClient, herdrDispatch, localProbe, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
     boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}),
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,

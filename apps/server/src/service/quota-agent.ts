@@ -94,7 +94,11 @@ function createMemoizedProcessTreeLoader(
   return () => {
     const terminalPid = terminal?.pid ?? null;
     if (terminalPid === null || terminalPid <= 0) return Promise.resolve([]);
-    pending ??= quotaService.listLocalProcesses?.() ?? Promise.resolve([]);
+    pending ??=
+      quotaService.listLocalProcesses?.({
+        rootPid: terminalPid,
+        foregroundPid: terminal?.foreground?.pid ?? null,
+      }) ?? Promise.resolve([]);
     return pending;
   };
 }
