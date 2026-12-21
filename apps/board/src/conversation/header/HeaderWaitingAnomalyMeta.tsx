@@ -112,16 +112,9 @@ export function HeaderWaitingOrAnomalyMeta(props: {
   readonly isDisconnected: boolean;
   readonly referenceNowMs: number | undefined;
   readonly stallMinutes: number;
-  readonly separatorClassName: string;
 }): ReactElement | null {
-  const {
-    locale,
-    agent,
-    isDisconnected,
-    referenceNowMs,
-    stallMinutes,
-    separatorClassName,
-  } = props;
+  const { locale, agent, isDisconnected, referenceNowMs, stallMinutes } = props;
+  if (agent.status === "waiting") return null;
   const anomaly = resolveEffectiveAnomaly(agent, referenceNowMs, stallMinutes);
   const nowMs = referenceNowMs ?? 0;
   const label =
@@ -130,25 +123,23 @@ export function HeaderWaitingOrAnomalyMeta(props: {
       : resolveRowWaitingText(locale, agent, null, nowMs);
   if (label === null) return null;
   const colorClass = isDisconnected
-    ? "text-text-muted"
+    ? "bg-bg-subtle text-text-muted"
     : anomaly !== null && isSevereAnomaly(anomaly)
-      ? "font-semibold text-danger-fg"
+      ? "bg-status-error-bg font-semibold text-danger-fg"
       : anomaly !== null
-        ? "font-semibold text-status-waiting-fg"
-        : "text-text-secondary";
+        ? "bg-warning-badge-bg font-semibold text-status-waiting-fg"
+        : "bg-bg-raised text-text-secondary";
   return (
-    <>
-      <span className={separatorClassName}>
-        {t(locale, "conversation.header_meta_separator")}
-      </span>
-      <span
-        data-testid="conversation-header-waiting-or-anomaly"
-        data-agent-anomaly={anomaly?.kind}
-        title={label}
-        className={mergeClassNames("min-w-0 shrink truncate", colorClass)}
-      >
-        {label}
-      </span>
-    </>
+    <span
+      data-testid="conversation-header-waiting-or-anomaly"
+      data-agent-anomaly={anomaly?.kind}
+      title={label}
+      className={mergeClassNames(
+        "inline-flex min-w-0 shrink items-center truncate rounded-sm px-1.5 py-0 text-compact leading-tight whitespace-nowrap",
+        colorClass,
+      )}
+    >
+      {label}
+    </span>
   );
 }

@@ -41,7 +41,7 @@ function makeTempDir(prefix: string): string {
 }
 
 function buildTerminals(workDir: string): readonly FakeHerdrTerminalSpec[] {
-  const createdMs = Date.parse("2026-12-09T09:00:00.000Z");
+  const createdMs = Date.now() - 120_000;
   const base = (address: string, name: string, offset: number): FakeHerdrTerminalSpec => ({
     address, name, labels: {}, cwd: workDir, state: "live", createdMs: createdMs + offset,
     statusMs: createdMs + offset + 60_000, turn: 1, reported: true, pid: 300 + offset, screen: "DENSE_ROWS_SCREEN",

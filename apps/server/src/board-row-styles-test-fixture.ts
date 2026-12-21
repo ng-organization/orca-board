@@ -91,7 +91,7 @@ function statusFields(kind: HcKind): { readonly turn: number; readonly reported:
 function toScenarioSpec(rootDir: string, spec: ScenarioTerminal, index: number): FakeHerdrTerminalSpec {
   const cwd = spec.cwd.startsWith("/") ? spec.cwd : join(rootDir, spec.cwd);
   const program = spec.kind === "shell" ? "bash" : "claude";
-  const created = Date.parse("2026-12-10T08:00:00.000Z") + index * 1_000;
+  const created = Date.now() - 120_000 + index * 1_000;
   const pid = 5_000 + index;
   return {
     ...statusFields(spec.kind),

@@ -65,7 +65,7 @@ function hcStatusFields(status: HcStatus): { readonly turn: number; readonly rep
 }
 
 function toDotTerminalSpec(workDir: string, spec: DotTerminal, index: number): FakeHerdrTerminalSpec {
-  const createdMs = Date.parse("2026-12-09T09:00:00.000Z") + index * 1_000;
+  const createdMs = Date.now() - 120_000 + index * 1_000;
   const program = spec.status === "shell" ? "bash" : "claude";
   return {
     ...hcStatusFields(spec.status),

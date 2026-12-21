@@ -86,7 +86,7 @@ export const STANDARD_LAYERS: Readonly<Record<string, number>> = {
 
 function toLookTerminalSpec(rootDir: string, spec: LookTerminal, index: number): FakeHerdrTerminalSpec {
   const cwd = join(rootDir, spec.project);
-  const created = Date.parse("2026-12-10T09:00:00.000Z") + index * 1_000;
+  const created = Date.now() - 120_000 + index * 1_000;
   const program = { claude: "claude", agy: "antigravity", shell: "bash" }[spec.kind];
   const ai = spec.kind !== "shell";
   return {
