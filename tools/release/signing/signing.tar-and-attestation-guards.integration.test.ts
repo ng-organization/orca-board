@@ -22,6 +22,11 @@ import {
 import { afterEach, expect, it } from "vitest";
 import { runReleaseSignGitHubTag } from "./sign-github.ts";
 import { runReleaseKeygen, runReleaseSignDirectory } from "./sign-ops.ts";
+import {
+  INSTALL_SCRIPT_REPO_PATH,
+  RELEASE_INSTALL_SCRIPT_FILENAME,
+} from "../packaging/install-script.ts";
+import { readGitFileBytesAtCommit } from "../packaging/git-ops.ts";
 import { prepareStagedReleaseApp } from "../packaging/staging.ts";
 
 const execFileAsync = promisify(execFile);
@@ -163,6 +168,11 @@ async function buildDuplicateArchiveFixture(dir: string, pass: string) {
   };
   await writeFile(join(artifactsDir, RELEASE_MANIFEST_FILENAME), serializeReleaseManifest(manifest), "utf8");
   await writeFile(join(artifactsDir, RELEASE_CHECKSUMS_FILENAME), formatReleaseChecksums(manifest), "utf8");
+  const commitInstallBytes = await readGitFileBytesAtCommit(REPO_ROOT, commitSha, INSTALL_SCRIPT_REPO_PATH);
+  if (commitInstallBytes === null) {
+    throw new Error(`Missing ${INSTALL_SCRIPT_REPO_PATH} at ${commitSha}`);
+  }
+  await writeFile(join(artifactsDir, RELEASE_INSTALL_SCRIPT_FILENAME), commitInstallBytes, { mode: 0o755 });
   return { privPath, pubPath, artifactsDir };
 }
 
@@ -222,6 +232,7 @@ it("Audit2 #3: runReleaseSignGitHubTag verifies GitHub attestations before promp
   const fullAssets = [
     RELEASE_MANIFEST_FILENAME,
     RELEASE_CHECKSUMS_FILENAME,
+    RELEASE_INSTALL_SCRIPT_FILENAME,
     ...RELEASE_TARGETS.map((t) => formatReleaseArchiveFilename("0.1.0", t)),
   ].map((name) => ({ name, browser_download_url: `https://example.test/${name}` }));
 

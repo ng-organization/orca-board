@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   RELEASE_CHECKSUMS_FILENAME,
@@ -15,6 +15,10 @@ import {
   parseJson,
 } from "@orca-board/contract";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  RELEASE_INSTALL_SCRIPT_FILENAME,
+  RELEASE_INSTALL_SCRIPT_SIGNATURE_FILENAME,
+} from "../packaging/install-script.ts";
 import {
   buildPackedReleaseFixture,
   clonePackedReleaseDir,
@@ -42,6 +46,7 @@ const FAKE_GITHUB_RELEASES_BODY = JSON.stringify([
     assets: [
       RELEASE_MANIFEST_FILENAME,
       RELEASE_CHECKSUMS_FILENAME,
+      RELEASE_INSTALL_SCRIPT_FILENAME,
       ...RELEASE_TARGETS.map((t) => formatReleaseArchiveFilename(RELEASE_VERSION, t)),
     ].map((name) => ({ name, browser_download_url: `https://example.invalid/assets/${name}` })),
   },
@@ -207,7 +212,7 @@ const fakeGitHubReleasesFetch: typeof fetch = (input) => {
 
 async function signViaSignGitHub(fx: PreparedSignFixture) {
   const taggedRepoDir = await getTaggedRepoDir(fx.packed.headSha);
-  const uploadedSignatures: string[] = [];
+  const uploadedFiles = new Map<string, Buffer>();
   const publishedTags: string[] = [];
   const outcome = await settle(
     runReleaseSignGitHubTag({
@@ -232,7 +237,7 @@ async function signViaSignGitHub(fx: PreparedSignFixture) {
         if (tag !== RELEASE_TAG || repo !== FAKE_GITHUB_REPO) {
           throw new Error(`fake GitHub has no release ${repo}@${tag}`);
         }
-        uploadedSignatures.push(await readFile(sigPath, "utf8"));
+        uploadedFiles.set(basename(sigPath), await readFile(sigPath));
       },
       publishRelease: (tag) => {
         publishedTags.push(tag);
@@ -240,7 +245,7 @@ async function signViaSignGitHub(fx: PreparedSignFixture) {
       },
     }),
   );
-  return { outcome, manifestText: fx.packedManifestText, uploadedSignatures, publishedTags };
+  return { outcome, manifestText: fx.packedManifestText, uploadedFiles, publishedTags };
 }
 
 describe("#182 criterion 1 / sign-ops release:sign (--dir)", () => {
@@ -267,13 +272,15 @@ describe("#182 criterion 1 / sign-ops release:sign (--dir)", () => {
 describe("#182 criterion 1 / sign-github release:sign (--tag, fake GitHub)", () => {
   it("baseline without terminal variables: signs, uploads a signature that verifies with the public key, and publishes", async () => {
     const fx = requirePreparedFixture();
-    const { outcome, manifestText, uploadedSignatures, publishedTags } = await signViaSignGitHub(fx);
+    const { outcome, manifestText, uploadedFiles, publishedTags } = await signViaSignGitHub(fx);
     expect(outcome).toEqual({ ok: true, message: "" });
-    expect(uploadedSignatures).toHaveLength(1);
+    expect([...uploadedFiles.keys()].sort()).toEqual(
+      [RELEASE_INSTALL_SCRIPT_SIGNATURE_FILENAME, RELEASE_SIGNATURE_FILENAME].sort(),
+    );
     expect(
       signatureVerifiesWithPublicKey({
         manifestText,
-        signatureText: uploadedSignatures[0] ?? "",
+        signatureText: uploadedFiles.get(RELEASE_SIGNATURE_FILENAME)?.toString("utf8") ?? "",
         publicKey: fx.publicKey,
       }),
     ).toBe(true);
@@ -285,14 +292,16 @@ describe("#182 criterion 1 / sign-github release:sign (--tag, fake GitHub)", () 
     async (name) => {
       const fx = requirePreparedFixture();
       vi.stubEnv(name, FAKE_TERMINAL_VALUES[name]);
-      const { outcome, manifestText, uploadedSignatures, publishedTags } = await signViaSignGitHub(fx);
+      const { outcome, manifestText, uploadedFiles, publishedTags } = await signViaSignGitHub(fx);
       expect(outcome.message).not.toContain("拒绝在 AI 终端里执行");
       expect(outcome).toEqual({ ok: true, message: "" });
-      expect(uploadedSignatures).toHaveLength(1);
+      expect([...uploadedFiles.keys()].sort()).toEqual(
+        [RELEASE_INSTALL_SCRIPT_SIGNATURE_FILENAME, RELEASE_SIGNATURE_FILENAME].sort(),
+      );
       expect(
         signatureVerifiesWithPublicKey({
           manifestText,
-          signatureText: uploadedSignatures[0] ?? "",
+          signatureText: uploadedFiles.get(RELEASE_SIGNATURE_FILENAME)?.toString("utf8") ?? "",
           publicKey: fx.publicKey,
         }),
       ).toBe(true);

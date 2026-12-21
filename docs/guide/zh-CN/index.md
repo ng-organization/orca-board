@@ -11,7 +11,7 @@
 运行 `install.sh` 并传入官方 GitHub Release 页面公布的 Ed25519 发版公钥 SHA-256 指纹完成安装与硬比对：
 
 ```bash
-curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64位十六进制公钥指纹>
+curl -fsSL https://github.com/ng-organization/orca-board/releases/latest/download/install.sh | sh -s -- --expected-key-fingerprint <64位十六进制公钥指纹>
 ```
 
 `install.sh` 的安全校验流程：

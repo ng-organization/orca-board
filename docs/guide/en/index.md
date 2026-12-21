@@ -11,7 +11,7 @@ This guide walks through installing, configuring, diagnosing, upgrading, rolling
 Run `install.sh` and enforce the Ed25519 release public key SHA-256 fingerprint published on the official GitHub Release page:
 
 ```bash
-curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64-char-sha256-hex>
+curl -fsSL https://github.com/ng-organization/orca-board/releases/latest/download/install.sh | sh -s -- --expected-key-fingerprint <64-char-sha256-hex>
 ```
 
 What `install.sh` guarantees:

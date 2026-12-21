@@ -195,15 +195,13 @@ export function generateEncryptedEd25519KeyPair(passphrase: string): {
   };
 }
 
-export function signCanonicalManifestWithEncryptedKey(params: {
-  readonly manifestText: string;
+function unlockVerifiedEd25519PrivateKey(params: {
   readonly encryptedPrivateKeyPem: string;
   readonly passphrase: string;
   readonly expectedPublicKeyPem: string;
-  readonly signedAt?: string;
 }): {
-  readonly signature: ReleaseSignatureFile;
-  readonly signatureText: string;
+  readonly expectedPub: ParsedEd25519PublicKey;
+  readonly privateKey: KeyObject;
 } {
   assertEncryptedPrivateKeyPem(params.encryptedPrivateKeyPem);
   const expectedPub = parseEd25519SpkiPublicKey(params.expectedPublicKeyPem);
@@ -228,7 +226,20 @@ export function signCanonicalManifestWithEncryptedKey(params: {
       "本地私钥对应的公钥指纹与仓库固定公钥不一致，已拒绝盖章。请核对使用的私钥文件或先完成公钥轮换。",
     );
   }
+  return { expectedPub, privateKey };
+}
 
+export function signCanonicalManifestWithEncryptedKey(params: {
+  readonly manifestText: string;
+  readonly encryptedPrivateKeyPem: string;
+  readonly passphrase: string;
+  readonly expectedPublicKeyPem: string;
+  readonly signedAt?: string;
+}): {
+  readonly signature: ReleaseSignatureFile;
+  readonly signatureText: string;
+} {
+  const { expectedPub, privateKey } = unlockVerifiedEd25519PrivateKey(params);
   const manifestSha256 = createHash("sha256")
     .update(params.manifestText, "utf8")
     .digest("hex");
@@ -252,4 +263,18 @@ export function signCanonicalManifestWithEncryptedKey(params: {
     signature,
     signatureText: serializeReleaseSignatureFile(signature),
   };
+}
+
+export function signDetachedBytesWithEncryptedKey(params: {
+  readonly content: Uint8Array;
+  readonly encryptedPrivateKeyPem: string;
+  readonly passphrase: string;
+  readonly expectedPublicKeyPem: string;
+}): Buffer {
+  const { expectedPub, privateKey } = unlockVerifiedEd25519PrivateKey(params);
+  const rawSig = sign(null, params.content, privateKey);
+  if (rawSig.length !== 64 || !verify(null, params.content, expectedPub.keyObject, rawSig)) {
+    throw new Error("内部自验失败：生成的 Ed25519 独立签名未通过公钥校验。");
+  }
+  return rawSig;
 }

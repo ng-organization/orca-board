@@ -249,15 +249,28 @@ export async function resolveGitCommitSha(cwd: string, refSpec: string): Promise
   return GitCommitShaSchema.parse(stdout.trim());
 }
 
-export async function readGitFileAtCommit(cwd: string, commitSha: string, repoRelPath: string): Promise<string | null> {
+export async function readGitFileBytesAtCommit(
+  cwd: string,
+  commitSha: string,
+  repoRelPath: string,
+): Promise<Buffer | null> {
   const validSha = GitCommitShaSchema.parse(commitSha);
   try {
-    const { stdout } = await execFileAsync("git", ["show", `${validSha}:${repoRelPath}`], { cwd, maxBuffer: 4 * 1024 * 1024 });
+    const { stdout } = await execFileAsync("git", ["show", `${validSha}:${repoRelPath}`], {
+      cwd,
+      encoding: "buffer",
+      maxBuffer: 4 * 1024 * 1024,
+    });
     return stdout;
   } catch (err: unknown) {
     if (err instanceof Error) return null;
     throw err;
   }
+}
+
+export async function readGitFileAtCommit(cwd: string, commitSha: string, repoRelPath: string): Promise<string | null> {
+  const bytes = await readGitFileBytesAtCommit(cwd, commitSha, repoRelPath);
+  return bytes === null ? null : bytes.toString("utf8");
 }
 
 export async function verifyCommitOnMainBranch(params: {

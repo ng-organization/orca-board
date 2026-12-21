@@ -13,6 +13,7 @@ import {
   type DocsCheckSource,
   type DocsViolation,
 } from "./bilingual.ts";
+import { checkInstallUrlPlaceholders } from "./install-url.ts";
 import {
   MAX_INSTRUCTION_LINES,
   checkInstructionFileLimit,
@@ -76,6 +77,7 @@ export async function checkDocs(source: DocsCheckSource): Promise<DocsCheckResul
 
   await checkReadmePair(source, violations);
   const pairedGuideCount = await checkBilingualGuides(sortedFiles, source, violations);
+  await checkInstallUrlPlaceholders(sortedFiles, source, violations);
 
   const instructionTargets = collectInstructionTargets(sortedFiles, violations);
   const instructionReports: ExpandedInstructionReport[] = [];

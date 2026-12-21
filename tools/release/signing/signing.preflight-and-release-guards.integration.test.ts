@@ -24,6 +24,7 @@ import {
 } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { runDetachedNode } from "../../testing/fixtures/detached-node.integration-helper.ts";
+import { RELEASE_INSTALL_SCRIPT_FILENAME } from "../packaging/install-script.ts";
 import { runReleasePreflight } from "../release-preflight.ts";
 import { assertPrivateKeyOutsideRepo } from "./crypto.ts";
 import { findHighestPublishedReleaseSeq } from "./github-release.ts";
@@ -212,6 +213,7 @@ it("Audit #2: runReleaseSignGitHubTag rejects already-published or already-signe
   const fullAssets = [
     RELEASE_MANIFEST_FILENAME,
     RELEASE_CHECKSUMS_FILENAME,
+    RELEASE_INSTALL_SCRIPT_FILENAME,
     ...RELEASE_TARGETS.map((t) => formatReleaseArchiveFilename("0.1.0", t)),
   ].map((name) => ({ name, browser_download_url: `https://example.test/${name}` }));
   const base = { repoRoot: repoDir, tag: "v0.1.0", mainRef: "refs/heads/main", env: {}, tokenOverride: "test-token" };

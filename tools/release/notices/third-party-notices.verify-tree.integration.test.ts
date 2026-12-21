@@ -15,6 +15,7 @@ import {
   type PackageReleaseOptions,
   type PackageReleaseResult,
 } from "../packaging/bundle.ts";
+import { INSTALL_SCRIPT_REPO_PATH } from "../packaging/install-script.ts";
 import { packDirectoryToStrictTarGz, snapshotStrictTarGz } from "../packaging/tar-fs.ts";
 import { parseEd25519SpkiPublicKey } from "../signing/crypto.ts";
 import { runReleaseKeygen } from "../signing/sign-ops.ts";
@@ -173,9 +174,12 @@ async function commitCleanLicenseAndNotices(
   noticesText: string,
 ): Promise<string> {
   const noticesPath = join(fakeRepo, THIRD_PARTY_NOTICES_REPO_PATH);
+  const installScriptPath = join(fakeRepo, INSTALL_SCRIPT_REPO_PATH);
   await mkdir(dirname(noticesPath), { recursive: true });
+  await mkdir(dirname(installScriptPath), { recursive: true });
   await writeFile(join(fakeRepo, "LICENSE"), licenseText, "utf8");
   await writeFile(noticesPath, noticesText, "utf8");
+  await writeFile(installScriptPath, "#!/bin/sh\nexit 0\n", { encoding: "utf8", mode: 0o755 });
   await execFileAsync("git", ["add", "."], { cwd: fakeRepo, env: GIT_TEST_ENV });
   await execFileAsync("git", ["commit", "--no-gpg-sign", "-m", "commit clean license and notices"], {
     cwd: fakeRepo,

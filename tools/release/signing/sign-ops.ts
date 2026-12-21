@@ -1,4 +1,4 @@
-import { chmod, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   RELEASE_CHECKSUMS_FILENAME,
@@ -18,12 +18,18 @@ import {
   resolveAccountConfigDir,
 } from "@orca-board/host-runtime";
 import {
+  RELEASE_INSTALL_SCRIPT_SIGNATURE_FILENAME,
+  pathLstatOrNull,
+  verifyInstallScriptAgainstCommit,
+} from "../packaging/install-script.ts";
+import {
   assertEncryptedPrivateKeyPem,
   assertPrivateKeyFileModeSafe,
   assertPrivateKeyOutsideRepo,
   generateEncryptedEd25519KeyPair,
   readAndValidatePinnedPublicKey,
   signCanonicalManifestWithEncryptedKey,
+  signDetachedBytesWithEncryptedKey,
   validatePassphraseStrength,
 } from "./crypto.ts";
 import { promptHiddenPassphrase, type PassphrasePromptFn } from "./tty-prompt.ts";
@@ -37,17 +43,6 @@ function resolveDefaultPrivateKeyPath(
     "release-keys",
     "release-signing.key.pem",
   );
-}
-
-async function pathLstatOrNull(filePath: string) {
-  try {
-    return await lstat(filePath);
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return null;
-    }
-    throw err;
-  }
 }
 
 export interface RunKeygenOptions {
@@ -162,6 +157,7 @@ export interface RunSignResult {
   readonly signature: ReleaseSignatureFile;
   readonly manifestPath: string;
   readonly signaturePath: string;
+  readonly installScriptSignaturePath: string;
   readonly fingerprintHex: string;
 }
 
@@ -190,6 +186,42 @@ async function loadSigningKeysAndManifest(options: RunSignDirOptions) {
   return { pinnedPub, encryptedPrivateKeyPem, manifestPath, rawManifestText, manifest };
 }
 
+async function writeReleaseSignatureFiles(params: {
+  readonly artifactsDir: string;
+  readonly manifestText: string;
+  readonly installScriptBytes: Buffer;
+  readonly encryptedPrivateKeyPem: string;
+  readonly passphrase: string;
+  readonly expectedPublicKeyPem: string;
+  readonly signedAt?: string;
+}): Promise<{
+  readonly signature: ReleaseSignatureFile;
+  readonly signaturePath: string;
+  readonly installScriptSignaturePath: string;
+}> {
+  const signed = signCanonicalManifestWithEncryptedKey({
+    manifestText: params.manifestText,
+    encryptedPrivateKeyPem: params.encryptedPrivateKeyPem,
+    passphrase: params.passphrase,
+    expectedPublicKeyPem: params.expectedPublicKeyPem,
+    ...(params.signedAt !== undefined ? { signedAt: params.signedAt } : {}),
+  });
+  const installScriptSigBytes = signDetachedBytesWithEncryptedKey({
+    content: params.installScriptBytes,
+    encryptedPrivateKeyPem: params.encryptedPrivateKeyPem,
+    passphrase: params.passphrase,
+    expectedPublicKeyPem: params.expectedPublicKeyPem,
+  });
+  const signaturePath = join(params.artifactsDir, RELEASE_SIGNATURE_FILENAME);
+  const installScriptSignaturePath = join(
+    params.artifactsDir,
+    RELEASE_INSTALL_SCRIPT_SIGNATURE_FILENAME,
+  );
+  await writeFile(signaturePath, signed.signatureText, "utf8");
+  await writeFile(installScriptSignaturePath, installScriptSigBytes);
+  return { signature: signed.signature, signaturePath, installScriptSignaturePath };
+}
+
 export async function runReleaseSignDirectory(
   options: RunSignDirOptions,
 ): Promise<RunSignResult> {
@@ -204,6 +236,11 @@ export async function runReleaseSignDirectory(
     );
   }
   await verifyLocalChecksumsAgainstManifest(options.artifactsDir, manifest);
+  const installScriptBytes = await verifyInstallScriptAgainstCommit(
+    options.repoRoot,
+    options.artifactsDir,
+    manifest.commitSha,
+  );
   await verifyArtifactsMatchCleanCommitBuild({
     repoRoot: options.repoRoot,
     artifactsDir: options.artifactsDir,
@@ -220,20 +257,21 @@ export async function runReleaseSignDirectory(
   const passphrase = await prompt(
     `请输入发版私钥密码以对 ${manifest.tag}（序号 ${String(manifest.releaseSeq)}）盖章（不回显）：`,
   );
-  const signed = signCanonicalManifestWithEncryptedKey({
+  const written = await writeReleaseSignatureFiles({
+    artifactsDir: options.artifactsDir,
     manifestText: rawManifestText,
+    installScriptBytes,
     encryptedPrivateKeyPem,
     passphrase,
     expectedPublicKeyPem: pinnedPub.pem,
     ...(options.signedAt !== undefined ? { signedAt: options.signedAt } : {}),
   });
-  const signaturePath = join(options.artifactsDir, RELEASE_SIGNATURE_FILENAME);
-  await writeFile(signaturePath, signed.signatureText, "utf8");
   return {
     manifest,
-    signature: signed.signature,
+    signature: written.signature,
     manifestPath,
-    signaturePath,
+    signaturePath: written.signaturePath,
+    installScriptSignaturePath: written.installScriptSignaturePath,
     fingerprintHex: pinnedPub.fingerprintHex,
   };
 }
