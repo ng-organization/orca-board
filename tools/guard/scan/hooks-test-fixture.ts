@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -14,6 +14,32 @@ const PRE_COMMIT_HOOK = join(REPO_ROOT, ".githooks", "pre-commit");
 const PRE_PUSH_HOOK = join(REPO_ROOT, ".githooks", "pre-push");
 export const SECRETS_WORKFLOW = join(REPO_ROOT, ".github", "workflows", "secrets.yml");
 const GITLEAKS_TOML = join(REPO_ROOT, ".gitleaks.toml");
+const BASE_REPO_ENTRIES: ReadonlySet<string> = new Set([
+  ".git",
+  ".gitleaks.toml",
+  "tools",
+  "packages",
+  "node_modules",
+]);
+const BASE_TEMP_ENTRIES: ReadonlySet<string> = new Set([
+  "fake-home",
+  "fake-private.toml",
+  "tool-bin",
+  "runner-temp",
+  "repo",
+]);
+
+async function removeExtraEntries(
+  dir: string,
+  allowed: ReadonlySet<string>,
+): Promise<void> {
+  const entries = await readdir(dir);
+  await Promise.all(
+    entries
+      .filter((entry) => !allowed.has(entry))
+      .map((entry) => rm(join(dir, entry), { recursive: true, force: true })),
+  );
+}
 
 export function extractSecretsScanRunCommand(workflowText: string): string {
   const match = workflowText.match(
@@ -56,6 +82,7 @@ export interface HooksTestFixture {
     readonly oldSha: string;
     readonly env?: Record<string, string | undefined>;
   }) => ReturnType<typeof spawnCommand>;
+  readonly reset: () => Promise<void>;
   readonly cleanup: () => Promise<void>;
 }
 
@@ -80,6 +107,19 @@ async function initFixtureRepo(
   await symlink(join(REPO_ROOT, "tools"), join(repoDir, "tools"));
   await symlink(join(REPO_ROOT, "packages"), join(repoDir, "packages"));
   await symlink(join(REPO_ROOT, "node_modules"), join(repoDir, "node_modules"));
+}
+
+function buildResetFixture(
+  repoDir: string,
+  tempDir: string,
+  git: (args: readonly string[], cwd?: string) => Promise<string>,
+  baseSha: string,
+): () => Promise<void> {
+  return async () => {
+    await git(["checkout", "-q", "-f", "-B", "main", baseSha]);
+    await removeExtraEntries(repoDir, BASE_REPO_ENTRIES);
+    await removeExtraEntries(tempDir, BASE_TEMP_ENTRIES);
+  };
 }
 
 function buildRunPrePush(
@@ -138,6 +178,7 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
   const git = (args: readonly string[], cwd = repoDir): Promise<string> =>
     runRealGit(realGitPath, cwd, args, baseEnv);
   await initFixtureRepo(repoDir, git);
+  const baseSha = await git(["rev-parse", "HEAD"]);
 
   return {
     tempDir,
@@ -159,6 +200,7 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
     runPreCommit: (env = baseEnv) =>
       spawnCommand({ bin: PRE_COMMIT_HOOK, args: [], cwd: repoDir, env }),
     runPrePush: buildRunPrePush(repoDir, baseEnv),
+    reset: buildResetFixture(repoDir, tempDir, git, baseSha),
     cleanup: () => rm(tempDir, { recursive: true, force: true }),
   };
 }
