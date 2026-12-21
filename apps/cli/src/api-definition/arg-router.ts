@@ -18,7 +18,7 @@ export interface GlobalCliFlags {
 
 const BUILTIN_COMMAND_NAMES = [
   "open", "serve", "service", "pair", "device", "tailscale",
-  "run", "setup", "doctor", "upgrade", "uninstall",
+  "run", "side", "setup", "doctor", "upgrade", "uninstall",
 ] as const;
 
 export type BuiltinCommandName = (typeof BUILTIN_COMMAND_NAMES)[number];

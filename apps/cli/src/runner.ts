@@ -50,6 +50,7 @@ import {
   executeWorkGroupReportCommand,
   validateWorkGroupReportInput,
 } from "./work-groups/report-command.ts";
+import { handleSideBuiltin } from "./work-groups/side-command.ts";
 
 export { createDefaultCliDeps, type CliRuntimeDeps };
 
@@ -107,6 +108,8 @@ function dispatchBuiltinCommand(
       return handleTailscaleCommand(args, globals, contractVersion, ctx);
     case "run":
       return handleRunBuiltin(args, globals, contractVersion, deps, ctx);
+    case "side":
+      return handleSideBuiltin(args, globals, contractVersion, ctx);
     case "setup":
       return handleSetupBuiltin(relCtx);
     case "doctor":
