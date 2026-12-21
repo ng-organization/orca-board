@@ -1,9 +1,5 @@
 import {
-  AgentIdSchema,
-  ImageAttachmentIdSchema,
-  LOCAL_MACHINE_CODE,
-  RemoteRepoProjectIdSchema,
-  TerminalIdSchema,
+  AgentIdSchema, ImageAttachmentIdSchema, LOCAL_MACHINE_CODE, RemoteRepoProjectIdSchema, TerminalIdSchema,
   type SlashCommand,
 } from "@orca-board/contract";
 import { expect, it, vi } from "vitest";
@@ -20,7 +16,6 @@ import { StagedImageStore } from "./staged-image-store.ts";
 const AGENT_1 = AgentIdSchema.parse("m1:t1");
 const PROJECT_ID = RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567");
 const IMAGE_1 = ImageAttachmentIdSchema.parse("img:0123456789abcdef01234567");
-
 const COMMANDS: readonly SlashCommand[] = [
   { name: "compact", description: "compact", argumentHint: "<instructions>", aliases: [], builtin: true },
   { name: "clear", description: "clear", argumentHint: null, aliases: ["reset", "new"], builtin: true },
@@ -31,33 +26,20 @@ function makeRuntime(herdrState: "idle" | "working" | "blocked" = "idle"): Agent
   const terminal: HerdrTerminal = {
     address: "t1", name: "worker", parent: null, labels: {}, argv: ["claude"], state: "live",
     cwd: "/workspace/demo", created_ms: 1_700_000_000_000, title: "", turn: 1, reported: true, pid: 100,
-    foreground: { name: "claude", pid: 100, argv: ["claude"], cwd: "/workspace/demo" },
-    status: { state: herdrState },
+    foreground: { name: "claude", pid: 100, argv: ["claude"], cwd: "/workspace/demo" }, status: { state: herdrState },
   };
-  const baseSummary = {
+  const base = {
     id: AGENT_1, terminalId: TerminalIdSchema.parse(AGENT_1), machineCode: LOCAL_MACHINE_CODE, machineLabel: "local",
     projectId: PROJECT_ID, name: "worker", parentTerminalId: null, roleLabel: null, groupLabel: null,
     provider: "claude_code" as const, statusSince: "2026-12-20T10:00:00.000Z", activity: null, turnSeq: 1,
   };
   const summary = herdrState === "blocked"
-    ? { ...baseSummary, status: "waiting" as const, waitingKind: "approval" as const }
-    : { ...baseSummary, status: herdrState === "working" ? "working" as const : "idle" as const, waitingKind: null };
+    ? { ...base, status: "waiting" as const, waitingKind: "approval" as const }
+    : { ...base, status: herdrState === "working" ? "working" as const : "idle" as const, waitingKind: null };
   return {
-    summary,
-    project: { kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "demo" },
-    terminal, hcAddress: "t1",
-    machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true },
+    summary, project: { kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "demo" },
+    terminal, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true },
   };
-}
-
-function makeSpyLogger() {
-  const warns: { readonly event: string; readonly fields?: Record<string, unknown> }[] = [];
-  const logger: ServerLogger = {
-    debug: vi.fn(), info: vi.fn(), error: vi.fn(), operation: vi.fn(), usage: vi.fn(),
-    warn: (event, fields) => { warns.push({ event, ...(fields !== undefined ? { fields } : {}) }); },
-    registerRemoteMachines: vi.fn(), getDroppedCount: () => 0,
-  };
-  return { logger, warns };
 }
 
 function makeHarness(options?: {
@@ -67,8 +49,15 @@ function makeHarness(options?: {
   readonly clearTypedResult?: Promise<{ readonly status?: string | null; readonly turn?: number | null }>;
   readonly sendResult?: Promise<{ readonly started?: boolean | null; readonly status?: string | null; readonly turn: number }>;
   readonly onSend?: () => void;
+  readonly onInspect?: () => void;
 }) {
   let currentRuntime = options?.initialRuntime ?? makeRuntime("idle");
+  const warns: { readonly event: string; readonly fields?: Record<string, unknown> }[] = [];
+  const logger: ServerLogger = {
+    debug: vi.fn(), info: vi.fn(), error: vi.fn(), operation: vi.fn(), usage: vi.fn(),
+    warn: (event, fields) => { warns.push({ event, ...(fields !== undefined ? { fields } : {}) }); },
+    registerRemoteMachines: vi.fn(), getDroppedCount: () => 0,
+  };
   const sendToTerminal = vi.fn(() => {
     options?.onSend?.();
     return options?.sendResult ?? Promise.resolve({ started: true, status: "working", turn: 2 });
@@ -78,43 +67,33 @@ function makeHarness(options?: {
   const untrackOutboundMessage = vi.fn();
   const herdrClient: HerdrClientPort = {
     start: vi.fn(), listMachines: vi.fn(), listTerminals: vi.fn(), readTerminalScreen: vi.fn(),
-    putTerminalFile: vi.fn(), interruptTerminal: vi.fn(), execOnMachine: vi.fn(),
-    isConnected: () => true, close: vi.fn(),
+    putTerminalFile: vi.fn(), interruptTerminal: vi.fn(), execOnMachine: vi.fn(), isConnected: () => true, close: vi.fn(),
   };
   const herdrDispatch: HerdrDispatchPort = { sendToTerminal, typeSlashCommand, clearTypedSlashCommand, runTerminal: vi.fn() };
   const boardService: BoardService = {
-    start: vi.fn(), stop: vi.fn(), listAgents: vi.fn(), markAgentRead: vi.fn(),
-    subscribeEvents: vi.fn(), listMachineStates: vi.fn(), pollMachinesOnce: vi.fn(),
-    pruneExpiredCrashesOnce: vi.fn(), getAgentRuntime: (id) => (id === AGENT_1 ? currentRuntime : null),
+    start: vi.fn(), stop: vi.fn(), listAgents: vi.fn(), markAgentRead: vi.fn(), subscribeEvents: vi.fn(),
+    listMachineStates: vi.fn(), pollMachinesOnce: vi.fn(), pruneExpiredCrashesOnce: vi.fn(),
+    getAgentRuntime: (id) => (id === AGENT_1 ? currentRuntime : null),
     getTerminalRuntime: vi.fn(), notifyConversationUpdated: vi.fn(),
     onAgentLifecycleChange: () => () => undefined, readTerminalScreen: vi.fn(), watchTerminalScreen: vi.fn(),
   };
   const conversationService: ConversationService = {
     getConversation: vi.fn(), listSessions: vi.fn(), getOutput: vi.fn(), subscribeConversation: vi.fn(),
-    capturePreSendWatermark: vi.fn().mockResolvedValue({
-      sessionId: null, byteOffset: 0, liveSessionVanished: false, remoteForegroundDead: false,
-    }),
-    registerPendingOutboundMessage: vi.fn(), untrackOutboundMessage,
-    nudgeAfterSend: vi.fn(), trackOutboundMessage: vi.fn(), close: vi.fn(),
+    capturePreSendWatermark: vi.fn().mockResolvedValue({ sessionId: null, byteOffset: 0, liveSessionVanished: false, remoteForegroundDead: false }),
+    registerPendingOutboundMessage: vi.fn(), untrackOutboundMessage, nudgeAfterSend: vi.fn(), trackOutboundMessage: vi.fn(), close: vi.fn(),
   };
   const listSlashCommands = vi.fn(() => options?.listResult ?? Promise.resolve({
-    ok: true as const,
-    output: { supported: true, commands: [...COMMANDS], fetchedAt: "2026-12-20T10:00:00.000Z" },
+    ok: true as const, output: { supported: true, commands: [...COMMANDS], fetchedAt: "2026-12-20T10:00:00.000Z" },
   }));
-  const agentSlashCommandsService: AgentSlashCommandsService = { listSlashCommands };
-  const { logger, warns } = makeSpyLogger();
-  const stagedImages = new StagedImageStore({
-    herdrClient, logger, cleanupIntervalMs: 0, unusedTtlMs: 1_000, usedTtlMs: 2_000,
-  });
+  const stagedImages = new StagedImageStore({ herdrClient, logger, cleanupIntervalMs: 0, unusedTtlMs: 1_000, usedTtlMs: 2_000 });
   const ownerSend = createOwnerSendService({
     boardService, conversationService, stagedImages, herdrClient, herdrDispatch,
-    agentSlashCommandsService, logger,
-    inspectLocalProcess: () => Promise.resolve({ alive: true, comm: "claude", argv: ["claude"] }),
+    agentSlashCommandsService: { listSlashCommands }, logger,
+    inspectLocalProcess: () => { options?.onInspect?.(); return Promise.resolve({ alive: true, comm: "claude", argv: ["claude"] }); },
     now: () => new Date("2026-12-20T10:10:00.000Z"),
   });
   return {
-    ownerSend, stagedImages, sendToTerminal, typeSlashCommand, clearTypedSlashCommand,
-    untrackOutboundMessage, listSlashCommands, warns,
+    ownerSend, stagedImages, sendToTerminal, typeSlashCommand, clearTypedSlashCommand, untrackOutboundMessage, listSlashCommands, warns,
     setRuntime: (next: AgentRuntimeTarget) => { currentRuntime = next; },
   };
 }
@@ -128,8 +107,8 @@ it("parses slash commands using ASCII whitespace only and treats whitespace-only
   expect(parseSlashCommandCandidate("/compact   保留要点")).toEqual({ command: "compact", trailingSpace: true, rest: "  保留要点" });
   expect(parseSlashCommandCandidate("/compact\n保留要点")).toEqual({ command: "compact", trailingSpace: false, rest: "\n保留要点" });
   expect(parseSlashCommandCandidate("/plugin:cmd arg")).toEqual({ command: "plugin:cmd", trailingSpace: true, rest: "arg" });
-  for (const nonCommand of ["/", "/Users/a/b.ts", "/home/a/b.md hi", "/compact/sub", " /compact", "hello", "/紧凑", "/compact\u3000保留要点", "/compact\u3000"]) {
-    expect(parseSlashCommandCandidate(nonCommand), nonCommand).toBeNull();
+  for (const non of ["/", "/Users/a/b.ts", "/home/a/b.md hi", "/compact/sub", " /compact", "hello", "/紧凑", "/compact\u3000保留要点", "/compact\u3000"]) {
+    expect(parseSlashCommandCandidate(non), non).toBeNull();
   }
 });
 
@@ -141,7 +120,6 @@ it("handles aliases, newline args, plugin namespaces, whitespace-only args, and 
     await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/plugin:cmd 参数" });
     await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact   " });
     await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact\u3000全角空格" });
-
     expect(r1).toMatchObject({ ok: true, output: { deliveryState: "delivered" } });
     expect(h.typeSlashCommand.mock.calls).toEqual([
       [{ terminal: "t1", command: "reset", trailingSpace: false, submit: true }],
@@ -154,125 +132,132 @@ it("handles aliases, newline args, plugin namespaces, whitespace-only args, and 
       [{ terminal: "t1", text: "参数", ifStatus: "idle" }],
       [{ terminal: "t1", text: "/compact\u3000全角空格", ifStatus: "idle" }],
     ]);
-  } finally {
-    h.stagedImages.close();
-  }
+  } finally { h.stagedImages.close(); }
 });
 
 it("falls back to terminal.send when working and rejects when blocked without pressing any keys", async () => {
   const hWorking = makeHarness({ initialRuntime: makeRuntime("working") });
   try {
-    const res = await hWorking.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "working", text: "/clear" });
-    expect(res).toMatchObject({ ok: true, output: { deliveryState: "queued" } });
+    expect(await hWorking.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "working", text: "/clear" })).toMatchObject({ ok: true, output: { deliveryState: "queued" } });
     expect(hWorking.typeSlashCommand).not.toHaveBeenCalled();
     expect(hWorking.listSlashCommands).not.toHaveBeenCalled();
     expect(hWorking.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "/clear", ifStatus: "working" });
-  } finally {
-    hWorking.stagedImages.close();
-  }
+  } finally { hWorking.stagedImages.close(); }
 
   const hBlocked = makeHarness({ initialRuntime: makeRuntime("blocked") });
   try {
-    const res = await hBlocked.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" });
-    expect(res).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
+    expect(await hBlocked.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" })).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
     expect(hBlocked.typeSlashCommand).not.toHaveBeenCalled();
     expect(hBlocked.sendToTerminal).not.toHaveBeenCalled();
-  } finally {
-    hBlocked.stagedImages.close();
-  }
+  } finally { hBlocked.stagedImages.close(); }
 });
 
 it("types command then pastes image attachment path when sending slash command with staged image", async () => {
   const h = makeHarness();
   try {
-    const resolveSpy = vi.spyOn(h.stagedImages, "resolveForSend").mockReturnValue({
+    const spy = vi.spyOn(h.stagedImages, "resolveForSend").mockReturnValue({
       ok: true,
       records: [{
         imageId: IMAGE_1, agentId: AGENT_1, machineCode: LOCAL_MACHINE_CODE, hcMachineName: null,
         remotePath: "/tmp/staged.png", mimeType: "image/png", sizeBytes: 10, uploadedAtMs: 0, expiresAtMs: 1000, usedAtMs: null,
       }],
     });
-    const res = await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact", imageIds: [IMAGE_1] });
-    expect(res.ok).toBe(true);
+    expect((await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact", imageIds: [IMAGE_1] })).ok).toBe(true);
     expect(h.typeSlashCommand).toHaveBeenCalledWith({ terminal: "t1", command: "compact", trailingSpace: false, submit: false });
     expect(h.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "\n\n/tmp/staged.png", ifStatus: "idle" });
-    resolveSpy.mockRestore();
-  } finally {
-    h.stagedImages.close();
-  }
+    spy.mockRestore();
+  } finally { h.stagedImages.close(); }
 });
 
 it("clears typed prefix with exact backspaces when step 2 fails while still idle, and never presses keys when unsafe", async () => {
-  const hSafe = makeHarness({
-    sendResult: Promise.reject(new HerdrRpcError(-32000, "unavailable", { kind: "unavailable" })),
-  });
+  const hSafe = makeHarness({ sendResult: Promise.reject(new HerdrRpcError(-32000, "unavailable", { kind: "unavailable" })) });
   try {
-    const res = await hSafe.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" });
-    expect(res).toMatchObject({ ok: false, code: "TERMINAL_NOT_READY" });
+    expect(await hSafe.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" })).toMatchObject({ ok: false, code: "TERMINAL_NOT_READY" });
     expect(hSafe.clearTypedSlashCommand).toHaveBeenCalledWith({ terminal: "t1", count: 9 });
-    expect(hSafe.warns.find((w) => w.event === "agent_slash_command_args_send_failed")?.fields).toMatchObject({
-      typedCount: 9, residueCleared: true,
-    });
+    expect(hSafe.warns.find((w) => w.event === "agent_slash_command_args_send_failed")?.fields).toMatchObject({ typedCount: 9, residueCleared: true });
     expect(hSafe.untrackOutboundMessage).toHaveBeenCalledTimes(1);
-  } finally {
-    hSafe.stagedImages.close();
-  }
+  } finally { hSafe.stagedImages.close(); }
 
   const hUnsafe = makeHarness({
     sendResult: Promise.reject(new HerdrRpcError(-32000, "status_mismatch", { kind: "status_mismatch" })),
     onSend: () => { hUnsafe.setRuntime(makeRuntime("blocked")); },
   });
   try {
-    const res = await hUnsafe.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" });
-    expect(res).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
+    expect(await hUnsafe.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" })).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
     expect(hUnsafe.clearTypedSlashCommand).not.toHaveBeenCalled();
     expect(hUnsafe.warns.find((w) => w.event === "agent_slash_command_args_send_failed")?.fields).toMatchObject({
       typedCount: 9, residueCleared: false, cleanupReason: "state_not_idle_or_unsafe",
     });
-  } finally {
-    hUnsafe.stagedImages.close();
-  }
+  } finally { hUnsafe.stagedImages.close(); }
 
-  const hCleanupFail = makeHarness({
+  const hFail = makeHarness({
     sendResult: Promise.reject(new HerdrRpcError(-32000, "unavailable", { kind: "unavailable" })),
     clearTypedResult: Promise.reject(new Error("keys_failed")),
   });
   try {
-    const res = await hCleanupFail.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" });
-    expect(res).toMatchObject({ ok: false, code: "TERMINAL_NOT_READY" });
-    expect(hCleanupFail.clearTypedSlashCommand).toHaveBeenCalledWith({ terminal: "t1", count: 9 });
-    expect(hCleanupFail.warns.find((w) => w.event === "agent_slash_command_args_send_failed")?.fields).toMatchObject({
+    expect(await hFail.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" })).toMatchObject({ ok: false, code: "TERMINAL_NOT_READY" });
+    expect(hFail.clearTypedSlashCommand).toHaveBeenCalledWith({ terminal: "t1", count: 9 });
+    expect(hFail.warns.find((w) => w.event === "agent_slash_command_args_send_failed")?.fields).toMatchObject({
       typedCount: 9, residueCleared: false, cleanupReason: "backspace_failed",
     });
-  } finally {
-    hCleanupFail.stagedImages.close();
-  }
+  } finally { hFail.stagedImages.close(); }
 });
 
 it("untracks and returns error without pasting when typing command fails, and falls back when lookup throws", async () => {
-  const hTypeFail = makeHarness({
-    typeSlashResult: Promise.reject(new HerdrRpcError(-32000, "unavailable", { kind: "unavailable" })),
-  });
+  const hTypeFail = makeHarness({ typeSlashResult: Promise.reject(new HerdrRpcError(-32000, "unavailable", { kind: "unavailable" })) });
   try {
-    const res = await hTypeFail.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" });
-    expect(res).toMatchObject({ ok: false, code: "TERMINAL_NOT_READY" });
+    expect(await hTypeFail.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" })).toMatchObject({ ok: false, code: "TERMINAL_NOT_READY" });
     expect(hTypeFail.sendToTerminal).not.toHaveBeenCalled();
     expect(hTypeFail.clearTypedSlashCommand).not.toHaveBeenCalled();
     expect(hTypeFail.untrackOutboundMessage).toHaveBeenCalledTimes(1);
-  } finally {
-    hTypeFail.stagedImages.close();
-  }
+  } finally { hTypeFail.stagedImages.close(); }
 
   const hLookupFail = makeHarness({ listResult: Promise.reject(new Error("boom")) });
   try {
-    const res = await hLookupFail.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" });
-    expect(res.ok).toBe(true);
+    expect((await hLookupFail.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" })).ok).toBe(true);
     expect(hLookupFail.typeSlashCommand).not.toHaveBeenCalled();
     expect(hLookupFail.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "/compact 说明", ifStatus: "idle" });
-    expect(hLookupFail.warns.find((w) => w.event === "agent_slash_command_lookup_failed")?.fields).toMatchObject({
-      code: "SLASH_COMMANDS_UNAVAILABLE", reason: "boom",
-    });
-  } finally {
-    hLookupFail.stagedImages.close();
+    expect(hLookupFail.warns.find((w) => w.event === "agent_slash_command_lookup_failed")?.fields).toMatchObject({ code: "SLASH_COMMANDS_UNAVAILABLE", reason: "boom" });
+  } finally { hLookupFail.stagedImages.close(); }
+});
+
+it("re-checks runtime right after verifyLiveAgentProcessBeforeSend so state or address changes never press keys", async () => {
+  const hBlocked = makeHarness({ onInspect: () => { hBlocked.setRuntime(makeRuntime("blocked")); } });
+  try {
+    expect(await hBlocked.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/clear" })).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
+    expect(hBlocked.typeSlashCommand).not.toHaveBeenCalled();
+    expect(hBlocked.sendToTerminal).not.toHaveBeenCalled();
+  } finally { hBlocked.stagedImages.close(); }
+
+  const hWorking = makeHarness({
+    onInspect: () => {
+      const base = makeRuntime("idle");
+      if (base.terminal !== null) hWorking.setRuntime({ ...base, terminal: { ...base.terminal, status: { state: "working" } } });
+    },
+  });
+  try {
+    expect(await hWorking.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/clear" })).toMatchObject({ ok: true, output: { deliveryState: "queued" } });
+    expect(hWorking.typeSlashCommand).not.toHaveBeenCalled();
+    expect(hWorking.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "/clear", ifStatus: "working" });
+  } finally { hWorking.stagedImages.close(); }
+
+  const hMoved = makeHarness({ onInspect: () => { hMoved.setRuntime({ ...makeRuntime("idle"), hcAddress: "t2" }); } });
+  try {
+    expect((await hMoved.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/clear" })).ok).toBe(true);
+    expect(hMoved.typeSlashCommand).not.toHaveBeenCalled();
+    expect(hMoved.sendToTerminal).toHaveBeenCalledWith({ terminal: "t2", text: "/clear", ifStatus: "idle" });
+  } finally { hMoved.stagedImages.close(); }
+});
+
+it("never calls clearTypedSlashCommand on blocked or status_mismatch RPC error even when snapshot is still idle", async () => {
+  for (const kind of ["blocked", "status_mismatch"] as const) {
+    const h = makeHarness({ sendResult: Promise.reject(new HerdrRpcError(-32000, kind, { kind })) });
+    try {
+      expect(await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact 说明" })).toMatchObject({ ok: false, code: "AGENT_STATUS_NOT_SENDABLE" });
+      expect(h.clearTypedSlashCommand).not.toHaveBeenCalled();
+      expect(h.warns.find((w) => w.event === "agent_slash_command_args_send_failed")?.fields).toMatchObject({
+        typedCount: 9, residueCleared: false, cleanupReason: "state_not_idle_or_unsafe",
+      });
+    } finally { h.stagedImages.close(); }
   }
 });
