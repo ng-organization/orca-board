@@ -45,7 +45,11 @@ export interface AlertRuleEngineOptions {
 
 export interface AlertRuleEngine {
   onSnapshot(projects: readonly ProjectGroup[], options?: AlertSnapshotOptions): void;
-  onAgentUpserted(input: { readonly project: ProjectSummary; readonly agent: AgentSummary }): void;
+  onAgentUpserted(input: {
+    readonly project: ProjectSummary;
+    readonly agent: AgentSummary;
+    readonly baselineOnly?: boolean;
+  }): void;
   onAgentRemoved(agentId: AgentId): void;
   onAgentMarkedRead(agentId: AgentId): void;
   close(): void;
@@ -85,7 +89,7 @@ function isNewAlertEntry(
   next: AgentSummary,
   severity: AlertSeverity,
 ): boolean {
-  if (prev === undefined || prev.machineReachable === false) return true;
+  if (prev === undefined) return true;
   if (prev.status !== next.status) return true;
   return severity === "new_reply" && next.turnSeq > prev.turnSeq;
 }
@@ -201,10 +205,14 @@ function scheduleWorkingResetTimer(ctx: UpsertContext, entry: TrackedAgent): voi
 
 function handleAgentUpserted(
   ctx: UpsertContext,
-  input: { readonly project: ProjectSummary; readonly agent: AgentSummary },
+  input: {
+    readonly project: ProjectSummary;
+    readonly agent: AgentSummary;
+    readonly baselineOnly?: boolean;
+  },
 ): void {
   const { entry, prevAgent } = upsertTracked(ctx.tracked, input.project, input.agent);
-  if (input.agent.machineReachable === false) {
+  if (input.agent.machineReachable === false || input.baselineOnly === true) {
     clearTrackedTimers(entry);
     ctx.mergeBuffer.remove(input.agent.id);
     return;

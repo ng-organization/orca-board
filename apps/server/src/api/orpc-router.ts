@@ -16,7 +16,7 @@ import type { QuotaService } from "../service/quota-service.ts";
 import type { SessionQuotaStore } from "../service/quota-session-store.ts";
 import type { RecentErrorsService } from "../service/recent-errors-service.ts";
 import type { WorkGroupService } from "../service/work-group-service.ts";
-import { requireAlertsService, type AlertsRouterService } from "./alerts-handlers.ts";
+import { attachDevicePushStatuses, requireAlertsService, runAlertsCall, type AlertsRouterService } from "./alerts-handlers.ts";
 import { throwIssuesServiceError } from "./issues-handlers.ts";
 import {
   attachLeaseToStream, createContractAuthMiddleware, parseOptionalAfterSeq, requireAuth, requireIdentity,
@@ -207,7 +207,7 @@ function buildPairingAndDeviceHandlers(guarded: GuardedImplementer, options: Cre
       }),
     },
     devices: {
-      list: guarded.devices.list.handler(({ context }) => options.authService.listDevices(context.auth?.deviceId ?? null)),
+      list: guarded.devices.list.handler(({ context }) => attachDevicePushStatuses(options.authService.listDevices(context.auth?.deviceId ?? null), options.alertsService)),
       revoke: guarded.devices.revoke.handler(({ input, errors }) => {
         const revoked = options.authService.revokeDevice(input.deviceId);
         if (!revoked.ok) throw errors.DEVICE_NOT_FOUND({ data: { params: { deviceId: input.deviceId }, retryable: false, aiHint: "verify_device_id" } });
@@ -245,12 +245,12 @@ function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: Res
 function buildAlertsHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
   const svc = () => requireAlertsService(options.alertsService);
   return {
-    getPushConfig: guarded.alerts.getPushConfig.handler(() => svc().getPushConfig()),
-    subscribePush: guarded.alerts.subscribePush.handler(({ input, context }) => svc().subscribePush(context.auth?.deviceId ?? null, input)),
-    unsubscribePush: guarded.alerts.unsubscribePush.handler(({ context }) => svc().unsubscribePush(context.auth?.deviceId ?? null)),
-    sendTestPush: guarded.alerts.sendTestPush.handler(({ input }) => svc().sendTestPush(input)),
-    rotateVapid: guarded.alerts.rotateVapid.handler(() => svc().rotateVapid()),
-    reportPresence: guarded.alerts.reportPresence.handler(({ input, context }) => svc().reportPresence(context.auth?.deviceId ?? null, input)),
+    getPushConfig: guarded.alerts.getPushConfig.handler(() => runAlertsCall(() => svc().getPushConfig())),
+    subscribePush: guarded.alerts.subscribePush.handler(({ input, context }) => runAlertsCall(() => svc().subscribePush(context.auth?.deviceId ?? null, input))),
+    unsubscribePush: guarded.alerts.unsubscribePush.handler(({ context }) => runAlertsCall(() => svc().unsubscribePush(context.auth?.deviceId ?? null))),
+    sendTestPush: guarded.alerts.sendTestPush.handler(({ input }) => runAlertsCall(() => svc().sendTestPush(input))),
+    rotateVapid: guarded.alerts.rotateVapid.handler(() => runAlertsCall(() => svc().rotateVapid())),
+    reportPresence: guarded.alerts.reportPresence.handler(({ input, context }) => runAlertsCall(() => svc().reportPresence(context.auth?.deviceId ?? null, input))),
   };
 }
 

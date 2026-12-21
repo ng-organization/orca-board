@@ -1,4 +1,9 @@
-import type { PushDeliveryStatus, PushSubscriptionKeys } from "@orca-board/contract";
+import { request as httpsRequest } from "node:https";
+import {
+  isAllowedPushEndpointUrl,
+  type PushDeliveryStatus,
+  type PushSubscriptionKeys,
+} from "@orca-board/contract";
 import type { VapidKeys } from "./vapid-key-store.ts";
 import { createVapidAuthorizationHeader } from "./web-push-crypto.ts";
 
@@ -169,4 +174,99 @@ export async function performSinglePushAttempt(
   } finally {
     clearTimeout(timer);
   }
+}
+
+function normalizeOutgoingHeaders(
+  rawHeaders: RequestInit["headers"],
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const headers = new Headers(rawHeaders);
+  headers.forEach((value, key) => {
+    out[key] = value;
+  });
+  return out;
+}
+
+function normalizeOutgoingBody(body: RequestInit["body"]): Buffer {
+  if (body instanceof Uint8Array) return Buffer.from(body);
+  if (body instanceof ArrayBuffer) return Buffer.from(body);
+  if (typeof body === "string") return Buffer.from(body, "utf8");
+  return Buffer.alloc(0);
+}
+
+function toWebHeaders(
+  raw: Readonly<Record<string, string | string[] | undefined>>,
+): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === "string") {
+      headers.set(key, value);
+    } else if (Array.isArray(value)) {
+      headers.set(key, value.join(", "));
+    }
+  }
+  return headers;
+}
+
+function toAbortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason;
+  const err = new Error("Web Push request aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+/**
+ * Default production HTTPS push transport using `node:https` with strict
+ * endpoint allowlist verification, no redirect following, and AbortSignal support.
+ */
+export function createDefaultWebPushFetch(): PushFetchFn {
+  return (url: string, init: RequestInit): Promise<Response> => {
+    if (!isAllowedPushEndpointUrl(url)) {
+      return Promise.reject(new Error("Disallowed push endpoint URL"));
+    }
+    const signal = init.signal;
+    if (signal?.aborted === true) {
+      return Promise.reject(toAbortError(signal));
+    }
+    const body = normalizeOutgoingBody(init.body);
+    const headers = normalizeOutgoingHeaders(init.headers);
+    headers["content-length"] = String(body.byteLength);
+    return new Promise<Response>((resolveResponse, rejectResponse) => {
+      let settled = false;
+      const finishResolve = (res: Response): void => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        resolveResponse(res);
+      };
+      const finishReject = (err: unknown): void => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        rejectResponse(err instanceof Error ? err : new Error(String(err)));
+      };
+      const req = httpsRequest(
+        url,
+        { method: init.method ?? "POST", headers },
+        (res) => {
+          res.resume();
+          finishResolve(
+            new Response(null, {
+              status: res.statusCode ?? 500,
+              headers: toWebHeaders(res.headers),
+            }),
+          );
+        },
+      );
+      const onAbort = (): void => {
+        const abortErr = signal !== undefined && signal !== null ? toAbortError(signal) : new Error("Aborted");
+        req.destroy(abortErr);
+        finishReject(abortErr);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      req.on("error", finishReject);
+      req.end(body);
+    });
+  };
 }

@@ -235,6 +235,19 @@ class QuestionServiceImpl implements QuestionService {
     return this.observedTracker.applyCollected(observed);
   }
 
+  findPendingQuestionIdForAgent(agentId: AgentId): QuestionId | null {
+    this.sweepStaleQuestionsOnce();
+    const pending: PendingQuestion[] = [];
+    for (const rec of this.records.values()) {
+      if (rec.status === "pending" && rec.question.agentId === agentId) pending.push(rec.question);
+    }
+    if (pending.length > 0) {
+      pending.sort(compareQuestionsOldestFirst);
+      return pending[0]?.id ?? null;
+    }
+    return this.observedTracker.findQuestionIdForAgent(agentId);
+  }
+
   async listQuestions(): Promise<ListQuestionsOutput> {
     this.sweepStaleQuestionsOnce();
     const pending: PendingQuestion[] = [];

@@ -28,6 +28,7 @@ import { createAgentActionService, type AgentActionService } from "./service/age
 import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAgentSlashCommandsService, type AgentSlashCommandsService } from "./service/agent-slash-commands-service.ts";
+import { createAlertsService, type AlertsService, type StartServerAlertsOptions } from "./service/alerts-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
 import type { BoardService } from "./service/board-service.ts";
 import type { CiService } from "./service/ci-service.ts";
@@ -57,7 +58,7 @@ export interface StartServerOptions {
   readonly githubMergeAdapter?: GithubMergeAdapter; readonly mergePollIntervalMs?: number;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
-  readonly allowInsecureRemoteSpawnUrl?: boolean;
+  readonly allowInsecureRemoteSpawnUrl?: boolean; readonly alerts?: StartServerAlertsOptions;
 }
 
 export interface RunningServer {
@@ -79,8 +80,8 @@ interface AssembledRuntime {
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService; readonly workGroupService: WorkGroupService;
-  readonly agentLaunchService: AgentLaunchService; readonly recentErrorsService: ReturnType<typeof createServerRecentErrorsService>;
-  readonly boundPortRef: { port: number };
+  readonly agentLaunchService: AgentLaunchService; readonly alertsService: AlertsService;
+  readonly recentErrorsService: ReturnType<typeof createServerRecentErrorsService>; readonly boundPortRef: { port: number };
 }
 
 function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions) {
@@ -114,6 +115,22 @@ function createQuotaServiceForRuntime(
   });
 }
 
+function createRuntimeAlertsService(params: {
+  readonly config: ServerConfig; readonly store: StoragePort; readonly authService: AuthService;
+  readonly boardService: BoardService; readonly questionService: QuestionService; readonly eventBus: BoardEventBus;
+  readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
+  readonly options?: StartServerOptions;
+}): AlertsService {
+  return createAlertsService({
+    dataDir: params.config.paths.dataDir, defaultLocale: params.config.board.defaultLocale, store: params.store,
+    authService: params.authService, boardService: params.boardService, questionService: params.questionService,
+    eventBus: params.eventBus, logger: params.logger,
+    ...(params.options?.configOptions?.env !== undefined ? { env: params.options.configOptions.env } : {}),
+    ...params.homeOpt, ...params.nowOpt,
+    ...(params.options?.alerts !== undefined ? { alerts: params.options.alerts } : {}),
+  });
+}
+
 function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
@@ -140,7 +157,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     ownerTokenOverride: config.ownerTokenOverride, getPairingBoardUrl: () => tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port), ...nowOpt,
   });
   const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
-  const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
+  const { boardService, workGroupService, eventBus } = createCoreBoardAndWorkGroups({
     config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService,
     getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl,
     ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}), ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
@@ -162,6 +179,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const agentFilesService = createAgentFilesService({ boardService, herdrClient, logger, gitTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt });
   const ownerSendService = createOwnerSendService({ boardService, conversationService, stagedImages, herdrClient, herdrDispatch, agentSlashCommandsService, logger, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt });
   const questionService = createQuestionService({ boardService, conversationService, herdrDispatch, store, logger, roles: orchestration.roles, ...homeOpt, ...nowOpt });
+  const alertsService = createRuntimeAlertsService({ config, store, authService, boardService, questionService, eventBus, logger, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
   const agentLaunchService = createAgentLaunchService({
     authService, boardService, herdrClient, herdrDispatch, store, logger, hookBaseDir: join(config.paths.stateDir, "hooks"),
     getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
@@ -172,12 +190,12 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
   const recentErrorsService = createServerRecentErrorsService(config, logger, options);
-  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, workGroupService, agentLaunchService, recentErrorsService, boundPortRef };
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, workGroupService, agentLaunchService, alertsService, recentErrorsService, boundPortRef };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
   const tailscaleStopPromise = runtime.tailscaleHostResolver.stop(); const herdrClosePromise = runtime.herdrScope.close();
-  runtime.githubCliAdapter.dispose(); runtime.quotaService.dispose(); runtime.workGroupService.close();
+  runtime.alertsService.close(); runtime.githubCliAdapter.dispose(); runtime.quotaService.dispose(); runtime.workGroupService.close();
   runtime.agentLaunchService.close(); runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
   await runtime.boardService.stop(); await Promise.all([herdrClosePromise, tailscaleStopPromise]);
 }
@@ -239,7 +257,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
       ownerSendService: activeRuntime.ownerSendService, agentLaunchService: activeRuntime.agentLaunchService,
       agentSlashCommandsService: activeRuntime.agentSlashCommandsService, agentFilesService: activeRuntime.agentFilesService,
       questionService: activeRuntime.questionService, workGroupService: activeRuntime.workGroupService,
-      recentErrorsService: activeRuntime.recentErrorsService,
+      alertsService: activeRuntime.alertsService, recentErrorsService: activeRuntime.recentErrorsService,
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       getAllowedHosts: () => activeRuntime.tailscaleHostResolver.getAllowedHosts(),
       getTailscaleHostStatus: () => activeRuntime.tailscaleHostResolver.getHostStatus(),

@@ -22,7 +22,7 @@ import type { BoardService } from "./service/board-service.ts";
 import { createBoardService } from "./service/board-service.ts";
 import type { CiService } from "./service/ci-service.ts";
 import { createWiredCiService } from "./service/ci-wiring.ts";
-import { createBoardEventBus } from "./service/event-bus.ts";
+import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
 import { createIssuesService, type IssuesService } from "./service/issues-service.ts";
 import type { AuthService } from "./service/auth-service.ts";
 import {
@@ -265,7 +265,7 @@ export function createCoreBoardAndWorkGroups(params: {
   readonly logger: ServerLogger;
   readonly homeOpt: { readonly homeDir: string };
   readonly nowOpt: { readonly now?: () => Date };
-}): { readonly boardService: BoardService; readonly workGroupService: WorkGroupService } {
+}): { readonly boardService: BoardService; readonly workGroupService: WorkGroupService; readonly eventBus: BoardEventBus } {
   let observer: HerdrActivityObserver | null = null;
   const observedHerdrClient = wrapHerdrClientWithObserver(params.herdrClient, () => observer, (err) => {
     params.logger.warn("work_group_observer_failed", { error: err instanceof Error ? err.message : String(err) });
@@ -306,5 +306,5 @@ export function createCoreBoardAndWorkGroups(params: {
     });
   });
   observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
-  return { boardService, workGroupService };
+  return { boardService, workGroupService, eventBus };
 }
