@@ -28,7 +28,7 @@ import type { AgentRuntimeTarget, BoardService } from "../service/board-service.
 import { createConversationService } from "../service/conversation-service.ts";
 import { createOwnerSendService } from "../service/owner-send-service.ts";
 import { StagedImageStore } from "../service/staged-image-store.ts";
-import { createHttpApp } from "./http-app.ts";
+import { createHttpApp } from "../api/http-app.ts";
 
 export const LOCAL_AGENT = AgentIdSchema.parse("m1:t1");
 export const REMOTE_AGENT = AgentIdSchema.parse("m2:t1");
