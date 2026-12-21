@@ -15,9 +15,7 @@ import {
 
 function createDeferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
   let resolveFn = (): void => undefined;
-  const promise = new Promise<void>((resolve) => {
-    resolveFn = resolve;
-  });
+  const promise = new Promise<void>((resolve) => { resolveFn = resolve; });
   return { promise, resolve: () => { resolveFn(); } };
 }
 
@@ -133,7 +131,7 @@ it("streams conversation updates and passes afterSeq/lastEventId across reconnec
   handle.stop();
   stream2.end();
   await handle.done;
-  expect(reloadReasons).toEqual(["initial", "file_rotated", "reconnect"]);
+  expect(reloadReasons).toEqual(["initial", "resync", "file_rotated", "reconnect"]);
   expect(calls).toEqual([
     { input: { agentId: "m1:t1", afterSeq: 2 }, lastEventId: "2" },
     { input: { agentId: "m1:t1", afterSeq: 4 }, lastEventId: "4" },
@@ -153,11 +151,12 @@ it("anchors SSE before initial reload and buffers concurrent SSE frames without 
       subscribeConversation: () => { eventsOrder.push("subscribe"); return Promise.resolve(stream.iterable); },
     },
     store,
-    onReloadRequired: async () => {
+    onReloadRequired: async (reason) => {
       eventsOrder.push("get_start");
       initialGetStarted.resolve();
       await initialGetGate.promise;
-      store.applyInitialPage(makePage(0, ["from-get"]));
+      if (reason === "resync") store.applyResyncedPage(makePage(0, ["from-get"]));
+      else store.applyInitialPage(makePage(0, ["from-get"]));
       eventsOrder.push("get_done");
     },
     onUnauthorized: () => { throw new Error("unexpected unauthorized"); },
@@ -179,11 +178,11 @@ it("anchors SSE before initial reload and buffers concurrent SSE frames without 
 it("reloads on SSE reconnect even when conversationSeq is 0 so blocks written during disconnect are not lost", async () => {
   const store = createConversationStore();
   let subscribeCount = 0;
-  let getCount = 0;
+  const reloadReasons: string[] = [];
   const stream1 = createControllableStream();
   const stream2 = createControllableStream();
-  const firstGetDone = createDeferred();
-  const secondGetDone = createDeferred();
+  const initialResyncDone = createDeferred();
+  const reconnectDone = createDeferred();
   const handle = startConversationEventStream({
     agentId: AgentIdSchema.parse("m1:t1"),
     adapter: {
@@ -193,26 +192,27 @@ it("reloads on SSE reconnect even when conversationSeq is 0 so blocks written du
       },
     },
     store,
-    onReloadRequired: () => {
-      getCount += 1;
-      if (getCount === 1) { store.applyInitialPage(makePage(0, ["initial-msg"])); firstGetDone.resolve(); }
-      else { store.applyResyncedPage(makePage(0, ["initial-msg", "missed-during-disconnect"])); secondGetDone.resolve(); }
+    onReloadRequired: (reason) => {
+      reloadReasons.push(reason);
+      if (reason === "initial") { store.applyInitialPage(makePage(0, ["initial-msg"])); }
+      else if (reason === "resync") { store.applyResyncedPage(makePage(0, ["initial-msg"])); initialResyncDone.resolve(); }
+      else { store.applyResyncedPage(makePage(0, ["initial-msg", "missed-during-disconnect"])); reconnectDone.resolve(); }
       return Promise.resolve();
     },
     onUnauthorized: () => { throw new Error("unexpected unauthorized"); },
     onVersionMismatch: () => { throw new Error("unexpected version mismatch"); },
     waitForReconnect: () => Promise.resolve(),
   });
-  await firstGetDone.promise;
+  await initialResyncDone.promise;
   stream1.end();
-  await secondGetDone.promise;
+  await reconnectDone.promise;
   stream2.push(makeAppendEvent(1, "b-after-reconnect", "live-after-reconnect"));
   await waitStoreCondition(store, () => store.getSnapshot().blocks.length === 3);
   handle.stop();
   stream2.end();
   await handle.done;
   expect(subscribeCount).toBe(2);
-  expect(getCount).toBe(2);
+  expect(reloadReasons).toEqual(["initial", "resync", "reconnect"]);
   expect(replyTexts(store)).toEqual(["initial-msg", "missed-during-disconnect", "live-after-reconnect"]);
 });
 
@@ -220,26 +220,27 @@ it("keeps the live SSE stream open across conversation_reset without aborting or
   const store = createConversationStore();
   const stream = createControllableStream();
   let subscribeCount = 0;
-  let getCount = 0;
+  const reloadReasons: string[] = [];
   let backoffCalls = 0;
-  const firstGetDone = createDeferred();
+  const initialResyncDone = createDeferred();
   const handle = startConversationEventStream({
     agentId: AgentIdSchema.parse("m1:t1"),
     adapter: {
       subscribeConversation: () => { subscribeCount += 1; return Promise.resolve(stream.iterable); },
     },
     store,
-    onReloadRequired: () => {
-      getCount += 1;
-      if (getCount === 1) { store.applyInitialPage(makePage(2, ["before-rotate"])); firstGetDone.resolve(); }
-      else { store.applyInitialPage(makePage(4, ["after-rotate-from-get"])); }
+    onReloadRequired: (reason) => {
+      reloadReasons.push(reason);
+      if (reason === "initial") store.applyInitialPage(makePage(2, ["before-rotate"]));
+      else if (reason === "resync") { store.applyResyncedPage(makePage(2, ["before-rotate"])); initialResyncDone.resolve(); }
+      else store.applyInitialPage(makePage(4, ["after-rotate-from-get"]));
       return Promise.resolve();
     },
     onUnauthorized: () => { throw new Error("unexpected unauthorized"); },
     onVersionMismatch: () => { throw new Error("unexpected version mismatch"); },
     waitForReconnect: () => { backoffCalls += 1; return Promise.resolve(); },
   });
-  await firstGetDone.promise;
+  await initialResyncDone.promise;
   stream.push(ConversationEventSchema.parse({
     kind: "conversation_reset", seq: 4, serverTime: "2026-12-07T10:00:05.000Z",
     agentId: "m1:t1", reason: "file_rotated", sessionId: "sess-1",
@@ -251,7 +252,7 @@ it("keeps the live SSE stream open across conversation_reset without aborting or
   await handle.done;
   expect(subscribeCount).toBe(1);
   expect(backoffCalls).toBe(0);
-  expect(getCount).toBe(2);
+  expect(reloadReasons).toEqual(["initial", "resync", "file_rotated"]);
   expect(replyTexts(store)).toEqual(["after-rotate-from-get", "after reload"]);
 });
 

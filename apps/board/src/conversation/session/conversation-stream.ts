@@ -61,7 +61,6 @@ type AttemptOutcome = ReconnectLoopOutcome;
 
 interface StreamSyncCoordinator {
   readonly startSync: (reason: ConversationSyncReason) => void;
-  readonly isInFlight: () => boolean;
   readonly handleEvent: (event: ConversationEvent) => void;
   readonly waitSettled: () => Promise<SyncAbortReason>;
 }
@@ -105,7 +104,10 @@ function drainBufferedEvents(
     const ev = buffered.shift();
     if (ev === undefined) break;
     if (ev.kind === "conversation_reset") {
-      if (ev.reason !== "resync") followUp = mergeSyncReasons(followUp, ev.reason);
+      const curSeq = store.getSnapshot().conversationSeq;
+      if (ev.reason !== "resync" || curSeq === null || ev.seq > curSeq) {
+        followUp = mergeSyncReasons(followUp, ev.reason);
+      }
       continue;
     }
     if (store.applyEvent(ev) === "reload_required") {
@@ -188,7 +190,6 @@ function createStreamSyncCoordinator(
 
   return {
     startSync,
-    isInFlight: (): boolean => inFlight !== null,
     handleEvent: (event) => {
       if (inFlight !== null) { buffered.push(event); return; }
       if (options.store.applyEvent(event) === "reload_required") {
@@ -236,11 +237,7 @@ async function consumeConversationStreamOnce(
       return await coordinator.waitSettled();
     }
     progress.connected = true;
-    if (isReconnect) {
-      coordinator.startSync("reconnect");
-    } else if (!coordinator.isInFlight()) {
-      coordinator.startSync("resync");
-    }
+    coordinator.startSync(isReconnect ? "reconnect" : "resync");
     for await (const rawEvent of stream) {
       if (isAborted(outerSignal) || isAborted(attemptController.signal)) break;
       coordinator.handleEvent(ConversationEventSchema.parse(rawEvent));
