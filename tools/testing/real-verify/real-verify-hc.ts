@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, readlink, realpath, rm } from "node:fs/promises";
 import { basename, dirname, sep } from "node:path";
 import {
@@ -204,8 +205,9 @@ export function stopHerdrCoreSession(
       timeoutSignal.removeEventListener("abort", onTimeout);
       resolvePromise(result);
     };
+    const currentCwd = process.cwd();
     const child = spawn(hcBin, ["server", "stop"], {
-      cwd: process.cwd(),
+      cwd: existsSync(currentCwd) ? currentCwd : "/",
       env: { ...plan.verifyEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });

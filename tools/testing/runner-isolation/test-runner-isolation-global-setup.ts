@@ -16,6 +16,7 @@ import {
   resolveTempCleanupConfig,
 } from "../temp-cleanup/temp-cleanup-config.ts";
 import { pruneCompileCacheDir } from "../temp-cleanup/temp-cleanup-fs.ts";
+import { stopHerdrCoreSessionsInRootSync } from "../temp-cleanup/temp-cleanup-herdr.ts";
 import {
   checkNoNewOrcaEntries,
   cleanupRunRootDir,
@@ -104,6 +105,8 @@ function createIsolationCloseHandler(
       if (isOwner()) {
         Reflect.deleteProperty(globalThis, ACTIVE_ISOLATION_KEY);
       }
+      stopHerdrCoreSessionsInRootSync(shortSocketDir, { env: process.env });
+      stopHerdrCoreSessionsInRootSync(runRoot, { env: process.env });
       await cleanupShortSocketDir(shortSocketDir);
       await cleanupRunRootDir(runRoot);
     }
@@ -151,6 +154,8 @@ async function initializeTestRunnerIsolation(
     assertDefaultDirsNotOwnerCopy();
     assertServiceManagerUnreachable();
   } catch (err: unknown) {
+    stopHerdrCoreSessionsInRootSync(shortSocketDir, { env: process.env });
+    stopHerdrCoreSessionsInRootSync(runRoot, { env: process.env });
     await cleanupShortSocketDir(shortSocketDir);
     await cleanupRunRootDir(runRoot);
     throw err;

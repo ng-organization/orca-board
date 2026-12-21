@@ -56,31 +56,21 @@ function unwrapRefusal(res: PlanRealVerifyResult, context: string): string {
   return res.reason;
 }
 
-it("parses leading --, --instance forms, and --clean without consuming orca flags", () => {
-  expect(parseVerifyArgv(["--", "serve"])).toEqual({
-    ok: true,
-    instanceName: "default",
-    clean: false,
-    orcaArgs: ["serve"],
-  });
-  expect(parseVerifyArgv(["--", "--instance", "qa-1", "service", "install"])).toEqual({
-    ok: true,
-    instanceName: "qa-1",
-    clean: false,
-    orcaArgs: ["service", "install"],
-  });
-  expect(parseVerifyArgv(["--instance=qa-2", "--clean"])).toEqual({
-    ok: true,
-    instanceName: "qa-2",
-    clean: true,
-    orcaArgs: [],
-  });
-  expect(parseVerifyArgv(["--", "--url", "http://127.0.0.1:50000", "serve"])).toEqual({
-    ok: true,
-    instanceName: "default",
-    clean: false,
-    orcaArgs: ["--url", "http://127.0.0.1:50000", "serve"],
-  });
+it("parses leading --, --instance forms, --clean, and --list without consuming orca flags", () => {
+  expect(parseVerifyArgv(["--", "serve"])).toEqual({ ok: true, instanceName: "default", clean: false, list: false, orcaArgs: ["serve"] });
+  expect(parseVerifyArgv(["--", "--instance", "qa-1", "service", "install"])).toEqual({ ok: true, instanceName: "qa-1", clean: false, list: false, orcaArgs: ["service", "install"] });
+  expect(parseVerifyArgv(["--instance=qa-2", "--clean"])).toEqual({ ok: true, instanceName: "qa-2", clean: true, list: false, orcaArgs: [] });
+  expect(parseVerifyArgv(["--list"])).toEqual({ ok: true, instanceName: "default", clean: false, list: true, orcaArgs: [] });
+  expect(parseVerifyArgv(["--", "--url", "http://127.0.0.1:50000", "serve"])).toEqual({ ok: true, instanceName: "default", clean: false, list: false, orcaArgs: ["--url", "http://127.0.0.1:50000", "serve"] });
+});
+
+it("plans read-only --list and refuses combining --list with --clean or orca args", () => {
+  const listPlan = unwrapPlan(planRealVerifyRun(["--list"], SAFE_ENV));
+  expect(listPlan.list).toBe(true);
+  expect(listPlan.clean).toBe(false);
+  expect(listPlan.buildsBoard).toBe(false);
+  expect(unwrapRefusal(planRealVerifyRun(["--list", "--clean"], SAFE_ENV), "--list --clean")).toContain("--list");
+  expect(unwrapRefusal(planRealVerifyRun(["--list", "serve"], SAFE_ENV), "--list serve")).toContain("--list");
 });
 
 it("rejects invalid instance names, missing instance value, or duplicate --instance", () => {
