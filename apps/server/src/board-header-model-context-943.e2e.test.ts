@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { resolveLocalMachineDisplayName } from "./adapters/config.ts";
 import {
   DETAIL_BOOK, PLAIN_BOOK, headerTerminals, readSubtitle, readTierTokens, tierOf, type Tier,
 } from "./board-header-model-context-943-cases-test-fixture.ts";
@@ -31,13 +32,14 @@ const LABELS = {
 } as const;
 const vpLabel = (vp: HeaderViewport): string => (vp.touch ? "手机 390×844（手指 tap）" : "电脑 1280×800（鼠标点）");
 
+const LOCAL_MACHINE = resolveLocalMachineDisplayName(null);
 /** 期望的副标题（可见文字，分隔符两边的空白去掉）。 */
 const SUBTITLE: Readonly<Record<string, string>> = {
-  t1: "负责人·Claude Code·Opus 5.5·超高·处理中",
-  t2: "负责人·agy·Neon·高·处理中",
-  t3: "Claude Code·Opus 5.5·处理中",
-  t7: "工人·agy·处理中",
-  t8: `${LONG_ROLE}·Claude Code·Sonnet 5.5·最高·处理中`,
+  t1: `负责人·${LOCAL_MACHINE}·Claude Code·Opus 5.5·超高·处理中`,
+  t2: `负责人·${LOCAL_MACHINE}·agy·Neon·高·处理中`,
+  t3: `${LOCAL_MACHINE}·Claude Code·Opus 5.5·处理中`,
+  t7: `工人·${LOCAL_MACHINE}·agy·处理中`,
+  t8: `${LONG_ROLE}·${LOCAL_MACHINE}·Claude Code·Sonnet 5.5·最高·处理中`,
 };
 
 let board: HeaderBoard | null = null;

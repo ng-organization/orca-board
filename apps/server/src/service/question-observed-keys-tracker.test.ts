@@ -74,7 +74,7 @@ function makeTrackerFixture(options: {
     listMachineStates: () => [],
     pollMachinesOnce: () => Promise.resolve(),
     pruneExpiredCrashesOnce: () => undefined,
-    getAgentRuntime: () => ({ summary, project, terminal: null, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true } }),
+    getAgentRuntime: () => ({ summary, project, terminal: null, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true } }),
     getTerminalRuntime: () => null,
     notifyConversationUpdated: () => undefined,
     notifyQuestionsChanged: vi.fn(),

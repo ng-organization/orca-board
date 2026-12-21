@@ -1,14 +1,12 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  BoardLocaleSchema,
   sanitizeConfigErrorText,
   type BoardLocale,
   type RemoteAliases,
 } from "@orca-board/contract";
 import {
   DEFAULTS_TOML_PATH,
-  ORCA_DEFAULT_LOCALE_ENV,
   ORCA_HC_BIN_ENV,
   ORCA_PORT_ENV,
   ORCA_TAILSCALE_BIN_ENV,
@@ -18,6 +16,13 @@ import {
 } from "@orca-board/host-runtime";
 import { parse as parseToml, TomlError } from "smol-toml";
 import type { z } from "zod";
+import {
+  readOptionalEnv,
+  resolveEnvDefaultLocale,
+  resolveEnvMachineName,
+  resolveLocalMachineDisplayName,
+  type EnvConfigIssue,
+} from "./config-env.ts";
 import {
   PartialOverrideConfigSchema,
   RawConfigSchema,
@@ -41,6 +46,7 @@ import { resolveServerPaths, type ResolvedServerPaths } from "./paths.ts";
 export {
   resolveAccountNumberByShortName,
   resolveAccountShortNameByNumber,
+  resolveLocalMachineDisplayName,
   type AccountsConfigMap,
   type QuotaSectionConfig,
 };
@@ -82,6 +88,8 @@ export interface ServerConfig {
   readonly logging: RawConfig["logging"];
   readonly board: {
     readonly defaultLocale: BoardLocale | null;
+    readonly machineName: string | null;
+    readonly localMachineLabel: string;
   };
   readonly projects: {
     readonly remoteAliases: RemoteAliases;
@@ -158,36 +166,8 @@ function formatConfigIssue(
   };
 }
 
-function readOptionalEnv(
-  env: Readonly<Record<string, string | undefined>>,
-  key: string,
-): string | null {
-  const trimmed = env[key]?.trim();
-  return trimmed !== undefined && trimmed.length > 0 ? trimmed : null;
-}
-
-function resolveEnvDefaultLocale(
-  env: Readonly<Record<string, string | undefined>>,
-): BoardLocale | null {
-  const raw = readOptionalEnv(env, ORCA_DEFAULT_LOCALE_ENV);
-  if (raw === null) {
-    return null;
-  }
-  const parsed = BoardLocaleSchema.safeParse(raw);
-  if (!parsed.success) {
-    const safeRaw = sanitizeConfigErrorText(raw);
-    throw new ConfigValidationError([
-      {
-        source: `env:${ORCA_DEFAULT_LOCALE_ENV}`,
-        line: null,
-        column: null,
-        path: "board.default_locale",
-        message: `Expected "zh-CN" or "en", got "${safeRaw}"`,
-        hint: `Set ${ORCA_DEFAULT_LOCALE_ENV} to "zh-CN" or "en", or unset it to use [board].default_locale / browser language.`,
-      },
-    ]);
-  }
-  return parsed.data;
+function throwEnvIssue(issue: EnvConfigIssue): never {
+  throw new ConfigValidationError([issue]);
 }
 
 function applyEnvironmentOverrides(
@@ -220,7 +200,8 @@ function applyEnvironmentOverrides(
 
   const envHcBin = readOptionalEnv(env, ORCA_HC_BIN_ENV);
   const envTailscaleBin = readOptionalEnv(env, ORCA_TAILSCALE_BIN_ENV);
-  const envDefaultLocale = resolveEnvDefaultLocale(env);
+  const envDefaultLocale = resolveEnvDefaultLocale(env, throwEnvIssue);
+  const envMachineName = resolveEnvMachineName(env, throwEnvIssue);
   const envLayer: Record<string, unknown> = {
     server: { port: portRes.port },
   };
@@ -230,9 +211,10 @@ function applyEnvironmentOverrides(
   if (envTailscaleBin !== null) {
     envLayer["tailscale"] = { bin: envTailscaleBin };
   }
-  if (envDefaultLocale !== null) {
-    envLayer["board"] = { default_locale: envDefaultLocale };
-  }
+  const envBoard: Record<string, unknown> = {};
+  if (envDefaultLocale !== null) envBoard["default_locale"] = envDefaultLocale;
+  if (envMachineName !== null) envBoard["machine_name"] = envMachineName;
+  if (Object.keys(envBoard).length > 0) envLayer["board"] = envBoard;
 
   return {
     nextConfig: mergeRawConfigObjects(merged, envLayer),
@@ -291,23 +273,17 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   }
   validateModelRoles(validated.data.models, paths.configFile, sourceLabel, sourceText, readText);
 
+  const boardMachineName = validated.data.board?.machine_name ?? null;
   return {
-    paths,
-    server: validated.data.server,
-    herdr: validated.data.herdr,
-    tailscale: validated.data.tailscale,
-    logging: validated.data.logging,
+    paths, server: validated.data.server, herdr: validated.data.herdr, tailscale: validated.data.tailscale, logging: validated.data.logging,
     board: {
       defaultLocale: validated.data.board?.default_locale ?? null,
+      machineName: boardMachineName,
+      localMachineLabel: resolveLocalMachineDisplayName(boardMachineName),
     },
-    projects: {
-      remoteAliases: mergedFile.remoteAliases,
-    },
-    models: validated.data.models ?? [],
-    providers: validated.data.providers ?? {},
-    quota: validated.data.quota,
-    quotaTools: validated.data.quota_tools ?? {},
-    accounts: validated.data.accounts ?? {},
+    projects: { remoteAliases: mergedFile.remoteAliases },
+    models: validated.data.models ?? [], providers: validated.data.providers ?? {},
+    quota: validated.data.quota, quotaTools: validated.data.quota_tools ?? {}, accounts: validated.data.accounts ?? {},
     agents: {
       known_commands: validated.data.agents.known_commands ?? [],
       slash_commands_probe_timeout_seconds: validated.data.agents.slash_commands_probe_timeout_seconds,

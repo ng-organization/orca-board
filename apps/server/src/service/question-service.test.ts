@@ -99,7 +99,7 @@ function makeHarness(overrides?: {
     pollMachinesOnce: () => Promise.resolve(), pruneExpiredCrashesOnce: () => undefined,
     getAgentRuntime: (id) => {
       const found = agentList.find((a) => a.id === id);
-      return found !== undefined ? { summary: found, project, terminal: null, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true } } : null;
+      return found !== undefined ? { summary: found, project, terminal: null, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true } } : null;
     },
     getTerminalRuntime: () => null, notifyConversationUpdated: () => undefined,
     onAgentLifecycleChange: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },

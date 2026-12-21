@@ -1,4 +1,4 @@
-import type { PlainTerminalSummary } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, type PlainTerminalSummary } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type KeyboardEvent, type ReactElement } from "react";
 import { PinToggleButton } from "../../conversation/pin/PinToggleButton.tsx";
@@ -72,7 +72,7 @@ function PlainTerminalContent(props: {
           {t(locale, "board.plain_terminal_command", { command: terminal.command })}
         </code>
       ) : null}
-      {terminal.machineLabel !== null ? (
+      {terminal.machineCode !== LOCAL_MACHINE_CODE && terminal.machineLabel !== null ? (
         <span
           className={mergeClassNames("machine-tag", terminal.machineReachable === false && "machine-tag--offline")}
           title={terminal.machineReachable === false ? t(locale, "board.machine_unreachable") : undefined}

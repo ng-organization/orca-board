@@ -51,7 +51,7 @@ function makeRuntime(): AgentRuntimeTarget {
       status: "idle", waitingKind: null, statusSince: "2026-12-06T10:00:00.000Z", activity: null, turnSeq: 1,
     },
     project: { kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "demo" }, terminal, hcAddress: "t1",
-    machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true },
+    machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true },
   };
 }
 

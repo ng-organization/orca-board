@@ -80,6 +80,7 @@ function makeRuntime(params?: {
     machineInfo: {
       machineCode,
       hcMachineName: isLocal ? null : "box-b",
+      machineLabel: isLocal ? "board-host" : "box-b",
       machineConnected: true,
     },
   };

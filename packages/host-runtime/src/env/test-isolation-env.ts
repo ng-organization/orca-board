@@ -4,6 +4,7 @@ import {
   ORCA_DEFAULT_LOCALE_ENV,
   ORCA_HOME_ENV,
   ORCA_LOG_DIR_ENV,
+  ORCA_MACHINE_NAME_ENV,
   ORCA_PORT_ENV,
   ORCA_STATE_DIR_ENV,
   ORCA_URL_ENV,
@@ -32,6 +33,7 @@ export const TEST_ISOLATION_SCRUBBED_ENV_KEYS: readonly string[] = [
   ORCA_PORT_ENV,
   ORCA_URL_ENV,
   ORCA_DEFAULT_LOCALE_ENV,
+  ORCA_MACHINE_NAME_ENV,
 ];
 
 export interface IsolatedTestEnvDirs {

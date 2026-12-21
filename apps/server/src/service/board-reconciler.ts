@@ -32,6 +32,7 @@ import {
 export interface ResolvedMachineTarget {
   readonly machineCode: MachineCode;
   readonly hcMachineName: string | null;
+  readonly machineLabel: string | null;
   readonly machineConnected: boolean;
 }
 
@@ -200,7 +201,7 @@ export function projectFinishedTerminal(params: {
   });
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
-    machineLabel: params.machineInfo.hcMachineName, projectId: project.id,
+    machineLabel: params.machineInfo.machineLabel, projectId: project.id,
     ...displayNameFields(displayParts), ...pinnedAtField(params.terminal.labels), ...params.parentLabels,
     provider: params.provider, status: "error", waitingKind: null, statusSince: crashedAtIso,
     activity: null, turnSeq: params.terminal.turn,
@@ -219,7 +220,7 @@ function buildLiveSummary(params: {
 }): AgentSummary {
   const base = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
-    machineLabel: params.machineInfo.hcMachineName, projectId: params.project.id,
+    machineLabel: params.machineInfo.machineLabel, projectId: params.project.id,
     ...displayNameFields(params.displayParts), ...pinnedAtField(params.labels), ...params.parentLabels,
     provider: params.provider, statusSince: params.statusSince, activity: params.activity,
     turnSeq: params.turnSeq, ...machineReachabilityField(params.machineInfo),
@@ -282,7 +283,7 @@ export function projectLivePlainTerminal(params: {
   const rawCommand = params.terminal.foreground?.name ?? params.terminal.argv[0] ?? null;
   const summary: PlainTerminalSummary = {
     id: params.terminalId, machineCode: params.machineInfo.machineCode,
-    machineLabel: params.machineInfo.hcMachineName, projectId: project.id,
+    machineLabel: params.machineInfo.machineLabel, projectId: project.id,
     name: extractPlainTerminalDisplayName(params.terminal),
     ...pinnedAtField(params.terminal.labels), ...params.parentLabels,
     title: sanitizeTerminalTitle(params.terminal.title, params.homeDir),

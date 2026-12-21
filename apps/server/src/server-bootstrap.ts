@@ -277,7 +277,7 @@ export function createCoreBoardAndWorkGroups(params: {
     herdrClient: observedHerdrClient, projectResolver: params.projectResolver, store: params.store, eventBus, logger: params.logger,
     activityThrottleMs: params.config.server.activity_throttle_ms, crashedAgentRetentionHours: params.config.server.crashed_agent_retention_hours,
     machinePollIntervalMs: params.config.herdr.machine_poll_interval_ms, extraKnownCommands: params.config.agents.known_commands,
-    remoteAliases: params.config.projects.remoteAliases, ...params.homeOpt, ...params.nowOpt,
+    remoteAliases: params.config.projects.remoteAliases, localMachineLabel: params.config.board.localMachineLabel, ...params.homeOpt, ...params.nowOpt,
   });
   const quoteSync = createRuntimeWorkGroupQuoteSync({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,

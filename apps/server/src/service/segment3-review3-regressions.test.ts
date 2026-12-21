@@ -64,7 +64,7 @@ function makeRuntime(params?: {
     },
     project: { kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "demo" },
     terminal, hcAddress: "t1",
-    machineInfo: { machineCode, hcMachineName: isLocal ? null : "box-b", machineConnected: true },
+    machineInfo: { machineCode, hcMachineName: isLocal ? null : "box-b", machineLabel: isLocal ? "board-host" : "box-b", machineConnected: true },
   };
 }
 

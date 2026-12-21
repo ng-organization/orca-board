@@ -1,5 +1,5 @@
 import {
-  type AgentId, type DeviceId, type Identity, type ListAgentsOutput, type ProjectGroup,
+  type AgentId, type DeviceId, type Identity, type ListAgentsOutput, type MachineCode, type ProjectGroup,
   type QuestionId, type QuestionsChangedEvent, type RemoteProjectAliasTarget,
   type RemoteRepoProjectId, type Segment5BoardEvent, type TerminalId,
 } from "@orca-board/contract";
@@ -173,6 +173,10 @@ class BoardServiceImpl implements BoardService {
 
   listMachineStates(): readonly MachineRuntimeInfo[] {
     return this.state.machines.list();
+  }
+
+  getMachineLabel(machineCode: MachineCode): string | null {
+    return this.state.machines.getMachineLabel(machineCode);
   }
 
   getLocalCoreId(): string | null {

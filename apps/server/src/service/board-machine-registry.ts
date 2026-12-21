@@ -1,6 +1,8 @@
 import {
+  DEFAULT_LOCAL_MACHINE_FALLBACK_NAME,
   LOCAL_MACHINE_CODE,
   TerminalIdSchema,
+  isInternalMachineCodeLabel,
   type AgentId,
   type AgentSummary,
   type MachineCode,
@@ -81,12 +83,27 @@ export interface MachineSyncDiff {
 
 export class MachineRegistry {
   private readonly store: StoragePort;
+  private readonly localMachineLabel: string;
   private readonly machinesByCode = new Map<MachineCode, MachineRuntimeInfo>();
   private readonly machinesByName = new Map<string, MachineRuntimeInfo>();
   private localCore: HerdrCoreInfo | null = null;
 
-  constructor(store: StoragePort) {
+  constructor(store: StoragePort, localMachineLabel = DEFAULT_LOCAL_MACHINE_FALLBACK_NAME) {
     this.store = store;
+    this.localMachineLabel = localMachineLabel;
+  }
+
+  getLocalMachineLabel(): string {
+    return this.localMachineLabel;
+  }
+
+  getMachineLabel(code: MachineCode): string | null {
+    if (code === LOCAL_MACHINE_CODE) return this.localMachineLabel;
+    const live = this.machinesByCode.get(code);
+    if (live !== undefined) return live.hcMachineName;
+    const stored = this.store.listMachines().find((m) => m.machineCode === code);
+    const trimmed = stored?.lastHcName.trim() ?? "";
+    return trimmed.length > 0 && !isInternalMachineCodeLabel(trimmed) ? trimmed : null;
   }
 
   setLocalCore(core: HerdrCoreInfo | undefined): void {
@@ -172,19 +189,11 @@ export class MachineRegistry {
   resolveForAddress(address: string): ResolvedMachineTarget | null {
     const parsed = parseHerdrAddress(address);
     if (parsed.hcMachineName === null) {
-      return {
-        machineCode: LOCAL_MACHINE_CODE,
-        hcMachineName: null,
-        machineConnected: true,
-      };
+      return { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: this.localMachineLabel, machineConnected: true };
     }
     const info = this.machinesByName.get(parsed.hcMachineName);
     if (info === undefined) return null;
-    return {
-      machineCode: info.machineCode,
-      hcMachineName: info.hcMachineName,
-      machineConnected: info.state === "connected",
-    };
+    return { machineCode: info.machineCode, hcMachineName: info.hcMachineName, machineLabel: info.hcMachineName, machineConnected: info.state === "connected" };
   }
 
   resolveMachineCodeForParentPrefix(prefix: string): MachineCode | null {
@@ -234,7 +243,9 @@ export function loadActiveCrashEntries(
   store: StoragePort,
   nowIso: string,
   remoteProjectAliases?: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>,
+  localMachineLabel = DEFAULT_LOCAL_MACHINE_FALLBACK_NAME,
 ): readonly { readonly agentId: AgentId; readonly entry: PublishedEntry }[] {
+  const storedNames = new Map(store.listMachines().map((m) => [m.machineCode, m.lastHcName.trim()]));
   const restored: { readonly agentId: AgentId; readonly entry: PublishedEntry }[] = [];
   for (const record of store.listAgentRecords()) {
     if (record.crashExpiresAt === null || record.crashExpiresAt <= nowIso) {
@@ -242,22 +253,16 @@ export function loadActiveCrashEntries(
     }
     const project = buildRestoredProject(record, remoteProjectAliases);
     if (project === null) continue;
+    const rawRemote = storedNames.get(record.machineCode) ?? "";
+    const machineLabel = record.machineCode === LOCAL_MACHINE_CODE
+      ? localMachineLabel
+      : rawRemote.length > 0 && !isInternalMachineCodeLabel(rawRemote) ? rawRemote : null;
     const summary: AgentSummary = {
-      id: record.agentId,
-      terminalId: record.terminalId,
-      machineCode: record.machineCode,
-      machineLabel: null,
-      projectId: project.id,
-      ...displayNameFields(restoredDisplayParts(record)),
-      parentTerminalId: null,
-      roleLabel: null,
-      groupLabel: null,
-      provider: record.provider,
-      status: "error",
-      waitingKind: null,
-      statusSince: record.crashedAt ?? record.updatedAt,
-      activity: null,
-      turnSeq: record.readUpToTurn,
+      id: record.agentId, terminalId: record.terminalId, machineCode: record.machineCode, machineLabel,
+      projectId: project.id, ...displayNameFields(restoredDisplayParts(record)),
+      parentTerminalId: null, roleLabel: null, groupLabel: null, provider: record.provider,
+      status: "error", waitingKind: null, statusSince: record.crashedAt ?? record.updatedAt,
+      activity: null, turnSeq: record.readUpToTurn,
     };
     restored.push({ agentId: record.agentId, entry: { summary, project } });
   }

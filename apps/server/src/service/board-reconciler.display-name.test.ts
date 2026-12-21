@@ -27,7 +27,7 @@ const OWN_PROJECT: ProjectSummary = {
   machineCode: LOCAL_MACHINE_CODE,
   name: "orca-board",
 };
-const MACHINE = { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true } as const;
+const MACHINE = { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true } as const;
 const PARENT_LABELS = { parentTerminalId: null, roleLabel: "lead", groupLabel: null } as const;
 
 function liveTerminal(labels: Readonly<Record<string, string>>): HerdrTerminal {

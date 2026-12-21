@@ -81,6 +81,7 @@ export const ORCA_LOG_DIR_ENV = "ORCA_LOG_DIR";
 export const ORCA_PORT_ENV = "ORCA_PORT";
 export const ORCA_URL_ENV = "ORCA_URL";
 export const ORCA_DEFAULT_LOCALE_ENV = "ORCA_DEFAULT_LOCALE";
+export const ORCA_MACHINE_NAME_ENV = "ORCA_MACHINE_NAME";
 
 export const LOOPBACK_HOST: SharedMergedConfig["server"]["host"] = "127.0.0.1";
 export const DEFAULT_SERVER_PORT = 47821;

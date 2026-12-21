@@ -59,6 +59,7 @@ function makeRuntime(status: SendableAgentStatus): AgentRuntimeTarget {
     machineInfo: {
       machineCode: LOCAL_MACHINE_CODE,
       hcMachineName: null,
+      machineLabel: "board-host",
       machineConnected: true,
     },
   };

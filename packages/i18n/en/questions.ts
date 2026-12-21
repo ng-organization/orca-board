@@ -31,8 +31,12 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.observed_options_readonly_label": "Detected options (read-only)",
   "questions.login_agent_notice":
     "This AI is waiting for login. Complete login directly on machine {machine}. The board never enters passwords or forwards login links.",
+  "questions.login_agent_notice_unknown_machine":
+    "This AI is waiting for login. Complete login directly in the terminal on that machine. The board never enters passwords or forwards login links.",
   "questions.login_machine_notice":
     "Machine {machine} requires re-login. Complete login directly on that machine. The board never enters passwords or forwards login links.",
+  "questions.login_machine_notice_unknown_machine":
+    "A machine requires re-login. Complete login directly on that machine. The board never enters passwords or forwards login links.",
   "questions.feedback_already_answered":
     "This question was already answered elsewhere. The list has been refreshed.",
   "questions.feedback_withdrawn":
