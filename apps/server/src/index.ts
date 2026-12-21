@@ -99,15 +99,11 @@ function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, option
 }
 
 function createQuotaServiceForRuntime(
-  config: ServerConfig,
-  herdrClient: HerdrClientPort,
-  logger: ServerLogger,
-  nowOpt: { readonly now?: () => Date },
+  config: ServerConfig, herdrClient: HerdrClientPort, logger: ServerLogger, nowOpt: { readonly now?: () => Date },
 ): QuotaService {
   return createQuotaService({
     commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
-    quotaTools: config.quotaTools,
-    quotaConfig: config.quota, accountsConfig: config.accounts, logger, ...nowOpt,
+    quotaTools: config.quotaTools, quotaConfig: config.quota, accountsConfig: config.accounts, logger, ...nowOpt,
     listLocalProcesses: async () => {
       const res = await herdrClient.execOnMachine({ machineName: "m1", onLocalCore: true, argv: ["ps", "-eo", "pid=,ppid=,comm="], timeoutSeconds: 3 });
       return !res.timed_out && res.code === 0 ? parsePsPidPpidOutput(res.stdout.toString("utf8")) : [];
@@ -124,46 +120,21 @@ function createRuntimeAlertsService(params: {
   return createAlertsService({
     dataDir: params.config.paths.dataDir, defaultLocale: params.config.board.defaultLocale, store: params.store,
     authService: params.authService, boardService: params.boardService, questionService: params.questionService,
-    eventBus: params.eventBus, logger: params.logger,
+    eventBus: params.eventBus, logger: params.logger, ...params.homeOpt, ...params.nowOpt,
     ...(params.options?.configOptions?.env !== undefined ? { env: params.options.configOptions.env } : {}),
-    ...params.homeOpt, ...params.nowOpt,
     ...(params.options?.alerts !== undefined ? { alerts: params.options.alerts } : {}),
   });
 }
 
-function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
-  const nowOpt = options?.now !== undefined ? { now: options.now } : {};
-  const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
-  const quotaService = createQuotaServiceForRuntime(config, herdrClient, logger, nowOpt);
-  const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
-  const sessionQuotaStore = createSessionQuotaStore({
-    stateDir: config.paths.stateDir,
-    extraHomePrefixes: [homeOpt.homeDir],
-  });
-  const boundPortRef = { port: config.server.port };
-  const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
-  const { getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl } = buildSpawnUrlConfig({
-    apiPrefix: API_PREFIX,
-    host: config.server.host,
-    tailscaleHostResolver,
-    boundPortRef,
-    ...(options?.allowInsecureRemoteSpawnUrl !== undefined ? { allowInsecureRemoteSpawnUrl: options.allowInsecureRemoteSpawnUrl } : {}),
-    hasCustomHerdrClient: options?.herdrClient !== undefined,
-    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
-  });
-  const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, stateDir: config.paths.stateDir, ...nowOpt });
-  const authService = createAuthService({
-    store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
-    ownerTokenOverride: config.ownerTokenOverride, getPairingBoardUrl: () => tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port), ...nowOpt,
-  });
-  const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
-  const { boardService, workGroupService, eventBus } = createCoreBoardAndWorkGroups({
-    config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService,
-    getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl,
-    ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}), ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
-    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
-    logger, homeOpt, nowOpt,
-  });
+function createRuntimeAgentAndAlertsServices(params: {
+  readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
+  readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
+  readonly store: StoragePort; readonly authService: AuthService; readonly boardService: BoardService;
+  readonly eventBus: BoardEventBus; readonly logger: ServerLogger; readonly boundPortRef: { port: number };
+  readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
+  readonly options?: StartServerOptions;
+}) {
+  const { config, orchestration, herdrClient, herdrDispatch, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, options } = params;
   const remoteQueue = new PerMachineSerialQueue();
   const sessionLocator = options?.sessionLocator ?? createSessionLocator({
     herdrClient, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
@@ -185,12 +156,42 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
     ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}), ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
   });
+  return { conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, alertsService, agentLaunchService };
+}
+
+function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
+  const nowOpt = options?.now !== undefined ? { now: options.now } : {};
+  const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
+  const quotaService = createQuotaServiceForRuntime(config, herdrClient, logger, nowOpt);
+  const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
+  const sessionQuotaStore = createSessionQuotaStore({ stateDir: config.paths.stateDir, extraHomePrefixes: [homeOpt.homeDir] });
+  const boundPortRef = { port: config.server.port };
+  const tailscaleHostResolver = createServerTailscaleHostResolver(config, logger, options);
+  const { getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl } = buildSpawnUrlConfig({
+    apiPrefix: API_PREFIX, host: config.server.host, tailscaleHostResolver, boundPortRef, hasCustomHerdrClient: options?.herdrClient !== undefined,
+    ...(options?.allowInsecureRemoteSpawnUrl !== undefined ? { allowInsecureRemoteSpawnUrl: options.allowInsecureRemoteSpawnUrl } : {}),
+    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+  });
+  const store = createSqliteStore({ dbFile: config.paths.dbFile, backupsDir: config.paths.backupsDir, stateDir: config.paths.stateDir, ...nowOpt });
+  const authService = createAuthService({
+    store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
+    ownerTokenOverride: config.ownerTokenOverride, getPairingBoardUrl: () => tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port), ...nowOpt,
+  });
+  const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
+  const { boardService, workGroupService, eventBus } = createCoreBoardAndWorkGroups({
+    config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService,
+    getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, logger, homeOpt, nowOpt,
+    ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}),
+    ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
+    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+  });
+  const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, herdrClient, herdrDispatch, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
     boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}),
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
   const recentErrorsService = createServerRecentErrorsService(config, logger, options);
-  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, workGroupService, agentLaunchService, alertsService, recentErrorsService, boundPortRef };
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, ...agentServices, workGroupService, recentErrorsService, boundPortRef };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
