@@ -6,6 +6,7 @@
         "tools/check-*.ts",
         "tools/install-*.ts",
         "tools/**/check-*.ts",
+        "tools/ci-guards/flaky-ledger/record-merge-queue-flaky.ts",
         "tools/guard/owner-quote/owner-quote.ts",
         "tools/quality/lint/run-lint.ts",
         "tools/release/release-*.ts",
