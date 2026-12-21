@@ -30,7 +30,7 @@ const FAKE_DEFAULTS_SOURCE = "orchestration-tables.toml";
 const CONTRACT_CONFIG_DIR = resolve(import.meta.dirname, "../../../contract/src/config");
 
 const EXPECTED_ALL_LIMITS = {
-  stallMinutes: 20, quotaRelaunchGapMinutes: 10, newGroupGraceSeconds: 180, supervisorIntervalSeconds: 30,
+  stallMinutes: 20, quotaRelaunchGapMinutes: 10, newGroupGraceSeconds: 180, supervisorIntervalSeconds: 30, gcSweepGapSeconds: 300,
   accountQuotaCapPct: 100, fiveHourQuotaCapPct: 90, burnBeforeResetHours: 12, borrowMinRemainingPct: 10, quotaMaxStaleSeconds: 1800,
 } as const;
 

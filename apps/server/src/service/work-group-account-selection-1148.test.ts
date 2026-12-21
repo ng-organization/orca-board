@@ -28,7 +28,7 @@ const T0 = Date.UTC(2026, 11, 21, 9, 0, 0);
 const HOUR_MS = 3_600_000;
 const FAKE_EMAIL = "leaked-swap-owner@secret-corp.invalid";
 const WORKTREE = "/work/fake-1148-wt";
-const GROUP_ID = "wg-1148-relaunch";
+const GROUP_ID = "wg-1148-rela01";
 
 const AGY_PROG = AiProgramEntrySchema.parse({
   id: "agy", mode: "cli", adapter: "builtin:agy",
