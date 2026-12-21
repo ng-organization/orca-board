@@ -1,0 +1,53 @@
+# 合并队列僵尸运行自动清理：在 merge_group 入队或 merge_group 下的 ci 失败完成时，
+# 仅检出主干可信分支并运行主干脚本，比对当前活跃合并队列条目，取消已不在活跃队列里的僵尸 merge_group 运行。
+name: merge-queue-cancel-stale
+
+on:
+  merge_group:
+    types: [checks_requested]
+  workflow_run:
+    workflows: ["ci"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  cancel-stale:
+    if: >-
+      github.event_name == 'merge_group' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'merge_group' &&
+       github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install base branch dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Cancel stale merge_group workflow runs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          PROTECT_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          node tools/ci-guards/merge-queue-cleanup/cancel-stale-runs.ts \
+            --repo "$REPO" \
+            --branch "$TARGET_BRANCH" \
+            --current-run-id "$CURRENT_RUN_ID" \
+            --protect-sha "$PROTECT_SHA"
