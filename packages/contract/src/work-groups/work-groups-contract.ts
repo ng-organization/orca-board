@@ -266,43 +266,24 @@ export const reportDispatchProcedure = defineProcedure({
   .output(ReportDispatchOutputSchema);
 
 export const acquireSlotProcedure = defineProcedure({
-  method: "POST",
-  path: "/slots/acquire",
+  method: "POST", path: "/slots/acquire",
   summary: "Acquire or enqueue a concurrency slot in the master orca-slots document",
-  description:
-    "Acquires a project:<projectId> concurrency slot or resource:<machineTarget>:<app>[:<accountAlias>] exclusivity slot (default limit 1) via optimistic CAS on orca-slots, queueing FIFO when full.",
-  tags: ["slots"],
-  access: WORK_GROUP_ACCESS,
-  scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: true },
-})
-  .input(AcquireSlotInputSchema)
-  .output(AcquireSlotOutputSchema);
+  description: "Acquires a project:<projectId> concurrency slot or resource:<machineTarget>:<app>[:<accountAlias>] exclusivity slot (default limit 1) via optimistic CAS on orca-slots, queueing FIFO when full.",
+  tags: ["slots"], access: WORK_GROUP_ACCESS, scope: WORK_GROUP_BOUND_SCOPE, cli: { exposeToAiCli: true },
+}).input(AcquireSlotInputSchema).output(AcquireSlotOutputSchema);
 
 export const releaseSlotProcedure = defineProcedure({
-  method: "POST",
-  path: "/slots/release",
+  method: "POST", path: "/slots/release",
   summary: "Release a held or queued concurrency slot and promote the next FIFO waiter",
-  description:
-    "Releases a slot in orca-slots via CAS and promotes the FIFO queue head. Holders on offline machines (unreachable, connecting, needs_login) require force=true to prevent accidental double-assignment.",
-  tags: ["slots"],
-  access: WORK_GROUP_ACCESS,
-  scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: true },
-})
-  .input(ReleaseSlotInputSchema)
-  .output(ReleaseSlotOutputSchema);
+  description: "Releases a slot in orca-slots via CAS and promotes the FIFO queue head. Holders on offline machines (unreachable, connecting, needs_login) require force=true to prevent accidental double-assignment.",
+  tags: ["slots"], access: WORK_GROUP_ACCESS, scope: WORK_GROUP_BOUND_SCOPE, cli: { exposeToAiCli: true },
+}).input(ReleaseSlotInputSchema).output(ReleaseSlotOutputSchema);
 
 export const listSlotsProcedure = defineProcedure({
-  method: "GET",
-  path: "/slots",
+  method: "GET", path: "/slots",
   summary: "List concurrency slot holders, FIFO queues, and offline occupation markers",
-  description:
-    "Returns all active scopes from orca-slots, annotating holders whose machine is unreachable, connecting, or needs_login with offlineOccupied=true.",
-  tags: ["slots"],
-  access: WORK_GROUP_ACCESS,
-  scope: WORK_GROUP_BOUND_SCOPE,
-  cli: { exposeToAiCli: true },
+  description: "Returns all active scopes from orca-slots, annotating holders whose machine is unreachable, connecting, or needs_login with offlineOccupied=true.",
+  tags: ["slots"], access: WORK_GROUP_ACCESS, scope: WORK_GROUP_BOUND_SCOPE, cli: { exposeToAiCli: true },
 }).output(ListSlotsOutputSchema);
 
 export const WORK_GROUPS_COMMON_SCHEMAS = {
@@ -328,12 +309,8 @@ export const WORK_GROUPS_COMMON_SCHEMAS = {
   WorkGroupDisbandWorktreeItem: { schema: WorkGroupDisbandWorktreeItemSchema }, DisbandWorkGroupInput: { schema: DisbandWorkGroupInputSchema },
   DisbandWorkGroupOutput: { schema: DisbandWorkGroupOutputSchema }, MergeFailedCheck: { schema: MergeFailedCheckSchema },
   WorkGroupMergeStatus: { schema: WorkGroupMergeStatusSchema }, WorkGroupMergeMethod: { schema: WorkGroupMergeMethodSchema },
-  WorkGroupMergeTaskRecord: { schema: WorkGroupMergeTaskRecordSchema },
-  WorkGroupMergesDoc: { schema: WorkGroupMergesDocSchema },
-  MergeWorkGroupInput: { schema: MergeWorkGroupInputSchema },
-  MergeWorkGroupOutput: { schema: MergeWorkGroupOutputSchema },
-  DispatchWorkGroupsInput: { schema: DispatchWorkGroupsInputSchema },
-  DispatchWorkGroupsOutput: { schema: DispatchWorkGroupsOutputSchema },
-  ReportDispatchInput: { schema: ReportDispatchInputSchema },
-  ReportDispatchOutput: { schema: ReportDispatchOutputSchema },
+  WorkGroupMergeTaskRecord: { schema: WorkGroupMergeTaskRecordSchema }, WorkGroupMergesDoc: { schema: WorkGroupMergesDocSchema },
+  MergeWorkGroupInput: { schema: MergeWorkGroupInputSchema }, MergeWorkGroupOutput: { schema: MergeWorkGroupOutputSchema },
+  DispatchWorkGroupsInput: { schema: DispatchWorkGroupsInputSchema }, DispatchWorkGroupsOutput: { schema: DispatchWorkGroupsOutputSchema },
+  ReportDispatchInput: { schema: ReportDispatchInputSchema }, ReportDispatchOutput: { schema: ReportDispatchOutputSchema },
 } as const;
