@@ -66,6 +66,8 @@ export const zhCnQuestions = {
     "按键已发出，但复读终端画面失败，无法确认终端结果，请打开终端画面核对。",
   "questions.mismatch_unchanged_after_keys":
     "按键已发出，但终端画面未变化，无法确认结果，请打开终端画面核对。",
+  "questions.error_submit_internal":
+    "提交回答失败，内部发生未预期错误。",
   "questions.error_submit_internal_with_id":
     "提交回答失败，请稍后重试（错误编号 {errorId}）。",
   "questions.error_stale_dismiss": "知道了",
