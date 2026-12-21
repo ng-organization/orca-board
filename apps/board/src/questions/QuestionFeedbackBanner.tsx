@@ -53,14 +53,17 @@ function formatFeedbackText(
       if (feedback.errorCode === "OBSERVED_SCREEN_MISMATCH") {
         return formatObservedScreenMismatchError(locale, feedback.mismatchReason ?? null);
       }
-      if (
-        feedback.errorCode === "INTERNAL_ERROR" &&
-        feedback.errorId !== undefined &&
-        feedback.errorId !== null
-      ) {
-        return t(locale, "questions.error_submit_internal_with_id", {
-          errorId: feedback.errorId,
-        });
+      if (feedback.errorCode === "INTERNAL_ERROR") {
+        if (
+          feedback.errorId !== undefined &&
+          feedback.errorId !== null &&
+          feedback.errorId.length > 0
+        ) {
+          return t(locale, "questions.error_submit_internal_with_id", {
+            errorId: feedback.errorId,
+          });
+        }
+        return t(locale, "questions.error_submit_internal");
       }
       return formatBoardApiError(locale, feedback.errorCode, { suppressTailscaleHint });
   }
