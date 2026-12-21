@@ -1,6 +1,7 @@
 import { LOCAL_MACHINE_CODE, parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import type { HerdrClientPort, HerdrExecResult, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { isSafeCleanupDirPath } from "./work-group-cleanup-exec.ts";
 import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams, formatExecFailure, hasUnsafeText } from "./work-group-worktree-helpers.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
@@ -220,7 +221,7 @@ async function runCheckedGit(deps: GcRulesDeps, machine: string, label: string, 
 export async function dropScratchWorktrees(
   deps: GcRulesDeps, input: DropScratchWorktreesInput,
 ): Promise<DropScratchWorktreesResult> {
-  if (hasUnsafeText(input.machine) || hasUnsafeText(input.repoPath) || hasUnsafeText(input.scratchDir)) {
+  if (hasUnsafeText(input.machine) || hasUnsafeText(input.repoPath) || hasUnsafeText(input.scratchDir) || !isSafeCleanupDirPath(input.scratchDir)) {
     return { ok: false, removedPaths: [], error: "invalid scratch worktree input" };
   }
   const listExec = await execSafe(deps, input.machine, ["git", "-C", input.repoPath, "worktree", "list", "--porcelain"]);

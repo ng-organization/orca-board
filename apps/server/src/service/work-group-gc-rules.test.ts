@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrExecResult, RemoteExecParams } from "../adapters/herdr-types.ts";
-import { evaluateWorktreeReapEligibility } from "./work-group-gc-rules.ts";
+import { dropScratchWorktrees, evaluateWorktreeReapEligibility } from "./work-group-gc-rules.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
 const EMPTY_CTX: MachineLookupContext = { byCode: new Map(), byName: new Map() };
@@ -60,5 +60,18 @@ describe("work-group-gc-rules evaluateWorktreeReapEligibility", () => {
       eligible: false,
       reason: "invalid_input",
     });
+  });
+});
+
+describe("work-group-gc-rules dropScratchWorktrees 路径防线", () => {
+  it.each(["/", "", "relative/dir", "/data/../srv/repo", "/data/a\nb", "/data/a\0b"])("拒绝不安全的 scratchDir %j：不碰 git", async (scratchDir) => {
+    const calls: RemoteExecParams[] = [];
+    const deps = fakeClient((params) => {
+      calls.push(params);
+      return fakeHcExecResult();
+    });
+    const res = await dropScratchWorktrees(deps, { machine: "m1", repoPath: "/srv/repo", scratchDir });
+    expect(res.ok).toBe(false);
+    expect(calls).toEqual([]);
   });
 });

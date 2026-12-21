@@ -7,6 +7,8 @@ import { resolveTerminalRef, type MachineLookupContext } from "./work-group-term
 import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams } from "./work-group-worktree-helpers.ts";
 
 const MS_PER_SECOND = 1_000;
+/** 结论文件超过这个大小就不读，免得被撑爆内存。 */
+const MAX_CONCLUSION_BYTES = 1024 * 1024;
 
 export interface SideAutoCloseDeps {
   readonly herdrClient: Pick<HerdrClientPort, "execOnMachine" | "readFile">;
@@ -21,9 +23,9 @@ interface SideTarget {
   readonly machine: string;
 }
 
-/** 结论文件路径必须是干净的绝对路径：不带控制字符、不含 `..`（也就不可能被当成命令选项）。 */
+/** 结论文件路径必须是干净的绝对文件路径：不带控制字符、不含 `..`、不以 `/` 结尾（与 SideOutputFileSchema 一致）。 */
 function isSafeOutputPath(path: string): boolean {
-  return path.startsWith("/") && !/\p{Cc}/u.test(path) && !path.split("/").includes("..");
+  return path.startsWith("/") && path.length > 1 && !path.endsWith("/") && !/\p{Cc}/u.test(path) && !path.split("/").includes("..");
 }
 
 function resolveSideTarget(terminal: HerdrTerminal, machineCtx: MachineLookupContext): SideTarget | null {
@@ -40,16 +42,33 @@ function resolveSideTarget(terminal: HerdrTerminal, machineCtx: MachineLookupCon
   };
 }
 
-async function runStat(deps: SideAutoCloseDeps, machine: string, flags: readonly string[], path: string): Promise<number | null> {
-  const res = await deps.herdrClient.execOnMachine(buildExecParams(machine, ["stat", ...flags, path], SHORT_GIT_TIMEOUT_SECONDS));
-  if (res.timed_out || res.code !== 0) return null;
-  const seconds = Number(res.stdout.toString("utf8").trim());
-  return Number.isInteger(seconds) && seconds >= 0 ? seconds * MS_PER_SECOND : null;
+interface OutputStat {
+  readonly mtimeMs: number;
+  readonly bytes: number;
 }
 
-/** 文件修改时间（毫秒）；文件不存在或读不出来返回 null。先试 GNU stat，再试 BSD/macOS stat。 */
-async function readMtimeMs(deps: SideAutoCloseDeps, machine: string, path: string): Promise<number | null> {
-  return (await runStat(deps, machine, ["-c", "%Y"], path)) ?? (await runStat(deps, machine, ["-f", "%m"], path));
+/** 解析 `秒` 或 `秒.小数` 为毫秒（不经浮点乘法，避免舍入误差）。 */
+function parseEpochMs(raw: string): number | null {
+  const match = /^(\d+)(?:\.(\d+))?$/u.exec(raw);
+  if (match === null) return null;
+  const frac = (match[2] ?? "").padEnd(3, "0").slice(0, 3);
+  return Number(match[1]) * MS_PER_SECOND + Number(frac);
+}
+
+async function runStat(deps: SideAutoCloseDeps, machine: string, flags: readonly string[], path: string): Promise<OutputStat | null> {
+  const res = await deps.herdrClient.execOnMachine(buildExecParams(machine, ["stat", ...flags, path], SHORT_GIT_TIMEOUT_SECONDS));
+  if (res.timed_out || res.code !== 0) return null;
+  const [kind, size, mtime] = res.stdout.toString("utf8").trim().split("|");
+  const mtimeMs = parseEpochMs(mtime ?? "");
+  const bytes = /^\d+$/u.test(size ?? "") ? Number(size) : null;
+  // stat 不跟随符号链接：链接、目录、管道等特殊文件的类型都不是「普通文件」。
+  if (kind?.toLowerCase() !== "regular file" || mtimeMs === null || bytes === null) return null;
+  return { mtimeMs, bytes };
+}
+
+/** 一次 stat 取类型、字节数和修改时间（毫秒）；不是普通文件或不存在返回 null。先试 GNU stat，再试 BSD/macOS stat。 */
+async function readOutputStat(deps: SideAutoCloseDeps, machine: string, path: string): Promise<OutputStat | null> {
+  return (await runStat(deps, machine, ["-c", "%F|%s|%.3Y"], path)) ?? (await runStat(deps, machine, ["-f", "%HT|%z|%Fm"], path));
 }
 
 function lastNonEmptyLine(text: string): string | null {
@@ -59,8 +78,8 @@ function lastNonEmptyLine(text: string): string | null {
 
 /** 只有「文件比终端启动得晚」且「最后一行非空行恰好是结束标记」才算写完。 */
 async function isSideConclusionDone(deps: SideAutoCloseDeps, target: SideTarget): Promise<boolean> {
-  const mtimeMs = await readMtimeMs(deps, target.machine, target.outputFile);
-  if (mtimeMs === null || mtimeMs <= target.terminal.created_ms) return false;
+  const info = await readOutputStat(deps, target.machine, target.outputFile);
+  if (info === null || info.mtimeMs <= target.terminal.created_ms || info.bytes > MAX_CONCLUSION_BYTES) return false;
   const file = await deps.herdrClient.readFile?.({
     path: target.outputFile, ...(target.machine === LOCAL_MACHINE_CODE ? {} : { on: target.machine }),
   });

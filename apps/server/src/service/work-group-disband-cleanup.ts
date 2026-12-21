@@ -1,16 +1,20 @@
 import type { WorkGroupRosterDoc, WorkGroupScratchDirRecord } from "@orca-board/contract";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
-import { execRmRf, execStopIsolatedSession, resolveOnlineMachine, type CleanupExecDeps } from "./work-group-cleanup-exec.ts";
+import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine, type CleanupExecDeps } from "./work-group-cleanup-exec.ts";
 import { dropScratchWorktrees } from "./work-group-gc-rules.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface DisbandCleanupDeps {
-  readonly herdrClient: HerdrClientPort;
+  readonly herdrClient: Pick<HerdrClientPort, "execOnMachine">;
   readonly logger: ServerLogger;
 }
 
 async function removeScratchDir(deps: CleanupExecDeps, scratch: WorkGroupScratchDirRecord, machine: string, groupId: string): Promise<void> {
+  if (!isSafeCleanupDirPath(scratch.path)) {
+    deps.logger.warn("work_group_disband_scratch_unsafe_path", { groupId, path: scratch.path });
+    return;
+  }
   if (scratch.repoPath !== undefined) {
     // 先让主仓库摘掉里面的 worktree 登记；摘不掉就不删目录，免得留下指向空目录的死登记。
     const dropped = await dropScratchWorktrees({ client: deps.herdrClient }, { machine, repoPath: scratch.repoPath, scratchDir: scratch.path });
