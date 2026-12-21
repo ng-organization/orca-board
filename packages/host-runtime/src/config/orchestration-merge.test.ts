@@ -199,3 +199,35 @@ describe("orchestration merge overrides, hints, and path errors", () => {
     expect(custom.has("reviewer")).toBe(false);
   });
 });
+
+describe("orchestration [merge] and [projects] overrides", () => {
+  it("tracks project merge_method origins, supports remove = true, and updates version hash", async () => {
+    const base = await loadOrchestrationConfig();
+    const override = [
+      "# header",
+      '[merge]',
+      "poll_interval_seconds = 15",
+      '[projects."example/repo"]',
+      'merge_method = "squash"',
+      '[projects."drop/repo"]',
+      "remove = true",
+    ].join("\n");
+    const loaded = await loadOrchestrationConfig({
+      localOverrideToml: override,
+      localOverridePath: "override.toml",
+    });
+    expect(loaded.version).not.toBe(base.version);
+    expect(loaded.projectOverrides).toEqual([{ id: "example/repo", mergeMethod: "squash" }]);
+    expect(loaded.projectMergeMethodOrigins["example/repo"]).toEqual({
+      source: "override.toml",
+      line: 5,
+      path: "projects.example/repo.merge_method",
+    });
+
+    const nonTableErr = await expectConfigError({
+      localOverrideToml: 'merge = "invalid"\n',
+      localOverridePath: "override.toml",
+    });
+    expect(nonTableErr.issues[0]).toMatchObject({ source: "override.toml", line: 1, path: "merge" });
+  });
+});

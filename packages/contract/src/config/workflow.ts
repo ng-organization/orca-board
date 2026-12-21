@@ -2,6 +2,11 @@ import { z } from "zod";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
 import { AccountBindingTableSchema } from "./account-bindings.ts";
 import { AiProgramTableSchema } from "./ai-programs.ts";
+import {
+  ORCHESTRATION_MERGE_DEFAULTS,
+  OrchestrationMergeConfigSchema,
+  ProjectOverridesTableSchema,
+} from "./project-merge.ts";
 import { RoleTableSchema } from "./roles.ts";
 
 export const REPORT_KINDS = ["done", "decide", "stuck"] as const;
@@ -200,6 +205,10 @@ export const OrchestrationTablesSchema = z
     aiPrograms: AiProgramTableSchema,
     workflow: WorkflowTableSchema,
     accountBindings: AccountBindingTableSchema.default([]),
+    merge: OrchestrationMergeConfigSchema.default({
+      ...ORCHESTRATION_MERGE_DEFAULTS,
+    }),
+    projectOverrides: ProjectOverridesTableSchema.default([]),
     reportKinds: z.tuple([
       z.literal("done"),
       z.literal("decide"),

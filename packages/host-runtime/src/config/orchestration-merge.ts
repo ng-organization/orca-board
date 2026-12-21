@@ -1,4 +1,4 @@
-import { findTomlPathLine, mergeConfigRecords } from "./toml-merge.ts";
+import { findTomlPathLine, mergeConfigRecords, parseTomlKeyPath } from "./toml-merge.ts";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -149,26 +149,35 @@ export function applyRoleEnvOverrides(
   return applied;
 }
 
-export function convertRowKeysToCamel(
-  id: string,
-  row: Readonly<Record<string, unknown>>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = { id };
-  for (const [key, value] of Object.entries(row)) {
-    out[snakeToCamelKey(key)] = value;
-  }
+export function convertKeysToCamel(row: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) out[snakeToCamelKey(key)] = value;
   return out;
 }
 
-export function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(",")}]`;
+export function convertRowKeysToCamel(id: string, row: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return { id, ...convertKeysToCamel(row) };
+}
+
+export function mergeSingleTableSection(sectionName: string, baseRaw: unknown, overrideRaw: unknown): {
+  readonly row: Record<string, unknown>;
+  readonly fieldOrigins: ReadonlyMap<string, MergedFieldOrigin>;
+} {
+  if ((baseRaw !== undefined && !isPlainObject(baseRaw)) || (overrideRaw !== undefined && !isPlainObject(overrideRaw))) {
+    throw new SectionNormalizeError(`Invalid ${sectionName} section: expected a table`, [sectionName]);
   }
+  const baseRow = baseRaw ?? {};
+  const overrideRow = overrideRaw ?? {};
+  const fieldOrigins = new Map<string, MergedFieldOrigin>();
+  for (const key of Object.keys(baseRow)) fieldOrigins.set(`${sectionName}.${key}`, { layer: "defaults", arrayIndex: null });
+  for (const key of Object.keys(overrideRow)) fieldOrigins.set(`${sectionName}.${key}`, { layer: "override", arrayIndex: null });
+  return { row: mergeConfigRecords(baseRow, overrideRow), fieldOrigins };
+}
+
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (isPlainObject(value)) {
-    const keys = Object.keys(value).sort();
-    const pairs = keys.map(
-      (key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`,
-    );
+    const pairs = Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`);
     return `{${pairs.join(",")}}`;
   }
   return JSON.stringify(value);
@@ -178,6 +187,8 @@ const SECTION_TO_TOML_KEY: Readonly<Record<string, string>> = {
   roles: "roles",
   aiPrograms: "ai_programs",
   workflow: "workflow",
+  merge: "merge",
+  projectOverrides: "projects",
 };
 
 export interface OrchestrationPathLookup {
@@ -190,32 +201,24 @@ export interface OrchestrationPathLookup {
   readonly defaultsToml: string;
 }
 
+function mapSegment(segment: PropertyKey): string {
+  return typeof segment === "string" ? camelToSnakeKey(segment) : String(segment);
+}
+
 export function mapIssuePathToTomlPath(
   path: readonly PropertyKey[],
   idsBySection: Readonly<Record<string, readonly string[]>>,
 ): readonly string[] {
   const head = path[0];
-  if (typeof head !== "string") {
-    return path.map(String);
-  }
+  if (typeof head !== "string") return path.map(String);
   const tomlSection = SECTION_TO_TOML_KEY[head] ?? camelToSnakeKey(head);
   const second = path[1];
   const ids = idsBySection[head];
   if (typeof second === "number" && ids !== undefined) {
     const entryId = ids[second];
-    const rest = path.slice(2).map((segment) =>
-      typeof segment === "string" ? camelToSnakeKey(segment) : String(segment),
-    );
-    return entryId !== undefined
-      ? [tomlSection, entryId, ...rest]
-      : [tomlSection, String(second), ...rest];
+    return [tomlSection, entryId ?? String(second), ...path.slice(2).map(mapSegment)];
   }
-  return [
-    tomlSection,
-    ...path.slice(1).map((segment) =>
-      typeof segment === "string" ? camelToSnakeKey(segment) : String(segment),
-    ),
-  ];
+  return [tomlSection, ...path.slice(1).map(mapSegment)];
 }
 
 function findLineWithArrayFallback(tomlText: string, path: readonly string[]): number | null {
@@ -231,8 +234,14 @@ function findLineWithArrayFallback(tomlText: string, path: readonly string[]): n
 }
 
 function isHeaderFor(trimmed: string, section: string, id: string, arrayIndex: number | null): boolean {
-  if (arrayIndex !== null) return trimmed.startsWith("[[") && trimmed.endsWith("]]") && trimmed.slice(2, -2).trim() === section;
-  return trimmed.startsWith("[") && !trimmed.startsWith("[[") && trimmed.endsWith("]") && trimmed.slice(1, -1).trim() === `${section}.${id}`;
+  if (arrayIndex !== null) {
+    if (!trimmed.startsWith("[[") || !trimmed.endsWith("]]")) return false;
+    const path = parseTomlKeyPath(trimmed.slice(2, -2).trim());
+    return path !== null && path.length === 1 && path[0] === section;
+  }
+  if (!trimmed.startsWith("[") || trimmed.startsWith("[[") || !trimmed.endsWith("]")) return false;
+  const path = parseTomlKeyPath(trimmed.slice(1, -1).trim());
+  return path !== null && path.length === 2 && path[0] === section && path[1] === id;
 }
 
 function findEntryHeaderLine(tomlText: string, section: string, id: string, arrayIndex: number | null): number | null {
@@ -277,6 +286,14 @@ function resolveOriginSource(
 ): { readonly source: string; readonly line: number | null } | null {
   const [section, id, field] = tomlPath;
   if (section === undefined || id === undefined) return null;
+  if (section === "merge") {
+    const mergeOrigin = lookup.fieldOrigins.get(`${section}.${id}`);
+    if (mergeOrigin === undefined) return null;
+    const source = mergeOrigin.layer === "override" ? lookup.overrideSource : "orchestration-tables.toml";
+    const text = mergeOrigin.layer === "override" ? lookup.overrideToml : lookup.defaultsToml;
+    if (source === null || text === null) return null;
+    return { source, line: findLineWithArrayFallback(text, tomlPath) };
+  }
   const fieldOrigin = field !== undefined ? lookup.fieldOrigins.get(originKey(section, id, field)) : undefined;
   const origin = fieldOrigin ?? lookup.rowOrigins.get(rowOriginKey(section, id));
   return origin !== undefined ? lookupLineFromOrigin(tomlPath, origin, lookup, fieldOrigin === undefined) : null;

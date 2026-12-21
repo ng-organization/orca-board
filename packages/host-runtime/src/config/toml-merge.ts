@@ -37,23 +37,102 @@ function stripTomlComment(line: string): string {
   return line;
 }
 
+const TOML_BASIC_ESCAPES: Readonly<Record<string, string>> = {
+  b: "\b",
+  t: "\t",
+  n: "\n",
+  f: "\f",
+  r: "\r",
+  '"': '"',
+  "\\": "\\",
+};
+
+function readQuotedSegment(
+  raw: string,
+  start: number,
+  quote: '"' | "'",
+): { readonly value: string; readonly next: number } | null {
+  let out = "";
+  let i = start + 1;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === undefined) break;
+    if (quote === '"' && ch === "\\") {
+      const esc = raw[i + 1];
+      if (esc === undefined) return null;
+      out += TOML_BASIC_ESCAPES[esc] ?? esc;
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return { value: out, next: i + 1 };
+    }
+    out += ch;
+    i += 1;
+  }
+  return null;
+}
+
+function readBareSegment(
+  raw: string,
+  start: number,
+): { readonly value: string; readonly next: number } {
+  let i = start;
+  while (i < raw.length && raw[i] !== ".") {
+    i += 1;
+  }
+  return { value: raw.slice(start, i).trim(), next: i };
+}
+
+function skipSpaces(raw: string, start: number): number {
+  let i = start;
+  while (i < raw.length && /\s/u.test(raw[i] ?? "")) i += 1;
+  return i;
+}
+
+function readNextKeySegment(
+  raw: string,
+  start: number,
+): { readonly value: string; readonly next: number } | null {
+  const ch = raw[start];
+  if (ch === '"' || ch === "'") return readQuotedSegment(raw, start, ch);
+  const bare = readBareSegment(raw, start);
+  return bare.value.length > 0 ? bare : null;
+}
+
+/**
+ * Parses a TOML dotted key path (supporting bare, basic double-quoted, and
+ * literal single-quoted segments) into unquoted segment strings.
+ */
+export function parseTomlKeyPath(raw: string): readonly string[] | null {
+  const segments: string[] = [];
+  let i = skipSpaces(raw, 0);
+  while (i < raw.length) {
+    const parsed = readNextKeySegment(raw, i);
+    if (parsed === null) return null;
+    segments.push(parsed.value);
+    i = skipSpaces(raw, parsed.next);
+    if (i >= raw.length) break;
+    if (raw[i] !== ".") return null;
+    i = skipSpaces(raw, i + 1);
+    if (i >= raw.length) return null;
+  }
+  return segments.length > 0 ? segments : null;
+}
+
 function parseTableHeader(trimmed: string): {
   readonly isArrayTable: boolean;
   readonly path: readonly string[];
 } | null {
   if (trimmed.startsWith("[[") && trimmed.endsWith("]]")) {
     const inner = trimmed.slice(2, -2).trim();
-    return {
-      isArrayTable: true,
-      path: inner.split(".").map((part) => part.trim()),
-    };
+    const path = parseTomlKeyPath(inner);
+    return path !== null ? { isArrayTable: true, path } : null;
   }
   if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
     const inner = trimmed.slice(1, -1).trim();
-    return {
-      isArrayTable: false,
-      path: inner.split(".").map((part) => part.trim()),
-    };
+    const path = parseTomlKeyPath(inner);
+    return path !== null ? { isArrayTable: false, path } : null;
   }
   return null;
 }
@@ -69,11 +148,30 @@ function matchesSectionPath(
 }
 
 function readAssignmentKey(trimmed: string): string | null {
-  const eqIdx = trimmed.indexOf("=");
+  let quote: "'" | '"' | null = null;
+  let escaped = false;
+  let eqIdx = -1;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (escaped) {
+      escaped = false;
+    } else if (ch === "\\" && quote === '"') {
+      escaped = true;
+    } else if (quote === null && (ch === '"' || ch === "'")) {
+      quote = ch;
+    } else if (quote !== null && ch === quote) {
+      quote = null;
+    } else if (quote === null && ch === "=") {
+      eqIdx = i;
+      break;
+    }
+  }
   if (eqIdx <= 0) {
     return null;
   }
-  return trimmed.slice(0, eqIdx).trim();
+  const rawKey = trimmed.slice(0, eqIdx).trim();
+  const parsed = parseTomlKeyPath(rawKey);
+  return parsed !== null && parsed.length === 1 ? (parsed[0] ?? null) : rawKey;
 }
 
 function isTargetPathMatch(

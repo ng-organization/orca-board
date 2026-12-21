@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { RemoteExecParams } from "../adapters/herdr-types.ts";
 import {
+  checkMergeMethodAllowed,
   checkPretestsUnchanged,
   resolveSpawnWorkflowNode,
   runPretestsWorkflowGate,
@@ -231,4 +232,45 @@ it("rejects unknown workflow checks and blank pretests parameters in resolveSpaw
   expect(resolveSpawnWorkflowNode([makeNode("custom_gate", ["unknown_check_id"])], baseSpawnInput({ workflowNode: "custom_gate" }))).toMatchObject({ ok: false, code: "INVALID_INPUT", field: "workflowNode" });
   expect(resolveSpawnWorkflowNode([makeNode("judge", ["pretests_unchanged"])], baseSpawnInput({ workflowNode: "judge", pretests: { repoPath: "/repo", pretestsCommit: "   ", headCommit: "HEAD" } }))).toMatchObject({ ok: false, code: "INVALID_INPUT", field: "pretests" });
   expect(await runPretestsWorkflowGate({ execOnMachine: () => Promise.resolve(fakeHcExecResult({})) }, "box2", makeNode("judge", ["pretests_unchanged"]), undefined)).toMatchObject({ ok: false, code: "INVALID_INPUT", field: "pretests" });
+});
+
+it("prefers case-insensitive repoSlug over projectId in checkMergeMethodAllowed and reports missing repoAllowed or origin without line", () => {
+  const allAllowed = { allowRebaseMerge: true, allowSquashMerge: true, allowMergeCommit: true };
+  const rebaseOnly = { allowRebaseMerge: true, allowSquashMerge: false, allowMergeCommit: false };
+  const overrides = [
+    { id: "example-repo", mergeMethod: "merge" as const },
+    { id: "Example/Repo", mergeMethod: "squash" as const },
+  ];
+  expect(
+    checkMergeMethodAllowed({
+      repoAllowed: allAllowed,
+      repoSlug: "example/repo",
+      projectId: "example-repo",
+      projectOverrides: overrides,
+    }),
+  ).toEqual({ ok: true, method: "squash", overridden: true });
+
+  expect(
+    checkMergeMethodAllowed({
+      repoAllowed: allAllowed,
+      repoSlug: "other/repo",
+      projectId: "example-repo",
+      projectOverrides: overrides,
+    }),
+  ).toEqual({ ok: true, method: "merge", overridden: true });
+
+  const disallowedNoLine = checkMergeMethodAllowed({
+    repoAllowed: rebaseOnly,
+    repoSlug: "example/repo",
+    projectOverrides: overrides,
+    projectMergeMethodOrigins: {
+      "Example/Repo": { source: "orchestration.toml", line: null },
+    },
+  });
+  expect(disallowedNoLine).toMatchObject({ ok: false, reason: "merge_method_disallowed" });
+  const disallowedMsg = disallowedNoLine.ok ? "" : disallowedNoLine.message;
+  expect(disallowedMsg).toContain("orchestration.toml");
+  expect(disallowedMsg).toContain("rebase");
+
+  expect(checkMergeMethodAllowed({})).toMatchObject({ ok: false, reason: "missing_repo_allowed" });
 });

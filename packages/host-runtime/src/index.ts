@@ -22,6 +22,7 @@ export {
   type LoadOrchestrationConfigOptions,
   type LoadedOrchestrationConfig,
   type OrchestrationConfigIssue,
+  type OrchestrationFieldOrigin,
 } from "./config/orchestration-config.ts";
 export {
   extractAgyOwnerMessageFromStep,
