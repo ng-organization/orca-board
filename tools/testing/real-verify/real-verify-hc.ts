@@ -186,6 +186,17 @@ export function resolveHcStopClose(
   };
 }
 
+/** `process.cwd()` throws ENOENT (uv_cwd) once the working directory is deleted; fall back to "/". */
+function safeSpawnCwd(): string {
+  try {
+    const currentCwd = process.cwd();
+    return existsSync(currentCwd) ? currentCwd : "/";
+  } catch (err: unknown) {
+    if (isErrorCode(err, "ENOENT")) return "/";
+    throw err;
+  }
+}
+
 export function stopHerdrCoreSession(
   plan: Pick<RealVerifyPlan, "hcSession" | "verifyEnv">,
 ): Promise<HcStopResult> {
@@ -205,9 +216,8 @@ export function stopHerdrCoreSession(
       timeoutSignal.removeEventListener("abort", onTimeout);
       resolvePromise(result);
     };
-    const currentCwd = process.cwd();
     const child = spawn(hcBin, ["server", "stop"], {
-      cwd: existsSync(currentCwd) ? currentCwd : "/",
+      cwd: safeSpawnCwd(),
       env: { ...plan.verifyEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });

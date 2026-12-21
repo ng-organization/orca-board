@@ -111,7 +111,7 @@ export function discoverHerdrCoreSockets(rootDir: string): readonly DiscoveredHe
   return out;
 }
 
-function buildIsolatedStopEnv(
+export function buildIsolatedStopEnv(
   target: DiscoveredHerdrSocket,
   baseEnv: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
@@ -120,11 +120,9 @@ function buildIsolatedStopEnv(
   Reflect.deleteProperty(next, "HC_TERMINAL_SOCKET");
   next["HC_SESSION"] = target.session;
   next["XDG_RUNTIME_DIR"] = target.xdgRuntimeDir;
-  if (target.xdgStateHome !== null) {
-    next["XDG_STATE_HOME"] = target.xdgStateHome;
-  } else {
-    Reflect.deleteProperty(next, "XDG_STATE_HOME");
-  }
+  // Never leave XDG_STATE_HOME/HOME pointing at (or falling back to) the host's real ~/.local/state.
+  next["XDG_STATE_HOME"] = target.xdgStateHome ?? join(target.xdgRuntimeDir, "state");
+  next["HOME"] = target.xdgRuntimeDir;
   return next;
 }
 

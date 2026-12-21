@@ -15,6 +15,7 @@ import {
   buildStopEnvForRecord,
   formatIdleDuration,
   formatListedInstanceLine,
+  isVerifyEntryAlive,
   instanceRecordPath,
   listVerifyInstances,
   readInstanceRecord,
@@ -230,4 +231,50 @@ it("treats reused pids with mismatched commands as stale and never signals unrel
   expect(stopped).toEqual([rec.hcSession]);
   expect(cleaned).toEqual(["/tmp/ov-1-reused"]);
   expect(existsSync(reusedDir)).toBe(false);
+});
+
+it("does not treat the current vitest worker as a verify entry", () => {
+  expect(isVerifyEntryAlive(process.pid)).toBe(false);
+});
+
+it("signals only the real cli when just the entry pid was reused", async () => {
+  const verifyRoot = await makeTempDir("orca-rv-partial-");
+  const dir = join(verifyRoot, "partial");
+  await writeInstanceRecord(dir, sampleRecord(dir, { instanceName: "partial", pid: 8001, cliPid: 8002, cwd: "/wt/gone" }));
+  const live = new Set([8001, 8002]);
+  const signaled: string[] = [];
+  await sweepStaleInstances(verifyRoot, {
+    env: {},
+    deps: {
+      checkPidAlive: (pid) => live.has(pid),
+      checkProcessMatches: (pid, role) => pid > 0 && role === "cli",
+      pathExists: () => false,
+      signalPid: (pid, signal) => { signaled.push(`${String(pid)}:${signal}`); live.delete(pid); return true; },
+      stopSession: () => Promise.resolve({ kind: "stopped" }),
+      cleanRuntimeDir: () => Promise.resolve({ ok: true }),
+      waitMs: () => Promise.resolve(),
+    },
+  });
+  expect(signaled).toEqual(["8002:SIGTERM"]);
+});
+
+it("never escalates to SIGKILL on a pid reused after SIGTERM", async () => {
+  const verifyRoot = await makeTempDir("orca-rv-kill-reuse-");
+  const dir = join(verifyRoot, "kr");
+  await writeInstanceRecord(dir, sampleRecord(dir, { instanceName: "kr", pid: 8101, cliPid: null, cwd: "/wt/gone" }));
+  const signaled: string[] = [];
+  let termSent = false;
+  await sweepStaleInstances(verifyRoot, {
+    env: {},
+    deps: {
+      checkPidAlive: () => true,
+      checkProcessMatches: () => !termSent,
+      pathExists: () => false,
+      signalPid: (pid, signal) => { signaled.push(`${String(pid)}:${signal}`); termSent = true; return true; },
+      stopSession: () => Promise.resolve({ kind: "stopped" }),
+      cleanRuntimeDir: () => Promise.resolve({ ok: true }),
+      waitMs: () => Promise.resolve(),
+    },
+  });
+  expect(signaled).toEqual(["8101:SIGTERM"]);
 });

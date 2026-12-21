@@ -7,7 +7,7 @@ import {
   HC_TERMINAL_SOCKET_ENV,
   REAL_VERIFY_RUNTIME_DIR_PREFIX,
 } from "@orca-board/host-runtime";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   HC_STOP_TIMEOUT_MS,
   assertSafeHcStopEnv,
@@ -15,6 +15,7 @@ import {
   cleanSafeOwnedRuntimeDir,
   ensureSafeOwnedRuntimeDir,
   resolveHcStopClose,
+  stopHerdrCoreSession,
 } from "./real-verify-hc.ts";
 
 it("accepts only matching orca-verify session env without redirecting sockets", () => {
@@ -129,5 +130,21 @@ it("creates, tightens to 0700, cleans, and refuses symlinked, foreign-owned, or 
   } finally {
     await rm(scratchRoot, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
+  }
+});
+
+it("still runs hc server stop with cwd '/' when process.cwd() throws ENOENT", async () => {
+  const session = "orca-verify-01234567";
+  const spy = vi.spyOn(process, "cwd").mockImplementation(() => {
+    throw Object.assign(new Error("uv_cwd"), { code: "ENOENT" });
+  });
+  try {
+    const res = await stopHerdrCoreSession({
+      hcSession: session,
+      verifyEnv: { [HC_SESSION_ENV]: session, ORCA_HC_BIN: "/usr/bin/true" },
+    });
+    expect(res).toEqual({ kind: "stopped" });
+  } finally {
+    spy.mockRestore();
   }
 });
