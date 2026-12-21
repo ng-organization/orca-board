@@ -245,3 +245,33 @@ it("stops retrying once maxRetryDurationMs is reached and marks messages failed 
     expect.objectContaining({ text: "Auth expired text", failed: true, failureCode: "UNAUTHORIZED" }),
   ]);
 });
+
+it("aborts in-flight and clears scheduled tasks on dispose without writing failed state or leaving timers", async () => {
+  vi.useFakeTimers();
+  const msgInFlight = OutboundMessageIdSchema.parse("msg:disposeinflight1");
+  const msgScheduled = OutboundMessageIdSchema.parse("msg:disposesched0001");
+  const h = makeRetryHarness((call) => {
+    const deferred = Promise.withResolvers<Response>();
+    call.signal?.addEventListener("abort", () => { deferred.reject(new Error("aborted")); });
+    return deferred.promise;
+  });
+
+  h.ctrl.enqueue({ messageId: msgInFlight, agentId: AGENT_ID, expectedStatus: "idle", text: "In flight when disposed", imageIds: [] });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(h.calls).toHaveLength(1);
+  expect(h.calls[0]?.signal?.aborted).toBe(false);
+
+  h.ctrl.enqueue({ messageId: msgScheduled, agentId: AGENT_ID, expectedStatus: "idle", text: "Scheduled when disposed", imageIds: [] });
+  expect(vi.getTimerCount()).toBe(1);
+
+  h.ctrl.dispose();
+  expect(h.calls[0]?.signal?.aborted).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(h.calls).toHaveLength(1);
+  expect(vi.getTimerCount()).toBe(0);
+  const items = selectQueuedTrayItems(h.store.getSnapshot());
+  expect(items.some((item) => item.failed === true)).toBe(false);
+  expect(h.store.getSnapshot().errorCode).toBeNull();
+});
