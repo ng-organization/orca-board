@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { IssueNumberSchema } from "../shared/collaboration-identifiers.ts";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
 import { AccountBindingTableSchema } from "./account-bindings.ts";
 import { AiProgramTableSchema } from "./ai-programs.ts";
@@ -53,6 +54,7 @@ export const DoneReportPayloadSchema = z.strictObject({
       "done report links must include at least one valid http(s) evidence URL",
     ),
   evidence: nonBlankTextSchema(4000, "evidence"),
+  issueNumber: IssueNumberSchema.optional(),
 });
 export type DoneReportPayload = z.infer<typeof DoneReportPayloadSchema>;
 

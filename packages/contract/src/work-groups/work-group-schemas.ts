@@ -32,6 +32,12 @@ import {
 export const WORK_GROUP_DOC_PREFIX_ROSTER = "owg-" as const;
 export const WORK_GROUP_DOC_PREFIX_INBOX = "oin-" as const;
 export const WORK_GROUP_INBOX_READ_RETENTION = 50;
+export const WORK_GROUP_ISSUE_QUEUE_MAX = 100;
+export const WORK_GROUP_COMPLETED_ISSUES_MAX = 200;
+
+function hasUniqueIssueNumbers(issues: readonly number[]): boolean {
+  return new Set(issues).size === issues.length;
+}
 
 const MAX_GROUP_ID_DOC_LENGTH =
   HERDR_DOC_NAME_MAX_LENGTH - WORK_GROUP_DOC_PREFIX_ROSTER.length;
@@ -92,6 +98,8 @@ export const WorkGroupRosterDocSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   projectId: ProjectIdSchema,
   issueNumber: IssueNumberSchema,
+  issueQueue: z.array(IssueNumberSchema).max(WORK_GROUP_ISSUE_QUEUE_MAX).default([]),
+  completedIssues: z.array(IssueNumberSchema).max(WORK_GROUP_COMPLETED_ISSUES_MAX).default([]),
   leadTerminalId: WorkGroupTerminalRefSchema,
   configVersion: Sha256HexSchema,
   createdAt: IsoTimestampSchema,
@@ -130,6 +138,11 @@ export const StartWorkGroupInputSchema = z.strictObject({
   projectId: ProjectIdSchema,
   issueNumber: IssueNumberSchema,
   leadTerminalId: WorkGroupTerminalRefSchema,
+  issueQueue: z
+    .array(IssueNumberSchema)
+    .max(WORK_GROUP_ISSUE_QUEUE_MAX)
+    .refine(hasUniqueIssueNumbers, "issueQueue must not contain duplicate issue numbers")
+    .optional(),
 });
 export type StartWorkGroupInput = z.infer<typeof StartWorkGroupInputSchema>;
 
@@ -156,6 +169,33 @@ export const GetWorkGroupOutputSchema = z.strictObject({
 });
 export type GetWorkGroupOutput = z.infer<typeof GetWorkGroupOutputSchema>;
 
+export const SetWorkGroupQueueInputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  issues: z
+    .array(IssueNumberSchema)
+    .min(1)
+    .max(WORK_GROUP_ISSUE_QUEUE_MAX)
+    .refine(hasUniqueIssueNumbers, "issues must not contain duplicate issue numbers"),
+});
+export type SetWorkGroupQueueInput = z.infer<typeof SetWorkGroupQueueInputSchema>;
+
+export const SetWorkGroupQueueOutputSchema = z.strictObject({
+  groupId: WorkGroupDocGroupIdSchema,
+  issueNumber: IssueNumberSchema,
+  issueQueue: z.array(IssueNumberSchema).min(1).max(WORK_GROUP_ISSUE_QUEUE_MAX),
+  completedIssues: z.array(IssueNumberSchema).max(WORK_GROUP_COMPLETED_ISSUES_MAX),
+  leadName: z.string().min(1).max(200),
+});
+export type SetWorkGroupQueueOutput = z.infer<typeof SetWorkGroupQueueOutputSchema>;
+
+export const WorkGroupQueueAdvancedSchema = z.strictObject({
+  completedIssue: IssueNumberSchema,
+  nextIssue: IssueNumberSchema.nullable(),
+  remainingIssues: z.array(IssueNumberSchema).max(WORK_GROUP_ISSUE_QUEUE_MAX),
+  leadName: z.string().min(1).max(200).optional(),
+});
+export type WorkGroupQueueAdvanced = z.infer<typeof WorkGroupQueueAdvancedSchema>;
+
 export const ReportWorkGroupInputSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   from: WorkGroupTerminalRefSchema,
@@ -169,6 +209,7 @@ export const ReportWorkGroupOutputSchema = z.strictObject({
   seq: z.number().int().min(1),
   deliveredReportSeq: z.number().int().nonnegative(),
   deduplicated: z.boolean(),
+  queueAdvanced: WorkGroupQueueAdvancedSchema.optional(),
 });
 export type ReportWorkGroupOutput = z.infer<typeof ReportWorkGroupOutputSchema>;
 

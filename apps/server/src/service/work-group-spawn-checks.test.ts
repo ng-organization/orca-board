@@ -70,6 +70,8 @@ async function buildBaseParams(overrideToml?: string): Promise<RunSpawnPreChecks
     groupId: "wg-1017-a1b2c3",
     projectId: PROJECT_ID,
     issueNumber: 1017,
+    issueQueue: [],
+    completedIssues: [],
     leadTerminalId: "m1:t1",
     createdAt: "2026-12-20T00:00:00.000Z",
     configVersion: config.version,

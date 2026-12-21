@@ -21,12 +21,12 @@ const SHA = "a".repeat(64);
 const OWNER_TOKEN = "owner_token_0123456789abcdef0123456789abcdef";
 const OTHER_TOKEN = "owner_token_fedcba9876543210fedcba9876543210";
 const HAN = /\p{Script=Han}/u;
-const WORK_GROUP_SUBS: readonly string[] = ["start", "list", "get", "check-device", "spawn", "report", "wait", "disband"];
+const WORK_GROUP_SUBS: readonly string[] = ["start", "list", "get", "check-device", "spawn", "report", "set-queue", "wait", "disband"];
 const SLOT_SUBS: readonly string[] = ["acquire", "release", "list"];
 const EXPECTED_KEY_PATHS: readonly string[] = [
   "slots.acquire", "slots.list", "slots.release",
   "workGroups.checkDevice", "workGroups.disband", "workGroups.get", "workGroups.list",
-  "workGroups.merge", "workGroups.report", "workGroups.spawn", "workGroups.start", "workGroups.wait",
+  "workGroups.merge", "workGroups.report", "workGroups.setQueue", "workGroups.spawn", "workGroups.start", "workGroups.wait",
 ];
 
 const ROSTER = {
@@ -141,7 +141,7 @@ function commandSummary(helpText: string, commandPath: string): string | undefin
   return line?.slice(line.lastIndexOf("  ") + 2);
 }
 
-it("#911 标准1：contract 中工作组 8 个、席位 3 个接口全部开放给 AI 命令行（exposeToAiCli: true）", () => {
+it("#911 标准1：contract 中工作组 9 个、席位 3 个接口全部开放给 AI 命令行（exposeToAiCli: true）", () => {
   const entries = listContractProcedures(contract).filter((e) => /^(?:workGroups|slots)\./u.test(e.keyPath));
   expect(entries.map((e) => e.keyPath).sort()).toEqual(EXPECTED_KEY_PATHS);
   for (const entry of entries) {

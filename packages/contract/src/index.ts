@@ -276,6 +276,7 @@ export {
   mergeWorkGroupProcedure,
   releaseSlotProcedure,
   reportWorkGroupProcedure,
+  setWorkGroupQueueProcedure,
   spawnWorkGroupProcedure,
   startWorkGroupProcedure,
   waitWorkGroupProcedure,

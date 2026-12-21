@@ -65,7 +65,7 @@ function child(address: string, state: HerdrStatus["state"]): HerdrTerminal {
 
 function roster(): WorkGroupRosterDoc {
   return {
-    groupId: GROUP, projectId: "repo:abcdef0123456789", issueNumber: 1029, leadTerminalId: LEAD,
+    groupId: GROUP, projectId: "repo:abcdef0123456789", issueNumber: 1029, issueQueue: [], completedIssues: [], leadTerminalId: LEAD,
     configVersion: "a".repeat(64), createdAt: new Date(NOW - 120 * MIN).toISOString(), worktrees: [],
     members: [CHILD, GEMINI_WORKER].map((address) => ({ terminalId: address, address, role: "worker", deliveredReportSeq: 0 })),
   };

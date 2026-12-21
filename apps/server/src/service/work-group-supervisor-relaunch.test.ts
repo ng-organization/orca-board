@@ -86,7 +86,7 @@ function quota(usage: Readonly<Record<string, readonly [number, number]>>): List
 const QUOTA = quota({ "claude-a": [100, 60], "claude-c": [20, 100], "claude-b": [20, 30] });
 
 const ROSTER: WorkGroupRosterDoc = {
-  groupId: GROUP, projectId: "repo:abcdef0123456789", issueNumber: 1029, leadTerminalId: OLD_LEAD,
+  groupId: GROUP, projectId: "repo:abcdef0123456789", issueNumber: 1029, issueQueue: [], completedIssues: [], leadTerminalId: OLD_LEAD,
   configVersion: "b".repeat(64), createdAt: new Date(T0 - 60 * MIN).toISOString(),
   members: [{ terminalId: "t-wk", address: "t-wk", role: "worker", deliveredReportSeq: 1 }],
   worktrees: [{ machineCode: "m1", branch: "feat/1029-demo", repoPath: "/work/fake-repo", worktreePath: WORKTREE }],

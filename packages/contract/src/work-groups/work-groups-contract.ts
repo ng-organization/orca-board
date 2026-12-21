@@ -17,6 +17,8 @@ import {
   ListWorkGroupsOutputSchema,
   ReportWorkGroupInputSchema,
   ReportWorkGroupOutputSchema,
+  SetWorkGroupQueueInputSchema,
+  SetWorkGroupQueueOutputSchema,
   StartWorkGroupInputSchema,
   StartWorkGroupOutputSchema,
   WaitWorkGroupInputSchema,
@@ -25,6 +27,7 @@ import {
   WorkGroupInboxEntrySchema,
   WorkGroupMemberRecordSchema,
   WorkGroupPinnedTablesSchema,
+  WorkGroupQueueAdvancedSchema,
   WorkGroupRosterDocSchema,
   WorkGroupWorktreeRecordSchema,
   PinnedAiProgramEntrySchema,
@@ -130,6 +133,20 @@ export const spawnWorkGroupProcedure = defineProcedure({
 })
   .input(SpawnWorkGroupInputSchema)
   .output(SpawnWorkGroupOutputSchema);
+
+export const setWorkGroupQueueProcedure = defineProcedure({
+  method: "POST",
+  path: "/work-groups/{groupId}/queue",
+  summary: "Replace the ordered issue queue of a work group and switch the lead issue",
+  description:
+    "Updates owg-<groupId> issueQueue and issueNumber to the head issue via CAS and updates the lead terminal orca.ticket and orca.name labels. Restricted to owner, liaison, or group roles with canSpawnChildren=true.",
+  tags: ["work-groups"],
+  access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
+  cli: { exposeToAiCli: true },
+})
+  .input(SetWorkGroupQueueInputSchema)
+  .output(SetWorkGroupQueueOutputSchema);
 
 export const reportWorkGroupProcedure = defineProcedure({
   method: "POST",
@@ -254,6 +271,9 @@ export const WORK_GROUPS_COMMON_SCHEMAS = {
   SpawnWorkGroupPretestsInput: { schema: SpawnWorkGroupPretestsInputSchema },
   SpawnWorkGroupInput: { schema: SpawnWorkGroupInputSchema },
   SpawnWorkGroupOutput: { schema: SpawnWorkGroupOutputSchema },
+  SetWorkGroupQueueInput: { schema: SetWorkGroupQueueInputSchema },
+  SetWorkGroupQueueOutput: { schema: SetWorkGroupQueueOutputSchema },
+  WorkGroupQueueAdvanced: { schema: WorkGroupQueueAdvancedSchema },
   ReportWorkGroupInput: { schema: ReportWorkGroupInputSchema },
   ReportWorkGroupOutput: { schema: ReportWorkGroupOutputSchema },
   WaitWorkGroupInput: { schema: WaitWorkGroupInputSchema },

@@ -20,6 +20,8 @@ function makeRoster(ageSeconds: number): WorkGroupRosterDoc {
     groupId: GROUP,
     projectId: "repo:abcdef0123456789",
     issueNumber: 1029,
+    issueQueue: [],
+    completedIssues: [],
     leadTerminalId: LEAD,
     configVersion: "a".repeat(64),
     createdAt: new Date(NOW - ageSeconds * SEC).toISOString(),
