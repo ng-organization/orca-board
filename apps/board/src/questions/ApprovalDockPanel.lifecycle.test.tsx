@@ -162,7 +162,7 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
   reconnectStream.streams[0]?.push(makeSnapshot("working", 2));
-  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("给 样式工人 发话…");
+  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toMatch(/^给 样式工人 发话/u);
 });
 
 it("does not leak post-deny placeholder into previous session read-only composer", async () => {

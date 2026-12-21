@@ -41,7 +41,7 @@ it("#574 验收 1（U16 细横幅）：断开后 AI 列表和打开的对话还�
     expect(await conversation.getByText(OWNER_LINE).isVisible(), "断开 7 分钟：对话里主人的话还在").toBe(true);
     expect(await conversation.getByText(AI_LINE).isVisible(), "断开 7 分钟：对话里 AI 的话还在").toBe(true);
     expect(await page.getByTestId("composer-textarea").isDisabled(), "断开时输入框置灰禁用").toBe(true);
-    expect(await page.getByTestId("composer-plus-button").isDisabled(), "断开时加号按钮禁用").toBe(true);
+    expect(await page.getByTestId("message-composer").locator(".composer-capsule").getByRole("button", { name: /加附件|add attachment/iu }).isDisabled(), "断开时加附件按钮禁用").toBe(true);
     expect(await page.getByTestId("composer-send-button").isDisabled(), "断开时发送键禁用").toBe(true);
     expect(await page.getByTestId("composer-lock-banner").count(), "整站断网不出锁住说明条").toBe(0);
 

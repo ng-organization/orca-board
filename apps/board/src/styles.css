@@ -74,7 +74,7 @@ body:has(.board-shell--detail-open) {
   padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 3) calc(var(--spacing) * 2 + var(--space-safe-bottom));
   display: flex; flex-direction: column; min-height: 0;
 }
-@utility composer-capsule { display: flex; align-items: flex-end; width: 100%; min-width: 0; }
+@utility composer-capsule { display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 0; }
 .board-shell--keyboard-open .message-composer { padding-bottom: calc(var(--spacing) * 2); }
 
 /* Disconnected state: mute all status colors until real-time stream recovers */

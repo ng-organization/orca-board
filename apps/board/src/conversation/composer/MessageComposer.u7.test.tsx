@@ -109,42 +109,23 @@ function renderU7Composer(initial: HarnessOptions = {}) {
   return { interruptPayloads, sessionSwitchBus, rerenderWith: (next: HarnessOptions): void => { view.rerender(build(next)); } };
 }
 
-it("renders two-item plus menu, returns focus on Escape, opens slash skill picker on Choose skill, and attaches images", async () => {
+it("attaches images via attach button and opens slash skill picker via typing /", async () => {
   const user = userEvent.setup();
   renderU7Composer({ locale: "zh-CN" });
 
   expect(screen.queryByTestId("composer-working-hint")).toBeNull();
-  const plusBtn = screen.getByTestId("composer-plus-button");
-  await user.click(plusBtn);
-
-  const items = await screen.findAllByRole("menuitem");
-  expect(items).toHaveLength(2);
-  expect(items[0]?.textContent).toBe("加图片");
-  expect(items[1]?.textContent).toBe("选技能/");
-
-  await user.keyboard("{Escape}");
-  await waitFor(() => { expect(screen.queryByRole("menu")).toBeNull(); });
-  expect(document.activeElement).toBe(plusBtn);
-
-  await user.click(plusBtn);
-  await user.click(await screen.findByTestId("composer-plus-choose-skill"));
-  await waitFor(() => { expect(screen.queryByRole("menu")).toBeNull(); });
+  expect(screen.queryByTestId("composer-plus-button")).toBeNull();
   const textarea = screen.getByTestId<HTMLTextAreaElement>("composer-textarea");
-  expect(textarea.value).toBe("/");
-  expect(document.activeElement).toBe(textarea);
+  expect(textarea.placeholder).toContain("/");
+
+  await user.type(textarea, "/");
   const listbox = await screen.findByRole("listbox");
   await waitFor(() => { expect(listbox.textContent).toContain("/grilling"); });
-
   await user.keyboard("{Escape}");
   await waitFor(() => { expect(screen.queryByRole("listbox")).toBeNull(); });
 
-  await user.click(plusBtn);
-  await user.click(await screen.findByTestId("composer-plus-choose-skill"));
-  expect(await screen.findByRole("listbox")).toBeTruthy();
-
   const inputClickSpy = vi.spyOn(screen.getByTestId<HTMLInputElement>("composer-image-input"), "click");
-  await user.click(plusBtn);
-  await user.click(await screen.findByTestId("composer-plus-add-image"));
+  await user.click(screen.getByRole("button", { name: "加附件" }));
   expect(inputClickSpy).toHaveBeenCalledTimes(1);
 
   const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "u7-unit.png", { type: "image/png" });
@@ -152,42 +133,25 @@ it("renders two-item plus menu, returns focus on Escape, opens slash skill picke
   await waitFor(() => { expect(screen.getByText("u7-unit.png")).toBeTruthy(); });
 });
 
-it("disables Choose skill for non-Claude agents and preserves drafts containing whitespace on Claude agents", async () => {
+it("disables slash command picker and slash placeholder hint for non-Claude agents", async () => {
   const user = userEvent.setup();
   const { rerenderWith } = renderU7Composer({ locale: "zh-CN", agent: makeAgent("working", { provider: "codex" }) });
 
-  await user.click(screen.getByTestId("composer-plus-button"));
-  const codexSkillItem = await screen.findByTestId("composer-plus-choose-skill");
-  expect(codexSkillItem.getAttribute("aria-disabled")).toBe("true");
-  expect(codexSkillItem.hasAttribute("data-disabled")).toBe(true);
-  expect(screen.getByTestId("composer-plus-add-image").getAttribute("aria-disabled")).not.toBe("true");
-  await user.click(codexSkillItem);
   const textarea = screen.getByTestId<HTMLTextAreaElement>("composer-textarea");
-  expect(textarea.value).toBe("");
+  expect(textarea.placeholder).not.toContain("/");
+  expect(screen.getByRole("button", { name: "加附件" }).hasAttribute("disabled")).toBe(false);
+  await user.type(textarea, "/");
   expect(screen.queryByRole("listbox")).toBeNull();
-  await user.keyboard("{Escape}");
 
   rerenderWith({ locale: "zh-CN", agent: makeAgent("working", { provider: "agy" }) });
-  await user.click(screen.getByTestId("composer-plus-button"));
-  expect((await screen.findByTestId("composer-plus-choose-skill")).getAttribute("aria-disabled")).toBe("true");
-  await user.keyboard("{Escape}");
+  expect(textarea.placeholder).not.toContain("/");
+  expect(screen.queryByRole("listbox")).toBeNull();
 
   rerenderWith({ locale: "zh-CN", agent: makeAgent("working", { provider: "claude_code" }) });
-  await user.type(textarea, "gri");
-  await user.click(screen.getByTestId("composer-plus-button"));
-  await user.click(await screen.findByTestId("composer-plus-choose-skill"));
-  expect(textarea.value).toBe("/gri");
-  await waitFor(() => { expect(screen.getByRole("listbox").textContent).toContain("/grilling"); });
-
+  await waitFor(() => { expect(textarea.placeholder).toContain("/"); });
   await user.clear(textarea);
-  await user.type(textarea, "保留这段 带空格的草稿");
-  await user.click(screen.getByTestId("composer-plus-button"));
-  await user.click(await screen.findByTestId("composer-plus-choose-skill"));
-  await waitFor(() => { expect(screen.queryByRole("menu")).toBeNull(); });
-  expect(textarea.value).toBe("保留这段 带空格的草稿");
-  expect(document.activeElement).toBe(textarea);
-  expect(textarea.selectionStart).toBe(0);
-  expect(screen.queryByRole("listbox")).toBeNull();
+  await user.type(textarea, "/gri");
+  await waitFor(() => { expect(screen.getByRole("listbox").textContent).toContain("/grilling"); });
 });
 
 it("switches the single right button across image-only attachments, typing, quotes, unreported, and lock states", async () => {

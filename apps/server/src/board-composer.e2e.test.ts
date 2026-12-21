@@ -11,22 +11,22 @@ import {
   type ComposerLocale,
 } from "./board-composer-test-fixture.ts";
 
-// #401 验收标准第 1–4、6 条（归并 capsule / narrow-width / send-error；第 5 条叫停确认已归并至 review 与 stop-queued.u7）：
-// 宽屏 760px 胶囊与无分隔线、32px 圆形按钮与双语可读名字、纯空白停用与发送可用性（m1）、多行长高与滚轮、503 原位报错、390 窄屏零重叠。
+// #401 验收标准第 1–4、6 条（#1015 更新为上下卡片布局与 36px 按钮）：
+// 宽屏 760px 卡片与无分隔线、36px 圆形按钮与双语可读名字、纯空白停用与发送可用性（m1）、多行长高与滚轮、503 原位报错、390 窄屏零重叠。
 const WIDE = { width: 1440, height: 900 } as const;
 const NARROW = { width: 390, height: 844 } as const;
 const READING_COL_PX = 760;
-const COMPOSER_BTN_PX = 32;
+const COMPOSER_BTN_PX = 36;
 const TEXTAREA_MAX_PX = 180;
 const SEND_PATH = "/api/agents/m1:t1/messages";
 const NOT_READY_MESSAGE = "终端刚启动还没稳住，请稍后重试发送。";
 const NEAR_COMPOSER_PX = 40;
 
 const EXPECTED_NAMES: Readonly<
-  Record<ComposerLocale, { readonly plus: string; readonly stop: string; readonly send: string }>
+  Record<ComposerLocale, { readonly paste: string; readonly attach: string; readonly stop: string; readonly send: string }>
 > = {
-  "zh-CN": { plus: "加图片、选技能", stop: "叫停", send: "发送" },
-  en: { plus: "Add image or choose skill", stop: "Stop", send: "Send" },
+  "zh-CN": { paste: "粘贴剪贴板内容", attach: "加附件", stop: "叫停", send: "发送" },
+  en: { paste: "Paste from clipboard", attach: "Add attachment", stop: "Stop", send: "Send" },
 };
 
 const ButtonShapeSchema = z.object({ width: z.number(), height: z.number(), minCornerRadius: z.number() });
@@ -47,6 +47,25 @@ const InlineErrorSchema = z.object({
   backgrounds: z.array(z.object({ color: z.string(), alpha: z.number(), image: z.string() })),
 });
 type InlineError = z.infer<typeof InlineErrorSchema>;
+
+async function readNamedButtonShape(page: Page, label: string): Promise<ButtonShape> {
+  await settleFrames(page);
+  const raw: unknown = await page.evaluate(`(() => {${COMPOSER_BROWSER_HELPERS}
+    const btns = Array.from(document.querySelectorAll('[data-testid="message-composer"] .composer-capsule button'));
+    const el = btns.find((b) => b.getAttribute("aria-label") === ${JSON.stringify(label)});
+    if (!el) throw new Error("missing button " + ${JSON.stringify(label)});
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    const toPx = (v, basis) => v.endsWith("%") ? (parseFloat(v) / 100) * basis : parseFloat(v);
+    const corner = (value) => {
+      const [h, v = h] = value.trim().split(/\\s+/);
+      return Math.min(toPx(h, r.width), toPx(v, r.height));
+    };
+    const corners = [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius].map(corner);
+    return { width: r.width, height: r.height, minCornerRadius: Math.min(...corners) };
+  })()`);
+  return ButtonShapeSchema.parse(raw);
+}
 
 async function readButtonShape(page: Page, testId: string): Promise<ButtonShape> {
   await settleFrames(page);
@@ -130,10 +149,10 @@ async function readInlineError(page: Page, message: string): Promise<InlineError
 
 const linesOf = (count: number): string => [...Array(count).keys()].map((i) => `第 ${String(i + 1)} 行`).join("\n");
 
-function assertCircular32Button(shape: ButtonShape, testId: string): void {
-  expect.soft(shape.width, `${testId} 宽 ${String(COMPOSER_BTN_PX)}px`).toBeCloseTo(COMPOSER_BTN_PX, 0);
-  expect.soft(shape.height, `${testId} 高 ${String(COMPOSER_BTN_PX)}px`).toBeCloseTo(COMPOSER_BTN_PX, 0);
-  expect.soft(shape.minCornerRadius, `${testId} 四个圆角都不小于 ${String(COMPOSER_BTN_PX / 2)}px`)
+function assertCircularButton(shape: ButtonShape, label: string): void {
+  expect.soft(shape.width, `${label} 宽 ${String(COMPOSER_BTN_PX)}px`).toBeCloseTo(COMPOSER_BTN_PX, 0);
+  expect.soft(shape.height, `${label} 高 ${String(COMPOSER_BTN_PX)}px`).toBeCloseTo(COMPOSER_BTN_PX, 0);
+  expect.soft(shape.minCornerRadius, `${label} 四个圆角都不小于 ${String(COMPOSER_BTN_PX / 2)}px`)
     .toBeGreaterThanOrEqual(COMPOSER_BTN_PX / 2 - 0.01);
 }
 
@@ -146,12 +165,12 @@ async function verifyCapsuleButtonsAndAutoGrow(page: Page): Promise<void> {
     .toBeLessThanOrEqual(2);
   expect.soft(await findSeparatorsAboveCapsule(page, g), "胶囊上方 80px 内没有横跨主区的分隔线").toEqual([]);
 
-  for (const testId of ["composer-plus-button", "stop-agent-button"] as const) {
-    assertCircular32Button(await readButtonShape(page, testId), testId);
-  }
+  assertCircularButton(await readNamedButtonShape(page, EXPECTED_NAMES["zh-CN"].paste), "paste");
+  assertCircularButton(await readNamedButtonShape(page, EXPECTED_NAMES["zh-CN"].attach), "attach");
+  assertCircularButton(await readButtonShape(page, "stop-agent-button"), "stop-agent-button");
   const textarea = page.getByTestId("composer-textarea");
   await textarea.fill("一行字");
-  assertCircular32Button(await readButtonShape(page, "composer-send-button"), "composer-send-button");
+  assertCircularButton(await readButtonShape(page, "composer-send-button"), "composer-send-button");
 
   const oneLine = await readTextarea(page);
   expect.soft(oneLine.resize, "输入框不能手动拖高（resize: none）").toBe("none");
@@ -209,7 +228,7 @@ async function verifyNarrowGeometryAndSendError(page: Page): Promise<void> {
   expect.soft(sharedWidth, "报错和发话框左右位置有重叠（在发话框旁边，不在别处）").toBeGreaterThan(0);
 }
 
-it("验收 1–4、6 归并：胶囊留白与无分隔线、32px 圆钮、纯空白停用发送（m1）、自动长高与滚轮、窄屏不重叠、503 原位报错", async () => {
+it("验收 1–4、6 归并：胶囊留白与无分隔线、36px 圆钮、纯空白停用发送（m1）、自动长高与滚轮、窄屏不重叠、503 原位报错", async () => {
   await withComposerBoard({ viewport: WIDE, locales: ["zh-CN"] }, async (board) => {
     const { page } = board;
     await verifyCapsuleButtonsAndAutoGrow(page);
@@ -229,14 +248,16 @@ it("验收 1–4、6 归并：胶囊留白与无分隔线、32px 圆钮、纯空
   });
 });
 
-it("验收 2 可读名字：中英文下加号菜单键、停止键及打字后的发送键可读名字准确", async () => {
+it("验收 2 可读名字：中英文下粘贴键、加附件键、停止键及打字后的发送键可读名字准确", async () => {
   await withComposerBoard({ viewport: WIDE, locales: ["zh-CN", "en"] }, async ({ page }, locale) => {
     const names = EXPECTED_NAMES[locale];
-    for (const [testId, name] of [["composer-plus-button", names.plus], ["stop-agent-button", names.stop]] as const) {
-      const byName = page.getByRole("button", { name, exact: true });
+    for (const name of [names.paste, names.attach] as const) {
+      const byName = page.getByTestId("message-composer").locator(".composer-capsule").getByRole("button", { name, exact: true });
       await expect.poll(() => byName.count(), { message: `${locale} 下有且只有一个可读名字为「${name}」的按钮`, timeout: 2_000 }).toBe(1);
-      expect(await byName.getAttribute("data-testid"), `${locale}「${name}」就是 ${testId}`).toBe(testId);
     }
+    const stopByName = page.getByRole("button", { name: names.stop, exact: true });
+    await expect.poll(() => stopByName.count(), { message: `${locale} 下有且只有一个可读名字为「${names.stop}」的按钮`, timeout: 2_000 }).toBe(1);
+    expect(await stopByName.getAttribute("data-testid"), `${locale}「${names.stop}」就是 stop-agent-button`).toBe("stop-agent-button");
     await page.getByTestId("composer-textarea").fill("a");
     const sendByName = page.getByRole("button", { name: names.send, exact: true });
     await expect.poll(() => sendByName.count(), { message: `${locale} 打字后有且只有一个「${names.send}」按钮`, timeout: 2_000 }).toBe(1);

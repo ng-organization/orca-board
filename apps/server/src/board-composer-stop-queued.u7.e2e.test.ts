@@ -101,21 +101,22 @@ async function openTrackedPage(browser: Browser, server: RunningServer, viewport
 async function composerSideButton(page: Page, side: "left" | "right"): Promise<{ readonly locator: Locator; readonly name: string }> {
   await settleFrames(page);
   const raw: unknown = await page.evaluate(`(() => {
-    const composer = document.querySelector('[data-testid="message-composer"]'), ta = document.querySelector('[data-testid="composer-textarea"]');
-    if (composer === null || ta === null) throw new Error("missing composer or textarea");
-    const tr = ta.getBoundingClientRect(), norm = (s) => (s ?? "").replace(/\\s+/g, " ").trim(), out = [];
-    Array.from(composer.querySelectorAll("button")).forEach((btn, index) => {
-      const r = btn.getBoundingClientRect(), cy = (r.top + r.bottom) / 2;
-      if (r.width <= 0 || r.height <= 0 || getComputedStyle(btn).visibility === "hidden" || cy < tr.top - 12 || cy > tr.bottom + 12) return;
-      const btnSide = r.right <= tr.left + 4 ? "left" : r.left >= tr.right - 4 ? "right" : null;
-      if (btnSide !== null) out.push({ index, side: btnSide, name: norm(btn.getAttribute("aria-label") || btn.getAttribute("title") || btn.textContent || ""), disabled: btn.disabled });
+    const cap = document.querySelector('[data-testid="message-composer"] .composer-capsule'), ta = document.querySelector('[data-testid="composer-textarea"]');
+    if (cap === null || ta === null) throw new Error("missing composer capsule or textarea");
+    const tr = ta.getBoundingClientRect(), cr = cap.getBoundingClientRect(), midX = (cr.left + cr.right) / 2;
+    const norm = (s) => (s ?? "").replace(/\\s+/g, " ").trim(), out = [];
+    Array.from(cap.querySelectorAll("button")).forEach((btn, index) => {
+      const r = btn.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || getComputedStyle(btn).visibility === "hidden" || r.top < tr.bottom - 2) return;
+      const btnSide = (r.left + r.right) / 2 >= midX ? "right" : "left";
+      out.push({ index, side: btnSide, name: norm(btn.getAttribute("aria-label") || btn.getAttribute("title") || btn.textContent || ""), disabled: btn.disabled });
     });
     return out;
   })()`);
   const found = z.array(SideButtonSchema).parse(raw).filter((b) => b.side === side);
-  expect(found.length, `输入框${side === "left" ? "左侧" : "右侧"}应恰好只有一个按钮`).toBe(1);
-  const picked = found[0] ?? { index: 0, side, name: "", disabled: true };
-  return { locator: page.getByTestId("message-composer").locator("button").nth(picked.index), name: picked.name };
+  expect(found.length, side === "right" ? "输入框下方右侧应恰好只有一个按钮" : "输入框下方左侧应恰好有两个按钮").toBe(side === "right" ? 1 : 2);
+  const picked = (side === "right" ? found[0] : found[1]) ?? { index: 0, side, name: "", disabled: true };
+  return { locator: page.getByTestId("message-composer").locator(".composer-capsule button").nth(picked.index), name: picked.name };
 }
 
 async function setSafeAndViewport(page: Page, opts: { readonly top?: number; readonly bottom?: number; readonly vvHeight?: number }): Promise<void> {
@@ -150,13 +151,12 @@ const READ_QUEUED_METRICS_SCRIPT = `((needle) => {
   const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
   const isClear = (c) => c === "transparent" || /^rgba\\(.*,\\s*0\\)$/.test(c);
   const tr = box(ta);
-  const rowBtns = Array.from(composer.querySelectorAll("button")).filter((b) => {
-    const r = b.getBoundingClientRect(), cy = (r.top + r.bottom) / 2;
-    return r.width > 0 && r.height > 0 && cy >= tr.top - 12 && cy <= tr.bottom + 12;
-  });
-  let pill = ta.parentElement;
-  while (pill !== null && pill !== composer && !rowBtns.every((b) => pill.contains(b))) pill = pill.parentElement;
-  const inputBox = pill !== null && pill !== composer ? box(pill) : tr;
+  const cap = composer.querySelector(".composer-capsule");
+  const rowBtns = cap ? Array.from(cap.querySelectorAll("button")).filter((b) => {
+    const r = b.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.top >= tr.bottom - 2;
+  }) : [];
+  const inputBox = cap !== null ? box(cap) : tr;
   const lastBottom = Math.max(inputBox.bottom, tr.bottom, ...rowBtns.map((b) => b.getBoundingClientRect().bottom));
   const norm = (s) => (s ?? "").replace(/\\s+/g, " ").trim();
   const qArt = Array.from(blocks.querySelectorAll('article[data-testid^="outbound-msg-"], article[data-testid^="queued-msg-"]')).find((el) => norm(el.textContent).includes(needle)) ?? null;
@@ -238,12 +238,9 @@ async function verifyDesktopNoRegression(page: Page): Promise<void> {
   expect(geo.convW, `电脑端内容列宽 ${geo.convW.toFixed(1)}px <= 760px`).toBeLessThanOrEqual(DESKTOP_CONTENT_MAX_PX + 1);
   expect(geo.sw, "电脑端无横向溢出").toBeLessThanOrEqual(geo.cw + 1);
 
-  await (await composerSideButton(page, "left")).locator.click();
-  const menu = page.locator('[role="menu"]').filter({ visible: true }).first();
-  await menu.waitFor({ state: "visible", timeout: 3_000 });
-  const mBox = await boxOf(menu);
-  expect(mBox.left >= 0 && mBox.right <= DESKTOP.width + 1 && mBox.top >= 0 && mBox.bottom <= DESKTOP.height + 1, "电脑端加号菜单无溢出").toBe(true);
-  await page.keyboard.press("Escape");
+  const capBox = await boxOf(page.getByTestId("message-composer").locator(".composer-capsule"));
+  expect(capBox.left >= 0 && capBox.right <= DESKTOP.width + 1 && capBox.top >= 0 && capBox.bottom <= DESKTOP.height + 1, "电脑端输入框卡片无溢出").toBe(true);
+  expect(await page.getByTestId("composer-plus-button").count(), "旧加号菜单按钮已移除").toBe(0);
 }
 
 it("#644 U7 验收 3（底部叫停确认 AlertDialog）：点停止键从底部弹出，取消与 Esc 不发请求，确认只发一次 confirmed: true", async () => {

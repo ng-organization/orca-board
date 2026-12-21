@@ -231,7 +231,7 @@ export async function readConversationLayout(page: Page): Promise<U16Conversatio
     const scroll = document.querySelector('[data-testid="conversation-scroll"]');
     const composer = document.querySelector('[data-testid="message-composer"]');
     const ta = document.querySelector('[data-testid="composer-textarea"]');
-    const plus = document.querySelector('[data-testid="composer-plus-button"]');
+    const plus = composer.querySelectorAll(".composer-capsule button")[1] ?? null;
     const rightBtns = [...document.querySelectorAll('[data-testid="composer-send-button"], [data-testid="stop-agent-button"]')].filter(shown);
     if (header === null || scroll === null || composer === null || ta === null || plus === null) throw new Error("missing conversation layout nodes");
     const findLine = (mark) => [...scroll.querySelectorAll("*")].find((el) => el.childElementCount === 0 && shown(el) && (el.textContent ?? "").includes(mark)) ?? null;
