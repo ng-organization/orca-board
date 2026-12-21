@@ -28,7 +28,7 @@
 2. **旧 plist 升级自动改写、首次托管升级边界与回滚原样保真**：
    - 在 `restartDarwinService`（`orca service restart` 与 `orca upgrade` 共用的重启入口）里，默认先检查已安装的 plist；若 `ProcessType` 缺失或不为 `Interactive`，先在停服前原子改写该键为 `Interactive`（原样保留 `Label`、`ProgramArguments`、`EnvironmentVariables`、`LimitLoadToSessionType` 等其余全部字段；避免停服后写盘失败导致服务一直停着），再执行 `launchctl bootout` 与 `launchctl bootstrap` 加载生效；若已是 `Interactive` 则不改写文件。
    - **首次托管升级边界**：从本单之前的旧托管版本首次运行 `orca upgrade` 时，发起升级的是旧版进程代码，其重启步骤执行的是旧版 `restartDarwinService`，因此该次升级本身不会改写旧 plist；升级完成后运行 `orca doctor` 会立即报 `warn` 并提示运行一次新版 `orca service restart` 完成自动迁移与重启。对于先更新代码再运行新版 `orca service restart` 的升级流程，以及从本版起之后的 `orca upgrade`，重启时会自动改写旧 plist 为 `Interactive` 并生效。
-   - **回滚原样保真**：回滚路径（`orca upgrade --rollback`、升级失败自动恢复以及 `orca setup --adopt` 核对失败自动恢复）显式传入跳过改写选项，保证备份下来的旧 plist 原样写回并重新加载，备份文件亦不被改写。
+   - **回滚原样保真**：回滚路径（`orca upgrade --rollback`、升级失败自动恢复以及 `orca setup --adopt` 核对失败自动恢复）显式传入跳过改写选项，重启时不再改动磁盘上的 plist。其中来自 `orca setup --adopt` 的安装（核对失败自动恢复、接管后 `orca upgrade --rollback`）会把接管前备份下来的旧 plist 原样写回并重新加载，备份文件亦不被改写；普通版本间的 `orca upgrade --rollback` 与升级失败自动恢复不备份也不还原 plist，沿用当时磁盘上的内容（若升级的重启步骤已把它改写为 `Interactive`，则保持 `Interactive`）。
 3. **`orca doctor` 只读体检**：在 macOS 上检查已安装服务的 plist `ProcessType` 与（服务运行时的）`launchctl print` 中 `spawn type`（查询超时对齐 `10_000` 毫秒）：
    - plist 为 `Interactive` 且运行中 `spawn type` 为 `interactive`（或服务未运行）时标 `pass`；
    - plist 仍为 `Background`、缺失或其他非 `Interactive` 值时标 `warn`，提示运行 `orca service restart` 自动更新并重启；
