@@ -4,6 +4,7 @@
  */
 export const zhCnConversation = {
   "conversation.loading": "正在读取对话…",
+  "conversation.updating_cached": "更新中…",
   "conversation.empty_title": "还没有对话内容",
   "conversation.empty_body":
     "这个 AI 刚启动还没说过话，开始对话后会实时显示在这里。",

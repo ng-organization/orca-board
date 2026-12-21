@@ -16,9 +16,14 @@ import {
   type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
 import {
-  createConversationStore,
-  type ConversationStore,
-  type ConversationStoreSnapshot,
+  createHydratedConversationStore,
+  hydrateOrResetCurrentConversation,
+  reloadCurrentConversationPage,
+  type ConversationPageCache,
+} from "./conversation-page-cache.ts";
+import type {
+  ConversationStore,
+  ConversationStoreSnapshot,
 } from "./conversation-store.ts";
 import {
   startConversationEventStream,
@@ -30,6 +35,7 @@ export interface UseConversationParams {
   readonly agentId: AgentId;
   readonly apiBundle: BoardApiClientBundle;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
+  readonly conversationCache?: ConversationPageCache | undefined;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -216,32 +222,41 @@ function useSessionsDrawer(
 
 function useConversationLifecycle(params: {
   readonly agentId: AgentId; readonly viewingSessionId: ConversationSessionId | null;
-  readonly apiBundle: BoardApiClientBundle; readonly adapter: ConversationStreamAdapter; readonly store: ConversationStore;
+  readonly apiBundle: BoardApiClientBundle; readonly adapter: ConversationStreamAdapter;
+  readonly store: ConversationStore; readonly conversationCache: ConversationPageCache | undefined;
   readonly authRef: React.RefObject<{ readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void }>;
 }): void {
-  const { agentId, viewingSessionId, apiBundle, adapter, store, authRef } = params;
+  const { agentId, viewingSessionId, apiBundle, adapter, store, conversationCache, authRef } = params;
   useEffect(() => {
-    store.reset();
     const controller = new AbortController();
     if (viewingSessionId !== null) {
+      store.reset();
       fetchPageSafe(apiBundle, agentId, viewingSessionId, controller.signal)
         .then((res) => { applyFetchPageResult(res, controller.signal, store, authRef.current, "initial"); })
         .catch((err: unknown) => { if (!controller.signal.aborted) store.setError(classifyApiError(err), extractInternalErrorDetail(err)); });
       return () => { controller.abort(); };
     }
+    const cacheGeneration = conversationCache?.getGeneration();
+    hydrateOrResetCurrentConversation(agentId, store, conversationCache);
+    const unsubCache = conversationCache !== undefined
+      ? store.subscribe(() => {
+          if (!controller.signal.aborted) {
+            conversationCache.updateFromSnapshot(agentId, store.getSnapshot(), DEFAULT_PAGE_LIMIT, cacheGeneration);
+          }
+        })
+      : undefined;
     const streamHandle = startConversationEventStream({
       agentId, adapter, store,
-      onReloadRequired: async (reason) => {
-        const page = await apiBundle.client.conversations.get({ agentId, limit: DEFAULT_PAGE_LIMIT }, { signal: controller.signal });
-        if (controller.signal.aborted) return;
-        if (reason === "reconnect" || reason === "resync") store.applyResyncedPage(page);
-        else store.applyInitialPage(page);
-      },
+      onReloadRequired: (reason, attemptSignal) =>
+        reloadCurrentConversationPage({
+          agentId, limit: DEFAULT_PAGE_LIMIT, reason, apiBundle, store, conversationCache, cacheGeneration,
+          outerSignal: controller.signal, reqSignal: attemptSignal ?? controller.signal,
+        }),
       onUnauthorized: () => { authRef.current.onUnauthorized(); },
       onVersionMismatch: () => { authRef.current.onVersionMismatch(); },
     });
-    return () => { controller.abort(); streamHandle.stop(); };
-  }, [agentId, viewingSessionId, apiBundle, adapter, store, authRef]);
+    return () => { unsubCache?.(); controller.abort(); streamHandle.stop(); };
+  }, [agentId, viewingSessionId, apiBundle, adapter, store, conversationCache, authRef]);
 }
 
 function useLoadOlderAction(params: {
@@ -274,8 +289,8 @@ function useLoadOlderAction(params: {
 }
 
 export function useConversation(params: UseConversationParams): UseConversationResult {
-  const { agentId, apiBundle, conversationStreamAdapter } = params;
-  const [store] = useState<ConversationStore>(() => createConversationStore());
+  const { agentId, apiBundle, conversationStreamAdapter, conversationCache } = params;
+  const [store] = useState<ConversationStore>(() => createHydratedConversationStore(agentId, conversationCache));
   const authRef = useRef({ onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch });
   useEffect(() => { authRef.current = { onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch }; });
 
@@ -287,7 +302,10 @@ export function useConversation(params: UseConversationParams): UseConversationR
   }, []);
 
   const sessionState = useSessionsDrawer(agentId, apiBundle, handleApiError);
-  useConversationLifecycle({ agentId, viewingSessionId: sessionState.viewingSessionId, apiBundle, adapter: conversationStreamAdapter, store, authRef });
+  useConversationLifecycle({
+    agentId, viewingSessionId: sessionState.viewingSessionId, apiBundle,
+    adapter: conversationStreamAdapter, store, conversationCache, authRef,
+  });
   const snapshot = useSyncExternalStore((listener) => store.subscribe(listener), () => store.getSnapshot());
   const loadOlder = useLoadOlderAction({ agentId, apiBundle, store, viewingSessionId: sessionState.viewingSessionId, handleApiError });
   const recordSentMessage = useCallback(

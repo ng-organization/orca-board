@@ -6,6 +6,7 @@ import type {
   ConversationFallbackReason,
   ConversationSessionId,
   ConversationTelemetry,
+  GetConversationOutput,
   MessageDeliveryState,
   OutboundMessageId,
   OwnerMessageBlock,
@@ -52,6 +53,7 @@ export interface ConversationStoreSnapshot {
   readonly trackedMessages: readonly TrackedOutboundMessage[];
   readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
   readonly loadingOlder: boolean;
+  readonly refreshingCached: boolean;
   readonly errorCode: BoardApiErrorCode | null;
   readonly errorDetail: InternalErrorDetail | null;
   readonly liveAppendVersion: number;
@@ -232,6 +234,28 @@ export function updateTrackedListForDelivery(
     if (event.deliveryState === "read" && blockAlreadyPresent) return [];
     return [{ ...item, deliveryState: event.deliveryState, matchedBlockId: event.matchedBlockId }];
   });
+}
+
+export function computePageApplyVersions(
+  snapshot: ConversationStoreSnapshot,
+  page: GetConversationOutput,
+  refreshingCached: boolean,
+): Pick<
+  ConversationStoreSnapshot,
+  "liveAppendVersion" | "liveContentVersion" | "prependVersion" | "telemetryVersion"
+> {
+  const settlingCache = snapshot.refreshingCached && !refreshingCached;
+  const prevIds = settlingCache ? new Set(snapshot.blocks.map((b) => b.id)) : null;
+  const addedBlock =
+    prevIds !== null &&
+    page.mode === "conversation" &&
+    page.blocks.some((b) => !prevIds.has(b.id));
+  return {
+    liveAppendVersion: snapshot.liveAppendVersion + (addedBlock ? 1 : 0),
+    liveContentVersion: snapshot.liveContentVersion + (settlingCache ? 1 : 0),
+    prependVersion: snapshot.prependVersion,
+    telemetryVersion: snapshot.telemetryVersion,
+  };
 }
 
 export function applyDeliveryUpdatedEvent(

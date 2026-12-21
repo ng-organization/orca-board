@@ -33,7 +33,10 @@ export interface ConversationEventStreamOptions {
   readonly agentId: AgentId;
   readonly adapter: ConversationStreamAdapter;
   readonly store: ConversationStore;
-  readonly onReloadRequired: (reason: ConversationSyncReason) => Promise<void>;
+  readonly onReloadRequired: (
+    reason: ConversationSyncReason,
+    signal?: AbortSignal,
+  ) => Promise<void>;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
   readonly initialBackoffMs?: number;
@@ -58,6 +61,7 @@ type AttemptOutcome = ReconnectLoopOutcome;
 
 interface StreamSyncCoordinator {
   readonly startSync: (reason: ConversationSyncReason) => void;
+  readonly isInFlight: () => boolean;
   readonly handleEvent: (event: ConversationEvent) => void;
   readonly waitSettled: () => Promise<SyncAbortReason>;
 }
@@ -129,11 +133,13 @@ async function runOneReloadStep(
   options: ConversationEventStreamOptions,
   reason: ConversationSyncReason,
   outerSignal: AbortSignal,
+  attemptSignal: AbortSignal,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly abortReason: SyncAbortReason }> {
   try {
-    await options.onReloadRequired(reason);
+    await options.onReloadRequired(reason, attemptSignal);
     return { ok: true };
   } catch (err: unknown) {
+    if (isAborted(outerSignal) || isAborted(attemptSignal)) return { ok: true };
     return {
       ok: false,
       abortReason: classifySyncFailure(err, outerSignal, options.store),
@@ -155,7 +161,7 @@ function createStreamSyncCoordinator(
     let nextReason: ConversationSyncReason | null = firstReason;
     try {
       while (nextReason !== null && !isAborted(outerSignal) && !isAborted(attemptController.signal)) {
-        const step = await runOneReloadStep(options, nextReason, outerSignal);
+        const step = await runOneReloadStep(options, nextReason, outerSignal, attemptController.signal);
         if (!step.ok) {
           abortReason = step.abortReason;
           attemptController.abort();
@@ -182,6 +188,7 @@ function createStreamSyncCoordinator(
 
   return {
     startSync,
+    isInFlight: (): boolean => inFlight !== null,
     handleEvent: (event) => {
       if (inFlight !== null) { buffered.push(event); return; }
       if (options.store.applyEvent(event) === "reload_required") {
@@ -219,19 +226,28 @@ async function consumeConversationStreamOnce(
     const afterSeq = options.store.getSnapshot().conversationSeq;
     const input: SubscribeConversationInput =
       afterSeq !== null ? { agentId: options.agentId, afterSeq } : { agentId: options.agentId };
-    const stream = await options.adapter.subscribeConversation(input, {
+    const streamPromise = options.adapter.subscribeConversation(input, {
       signal: attemptController.signal,
       ...(afterSeq !== null ? { lastEventId: String(afterSeq) } : {}),
     });
-    if (isAborted(outerSignal)) return null;
+    if (!isReconnect) coordinator.startSync("initial");
+    const stream = await streamPromise;
+    if (isAborted(outerSignal) || isAborted(attemptController.signal)) {
+      return await coordinator.waitSettled();
+    }
     progress.connected = true;
-    coordinator.startSync(isReconnect ? "reconnect" : "initial");
+    if (isReconnect) {
+      coordinator.startSync("reconnect");
+    } else if (!coordinator.isInFlight()) {
+      coordinator.startSync("resync");
+    }
     for await (const rawEvent of stream) {
       if (isAborted(outerSignal) || isAborted(attemptController.signal)) break;
       coordinator.handleEvent(ConversationEventSchema.parse(rawEvent));
     }
     return await coordinator.waitSettled();
   } catch (err: unknown) {
+    attemptController.abort();
     const abortReason = await coordinator.waitSettled();
     if (abortReason !== null) return abortReason;
     throw err;
