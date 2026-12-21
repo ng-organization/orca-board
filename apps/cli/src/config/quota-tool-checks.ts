@@ -11,13 +11,13 @@ import {
   patchConfigTomlPaths,
   type ConfigPathEntry,
 } from "@orca-board/host-runtime";
-import { CLI_DETAIL_I18N_KEYS, type CliTranslator } from "../shared/messages.ts";
+import { CLI_DETAIL_I18N_KEYS, type CliMessageKey, type CliTranslator } from "../shared/messages.ts";
 import type { ResolvedCliConfig } from "./config.ts";
 
-const PROVIDER_DISPLAY_NAMES: Readonly<Record<QuotaProvider, string>> = {
-  claude_code: "Claude Code",
-  agy: "AGY",
-  codex: "Codex",
+const PROVIDER_NAME_KEYS: Readonly<Record<QuotaProvider, CliMessageKey>> = {
+  claude_code: CLI_DETAIL_I18N_KEYS.QUOTA_PROVIDER_CLAUDE_CODE,
+  agy: CLI_DETAIL_I18N_KEYS.QUOTA_PROVIDER_AGY,
+  codex: CLI_DETAIL_I18N_KEYS.QUOTA_PROVIDER_CODEX,
 };
 
 interface PendingQuotaWrite {
@@ -34,11 +34,18 @@ function resolveToolDisplayName(provider: QuotaProvider, tool: QuotaToolConfig |
   return tool?.tool_name ?? tool?.query_command?.[0] ?? provider;
 }
 
+function resolveProviderDisplayName(provider: QuotaProvider, translator: CliTranslator): string {
+  return translator(PROVIDER_NAME_KEYS[provider]);
+}
+
+function resolveExecutablePath(bin: string | undefined, pathText: string | undefined): string | null {
+  if (bin === undefined || bin.trim().length === 0) return null;
+  if (bin.includes("/") || bin.includes("\\")) return isExecutableRegularFile(bin) ? bin : null;
+  return findExecutableOnPath(bin, pathText);
+}
+
 function isConfiguredCommandExecutable(command: readonly string[], pathText: string | undefined): boolean {
-  const bin = command[0];
-  if (bin === undefined || bin.trim().length === 0) return false;
-  if (bin.includes("/") || bin.includes("\\")) return isExecutableRegularFile(bin);
-  return findExecutableOnPath(bin, pathText) !== null;
+  return resolveExecutablePath(command[0], pathText) !== null;
 }
 
 function probeToolCommand(
@@ -46,9 +53,8 @@ function probeToolCommand(
   pathText: string | undefined,
 ): readonly string[] | null {
   const queryCommand = tool?.query_command;
-  const bin = queryCommand?.[0];
-  if (queryCommand === undefined || bin === undefined) return null;
-  const detectedPath = findExecutableOnPath(bin, pathText);
+  if (queryCommand === undefined) return null;
+  const detectedPath = resolveExecutablePath(queryCommand[0], pathText);
   if (detectedPath === null) return null;
   return [detectedPath, ...queryCommand.slice(1)];
 }
@@ -58,7 +64,7 @@ function buildNoPublicToolCheck(provider: QuotaProvider, translator: CliTranslat
     id: quotaCheckId(provider),
     status: "not_applicable",
     summary: translator(CLI_DETAIL_I18N_KEYS.QUOTA_NO_PUBLIC_TOOL, {
-      provider: PROVIDER_DISPLAY_NAMES[provider],
+      provider: resolveProviderDisplayName(provider, translator),
     }),
     data: { provider, state: "no_public_tool" },
   };
@@ -109,7 +115,7 @@ function buildSetupProviderCheck(params: {
   readonly translator: CliTranslator;
 }): DiagnosticCheckItem {
   const { provider, configured, tool, pending, updatedKeys, translator } = params;
-  const displayName = PROVIDER_DISPLAY_NAMES[provider];
+  const displayName = resolveProviderDisplayName(provider, translator);
   if (configured !== undefined) {
     return {
       id: quotaCheckId(provider),
@@ -234,7 +240,7 @@ function buildDoctorProviderCheck(params: {
   readonly translator: CliTranslator;
 }): DiagnosticCheckItem {
   const { provider, configured, tool, pathText, translator } = params;
-  const displayName = PROVIDER_DISPLAY_NAMES[provider];
+  const displayName = resolveProviderDisplayName(provider, translator);
   if (configured !== undefined) {
     return buildConfiguredDoctorCheck({ provider, displayName, configured, tool, pathText, translator });
   }
