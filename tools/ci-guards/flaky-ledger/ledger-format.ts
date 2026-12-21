@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { stripAnsi, type FailureEntry } from "./log-parser.ts";
@@ -136,8 +137,30 @@ export function collectLedgerRecords(commentBodies: readonly string[]): readonly
   return [...byRunId.values()];
 }
 
+const TEST_FILE_PATH_RE = /(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.(?:test|spec)\.[cm]?[jt]sx?/gu;
+
+function isPathBoundaryChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[A-Za-z0-9_./-]/u.test(ch);
+}
+
+function containsExactFailureKey(body: string, failure: FailureEntry): boolean {
+  if (failure.kind !== "test-file") {
+    return body.includes(failure.key);
+  }
+  let from = 0;
+  while (from <= body.length - failure.key.length) {
+    const idx = body.indexOf(failure.key, from);
+    if (idx === -1) return false;
+    const before = idx > 0 ? body[idx - 1] : undefined;
+    const after = body[idx + failure.key.length];
+    if (!isPathBoundaryChar(before) && !isPathBoundaryChar(after)) return true;
+    from = idx + 1;
+  }
+  return false;
+}
+
 /**
- * 判断候选工单是否与指定失败项对应（排除台账工单本身）。
+ * 判断候选工单是否与指定失败项对应（排除台账工单本身；正文中出现同名路径时严格按完整路径区分）。
  */
 export function issueMatchesFailure(
   issue: FlakyIssueRef,
@@ -147,11 +170,19 @@ export function issueMatchesFailure(
   if (issue.number === ledgerIssueNumber) {
     return false;
   }
-  const expectedTitle = `${FLAKY_TITLE_PREFIX}${failure.displayName}`;
-  if (issue.title === expectedTitle) {
+  if (issue.title.startsWith(FLAKY_TITLE_PREFIX) && containsExactFailureKey(issue.body, failure)) {
     return true;
   }
-  return issue.title.startsWith(FLAKY_TITLE_PREFIX) && issue.body.includes(failure.key);
+  if (issue.title !== `${FLAKY_TITLE_PREFIX}${failure.displayName}`) {
+    return false;
+  }
+  if (failure.kind !== "test-file") {
+    return true;
+  }
+  const sameBasenamePaths = (issue.body.match(TEST_FILE_PATH_RE) ?? []).filter(
+    (p) => posix.basename(p) === failure.displayName,
+  );
+  return sameBasenamePaths.length === 0 || sameBasenamePaths.includes(failure.key);
 }
 
 /**

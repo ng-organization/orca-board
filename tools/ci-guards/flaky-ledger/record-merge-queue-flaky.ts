@@ -10,7 +10,7 @@ import {
   DEFAULT_THRESHOLD, DEFAULT_WINDOW_DAYS, LEDGER_TITLE, collectLedgerRecords, extractPrNumberFromQueueBranch,
   findLastClosedAtMs, formatFlakyFollowupComment, formatFlakyIssueBody, formatFlakyIssueTitle,
   formatLedgerComment, formatLedgerIssueBody, issueMatchesFailure, selectEffectiveOccurrences,
-  textContainsRunReference, type FailureOccurrence, type LedgerRecord,
+  textContainsRunReference, type LedgerRecord,
 } from "./ledger-format.ts";
 import { dedupeFailureEntries, extractFailuresFromJobLog, isSummaryCheckJob, type FailureEntry } from "./log-parser.ts";
 
@@ -100,7 +100,6 @@ async function reconcileFailureIssue(params: {
   readonly client: LedgerGitHubClient;
   readonly ledgerIssueNumber: number;
   readonly allRecords: readonly LedgerRecord[];
-  readonly currentOccurrence: FailureOccurrence;
   readonly failure: FailureEntry;
   readonly nowMs: number;
   readonly windowDays: number;
@@ -113,10 +112,17 @@ async function reconcileFailureIssue(params: {
   if (openIssue !== undefined) {
     const comments = await listIssueComments(params.client, openIssue.number);
     const existingText = [openIssue.body, ...comments.map((c) => c.body)].join("\n");
-    if (textContainsRunReference(existingText, params.currentOccurrence.runId)) return { created: null, commented: null };
-    await createIssueComment(params.client, openIssue.number, formatFlakyFollowupComment({
-      repoSlug, failure: params.failure, occurrence: params.currentOccurrence,
-    }));
+    const windowOccs = selectEffectiveOccurrences({
+      records: params.allRecords, failureKey: params.failure.key,
+      nowMs: params.nowMs, windowDays: params.windowDays, lastClosedAtMs: null,
+    });
+    const pending = windowOccs.filter((occ) => !textContainsRunReference(existingText, occ.runId));
+    if (pending.length === 0) return { created: null, commented: null };
+    for (const occurrence of pending) {
+      await createIssueComment(params.client, openIssue.number, formatFlakyFollowupComment({
+        repoSlug, failure: params.failure, occurrence,
+      }));
+    }
     return { created: null, commented: openIssue.number };
   }
   const effective = selectEffectiveOccurrences({
@@ -148,17 +154,13 @@ export async function recordMergeQueueFlaky(options: RecordFlakyOptions): Promis
     version: 1, runId: run.id, recordedAt, headBranch: run.headBranch, headSha: run.headSha, prNumber, failures: [...failures],
   };
   const ledger = await syncLedgerIssueEntry(client, currentRecord);
-  const currentOccurrence: FailureOccurrence = {
-    runId: currentRecord.runId, recordedAt, recordedAtMs: Date.parse(recordedAt),
-    headBranch: currentRecord.headBranch, prNumber: currentRecord.prNumber,
-  };
   const nowMs = Date.parse(options.nowIso);
   const createdIssueNumbers: number[] = [];
   const commentedIssueNumbers: number[] = [];
   for (const failure of failures) {
     const res = await reconcileFailureIssue({
       client, ledgerIssueNumber: ledger.ledgerIssueNumber, allRecords: ledger.allRecords,
-      currentOccurrence, failure, nowMs, windowDays, threshold,
+      failure, nowMs, windowDays, threshold,
     });
     if (res.created !== null) createdIssueNumbers.push(res.created);
     if (res.commented !== null) commentedIssueNumbers.push(res.commented);
