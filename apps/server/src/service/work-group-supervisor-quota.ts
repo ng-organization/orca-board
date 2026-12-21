@@ -96,6 +96,13 @@ export function isAccountQuotaExhausted(account: QuotaAccount): boolean {
   return (fiveHour !== null && fiveHour >= 100) || (sevenDay !== null && sevenDay >= 100);
 }
 
+export function isAccountQuotaUsable(account: QuotaAccount | null): boolean {
+  if (account === null) {
+    return true;
+  }
+  return !account.disabled && !isAccountQuotaExhausted(account);
+}
+
 export function accountExhaustedWindowDetail(account: QuotaAccount): string | null {
   const fiveHour = windowUsedPct(account.fiveHour);
   if (fiveHour !== null && fiveHour >= 100) {

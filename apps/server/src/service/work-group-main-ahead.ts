@@ -212,7 +212,7 @@ async function checkSingleWatch(
   const rangeInfo = await resolveAheadRange(watch, seenHeadByWatchId, runGit);
   if (rangeInfo === null) return null;
   const { headSha, usedSha, aheadCount } = rangeInfo;
-  const diffRes = await safeRunGit(runGit, watch.repoDir, ["diff", "--name-only", usedSha, headSha]);
+  const diffRes = await safeRunGit(runGit, watch.repoDir, ["diff", "--name-only", `${usedSha}...${headSha}`]);
   if (!diffRes.ok) return null;
   const changedFiles = diffRes.stdout.split(/\r?\n/u).map((line) => line.trim()).filter((line) => line.length > 0);
   seenHeadByWatchId.set(watch.id, headSha);

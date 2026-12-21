@@ -176,7 +176,7 @@ function evaluateLeadHealth(params: {
     };
   }
   if (lead.status?.state !== "error" || collectionHas(params.handledQuotaGroupIds, roster.groupId)) return null;
-  const statusMs = lead.status_ms ?? params.nowMs;
+  const statusMs = lead.status_ms ?? 0;
   const msg = lead.status.msg;
   const detail = msg !== undefined && msg.length > 0 ? `: ${msg}` : "";
   return {
@@ -227,7 +227,6 @@ function unwrapScreenText(result: ScreenReadResult): string {
 }
 
 function matchScreenQuotaPrompt(recentScreen: string): string | null {
-  if (isStoppedByAccountSwitch(recentScreen)) return null;
   for (const pattern of QUOTA_PROMPT_PATTERNS) {
     const match = pattern.exec(recentScreen);
     if (match !== null) return match[0];
@@ -243,21 +242,27 @@ interface DetectLeadQuotaExhaustionInput {
   readonly resolvedAccountAlias?: string;
 }
 
+const NO_EXHAUSTION: QuotaExhaustionVerdict = { exhausted: false, source: null, reason: null };
+
 export async function detectLeadQuotaExhaustion(
   input: DetectLeadQuotaExhaustionInput,
 ): Promise<QuotaExhaustionVerdict> {
   const state = input.lead.status?.state;
+  if (state !== "error" && state !== "done" && state !== "blocked") return NO_EXHAUSTION;
+
+  let recentScreen: string | null = null;
+  if (input.readScreen !== undefined) {
+    const raw = await input.readScreen({ terminal: input.lead.address, lines: SCREEN_TAIL_LINES });
+    recentScreen = unwrapScreenText(raw).split(/\r?\n/u).slice(-SCREEN_TAIL_LINES).join("\n");
+    if (isStoppedByAccountSwitch(recentScreen)) return NO_EXHAUSTION;
+  }
+
   const statusMsg = input.lead.status?.msg;
   if (state === "error" && statusMsg !== undefined && statusMsg.length > 0 && matchQuotaErrorText(statusMsg) !== null) {
     return { exhausted: true, source: "terminal_status", reason: statusMsg };
   }
-  if (state !== "error" && state !== "done" && state !== "blocked") {
-    return { exhausted: false, source: null, reason: null };
-  }
-  if (input.readScreen !== undefined) {
-    const raw = await input.readScreen({ terminal: input.lead.address, lines: SCREEN_TAIL_LINES });
-    const recent = unwrapScreenText(raw).split(/\r?\n/u).slice(-SCREEN_TAIL_LINES).join("\n");
-    const matchedPrompt = matchScreenQuotaPrompt(recent);
+  if (recentScreen !== null) {
+    const matchedPrompt = matchScreenQuotaPrompt(recentScreen);
     if (matchedPrompt !== null) return { exhausted: true, source: "screen_prompt", reason: matchedPrompt };
   }
   if (!hasWorkingChild(input.terminals, input.lead.address)) {
@@ -267,5 +272,5 @@ export async function detectLeadQuotaExhaustion(
       return { exhausted: true, source: "quota_data", reason: accountExhaustedWindowDetail(account) ?? "quota reached 100%" };
     }
   }
-  return { exhausted: false, source: null, reason: null };
+  return NO_EXHAUSTION;
 }
