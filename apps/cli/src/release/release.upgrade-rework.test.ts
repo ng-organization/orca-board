@@ -1,6 +1,6 @@
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
-  readlinkSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ import { resolveCliConfig } from "../config/config.ts";
 import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
 import type { ServicePlatformAdapter } from "../system-service/service-platform.ts";
 import { resolveManagedInstallPaths, resolveServiceFiles, resolveServiceIdentity } from "../system-service/service-spec.ts";
-import { stageCheckoutIntoDir } from "./setup-adopt-checkout.ts";
+import { stageCheckoutIntoDir, swapStagedDirIntoPlace } from "./setup-adopt-checkout.ts";
 import type { ReleaseBuiltinContext } from "./setup-command.ts";
 import { executeUpgradeBuiltinWithOptions } from "./upgrade-command.ts";
 
@@ -269,4 +269,48 @@ describe("Round-2 review rework regressions: tty decline", () => {
     expect(readlinkSync(join(sb.installPaths.installRoot, "current"))).toContain("1.0.0");
     expect(Buffer.compare(readFileSync(sb.rt.dbFile), beforeDb)).toBe(0);
   });
+});
+
+it("swapStagedDirIntoPlace atomically replaces existing versionDir without trash/tmp leftovers and rolls back on mid-swap failure", () => {
+  const sb = createSandbox();
+  const versionsDir = join(sb.installPaths.installRoot, "versions");
+  const versionDir = join(versionsDir, "checkout-abc123def456");
+  const tmpDir = join(versionsDir, ".checkout-abc123def456-new.tmp");
+  writeMinimalNodeAndServer(versionDir); writeFileSync(join(versionDir, "marker.txt"), "old-v", "utf8");
+  writeMinimalNodeAndServer(tmpDir); writeFileSync(join(tmpDir, "marker.txt"), "new-v", "utf8");
+  expect(swapStagedDirIntoPlace(tmpDir, versionDir)).toEqual({ ok: true });
+  expect([readFileSync(join(versionDir, "marker.txt"), "utf8"), readdirSync(versionsDir)]).toEqual(["new-v", ["checkout-abc123def456"]]);
+  const failTmp = join(versionsDir, ".checkout-abc123def456-fail.tmp");
+  writeMinimalNodeAndServer(failTmp); writeFileSync(join(failTmp, "marker.txt"), "broken-v", "utf8");
+  let calls = 0;
+  const failRes = swapStagedDirIntoPlace(failTmp, versionDir, (from, to) => {
+    calls += 1;
+    if (calls === 2) throw new Error("EXDEV simulated swap failure");
+    renameSync(from, to);
+  });
+  expect(failRes).toEqual({ ok: false, detail: "EXDEV simulated swap failure" });
+  expect([readFileSync(join(versionDir, "marker.txt"), "utf8"), readdirSync(versionsDir).filter((n) => n.includes("-trash-"))]).toEqual(["new-v", []]);
+});
+
+it("defaultCheckoutBuilder replaces pre-existing stagingDir without leaving trash or tmp entries", async () => {
+  const sb = createSandbox(); const checkoutPath = join(sb.root, "repo");
+  mkdirSync(join(checkoutPath, "tools", "release"), { recursive: true });
+  writeFileSync(join(checkoutPath, "tools", "release", "release-package.ts"), "// stub\n", "utf8");
+  const [commitSha, shortSha, stagingRoot] = ["e".repeat(40), "e".repeat(12), join(sb.installPaths.installRoot, "staging")];
+  const stagingDir = join(stagingRoot, `checkout-${shortSha}`);
+  writeMinimalNodeAndServer(stagingDir); writeFileSync(join(stagingDir, "marker.txt"), "stale", "utf8");
+  const base = createFakeLinuxAdapter(sb, { running: false, pid: null, stops: 0, starts: 0 });
+  const adapter: ServicePlatformAdapter = { ...base, runCommand: (bin, args, ms, opts) => {
+    const idx = args.indexOf("--stage-dir");
+    const out = idx !== -1 ? args[idx + 1] : undefined;
+    if (out === undefined) return base.runCommand(bin, args, ms, opts);
+    writeMinimalNodeAndServer(out); writeFileSync(join(out, "marker.txt"), "fresh", "utf8");
+    const dist = join(out, "app", "apps", "board", "dist");
+    mkdirSync(join(dist, "assets"), { recursive: true });
+    writeFileSync(join(dist, "index.html"), '<!doctype html><script src="/assets/a.js"></script>', "utf8");
+    writeFileSync(join(dist, "assets", "a.js"), "console.log('fresh');\n", "utf8");
+    return okCmd("{}");
+  } };
+  const res = await stageCheckoutIntoDir({ checkoutPath, shortSha, commitSha, installRoot: sb.installPaths.installRoot, stagingDir, adapter });
+  expect([res.ok, readFileSync(join(stagingDir, "marker.txt"), "utf8"), readdirSync(stagingRoot)]).toEqual([true, "fresh", [`checkout-${shortSha}`]]);
 });

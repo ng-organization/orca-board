@@ -115,15 +115,15 @@ export async function validateGitCheckout(
   return { ok: true, commitSha: fullCandidate, shortSha: fullCandidate.slice(0, 12) };
 }
 
-function swapStagedDirIntoPlace(tmpDir: string, versionDir: string): { readonly ok: true } | { readonly ok: false; readonly detail: string } {
+export function swapStagedDirIntoPlace(tmpDir: string, versionDir: string, renameFn: typeof renameSync = renameSync): { readonly ok: true } | { readonly ok: false; readonly detail: string } {
   const missing = findMissingManagedEntriesInVersionDir(tmpDir);
   if (missing.length > 0) return { ok: false, detail: `staged checkout missing required entries: ${missing.join(", ")}` };
   const parentDir = dirname(versionDir);
   const trashDir = join(parentDir, `.${basename(versionDir)}-trash-${randomBytes(4).toString("hex")}`);
   let movedOld = false;
   try {
-    if (existsSync(versionDir)) { renameSync(versionDir, trashDir); movedOld = true; }
-    renameSync(tmpDir, versionDir);
+    if (existsSync(versionDir)) { renameFn(versionDir, trashDir); movedOld = true; }
+    renameFn(tmpDir, versionDir);
     fsyncFileOrDir(parentDir, true);
     if (movedOld) rmSync(trashDir, { recursive: true, force: true });
     return { ok: true };
