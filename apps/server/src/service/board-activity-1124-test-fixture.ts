@@ -61,7 +61,7 @@ export function memberTerminal(address: string, name: string, status: HerdrTermi
 
 export function rosterDoc(configVersion: string, members: readonly string[]): WorkGroupRosterDoc {
   return {
-    groupId: GROUP, projectId: REPO_PROJECT_ID, issueNumber: 1124, leadTerminalId: "m1:t1", configVersion,
+    groupId: GROUP, projectId: REPO_PROJECT_ID, issueNumber: 1124, issueQueue: [], completedIssues: [], leadTerminalId: "m1:t1", configVersion,
     createdAt: iso(NOW - 240 * MIN), worktrees: [],
     members: members.map((address) => ({ terminalId: `m1:${address}`, address, role: "worker", deliveredReportSeq: 0 })),
   };
