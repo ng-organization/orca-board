@@ -1,5 +1,5 @@
 {
-  "threshold": 3.8,
+  "threshold": 3.7,
   "minLines": 10,
   "minTokens": 50,
   "gitignore": false,
