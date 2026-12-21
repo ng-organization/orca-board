@@ -63,13 +63,12 @@ function logExtractFailure(
   cause: unknown,
   homeDir: string | undefined,
 ): void {
-  if (cause instanceof Error) {
-    logger?.warn("observed_question_extract_failed", {
-      agentId,
-      stage,
-      reason: scrubHomePaths(cause.message, homeDir).slice(0, 200),
-    });
-  }
+  const rawReason = cause instanceof Error ? cause.message : String(cause);
+  logger?.warn("observed_question_extract_failed", {
+    agentId,
+    stage,
+    reason: scrubHomePaths(rawReason, homeDir).slice(0, 200),
+  });
 }
 
 function sanitizeLoginReason(raw: string | null, homeDir?: string): string | null {
