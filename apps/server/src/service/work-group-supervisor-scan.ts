@@ -177,8 +177,16 @@ export async function runSupervisorScan(deps: SupervisorScanDeps, options: { rea
   const nowDate = deps.now();
   const nowMs = nowDate.getTime();
   const nowIso = nowDate.toISOString();
-  const [rosters, slotsDoc, listed] = await Promise.all([
-    readAllWorkGroupRosters(deps.herdrClient),
+  const rosters = await readAllWorkGroupRosters(deps.herdrClient);
+  if (rosters.length === 0) {
+    if (!options.includeMainAhead || deps.mainAheadWatches.length === 0) {
+      return { notices: [], terminals: [], rosters: [] };
+    }
+    const mainNotices = await scanMainAheadNotices(deps, nowIso);
+    const terminals = mainNotices.length > 0 ? (await deps.herdrClient.listTerminals(true)).terminals : [];
+    return { notices: mainNotices, terminals, rosters: [] };
+  }
+  const [slotsDoc, listed] = await Promise.all([
     readDocOrNull(deps.herdrClient, ORCA_SLOTS_DOC_NAME, (raw) => OrcaSlotsDocSchema.parse(raw)),
     deps.herdrClient.listTerminals(true),
   ]);
