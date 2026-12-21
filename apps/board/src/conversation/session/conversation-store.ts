@@ -21,6 +21,7 @@ import {
   computePageApplyVersions,
   mergeAppendedBlocks,
   mergePrependedBlocks,
+  mergeResyncedBlocks,
   updateTrackedListForDelivery,
   type ConversationStoreSnapshot,
   type ConversationViewMode,
@@ -154,27 +155,29 @@ class ConversationStoreImpl
       this.applyInitialPage(page);
       return;
     }
+    const isStale = cur.conversationSeq !== null && page.conversationSeq < cur.conversationSeq;
     const firstIncoming = page.blocks[0];
     if (firstIncoming !== undefined && !cur.blocks.some((b) => b.id === firstIncoming.id)) {
-      this.applyInitialPage(page);
+      if (!isStale) this.applyInitialPage(page);
       return;
     }
     const existingIds = new Set(cur.blocks.map((b) => b.id));
-    const addedNewBlock = page.blocks.some((b) => !existingIds.has(b.id));
     for (const block of page.blocks) this.reloadedBlockIds.add(block.id);
-    const nextQueued = page.queuedMessages ?? [];
+    const nextQueued = isStale ? cur.queuedMessages : (page.queuedMessages ?? []);
     const synced = syncTrackedWithQueuedMessages(cur.trackedMessages, this.dequeuedTracked, nextQueued);
     this.dequeuedTracked = synced.dequeuedTracked;
-    const mergedBlocks = mergeAppendedBlocks(cur.blocks, page.blocks);
+    const mergedBlocks = mergeResyncedBlocks(cur.blocks, page.blocks, isStale);
+    const addedNewBlock = mergedBlocks.some((b) => !existingIds.has(b.id));
     const rec = this.reconcileWithDequeued(synced.tracked, mergedBlocks, cur.deliveryByBlockId, nextQueued, this.reloadedBlockIds);
     this.dequeuedTracked = [];
+    const nextSeq = cur.conversationSeq !== null ? Math.max(cur.conversationSeq, page.conversationSeq) : page.conversationSeq;
     this.setSnapshot({
-      ...cur, hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
-      telemetry: page.telemetry !== undefined ? page.telemetry : cur.telemetry,
-      blocks: mergedBlocks, queuedMessages: nextQueued,
-      trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
+      ...cur, hasPreviousSessions: page.hasPreviousSessions, conversationSeq: nextSeq,
+      telemetry: !isStale && page.telemetry !== undefined ? page.telemetry : cur.telemetry,
+      blocks: mergedBlocks, queuedMessages: nextQueued, trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: addedNewBlock ? cur.liveAppendVersion + 1 : cur.liveAppendVersion,
-      liveContentVersion: cur.liveContentVersion + 1, refreshingCached: false, errorCode: null, errorDetail: null,
+      liveContentVersion: !isStale || addedNewBlock ? cur.liveContentVersion + 1 : cur.liveContentVersion,
+      refreshingCached: false, errorCode: null, errorDetail: null,
     });
   }
 
