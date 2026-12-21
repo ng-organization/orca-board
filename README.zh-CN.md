@@ -11,13 +11,13 @@
 在 Linux（`x86_64`、`aarch64`）或 macOS（`arm64`、`x86_64`）上无需 `sudo`，使用 `install.sh` 一条命令即可将带签名的正式版本包（内置官方 Node 26、编排默认配置表与防泄露替身快照）装入家目录：
 
 ```bash
-curl -fsSL <release-install.sh-url> | sh
+curl -fsSL https://github.com/ng-organization/orca-board/releases/latest/download/install.sh | sh
 ```
 
 首次全新安装时，`install.sh` 会在执行待装包内任何程序之前，由包外系统工具独立计算并打印 Ed25519 发版公钥的 SHA-256 指纹（传 `--expected-key-fingerprint` 时在包外直接硬比对）。当宿主机已有 `node` 或 OpenSSL 3+ 时，`install.sh` 还会于执行包内任何程序前在包外完成 `release-manifest.sig.json` Ed25519 验签，可拦截被替换的恶意包。若宿主机既没有 `node` 又没有 OpenSSL 3+（如裸机 macOS 仅带 LibreSSL），没有包外验签器，只能退回用待装包自带的 `node` 自查——此时首装只靠发行源本身加 HTTPS，包外指纹比对防不了换包（攻击者可原样带上真公钥骗过指纹比对、再用包自带的 `node` 跳过验签）；需要真正的首装独立防换包保护，请先安装宿主机 `node` 或 OpenSSL 3+。首次安装完成后，所有后续重装与 `orca upgrade` 均改用本地已装节点与钉死公钥验签，不再信任待装包自带程序：
 
 ```bash
-curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64位十六进制公钥指纹>
+curl -fsSL https://github.com/ng-organization/orca-board/releases/latest/download/install.sh | sh -s -- --expected-key-fingerprint <64位十六进制公钥指纹>
 ```
 
 安装完成后运行 `orca setup` 配置本机依赖、防泄露替身与后台常驻服务。完整的配置、体检、升级、退回与卸载说明见 [中文使用指南](docs/guide/zh-CN/index.md)。
@@ -25,6 +25,7 @@ curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64位
 ## 文档入口
 
 - 对外使用指南：[中文使用指南](docs/guide/zh-CN/index.md) · [English Guide](docs/guide/en/index.md)
+- 发版与密钥指南：[发版指南](docs/guide/zh-CN/release.md) · [Release Guide](docs/guide/en/release.md)
 - 架构决定记录：[docs/adr/](docs/adr/)
 - 项目词汇表：[GLOSSARY.md](GLOSSARY.md)
 

@@ -11,13 +11,13 @@ A tool for directing multiple AI coding assistants on your own machine, built on
 Install the latest signed release bundle (including the pinned Node 26 runtime, default orchestration tables, and bundled leak-guard shims) into your home directory on Linux (`x86_64`, `aarch64`) or macOS (`arm64`, `x86_64`) without `sudo` using `install.sh`:
 
 ```bash
-curl -fsSL <release-install.sh-url> | sh
+curl -fsSL https://github.com/ng-organization/orca-board/releases/latest/download/install.sh | sh
 ```
 
 During a fresh install, `install.sh` computes and prints the SHA-256 fingerprint of the Ed25519 release public key outside the candidate bundle (enforcing `--expected-key-fingerprint` before executing anything from it). When host `node` or OpenSSL 3+ is available, it also verifies `release-manifest.sig.json` externally before running any bundled program, blocking substituted bundles. On a bare machine with neither host `node` nor OpenSSL 3+ (such as bare macOS with only LibreSSL), no external verifier is available and first install falls back to the candidate bundle's own `node` for self-check: in that case, first install relies only on the release source and HTTPS, and external fingerprint comparison cannot stop a substituted bundle (an attacker can keep the real public key and skip verification inside the replaced `node`). Install host `node` or OpenSSL 3+ first if you need independent protection on first install. After installation completes, all reinstalls and `orca upgrade` verify strictly with the locally installed `node` and pinned key and never trust programs inside the candidate bundle:
 
 ```bash
-curl -fsSL <release-install.sh-url> | sh -s -- --expected-key-fingerprint <64-char-sha256-hex>
+curl -fsSL https://github.com/ng-organization/orca-board/releases/latest/download/install.sh | sh -s -- --expected-key-fingerprint <64-char-sha256-hex>
 ```
 
 After installation, run `orca setup` to configure dependencies, leak-guard shims, and the background service. See the [English Guide](docs/guide/en/index.md) for the full setup, diagnostics, upgrade, rollback, and uninstall walkthrough.
@@ -25,6 +25,7 @@ After installation, run `orca setup` to configure dependencies, leak-guard shims
 ## Documentation
 
 - User guides: [English Guide](docs/guide/en/index.md) · [中文使用指南](docs/guide/zh-CN/index.md)
+- Release guide: [Release Guide](docs/guide/en/release.md) · [发版指南](docs/guide/zh-CN/release.md)
 - Architecture decisions: [docs/adr/](docs/adr/)
 - Terminology: [GLOSSARY.md](GLOSSARY.md)
 

@@ -16,10 +16,13 @@ import {
 import { computeFileSha256AndSize } from "@orca-board/host-runtime";
 import {
   RELEASE_THIRD_PARTY_NOTICES_FILENAME,
-  THIRD_PARTY_NOTICES_REPO_PATH,
 } from "../notices/third-party-notices.ts";
 import { formatUnknownError } from "../../quality/check-shared.ts";
-import { readGitFileAtCommit } from "./git-ops.ts";
+import {
+  RELEASE_INSTALL_SCRIPT_FILENAME,
+  readCommitReleaseInputs,
+  type CommitReleaseInputs,
+} from "./install-script.ts";
 import { resolveOfficialNodeBinaries, type ResolvedNodeBinary } from "./node-dist.ts";
 import {
   deriveStagedAppBuildId,
@@ -63,12 +66,8 @@ export interface PackageReleaseResult {
   readonly manifest: PackagedManifestSummary;
   readonly manifestPath: string;
   readonly checksumsPath: string;
+  readonly installScriptPath: string;
   readonly archivePaths: readonly string[];
-}
-
-interface CommitRootTexts {
-  readonly repoLicenseText: string;
-  readonly thirdPartyNoticesText: string;
 }
 
 function unwrapSettledResult<T>(result: PromiseSettledResult<T>): T {
@@ -77,29 +76,6 @@ function unwrapSettledResult<T>(result: PromiseSettledResult<T>): T {
   }
   const reason: unknown = result.reason;
   throw reason instanceof Error ? reason : new Error(formatUnknownError(reason));
-}
-
-async function readRequiredCommitText(
-  repoRoot: string,
-  commitSha: string,
-  repoRelPath: string,
-): Promise<string> {
-  const content = await readGitFileAtCommit(repoRoot, commitSha, repoRelPath);
-  if (content === null) {
-    throw new Error(`目标提交 ${commitSha} 缺少 ${repoRelPath} 文件。`);
-  }
-  return content;
-}
-
-async function readCommitRootTexts(repoRoot: string, commitSha: string): Promise<CommitRootTexts> {
-  const [licenseResult, noticesResult] = await Promise.allSettled([
-    readRequiredCommitText(repoRoot, commitSha, "LICENSE"),
-    readRequiredCommitText(repoRoot, commitSha, THIRD_PARTY_NOTICES_REPO_PATH),
-  ]);
-  return {
-    repoLicenseText: unwrapSettledResult(licenseResult),
-    thirdPartyNoticesText: unwrapSettledResult(noticesResult),
-  };
 }
 
 async function writeNonExecutableTextFile(filePath: string, content: string): Promise<void> {
@@ -111,7 +87,7 @@ async function assembleTargetHeaderDir(params: {
   readonly targetDir: string;
   readonly nodeBinPath: string;
   readonly nodeLicensePath: string;
-  readonly commitTexts: CommitRootTexts;
+  readonly commitTexts: CommitReleaseInputs;
   readonly metadata: InstalledReleaseMetadata;
 }): Promise<InstalledReleaseMetadata> {
   const validMeta = InstalledReleaseMetadataSchema.parse(params.metadata);
@@ -139,7 +115,7 @@ async function packSingleTargetArchive(params: {
   readonly target: ReleaseTarget;
   readonly nodeBinPath: string;
   readonly nodeLicensePath: string;
-  readonly commitTexts: CommitRootTexts;
+  readonly commitTexts: CommitReleaseInputs;
   readonly appEntries: readonly CollectedTarTreeEntry[];
   readonly bundleBaseDir: string;
   readonly outDir: string;
@@ -171,7 +147,7 @@ async function packSelectedTargets(params: {
   readonly buildId: string;
   readonly stagingAppDir: string;
   readonly bundleBaseDir: string;
-  readonly commitTexts: CommitRootTexts;
+  readonly commitTexts: CommitReleaseInputs;
   readonly nodeBinaries: ReadonlyMap<ReleaseTarget, ResolvedNodeBinary>;
 }): Promise<{
   readonly artifacts: readonly ReleaseArtifactEntry[];
@@ -256,7 +232,7 @@ export async function packageReleaseTargets(
       : RELEASE_TARGETS;
   const publishedAt = options.publishedAt ?? new Date().toISOString();
   const stageApp = options.stageApp ?? exportCleanCommitAndStageApp;
-  const commitTexts = await readCommitRootTexts(options.repoRoot, options.commitSha);
+  const commitTexts = await readCommitReleaseInputs(options.repoRoot, options.commitSha);
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-build-"));
   try {
     const stagingAppDir = join(workDir, "app");
@@ -292,9 +268,12 @@ export async function packageReleaseTargets(
     const { manifestText, checksumsText } = formatManifestAndChecksums(manifest, isFullRelease);
     const manifestPath = join(options.outDir, RELEASE_MANIFEST_FILENAME);
     const checksumsPath = join(options.outDir, RELEASE_CHECKSUMS_FILENAME);
+    const installScriptPath = join(options.outDir, RELEASE_INSTALL_SCRIPT_FILENAME);
     await writeFile(manifestPath, manifestText, "utf8");
     await writeFile(checksumsPath, checksumsText, "utf8");
-    return { outDir: options.outDir, manifest, manifestPath, checksumsPath, archivePaths };
+    await writeFile(installScriptPath, commitTexts.installScriptBytes, { mode: 0o755 });
+    await chmod(installScriptPath, 0o755);
+    return { outDir: options.outDir, manifest, manifestPath, checksumsPath, installScriptPath, archivePaths };
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

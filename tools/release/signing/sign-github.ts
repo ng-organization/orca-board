@@ -10,6 +10,7 @@ import {
   formatReleaseArchiveFilename,
   parseReleaseTagToVersion,
 } from "@orca-board/contract";
+import { RELEASE_INSTALL_SCRIPT_FILENAME } from "../packaging/install-script.ts";
 import { readAndValidatePinnedPublicKey } from "./crypto.ts";
 import {
   assertTargetDraftReleaseReady,
@@ -129,6 +130,7 @@ async function verifyDownloadedAttestations(params: {
   const targets = [
     ...RELEASE_TARGETS.map((t) => formatReleaseArchiveFilename(params.version, t)),
     RELEASE_CHECKSUMS_FILENAME,
+    RELEASE_INSTALL_SCRIPT_FILENAME,
   ];
   for (const filename of targets) {
     await params.verifyAttestation(join(params.workDir, filename), params.repo);
@@ -195,11 +197,9 @@ async function downloadVerifySignAndUpload(params: {
         `草稿清单中的标签/提交号与本地主干标签 ${options.tag}（${commitSha}）不一致，已拒绝上传。`,
       );
     }
-    await (options.uploadSignature ?? defaultUploadSignature)(
-      options.tag,
-      repo,
-      signed.signaturePath,
-    );
+    const uploadSignature = options.uploadSignature ?? defaultUploadSignature;
+    await uploadSignature(options.tag, repo, signed.signaturePath);
+    await uploadSignature(options.tag, repo, signed.installScriptSignaturePath);
     if (options.publish !== false) {
       await (options.publishRelease ?? defaultPublishRelease)(options.tag, repo);
     }

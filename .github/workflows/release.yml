@@ -163,6 +163,7 @@ jobs:
           subject-path: |
             dist-release/*.tar.gz
             dist-release/SHA256SUMS.txt
+            dist-release/install.sh
       - name: Create Draft GitHub Release awaiting owner stamp
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -179,4 +180,5 @@ jobs:
             --notes "Draft release ${RELEASE_TAG} (releaseSeq=${RELEASE_SEQ}, pinned public key SHA-256=${PUBKEY_FP}). Stamp and publish locally with: pnpm run release:sign -- --tag ${RELEASE_TAG}" \
             dist-release/*.tar.gz \
             dist-release/SHA256SUMS.txt \
-            dist-release/release-manifest.json
+            dist-release/release-manifest.json \
+            dist-release/install.sh

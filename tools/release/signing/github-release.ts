@@ -18,6 +18,10 @@ import {
   resolveGitCommitSha,
   verifyCommitOnMainBranch,
 } from "../packaging/git-ops.ts";
+import {
+  RELEASE_INSTALL_SCRIPT_FILENAME,
+  RELEASE_INSTALL_SCRIPT_SIGNATURE_FILENAME,
+} from "../packaging/install-script.ts";
 
 export { readGitFileAtCommit, resolveGitCommitSha, verifyCommitOnMainBranch };
 
@@ -239,14 +243,20 @@ export function assertTargetDraftReleaseReady(params: {
     );
   }
   const assetNames = new Set(target.assets.map((a) => a.name));
-  if (assetNames.has(RELEASE_SIGNATURE_FILENAME)) {
-    throw new Error(
-      `草稿 Release ${params.tag} 已存在 ${RELEASE_SIGNATURE_FILENAME}（状态异常），已拒绝重复盖章。`,
-    );
+  for (const existingSig of [
+    RELEASE_SIGNATURE_FILENAME,
+    RELEASE_INSTALL_SCRIPT_SIGNATURE_FILENAME,
+  ]) {
+    if (assetNames.has(existingSig)) {
+      throw new Error(
+        `草稿 Release ${params.tag} 已存在 ${existingSig}（状态异常），已拒绝重复盖章。`,
+      );
+    }
   }
   const requiredAssets = [
     RELEASE_MANIFEST_FILENAME,
     RELEASE_CHECKSUMS_FILENAME,
+    RELEASE_INSTALL_SCRIPT_FILENAME,
     ...RELEASE_TARGETS.map((t) => formatReleaseArchiveFilename(params.version, t)),
   ];
   for (const name of requiredAssets) {
