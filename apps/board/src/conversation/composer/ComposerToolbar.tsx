@@ -1,7 +1,5 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import type { StopAgentController } from "./ComposerStopConfirmDialog.tsx";
 
 const TOOL_ICON_BUTTON_CLASS =
   "inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-secondary transition-colors hover:bg-bg-raised-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-45";
@@ -26,7 +24,7 @@ function PaperclipGlyph(): ReactElement {
   );
 }
 
-function ActionButtonGlyph(props: { readonly kind: "stop" | "sending" | "send" }): ReactElement {
+export function ActionButtonGlyph(props: { readonly kind: "stop" | "sending" | "send" }): ReactElement {
   if (props.kind === "stop") {
     return (
       <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -49,56 +47,10 @@ function ActionButtonGlyph(props: { readonly kind: "stop" | "sending" | "send" }
   );
 }
 
-function ComposerRightActionButton(props: {
-  readonly locale: Locale;
-  readonly showStop: boolean;
-  readonly isLocked: boolean;
-  readonly sending: boolean;
-  readonly canSubmit: boolean;
-  readonly stop: StopAgentController;
-}): ReactElement {
-  const { locale, showStop, isLocked, sending, canSubmit, stop } = props;
-  if (showStop) {
-    const stopLabel = stop.submitting ? t(locale, "conversation.stop_stopping") : t(locale, "conversation.stop_button");
-    return (
-      <button
-        type="button" data-testid="stop-agent-button" aria-label={stopLabel} title={stopLabel}
-        disabled={stop.submitting || isLocked} onClick={stop.openConfirm}
-        className="inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-text-primary p-0 text-text-on-accent transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <span className="sr-only">{stopLabel}</span>
-        <ActionButtonGlyph kind="stop" />
-      </button>
-    );
-  }
-
-  const sendLabel = sending ? t(locale, "conversation.composer_sending") : t(locale, "conversation.composer_send");
-  return (
-    <button
-      type="submit" data-testid="composer-send-button" aria-label={sendLabel} title={sendLabel}
-      className={mergeClassNames(
-        "inline-flex size-(--size-icon-btn) shrink-0 items-center justify-center rounded-full border-0 p-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
-        sending
-          ? "cursor-progress bg-accent-bg text-accent"
-          : canSubmit
-            ? "cursor-pointer bg-accent text-text-on-accent hover:bg-accent-strong"
-            : "cursor-not-allowed bg-bg-subtle text-text-muted",
-      )}
-      disabled={!canSubmit}
-    >
-      <ActionButtonGlyph kind={sending ? "sending" : "send"} />
-    </button>
-  );
-}
-
 export interface ComposerToolbarProps {
   readonly locale: Locale;
   readonly disabled: boolean;
-  readonly showStop: boolean;
-  readonly isLocked: boolean;
-  readonly sending: boolean;
-  readonly canSubmit: boolean;
-  readonly stop: StopAgentController;
+  readonly rightAction: ReactElement;
   readonly onPasteClick: () => void;
   readonly onAttachClick: () => void;
 }
@@ -128,10 +80,7 @@ export function ComposerToolbar(props: ComposerToolbarProps): ReactElement {
         </button>
       </div>
       <div className="flex items-center gap-1.5">
-        <ComposerRightActionButton
-          locale={locale} showStop={props.showStop} isLocked={props.isLocked}
-          sending={props.sending} canSubmit={props.canSubmit} stop={props.stop}
-        />
+        {props.rightAction}
       </div>
     </div>
   );
