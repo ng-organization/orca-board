@@ -1,6 +1,7 @@
 import { zhCnAlerts } from "./alerts.ts";
 import { zhCnBoard } from "./board.ts";
 import { zhCnCli } from "./cli.ts";
+import { zhCnCliQuota } from "./cli_quota.ts";
 import { zhCnCliService } from "./cli_service.ts";
 import { zhCnCliStatusline } from "./cli_statusline.ts";
 import { zhCnCommon } from "./common.ts";
@@ -14,6 +15,7 @@ export const zhCnMessages = {
   ...zhCnAlerts,
   ...zhCnBoard,
   ...zhCnCli,
+  ...zhCnCliQuota,
   ...zhCnCliService,
   ...zhCnCliStatusline,
   ...zhCnCommon,

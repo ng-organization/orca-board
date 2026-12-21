@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { API_PREFIX } from "@orca-board/contract";
+import { API_PREFIX, QUOTA_PROVIDERS, type QuotaProvider, type QuotaToolsSection } from "@orca-board/contract";
 import {
   DEFAULT_TAILSCALE_BIN, DEFAULTS_TOML_PATH, ORCA_PORT_ENV, ORCA_TAILSCALE_BIN_ENV,
   ORCHESTRATION_OVERRIDE_FILE_NAME, resolveEffectiveOrchestrationRoleIds,
@@ -24,6 +24,8 @@ export {
   deriveIsolatedPort, mergeLayeredProjectsAliases, readNonEmptyEnv, resolveCliPaths, type CliPaths,
 };
 
+type LocalProviderQuotaCommands = Readonly<Partial<Record<QuotaProvider, readonly string[]>>>;
+
 export interface ResolvedCliConfig {
   readonly host: typeof LOOPBACK_HOST;
   readonly port: number;
@@ -32,6 +34,8 @@ export interface ResolvedCliConfig {
   readonly apiBaseUrl: string;
   readonly tailscaleBin: string;
   readonly paths: CliPaths;
+  readonly quotaTools: QuotaToolsSection;
+  readonly localQuotaCommands: LocalProviderQuotaCommands;
 }
 
 export type ResolveCliConfigResult =
@@ -132,12 +136,41 @@ async function validateConfiguredModelRoles(
   return null;
 }
 
+function readOwnObjectProperty(record: unknown, key: string): unknown {
+  if (typeof record !== "object" || record === null || Array.isArray(record) || !Object.hasOwn(record, key)) {
+    return undefined;
+  }
+  return Object.getOwnPropertyDescriptor(record, key)?.value;
+}
+
+function extractLocalQuotaCommands(overrideData: Record<string, unknown> | null): LocalProviderQuotaCommands {
+  if (overrideData === null) return {};
+  const providers = readOwnObjectProperty(overrideData, "providers");
+  if (providers === undefined) return {};
+  const result: Partial<Record<QuotaProvider, readonly string[]>> = {};
+  for (const provider of QUOTA_PROVIDERS) {
+    const command = readOwnObjectProperty(readOwnObjectProperty(providers, provider), "quota_command");
+    if (Array.isArray(command) && command.length > 0 && command.every((part): part is string => typeof part === "string" && part.trim().length > 0)) {
+      result[provider] = [...command];
+    }
+  }
+  return result;
+}
+
 async function loadLayeredTomlConfig(
   options: ResolveCliConfigOptions,
   paths: CliPaths,
   readFileOutcome: (filePath: string) => Promise<ReadFileOutcome>,
 ): Promise<
-  | { readonly ok: true; readonly filePort: number | null; readonly defaultPort: number; readonly tailscaleBin: string; readonly overrideText: string | null }
+  | {
+      readonly ok: true;
+      readonly filePort: number | null;
+      readonly defaultPort: number;
+      readonly tailscaleBin: string;
+      readonly overrideText: string | null;
+      readonly quotaTools: QuotaToolsSection;
+      readonly localQuotaCommands: LocalProviderQuotaCommands;
+    }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
   const defaultsRead = await defaultReadFileOutcome(DEFAULTS_TOML_PATH);
@@ -179,12 +212,20 @@ async function loadLayeredTomlConfig(
     defaultPort: validatedMerged.data.server.port,
     tailscaleBin: validatedMerged.data.tailscale.bin,
     overrideText: override.text,
+    quotaTools: validatedMerged.data.quota_tools ?? {},
+    localQuotaCommands: extractLocalQuotaCommands(override.data),
   };
+}
+
+interface QuotaConfigSlice {
+  readonly quotaTools: QuotaToolsSection;
+  readonly localQuotaCommands: LocalProviderQuotaCommands;
 }
 
 function buildUrlConfig(
   explicitUrl: string,
   paths: CliPaths,
+  quota: QuotaConfigSlice,
   tailscaleBin = DEFAULT_TAILSCALE_BIN,
   translator?: CliTranslator,
 ): ResolveCliConfigResult {
@@ -207,7 +248,7 @@ function buildUrlConfig(
   const port = parsedUrl.port.length > 0 ? Number.parseInt(parsedUrl.port, 10) : parsedUrl.protocol === "https:" ? 443 : 80;
   return {
     ok: true,
-    config: { host: LOOPBACK_HOST, port, apiPrefix: API_PREFIX, baseUrl, apiBaseUrl: `${baseUrl}${API_PREFIX}`, tailscaleBin, paths },
+    config: { host: LOOPBACK_HOST, port, apiPrefix: API_PREFIX, baseUrl, apiBaseUrl: `${baseUrl}${API_PREFIX}`, tailscaleBin, paths, ...quota },
   };
 }
 
@@ -241,11 +282,16 @@ function resolveConfiguredPort(
   };
 }
 
-function buildLoopbackConfig(port: number, paths: CliPaths, tailscaleBin = DEFAULT_TAILSCALE_BIN): ResolveCliConfigResult {
+function buildLoopbackConfig(
+  port: number,
+  paths: CliPaths,
+  quota: QuotaConfigSlice,
+  tailscaleBin = DEFAULT_TAILSCALE_BIN,
+): ResolveCliConfigResult {
   const baseUrl = `http://${LOOPBACK_HOST}:${String(port)}`;
   return {
     ok: true,
-    config: { host: LOOPBACK_HOST, port, apiPrefix: API_PREFIX, baseUrl, apiBaseUrl: `${baseUrl}${API_PREFIX}`, tailscaleBin, paths },
+    config: { host: LOOPBACK_HOST, port, apiPrefix: API_PREFIX, baseUrl, apiBaseUrl: `${baseUrl}${API_PREFIX}`, tailscaleBin, paths, ...quota },
   };
 }
 
@@ -255,14 +301,15 @@ export async function resolveCliConfig(options: ResolveCliConfigOptions): Promis
   const layered = await loadLayeredTomlConfig(options, paths, readFileOutcome);
   if (!layered.ok) return layered;
   const tailscaleBin = readNonEmptyEnv(options.env, ORCA_TAILSCALE_BIN_ENV) ?? layered.tailscaleBin;
+  const quota: QuotaConfigSlice = { quotaTools: layered.quotaTools, localQuotaCommands: layered.localQuotaCommands };
 
   if (options.portOverride !== undefined) {
     const explicitPort = resolveConfiguredPort(options, paths, layered);
     if (!explicitPort.ok) return explicitPort;
-    if (options.urlOverride === undefined) return buildLoopbackConfig(explicitPort.port, paths, tailscaleBin);
+    if (options.urlOverride === undefined) return buildLoopbackConfig(explicitPort.port, paths, quota, tailscaleBin);
   }
   const explicitUrl = options.urlOverride ?? readNonEmptyEnv(options.env, "ORCA_URL");
-  if (explicitUrl !== undefined) return buildUrlConfig(explicitUrl, paths, tailscaleBin, options.translator);
+  if (explicitUrl !== undefined) return buildUrlConfig(explicitUrl, paths, quota, tailscaleBin, options.translator);
   const portResult = resolveConfiguredPort(options, paths, layered);
-  return portResult.ok ? buildLoopbackConfig(portResult.port, paths, tailscaleBin) : portResult;
+  return portResult.ok ? buildLoopbackConfig(portResult.port, paths, quota, tailscaleBin) : portResult;
 }
