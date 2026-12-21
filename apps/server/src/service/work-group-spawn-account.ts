@@ -1,5 +1,5 @@
 import {
-  AccountSelectionFailureRecordSchema, ACCOUNT_SELECTION_FAILURES_MAX, WorkGroupRosterDocSchema, workGroupRosterDocName,
+  ACCOUNT_SELECTION_FAILURES_MAX, AccountSelectionFailureRecordSchema, LOCAL_MACHINE_CODE, WorkGroupRosterDocSchema, workGroupRosterDocName,
   wrapCommandWithAccountBinding,
   type AccountBindingEntry, type AccountSelectionRecord, type AiProgramEntry, type RoleEntry, type SpawnWorkGroupInput,
   type WorkGroupRosterDoc,
@@ -37,13 +37,20 @@ interface VerifierContext {
 }
 
 /** Per-account model check through the account wrapper; errors are classified without ever exposing raw output. */
-function buildCandidateVerifier(ctx: VerifierContext): ((c: { accountAlias: string; binding: AccountBindingEntry }) => Promise<CandidateVerdict>) | undefined {
+export function buildCandidateVerifier(ctx: VerifierContext): ((c: { accountAlias: string; binding: AccountBindingEntry }) => Promise<CandidateVerdict>) | undefined {
   const command = ctx.program.modelCheckCommand;
   const { modelChecker } = ctx.runtime;
   if (command === undefined || command.length === 0 || modelChecker === undefined) return undefined;
   const startedAtMs = ctx.runtime.now();
   let isolationUnavailable = false;
+  let deviceProbe: Promise<boolean> | null = null;
+  const bareProbe = async (): Promise<boolean> => {
+    const bare = await modelChecker.check({ machine: ctx.machine, program: ctx.program, model: ctx.model });
+    return bare.ok || bare.reason !== "command_not_installed";
+  };
   return async ({ accountAlias, binding }) => {
+    deviceProbe ??= bareProbe();
+    if (!(await deviceProbe)) return { ok: false, scope: "device", reason: "command_not_installed" };
     if (ctx.runtime.now() - startedAtMs >= ACCOUNT_MODEL_CHECK_BUDGET_MS) {
       return { ok: false, scope: "device", reason: "model_check_budget_exceeded" };
     }
@@ -106,6 +113,11 @@ function bindingOnlyFailure(params: PickSpawnAccountParams, record: AccountSelec
   return checked.ok ? null : checked;
 }
 
+/** Machine key used to resolve bindings; the local machine keeps picking before its core id is known. */
+export function resolveSelectionMachineId(target: { readonly isLocal: boolean; readonly hcMachineId: string | null }): string | null {
+  return target.hcMachineId ?? (target.isLocal ? LOCAL_MACHINE_CODE : null);
+}
+
 export interface PickSpawnAccountParams {
   readonly deps: SpawnWorkGroupDeps;
   readonly input: SpawnWorkGroupInput;
@@ -126,16 +138,17 @@ export async function pickSpawnAccount(params: PickSpawnAccountParams): Promise<
   const { role, program, target } = validated;
   const runtime = deps.accountRuntime;
   const unchanged: SpawnAccountPick = { validated, selection: null, reservation: null, accountModelVerified: false };
-  if (runtime === undefined || program.mode === "gemini_app" || role.accountAlias === undefined || target.hcMachineId === null) {
+  const machineId = resolveSelectionMachineId(target);
+  if (runtime === undefined || program.mode === "gemini_app" || role.accountAlias === undefined || machineId === null) {
     return unchanged;
   }
   const snapshot = { capturedAtMs: params.snapshotCapturedAtMs, terminals: params.listed.terminals };
   const verifyCandidate = buildCandidateVerifier({
-    runtime, program, model: role.model, machine: target.hcMachineName, machineId: target.hcMachineId,
+    runtime, program, model: role.model, machine: target.hcMachineName, machineId,
     localCoreId: deps.localCoreId, bindings: deps.accountBindings,
   });
   const result = await selectAccountForRole({
-    runtime, role, aiProgram: program, model: role.model, targetMachineId: target.hcMachineId,
+    runtime, role, aiProgram: program, model: role.model, targetMachineId: machineId,
     targetMachineKey: target.hcMachineName, localCoreId: deps.localCoreId, bindings: deps.accountBindings,
     aiPrograms: params.aiPrograms, allRoles: params.roles, snapshot,
     offlineMembers: await loadOfflineMembers(deps, params.listed, snapshot, params.machineCtx),

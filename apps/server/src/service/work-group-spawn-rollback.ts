@@ -156,6 +156,7 @@ export async function rollbackFailedSpawn(params: {
   const { target } = validated;
   if (state.terminalAddress !== null) {
     const address = state.terminalAddress;
+    deps.accountRuntime?.registry.releaseAddress(address);
     await runRollbackStep(deps, "work_group_spawn_rollback_terminal_failed", () => stopMemberTerminal(deps.herdrDispatch, address));
   }
   if (state.credentialRegistered && state.agentId !== null) {

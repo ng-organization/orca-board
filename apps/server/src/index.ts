@@ -246,7 +246,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     const activeRuntime = runtime;
     await Promise.all([activeRuntime.boardService.start(), activeRuntime.tailscaleHostResolver.start()]);
     const localCoreId = activeRuntime.boardService.getLocalCoreId?.() ?? null;
-    if (localCoreId !== null) await loadServerOrchestrationConfig(config, options, localCoreId);
+    if (localCoreId !== null) await loadServerOrchestrationConfig(config, options, localCoreId, logger);
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
       authService: activeRuntime.authService, boardService: activeRuntime.boardService, defaultLocale: config.board.defaultLocale,

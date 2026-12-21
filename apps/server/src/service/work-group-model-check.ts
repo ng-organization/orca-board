@@ -120,7 +120,9 @@ async function listWrappedAccountModels(
   try {
     res = await client.execOnMachine(buildExecParams(machine, argv));
   } catch (err: unknown) {
-    return fail("model_check_exec_failed", isErrorCommandNotInstalled(err, errorMessage(err)) ? "account switcher is not installed" : "command could not be started");
+    return isErrorCommandNotInstalled(err, errorMessage(err))
+      ? fail("command_not_installed", "account switcher is not installed")
+      : fail("model_check_exec_failed", "command could not be started");
   }
   if (res.timed_out) return fail("model_check_timeout", "command timed out");
   if (res.code !== 0) {

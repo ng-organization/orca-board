@@ -184,6 +184,7 @@ async function failAndRollback(
   restoreLeadId?: string,
 ): Promise<RelaunchQuotaExhaustedLeadResult> {
   const notes: string[] = [];
+  input.accountRuntime?.registry.releaseAddress(newAddress);
   const cleanupErr = await stopSafely(input.herdrDispatch, newAddress);
   if (cleanupErr !== null) notes.push(`cleanup failed: ${cleanupErr}`);
   if (restoreLeadId !== undefined) {
@@ -196,12 +197,12 @@ async function failAndRollback(
   return { ok: false, code: "launch_failed", reason: notes.length > 0 ? `${reason} (${notes.join("; ")})` : reason };
 }
 
-function resolveLaunchArgv(input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, takeoverPrompt: string): readonly string[] {
+export function resolveLaunchArgv(input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, takeoverPrompt: string): readonly string[] {
   const rawCommand = input.buildLeadCommand !== undefined
     ? input.buildLeadCommand({ roster: input.roster, leadRole: input.leadRole, aiProgram: input.aiProgram, accountAlias, takeoverPrompt })
     : (input.aiProgram.command ?? [input.aiProgram.id]);
   return wrapCommandWithAccountBinding({
-    bindings: [...input.accountBindings], machineId: input.machineId, accountAlias,
+    bindings: [...input.accountBindings], machineId: input.machineId, localCoreId: input.localCoreId, accountAlias,
     innerCommand: rawCommand[0] ?? input.aiProgram.id, innerArgs: rawCommand.slice(1),
   }).argv;
 }
@@ -212,9 +213,15 @@ const NOOP_ACCOUNT_LOG = { warn: (): void => undefined, info: (): void => undefi
  * Replacement pool for a quota relaunch: the lead role's own pool first, then every other compatible account
  * bound on its machine (a lead may always move to any usable bound account, as before the shared ranking).
  */
-function resolveRelaunchPool(input: RelaunchQuotaExhaustedLeadInput): readonly string[] {
+export function resolveRelaunchPool(input: RelaunchQuotaExhaustedLeadInput): readonly string[] {
   const own = normalizeRoleAccountAliases(input.leadRole.accountAlias);
+  const liaison = input.allRoles?.find((role) => role.id === "liaison");
+  const reserved = new Set([
+    ...(liaison !== undefined ? normalizeRoleAccountAliases(liaison.accountAlias) : []),
+    ...input.terminals.filter((t) => t.state === "live" && t.labels["orca.role"] === "liaison").map((t) => t.labels["orca.account"] ?? ""),
+  ]);
   const bound = input.accountBindings
+    .filter((entry) => !reserved.has(entry.accountAlias))
     .filter((entry) => isLocalMachineBindingKey(entry.machineId, input.localCoreId) || entry.machineId === input.machineId)
     .filter((entry) => isAccountBindingCompatibleWithProgram(entry, input.aiProgram))
     .map((entry) => entry.accountAlias);
