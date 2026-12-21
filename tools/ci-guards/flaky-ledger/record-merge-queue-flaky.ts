@@ -10,7 +10,7 @@ import {
   DEFAULT_THRESHOLD, DEFAULT_WINDOW_DAYS, LEDGER_TITLE, collectLedgerRecords, extractPrNumberFromQueueBranch,
   findLastClosedAtMs, formatFlakyFollowupComment, formatFlakyIssueBody, formatFlakyIssueTitle,
   formatLedgerComment, formatLedgerIssueBody, issueMatchesFailure, selectEffectiveOccurrences,
-  textContainsRunReference, type LedgerRecord,
+  textContainsRunReference, type FlakyIssueRef, type LedgerRecord,
 } from "./ledger-format.ts";
 import { dedupeFailureEntries, extractFailuresFromJobLog, isSummaryCheckJob, type FailureEntry } from "./log-parser.ts";
 
@@ -82,18 +82,56 @@ async function syncLedgerIssueEntry(
 ): Promise<{ readonly ledgerIssueNumber: number; readonly wroteLedgerComment: boolean; readonly allRecords: readonly LedgerRecord[] }> {
   let ledgerIssue = await findLedgerIssue(client, LEDGER_TITLE);
   ledgerIssue ??= await createRepoIssue(client, { title: LEDGER_TITLE, body: formatLedgerIssueBody() });
-  const existingComments = await listIssueComments(client, ledgerIssue.number);
-  const existingRecords = collectLedgerRecords(existingComments.map((comment) => comment.body));
-  const alreadyRecorded = existingRecords.some((rec) => rec.runId === currentRecord.runId);
+  const initialComments = await listIssueComments(client, ledgerIssue.number);
+  const initialRecords = collectLedgerRecords(initialComments.map((comment) => comment.body));
+  const alreadyRecorded = initialRecords.some((rec) => rec.runId === currentRecord.runId);
   if (!alreadyRecorded) {
     const repoSlug = `${client.repo.owner}/${client.repo.repo}`;
     await createIssueComment(client, ledgerIssue.number, formatLedgerComment(repoSlug, currentRecord));
+    // 写入后重拉台账评论，确保并发按 run 隔离执行时后写入方能看到先写入方的记录，避免漏算第二次失败。
+    const refreshedComments = await listIssueComments(client, ledgerIssue.number);
+    const refreshedRecords = collectLedgerRecords(refreshedComments.map((comment) => comment.body));
+    const allRecords = refreshedRecords.some((rec) => rec.runId === currentRecord.runId)
+      ? refreshedRecords
+      : [...refreshedRecords, currentRecord];
+    return { ledgerIssueNumber: ledgerIssue.number, wroteLedgerComment: true, allRecords };
   }
-  return {
-    ledgerIssueNumber: ledgerIssue.number,
-    wroteLedgerComment: !alreadyRecorded,
-    allRecords: alreadyRecorded ? existingRecords : [...existingRecords, currentRecord],
-  };
+  return { ledgerIssueNumber: ledgerIssue.number, wroteLedgerComment: false, allRecords: initialRecords };
+}
+
+async function backfillOpenIssueComments(params: {
+  readonly client: LedgerGitHubClient;
+  readonly repoSlug: string;
+  readonly openIssueNumber: number;
+  readonly openIssueBody: string;
+  readonly allRecords: readonly LedgerRecord[];
+  readonly failure: FailureEntry;
+  readonly nowMs: number;
+  readonly windowDays: number;
+}): Promise<{ readonly created: null; readonly commented: number | null }> {
+  const comments = await listIssueComments(params.client, params.openIssueNumber);
+  const existingText = [params.openIssueBody, ...comments.map((c) => c.body)].join("\n");
+  const windowOccs = selectEffectiveOccurrences({
+    records: params.allRecords, failureKey: params.failure.key,
+    nowMs: params.nowMs, windowDays: params.windowDays, lastClosedAtMs: null,
+  });
+  const pending = windowOccs.filter((occ) => !textContainsRunReference(existingText, occ.runId));
+  if (pending.length === 0) return { created: null, commented: null };
+  for (const occurrence of pending) {
+    await createIssueComment(params.client, params.openIssueNumber, formatFlakyFollowupComment({
+      repoSlug: params.repoSlug, failure: params.failure, occurrence,
+    }));
+  }
+  return { created: null, commented: params.openIssueNumber };
+}
+
+async function findMatchingIssues(
+  client: LedgerGitHubClient,
+  ledgerIssueNumber: number,
+  failure: FailureEntry,
+): Promise<readonly FlakyIssueRef[]> {
+  const candidates = await searchMatchingFlakyIssues(client, failure.displayName, failure.key);
+  return candidates.filter((issue) => issueMatchesFailure(issue, ledgerIssueNumber, failure));
 }
 
 async function reconcileFailureIssue(params: {
@@ -106,30 +144,28 @@ async function reconcileFailureIssue(params: {
   readonly threshold: number;
 }): Promise<{ readonly created: number | null; readonly commented: number | null }> {
   const repoSlug = `${params.client.repo.owner}/${params.client.repo.repo}`;
-  const candidates = await searchMatchingFlakyIssues(params.client, params.failure.displayName, params.failure.key);
-  const matched = candidates.filter((issue) => issueMatchesFailure(issue, params.ledgerIssueNumber, params.failure));
+  const matched = await findMatchingIssues(params.client, params.ledgerIssueNumber, params.failure);
   const openIssue = matched.find((issue) => issue.state === "open");
   if (openIssue !== undefined) {
-    const comments = await listIssueComments(params.client, openIssue.number);
-    const existingText = [openIssue.body, ...comments.map((c) => c.body)].join("\n");
-    const windowOccs = selectEffectiveOccurrences({
-      records: params.allRecords, failureKey: params.failure.key,
-      nowMs: params.nowMs, windowDays: params.windowDays, lastClosedAtMs: null,
+    return backfillOpenIssueComments({
+      client: params.client, repoSlug, openIssueNumber: openIssue.number, openIssueBody: openIssue.body,
+      allRecords: params.allRecords, failure: params.failure, nowMs: params.nowMs, windowDays: params.windowDays,
     });
-    const pending = windowOccs.filter((occ) => !textContainsRunReference(existingText, occ.runId));
-    if (pending.length === 0) return { created: null, commented: null };
-    for (const occurrence of pending) {
-      await createIssueComment(params.client, openIssue.number, formatFlakyFollowupComment({
-        repoSlug, failure: params.failure, occurrence,
-      }));
-    }
-    return { created: null, commented: openIssue.number };
   }
   const effective = selectEffectiveOccurrences({
     records: params.allRecords, failureKey: params.failure.key,
     nowMs: params.nowMs, windowDays: params.windowDays, lastClosedAtMs: findLastClosedAtMs(matched),
   });
   if (effective.length < params.threshold) return { created: null, commented: null };
+  // 创建新工单前再复查一次已有工单，降低并发 run 同时跨阈值时重复开单的风险。
+  const rechecked = await findMatchingIssues(params.client, params.ledgerIssueNumber, params.failure);
+  const concurrentOpen = rechecked.find((issue) => issue.state === "open");
+  if (concurrentOpen !== undefined) {
+    return backfillOpenIssueComments({
+      client: params.client, repoSlug, openIssueNumber: concurrentOpen.number, openIssueBody: concurrentOpen.body,
+      allRecords: params.allRecords, failure: params.failure, nowMs: params.nowMs, windowDays: params.windowDays,
+    });
+  }
   const created = await createRepoIssue(params.client, {
     title: formatFlakyIssueTitle(params.failure),
     body: formatFlakyIssueBody({ repoSlug, failure: params.failure, windowDays: params.windowDays, occurrences: effective }),
