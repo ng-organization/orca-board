@@ -11,6 +11,7 @@ import {
   type MachineCode,
 } from "@orca-board/contract";
 import { z } from "zod";
+import { upsertAgentRecordRow } from "./sqlite-agent-records.ts";
 import { SqliteAuthAndEventRepo } from "./sqlite-auth-events.ts";
 import { SqliteConversationSessionRepo } from "./sqlite-conversation-sessions.ts";
 import { SqliteDeviceRepo } from "./sqlite-devices.ts";
@@ -207,46 +208,7 @@ export class SqliteStorage implements StoragePort {
   }
 
   upsertAgentRecord(input: UpsertAgentRecordInput): StoredAgentRecord {
-    const prev = this.getAgentRecord(input.agentId);
-    this.db
-      .prepare(`
-        INSERT INTO agent_records (
-          agent_id, terminal_id, machine_code, provider, read_up_to_turn,
-          crashed_at, crash_expires_at, last_project_id, last_project_kind,
-          last_project_name, last_name, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(agent_id) DO UPDATE SET
-          terminal_id = excluded.terminal_id,
-          machine_code = excluded.machine_code,
-          provider = excluded.provider,
-          read_up_to_turn = MAX(agent_records.read_up_to_turn, excluded.read_up_to_turn),
-          crashed_at = excluded.crashed_at,
-          crash_expires_at = excluded.crash_expires_at,
-          last_project_id = excluded.last_project_id,
-          last_project_kind = excluded.last_project_kind,
-          last_project_name = excluded.last_project_name,
-          last_name = excluded.last_name,
-          updated_at = excluded.updated_at
-      `)
-      .run(
-        input.agentId,
-        input.terminalId,
-        input.machineCode,
-        input.provider,
-        input.readUpToTurn ?? prev?.readUpToTurn ?? 0,
-        input.crashedAt !== undefined ? input.crashedAt : (prev?.crashedAt ?? null),
-        input.crashExpiresAt !== undefined ? input.crashExpiresAt : (prev?.crashExpiresAt ?? null),
-        input.lastProjectId !== undefined ? input.lastProjectId : (prev?.lastProjectId ?? null),
-        input.lastProjectKind !== undefined ? input.lastProjectKind : (prev?.lastProjectKind ?? null),
-        input.lastProjectName !== undefined ? input.lastProjectName : (prev?.lastProjectName ?? null),
-        input.lastName !== undefined ? input.lastName : (prev?.lastName ?? null),
-        input.updatedAt,
-      );
-    return mapAgentRow(
-      AgentRecordRowSchema.parse(
-        this.db.prepare("SELECT * FROM agent_records WHERE agent_id = ?").get(input.agentId),
-      ),
-    );
+    return upsertAgentRecordRow(this.db, input);
   }
 
   updateAgentReadUpToTurn(agentId: AgentId, readUpToTurn: number, updatedAt: string): void {
