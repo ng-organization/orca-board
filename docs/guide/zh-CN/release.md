@@ -46,7 +46,7 @@ pnpm run release:sign -- --tag v<version>
 pnpm run release:sign -- --tag v<version> --no-publish
 ```
 
-若确需将该版本标为预发布（而非公开为 `latest`），须在公开前先执行 `gh release edit v<version> --prerelease --repo ng-organization/orca-board` 再公开；注意公开后的预发布仍会占用该 `vX.Y.Z` 版本号与只增不减的发版序号 `releaseSeq`。
+使用 `--no-publish` 盖章上传签名后，不要再次执行 `release:sign`（否则会因草稿已含签名被拒绝重复盖章）；核对草稿无误后直接运行 `gh release edit v<version> --draft=false --repo ng-organization/orca-board` 公开（若作预发布演练，先执行 `gh release edit v<version> --prerelease --repo ng-organization/orca-board`，再执行 `--draft=false`；注意公开后的预发布仍会占用该 `vX.Y.Z` 版本号与只增不减的发版序号 `releaseSeq`）。
 
 ## 验签 install.sh 与发布产物
 

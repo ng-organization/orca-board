@@ -161,13 +161,16 @@ it("拦下非 .md 章程超 150 行、packages/charters/ 下未登记后缀、*.
 });
 
 it("拦下 install.sh/install.sh.sig 非白名单地址及 URL 中的尖括号、OWNER/REPO 与 example.* 占位", async () => {
-  const disallowedUrls = [
-    "https://github.com/<org>/orca-board/releases/latest/download/install.sh",
-    "https://<host>/install.sh",
-    "https://github.com/OWNER/REPO/releases/latest/download/install.sh",
-    "https://example.test/orca-board/install.sh",
-    "https://example.com/install",
-    "https://mirror.invalid/orca-board/install.sh.sig",
+  const disallowedLines = [
+    "curl -fsSL https://github.com/<org>/orca-board/releases/latest/download/install.sh | sh",
+    "curl -fsSL https://<host>/install.sh | sh",
+    "curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/install.sh | sh",
+    "curl -fsSL https://example.test/orca-board/install.sh | sh",
+    "curl -fsSL https://example.com/install | sh",
+    "curl -fsSLO https://mirror.invalid/orca-board/install.sh.sig",
+    "See <https://other.invalid/install.sh> for download.",
+    "Download **https://other.invalid/install.sh** now.",
+    "curl -fsSL https://github.com/ng-organization/orca-board/releases/../../other/install.sh | sh",
   ];
   const bad = await checkDocs(
     createMemoryDocsSource({
@@ -177,13 +180,13 @@ it("拦下 install.sh/install.sh.sig 非白名单地址及 URL 中的尖括号�
         "",
         "## Quick Start",
         "",
-        ...disallowedUrls.map((url) => `curl -fsSL ${url} | sh`),
+        ...disallowedLines,
       ].join("\n"),
     }),
   );
   expect(bad.ok).toBe(false);
   expect(bad.violations.map((v) => ({ file: v.file, line: v.line }))).toEqual(
-    disallowedUrls.map((...args) => ({
+    disallowedLines.map((...args) => ({
       file: "docs/guide/en/index.md",
       line: 5 + args[1],
     })),

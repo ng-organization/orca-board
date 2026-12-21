@@ -46,7 +46,7 @@ pnpm run release:sign -- --tag v<version>
 pnpm run release:sign -- --tag v<version> --no-publish
 ```
 
-If you need to publish as a prerelease instead of `latest`, run `gh release edit v<version> --prerelease --repo ng-organization/orca-board` before publishing; note that a published prerelease still consumes that `vX.Y.Z` version number and the strictly monotonic `releaseSeq`.
+After stamping and uploading signatures with `--no-publish`, do not run `release:sign` again (it refuses duplicate signing once signatures are already present on the draft); once the draft looks right, publish it directly with `gh release edit v<version> --draft=false --repo ng-organization/orca-board` (for a prerelease rehearsal, run `gh release edit v<version> --prerelease --repo ng-organization/orca-board` first and then `--draft=false`; note that a published prerelease still consumes that `vX.Y.Z` version number and the strictly monotonic `releaseSeq`).
 
 ## Verifying install.sh and Release Artifacts
 
