@@ -66,7 +66,7 @@ export type GetOutputResult =
   | ConversationErrorResult;
 
 export type SubscribeConversationResult =
-  | { readonly ok: true; readonly stream: AsyncGenerator<ConversationEvent, void, void> }
+  | { readonly ok: true; readonly stream: AsyncGenerator<ConversationEvent, void, void>; readonly ready?: Promise<void> }
   | ConversationErrorResult;
 
 export function toStoredSessionsSummary(sessions: readonly StoredConversationSession[]): ListConversationSessionsOutput["sessions"] {

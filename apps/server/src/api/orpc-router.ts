@@ -22,14 +22,14 @@ import {
   attachLeaseToStream, createContractAuthMiddleware, parseOptionalAfterSeq, requireAuth, requireIdentity,
   type ApiLogger, type AuthRequireTracking, type RequestContext,
 } from "./orpc-shared.ts";
-import { dispatchWatchTerminalScreen, resolveRecentErrorsService, runTrackedLeaseStream } from "./unexpected-error-handling.ts";
+import { dispatchWatchTerminalScreen, resolveRecentErrorsService, runTrackedLeaseStream, wrapTrackedLeaseStream } from "./unexpected-error-handling.ts";
 import {
   dispatchAgentInterrupt, dispatchAgentLaunch, dispatchAgentRename, dispatchAgentUploadImage,
   dispatchListAgentFiles, dispatchListSlashCommands, dispatchOwnerSendMessage,
 } from "./owner-handlers.ts";
 import {
-  buildOrpcError, dispatchTerminalScreenInput, requireService, throwConversationError,
-  throwPinTerminalError, throwReadTerminalError, wrapBoardEventStream, wrapConversationEventStream,
+  buildOrpcError, dispatchTerminalScreenInput, openConversationEventStream, requireService, throwConversationError,
+  throwPinTerminalError, throwReadTerminalError, wrapBoardEventStream,
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
 import {
@@ -117,15 +117,16 @@ function buildConversationHandlers(guarded: GuardedImplementer, options: Resolve
       if (!res.ok) throwConversationError(res);
       return res.output;
     }),
-    subscribe: guarded.conversations.subscribe.handler(({ input, context, signal }) => {
+    subscribe: guarded.conversations.subscribe.handler(async ({ input, context, signal }) => {
       const lease = options.authService.acquireDeviceStreamLease(context.auth?.deviceId ?? null, signal ?? context.signal);
-      return runTrackedLeaseStream({
-        step: "conversations.subscribe", lease, logger: options.logger, recentErrors: options.recentErrorsService,
-        run: () => {
-          const res = svc().subscribeConversation(input.agentId, parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader), lease.signal);
-          if (!res.ok) throwConversationError(res);
-          return wrapConversationEventStream(res.stream);
-        },
+      const stream = await openConversationEventStream({
+        service: options.conversationService,
+        agentId: input.agentId,
+        afterSeq: parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader),
+        lease,
+      });
+      return wrapTrackedLeaseStream({
+        stream, step: "conversations.subscribe", lease, logger: options.logger, recentErrors: options.recentErrorsService,
       });
     }),
   };
