@@ -1,0 +1,137 @@
+import { type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry, type WorkGroupRosterDoc } from "@orca-board/contract";
+import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import { expect, it } from "vitest";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
+import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
+import { buildCandidateVerifier, resolveSelectionMachineId } from "./work-group-spawn-account.ts";
+import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import { QuotaRelaunchThrottle, resolveLaunchArgv, resolveRelaunchPool } from "./work-group-supervisor-relaunch.ts";
+import { selectAccountForRole, type SelectAccountForRoleInput } from "./work-group-account-select.ts";
+import { createTargetModelChecker } from "./work-group-model-check.ts";
+
+const NOW = Date.UTC(2026, 11, 21, 9, 0, 0);
+const fakeCore = new FakeWorkGroupCore("/work");
+const unusedClient = fakeCore.client;
+const unusedDispatch = fakeCore.dispatch;
+const iso = (h: number): string => new Date(NOW + h * 3_600_000).toISOString();
+const AGY: AiProgramEntry = { id: "agy", mode: "cli", defaultMachine: "m1", adapter: "builtin:agy", command: ["agy"], modelCheckCommand: ["agy", "models"], modelVendorRules: { gemini: "google" }, statusReporting: "osc7501" };
+const LIAISON: RoleEntry = {
+  id: "liaison", layer: 1, displayName: "Liaison", summary: "Talks to the owner.", invocation: "cli", aiProgram: "claude_code",
+  model: "claude-opus-5-5", machine: "m1", canSpawnChildren: true, mustDifferVendorFrom: [], escalateQuestionsToParent: false, toolPolicy: "read_only",
+};
+const CLAUDE: AiProgramEntry = { id: "claude_code", mode: "cli", defaultMachine: "m1", adapter: "builtin:claude_code", command: ["claude"], modelVendorRules: { claude: "anthropic" }, statusReporting: "osc7501" };
+const bind = (alias: string, ref: string, adapter: "agy_swap" | "cswap", extra: Partial<AccountBindingEntry> = {}): AccountBindingEntry =>
+  ({ machineId: "m1", accountAlias: alias, adapter, accountRef: ref, ...extra });
+
+function quotaFor(provider: "agy" | "claude_code", active: boolean): ListQuotaOutput {
+  const win = { status: "measured" as const, usedPct: 10, resetsAt: iso(2) };
+  const account = {
+    accountId: "1", slotNumber: 1, shortName: null, active, disabled: false, planLabel: "Max" as const, fiveHour: win, sevenDay: win,
+    extraPools: [], status: "ok" as const, unavailableReason: null, dataUpdatedAt: iso(-0.01), lastKnownAt: iso(-0.01), retryAt: null,
+  };
+  return { providers: [{ provider, status: "ok", unavailableReason: null, dataUpdatedAt: iso(-0.01), accounts: [account] }], fetchedAt: iso(-0.01), cacheTtlSeconds: 180, nextManualRefreshAt: null };
+}
+
+function agyEmpty() {
+  const group = quotaFor("agy", false).providers[0];
+  if (group === undefined) throw new Error("fixture");
+  return group;
+}
+
+function base(overrides: Partial<SelectAccountForRoleInput>): SelectAccountForRoleInput {
+  const runtime = createAccountSelectionRuntime({ logger: { warn: () => undefined, info: () => undefined }, now: () => NOW });
+  return {
+    runtime, role: { id: "worker", accountAlias: ["agy-pool"], allowBorrowExpiring: true }, aiProgram: AGY, model: "gemini-4-neon-high",
+    targetMachineId: "m1", targetMachineKey: "m1", localCoreId: null, bindings: [], aiPrograms: [AGY, CLAUDE], allRoles: [LIAISON],
+    snapshot: { capturedAtMs: NOW, terminals: [] }, ...overrides,
+  };
+}
+
+it("#1148 评审1-1：cswap 与 agy_swap 同号 \"1\" 不串号——对接程序的默认登录号只保护同一额度来源的绑定", async () => {
+  const lend = { lendable: true } as const;
+  const claudeGroup = quotaFor("claude_code", true).providers[0];
+  const agyGroup = quotaFor("agy", false).providers[0];
+  if (claudeGroup === undefined || agyGroup === undefined) throw new Error("fixture");
+  const out = await selectAccountForRole(base({
+    bindings: [bind("agy-pool", "9", "agy_swap"), bind("claude-default", "1", "cswap", lend), bind("agy-lend", "1", "agy_swap", lend)],
+    quotaOutput: { ...quotaFor("agy", false), providers: [claudeGroup, agyGroup] },
+  }));
+  expect(out).toMatchObject({ ok: true, accountAlias: "agy-lend", record: { borrowedExpiring: true } });
+});
+
+it("#1148 评审1-1：手动进程负载只算同一额度来源的绑定，cswap 的 \"1\" 号不影响 agy_swap 的 \"1\" 号", async () => {
+  const bindings = [bind("claude-a", "1", "cswap"), bind("agy-a", "1", "agy_swap"), bind("agy-b", "2", "agy_swap")];
+  const input = base({ bindings, role: { id: "worker", accountAlias: ["agy-a", "agy-b"] }, quotaOutput: { ...quotaFor("agy", false), providers: [{ ...agyEmpty(), accounts: [] }] } });
+  const picked = await selectAccountForRole({ ...input, runtime: { ...input.runtime, runningAccountCounts: (provider) => new Map(provider === "claude_code" ? [["1", 3]] : []) } });
+  expect(picked).toMatchObject({ ok: true, accountAlias: "agy-a" });
+});
+
+it("#1148 评审1-2：verifyCandidate 抛异常时释放保留句柄再重新抛出", async () => {
+  const input = base({
+    bindings: [bind("agy-pool", "1", "agy_swap")], quotaOutput: quotaFor("agy", false),
+    verifyCandidate: () => Promise.reject(new Error("boom")),
+  });
+  await expect(selectAccountForRole(input)).rejects.toThrow("boom");
+  expect(input.runtime.registry.size()).toBe(0);
+});
+
+it("#1148 评审1-4：包装核对遇 ENOENT 归类 command_not_installed", async () => {
+  const checker = createTargetModelChecker({
+    client: { execOnMachine: () => Promise.reject(Object.assign(new Error("spawn agy-swap ENOENT"), { code: "ENOENT" })) }, now: () => NOW,
+  });
+  const res = await checker.check({ machine: "m1", program: AGY, model: "gemini-4-neon-high", accountAlias: "agy-pool", argv: ["agy-swap", "run", "1", "--", "models"] });
+  expect(res).toMatchObject({ ok: false, reason: "command_not_installed" });
+});
+
+it("#1148 评审1-4：逐号核对前先做设备级裸探测，设备未安装整体停下；默认号无该模型不拦", async () => {
+  const calls: string[] = [];
+  const mk = (bareCode: number, bareOut: string) => createAccountSelectionRuntime({
+    herdrClient: {
+      listTerminals: () => Promise.reject(new Error("unused")),
+      execOnMachine: (params) => {
+        calls.push(params.argv[0] ?? "");
+        return Promise.resolve(params.argv[0] === "agy" ? fakeHcExecResult({ code: bareCode, stdout: bareOut }) : fakeHcExecResult({ code: 0, stdout: "gemini-4-neon-high\n" }));
+      },
+    },
+    logger: { warn: () => undefined, info: () => undefined }, now: () => NOW,
+  });
+  const binding = bind("agy-pool", "1", "agy_swap");
+  const verifierFor = (runtime: ReturnType<typeof mk>) => buildCandidateVerifier({
+    runtime, program: AGY, model: "gemini-4-neon-high", machine: "m1", machineId: "m1", localCoreId: null, bindings: [binding],
+  });
+  const missing = verifierFor(mk(127, ""));
+  expect(await missing?.({ accountAlias: "agy-pool", binding })).toMatchObject({ ok: false, scope: "device", reason: "command_not_installed" });
+  expect(calls).toEqual(["agy"]);
+  calls.length = 0;
+  const defaultLacksModel = verifierFor(mk(0, "other-model\n"));
+  expect(await defaultLacksModel?.({ accountAlias: "agy-pool", binding })).toEqual({ ok: true });
+  expect(calls).toEqual(["agy", "agy-swap"]);
+});
+
+it("#1148 评审1-5：本机 m1 在 localCoreId 未就绪时仍用本机编号参与挑号", () => {
+  expect(resolveSelectionMachineId({ isLocal: true, hcMachineId: null })).toBe("m1");
+  expect(resolveSelectionMachineId({ isLocal: true, hcMachineId: "core-1" })).toBe("core-1");
+  expect(resolveSelectionMachineId({ isLocal: false, hcMachineId: null })).toBeNull();
+});
+
+it("#1148 评审1-3：换号重起包装 m1 绑定时传 localCoreId，且兼容池不并入对接专用号", () => {
+  const bindings = [bind("claude-a", "1", "cswap"), { ...bind("claude-b", "2", "cswap"), machineId: "core-1" }, bind("claude-liaison", "3", "cswap")];
+  const liaison: RoleEntry = { ...LIAISON, accountAlias: "claude-liaison" };
+  const lead: RoleEntry = { ...LIAISON, id: "lead", accountAlias: ["claude-a"] };
+  const roster: WorkGroupRosterDoc = {
+    groupId: "wg-1-abcdef", projectId: "repo:0123456789abcdef", issueNumber: 1, issueQueue: [], completedIssues: [], leadTerminalId: "t1",
+    configVersion: "a".repeat(64), createdAt: iso(-1), members: [], worktrees: [], scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
+  };
+  const leadTerminal: HerdrTerminal = {
+    address: "t1", name: "t1", parent: null, labels: {}, argv: [], cwd: "/work", state: "live", created_ms: NOW, title: "", turn: 0,
+    reported: true, status: { state: "idle" }, status_ms: NOW,
+  };
+  const common = {
+    roster, inbox: [], leadTerminal, leadRole: lead, aiProgram: CLAUDE, machineId: "core-1",
+    localCoreId: "core-1", accountBindings: bindings, terminals: [], allRoles: [liaison, lead],
+    throttle: new QuotaRelaunchThrottle({ gapMinutes: 1 }), herdrClient: unusedClient, herdrDispatch: unusedDispatch, reason: "r",
+  };
+  expect(resolveRelaunchPool(common)).toEqual(["claude-a", "claude-b"]);
+  const argv = resolveLaunchArgv({ ...common, buildLeadCommand: () => ["claude"] }, "claude-a", "takeover");
+  expect(argv.slice(0, 3)).toEqual(["cswap", "run", "1"]);
+});

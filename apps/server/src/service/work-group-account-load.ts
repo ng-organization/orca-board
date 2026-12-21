@@ -1,6 +1,6 @@
 import {
-  LOCAL_MACHINE_CODE, buildAccountIdentityKey, resolveQuotaProviderForAiProgram,
-  type AccountBindingEntry, type AccountLoadMetrics, type AiProgramEntry, type WorkGroupRosterDoc,
+  LOCAL_MACHINE_CODE, buildAccountIdentityKey, resolveQuotaProviderForAiProgram, resolveQuotaProviderForBindingAdapter,
+  type AccountBindingEntry, type AccountLoadMetrics, type AiProgramEntry, type QuotaProvider, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { parseHerdrAddress } from "./board-helpers.ts";
@@ -122,18 +122,23 @@ export function collectManualProcessLoads(params: {
   readonly bindings: readonly AccountBindingEntry[];
   readonly snapshot: AccountSnapshot;
   readonly identityDomain: string;
+  readonly quotaProvider: QuotaProvider;
+  readonly aiPrograms: readonly AiProgramEntry[];
   readonly isLocalBinding: (binding: AccountBindingEntry) => boolean;
 }): ManualProcessLoad[] {
   const labelled = new Map<string, number>();
   for (const terminal of params.snapshot.terminals) {
     const alias = terminal.labels["orca.account"];
-    if (terminal.state === "live" && alias !== undefined && terminalMachineKey(terminal) === LOCAL_MACHINE_CODE) {
+    const program = params.aiPrograms.find((candidate) => candidate.id === terminal.labels["orca.provider"]);
+    const sameDomain = program === undefined || identityDomainOfProgram(program) === params.identityDomain;
+    if (terminal.state === "live" && sameDomain && alias !== undefined && terminalMachineKey(terminal) === LOCAL_MACHINE_CODE) {
       labelled.set(alias, (labelled.get(alias) ?? 0) + 1);
     }
   }
   const loads: ManualProcessLoad[] = [];
   for (const binding of params.bindings) {
     if (binding.accountRef === undefined || !params.isLocalBinding(binding)) continue;
+    if (resolveQuotaProviderForBindingAdapter(binding.adapter) !== params.quotaProvider) continue;
     const running = params.runningCounts.get(binding.accountRef) ?? 0;
     const manual = running - (labelled.get(binding.accountAlias) ?? 0);
     if (manual > 0) loads.push({ accountAlias: binding.accountAlias, identityDomain: params.identityDomain, count: manual });

@@ -214,12 +214,14 @@ export function loadServerOrchestrationConfig(
   config: ServerConfig,
   options?: StartupHelperOptions,
   localCoreId?: string | null,
+  logger?: Pick<ServerLogger, "warn">,
 ): Promise<LoadedOrchestrationConfig> {
   const localOverridePath = join(dirname(config.paths.configFile), ORCHESTRATION_OVERRIDE_FILE_NAME);
   return loadOrchestrationConfig({
     localOverridePath,
     env: options?.configOptions?.env ?? process.env,
     ...(localCoreId !== undefined ? { localCoreId } : {}),
+    ...(logger !== undefined ? { logger } : {}),
   });
 }
 

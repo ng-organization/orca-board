@@ -1,6 +1,6 @@
 import {
   LOCAL_MACHINE_CODE, buildAccountIdentityKey, isLocalMachineBindingKey, normalizeRoleAccountAliases,
-  rankAccountCandidates, resolveAccountBindingForMachine, resolveQuotaProviderForAiProgram,
+  rankAccountCandidates, resolveAccountBindingForMachine, resolveQuotaProviderForAiProgram, resolveQuotaProviderForBindingAdapter,
   type AccountBindingEntry, type AccountSelectionRecord, type AiProgramEntry, type ListQuotaOutput,
   type QuotaProviderGroup, type RoleEntry,
 } from "@orca-board/contract";
@@ -80,10 +80,12 @@ function liveLiaisonTerminalAliases(snapshot: AccountSnapshot): readonly string[
 /** Local bindings of the liaison program's default login account (used when the liaison has no configured account). */
 function defaultLoginAliases(input: SelectAccountForRoleInput, liaison: RoleEntry, quota: ListQuotaOutput | null): readonly string[] {
   const program = input.aiPrograms.find((candidate) => candidate.id === liaison.aiProgram);
-  const group = findQuotaGroup(quota, program !== undefined ? resolveQuotaProviderForAiProgram(program) : null);
+  const provider = program !== undefined ? resolveQuotaProviderForAiProgram(program) : null;
+  const group = findQuotaGroup(quota, provider);
   const activeIds = new Set((group?.accounts ?? []).filter((account) => account.active).map((account) => account.accountId));
   return input.bindings
     .filter((binding) => binding.accountRef !== undefined && activeIds.has(binding.accountRef))
+    .filter((binding) => resolveQuotaProviderForBindingAdapter(binding.adapter) === provider)
     .filter((binding) => isLocalMachineBindingKey(binding.machineId, input.localCoreId))
     .map((binding) => binding.accountAlias);
 }
@@ -125,7 +127,7 @@ export async function selectAccountForRole(input: SelectAccountForRoleInput): Pr
     snapshot, registry: runtime.registry, aiPrograms: input.aiPrograms, targetDomain: domain,
     targetMachineKey: input.targetMachineKey, offlineMembers: input.offlineMembers ?? [],
     manualProcesses: quotaProvider === null ? [] : collectManualProcessLoads({
-      runningCounts: runtime.runningAccountCounts(quotaProvider), bindings: input.bindings, snapshot, identityDomain: domain,
+      runningCounts: runtime.runningAccountCounts(quotaProvider), bindings: input.bindings, snapshot, identityDomain: domain, quotaProvider, aiPrograms: input.aiPrograms,
       isLocalBinding: (binding) => isLocalMachineBindingKey(binding.machineId, input.localCoreId),
     }),
   });
@@ -143,6 +145,18 @@ export async function selectAccountForRole(input: SelectAccountForRoleInput): Pr
   return pickVerifiedCandidate(input, ranking, domain);
 }
 
+async function verifyOrRelease(
+  input: SelectAccountForRoleInput, accountAlias: string, binding: AccountBindingEntry, reservation: AccountReservation,
+): Promise<CandidateVerdict> {
+  if (input.verifyCandidate === undefined) return { ok: true };
+  try {
+    return await input.verifyCandidate({ accountAlias, binding });
+  } catch (err: unknown) {
+    reservation.release();
+    throw err;
+  }
+}
+
 async function pickVerifiedCandidate(
   input: SelectAccountForRoleInput, ranking: ReturnType<typeof rankAccountCandidates>, domain: string,
 ): Promise<SelectAccountForRoleResult> {
@@ -152,9 +166,7 @@ async function pickVerifiedCandidate(
     const binding = resolveAccountBindingForMachine(input.bindings, input.targetMachineId, input.localCoreId, candidate.accountAlias);
     if (binding === null) continue;
     const reservation = runtime.registry.reserve(buildAccountIdentityKey(domain, candidate.accountAlias), input.targetMachineKey);
-    const verdict: CandidateVerdict = input.verifyCandidate !== undefined
-      ? await input.verifyCandidate({ accountAlias: candidate.accountAlias, binding })
-      : { ok: true };
+    const verdict = await verifyOrRelease(input, candidate.accountAlias, binding, reservation);
     if (verdict.ok) {
       const record = { ...ranking.record, selectedAlias: candidate.accountAlias, borrowedExpiring: candidate.borrowedExpiring };
       return { ok: true, accountAlias: candidate.accountAlias, binding, record, reservation };
