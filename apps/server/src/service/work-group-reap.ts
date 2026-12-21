@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import {
   AgentIdSchema, LOCAL_MACHINE_CODE, WorkGroupRosterDocSchema, workGroupRosterDocName,
   type WorkGroupDocGroupId, type WorkGroupIsolatedSessionRecord, type WorkGroupMemberRecord,
@@ -19,7 +20,7 @@ export interface WorkGroupReapDeps {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly boardService: Pick<BoardService, "listMachineStates">;
-  readonly store: StoragePort;
+  readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly authService?: AuthService;
   readonly logger: ServerLogger;
   readonly nowIso: string;
@@ -69,9 +70,21 @@ function isAgentLiveOrOffline(agentId: string, terminals: readonly HerdrTerminal
 
 const isValidSessionName = (sessionName: string): boolean => sessionName.length > 0 && !/[\s=\p{Cc}]/u.test(sessionName);
 
+function isSafeCleanupDirPath(dirPath: string): boolean {
+  if (!dirPath.startsWith("/") || /\p{Cc}/u.test(dirPath)) return false;
+  if (dirPath.split("/").includes("..")) return false;
+  const normalized = posix.normalize(dirPath).replace(/\/+$/u, "");
+  return normalized.startsWith("/") && normalized.length > 1;
+}
+
 async function execRmRf(
   deps: WorkGroupReapDeps, machine: string, dirPath: string,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly detail: string }> {
+  if (!isSafeCleanupDirPath(dirPath)) {
+    const detail = "refused unsafe cleanup directory path";
+    deps.logger.warn("work_group_reap_rm_unsafe_path", { machine, dirPath, detail });
+    return { ok: false, detail };
+  }
   try {
     const res = await deps.herdrClient.execOnMachine(buildExecParams(machine, ["rm", "-rf", "--", dirPath], SHORT_GIT_TIMEOUT_SECONDS));
     if (res.timed_out || res.code !== 0) {

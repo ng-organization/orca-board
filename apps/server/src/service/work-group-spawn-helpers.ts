@@ -172,13 +172,13 @@ export function buildSpawnTerminalEnv(
 }
 
 export async function provisionOptionalWorktree(
-  deps: SpawnWorkGroupDeps,
+  deps: Pick<SpawnWorkGroupDeps, "herdrClient" | "herdrDispatch" | "logger">,
   hcMachineName: string,
   wt: SpawnWorkGroupWorktreeInput | undefined,
 ): Promise<{ readonly ok: true; readonly created: boolean } | WorkGroupServiceError> {
   if (wt === undefined) return { ok: true, created: false };
   const res = await provisionWorkGroupWorktree(
-    { client: deps.herdrClient, dispatch: deps.herdrDispatch },
+    { client: deps.herdrClient, dispatch: deps.herdrDispatch, logger: deps.logger },
     {
       machine: hcMachineName,
       originUrl: wt.originUrl,
