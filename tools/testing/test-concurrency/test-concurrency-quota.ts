@@ -1,8 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseJson } from "@orca-board/contract";
-import { z } from "zod";
+import { parse as parseToml } from "smol-toml";
 import {
   getErrnoCode,
   isProcessAlive,
@@ -15,26 +14,23 @@ import {
 export { isProcessAlive };
 
 const QUOTA_SUBDIR_NAME = "test-concurrency";
-const LEDGER_FILE_NAME = "leases.json";
+const LEDGER_FILE_NAME = "leases.toml";
 const DEFAULT_POLL_INTERVAL_MS = 150;
 const DEFAULT_LOCK_STALE_MS = 5_000;
 const DEFAULT_LOCK_RETRY_MS = 15;
 
-const QuotaLeaseSchema = z.object({
-  leaseId: z.string().min(1),
-  pid: z.number().int().positive(),
-  slots: z.number().int().positive(),
-  acquiredAt: z.number().int().nonnegative(),
-  label: z.string(),
-});
+export interface QuotaLease {
+  readonly leaseId: string;
+  readonly pid: number;
+  readonly slots: number;
+  readonly acquiredAt: number;
+  readonly label: string;
+}
 
-const QuotaLedgerSchema = z.object({
-  version: z.literal(1),
-  leases: z.array(QuotaLeaseSchema),
-});
-
-export type QuotaLease = z.infer<typeof QuotaLeaseSchema>;
-type QuotaLedger = z.infer<typeof QuotaLedgerSchema>;
+interface QuotaLedger {
+  readonly version: 1;
+  readonly leases: readonly QuotaLease[];
+}
 
 export interface QuotaHandle {
   readonly lease: QuotaLease;
@@ -56,6 +52,68 @@ export interface AcquireQuotaOptions {
   readonly lockRetryMs?: number;
 }
 
+function parseLeaseEntry(item: unknown): QuotaLease {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    throw new Error("lease entry must be a TOML table");
+  }
+  const leaseId: unknown = Reflect.get(item, "lease_id");
+  const pid: unknown = Reflect.get(item, "pid");
+  const slots: unknown = Reflect.get(item, "slots");
+  const acquiredAt: unknown = Reflect.get(item, "acquired_at");
+  const label: unknown = Reflect.get(item, "label");
+  if (
+    typeof leaseId !== "string" ||
+    leaseId.length === 0 ||
+    typeof pid !== "number" ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 0 ||
+    typeof slots !== "number" ||
+    !Number.isSafeInteger(slots) ||
+    slots <= 0 ||
+    typeof acquiredAt !== "number" ||
+    !Number.isSafeInteger(acquiredAt) ||
+    acquiredAt < 0 ||
+    typeof label !== "string"
+  ) {
+    throw new Error("lease entry has invalid field types");
+  }
+  return { leaseId, pid, slots, acquiredAt, label };
+}
+
+function parseLedgerToml(raw: string): QuotaLedger {
+  const doc = parseToml(raw);
+  if (doc["version"] !== 1) {
+    throw new Error("unsupported ledger version");
+  }
+  const rawLeases = doc["leases"];
+  if (rawLeases === undefined) {
+    return { version: 1, leases: [] };
+  }
+  if (!Array.isArray(rawLeases)) {
+    throw new Error("leases must be a TOML array of tables");
+  }
+  return {
+    version: 1,
+    leases: rawLeases.map(parseLeaseEntry),
+  };
+}
+
+function serializeLedgerToml(ledger: QuotaLedger): string {
+  const lines: string[] = [`version = ${String(ledger.version)}`];
+  for (const lease of ledger.leases) {
+    lines.push(
+      "",
+      "[[leases]]",
+      `lease_id = ${JSON.stringify(lease.leaseId)}`,
+      `pid = ${String(lease.pid)}`,
+      `slots = ${String(lease.slots)}`,
+      `acquired_at = ${String(lease.acquiredAt)}`,
+      `label = ${JSON.stringify(lease.label)}`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 function readLedger(leasesPath: string, writeNotice: (text: string) => void): QuotaLedger {
   let raw: string;
   try {
@@ -67,7 +125,7 @@ function readLedger(leasesPath: string, writeNotice: (text: string) => void): Qu
     throw err;
   }
   try {
-    return parseJson(raw, QuotaLedgerSchema);
+    return parseLedgerToml(raw);
   } catch (err: unknown) {
     const detail = err instanceof Error ? err.message : String(err);
     writeNotice(`[test-concurrency] 警告：名额状态文件损坏，已重置重建（${detail}）。\n`);
@@ -78,7 +136,7 @@ function readLedger(leasesPath: string, writeNotice: (text: string) => void): Qu
 function writeLedgerAtomic(leasesPath: string, ledger: QuotaLedger, pid: number): void {
   const tmpPath = `${leasesPath}.${String(pid)}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    writeFileSync(tmpPath, `${JSON.stringify(ledger, null, 2)}\n`, {
+    writeFileSync(tmpPath, serializeLedgerToml(ledger), {
       encoding: "utf8",
       mode: 0o600,
     });

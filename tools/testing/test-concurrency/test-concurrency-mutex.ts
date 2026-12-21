@@ -9,18 +9,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { parseJson } from "@orca-board/contract";
-import { z } from "zod";
+import { parse as parseToml } from "smol-toml";
 
 const LOCK_DIR_NAME = "quota.lock";
-const LOCK_OWNER_FILE_NAME = "owner.json";
+const LOCK_OWNER_FILE_NAME = "owner.toml";
 const SYNC_RELEASE_MAX_ATTEMPTS = 60;
 const SYNC_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
-
-const LockOwnerSchema = z.object({
-  pid: z.number().int().positive(),
-  acquiredAt: z.number().int().nonnegative(),
-});
 
 export interface QuotaMutexDeps {
   readonly pid: number;
@@ -83,21 +77,40 @@ export function waitForDirectoryChange(quotaDir: string, intervalMs: number): Pr
   });
 }
 
+function parseLockOwnerPid(raw: string): number | null {
+  const doc = parseToml(raw);
+  const pid = doc["pid"];
+  const acquiredAt = doc["acquired_at"];
+  if (
+    typeof pid !== "number" ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 0 ||
+    typeof acquiredAt !== "number" ||
+    !Number.isSafeInteger(acquiredAt) ||
+    acquiredAt < 0
+  ) {
+    return null;
+  }
+  return pid;
+}
+
 function isLockStale(lockDir: string, deps: QuotaMutexDeps): boolean {
   const ownerFile = join(lockDir, LOCK_OWNER_FILE_NAME);
   try {
     const raw = readFileSync(ownerFile, "utf8");
-    const owner = parseJson(raw, LockOwnerSchema);
-    return !deps.isPidAlive(owner.pid);
+    const ownerPid = parseLockOwnerPid(raw);
+    if (ownerPid !== null) {
+      return !deps.isPidAlive(ownerPid);
+    }
   } catch (err: unknown) {
     const code = getErrnoCode(err);
     if (code !== null && code !== "ENOENT" && code !== "ENOTDIR") {
       throw err;
     }
-    const stat = statSync(lockDir, { throwIfNoEntry: false });
-    if (stat === undefined) return false;
-    return deps.now() - stat.mtimeMs >= deps.lockStaleMs;
   }
+  const stat = statSync(lockDir, { throwIfNoEntry: false });
+  if (stat === undefined) return false;
+  return deps.now() - stat.mtimeMs >= deps.lockStaleMs;
 }
 
 function tryReclaimStaleLock(quotaDir: string, lockDir: string, deps: QuotaMutexDeps): void {
@@ -129,7 +142,7 @@ function tryAcquireMutexOnce(
     tryReclaimStaleLock(quotaDir, lockDir, deps);
     return false;
   }
-  const ownerContent = JSON.stringify({ pid: deps.pid, acquiredAt: deps.now() });
+  const ownerContent = `pid = ${String(deps.pid)}\nacquired_at = ${String(deps.now())}\n`;
   writeFileSync(join(lockDir, LOCK_OWNER_FILE_NAME), ownerContent, {
     encoding: "utf8",
     mode: 0o600,
