@@ -57,7 +57,7 @@ export function classifyQuotaUsageLevel(window: QuotaWindow): QuotaUsageLevel {
   return "normal";
 }
 
-function isExplicitThirdPartyModel(normalizedModel: string): boolean {
+export function isExplicitThirdPartyModel(normalizedModel: string): boolean {
   const tokens = normalizedModel
     .split(/[^a-z0-9]+/u)
     .filter((token) => token.length > 0);

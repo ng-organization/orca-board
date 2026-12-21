@@ -36,6 +36,12 @@ const AdapterCommandSchema = z
     "command must not contain whitespace or control characters",
   );
 
+function isAgyStrategyFlag(arg: string): boolean {
+  const eqIdx = arg.indexOf("=");
+  const flag = eqIdx >= 0 ? arg.slice(0, eqIdx) : arg;
+  return flag.length >= 4 && "--strategy".startsWith(flag);
+}
+
 function validateBindingExtraArgs(
   adapter: AccountSwapAdapter,
   extraArgs: readonly string[] | undefined,
@@ -53,14 +59,11 @@ function validateBindingExtraArgs(
       });
       return;
     }
-    if (
-      adapter === "agy_swap" &&
-      (arg === "--strategy" || arg.startsWith("--strategy="))
-    ) {
+    if (adapter === "agy_swap" && isAgyStrategyFlag(arg)) {
       ctx.addIssue({
         code: "custom",
         path: ["extraArgs"],
-        message: 'adapter "agy_swap" forbids "--strategy" in extraArgs (failover is disabled by orca-board)',
+        message: 'adapter "agy_swap" forbids "--strategy" (or its prefix abbreviations) in extraArgs (failover is disabled by orca-board)',
       });
       return;
     }

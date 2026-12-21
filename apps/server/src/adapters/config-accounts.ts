@@ -198,7 +198,7 @@ function extractNumericAccountBindings(orchText: string): readonly NumericBindin
     const parsed = RawBindingRowSchema.safeParse(item);
     if (!parsed.success) continue;
     const provider = resolveQuotaProviderForBindingAdapter(parsed.data.adapter);
-    if (provider === null) continue;
+    if (provider === null || !POSITIVE_ACCOUNT_NUMBER_RE.test(parsed.data.account_ref)) continue;
     entries.push({
       machineId: parsed.data.machine_id,
       accountAlias: parsed.data.account_alias,
@@ -230,7 +230,7 @@ function checkBindingAgainstMachineAccounts(params: {
         line,
         column: null,
         path,
-        message: `Account short name "${binding.accountAlias}" is mapped under "${provider}" in ${CONFIG_FILE_NAME} but bound to "${binding.provider}" in ${ORCHESTRATION_OVERRIDE_FILE_NAME}`,
+        message: `Account short name "${binding.accountAlias}" on machine "${binding.machineId}" is mapped under "${provider}" in ${CONFIG_FILE_NAME} but bound to "${binding.provider}" in ${ORCHESTRATION_OVERRIDE_FILE_NAME}`,
         hint: `Align [accounts.${binding.machineId}.${binding.provider}] with [[account_bindings]] or remove the transitional [accounts.*] entry.`,
       });
     } else if (mappedNumber !== binding.accountRef) {
@@ -239,7 +239,7 @@ function checkBindingAgainstMachineAccounts(params: {
         line,
         column: null,
         path,
-        message: `Account short name "${binding.accountAlias}" maps to "${mappedNumber}" in ${CONFIG_FILE_NAME} but "${binding.accountRef}" in ${ORCHESTRATION_OVERRIDE_FILE_NAME}`,
+        message: `Account short name "${binding.accountAlias}" on machine "${binding.machineId}" has a conflicting account number between ${CONFIG_FILE_NAME} and ${ORCHESTRATION_OVERRIDE_FILE_NAME}`,
         hint: `Ensure [accounts.${binding.machineId}.${provider}] matches [[account_bindings]].account_ref or migrate exclusively to [[account_bindings]].`,
       });
     }
