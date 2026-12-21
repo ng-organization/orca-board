@@ -149,16 +149,24 @@ export async function writeChildRoot(sb: Sandbox, name: string, probes: Readonly
   return root;
 }
 
-function childEnv(sb: Sandbox, extra: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
+/**
+ * 每个子 vitest 用自己根目录下的 XDG_STATE_HOME：本机并发名额（#1067）按它找同设备名额目录，
+ * 共用外层那一份时，标准 2 同时停住的几个子 vitest 会互相抢名额、后起的那个一直排队。
+ * 子 vitest 的隔离 global setup 接管后仍会把它改成自己运行目录里的隔离路径，测试里看到的不受影响。
+ */
+function childEnv(sb: Sandbox, root: string, extra: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
   const kept = Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST") && !key.startsWith("ORCA_") && !DROPPED_KEYS.has(key));
-  return { ...Object.fromEntries(kept), TMPDIR: sb.sys, TMP: sb.sys, TEMP: sb.sys, ORCA_SHORT_SOCKET_BASE_DIR: sb.shortBase, NO_COLOR: "1", ...extra };
+  return {
+    ...Object.fromEntries(kept), TMPDIR: sb.sys, TMP: sb.sys, TEMP: sb.sys, ORCA_SHORT_SOCKET_BASE_DIR: sb.shortBase,
+    XDG_STATE_HOME: join(root, "xdg-state"), NO_COLOR: "1", ...extra,
+  };
 }
 
 /** 直接 node vitest.mjs run（不经 pnpm），只跑 unit 这个 project、只认带 PROBE_TOKEN 的文件。 */
 function startChild(scope: Scope, sb: Sandbox, root: string, extra: Readonly<Record<string, string>> = {}, timeoutMs = CHILD_TIMEOUT_MS): RunningChild {
   const args = [VITEST_CLI, "run", "--config", join(root, "vitest.config.mjs"), "--root", root, "--project", "unit", PROBE_TOKEN];
   const child = spawn(process.execPath, args, {
-    cwd: root, env: childEnv(sb, extra), detached: true, stdio: ["ignore", "pipe", "pipe"], timeout: timeoutMs, killSignal: "SIGKILL",
+    cwd: root, env: childEnv(sb, root, extra), detached: true, stdio: ["ignore", "pipe", "pipe"], timeout: timeoutMs, killSignal: "SIGKILL",
   });
   let output = "";
   const waiters: Array<() => void> = [];
