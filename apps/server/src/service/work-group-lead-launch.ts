@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
   DEFAULT_LEAD_ROLE_ID, LOCAL_MACHINE_CODE, ORCA_BASE_ROLE_LABEL, ORCA_BASE_TERMINAL_NAME,
-  WorkGroupRoleIdentitySchema, WorkGroupRosterDocSchema, parseModelMetadata, resolveRoleTargetMachine, workGroupRosterDocName,
+  WorkGroupRoleIdentitySchema, WorkGroupRosterDocSchema, normalizeRoleAccountAliases, parseModelMetadata, resolveRoleTargetMachine, workGroupRosterDocName,
   type AccountBindingEntry, type AgentId, type AiProgramEntry, type RoleEntry,
   type StartWorkGroupInput, type StartWorkGroupOutput, type WorkGroupDocGroupId,
 } from "@orca-board/contract";
@@ -144,11 +144,12 @@ async function allocateUniqueGroupId(herdrClient: HerdrClientPort, issueNumber: 
 
 function buildLeadLabels(groupId: WorkGroupDocGroupId, displayName: string, issueNumber: number, role: RoleEntry, program: AiProgramEntry): Record<string, string> {
   const effort = role.effort ?? parseModelMetadata(role.model).effort;
+  const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
   return {
     group: groupId, "orca.managed": "1", "orca.role": role.id, "orca.ticket": String(issueNumber),
     "orca.model": role.model, "orca.provider": program.id, "orca.name": displayName,
     ...(effort !== null ? { "orca.effort": effort } : {}),
-    ...(role.accountAlias !== undefined ? { "orca.account": role.accountAlias } : {}),
+    ...(primaryAccountAlias !== undefined ? { "orca.account": primaryAccountAlias } : {}),
   };
 }
 

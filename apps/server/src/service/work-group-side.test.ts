@@ -108,6 +108,6 @@ it("wraps launch command with account binding and sets orca.account label when c
   expect(res.output.outputFile).toBe("/custom/out/report.md");
   expect(res.output.labels["orca.account"]).toBe("agy-helium");
   expect(runs[0]?.cwd).toBe("/custom/out");
-  expect(runs[0]?.argv.slice(0, 4)).toEqual(["agy-swap", "run", "1", "--"]);
+  expect(runs[0]?.argv.slice(0, 5)).toEqual(["agy-swap", "run", "1", "--no-failover", "--"]);
 });
 

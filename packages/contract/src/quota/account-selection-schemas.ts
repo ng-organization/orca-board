@@ -9,7 +9,7 @@ import {
 import {
   isExplicitThirdPartyModel,
   selectAccountQuotaWindowsForModel,
-} from "../quota/quota-functions.ts";
+} from "./quota-functions.ts";
 import {
   QuotaUnavailableReasonSchema,
   type QuotaAccount,
@@ -18,7 +18,7 @@ import {
   type QuotaProviderGroup,
   type QuotaUnavailableReason,
   type QuotaWindow,
-} from "../quota/quota-schemas.ts";
+} from "./quota-schemas.ts";
 
 export const ACCOUNT_SELECTION_MAX_SKIPPED_SAMPLE = 8;
 

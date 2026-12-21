@@ -8,6 +8,7 @@ import {
   StandaloneAgentIdentitySchema,
   WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID,
   WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
+  normalizeRoleAccountAliases,
   parseModelMetadata,
   resolveRoleTargetMachine,
   type AccountBindingEntry,
@@ -117,6 +118,7 @@ function buildDispatcherLabels(
   program: AiProgramEntry,
 ): Record<string, string> {
   const effort = role.effort ?? parseModelMetadata(role.model).effort;
+  const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
   return {
     "orca.managed": "1",
     "orca.role": role.id,
@@ -126,7 +128,7 @@ function buildDispatcherLabels(
     "orca.dispatch": dispatchId,
     "orca.project": projectId,
     ...(effort !== null ? { "orca.effort": effort } : {}),
-    ...(role.accountAlias !== undefined ? { "orca.account": role.accountAlias } : {}),
+    ...(primaryAccountAlias !== undefined ? { "orca.account": primaryAccountAlias } : {}),
   };
 }
 
