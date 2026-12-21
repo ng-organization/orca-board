@@ -252,6 +252,19 @@ export function buildSpawnUrlConfig(params: {
   return { getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl };
 }
 
+function registerDeviceRevocationCleanup(
+  authService: AuthService, eventBus: BoardEventBus,
+  workGroupService: WorkGroupService, logger: ServerLogger,
+): void {
+  authService.onDeviceRevoked((deviceId) => {
+    eventBus.closeSubscribersForDevice(deviceId);
+    if (deviceId.startsWith("dev:")) return;
+    void workGroupService.removeMachineQuoteSnapshot(deviceId).catch((err: unknown) => {
+      logger.warn("work_group_quote_snapshot_remove_failed", { machine: deviceId, reason: err instanceof Error ? err.message : String(err) });
+    });
+  });
+}
+
 export function createCoreBoardAndWorkGroups(params: {
   readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
   readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
@@ -295,13 +308,7 @@ export function createCoreBoardAndWorkGroups(params: {
     authService: params.authService, stateDir: params.config.paths.stateDir, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
     allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
   });
-  params.authService.onDeviceRevoked((deviceId) => {
-    eventBus.closeSubscribersForDevice(deviceId);
-    if (deviceId.startsWith("dev:")) return;
-    void workGroupService.removeMachineQuoteSnapshot(deviceId).catch((err: unknown) => {
-      params.logger.warn("work_group_quote_snapshot_remove_failed", { machine: deviceId, reason: err instanceof Error ? err.message : String(err) });
-    });
-  });
+  registerDeviceRevocationCleanup(params.authService, eventBus, workGroupService, params.logger);
   observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
   return { boardService, workGroupService, eventBus };
 }
