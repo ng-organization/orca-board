@@ -27,7 +27,7 @@
 | `test-e2e` 分片 1–6 | 0 | 10.98–12.38 | 3.83–5.53 | 15.48–17.32 | 6 分片共 298 文件 / 1,583 条 |
 | `check` | 10 | 1.28 | 0.07 | 1.36 | 汇总门禁 |
 
-结论：纯执行关键路径只有约 5.5 分钟，80% 以上的耗时是排队等 GitHub 免费公开仓库的 20 台并发机器（单次 `merge_group` 共起 14 个任务：`ci.yml` 12 个 + `gitleaks` 1 个 + `guard` 1 个，总机时 43.6 分钟）。根因有四条，均已实测：
+结论：纯执行关键路径只有约 5.5 分钟，80% 以上的耗时是排队等 GitHub 免费公开仓库的 20 台并发机器（单次 `merge_group` 共起 14 个任务：`ci.yml` 12 个（`pr-guard`、`bug-regression`、`static`、`test-unit`、`test-integration`、6 个 `test-e2e` 分片、`check`）+ `gitleaks` 1 个 + `guard` 1 个，总机时 43.6 分钟）。根因有四条，均已实测：
 
 1. **僵尸 `merge_group` 运行**：Ruleset `main-merge-queue`（ID `29958705`）当前 `max_entries_to_build` 为 5。前排条目失败被踢后，后排 4 个堆叠条目会被销毁重建，但 `merge_group` 事件只有 `checks_requested`，GitHub 不会自动取消已作废临时分支上的旧运行。实时核查正在排队或运行的 12 个 `merge_group` `ci.yml` 运行：**7 个（58%）的 `head_sha` 已不在活跃队列里**，3 个 `in_progress` 的运行全部是僵尸，把真正排在队头的 PR 挡在外面。
 2. **`pr-guard` 与 `bug-regression` 在 `merge_group` / `push` 上空转并形成串行阻塞**：见下节。
@@ -50,7 +50,7 @@
 ### 1. `ci.yml`（本单代码改动）
 
 - `pr-guard` 加 job 级 `if: github.event_name == 'pull_request'`；`bug-regression` 加 job 级 `if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'`。
-- `test-unit`、`test-integration`、`test-e2e` 保留 `needs: [pr-guard]`，加 job 级 `if: always() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')`：PR 下仍必须等 `pr-guard` 成功（失败、取消、跳过都不放行）；`merge_group` 与 `push(main)` 下 `pr-guard` 被跳过，测试任务与 `static` 同时从 +0 分钟启动。
+- `test-unit`、`test-integration`、`test-e2e` 保留 `needs: [pr-guard]`，加 job 级 `if: always() && !cancelled() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')`：PR 下仍必须等 `pr-guard` 成功（失败、取消、跳过都不放行）；`merge_group` 与 `push(main)` 下 `pr-guard` 被跳过，测试任务与 `static` 同时从 +0 分钟启动。`always()` 只是为了让任务在上游被跳过时仍能运行，会连「运行已被取消」也放过，所以必须再加 `!cancelled()`：运行被人工或后续的僵尸清理取消后，不再起新的 8 个测试任务（6 个 `e2e` 分片加 `unit`、`integration`）。`check` 的 `if: always()` 不变，取消时它照跑并判红。
 - `check` 保持 `if: always()`、`needs` 直接列出其余全部任务，判定改成按事件严格 fail-closed：
 
   | 任务 | `pull_request` | `pull_request` 且 `is_bug` 为 `true` | `merge_group` / `push` |
@@ -59,13 +59,13 @@
   | `pr-guard` | 必须 `success` | 必须 `success` | 必须 `skipped` |
   | `bug-regression` | 必须 `skipped` | 必须 `success` | 必须 `skipped` |
 
-  凡不等于上表要求的结果（含该跳过却成功、该成功却被跳过）一律判红；`needs` 里出现表外任务也判红。
+  凡不等于上表要求的结果（含该跳过却成功、该成功却被跳过）一律判红；`needs` 里出现表外任务也判红。`pull_request` 下还要求 `pr-guard` 输出的 `is_bug` 必须恰好是 `true` 或 `false`，缺失、为空或别的值一律判红，堵住输出异常时 bug PR 被当成非 bug PR 而绕过 `bug-regression` 的缝隙。
 - 顶层 `concurrency`：同一 PR 的 `pull_request` 按 PR 号分组、`cancel-in-progress` 为 `true`（新推送取消旧运行）；`merge_group` 与 `push` 的 `cancel-in-progress` 为 `false`，组名带事件名、`ref` 和提交号，按各自 ref 隔离。组名里带提交号是有意的：`cancel-in-progress: false` 时同组只允许 1 个运行加 1 个排队，新的排队运行会替换旧的排队运行（[官方文档](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs)），连推两次 `main` 会让前一次的主干验证悄悄消失；每个提交单独成组就不会被替换。
 - 所有第三方 action 仍钉 40 位提交号；超时上限不变（`check` ≤ 5 分钟，其余 ≤ 15 分钟）。
 
 ### 2. 守卫测试与模拟器同步（不放松）
 
-`workflows.ci-parallel.acceptance.e2e.test.ts` 的 `check` 判红测试改成按触发给出「要求的结果」，对每个上游任务的每个**不等于要求**的结果都必须判红（比原来「非 success 判红」更严）；`ci-workflow-jobs.e2e-helper.ts` 里模拟 `check` 时给 `pr-guard` 带上 PR 守卫的模拟输出；`workflows.merge-queue.acceptance.integration.test.ts` 只允许 `pr-guard` / `bug-regression` 这两个本身不带任何必过脚本的任务在 `merge_group` 下被 job 级 `if` 跳过，必过脚本是否仍被别的任务照跑由原有的逐脚本覆盖检查兜底。预写验收测试 `workflows.merge-queue-speedup.e2e.test.ts` 不改。
+`workflows.ci-parallel.acceptance.e2e.test.ts` 的 `check` 判红测试改成按触发给出「要求的结果」，对每个上游任务的每个**不等于要求**的结果都必须判红（比原来「非 success 判红」更严）；`ci-workflow-jobs.e2e-helper.ts` 里模拟 `check` 时只在 `pr-guard` 结果为 `success` 时才带上 PR 守卫的模拟输出，模拟整份工作流时按上游是否真被激活传递 `skipped` 或 `success`；另补两条测试：运行被取消时三个测试任务的 job 级 `if` 为假、`is_bug` 异常时 `check` 判红；`workflows.merge-queue.acceptance.integration.test.ts` 只允许 `pr-guard` / `bug-regression` 这两个本身不带任何必过脚本的任务在 `merge_group` 下被 job 级 `if` 跳过，必过脚本是否仍被别的任务照跑由原有的逐脚本覆盖检查兜底。预写验收测试 `workflows.merge-queue-speedup.e2e.test.ts` 不改。
 
 ### 3. 配套（拆为别的小单，不在本单）
 
@@ -107,10 +107,10 @@
 | :- | :- | :- | :- |
 | 预期合并检查中位 | 约 8–11 分钟（P90 约 12–14 分钟），估计值，合入后用 50 次实测验收 | 约 6–9 分钟（P90 约 9–11 分钟） | 约 18–25 分钟，达不到 16 分钟目标 |
 | 预期吞吐 | 约 12–15 个 PR/小时 | 约 7–9 个 PR/小时 | 约 5–8 个 PR/小时 |
-| 并发占用 | 2 组共约 22 个任务，贴合 20 台上限 | 1 组约 11 个任务，留一半给 PR 的 CI | 同现状，5 组仍会级联作废 4 组 |
+| 并发占用 | 每组 12 个任务（`ci.yml` 10 个 + `gitleaks` + `guard`），2 组共 24 个，略超 20 台上限，超出的短暂排队 | 1 组 12 个任务，留约 8 台给 PR 的 CI | 同现状（每组 14 个），5 组共 70 个，仍会级联作废 4 组 |
 | 回退 | 一条 `gh api` 调回 5，或降到 1 | 同 | `git revert` |
 
-选 A 的理由：1 组构建的吞吐不到 A 的 60%，而二十多个 PR 排队的现状更怕吞吐不够；A 的 2 组占满并发池又不至于堆叠 5 组造成级联作废；若合入后观测到并发抖动偏高，可一条命令降到 1 兜底。方案 C 把单任务拉长到 10 分钟以上再叠排队，目标达不到，且合并任务会让失败定位变差。
+选 A 的理由：1 组构建的吞吐不到 A 的 60%，而二十多个 PR 排队的现状更怕吞吐不够；A 的 2 组（共 24 个任务）基本占满并发池又不至于堆叠 5 组造成级联作废；若合入后观测到并发抖动偏高，可一条命令降到 1 兜底。方案 C 把单任务拉长到 10 分钟以上再叠排队，目标达不到，且合并任务会让失败定位变差。
 
 公开出处（2026-12-21 查阅，用之前请按日期再核实）：
 
@@ -146,10 +146,11 @@ jq '{name,target,enforcement,conditions,bypass_actors,rules: (.rules | map(if .t
   | gh api -X PUT repos/ng-organization/orca-board/rulesets/29958705 --input -
 ```
 
-**应急降到 1**（并发抖动偏高或队列异常时，把 `max_entries_to_build` 降为串行）：
+**应急降到 1**（并发抖动偏高或队列异常时，把 `max_entries_to_build` 降为串行）。应急时远端可能已被人改过别的参数，所以不用旧存档，而是现拉现改：
 
 ```sh
-jq '{name,target,enforcement,conditions,bypass_actors,rules: (.rules | map(if .type=="merge_queue" then .parameters.max_entries_to_build=1 else . end))}' ruleset-before.json \
+gh api repos/ng-organization/orca-board/rulesets/29958705 \
+  | jq '{name,target,enforcement,conditions,bypass_actors,rules: (.rules | map(if .type=="merge_queue" then .parameters.max_entries_to_build=1 else . end))}' \
   | gh api -X PUT repos/ng-organization/orca-board/rulesets/29958705 --input -
 ```
 
@@ -161,6 +162,6 @@ jq '{name,target,enforcement,conditions,bypass_actors,rules: (.rules | map(if .t
 
 ## 后果
 
-- 好处：合并队列单组少 2 个任务、测试任务不再等 `pr-guard`，单组并发任务数由 12 个降到 10 个；同一 PR 的旧运行被取消，少抢机器。
+- 好处：合并队列单组由 14 个任务降到 12 个（`ci.yml` 由 12 个降到 10 个）、测试任务不再等 `pr-guard`；同一 PR 的旧运行被取消，少抢机器。
 - 代价与风险：`check` 的判定变复杂，所以由程序守死（四种触发 × 每个任务 × 每种非要求结果都必须判红，见 `workflows.merge-queue-speedup.e2e.test.ts`）；`concurrency` 取消同 PR 的旧运行后，PR 页面上旧运行显示为已取消，属预期。
 - 验收：合入并改 Ruleset 后，取连续 50 次合并检查，报中位、平均、P90 与被偶发失败踢出队列的比例，对照本页基线，在 #1096 记录；未达 16 分钟以内则按本页回退办法处理并另开单。
