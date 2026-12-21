@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   buildIsolatedStopEnv,
   discoverHerdrCoreSockets,
@@ -69,6 +69,27 @@ it("invokes stopSession for every discovered socket and continues when one throw
   expect(res.map((s) => s.session)).toEqual(["sess-a", "sess-b"]);
   expect(stopped.map((s) => s.session)).toEqual(["sess-a", "sess-b"]);
 });
+
+it.each(["EIO", "EMFILE", "ENAMETOOLONG"])(
+  "does not throw, warns on stderr and returns [] when the scan fails with %s",
+  (code) => {
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const stopSession = vi.fn();
+      const res = stopHerdrCoreSessionsInRootSync("/some/root", {
+        discoverSockets: () => {
+          throw Object.assign(new Error(`scan failed ${code}`), { code });
+        },
+        stopSession,
+      });
+      expect(res).toEqual([]);
+      expect(stopSession).not.toHaveBeenCalled();
+      expect(write.mock.calls.map((c) => String(c[0])).join("")).toContain(`scan failed ${code}`);
+    } finally {
+      write.mockRestore();
+    }
+  },
+);
 
 it("returns empty array for missing, null, or empty roots", () => {
   expect(stopHerdrCoreSessionsInRootSync(null)).toEqual([]);

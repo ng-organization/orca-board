@@ -41,8 +41,11 @@ function safeRemoveFileRoot(root: unknown): void {
     return;
   }
   try {
-    stopHerdrCoreSessionsInRootSync(root, { env: process.env });
-    forceRemoveDirSync(root);
+    try {
+      stopHerdrCoreSessionsInRootSync(root, { env: process.env });
+    } finally {
+      forceRemoveDirSync(root);
+    }
   } catch (err: unknown) {
     if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) {
       throw err;
