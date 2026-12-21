@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { findTomlPathLine, mergeConfigRecords, parseTomlKeyPath } from "./toml-merge.ts";
+import { findTomlPathLine, mergeConfigRecords, parseTomlKeyPath, parseTomlTableHeader } from "./toml-merge.ts";
 
 it("deeply merges plain records and replaces arrays", () => {
   const merged = mergeConfigRecords(
@@ -65,4 +65,35 @@ it("locates dotted assignment keys and decodes \\uXXXX / \\UXXXXXXXX escaped TOM
   expect(findTomlPathLine(toml, ["merge", "poll_interval_seconds"])).toBe(2);
   expect(findTomlPathLine(toml, ["projects", "example/repo", "merge_method"])).toBe(4);
   expect(findTomlPathLine(toml, ["projects", "other/repo", "merge_method"])).toBe(5);
+});
+
+it("locates exact line numbers for quoted table keys containing dots or slashes", () => {
+  expect(parseTomlTableHeader('[main_ahead."org/repo"] # inline')).toEqual({
+    isArrayTable: false,
+    path: ["main_ahead", "org/repo"],
+  });
+  expect(parseTomlTableHeader("[main_ahead.'a.b']")).toEqual({
+    isArrayTable: false,
+    path: ["main_ahead", "a.b"],
+  });
+  expect(parseTomlTableHeader('[main_ahead."a\\"b\\\\c"]')).toEqual({
+    isArrayTable: false,
+    path: ["main_ahead", 'a"b\\c'],
+  });
+  expect(parseTomlTableHeader("[[main_ahead]] # array")).toEqual({
+    isArrayTable: true,
+    path: ["main_ahead"],
+  });
+
+  const toml = [
+    "# comment",
+    '[main_ahead."org/repo"] # inline',
+    'repo_dir = "/srv/repos/demo"',
+    "[main_ahead.'a.b']",
+    'branch = "bad branch"',
+    '[main_ahead."empty.id"]',
+  ].join("\n");
+  expect(findTomlPathLine(toml, ["main_ahead", "org/repo", "repo_dir"])).toBe(3);
+  expect(findTomlPathLine(toml, ["main_ahead", "a.b", "branch"])).toBe(5);
+  expect(findTomlPathLine(toml, ["main_ahead", "empty.id"])).toBe(6);
 });

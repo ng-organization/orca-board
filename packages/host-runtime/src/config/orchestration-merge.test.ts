@@ -282,3 +282,35 @@ describe("orchestration dotted assignment keys and range hints", () => {
     });
   });
 });
+
+describe("quoted [main_ahead] table header line tracking (#1028 review)", () => {
+  it.each([
+    {
+      label: 'missing repo_dir in [main_ahead."org/repo"]',
+      lines: ["# header", '[main_ahead."org/repo"]', 'deployed_dir = "/srv/deploy/repo"'],
+      line: 2,
+      path: "main_ahead.org/repo.repo_dir",
+    },
+    {
+      label: 'empty repo_dir in [main_ahead."org/repo"]',
+      lines: ["# header", "", '[main_ahead."org/repo"]', 'repo_dir = ""', 'deployed_dir = "/srv/deploy/repo"'],
+      line: 4,
+      path: "main_ahead.org/repo.repo_dir",
+    },
+    {
+      label: 'invalid branch in [main_ahead."a.b"] with comment',
+      lines: ["# header", '[main_ahead."a.b"] # comment', 'repo_dir = "/srv/repos/ab"', 'deployed_dir = "/srv/deploy/ab"', 'branch = "bad branch"'],
+      line: 5,
+      path: "main_ahead.a.b.branch",
+    },
+    {
+      label: "missing deployed_dir in single-quoted [main_ahead.'a.b']",
+      lines: ["# header", "[main_ahead.'a.b']", 'repo_dir = "/srv/repos/ab"'],
+      line: 2,
+      path: "main_ahead.a.b.deployed_dir",
+    },
+  ])("reports exact source, line, and path for $label", async ({ lines, line, path }) => {
+    const err = await expectConfigError({ localOverrideToml: lines.join("\n"), localOverridePath: "override.toml" });
+    expect(err.issues[0]).toMatchObject({ source: "override.toml", line, path });
+  });
+});

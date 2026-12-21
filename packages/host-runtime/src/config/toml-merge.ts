@@ -143,18 +143,17 @@ export function parseTomlKeyPath(raw: string): readonly string[] | null {
   return segments.length > 0 ? segments : null;
 }
 
-function parseTableHeader(trimmed: string): {
+export function parseTomlTableHeader(line: string): {
   readonly isArrayTable: boolean;
   readonly path: readonly string[];
 } | null {
+  const trimmed = stripTomlComment(line).trim();
   if (trimmed.startsWith("[[") && trimmed.endsWith("]]")) {
-    const inner = trimmed.slice(2, -2).trim();
-    const path = parseTomlKeyPath(inner);
+    const path = parseTomlKeyPath(trimmed.slice(2, -2).trim());
     return path !== null ? { isArrayTable: true, path } : null;
   }
   if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    const inner = trimmed.slice(1, -1).trim();
-    const path = parseTomlKeyPath(inner);
+    const path = parseTomlKeyPath(trimmed.slice(1, -1).trim());
     return path !== null ? { isArrayTable: false, path } : null;
   }
   return null;
@@ -170,7 +169,7 @@ function matchesSectionPath(
   return sectionPath.every((seg, idx) => seg === targetPath[idx]);
 }
 
-function readAssignmentKey(trimmed: string): readonly string[] | null {
+function readAssignmentPath(trimmed: string): readonly string[] | null {
   let quote: "'" | '"' | null = null;
   let escaped = false;
   let eqIdx = -1;
@@ -268,18 +267,18 @@ export function findTomlPathLine(
     if (trimmed.length === 0) {
       continue;
     }
-    const header = parseTableHeader(trimmed);
+    const header = parseTomlTableHeader(trimmed);
     if (header !== null) {
       applyTableHeader(header, lineNumber, target, state);
       continue;
     }
-    const assignKey = readAssignmentKey(trimmed);
+    const assignPath = readAssignmentPath(trimmed);
     if (
-      assignKey !== null &&
+      assignPath !== null &&
       isTargetPathMatch(
         state.currentSection,
         state.currentArrayIndex,
-        assignKey,
+        assignPath,
         target,
       )
     ) {
