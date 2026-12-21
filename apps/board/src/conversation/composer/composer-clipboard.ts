@@ -30,6 +30,10 @@ export function classifyClipboardError(err: unknown): ComposerPasteErrorKey {
   return "conversation.composer_paste_failed";
 }
 
+function normalizeClipboardText(text: string): string {
+  return text.replace(/\r\n?/gu, "\n");
+}
+
 function fileFromImageBlob(blob: Blob, mimeType: string, index: number): File {
   const ext = MIME_EXTENSIONS[mimeType] ?? "png";
   const normalizedBlobType = blob.type.trim().toLowerCase();
@@ -50,9 +54,10 @@ async function parseClipboardItems(items: readonly ClipboardItem[]): Promise<Com
 
     const textParts: string[] = [];
     for (const item of items) {
-      if (!item.types.includes("text/plain")) continue;
-      const blob = await item.getType("text/plain");
-      const chunk = await blob.text();
+      const matchedTextType = item.types.find((type) => type.trim().toLowerCase() === "text/plain");
+      if (matchedTextType === undefined) continue;
+      const blob = await item.getType(matchedTextType);
+      const chunk = normalizeClipboardText(await blob.text());
       if (chunk.length > 0) textParts.push(chunk);
     }
     if (textParts.length > 0) return { kind: "text", text: textParts.join("\n") };
@@ -73,7 +78,10 @@ function readTextFallback(clipboard: Clipboard): Promise<ComposerClipboardResult
     return Promise.resolve({ kind: "error", key: classifyClipboardError(err) });
   }
   return textPromise.then(
-    (text): ComposerClipboardResult => (text.length > 0 ? { kind: "text", text } : { kind: "error", key: "conversation.composer_paste_empty" }),
+    (rawText): ComposerClipboardResult => {
+      const text = normalizeClipboardText(rawText);
+      return text.length > 0 ? { kind: "text", text } : { kind: "error", key: "conversation.composer_paste_empty" };
+    },
     (err: unknown): ComposerClipboardResult => ({ kind: "error", key: classifyClipboardError(err) }),
   );
 }
