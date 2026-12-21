@@ -42,7 +42,7 @@ it("标准 4：3 秒内三个 AI 先后稳住，合并成 1 条（merged、agent
   expect(countByProject(event)).toEqual({ "orca-board": 2, "todo-hub": 1 });
   expect(h.pushTags()).toHaveLength(1);
   const payload = await buildPayload(event);
-  for (const part of ["3 个 AI", "有新回复", "orca-board 2", "todo-hub 1"]) expect(payload.text).toContain(part);
+  for (const part of ["3 个 AI", "待查看", "orca-board 2", "todo-hub 1"]) expect(payload.text).toContain(part);
 });
 
 it("标准 4：合并时 severity 取最高优先级（waiting > error > new_reply）", async () => {
