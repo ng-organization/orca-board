@@ -1,4 +1,4 @@
-// #1002 验收测试（标准 1）：交办人在用看板 2 分钟抑制——任一台设备在前台且 2 分钟内动过就不推手机，走开满 2 分钟、
+// #1002 验收测试（标准 1）：交办人在用看板 2 分钟抑制——任一台设备页面可见且 2 分钟内动过就不推手机，走开满 2 分钟、
 // 切后台或被清理（且没有别的活跃设备）就恢复。
 // 被测模块 apps/server/src/service/alert-presence-tracker.ts 的约定见 alert-rule-engine-1002.test.ts 开头；
 // 时间一律经 nowMs 注入（另装了假时钟），不真等。
@@ -24,7 +24,7 @@ it("标准 1：任一设备上报 visible: true 后 2 分钟内抑制，满 2 �
   expect(await p.state(T0 + WINDOW + 1)).toMatchObject({ pushSuppressed: false, suppressUntilMs: null });
 });
 
-it("标准 1：多台设备时任一台仍在前台 2 分钟内就保持抑制，抑制到最晚一台的活跃时间 + 2 分钟", async () => {
+it("标准 1：多台设备时任一台仍页面可见且在 2 分钟内就保持抑制，抑制到最晚一台的活跃时间 + 2 分钟", async () => {
   const p = await createPresence();
   await p.report(LAPTOP, true, T0);
   await p.report(PHONE, true, T0 + 60_000);
@@ -34,7 +34,7 @@ it("标准 1：多台设备时任一台仍在前台 2 分钟内就保持抑制�
   expect(await p.state(T0 + 100_000 + WINDOW + 1)).toMatchObject({ pushSuppressed: false, suppressUntilMs: null });
 });
 
-it("标准 1：设备切后台（visible: false）立即退出活跃；还有别的设备在前台时保持，都切后台后立即解除", async () => {
+it("标准 1：设备切后台（visible: false）立即退出活跃；还有别的设备页面可见时保持，都切后台后立即解除", async () => {
   const p = await createPresence();
   await p.report(LAPTOP, true, T0);
   await p.report(PHONE, true, T0 + 1_000);
