@@ -75,8 +75,28 @@ function createFailingStream(err: Error): AsyncGenerator<never, void, void> {
   return stream;
 }
 
+function createEagerSubscribedFailingStream(
+  err: Error,
+  delta: (change: number) => void,
+): AsyncGenerator<never, void, void> {
+  delta(1);
+  let cleaned = false;
+  const cleanup = (): void => { if (!cleaned) { cleaned = true; delta(-1); } };
+  const inner = createFailingStream(err);
+  const wrapped: AsyncGenerator<never, void, void> = {
+    [Symbol.asyncIterator]: () => wrapped,
+    [Symbol.asyncDispose]: async () => { try { await inner[Symbol.asyncDispose](); } finally { cleanup(); } },
+    next: async (...args) => { try { return await inner.next(...args); } finally { cleanup(); } },
+    return: async (v) => { try { return await inner.return(v); } finally { cleanup(); } },
+    throw: async (e?: unknown) => { try { return await inner.throw(e); } finally { cleanup(); } },
+  };
+  return wrapped;
+}
+
 function createStreamTestRouter(h: Awaited<ReturnType<typeof createHarness>>) {
   let activeLeases = 0;
+  let activeSubscribers = 0;
+  const bumpSubscribers = (change: number): void => { activeSubscribers += change; };
   let convStreamError: Error = new Error("conversation tail reader exploded");
   const spiedAuth = new Proxy(h.authService, {
     get(target, prop): unknown {
@@ -93,7 +113,7 @@ function createStreamTestRouter(h: Awaited<ReturnType<typeof createHarness>>) {
   });
   const spiedBoard = new Proxy(h.boardService, {
     get(target, prop): unknown {
-      if (prop === "subscribeEvents") return () => createFailingStream(new Error("event bus cursor exploded"));
+      if (prop === "subscribeEvents") return () => createEagerSubscribedFailingStream(new Error("event bus cursor exploded"), bumpSubscribers);
       if (prop === "watchTerminalScreen") return () => Promise.resolve({ ok: true as const, stream: createFailingStream(new Error("screen attach decoder exploded")) });
       const val: unknown = Reflect.get(target, prop, target);
       return typeof val === "function" ? val.bind(target) : val;
@@ -102,14 +122,19 @@ function createStreamTestRouter(h: Awaited<ReturnType<typeof createHarness>>) {
   const unused = (): never => { throw new Error("unused"); };
   const conversationService: ConversationService = {
     getConversation: unused, listSessions: unused, getOutput: unused,
-    subscribeConversation: () => ({ ok: true, stream: createFailingStream(convStreamError) }),
+    subscribeConversation: () => ({ ok: true, stream: createEagerSubscribedFailingStream(convStreamError, bumpSubscribers) }),
     capturePreSendWatermark: unused, registerPendingOutboundMessage: unused, untrackOutboundMessage: unused,
     nudgeAfterSend: unused, trackOutboundMessage: unused, close: () => undefined,
   };
   const router = createOrpcRouter({
     authService: spiedAuth, boardService: spiedBoard, conversationService, logger: h.logger, recentErrorsService: h.recentErrorsService,
   });
-  return { router, getActiveLeases: () => activeLeases, setConvError: (err: Error) => { convStreamError = err; } };
+  return {
+    router,
+    getActiveLeases: () => activeLeases,
+    getActiveSubscribers: () => activeSubscribers,
+    setConvError: (err: Error) => { convStreamError = err; },
+  };
 }
 
 it("tracks procedure_missing_access_metadata, requireIdentity, and requireAuth with errorId and diagnostic logs", async () => {
@@ -161,22 +186,22 @@ it("records mid-stream unexpected errors for events.subscribe, conversations.sub
   for (const item of items) expect(diagText).toContain(item.errorId);
 });
 
-it("releases stream leases when return() is called before first next() on events.subscribe and conversations.subscribe", async () => {
+it("releases stream leases without leaking eager tail subscribers when return() is called before first next()", async () => {
   const h = await createHarness();
-  const { router, getActiveLeases } = createStreamTestRouter(h);
+  const { router, getActiveLeases, getActiveSubscribers } = createStreamTestRouter(h);
   const ctx: RequestContext = {
     contractVersionHeader: CONTRACT_VERSION, authorizationHeader: `Bearer ${h.ownerToken}`, lastEventIdHeader: undefined, signal: undefined,
   };
 
   const evStream = await call(router.events.subscribe, {}, { context: ctx });
-  expect(getActiveLeases()).toBe(1);
+  expect({ leases: getActiveLeases(), subscribers: getActiveSubscribers() }).toEqual({ leases: 1, subscribers: 0 });
   expect(await evStream.return(undefined)).toEqual({ value: undefined, done: true });
-  expect(getActiveLeases()).toBe(0);
+  expect({ leases: getActiveLeases(), subscribers: getActiveSubscribers() }).toEqual({ leases: 0, subscribers: 0 });
 
   const convStream = await call(router.conversations.subscribe, { agentId: AgentIdSchema.parse("m1:t1") }, { context: ctx });
-  expect(getActiveLeases()).toBe(1);
+  expect({ leases: getActiveLeases(), subscribers: getActiveSubscribers() }).toEqual({ leases: 1, subscribers: 0 });
   expect(await convStream.return(undefined)).toEqual({ value: undefined, done: true });
-  expect(getActiveLeases()).toBe(0);
+  expect({ leases: getActiveLeases(), subscribers: getActiveSubscribers() }).toEqual({ leases: 0, subscribers: 0 });
   expect(h.recentErrorsService.listRecentErrors().items).toEqual([]);
 });
 

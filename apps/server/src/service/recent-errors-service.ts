@@ -13,6 +13,7 @@ import {
 import {
   createDefaultSanitizerContext,
   sanitizeLogString,
+  stripAnsiAndFormatChars,
   type SanitizerContext,
 } from "../adapters/log-sanitizer.ts";
 import { scrubHomePaths, truncateUtf16Safe } from "../adapters/path-scrubber.ts";
@@ -20,8 +21,6 @@ import { scrubHomePaths, truncateUtf16Safe } from "../adapters/path-scrubber.ts"
 const DEFAULT_MAX_RECENT_ERRORS = 100;
 const FALLBACK_STEP = "server.unexpected";
 const FALLBACK_SUMMARY = "Unexpected error";
-const ANSI_CSI_PATTERN = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
-const FORMAT_CHAR_PATTERN = /\p{Cf}/gu;
 const LINE_BREAK_CONTROL_PATTERN = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
 const STACK_LINE_PATTERN = /^\s*(?:at\s+|Caused by:\s*)/iu;
 
@@ -59,10 +58,6 @@ function defaultGenerateErrorId(): RecentErrorId {
     suffix += RECENT_ERROR_ID_ALPHABET[byte & 31] ?? "0";
   }
   return RecentErrorIdSchema.parse(`E-${suffix}`);
-}
-
-function stripAnsiAndFormatChars(raw: string): string {
-  return raw.replace(ANSI_CSI_PATTERN, "").replace(FORMAT_CHAR_PATTERN, "");
 }
 
 function extractRawErrorText(error: unknown): string {

@@ -195,11 +195,15 @@ function scrubSecrets(text: string, extraSecrets?: readonly string[]): string {
   return out;
 }
 
+export function stripAnsiAndFormatChars(raw: string): string {
+  return raw.replace(ANSI_CSI_PATTERN, "").replace(FORMAT_CHAR_PATTERN, "");
+}
+
 export function sanitizeLogString(
   raw: string,
   context: SanitizerContext,
 ): string {
-  let out = raw.replace(ANSI_CSI_PATTERN, "").replace(FORMAT_CHAR_PATTERN, "");
+  let out = stripAnsiAndFormatChars(raw);
   out = scrubSecrets(out, context.extraSecrets);
   out = redactTailscaleDomains(out);
   out = scrubHomeVariants(out, context.homeDir);

@@ -242,12 +242,11 @@ export function runTrackedLeaseStream<T>(params: {
   readonly recentErrors: RecentErrorsService;
   readonly run: () => AsyncGenerator<T, void, void>;
 }): AsyncGenerator<T, void, void> {
-  try {
-    return wrapTrackedLeaseStream({ ...params, stream: params.run() });
-  } catch (err: unknown) {
-    params.lease.release();
-    throw err;
-  }
+  // Defer params.run() until the first next() so pre-read return() releases the lease without registering tail subscribers.
+  const lazyStream = (async function* (): AsyncGenerator<T, void, void> {
+    yield* params.run();
+  })();
+  return wrapTrackedLeaseStream({ ...params, stream: lazyStream });
 }
 
 export async function dispatchWatchTerminalScreen(params: {
