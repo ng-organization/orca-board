@@ -65,21 +65,31 @@ interface CacheEntry {
   readonly aiCleanProgram: string | null;
 }
 
-interface ConfigSignature {
-  readonly mtimeMs: number;
-  readonly size: number;
+type ConfigProbeResult =
+  | { readonly kind: "ok"; readonly mtimeMs: number; readonly size: number }
+  | { readonly kind: "missing" }
+  | { readonly kind: "unreadable" };
+
+function isEnoentError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    err.code === "ENOENT"
+  );
 }
 
 async function readConfigSignature(
   privateConfigPath: string,
-): Promise<ConfigSignature | null> {
+): Promise<ConfigProbeResult> {
   try {
     const info = await stat(privateConfigPath);
-    if (!info.isFile()) return null;
-    return { mtimeMs: info.mtimeMs, size: info.size };
+    if (!info.isFile()) return { kind: "unreadable" };
+    return { kind: "ok", mtimeMs: info.mtimeMs, size: info.size };
   } catch (err: unknown) {
+    if (isEnoentError(err)) return { kind: "missing" };
     if (typeof err === "object" && err !== null && "code" in err) {
-      return null;
+      return { kind: "unreadable" };
     }
     throw err;
   }
@@ -89,7 +99,7 @@ function buildCacheKey(
   projectName: string,
   aiName: string,
   configPath: string,
-  signature: ConfigSignature,
+  signature: { readonly mtimeMs: number; readonly size: number },
 ): string {
   return `${projectName}\0${aiName}\0${configPath}\0${String(signature.mtimeMs)}\0${String(signature.size)}`;
 }
@@ -200,10 +210,19 @@ async function isProgramCandidateClean(
   return outcome.ok && outcome.result.kind === "clean";
 }
 
+function neutralReplacedResult(locale: Locale): PushPrivacyFilterResult {
+  return {
+    projectName: t(locale, "common.neutral_project_name"),
+    aiName: t(locale, "common.neutral_ai_name"),
+    projectReplaced: true,
+    aiReplaced: true,
+  };
+}
+
 async function evaluateFilterHits(
   runtime: FilterRuntime,
   input: PushPrivacyFilterInput,
-  signature: ConfigSignature,
+  signature: { readonly mtimeMs: number; readonly size: number },
 ): Promise<CacheEntry | null> {
   const cacheKey = buildCacheKey(
     input.projectName,
@@ -262,16 +281,20 @@ export function createPushPrivacyFilter(
 
   return {
     async filter(input: PushPrivacyFilterInput): Promise<PushPrivacyFilterResult> {
+      const locale: Locale = input.locale ?? "zh-CN";
       const signature = await readConfigSignature(runtime.privateConfigPath);
-      if (signature === null) {
-        logDegraded(runtime.logger, "private_config_unavailable");
+      if (signature.kind === "missing") {
+        logDegraded(runtime.logger, "private_config_missing");
         return passthroughResult(input);
+      }
+      if (signature.kind === "unreadable") {
+        logDegraded(runtime.logger, "private_config_unreadable");
+        return neutralReplacedResult(locale);
       }
       const hits = await evaluateFilterHits(runtime, input, signature);
       if (hits === null) {
-        return passthroughResult(input);
+        return neutralReplacedResult(locale);
       }
-      const locale: Locale = input.locale ?? "zh-CN";
       return {
         projectName: hits.projectHit
           ? t(locale, "common.neutral_project_name")
