@@ -1,27 +1,28 @@
 import {
-  ALLOWED_PUSH_ENDPOINT_HOSTS, LOCAL_MACHINE_CODE, isAllowedPushEndpointUrl,
+  ALLOWED_PUSH_ENDPOINT_HOSTS, isAllowedPushEndpointUrl,
   type BoardLocale, type DeviceId, type DevicePushStatus, type GetPushConfigOutput,
-  type MachineCode, type ReportPresenceInput, type ReportPresenceOutput,
-  type RotateVapidOutput, type SendTestPushInput, type SendTestPushOutput,
-  type SubscribePushInput, type SubscribePushOutput, type UnsubscribePushOutput,
+  type ReportPresenceInput, type ReportPresenceOutput, type RotateVapidOutput,
+  type SendTestPushInput, type SendTestPushOutput, type SubscribePushInput,
+  type SubscribePushOutput, type UnsubscribePushOutput,
 } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import type { ServerLogger } from "../adapters/logger.ts";
-import { createPushPrivacyFilter, type PushPrivacyFilter, type PushPrivacyFilterOptions } from "../adapters/push-privacy-filter.ts";
+import { createPushPrivacyFilter, type PushPrivacyFilterOptions } from "../adapters/push-privacy-filter.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import { createVapidKeyStore, type VapidKeyStore, type VapidKeys } from "../adapters/vapid-key-store.ts";
+import { VapidEnvConfiguredError, createVapidKeyStore, type VapidKeyStore, type VapidKeys } from "../adapters/vapid-key-store.ts";
 import { createDefaultWebPushFetch } from "../adapters/web-push-http.ts";
-import { createWebPushSender, type PushDeliveryAlert, type PushFetchFn, type WebPushSender } from "../adapters/web-push-sender.ts";
+import { createWebPushSender, type PushDeliveryAlert, type PushFetchFn, type PushReceiptStore, type WebPushSender } from "../adapters/web-push-sender.ts";
 import { buildAlertPushPayload, type AlertTriggeredDraft, type PrivateTextField } from "./alert-payload-builder.ts";
 import { createAlertPresenceTracker, type AlertPresenceTracker, type AlertPresenceTrackerOptions } from "./alert-presence-tracker.ts";
 import { createAlertRuleEngine, type AlertRuleEngine, type AlertRuleEngineOptions } from "./alert-rule-engine.ts";
 import {
-  AlertsServiceError, OWNER_HOST_PRESENCE_DEVICE_ID, buildNeutralTestPushPayload,
-  computeDevicePushStatus, createCancellableSleep, enrichDraftWithQuestionIds,
-  selectEligibleMobileSubscriptions, type CancellableSleepController,
+  AlertsServiceError, OWNER_HOST_PRESENCE_DEVICE_ID, buildFilterPrivateText,
+  buildNeutralTestPushPayload, computeDevicePushStatus, createAbortablePushFetch,
+  createAbortableSleep, createBoardLifecycleBridge, createGuardedPushReceiptStore,
+  enrichDraftWithQuestionIds, selectEligibleMobileSubscriptions,
 } from "./alerts-service-helpers.ts";
 import type { AuthService } from "./auth-service.ts";
-import type { AgentLifecycleEvent, BoardService } from "./board-service.ts";
+import type { BoardService } from "./board-service.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import type { QuestionService } from "./question-service.ts";
 
@@ -60,62 +61,17 @@ export interface AlertsService {
   close(): void;
 }
 
-function buildFilterPrivateText(
-  privacyFilter: PushPrivacyFilter,
-  locale: Locale,
-): (text: string, field: PrivateTextField) => Promise<string> {
-  return async (text, field) => {
-    const filtered = await privacyFilter.filter({
-      projectName: field === "projectName" ? text : "",
-      aiName: field === "agentName" ? text : "",
-      locale,
-    });
-    return field === "projectName" ? filtered.projectName : filtered.aiName;
-  };
-}
-
-function createBoardLifecycleBridge(params: {
-  readonly boardService: BoardService;
-  readonly ruleEngine: AlertRuleEngine;
-  readonly isClosed: () => boolean;
-}): (event: AgentLifecycleEvent) => void {
-  let initialized = false;
-  const knownConnectedMachines = new Set<MachineCode>([LOCAL_MACHINE_CODE]);
-  return (event) => {
-    if (params.isClosed()) return;
-    if (event.kind === "snapshot_reconciled") {
-      for (const code of event.connectedMachines) knownConnectedMachines.add(code);
-      if (event.isInitial || !initialized) {
-        initialized = true;
-        params.ruleEngine.onSnapshot(params.boardService.listAgents({ kind: "owner" }).projects, { reason: "initial" });
-      }
-      return;
-    }
-    if (!initialized) return;
-    if (event.kind === "updated") {
-      const runtime = params.boardService.getAgentRuntime(event.agentId);
-      if (runtime === null) return;
-      const isFirstConnect = runtime.summary.machineReachable !== false && !knownConnectedMachines.has(runtime.summary.machineCode);
-      params.ruleEngine.onAgentUpserted({ project: runtime.project, agent: runtime.summary, ...(isFirstConnect ? { baselineOnly: true } : {}) });
-      return;
-    }
-    if (event.kind === "removed" || event.kind === "terminal_finished") {
-      params.ruleEngine.onAgentRemoved(event.agentId);
-      return;
-    }
-    params.ruleEngine.onAgentMarkedRead(event.agentId);
-  };
-}
-
 class AlertsServiceImpl implements AlertsService {
   private readonly options: AlertsServiceOptions;
   private readonly now: () => Date;
   private readonly locale: Locale;
   private readonly vapidKeyStore: VapidKeyStore;
   private readonly pushFetch: PushFetchFn;
+  private readonly sleepFn: (ms: number) => Promise<void>;
+  private readonly receiptStore: PushReceiptStore;
+  private readonly shutdownController = new AbortController();
   private readonly filterPrivateText: (text: string, field: PrivateTextField) => Promise<string>;
   private readonly presenceTracker: AlertPresenceTracker;
-  private readonly sleeps: CancellableSleepController;
   private readonly ruleEngine: AlertRuleEngine;
   private readonly unsubscribeBoard: () => void;
   private readonly unsubscribeRevoke: () => void;
@@ -132,7 +88,12 @@ class AlertsServiceImpl implements AlertsService {
       ...(options.env !== undefined ? { env: options.env } : {}),
     });
     this.currentVapid = this.vapidKeyStore.load();
-    this.pushFetch = options.alerts?.pushFetch ?? createDefaultWebPushFetch();
+    this.pushFetch = createAbortablePushFetch(
+      options.alerts?.pushFetch ?? createDefaultWebPushFetch(),
+      this.shutdownController.signal,
+    );
+    this.sleepFn = createAbortableSleep(this.shutdownController.signal);
+    this.receiptStore = createGuardedPushReceiptStore(options.store, () => this.isClosed());
     const privacyFilter = createPushPrivacyFilter({
       ...(options.env !== undefined ? { env: options.env } : {}),
       ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
@@ -141,20 +102,27 @@ class AlertsServiceImpl implements AlertsService {
     });
     this.filterPrivateText = buildFilterPrivateText(privacyFilter, this.locale);
     this.presenceTracker = createAlertPresenceTracker(options.alerts?.presence);
-    this.sleeps = createCancellableSleep();
     this.sender = this.buildSender(this.currentVapid);
     this.ruleEngine = createAlertRuleEngine({
       presenceTracker: { getSuppressionState: () => this.presenceTracker.getSuppressionState(this.now().getTime()) },
       emitSseAlert: (draft) => { this.emitSseAlert(draft); },
       sendWebPush: (draft) => {
         this.deliverAlertPush(draft).catch((err: unknown) => {
-          this.options.logger.warn("alerts_web_push_dispatch_failed", { reason: err instanceof Error ? err.message : String(err) });
+          const reason = err instanceof Error ? err.message : String(err);
+          if (this.isClosed()) {
+            this.options.logger.debug("alerts_web_push_dispatch_aborted", { reason });
+          } else {
+            this.options.logger.warn("alerts_web_push_dispatch_failed", { reason });
+          }
         });
       },
       ...(options.alerts?.rules ?? {}),
     });
     this.unsubscribeBoard = options.boardService.onAgentLifecycleChange(
-      createBoardLifecycleBridge({ boardService: options.boardService, ruleEngine: this.ruleEngine, isClosed: () => this.closed }),
+      createBoardLifecycleBridge({
+        boardService: options.boardService, ruleEngine: this.ruleEngine,
+        logger: options.logger, isClosed: () => this.isClosed(),
+      }),
     );
     this.unsubscribeRevoke = options.authService.onDeviceRevoked((deviceId) => { this.presenceTracker.clearDevice(deviceId); });
   }
@@ -164,28 +132,41 @@ class AlertsServiceImpl implements AlertsService {
       fetch: this.pushFetch,
       vapid,
       now: () => this.now().getTime(),
-      sleep: this.sleeps.sleep,
-      store: this.options.store,
+      sleep: this.sleepFn,
+      store: this.receiptStore,
       onDeliveryAlert: (alert) => { this.handleDeliveryAlert(alert); },
     });
   }
 
   private handleDeliveryAlert(alert: PushDeliveryAlert): void {
-    if (this.closed) return;
-    const device = this.options.store.getDevice(alert.deviceId);
-    if (device === null || device.revokedAt !== null) return;
-    this.options.eventBus.publishAlertEvent({
-      kind: "push_delivery_alert",
-      deviceId: alert.deviceId,
-      deviceName: device.name,
-      reason: alert.reason,
-      consecutiveFailures: alert.consecutiveFailures,
-    });
+    if (this.isClosed()) return;
+    try {
+      const device = this.options.store.getDevice(alert.deviceId);
+      if (device === null || device.revokedAt !== null) return;
+      this.options.eventBus.publishAlertEvent({
+        kind: "push_delivery_alert",
+        deviceId: alert.deviceId,
+        deviceName: device.name,
+        reason: alert.reason,
+        consecutiveFailures: alert.consecutiveFailures,
+      });
+    } catch (err: unknown) {
+      this.options.logger.warn("alerts_delivery_alert_emit_failed", {
+        deviceId: alert.deviceId,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   private emitSseAlert(draft: AlertTriggeredDraft): void {
-    if (this.closed) return;
-    this.options.eventBus.publishAlertEvent(enrichDraftWithQuestionIds(draft, this.options.questionService));
+    if (this.isClosed()) return;
+    try {
+      this.options.eventBus.publishAlertEvent(enrichDraftWithQuestionIds(draft, this.options.questionService));
+    } catch (err: unknown) {
+      this.options.logger.warn("alerts_sse_emit_failed", {
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   private isClosed(): boolean {
@@ -194,17 +175,20 @@ class AlertsServiceImpl implements AlertsService {
 
   private async deliverAlertPush(draft: AlertTriggeredDraft): Promise<void> {
     if (this.isClosed()) return;
-    const targets = selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey);
-    if (targets.length === 0) return;
+    if (selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey).length === 0) return;
     const enriched = enrichDraftWithQuestionIds(draft, this.options.questionService);
     const payload = await buildAlertPushPayload(enriched, { locale: this.locale, filterPrivateText: this.filterPrivateText });
     if (this.isClosed()) return;
+    const activeVapidKey = this.currentVapid.publicKey;
+    const activeSender = this.sender;
+    const targets = selectEligibleMobileSubscriptions(this.options.store, activeVapidKey);
+    if (targets.length === 0) return;
     const serialized = JSON.stringify(payload);
     const urgency = enriched.severity === "new_reply" ? "normal" : "high";
-    const activeSender = this.sender;
     const results = await Promise.allSettled(
       targets.map((target) => activeSender.deliver({ deviceId: target.deviceId, endpoint: target.endpoint, keys: target.keys, payload: serialized, urgency })),
     );
+    if (this.isClosed()) return;
     for (const outcome of results) {
       if (outcome.status === "rejected") {
         this.options.logger.warn("alerts_web_push_delivery_error", { reason: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason) });
@@ -252,8 +236,10 @@ class AlertsServiceImpl implements AlertsService {
     try {
       this.vapidKeyStore.rotate();
     } catch (err: unknown) {
-      this.options.logger.warn("alerts_vapid_rotate_failed", { reason: err instanceof Error ? err.message : String(err) });
-      throw new AlertsServiceError("INVALID_INPUT", { field: "vapid" });
+      if (err instanceof VapidEnvConfiguredError) {
+        throw new AlertsServiceError("INVALID_INPUT", { field: "vapid" });
+      }
+      throw err;
     }
     this.currentVapid = this.vapidKeyStore.load();
     this.sender = this.buildSender(this.currentVapid);
@@ -285,7 +271,7 @@ class AlertsServiceImpl implements AlertsService {
     this.unsubscribeBoard();
     this.unsubscribeRevoke();
     this.ruleEngine.close();
-    this.sleeps.cancelAll();
+    this.shutdownController.abort();
   }
 }
 

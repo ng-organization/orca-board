@@ -1,14 +1,25 @@
 import {
   DeviceIdSchema,
+  LOCAL_MACHINE_CODE,
+  type AgentId,
   type DeviceId,
   type DevicePushStatus,
+  type MachineCode,
   type PushSubscriptionKeys,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
+import type { ServerLogger } from "../adapters/logger.ts";
+import type { PushPrivacyFilter } from "../adapters/push-privacy-filter.ts";
 import type { StoredPushSubscription } from "../adapters/sqlite-push-subscriptions.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import { DEFAULT_CONSECUTIVE_FAILURE_ALERT_THRESHOLD } from "../adapters/web-push-sender.ts";
-import type { AlertTriggeredDraft } from "./alert-payload-builder.ts";
+import {
+  DEFAULT_CONSECUTIVE_FAILURE_ALERT_THRESHOLD,
+  type PushFetchFn,
+  type PushReceiptStore,
+} from "../adapters/web-push-sender.ts";
+import type { AlertTriggeredDraft, PrivateTextField } from "./alert-payload-builder.ts";
+import type { AlertRuleEngine } from "./alert-rule-engine.ts";
+import type { AgentLifecycleEvent, BoardService } from "./board-service.ts";
 import type { QuestionService } from "./question-service.ts";
 
 export const STALE_REMINDER_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -42,11 +53,6 @@ export interface EligiblePushTarget {
   readonly keys: PushSubscriptionKeys;
 }
 
-export interface CancellableSleepController {
-  readonly sleep: (ms: number) => Promise<void>;
-  readonly cancelAll: () => void;
-}
-
 const EMPTY_DEVICE_PUSH_STATUS: DevicePushStatus = {
   subscribed: false,
   vapidPublicKeyMatches: false,
@@ -58,14 +64,10 @@ const EMPTY_DEVICE_PUSH_STATUS: DevicePushStatus = {
   staleReminderSuggested: false,
 };
 
-function isStaleReminderSuggested(
-  sub: StoredPushSubscription,
-  nowMs: number,
-): boolean {
+function isStaleReminderSuggested(sub: StoredPushSubscription, nowMs: number): boolean {
   if (!sub.subscribed) return false;
   const referenceMs = Date.parse(sub.lastSuccessAt ?? sub.createdAt);
-  if (!Number.isFinite(referenceMs)) return false;
-  return nowMs - referenceMs >= STALE_REMINDER_WINDOW_MS;
+  return Number.isFinite(referenceMs) && nowMs - referenceMs >= STALE_REMINDER_WINDOW_MS;
 }
 
 export function computeDevicePushStatus(
@@ -73,13 +75,10 @@ export function computeDevicePushStatus(
   currentVapidPublicKey: string,
   nowMs: number,
 ): DevicePushStatus {
-  if (sub === null) {
-    return { ...EMPTY_DEVICE_PUSH_STATUS };
-  }
+  if (sub === null) return { ...EMPTY_DEVICE_PUSH_STATUS };
   return {
     subscribed: sub.subscribed,
-    vapidPublicKeyMatches:
-      sub.subscribed && sub.vapidPublicKey === currentVapidPublicKey,
+    vapidPublicKeyMatches: sub.subscribed && sub.vapidPublicKey === currentVapidPublicKey,
     lastPushStatus: sub.lastPushStatus,
     lastPushAt: sub.lastPushAt,
     lastSuccessAt: sub.lastSuccessAt,
@@ -98,6 +97,20 @@ export function buildNeutralTestPushPayload(locale: Locale): string {
     tag: "test",
     url: "/",
   });
+}
+
+export function buildFilterPrivateText(
+  privacyFilter: PushPrivacyFilter,
+  locale: Locale,
+): (text: string, field: PrivateTextField) => Promise<string> {
+  return async (text, field) => {
+    const filtered = await privacyFilter.filter({
+      projectName: field === "projectName" ? text : "",
+      aiName: field === "agentName" ? text : "",
+      locale,
+    });
+    return field === "projectName" ? filtered.projectName : filtered.aiName;
+  };
 }
 
 export function enrichDraftWithQuestionIds(
@@ -126,44 +139,139 @@ export function selectEligibleMobileSubscriptions(
   store: StoragePort,
   currentVapidPublicKey: string,
 ): readonly EligiblePushTarget[] {
-  const activeDeviceIds = new Set(
-    store.listActiveDevices().map((device) => device.deviceId),
-  );
+  const activeDeviceIds = new Set(store.listActiveDevices().map((device) => device.deviceId));
   const targets: EligiblePushTarget[] = [];
   for (const sub of store.listPushSubscriptions()) {
     if (!sub.subscribed || sub.endpoint === null || sub.keys === null) continue;
-    if (!activeDeviceIds.has(sub.deviceId)) continue;
-    if (sub.clientKind === "desktop") continue;
+    if (!activeDeviceIds.has(sub.deviceId) || sub.clientKind === "desktop") continue;
     if (sub.vapidPublicKey !== currentVapidPublicKey) continue;
-    targets.push({
-      deviceId: sub.deviceId,
-      endpoint: sub.endpoint,
-      keys: sub.keys,
-    });
+    targets.push({ deviceId: sub.deviceId, endpoint: sub.endpoint, keys: sub.keys });
   }
   return targets;
 }
 
-export function createCancellableSleep(): CancellableSleepController {
-  const activeCancels = new Set<() => void>();
+function createClosedAbortError(): Error {
+  const err = new Error("alerts_service_closed");
+  err.name = "AbortError";
+  return err;
+}
+
+export function createAbortableSleep(shutdownSignal: AbortSignal): (ms: number) => Promise<void> {
+  return (ms: number): Promise<void> => {
+    if (shutdownSignal.aborted) return Promise.reject(createClosedAbortError());
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = (): void => {
+        clearTimeout(timer);
+        reject(createClosedAbortError());
+      };
+      const timer = setTimeout(() => {
+        shutdownSignal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      shutdownSignal.addEventListener("abort", onAbort, { once: true });
+    });
+  };
+}
+
+export function createAbortablePushFetch(baseFetch: PushFetchFn, shutdownSignal: AbortSignal): PushFetchFn {
+  return (url: string, init: RequestInit): Promise<Response> => {
+    if (shutdownSignal.aborted) return Promise.reject(createClosedAbortError());
+    const signal =
+      init.signal !== undefined && init.signal !== null
+        ? AbortSignal.any([init.signal, shutdownSignal])
+        : shutdownSignal;
+    return baseFetch(url, { ...init, signal });
+  };
+}
+
+export function createGuardedPushReceiptStore(store: StoragePort, isClosed: () => boolean): PushReceiptStore {
   return {
-    sleep(ms: number): Promise<void> {
-      return new Promise<void>((resolve) => {
-        const cancel = (): void => {
-          clearTimeout(timer);
-          activeCancels.delete(cancel);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          activeCancels.delete(cancel);
-          resolve();
-        }, ms);
-        activeCancels.add(cancel);
+    recordPushDeliveryReceipt(input) {
+      if (isClosed()) return null;
+      return store.recordPushDeliveryReceipt(input);
+    },
+  };
+}
+
+interface LifecycleBridgeState {
+  initialized: boolean;
+  readonly knownConnectedMachines: Set<MachineCode>;
+  readonly pendingFirstConnectMachines: Set<MachineCode>;
+  readonly seenFirstConnectAgents: Set<AgentId>;
+}
+
+function shouldTreatAsFirstMachineBaseline(
+  state: LifecycleBridgeState,
+  machineCode: MachineCode,
+  agentId: AgentId,
+  machineReachable: boolean | undefined,
+): boolean {
+  if (machineReachable === false || state.knownConnectedMachines.has(machineCode)) return false;
+  if (state.seenFirstConnectAgents.has(agentId)) return false;
+  state.seenFirstConnectAgents.add(agentId);
+  if (!state.pendingFirstConnectMachines.has(machineCode)) {
+    state.pendingFirstConnectMachines.add(machineCode);
+    queueMicrotask(() => {
+      state.pendingFirstConnectMachines.delete(machineCode);
+      state.knownConnectedMachines.add(machineCode);
+      for (const id of [...state.seenFirstConnectAgents]) {
+        if (id.startsWith(`${machineCode}:`)) state.seenFirstConnectAgents.delete(id);
+      }
+    });
+  }
+  return true;
+}
+
+export function createBoardLifecycleBridge(params: {
+  readonly boardService: BoardService;
+  readonly ruleEngine: AlertRuleEngine;
+  readonly logger: ServerLogger;
+  readonly isClosed: () => boolean;
+}): (event: AgentLifecycleEvent) => void {
+  const state: LifecycleBridgeState = {
+    initialized: false,
+    knownConnectedMachines: new Set<MachineCode>([LOCAL_MACHINE_CODE]),
+    pendingFirstConnectMachines: new Set<MachineCode>(),
+    seenFirstConnectAgents: new Set<AgentId>(),
+  };
+  const applyEvent = (event: AgentLifecycleEvent): void => {
+    if (event.kind === "snapshot_reconciled") {
+      for (const code of event.connectedMachines) {
+        state.pendingFirstConnectMachines.delete(code);
+        state.knownConnectedMachines.add(code);
+      }
+      if (event.isInitial || !state.initialized) {
+        state.initialized = true;
+        params.ruleEngine.onSnapshot(params.boardService.listAgents({ kind: "owner" }).projects, { reason: "initial" });
+      }
+      return;
+    }
+    if (!state.initialized) return;
+    if (event.kind === "updated") {
+      const runtime = params.boardService.getAgentRuntime(event.agentId);
+      if (runtime === null) return;
+      const baselineOnly = shouldTreatAsFirstMachineBaseline(
+        state, runtime.summary.machineCode, runtime.summary.id, runtime.summary.machineReachable,
+      );
+      params.ruleEngine.onAgentUpserted({ project: runtime.project, agent: runtime.summary, ...(baselineOnly ? { baselineOnly: true } : {}) });
+      return;
+    }
+    if (event.kind === "removed" || event.kind === "terminal_finished") {
+      state.seenFirstConnectAgents.delete(event.agentId);
+      params.ruleEngine.onAgentRemoved(event.agentId);
+      return;
+    }
+    params.ruleEngine.onAgentMarkedRead(event.agentId);
+  };
+  return (event) => {
+    if (params.isClosed()) return;
+    try {
+      applyEvent(event);
+    } catch (err: unknown) {
+      params.logger.warn("alerts_board_lifecycle_failed", {
+        kind: event.kind,
+        reason: err instanceof Error ? err.message : String(err),
       });
-    },
-    cancelAll(): void {
-      for (const cancel of [...activeCancels]) cancel();
-      activeCancels.clear();
-    },
+    }
   };
 }

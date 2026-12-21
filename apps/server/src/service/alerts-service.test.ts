@@ -23,7 +23,7 @@ import {
 import {
   STALE_REMINDER_WINDOW_MS,
   computeDevicePushStatus,
-  createCancellableSleep,
+  createAbortableSleep,
 } from "./alerts-service-helpers.ts";
 import { createAuthService } from "./auth-service.ts";
 import type { AgentLifecycleEvent, AgentLifecycleListener, BoardService } from "./board-service.ts";
@@ -239,7 +239,7 @@ it("alertsService rejects rotateVapid when env VAPID keys are configured and sup
   expect(service.getDevicePushStatus(DEVICE_ID).subscribed).toBe(false);
 });
 
-it("createDefaultWebPushFetch rejects disallowed URLs and pre-aborted signals; createCancellableSleep cancels timers", async () => {
+it("createDefaultWebPushFetch rejects disallowed URLs and pre-aborted signals; createAbortableSleep rejects immediately on abort", async () => {
   const pushFetch = createDefaultWebPushFetch();
   await expect(pushFetch("https://evil.example/push", { method: "POST" })).rejects.toThrow(/Disallowed/);
 
@@ -250,10 +250,10 @@ it("createDefaultWebPushFetch rejects disallowed URLs and pre-aborted signals; c
   ).rejects.toThrow(/aborted-before-send/);
 
   vi.useFakeTimers();
-  const sleeps = createCancellableSleep();
-  let resolved = false;
-  const pending = sleeps.sleep(60_000).then(() => { resolved = true; });
-  sleeps.cancelAll();
-  await pending;
-  expect(resolved).toBe(true);
+  const shutdown = new AbortController();
+  const waitBackoff = createAbortableSleep(shutdown.signal);
+  const pending = waitBackoff(60_000);
+  shutdown.abort();
+  await expect(pending).rejects.toThrow(/alerts_service_closed/);
+  expect(vi.getTimerCount()).toBe(0);
 });

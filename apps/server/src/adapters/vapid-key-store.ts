@@ -33,6 +33,13 @@ const StoredVapidKeyFileSchema = z.strictObject({
   privateKey: z.string().min(1),
 });
 
+export class VapidEnvConfiguredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VapidEnvConfiguredError";
+  }
+}
+
 export interface VapidKeyPair {
   readonly publicKey: string;
   readonly privateKey: string;
@@ -256,7 +263,7 @@ export function createVapidKeyStore(
     },
     rotate(): string {
       if (envKeys !== null) {
-        throw new Error(
+        throw new VapidEnvConfiguredError(
           `Cannot rotate VAPID keys configured via ${ENV_PRIVATE_KEY} and ${ENV_PUBLIC_KEY}`,
         );
       }
