@@ -8,7 +8,7 @@ import {
 } from "@orca-board/contract";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrExecResult, HerdrMachineView, HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { StartSideTaskDeps } from "./work-group-side.ts";
 
 export const PROJECT_ID = ProjectIdSchema.parse("repo:0123456789abcdef");
@@ -141,13 +141,17 @@ export function makeDeps(options: {
   readonly accountBindings?: readonly AccountBindingEntry[];
   readonly modelsStdout?: string;
   readonly stateDir?: string;
+  readonly machines?: readonly HerdrMachineView[];
+  readonly exec?: (argv: readonly string[]) => HerdrExecResult | undefined;
 } = {}): {
   readonly deps: StartSideTaskDeps;
   readonly runs: HerdrRunParams[];
   readonly writes: Array<{ readonly path: string; readonly content: string }>;
   readonly execs: string[][];
+  readonly order: string[];
 } {
   const execs: string[][] = [];
+  const order: string[] = [];
   const runs: HerdrRunParams[] = [];
   const writes: Array<{ readonly path: string; readonly content: string }> = [];
   const modelsStdout = options.modelsStdout ?? "gemini-4-neon-high\nclaude-opus-5-5\n";
@@ -155,6 +159,7 @@ export function makeDeps(options: {
     sendToTerminal: () => Promise.reject(new Error("unused")),
     runTerminal: (params) => {
       runs.push(params);
+      order.push("run");
       const terminal = fakeTerminal(params);
       return Promise.resolve(terminal);
     },
@@ -164,10 +169,11 @@ export function makeDeps(options: {
     },
   };
   const herdrClient: StartSideTaskDeps["herdrClient"] = {
-    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
+    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [...(options.machines ?? [])] }),
     execOnMachine: (params) => {
       execs.push([...params.argv]);
-      return Promise.resolve(fakeHcExecResult({ stdout: modelsStdout }));
+      order.push(params.argv[0] ?? "exec");
+      return Promise.resolve(options.exec?.(params.argv) ?? fakeHcExecResult({ stdout: modelsStdout }));
     },
   };
   const deps: StartSideTaskDeps = {
@@ -183,6 +189,6 @@ export function makeDeps(options: {
     stateDir: options.stateDir ?? "/tmp/orca-side-test-state",
     nowIso: "2026-12-20T00:00:00.000Z",
   };
-  return { deps, runs, writes, execs };
+  return { deps, runs, writes, execs, order };
 }
 

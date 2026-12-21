@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-b9e98dc8d77bfc50",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-b9e98dc8d77bfc50. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-b009aedc87f73730",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-b009aedc87f73730. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -8442,10 +8442,14 @@
             ]
           },
           "outputFile": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
           },
           "cwd": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
           },
           "machine": {
             "type": "string",
@@ -8461,7 +8465,9 @@
             "maxLength": 64
           },
           "marker": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
           }
         },
         "required": [

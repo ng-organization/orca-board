@@ -13,13 +13,24 @@ export const SideIdSchema = z
   .max(64);
 export type SideId = z.infer<typeof SideIdSchema>;
 
-const NoControlCharsSchema = z
-  .string()
-  .refine((value) => !/\p{Cc}/u.test(value), "must not contain control characters");
+// 控制字符检查必须在 trim 之前：否则首尾的 \n、\t 会被先削掉而漏检。长度上限留在输入侧，OpenAPI 才带得出 minLength/maxLength。
+function safeText(maxLength: number): z.ZodPipe<z.ZodString, z.ZodString> {
+  return z
+    .string()
+    .min(1)
+    .max(maxLength)
+    .refine((value) => !/\p{Cc}/u.test(value), "must not contain control characters")
+    .pipe(z.string().trim().min(1));
+}
 
-const SideAbsolutePathSchema = NoControlCharsSchema.pipe(z.string().trim().min(1).max(1024)).refine(
+const SideAbsolutePathSchema = safeText(1024).refine(
   (value) => value.startsWith("/") && !value.split(/[\\/]/u).includes(".."),
   "must be an absolute path without '..' segments",
+);
+
+const SideOutputFileSchema = SideAbsolutePathSchema.refine(
+  (value) => !value.endsWith("/"),
+  "must be a file path, not a directory",
 );
 
 export const StartSideTaskInputSchema = z.strictObject({
@@ -27,12 +38,12 @@ export const StartSideTaskInputSchema = z.strictObject({
   purpose: z.string().trim().min(1).max(500),
   prompt: z.string().trim().min(1).max(32_000),
   projectId: ProjectIdSchema.optional(),
-  outputFile: SideAbsolutePathSchema.optional(),
+  outputFile: SideOutputFileSchema.optional(),
   cwd: SideAbsolutePathSchema.optional(),
   machine: TargetMachineSchema.optional(),
   authorRole: RoleIdSchema.optional(),
   authorVendor: z.string().trim().min(1).max(64).optional(),
-  marker: NoControlCharsSchema.pipe(z.string().trim().min(1).max(120)).optional(),
+  marker: safeText(120).optional(),
 });
 export type StartSideTaskInput = z.infer<typeof StartSideTaskInputSchema>;
 
