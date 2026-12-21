@@ -209,7 +209,7 @@ it("#736 scrolls the scroller when the docked bar would cover a selection near t
   expect(scroller.scrollTop).toBe(116);
 });
 
-it("#817 defers docked bottom scroll nudge while touch is held and flushes it on touchend", () => {
+it("#817/#871 defers docked bar mount and bottom scroll nudge while touch is held and flushes both on touchend", () => {
   vi.useFakeTimers(); mockCoarsePointer(true);
   mockSelectionRect(() => new DOMRect(20, 620, 180, 22));
   render(<DockedQuoteHarness locale="zh-CN" />);
@@ -218,9 +218,10 @@ it("#817 defers docked bottom scroll nudge while touch is held and flushes it on
   const para = screen.getByTestId("bottom-para");
   act(() => { fireEvent.touchStart(para, { touches: [{ clientX: 60, clientY: 630 }] }); });
   selectAndFlush("bottom-para", 0, 26);
-  expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
+  expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
   expect(scroller.scrollTop).toBe(100);
   act(() => { fireEvent.touchEnd(para, { touches: [], changedTouches: [{ clientX: 60, clientY: 630 }] }); });
+  expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
   expect(scroller.scrollTop).toBe(114);
 });
 
