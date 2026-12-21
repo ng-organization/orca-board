@@ -23,14 +23,14 @@ import type { HerdrClientPort, HerdrListResult, RemoteExecParams } from "../adap
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createHttpApp } from "../api/http-app.ts";
-import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
-import { WiringCore } from "../testing/work-groups-910-core-test-fixture.ts";
-import { createAuthService } from "./auth-service.ts";
-import { createBoardService } from "./board-service.ts";
-import { createBoardEventBus } from "./event-bus.ts";
-import { createQuestionService } from "./question-service.ts";
-import type { QuotaService } from "./quota-service.ts";
-import { createWorkGroupService } from "./work-group-service.ts";
+import { createAuthService } from "../service/auth-service.ts";
+import { createBoardService } from "../service/board-service.ts";
+import { createBoardEventBus } from "../service/event-bus.ts";
+import { createQuestionService } from "../service/question-service.ts";
+import type { QuotaService } from "../service/quota-service.ts";
+import { createWorkGroupService } from "../service/work-group-service.ts";
+import { FakeWorkGroupCore } from "./work-groups-805-core-test-fixture.ts";
+import { WiringCore } from "./work-groups-910-core-test-fixture.ts";
 
 const OWNER: Identity = { kind: "owner" };
 const PROJECT_ID = ProjectIdSchema.parse("repo:0123456789abcdef");

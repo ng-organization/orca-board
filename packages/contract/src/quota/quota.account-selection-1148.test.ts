@@ -190,7 +190,7 @@ it("#1148 标准 1：写盘严格联合拒收未知原因码，花名册读取�
   };
   expect(contract.AccountSelectionRecordSchema.safeParse(futureRecord).success).toBe(false);
   const rosterParsed = contract.WorkGroupRosterDocSchema.safeParse({
-    groupId: "wg-1148-read", projectId: "repo:0123456789abcdef", issueNumber: 1148, leadTerminalId: "m1:t1",
+    groupId: "wg-1148-read01", projectId: "repo:0123456789abcdef", issueNumber: 1148, leadTerminalId: "m1:t1",
     configVersion: "a".repeat(64), createdAt: "2026-12-21T08:00:00.000Z",
     members: [{ terminalId: "m1:t2", address: "t2", role: "worker", deliveredReportSeq: 0, accountSelection: futureRecord }],
   });
