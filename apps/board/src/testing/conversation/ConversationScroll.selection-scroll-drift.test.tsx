@@ -27,6 +27,8 @@ const DRIFT_PICK: SelectionPick = {
 const POINTER_MODES: readonly Pointer[] = ["coarse", "fine"];
 const STREAM_GROW_STEPS = 3; // 3 * 48px = 144px > 64px 贴底阈值
 const SCROLL_DOWN_DELTA_PX = 20;
+const SCROLL_UP_STEP_PX = 40;
+const NEAR_BOTTOM_BOUNDARY_PX = 64;
 const SCROLL_UP_DELTA_PX = 80;
 
 const savedMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
@@ -44,7 +46,7 @@ afterEach(() => {
   }
 });
 
-function setupGrownPausedConversation(pointer: Pointer) {
+function setupGrownPausedConversation(pointer: Pointer, growSteps = STREAM_GROW_STEPS) {
   mockPointer(pointer);
   const view = mountConversation({
     initialStatus: "working",
@@ -52,10 +54,10 @@ function setupGrownPausedConversation(pointer: Pointer) {
     outsideText: "区外文本",
   });
   selectInReply(pointer, DRIFT_PICK);
-  for (let i = 0; i < STREAM_GROW_STEPS; i += 1) {
+  for (let i = 0; i < growSteps; i += 1) {
     view.run("stream");
   }
-  expect(view.bottomTop()).toBe(AT_BOTTOM_SCROLL_TOP_PX + STREAM_GROW_STEPS * GROWTH_PX);
+  expect(view.bottomTop()).toBe(AT_BOTTOM_SCROLL_TOP_PX + growSteps * GROWTH_PX);
   expect(view.scroller.scrollTop).toBe(AT_BOTTOM_SCROLL_TOP_PX);
   expect(queryPill()).not.toBeNull();
   return view;
@@ -88,5 +90,58 @@ it.each(POINTER_MODES)(
 
     expect(view.scroller.scrollTop).toBe(scrolledUpTop);
     expect(queryPill()).not.toBeNull();
+  },
+);
+
+it.each(POINTER_MODES)(
+  "#870 选字后流式长高超 64px，滚到新底边后再往上滚超 64px，清空选区后不拉回底部且胶囊保留（%s）",
+  (pointer) => {
+    const view = setupGrownPausedConversation(pointer);
+    view.userScrollTo(view.bottomTop());
+    expect(queryPill()).not.toBeNull();
+
+    const scrolledUpTop = view.bottomTop() - SCROLL_UP_DELTA_PX;
+    view.userScrollTo(scrolledUpTop);
+
+    selectionChanged(clearSelection);
+    view.settle();
+
+    expect(view.scroller.scrollTop).toBe(scrolledUpTop);
+    expect(queryPill()).not.toBeNull();
+  },
+);
+
+it.each(POINTER_MODES)(
+  "#870 选字后流式更新夹在多次小幅往上滚之间累计超 64px，清空选区后不拉回底部且胶囊保留（%s）",
+  (pointer) => {
+    const view = setupGrownPausedConversation(pointer, 1);
+    view.userScrollTo(AT_BOTTOM_SCROLL_TOP_PX - SCROLL_UP_STEP_PX);
+    expect(queryPill()).not.toBeNull();
+
+    view.run("stream");
+    const scrolledUpTop = AT_BOTTOM_SCROLL_TOP_PX - SCROLL_UP_DELTA_PX;
+    view.userScrollTo(scrolledUpTop);
+    view.run("stream");
+
+    selectionChanged(clearSelection);
+    view.settle();
+
+    expect(view.scroller.scrollTop).toBe(scrolledUpTop);
+    expect(queryPill()).not.toBeNull();
+  },
+);
+
+it.each(POINTER_MODES)(
+  "#870 选字后流式长高超 64px 并相对水位恰好往上滚 64px，清空选区后仍恢复贴底并收起胶囊（%s）",
+  (pointer) => {
+    const view = setupGrownPausedConversation(pointer);
+    view.userScrollTo(AT_BOTTOM_SCROLL_TOP_PX - NEAR_BOTTOM_BOUNDARY_PX);
+    expect(queryPill()).not.toBeNull();
+
+    selectionChanged(clearSelection);
+    view.settle();
+
+    expect(view.scroller.scrollTop).toBe(view.bottomTop());
+    expect(queryPill()).toBeNull();
   },
 );
