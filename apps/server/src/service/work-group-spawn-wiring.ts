@@ -113,16 +113,13 @@ export function applyAccountBindingToCommand(params: {
 }): readonly string[] {
   const first = params.command[0];
   const primaryAccountAlias = normalizeRoleAccountAliases(params.role.accountAlias)[0];
-  if (
-    first === undefined ||
-    primaryAccountAlias === undefined ||
-    params.targetMachineCoreId === null
-  ) {
+  const machineId = params.targetMachineCoreId ?? (params.targetMachineName === LOCAL_MACHINE_CODE ? LOCAL_MACHINE_CODE : null);
+  if (first === undefined || primaryAccountAlias === undefined || machineId === null) {
     return params.command;
   }
   return wrapCommandWithAccountBinding({
     bindings: [...params.accountBindings],
-    machineId: params.targetMachineCoreId,
+    machineId,
     localCoreId: params.localCoreId,
     accountAlias: primaryAccountAlias,
     machineDisplayName: params.targetMachineName,

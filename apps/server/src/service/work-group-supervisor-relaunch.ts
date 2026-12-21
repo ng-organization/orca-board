@@ -227,16 +227,19 @@ export function resolveRelaunchPool(input: RelaunchQuotaExhaustedLeadInput): rea
   return [...new Set([...own, ...bound])];
 }
 
-function selectReplacementAccount(input: RelaunchQuotaExhaustedLeadInput): Promise<SelectAccountForRoleResult> {
+export async function selectReplacementAccount(input: RelaunchQuotaExhaustedLeadInput): Promise<SelectAccountForRoleResult> {
   const nowMs = input.nowMs ?? Date.now();
   const runtime = input.accountRuntime ?? createAccountSelectionRuntime({ logger: NOOP_ACCOUNT_LOG, now: () => nowMs });
+  const quotaRead = input.quotaOutput === undefined ? await runtime.readQuota(false) : undefined;
+  const quotaOutput = input.quotaOutput ?? (quotaRead?.ok === true ? quotaRead.output : undefined);
+  const withQuota = quotaOutput !== undefined ? { ...input, quotaOutput } : input;
   const currentAlias = input.leadTerminal.labels["orca.account"] ?? normalizeRoleAccountAliases(input.leadRole.accountAlias)[0];
   return selectAccountForRole({
-    runtime, role: { ...input.leadRole, accountAlias: [...resolveRelaunchPool(input)] }, aiProgram: input.aiProgram,
+    runtime, role: { ...input.leadRole, accountAlias: [...resolveRelaunchPool(withQuota)] }, aiProgram: input.aiProgram,
     model: input.leadRole.model, targetMachineId: input.machineId, targetMachineKey: LOCAL_MACHINE_CODE,
     localCoreId: input.localCoreId ?? null, bindings: input.accountBindings, aiPrograms: input.aiPrograms ?? [input.aiProgram],
     allRoles: input.allRoles ?? [input.leadRole], snapshot: { capturedAtMs: nowMs, terminals: input.terminals },
-    ...(input.quotaOutput !== undefined ? { quotaOutput: input.quotaOutput } : {}),
+    ...(quotaOutput !== undefined ? { quotaOutput } : {}),
     excludeAccountAliases: currentAlias !== undefined ? [currentAlias] : [],
   });
 }
