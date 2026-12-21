@@ -165,15 +165,6 @@ function assemblePayload(
 
 type RawNameSlot = readonly [string | Promise<string>, string | Promise<string>];
 
-function collectStartedPromises(slots: readonly RawNameSlot[]): Promise<string>[] {
-  const started: Promise<string>[] = [];
-  for (const [agentName, projectName] of slots) {
-    if (isPromiseLike(agentName)) started.push(agentName);
-    if (isPromiseLike(projectName)) started.push(projectName);
-  }
-  return started;
-}
-
 function toThrownError(reason: unknown): Error {
   return reason instanceof Error ? reason : new Error(String(reason));
 }
@@ -217,30 +208,32 @@ function resolveFilteredNames(
       projectName: item.projectName,
     }));
   }
+  const startedPromises: Promise<string>[] = [];
   const slots: RawNameSlot[] = [];
   const syncResults: FilteredItemNames[] = [];
-  let hasPromise = false;
+  const invoke = (text: string, field: PrivateTextField): string | Promise<string> => {
+    const out = filter(text, field);
+    if (isPromiseLike(out)) startedPromises.push(out);
+    return out;
+  };
   try {
     for (const item of items) {
-      const agentOut = filter(item.agentName, "agentName");
-      const projectOut = filter(item.projectName, "projectName");
+      const agentOut = invoke(item.agentName, "agentName");
+      const projectOut = invoke(item.projectName, "projectName");
       slots.push([agentOut, projectOut]);
-      if (isPromiseLike(agentOut) || isPromiseLike(projectOut)) {
-        hasPromise = true;
-      } else if (!hasPromise) {
+      if (!isPromiseLike(agentOut) && !isPromiseLike(projectOut) && startedPromises.length === 0) {
         syncResults.push({ agentName: agentOut, projectName: projectOut });
       }
     }
   } catch (err: unknown) {
-    const started = collectStartedPromises(slots);
-    if (started.length > 0) {
-      return Promise.allSettled(started).then(() => {
+    if (startedPromises.length > 0) {
+      return Promise.allSettled(startedPromises).then(() => {
         throw toThrownError(err);
       });
     }
     throw err;
   }
-  return hasPromise ? awaitFilteredNames(slots) : syncResults;
+  return startedPromises.length > 0 ? awaitFilteredNames(slots) : syncResults;
 }
 
 /**

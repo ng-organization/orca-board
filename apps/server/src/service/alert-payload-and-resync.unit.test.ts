@@ -12,6 +12,8 @@ import {
 import {
   createAlertRuleEngine,
   type AlertPresenceReader,
+  type AlertSnapshotOptions,
+  type AlertSnapshotReason,
 } from "./alert-rule-engine.ts";
 import {
   PROJECT_ORCA,
@@ -116,6 +118,25 @@ it("cancels merge-buffered alert when agent leaves to working/idle and resets af
   engine.close();
 });
 
+it("removes stale waiting item and emits error when status switches inside merge window", async () => {
+  const sse: AlertTriggeredDraft[] = [];
+  const engine = createAlertRuleEngine({
+    presenceTracker: NEVER_SUPPRESSED,
+    emitSseAlert: (event) => sse.push(event),
+    sendWebPush: () => {},
+  });
+  engine.onSnapshot(buildSnapshot([agentEntry("m1:t1", "idle")]));
+  engine.onAgentUpserted(agentEntry("m1:t1", "waiting:approval"));
+  await advanceTo(3_500);
+  engine.onAgentUpserted(agentEntry("m1:t1", "error"));
+  await advanceTo(6_500);
+  expect(sse).toHaveLength(0);
+  await advanceTo(8_000);
+  expect(sse).toHaveLength(1);
+  expect(sse[0]).toMatchObject({ severity: "error", tag: "agent:m1:t1", merged: false });
+  engine.close();
+});
+
 it("keeps pushed locks and triggers new entries on resync snapshot without losing removals", async () => {
   const sse: AlertTriggeredDraft[] = [];
   const engine = createAlertRuleEngine({
@@ -123,13 +144,15 @@ it("keeps pushed locks and triggers new entries on resync snapshot without losin
     emitSseAlert: (event) => sse.push(event),
     sendWebPush: () => {},
   });
+  const initReason: AlertSnapshotReason = "initial";
+  const resyncOptions: AlertSnapshotOptions = { reason: "resync" };
   engine.onSnapshot(
     buildSnapshot([
       agentEntry("m1:t1", "idle"),
       agentEntry("m1:t2", "idle"),
       agentEntry("m1:t3", "idle"),
     ]),
-    { reason: "initial" },
+    { reason: initReason },
   );
   engine.onAgentUpserted(agentEntry("m1:t1", "waiting:approval"));
   engine.onAgentUpserted(agentEntry("m1:t3", "error"));
@@ -145,7 +168,7 @@ it("keeps pushed locks and triggers new entries on resync snapshot without losin
       agentEntry("m1:t2", "idle"),
       agentEntry("m1:t4", "error", { project: PROJECT_TODO }),
     ]),
-    { reason: "resync" },
+    resyncOptions,
   );
   await advanceTo(20_000);
   expect(sse).toHaveLength(2);
@@ -162,7 +185,8 @@ it("keeps pushed locks and triggers new entries on resync snapshot without losin
   engine.close();
 });
 
-it("does not emit unhandledRejection when async or sync private-text filters fail", async () => {
+it("does not emit unhandledRejection when agentName rejects and projectName throws sync on same item", async () => {
+  vi.useRealTimers();
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown): void => {
     unhandled.push(reason);
@@ -173,29 +197,27 @@ it("does not emit unhandledRejection when async or sync private-text filters fai
     await expect(
       buildAlertPushPayload(event, {
         filterPrivateText: (text, field) =>
-          field === "agentName" && text === "Claude"
-            ? Promise.reject(new Error("async boom 1"))
-            : Promise.reject(new Error("async boom 2")),
+          field === "agentName"
+            ? Promise.reject(new Error(`async boom ${text}`))
+            : Promise.reject(new Error(`project boom ${text}`)),
       }),
-    ).rejects.toThrow("async boom 1");
+    ).rejects.toThrow("async boom Claude");
 
     await expect(
       Promise.resolve().then(() =>
         buildAlertPushPayload(event, {
           filterPrivateText: (text, field) => {
-            if (field === "agentName" && text === "Claude") {
-              return Promise.reject(new Error("async before sync throw"));
+            if (field === "agentName") {
+              return Promise.reject(new Error(`agent async reject ${text}`));
             }
-            if (text === "agy") throw new Error("sync boom");
-            return text;
+            throw new Error(`project sync throw ${text}`);
           },
         }),
       ),
-    ).rejects.toThrow("sync boom");
+    ).rejects.toThrow("project sync throw orca-board");
 
-    await Promise.resolve();
     await new Promise<void>((resolve) => {
-      queueMicrotask(resolve);
+      setImmediate(resolve);
     });
     expect(unhandled).toHaveLength(0);
   } finally {
