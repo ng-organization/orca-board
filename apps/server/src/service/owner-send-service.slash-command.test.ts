@@ -38,7 +38,7 @@ function makeRuntime(herdrState: "idle" | "working" | "blocked" = "idle"): Agent
     : { ...base, status: herdrState === "working" ? "working" as const : "idle" as const, waitingKind: null };
   return {
     summary, project: { kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "demo" },
-    terminal, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true },
+    terminal, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true },
   };
 }
 
