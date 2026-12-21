@@ -9,7 +9,7 @@ import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import {
   KNOWN_REPLY_MARK, LOCAL_AGENT, REMOTE_AGENT, createDegradeHarness,
   type CommandFailure, type DegradeHarness, type HttpReply, type RuntimeSpec,
-} from "./session-locate-degrade-test-fixture.ts";
+} from "../testing/session-locate-degrade-test-fixture.ts";
 
 const FAILURES: readonly CommandFailure[] = ["timeout", "exit"];
 const opened: DegradeHarness[] = [];
