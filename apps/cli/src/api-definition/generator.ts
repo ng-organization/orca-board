@@ -61,6 +61,8 @@ export const DEFAULT_CLI_ALIASES: Readonly<
   "workGroups.waitAll": [["work-group", "wait-all"]],
   "workGroups.disband": [["work-group", "disband"]],
   "workGroups.merge": [["work-group", "merge"]],
+  "workGroups.dispatch": [["work-group", "dispatch"]],
+  "workGroups.reportDispatch": [["work-group", "report-dispatch"]],
 };
 
 function registerPathOrThrow(

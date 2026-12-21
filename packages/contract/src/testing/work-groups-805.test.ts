@@ -11,17 +11,19 @@ type UnknownRecord = Readonly<Record<string, unknown>>;
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const WORK_GROUPS_DIR = resolve(import.meta.dirname, "../work-groups");
-// #855（M1c-2）新增 workGroups.checkDevice 与 workGroups.spawn，#1056 新增 workGroups.merge，#1098 新增 workGroups.setQueue，#1030 新增 workGroups.waitAll，共 14 个接口。
+// #855（M1c-2）起新增 workGroups.checkDevice 与 workGroups.spawn；#1056 新增 workGroups.merge；#1098 新增 workGroups.setQueue；#1030 新增 workGroups.waitAll；#1127 新增 workGroups.dispatch 与 workGroups.reportDispatch，共 16 个接口。
 const EXPECTED_ROUTES: readonly { readonly keyPath: string; readonly method: string; readonly path: string }[] = [
   { keyPath: "slots.acquire", method: "POST", path: "/slots/acquire" },
   { keyPath: "slots.list", method: "GET", path: "/slots" },
   { keyPath: "slots.release", method: "POST", path: "/slots/release" },
   { keyPath: "workGroups.checkDevice", method: "POST", path: "/work-groups/devices/{machine}/check" },
   { keyPath: "workGroups.disband", method: "POST", path: "/work-groups/{groupId}/disband" },
+  { keyPath: "workGroups.dispatch", method: "POST", path: "/work-groups/dispatch" },
   { keyPath: "workGroups.get", method: "GET", path: "/work-groups/{groupId}" },
   { keyPath: "workGroups.list", method: "GET", path: "/work-groups" },
   { keyPath: "workGroups.merge", method: "POST", path: "/work-groups/{groupId}/merge" },
   { keyPath: "workGroups.report", method: "POST", path: "/work-groups/{groupId}/report" },
+  { keyPath: "workGroups.reportDispatch", method: "POST", path: "/work-groups/dispatch/report" },
   { keyPath: "workGroups.setQueue", method: "POST", path: "/work-groups/{groupId}/queue" },
   { keyPath: "workGroups.spawn", method: "POST", path: "/work-groups/{groupId}/spawn" },
   { keyPath: "workGroups.start", method: "POST", path: "/work-groups" },
@@ -71,7 +73,7 @@ function listTsFiles(dir: string): string[] {
   });
 }
 
-it("#805 标准1：@orca-board/contract 导出工作组与名额全部接口（#1056、#1098、#1030 起 14 个），方法与路径照约定", () => {
+it("#805 标准1：@orca-board/contract 导出工作组与名额全部接口（#1056 + #1098 + #1030 + #1127 起 16 个），方法与路径照约定", () => {
   const procedures = workGroupProcedures();
   const routes = [...procedures.entries()]
     .map(([keyPath, procedure]) => ({ keyPath, ...z.looseObject({ method: z.string(), path: z.string() }).parse(readPath(procedure, ["~orpc", "route"])) }))

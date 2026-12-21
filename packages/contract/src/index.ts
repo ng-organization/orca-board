@@ -268,6 +268,7 @@ export * from "./config/workflow.ts";
 export * from "./config/project-merge.ts";
 export * from "./work-groups/machine-selection.ts";
 export * from "./work-groups/slot-schemas.ts";
+export * from "./work-groups/work-group-dispatch-schemas.ts";
 export * from "./work-groups/work-group-merge-schemas.ts";
 export * from "./work-groups/work-group-schemas.ts";
 export * from "./work-groups/work-group-spawn-schemas.ts";
@@ -276,11 +277,13 @@ export {
   acquireSlotProcedure,
   checkWorkGroupDeviceProcedure,
   disbandWorkGroupProcedure,
+  dispatchWorkGroupsProcedure,
   getWorkGroupProcedure,
   listSlotsProcedure,
   listWorkGroupsProcedure,
   mergeWorkGroupProcedure,
   releaseSlotProcedure,
+  reportDispatchProcedure,
   reportWorkGroupProcedure,
   setWorkGroupQueueProcedure,
   spawnWorkGroupProcedure,

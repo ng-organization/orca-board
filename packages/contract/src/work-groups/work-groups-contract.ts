@@ -43,6 +43,12 @@ import {
   WorkGroupMergesDocSchema,
 } from "./work-group-merge-schemas.ts";
 import {
+  DispatchWorkGroupsInputSchema,
+  DispatchWorkGroupsOutputSchema,
+  ReportDispatchInputSchema,
+  ReportDispatchOutputSchema,
+} from "./work-group-dispatch-schemas.ts";
+import {
   CheckWorkGroupDeviceInputSchema,
   CheckWorkGroupDeviceOutputSchema,
   SpawnWorkGroupInputSchema,
@@ -224,6 +230,41 @@ export const mergeWorkGroupProcedure = defineProcedure({
   .input(MergeWorkGroupInputSchema)
   .output(MergeWorkGroupOutputSchema);
 
+export const dispatchWorkGroupsProcedure = defineProcedure({
+  method: "POST",
+  path: "/work-groups/dispatch",
+  summary: "Launch a controller-pinned dispatcher terminal outside any work group",
+  description:
+    "Validates that the caller is owner or liaison and that the target machine is master m1, stages an isolated 0700 role directory with a 0600 scoped credential and thin orca CLI, launches the dispatcher terminal with noParent=true and no work-group label, and sends the rendered charter with the event.",
+  tags: ["work-groups"],
+  access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_START_SCOPE,
+  cli: { exposeToAiCli: true },
+})
+  .input(DispatchWorkGroupsInputSchema)
+  .output(DispatchWorkGroupsOutputSchema);
+
+export const reportDispatchProcedure = defineProcedure({
+  method: "POST",
+  path: "/work-groups/dispatch/report",
+  summary: "Submit a structured done, decide, or stuck report to the dispatch inbox",
+  description:
+    "Validates report payload against DoneReportPayloadSchema, DecideReportPayloadSchema, or StuckReportPayloadSchema with a positive integer seq, idempotently writes a compact summary and external links entry into oin-dispatch deduplicated by from + seq, and retains all unread plus the latest 50 read entries.",
+  tags: ["work-groups"],
+  access: {
+    auth: "bearer",
+    allowedIdentities: ["owner", "role", "standalone_agent"],
+  },
+  scope: {
+    owner: "all",
+    role: "bound_work_group",
+    standaloneAgent: "self_only",
+  },
+  cli: { exposeToAiCli: true },
+})
+  .input(ReportDispatchInputSchema)
+  .output(ReportDispatchOutputSchema);
+
 export const acquireSlotProcedure = defineProcedure({
   method: "POST",
   path: "/slots/acquire",
@@ -312,4 +353,8 @@ export const WORK_GROUPS_COMMON_SCHEMAS = {
   WorkGroupMergesDoc: { schema: WorkGroupMergesDocSchema },
   MergeWorkGroupInput: { schema: MergeWorkGroupInputSchema },
   MergeWorkGroupOutput: { schema: MergeWorkGroupOutputSchema },
+  DispatchWorkGroupsInput: { schema: DispatchWorkGroupsInputSchema },
+  DispatchWorkGroupsOutput: { schema: DispatchWorkGroupsOutputSchema },
+  ReportDispatchInput: { schema: ReportDispatchInputSchema },
+  ReportDispatchOutput: { schema: ReportDispatchOutputSchema },
 } as const;

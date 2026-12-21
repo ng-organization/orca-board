@@ -17,7 +17,7 @@ import {
 } from "./work-group-terminal-address.ts";
 
 export interface TrackedSpawnedRole {
-  readonly groupId: WorkGroupDocGroupId;
+  readonly groupId: WorkGroupDocGroupId | null;
   readonly agentId: AgentId;
   readonly terminalId: string;
   readonly address: string;
@@ -129,7 +129,7 @@ export class WorkGroupCleanupTracker {
     const matched: TrackedSpawnedRole[] = [];
     for (const entry of this.entries.values()) {
       const inGroup =
-        entry.groupId === groupId ||
+        (entry.groupId !== null && entry.groupId === groupId) ||
         memberRefs.some(
           (ref) =>
             sameTerminalRef(entry.address, ref, machineCtx) ||

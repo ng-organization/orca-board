@@ -49,7 +49,7 @@ export interface RosterOpContext {
   readonly nowIso: string;
 }
 
-function generateGroupId(issueNumber: number): WorkGroupDocGroupId {
+export function generateGroupId(issueNumber: number): WorkGroupDocGroupId {
   const bytes = randomBytes(GROUP_SUFFIX_LENGTH);
   let suffix = "";
   for (const byte of bytes) suffix += GROUP_SUFFIX_ALPHABET[byte % GROUP_SUFFIX_ALPHABET.length] ?? "0";
@@ -96,13 +96,18 @@ async function updateIndexDoc(
   });
 }
 
+type StartWorkGroupInDocsInput = Pick<StartWorkGroupInput, "projectId" | "issueNumber"> & {
+  readonly leadTerminalId: string;
+  readonly groupId?: WorkGroupDocGroupId;
+};
+
 async function allocateFreshGroupRoster(
   ctx: RosterOpContext,
-  input: StartWorkGroupInput,
+  input: StartWorkGroupInDocsInput,
   issueQueue: readonly number[],
 ): Promise<WorkGroupRosterDoc> {
-  for (let i = 0; i < 8; i += 1) {
-    const groupId = generateGroupId(input.issueNumber);
+  const candidates = input.groupId !== undefined ? [input.groupId] : Array.from({ length: 8 }, () => generateGroupId(input.issueNumber));
+  for (const groupId of candidates) {
     const roster: WorkGroupRosterDoc = {
       groupId, projectId: input.projectId, issueNumber: input.issueNumber,
       issueQueue: [...issueQueue], completedIssues: [], leadTerminalId: input.leadTerminalId,
@@ -123,7 +128,7 @@ async function allocateFreshGroupRoster(
 
 export async function startWorkGroupInDocs(
   ctx: RosterOpContext,
-  input: StartWorkGroupInput,
+  input: StartWorkGroupInDocsInput,
   issueQueue: readonly number[] = [],
 ): Promise<StartWorkGroupOutput> {
   const roster = await allocateFreshGroupRoster(ctx, input, issueQueue);
