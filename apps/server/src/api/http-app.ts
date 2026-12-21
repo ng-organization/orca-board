@@ -19,6 +19,7 @@ import {
   buildBackendUnavailableResponse,
   buildForbiddenHostResponse,
 } from "./http-error-page.ts";
+import { createJsonCompressionMiddleware } from "./http-json-compression.ts";
 import { createOrpcRouter, type CreateOrpcRouterOptions } from "./orpc-router.ts";
 import {
   buildOpenApiHandlerOptions,
@@ -213,8 +214,11 @@ export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const pid = options.pid ?? process.pid;
   const startedAt = options.startedAt ?? new Date().toISOString();
   const buildMetadata = resolveHealthBuildMetadata(options.buildMetadata, options.readBoardStaticAsset);
+  const jsonCompression = createJsonCompressionMiddleware();
   app.use("*", createSecurityHeadersMiddleware());
   app.use("*", createHostGuardMiddleware(resolveExtraAllowedHosts, options.getTailscaleHostStatus, options.logger));
+  app.use("/health", jsonCompression);
+  app.use(`${API_PREFIX}/*`, jsonCompression);
   app.get("/health", (c) => {
     const shuttingDown = isShuttingDown();
     const payload = buildHealthPayload({ shuttingDown, pid, startedAt, buildMetadata, getTailscaleHostStatus: options.getTailscaleHostStatus });
