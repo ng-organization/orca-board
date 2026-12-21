@@ -16,6 +16,7 @@ export const SEGMENT3_ERROR_CODES = [
   "TERMINAL_NOT_FOUND",
   "CONVERSATION_SESSION_NOT_FOUND",
   "CONVERSATION_OUTPUT_NOT_FOUND",
+  "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE",
   "INVALID_CURSOR",
   "AGENT_STATUS_NOT_SENDABLE",
   "AGENT_NOT_RUNNING",
@@ -24,6 +25,7 @@ export const SEGMENT3_ERROR_CODES = [
   "IMAGE_TOO_LARGE",
   "UNSUPPORTED_IMAGE_TYPE",
   "MACHINE_UNREACHABLE",
+  "MACHINE_BUSY_TIMEOUT",
 ] as const;
 
 export type Segment3ErrorCode = (typeof SEGMENT3_ERROR_CODES)[number];
@@ -46,6 +48,7 @@ export const SEGMENT3_ERROR_MESSAGE_I18N_KEYS = {
   TERMINAL_NOT_FOUND: "errors.message.terminal_not_found",
   CONVERSATION_SESSION_NOT_FOUND: "errors.message.conversation_session_not_found",
   CONVERSATION_OUTPUT_NOT_FOUND: "errors.message.conversation_output_not_found",
+  CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE: "errors.message.conversation_locate_temporarily_unavailable",
   INVALID_CURSOR: "errors.message.invalid_cursor",
   AGENT_STATUS_NOT_SENDABLE: "errors.message.agent_status_not_sendable",
   AGENT_NOT_RUNNING: "errors.message.agent_not_running",
@@ -54,6 +57,7 @@ export const SEGMENT3_ERROR_MESSAGE_I18N_KEYS = {
   IMAGE_TOO_LARGE: "errors.message.image_too_large",
   UNSUPPORTED_IMAGE_TYPE: "errors.message.unsupported_image_type",
   MACHINE_UNREACHABLE: "errors.message.machine_unreachable",
+  MACHINE_BUSY_TIMEOUT: "errors.message.machine_busy_timeout",
 } as const satisfies Readonly<Record<Segment3ErrorCode, `errors.message.${string}`>>;
 
 export const SEGMENT3_AI_HINT_I18N_KEYS = {
@@ -72,6 +76,7 @@ export const SEGMENT3_ERROR_EXIT_CATEGORIES = {
   TERMINAL_NOT_FOUND: "error",
   CONVERSATION_SESSION_NOT_FOUND: "error",
   CONVERSATION_OUTPUT_NOT_FOUND: "error",
+  CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE: "backend_unavailable",
   INVALID_CURSOR: "usage",
   AGENT_STATUS_NOT_SENDABLE: "error",
   AGENT_NOT_RUNNING: "error",
@@ -80,6 +85,7 @@ export const SEGMENT3_ERROR_EXIT_CATEGORIES = {
   IMAGE_TOO_LARGE: "usage",
   UNSUPPORTED_IMAGE_TYPE: "usage",
   MACHINE_UNREACHABLE: "backend_unavailable",
+  MACHINE_BUSY_TIMEOUT: "backend_unavailable",
 } as const;
 
 export const TerminalNotFoundErrorDataSchema = z.strictObject({
@@ -269,5 +275,33 @@ export const MACHINE_UNREACHABLE_ERROR = {
     status: 503,
     message: "MACHINE_UNREACHABLE",
     data: MachineUnreachableErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const ConversationLocateTemporarilyUnavailableErrorDataSchema = z.strictObject({
+  params: z.strictObject({ agentId: AgentIdSchema }),
+  retryable: z.literal(true),
+  aiHint: z.literal("retry_with_backoff"),
+});
+
+export const CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE_ERROR = {
+  CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE: {
+    status: 503,
+    message: "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE",
+    data: ConversationLocateTemporarilyUnavailableErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const MachineBusyTimeoutErrorDataSchema = z.strictObject({
+  params: z.strictObject({ machineCode: MachineCodeSchema }),
+  retryable: z.literal(true),
+  aiHint: z.literal("retry_with_backoff"),
+});
+
+export const MACHINE_BUSY_TIMEOUT_ERROR = {
+  MACHINE_BUSY_TIMEOUT: {
+    status: 503,
+    message: "MACHINE_BUSY_TIMEOUT",
+    data: MachineBusyTimeoutErrorDataSchema,
   },
 } as const satisfies ErrorMap;

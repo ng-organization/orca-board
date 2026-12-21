@@ -4,6 +4,8 @@ import type { zhCnConversation } from "../zh-CN/conversation.ts";
 export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.loading": "Loading conversation…",
   "conversation.updating_cached": "Updating…",
+  "conversation.retrying_locate": "Retrying conversation read…",
+  "conversation.retrying_machine_busy": "Target machine is busy, retrying…",
   "conversation.empty_title": "No conversation yet",
   "conversation.empty_body":
     "This AI just started and has not spoken yet. Messages will appear here live.",

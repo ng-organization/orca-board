@@ -105,7 +105,7 @@ export const REMOTE_LOCATE_PY = [
   "   except Exception: pass",
   "  else:",
   "   try:",
-  "    out=subprocess.run(['lsof','-Fn','-p',str(pid)],capture_output=True,text=True).stdout",
+  "    out=subprocess.run(['lsof','-Fn','-p',str(pid)],capture_output=True,text=True,timeout=2).stdout",
   "    fds=[ln[1:] for ln in out.splitlines() if ln.startswith('n')]",
   "   except Exception: pass",
   "  for p in fds:",
@@ -117,6 +117,27 @@ export const REMOTE_LOCATE_PY = [
   "   print(json.dumps({'kind':'located','sessionId':sid,'filePath':fp,'fullFilePath':ffp,'fileExists':os.path.isfile(fp),'foregroundAlive':fg_alive}));sys.exit(0)",
   " print(json.dumps({'kind':'empty','foregroundAlive':fg_alive}));sys.exit(0)",
 ].join("\n");
+
+function parseRemoteLocateStdout(
+  stdout: string,
+  provider: SessionLocateTarget["provider"],
+): SessionLocateResult {
+  if (stdout.length === 0) return { kind: "empty" };
+  const parsed = parseJson(stdout, RemoteLocateResultSchema);
+  const fg = parsed.foregroundAlive !== undefined ? { foregroundAlive: parsed.foregroundAlive } : {};
+  if (parsed.kind === "empty") return { kind: "empty", ...fg };
+  return {
+    kind: "located",
+    ...fg,
+    session: {
+      provider,
+      sessionId: parsed.sessionId,
+      filePath: parsed.filePath,
+      fullFilePath: parsed.fullFilePath,
+      fileExists: parsed.fileExists,
+    },
+  };
+}
 
 export async function locateRemoteSession(params: {
   readonly target: SessionLocateTarget;
@@ -136,43 +157,18 @@ export async function locateRemoteSession(params: {
         machineName,
         machineCode: target.machineCode,
         argv: [
-          "python3",
-          "-c",
-          REMOTE_LOCATE_PY,
-          target.provider,
-          String(target.rootPid ?? 0),
-          String(target.foregroundPid ?? 0),
-          target.cwd,
+          "python3", "-c", REMOTE_LOCATE_PY, target.provider,
+          String(target.rootPid ?? 0), String(target.foregroundPid ?? 0), target.cwd,
         ],
         timeoutSeconds: params.timeoutSeconds,
       });
     } catch (err: unknown) {
       return err instanceof Error ? { kind: "unreachable" } : { kind: "unreachable" };
     }
-    if (res.timed_out || res.code !== 0) {
-      return { kind: "unreachable" };
+    if (res.timed_out) {
+      return { kind: "temporarily_unavailable", scope: "remote", reason: "remote_exec_timeout" };
     }
-    const stdout = res.stdout.toString("utf8").trim();
-    if (stdout.length === 0) {
-      return { kind: "empty" };
-    }
-    const parsed = parseJson(stdout, RemoteLocateResultSchema);
-    if (parsed.kind === "empty") {
-      return {
-        kind: "empty",
-        ...(parsed.foregroundAlive !== undefined ? { foregroundAlive: parsed.foregroundAlive } : {}),
-      };
-    }
-    return {
-      kind: "located",
-      ...(parsed.foregroundAlive !== undefined ? { foregroundAlive: parsed.foregroundAlive } : {}),
-      session: {
-        provider: target.provider,
-        sessionId: parsed.sessionId,
-        filePath: parsed.filePath,
-        fullFilePath: parsed.fullFilePath,
-        fileExists: parsed.fileExists,
-      },
-    };
+    if (res.code !== 0) return { kind: "unreachable" };
+    return parseRemoteLocateStdout(res.stdout.toString("utf8").trim(), target.provider);
   });
 }

@@ -201,6 +201,8 @@ const DIRECT_DOMAIN_ERROR_ENTRIES = [
   ["UNSUPPORTED_IMAGE_TYPE", "conversation.error_image_type"],
   ["IMAGE_ATTACHMENT_NOT_FOUND", "conversation.error_image_expired"],
   ["MACHINE_UNREACHABLE", "conversation.error_machine_unreachable"],
+  ["MACHINE_BUSY_TIMEOUT", "conversation.retrying_machine_busy"],
+  ["CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE", "conversation.retrying_locate"],
   ["TERMINAL_NOT_FOUND", "conversation.error_not_found"],
   ["CONVERSATION_SESSION_NOT_FOUND", "conversation.error_not_found"],
   ["CONVERSATION_OUTPUT_NOT_FOUND", "conversation.error_not_found"],

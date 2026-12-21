@@ -14,10 +14,11 @@ import {
 import { AGENT_NOT_FOUND_ERROR } from "../api-definition/errors.ts";
 import { defineProcedure } from "../api-definition/procedure.ts";
 import {
-  AGENT_NOT_RUNNING_ERROR, AGENT_STATUS_NOT_SENDABLE_ERROR, CONVERSATION_OUTPUT_NOT_FOUND_ERROR,
+  AGENT_NOT_RUNNING_ERROR, AGENT_STATUS_NOT_SENDABLE_ERROR,
+  CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE_ERROR, CONVERSATION_OUTPUT_NOT_FOUND_ERROR,
   CONVERSATION_SESSION_NOT_FOUND_ERROR, IMAGE_ATTACHMENT_NOT_FOUND_ERROR, IMAGE_TOO_LARGE_ERROR,
-  INVALID_CURSOR_ERROR, MACHINE_UNREACHABLE_ERROR, TERMINAL_NOT_FOUND_ERROR, TERMINAL_NOT_READY_ERROR,
-  UNSUPPORTED_IMAGE_TYPE_ERROR,
+  INVALID_CURSOR_ERROR, MACHINE_BUSY_TIMEOUT_ERROR, MACHINE_UNREACHABLE_ERROR,
+  TERMINAL_NOT_FOUND_ERROR, TERMINAL_NOT_READY_ERROR, UNSUPPORTED_IMAGE_TYPE_ERROR,
 } from "./conversation-errors.ts";
 import { PlainTerminalSummarySchema, ReadTerminalScreenInputSchema, ReadTerminalScreenOutputSchema } from "../terminals/terminals.ts";
 import { BOARD_DEVICE_CREDENTIAL_REQUIRED_ERROR } from "../questions/question-errors.ts";
@@ -47,7 +48,14 @@ export const getConversationProcedure = defineProcedure({
   scope: CONVERSATION_READ_SCOPE,
   cli: { exposeToAiCli: false },
 })
-  .errors({ ...AGENT_NOT_FOUND_ERROR, ...CONVERSATION_SESSION_NOT_FOUND_ERROR, ...INVALID_CURSOR_ERROR, ...MACHINE_UNREACHABLE_ERROR })
+  .errors({
+    ...AGENT_NOT_FOUND_ERROR,
+    ...CONVERSATION_SESSION_NOT_FOUND_ERROR,
+    ...CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE_ERROR,
+    ...INVALID_CURSOR_ERROR,
+    ...MACHINE_UNREACHABLE_ERROR,
+    ...MACHINE_BUSY_TIMEOUT_ERROR,
+  })
   .input(GetConversationInputSchema)
   .output(GetConversationOutputSchema);
 
@@ -77,7 +85,13 @@ export const getConversationOutputProcedure = defineProcedure({
   scope: CONVERSATION_READ_SCOPE,
   cli: { exposeToAiCli: false },
 })
-  .errors({ ...AGENT_NOT_FOUND_ERROR, ...CONVERSATION_OUTPUT_NOT_FOUND_ERROR, ...INVALID_CURSOR_ERROR, ...MACHINE_UNREACHABLE_ERROR })
+  .errors({
+    ...AGENT_NOT_FOUND_ERROR,
+    ...CONVERSATION_OUTPUT_NOT_FOUND_ERROR,
+    ...INVALID_CURSOR_ERROR,
+    ...MACHINE_UNREACHABLE_ERROR,
+    ...MACHINE_BUSY_TIMEOUT_ERROR,
+  })
   .input(GetConversationOutputInputSchema)
   .output(GetConversationOutputOutputSchema);
 

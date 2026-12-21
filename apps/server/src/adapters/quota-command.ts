@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { sendProcessGroupSignal } from "./bounded-command.ts";
 import { buildScrubbedSubprocessEnv } from "./paths.ts";
 
 const DEFAULT_QUOTA_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
@@ -50,25 +51,6 @@ function processGroupHasMembers(pid: number | undefined): boolean {
   } catch (err: unknown) {
     const code = err instanceof Error && "code" in err ? err.code : undefined;
     return code === "EPERM";
-  }
-}
-
-function sendGroupSignal(
-  pid: number | undefined,
-  signal: NodeJS.Signals,
-  groupOnly = false,
-): void {
-  if (pid === undefined || pid <= 0) return;
-  const targets = groupOnly ? [-pid] : [-pid, pid];
-  for (const target of targets) {
-    try {
-      process.kill(target, signal);
-      return;
-    } catch (err: unknown) {
-      const code = err instanceof Error && "code" in err ? err.code : undefined;
-      if (code === "ESRCH" || code === "EPERM") continue;
-      throw err;
-    }
   }
 }
 
@@ -206,11 +188,11 @@ function createTerminationController(params: {
     if (killing || settled) return;
     killing = true;
     clearTimerList();
-    sendGroupSignal(pid, "SIGTERM");
+    sendProcessGroupSignal(pid, "SIGTERM");
     sigkillTimer = setTimeout(() => {
       sigkillTimer = null;
       sigkillSent = true;
-      sendGroupSignal(pid, "SIGKILL", childClosed);
+      sendProcessGroupSignal(pid, "SIGKILL", childClosed);
       if (pendingCloseResult !== null) { complete(pendingCloseResult); return; }
       const settle = setTimeout(() => { complete(fallback); }, QUOTA_POST_KILL_SETTLE_MS);
       settle.unref();

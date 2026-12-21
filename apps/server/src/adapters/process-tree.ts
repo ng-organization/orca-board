@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process";
 import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import { runBoundedCommand, toBoundedCommandError } from "./bounded-command.ts";
 import {
   bfsFromStartPid,
   buildProcessIndex,
@@ -13,8 +12,6 @@ import {
 } from "./remote-process-check.ts";
 
 export type { LocalProcessStatus, ProcessNodeInfo };
-
-const execFileAsync = promisify(execFile);
 
 const EXPECTED_PROC_FS_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
@@ -97,11 +94,10 @@ export function parsePsPidPpidOutput(stdout: string): ProcessNodeInfo[] {
 }
 
 async function listPsProcesses(): Promise<readonly ProcessNodeInfo[]> {
-  const { stdout } = await execFileAsync("ps", ["-eo", "pid=,ppid=,comm="], {
-    timeout: 3000,
-    maxBuffer: 1024 * 1024,
-  });
-  return parsePsPidPpidOutput(stdout);
+  const argv = ["ps", "-eo", "pid=,ppid=,comm="] as const;
+  const res = await runBoundedCommand({ argv, timeoutMs: 3000, maxBufferBytes: 1024 * 1024 });
+  if (!res.ok) throw toBoundedCommandError(argv, res);
+  return parsePsPidPpidOutput(res.stdout);
 }
 
 async function listLinuxOpenFiles(pid: number): Promise<readonly string[]> {
@@ -127,21 +123,16 @@ async function listLinuxOpenFiles(pid: number): Promise<readonly string[]> {
 }
 
 async function listLsofOpenFiles(pid: number): Promise<readonly string[]> {
-  try {
-    const { stdout } = await execFileAsync("lsof", ["-Fn", "-p", String(pid)], {
-      timeout: 3000,
-      maxBuffer: 1024 * 1024,
-    });
-    return stdout
-      .split(/\r?\n/u)
-      .filter((line) => line.startsWith("n"))
-      .map((line) => line.slice(1));
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === 1) {
-      return [];
-    }
-    throw err;
+  const argv = ["lsof", "-Fn", "-p", String(pid)] as const;
+  const res = await runBoundedCommand({ argv, timeoutMs: 3000, maxBufferBytes: 1024 * 1024 });
+  if (!res.ok) {
+    if (res.kind === "non_zero_exit" && res.exitCode === 1) return [];
+    throw toBoundedCommandError(argv, res);
   }
+  return res.stdout
+    .split(/\r?\n/u)
+    .filter((line) => line.startsWith("n"))
+    .map((line) => line.slice(1));
 }
 
 async function readLinuxCmdline(pid: number): Promise<readonly string[]> {
@@ -178,24 +169,25 @@ async function inspectPosixLocalProcess(pid: number): Promise<LocalProcessStatus
     }
     if (!(err instanceof Error && "code" in err && err.code === "EPERM")) throw err;
   }
-  try {
-    const [scRes, argsRes] = await Promise.all([
-      execFileAsync("ps", ["-o", "state=,comm=", "-p", String(pid)], {
-        timeout: 2000,
-        maxBuffer: 64 * 1024,
-      }),
-      execFileAsync("ps", ["-o", "args=", "-p", String(pid)], {
-        timeout: 2000,
-        maxBuffer: 64 * 1024,
-      }),
-    ]);
-    return parsePosixPsOutput(scRes.stdout, argsRes.stdout);
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === 1) {
+  const scArgv = ["ps", "-o", "state=,comm=", "-p", String(pid)] as const;
+  const argsArgv = ["ps", "-o", "args=", "-p", String(pid)] as const;
+  const [scRes, argsRes] = await Promise.all([
+    runBoundedCommand({ argv: scArgv, timeoutMs: 2000, maxBufferBytes: 64 * 1024 }),
+    runBoundedCommand({ argv: argsArgv, timeoutMs: 2000, maxBufferBytes: 64 * 1024 }),
+  ]);
+  if (!scRes.ok) {
+    if (scRes.kind === "non_zero_exit" && scRes.exitCode === 1) {
       return { alive: false, comm: null, argv: [] };
     }
-    throw err;
+    throw toBoundedCommandError(scArgv, scRes);
   }
+  if (!argsRes.ok) {
+    if (argsRes.kind === "non_zero_exit" && argsRes.exitCode === 1) {
+      return { alive: false, comm: null, argv: [] };
+    }
+    throw toBoundedCommandError(argsArgv, argsRes);
+  }
+  return parsePosixPsOutput(scRes.stdout, argsRes.stdout);
 }
 
 export async function inspectLocalProcess(pid: number): Promise<LocalProcessStatus> {

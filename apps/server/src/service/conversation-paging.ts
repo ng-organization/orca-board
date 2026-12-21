@@ -50,8 +50,10 @@ export type ConversationErrorResult =
   | { readonly ok: false; readonly code: "AGENT_NOT_FOUND"; readonly agentId: AgentId }
   | { readonly ok: false; readonly code: "CONVERSATION_SESSION_NOT_FOUND"; readonly agentId: AgentId; readonly sessionId: ConversationSessionId }
   | { readonly ok: false; readonly code: "CONVERSATION_OUTPUT_NOT_FOUND"; readonly agentId: AgentId; readonly outputId: OutputRefId }
+  | { readonly ok: false; readonly code: "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE"; readonly agentId: AgentId }
   | { readonly ok: false; readonly code: "INVALID_CURSOR"; readonly field: string }
-  | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode };
+  | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode }
+  | { readonly ok: false; readonly code: "MACHINE_BUSY_TIMEOUT"; readonly machineCode: MachineCode };
 
 export type GetConversationResult =
   | { readonly ok: true; readonly output: GetConversationOutput }
@@ -270,40 +272,34 @@ export async function loadSessionConversationPage(params: {
 }): Promise<GetConversationResult> {
   let endByteOffset: number | null = null;
   if (params.input.beforeCursor !== undefined) {
-    const verified = params.cursorSigner.verify(params.input.beforeCursor, {
-      scope: "conversation", agentId: params.input.agentId, sessionId: params.session.sessionId,
-    });
+    const verified = params.cursorSigner.verify(params.input.beforeCursor, { scope: "conversation", agentId: params.input.agentId, sessionId: params.session.sessionId });
     if (!verified.ok) return { ok: false, code: "INVALID_CURSOR", field: "beforeCursor" };
     endByteOffset = verified.offsetBytes;
   }
   const includeQueue = params.isCurrent && params.input.beforeCursor === undefined;
-  let page: BackwardPageOutcome;
   try {
-    page = await scanBackwardPage({
+    const page = await scanBackwardPage({
       fileReader: params.fileReader, providerReader: params.providerReader, agentId: params.input.agentId,
       session: params.session, endByteOffset, limit: params.input.limit ?? CONVERSATION_DEFAULT_PAGE_LIMIT,
       outputStore: params.outputStore, deliveryMatcher: includeQueue ? (params.deliveryMatcher ?? null) : null,
       ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}), nowMs: params.nowMs,
     });
-    let rawTelemetry = page.telemetry;
-    if (
-      includeQueue &&
-      page.exists &&
-      params.session.provider === "claude_code" &&
-      page.earliestOffset > 0 &&
-      (rawTelemetry.modelId === null || rawTelemetry.usedTokens === null)
-    ) {
-      rawTelemetry = await scanBackwardForMissingClaudeTelemetry({
-        fileReader: params.fileReader,
-        providerReader: params.providerReader,
-        session: params.session,
-        startBeforeOffset: page.earliestOffset,
-        current: rawTelemetry,
-      });
-    }
+    const needTelemetryBackfill =
+      includeQueue && page.exists && params.session.provider === "claude_code" &&
+      page.earliestOffset > 0 && (page.telemetry.modelId === null || page.telemetry.usedTokens === null);
+    const rawTelemetry = needTelemetryBackfill
+      ? await scanBackwardForMissingClaudeTelemetry({
+          fileReader: params.fileReader, providerReader: params.providerReader,
+          session: params.session, startBeforeOffset: page.earliestOffset, current: page.telemetry,
+        })
+      : page.telemetry;
     return formatBackwardPageResult({ ...params, page, rawTelemetry });
   } catch (err: unknown) {
-    if (err instanceof RemoteMachineExecError) return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: err.machineCode };
+    if (err instanceof RemoteMachineExecError) return toRemoteExecErrorResult(err);
     throw err;
   }
+}
+
+export function toRemoteExecErrorResult(err: RemoteMachineExecError): ConversationErrorResult {
+  return { ok: false, code: err.timedOut ? "MACHINE_BUSY_TIMEOUT" : "MACHINE_UNREACHABLE", machineCode: err.machineCode };
 }
