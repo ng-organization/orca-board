@@ -210,7 +210,6 @@ export const zhCnBoard = {
   "board.activity_just_now": "刚刚",
   "board.activity_minutes_ago": { other: "{count} 分钟前" },
   "board.activity_hours_ago": { other: "{count} 小时前" },
-  "board.activity_hours_minutes_ago": "{hours} 小时 {minutes} 分钟前",
   "board.activity_days_ago": { other: "{count} 天前" },
   "board.waiting_merge_queue_position": "等合并 #{pr}，第 {position} 位，{duration}",
   "board.waiting_merge_queue": "等合并 #{pr}，{duration}",

@@ -6,7 +6,13 @@ import {
 } from "@orca-board/contract";
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { scrubHomePaths } from "../adapters/path-scrubber.ts";
-import { HERDR_WHERE_LABEL, ORCA_NAME_LABEL, parseHerdrAddress } from "./board-helpers.ts";
+import {
+  HERDR_PURPOSE_LABEL,
+  HERDR_WHERE_LABEL,
+  ORCA_NAME_LABEL,
+  ORCA_PURPOSE_LABEL,
+  parseHerdrAddress,
+} from "./board-helpers.ts";
 
 const POSIX_SIGNAL_EXIT_OFFSET = 128;
 const NORMAL_SHUTDOWN_SIGNALS: ReadonlySet<number> = new Set([1, 2, 15]);
@@ -149,6 +155,8 @@ export interface AgentDisplayParts {
 
 const MAX_DEFAULT_FOLDER_LENGTH = 80;
 const TERMINAL_ADDRESS_NAME_RE = /^(?:[A-Za-z0-9._-]+[:/])?t\d+p?$/iu;
+const NUMERIC_TAB_INDEX_RE = /^\d+$/u;
+const TRAILING_TAB_INDEX_WHERE_RE = /^(?:.+\s\/\s)?\d+$/u;
 
 function normalizeDisplayText(raw: string | null | undefined, maxLength?: number): string | null {
   if (raw === undefined || raw === null) {
@@ -169,13 +177,20 @@ function isTerminalAddressLike(candidate: string, address: string): boolean {
   return TERMINAL_ADDRESS_NAME_RE.test(candidate);
 }
 
-/** A name tier fit to show: cleaned, and not a terminal address standing in for a name. */
+/** A name tier fit to show: cleaned, and neither a terminal address nor a bare numeric tab index. */
 export function normalizeNonAddressName(
   raw: string | null | undefined,
   address: string,
 ): string | null {
   const cleaned = normalizeDisplayText(raw, MAX_AGENT_NAME_LENGTH);
-  return cleaned === null || isTerminalAddressLike(cleaned, address) ? null : cleaned;
+  if (
+    cleaned === null ||
+    NUMERIC_TAB_INDEX_RE.test(cleaned) ||
+    isTerminalAddressLike(cleaned, address)
+  ) {
+    return null;
+  }
+  return cleaned;
 }
 
 function extractFolderDisplayName(terminal: HerdrTerminal, homeDir?: string): string {
@@ -216,15 +231,29 @@ export function stripProjectPrefixFromWhere(
   return stripped.length > 0 ? stripped : whereLabel;
 }
 
+function resolveMeaningfulWhereName(
+  rawWhere: string | null,
+  projectName: string | null | undefined,
+): string | null {
+  if (rawWhere === null) {
+    return null;
+  }
+  const stripped = stripProjectPrefixFromWhere(rawWhere, projectName);
+  if (NUMERIC_TAB_INDEX_RE.test(stripped) || TRAILING_TAB_INDEX_WHERE_RE.test(stripped)) {
+    return null;
+  }
+  return stripped.slice(0, MAX_AGENT_NAME_LENGTH);
+}
+
 /**
- * Resolves an AI conversation's display parts in four tiers:
+ * Resolves an AI conversation's display parts in tiers:
  * 1. `orca.name` terminal label (`customName`)
- * 2. Herdr `where` terminal label (with leading `<projectName> / ` stripped when matched)
- * 3. herdr-core's terminal name, when it is not an address (someone named it on purpose,
- *    e.g. `hc run --name`; kept so that information is not lost)
- * 4. the terminal's folder name (`defaultFolderName`); the front end joins it with the
+ * 2. Herdr `where` terminal label when it carries a meaningful title rather than a numeric tab index
+ * 3. herdr-core's terminal name, when it is neither an address nor pure digits
+ * 4. `orca.purpose` / `purpose` terminal label when present and non-numeric
+ * 5. the terminal's folder name (`defaultFolderName`); the front end joins it with the
  *    provider via the dictionary (`board.agent_default_name`), so no UI wording is built here.
- * Terminal addresses like `t2` or `t13p` are never used.
+ * Terminal addresses like `t2` or `t13p` and bare numeric tab indices are never used.
  */
 export function resolveAgentDisplayParts(
   terminal: HerdrTerminal,
@@ -235,17 +264,23 @@ export function resolveAgentDisplayParts(
   if (customName !== null) {
     return { name: customName, customName, defaultFolderName: null };
   }
-  const rawWhere = normalizeDisplayText(terminal.labels[HERDR_WHERE_LABEL]);
-  if (rawWhere !== null) {
-    return {
-      name: stripProjectPrefixFromWhere(rawWhere, projectName).slice(0, MAX_AGENT_NAME_LENGTH),
-      customName: null,
-      defaultFolderName: null,
-    };
+  const whereName = resolveMeaningfulWhereName(
+    normalizeDisplayText(terminal.labels[HERDR_WHERE_LABEL]),
+    projectName,
+  );
+  if (whereName !== null) {
+    return { name: whereName, customName: null, defaultFolderName: null };
   }
   const terminalName = normalizeNonAddressName(terminal.name, terminal.address);
   if (terminalName !== null) {
     return { name: terminalName, customName: null, defaultFolderName: null };
+  }
+  const purposeName = normalizeNonAddressName(
+    terminal.labels[ORCA_PURPOSE_LABEL] ?? terminal.labels[HERDR_PURPOSE_LABEL],
+    terminal.address,
+  );
+  if (purposeName !== null) {
+    return { name: purposeName, customName: null, defaultFolderName: null };
   }
   const folderName = extractFolderDisplayName(terminal, homeDir);
   return { name: folderName, customName: null, defaultFolderName: folderName };

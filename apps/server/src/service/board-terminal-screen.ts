@@ -8,11 +8,14 @@ import {
   type RemoteProjectAliasTarget, type RemoteRepoProjectId, type RenameAgentOutput,
   type Segment5BoardEvent, type TerminalId, type TerminalScreenIncompleteReason,
 } from "@orca-board/contract";
+import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { KnownCommandRule } from "../adapters/config-schema.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
+import type { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { isLocalMachineCode, type TerminalParentLabels } from "./board-helpers.ts";
 import type { MachineRegistry, MachineRuntimeInfo, PublishedEntry } from "./board-machine-registry.ts";
@@ -47,6 +50,10 @@ export interface BoardServiceOptions {
   readonly remoteAliases?: RemoteAliases;
   readonly localMachineLabel?: string;
   readonly limits?: Pick<OrchestrationLimits, "stallMinutes">;
+  readonly sessionLocator?: SessionLocatorPort;
+  readonly localFileReader?: FileSliceReaderPort;
+  readonly remoteQueue?: PerMachineSerialQueue;
+  readonly remoteExecTimeoutSeconds?: number;
   readonly homeDir?: string;
   readonly now?: () => Date;
 }

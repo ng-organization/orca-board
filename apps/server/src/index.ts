@@ -124,18 +124,14 @@ function createRuntimeAlertsService(params: {
 
 function createRuntimeAgentAndAlertsServices(params: {
   readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
-  readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort; readonly localProbe: LocalProcessProbe;
+  readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
+  readonly remoteQueue: PerMachineSerialQueue; readonly sessionLocator: SessionLocatorPort;
   readonly store: StoragePort; readonly authService: AuthService; readonly boardService: BoardService;
   readonly eventBus: BoardEventBus; readonly logger: ServerLogger; readonly boundPortRef: { port: number };
   readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
   readonly options?: StartServerOptions;
 }) {
-  const { config, orchestration, herdrClient, herdrDispatch, localProbe, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, options } = params;
-  const remoteQueue = new PerMachineSerialQueue();
-  const sessionLocator = options?.sessionLocator ?? createSessionLocator({
-    herdrClient, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, localProbe,
-    ...(options?.claudeHomeDir !== undefined ? { claudeHomeDir: options.claudeHomeDir } : {}),
-  });
+  const { config, orchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, options } = params;
   const conversationService = createConversationService({
     boardService, herdrClient, store, sessionLocator, logger, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
     ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}), ...homeOpt, ...nowOpt,
@@ -175,16 +171,22 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride, getPairingBoardUrl: () => tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port), ...nowOpt,
   });
+  const remoteQueue = new PerMachineSerialQueue();
+  const sessionLocator = options?.sessionLocator ?? createSessionLocator({
+    herdrClient, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, localProbe,
+    ...(options?.claudeHomeDir !== undefined ? { claudeHomeDir: options.claudeHomeDir } : {}),
+  });
   const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver, options?.now);
   const { boardService, workGroupService, eventBus } = createCoreBoardAndWorkGroups({
     config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService, quotaService,
-    getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, logger, homeOpt, nowOpt,
+    getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, sessionLocator, remoteQueue, logger, homeOpt, nowOpt,
+    ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
     ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}),
     ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
   });
   boardRef.current = boardService;
-  const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, herdrClient, herdrDispatch, localProbe, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
+  const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
     boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}),
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,

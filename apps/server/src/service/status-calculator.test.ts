@@ -103,3 +103,34 @@ it("resolveAgentDisplayParts strips project prefix from where label before trunc
     name: "b".repeat(120), customName: null, defaultFolderName: null,
   });
 });
+
+it("#1153 resolveAgentDisplayParts skips numeric tab indices in where and falls back to terminal name, purpose label, or folder", () => {
+  expect(resolveAgentDisplayParts(makeTerminal({
+    name: "wk-coding-queue",
+    labels: { where: "orca-board / 4" },
+  }), undefined, "orca-board")).toEqual({
+    name: "wk-coding-queue", customName: null, defaultFolderName: null,
+  });
+
+  expect(resolveAgentDisplayParts(makeTerminal({
+    name: "wk-ci-watch",
+    labels: { where: "orca-board / 18", purpose: "ticket" },
+  }), undefined, "orca-board")).toEqual({
+    name: "wk-ci-watch", customName: null, defaultFolderName: null,
+  });
+
+  expect(resolveAgentDisplayParts(makeTerminal({
+    name: null,
+    labels: { where: "orca-board / 5", purpose: "ci-watch" },
+  }), undefined, "orca-board")).toEqual({
+    name: "ci-watch", customName: null, defaultFolderName: null,
+  });
+
+  expect(resolveAgentDisplayParts(makeTerminal({
+    name: "t2",
+    cwd: "/workspace/orca-board",
+    labels: { where: "orca-board / 9" },
+  }), undefined, "orca-board")).toEqual({
+    name: "orca-board", customName: null, defaultFolderName: "orca-board",
+  });
+});

@@ -13,6 +13,7 @@ import {
   BoardActivityTracker, DEFAULT_STALL_MINUTES, EMPTY_WORK_GROUP_BOARD_CONTEXT,
   type ActiveMergeTaskSummary, type WorkGroupBoardContext,
 } from "./board-activity-state.ts";
+import { BoardConversationActivityProbe } from "./board-conversation-activity.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
 import {
   buildScopedIds, durableSummaryEquals, parseHerdrAddress, projectSummaryEquals,
@@ -46,6 +47,7 @@ export interface BoardRuntimeState {
   readonly activitiesByAgentId: Map<AgentId, string | null>;
   readonly conversationSeqByAgentId: Map<AgentId, number>;
   readonly activityTracker: BoardActivityTracker;
+  readonly conversationActivityProbe: BoardConversationActivityProbe;
   readonly stallMinutes: number;
   activeMergeTasks: readonly ActiveMergeTaskSummary[];
   workGroupContext: WorkGroupBoardContext;
@@ -99,20 +101,11 @@ export function createBoardRuntimeState(
   const localMachineLabel = options.localMachineLabel ?? DEFAULT_LOCAL_MACHINE_FALLBACK_NAME;
   const machines = new MachineRegistry(options.store, localMachineLabel);
   const remoteProjectAliases = buildRemoteProjectAliasTargets(options.remoteAliases);
-  const restored = restoreBoardLineageAndCrashes(
-    options.store,
-    now().toISOString(),
-    remoteProjectAliases,
-    localMachineLabel,
-  );
+  const restored = restoreBoardLineageAndCrashes(options.store, now().toISOString(), remoteProjectAliases, localMachineLabel);
   const recognizeProvider = buildRecognizeProvider(options);
   const state: BoardRuntimeState = {
-    options,
-    now,
-    machines,
+    options, now, machines, remoteProjectAliases, ...restored,
     terminalsByAddress: new Map<string, HerdrTerminal>(),
-    remoteProjectAliases,
-    ...restored,
     statusClearTracker: createStatusClearTracker({
       graceMs: options.statusClearGraceMs ?? DEFAULT_STATUS_CLEAR_GRACE_MS,
       onExpire: callbacks.onClearGraceExpire,
@@ -120,9 +113,7 @@ export function createBoardRuntimeState(
     throttler: createActivityThrottler({
       throttleMs: options.activityThrottleMs,
       now: () => now().getTime(),
-      emit: (agentId, activity) => {
-        publishLiveActivityOnBoard(state, agentId, activity);
-      },
+      emit: (agentId, activity) => { publishLiveActivityOnBoard(state, agentId, activity); },
     }),
     nameLabelWriter: new NameLabelWriter(options.herdrClient),
     seenLabelWriter: new SeenLabelWriter(options.herdrClient, options.logger),
@@ -132,6 +123,7 @@ export function createBoardRuntimeState(
     activitiesByAgentId: new Map<AgentId, string | null>(),
     conversationSeqByAgentId: new Map<AgentId, number>(),
     activityTracker: new BoardActivityTracker(),
+    conversationActivityProbe: new BoardConversationActivityProbe(options),
     stallMinutes: options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES,
     activeMergeTasks: [],
     workGroupContext: EMPTY_WORK_GROUP_BOARD_CONTEXT,
@@ -157,11 +149,20 @@ function dropAddressMappingOnBoard(state: BoardRuntimeState, agentId: AgentId): 
   state.terminalsByAddress.delete(addr);
 }
 
+function liveDecoratedFieldsChanged(prev: AgentSummary, next: AgentSummary): boolean {
+  return (
+    prev.lastActivityAt !== next.lastActivityAt ||
+    JSON.stringify(prev.waitingOn ?? null) !== JSON.stringify(next.waitingOn ?? null) ||
+    JSON.stringify(prev.anomaly ?? null) !== JSON.stringify(next.anomaly ?? null)
+  );
+}
+
 export function publishAgentOnBoard(
   state: BoardRuntimeState,
   summary: AgentSummary,
   project: ProjectSummary,
   activity: string | null,
+  conversationActivityAt?: string | null,
 ): void {
   state.projectsById.set(project.id, project);
   const prevEntry = state.publishedByAgentId.get(summary.id);
@@ -170,7 +171,7 @@ export function publishAgentOnBoard(
   const convSeq = state.conversationSeqByAgentId.get(summary.id);
   const withConv: AgentSummary =
     convSeq !== undefined ? { ...summary, conversationSeq: convSeq } : summary;
-  const decorated = decorateAgentForPublish(state, withConv, activity, convSeq);
+  const decorated = decorateAgentForPublish(state, withConv, activity, convSeq, conversationActivityAt);
   state.publishedByAgentId.set(summary.id, { summary: decorated, project });
   const durableChanged =
     prevEntry === undefined ||
@@ -179,25 +180,22 @@ export function publishAgentOnBoard(
   if (durableChanged) {
     state.throttler.cancel(decorated.id);
     state.eventBus.publishDurable(
-      {
-        kind: "agent_upserted",
-        serverTime: state.now().toISOString(),
-        project,
-        agent: decorated,
-      },
+      { kind: "agent_upserted", serverTime: state.now().toISOString(), project, agent: decorated },
       activity,
     );
     emitBoardLifecycle(state, {
-      kind: "updated",
-      agentId: decorated.id,
-      status: decorated.status,
-      statusSince: decorated.statusSince,
-      turnSeq: decorated.turnSeq,
+      kind: "updated", agentId: decorated.id, status: decorated.status, statusSince: decorated.statusSince, turnSeq: decorated.turnSeq,
     });
     return;
   }
   if (prevActivity !== activity) {
     state.throttler.schedule(decorated.id, activity, decorated.status !== "working");
+  } else if (liveDecoratedFieldsChanged(prevEntry.summary, decorated)) {
+    state.eventBus.publishActivity(decorated.id, activity, {
+      ...(decorated.lastActivityAt !== undefined ? { lastActivityAt: decorated.lastActivityAt } : {}),
+      waitingOn: decorated.waitingOn ?? null,
+      anomaly: decorated.anomaly ?? null,
+    });
   }
 }
 
@@ -211,6 +209,7 @@ export function removeAgentFromBoard(
   state.activitiesByAgentId.delete(agentId);
   state.conversationSeqByAgentId.delete(agentId);
   state.activityTracker.delete(agentId);
+  state.conversationActivityProbe.delete(agentId);
   state.preRestartAgentIds.delete(agentId);
   if (dropTerminal) {
     dropAddressMappingOnBoard(state, agentId);

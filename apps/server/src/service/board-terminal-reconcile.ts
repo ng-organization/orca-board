@@ -1,24 +1,17 @@
 import {
-  OTHER_PROJECT_SUMMARY,
-  type AgentId,
-  type AgentProvider,
-  type AgentSummary,
-  type MachineCode,
-  type ProjectSummary,
-  type TerminalId,
+  OTHER_PROJECT_SUMMARY, type AgentId, type AgentProvider, type AgentSummary,
+  type MachineCode, type ProjectSummary, type TerminalId,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type { ProbeConversationActivityFn } from "./board-conversation-activity.ts";
 import { buildScopedIds, parseHerdrAddress, type TerminalParentLabels } from "./board-helpers.ts";
 import type { MachineRegistry, PublishedEntry } from "./board-machine-registry.ts";
 import type { ProjectLineageTracker } from "./board-project-grouping.ts";
 import {
-  isRetainedCrashTerminal,
-  resolveTerminalOwnProject,
-  type ReconcileOutcome,
-  type ResolvedMachineTarget,
+  isRetainedCrashTerminal, resolveTerminalOwnProject, type ReconcileOutcome, type ResolvedMachineTarget,
 } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import { handlePlainTerminalReconcile, type PlainTerminalRegistry } from "./plain-terminal-registry.ts";
@@ -32,6 +25,7 @@ export interface PreparedTerminal {
   readonly parentLabels: TerminalParentLabels;
   readonly provider: AgentSummary["provider"] | null;
   readonly ownProject: ProjectSummary;
+  readonly conversationActivityAt: string | null;
 }
 
 export type PrepareTerminalResult =
@@ -66,14 +60,10 @@ function resolveOwnProjectSafely(params: {
   readonly logger: ServerLogger;
 }): Promise<ProjectSummary> {
   return resolveTerminalOwnProject({
-    terminal: params.terminal,
-    machineInfo: params.machineInfo,
-    projectResolver: params.projectResolver,
+    terminal: params.terminal, machineInfo: params.machineInfo, projectResolver: params.projectResolver,
   }).catch((err: unknown) => {
     params.logger.warn("resolve_terminal_project_failed", {
-      terminalId: params.terminalId,
-      machineCode: params.machineInfo.machineCode,
-      error: err,
+      terminalId: params.terminalId, machineCode: params.machineInfo.machineCode, error: err,
     });
     return params.lineage.ownProjects.get(params.terminalId) ?? OTHER_PROJECT_SUMMARY;
   });
@@ -91,11 +81,7 @@ async function runPrepareTerminalSafely(
     return { ok: true, result: await prepareTerminal(terminal) };
   } catch (err: unknown) {
     const reason = err instanceof Error ? err.message : String(err);
-    logger.warn("prepare_snapshot_terminal_failed", {
-      address: terminal.address,
-      reason,
-      error: err,
-    });
+    logger.warn("prepare_snapshot_terminal_failed", { address: terminal.address, reason, error: err });
     return { ok: false, reason };
   }
 }
@@ -136,7 +122,9 @@ export async function prepareSnapshotTerminalsBounded(
           const index = nextIndex++;
           const terminal = params.terminals[index];
           const slot = slots[index];
-          if (terminal !== undefined && slot !== undefined) await prepareSnapshotTerminalForBoard({ ...params, terminal, ...slot });
+          if (terminal !== undefined && slot !== undefined) {
+            await prepareSnapshotTerminalForBoard({ ...params, terminal, ...slot });
+          }
         }
       } catch (error: unknown) {
         errors.push(error);
@@ -164,10 +152,7 @@ async function prepareSnapshotTerminalForBoard(
     params.statusClearTracker.shouldDeferSnapshot(terminal, () => params.isRecognizedAgent(terminal))
   ) {
     params.terminalsByAddress.set(terminal.address, terminal);
-    const deferredId = buildScopedIds(
-      info.machineCode,
-      parseHerdrAddress(terminal.address).rawLocalId,
-    ).agentId;
+    const deferredId = buildScopedIds(info.machineCode, parseHerdrAddress(terminal.address).rawLocalId).agentId;
     params.seenAgentIds.add(deferredId);
     if (terminal.state === "live") params.liveAgentIds.add(deferredId);
     params.seenMachines.add(info.machineCode);
@@ -198,29 +183,30 @@ export async function prepareTerminalForBoard(params: {
   readonly projectResolver: ProjectResolverPort;
   readonly lineage: ProjectLineageTracker;
   readonly logger: ServerLogger;
+  readonly probeConversationActivity?: ProbeConversationActivityFn;
   readonly onFinishedRemove: (agentId: AgentId, terminalId: TerminalId) => void;
 }): Promise<PrepareTerminalResult> {
   const { terminal } = params;
-  const syncMachineInfo = params.getMachineInfo(terminal.address);
-  const machineInfo = syncMachineInfo ?? (await params.syncAndGetMachineInfo(terminal.address));
+  const machineInfo = params.getMachineInfo(terminal.address) ?? (await params.syncAndGetMachineInfo(terminal.address));
   if (machineInfo === null) return { status: "unknown_machine" };
-  const rawLocalId = parseHerdrAddress(terminal.address).rawLocalId;
-  const { agentId, terminalId } = buildScopedIds(machineInfo.machineCode, rawLocalId);
+  const { agentId, terminalId } = buildScopedIds(machineInfo.machineCode, parseHerdrAddress(terminal.address).rawLocalId);
   trackPreparedAddress({ ...params, agentId });
   const parentLabels = params.machines.extractParentLabels(terminal, machineInfo.machineCode);
   const provider = params.recognizeProvider(terminal, agentId);
-  if (
-    terminal.state === "finished" &&
-    (provider === null || !isRetainedCrashTerminal(params))
-  ) {
+  if (terminal.state === "finished" && (provider === null || !isRetainedCrashTerminal(params))) {
     params.lineage.delete(terminalId);
     params.onFinishedRemove(agentId, terminalId);
     return { status: "removed", agentId };
   }
-  const ownProject = await resolveOwnProjectSafely({ ...params, machineInfo, terminalId });
+  const [ownProject, conversationActivityAt] = await Promise.all([
+    resolveOwnProjectSafely({ ...params, machineInfo, terminalId }),
+    provider !== null && terminal.state === "live" && params.probeConversationActivity !== undefined
+      ? params.probeConversationActivity({ agentId, provider, terminal, machineInfo, nowMs: params.nowDate.getTime() })
+      : Promise.resolve(null),
+  ]);
   return {
     status: "active",
-    prepared: { terminal, machineInfo, agentId, terminalId, parentLabels, provider, ownProject },
+    prepared: { terminal, machineInfo, agentId, terminalId, parentLabels, provider, ownProject, conversationActivityAt },
   };
 }
 
@@ -251,9 +237,7 @@ export interface ApplyPreparedTerminalParams {
   }) => ReconcileOutcome;
   readonly removeAgent: (agentId: AgentId, deletePersisted: boolean) => void;
   readonly publishAgent: (
-    summary: AgentSummary,
-    project: ProjectSummary,
-    activity: string | null,
+    summary: AgentSummary, project: ProjectSummary, activity: string | null, conversationActivityAt?: string | null,
   ) => void;
   readonly emitFinished: (agentId: AgentId) => void;
 }
@@ -267,24 +251,19 @@ function applyAgentPreparedTerminal(
   const { prepared } = params;
   params.plainTerminals.remove(prepared.terminalId, params.eventBus, nowIso);
   const outcome = params.projectAgent({
-    terminal: prepared.terminal,
-    machineInfo: prepared.machineInfo,
-    agentId: prepared.agentId,
-    terminalId: prepared.terminalId,
-    parentLabels: prepared.parentLabels,
-    provider,
+    terminal: prepared.terminal, machineInfo: prepared.machineInfo,
+    agentId: prepared.agentId, terminalId: prepared.terminalId,
+    parentLabels: prepared.parentLabels, provider,
     prevSummary: params.publishedByAgentId.get(prepared.agentId)?.summary,
-    nowDate: params.nowDate,
-    crashedAgentRetentionHours: params.crashedAgentRetentionHours,
-    project,
-    store: params.store,
+    nowDate: params.nowDate, crashedAgentRetentionHours: params.crashedAgentRetentionHours,
+    project, store: params.store,
     ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
   });
   if (outcome.action === "remove") {
     params.lineage.delete(prepared.terminalId);
     params.removeAgent(prepared.agentId, outcome.deletePersisted);
   } else {
-    params.publishAgent(outcome.summary, outcome.project, outcome.activity);
+    params.publishAgent(outcome.summary, outcome.project, outcome.activity, prepared.conversationActivityAt);
   }
   if (prepared.terminal.state === "finished") params.emitFinished(prepared.agentId);
 }
@@ -296,15 +275,10 @@ export function applyPreparedTerminalToBoard(params: ApplyPreparedTerminalParams
   if (prepared.provider === null) {
     params.removeAgent(prepared.agentId, true);
     handlePlainTerminalReconcile({
-      terminal: prepared.terminal,
-      machineInfo: prepared.machineInfo,
-      terminalId: prepared.terminalId,
-      parentLabels: prepared.parentLabels,
-      project,
-      plainTerminals: params.plainTerminals,
-      projectsById: params.projectsById,
-      eventBus: params.eventBus,
-      nowIso,
+      terminal: prepared.terminal, machineInfo: prepared.machineInfo,
+      terminalId: prepared.terminalId, parentLabels: prepared.parentLabels, project,
+      plainTerminals: params.plainTerminals, projectsById: params.projectsById,
+      eventBus: params.eventBus, nowIso,
       ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
     });
     return;

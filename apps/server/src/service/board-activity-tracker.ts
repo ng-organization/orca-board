@@ -46,7 +46,7 @@ function toIsoIfValid(ms: number | null | undefined): string | null {
   return new Date(ms).toISOString();
 }
 
-function maxIso(candidates: readonly (string | null | undefined)[]): string | null {
+export function maxIso(candidates: readonly (string | null | undefined)[]): string | null {
   let best: string | null = null;
   let bestMs = Number.NEGATIVE_INFINITY;
   for (const raw of candidates) {
@@ -119,6 +119,7 @@ export class BoardActivityTracker {
     readonly turnSeq: number;
     readonly statusSince: string;
     readonly conversationSeq: number | undefined;
+    readonly conversationActivityAt?: string | null;
     readonly terminal: HerdrTerminal | undefined;
     readonly nowIso: string;
   }): string {
@@ -127,10 +128,12 @@ export class BoardActivityTracker {
     const foregroundKey = foregroundKeyOf(params.terminal);
     const statusMsIso = toIsoIfValid(params.terminal?.status_ms);
     const createdMsIso = toIsoIfValid(params.terminal?.created_ms);
+    const convActivityIso = params.conversationActivityAt ?? null;
     let lastActivityAt: string;
     if (prev === undefined) {
       lastActivityAt =
-        maxIso([statusMsIso, createdMsIso, params.statusSince]) ?? params.statusSince;
+        maxIso([statusMsIso, createdMsIso, params.statusSince, convActivityIso]) ??
+        params.statusSince;
     } else {
       const convAdvanced =
         params.conversationSeq !== undefined &&
@@ -144,9 +147,14 @@ export class BoardActivityTracker {
         foregroundKey !== prev.foregroundKey ||
         convAdvanced;
       lastActivityAt = changed
-        ? (maxIso([prev.lastActivityAt, params.nowIso, statusMsIso, params.statusSince]) ??
-          prev.lastActivityAt)
-        : (maxIso([prev.lastActivityAt, statusMsIso]) ?? prev.lastActivityAt);
+        ? (maxIso([
+            prev.lastActivityAt,
+            params.nowIso,
+            statusMsIso,
+            params.statusSince,
+            convActivityIso,
+          ]) ?? prev.lastActivityAt)
+        : (maxIso([prev.lastActivityAt, statusMsIso, convActivityIso]) ?? prev.lastActivityAt);
     }
     this.entries.set(params.agentId, {
       lastActivityAt,
@@ -167,6 +175,7 @@ export class BoardActivityTracker {
     convSeq: number | undefined,
     terminal: HerdrTerminal | undefined,
     nowIso: string,
+    conversationActivityAt?: string | null,
   ): string {
     return this.record({
       agentId: summary.id,
@@ -176,9 +185,22 @@ export class BoardActivityTracker {
       turnSeq: summary.turnSeq,
       statusSince: summary.statusSince,
       conversationSeq: convSeq,
+      ...(conversationActivityAt !== undefined ? { conversationActivityAt } : {}),
       terminal,
       nowIso,
     });
+  }
+
+  recordConversationActivity(
+    agentId: AgentId,
+    conversationActivityAt: string | null,
+  ): boolean {
+    const prev = this.entries.get(agentId);
+    if (prev === undefined || conversationActivityAt === null) return false;
+    const nextLast = maxIso([prev.lastActivityAt, conversationActivityAt]) ?? prev.lastActivityAt;
+    if (nextLast === prev.lastActivityAt) return false;
+    this.entries.set(agentId, { ...prev, lastActivityAt: nextLast });
+    return true;
   }
 
   advanceConversation(agentId: AgentId, conversationSeq: number, nowIso: string): void {

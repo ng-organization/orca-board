@@ -4,15 +4,11 @@ import {
   type RemoteRepoProjectId, type Segment5BoardEvent, type TerminalId,
 } from "@orca-board/contract";
 import { HerdrSizeEventDataSchema, type HerdrFactEvent, type HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
-import {
-  createBoardRuntimeState, markAgentReadOnBoard, removeAgentFromBoard, type BoardRuntimeState,
-} from "./board-agent-publishing.ts";
+import { createBoardRuntimeState, markAgentReadOnBoard, removeAgentFromBoard, type BoardRuntimeState } from "./board-agent-publishing.ts";
 import { filterProjectGroupsForIdentity } from "./board-helpers.ts";
 import type { MachineRuntimeInfo } from "./board-machine-registry.ts";
-import {
-  isDirectoryActiveOnBoard,
-  reconcileTerminalsForResolvedDirectoryOnBoard,
-} from "./board-project-retry-sync.ts";
+import { isDirectoryActiveOnBoard, reconcileTerminalsForResolvedDirectoryOnBoard } from "./board-project-retry-sync.ts";
+import { refreshConversationActivitiesOnBoard } from "./board-conversation-activity.ts";
 import {
   applyFactEventToBoard, applySnapshotToBoard, reconcileSingleTerminalOnBoard,
   syncMachinesFromHerdrOnBoard, syncOtherProjectsOnBoard, syncPublishedReachabilityOnBoard,
@@ -27,23 +23,14 @@ import {
 import { executeRenameAgent } from "./board-agent-rename.ts";
 import { executePinTerminal } from "./board-terminal-pin.ts";
 import {
-  applyActiveMergeTasksOnBoard,
-  applyConversationUpdatedOnBoard,
-  applyWorkGroupContextOnBoard,
-  buildOwnerProjectGroupsOnBoard,
+  applyActiveMergeTasksOnBoard, applyConversationUpdatedOnBoard,
+  applyWorkGroupContextOnBoard, buildOwnerProjectGroupsOnBoard,
 } from "./board-activity-events.ts";
 import type { ActiveMergeTaskSummary, WorkGroupBoardContext } from "./board-activity-state.ts";
 import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
-import {
-  TerminalScreenStreamRegistry,
-  executeResizeTerminalScreen,
-  executeSendTerminalScreenInput,
-} from "./terminal-screen-stream-registry.ts";
+import { TerminalScreenStreamRegistry, executeResizeTerminalScreen, executeSendTerminalScreenInput } from "./terminal-screen-stream-registry.ts";
 
-export type {
-  AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, BoardService,
-  PinTerminalResult, ReadTerminalScreenResult, RenameAgentResult,
-};
+export type { AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, BoardService, PinTerminalResult, ReadTerminalScreenResult, RenameAgentResult };
 
 class BoardServiceImpl implements BoardService {
   private readonly state: BoardRuntimeState;
@@ -150,6 +137,7 @@ class BoardServiceImpl implements BoardService {
     await this.state.seenLabelWriter.waitIdle();
     this.state.statusClearTracker.close();
     this.state.throttler.close();
+    this.state.conversationActivityProbe.clear();
     this.state.eventBus.closeAllSubscribers();
   }
 
@@ -214,7 +202,10 @@ class BoardServiceImpl implements BoardService {
 
   async pollMachinesOnce(): Promise<void> {
     await this.enqueueWork(async () => {
-      if (!(await syncMachinesFromHerdrOnBoard(this.state, true))) return;
+      if (!(await syncMachinesFromHerdrOnBoard(this.state, true))) {
+        await refreshConversationActivitiesOnBoard(this.state);
+        return;
+      }
       try {
         const startedMs = Date.now();
         const listed = await this.state.options.herdrClient.listTerminals(true);

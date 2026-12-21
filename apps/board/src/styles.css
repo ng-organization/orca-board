@@ -160,8 +160,10 @@ body:has(.board-shell--detail-open) {
 .tree-guide--tee::after { content: ""; position: absolute; top: 50%; left: 50%; right: calc(var(--spacing) * 0.5); height: var(--size-tree-guide-stroke); background: var(--color-tree-guide); }
 .tree-guide--elbow::before { content: ""; position: absolute; top: 0; bottom: 50%; left: 50%; right: calc(var(--spacing) * 0.5); border-left: var(--size-tree-guide-stroke) solid var(--color-tree-guide); border-bottom: var(--size-tree-guide-stroke) solid var(--color-tree-guide); border-bottom-left-radius: var(--radius-sm); }
 
+@utility agent-primary-line { min-width: 0; }
 @utility agent-name-content { container-type: inline-size; container-name: terminal-name-slot; }
 @utility agent-name-main { min-width: 0; }
+@utility agent-activity-time { flex-shrink: 0; }
 @utility agent-unreported-hint { min-width: 0; }
 @utility agent-rename-input { min-width: 0; }
 @utility agent-row { min-width: 0; }
@@ -291,4 +293,9 @@ li:focus-within > .agent-row-container .row-hover-actions,
   .detail-header-left { flex-wrap: wrap; max-width: 100%; }
   .conversation-scroll { padding: calc(var(--spacing) * 3) calc(var(--spacing) * 2); }
   .message-composer, .terminal-screen-body { min-width: 0; max-width: 100%; }
+  .terminal-label-tag--group { display: none; }
+  .agent-primary-line { flex-wrap: wrap; row-gap: calc(var(--spacing) * 0.5); }
+  .agent-name-content { container-type: normal; flex: 1 0 auto; flex-wrap: wrap; max-width: 100%; }
+  .agent-name-main { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  .agent-activity-time { margin-left: auto; }
 }

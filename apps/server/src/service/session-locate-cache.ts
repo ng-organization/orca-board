@@ -6,7 +6,7 @@ import type {
   SessionLocateTarget,
   SessionLocatorPort,
 } from "../adapters/conversation-types.ts";
-import type { AgentRuntimeTarget } from "./board-service.ts";
+import type { AgentRuntimeTarget } from "./board-terminal-screen.ts";
 
 export type SessionLocateReason = "initial" | "read" | "recheck" | "presend";
 
