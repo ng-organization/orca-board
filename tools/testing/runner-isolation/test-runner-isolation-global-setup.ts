@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { TestProject } from "vitest/node";
 import {
   ORCA_ISOLATED_RUN_ENV,
   applyIsolatedTestEnvToProcess,
@@ -87,10 +86,50 @@ function assertServiceManagerUnreachable(): void {
   }
 }
 
-export default async function setupTestRunnerIsolation(project: TestProject): Promise<void> {
-  if (Reflect.get(globalThis, ACTIVE_ISOLATION_KEY) === true) {
-    return;
-  }
+function createIsolationCloseHandler(
+  runRoot: string,
+  shortSocketDir: string | null,
+  snapshot: Awaited<ReturnType<typeof takeOrcaEntriesSnapshot>>,
+  isOwner: () => boolean,
+): () => Promise<void> {
+  return async () => {
+    let deferredError: Error | null = null;
+    try {
+      assertNoPersistedUnitPortViolations(runRoot);
+    } catch (err: unknown) {
+      deferredError = err instanceof Error
+        ? err
+        : new Error("Unit port guard check failed.", { cause: err });
+    } finally {
+      if (isOwner()) {
+        Reflect.deleteProperty(globalThis, ACTIVE_ISOLATION_KEY);
+      }
+      await cleanupShortSocketDir(shortSocketDir);
+      await cleanupRunRootDir(runRoot);
+    }
+    const leakMessage = await checkNoNewOrcaEntries(snapshot);
+    if (deferredError !== null) {
+      if (leakMessage !== null) {
+        process.stderr.write(`${leakMessage}\n`);
+      }
+      throw deferredError;
+    }
+    if (leakMessage !== null) {
+      throw new Error(leakMessage);
+    }
+  };
+}
+
+export interface TestRunnerIsolationProjectLike {
+  readonly vitest: {
+    readonly onClose: (fn: () => Promise<void>) => void;
+  };
+}
+
+async function initializeTestRunnerIsolation(
+  project: TestRunnerIsolationProjectLike,
+  ownerPromise: () => Promise<void> | null,
+): Promise<void> {
   const cleanupConfig = resolveTempCleanupConfig(process.env);
   const systemTmpDir = resolveInitialSystemTmpDir();
   pinTestRunnerCaches(process.env, { useSystemHome: false });
@@ -116,29 +155,33 @@ export default async function setupTestRunnerIsolation(project: TestProject): Pr
     await cleanupRunRootDir(runRoot);
     throw err;
   }
-  Reflect.set(globalThis, ACTIVE_ISOLATION_KEY, true);
-  project.vitest.onClose(async () => {
-    let deferredError: Error | null = null;
-    try {
-      assertNoPersistedUnitPortViolations(runRoot);
-    } catch (err: unknown) {
-      deferredError = err instanceof Error
-        ? err
-        : new Error("Unit port guard check failed.", { cause: err });
-    } finally {
-      Reflect.set(globalThis, ACTIVE_ISOLATION_KEY, false);
-      await cleanupShortSocketDir(shortSocketDir);
-      await cleanupRunRootDir(runRoot);
-    }
-    const leakMessage = await checkNoNewOrcaEntries(snapshot);
-    if (deferredError !== null) {
-      if (leakMessage !== null) {
-        process.stderr.write(`${leakMessage}\n`);
+  project.vitest.onClose(
+    createIsolationCloseHandler(
+      runRoot,
+      shortSocketDir,
+      snapshot,
+      () => Reflect.get(globalThis, ACTIVE_ISOLATION_KEY) === ownerPromise(),
+    ),
+  );
+}
+
+export default function setupTestRunnerIsolation(
+  project: TestRunnerIsolationProjectLike,
+): Promise<void> {
+  const existing: unknown = Reflect.get(globalThis, ACTIVE_ISOLATION_KEY);
+  if (existing instanceof Promise) {
+    return existing.then(() => undefined);
+  }
+  const ownerRef: { pending: Promise<void> | null } = { pending: null };
+  const pending = initializeTestRunnerIsolation(project, () => ownerRef.pending).catch(
+    (err: unknown) => {
+      if (Reflect.get(globalThis, ACTIVE_ISOLATION_KEY) === pending) {
+        Reflect.deleteProperty(globalThis, ACTIVE_ISOLATION_KEY);
       }
-      throw deferredError;
-    }
-    if (leakMessage !== null) {
-      throw new Error(leakMessage);
-    }
-  });
+      throw err;
+    },
+  );
+  ownerRef.pending = pending;
+  Reflect.set(globalThis, ACTIVE_ISOLATION_KEY, pending);
+  return pending;
 }
