@@ -174,6 +174,8 @@ const SECTION_TO_TOML_KEY: Readonly<Record<string, string>> = {
   workflow: "workflow",
   merge: "merge",
   projectOverrides: "projects",
+  limits: "limits",
+  mainAhead: "main_ahead",
 };
 
 export interface OrchestrationPathLookup {
@@ -271,13 +273,14 @@ function resolveOriginSource(
 ): { readonly source: string; readonly line: number | null } | null {
   const [section, id, field] = tomlPath;
   if (section === undefined || id === undefined) return null;
-  if (section === "merge") {
-    const mergeOrigin = lookup.fieldOrigins.get(`${section}.${id}`);
-    if (mergeOrigin === undefined) return null;
-    const source = mergeOrigin.layer === "override" ? lookup.overrideSource : "orchestration-tables.toml";
-    const text = mergeOrigin.layer === "override" ? lookup.overrideToml : lookup.defaultsToml;
-    if (source === null || text === null) return null;
-    return { source, line: findLineWithArrayFallback(text, tomlPath) };
+  if (field === undefined) {
+    const singletonOrigin = lookup.fieldOrigins.get(rowOriginKey(section, id));
+    if (singletonOrigin !== undefined) {
+      const source = singletonOrigin.layer === "override" ? lookup.overrideSource : "orchestration-tables.toml";
+      const text = singletonOrigin.layer === "override" ? lookup.overrideToml : lookup.defaultsToml;
+      if (source === null || text === null) return null;
+      return { source, line: findLineWithArrayFallback(text, tomlPath) };
+    }
   }
   const fieldOrigin = field !== undefined ? lookup.fieldOrigins.get(originKey(section, id, field)) : undefined;
   const origin = fieldOrigin ?? lookup.rowOrigins.get(rowOriginKey(section, id));

@@ -188,3 +188,9 @@ default_wait_minutes = 120
 poll_interval_seconds = 60
 github_retry_attempts = 5
 github_retry_backoff_seconds = 10
+
+[limits]
+stall_minutes = 20
+quota_relaunch_gap_minutes = 10
+new_group_grace_seconds = 180
+supervisor_interval_seconds = 30

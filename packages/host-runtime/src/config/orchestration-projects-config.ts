@@ -101,6 +101,7 @@ export function buildOrchestrationLookup(params: {
   readonly programIds: readonly string[];
   readonly workflowIds: readonly string[];
   readonly projectIds: readonly string[];
+  readonly mainAheadIds: readonly string[];
   readonly fieldOriginMaps: readonly ReadonlyMap<string, MergedFieldOrigin>[];
   readonly rowOriginMaps: readonly ReadonlyMap<string, MergedFieldOrigin>[];
   readonly envOverrides: readonly EnvRoleOverrideEntry[];
@@ -113,6 +114,7 @@ export function buildOrchestrationLookup(params: {
       aiPrograms: params.programIds,
       workflow: params.workflowIds,
       projectOverrides: params.projectIds,
+      mainAhead: params.mainAheadIds,
     },
     fieldOrigins: collectOrigins(params.fieldOriginMaps),
     rowOrigins: collectOrigins(params.rowOriginMaps),
