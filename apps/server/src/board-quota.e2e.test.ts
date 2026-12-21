@@ -33,7 +33,7 @@ const ROW = {
   claude6: ["#6", /登录.{0,4}过期|过期.{0,4}登录/u],
   agy1: ["#1 · Gemini 主号（夜班）", "98%", "42%"],
   agy2: ["#2", "18%"],
-  codex: ["Codex", "quota_command"],
+  codex: ["Codex", "暂时没有公开的查询工具"],
 } satisfies Readonly<Record<string, readonly TextMarker[]>>;
 
 let board: QuotaBoard | null = null;
@@ -109,8 +109,9 @@ async function expectUnavailable(handle: QuotaPageHandle): Promise<void> {
   const lastKnown = new RegExp(`${localClockPattern(LAST_KNOWN_OFFSET_MS)}|2小时前|两小时前`, "u");
   await row(handle, [...ROW.claude5, lastKnown], "请求受限的号附上次读到的时间（本机时区时刻或「2 小时前」）");
   const codex = await row(handle, ROW.codex, "Codex 未配置");
-  expect.soft(codex.text, "未配置的程序给出配置指引（提到 quota_command）").toMatch(/未配置|尚未配置|没配置/u);
-  for (const reason of [/免费/u, /登录.{0,4}过期|过期.{0,4}登录/u, /quota_command/u]) {
+  expect.soft(codex.text, "未配置且暂无公开工具的程序标明未配置").toMatch(/未配置|尚未配置|没配置/u);
+  expect.soft(codex.text, "Codex 卡片不提示去配 quota_command").not.toContain("quota_command");
+  for (const reason of [/免费/u, /登录.{0,4}过期|过期.{0,4}登录/u, /暂时没有公开的查询工具/u]) {
     expect.soft(await countVisibleText(handle.page, TITLE, reason), `原因 ${reason.source} 直接显示，不靠悬停`).toBeGreaterThan(0);
   }
 }
@@ -186,6 +187,8 @@ async function expectEnglishQuotaPage(handle: QuotaPageHandle, title: string): P
   expect.soft(unlimited.text, "「不限」切成英文").toMatch(/unlimited|nolimit/iu);
   await row(handle, ["#6", /expired/iu], "英文：登录过期原因", title);
   await row(handle, ["#5", /rate|limit/iu], "英文：请求受限原因", title);
+  const codexEn = await row(handle, ["Codex", "No public query tool available yet"], "英文：Codex 无公开查询工具", title);
+  expect.soft(codexEn.text, "英文 Codex 卡片不提示去配 quota_command").not.toContain("quota_command");
 }
 
 it("#771 验收 5（电脑 1280×800）：切到英文后额度页标题、分组状态、窗口标签、原因、刷新按钮与底行入口都切换，切回中文复原", async () => {
