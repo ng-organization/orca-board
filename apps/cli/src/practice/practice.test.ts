@@ -71,6 +71,46 @@ describe("practice paths and isolation guards", () => {
   });
 });
 
+describe("practice short socket dir fallback", () => {
+  it("prefers ORCA_SHORT_SOCKET_DIR before /tmp when rootDir and tmpdir exceed the Unix socket limit", () => {
+    const deepRoot =
+      "/tmp/very-deep-acceptance-directory/nested-run-2026-12-07/orca-practice-live-verify-999999";
+    const deepTmp =
+      "/tmp/orca-test-run-12345-abcdef/files/orca-test-file-ghijkl/tmp";
+    const shortSocketDir = "/tmp/orca-s-12345-xyz";
+
+    const iso = buildPracticeIsolationEnv(
+      deepRoot,
+      { ORCA_SHORT_SOCKET_DIR: shortSocketDir },
+      deepTmp,
+    );
+    expect(iso.hcXdgRuntimeDir).toBe(`${shortSocketDir}/${iso.hcSession}`);
+    expect(() => {
+      assertIsolatedHcEnv(buildIsolatedHcEnv(iso, {}), iso);
+    }).not.toThrow();
+
+    const emptyIso = buildPracticeIsolationEnv(deepRoot, { ORCA_SHORT_SOCKET_DIR: "   " }, deepTmp);
+    expect(emptyIso.hcXdgRuntimeDir).toBe(`/tmp/${emptyIso.hcSession}`);
+
+    const relativeIso = buildPracticeIsolationEnv(
+      deepRoot,
+      { ORCA_SHORT_SOCKET_DIR: "relative/short-sock" },
+      deepTmp,
+    );
+    expect(relativeIso.hcXdgRuntimeDir).toBe(`/tmp/${relativeIso.hcSession}`);
+
+    const tooLongIso = buildPracticeIsolationEnv(
+      deepRoot,
+      {
+        ORCA_SHORT_SOCKET_DIR:
+          "/tmp/very-long-short-socket-override-directory-exceeding-unix-sun-path-limit",
+      },
+      deepTmp,
+    );
+    expect(tooLongIso.hcXdgRuntimeDir).toBe(`/tmp/${tooLongIso.hcSession}`);
+  });
+});
+
 describe("practice scenario catalog, fixture content, and launch args", () => {
   it("covers all required statuses and all three workspace types without real data", () => {
     expect(ALL_PRACTICE_SCENARIOS).toHaveLength(19);

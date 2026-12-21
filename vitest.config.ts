@@ -54,7 +54,11 @@ export default defineConfig({
             "tools/**/*.e2e.test.ts",
           ],
           testTimeout: 20_000,
-          globalSetup: ["tools/testing/headless-browser/board-prebuilt-global-setup.ts"],
+          globalSetup: [
+            "tools/testing/test-concurrency/test-concurrency-global-setup.ts",
+            "tools/testing/runner-isolation/test-runner-isolation-global-setup.ts",
+            "tools/testing/headless-browser/board-prebuilt-global-setup.ts",
+          ],
         },
       },
     ],
