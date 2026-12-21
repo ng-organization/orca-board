@@ -93,6 +93,7 @@ import {
   getWorkGroupProcedure,
   listSlotsProcedure,
   listWorkGroupsProcedure,
+  mergeWorkGroupProcedure,
   releaseSlotProcedure,
   reportWorkGroupProcedure,
   spawnWorkGroupProcedure,
@@ -174,6 +175,7 @@ export const contract = {
     report: reportWorkGroupProcedure,
     wait: waitWorkGroupProcedure,
     disband: disbandWorkGroupProcedure,
+    merge: mergeWorkGroupProcedure,
   },
   slots: {
     acquire: acquireSlotProcedure,

@@ -220,6 +220,7 @@ export const zhCnCli = {
   "cli.help.command.work_groups.report": "先贴本机标签再向工作组提交结构化汇报",
   "cli.help.command.work_groups.wait": "等待工作组子成员状态变化或新汇报",
   "cli.help.command.work_groups.disband": "解散工作组并清理成员、工作副本与席位",
+  "cli.help.command.work_groups.merge": "将工作组 PR 合入主干并持续等待队列结果",
   "cli.help.command.slots.acquire": "获取或排队等待并发席位",
   "cli.help.command.slots.release": "释放已占用或排队中的并发席位",
   "cli.help.command.slots.list": "列出并发席位占用、排队与离线标记",

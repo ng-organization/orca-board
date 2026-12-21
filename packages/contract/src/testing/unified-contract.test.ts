@@ -77,6 +77,7 @@ const EXPECTED: readonly Row[] = [
   ["workGroups.disband", "POST", "/work-groups/{groupId}/disband", "ownerRole", true],
   ["workGroups.get", "GET", "/work-groups/{groupId}", "ownerRole", true],
   ["workGroups.list", "GET", "/work-groups", "ownerRole", true],
+  ["workGroups.merge", "POST", "/work-groups/{groupId}/merge", "ownerRole", true],
   ["workGroups.report", "POST", "/work-groups/{groupId}/report", "ownerRole", true],
   ["workGroups.spawn", "POST", "/work-groups/{groupId}/spawn", "ownerRole", true],
   ["workGroups.start", "POST", "/work-groups", "ownerRole", true],
@@ -85,7 +86,7 @@ const EXPECTED: readonly Row[] = [
 
 const CLI_VISIBLE_BEFORE: readonly string[] = [
   "agents.list", "alerts.rotateVapid", "questions.cancel", "questions.register", "questions.wait", "slots.acquire", "slots.list", "slots.release",
-  "workGroups.checkDevice", "workGroups.disband", "workGroups.get", "workGroups.list", "workGroups.report",
+  "workGroups.checkDevice", "workGroups.disband", "workGroups.get", "workGroups.list", "workGroups.merge", "workGroups.report",
   "workGroups.spawn", "workGroups.start", "workGroups.wait",
 ];
 
@@ -261,10 +262,10 @@ it("标准3：openapi.json 每个操作的 x-orca-access 与改前一字不差�
   expect(actual).toEqual(expected);
 });
 
-it("标准4：contract 中命令行可见（exposeToAiCli 或 exposeToOwnerCli 为 true）的接口集合与当前 16 个严格一致", () => {
+it("标准4：contract 中命令行可见（exposeToAiCli 或 exposeToOwnerCli 为 true）的接口集合与当前 17 个严格一致", () => {
   const visible = unifiedProcedures()
     .filter(({ def }) => def.meta.cli.exposeToAiCli || def.meta.cli.exposeToOwnerCli === true)
     .map(({ keyPath }) => keyPath);
-  expect(CLI_VISIBLE_BEFORE).toHaveLength(16);
+  expect(CLI_VISIBLE_BEFORE).toHaveLength(17);
   expect(sorted(visible)).toEqual(sorted(CLI_VISIBLE_BEFORE));
 });

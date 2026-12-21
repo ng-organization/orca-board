@@ -8,6 +8,11 @@ import {
   WORK_GROUPS_INDEX_DOC_NAME,
 } from "./slot-schemas.ts";
 import {
+  MergeWorkGroupInputSchema,
+  MergeWorkGroupOutputSchema,
+  WORK_GROUPS_MERGES_DOC_NAME,
+} from "./work-group-merge-schemas.ts";
+import {
   ReportWorkGroupInputSchema,
   WorkGroupInboxEntrySchema,
   workGroupInboxDocName,
@@ -15,9 +20,32 @@ import {
 } from "./work-group-schemas.ts";
 import { contract } from "../index.ts";
 
-it("enforces <= 32 lowercase doc names for owg-, oin-, owg-index, and orca-slots", () => {
+it("enforces <= 32 lowercase doc names for owg-, oin-, owg-index, orca-slots, and orca-merges", () => {
   expect(HerdrDocNameSchema.parse(ORCA_SLOTS_DOC_NAME)).toBe("orca-slots");
   expect(HerdrDocNameSchema.parse(WORK_GROUPS_INDEX_DOC_NAME)).toBe("owg-index");
+  expect(HerdrDocNameSchema.parse(WORK_GROUPS_MERGES_DOC_NAME)).toBe("orca-merges");
+  expect(MergeWorkGroupInputSchema.parse({ groupId: "wg-1056-a1b2c3", pr: 42 })).toEqual({
+    groupId: "wg-1056-a1b2c3",
+    pr: 42,
+    wait: true,
+  });
+  expect(MergeWorkGroupInputSchema.safeParse({ groupId: "wg-1056-a1b2c3", pr: 0 }).success).toBe(false);
+  expect(MergeWorkGroupInputSchema.safeParse({ groupId: "wg-1056-a1b2c3", pr: 1, waitMinutes: 1441 }).success).toBe(false);
+  expect(
+    MergeWorkGroupOutputSchema.safeParse({
+      groupId: "wg-1056-a1b2c3",
+      prNumber: 42,
+      prUrl: "https://github.com/acme/widgets/pull/42",
+      repoSlug: "acme/widgets",
+      headCommit: "1f0e2d3c4b5a69788796a5b4c3d2e1f00a1b2c3d",
+      method: "merge_queue",
+      status: "waiting",
+      enqueued: true,
+      inboxSeq: null,
+      failedChecks: [],
+      summary: "waiting",
+    }).success,
+  ).toBe(true);
   expect(workGroupRosterDocName("wg-123456-a3f9c1")).toBe("owg-wg-123456-a3f9c1");
   expect(workGroupInboxDocName("wg-123456-a3f9c1")).toBe("oin-wg-123456-a3f9c1");
   expect(HerdrDocNameSchema.safeParse("owg-wg-123456-ABCDEF").success).toBe(false);

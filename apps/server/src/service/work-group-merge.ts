@@ -1,0 +1,287 @@
+import {
+  WorkGroupRosterDocSchema,
+  workGroupRosterDocName,
+  type MergeMethod,
+  type MergeWorkGroupInput,
+  type MergeWorkGroupOutput,
+  type OrchestrationMergeConfig,
+  type ProjectOverridesTable,
+  type WorkGroupMergeMethod,
+  type WorkGroupMergeTaskRecord,
+  type WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import { parseGithubRemote } from "../adapters/github-cli-rules.ts";
+import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
+import type {
+  ExecutePullRequestMergeResult,
+  PullRequestMergeStateSnapshot,
+} from "../adapters/github-merge-rules.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
+import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
+import { readDocOrNull } from "./work-group-doc-cas.ts";
+import {
+  buildMergeTaskId,
+  deliverMergeTerminalReport,
+  readMergesDoc,
+  taskRecordToMergeOutput,
+  upsertWaitingTaskInDoc,
+  type WorkGroupMergeWatcherDeps,
+} from "./work-group-merge-doc.ts";
+import type { WorkGroupMergeWatcher } from "./work-group-merge-watcher.ts";
+import { checkMergeMethodAllowed, type MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
+
+export interface MergeWorkGroupDeps {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly projectResolver?: ProjectResolverPort;
+  readonly githubMergeAdapter: GithubMergeAdapter;
+  readonly mergeConfig: OrchestrationMergeConfig;
+  readonly projectOverrides: ProjectOverridesTable;
+  readonly projectMergeMethodOrigins: Readonly<Record<string, MergeMethodOverrideOrigin>>;
+  readonly watcher: WorkGroupMergeWatcher;
+  readonly watcherDeps: WorkGroupMergeWatcherDeps;
+  readonly inFlightEnqueues: Map<string, Promise<WorkGroupResult<WorkGroupMergeTaskRecord | MergeWorkGroupOutput>>>;
+  readonly now: () => Date;
+}
+
+function invalidInput(field: string, message: string): WorkGroupServiceError {
+  return { ok: false, code: "INVALID_INPUT", field, message };
+}
+
+function mapExecuteError(execRes: ExecutePullRequestMergeResult): WorkGroupServiceError {
+  if (execRes.outcome === "head_mismatch") return invalidInput("headCommit", execRes.message);
+  if (execRes.outcome === "method_not_allowed") return invalidInput("groupId", execRes.message);
+  if (execRes.outcome === "transient_unavailable") return { ok: false, code: "BACKEND_UNAVAILABLE", message: execRes.message };
+  return invalidInput("pr", execRes.message);
+}
+
+interface ResolvedMergeContext {
+  readonly roster: WorkGroupRosterDoc;
+  readonly remote: string;
+  readonly repoSlug: string;
+  readonly inspected: PullRequestMergeStateSnapshot;
+  readonly selectedMethod: WorkGroupMergeMethod;
+  readonly strategyMethod?: MergeMethod;
+}
+
+async function resolveGroupGithubTarget(
+  deps: MergeWorkGroupDeps,
+  input: MergeWorkGroupInput,
+): Promise<{ readonly ok: true; readonly roster: WorkGroupRosterDoc; readonly remote: string; readonly repoSlug: string } | WorkGroupServiceError> {
+  const rosterDoc = await readDocOrNull(deps.herdrClient, workGroupRosterDocName(input.groupId), (raw) =>
+    WorkGroupRosterDocSchema.parse(raw),
+  );
+  if (rosterDoc.value === null) {
+    return invalidInput("groupId", `Work group "${input.groupId}" does not exist.`);
+  }
+  if (deps.projectResolver === undefined) {
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: "projectResolver is unavailable" };
+  }
+  const remote = await deps.projectResolver.lookupRemoteRepo(rosterDoc.value.projectId);
+  if (remote === null) {
+    return invalidInput("groupId", `Project "${rosterDoc.value.projectId}" does not have a GitHub remote repository.`);
+  }
+  const target = parseGithubRemote(remote);
+  if (target === null) {
+    return invalidInput("groupId", `Project remote "${remote}" is not a GitHub repository.`);
+  }
+  return { ok: true, roster: rosterDoc.value, remote, repoSlug: target.slug };
+}
+
+function validateMethodAndHead(
+  deps: MergeWorkGroupDeps,
+  input: MergeWorkGroupInput,
+  roster: WorkGroupRosterDoc,
+  repoSlug: string,
+  inspected: PullRequestMergeStateSnapshot,
+): { readonly ok: true; readonly selectedMethod: WorkGroupMergeMethod; readonly strategyMethod?: MergeMethod } | WorkGroupServiceError {
+  const methodCheck = checkMergeMethodAllowed({
+    repoAllowed: inspected.repoAllowedMethods,
+    repoSlug,
+    projectId: roster.projectId,
+    projectOverrides: deps.projectOverrides,
+    projectMergeMethodOrigins: deps.projectMergeMethodOrigins,
+  });
+  if (!methodCheck.ok && (methodCheck.reason === "merge_method_disallowed" || !inspected.requiresMergeQueue)) {
+    return invalidInput("groupId", methodCheck.message);
+  }
+  const expectedHead = input.headCommit?.trim() ?? "";
+  if (expectedHead.length > 0 && expectedHead.toLowerCase() !== inspected.headRefOid.trim().toLowerCase()) {
+    return invalidInput("headCommit", `head commit mismatch: expected ${expectedHead}, got ${inspected.headRefOid}`);
+  }
+  if (inspected.requiresMergeQueue) {
+    return { ok: true, selectedMethod: "merge_queue" };
+  }
+  const strategy = methodCheck.ok ? methodCheck.method : "merge";
+  return { ok: true, selectedMethod: strategy, strategyMethod: strategy };
+}
+
+async function resolveAndValidateMergeContext(
+  deps: MergeWorkGroupDeps,
+  input: MergeWorkGroupInput,
+): Promise<{ readonly ok: true; readonly ctx: ResolvedMergeContext } | WorkGroupServiceError> {
+  const resolved = await resolveGroupGithubTarget(deps, input);
+  if (!resolved.ok) return resolved;
+  const inspected = await deps.githubMergeAdapter.inspectPullRequestMergeState({
+    remote: resolved.remote,
+    pr: input.pr,
+    retryAttempts: deps.mergeConfig.githubRetryAttempts,
+    retryBackoffSeconds: deps.mergeConfig.githubRetryBackoffSeconds,
+  });
+  if (!inspected.ok) {
+    return inspected.kind === "transient_unavailable"
+      ? { ok: false, code: "BACKEND_UNAVAILABLE", message: inspected.message }
+      : invalidInput("pr", inspected.message);
+  }
+  const validated = validateMethodAndHead(deps, input, resolved.roster, resolved.repoSlug, inspected);
+  if (!validated.ok) return validated;
+  return {
+    ok: true,
+    ctx: {
+      roster: resolved.roster,
+      remote: resolved.remote,
+      repoSlug: resolved.repoSlug,
+      inspected,
+      selectedMethod: validated.selectedMethod,
+      ...(validated.strategyMethod !== undefined ? { strategyMethod: validated.strategyMethod } : {}),
+    },
+  };
+}
+
+function buildDirectTerminalOutput(
+  ctx: ResolvedMergeContext,
+  headCommit: string,
+  status: "merged" | "closed",
+  failedChecks: readonly PullRequestMergeStateSnapshot["failedChecks"][number][],
+  delivery: { readonly seq: number; readonly summary: string },
+): MergeWorkGroupOutput {
+  return {
+    groupId: ctx.roster.groupId, prNumber: ctx.inspected.prNumber, prUrl: ctx.inspected.url,
+    repoSlug: ctx.repoSlug, headCommit, method: ctx.selectedMethod, status, enqueued: false,
+    inboxSeq: delivery.seq, failedChecks: [...failedChecks], summary: delivery.summary,
+  };
+}
+
+async function handleAlreadyTerminalPr(
+  deps: MergeWorkGroupDeps,
+  ctx: ResolvedMergeContext,
+  existingWaiting: WorkGroupMergeTaskRecord | undefined,
+): Promise<MergeWorkGroupOutput> {
+  const status = ctx.inspected.state === "MERGED" ? "merged" : "closed";
+  const failedChecks = status === "closed" ? ctx.inspected.failedChecks : [];
+  if (existingWaiting !== undefined) {
+    const finalized = await deps.watcher.finalizeTask(existingWaiting, {
+      status, prUrl: ctx.inspected.url, headCommit: ctx.inspected.headRefOid, failedChecks,
+    });
+    return taskRecordToMergeOutput(finalized, true);
+  }
+  const delivery = await deliverMergeTerminalReport(deps.watcherDeps, {
+    groupId: ctx.roster.groupId, prNumber: ctx.inspected.prNumber, repoSlug: ctx.repoSlug,
+    prUrl: ctx.inspected.url, headCommit: ctx.inspected.headRefOid, method: ctx.selectedMethod, status, failedChecks,
+  });
+  return buildDirectTerminalOutput(ctx, ctx.inspected.headRefOid, status, failedChecks, delivery);
+}
+
+async function deliverImmediateMerge(
+  deps: MergeWorkGroupDeps,
+  ctx: ResolvedMergeContext,
+  headCommit: string,
+): Promise<MergeWorkGroupOutput> {
+  const delivery = await deliverMergeTerminalReport(deps.watcherDeps, {
+    groupId: ctx.roster.groupId, prNumber: ctx.inspected.prNumber, repoSlug: ctx.repoSlug,
+    prUrl: ctx.inspected.url, headCommit, method: ctx.selectedMethod, status: "merged", failedChecks: [],
+  });
+  return buildDirectTerminalOutput(ctx, headCommit, "merged", [], delivery);
+}
+
+async function persistWaitingMergeTask(
+  deps: MergeWorkGroupDeps,
+  input: MergeWorkGroupInput,
+  ctx: ResolvedMergeContext,
+  headCommit: string,
+): Promise<WorkGroupMergeTaskRecord> {
+  const waitMinutes = input.waitMinutes ?? deps.mergeConfig.defaultWaitMinutes;
+  const nowDate = deps.now();
+  const task: WorkGroupMergeTaskRecord = {
+    id: buildMergeTaskId(input.groupId, ctx.inspected.prNumber),
+    groupId: input.groupId,
+    projectId: ctx.roster.projectId,
+    remote: ctx.remote,
+    repoSlug: ctx.repoSlug,
+    prNumber: ctx.inspected.prNumber,
+    prUrl: ctx.inspected.url,
+    headCommit,
+    method: ctx.selectedMethod,
+    enqueuedAt: nowDate.toISOString(),
+    deadlineAt: new Date(nowDate.getTime() + waitMinutes * 60_000).toISOString(),
+    status: "waiting",
+    failedChecks: [],
+  };
+  const persisted = await upsertWaitingTaskInDoc(deps.watcherDeps, task);
+  deps.watcher.trackAndPoll(persisted.task);
+  return persisted.task;
+}
+
+async function enqueueOrReuseMergeTask(
+  deps: MergeWorkGroupDeps,
+  input: MergeWorkGroupInput,
+  ctx: ResolvedMergeContext,
+): Promise<WorkGroupResult<WorkGroupMergeTaskRecord | MergeWorkGroupOutput>> {
+  const mergesDoc = await readMergesDoc(deps.herdrClient);
+  const existingWaiting = mergesDoc.tasks.find(
+    (item) => item.groupId === input.groupId && item.prNumber === input.pr && item.status === "waiting",
+  );
+  if (ctx.inspected.state === "MERGED" || ctx.inspected.state === "CLOSED") {
+    return { ok: true, output: await handleAlreadyTerminalPr(deps, ctx, existingWaiting) };
+  }
+  if (existingWaiting !== undefined) {
+    deps.watcher.trackAndPoll(existingWaiting);
+    return { ok: true, output: existingWaiting };
+  }
+  const execRes = await deps.githubMergeAdapter.executePullRequestMerge({
+    remote: ctx.remote,
+    pr: input.pr,
+    retryAttempts: deps.mergeConfig.githubRetryAttempts,
+    retryBackoffSeconds: deps.mergeConfig.githubRetryBackoffSeconds,
+    expectedHeadCommit: input.headCommit ?? ctx.inspected.headRefOid,
+    ...(ctx.strategyMethod !== undefined ? { mergeMethod: ctx.strategyMethod } : {}),
+  });
+  if (!execRes.ok) return mapExecuteError(execRes);
+  const headCommit = execRes.headRefOid ?? ctx.inspected.headRefOid;
+  if (execRes.outcome === "merged") {
+    return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit) };
+  }
+  return { ok: true, output: await persistWaitingMergeTask(deps, input, ctx, headCommit) };
+}
+
+function isMergeTaskRecord(value: WorkGroupMergeTaskRecord | MergeWorkGroupOutput): value is WorkGroupMergeTaskRecord {
+  return "enqueuedAt" in value;
+}
+
+export async function runMergeWorkGroupOp(
+  deps: MergeWorkGroupDeps,
+  input: MergeWorkGroupInput,
+  signal?: AbortSignal,
+): Promise<WorkGroupResult<MergeWorkGroupOutput>> {
+  const ctxRes = await resolveAndValidateMergeContext(deps, input);
+  if (!ctxRes.ok) return ctxRes;
+  const key = buildMergeTaskId(input.groupId, input.pr);
+  let pending = deps.inFlightEnqueues.get(key);
+  if (pending === undefined) {
+    pending = enqueueOrReuseMergeTask(deps, input, ctxRes.ctx).finally(() => {
+      deps.inFlightEnqueues.delete(key);
+    });
+    deps.inFlightEnqueues.set(key, pending);
+  }
+  const outcome = await pending;
+  if (!outcome.ok) return outcome;
+  if (!isMergeTaskRecord(outcome.output)) return { ok: true, output: outcome.output };
+  const task = outcome.output;
+  if (!input.wait) {
+    return { ok: true, output: taskRecordToMergeOutput(task, true) };
+  }
+  const settled = await deps.watcher.waitForTask(task.id, signal);
+  return { ok: true, output: taskRecordToMergeOutput(settled ?? task, true) };
+}

@@ -18,6 +18,11 @@ export const DISBAND_RAW_BODY_SPEC: RawJsonBodySpec = {
   allowedKeys: ["groupId", "force"],
 };
 
+export const MERGE_RAW_BODY_SPEC: RawJsonBodySpec = {
+  expectedTypes: { pr: "number", waitMinutes: "number", wait: "boolean" },
+  allowedKeys: ["groupId", "pr", "waitMinutes", "headCommit", "wait"],
+};
+
 export const SPAWN_RAW_BODY_SPEC: RawJsonBodySpec = {
   expectedTypes: { ticket: "number" },
   allowedKeys: [

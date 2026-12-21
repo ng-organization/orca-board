@@ -45,6 +45,7 @@ import {
   OwnerCopyCollisionError,
   buildOwnerCopyGuardFailure,
 } from "./shared/owner-copy-guard.ts";
+import { handleWorkGroupMergeCommand } from "./work-groups/merge-command.ts";
 import {
   executeWorkGroupReportCommand,
   validateWorkGroupReportInput,
@@ -136,6 +137,15 @@ async function handleGeneratedCommand(
     return runAuthenticatedCliAction(deps, globals, parsed, contractVersion, (opts) =>
       executeWorkGroupReportCommand({ ...opts, env: deps.env, input: validated.data }),
     );
+  }
+  if (command.keyPath === "workGroups.merge") {
+    return handleWorkGroupMergeCommand({
+      deps,
+      globals,
+      overrides: parsed,
+      contractVersion,
+      input: parsed.input,
+    });
   }
   return runAuthenticatedCliAction(deps, globals, parsed, contractVersion, (opts) =>
     callContractProcedure(opts, command.pathSegments, parsed.input),

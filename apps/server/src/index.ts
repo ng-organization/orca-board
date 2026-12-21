@@ -7,6 +7,7 @@ import { ConfigValidationError, loadServerConfig, resolveAccountNumberByShortNam
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createOwnerCredentialFileStore } from "./adapters/credential-file.ts";
 import type { GithubCliAdapter } from "./adapters/github-cli.ts";
+import type { GithubMergeAdapter } from "./adapters/github-merge.ts";
 import { createHerdrClient } from "./adapters/herdr-client.ts";
 import { createDeniedHerdrDispatch, createHerdrDispatch, type HerdrDispatchPort } from "./adapters/herdr-dispatch.ts";
 import { createHerdrProcessScope, type HerdrProcessScope } from "./adapters/herdr-process-scope.ts";
@@ -53,6 +54,7 @@ export interface StartServerOptions {
   readonly projectResolver?: StartServerProjectResolverOption; readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort;
   readonly createGithubCliAdapter?: GithubCliAdapterFactory; readonly githubCliTimeoutMs?: number;
+  readonly githubMergeAdapter?: GithubMergeAdapter; readonly mergePollIntervalMs?: number;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
   readonly allowInsecureRemoteSpawnUrl?: boolean;
@@ -141,6 +143,8 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
     config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService,
     getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl,
+    ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}),
+    ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
     logger, homeOpt, nowOpt,
   });

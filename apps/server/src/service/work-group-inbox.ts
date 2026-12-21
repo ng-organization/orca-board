@@ -56,7 +56,7 @@ export function summarizeReportPayload(payload: ReportPayload): {
   }
 }
 
-function pruneInboxEntries(
+export function pruneInboxEntries(
   entries: readonly WorkGroupInboxEntry[],
   maxReadEntries = WORK_GROUP_INBOX_READ_RETENTION,
 ): WorkGroupInboxEntry[] {

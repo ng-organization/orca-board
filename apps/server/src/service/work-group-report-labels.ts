@@ -128,19 +128,22 @@ function dispatchObserver(
 function wrapClientHandlers(
   handlers: HerdrClientHandlers,
   getObserver: () => HerdrActivityObserver | null,
+  isClosed: () => boolean,
   onObserverError?: (err: unknown) => void,
 ): HerdrClientHandlers {
   return {
     onSnapshot: async (snapshot) => {
+      if (isClosed()) return;
       await handlers.onSnapshot(snapshot);
-      dispatchObserver(getObserver, (obs) => obs.onSnapshot(snapshot), onObserverError);
+      if (!isClosed()) dispatchObserver(getObserver, (obs) => obs.onSnapshot(snapshot), onObserverError);
     },
     onEvent: async (event) => {
+      if (isClosed()) return;
       await handlers.onEvent(event);
-      dispatchObserver(getObserver, (obs) => obs.onEvent(event), onObserverError);
+      if (!isClosed()) dispatchObserver(getObserver, (obs) => obs.onEvent(event), onObserverError);
     },
     ...(handlers.onConnectionState !== undefined
-      ? { onConnectionState: (connected: boolean) => { handlers.onConnectionState?.(connected); } }
+      ? { onConnectionState: (connected: boolean) => { if (!isClosed()) handlers.onConnectionState?.(connected); } }
       : {}),
   };
 }
@@ -230,14 +233,20 @@ export function wrapHerdrClientWithObserver(
   getObserver: () => HerdrActivityObserver | null,
   onObserverError?: (err: unknown) => void,
 ): HerdrClientPort {
+  let closed = false;
   return {
-    start: (handlers: HerdrClientHandlers) =>
-      base.start(wrapClientHandlers(handlers, getObserver, onObserverError)),
+    start: (handlers: HerdrClientHandlers) => {
+      closed = false;
+      return base.start(wrapClientHandlers(handlers, getObserver, () => closed, onObserverError));
+    },
     listTerminals: (all?: boolean) => base.listTerminals(all),
     listMachines: () => base.listMachines(),
     execOnMachine: (params) => base.execOnMachine(params),
     isConnected: () => base.isConnected(),
-    close: () => base.close(),
+    close: () => {
+      closed = true;
+      return base.close();
+    },
     ...delegateOptionalTerminalMethods(base),
     ...delegateOptionalCoreMethods(base),
   };

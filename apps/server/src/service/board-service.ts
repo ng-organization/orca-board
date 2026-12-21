@@ -41,6 +41,7 @@ class BoardServiceImpl implements BoardService {
   private workQueue: Promise<void> = Promise.resolve();
   private machinePollTimer: NodeJS.Timeout | null = null;
   private crashPruneTimer: NodeJS.Timeout | null = null;
+  private stopped = false;
 
   constructor(options: BoardServiceOptions) {
     this.state = createBoardRuntimeState(options, {
@@ -77,19 +78,23 @@ class BoardServiceImpl implements BoardService {
     });
   }
 
+  private isStopped(): boolean { return this.stopped; }
+
   async start(): Promise<void> {
     await this.state.options.herdrClient.start({
       onSnapshot: (snapshot: HerdrSnapshotPayload) => {
+        if (this.isStopped()) return Promise.resolve();
         for (const t of snapshot.terminals) this.state.seenLabelWriter.observe(t);
-        return this.enqueueWork(() => applySnapshotToBoard(this.state, snapshot));
+        return this.enqueueWork(() => (this.isStopped() ? Promise.resolve() : applySnapshotToBoard(this.state, snapshot)));
       },
       onEvent: (event: HerdrFactEvent) => {
+        if (this.isStopped()) return Promise.resolve();
         if (event.type === "size" && event.terminal !== null) {
           const parsed = HerdrSizeEventDataSchema.safeParse(event.data);
           if (parsed.success) this.screenStreams.notifyTerminalSize(event.terminal, parsed.data.cols, parsed.data.rows);
         }
         this.state.seenLabelWriter.observeEvent(event, this.state.terminalsByAddress);
-        return this.enqueueWork(() => applyFactEventToBoard(this.state, event));
+        return this.enqueueWork(() => (this.isStopped() ? Promise.resolve() : applyFactEventToBoard(this.state, event)));
       },
     });
     this.machinePollTimer = setInterval(() => {
@@ -101,6 +106,7 @@ class BoardServiceImpl implements BoardService {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     if (this.machinePollTimer !== null) { clearInterval(this.machinePollTimer); this.machinePollTimer = null; }
     if (this.crashPruneTimer !== null) { clearInterval(this.crashPruneTimer); this.crashPruneTimer = null; }
     this.state.nameLabelWriter.markStopping();
