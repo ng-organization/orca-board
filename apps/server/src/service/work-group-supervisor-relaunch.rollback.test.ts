@@ -85,7 +85,20 @@ function makeTerminal(address: string, account: string): HerdrTerminal {
   };
 }
 
-function makeQuota(entries: readonly { readonly shortName: string; readonly five: number; readonly seven: number; readonly disabled?: boolean }[]): ListQuotaOutput {
+interface TestQuotaSpec {
+  readonly shortName: string;
+  readonly five: number | "unavailable" | "not_reported";
+  readonly seven: number | "unavailable" | "not_reported";
+  readonly disabled?: boolean;
+}
+
+function makeWindow(spec: number | "unavailable" | "not_reported"): ListQuotaOutput["providers"][number]["accounts"][number]["fiveHour"] {
+  if (spec === "unavailable") return { status: "unavailable", reason: "no_data" };
+  if (spec === "not_reported") return { status: "not_reported" };
+  return { status: "measured", usedPct: spec, resetsAt: null };
+}
+
+function makeQuota(entries: readonly TestQuotaSpec[]): ListQuotaOutput {
   const at = new Date(NOW).toISOString();
   return {
     fetchedAt: at,
@@ -103,8 +116,8 @@ function makeQuota(entries: readonly { readonly shortName: string; readonly five
         active: idx === 0,
         disabled: entry.disabled === true,
         planLabel: "Max",
-        fiveHour: { status: "measured", usedPct: entry.five, resetsAt: null },
-        sevenDay: { status: "measured", usedPct: entry.seven, resetsAt: null },
+        fiveHour: makeWindow(entry.five),
+        sevenDay: makeWindow(entry.seven),
         extraPools: [],
         status: "ok",
         unavailableReason: null,
@@ -167,6 +180,41 @@ it("skips disabled accounts, ranks unknown quota after known accounts, and prefe
   expect(onlyUnknown).toMatchObject({ ok: true, accountAlias: "claude-low" });
 });
 
+it("prefers known 30% account over accounts with unavailable or not_reported windows", () => {
+  const quotaOutput = makeQuota([
+    { shortName: "claude-a", five: 100, seven: 20 },
+    { shortName: "claude-unavail", five: "unavailable", seven: "unavailable" },
+    { shortName: "claude-noreport", five: "not_reported", seven: "not_reported" },
+    { shortName: "claude-30", five: 30, seven: 10 },
+  ]);
+  const pick = selectAlternateLeadAccount({
+    currentAccountAlias: "claude-a",
+    aiProgram: CLAUDE_PROGRAM,
+    machineId: "m1",
+    accountBindings: [bind("claude-a"), bind("claude-unavail"), bind("claude-noreport"), bind("claude-30")],
+    terminals: [],
+    quotaOutput,
+  });
+  expect(pick).toMatchObject({ ok: true, accountAlias: "claude-30" });
+});
+
+it("returns launch_failed when stopping old terminal throws a non-not_found error", async () => {
+  const h = await setupHarness(OLD_LEAD);
+  const out = await relaunchQuotaExhaustedLead({
+    roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
+    aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a"), bind("claude-b")], terminals: [],
+    throttle: new QuotaRelaunchThrottle({ gapMinutes: 10 }), herdrClient: h.core.client,
+    herdrDispatch: {
+      ...h.core.dispatch,
+      killTerminal: () => Promise.reject(new Error("permission denied")),
+      runTerminal: h.runTerminal,
+    },
+    reason: "quota", nowMs: NOW,
+  });
+  expect(out).toMatchObject({ ok: false, code: "launch_failed", reason: "permission denied" });
+  expect(h.steps).toEqual([]);
+});
+
 it("checks alternate account before consuming throttle cooldown", async () => {
   const h = await setupHarness();
   const throttle = new QuotaRelaunchThrottle({ gapMinutes: 10 });
@@ -206,6 +254,7 @@ it("updates roster CAS before sendToTerminal and cleans up new terminal if CAS c
   });
   expect(sendFailOut).toMatchObject({ ok: false, code: "launch_failed", reason: "send failed" });
   expect([...sendFailHarness.core.kills, ...sendFailHarness.core.removes]).toContain("t-new1");
+  expect(WorkGroupRosterDocSchema.parse(sendFailHarness.core.readDoc(workGroupRosterDocName(GROUP)).value).leadTerminalId).toBe(OLD_LEAD);
   expect(buildLeadTakeoverPrompt({ roster: makeRoster(), inbox: [], newAccountAlias: "claude-b", reason: "quota" })).toContain("claude-b");
 });
 

@@ -103,6 +103,14 @@ export function isAccountQuotaUsable(account: QuotaAccount | null): boolean {
   return !account.disabled && !isAccountQuotaExhausted(account);
 }
 
+function isKnownQuotaWindow(window: QuotaWindow): boolean {
+  return window.status === "measured" || window.status === "unlimited";
+}
+
+export function hasUsableQuotaData(account: QuotaAccount | null): boolean {
+  return account !== null && (isKnownQuotaWindow(account.fiveHour) || isKnownQuotaWindow(account.sevenDay));
+}
+
 export function accountExhaustedWindowDetail(account: QuotaAccount): string | null {
   const fiveHour = windowUsedPct(account.fiveHour);
   if (fiveHour !== null && fiveHour >= 100) {
