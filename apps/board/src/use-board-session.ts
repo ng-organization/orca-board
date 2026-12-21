@@ -9,6 +9,9 @@ import {
   type ComposerQuote, type QuoteDraftsController,
 } from "./conversation/composer/composer-quote-format.ts";
 import {
+  createConversationPageCache, type ConversationPageCache,
+} from "./conversation/session/conversation-page-cache.ts";
+import {
   createOrpcConversationStreamAdapter, type ConversationStreamAdapter,
 } from "./conversation/session/conversation-stream.ts";
 import {
@@ -38,6 +41,7 @@ export interface BoardSessionOptions {
   readonly credentialStore?: CredentialStore;
   readonly boardStore?: BoardStore;
   readonly questionStore?: QuestionStore;
+  readonly conversationCache?: ConversationPageCache;
   readonly queryClient?: QueryClient;
   readonly locationHistory?: LocationHistoryLike;
   readonly deviceEnvironment?: PairingEnvironmentInput;
@@ -55,6 +59,7 @@ export interface BoardSessionSetup {
   readonly credentialStore: CredentialStore;
   readonly boardStore: BoardStore;
   readonly questionStore: QuestionStore;
+  readonly conversationCache: ConversationPageCache;
   readonly queryClient: QueryClient;
   readonly apiBundle: BoardApiClientBundle;
   readonly eventStreamAdapter: EventStreamAdapter;
@@ -111,6 +116,7 @@ export function initBoardSession(
   const credentialStore = options.credentialStore ?? createBrowserCredentialStore();
   const boardStore = options.boardStore ?? createBoardStore();
   const questionStore = options.questionStore ?? createQuestionStore();
+  const conversationCache = options.conversationCache ?? createConversationPageCache();
   const queryClient = options.queryClient ?? createDefaultQueryClient();
   const locationTarget = options.locationHistory ?? (typeof window !== "undefined" ? window : undefined);
   const deviceEnvironment = detectPairingDeviceEnvironment(options.deviceEnvironment);
@@ -123,7 +129,7 @@ export function initBoardSession(
   const clients = createSessionClients(options, tokenHolder);
 
   return {
-    credentialStore, boardStore, questionStore, queryClient, ...clients, tokenHolder, locationTarget,
+    credentialStore, boardStore, questionStore, conversationCache, queryClient, ...clients, tokenHolder, locationTarget,
     deviceEnvironment, serviceWorkerContainer: options.serviceWorkerContainer,
     initialAttempt: initialCode !== null ? { code: initialCode, deviceName: defaultDeviceName, attemptId: 1 } : null,
     initialToken,
@@ -135,6 +141,7 @@ function wipeSessionOnUnauthorized(session: BoardSessionSetup, clearQuotes: () =
   session.credentialStore.clear();
   session.boardStore.clearAll();
   session.questionStore.clearAll();
+  session.conversationCache.clear();
   session.queryClient.clear();
   clearQuotes();
 }

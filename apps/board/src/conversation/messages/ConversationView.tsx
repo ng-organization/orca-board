@@ -22,6 +22,7 @@ import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-
 import { MessageComposer } from "../composer/MessageComposer.tsx";
 import { useComposerDraft } from "../composer/use-composer.ts";
 import { ConversationHeaderBar } from "../header/ConversationHeaderBar.tsx";
+import type { ConversationPageCache } from "../session/conversation-page-cache.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { ConversationStatusBanners } from "../session/ConversationStatusBanners.tsx";
 import { SessionSelector } from "../session/SessionSelector.tsx";
@@ -33,6 +34,7 @@ export interface ConversationViewProps {
   readonly locale: Locale;
   readonly apiBundle: BoardApiClientBundle;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
+  readonly conversationCache?: ConversationPageCache | undefined;
   readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
   readonly questionsController: QuestionsController;
   readonly quotesController: QuoteDraftsController;
@@ -144,7 +146,8 @@ function ConversationPanels(props: StagePanelProps): ReactElement {
       {stage.showManualTerminal ? null : (
         <ConversationStatusBanners
           locale={viewProps.locale} agentExited={viewProps.agent === null} viewingPrevious={conv.viewingSessionId !== null}
-          viewedSession={stage.viewedSession} errorCode={visibleErrorCode} errorDetail={visibleErrorCode === null ? null : conv.snapshot.errorDetail}
+          viewedSession={stage.viewedSession} refreshingCached={conv.snapshot.refreshingCached}
+          errorCode={visibleErrorCode} errorDetail={visibleErrorCode === null ? null : conv.snapshot.errorDetail}
         />
       )}
       <ConversationStageBody
@@ -231,7 +234,10 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const [manualTerminalMode, setManualTerminalMode] = useState<boolean>(false);
   const [scrollNonce, setScrollNonce] = useState<number>(0);
   const [quotaDetailsOpenNonce, setQuotaDetailsOpenNonce] = useState<number>(0);
-  const conv = useConversation({ agentId, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter, onUnauthorized, onVersionMismatch });
+  const conv = useConversation({
+    agentId, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter,
+    conversationCache: props.conversationCache, onUnauthorized, onVersionMismatch,
+  });
   const { sessionSwitchBus, selectSession } = useSessionSwitch(conv.selectSession);
   const quotes = useAgentQuoteHandlers(agentId, props.quotesController);
   const stage = useStageLayoutState(agent, conv, manualTerminalMode);

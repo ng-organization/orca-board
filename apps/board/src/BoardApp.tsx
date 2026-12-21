@@ -268,7 +268,7 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
           {!isAuthenticated ? alertsNode : null}
           <BoardMainView
             locale={props.locale} apiBundle={props.session.apiBundle}
-            conversationStreamAdapter={props.session.conversationStreamAdapter} terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
+            conversationStreamAdapter={props.session.conversationStreamAdapter} conversationCache={props.session.conversationCache} terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
             questionsController={state.questionsController} quotesController={state.quotesController} isAuthenticated={isAuthenticated}
             pairingView={buildPairingView(props, state, !isAuthenticated && !state.versionMismatch ? visibleAlerts.rawActiveError : null)}
             devicesView={buildDevicesView(props, state, alertsNode)} activeMainPage={state.activeMainPage}

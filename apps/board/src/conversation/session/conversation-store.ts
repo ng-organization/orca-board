@@ -18,6 +18,7 @@ import {
 import {
   applyDeliveryUpdatedEvent,
   collectBaselineOwnerBlockIds,
+  computePageApplyVersions,
   mergeAppendedBlocks,
   mergePrependedBlocks,
   updateTrackedListForDelivery,
@@ -38,6 +39,7 @@ type RecordOutboundMessageInput = Omit<
 export interface ConversationStore {
   getSnapshot(): ConversationStoreSnapshot;
   subscribe(listener: () => void): () => void;
+  applyCachedPage(page: GetConversationOutput): void;
   applyInitialPage(page: GetConversationOutput): void;
   applyResyncedPage(page: GetConversationOutput): void;
   prependOlderPage(page: GetConversationOutput): void;
@@ -52,7 +54,7 @@ const INITIAL_SNAPSHOT: ConversationStoreSnapshot = {
   mode: "loading", sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
   conversationSeq: null, telemetry: null, blocks: [], queuedMessages: [], olderCursor: null, hasMoreOlder: false,
   fallbackReason: null, fallbackTerminalId: null, trackedMessages: [], deliveryByBlockId: {},
-  loadingOlder: false, errorCode: null, errorDetail: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0, telemetryVersion: 0,
+  loadingOlder: false, refreshingCached: false, errorCode: null, errorDetail: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0, telemetryVersion: 0,
 };
 
 type LiveConversationEvent = Exclude<ConversationEvent, { readonly kind: "conversation_reset" }>;
@@ -101,20 +103,23 @@ class ConversationStoreImpl
     return { keepTracked, baseDelivery: sessionChanged ? {} : this.snapshot.deliveryByBlockId };
   }
 
+  applyCachedPage(page: GetConversationOutput): void {
+    this.applyPageSnapshot(page, true);
+  }
+
   applyInitialPage(page: GetConversationOutput): void {
+    this.applyPageSnapshot(page, false);
+  }
+
+  private applyPageSnapshot(page: GetConversationOutput, refreshingCached: boolean): void {
     const { keepTracked, baseDelivery } = this.prepareInitialPageState(page);
     const telemetry = page.telemetry ?? null;
-    const baseVersions = {
-      liveAppendVersion: this.snapshot.liveAppendVersion,
-      liveContentVersion: this.snapshot.liveContentVersion,
-      prependVersion: this.snapshot.prependVersion,
-      telemetryVersion: this.snapshot.telemetryVersion,
-    };
+    const baseVersions = computePageApplyVersions(this.snapshot, page, refreshingCached);
     if (page.mode === "empty") {
       this.setSnapshot({
         ...INITIAL_SNAPSHOT, ...baseVersions, mode: "empty", isCurrentSession: true,
         hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
-        trackedMessages: keepTracked, deliveryByBlockId: baseDelivery,
+        trackedMessages: keepTracked, deliveryByBlockId: baseDelivery, refreshingCached,
       });
       return;
     }
@@ -124,7 +129,7 @@ class ConversationStoreImpl
         sessionId: page.sessionId, isCurrentSession: page.isCurrentSession,
         hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
         fallbackReason: page.fallbackReason, fallbackTerminalId: page.terminalId,
-        trackedMessages: keepTracked, deliveryByBlockId: baseDelivery,
+        trackedMessages: keepTracked, deliveryByBlockId: baseDelivery, refreshingCached,
       });
       return;
     }
@@ -138,9 +143,8 @@ class ConversationStoreImpl
       ...INITIAL_SNAPSHOT, ...baseVersions, mode: "conversation",
       sessionId: page.sessionId, isCurrentSession: page.isCurrentSession,
       hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
-      blocks: page.blocks, queuedMessages: nextQueued,
-      olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder,
-      trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
+      blocks: page.blocks, queuedMessages: nextQueued, olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder,
+      trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId, refreshingCached,
     });
   }
 
@@ -170,7 +174,7 @@ class ConversationStoreImpl
       blocks: mergedBlocks, queuedMessages: nextQueued,
       trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: addedNewBlock ? cur.liveAppendVersion + 1 : cur.liveAppendVersion,
-      liveContentVersion: cur.liveContentVersion + 1, errorCode: null, errorDetail: null,
+      liveContentVersion: cur.liveContentVersion + 1, refreshingCached: false, errorCode: null, errorDetail: null,
     });
   }
 
@@ -296,8 +300,13 @@ class ConversationStoreImpl
 
   setError(code: BoardApiErrorCode | null, detail: InternalErrorDetail | null = null): void {
     const nextDetail = code === "INTERNAL_ERROR" ? detail : null;
-    if (this.snapshot.errorCode === code && this.snapshot.errorDetail === nextDetail) return;
-    this.setSnapshot({ ...this.snapshot, errorCode: code, errorDetail: nextDetail });
+    const nextRefreshing = code !== null ? false : this.snapshot.refreshingCached;
+    if (
+      this.snapshot.errorCode === code &&
+      this.snapshot.errorDetail === nextDetail &&
+      this.snapshot.refreshingCached === nextRefreshing
+    ) return;
+    this.setSnapshot({ ...this.snapshot, errorCode: code, errorDetail: nextDetail, refreshingCached: nextRefreshing });
   }
 
   reset(): void {

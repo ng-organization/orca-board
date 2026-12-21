@@ -261,3 +261,26 @@ it("reconciles pending outbound message against reloaded owner blocks without ou
   expect(store.getSnapshot().deliveryByBlockId["u-new"]).toBe("read");
   expect(store.getSnapshot().deliveryByBlockId["u-old"]).toBeUndefined();
 });
+
+it("marks refreshingCached on applyCachedPage and settles versions/flag on fresh initial page or error", () => {
+  const store = createConversationStore();
+  const cachedPage = makeConversationPage([makeAssistantBlock("b1", "cached")], null);
+  store.applyCachedPage(cachedPage);
+  expect(store.getSnapshot().refreshingCached).toBe(true);
+  expect(store.getSnapshot().blocks.map((b) => b.id)).toEqual(["b1"]);
+  const contentBefore = store.getSnapshot().liveContentVersion;
+  const appendBefore = store.getSnapshot().liveAppendVersion;
+
+  store.applyInitialPage(
+    makeConversationPage([makeAssistantBlock("b1", "cached"), makeAssistantBlock("b2", "fresh")], null),
+  );
+  expect(store.getSnapshot().refreshingCached).toBe(false);
+  expect(store.getSnapshot().liveContentVersion).toBe(contentBefore + 1);
+  expect(store.getSnapshot().liveAppendVersion).toBe(appendBefore + 1);
+
+  store.applyCachedPage(cachedPage);
+  expect(store.getSnapshot().refreshingCached).toBe(true);
+  store.setError("NETWORK_ERROR");
+  expect(store.getSnapshot().refreshingCached).toBe(false);
+  expect(store.getSnapshot().errorCode).toBe("NETWORK_ERROR");
+});
