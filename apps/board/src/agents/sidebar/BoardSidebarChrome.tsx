@@ -85,22 +85,26 @@ export function DesktopSidebarChrome(props: {
   const { locale, waitingAgentCount, isDisconnected, activeBottomEntry, sidebarRef, navHandlers, onToggleLocale, children } = props;
   return (
     <aside ref={sidebarRef} className="board-sidebar">
-      <SidebarHeader
-        locale={locale}
-        waitingAgentCount={waitingAgentCount}
-        isDisconnected={isDisconnected}
-        recentErrors={navHandlers.headerRecentErrors}
-      />
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{children}</div>
-      <SidebarBottomEntries
-        locale={locale}
-        activeEntry={activeBottomEntry}
-        onOpenDevices={navHandlers.onOpenDevices}
-        onOpenIssues={navHandlers.onOpenIssues}
-        onOpenCi={navHandlers.onOpenCi}
-        onOpenQuota={navHandlers.onOpenQuota}
-        onToggleLocale={onToggleLocale}
-      />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
+        <SidebarHeader
+          locale={locale}
+          waitingAgentCount={waitingAgentCount}
+          isDisconnected={isDisconnected}
+          recentErrors={navHandlers.headerRecentErrors}
+          className="sticky top-0 z-20 bg-bg-page"
+        />
+        <div className="flex-1">{children}</div>
+        <SidebarBottomEntries
+          locale={locale}
+          activeEntry={activeBottomEntry}
+          onOpenDevices={navHandlers.onOpenDevices}
+          onOpenIssues={navHandlers.onOpenIssues}
+          onOpenCi={navHandlers.onOpenCi}
+          onOpenQuota={navHandlers.onOpenQuota}
+          onToggleLocale={onToggleLocale}
+          className="sticky bottom-0 z-20 bg-bg-page"
+        />
+      </div>
     </aside>
   );
 }

@@ -18,9 +18,8 @@ import { detectInitialLocale, persistLocale, readStoredLocale, toggleLocale } fr
 import { useQuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
 import { OfflineNoticeTailscaleHintContext } from "./shared/shell/tailscale-hint-context.ts";
-import { useScrollbarActivity } from "./shared/shell/use-scrollbar-activity.ts";
 import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./shared/shell/visual-viewport.ts";
-import { useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useServerDefaultLocaleEffect } from "./use-board-effects.ts";
+import { useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useScrollbarActivity, useServerDefaultLocaleEffect } from "./use-board-effects.ts";
 import { initBoardSession, useAlertErrorState, useMarkReadAction, usePinTerminalAction, useQuoteDrafts, useRenameAgentAction, useSessionAuthHandlers, type BoardSessionOptions, type BoardSessionSetup, type PendingCodeAttempt } from "./use-board-session.ts";
 
 export interface BoardAppProps extends BoardSessionOptions {

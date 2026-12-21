@@ -6,7 +6,7 @@ import {
   SCROLLBAR_ACTIVITY_ATTR,
   SCROLLBAR_ACTIVITY_IDLE_MS,
   useScrollbarActivity,
-} from "./use-scrollbar-activity.ts";
+} from "../../use-board-effects.ts";
 
 function ScrollProbe(props: { readonly idleMs?: number }): ReactElement | null {
   useScrollbarActivity(props.idleMs);
