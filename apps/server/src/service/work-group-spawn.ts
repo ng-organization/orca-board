@@ -289,6 +289,9 @@ export async function spawnWorkGroupRole(
   const preChecksRes = await runSpawnPreChecks({
     herdrClient: deps.herdrClient, validated, mergedRoster,
     terminals: listed.terminals, roles, aiPrograms, machineCtx, logger: deps.logger,
+    projectId: rosterDoc.value.projectId,
+    ...(deps.projectOverrides !== undefined ? { projectOverrides: deps.projectOverrides } : {}),
+    ...(deps.projectMergeMethodOrigins !== undefined ? { projectMergeMethodOrigins: deps.projectMergeMethodOrigins } : {}),
     ...(nodeRes.node !== undefined ? { workflowNode: nodeRes.node } : {}),
     ...(input.pretests !== undefined ? { pretests: input.pretests } : {}),
   });

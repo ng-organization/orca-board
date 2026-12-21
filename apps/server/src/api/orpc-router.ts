@@ -33,7 +33,7 @@ import {
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
 import {
-  CHECK_DEVICE_RAW_BODY_SPEC, DISBAND_RAW_BODY_SPEC, SPAWN_RAW_BODY_SPEC,
+  CHECK_DEVICE_RAW_BODY_SPEC, DISBAND_RAW_BODY_SPEC, MERGE_RAW_BODY_SPEC, SPAWN_RAW_BODY_SPEC,
   requireWorkGroupService, runCheckedWorkGroupCall, unwrapWorkGroupResult,
 } from "./work-group-handlers.ts";
 
@@ -231,6 +231,7 @@ function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: Res
       report: guarded.workGroups.report.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { seq: "number" } }, () => svc().reportWorkGroup(id(context), input))),
       wait: guarded.workGroups.wait.handler(({ input, context, signal }) => runCheckedWorkGroupCall(context, { expectedTypes: { timeoutSeconds: "number" } }, () => svc().waitWorkGroup(id(context), input, signal ?? context.signal))),
       disband: guarded.workGroups.disband.handler(({ input, context }) => runCheckedWorkGroupCall(context, DISBAND_RAW_BODY_SPEC, () => svc().disbandWorkGroup(id(context), input))),
+      merge: guarded.workGroups.merge.handler(({ input, context, signal }) => runCheckedWorkGroupCall(context, MERGE_RAW_BODY_SPEC, () => svc().mergeWorkGroup(id(context), input, signal ?? context.signal))),
     },
     slots: {
       acquire: guarded.slots.acquire.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { limit: "number" } }, () => svc().acquireSlot(id(context), input))),

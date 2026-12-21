@@ -6,6 +6,7 @@ import {
   type AgentId,
   type AiProgramEntry,
   type Identity,
+  type ProjectOverridesTable,
   type RoleEntry,
   type SpawnWorkGroupInput,
   type SpawnWorkGroupWorktreeInput,
@@ -21,6 +22,7 @@ import type { BoardService } from "./board-service.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import type { GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
+import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import { acquireSlotInDoc, releaseGroupHoldersInDoc, type SlotDeps } from "./work-group-slots.ts";
 import type { SpawnPreCheckOutcome, ResolvedSpawnTargetMachine, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
@@ -42,6 +44,8 @@ export interface SpawnWorkGroupDeps {
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly workflow: readonly WorkflowNode[];
   readonly accountBindings: readonly AccountBindingEntry[];
+  readonly projectOverrides?: ProjectOverridesTable;
+  readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
   readonly localCoreId: string | null;
   readonly geminiPreflight: GeminiAppPreflightChecker;
   readonly quoteSync?: WorkGroupQuoteSync;

@@ -26,7 +26,7 @@ const SLOT_SUBS: readonly string[] = ["acquire", "release", "list"];
 const EXPECTED_KEY_PATHS: readonly string[] = [
   "slots.acquire", "slots.list", "slots.release",
   "workGroups.checkDevice", "workGroups.disband", "workGroups.get", "workGroups.list",
-  "workGroups.report", "workGroups.spawn", "workGroups.start", "workGroups.wait",
+  "workGroups.merge", "workGroups.report", "workGroups.spawn", "workGroups.start", "workGroups.wait",
 ];
 
 const ROSTER = {

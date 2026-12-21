@@ -6,32 +6,17 @@ import {
   resolveEffectiveHomeDir as resolveHostHomeDir,
   type LoadedOrchestrationConfig,
 } from "@orca-board/host-runtime";
-import {
-  createBoardStaticAssetReader,
-  type BoardStaticAssetReader,
-} from "./adapters/board-static.ts";
+import { createBoardStaticAssetReader, type BoardStaticAssetReader } from "./adapters/board-static.ts";
 import { loadInstalledReleaseMetadata } from "./adapters/release-metadata.ts";
 import type { LoadConfigOptions, ServerConfig } from "./adapters/config.ts";
-import {
-  createGithubCliAdapter,
-  resolveGithubCliTimeoutMs,
-  type GithubCliAdapter,
-  type GithubCliAdapterOptions,
-} from "./adapters/github-cli.ts";
+import { createGithubCliAdapter, resolveGithubCliTimeoutMs, type GithubCliAdapter, type GithubCliAdapterOptions } from "./adapters/github-cli.ts";
+import type { GithubMergeAdapter } from "./adapters/github-merge.ts";
 import { acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
-import {
-  createProjectResolver,
-  type ProjectResolverPort,
-} from "./adapters/project-resolver.ts";
-import {
-  TAILSCALE_HOST_CACHE_FILE_NAME,
-} from "./adapters/tailscale/tailscale-host-cache.ts";
-import {
-  createTailscaleHostResolver,
-  type TailscaleHostResolver,
-} from "./adapters/tailscale/tailscale-host-resolver.ts";
+import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
+import { TAILSCALE_HOST_CACHE_FILE_NAME } from "./adapters/tailscale/tailscale-host-cache.ts";
+import { createTailscaleHostResolver, type TailscaleHostResolver } from "./adapters/tailscale/tailscale-host-resolver.ts";
 import { buildServerSanitizerContext } from "./server-lifecycle.ts";
 import type { BoardService } from "./service/board-service.ts";
 import { createBoardService } from "./service/board-service.ts";
@@ -274,6 +259,8 @@ export function createCoreBoardAndWorkGroups(params: {
   readonly getApiBaseUrl: () => string;
   readonly getRemoteApiBaseUrl: () => string | null;
   readonly allowInsecureRemoteSpawnUrl: boolean;
+  readonly githubMergeAdapter?: GithubMergeAdapter;
+  readonly mergePollIntervalMs?: number;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly logger: ServerLogger;
   readonly homeOpt: { readonly homeDir: string };
@@ -299,7 +286,12 @@ export function createCoreBoardAndWorkGroups(params: {
   const workGroupService = createWorkGroupService({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
     configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms,
-    workflow: params.orchestration.workflow, accountBindings: params.orchestration.accountBindings, quoteSync,
+    workflow: params.orchestration.workflow, accountBindings: params.orchestration.accountBindings,
+    projectResolver: params.projectResolver, mergeConfig: params.orchestration.merge,
+    projectOverrides: params.orchestration.projectOverrides, projectMergeMethodOrigins: params.orchestration.projectMergeMethodOrigins,
+    ...(params.githubMergeAdapter !== undefined ? { githubMergeAdapter: params.githubMergeAdapter } : {}),
+    ...(params.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: params.mergePollIntervalMs } : {}),
+    quoteSync,
     authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
     allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
   });

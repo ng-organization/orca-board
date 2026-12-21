@@ -30,6 +30,15 @@ import {
   PinnedAiProgramEntrySchema,
 } from "./work-group-schemas.ts";
 import {
+  MergeFailedCheckSchema,
+  MergeWorkGroupInputSchema,
+  MergeWorkGroupOutputSchema,
+  WorkGroupMergeMethodSchema,
+  WorkGroupMergeStatusSchema,
+  WorkGroupMergeTaskRecordSchema,
+  WorkGroupMergesDocSchema,
+} from "./work-group-merge-schemas.ts";
+import {
   CheckWorkGroupDeviceInputSchema,
   CheckWorkGroupDeviceOutputSchema,
   SpawnWorkGroupInputSchema,
@@ -164,6 +173,20 @@ export const disbandWorkGroupProcedure = defineProcedure({
   .input(DisbandWorkGroupInputSchema)
   .output(DisbandWorkGroupOutputSchema);
 
+export const mergeWorkGroupProcedure = defineProcedure({
+  method: "POST",
+  path: "/work-groups/{groupId}/merge",
+  summary: "Merge a pull request for a work group with persistent background queue watching",
+  description:
+    "Validates repository allowed merge methods against local project overrides, executes gh pr merge with head commit guard, persists active merge watch tasks in orca-merges, and delivers terminal done or stuck reports to oin-<groupId> while waking the current lead terminal.",
+  tags: ["work-groups"],
+  access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_BOUND_SCOPE,
+  cli: { exposeToAiCli: true },
+})
+  .input(MergeWorkGroupInputSchema)
+  .output(MergeWorkGroupOutputSchema);
+
 export const acquireSlotProcedure = defineProcedure({
   method: "POST",
   path: "/slots/acquire",
@@ -238,4 +261,11 @@ export const WORK_GROUPS_COMMON_SCHEMAS = {
   WorkGroupDisbandWorktreeItem: { schema: WorkGroupDisbandWorktreeItemSchema },
   DisbandWorkGroupInput: { schema: DisbandWorkGroupInputSchema },
   DisbandWorkGroupOutput: { schema: DisbandWorkGroupOutputSchema },
+  MergeFailedCheck: { schema: MergeFailedCheckSchema },
+  WorkGroupMergeStatus: { schema: WorkGroupMergeStatusSchema },
+  WorkGroupMergeMethod: { schema: WorkGroupMergeMethodSchema },
+  WorkGroupMergeTaskRecord: { schema: WorkGroupMergeTaskRecordSchema },
+  WorkGroupMergesDoc: { schema: WorkGroupMergesDocSchema },
+  MergeWorkGroupInput: { schema: MergeWorkGroupInputSchema },
+  MergeWorkGroupOutput: { schema: MergeWorkGroupOutputSchema },
 } as const;

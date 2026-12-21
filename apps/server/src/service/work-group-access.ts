@@ -96,6 +96,14 @@ export function checkDisbandWorkGroupAccess(
   return checkSpawnerGroupAccess(identity, groupId, roles, "workGroups.disband");
 }
 
+export function checkMergeWorkGroupAccess(
+  identity: Identity,
+  groupId: WorkGroupDocGroupId,
+  roles: readonly RoleEntry[],
+): WorkGroupServiceError | null {
+  return checkSpawnerGroupAccess(identity, groupId, roles, "workGroups.merge");
+}
+
 export async function readEffectiveGroupRoles(
   herdrClient: HerdrClientPort,
   groupId: WorkGroupDocGroupId,
