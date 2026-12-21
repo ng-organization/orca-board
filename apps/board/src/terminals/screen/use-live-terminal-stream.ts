@@ -50,6 +50,7 @@ interface ContainerOuterBox {
 interface StreamSessionController {
   disposed: boolean;
   ended: boolean;
+  pageHidden: boolean;
   activeHandle: TerminalScreenStreamHandle | null;
   resizeTimer: ReturnType<typeof globalThis.setTimeout> | null;
   lastBox: ContainerOuterBox | null;
@@ -111,7 +112,7 @@ function openSessionStream(params: {
   readonly callbacksRef: React.RefObject<{ readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void }>;
 }): void {
   const { ctrl, doc, bodyEl, containerEl, renderer, terminalId, adapter, setStatus, callbacksRef } = params;
-  if (ctrl.disposed || ctrl.ended || ctrl.activeHandle !== null || doc.visibilityState === "hidden") return;
+  if (ctrl.disposed || ctrl.ended || ctrl.pageHidden || ctrl.activeHandle !== null || doc.visibilityState === "hidden") return;
   ctrl.lastBox = null;
   ctrl.lastMeasuredGrid = null;
   ctrl.activeHandle = startTerminalScreenStream({
@@ -160,23 +161,25 @@ function bindLiveStreamListeners(params: {
   readonly bodyEl: HTMLDivElement;
   readonly open: () => void;
   readonly stop: () => void;
+  readonly onPageHide: () => void;
+  readonly onPageShow: () => void;
   readonly onResizeTrigger: () => void;
 }): () => void {
-  const { doc, bodyEl, open, stop, onResizeTrigger } = params;
+  const { doc, bodyEl, open, stop, onPageHide, onPageShow, onResizeTrigger } = params;
   const win = doc.defaultView;
   const onVisibilityChange = (): void => { if (doc.visibilityState === "hidden") stop(); else open(); };
   const observer = typeof ResizeObserver === "function" ? new ResizeObserver(onResizeTrigger) : null;
   open();
   observer?.observe(bodyEl);
   doc.addEventListener("visibilitychange", onVisibilityChange);
-  win?.addEventListener("pagehide", stop);
-  win?.addEventListener("pageshow", open);
+  win?.addEventListener("pagehide", onPageHide);
+  win?.addEventListener("pageshow", onPageShow);
   win?.addEventListener("resize", onResizeTrigger);
   return (): void => {
     observer?.disconnect();
     doc.removeEventListener("visibilitychange", onVisibilityChange);
-    win?.removeEventListener("pagehide", stop);
-    win?.removeEventListener("pageshow", open);
+    win?.removeEventListener("pagehide", onPageHide);
+    win?.removeEventListener("pageshow", onPageShow);
     win?.removeEventListener("resize", onResizeTrigger);
   };
 }
@@ -219,13 +222,15 @@ export function useLiveTerminalStream(params: {
     const renderer = createXtermDomRenderer(containerEl);
     rendererRef.current = renderer;
     const ctrl: StreamSessionController = {
-      disposed: false, ended: false, activeHandle: null, resizeTimer: null, lastBox: null, lastMeasuredGrid: null,
+      disposed: false, ended: false, pageHidden: false, activeHandle: null, resizeTimer: null, lastBox: null, lastMeasuredGrid: null,
     };
     ctrlRef.current = ctrl;
+    const open = (): void => { openSessionStream({ ctrl, doc, bodyEl, containerEl, renderer, terminalId, adapter, setStatus, callbacksRef }); };
     const unbind = bindLiveStreamListeners({
-      doc, bodyEl,
-      open: () => { openSessionStream({ ctrl, doc, bodyEl, containerEl, renderer, terminalId, adapter, setStatus, callbacksRef }); },
+      doc, bodyEl, open,
       stop: () => { stopSessionStream(ctrl); },
+      onPageHide: () => { ctrl.pageHidden = true; stopSessionStream(ctrl); },
+      onPageShow: () => { ctrl.pageHidden = false; open(); },
       onResizeTrigger: () => { scheduleSessionResize(ctrl, bodyEl, containerEl); },
     });
     return (): void => {
