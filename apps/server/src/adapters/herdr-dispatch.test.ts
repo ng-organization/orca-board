@@ -126,6 +126,7 @@ it("createDeniedHerdrDispatch rejects all dispatch methods without touching herd
   const denied = createDeniedHerdrDispatch("stub_only");
   await expect(denied.sendToTerminal({ terminal: "t1", text: "hi" })).rejects.toThrow(HerdrDispatchDeniedError);
   await expect(denied.sendTerminalKeys?.({ terminal: "t1", keys: ["enter"] })).rejects.toThrow(HerdrDispatchDeniedError);
+  await expect(denied.typeSlashCommand?.({ terminal: "t1", command: "clear", submit: true })).rejects.toThrow(HerdrDispatchDeniedError);
   await expect(denied.runTerminal({ argv: ["claude"] })).rejects.toThrow(HerdrDispatchDeniedError);
   await expect(denied.killTerminal?.({ terminal: "t1" })).rejects.toThrow(HerdrDispatchDeniedError);
   await expect(denied.removeTerminal?.({ terminal: "t1" })).rejects.toThrow(HerdrDispatchDeniedError);
