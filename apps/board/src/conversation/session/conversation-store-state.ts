@@ -12,7 +12,7 @@ import type {
   QueuedConversationMessage,
   TerminalId,
 } from "@orca-board/contract";
-import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 
 export interface TrackedOutboundMessage {
   readonly messageId: OutboundMessageId;
@@ -53,6 +53,7 @@ export interface ConversationStoreSnapshot {
   readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
   readonly loadingOlder: boolean;
   readonly errorCode: BoardApiErrorCode | null;
+  readonly errorDetail: InternalErrorDetail | null;
   readonly liveAppendVersion: number;
   readonly liveContentVersion: number;
   readonly prependVersion: number;
@@ -252,5 +253,6 @@ export function applyDeliveryUpdatedEvent(
     ),
     deliveryByBlockId: nextDelivery,
     errorCode: null,
+    errorDetail: null,
   };
 }

@@ -10,7 +10,7 @@ import {
   type SnapshotEvent,
   type TerminalId,
 } from "@orca-board/contract";
-import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { MS_PER_MINUTE } from "../../shared/store/duration.ts";
 import {
   computeServerOffset,
@@ -58,6 +58,7 @@ export interface BoardStoreSnapshot {
   readonly disconnectedSinceMs: number | null;
   readonly hostUnreachable: boolean;
   readonly errorCode: BoardApiErrorCode | null;
+  readonly errorDetail: InternalErrorDetail | null;
   readonly totalAgentCount: number;
   readonly waitingAgentCount: number;
   readonly totalTerminalCount: number;
@@ -72,23 +73,14 @@ export interface BoardStore {
   setConnectionState(state: BoardConnectionState, localNowMs?: number): void;
   setHostUnreachable(unreachable: boolean): void;
   syncVisibility(isHidden: boolean, localNowMs?: number): void;
-  setError(code: BoardApiErrorCode | null): void;
+  setError(code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null): void;
   clearAll(): void;
 }
 
 const EMPTY_SNAPSHOT: BoardStoreSnapshot = {
-  projects: [],
-  hasSnapshot: false,
-  lastAppliedDurableSeq: null,
-  serverTimeOffsetMs: 0,
-  connectionState: "idle",
-  disconnectedSinceMs: null,
-  hostUnreachable: false,
-  errorCode: null,
-  totalAgentCount: 0,
-  waitingAgentCount: 0,
-  totalTerminalCount: 0,
-  questionsSyncTrigger: 0,
+  projects: [], hasSnapshot: false, lastAppliedDurableSeq: null, serverTimeOffsetMs: 0,
+  connectionState: "idle", disconnectedSinceMs: null, hostUnreachable: false, errorCode: null, errorDetail: null,
+  totalAgentCount: 0, waitingAgentCount: 0, totalTerminalCount: 0, questionsSyncTrigger: 0,
 };
 
 class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements BoardStore {
@@ -144,6 +136,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       serverTimeOffsetMs: nextOffset,
       questionsSyncTrigger: nextTrigger,
       errorCode: null,
+      errorDetail: null,
     });
     return "applied";
   }
@@ -188,6 +181,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       serverTimeOffsetMs: computeServerOffset(serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
       questionsSyncTrigger: this.snapshot.questionsSyncTrigger + 1,
       errorCode: null,
+      errorDetail: null,
     });
     return "applied";
   }
@@ -210,6 +204,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
       questionsSyncTrigger: affectsQuestions ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger,
       errorCode: null,
+      errorDetail: null,
     });
     return "applied";
   }
@@ -226,6 +221,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
         ...this.snapshot,
         serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
         errorCode: null,
+        errorDetail: null,
       });
       return "applied";
     }
@@ -270,7 +266,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       disconnectedSinceMs,
       hostUnreachable,
       questionsSyncTrigger: becameConnected ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger,
-      ...(state === "connected" ? { errorCode: null } : {}),
+      ...(state === "connected" ? { errorCode: null, errorDetail: null } : {}),
     });
   }
 
@@ -302,9 +298,10 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     this.setSnapshot({ ...this.snapshot, connectionState: nextState, disconnectedSinceMs: nextSinceMs });
   }
 
-  setError(code: BoardApiErrorCode | null): void {
-    if (this.snapshot.errorCode === code) return;
-    this.setSnapshot({ ...this.snapshot, errorCode: code });
+  setError(code: BoardApiErrorCode | null, detail: InternalErrorDetail | null = null): void {
+    const nextDetail = code === "INTERNAL_ERROR" ? detail : null;
+    if (this.snapshot.errorCode === code && this.snapshot.errorDetail === nextDetail) return;
+    this.setSnapshot({ ...this.snapshot, errorCode: code, errorDetail: nextDetail });
   }
 
   clearAll(): void {

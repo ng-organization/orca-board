@@ -6,7 +6,7 @@ import {
   type MessageDeliveryState,
   type QueuedConversationMessage,
 } from "@orca-board/contract";
-import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
 import {
   dropQueueBoundTracked,
@@ -44,7 +44,7 @@ export interface ConversationStore {
   applyEvent(event: ConversationEvent): ConversationEventApplyStatus;
   recordOutboundMessage(msg: RecordOutboundMessageInput): void;
   setLoadingOlder(loading: boolean): void;
-  setError(code: BoardApiErrorCode | null): void;
+  setError(code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null): void;
   reset(): void;
 }
 
@@ -52,7 +52,7 @@ const INITIAL_SNAPSHOT: ConversationStoreSnapshot = {
   mode: "loading", sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
   conversationSeq: null, telemetry: null, blocks: [], queuedMessages: [], olderCursor: null, hasMoreOlder: false,
   fallbackReason: null, fallbackTerminalId: null, trackedMessages: [], deliveryByBlockId: {},
-  loadingOlder: false, errorCode: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0, telemetryVersion: 0,
+  loadingOlder: false, errorCode: null, errorDetail: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0, telemetryVersion: 0,
 };
 
 type LiveConversationEvent = Exclude<ConversationEvent, { readonly kind: "conversation_reset" }>;
@@ -170,7 +170,7 @@ class ConversationStoreImpl
       blocks: mergedBlocks, queuedMessages: nextQueued,
       trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: addedNewBlock ? cur.liveAppendVersion + 1 : cur.liveAppendVersion,
-      liveContentVersion: cur.liveContentVersion + 1, errorCode: null,
+      liveContentVersion: cur.liveContentVersion + 1, errorCode: null, errorDetail: null,
     });
   }
 
@@ -183,7 +183,7 @@ class ConversationStoreImpl
     this.setSnapshot({
       ...this.snapshot, blocks: mergePrependedBlocks(page.blocks, this.snapshot.blocks),
       olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder, loadingOlder: false,
-      prependVersion: this.snapshot.prependVersion + 1, errorCode: null,
+      prependVersion: this.snapshot.prependVersion + 1, errorCode: null, errorDetail: null,
     });
   }
 
@@ -206,7 +206,7 @@ class ConversationStoreImpl
       conversationSeq: nextSeq, blocks: nextBlocks, trackedMessages: rec.tracked,
       deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: this.snapshot.liveAppendVersion + 1,
-      liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
+      liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null, errorDetail: null,
     };
   }
 
@@ -218,7 +218,7 @@ class ConversationStoreImpl
         return {
           ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
           conversationSeq: nextSeq, blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.block]),
-          liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
+          liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null, errorDetail: null,
         };
       case "conversation_delivery_updated": {
         this.deliveryByMessageId.set(event.messageId, { deliveryState: event.deliveryState, matchedBlockId: event.matchedBlockId });
@@ -232,7 +232,7 @@ class ConversationStoreImpl
         return {
           ...this.snapshot, sessionId: this.snapshot.sessionId ?? event.sessionId,
           conversationSeq: nextSeq, queuedMessages: event.queuedMessages,
-          trackedMessages: synced.tracked, liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
+          trackedMessages: synced.tracked, liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null, errorDetail: null,
         };
       }
       case "conversation_session_switched":
@@ -244,15 +244,14 @@ class ConversationStoreImpl
           blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.divider]),
           queuedMessages: [], trackedMessages: dropQueueBoundTracked(this.snapshot.trackedMessages),
           liveAppendVersion: this.snapshot.liveAppendVersion + 1,
-          liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null,
+          liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null, errorDetail: null,
         };
       case "conversation_telemetry_updated":
         return {
           ...this.snapshot,
           conversationSeq: nextSeq,
           telemetry: event.telemetry,
-          telemetryVersion: this.snapshot.telemetryVersion + 1,
-          errorCode: null,
+          telemetryVersion: this.snapshot.telemetryVersion + 1, errorCode: null, errorDetail: null,
         };
     }
   }
@@ -295,9 +294,10 @@ class ConversationStoreImpl
     this.setSnapshot({ ...this.snapshot, loadingOlder: loading });
   }
 
-  setError(code: BoardApiErrorCode | null): void {
-    if (this.snapshot.errorCode === code) return;
-    this.setSnapshot({ ...this.snapshot, errorCode: code });
+  setError(code: BoardApiErrorCode | null, detail: InternalErrorDetail | null = null): void {
+    const nextDetail = code === "INTERNAL_ERROR" ? detail : null;
+    if (this.snapshot.errorCode === code && this.snapshot.errorDetail === nextDetail) return;
+    this.setSnapshot({ ...this.snapshot, errorCode: code, errorDetail: nextDetail });
   }
 
   reset(): void {

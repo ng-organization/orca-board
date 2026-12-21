@@ -10,8 +10,10 @@ import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
 import {
   createConversationStore,
@@ -44,6 +46,7 @@ export interface UseConversationResult {
   readonly sessions: readonly ConversationSessionSummary[];
   readonly sessionsLoading: boolean;
   readonly sessionsError: BoardApiErrorCode | null;
+  readonly sessionsErrorDetail: InternalErrorDetail | null;
   readonly toggleSessions: () => void;
   readonly openSessions: () => void;
   readonly closeSessions: () => void;
@@ -56,7 +59,7 @@ const DEFAULT_PAGE_LIMIT = 50;
 
 type FetchPageResult =
   | { readonly ok: true; readonly page: GetConversationOutput }
-  | { readonly ok: false; readonly aborted: boolean; readonly code: BoardApiErrorCode | null };
+  | { readonly ok: false; readonly aborted: boolean; readonly code: BoardApiErrorCode | null; readonly detail: InternalErrorDetail | null };
 
 async function fetchPageSafe(
   apiBundle: BoardApiClientBundle, agentId: AgentId, sessionId: ConversationSessionId | null, signal: AbortSignal,
@@ -68,8 +71,8 @@ async function fetchPageSafe(
     );
     return { ok: true, page };
   } catch (err: unknown) {
-    if (signal.aborted) return { ok: false, aborted: true, code: null };
-    return { ok: false, aborted: false, code: classifyApiError(err) };
+    if (signal.aborted) return { ok: false, aborted: true, code: null, detail: null };
+    return { ok: false, aborted: false, code: classifyApiError(err), detail: extractInternalErrorDetail(err) };
   }
 }
 
@@ -90,13 +93,13 @@ function applyFetchPageResult(
   if (res.aborted || res.code === null) return false;
   if (res.code === "UNAUTHORIZED") auth.onUnauthorized();
   else if (res.code === "CONTRACT_VERSION_MISMATCH") auth.onVersionMismatch();
-  else store.setError(res.code);
+  else store.setError(res.code, res.detail);
   return false;
 }
 
 type FetchSessionsResult =
   | { readonly ok: true; readonly sessions: readonly ConversationSessionSummary[] }
-  | { readonly ok: false; readonly aborted: boolean; readonly code: BoardApiErrorCode | null };
+  | { readonly ok: false; readonly aborted: boolean; readonly code: BoardApiErrorCode | null; readonly detail: InternalErrorDetail | null };
 
 async function fetchSessionsSafe(
   apiBundle: BoardApiClientBundle,
@@ -108,8 +111,8 @@ async function fetchSessionsSafe(
     const res = await apiBundle.client.conversations.listSessions({ agentId }, { signal });
     return { ok: true, sessions: res.sessions };
   } catch (err: unknown) {
-    if (signal.aborted) return { ok: false, aborted: true, code: null };
-    return { ok: false, aborted: false, code: handleApiError(err) };
+    if (signal.aborted) return { ok: false, aborted: true, code: null, detail: null };
+    return { ok: false, aborted: false, code: handleApiError(err), detail: extractInternalErrorDetail(err) };
   }
 }
 
@@ -118,9 +121,10 @@ interface SessionsCacheState {
   readonly items: readonly ConversationSessionSummary[];
   readonly loading: boolean;
   readonly error: BoardApiErrorCode | null;
+  readonly errorDetail: InternalErrorDetail | null;
 }
 
-const INITIAL_SESSIONS_CACHE: SessionsCacheState = { agentId: null, items: [], loading: false, error: null };
+const INITIAL_SESSIONS_CACHE: SessionsCacheState = { agentId: null, items: [], loading: false, error: null, errorDetail: null };
 
 function useSessionsListLoader(
   agentId: AgentId, apiBundle: BoardApiClientBundle, handleApiError: (err: unknown) => BoardApiErrorCode | null,
@@ -144,22 +148,22 @@ function useSessionsListLoader(
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setCache((prev) => ({ agentId: targetAgentId, items: prev.agentId === targetAgentId ? prev.items : [], loading: true, error: null }));
+    setCache((prev) => ({ agentId: targetAgentId, items: prev.agentId === targetAgentId ? prev.items : [], loading: true, error: null, errorDetail: null }));
 
     fetchSessionsSafe(apiBundle, targetAgentId, controller.signal, handleApiError)
       .then((res) => {
         if (controller.signal.aborted || requestSeqRef.current !== seq || activeAgentRef.current !== targetAgentId) return;
         if (res.ok) {
           cacheRef.current = { agentId: targetAgentId, items: res.sessions };
-          setCache({ agentId: targetAgentId, items: res.sessions, loading: false, error: null });
+          setCache({ agentId: targetAgentId, items: res.sessions, loading: false, error: null, errorDetail: null });
         } else if (!res.aborted) {
-          setCache((prev) => ({ agentId: targetAgentId, items: prev.agentId === targetAgentId ? prev.items : [], loading: false, error: res.code }));
+          setCache((prev) => ({ agentId: targetAgentId, items: prev.agentId === targetAgentId ? prev.items : [], loading: false, error: res.code, errorDetail: res.detail }));
         }
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted && requestSeqRef.current === seq && activeAgentRef.current === targetAgentId) {
           const code = handleApiError(err);
-          setCache((prev) => ({ agentId: targetAgentId, items: prev.agentId === targetAgentId ? prev.items : [], loading: false, error: code }));
+          setCache((prev) => ({ agentId: targetAgentId, items: prev.agentId === targetAgentId ? prev.items : [], loading: false, error: code, errorDetail: extractInternalErrorDetail(err) }));
         }
       });
   }, [agentId, apiBundle, handleApiError]);
@@ -172,7 +176,8 @@ function useSessionsListLoader(
   const match = cache.agentId === agentId;
   return {
     sessions: match ? cache.items : [], sessionsLoading: match && cache.loading,
-    sessionsError: match ? cache.error : null, fetchSessions, hasCachedSession,
+    sessionsError: match ? cache.error : null, sessionsErrorDetail: match ? cache.errorDetail : null,
+    fetchSessions, hasCachedSession,
   };
 }
 
@@ -184,7 +189,7 @@ function useSessionsDrawer(
   }>(() => ({ agentId, viewingSessionId: null, sessionsOpen: false }));
   const viewingSessionId = drawerState.agentId === agentId ? drawerState.viewingSessionId : null;
   const sessionsOpen = drawerState.agentId === agentId && drawerState.sessionsOpen;
-  const { sessions, sessionsLoading, sessionsError, fetchSessions, hasCachedSession } = useSessionsListLoader(
+  const { sessions, sessionsLoading, sessionsError, sessionsErrorDetail, fetchSessions, hasCachedSession } = useSessionsListLoader(
     agentId, apiBundle, handleApiError,
   );
 
@@ -204,7 +209,7 @@ function useSessionsDrawer(
   }, [agentId, fetchSessions, hasCachedSession]);
 
   return {
-    viewingSessionId, sessionsOpen, sessions, sessionsLoading, sessionsError,
+    viewingSessionId, sessionsOpen, sessions, sessionsLoading, sessionsError, sessionsErrorDetail,
     toggleSessions, openSessions, closeSessions, selectSession,
   };
 }
@@ -221,7 +226,7 @@ function useConversationLifecycle(params: {
     if (viewingSessionId !== null) {
       fetchPageSafe(apiBundle, agentId, viewingSessionId, controller.signal)
         .then((res) => { applyFetchPageResult(res, controller.signal, store, authRef.current, "initial"); })
-        .catch((err: unknown) => { if (!controller.signal.aborted) store.setError(classifyApiError(err)); });
+        .catch((err: unknown) => { if (!controller.signal.aborted) store.setError(classifyApiError(err), extractInternalErrorDetail(err)); });
       return () => { controller.abort(); };
     }
     const streamHandle = startConversationEventStream({
@@ -255,7 +260,7 @@ function useLoadOlderAction(params: {
     onError: (err: unknown, req) => {
       store.setLoadingOlder(false);
       const code = handleApiError(err);
-      if (code !== null) store.setError(code);
+      if (code !== null) store.setError(code, extractInternalErrorDetail(err));
       req.callbacks?.onSettled?.(false);
     },
   });

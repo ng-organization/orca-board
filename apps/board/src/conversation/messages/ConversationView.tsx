@@ -1,11 +1,6 @@
 import {
-  extractMachineCode,
-  isAgentMachineReachable,
-  type AgentId,
-  type AgentSummary,
-  type ConversationSessionId,
-  type ConversationSessionSummary,
-  type TerminalId,
+  extractMachineCode, isAgentMachineReachable,
+  type AgentId, type AgentSummary, type ConversationSessionId, type ConversationSessionSummary, type TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
@@ -15,7 +10,8 @@ import { AskUserDockPanel } from "../../questions/AskUserDockPanel.tsx";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
 import { selectEarliestPendingDockQuestion, selectEarliestPendingLoginQuestion, type ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { QuestionsController } from "../../questions/use-questions.ts";
-import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import type { BoardApiClientBundle, InternalErrorDetail } from "../../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { useForegroundNetworkErrorQuiet } from "../../shared/api/foreground-wake.ts";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
@@ -31,25 +27,16 @@ import { useConversation } from "../session/use-conversation.ts";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
 
 export interface ConversationViewProps {
-  readonly locale: Locale;
-  readonly apiBundle: BoardApiClientBundle;
-  readonly conversationStreamAdapter: ConversationStreamAdapter;
-  readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
-  readonly questionsController: QuestionsController;
-  readonly quotesController: QuoteDraftsController;
-  readonly referenceNowMs: number;
-  readonly agentId: AgentId;
-  readonly agent: AgentSummary | null;
-  readonly projectName?: string | null | undefined;
-  readonly isDisconnected?: boolean | undefined;
-  readonly isForegroundQuiet?: boolean | undefined;
-  readonly alertsNode?: ReactElement | null | undefined;
+  readonly locale: Locale; readonly apiBundle: BoardApiClientBundle;
+  readonly conversationStreamAdapter: ConversationStreamAdapter; readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
+  readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
+  readonly referenceNowMs: number; readonly agentId: AgentId; readonly agent: AgentSummary | null;
+  readonly projectName?: string | null | undefined; readonly isDisconnected?: boolean | undefined;
+  readonly isForegroundQuiet?: boolean | undefined; readonly alertsNode?: ReactElement | null | undefined;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
-  readonly onBack: () => void;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
+  readonly onBack: () => void; readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
 function ConversationStatusBanners(props: {
@@ -58,6 +45,7 @@ function ConversationStatusBanners(props: {
   readonly viewingPrevious: boolean;
   readonly viewedSession: ConversationSessionSummary | null;
   readonly errorCode: ReturnType<typeof useConversation>["snapshot"]["errorCode"];
+  readonly errorDetail: InternalErrorDetail | null;
 }): ReactElement {
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const startedAtText = props.viewedSession !== null ? formatSessionStartedAt(props.locale, props.viewedSession.startedAt) : null;
@@ -81,9 +69,13 @@ function ConversationStatusBanners(props: {
         </div>
       ) : null}
       {props.errorCode !== null ? (
-        <div data-testid="conversation-error" role="alert" className="shrink-0 border-b border-solid border-border-subtle bg-danger-bg px-3 py-2 text-caption text-danger-fg">
-          {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
-        </div>
+        props.errorCode === "INTERNAL_ERROR" && props.errorDetail !== null ? (
+          <DetailedErrorAlert locale={props.locale} detail={props.errorDetail} variant="banner" testId="conversation-error" />
+        ) : (
+          <div data-testid="conversation-error" role="alert" className="shrink-0 border-b border-solid border-border-subtle bg-danger-bg px-3 py-2 text-caption text-danger-fg">
+            {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
+          </div>
+        )
       ) : null}
     </>
   );
@@ -172,7 +164,7 @@ function ConversationPanels(props: StagePanelProps): ReactElement {
     return (
       <SessionSelector
         locale={viewProps.locale} sessions={conv.sessions} activeSessionId={conv.viewingSessionId ?? conv.snapshot.sessionId}
-        loading={conv.sessionsLoading} errorCode={conv.sessionsError} onSelectSession={props.selectSession}
+        loading={conv.sessionsLoading} errorCode={conv.sessionsError} errorDetail={conv.sessionsErrorDetail} onSelectSession={props.selectSession}
       />
     );
   }
@@ -182,7 +174,7 @@ function ConversationPanels(props: StagePanelProps): ReactElement {
       {stage.showManualTerminal ? null : (
         <ConversationStatusBanners
           locale={viewProps.locale} agentExited={viewProps.agent === null} viewingPrevious={conv.viewingSessionId !== null}
-          viewedSession={stage.viewedSession} errorCode={visibleErrorCode}
+          viewedSession={stage.viewedSession} errorCode={visibleErrorCode} errorDetail={visibleErrorCode === null ? null : conv.snapshot.errorDetail}
         />
       )}
       <ConversationStageBody

@@ -6,7 +6,9 @@ import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale
 import type {
   BoardApiClientBundle,
   BoardApiErrorCode,
+  InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { CiProjectCard } from "./CiProjectCard.tsx";
 import { CiRunnersSection } from "./CiRunnersSection.tsx";
 import {
@@ -31,10 +33,24 @@ export interface SidebarCiPageProps {
 function SidebarCiErrorAlert(props: {
   readonly locale: Locale;
   readonly errorCode: BoardApiErrorCode;
+  readonly errorDetail: InternalErrorDetail | null;
   readonly isRefreshing: boolean;
   readonly onRetry: () => void;
 }): ReactElement {
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
+  const retryBtn = (
+    <button
+      type="button"
+      className={GH_ACTION_BUTTON_CLASS}
+      disabled={props.isRefreshing}
+      onClick={props.onRetry}
+    >
+      {t(props.locale, "board.ci_retry")}
+    </button>
+  );
+  if (props.errorCode === "INTERNAL_ERROR" && props.errorDetail !== null) {
+    return <DetailedErrorAlert locale={props.locale} detail={props.errorDetail} variant="card" trailingAction={retryBtn} />;
+  }
   return (
     <div
       role="alert"
@@ -43,14 +59,7 @@ function SidebarCiErrorAlert(props: {
       <p className="m-0 min-w-0 text-agent leading-body wrap-anywhere text-danger-fg">
         {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
       </p>
-      <button
-        type="button"
-        className={GH_ACTION_BUTTON_CLASS}
-        disabled={props.isRefreshing}
-        onClick={props.onRetry}
-      >
-        {t(props.locale, "board.ci_retry")}
-      </button>
+      {retryBtn}
     </div>
   );
 }
@@ -79,6 +88,7 @@ function SidebarCiBody(props: {
       <SidebarCiErrorAlert
         locale={locale}
         errorCode={state.errorCode}
+        errorDetail={state.errorDetail}
         isRefreshing={state.isRefreshing}
         onRetry={onRetry}
       />

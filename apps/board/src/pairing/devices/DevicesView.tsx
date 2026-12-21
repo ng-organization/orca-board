@@ -4,7 +4,8 @@ import { useRef, useState, type ReactElement } from "react";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
-import type { BoardApiClientBundle, BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import type { BoardApiClientBundle, BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { AddDevicePanel } from "./AddDevicePanel.tsx";
 import { DeviceRevokeDialog } from "./DeviceRevokeDialog.tsx";
 import {
@@ -105,10 +106,23 @@ function DeviceRow(props: DeviceRowProps): ReactElement {
 function DevicesErrorAlert(props: {
   readonly locale: Locale;
   readonly code: BoardApiErrorCode;
+  readonly detail: InternalErrorDetail | null;
   readonly retryAfterSeconds: number | null;
   readonly onRetry?: () => void;
 }): ReactElement {
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
+  const retryBtn = props.onRetry !== undefined ? (
+    <button
+      type="button"
+      onClick={props.onRetry}
+      className="shrink-0 cursor-pointer rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover"
+    >
+      {t(props.locale, "board.devices_retry")}
+    </button>
+  ) : null;
+  if (props.code === "INTERNAL_ERROR" && props.detail !== null) {
+    return <DetailedErrorAlert locale={props.locale} detail={props.detail} variant="card" trailingAction={retryBtn} />;
+  }
   return (
     <div
       className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg"
@@ -117,15 +131,7 @@ function DevicesErrorAlert(props: {
       <p className="m-0 min-w-0 wrap-anywhere">
         {formatBoardApiError(props.locale, props.code, { retryAfterSeconds: props.retryAfterSeconds, suppressTailscaleHint })}
       </p>
-      {props.onRetry !== undefined ? (
-        <button
-          type="button"
-          onClick={props.onRetry}
-          className="shrink-0 cursor-pointer rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover"
-        >
-          {t(props.locale, "board.devices_retry")}
-        </button>
-      ) : null}
+      {retryBtn}
     </div>
   );
 }
@@ -148,7 +154,7 @@ function DevicesListSection(props: {
   if (listState.status === "error") {
     return (
       <DevicesErrorAlert
-        locale={locale} code={listState.error.code}
+        locale={locale} code={listState.error.code} detail={listState.error.detail}
         retryAfterSeconds={listState.error.retryAfterSeconds} onRetry={controller.retryList}
       />
     );
@@ -235,7 +241,7 @@ export function DevicesView(props: DevicesViewProps): ReactElement {
       <div className="flex w-full min-w-0 flex-col gap-3">
         {controller.actionError !== null ? (
           <DevicesErrorAlert
-            locale={props.locale} code={controller.actionError.code}
+            locale={props.locale} code={controller.actionError.code} detail={controller.actionError.detail}
             retryAfterSeconds={controller.actionError.retryAfterSeconds}
           />
         ) : null}

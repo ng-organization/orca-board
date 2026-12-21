@@ -6,6 +6,7 @@ import {
 import { t, type Locale } from "@orca-board/i18n";
 import type { DragEvent, ReactElement } from "react";
 import { formatAgentDisplayName, formatBoardApiError } from "../../agents/state/labels.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
@@ -57,21 +58,25 @@ function ComposerBelowNotices(props: {
     <>
       <ComposerStopFeedback locale={props.locale} stop={props.stop} />
       {props.ctrl.errorCode !== null ? (
-        <div className="flex flex-wrap items-center gap-1.5 px-1.5 text-caption leading-body text-danger-fg" data-testid="composer-error" role="alert">
-          <span className="shrink-0 leading-tight" aria-hidden="true">{t(props.locale, "conversation.error_marker")}</span>
-          <span className="min-w-0 wrap-anywhere">{formatBoardApiError(props.locale, props.ctrl.errorCode, { suppressTailscaleHint })}</span>
-          {props.ctrl.errorCode === "TERMINAL_NOT_READY" ? (
-            props.ctrl.hasFailedImage ? (
-              <button type="button" className={retryButtonClass} data-testid="composer-retry-upload-button" disabled={props.isLocked || props.ctrl.sending} onClick={props.ctrl.retryFailedImages}>
-                {t(props.locale, "conversation.composer_retry_upload")}
-              </button>
-            ) : (
-              <button type="button" className={retryButtonClass} data-testid="composer-retry-button" disabled={!props.ctrl.canSubmit} onClick={props.onRetrySend}>
-                {t(props.locale, "conversation.composer_retry_send")}
-              </button>
-            )
-          ) : null}
-        </div>
+        props.ctrl.errorCode === "INTERNAL_ERROR" && props.ctrl.errorDetail !== null ? (
+          <DetailedErrorAlert locale={props.locale} detail={props.ctrl.errorDetail} variant="inline" testId="composer-error" />
+        ) : (
+          <div className="flex flex-wrap items-center gap-1.5 px-1.5 text-caption leading-body text-danger-fg" data-testid="composer-error" role="alert">
+            <span className="shrink-0 leading-tight" aria-hidden="true">{t(props.locale, "conversation.error_marker")}</span>
+            <span className="min-w-0 wrap-anywhere">{formatBoardApiError(props.locale, props.ctrl.errorCode, { suppressTailscaleHint })}</span>
+            {props.ctrl.errorCode === "TERMINAL_NOT_READY" ? (
+              props.ctrl.hasFailedImage ? (
+                <button type="button" className={retryButtonClass} data-testid="composer-retry-upload-button" disabled={props.isLocked || props.ctrl.sending} onClick={props.ctrl.retryFailedImages}>
+                  {t(props.locale, "conversation.composer_retry_upload")}
+                </button>
+              ) : (
+                <button type="button" className={retryButtonClass} data-testid="composer-retry-button" disabled={!props.ctrl.canSubmit} onClick={props.onRetrySend}>
+                  {t(props.locale, "conversation.composer_retry_send")}
+                </button>
+              )
+            ) : null}
+          </div>
+        )
       ) : null}
     </>
   );

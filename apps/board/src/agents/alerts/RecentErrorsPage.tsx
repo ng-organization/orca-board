@@ -1,0 +1,187 @@
+import type { RecentErrorEntry, RecentErrorId } from "@orca-board/contract";
+import { formatDate, t, type Locale, type LocalizedText } from "@orca-board/i18n";
+import type { ReactElement } from "react";
+import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
+import { formatErrorStepLabel } from "../../shared/errors/error-steps.ts";
+import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
+import { formatBoardApiError } from "../state/labels.ts";
+import type { RecentErrorsListState } from "./use-recent-errors.ts";
+
+export interface RecentErrorsPageProps {
+  readonly locale: Locale;
+  readonly state: RecentErrorsListState;
+  readonly highlightedErrorId?: RecentErrorId | null | undefined;
+  readonly onRetry: () => void;
+}
+
+function formatRecentErrorTime(locale: Locale, isoTimestamp: string): string {
+  const parsedMs = Date.parse(isoTimestamp);
+  if (!Number.isFinite(parsedMs)) return isoTimestamp;
+  return formatDate(locale, parsedMs, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function RecentErrorsRetryButton(props: {
+  readonly locale: Locale;
+  readonly disabled: boolean;
+  readonly onRetry: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      disabled={props.disabled}
+      onClick={props.onRetry}
+      className="inline-flex min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border-strong bg-bg-raised px-3 py-1 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {t(props.locale, "errors.recent.retry")}
+    </button>
+  );
+}
+
+function RecentErrorsFailureNotice(props: {
+  readonly locale: Locale;
+  readonly errorCode: BoardApiErrorCode;
+  readonly errorDetail: InternalErrorDetail | null;
+  readonly isRefreshing: boolean;
+  readonly onRetry: () => void;
+}): ReactElement {
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
+  const retryBtn = (
+    <RecentErrorsRetryButton locale={props.locale} disabled={props.isRefreshing} onRetry={props.onRetry} />
+  );
+  if (props.errorDetail !== null) {
+    return (
+      <DetailedErrorAlert
+        locale={props.locale}
+        detail={props.errorDetail}
+        variant="card"
+        hideLogShortcut
+        trailingAction={retryBtn}
+      />
+    );
+  }
+  return (
+    <div
+      role="alert"
+      className="flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg"
+    >
+      <p className="m-0 min-w-0 flex-1 wrap-anywhere">
+        {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
+      </p>
+      {retryBtn}
+    </div>
+  );
+}
+
+function RecentErrorCard(props: {
+  readonly locale: Locale;
+  readonly entry: RecentErrorEntry;
+  readonly highlighted: boolean;
+}): ReactElement {
+  const { locale, entry, highlighted } = props;
+  const stepLabel: LocalizedText = formatErrorStepLabel(locale, entry.step);
+  const countLabel: LocalizedText = t(locale, "errors.recent.count", { count: entry.count });
+  const retryLabel: LocalizedText = t(
+    locale,
+    entry.retryable ? "errors.detail.retryable" : "errors.detail.not_retryable",
+  );
+  const timeText = formatRecentErrorTime(locale, entry.lastSeenAt);
+
+  return (
+    <li
+      data-testid={`recent-error-row-${entry.errorId}`}
+      data-highlighted={highlighted ? "true" : undefined}
+      className={mergeClassNames(
+        "flex w-full max-w-full min-w-0 flex-col gap-1.5 rounded-xl border px-3 py-2",
+        highlighted
+          ? "border-accent bg-accent-bg"
+          : "border-border-subtle bg-bg-surface",
+      )}
+    >
+      <div className="flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="min-w-0 text-agent leading-tight font-semibold wrap-anywhere text-text-primary">
+            {stepLabel}
+          </span>
+          <span className="shrink-0 rounded-sm border border-danger-border bg-danger-bg px-1.5 py-0.5 font-mono text-compact leading-tight font-medium whitespace-nowrap text-danger-fg tabular-nums">
+            {t(locale, "errors.recent.raw_value", { value: entry.errorId })}
+          </span>
+        </div>
+        <span className="shrink-0 rounded-full bg-bg-raised px-2 py-0.5 font-mono text-caption leading-tight font-medium whitespace-nowrap text-text-secondary tabular-nums">
+          {countLabel}
+        </span>
+      </div>
+      <div className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-caption leading-tight text-text-muted">
+        <time className="min-w-0 wrap-anywhere tabular-nums" dateTime={entry.lastSeenAt}>
+          {t(locale, "errors.recent.last_seen", { time: timeText })}
+        </time>
+        <span className="min-w-0 wrap-anywhere">{retryLabel}</span>
+      </div>
+      <p className="m-0 w-full max-w-full min-w-0 rounded-md bg-bg-page px-3 py-1.5 font-mono text-caption leading-body wrap-anywhere text-text-secondary">
+        {t(locale, "errors.recent.raw_value", { value: entry.summary })}
+      </p>
+    </li>
+  );
+}
+
+export function RecentErrorsPage(props: RecentErrorsPageProps): ReactElement {
+  const { locale, state, highlightedErrorId = null, onRetry } = props;
+
+  return (
+    <div
+      data-testid="recent-errors-page"
+      className="box-border flex w-full max-w-full min-w-0 flex-col gap-3 px-3 pt-3 pb-4"
+    >
+      {state.status === "loading" ? (
+        <p role="status" className="m-0 rounded-xl bg-bg-surface p-4 text-caption leading-body text-text-muted">
+          {t(locale, "errors.recent.loading")}
+        </p>
+      ) : null}
+      {state.status === "error" ? (
+        <RecentErrorsFailureNotice
+          locale={locale}
+          errorCode={state.errorCode}
+          errorDetail={state.errorDetail}
+          isRefreshing={state.isRefreshing}
+          onRetry={onRetry}
+        />
+      ) : null}
+      {state.status === "ready" && state.refreshErrorCode !== null ? (
+        <RecentErrorsFailureNotice
+          locale={locale}
+          errorCode={state.refreshErrorCode}
+          errorDetail={state.refreshErrorDetail}
+          isRefreshing={state.isRefreshing}
+          onRetry={onRetry}
+        />
+      ) : null}
+      {state.status === "ready" && state.items.length === 0 ? (
+        <p className="m-0 rounded-xl bg-bg-surface p-4 text-body leading-body text-text-muted">
+          {t(locale, "errors.recent.empty")}
+        </p>
+      ) : null}
+      {state.status === "ready" && state.items.length > 0 ? (
+        <ul
+          data-testid="recent-errors-list"
+          className="m-0 flex w-full max-w-full min-w-0 list-none flex-col gap-2 p-0"
+        >
+          {state.items.map((entry) => (
+            <RecentErrorCard
+              key={entry.errorId}
+              locale={locale}
+              entry={entry}
+              highlighted={highlightedErrorId === entry.errorId}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}

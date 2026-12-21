@@ -22,8 +22,8 @@ import {
 import type { ServiceWorkerContainerLike } from "./pairing/shell/register-service-worker.ts";
 import { createQuestionStore, type QuestionStore } from "./questions/question-store.ts";
 import {
-  classifyApiError, createBoardApiClient, extractRateLimitRetrySeconds,
-  type BoardApiClientBundle, type BoardApiErrorCode,
+  classifyApiError, createBoardApiClient, extractInternalErrorDetail, extractRateLimitRetrySeconds,
+  type BoardApiClientBundle, type BoardApiErrorCode, type InternalErrorDetail,
 } from "./shared/api/api-client.ts";
 import {
   createOrpcTerminalScreenStreamAdapter, type TerminalScreenStreamAdapter,
@@ -145,14 +145,18 @@ export interface UseBoardActionsParams {
   readonly onCodeSettled: () => void;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
-  readonly onError: (code: BoardApiErrorCode | null, retryAfterSeconds?: number | null) => void;
+  readonly onError: (
+    code: BoardApiErrorCode | null,
+    retryAfterSeconds?: number | null,
+    internalDetail?: InternalErrorDetail | null,
+  ) => void;
 }
 
 function handleBoardActionError(params: UseBoardActionsParams, err: unknown): void {
   const code = classifyApiError(err);
   if (code === "UNAUTHORIZED") params.onUnauthorized();
   else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
-  else params.onError(code, extractRateLimitRetrySeconds(err));
+  else params.onError(code, extractRateLimitRetrySeconds(err), extractInternalErrorDetail(err));
 }
 
 function runInFlightByKey<K>(
@@ -240,7 +244,11 @@ interface UseSessionAuthHandlersParams {
   readonly clearQuotes: () => void;
   readonly onResetUiState: () => void;
   readonly setVersionMismatch: (next: boolean) => void;
-  readonly setErrorState: (code: BoardApiErrorCode | null, retrySeconds?: number | null) => void;
+  readonly setErrorState: (
+    code: BoardApiErrorCode | null,
+    retrySeconds?: number | null,
+    internalDetail?: InternalErrorDetail | null,
+  ) => void;
   readonly onReload: () => void;
 }
 
@@ -268,4 +276,30 @@ export function useSessionAuthHandlers(params: UseSessionAuthHandlersParams): Se
     params.onReload();
   };
   return { bindCancelTakeover, handleUnauthorized, handleVersionMismatch };
+}
+
+export interface AlertErrorStateController {
+  readonly bannerError: BoardApiErrorCode | null;
+  readonly bannerErrorDetail: InternalErrorDetail | null;
+  readonly rateLimitRetrySeconds: number | null;
+  readonly setErrorState: (
+    code: BoardApiErrorCode | null,
+    retrySeconds?: number | null,
+    detail?: InternalErrorDetail | null,
+  ) => void;
+}
+
+export function useAlertErrorState(): AlertErrorStateController {
+  const [bannerError, setBannerError] = useState<BoardApiErrorCode | null>(null);
+  const [bannerErrorDetail, setBannerErrorDetail] = useState<InternalErrorDetail | null>(null);
+  const [rateLimitRetrySeconds, setRateLimitRetrySeconds] = useState<number | null>(null);
+  const setErrorState = useCallback(
+    (code: BoardApiErrorCode | null, retrySeconds?: number | null, detail?: InternalErrorDetail | null): void => {
+      setBannerError(code);
+      setBannerErrorDetail(code === "INTERNAL_ERROR" ? (detail ?? null) : null);
+      setRateLimitRetrySeconds(code === "RATE_LIMITED" ? (retrySeconds ?? null) : null);
+    },
+    [],
+  );
+  return { bannerError, bannerErrorDetail, rateLimitRetrySeconds, setErrorState };
 }

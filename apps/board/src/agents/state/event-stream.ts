@@ -5,6 +5,7 @@ import {
 } from "@orca-board/contract";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   type BoardApiErrorCode,
   type BoardContractClient,
 } from "../../shared/api/api-client.ts";
@@ -198,11 +199,11 @@ async function runSingleAttempt(
     if (code === "CONTRACT_VERSION_MISMATCH") {
       probeTracker.reset();
       options.store.setHostUnreachable(false);
-      options.store.setError(code);
+      options.store.setError(code, extractInternalErrorDetail(err));
       options.onVersionMismatch();
       return { action: "stop", reason: code };
     }
-    options.store.setError(code);
+    options.store.setError(code, extractInternalErrorDetail(err));
     return {
       action: "retry",
       resetBackoff: progress.connected,

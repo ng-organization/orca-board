@@ -7,6 +7,7 @@ import {
 } from "@orca-board/contract";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   type BoardApiErrorCode,
   type BoardContractClient,
 } from "../../shared/api/api-client.ts";
@@ -120,7 +121,7 @@ function classifySyncFailure(
   const code = classifyApiError(err);
   if (code === "UNAUTHORIZED") return "unauthorized";
   if (code === "CONTRACT_VERSION_MISMATCH") return "version_mismatch";
-  store.setError(code);
+  store.setError(code, extractInternalErrorDetail(err));
   return code === "AGENT_NOT_FOUND" ? "agent_not_found" : "error";
 }
 
@@ -254,7 +255,7 @@ async function runConversationAttempt(
     const code: BoardApiErrorCode = classifyApiError(err);
     if (code === "UNAUTHORIZED") { options.onUnauthorized(); return { action: "stop" }; }
     if (code === "CONTRACT_VERSION_MISMATCH") { options.onVersionMismatch(); return { action: "stop" }; }
-    options.store.setError(code);
+    options.store.setError(code, extractInternalErrorDetail(err));
     return code === "AGENT_NOT_FOUND" ? { action: "stop" } : { action: "retry", resetBackoff: progress.connected };
   }
 }

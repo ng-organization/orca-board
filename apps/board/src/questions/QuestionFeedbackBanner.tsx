@@ -4,6 +4,7 @@ import {
   formatBoardApiError,
   formatObservedScreenMismatchError,
 } from "../agents/state/labels.ts";
+import { DetailedErrorAlert } from "../shared/errors/DetailedErrorAlert.tsx";
 import { useOfflineNoticeShowsTailscaleHint } from "../shared/shell/tailscale-hint-context.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import type { QuestionFeedbackNotice } from "./question-store.ts";
@@ -81,6 +82,31 @@ export function QuestionFeedbackBanner(
   const { locale, feedback } = props;
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const isError = feedback.kind === "error";
+  if (
+    feedback.kind === "error" &&
+    feedback.errorCode === "INTERNAL_ERROR" &&
+    feedback.errorDetail !== undefined &&
+    feedback.errorDetail !== null
+  ) {
+    return (
+      <DetailedErrorAlert
+        locale={locale}
+        detail={feedback.errorDetail}
+        variant="inline"
+        testId="questions-feedback-banner"
+        trailingAction={
+          <button
+            type="button"
+            className={CORAL_ERROR_BUTTON_CLASS}
+            data-testid="questions-feedback-dismiss"
+            onClick={() => { props.onDismiss(); }}
+          >
+            {t(locale, "questions.error_stale_dismiss")}
+          </button>
+        }
+      />
+    );
+  }
 
   return (
     <div

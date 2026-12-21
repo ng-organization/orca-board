@@ -22,9 +22,12 @@ import { formatBoardApiError, formatInterruptOutcomeLabel } from "../../agents/s
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 
 export interface StopAgentController {
   readonly dialogOpen: boolean;
@@ -32,6 +35,7 @@ export interface StopAgentController {
   readonly returnFocusSeq: number;
   readonly outcome: InterruptOutcome | null;
   readonly errorCode: BoardApiErrorCode | null;
+  readonly errorDetail: InternalErrorDetail | null;
   readonly openConfirm: () => void;
   readonly cancelConfirm: () => void;
   readonly confirmStop: () => void;
@@ -41,6 +45,7 @@ export interface StopAgentController {
 interface StopFeedbackEntry {
   readonly outcome: InterruptOutcome | null;
   readonly errorCode: BoardApiErrorCode | null;
+  readonly errorDetail: InternalErrorDetail | null;
 }
 
 function canInterruptAgent(agent: AgentSummary | null, isLocked: boolean, sending: boolean): boolean {
@@ -78,13 +83,13 @@ function useStopInterruptMutation(params: {
   return useMutation(
     params.apiBundle.orpc.agents.interrupt.mutationOptions({
       onSuccess: (res, vars) => {
-        params.setAgentFeedback(vars.agentId, { outcome: res.outcome, errorCode: null });
+        params.setAgentFeedback(vars.agentId, { outcome: res.outcome, errorCode: null, errorDetail: null });
       },
       onError: (err, vars) => {
         const code = classifyApiError(err);
         if (code === "UNAUTHORIZED") params.onUnauthorized();
         else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
-        else params.setAgentFeedback(vars.agentId, { outcome: null, errorCode: code });
+        else params.setAgentFeedback(vars.agentId, { outcome: null, errorCode: code, errorDetail: extractInternalErrorDetail(err) });
       },
       onSettled: (...args) => {
         const vars = args[2];
@@ -152,7 +157,7 @@ export function useStopAgentController(params: {
 
   return {
     dialogOpen, submitting, returnFocusSeq,
-    outcome: activeFeedback?.outcome ?? null, errorCode: activeFeedback?.errorCode ?? null,
+    outcome: activeFeedback?.outcome ?? null, errorCode: activeFeedback?.errorCode ?? null, errorDetail: activeFeedback?.errorDetail ?? null,
     openConfirm: (): void => {
       if (activeAgentId === null || !canInterrupt || submitting || submittingAgentsRef.current.has(activeAgentId)) return;
       setAgentFeedback(activeAgentId, null);
@@ -176,7 +181,7 @@ export function ComposerStopFeedback(props: {
   readonly stop: StopAgentController;
 }): ReactElement | null {
   const { locale, stop } = props;
-  const { outcome, errorCode, dialogOpen, clearFeedback } = stop;
+  const { outcome, errorCode, errorDetail, dialogOpen, clearFeedback } = stop;
   const feedbackRef = useRef<HTMLDivElement | null>(null);
   const hasFeedback = !dialogOpen && (outcome !== null || errorCode !== null);
 
@@ -205,10 +210,14 @@ export function ComposerStopFeedback(props: {
         </span>
       ) : null}
       {errorCode !== null ? (
-        <span data-testid="stop-error" role="alert" className="inline-flex min-w-0 items-baseline gap-1.5 wrap-anywhere text-danger-fg">
-          <span aria-hidden="true" className="shrink-0 leading-tight">{t(locale, "conversation.error_marker")}</span>
-          <span className="min-w-0 wrap-anywhere">{formatBoardApiError(locale, errorCode, { suppressTailscaleHint })}</span>
-        </span>
+        errorCode === "INTERNAL_ERROR" && errorDetail !== null ? (
+          <DetailedErrorAlert locale={locale} detail={errorDetail} variant="inline" testId="stop-error" />
+        ) : (
+          <span data-testid="stop-error" role="alert" className="inline-flex min-w-0 items-baseline gap-1.5 wrap-anywhere text-danger-fg">
+            <span aria-hidden="true" className="shrink-0 leading-tight">{t(locale, "conversation.error_marker")}</span>
+            <span className="min-w-0 wrap-anywhere">{formatBoardApiError(locale, errorCode, { suppressTailscaleHint })}</span>
+          </span>
+        )
       ) : null}
     </div>
   );

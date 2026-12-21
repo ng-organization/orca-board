@@ -8,8 +8,10 @@ import {
 import { useCallback, useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../shared/api/api-client.ts";
 import { subscribeForegroundReturn } from "../shared/api/foreground-wake.ts";
 import {
@@ -46,7 +48,7 @@ export interface QuestionsController {
 
 type FetchListOutcome =
   | { readonly ok: true; readonly data: ListQuestionsOutput }
-  | { readonly ok: false; readonly code: BoardApiErrorCode };
+  | { readonly ok: false; readonly code: BoardApiErrorCode; readonly detail: InternalErrorDetail | null };
 
 async function fetchQuestionsListSafe(
   apiBundle: BoardApiClientBundle,
@@ -55,11 +57,11 @@ async function fetchQuestionsListSafe(
     const raw = await apiBundle.client.questions.list();
     const parsed = ListQuestionsOutputSchema.safeParse(raw);
     if (!parsed.success) {
-      return { ok: false, code: "INTERNAL_ERROR" };
+      return { ok: false, code: "INTERNAL_ERROR", detail: null };
     }
     return { ok: true, data: parsed.data };
   } catch (err: unknown) {
-    return { ok: false, code: classifyApiError(err) };
+    return { ok: false, code: classifyApiError(err), detail: extractInternalErrorDetail(err) };
   }
 }
 
@@ -93,7 +95,7 @@ async function runSingleQuestionRefresh(
     state.onVersionMismatch();
     return;
   }
-  questionStore.setError(outcome.code);
+  questionStore.setError(outcome.code, outcome.detail);
 }
 
 async function drainRefreshLoop(
@@ -127,7 +129,7 @@ function useQuestionsRefresh(
     }
     state.inFlight = true;
     drainRefreshLoop(apiBundle, questionStore, state).catch((err: unknown) => {
-      questionStore.setError(classifyApiError(err));
+      questionStore.setError(classifyApiError(err), extractInternalErrorDetail(err));
     });
   }, [apiBundle, questionStore, stateRef]);
 }
