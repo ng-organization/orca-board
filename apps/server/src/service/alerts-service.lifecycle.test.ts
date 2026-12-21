@@ -157,7 +157,12 @@ it("alerts when a runtime-joined remote machine enters error without a snapshot_
   await vi.advanceTimersByTimeAsync(100);
 
   expect(h.sseAlerts).toEqual(["alert_triggered"]);
-  expect(h.fetchCalls).toHaveLength(1);
+  // PushPrivacyFilter performs a real async fs.stat() before invoking pushFetch;
+  // restore real timers so vi.waitFor polls normally instead of hanging on fake timers.
+  vi.useRealTimers();
+  await vi.waitFor(() => {
+    expect(h.fetchCalls).toHaveLength(1);
+  });
 });
 
 it("close() aborts 503 retry backoff without sending another push, leaving timers, or writing store receipts", async () => {
@@ -215,10 +220,21 @@ it("does not deliver push to invalidated subscriptions if VAPID rotates while pr
   vi.useFakeTimers();
   vi.setSystemTime(Date.parse("2026-12-20T00:00:00.000Z"));
   let releaseScan!: () => void;
+  let markAllScansPending!: () => void;
+  let scanCalls = 0;
+  const allScansPending = new Promise<void>((resolve) => {
+    markAllScansPending = resolve;
+  });
   const scanGate = new Promise<{ readonly kind: "clean" }>((resolve) => {
     releaseScan = () => { resolve({ kind: "clean" }); };
   });
-  const h = createHarness({ scanLines: () => scanGate });
+  const h = createHarness({
+    scanLines: () => {
+      scanCalls += 1;
+      if (scanCalls >= 2) markAllScansPending();
+      return scanGate;
+    },
+  });
   h.subscribePhone("dev:phone1032r4");
   h.emit({ kind: "snapshot_reconciled", liveAgentIds: new Set(), connectedMachines: new Set(["m1"]), isInitial: true });
 
@@ -227,9 +243,13 @@ it("does not deliver push to invalidated subscriptions if VAPID rotates while pr
   h.emit({ kind: "updated", agentId: localErr.id, status: "error", turnSeq: 1 });
   await vi.advanceTimersByTimeAsync(100);
 
+  // Restore real timers before waiting for real async fs.stat() to reach scanLines
+  // and letting post-scan microtasks settle after releaseScan().
+  vi.useRealTimers();
+  await allScansPending;
+
   h.service.rotateVapid();
   releaseScan();
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise<void>((resolve) => { setImmediate(resolve); });
   expect(h.fetchCalls).toHaveLength(0);
 });
