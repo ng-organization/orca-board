@@ -285,26 +285,32 @@ it("marks refreshingCached on applyCachedPage and settles versions/flag on fresh
   expect(store.getSnapshot().errorCode).toBe("NETWORK_ERROR");
 });
 
-it("keeps conversationSeq monotonic and preserves newer live blocks when applyResyncedPage returns an older seq", () => {
+it("adopts restarted seq and authoritative blocks when applyResyncedPage recovers from a recycled tail", () => {
   const store = createConversationStore();
-  store.applyInitialPage(makeConversationPage([makeAssistantBlock("b1", "initial-v1")], null));
-  store.applyEvent(ConversationEventSchema.parse({
-    kind: "conversation_block_updated", seq: 3, serverTime: "2026-12-07T10:01:02.000Z",
-    agentId: "m1:t1", sessionId: "sess-1", block: makeAssistantBlock("b1", "live-v2"),
-  }));
-  store.applyEvent(ConversationEventSchema.parse({
-    kind: "conversation_blocks_appended", seq: 4, serverTime: "2026-12-07T10:01:03.000Z",
-    agentId: "m1:t1", sessionId: "sess-1", blocks: [makeAssistantBlock("b2", "live-tail")],
-  }));
+  store.applyInitialPage({
+    ...makeConversationPage([makeAssistantBlock("b1", "v1"), makeAssistantBlock("b2", "x")], null),
+    conversationSeq: 10,
+  });
 
-  store.applyResyncedPage(makeConversationPage([makeAssistantBlock("b1", "initial-v1")], null));
-  expect(store.getSnapshot().conversationSeq).toBe(4);
+  store.applyResyncedPage({
+    ...makeConversationPage([makeAssistantBlock("b1", "v2-updated"), makeAssistantBlock("b2", "x"), makeAssistantBlock("b3", "written-during-disconnect")], null),
+    conversationSeq: 0,
+  });
+  expect(store.getSnapshot().conversationSeq).toBe(0);
   expect(store.getSnapshot().refreshingCached).toBe(false);
   expect(store.getSnapshot().blocks.map((b) => (b.kind === "assistant_reply" ? `${b.id}:${b.text}` : ""))).toEqual([
-    "b1:live-v2", "b2:live-tail",
+    "b1:v2-updated", "b2:x", "b3:written-during-disconnect",
   ]);
   expect(store.applyEvent(ConversationEventSchema.parse({
-    kind: "conversation_blocks_appended", seq: 5, serverTime: "2026-12-07T10:01:04.000Z",
-    agentId: "m1:t1", sessionId: "sess-1", blocks: [makeAssistantBlock("b3", "contiguous-next")],
+    kind: "conversation_blocks_appended", seq: 1, serverTime: "2026-12-07T10:01:04.000Z",
+    agentId: "m1:t1", sessionId: "sess-1", blocks: [makeAssistantBlock("b4", "live-after-reconnect")],
   }))).toBe("applied");
+
+  // Window shifted completely after recycled tail: replaces with new window and seq 0.
+  store.applyResyncedPage({
+    ...makeConversationPage([makeAssistantBlock("b5", "new-window-1"), makeAssistantBlock("b6", "new-window-2")], null),
+    conversationSeq: 0,
+  });
+  expect(store.getSnapshot().conversationSeq).toBe(0);
+  expect(store.getSnapshot().blocks.map((b) => b.id)).toEqual(["b5", "b6"]);
 });
