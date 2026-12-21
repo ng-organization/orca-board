@@ -2,7 +2,7 @@
 // 真用 createSessionLocator、createConversationService、createOwnerSendService 和 createHttpApp（进程内 app.request，不开端口），
 // 只把「本机进程探测器」（LocalProcessProbe）、herdr-core 客户端、发话通道和看板状态换成假的：
 // - 进程探测器可随时切成「列进程失败」：抛出的错误和 Node execFile 跑外部命令超时被杀或异常退出时抛出的同形；
-// - 没失败时，进程树是 根进程 → 前台 Claude Code 进程，前台进程的 <claudeHome>/sessions/<pid>.json 指向临时目录里的对话文件；
+// - 没失败时，进程树是 根进程 → 活跃 Claude Code 进程，活跃进程的 <claudeHome>/sessions/<pid>.json 指向临时目录里的对话文件；
 // - herdr-core 的 machine.exec 由测试给（另一台电脑上的定位命令走这里）；
 // - 日志全部记下来，测试按级别查。
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
