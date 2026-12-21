@@ -90,9 +90,10 @@ export class FakeWorkGroupCore {
     return this.sends.filter((send) => toAddress(send.terminal) === address);
   }
 
-  async addTerminal(id: string, labels: Readonly<Record<string, string>> = {}): Promise<void> {
+  /** `cwd` 不给时用构造时的工作目录（#1139 按单收要放一个 cwd 在工作目录里的活终端）。 */
+  async addTerminal(id: string, labels: Readonly<Record<string, string>> = {}, cwd: string = this.cwd): Promise<void> {
     const address = toAddress(id);
-    const record = this.record(address, labels);
+    const record = this.record(address, labels, cwd);
     this.terminals.set(address, record);
     if (this.isVisible(address)) await this.emit("created", address, record);
   }
@@ -178,13 +179,13 @@ export class FakeWorkGroupCore {
     return found;
   }
 
-  private record(address: string, labels: Readonly<Record<string, string>>): HerdrTerminal {
+  private record(address: string, labels: Readonly<Record<string, string>>, cwd: string): HerdrTerminal {
     const created = Date.now();
     return {
-      address, name: address.replace("/", "-"), parent: null, labels: { ...labels }, argv: ["claude"], cwd: this.cwd,
+      address, name: address.replace("/", "-"), parent: null, labels: { ...labels }, argv: ["claude"], cwd,
       state: "live", created_ms: created, title: "", turn: 1, reported: true, pid: process.pid,
       status: { state: "idle", app: "claude-code" }, status_ms: created,
-      foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: this.cwd },
+      foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd },
     };
   }
 

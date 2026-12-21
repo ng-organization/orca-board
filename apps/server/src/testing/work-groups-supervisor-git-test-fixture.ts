@@ -21,7 +21,8 @@ export interface MainAheadRepo {
   readonly dispose: () => void;
 }
 
-function isolatedGitEnv(): NodeJS.ProcessEnv {
+/** 隔离的 git 环境：不读本机全局 / 系统配置，假名作者、不留邮箱，禁止弹凭据提示（#1139 夹具共用）。 */
+export function isolatedGitEnv(): NodeJS.ProcessEnv {
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   return {
     ...inherited,
