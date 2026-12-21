@@ -10,7 +10,7 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
-import { execRmRf, execStopIsolatedSession, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
+import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { checkLiveTerminalsInside, dropScratchWorktrees, reapMergedWorktree } from "./work-group-gc-rules.ts";
 import { buildMachineLookupFromViews, resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
@@ -106,6 +106,22 @@ async function reapIssueWorktrees(state: ReapState): Promise<void> {
   }
 }
 
+async function dropAndRemoveScratch(state: ReapState, scratch: WorkGroupScratchDirRecord, machine: string): Promise<void> {
+  const logCtx = { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: scratch.path };
+  if (!isSafeCleanupDirPath(scratch.path)) {
+    state.deps.logger.warn("work_group_reap_scratch_unsafe_path", logCtx);
+    return;
+  }
+  if (scratch.repoPath !== undefined) {
+    const dropped = await dropScratchWorktrees({ client: state.deps.herdrClient }, { machine, repoPath: scratch.repoPath, scratchDir: scratch.path });
+    if (!dropped.ok) {
+      state.deps.logger.warn("work_group_reap_scratch_worktree_drop_failed", { ...logCtx, error: dropped.error });
+      return;
+    }
+  }
+  if ((await execRmRf(state.deps, machine, scratch.path)).ok) state.removed.scratchDirs.add(scratchKey(scratch));
+}
+
 async function reapIssueScratchDirs(state: ReapState): Promise<void> {
   if (state.issueNumber === null) return;
   for (const scratch of state.roster.scratchDirs) {
@@ -120,16 +136,7 @@ async function reapIssueScratchDirs(state: ReapState): Promise<void> {
       state.deps.logger.info("work_group_reap_scratch_skipped", { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: scratch.path, reason: termCheck.state });
       continue;
     }
-    if (scratch.repoPath !== undefined) {
-      const dropped = await dropScratchWorktrees({ client: state.deps.herdrClient }, { machine: online.hcMachineName, repoPath: scratch.repoPath, scratchDir: scratch.path });
-      if (!dropped.ok) {
-        state.deps.logger.warn("work_group_reap_scratch_worktree_drop_failed", { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: scratch.path, error: dropped.error });
-        continue;
-      }
-    }
-    if ((await execRmRf(state.deps, online.hcMachineName, scratch.path)).ok) {
-      state.removed.scratchDirs.add(scratchKey(scratch));
-    }
+    await dropAndRemoveScratch(state, scratch, online.hcMachineName);
   }
 }
 

@@ -20,7 +20,7 @@ export function resolveOnlineMachine(machineCode: string, machineCtx: MachineLoo
 
 const isValidSessionName = (sessionName: string): boolean => sessionName.length > 0 && !/[\s=\p{Cc}]/u.test(sessionName);
 
-function isSafeCleanupDirPath(dirPath: string): boolean {
+export function isSafeCleanupDirPath(dirPath: string): boolean {
   if (!dirPath.startsWith("/") || /\p{Cc}/u.test(dirPath)) return false;
   if (dirPath.split("/").includes("..")) return false;
   const normalized = posix.normalize(dirPath).replace(/\/+$/u, "");
