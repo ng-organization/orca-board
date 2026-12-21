@@ -28,10 +28,11 @@ import { executeRenameAgent } from "./board-agent-rename.ts";
 import { executePinTerminal } from "./board-terminal-pin.ts";
 import {
   applyActiveMergeTasksOnBoard,
+  applyConversationUpdatedOnBoard,
   applyWorkGroupContextOnBoard,
+  buildOwnerProjectGroupsOnBoard,
 } from "./board-activity-events.ts";
 import type { ActiveMergeTaskSummary, WorkGroupBoardContext } from "./board-activity-state.ts";
-import { buildDecoratedOwnerProjects } from "./plain-terminal-registry.ts";
 import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
 import {
   TerminalScreenStreamRegistry,
@@ -153,14 +154,7 @@ class BoardServiceImpl implements BoardService {
   }
 
   private buildOwnerProjectGroups(): ProjectGroup[] {
-    return buildDecoratedOwnerProjects({
-      projectsById: this.state.projectsById, publishedByAgentId: this.state.publishedByAgentId,
-      activitiesByAgentId: this.state.activitiesByAgentId, conversationSeqByAgentId: this.state.conversationSeqByAgentId,
-      plainTerminals: this.state.plainTerminals, activityTracker: this.state.activityTracker,
-      addressByAgentId: this.state.addressByAgentId, terminalsByAddress: this.state.terminalsByAddress,
-      activeMergeTasks: this.state.activeMergeTasks, workGroupContext: this.state.workGroupContext,
-      stallMinutes: this.state.stallMinutes, nowMs: this.state.now().getTime(),
-    });
+    return buildOwnerProjectGroupsOnBoard(this.state);
   }
 
   listAgents(identity: Identity): ListAgentsOutput {
@@ -268,11 +262,7 @@ class BoardServiceImpl implements BoardService {
   }
 
   notifyConversationUpdated(agentId: AgentId, conversationSeq: number): void {
-    const existingSeq = this.state.conversationSeqByAgentId.get(agentId) ?? 0;
-    if (!this.state.publishedByAgentId.has(agentId) || conversationSeq <= existingSeq) return;
-    this.state.conversationSeqByAgentId.set(agentId, conversationSeq);
-    this.state.activityTracker.advanceConversation(agentId, conversationSeq, this.state.now().toISOString());
-    this.state.eventBus.publishConversationUpdated(agentId, conversationSeq);
+    applyConversationUpdatedOnBoard(this.state, agentId, conversationSeq);
   }
 
   updateActiveMergeTasks(tasks: readonly ActiveMergeTaskSummary[]): void { applyActiveMergeTasksOnBoard(this.state, tasks); }

@@ -3,6 +3,7 @@ import type {
   AgentId,
   AgentSummary,
   AgentWaitingOn,
+  ProjectGroup,
   ProjectSummary,
   RemoteProjectAliasTarget,
   RemoteRepoProjectId,
@@ -21,6 +22,10 @@ import {
 } from "./board-machine-registry.ts";
 import { ProjectLineageTracker } from "./board-project-grouping.ts";
 import type { BoardEventBus } from "./event-bus.ts";
+import {
+  buildDecoratedOwnerProjects,
+  type PlainTerminalRegistry,
+} from "./plain-terminal-registry.ts";
 
 export function restoreBoardLineageAndCrashes(
   store: StoragePort,
@@ -105,12 +110,8 @@ function buildBaseSummaries(
   return out;
 }
 
-function decorateBoardAgents(
-  state: BoardActivityEventState,
-  override?: { readonly summary: AgentSummary; readonly activity: string | null },
-): AgentSummary[] {
-  return decorateAgentsWithActivityAndAnomaly({
-    agents: buildBaseSummaries(state, override),
+function buildActivityDecorateOptions(state: BoardActivityEventState) {
+  return {
     activityTracker: state.activityTracker,
     addressByAgentId: state.addressByAgentId,
     terminalsByAddress: state.terminalsByAddress,
@@ -118,6 +119,16 @@ function decorateBoardAgents(
     workGroupContext: state.workGroupContext,
     stallMinutes: state.stallMinutes,
     nowMs: state.now().getTime(),
+  };
+}
+
+function decorateBoardAgents(
+  state: BoardActivityEventState,
+  override?: { readonly summary: AgentSummary; readonly activity: string | null },
+): AgentSummary[] {
+  return decorateAgentsWithActivityAndAnomaly({
+    agents: buildBaseSummaries(state, override),
+    ...buildActivityDecorateOptions(state),
   });
 }
 
@@ -209,6 +220,36 @@ export function applyWorkGroupContextOnBoard(
   const prev = snapshotBoardLiveFields(state);
   state.workGroupContext = context;
   emitLiveDiff(state, prev);
+}
+
+export function buildOwnerProjectGroupsOnBoard(
+  state: BoardActivityEventState & {
+    readonly projectsById: ReadonlyMap<string, ProjectSummary>;
+    readonly plainTerminals: PlainTerminalRegistry;
+  },
+): ProjectGroup[] {
+  return buildDecoratedOwnerProjects({
+    projectsById: state.projectsById,
+    publishedByAgentId: state.publishedByAgentId,
+    activitiesByAgentId: state.activitiesByAgentId,
+    conversationSeqByAgentId: state.conversationSeqByAgentId,
+    plainTerminals: state.plainTerminals,
+    ...buildActivityDecorateOptions(state),
+  });
+}
+
+export function applyConversationUpdatedOnBoard(
+  state: BoardActivityEventState & {
+    readonly conversationSeqByAgentId: Map<AgentId, number>;
+  },
+  agentId: AgentId,
+  conversationSeq: number,
+): void {
+  const existingSeq = state.conversationSeqByAgentId.get(agentId) ?? 0;
+  if (!state.publishedByAgentId.has(agentId) || conversationSeq <= existingSeq) return;
+  state.conversationSeqByAgentId.set(agentId, conversationSeq);
+  state.activityTracker.advanceConversation(agentId, conversationSeq, state.now().toISOString());
+  state.eventBus.publishConversationUpdated(agentId, conversationSeq);
 }
 
 export function publishLiveActivityOnBoard(
