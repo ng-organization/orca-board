@@ -240,8 +240,10 @@ class OwnerSendServiceImpl implements OwnerSendService {
     if (latest.hcAddress === null) {
       return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: latest.summary.machineCode };
     }
+    if (latest.hcAddress !== fresh.hcAddress) {
+      return { ok: false, code: "TERMINAL_NOT_READY", agentId: input.agentId, retryAfterMs: 1_000 };
+    }
     const stillMatchesIdleSlash =
-      latest.hcAddress === fresh.hcAddress &&
       latest.summary.provider === runtime.summary.provider &&
       latest.terminal?.status?.state === "idle";
     return {
