@@ -1,17 +1,8 @@
 import {
-  AgentIdSchema,
-  DEFAULT_LOCAL_MACHINE_FALLBACK_NAME,
-  TerminalIdSchema,
-  buildRemoteProjectAliasTargets,
-  resolveRemoteProjectAlias,
-  type AgentId,
-  type AgentProvider,
-  type AgentSummary,
-  type MachineCode,
-  type ProjectSummary,
-  type RemoteProjectAliasTarget,
-  type RemoteRepoProjectId,
-  type TerminalId,
+  AgentIdSchema, DEFAULT_LOCAL_MACHINE_FALLBACK_NAME, TerminalIdSchema,
+  buildRemoteProjectAliasTargets, resolveRemoteProjectAlias,
+  type AgentId, type AgentProvider, type AgentSummary, type MachineCode,
+  type ProjectSummary, type RemoteProjectAliasTarget, type RemoteRepoProjectId, type TerminalId,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
