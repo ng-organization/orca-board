@@ -23,17 +23,25 @@ function requiredResult(scenario: ScenarioName, jobId: string): NeedResult {
   return PR_ONLY_JOBS.has(jobId) && !PR_SCENARIOS.has(scenario) ? "skipped" : "success";
 }
 
+const BAD_IS_BUG: readonly (string | undefined)[] = [undefined, "", "TRUE", "yes", "1"];
+
+/** is_bug 异常时，bug-regression 无论 success 还是 skipped（真实绕过路径）check 都必须判红。 */
+function badIsBugProblems(scenario: ScenarioName, required: Readonly<Record<string, NeedResult>>): string[] {
+  const cases = BAD_IS_BUG.flatMap((isBug) => (["success", "skipped"] as const).map((bugResult) => ({ isBug, bugResult })));
+  return cases.flatMap(({ isBug, bugResult }) => {
+    const outputs = isBug === undefined ? {} : { is_bug: isBug };
+    const gate = runGate(ci, scenario, { ...required, "bug-regression": bugResult }, outputs);
+    return gate.ran && gate.red ? [] : [`${scenario}：is_bug 为 ${JSON.stringify(isBug)}、bug-regression 为 ${bugResult} 时 check 没判红（${gate.trace.join("；")}）`];
+  });
+}
+
 describe("#1107 check 对 PR 守卫输出 is_bug 的显式校验", () => {
   it("PR 下 pr-guard 输出的 is_bug 不是 true / false（缺失、空、别的值）时，即使上游结果都「符合」也判红；is_bug 为 false 时 bug-regression 只能是 skipped（#1107）", () => {
     const upstream = needsOf(ci.jobs[CHECK_ID]);
     const problems: string[] = [];
     for (const scenario of PR_SCENARIOS) {
       const required = Object.fromEntries(upstream.map((n): [string, NeedResult] => [n, requiredResult(scenario, n)]));
-      for (const isBug of [undefined, "", "TRUE", "yes", "1"]) {
-        const outputs = isBug === undefined ? {} : { is_bug: isBug };
-        const gate = runGate(ci, scenario, required, outputs);
-        if (!gate.ran || !gate.red) problems.push(`${scenario}：is_bug 为 ${JSON.stringify(isBug)} 时 check 没判红（${gate.trace.join("；")}）`);
-      }
+      problems.push(...badIsBugProblems(scenario, required));
       const nonBug = runGate(ci, scenario, { ...required, "bug-regression": "skipped" }, { is_bug: "false" });
       if (!nonBug.ran || nonBug.red) problems.push(`${scenario}：is_bug 为 false 且 bug-regression 为 skipped 时 check 没判绿（${nonBug.trace.join("；")}）`);
       const mismatch = runGate(ci, scenario, required, { is_bug: "false" });
