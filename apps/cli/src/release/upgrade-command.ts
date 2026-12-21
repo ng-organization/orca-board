@@ -28,7 +28,7 @@ import {
   stageOfficialArchiveCandidate, startOrRestartInstalledService,
 } from "./extract.ts";
 import { stageCheckoutIntoDir, validateGitCheckout, type CheckoutBuilder } from "./setup-adopt-checkout.ts";
-import { refreshShimsFromVersionDir } from "./setup-checks.ts";
+import { refreshShimsFromVersionDir } from "../config/setup-checks.ts";
 import { formatUpgradeHelp, type ReleaseBuiltinContext } from "./setup-command.ts";
 import {
   executeAutoRollbackAfterFailure, finalizeVerifiedUpgrade,

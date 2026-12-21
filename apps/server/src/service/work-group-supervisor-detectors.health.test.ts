@@ -26,6 +26,9 @@ function makeRoster(ageSeconds: number): WorkGroupRosterDoc {
     configVersion: "a".repeat(64),
     createdAt: new Date(NOW - ageSeconds * SEC).toISOString(),
     worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
     members: [],
   };
 }

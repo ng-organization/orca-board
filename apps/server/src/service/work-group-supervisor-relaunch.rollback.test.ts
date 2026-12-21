@@ -65,6 +65,9 @@ function makeRoster(leadTerminalId = OLD_LEAD): WorkGroupRosterDoc {
     configVersion: "a".repeat(64),
     createdAt: new Date(NOW - 120_000).toISOString(),
     worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
     members: [],
   };
 }

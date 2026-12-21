@@ -8,6 +8,7 @@ import {
   SHORT_GIT_TIMEOUT_SECONDS,
   buildExecParams,
   cloneViaTempTerminal,
+  excludeWorktreeParentOnMac,
   fail,
   formatExecFailure,
   hasUnsafeText,
@@ -210,6 +211,8 @@ export async function provisionWorkGroupWorktree(
 
   const ready = await ensureRepoClone(deps, input, valid.normalizedOrigin);
   if (!ready.ok) return ready;
+
+  await excludeWorktreeParentOnMac(deps, input.machine, input.worktreePath);
 
   let addArgv: readonly string[];
   if (input.base.kind === "new_branch") {

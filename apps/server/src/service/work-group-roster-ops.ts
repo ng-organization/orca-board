@@ -105,6 +105,7 @@ async function allocateFreshGroupRoster(ctx: RosterOpContext, input: StartWorkGr
       groupId, projectId: input.projectId, issueNumber: input.issueNumber,
       issueQueue: [...issueQueue], completedIssues: [], leadTerminalId: input.leadTerminalId,
       configVersion: ctx.configVersion, createdAt: ctx.nowIso, members: [], worktrees: [],
+      scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
       ...(ctx.pinnedTables !== undefined ? { pinnedTables: ctx.pinnedTables } : {}),
     };
     const created = await casUpdateDoc({

@@ -20,7 +20,7 @@ import {
   GIT_GLOBAL_EQUALS_FLAGS, GIT_GLOBAL_EXIT_FLAGS, GIT_GLOBAL_VALUE_FLAGS,
   GIT_GUARD_DENIED_ENV_KEYS,
 } from "@orca-board/outbound-args";
-import type { ResolvedCliConfig } from "../config/config.ts";
+import type { ResolvedCliConfig } from "./config.ts";
 import { checkTailscaleSetup, toPublicTailscaleReport, type TailscaleCommandRunner } from "../pairing/tailscale.ts";
 import { CLI_DETAIL_I18N_KEYS, type CliTranslator } from "../shared/messages.ts";
 import { DEFAULT_SERVICE_READY_TIMEOUT_MS, executeServiceCommand } from "../system-service/service-command.ts";

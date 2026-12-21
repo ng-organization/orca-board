@@ -15,7 +15,7 @@ import { DEFAULT_SERVICE_READY_TIMEOUT_MS } from "../system-service/service-comm
 import type { ServicePlatformAdapter } from "../system-service/service-platform.ts";
 import { buildReleaseServiceOpContext } from "./extract.ts";
 import { executeSetupAdopt } from "./setup-adopt.ts";
-import { findExecutableOnPath, runHcCheckStep, runInstallShimsStep, runServiceStep, runTailscaleCheckStep } from "./setup-checks.ts";
+import { findExecutableOnPath, runHcCheckStep, runInstallShimsStep, runServiceStep, runTailscaleCheckStep } from "../config/setup-checks.ts";
 
 const AI_CANDIDATE_BINS: readonly string[] = ["agy", "claude", "codex"];
 

@@ -16,6 +16,7 @@ import { formatBuiltinCommandHelp, invalidOptionFailure } from "../api-definitio
 import { buildClaudeStatuslineDoctorChecks } from "../claude-statusline/claude-statusline-checks.ts";
 import type { ResolvedCliConfig } from "../config/config.ts";
 import { buildQuotaToolDoctorChecks } from "../config/quota-tool-checks.ts";
+import { checkTimeMachineWorktreeExclusions } from "../config/time-machine-checks.ts";
 import { checkTailscaleSetup, toPublicTailscaleReport } from "../pairing/tailscale.ts";
 import { redactSensitiveDetail } from "../pairing/tailscale-schemas.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
@@ -24,7 +25,7 @@ import { executeServiceCommand } from "../system-service/service-command.ts";
 import { inspectDarwinServiceSchedulingCheck } from "../system-service/service-parsers.ts";
 import { probeServerHealth, type ServicePlatformAdapter } from "../system-service/service-platform.ts";
 import { buildReleaseServiceOpContext } from "./extract.ts";
-import { findExecutableOnPath } from "./setup-checks.ts";
+import { findExecutableOnPath } from "../config/setup-checks.ts";
 import type { ReleaseBuiltinContext } from "./setup-command.ts";
 
 const UserVersionSchema = z.object({ user_version: z.number().int().nonnegative() });
@@ -229,9 +230,9 @@ async function checkConfigAndOrchestration(options: ExecuteDoctorCommandOptions,
     ? { id: "config", status: "fail", summary: options.configFailure.envelope.error.detail ?? options.configFailure.envelope.error.message, detail: options.configFailure.envelope.error.detail ?? options.configFailure.envelope.error.message }
     : { id: "config", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_CONFIG_OK) };
   try {
-    const localOverridePath = join(configDir, ORCHESTRATION_OVERRIDE_FILE_NAME);
-    const orch = await loadOrchestrationConfig({ localOverridePath, env: options.env });
-    return [cfgCheck, { id: "orchestration_tables", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_ORCH_OK, { count: orch.roles.length }) }];
+    const orch = await loadOrchestrationConfig({ localOverridePath: join(configDir, ORCHESTRATION_OVERRIDE_FILE_NAME), env: options.env });
+    const tmChecks = await checkTimeMachineWorktreeExclusions({ adapter: options.adapter, parentDirs: orch.worktree.parentDirs, translator });
+    return [cfgCheck, { id: "orchestration_tables", status: "pass", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_ORCH_OK, { count: orch.roles.length }) }, ...tmChecks];
   } catch (err: unknown) {
     return [cfgCheck, { id: "orchestration_tables", status: "fail", summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_ORCH_INVALID), detail: err instanceof Error ? err.message : String(err) }];
   }

@@ -6,6 +6,7 @@ import { AiProgramTableSchema } from "./ai-programs.ts";
 import {
   ORCHESTRATION_MERGE_DEFAULTS,
   OrchestrationMergeConfigSchema,
+  OrchestrationWorktreeConfigSchema,
   ProjectOverridesTableSchema,
 } from "./project-merge.ts";
 import { RoleTableSchema } from "./roles.ts";
@@ -282,6 +283,7 @@ export const OrchestrationTablesSchema = z
     projectOverrides: ProjectOverridesTableSchema.default([]),
     limits: OrchestrationLimitsSchema.default(() => ({ ...DEFAULT_ORCHESTRATION_LIMITS })),
     mainAhead: MainAheadWatchTableSchema.default([]),
+    worktree: OrchestrationWorktreeConfigSchema.default(() => ({ parentDirs: [] })),
     reportKinds: z.tuple([
       z.literal("done"),
       z.literal("decide"),

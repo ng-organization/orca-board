@@ -82,9 +82,40 @@ export const WorkGroupWorktreeRecordSchema = z.strictObject({
   pathHash: Sha256HexSchema.optional(),
   repoPath: z.string().min(1).max(1024).optional(),
   worktreePath: z.string().min(1).max(1024).optional(),
+  issueNumber: IssueNumberSchema.optional(),
 });
 export type WorkGroupWorktreeRecord = z.infer<
   typeof WorkGroupWorktreeRecordSchema
+>;
+
+export const WorkGroupScratchDirRecordSchema = z.strictObject({
+  machineCode: MachineCodeSchema,
+  path: z.string().min(1).max(1024),
+  repoPath: z.string().min(1).max(1024).optional(),
+  issueNumber: IssueNumberSchema.optional(),
+});
+export type WorkGroupScratchDirRecord = z.infer<
+  typeof WorkGroupScratchDirRecordSchema
+>;
+
+export const WorkGroupPendingCleanupDirRecordSchema = z.strictObject({
+  machineCode: MachineCodeSchema,
+  dirPath: z.string().min(1).max(1024),
+  agentId: AgentIdSchema.optional(),
+  issueNumber: IssueNumberSchema.optional(),
+});
+export type WorkGroupPendingCleanupDirRecord = z.infer<
+  typeof WorkGroupPendingCleanupDirRecordSchema
+>;
+
+export const WorkGroupIsolatedSessionRecordSchema = z.strictObject({
+  machineCode: MachineCodeSchema,
+  sessionName: z.string().min(1).max(200),
+  agentId: AgentIdSchema.optional(),
+  issueNumber: IssueNumberSchema.optional(),
+});
+export type WorkGroupIsolatedSessionRecord = z.infer<
+  typeof WorkGroupIsolatedSessionRecordSchema
 >;
 
 export { PinnedAiProgramEntrySchema, type PinnedAiProgramEntry };
@@ -119,6 +150,9 @@ export const WorkGroupRosterDocSchema = z.strictObject({
   createdAt: IsoTimestampSchema,
   members: z.array(WorkGroupMemberRecordSchema),
   worktrees: z.array(WorkGroupWorktreeRecordSchema).default([]),
+  scratchDirs: z.array(WorkGroupScratchDirRecordSchema).default([]),
+  pendingCleanupDirs: z.array(WorkGroupPendingCleanupDirRecordSchema).default([]),
+  isolatedSessions: z.array(WorkGroupIsolatedSessionRecordSchema).default([]),
   pinnedTables: WorkGroupPinnedTablesSchema.optional(),
 });
 export type WorkGroupRosterDoc = z.infer<typeof WorkGroupRosterDocSchema>;
