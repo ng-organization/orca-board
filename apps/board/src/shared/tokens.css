@@ -170,6 +170,8 @@
   --size-sidebar-label-tag-min-width: 28px;
   --size-sidebar-status-dot-slot: 20px;
   --size-sidebar-status-dot: 16px;
+  --size-sidebar-sticky-top: 48px;
+  --size-sidebar-sticky-bottom: 48px;
 
   /* Conversation reading column, note cards, and composer */
   --size-reading-col: 720px;
