@@ -30,6 +30,8 @@ import {
   type AlertPresenceReader,
   type AlertRuleEngine,
   type AlertRuleEngineOptions,
+  type AlertSnapshotOptions,
+  type AlertSnapshotReason,
 } from "./alert-rule-engine.ts";
 import {
   PROJECT_ORCA,
@@ -305,4 +307,10 @@ it("handles waitingKind answer with questionId and null fallback in zh-CN", asyn
     unreadCounts: { total: 1, waiting: 1, error: 0, newReply: 0 },
   });
   expect(fallbackPayload.body).toBe("Claude · orca-board · 等你处理");
+});
+
+it("keeps AlertSnapshotReason and AlertSnapshotOptions exports wired", () => {
+  const reason: AlertSnapshotReason = "resync";
+  const opts: AlertSnapshotOptions = { reason };
+  expect(opts.reason).toBe("resync");
 });
