@@ -100,7 +100,7 @@ it("returns resolving on transient remote RPC error, respects backoff, logs diag
   expect(cached.kind).toBe("remote_repo");
 });
 
-it("returns resolving without leaking paths on local realpath EACCES and recovers on retry", async () => {
+it("returns resolving without leaking paths on transient local realpath EMFILE and recovers on retry", async () => {
   vi.useFakeTimers();
   let failRealpath = true;
   const { records, logger } = createWarnRecorder();
@@ -112,7 +112,7 @@ it("returns resolving without leaking paths on local realpath EACCES and recover
     random: () => 1,
     logger,
     resolveLocalRealpath: (cwd) =>
-      failRealpath ? Promise.reject(Object.assign(new Error(`EACCES: denied ${cwd}`), { code: "EACCES" })) : Promise.resolve(cwd),
+      failRealpath ? Promise.reject(Object.assign(new Error(`EMFILE: too many open files ${cwd}`), { code: "EMFILE" })) : Promise.resolve(cwd),
     runLocalGit: (cwd, args) =>
       Promise.resolve(
         cwd === "/restricted/demo"
@@ -125,7 +125,7 @@ it("returns resolving without leaking paths on local realpath EACCES and recover
     machineCode: "m1", hcMachineName: null, cwd: "/restricted/demo", machineConnected: true,
   })).toEqual(RESOLVING_PROJECT_SUMMARY);
   expect(JSON.stringify(records)).not.toContain("/restricted/demo");
-  expect(records[0]?.fields).toMatchObject({ machineCode: "m1", scope: "local", reason: "local_realpath_EACCES" });
+  expect(records[0]?.fields).toMatchObject({ machineCode: "m1", scope: "local", reason: "local_realpath_EMFILE" });
 
   failRealpath = false;
   await vi.advanceTimersByTimeAsync(100);
@@ -279,24 +279,33 @@ it("treats remote signal and exit code > 128 (e.g. 137 OOM) as transient and pre
   expect(expected.kind).toBe("remote_repo");
   firstResolver.dispose?.();
 
-  for (const execRes of [
-    fakeHcExecResult({ code: 137, stdout: "", stderr: "Killed", ms: 42 }),
-    { ...fakeHcExecResult({ code: 0, stdout: "", stderr: "", ms: 19 }), signal: 9 },
-  ]) {
+  for (const [execRes, expectedReason] of [
+    [fakeHcExecResult({ code: 137, stdout: "", stderr: "Killed", ms: 42 }), "remote_git_exit_signal_9"],
+    [{ ...fakeHcExecResult({ code: 0, stdout: "", stderr: "", ms: 19 }), signal: 9 }, "remote_git_signal_9"],
+  ] as const) {
+    let execCalled = false;
     const flakyResolver = track(createProjectResolver({
-      herdrClient: { ...makeUnusedClient(), execOnMachine: () => Promise.resolve(execRes) },
+      herdrClient: {
+        ...makeUnusedClient(),
+        execOnMachine: () => {
+          execCalled = true;
+          return Promise.resolve(execRes);
+        },
+      },
       cacheTtlMs: 300_000, remoteExecTimeoutSeconds: 5, retryBackoffMs: [60_000],
       store: createFileProjectResolutionCacheStore(cacheFile, logger), logger,
     }));
     expect(await flakyResolver.resolveProject({
       machineCode: "m2", hcMachineName: "box", cwd: "/srv/demo", machineConnected: true,
     })).toEqual(expected);
-    await Promise.resolve();
-    await Promise.resolve();
+    // Wait until background SWR revalidation has fully completed applyOutcome before disposing.
+    await vi.waitFor(() => {
+      expect(execCalled).toBe(true);
+      expect(records.some((r) => r.fields?.["reason"] === expectedReason)).toBe(true);
+    });
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
     flakyResolver.dispose?.();
   }
-  expect(records.some((r) => r.fields?.["reason"] === "remote_git_exit_signal_9")).toBe(true);
-  expect(records.some((r) => r.fields?.["reason"] === "remote_git_signal_9")).toBe(true);
 
   const afterRestart = createFileProjectResolutionCacheStore(cacheFile, logger);
   expect(afterRestart.listProjectResolutionCache().map((e) => e.project)).toEqual([expected]);
