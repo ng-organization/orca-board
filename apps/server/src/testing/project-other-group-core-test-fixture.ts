@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { z } from "zod";
-import { fakeHcExecWireResult } from "../adapters/herdr-exec-test-fixture.ts";
+import { fakeHcExecWireResult, type FakeHcExecWireResult } from "../adapters/herdr-exec-test-fixture.ts";
 import {
   startFakeHerdrServer,
   type FakeHerdrMachineSpec,
@@ -27,6 +27,12 @@ export interface CoreTerminalSpec {
 }
 
 export type CoreMachineState = "connected" | "unreachable";
+
+/**
+ * Answers one `machine.exec` call in place of running the program (e.g. a remote git that times out, #1064);
+ * returning `null` lets the program really run.
+ */
+export type CoreExecInterceptor = (argv: readonly string[], cwd: string | undefined) => FakeHcExecWireResult | null;
 
 interface HeldMeta {
   readonly spec: CoreTerminalSpec;
@@ -109,6 +115,7 @@ export class FakeOtherGroupCore {
   private readonly handle: FakeHerdrServerHandle;
   private readonly held = new Map<string, HeldMeta>();
   private nextIndex = 0;
+  private execInterceptor: CoreExecInterceptor | null = null;
 
   private constructor(handle: FakeHerdrServerHandle, initialHeld: readonly HeldMeta[]) {
     this.handle = handle;
@@ -180,6 +187,11 @@ export class FakeOtherGroupCore {
     this.handle.setMachineState(name, state);
   }
 
+  /** From now on every `machine.exec` on a connected machine asks `interceptor` first; `null` stops asking. */
+  interceptExec(interceptor: CoreExecInterceptor | null): void {
+    this.execInterceptor = interceptor;
+  }
+
   /** Drops every client connection, as when herdr-core restarts; the backend reconnects and subscribes again. */
   dropClients(): void {
     this.handle.disconnectAll();
@@ -202,6 +214,8 @@ export class FakeOtherGroupCore {
     const state = this.handle.getMachineState(parsed.data.on);
     if (state === undefined) throw rpcFailure(-32000, "not_found");
     if (state !== "connected") throw rpcFailure(-32000, "unreachable");
+    const answered = this.execInterceptor?.(parsed.data.argv, parsed.data.cwd) ?? null;
+    if (answered !== null) return Promise.resolve(answered);
     return runLocalExec(parsed.data.argv, parsed.data.cwd);
   }
 }
