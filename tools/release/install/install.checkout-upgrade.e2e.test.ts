@@ -1,7 +1,8 @@
 // #1111 验收预写（AC1 + AC2）：`orca upgrade --from-checkout` 免 .tar.gz 往返直装，黑盒全链路。在隔离 ORCA_HOME + ORCA_ISOLATED_RUN=1 的一次性沙盒
 // （install-sandbox.e2e-helper.ts）里按顺序真跑：tools/release/release-package.ts 打本机包 v0.1.0（bin/node 是跑测试这份 node 的零拷贝克隆，即真 node 二进制）
 // → `sh install.sh` 装上 → `orca setup` 装替身与常驻服务（假 launchctl / systemctl 拉起真后台）→ 已装启动器 `<binDir>/orca upgrade --from-checkout <检出> --yes`
-// （检出是当前仓库同一提交的本地克隆，走默认打包路径）→ `orca upgrade --rollback --yes`。各步依赖前一步，按顺序执行（打包放在测试里，不在钩子里）。
+// （检出是当前仓库同一提交的本地克隆，走默认打包路径）→ `orca upgrade --rollback --yes`。各步依赖前一步，按顺序执行（打包放在测试里，不在钩子里）；
+// 写盘观察在准备第 2 步末尾开始，升级单独占一条用例，观察收尾（等迟到事件、整树记账）与指纹放在第一条 AC1 里，免得几件事挤进同一条的 20 秒。
 // 对实现只做这几条黑盒约定（其余一概不锁）：
 // 1. 「源 Node 二进制」= 正在跑 orca 的那份 node，即已装版本 `<install_root>/versions/0.1.0/bin/node`（与安装根同一文件系统，权限 0755）。
 // 2. AC1「复用底层存储」按硬链接认：新版本目录 bin/node 与源 node 同 dev + 同 inode（工单「要做」写明同盘优先硬链接），源文件内容、权限、修改时间不变；
@@ -70,7 +71,7 @@ const versionDir = (id: string): string => join(sb.installRoot, "versions", id);
 const nodeVersionOf = async (bin: string): Promise<string> => (await runProcess(bin, ["--version"], { env: sb.env, timeoutMs: 10_000 })).stdout.trim();
 const metaOf = (dir: string): z.infer<typeof InstalledReleaseMetadataSchema> => parseJson(readFileSync(join(dir, RELEASE_METADATA_FILENAME), "utf8"), InstalledReleaseMetadataSchema);
 
-it("setup 1/2 (for AC1/AC2): release-package.ts packs the host v0.1.0 bundle with a real node binary as bin/node", async () => {
+it("setup 1/3 (for AC1/AC2): release-package.ts packs the host v0.1.0 bundle with a real node binary as bin/node", async () => {
   const work = join(sb.root, "pack");
   await mkdir(work, { recursive: true });
   await writeFile(join(work, "release-signing.pub.pem"), pemOf(KEY));
@@ -86,7 +87,7 @@ it("setup 1/2 (for AC1/AC2): release-package.ts packs the host v0.1.0 bundle wit
   };
 });
 
-it("setup 2/2 (for AC1/AC2): install.sh + orca setup bring up v0.1.0; a stale 0.0.9 shares its bin/node storage; a clean checkout of the same commit is cloned", async () => {
+it("setup 2/3 (for AC1/AC2): install.sh + orca setup bring up v0.1.0; a stale 0.0.9 shares its bin/node storage; a clean checkout of the same commit is cloned; the write observer starts", async () => {
   const install = await runInstallSh(sb, ["--base-url", server.urlFor(v1.dir), "--expected-key-fingerprint", fingerprintOf(KEY), "--no-setup"]);
   expect(install.code, outputOf(install)).toBe(0);
   const setup = await runOrca(sb, ["setup", "--non-interactive", "--skip-tailscale", "--skip-pair", "--json"]);
@@ -97,32 +98,46 @@ it("setup 2/2 (for AC1/AC2): install.sh + orca setup bring up v0.1.0; a stale 0.
   await writeFile(join(versionDir(STALE), RELEASE_METADATA_FILENAME), `${JSON.stringify({ ...metaOf(versionDir(OLD)), version: STALE, tag: `v${STALE}` }, null, 2)}\n`);
   await cloneCheckout(chain.checkout, chain.sha, pemOf(KEY));
   chain = { ...chain, env: await checkoutUpgradeEnv(sb.env, sb.fakeBin, join(sb.root, "tool-bin")), srcBefore: await stampFile(chain.srcNode) };
+  await observing();
 });
 
+let observerStarted: Promise<void> | undefined;
 let upgradePromise: Promise<ProcResult> | undefined;
-/** 只升级一次（第一条用到它的测试承担耗时）：全程开着写盘观察，经已装启动器调用。 */
+let settledPromise: Promise<ProcResult> | undefined;
+/** 写盘观察只开一次（准备第 2 步末尾，升级开始之前）。 */
+const observing = (): Promise<void> => (observerStarted ??= chain.observer.start());
+/** 只升级一次（准备第 3 步承担耗时）：开着写盘观察，经已装启动器调用。 */
 function upgraded(): Promise<ProcResult> {
-  upgradePromise ??= (async () => {
-    await chain.observer.start();
-    const res = await runProcess(join(sb.binDir, "orca"), ["upgrade", "--from-checkout", chain.checkout, "--yes"], { env: chain.env, cwd: sb.root, timeoutMs: 19_000 });
+  upgradePromise ??= observing().then(() =>
+    runProcess(join(sb.binDir, "orca"), ["upgrade", "--from-checkout", chain.checkout, "--yes"], { env: chain.env, cwd: sb.root, timeoutMs: 19_000 }));
+  return upgradePromise;
+}
+/** 升级之后观察只收尾一次（等迟到的事件送齐、整树按 inode 记账，再关 watch）；第一条用到它的测试承担耗时。 */
+function settled(): Promise<ProcResult> {
+  settledPromise ??= upgraded().then(async (res) => {
     await chain.observer.checkpoint();
     chain.observer.stop();
     return res;
-  })();
-  return upgradePromise;
+  });
+  return settledPromise;
 }
+
+it("setup 3/3 (for AC1/AC2): the installed launcher runs `orca upgrade --from-checkout <checkout> --yes` once, with the write observer on", async () => {
+  const res = await upgraded();
+  expect(res.code, outputOf(res)).toBe(0);
+});
 
 // ---------- AC1：同盘免 .tar.gz 往返，复用 node 存储，写盘量下降 70% 以上 ----------
 it("AC1: same-disk `orca upgrade --from-checkout` hard-links the new version's bin/node to the running node (same inode), leaves it untouched and never creates a .tar.gz", async () => {
-  const res = await upgraded();
+  const res = await settled();
   expect(res.code, outputOf(res)).toBe(0);
-  const [staged, src] = [await stampFile(join(chain.newDir, "bin", "node")), await stampFile(chain.srcNode)];
+  const [staged, src] = await Promise.all([stampFile(join(chain.newDir, "bin", "node")), stampFile(chain.srcNode)]);
   expect({ sameInode: sameInode(staged, chain.srcBefore), perm: staged.perm, source: contentOf(src), archives: chain.observer.archives, watchErrors: chain.observer.watchErrors })
     .toEqual({ sameInode: true, perm: 0o755, source: contentOf(chain.srcBefore), archives: [], watchErrors: [] });
 });
 
 it("AC1: one `--from-checkout` upgrade writes at most 30% of the old path's floor (source node size + the rest of the version dir extracted once)", async () => {
-  expect((await upgraded()).code).toBe(0);
+  expect((await settled()).code).toBe(0);
   const rest = (await inodeTree(chain.newDir)).filter((e) => e.kind === "file" && e.rel !== join("bin", "node")).reduce((sum, e) => sum + e.size, 0);
   const [floor, written] = [chain.srcBefore.size + rest, chain.observer.newBytes];
   expect(written, `wrote ${String(written)} bytes vs old-path floor ${String(floor)} (ratio ${(written / floor).toFixed(3)})`).toBeLessThanOrEqual(floor * 0.3);
@@ -145,7 +160,7 @@ function compareTrees(direct: ReadonlyMap<string, string>, official: ReadonlyMap
 }
 
 it("AC1: the direct-staged version dir matches the official package of the same commit (paths, types, permissions, symlinks, bytes) and carries valid checkout metadata", async () => {
-  expect((await upgraded()).code).toBe(0);
+  expect((await settled()).code).toBe(0);
   expect(compareTrees(await describeTree(chain.newDir), await describeTree(versionDir(OLD)))).toEqual({ onlyDirect: [], onlyOfficial: [], differ: [] });
   const [meta, official] = [metaOf(chain.newDir), metaOf(versionDir(OLD))];
   const { schemaVersion, version, tag, releaseSeq, commitSha, target, buildId } = meta;
@@ -156,7 +171,7 @@ it("AC1: the direct-staged version dir matches the official package of the same 
 
 // ---------- AC2：升级预检、旧版本清理、防泄露替身刷新、回退与直装版本目录兼容 ----------
 it("AC2: the direct-staged dir passes precheck, switch and three-point verify; cleanup prunes the stale shared-inode 0.0.9 without harming live ones; shims bind to the new read-only snapshot", async () => {
-  const res = await upgraded();
+  const res = await settled();
   expect(res.code, outputOf(res)).toBe(0);
   const receipt = parseJson(readFileSync(join(sb.installRoot, "install-receipt.json"), "utf8"), InstallReceiptSchema);
   expect({ current: currentVersion(), method: receipt.installMethod, version: receipt.version, previous: receipt.previousVersion })
@@ -176,7 +191,7 @@ it("AC2: the direct-staged dir passes precheck, switch and three-point verify; c
 });
 
 it("AC2: `orca upgrade --rollback --yes` from the direct-staged version returns current and the running service to 0.1.0 and keeps the shared bin/node intact in both version dirs", async () => {
-  expect((await upgraded()).code).toBe(0);
+  expect((await settled()).code).toBe(0);
   const res = await runOrca(sb, ["upgrade", "--rollback", "--yes"]);
   expect(res.code, outputOf(res)).toBe(0);
   expect({ current: currentVersion(), live: (await health()).releaseVersion }).toEqual({ current: OLD, live: OLD });
