@@ -1,13 +1,13 @@
-import type { AgentId, AgentSummary, PlainTerminalSummary, ProjectGroup, ProjectId, RecentErrorId, TerminalId } from "@orca-board/contract";
-import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
+import type { AgentId, AgentSummary, PlainTerminalSummary, ProjectGroup, ProjectId, TerminalId } from "@orca-board/contract";
+import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useMemo, useRef, useState, type ReactElement, type RefObject } from "react";
+import { useScopedRecentErrorsNav, type RecentErrorsViewModel } from "./agents/alerts/use-recent-errors-nav.ts";
 import { BoardEmptyState } from "./agents/shell/BoardEmptyState.tsx";
 import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
+import { BoardStateCard, DesktopSidebarChrome, NarrowListChrome, type SidebarChromeNavHandlers } from "./agents/shell/BoardSidebarChrome.tsx";
 import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
 import { MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
-import type { SafeJsxChildren } from "./agents/shell/ShellDrawer.tsx";
-import { SidebarBottomEntries } from "./agents/shell/SidebarBottomEntries.tsx";
-import { SidebarHeader } from "./agents/shell/SidebarHeader.tsx";
+import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { isMainStageSubpage, renderMainStageSubpage, toBottomNavEntry, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
 import { useSwipeOpenDrawer } from "./agents/sidebar/use-swipe-open-drawer.ts";
@@ -21,29 +21,25 @@ import type { ConversationStreamAdapter } from "./conversation/session/conversat
 import { IssueDetailView } from "./gh/issues/IssueDetailView.tsx";
 import type { QuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiClientBundle } from "./shared/api/api-client.ts";
-import { mergeClassNames } from "./shared/shell/class-names.ts";
+import { RecentErrorsNavigationContext } from "./shared/errors/recent-errors-context.ts";
 import { PlainTerminalDetailView } from "./terminals/screen/TerminalScreenView.tsx";
 import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-screen-stream.ts";
 
 export type BoardSelection = WorkspaceSelection;
 
-function StateCard(props: { readonly testId: string; readonly title?: LocalizedText; readonly body: LocalizedText; readonly quiet?: boolean }): ReactElement {
-  const surfaceClass = props.quiet === true ? "rounded-none border-0 bg-transparent" : "rounded-lg border border-border-subtle bg-bg-surface";
-  return (
-    <section className={mergeClassNames("mx-auto my-8 w-full max-w-(--size-note-max-width) px-6 py-8 text-center", surfaceClass)} data-testid={props.testId}>
-      {props.title !== undefined ? <h2 className="m-0 mb-2 text-body leading-compact font-semibold">{props.title}</h2> : null}
-      <p className="m-0 text-text-secondary">{props.body}</p>
-    </section>
-  );
-}
-
 function findAgentEntryInProjects(projects: readonly ProjectGroup[], agentId: AgentId) {
-  for (const group of projects) for (const agent of group.agents) if (agent.id === agentId) return { agent, projectName: group.kind === "other" ? null : group.name };
+  for (const group of projects) {
+    for (const agent of group.agents) {
+      if (agent.id === agentId) return { agent, projectName: group.kind === "other" ? null : group.name };
+    }
+  }
   return { agent: null, projectName: null };
 }
 
 function findTerminalEntryInProjects(locale: Locale, projects: readonly ProjectGroup[], terminalId: TerminalId) {
-  for (const group of projects) for (const term of group.terminals ?? []) if (term.id === terminalId) return { terminal: term, projectName: projectDisplayName(locale, group) };
+  for (const group of projects) {
+    for (const term of group.terminals ?? []) if (term.id === terminalId) return { terminal: term, projectName: projectDisplayName(locale, group) };
+  }
   return { terminal: null, projectName: null };
 }
 
@@ -53,10 +49,8 @@ export interface BoardMainViewProps {
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
   readonly isAuthenticated: boolean; readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
   readonly activeMainPage: MainStagePage | null;
-  readonly onOpenMainPage: (page: MainStagePage) => void; readonly onCloseMainPage: () => void;
-  readonly recentErrors?: {
-    readonly count: number; readonly highlightedErrorId: RecentErrorId | null; readonly onCountChange: (count: number) => void;
-  } | undefined;
+  readonly onOpenMainPage: (page: BottomNavEntry) => void; readonly onCloseMainPage: () => void;
+  readonly recentErrors?: RecentErrorsViewModel | undefined;
   readonly onToggleLocale: () => void; readonly isDisconnected: boolean; readonly isForegroundQuiet?: boolean | undefined;
   readonly versionMismatch: boolean; readonly isWideViewport: boolean;
   readonly alertsNode?: ReactElement | null | undefined;
@@ -70,8 +64,6 @@ export interface BoardMainViewProps {
   readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
-
-interface BottomNavHandlers { readonly onOpenDevices: () => void; readonly onOpenIssues: () => void; readonly onOpenCi: () => void; readonly onOpenQuota: () => void; readonly onOpenRecentErrors: () => void }
 
 interface BoardProjectListProps extends BoardMainViewProps {
   readonly isSidebar: boolean; readonly sections: readonly ProjectTreeSection[];
@@ -132,52 +124,39 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
   );
 }
 
-function sidebarHeaderProps(main: BoardMainViewProps, navHandlers: BottomNavHandlers) {
-  return {
-    locale: main.locale, waitingAgentCount: main.snapshot.waitingAgentCount, isDisconnected: main.isDisconnected,
-    recentErrorCount: main.recentErrors?.count ?? 0, isRecentErrorsActive: main.activeMainPage === "recent_errors",
-    onOpenRecentErrors: navHandlers.onOpenRecentErrors,
-  };
-}
-
-function NarrowListChrome(props: {
-  readonly main: BoardMainViewProps; readonly navHandlers: BottomNavHandlers; readonly hideHeader?: boolean; readonly children: SafeJsxChildren;
-}): ReactElement {
-  const { main, navHandlers } = props;
-  return (
-    <div className="board-narrow-home flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col justify-between gap-2">
-      {props.hideHeader === true ? null : (
-        <div className="flex w-full min-w-0 shrink-0 flex-col">
-          <SidebarHeader {...sidebarHeaderProps(main, navHandlers)} />
-          {main.alertsNode ?? null}
-        </div>
-      )}
-      <div className="board-narrow-home-body">{props.children}</div>
-      <SidebarBottomEntries
-        locale={main.locale} activeEntry={toBottomNavEntry(main.activeMainPage)}
-        onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onOpenQuota={navHandlers.onOpenQuota}
-        onToggleLocale={main.onToggleLocale}
-      />
-    </div>
-  );
-}
-
 function isSnapshotLoading(props: Pick<BoardMainViewProps, "snapshot" | "versionMismatch">): boolean {
   return !props.snapshot.hasSnapshot && !props.versionMismatch;
 }
 
-function renderNonWorkspaceView(props: BoardMainViewProps, navHandlers: BottomNavHandlers): ReactElement | null {
+function renderNarrowChrome(props: BoardMainViewProps, navHandlers: SidebarChromeNavHandlers, children: ReactElement, hideHeader?: boolean): ReactElement {
+  return (
+    <NarrowListChrome
+      locale={props.locale}
+      waitingAgentCount={props.snapshot.waitingAgentCount}
+      isDisconnected={props.isDisconnected}
+      activeBottomEntry={toBottomNavEntry(props.activeMainPage)}
+      alertsNode={props.alertsNode}
+      navHandlers={navHandlers}
+      onToggleLocale={props.onToggleLocale}
+      {...(hideHeader === true ? { hideHeader: true } : {})}
+    >
+      {children}
+    </NarrowListChrome>
+  );
+}
+
+function renderNonWorkspaceView(props: BoardMainViewProps, navHandlers: SidebarChromeNavHandlers): ReactElement | null {
   if (!props.isAuthenticated) return props.pairingView;
   const activeDevicesView = props.devicesView ?? null;
   const isLoading = isSnapshotLoading(props);
   if (activeDevicesView !== null && props.isWideViewport && isLoading) {
-    return <NarrowListChrome main={props} navHandlers={navHandlers} hideHeader>{activeDevicesView}</NarrowListChrome>;
+    return renderNarrowChrome(props, navHandlers, activeDevicesView, true);
   }
   if (isLoading && activeDevicesView === null && props.activeMainPage === null) {
-    return <NarrowListChrome main={props} navHandlers={navHandlers}><StateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet /></NarrowListChrome>;
+    return renderNarrowChrome(props, navHandlers, <BoardStateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />);
   }
   if (!props.isWideViewport && props.snapshot.projects.length === 0 && props.selection === null && activeDevicesView === null && props.activeMainPage === null) {
-    return <NarrowListChrome main={props} navHandlers={navHandlers}><BoardEmptyState locale={props.locale} /></NarrowListChrome>;
+    return renderNarrowChrome(props, navHandlers, <BoardEmptyState locale={props.locale} />);
   }
   return null;
 }
@@ -187,8 +166,8 @@ function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesContro
   const subpageNode = renderMainStageSubpage({
     activeMainPage: props.activeMainPage, locale: props.locale, projects: props.snapshot.projects,
     apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs, serverTimeOffsetMs: props.snapshot.serverTimeOffsetMs,
-    highlightedErrorId: props.recentErrors?.highlightedErrorId, onRecentErrorCountChange: props.recentErrors?.onCountChange,
-    subpages, issueDetailNode, alertsNode: props.alertsNode, onVersionMismatch: props.onVersionMismatch,
+    recentErrors: props.recentErrors, subpages, issueDetailNode,
+    alertsNode: props.alertsNode, onVersionMismatch: props.onVersionMismatch,
   });
   if (subpageNode !== null) return subpageNode;
   if (issueDetailNode !== null) return issueDetailNode;
@@ -204,26 +183,30 @@ function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesContro
 }
 
 function renderListColumnBody(main: BoardMainViewProps, listProps: Omit<BoardProjectListProps, "isSidebar">, isSidebar: boolean): ReactElement | null {
-  if (isSnapshotLoading(main)) return <StateCard testId="board-loading" body={t(main.locale, "board.loading_agents")} quiet />;
+  if (isSnapshotLoading(main)) return <BoardStateCard testId="board-loading" body={t(main.locale, "board.loading_agents")} quiet />;
   if (main.snapshot.projects.length > 0) return <BoardProjectList {...listProps} isSidebar={isSidebar} />;
   return isSidebar ? null : <BoardEmptyState locale={main.locale} />;
 }
 
 function DesktopSidebar(props: {
-  readonly main: BoardMainViewProps; readonly sidebarRef: RefObject<HTMLElement | null>;
-  readonly navHandlers: BottomNavHandlers; readonly listProps: Omit<BoardProjectListProps, "isSidebar">;
+  readonly main: BoardMainViewProps;
+  readonly sidebarRef: RefObject<HTMLElement | null>;
+  readonly navHandlers: SidebarChromeNavHandlers;
+  readonly listProps: Omit<BoardProjectListProps, "isSidebar">;
 }): ReactElement {
   const { main, sidebarRef, navHandlers, listProps } = props;
   return (
-    <aside ref={sidebarRef} className="board-sidebar">
-      <SidebarHeader {...sidebarHeaderProps(main, navHandlers)} />
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{renderListColumnBody(main, listProps, true)}</div>
-      <SidebarBottomEntries
-        locale={main.locale} activeEntry={toBottomNavEntry(main.activeMainPage)}
-        onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onOpenQuota={navHandlers.onOpenQuota}
-        onToggleLocale={main.onToggleLocale}
-      />
-    </aside>
+    <DesktopSidebarChrome
+      locale={main.locale}
+      waitingAgentCount={main.snapshot.waitingAgentCount}
+      isDisconnected={main.isDisconnected}
+      activeBottomEntry={toBottomNavEntry(main.activeMainPage)}
+      sidebarRef={sidebarRef}
+      navHandlers={navHandlers}
+      onToggleLocale={main.onToggleLocale}
+    >
+      {renderListColumnBody(main, listProps, true)}
+    </DesktopSidebarChrome>
   );
 }
 
@@ -244,15 +227,22 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
     const { agent } = findAgentEntryInProjects(props.snapshot.projects, agentId);
     if (agent !== null) handleSelectAgent(agent); else props.onSelectAgentId?.(agentId);
   };
-  const openPage = (page: MainStagePage): void => { closeDrawer(); subpages.setSelectedIssue(null); props.onOpenMainPage(page); };
-  const navHandlers: BottomNavHandlers = {
-    onOpenDevices: () => { openPage("devices"); }, onOpenIssues: () => { openPage("issues"); }, onOpenCi: () => { openPage("ci"); }, onOpenQuota: () => { openPage("quota"); }, onOpenRecentErrors: () => { openPage("recent_errors"); },
+  const { setSelectedIssue } = subpages;
+  const resetTransientOverlays = useCallback((): void => { closeDrawer(); setSelectedIssue(null); }, [closeDrawer, setSelectedIssue]);
+  const recentErrorsNav = useScopedRecentErrorsNav({
+    isAuthenticated: props.isAuthenticated, isRecentErrorsActive: props.activeMainPage === "recent_errors",
+    recentErrors: props.recentErrors, onBeforeNavigate: resetTransientOverlays,
+  });
+  const openPage = (page: BottomNavEntry): void => { resetTransientOverlays(); props.onOpenMainPage(page); };
+  const navHandlers: SidebarChromeNavHandlers = {
+    onOpenDevices: () => { openPage("devices"); }, onOpenIssues: () => { openPage("issues"); }, onOpenCi: () => { openPage("ci"); }, onOpenQuota: () => { openPage("quota"); },
+    headerRecentErrors: recentErrorsNav.headerEntry,
   };
   const listProps = {
     ...props, sections, expandedProjectIds, expandedToggleIds, onToggleProject: toggleProject,
     onTogglePlainGroup: togglePlainGroup, onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
   };
-  return { subpages, navHandlers, listProps, handleOpenIssueAgent };
+  return { subpages, navHandlers, listProps, handleOpenIssueAgent, recentErrorsContextValue: recentErrorsNav.contextValue };
 }
 
 function canOpenMobileDrawer(props: BoardMainViewProps, hasActiveIssue: boolean): boolean {
@@ -274,7 +264,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const sidebarRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef, props.isWideViewport);
-  const { subpages, navHandlers, listProps, handleOpenIssueAgent } = useMainListModel(props, closeDrawer, markPendingFocus);
+  const { subpages, navHandlers, listProps, handleOpenIssueAgent, recentErrorsContextValue } = useMainListModel(props, closeDrawer, markPendingFocus);
   const activeIssue = subpages.selectedIssue;
   const canRenderDrawer = canOpenMobileDrawer(props, activeIssue !== null);
   if (!canRenderDrawer && isDrawerOpen) setIsDrawerOpen(false);
@@ -286,7 +276,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     [hasOtherWaiting, openDrawer, props.isDisconnected],
   );
   const nonWorkspace = renderNonWorkspaceView(props, navHandlers);
-  if (nonWorkspace !== null) return nonWorkspace;
+  if (nonWorkspace !== null) return <RecentErrorsNavigationContext value={recentErrorsContextValue}>{nonWorkspace}</RecentErrorsNavigationContext>;
   const issueDetailNode = activeIssue !== null ? (
     <IssueDetailView
       locale={props.locale} apiBundle={props.apiBundle} target={activeIssue} projects={props.snapshot.projects} alertsNode={props.alertsNode}
@@ -294,23 +284,30 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     />
   ) : null;
   if (!props.isWideViewport && (props.devicesView ?? null) === null && props.selection === null && props.activeMainPage === null && issueDetailNode === null) {
-    return <NarrowListChrome main={props} navHandlers={navHandlers}><BoardProjectList {...listProps} isSidebar={false} /></NarrowListChrome>;
+    return (
+      <RecentErrorsNavigationContext value={recentErrorsContextValue}>
+        {renderNarrowChrome(props, navHandlers, <BoardProjectList {...listProps} isSidebar={false} />)}
+      </RecentErrorsNavigationContext>
+    );
   }
   return (
-    <MobileDrawerContext value={canRenderDrawer ? drawerController : null}>
-      <div className="board-workspace" data-testid="board-workspace">
-        {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
-        <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
-      </div>
-      {canRenderDrawer ? (
-        <BoardListDrawer
-          open={isDrawerOpen} onOpenChange={setIsDrawerOpen} {...sidebarHeaderProps(props, navHandlers)}
-          activeEntry={toBottomNavEntry(props.activeMainPage)}
-          onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onOpenQuota={navHandlers.onOpenQuota} onToggleLocale={props.onToggleLocale}
-        >
-          {renderListColumnBody(props, listProps, false)}
-        </BoardListDrawer>
-      ) : null}
-    </MobileDrawerContext>
+    <RecentErrorsNavigationContext value={recentErrorsContextValue}>
+      <MobileDrawerContext value={canRenderDrawer ? drawerController : null}>
+        <div className="board-workspace" data-testid="board-workspace">
+          {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
+          <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
+        </div>
+        {canRenderDrawer ? (
+          <BoardListDrawer
+            open={isDrawerOpen} onOpenChange={setIsDrawerOpen} locale={props.locale}
+            waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected}
+            activeEntry={toBottomNavEntry(props.activeMainPage)} recentErrors={navHandlers.headerRecentErrors}
+            onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onOpenQuota={navHandlers.onOpenQuota} onToggleLocale={props.onToggleLocale}
+          >
+            {renderListColumnBody(props, listProps, false)}
+          </BoardListDrawer>
+        ) : null}
+      </MobileDrawerContext>
+    </RecentErrorsNavigationContext>
   );
 }

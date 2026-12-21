@@ -58,7 +58,7 @@ function DetailedErrorActionRow(props: {
         <button
           type="button"
           aria-expanded={expanded}
-          aria-controls={panelId}
+          {...(expanded ? { "aria-controls": panelId } : {})}
           onClick={onToggle}
           className={ACTION_BUTTON_CLASS}
         >
@@ -138,5 +138,23 @@ export function DetailedErrorAlert(props: DetailedErrorAlertProps): ReactElement
         </div>
       ) : null}
     </div>
+  );
+}
+
+export function DetailedOrFallbackError(props: {
+  readonly locale: Locale;
+  readonly detail: InternalErrorDetail | null;
+  readonly variant?: DetailedErrorAlertProps["variant"];
+  readonly testId?: string;
+  readonly fallback: ReactElement;
+}): ReactElement {
+  if (props.detail === null) return props.fallback;
+  return (
+    <DetailedErrorAlert
+      locale={props.locale}
+      detail={props.detail}
+      {...(props.variant !== undefined ? { variant: props.variant } : {})}
+      {...(props.testId !== undefined ? { testId: props.testId } : {})}
+    />
   );
 }

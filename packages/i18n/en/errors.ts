@@ -118,7 +118,7 @@ export const enErrors = defineTranslation<typeof zhCnErrors>()({
   "errors.detail.not_retryable": "Not recommended to retry",
   "errors.detail.show_reason": "Show brief reason",
   "errors.detail.hide_reason": "Hide brief reason",
-  "errors.detail.open_log": "View error log",
+  "errors.detail.open_log": "View recent errors",
   "errors.recent.entry_aria": "Recent errors",
   "errors.recent.entry_count_aria": { one: "Recent errors ({count})", other: "Recent errors ({count})" },
   "errors.recent.entry_badge": "{count}",

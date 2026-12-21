@@ -17,9 +17,9 @@ import {
 } from "../../shared/shell/ShellCollapsible.tsx";
 import type { NonToolConversationBlock } from "../activity/activity-grouping.ts";
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
+import { OptionalTruncatedLoader } from "../session/TruncatedOutputLoader.tsx";
 import {
   AssistantReplyView,
-  OptionalTruncatedLoader,
   OwnerMessageView,
 } from "./ConversationMessageBubbles.tsx";
 

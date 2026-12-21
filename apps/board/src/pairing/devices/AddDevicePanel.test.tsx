@@ -241,3 +241,70 @@ it("still dispatches global 401 and 426 callbacks if AddDevicePanel unmounts whi
     expect(versionMismatchCount).toBe(1);
   });
 });
+
+function createFailingThenSucceedingPairingBundle() {
+  let attempt = 0;
+  const apiBundle = createBoardApiClient({
+    baseUrl: SAMPLE_ORIGIN,
+    getToken: () => "tok-owner",
+    fetch: (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (req.method !== "POST" || new URL(req.url).pathname !== "/api/pairing") {
+        return Promise.resolve(new Response("Not Found", { status: 404 }));
+      }
+      attempt += 1;
+      if (attempt === 1) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              defined: true,
+              code: "INTERNAL_ERROR",
+              status: 500,
+              message: "INTERNAL_ERROR",
+              data: {
+                params: { errorId: "E-8A9B0C", step: "pairing.create", summary: "tailscale status probe timed out" },
+                retryable: true,
+              },
+            }),
+            { status: 500, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify(FIRST_PAIRING), { status: 200, headers: { "content-type": "application/json" } }));
+    },
+  });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false, networkMode: "always" } },
+  });
+  return { apiBundle, queryClient, getAttempts: () => attempt };
+}
+
+it("shows detailed internal error with step, errorId, expandable summary, and lets user regenerate pairing code", async () => {
+  const harness = createFailingThenSucceedingPairingBundle();
+  render(
+    <QueryClientProvider client={harness.queryClient}>
+      <AddDevicePanel
+        locale="zh-CN" apiBundle={harness.apiBundle}
+        now={() => Date.parse("2026-12-15T10:00:00.000Z")}
+        onClose={() => undefined}
+        onUnauthorized={() => undefined}
+        onVersionMismatch={() => undefined}
+      />
+    </QueryClientProvider>,
+  );
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("生成配对码失败");
+  expect(alert.textContent).toContain("E-8A9B0C");
+  expect(alert.textContent).not.toContain("tailscale status probe timed out");
+
+  const toggle = screen.getByRole("button", { name: /查看简短原因/u });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(alert.textContent).toContain("tailscale status probe timed out");
+
+  fireEvent.click(screen.getByRole("button", { name: /重新生成配对码/u }));
+  await waitFor(() => { expect(screen.getByText("W4HS-9K2M")).toBeTruthy(); });
+  expect(harness.getAttempts()).toBe(2);
+});

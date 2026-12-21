@@ -5,10 +5,13 @@ import { formatBoardApiError } from "../../agents/state/labels.ts";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   extractRateLimitRetrySeconds,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { QrCodeSvg, buildPairingQrUrl } from "./QrCodeSvg.tsx";
 import { formatPairingCountdownLabel } from "./device-time.ts";
 
@@ -22,7 +25,12 @@ interface ActivePairingSession {
 type AddDeviceState =
   | { readonly kind: "loading" }
   | { readonly kind: "ready"; readonly session: ActivePairingSession; readonly remainingSeconds: number }
-  | { readonly kind: "error"; readonly code: BoardApiErrorCode; readonly retryAfterSeconds: number | null };
+  | {
+      readonly kind: "error";
+      readonly code: BoardApiErrorCode;
+      readonly detail: InternalErrorDetail | null;
+      readonly retryAfterSeconds: number | null;
+    };
 
 export interface AddDevicePanelProps {
   readonly locale: Locale;
@@ -56,6 +64,7 @@ function handleCreatePairingFailure(params: {
     params.setState({
       kind: "error",
       code,
+      detail: extractInternalErrorDetail(params.err),
       retryAfterSeconds: extractRateLimitRetrySeconds(params.err),
     });
   }
@@ -215,9 +224,51 @@ function AddDeviceReadyBody(props: {
   );
 }
 
+function AddDeviceErrorAlert(props: {
+  readonly locale: Locale;
+  readonly code: BoardApiErrorCode;
+  readonly detail: InternalErrorDetail | null;
+  readonly retryAfterSeconds: number | null;
+  readonly onRegenerate: () => void;
+}): ReactElement {
+  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
+  const regenerateBtn = (
+    <button
+      type="button"
+      onClick={props.onRegenerate}
+      className="shrink-0 cursor-pointer rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover"
+    >
+      {t(props.locale, "board.devices_add_regenerate")}
+    </button>
+  );
+  if (props.code === "INTERNAL_ERROR" && props.detail !== null) {
+    return (
+      <DetailedErrorAlert
+        locale={props.locale}
+        detail={props.detail}
+        variant="inline"
+        trailingAction={regenerateBtn}
+      />
+    );
+  }
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg"
+      role="alert"
+    >
+      <p className="m-0 min-w-0 wrap-anywhere">
+        {formatBoardApiError(props.locale, props.code, {
+          retryAfterSeconds: props.retryAfterSeconds,
+          suppressTailscaleHint,
+        })}
+      </p>
+      {regenerateBtn}
+    </div>
+  );
+}
+
 export function AddDevicePanel(props: AddDevicePanelProps): ReactElement {
   const headingId = useId();
-  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
   const { state, regenerate } = useAddDeviceSession(props);
   const { locale, onClose } = props;
 
@@ -246,21 +297,13 @@ export function AddDevicePanel(props: AddDevicePanelProps): ReactElement {
         </p>
       ) : null}
       {state.kind === "error" ? (
-        <div
-          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-border bg-danger-bg px-3 py-2 text-caption leading-body text-danger-fg"
-          role="alert"
-        >
-          <p className="m-0 min-w-0 wrap-anywhere">
-            {formatBoardApiError(locale, state.code, { retryAfterSeconds: state.retryAfterSeconds, suppressTailscaleHint })}
-          </p>
-          <button
-            type="button"
-            onClick={regenerate}
-            className="shrink-0 cursor-pointer rounded-md border border-border-subtle bg-bg-raised px-3 py-1 text-caption leading-body font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover"
-          >
-            {t(locale, "board.devices_add_regenerate")}
-          </button>
-        </div>
+        <AddDeviceErrorAlert
+          locale={locale}
+          code={state.code}
+          detail={state.detail}
+          retryAfterSeconds={state.retryAfterSeconds}
+          onRegenerate={regenerate}
+        />
       ) : null}
       {state.kind === "ready" ? (
         <AddDeviceReadyBody

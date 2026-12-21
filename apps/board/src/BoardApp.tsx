@@ -1,9 +1,11 @@
-import type { AgentSummary, DeviceName, ExchangePairingInput, PlainTerminalSummary, RecentErrorId } from "@orca-board/contract";
-import { t, type Locale } from "@orca-board/i18n";
+import type { AgentSummary, DeviceName, ExchangePairingInput, PlainTerminalSummary } from "@orca-board/contract";
+import type { Locale } from "@orca-board/i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import { BoardAlerts, doesOfflineNoticeShowTailscaleHint, resolveVisibleBoardAlerts, useForegroundQuietWindow } from "./agents/alerts/BoardAlerts.tsx";
-import { useRecentErrorCount } from "./agents/alerts/use-recent-errors.ts";
+import { useRecentErrorsBoardState } from "./agents/alerts/use-recent-errors-nav.ts";
+import { defaultReloadPage, formatBoardDocumentTitle, readIsWideViewport, subscribeWideViewport } from "./agents/shell/board-viewport.ts";
+import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { isMainStageSubpage, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
@@ -15,8 +17,6 @@ import { useForegroundVersionUpdate } from "./pairing/shell/foreground-version-u
 import { detectInitialLocale, persistLocale, readStoredLocale, toggleLocale } from "./pairing/shell/locale.ts";
 import { useQuestionsController } from "./questions/use-questions.ts";
 import type { BoardApiErrorCode } from "./shared/api/api-client.ts";
-import { RecentErrorsNavigationContext, type RecentErrorsNavigation } from "./shared/errors/recent-errors-context.ts";
-import { readBrowserStorageItem, writeBrowserStorageItem } from "./shared/shell/safe-storage.ts";
 import { OfflineNoticeTailscaleHintContext } from "./shared/shell/tailscale-hint-context.ts";
 import { formatBoardShellClassName, isViewportLockedDetailOpen, useDetailShellViewport } from "./shared/shell/visual-viewport.ts";
 import { useClockTickEffect, useCodeExchangeEffect, useCredentialHydrationEffect, useEventStreamEffect, useHashCodeListener, useOfflineClockEffect, useServerDefaultLocaleEffect } from "./use-board-effects.ts";
@@ -28,27 +28,6 @@ export interface BoardAppProps extends BoardSessionOptions {
 }
 
 const DEFAULT_TICK_INTERVAL_MS = 15_000;
-const WIDE_VIEWPORT_QUERY = "(min-width: 1024px)";
-const RELOAD_GUARD_KEY = "orca-board.version-reload-attempted";
-
-function readIsWideViewport(): boolean {
-  if (typeof window === "undefined") return false;
-  return typeof window.matchMedia === "function" ? window.matchMedia(WIDE_VIEWPORT_QUERY).matches : window.innerWidth >= 1024;
-}
-
-function subscribeWideViewport(onStoreChange: () => void): () => void {
-  if (typeof window === "undefined") return () => undefined;
-  window.addEventListener("resize", onStoreChange);
-  if (typeof window.matchMedia !== "function") return () => { window.removeEventListener("resize", onStoreChange); };
-  const mql = window.matchMedia(WIDE_VIEWPORT_QUERY);
-  mql.addEventListener("change", onStoreChange);
-  return () => { window.removeEventListener("resize", onStoreChange); mql.removeEventListener("change", onStoreChange); };
-}
-
-function defaultReloadPage(): void {
-  if (typeof window === "undefined" || readBrowserStorageItem("session", RELOAD_GUARD_KEY) === "1") return;
-  writeBrowserStorageItem("session", RELOAD_GUARD_KEY, "1"); window.location.reload();
-}
 
 interface BoardRuntimeProps {
   readonly locale: Locale; readonly onToggleLocale: () => void;
@@ -69,11 +48,19 @@ function useBoardEffectsBundle(params: {
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }): void {
   const { props } = params;
-  useCredentialHydrationEffect({ session: props.session, hasToken: params.token !== null, hasPendingPairing: params.hasPendingPairing, isPairingActive: params.isPairingActive, onTokenHydrated: params.setToken });
+  useCredentialHydrationEffect({
+    session: props.session, hasToken: params.token !== null, hasPendingPairing: params.hasPendingPairing,
+    isPairingActive: params.isPairingActive, onTokenHydrated: params.setToken,
+  });
   const nextAttemptIdRef = useRef<number>(props.session.initialAttempt !== null ? 2 : 1);
   useHashCodeListener({
-    locationTarget: props.session.locationTarget, enabled: !props.session.deviceEnvironment.requiresHomeScreenGuide, getDeviceName: params.getDeviceName,
-    onNewCode: (nextCode, deviceName) => { params.onPairingStarted(); const attemptId = nextAttemptIdRef.current; nextAttemptIdRef.current += 1; params.setPendingAttempt({ code: nextCode, deviceName, attemptId }); },
+    locationTarget: props.session.locationTarget, enabled: !props.session.deviceEnvironment.requiresHomeScreenGuide,
+    getDeviceName: params.getDeviceName,
+    onNewCode: (nextCode, deviceName) => {
+      params.onPairingStarted();
+      const attemptId = nextAttemptIdRef.current; nextAttemptIdRef.current += 1;
+      params.setPendingAttempt({ code: nextCode, deviceName, attemptId });
+    },
   });
   useCodeExchangeEffect(params.pendingAttempt, params.triggerExchange);
   useEventStreamEffect({ token: params.token, session: props.session, now: props.now, onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch });
@@ -86,9 +73,15 @@ function useBoardEffectsBundle(params: {
   useOfflineClockEffect({ disconnectedSinceMs: params.disconnectedSinceMs, boardStore: props.session.boardStore, now: props.now, onTick: params.setNowMs });
 }
 
-function createSelectionHandlers(params: { readonly markRead: (agent: AgentSummary) => void; readonly setSelection: (next: BoardSelection | null) => void; readonly onManualNavigate?: () => void }) {
+function createSelectionHandlers(params: {
+  readonly markRead: (agent: AgentSummary) => void; readonly setSelection: (next: BoardSelection | null) => void;
+  readonly onManualNavigate?: () => void;
+}) {
   return {
-    selectAgent: (agent: AgentSummary): void => { params.onManualNavigate?.(); params.setSelection({ kind: "agent", agentId: agent.id }); if (agent.status === "new_reply") params.markRead(agent); },
+    selectAgent: (agent: AgentSummary): void => {
+      params.onManualNavigate?.(); params.setSelection({ kind: "agent", agentId: agent.id });
+      if (agent.status === "new_reply") params.markRead(agent);
+    },
     selectAgentById: (agentId: AgentSummary["id"]): void => { params.onManualNavigate?.(); params.setSelection({ kind: "agent", agentId }); },
     selectTerminal: (terminal: PlainTerminalSummary): void => { params.onManualNavigate?.(); params.setSelection({ kind: "terminal", terminalId: terminal.id }); },
     clearSelection: (): void => { params.onManualNavigate?.(); params.setSelection(null); },
@@ -103,16 +96,14 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const [nowMs, setNowMs] = useState<number>(() => props.now());
   const [selectionState, setSelectionState] = useState<{ readonly value: BoardSelection | null; readonly isAuto: boolean }>({ value: null, isAuto: false });
   const [activeMainPage, setActiveMainPage] = useState<MainStagePage | null>(null);
-  const [highlightedErrorId, setHighlightedErrorId] = useState<RecentErrorId | null>(null);
   const skipAutoSignInRef = useRef<boolean>(props.session.initialToken !== null || props.session.initialAttempt !== null);
   const markPairingStarted = (): void => { skipAutoSignInRef.current = true; };
   const alerts = useAlertErrorState();
   const quotesController = useQuoteDrafts();
   const snapshot = useSyncExternalStore((l) => props.session.boardStore.subscribe(l), () => props.session.boardStore.getSnapshot());
-  const recentErrorBadge = useRecentErrorCount({ enabled: token !== null && !versionMismatch && snapshot.hasSnapshot, apiBundle: props.session.apiBundle });
   const authHandlers = useSessionAuthHandlers({
     session: props.session, clearQuotes: quotesController.clearAll,
-    onResetUiState: () => { setPendingAttempt(null); setSelectionState({ value: null, isAuto: false }); setActiveMainPage(null); setHighlightedErrorId(null); recentErrorBadge.resetCount(); setToken(null); },
+    onResetUiState: () => { setPendingAttempt(null); setSelectionState({ value: null, isAuto: false }); setActiveMainPage(null); setToken(null); },
     setVersionMismatch, setErrorState: alerts.setErrorState, onReload: props.onReload,
   });
   const actionParams = {
@@ -120,15 +111,19 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     onUnauthorized: authHandlers.handleUnauthorized, onVersionMismatch: authHandlers.handleVersionMismatch, onError: alerts.setErrorState,
   };
   const exchange = useExchangePairingAction({
-    apiBundle: props.session.apiBundle, credentialStore: props.session.credentialStore, boardStore: props.session.boardStore, tokenHolder: props.session.tokenHolder,
-    serviceWorkerContainer: props.session.serviceWorkerContainer, pairingSuccessDelayMs: props.pairingSuccessDelayMs, onPairingStarted: markPairingStarted,
-    onTokenIssued: setToken, onCodeSettled: actionParams.onCodeSettled, onVersionMismatch: authHandlers.handleVersionMismatch, onError: alerts.setErrorState,
+    apiBundle: props.session.apiBundle, credentialStore: props.session.credentialStore,
+    boardStore: props.session.boardStore, tokenHolder: props.session.tokenHolder,
+    serviceWorkerContainer: props.session.serviceWorkerContainer,
+    pairingSuccessDelayMs: props.pairingSuccessDelayMs, onPairingStarted: markPairingStarted,
+    onTokenIssued: setToken, onCodeSettled: actionParams.onCodeSettled,
+    onVersionMismatch: authHandlers.handleVersionMismatch, onError: alerts.setErrorState,
   });
   const { bindCancelTakeover } = authHandlers;
   useEffect(() => { bindCancelTakeover(exchange.cancelPendingTakeover); }, [bindCancelTakeover, exchange.cancelPendingTakeover]);
   const questionsController = useQuestionsController({
-    token, questionsSyncTrigger: snapshot.questionsSyncTrigger, apiBundle: props.session.apiBundle, questionStore: props.session.questionStore,
-    onUnauthorized: authHandlers.handleUnauthorized, onVersionMismatch: authHandlers.handleVersionMismatch,
+    token, questionsSyncTrigger: snapshot.questionsSyncTrigger, apiBundle: props.session.apiBundle,
+    questionStore: props.session.questionStore, onUnauthorized: authHandlers.handleUnauthorized,
+    onVersionMismatch: authHandlers.handleVersionMismatch,
   });
   const isDisconnected = snapshot.connectionState === "reconnecting" || snapshot.connectionState === "offline";
   const disconnectedSinceMs = token !== null && !versionMismatch && isDisconnected ? snapshot.disconnectedSinceMs : null;
@@ -143,36 +138,42 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   return {
     token, pendingAttempt, customDeviceName, setCustomDeviceName, markPairingStarted, ...alerts, versionMismatch,
     nowMs, snapshot, isDisconnected, disconnectedSinceMs, selection: selectionState.value, isAutoSelection: selectionState.isAuto,
-    setSelectionState, activeMainPage, setActiveMainPage, highlightedErrorId, setHighlightedErrorId, recentErrorBadge, exchange,
+    setSelectionState, activeMainPage, setActiveMainPage, exchange,
     markRead: useMarkReadAction(actionParams), renameAgent: useRenameAgentAction(actionParams),
     pinTerminal: usePinTerminalAction(actionParams), questionsController, quotesController, ...authHandlers,
   };
 }
 
-function usePinnedDefaultNavigation(state: ReturnType<typeof useBoardRuntimeState>) {
-  const autoOpenNav = createSelectionHandlers({ markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: true }); } });
-  const autoOpen = useAutoOpenFirstPinned({
-    isAuthenticated: state.token !== null, hasSnapshot: state.snapshot.hasSnapshot, projects: state.snapshot.projects,
-    hasSelection: state.selection !== null || state.activeMainPage !== null, onSelectAgent: autoOpenNav.selectAgent, onSelectTerminal: autoOpenNav.selectTerminal,
+function usePinnedDefaultNavigation(
+  state: ReturnType<typeof useBoardRuntimeState>,
+  apiBundle: BoardSessionSetup["apiBundle"],
+) {
+  const autoOpenNav = createSelectionHandlers({
+    markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: true }); },
   });
-  const handlers = createSelectionHandlers({ markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: false }); }, onManualNavigate: autoOpen.markManualNavigation });
-  const { setActiveMainPage, setHighlightedErrorId } = state;
-  const { markManualNavigation } = autoOpen;
-  const openRecentErrors = useCallback((highlightId?: RecentErrorId | null): void => {
-    markManualNavigation();
-    if (highlightId !== undefined && highlightId !== null) { setHighlightedErrorId(highlightId); setActiveMainPage("recent_errors"); }
-    else { setHighlightedErrorId(null); setActiveMainPage((prev) => (prev === "recent_errors" ? null : "recent_errors")); }
-  }, [markManualNavigation, setActiveMainPage, setHighlightedErrorId]);
+  const autoOpen = useAutoOpenFirstPinned({
+    isAuthenticated: state.token !== null, hasSnapshot: state.snapshot.hasSnapshot,
+    projects: state.snapshot.projects, hasSelection: state.selection !== null || state.activeMainPage !== null,
+    onSelectAgent: autoOpenNav.selectAgent, onSelectTerminal: autoOpenNav.selectTerminal,
+  });
+  const { setActiveMainPage } = state;
+  const recentErrors = useRecentErrorsBoardState({
+    enabled: state.token !== null && !state.versionMismatch && state.snapshot.hasSnapshot,
+    apiBundle,
+    onManualNavigate: autoOpen.markManualNavigation,
+    onSelectRecentErrorsPage: useCallback((): void => { setActiveMainPage("recent_errors"); }, [setActiveMainPage]),
+    onToggleRecentErrorsPage: useCallback((): void => { setActiveMainPage((prev) => (prev === "recent_errors" ? null : "recent_errors")); }, [setActiveMainPage]),
+  });
+  const handlers = createSelectionHandlers({
+    markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: false }); },
+    onManualNavigate: autoOpen.markManualNavigation,
+  });
   return {
-    ...handlers, openRecentErrors,
-    openMainPage: (page: MainStagePage): void => { markManualNavigation(); setHighlightedErrorId(null); setActiveMainPage((prev) => (prev === page ? null : page)); },
-    closeMainPage: (): void => { setHighlightedErrorId(null); setActiveMainPage(null); },
+    ...handlers,
+    recentErrorsViewModel: recentErrors.viewModel,
+    openMainPage: (page: BottomNavEntry): void => { autoOpen.markManualNavigation(); recentErrors.clearHighlight(); setActiveMainPage((prev) => (prev === page ? null : page)); },
+    closeMainPage: (): void => { recentErrors.clearHighlight(); setActiveMainPage(null); },
   };
-}
-
-function formatBoardDocumentTitle(locale: Locale, waitingCount: number): string {
-  const title = t(locale, "board.page_title");
-  return waitingCount > 0 ? t(locale, "board.page_title_waiting", { count: waitingCount, title }) : title;
 }
 
 function resolvePairingViewMode(state: ReturnType<typeof useBoardRuntimeState>): PairingViewMode {
@@ -210,63 +211,40 @@ function buildDevicesView(props: BoardRuntimeProps, state: ReturnType<typeof use
   );
 }
 
-function BoardRuntimeShell(props: {
-  readonly runtimeProps: BoardRuntimeProps; readonly state: ReturnType<typeof useBoardRuntimeState>;
-  readonly nav: ReturnType<typeof usePinnedDefaultNavigation>; readonly isWideViewport: boolean;
-  readonly isForegroundQuiet: boolean; readonly updateAvailable: boolean; readonly reloadForUpdate: () => void;
-  readonly onComposerDraftChange: (hasDraft: boolean) => void;
-}): ReactElement {
-  const { runtimeProps: rp, state, nav, isWideViewport, isForegroundQuiet } = props;
+function useBoardAlertsView(
+  props: BoardRuntimeProps,
+  state: ReturnType<typeof useBoardRuntimeState>,
+  versionUpdate: ReturnType<typeof useForegroundVersionUpdate>,
+) {
   const isAuthenticated = state.token !== null;
-  const hasMainSubpageOpen = isMainStageSubpage(state.activeMainPage);
-  const hasDetailOpen = isViewportLockedDetailOpen({
-    isAuthenticated, isWorkspaceReady: state.snapshot.hasSnapshot || state.versionMismatch || hasMainSubpageOpen, isWideViewport,
-    hasSelection: state.selection !== null, isDevicesOpen: state.activeMainPage === "devices", hasMainSubpageOpen,
-  });
-  const { shellRef, isKeyboardOpen } = useDetailShellViewport(hasDetailOpen);
+  const isForegroundQuiet = useForegroundQuietWindow({ sessionKey: !state.versionMismatch ? state.token : null, boardStore: props.session.boardStore });
   const visibleAlerts = resolveVisibleBoardAlerts({
     isAuthenticated, disconnectedSinceMs: state.disconnectedSinceMs, isForegroundQuiet,
-    bannerError: state.bannerError, bannerErrorDetail: state.bannerErrorDetail, storeError: state.snapshot.errorCode, storeErrorDetail: state.snapshot.errorDetail,
+    bannerError: state.bannerError, bannerErrorDetail: state.bannerErrorDetail,
+    storeError: state.snapshot.errorCode, storeErrorDetail: state.snapshot.errorDetail,
   });
   const offlineNotice = { versionMismatch: state.versionMismatch, isOffline: visibleAlerts.showOfflineNotice, isHostUnreachable: state.snapshot.hostUnreachable };
+  const offlineShowsTailscaleHint = doesOfflineNoticeShowTailscaleHint(offlineNotice);
   const alertsNode = (
     <BoardAlerts
-      locale={rp.locale} {...offlineNotice} activeError={visibleAlerts.authenticatedError} activeErrorDetail={visibleAlerts.authenticatedErrorDetail}
-      rateLimitRetrySeconds={state.rateLimitRetrySeconds} updateAvailable={props.updateAvailable} onReloadForUpdate={props.reloadForUpdate}
-      onDismissError={() => { state.setErrorState(null, null); rp.session.boardStore.setError(null); }}
+      locale={props.locale} {...offlineNotice}
+      activeError={visibleAlerts.authenticatedError} activeErrorDetail={visibleAlerts.authenticatedErrorDetail}
+      rateLimitRetrySeconds={state.rateLimitRetrySeconds}
+      updateAvailable={versionUpdate.updateAvailable} onReloadForUpdate={versionUpdate.reloadNow}
+      onDismissError={() => { state.setErrorState(null, null); props.session.boardStore.setError(null); }}
     />
   );
-  return (
-    <OfflineNoticeTailscaleHintContext value={doesOfflineNoticeShowTailscaleHint(offlineNotice)}>
-      <div ref={shellRef} className={formatBoardShellClassName({ detailOpen: hasDetailOpen, keyboardOpen: isKeyboardOpen, offline: state.isDisconnected })}>
-        <main className="board-main flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col">
-          {!isAuthenticated ? alertsNode : null}
-          <BoardMainView
-            locale={rp.locale} apiBundle={rp.session.apiBundle} conversationStreamAdapter={rp.session.conversationStreamAdapter} terminalScreenStreamAdapter={rp.session.terminalScreenStreamAdapter}
-            questionsController={state.questionsController} quotesController={state.quotesController} isAuthenticated={isAuthenticated}
-            pairingView={buildPairingView(rp, state, !isAuthenticated && !state.versionMismatch ? visibleAlerts.rawActiveError : null)}
-            devicesView={buildDevicesView(rp, state, alertsNode)} activeMainPage={state.activeMainPage}
-            onOpenMainPage={nav.openMainPage} onCloseMainPage={nav.closeMainPage} onToggleLocale={rp.onToggleLocale}
-            recentErrors={{ count: state.recentErrorBadge.count, highlightedErrorId: state.highlightedErrorId, onCountChange: state.recentErrorBadge.syncCount }}
-            isDisconnected={state.isDisconnected} isForegroundQuiet={isForegroundQuiet} versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
-            alertsNode={isAuthenticated ? alertsNode : null} snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
-            selection={state.selection} isAutoSelection={state.isAutoSelection} onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById} onMarkReadAgent={state.markRead}
-            onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)} onTogglePin={state.pinTerminal} onSelectTerminal={nav.selectTerminal}
-            onClearSelection={nav.clearSelection} onComposerDraftChange={props.onComposerDraftChange} onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
-          />
-        </main>
-      </div>
-    </OfflineNoticeTailscaleHintContext>
-  );
+  return { isForegroundQuiet, visibleAlerts, offlineShowsTailscaleHint, alertsNode };
 }
 
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
-  const nav = usePinnedDefaultNavigation(state);
+  const nav = usePinnedDefaultNavigation(state, props.session.apiBundle);
   const composerHasDraftRef = useRef<boolean>(false);
   const handleComposerDraftChange = useCallback((hasDraft: boolean): void => { composerHasDraftRef.current = hasDraft; }, []);
   const versionUpdate = useForegroundVersionUpdate({
-    disabled: state.versionMismatch, onReload: props.onBuildUpdateReload, fetchHealth: props.session.apiBundle.fetchHealth,
+    disabled: state.versionMismatch, onReload: props.onBuildUpdateReload,
+    fetchHealth: props.session.apiBundle.fetchHealth,
     hasUnsentDraft: () => composerHasDraftRef.current || state.quotesController.hasAnyQuotes?.() === true,
   });
   const isAuthenticated = state.token !== null;
@@ -274,18 +252,38 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
     if (typeof document !== "undefined") document.title = formatBoardDocumentTitle(props.locale, isAuthenticated ? state.snapshot.waitingAgentCount : 0);
   }, [isAuthenticated, props.locale, state.snapshot.waitingAgentCount]);
   const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
-  const isForegroundQuiet = useForegroundQuietWindow({ sessionKey: !state.versionMismatch ? state.token : null, boardStore: props.session.boardStore });
-  const recentErrorsNav = useMemo<RecentErrorsNavigation>(
-    () => ({ openRecentErrors: nav.openRecentErrors, notifyRecentError: state.recentErrorBadge.notifyErrorId }),
-    [nav.openRecentErrors, state.recentErrorBadge.notifyErrorId],
-  );
+  const hasMainSubpageOpen = isMainStageSubpage(state.activeMainPage);
+  const isWorkspaceReady = state.snapshot.hasSnapshot || state.versionMismatch || hasMainSubpageOpen;
+  const hasDetailOpen = isViewportLockedDetailOpen({
+    isAuthenticated, isWorkspaceReady, isWideViewport,
+    hasSelection: state.selection !== null, isDevicesOpen: state.activeMainPage === "devices", hasMainSubpageOpen,
+  });
+  const { shellRef, isKeyboardOpen } = useDetailShellViewport(hasDetailOpen);
+  const { isForegroundQuiet, visibleAlerts, offlineShowsTailscaleHint, alertsNode } = useBoardAlertsView(props, state, versionUpdate);
   return (
-    <RecentErrorsNavigationContext value={isAuthenticated ? recentErrorsNav : null}>
-      <BoardRuntimeShell
-        runtimeProps={props} state={state} nav={nav} isWideViewport={isWideViewport} isForegroundQuiet={isForegroundQuiet}
-        updateAvailable={versionUpdate.updateAvailable} reloadForUpdate={versionUpdate.reloadNow} onComposerDraftChange={handleComposerDraftChange}
-      />
-    </RecentErrorsNavigationContext>
+    <OfflineNoticeTailscaleHintContext value={offlineShowsTailscaleHint}>
+      <div ref={shellRef} className={formatBoardShellClassName({ detailOpen: hasDetailOpen, keyboardOpen: isKeyboardOpen, offline: state.isDisconnected })}>
+        <main className="board-main flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col">
+          {!isAuthenticated ? alertsNode : null}
+          <BoardMainView
+            locale={props.locale} apiBundle={props.session.apiBundle}
+            conversationStreamAdapter={props.session.conversationStreamAdapter} terminalScreenStreamAdapter={props.session.terminalScreenStreamAdapter}
+            questionsController={state.questionsController} quotesController={state.quotesController} isAuthenticated={isAuthenticated}
+            pairingView={buildPairingView(props, state, !isAuthenticated && !state.versionMismatch ? visibleAlerts.rawActiveError : null)}
+            devicesView={buildDevicesView(props, state, alertsNode)} activeMainPage={state.activeMainPage}
+            onOpenMainPage={nav.openMainPage} onCloseMainPage={nav.closeMainPage} onToggleLocale={props.onToggleLocale}
+            recentErrors={nav.recentErrorsViewModel}
+            isDisconnected={state.isDisconnected} isForegroundQuiet={isForegroundQuiet} versionMismatch={state.versionMismatch} isWideViewport={isWideViewport}
+            alertsNode={isAuthenticated ? alertsNode : null} snapshot={state.snapshot} referenceNowMs={state.nowMs + state.snapshot.serverTimeOffsetMs}
+            selection={state.selection} isAutoSelection={state.isAutoSelection}
+            onSelectAgent={nav.selectAgent} onSelectAgentId={nav.selectAgentById} onMarkReadAgent={state.markRead}
+            onRenameAgent={(agent, name) => state.renameAgent(agent.id, name)} onTogglePin={state.pinTerminal}
+            onSelectTerminal={nav.selectTerminal} onClearSelection={nav.clearSelection} onComposerDraftChange={handleComposerDraftChange}
+            onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
+          />
+        </main>
+      </div>
+    </OfflineNoticeTailscaleHintContext>
   );
 }
 

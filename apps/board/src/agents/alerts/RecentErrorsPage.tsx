@@ -131,6 +131,34 @@ function RecentErrorCard(props: {
   );
 }
 
+export function RecentErrorsRefreshButton(props: {
+  readonly locale: Locale;
+  readonly disabled: boolean;
+  readonly spinning: boolean;
+  readonly onRefresh: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      data-testid="recent-errors-refresh-button"
+      disabled={props.disabled}
+      onClick={props.onRefresh}
+      className="inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-bg-subtle px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55"
+    >
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        fill="none"
+        className={props.spinning ? "size-3.5 shrink-0 animate-spin" : "size-3.5 shrink-0"}
+      >
+        <path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.7" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+        <polyline points="20 3.5 20 8.7 14.8 8.7" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span>{t(props.locale, props.spinning ? "errors.recent.refreshing" : "errors.recent.refresh")}</span>
+    </button>
+  );
+}
+
 export function RecentErrorsPage(props: RecentErrorsPageProps): ReactElement {
   const { locale, state, highlightedErrorId = null, onRetry } = props;
 
