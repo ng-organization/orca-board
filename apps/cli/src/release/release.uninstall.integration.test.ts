@@ -22,8 +22,8 @@ import {
   CLI_EXIT_CODES, createDefaultCliDeps, parseSystemdUnitEnvironmentFile, resolveServiceFiles, resolveServiceIdentity, runOrcaCli, type TailscaleCommandRunner,
 } from "../index.ts";
 import {
-  OLD_MARK, ROWS, SECRETS, VERSION, addDeviceRow, calls, countRows, createWorld, disposeWorlds, fakeCommand, isStopCmd, parseDoc, readText, runCli, seedDatabase,
-  seedInstalledService, seedInstalledShims, snapshotTree, writeText, type CliRun, type FakeHost, type Sandbox,
+  OLD_MARK, ROWS, SECRETS, VERSION, addDeviceRow, calls, countRows, createWorld, disposeWorlds, fakeCommand, findFiles, isStartCmd, isStopCmd, parseDoc, readText, runCli,
+  seedDatabase, seedInstalledService, seedInstalledShims, snapshotTree, writeText, type CliRun, type FakeHost, type Sandbox,
 } from "../testing/setup-doctor.integration-helper.ts";
 
 afterEach(disposeWorlds);
@@ -187,4 +187,52 @@ it("AC3: 来自 orca setup --adopt 的安装执行 orca upgrade --rollback --yes
   expect({ unit: await readText(host.serviceFile), env: await readText(envFile), rows: countRows(sb.dbFile), kind: await host.unitKind(), up: host.up, newAliveAtRestore: host.commands.slice(mark).find((c) => c.unit === "old")?.newPidAlive, pre: pre.length })
     .toEqual({ unit: unitText, env: envText, rows: ROWS, kind: "old", up: true, newAliveAtRestore: false, pre: 1 });
   expect({ mode: (await stat(pre[0] ?? "")).mode & 0o777, rows: countRows(pre[0] ?? "") }).toEqual({ mode: 0o600, rows: { ...ROWS, devices: ROWS.devices + 1 } });
+});
+
+// ---------- #1034 验收预写（第 3 条）：回滚路径不篡改旧 plist 备份 ----------
+// macOS 上 orca setup --adopt 核对失败自动恢复、以及接管成功后 orca upgrade --rollback --yes 手动退回时，写回并重新加载的都必须是逐字备份下来的
+// 旧 plist（哪怕它的 ProcessType 还是 Background），adopt-backup 里的备份文件本身也不被改写。旧 plist 按改动前版本装服务的格式手写，指向旧检出。
+async function seedOldDarwinPlist(sb: Sandbox, host: FakeHost): Promise<string> {
+  const label = host.serviceFile.slice(host.serviceFile.lastIndexOf("/") + 1).replace(/\.plist$/u, "");
+  const env = { HOME: sb.home, ORCA_HOME: sb.orcaHome, ORCA_ISOLATED_RUN: "1", ORCA_PORT: sb.env["ORCA_PORT"] ?? "", ORCA_SERVICE_MODE: "1", PATH: "/usr/bin:/bin" };
+  const entry = join(sb.root, OLD_MARK, "apps", "server", "src", "index.ts");
+  const text = [
+    '<?xml version="1.0" encoding="UTF-8"?>', '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">', '<plist version="1.0">', "<dict>",
+    "  <key>Label</key>", `  <string>${label}</string>`, "  <key>ProgramArguments</key>", "  <array>", "    <string>/usr/bin/node</string>", `    <string>${entry}</string>`, "  </array>",
+    "  <key>EnvironmentVariables</key>", "  <dict>", ...Object.entries(env).flatMap(([k, v]) => [`    <key>${k}</key>`, `    <string>${v}</string>`]), "  </dict>",
+    "  <key>RunAtLoad</key>", "  <true/>", "  <key>KeepAlive</key>", "  <dict>", "    <key>SuccessfulExit</key>", "    <false/>", "  </dict>",
+    "  <key>ThrottleInterval</key>", "  <integer>2</integer>", "  <key>ExitTimeOut</key>", "  <integer>15</integer>", "  <key>ProcessType</key>", "  <string>Background</string>",
+    "  <key>StandardOutPath</key>", "  <string>/dev/null</string>", "  <key>StandardErrorPath</key>", "  <string>/dev/null</string>", "</dict>", "</plist>", "",
+  ].join("\n");
+  await writeText(entry, "export {};\n");
+  await writeText(host.serviceFile, text, 0o600);
+  return text;
+}
+const ADOPT_1034 = ["setup", "--adopt", "--non-interactive", "--json"] as const;
+const plistBackups = (sb: Sandbox): Promise<readonly string[]> => findFiles(sb.root, (p) => p.includes("/adopt-backup/") && p.endsWith(".plist"));
+async function restoredState(host: FakeHost, backups: readonly string[]): Promise<Record<string, unknown>> {
+  return { plist: await readText(host.serviceFile), backups: await Promise.all(backups.map((p) => readText(p))), lastStarted: host.commands.filter((c) => isStartCmd(c.cmd)).at(-1)?.unit, up: host.up };
+}
+
+it("#1034 第 3 条：macOS 上 orca setup --adopt 核对失败自动恢复时，原样写回并重新加载备份的旧 plist（ProcessType=Background 不被改写），备份文件也不被改写", async () => {
+  const { sb, host } = await createWorld({ platform: "darwin", running: true, newBuildId: "" });
+  const oldPlist = await seedOldDarwinPlist(sb, host);
+  const run = await runCli(sb, host, ADOPT_1034);
+  expect(run.exitCode, outOf(run)).not.toBe(OK);
+  expect(host.commands.some((c) => isStartCmd(c.cmd) && c.unit === "new"), host.commands.map((c) => `${c.unit} ${c.cmd}`).join("\n")).toBe(true);
+  const backups = await plistBackups(sb);
+  expect(backups.length, run.stdout).toBeGreaterThan(0);
+  expect(await restoredState(host, backups)).toEqual({ plist: oldPlist, backups: backups.map(() => oldPlist), lastStarted: "old", up: true });
+});
+
+it("#1034 第 3 条：macOS 上接管成功后 orca upgrade --rollback --yes 手动退回时，原样恢复备份的旧 plist（ProcessType=Background 不被改写）并拉起旧服务，备份文件也不被改写", async () => {
+  const { sb, host } = await createWorld({ platform: "darwin", running: true });
+  const oldPlist = await seedOldDarwinPlist(sb, host);
+  const adopt = await runCli(sb, host, ADOPT_1034);
+  expect({ exitCode: adopt.exitCode, kind: await host.unitKind() }, outOf(adopt)).toEqual({ exitCode: OK, kind: "new" });
+  const backups = await plistBackups(sb);
+  expect(backups.length, adopt.stdout).toBeGreaterThan(0);
+  const rollback = await runCli(sb, host, ["upgrade", "--rollback", "--yes"]);
+  expect(rollback.exitCode, outOf(rollback)).toBe(OK);
+  expect(await restoredState(host, backups)).toEqual({ plist: oldPlist, backups: backups.map(() => oldPlist), lastStarted: "old", up: true });
 });
