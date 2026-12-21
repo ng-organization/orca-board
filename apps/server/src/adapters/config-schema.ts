@@ -5,6 +5,7 @@ import {
   LoggingSectionSchema,
   ModelAssignmentSchema,
   ProjectsSectionSchema,
+  QuotaToolsSectionSchema,
   REMOVED_CONFIG_SECTION_SCHEMAS,
   ServerSectionSchema,
   TailscaleSectionSchema,
@@ -14,6 +15,7 @@ import {
   sanitizeConfigKeySegment,
   type KnownCommandRule,
   type QuotaProvider,
+  type QuotaToolsSection,
 } from "@orca-board/contract";
 import {
   ORCA_DEFAULT_LOCALE_ENV,
@@ -27,6 +29,7 @@ export {
   findTomlPathLine,
   mergeRawConfigObjects,
   type KnownCommandRule,
+  type QuotaToolsSection,
 };
 
 const QUOTA_CACHE_TTL_MIN_SECONDS = 30;
@@ -162,6 +165,7 @@ export const RawConfigSchema = z
     models: z.array(ModelAssignmentSchema).optional(),
     providers: ProvidersSectionSchema.optional(),
     quota: QuotaSectionSchema.default(QUOTA_CONFIG_DEFAULTS),
+    quota_tools: QuotaToolsSectionSchema.optional(),
     accounts: AccountsSectionSchema.optional(),
     agents: ServerAgentsSectionSchema,
     ...REMOVED_CONFIG_SECTION_SCHEMAS,
@@ -180,6 +184,7 @@ export const PartialOverrideConfigSchema = z.strictObject({
   models: z.array(ModelAssignmentSchema).optional(),
   providers: ProvidersSectionSchema.partial().optional(),
   quota: PartialQuotaSectionSchema.optional(),
+  quota_tools: QuotaToolsSectionSchema.optional(),
   accounts: AccountsSectionSchema.optional(),
   agents: AgentsSectionSchema.partial().optional(),
   ...REMOVED_CONFIG_SECTION_SCHEMAS,

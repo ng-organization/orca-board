@@ -4,36 +4,81 @@ import { dirname, join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
 
+type ConfigPathEntryValue = string | readonly string[];
+
 export interface ConfigPathEntry {
   readonly section: string;
   readonly key: string;
-  readonly value: string;
+  readonly value: ConfigPathEntryValue;
 }
 
 function escapeTomlString(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  return value
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"')
+    .replaceAll("\b", "\\b")
+    .replaceAll("\f", "\\f")
+    .replaceAll("\n", "\\n")
+    .replaceAll("\r", "\\r")
+    .replaceAll("\t", "\\t");
+}
+
+function formatTomlValue(value: ConfigPathEntryValue): string {
+  if (typeof value === "string") {
+    return `"${escapeTomlString(value)}"`;
+  }
+  return `[${value.map((item) => `"${escapeTomlString(item)}"`).join(", ")}]`;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function getSectionPath(section: string): readonly string[] {
+  return section
+    .split(".")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+function normalizeSectionHeader(section: string): string {
+  return getSectionPath(section).join(".");
+}
+
+function readOwnSectionTable(
+  parsed: Readonly<Record<string, unknown>>,
+  section: string,
+): Readonly<Record<string, unknown>> | null {
+  const path = getSectionPath(section);
+  if (path.length === 0) return null;
+  let current: unknown = parsed;
+  for (const segment of path) {
+    if (!isPlainRecord(current) || !Object.hasOwn(current, segment)) {
+      return null;
+    }
+    current = Object.getOwnPropertyDescriptor(current, segment)?.value;
+  }
+  return isPlainRecord(current) ? current : null;
 }
 
 function hasSectionKey(parsed: Readonly<Record<string, unknown>>, section: string, key: string): boolean {
-  const secVal = parsed[section];
-  if (typeof secVal !== "object" || secVal === null || Array.isArray(secVal)) return false;
-  return Object.hasOwn(secVal, key);
+  const secVal = readOwnSectionTable(parsed, section);
+  return secVal !== null && Object.hasOwn(secVal, key);
 }
 
 function isSectionHeaderLine(line: string, section: string): boolean {
   const trimmed = line.trim();
-  if (!trimmed.startsWith("[")) return false;
+  if (!trimmed.startsWith("[") || trimmed.startsWith("[[")) return false;
   const closeIdx = trimmed.indexOf("]");
   if (closeIdx <= 1) return false;
   const inside = trimmed.slice(1, closeIdx).trim();
-  if (inside !== section) return false;
+  if (normalizeSectionHeader(inside) !== normalizeSectionHeader(section)) return false;
   const tail = trimmed.slice(closeIdx + 1).trim();
   return tail.length === 0 || tail.startsWith("#");
 }
 
 function hasInlineOrExistingSectionTable(parsed: Readonly<Record<string, unknown>>, section: string): boolean {
-  const val = parsed[section];
-  return typeof val === "object" && val !== null && !Array.isArray(val);
+  return readOwnSectionTable(parsed, section) !== null;
 }
 
 function groupEntriesBySection(entries: readonly ConfigPathEntry[]): Map<string, ConfigPathEntry[]> {
@@ -72,7 +117,7 @@ export function applyMissingConfigTomlEntries(
 
   for (const [section, sectionEntries] of groupEntriesBySection(missing)) {
     const headerIdx = lines.findIndex((line) => isSectionHeaderLine(line, section));
-    const newLines = sectionEntries.map((e) => `${e.key} = "${escapeTomlString(e.value)}"`);
+    const newLines = sectionEntries.map((e) => `${e.key} = ${formatTomlValue(e.value)}`);
     if (headerIdx >= 0) {
       lines = [...lines.slice(0, headerIdx + 1), ...newLines, ...lines.slice(headerIdx + 1)];
     } else if (!hasInlineOrExistingSectionTable(parsed, section)) {

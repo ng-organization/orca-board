@@ -251,6 +251,7 @@ export * from "./gh/issues.ts";
 export * from "./config/tailscale-status.ts";
 export * from "./config/tailscale-serve.ts";
 export * from "./quota/session-quota-record.ts";
+export * from "./quota/quota-tool-schemas.ts";
 export * from "./quota/quota-schemas.ts";
 export * from "./quota/quota-contract.ts";
 export * from "./quota/quota-functions.ts";

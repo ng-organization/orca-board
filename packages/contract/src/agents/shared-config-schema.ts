@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AgentProviderSchema, RoleIdSchema } from "../shared/vocabulary.ts";
+import { QuotaToolsSectionSchema } from "../quota/quota-tool-schemas.ts";
 import {
   mergeAndResolveRemoteAliases,
   resolveRemoteAliases,
@@ -166,6 +167,7 @@ export const SharedMergedConfigSchema = z
     board: BoardSectionSchema.optional(),
     projects: ProjectsSectionSchema.optional(),
     models: z.array(ModelAssignmentSchema).optional(),
+    quota_tools: QuotaToolsSectionSchema.optional(),
     agents: AgentsSectionSchema.optional(),
     ...REMOVED_CONFIG_SECTION_SCHEMAS,
   })
@@ -181,6 +183,7 @@ export const SharedOverrideConfigSchema = z.looseObject({
   board: BoardSectionSchema.optional(),
   projects: ProjectsSectionSchema.optional(),
   models: z.array(ModelAssignmentSchema).optional(),
+  quota_tools: QuotaToolsSectionSchema.optional(),
   agents: AgentsSectionSchema.partial().optional(),
   ...REMOVED_CONFIG_SECTION_SCHEMAS,
 });

@@ -3,6 +3,7 @@ import { AgentIdSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
 import { hasUnscrubbedHomePath } from "../shared/opaque-id-and-home-path.ts";
 import { AgentProviderSchema } from "../shared/vocabulary.ts";
 import { containsEmailLikeText } from "./quota-email-scrub.ts";
+import { QuotaRecommendedToolSchema } from "./quota-tool-schemas.ts";
 import {
   SESSION_QUOTA_PID_INDEX_SCHEMA_VERSION,
   SESSION_SELF_REPORTED_QUOTA_SCHEMA_VERSION,
@@ -168,6 +169,7 @@ export const QuotaProviderGroupSchema = z.strictObject({
   dataUpdatedAt: IsoTimestampSchema.nullable(),
   lastKnownAt: IsoTimestampSchema.nullable().optional(),
   retryAt: IsoTimestampSchema.nullable().optional(),
+  recommendedTool: QuotaRecommendedToolSchema.nullable().optional(),
   accounts: z.array(QuotaAccountSchema),
 });
 export type QuotaProviderGroup = z.infer<typeof QuotaProviderGroupSchema>;
