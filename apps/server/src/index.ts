@@ -106,8 +106,7 @@ function createQuotaServiceForRuntime(
     quotaTools: config.quotaTools, quotaConfig: config.quota, accountsConfig: config.accounts, logger, ...nowOpt,
     listLocalProcesses: (opts) => localProbe.listProcesses(opts).catch((err: unknown) => {
       if (!isProcessCommandFailure(err)) throw err;
-      logger.debug("quota_process_list_failed", { error: err });
-      return [];
+      logger.debug("quota_process_list_failed", { error: err }); return [];
     }),
   });
 }
@@ -163,8 +162,7 @@ function createRuntimeAgentAndAlertsServices(params: {
 function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
-  const localProbe = createLocalProcessProbe();
-  const quotaService = createQuotaServiceForRuntime(config, localProbe, logger, nowOpt);
+  const localProbe = createLocalProcessProbe({ logger }); const quotaService = createQuotaServiceForRuntime(config, localProbe, logger, nowOpt);
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const sessionQuotaStore = createSessionQuotaStore({ stateDir: config.paths.stateDir, extraHomePrefixes: [homeOpt.homeDir] });
   const boundPortRef = { port: config.server.port };

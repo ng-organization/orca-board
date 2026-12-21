@@ -1,8 +1,14 @@
-import { runBoundedCommand, toBoundedCommandError } from "./bounded-command.ts";
+import {
+  runBoundedCommand,
+  toBoundedCommandError,
+  type BoundedCommandResult,
+  type RunBoundedCommandOptions,
+} from "./bounded-command.ts";
 import {
   inspectLinuxLocalProcess,
   listLinuxProcProcesses,
   listLinuxSubtreeProcesses,
+  type SubtreeDebugLogger,
 } from "./process-subtree-linux.ts";
 import {
   parsePosixPsOutput,
@@ -11,24 +17,28 @@ import {
 } from "./remote-process-check.ts";
 
 export { inspectLinuxLocalProcess };
+export type { SubtreeDebugLogger };
 
 export interface ListProcessesOptions {
   readonly rootPid?: number | null;
   readonly foregroundPid?: number | null;
 }
 
+export interface PosixSubtreeDeps {
+  readonly runCommand: (options: RunBoundedCommandOptions) => Promise<BoundedCommandResult>;
+  readonly nowMs: () => number;
+  readonly deadlineMs?: number;
+  readonly pgrepConcurrency?: number;
+  readonly maxNodes?: number;
+  readonly logger?: SubtreeDebugLogger;
+}
+
 const MAX_SUBTREE_NODES = 128;
+const SUBTREE_DEADLINE_MS = 3000;
+const PGREP_CONCURRENCY = 8;
 
 const POSIX_SHELL_NAMES: ReadonlySet<string> = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "fish",
-  "dash",
-  "ash",
-  "ksh",
-  "csh",
-  "tcsh",
+  "sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "csh", "tcsh",
 ]);
 
 function normalizeCommBasename(comm: string): string {
@@ -39,6 +49,18 @@ function normalizeCommBasename(comm: string): string {
 
 function isPossibleShellComm(comm: string | null): boolean {
   return comm !== null && POSIX_SHELL_NAMES.has(normalizeCommBasename(comm));
+}
+
+export function isBareShellProcessStatus(status: LocalProcessStatus): boolean {
+  if (!status.alive || status.comm === null || !isPossibleShellComm(status.comm)) {
+    return false;
+  }
+  const rest = status.argv.slice(1);
+  for (const arg of rest) {
+    if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(arg) || arg === "/c" || arg === "/C") return false;
+    if (!arg.startsWith("-")) return false;
+  }
+  return true;
 }
 
 function normalizePositivePid(pid: number | null | undefined): number | null {
@@ -125,10 +147,14 @@ async function listPsAllProcesses(): Promise<readonly ProcessNodeInfo[]> {
   return parsePsPidPpidOutput(res.stdout);
 }
 
-async function inspectPosixBatch(pids: readonly number[]): Promise<readonly ProcessNodeInfo[]> {
+async function inspectPosixBatch(
+  pids: readonly number[],
+  timeoutMs: number,
+  runCommand: PosixSubtreeDeps["runCommand"],
+): Promise<readonly ProcessNodeInfo[]> {
   if (pids.length === 0) return [];
   const argv = ["ps", "-o", "pid=,ppid=,stat=,comm=", "-p", pids.join(",")] as const;
-  const res = await runBoundedCommand({ argv, timeoutMs: 3000, maxBufferBytes: 256 * 1024 });
+  const res = await runCommand({ argv, timeoutMs: Math.max(1, timeoutMs), maxBufferBytes: 256 * 1024 });
   if (!res.ok) {
     if (res.kind === "non_zero_exit" && res.exitCode === 1) return [];
     throw toBoundedCommandError(argv, res);
@@ -136,9 +162,13 @@ async function inspectPosixBatch(pids: readonly number[]): Promise<readonly Proc
   return parsePsPidPpidStatCommOutput(res.stdout);
 }
 
-async function listPosixDirectChildren(ppid: number): Promise<readonly number[]> {
+async function listPosixDirectChildren(
+  ppid: number,
+  timeoutMs: number,
+  runCommand: PosixSubtreeDeps["runCommand"],
+): Promise<readonly number[]> {
   const argv = ["pgrep", "-P", String(ppid)] as const;
-  const res = await runBoundedCommand({ argv, timeoutMs: 2000, maxBufferBytes: 64 * 1024 });
+  const res = await runCommand({ argv, timeoutMs: Math.max(1, timeoutMs), maxBufferBytes: 64 * 1024 });
   if (!res.ok) {
     if (res.kind === "non_zero_exit" && res.exitCode === 1) return [];
     throw toBoundedCommandError(argv, res);
@@ -146,35 +176,70 @@ async function listPosixDirectChildren(ppid: number): Promise<readonly number[]>
   return parsePgrepChildPids(res.stdout);
 }
 
-async function collectNextPosixFrontier(
-  parentPids: readonly number[],
+function appendUnvisitedChildren(
+  childLists: readonly (readonly number[])[],
   visited: Set<number>,
-): Promise<readonly number[]> {
-  const childLists = await Promise.all(parentPids.map((pid) => listPosixDirectChildren(pid)));
-  const nextFrontier: number[] = [];
+  target: number[],
+): void {
   for (const children of childLists) {
     for (const childPid of children) {
       if (visited.has(childPid)) continue;
       visited.add(childPid);
-      nextFrontier.push(childPid);
+      target.push(childPid);
     }
+  }
+}
+
+async function collectNextPosixFrontier(params: {
+  readonly parentPids: readonly number[];
+  readonly visited: Set<number>;
+  readonly deadlineAt: number;
+  readonly concurrency: number;
+  readonly deps: PosixSubtreeDeps;
+}): Promise<readonly number[]> {
+  const nextFrontier: number[] = [];
+  for (let i = 0; i < params.parentPids.length; i += params.concurrency) {
+    const remainingMs = params.deadlineAt - params.deps.nowMs();
+    if (remainingMs <= 0) break;
+    const chunk = params.parentPids.slice(i, i + params.concurrency);
+    const childLists = await Promise.all(
+      chunk.map((pid) => listPosixDirectChildren(pid, remainingMs, params.deps.runCommand)),
+    );
+    appendUnvisitedChildren(childLists, params.visited, nextFrontier);
   }
   return nextFrontier;
 }
 
-async function listPosixSubtreeProcesses(seeds: readonly number[]): Promise<readonly ProcessNodeInfo[]> {
+export async function listPosixSubtreeProcesses(
+  seeds: readonly number[],
+  deps: PosixSubtreeDeps = { runCommand: runBoundedCommand, nowMs: () => Date.now() },
+): Promise<readonly ProcessNodeInfo[]> {
+  const maxNodes = deps.maxNodes ?? MAX_SUBTREE_NODES;
+  const concurrency = Math.max(1, deps.pgrepConcurrency ?? PGREP_CONCURRENCY);
+  const deadlineAt = deps.nowMs() + (deps.deadlineMs ?? SUBTREE_DEADLINE_MS);
   const visited = new Set<number>(seeds);
   const ordered: ProcessNodeInfo[] = [];
   let frontier: readonly number[] = [...visited];
+  let truncated = false;
 
-  while (frontier.length > 0 && ordered.length < MAX_SUBTREE_NODES) {
-    const nodes = await inspectPosixBatch(frontier);
+  while (frontier.length > 0 && ordered.length < maxNodes) {
+    const remainingMs = deadlineAt - deps.nowMs();
+    if (remainingMs <= 0) {
+      deps.logger?.debug("process_subtree_deadline_exceeded", { collected: ordered.length, rootPids: seeds });
+      break;
+    }
+    const nodes = await inspectPosixBatch(frontier, remainingMs, deps.runCommand);
     if (nodes.length === 0) break;
-    const room = MAX_SUBTREE_NODES - ordered.length;
-    const accepted = nodes.slice(0, room);
+    const accepted = nodes.slice(0, maxNodes - ordered.length);
+    truncated = truncated || nodes.length > accepted.length;
     ordered.push(...accepted);
-    if (ordered.length >= MAX_SUBTREE_NODES) break;
-    frontier = await collectNextPosixFrontier(accepted.map((n) => n.pid), visited);
+    if (ordered.length >= maxNodes) break;
+    frontier = await collectNextPosixFrontier({
+      parentPids: accepted.map((n) => n.pid), visited, deadlineAt, concurrency, deps,
+    });
+  }
+  if (truncated || (ordered.length >= maxNodes && frontier.length > 0)) {
+    deps.logger?.debug("process_subtree_truncated", { maxNodes, rootPids: seeds, platform: "posix" });
   }
   return ordered;
 }
@@ -183,15 +248,17 @@ function buildCoalesceKey(seeds: readonly number[]): string {
   return seeds.length === 0 ? "all" : `tree:${seeds.join(",")}`;
 }
 
-/**
- * Creates a process-list function with per-query in-flight coalescing (singleflight)
- * and subtree-only traversal when `rootPid` or `foregroundPid` is provided.
- * Never caches settled results so process-exit checks never observe stale state.
- */
 export function createCoalescedProcessLister(
   isLinux: boolean,
+  logger?: SubtreeDebugLogger,
 ): (options?: ListProcessesOptions) => Promise<readonly ProcessNodeInfo[]> {
   const inflight = new Map<string, Promise<readonly ProcessNodeInfo[]>>();
+  const posixDeps: PosixSubtreeDeps = {
+    runCommand: runBoundedCommand,
+    nowMs: () => Date.now(),
+    ...(logger !== undefined ? { logger } : {}),
+  };
+  const linuxDeps = logger !== undefined ? { logger } : undefined;
   return (options?: ListProcessesOptions): Promise<readonly ProcessNodeInfo[]> => {
     const seeds = extractSeedPids(options);
     const key = buildCoalesceKey(seeds);
@@ -200,7 +267,7 @@ export function createCoalescedProcessLister(
     const run =
       seeds.length === 0
         ? isLinux ? listLinuxProcProcesses() : listPsAllProcesses()
-        : isLinux ? listLinuxSubtreeProcesses(seeds, MAX_SUBTREE_NODES) : listPosixSubtreeProcesses(seeds);
+        : isLinux ? listLinuxSubtreeProcesses(seeds, MAX_SUBTREE_NODES, linuxDeps) : listPosixSubtreeProcesses(seeds, posixDeps);
     const task = run.finally(() => {
       if (inflight.get(key) === task) inflight.delete(key);
     });
@@ -213,32 +280,18 @@ function resolvePosixPsFailure(
   argv: readonly string[],
   res: Extract<Awaited<ReturnType<typeof runBoundedCommand>>, { readonly ok: false }>,
 ): LocalProcessStatus {
-  if (res.kind === "non_zero_exit" && res.exitCode === 1) {
-    return { alive: false, comm: null, argv: [] };
-  }
-  if (res.kind === "timeout" || res.kind === "killed") {
-    return { alive: true, comm: null, argv: [] };
-  }
+  if (res.kind === "non_zero_exit" && res.exitCode === 1) return { alive: false, comm: null, argv: [] };
+  if (res.kind === "timeout" || res.kind === "killed") return { alive: true, comm: null, argv: [] };
   throw toBoundedCommandError(argv, res);
 }
 
-/**
- * Checks a single POSIX PID with minimal process spawns:
- * 1. `process.kill(pid, 0)` (0 spawns when dead).
- * 2. One `ps -o state=,comm= -p <pid>` to exclude zombies and identify the executable.
- * 3. Only spawns `ps -o args= -p <pid>` when `comm` looks like a POSIX shell.
- */
 export async function inspectPosixLocalProcess(pid: number): Promise<LocalProcessStatus> {
-  if (!isLocalPidAlive(pid)) {
-    return { alive: false, comm: null, argv: [] };
-  }
+  if (!isLocalPidAlive(pid)) return { alive: false, comm: null, argv: [] };
   const scArgv = ["ps", "-o", "state=,comm=", "-p", String(pid)] as const;
   const scRes = await runBoundedCommand({ argv: scArgv, timeoutMs: 2000, maxBufferBytes: 64 * 1024 });
   if (!scRes.ok) return resolvePosixPsFailure(scArgv, scRes);
   const initial = parsePosixPsOutput(scRes.stdout, "");
-  if (!initial.alive || !isPossibleShellComm(initial.comm)) {
-    return initial;
-  }
+  if (!initial.alive || !isPossibleShellComm(initial.comm)) return initial;
   const argsArgv = ["ps", "-o", "args=", "-p", String(pid)] as const;
   const argsRes = await runBoundedCommand({ argv: argsArgv, timeoutMs: 2000, maxBufferBytes: 64 * 1024 });
   if (!argsRes.ok) return resolvePosixPsFailure(argsArgv, argsRes);

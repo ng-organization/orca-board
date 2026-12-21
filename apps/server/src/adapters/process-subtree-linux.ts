@@ -7,6 +7,20 @@ import {
   type ProcessNodeInfo,
 } from "./remote-process-check.ts";
 
+export interface SubtreeDebugLogger {
+  debug(event: string, fields?: Record<string, unknown>): void;
+}
+
+export interface LinuxProcFsDeps {
+  readonly readDir: (path: string) => Promise<readonly string[]>;
+  readonly readText: (path: string) => Promise<string>;
+}
+
+const DEFAULT_LINUX_FS: LinuxProcFsDeps = {
+  readDir: (path) => readdir(path),
+  readText: (path) => readFile(path, "utf8"),
+};
+
 const EXPECTED_PROC_FS_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
   "EACCES",
@@ -25,13 +39,15 @@ export function isExpectedFsAccessError(err: unknown): boolean {
   );
 }
 
-export async function listLinuxProcProcesses(): Promise<readonly ProcessNodeInfo[]> {
-  const entries = await readdir("/proc");
+export async function listLinuxProcProcesses(
+  fs: LinuxProcFsDeps = DEFAULT_LINUX_FS,
+): Promise<readonly ProcessNodeInfo[]> {
+  const entries = await fs.readDir("/proc");
   const numericPids = entries.filter((name) => /^\d+$/u.test(name));
   const results = await Promise.all(
     numericPids.map(async (pidStr): Promise<ProcessNodeInfo | null> => {
       try {
-        const text = await readFile(join("/proc", pidStr, "stat"), "utf8");
+        const text = await fs.readText(join("/proc", pidStr, "stat"));
         return parseLinuxProcStat(text);
       } catch (err: unknown) {
         if (isExpectedFsAccessError(err)) return null;
@@ -50,11 +66,14 @@ function addChildPidsFromText(raw: string, seen: Set<number>): void {
   }
 }
 
-async function readLinuxDirectChildren(pid: number): Promise<readonly number[] | null> {
+async function readLinuxDirectChildren(
+  pid: number,
+  fs: LinuxProcFsDeps,
+): Promise<readonly number[] | null> {
   const taskDir = join("/proc", String(pid), "task");
-  let tids: string[];
+  let tids: readonly string[];
   try {
-    tids = await readdir(taskDir);
+    tids = await fs.readDir(taskDir);
   } catch (err: unknown) {
     if (isExpectedFsAccessError(err)) return [];
     throw err;
@@ -63,7 +82,7 @@ async function readLinuxDirectChildren(pid: number): Promise<readonly number[] |
   let anyChildrenFileRead = false;
   for (const tid of tids) {
     try {
-      const raw = await readFile(join(taskDir, tid, "children"), "utf8");
+      const raw = await fs.readText(join(taskDir, tid, "children"));
       anyChildrenFileRead = true;
       addChildPidsFromText(raw, seen);
     } catch (err: unknown) {
@@ -74,9 +93,12 @@ async function readLinuxDirectChildren(pid: number): Promise<readonly number[] |
   return anyChildrenFileRead ? [...seen] : null;
 }
 
-async function readLinuxProcessNode(pid: number): Promise<ProcessNodeInfo | null> {
+async function readLinuxProcessNode(
+  pid: number,
+  fs: LinuxProcFsDeps,
+): Promise<ProcessNodeInfo | null> {
   try {
-    const raw = await readFile(join("/proc", String(pid), "stat"), "utf8");
+    const raw = await fs.readText(join("/proc", String(pid), "stat"));
     return parseLinuxProcStat(raw);
   } catch (err: unknown) {
     if (isExpectedFsAccessError(err)) return null;
@@ -100,7 +122,9 @@ function enqueueUnvisitedPids(
 export async function listLinuxSubtreeProcesses(
   seeds: readonly number[],
   maxNodes: number,
+  deps?: { readonly fs?: LinuxProcFsDeps; readonly logger?: SubtreeDebugLogger },
 ): Promise<readonly ProcessNodeInfo[]> {
+  const fs = deps?.fs ?? DEFAULT_LINUX_FS;
   const visited = new Set<number>();
   const ordered: ProcessNodeInfo[] = [];
   const queue: number[] = [];
@@ -109,15 +133,18 @@ export async function listLinuxSubtreeProcesses(
   while (queue.length > 0 && ordered.length < maxNodes) {
     const pid = queue.shift();
     if (pid === undefined) break;
-    const node = await readLinuxProcessNode(pid);
+    const node = await readLinuxProcessNode(pid, fs);
     if (node === null) continue;
     ordered.push(node);
-    const children = await readLinuxDirectChildren(pid);
+    const children = await readLinuxDirectChildren(pid, fs);
     if (children === null) {
       // Kernel lacks CONFIG_PROC_CHILDREN; fall back to a single /proc scan.
-      return listLinuxProcProcesses();
+      return listLinuxProcProcesses(fs);
     }
     enqueueUnvisitedPids(children, visited, queue);
+  }
+  if (queue.length > 0 && ordered.length >= maxNodes) {
+    deps?.logger?.debug("process_subtree_truncated", { maxNodes, rootPids: seeds, platform: "linux" });
   }
   return ordered;
 }

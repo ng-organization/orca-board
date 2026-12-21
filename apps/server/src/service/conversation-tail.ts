@@ -86,7 +86,10 @@ export class ActiveConversationTail {
   private emitSessionSwitch(previous: ConversationSessionId | null, next: LocatedSession): void {
     this.seq += 1;
     const nowIso = this.deps.now().toISOString();
-    const divider = ConversationBlockSchema.parse({ kind: "divider", id: makeBlockId("sw", this.seq, 0), sessionId: next.sessionId, timestamp: nowIso, reason: "session_switched", summary: null, previousSessionId: previous });
+    const divider = ConversationBlockSchema.parse({
+      kind: "divider", id: makeBlockId("sw", this.seq, 0), sessionId: next.sessionId,
+      timestamp: nowIso, reason: "session_switched", summary: null, previousSessionId: previous,
+    });
     if (divider.kind !== "divider") return;
     this.pushEvent({ kind: "conversation_session_switched", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, previousSessionId: previous, sessionId: next.sessionId, divider });
   }
@@ -168,7 +171,12 @@ export class ActiveConversationTail {
     const rewindOffset = earliestPending !== null && earliestPending < init.eofCompleteOffset ? earliestPending : null;
     const warmupLines = rewindOffset !== null ? init.warmupLines.filter((line) => line.endOffset <= rewindOffset) : init.warmupLines;
     if (warmupLines.length > 0) {
-      applyJsonlLinesToState({ lines: warmupLines, state: this.state, reader: providerReader, agentId: this.deps.agentId, sessionId: session.sessionId, filePath: session.filePath, fullFilePath: session.fullFilePath, outputStore: this.deps.outputStore, deliveryMatcher: null, ...(this.deps.homeDir !== undefined ? { homeDir: this.deps.homeDir } : {}), nowMs });
+      applyJsonlLinesToState({
+        lines: warmupLines, state: this.state, reader: providerReader, agentId: this.deps.agentId,
+        sessionId: session.sessionId, filePath: session.filePath, fullFilePath: session.fullFilePath,
+        outputStore: this.deps.outputStore, deliveryMatcher: null,
+        ...(this.deps.homeDir !== undefined ? { homeDir: this.deps.homeDir } : {}), nowMs,
+      });
     }
     if (rewindOffset !== null) {
       this.cursor = await createTailCursorAtOffset(fileReader, session.filePath, rewindOffset);
@@ -177,6 +185,10 @@ export class ActiveConversationTail {
     }
     this.cursor = init.cursor; this.cursorInitialized = true; this.lastEmittedTelemetryKey = this.snapshotTelemetryKey(runtime);
     return false;
+  }
+
+  private syncFileExists(session: LocatedSession, exists: boolean): void {
+    if (exists !== session.fileExists) this.currentSession = { ...session, fileExists: exists };
   }
 
   private async handleIdlePoll(runtime: AgentRuntimeTarget, fileReader: FileSliceReaderPort, providerReader: ProviderConversationReader): Promise<void> {
@@ -202,11 +214,8 @@ export class ActiveConversationTail {
     const inc = await readIncrementalJsonl(fileReader, session.filePath, this.cursor);
     this.cursor = inc.nextCursor;
     if (inc.rotated) { this.fileWasGrowing = false; this.state = createBlockStreamState(); this.lastEmittedTelemetryKey = null; this.inFallback = false; this.emitReset("file_rotated", session.sessionId); return; }
-    if (!inc.exists || inc.lines.length === 0) {
-      if (!inc.exists && session.fileExists) this.currentSession = { ...session, fileExists: false };
-      await this.handleIdlePoll(runtime, fileReader, providerReader); return;
-    }
-    if (!session.fileExists) this.currentSession = { ...session, fileExists: true };
+    this.syncFileExists(session, inc.exists);
+    if (!inc.exists || inc.lines.length === 0) { await this.handleIdlePoll(runtime, fileReader, providerReader); return; }
     this.fileWasGrowing = true;
     const applied = applyJsonlLinesToState({
       lines: inc.lines, state: this.state, reader: providerReader, agentId: this.deps.agentId,
@@ -300,9 +309,5 @@ export class ActiveConversationTail {
   }
 
   private stopTimer(): void { if (this.pollTimer !== null) { clearTimeout(this.pollTimer); this.pollTimer = null; } }
-  dispose(): void {
-    this.disposed = true; this.stopTimer();
-    for (const sub of this.subscribers) { sub.closed = true; if (sub.notify !== null) sub.notify(); }
-    this.subscribers.clear();
-  }
+  dispose(): void { this.disposed = true; this.stopTimer(); for (const sub of this.subscribers) { sub.closed = true; if (sub.notify !== null) sub.notify(); } this.subscribers.clear(); }
 }

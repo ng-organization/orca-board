@@ -24,6 +24,13 @@ interface CachedSessionEntry {
   readonly foregroundAlive?: boolean;
 }
 
+interface InflightEntry {
+  readonly key: string;
+  readonly agentId: AgentId;
+  promise: Promise<SessionLocateResult>;
+  cancelled: boolean;
+}
+
 interface LifecycleFingerprint {
   readonly status: AgentRuntimeTarget["summary"]["status"];
   readonly turnSeq: number;
@@ -62,6 +69,21 @@ function sameTargetFingerprint(a: TargetFingerprint, b: TargetFingerprint): bool
   );
 }
 
+function buildInflightKey(
+  agentId: AgentId,
+  fp: TargetFingerprint,
+  isPresend: boolean,
+): string {
+  return [
+    agentId,
+    isPresend ? "presend" : "normal",
+    fp.provider,
+    fp.machineCode,
+    String(fp.rootPid ?? ""),
+    String(fp.foregroundPid ?? ""),
+  ].join("|");
+}
+
 function buildLocatedResult(entry: CachedSessionEntry): SessionLocateResult {
   return {
     kind: "located",
@@ -75,16 +97,15 @@ function buildLocatedResult(entry: CachedSessionEntry): SessionLocateResult {
  * locating, shared across first-page reads, live SSE tailing, and pre-send
  * watermark checks.
  *
- * - Concurrent calls for the same agent share one in-flight locate promise.
- * - Subsequent `read` / `recheck` / `presend` calls first run the locator's
- *   subprocess-free `recheckCached` check when metadata is available.
- * - Only falls back to a full subtree locate when no cached entry exists, the
- *   terminal target fingerprint changed, or the light check reports invalidation.
+ * - Coalescing keys include target fingerprint and `isPresend` so pre-send
+ *   checks never piggyback on non-presend in-flight lookups or stale PIDs.
+ * - `delete(agentId)` and `clear()` invalidate any in-flight lookup so stale
+ *   results never write back after an agent is removed or the cache is cleared.
  */
 export class SessionLocateCache {
   private readonly locator: SessionLocatorPort;
   private readonly entries = new Map<AgentId, CachedSessionEntry>();
-  private readonly inflight = new Map<AgentId, Promise<SessionLocateResult>>();
+  private readonly inflight = new Map<string, InflightEntry>();
   private readonly lastLifecycle = new Map<AgentId, LifecycleFingerprint>();
 
   constructor(locator: SessionLocatorPort) {
@@ -93,21 +114,30 @@ export class SessionLocateCache {
 
   delete(agentId: AgentId): void {
     this.entries.delete(agentId);
-    this.inflight.delete(agentId);
     this.lastLifecycle.delete(agentId);
+    for (const [key, item] of this.inflight.entries()) {
+      if (item.agentId === agentId) {
+        item.cancelled = true;
+        this.inflight.delete(key);
+      }
+    }
   }
 
   clear(): void {
     this.entries.clear();
-    this.inflight.clear();
     this.lastLifecycle.clear();
+    for (const item of this.inflight.values()) {
+      item.cancelled = true;
+    }
+    this.inflight.clear();
   }
 
   /**
    * Records the latest lifecycle fields and returns `true` only when one of
    * the ADR 0015 / #1036 trigger fields actually changed (`status`, `turnSeq`,
    * `terminal.pid`, or `terminal.foreground.pid`). Ignores unrelated `updated`
-   * events such as renames or pins.
+   * events such as renames or pins. Strictly owned by lifecycle events so
+   * concurrent first-page reads cannot swallow a pending recheck.
    */
   shouldRecheckForLifecycle(
     agentId: AgentId,
@@ -132,46 +162,47 @@ export class SessionLocateCache {
     );
   }
 
-  observeRuntime(agentId: AgentId, runtime: AgentRuntimeTarget): void {
-    this.lastLifecycle.set(agentId, {
-      status: runtime.summary.status,
-      turnSeq: runtime.summary.turnSeq,
-      rootPid: runtime.terminal?.pid ?? null,
-      foregroundPid: runtime.terminal?.foreground?.pid ?? null,
-    });
-  }
-
   locate(
     agentId: AgentId,
     target: SessionLocateTarget,
     reason: SessionLocateReason,
   ): Promise<SessionLocateResult> {
-    const existingInflight = this.inflight.get(agentId);
-    if (existingInflight !== undefined && !(reason === "presend" && this.locator.recheckCached === undefined)) {
-      return existingInflight;
+    const fp = buildTargetFingerprint(target);
+    const key = buildInflightKey(agentId, fp, reason === "presend");
+    const existing = this.inflight.get(key);
+    if (existing !== undefined) {
+      return existing.promise;
     }
 
-    const promise = this.resolve(agentId, target, reason).finally(() => {
-      if (this.inflight.get(agentId) === promise) {
-        this.inflight.delete(agentId);
+    const inflightEntry: InflightEntry = {
+      key,
+      agentId,
+      promise: Promise.resolve({ kind: "empty" }),
+      cancelled: false,
+    };
+    const promise = this.resolve(agentId, target, fp, reason, () => inflightEntry.cancelled).finally(() => {
+      if (this.inflight.get(key) === inflightEntry) {
+        this.inflight.delete(key);
       }
     });
-    this.inflight.set(agentId, promise);
+    inflightEntry.promise = promise;
+    this.inflight.set(key, inflightEntry);
     return promise;
   }
 
   private async resolve(
     agentId: AgentId,
     target: SessionLocateTarget,
+    fp: TargetFingerprint,
     reason: SessionLocateReason,
+    isCancelled: () => boolean,
   ): Promise<SessionLocateResult> {
-    const fp = buildTargetFingerprint(target);
     const cached = this.entries.get(agentId);
     if (cached !== undefined && sameTargetFingerprint(cached.fingerprint, fp)) {
-      const reused = await this.tryReuseCached(agentId, target, cached, reason);
+      const reused = await this.tryReuseCached(agentId, target, cached, reason, isCancelled);
       if (reused !== null) return reused;
     }
-    return this.runFullLocate(agentId, target, fp);
+    return this.runFullLocate(agentId, target, fp, isCancelled);
   }
 
   private async tryReuseCached(
@@ -179,6 +210,7 @@ export class SessionLocateCache {
     target: SessionLocateTarget,
     cached: CachedSessionEntry,
     reason: SessionLocateReason,
+    isCancelled: () => boolean,
   ): Promise<SessionLocateResult | null> {
     const meta = cached.meta;
     if (this.locator.recheckCached !== undefined && meta !== null && target.machineCode === LOCAL_MACHINE_CODE) {
@@ -196,15 +228,12 @@ export class SessionLocateCache {
           meta: check.meta,
           ...(check.foregroundAlive !== undefined ? { foregroundAlive: check.foregroundAlive } : {}),
         };
-        this.entries.set(agentId, nextEntry);
+        if (!isCancelled()) this.entries.set(agentId, nextEntry);
         return buildLocatedResult(nextEntry);
       }
       return null;
     }
 
-    // For remote targets or mock locators without `recheckCached`, reuse the
-    // remembered session on non-recheck reads; `recheck` runs a full locate so
-    // session switches are still observed on mocks.
     if (reason === "read" || reason === "initial") {
       return buildLocatedResult(cached);
     }
@@ -215,6 +244,7 @@ export class SessionLocateCache {
     agentId: AgentId,
     target: SessionLocateTarget,
     fingerprint: TargetFingerprint,
+    isCancelled: () => boolean,
   ): Promise<SessionLocateResult> {
     let result: SessionLocateResult;
     let meta: LocatedSessionMeta | null = null;
@@ -225,6 +255,8 @@ export class SessionLocateCache {
     } else {
       result = await this.locator.locate(target);
     }
+
+    if (isCancelled()) return result;
 
     if (result.kind === "located") {
       this.entries.set(agentId, {

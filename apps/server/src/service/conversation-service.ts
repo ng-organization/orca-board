@@ -79,9 +79,15 @@ class ConversationServiceImpl implements ConversationService {
     this.locateCache = new SessionLocateCache(options.sessionLocator);
     this.deliveryMatcher = new DeliveryMatcher(options.homeDir, (expired) => {
       const provider = options.boardService.getAgentRuntime(expired.agentId)?.summary.provider ?? null;
-      options.logger.warn("conversation_outbound_unmatched", { agentId: expired.agentId, messageId: expired.messageId, ...(provider !== null ? { provider } : {}), ageMs: expired.ageMs, observedUnrecognizedTypes: expired.observedUnrecognizedTypes });
+      options.logger.warn("conversation_outbound_unmatched", {
+        agentId: expired.agentId, messageId: expired.messageId,
+        ...(provider !== null ? { provider } : {}), ageMs: expired.ageMs,
+        observedUnrecognizedTypes: expired.observedUnrecognizedTypes,
+      });
     });
-    this.readers = new Map<AgentProvider, ProviderConversationReader>([["claude_code", createClaudeConversationReader()], ["agy", createAgyConversationReader()]]);
+    this.readers = new Map<AgentProvider, ProviderConversationReader>([
+      ["claude_code", createClaudeConversationReader()], ["agy", createAgyConversationReader()],
+    ]);
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
       if (ev.kind === "removed") { this.disposeAgentState(ev.agentId); return; }
       if (ev.kind === "updated" && this.locateCache.shouldRecheckForLifecycle(ev.agentId, ev.status, ev.turnSeq, options.boardService.getAgentRuntime(ev.agentId))) {
@@ -115,7 +121,6 @@ class ConversationServiceImpl implements ConversationService {
   }
 
   private locateForRuntime(runtime: AgentRuntimeTarget, reason: SessionLocateReason): Promise<SessionLocateResult> {
-    this.locateCache.observeRuntime(runtime.summary.id, runtime);
     const target = buildSessionLocateTarget(runtime);
     if (target === null) {
       const persisted = findPersistedConversationSession(this.options.store, runtime.summary.id);
