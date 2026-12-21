@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isProcessAlive } from "../testing/host-process-inspection-test-fixture.ts";
 import {
   GH_API_FORBIDDEN,
@@ -7,11 +7,17 @@ import {
   GH_NOT_LOGGED_IN,
   GH_REPO_NOT_RESOLVED,
   writeFakeGh,
+  type FakeGh,
   type FakeGhBehavior,
 } from "./github-cli-test-fixture.ts";
 import { createGithubCliAdapter } from "./github-cli.ts";
 
 const REMOTE = "github.com/acme/widgets";
+const activeFakeGhs: FakeGh[] = [];
+
+afterEach(() => {
+  for (const gh of activeFakeGhs.splice(0)) gh.dispose();
+});
 
 type Read = "readJson" | "readApi";
 
@@ -26,6 +32,7 @@ function read(
 
 function readWith(kind: Read, behavior: FakeGhBehavior): Promise<unknown> {
   const gh = writeFakeGh(behavior);
+  activeFakeGhs.push(gh);
   const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 3_000, cacheTtlMs: 0 });
   return read(adapter, kind);
 }
@@ -37,6 +44,7 @@ describe.each<Read>(["readJson", "readApi"])("%s 的 gh 报错分类", (kind) =>
 
   it(`#531 第 6 条 ${kind}：gh 超过 timeoutMs 没结束时返回 timeout，并结束那个 gh 进程`, async () => {
     const gh = writeFakeGh({ sleepMs: 60_000, stdout: "[]" });
+    activeFakeGhs.push(gh);
     const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 1_000, cacheTtlMs: 0 });
 
     const startedAt = Date.now();

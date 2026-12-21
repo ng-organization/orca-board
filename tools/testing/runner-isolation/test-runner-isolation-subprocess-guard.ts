@@ -7,6 +7,9 @@ export interface SubprocessIsolationState {
   markerValue: string;
   fallbackRuntimeDir: string;
   dbusSessionBusAddress: string;
+  fallbackTmpDir?: string;
+  shortSocketDir?: string;
+  nodeCompileCacheDir?: string;
   realRuntimeDirs: readonly string[];
 }
 
@@ -40,6 +43,11 @@ function patchOptions(
     markerValue: state.markerValue,
     fallbackRuntimeDir: state.fallbackRuntimeDir,
     dbusSessionBusAddress: state.dbusSessionBusAddress,
+    ...(state.fallbackTmpDir !== undefined ? { fallbackTmpDir: state.fallbackTmpDir } : {}),
+    ...(state.shortSocketDir !== undefined ? { shortSocketDir: state.shortSocketDir } : {}),
+    ...(state.nodeCompileCacheDir !== undefined
+      ? { nodeCompileCacheDir: state.nodeCompileCacheDir }
+      : {}),
     realRuntimeDirs: state.realRuntimeDirs,
   };
   if (!isRecordObject(rawOptions)) {
@@ -129,10 +137,16 @@ function getCurrentState(): SubprocessIsolationState {
   ) {
     throw new Error("Subprocess isolation state is invalid.");
   }
+  const fallbackTmpDir = stored["fallbackTmpDir"];
+  const shortSocketDir = stored["shortSocketDir"];
+  const nodeCompileCacheDir = stored["nodeCompileCacheDir"];
   return {
     markerValue,
     fallbackRuntimeDir,
     dbusSessionBusAddress,
+    ...(typeof fallbackTmpDir === "string" ? { fallbackTmpDir } : {}),
+    ...(typeof shortSocketDir === "string" ? { shortSocketDir } : {}),
+    ...(typeof nodeCompileCacheDir === "string" ? { nodeCompileCacheDir } : {}),
     realRuntimeDirs: realRuntimeDirs.filter((item): item is string => typeof item === "string"),
   };
 }

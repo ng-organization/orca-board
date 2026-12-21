@@ -75,11 +75,38 @@ export interface EnvOptions {
 
 const BASE_TOML = ["[herdr]", "reconnect_initial_ms = 50", "reconnect_max_ms = 200", "machine_poll_interval_ms = 200"].join("\n");
 
+async function cleanupOtherGroupEnv(
+  root: string,
+  running: ReadonlySet<RunningServer>,
+  core: FakeOtherGroupCore | null,
+): Promise<unknown[]> {
+  const cleanupErrors: unknown[] = [];
+  const tryStep = async (step: () => Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch (err: unknown) {
+      cleanupErrors.push(err);
+    }
+  };
+  try {
+    for (const server of running) {
+      await tryStep(() => server.stop());
+    }
+    if (core !== null) {
+      await tryStep(() => core.close());
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  return cleanupErrors;
+}
+
 /** Runs `body` with a fake herdr-core and a temporary root; the home folder of the backend is `<root>/home`. */
 export async function withOtherGroupEnv(options: EnvOptions, body: (env: OtherGroupEnv) => Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-other-group-")));
   const running = new Set<RunningServer>();
   let core: FakeOtherGroupCore | null = null;
+  let bodyError: { readonly value: unknown } | null = null;
   try {
     makeFolder(join(root, "home"));
     core = await FakeOtherGroupCore.start(options.layout(root), options.machines ?? {});
@@ -105,10 +132,21 @@ export async function withOtherGroupEnv(options: EnvOptions, body: (env: OtherGr
       await server.stop();
     };
     await body({ root, core, boot, stop });
-  } finally {
-    for (const server of running) await server.stop();
-    if (core !== null) await core.close();
-    rmSync(root, { recursive: true, force: true });
+  } catch (err: unknown) {
+    bodyError = { value: err };
+  }
+  const cleanupErrors = await cleanupOtherGroupEnv(root, running, core);
+  if (bodyError !== null) {
+    throw bodyError.value instanceof Error
+      ? bodyError.value
+      : new Error("Other-group test body failed.", { cause: bodyError.value });
+  }
+  if (cleanupErrors.length === 1) {
+    const first = cleanupErrors[0];
+    throw first instanceof Error ? first : new Error("Other-group test cleanup failed.", { cause: first });
+  }
+  if (cleanupErrors.length > 1) {
+    throw new AggregateError(cleanupErrors, "Failed to clean up other-group test environment.");
   }
 }
 

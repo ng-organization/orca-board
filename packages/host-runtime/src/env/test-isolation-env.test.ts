@@ -45,6 +45,7 @@ describe("buildIsolatedTestEnv", () => {
       xdgStateHome: join(root, "xdg", "state"),
       xdgCacheHome: join(root, "xdg", "cache"),
       xdgRuntimeDir: join(root, "run"),
+      tmpDir: join(root, "tmp"),
       dbusSessionBusAddress: `unix:path=${join(root, "run", "no-such-bus")}`,
     });
     expect(built.env["PATH"]).toBe("/usr/bin:/bin");
@@ -54,6 +55,9 @@ describe("buildIsolatedTestEnv", () => {
     expect(built.env[XDG_STATE_HOME_ENV]).toBe(built.dirs.xdgStateHome);
     expect(built.env[XDG_CACHE_HOME_ENV]).toBe(built.dirs.xdgCacheHome);
     expect(built.env[XDG_RUNTIME_DIR_ENV]).toBe(built.dirs.xdgRuntimeDir);
+    expect(built.env["TMPDIR"]).toBe(built.dirs.tmpDir);
+    expect(built.env["TMP"]).toBe(built.dirs.tmpDir);
+    expect(built.env["TEMP"]).toBe(built.dirs.tmpDir);
     expect(built.env[DBUS_SESSION_BUS_ADDRESS_ENV]).toBe(built.dirs.dbusSessionBusAddress);
     expect(built.env[ORCA_ISOLATED_RUN_ENV]).toBe(DEFAULT_ISOLATED_RUN_MARKER);
     expect(built.env[ORCA_HOME_ENV]).toBeUndefined();
@@ -151,5 +155,48 @@ describe("patchSubprocessIsolationEnv", () => {
       { markerValue: "1", fallbackRuntimeDir, dbusSessionBusAddress: dbusAddress },
     );
     expect(keptCustom[XDG_RUNTIME_DIR_ENV]).toBe(customTmp);
+  });
+});
+
+describe("patchSubprocessIsolationEnv temp and cache filling", () => {
+  const fallbackRuntimeDir = "/tmp/orca-test-file-123/run";
+  const dbusAddress = `unix:path=${join(fallbackRuntimeDir, "no-such-bus")}`;
+
+  it("fills TMPDIR/TMP/TEMP, ORCA_SHORT_SOCKET_DIR, and NODE_COMPILE_CACHE when missing while preserving valid absolute overrides", () => {
+    const fallbackTmpDir = "/tmp/orca-test-file-123/tmp";
+    const shortSocketDir = "/tmp/orca-s-abc";
+    const nodeCompileCacheDir = "/var/cache/orca-node-compile";
+    const patched = patchSubprocessIsolationEnv(
+      { PATH: "/usr/bin" },
+      {
+        markerValue: "1",
+        fallbackRuntimeDir,
+        dbusSessionBusAddress: dbusAddress,
+        fallbackTmpDir,
+        shortSocketDir,
+        nodeCompileCacheDir,
+      },
+    );
+    expect(patched["TMPDIR"]).toBe(fallbackTmpDir);
+    expect(patched["TMP"]).toBe(fallbackTmpDir);
+    expect(patched["TEMP"]).toBe(fallbackTmpDir);
+    expect(patched["ORCA_SHORT_SOCKET_DIR"]).toBe(shortSocketDir);
+    expect(patched["NODE_COMPILE_CACHE"]).toBe(nodeCompileCacheDir);
+
+    const preserved = patchSubprocessIsolationEnv(
+      { PATH: "/usr/bin", TMPDIR: "/tmp/custom-link-tmp", NODE_COMPILE_CACHE: "/tmp/custom-cache" },
+      {
+        markerValue: "1",
+        fallbackRuntimeDir,
+        dbusSessionBusAddress: dbusAddress,
+        fallbackTmpDir,
+        shortSocketDir,
+        nodeCompileCacheDir,
+      },
+    );
+    expect(preserved["TMPDIR"]).toBe("/tmp/custom-link-tmp");
+    expect(preserved["TMP"]).toBe(fallbackTmpDir);
+    expect(preserved["TEMP"]).toBe(fallbackTmpDir);
+    expect(preserved["NODE_COMPILE_CACHE"]).toBe("/tmp/custom-cache");
   });
 });

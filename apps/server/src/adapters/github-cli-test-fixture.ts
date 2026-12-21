@@ -1,8 +1,10 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
+
+const FAKE_GH_DIR_PREFIX = "orca-fake-gh-";
 
 export interface FakeGhBehavior {
   readonly stdout?: string;
@@ -20,6 +22,8 @@ export interface FakeGh {
   readonly command: string;
   readonly pidFile: string;
   calls(): FakeGhCall[];
+  dispose(): void;
+  [Symbol.dispose](): void;
 }
 
 /**
@@ -27,7 +31,7 @@ export interface FakeGh {
  * to a JSONL log, writes its own pid, then prints the configured output and exits.
  */
 export function writeFakeGh(behavior: FakeGhBehavior): FakeGh {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-fake-gh-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), FAKE_GH_DIR_PREFIX)));
   const command = join(root, "gh");
   const logFile = join(root, "calls.jsonl");
   const pidFile = join(root, "gh.pid");
@@ -46,6 +50,12 @@ export function writeFakeGh(behavior: FakeGhBehavior): FakeGh {
   ].join("\n");
   writeFileSync(command, source, { encoding: "utf8", mode: 0o755 });
   chmodSync(command, 0o755);
+  const dispose = (): void => {
+    if (!isAbsolute(root) || !basename(root).startsWith(FAKE_GH_DIR_PREFIX)) {
+      return;
+    }
+    rmSync(root, { recursive: true, force: true });
+  };
   return {
     root,
     command,
@@ -57,6 +67,8 @@ export function writeFakeGh(behavior: FakeGhBehavior): FakeGh {
             .filter((line) => line.length > 0)
             .map((line) => parseJson(line, FakeGhCallSchema))
         : [],
+    dispose,
+    [Symbol.dispose]: dispose,
   };
 }
 

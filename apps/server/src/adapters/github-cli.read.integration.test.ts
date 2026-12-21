@@ -1,7 +1,19 @@
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { writeFakeGh, type FakeGhCall } from "./github-cli-test-fixture.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { writeFakeGh, type FakeGh, type FakeGhCall } from "./github-cli-test-fixture.ts";
 import { createGithubCliAdapter } from "./github-cli.ts";
+
+const activeFakeGhs: FakeGh[] = [];
+
+afterEach(() => {
+  for (const gh of activeFakeGhs.splice(0)) gh.dispose();
+});
+
+function createFakeGh(behavior: Parameters<typeof writeFakeGh>[0]): FakeGh {
+  const gh = writeFakeGh(behavior);
+  activeFakeGhs.push(gh);
+  return gh;
+}
 
 const REMOTE = "github.com/acme/widgets";
 const ISSUE_ARGS = ["issue", "list", "--json", "number,title"] as const;
@@ -45,7 +57,7 @@ function methodOf(argv: readonly string[]): string {
 describe("#531 第 1 条：读的是 remote 对应仓库，输出按 JSON 原样返回", () => {
   it("#531 第 1 条 readJson 带上 remote 对应的仓库并把 gh 标准输出解析成 JSON 返回", async () => {
     const payload = [{ number: 7, title: "hello" }, { number: 8, title: "world" }];
-    const gh = writeFakeGh({ stdout: JSON.stringify(payload) });
+    const gh = createFakeGh({ stdout: JSON.stringify(payload) });
     const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 3_000, cacheTtlMs: 0 });
 
     const result = await adapter.readJson(REMOTE, ISSUE_ARGS);
@@ -61,7 +73,7 @@ describe("#531 第 1 条：读的是 remote 对应仓库，输出按 JSON 原样
 
   it("#531 第 1 条 readApi 用 GET、不带请求体，路径里的 {owner}/{repo} 换成 remote 对应的仓库", async () => {
     const payload = { workflow_runs: [{ id: 1, status: "completed" }] };
-    const gh = writeFakeGh({ stdout: JSON.stringify(payload) });
+    const gh = createFakeGh({ stdout: JSON.stringify(payload) });
     const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 3_000, cacheTtlMs: 0 });
 
     const result = await adapter.readApi(REMOTE, "repos/{owner}/{repo}/actions/runs");
@@ -80,7 +92,7 @@ describe("#531 第 1 条：读的是 remote 对应仓库，输出按 JSON 原样
 
 describe.each<Read>(["readJson", "readApi"])("%s 的失败分类", (kind) => {
   it(`#531 第 2 条 ${kind}：remote 主机不是 github.com 时不调 gh，返回 not_on_github`, async () => {
-    const gh = writeFakeGh({ stdout: "[]" });
+    const gh = createFakeGh({ stdout: "[]" });
     const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 3_000, cacheTtlMs: 0 });
 
     for (const remote of ["gitlab.com/acme/widgets", "git.example.com/acme/widgets", "github.com:2222/acme/widgets"]) {
@@ -90,7 +102,7 @@ describe.each<Read>(["readJson", "readApi"])("%s 的失败分类", (kind) => {
   });
 
   it(`#531 第 3 条 ${kind}：ghCommand 指向的程序不存在时返回 gh_not_found，不抛异常`, async () => {
-    const gh = writeFakeGh({ stdout: "[]" });
+    const gh = createFakeGh({ stdout: "[]" });
     const adapter = createGithubCliAdapter({
       ghCommand: join(gh.root, "no-such-gh"),
       timeoutMs: 3_000,
@@ -101,14 +113,14 @@ describe.each<Read>(["readJson", "readApi"])("%s 的失败分类", (kind) => {
   });
 
   it(`#531 第 7 条 ${kind}：其他非 0 退出返回 failed`, async () => {
-    const gh = writeFakeGh({ exitCode: 1, stderr: "something unexpected went wrong\n" });
+    const gh = createFakeGh({ exitCode: 1, stderr: "something unexpected went wrong\n" });
     const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 3_000, cacheTtlMs: 0 });
 
     expect(await read(adapter, kind, REMOTE)).toEqual({ ok: false, reason: "failed" });
   });
 
   it(`#531 第 7 条 ${kind}：退出 0 但输出不是合法 JSON 返回 failed`, async () => {
-    const gh = writeFakeGh({ stdout: "this is not json {" });
+    const gh = createFakeGh({ stdout: "this is not json {" });
     const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 3_000, cacheTtlMs: 0 });
 
     expect(await read(adapter, kind, REMOTE)).toEqual({ ok: false, reason: "failed" });

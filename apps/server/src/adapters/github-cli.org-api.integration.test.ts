@@ -1,13 +1,25 @@
-import { expect, it } from "vitest";
-import { GH_API_FORBIDDEN, writeFakeGh } from "./github-cli-test-fixture.ts";
+import { afterEach, expect, it } from "vitest";
+import { GH_API_FORBIDDEN, writeFakeGh, type FakeGh } from "./github-cli-test-fixture.ts";
 import { createGithubCliAdapter } from "./github-cli.ts";
+
+const activeFakeGhs: FakeGh[] = [];
+
+afterEach(() => {
+  for (const gh of activeFakeGhs.splice(0)) gh.dispose();
+});
+
+function createFakeGh(behavior: Parameters<typeof writeFakeGh>[0]): FakeGh {
+  const gh = writeFakeGh(behavior);
+  activeFakeGhs.push(gh);
+  return gh;
+}
 
 it("expands {org} from remote owner, executes read-only GET, and shares cache across repos in the same org", async () => {
   const payload = {
     total_count: 1,
     runners: [{ id: 1, name: "fixture-org-box-01", status: "online", busy: false, labels: [] }],
   };
-  const gh = writeFakeGh({ stdout: JSON.stringify(payload) });
+  const gh = createFakeGh({ stdout: JSON.stringify(payload) });
   const clock = { ms: 1_000_000 };
   const adapter = createGithubCliAdapter({
     ghCommand: gh.command,
@@ -46,7 +58,7 @@ it("expands {org} from remote owner, executes read-only GET, and shares cache ac
 });
 
 it("rejects foreign org paths without invoking gh and shares failure classification", async () => {
-  const gh = writeFakeGh(GH_API_FORBIDDEN);
+  const gh = createFakeGh(GH_API_FORBIDDEN);
   const adapter = createGithubCliAdapter({
     ghCommand: gh.command,
     timeoutMs: 3_000,
