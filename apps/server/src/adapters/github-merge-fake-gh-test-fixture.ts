@@ -144,7 +144,8 @@ export function graphqlReply(fixture: PrStateFixture): ScriptedReply {
     state: fixture.state ?? "OPEN",
     headRefOid,
     baseRefName: "main",
-    baseRef: { name: "main", branchProtectionRule: queue === null ? null : { requiresMergeQueue: true } },
+    baseRef: { name: "main" },
+    isMergeQueueEnabled: queue !== null,
     isInMergeQueue: inQueue,
     mergeQueueEntry: inQueue ? { state: "QUEUED", position: 1 } : null,
     autoMergeRequest:
@@ -154,11 +155,10 @@ export function graphqlReply(fixture: PrStateFixture): ScriptedReply {
     commits: { nodes: [{ commit: { oid: headRefOid, statusCheckRollup: rollup } }] },
   };
   const repository = {
-    allowRebaseMerge: true,
-    allowSquashMerge: true,
-    allowMergeCommit: true,
+    rebaseMergeAllowed: true,
+    squashMergeAllowed: true,
+    mergeCommitAllowed: true,
     autoMergeAllowed: fixture.autoMergeAllowed ?? true,
-    mergeQueue: queue,
     pullRequest,
   };
   return { exitCode: 0, stdout: JSON.stringify({ data: { repository } }) };
