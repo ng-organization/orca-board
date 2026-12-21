@@ -41,34 +41,6 @@ export interface RecentErrorsListController {
   readonly refresh: () => void;
 }
 
-type FetchRecentErrorsOutcome =
-  | { readonly ok: true; readonly items: readonly RecentErrorEntry[] }
-  | {
-      readonly ok: false;
-      readonly code: BoardApiErrorCode;
-      readonly detail: InternalErrorDetail | null;
-    };
-
-async function fetchRecentErrorsSafe(
-  apiBundle: BoardApiClientBundle,
-  signal: AbortSignal,
-): Promise<FetchRecentErrorsOutcome> {
-  try {
-    const raw = await apiBundle.client.board.listRecentErrors(undefined, { signal });
-    const parsed = ListRecentErrorsOutputSchema.safeParse(raw);
-    if (!parsed.success) {
-      return { ok: false, code: "INTERNAL_ERROR", detail: null };
-    }
-    return { ok: true, items: parsed.data.items };
-  } catch (err: unknown) {
-    return {
-      ok: false,
-      code: classifyApiError(err),
-      detail: extractInternalErrorDetail(err),
-    };
-  }
-}
-
 function markRefreshing(prev: RecentErrorsListState): RecentErrorsListState {
   if (prev.status === "ready") {
     return { ...prev, isRefreshing: true, refreshErrorCode: null, refreshErrorDetail: null };
@@ -88,6 +60,34 @@ function applyFailureState(
     return { ...prev, isRefreshing: false, refreshErrorCode: code, refreshErrorDetail: detail };
   }
   return { status: "error", errorCode: code, errorDetail: detail, isRefreshing: false };
+}
+
+function createReadyListState(items: readonly RecentErrorEntry[]): RecentErrorsListState {
+  return {
+    status: "ready",
+    items,
+    isRefreshing: false,
+    refreshErrorCode: null,
+    refreshErrorDetail: null,
+  };
+}
+
+function dispatchListFailure(params: {
+  readonly code: BoardApiErrorCode;
+  readonly detail: InternalErrorDetail | null;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+  readonly setState: React.Dispatch<React.SetStateAction<RecentErrorsListState>>;
+}): void {
+  if (params.code === "UNAUTHORIZED") {
+    params.onUnauthorized();
+    return;
+  }
+  if (params.code === "CONTRACT_VERSION_MISMATCH") {
+    params.onVersionMismatch();
+    return;
+  }
+  params.setState((prev) => applyFailureState(prev, params.code, params.detail));
 }
 
 export function useRecentErrorsList(params: UseRecentErrorsListParams): RecentErrorsListController {
@@ -119,33 +119,32 @@ export function useRecentErrorsList(params: UseRecentErrorsListParams): RecentEr
     requestSeqRef.current = seq;
     const controller = new AbortController();
 
-    const settle = (outcome: FetchRecentErrorsOutcome): void => {
+    const applyFailure = (code: BoardApiErrorCode, detail: InternalErrorDetail | null): void => {
       if (controller.signal.aborted || requestSeqRef.current !== seq) return;
-      if (outcome.ok) {
-        callbacksRef.current.onCountChange?.(outcome.items.length);
-        setState({
-          status: "ready",
-          items: outcome.items,
-          isRefreshing: false,
-          refreshErrorCode: null,
-          refreshErrorDetail: null,
-        });
-        return;
-      }
-      if (outcome.code === "UNAUTHORIZED") {
-        callbacksRef.current.onUnauthorized();
-        return;
-      }
-      if (outcome.code === "CONTRACT_VERSION_MISMATCH") {
-        callbacksRef.current.onVersionMismatch();
-        return;
-      }
-      setState((prev) => applyFailureState(prev, outcome.code, outcome.detail));
+      dispatchListFailure({
+        code,
+        detail,
+        onUnauthorized: callbacksRef.current.onUnauthorized,
+        onVersionMismatch: callbacksRef.current.onVersionMismatch,
+        setState,
+      });
     };
 
-    fetchRecentErrorsSafe(apiBundle, controller.signal).then(settle, (err: unknown) => {
-      settle({ ok: false, code: classifyApiError(err), detail: extractInternalErrorDetail(err) });
-    });
+    apiBundle.client.board
+      .listRecentErrors(undefined, { signal: controller.signal })
+      .then((raw) => {
+        if (controller.signal.aborted || requestSeqRef.current !== seq) return;
+        const parsed = ListRecentErrorsOutputSchema.safeParse(raw);
+        if (!parsed.success) {
+          applyFailure("INTERNAL_ERROR", null);
+          return;
+        }
+        callbacksRef.current.onCountChange?.(parsed.data.items.length);
+        setState(createReadyListState(parsed.data.items));
+      })
+      .catch((err: unknown) => {
+        applyFailure(classifyApiError(err), extractInternalErrorDetail(err));
+      });
 
     return () => {
       controller.abort();
@@ -165,25 +164,43 @@ export interface RecentErrorBadgeController {
 export function useRecentErrorCount(params: {
   readonly enabled: boolean;
   readonly apiBundle: BoardApiClientBundle;
+  readonly onUnauthorized?: () => void;
+  readonly onVersionMismatch?: () => void;
 }): RecentErrorBadgeController {
   const { enabled, apiBundle } = params;
   const [count, setCount] = useState<number>(0);
   const [probeTick, setProbeTick] = useState<number>(0);
   const seenIdsRef = useRef<Set<string>>(new Set());
+  const callbacksRef = useRef({
+    onUnauthorized: params.onUnauthorized,
+    onVersionMismatch: params.onVersionMismatch,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onUnauthorized: params.onUnauthorized,
+      onVersionMismatch: params.onVersionMismatch,
+    };
+  });
 
   useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
     const controller = new AbortController();
-    fetchRecentErrorsSafe(apiBundle, controller.signal)
-      .then((outcome) => {
-        if (!cancelled && outcome.ok) setCount(outcome.items.length);
+    apiBundle.client.board
+      .listRecentErrors(undefined, { signal: controller.signal })
+      .then((raw) => {
+        if (controller.signal.aborted) return;
+        const parsed = ListRecentErrorsOutputSchema.safeParse(raw);
+        if (parsed.success) setCount(parsed.data.items.length);
       })
       .catch((err: unknown) => {
-        throw err;
+        if (!controller.signal.aborted) {
+          const code = classifyApiError(err);
+          if (code === "UNAUTHORIZED") callbacksRef.current.onUnauthorized?.();
+          else if (code === "CONTRACT_VERSION_MISMATCH") callbacksRef.current.onVersionMismatch?.();
+        }
       });
     return () => {
-      cancelled = true;
       controller.abort();
     };
   }, [apiBundle, enabled, probeTick]);
