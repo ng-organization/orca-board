@@ -1,9 +1,10 @@
 import { existsSync, statSync } from "node:fs";
-import { chmod, lstat, mkdtemp, readdir, rm } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as viteBuild } from "vite";
+import { removeReadOnlyTree } from "../fixtures/writable-tree-cleanup.ts";
 
 const PREBUILT_BOARD_DIST_ENV = "ORCA_TEST_PREBUILT_BOARD_DIST";
 const PREBUILT_BOARD_DIR_PREFIX = "orca-board-prebuilt-";
@@ -38,38 +39,8 @@ async function makeTreeReadOnly(target: string): Promise<void> {
   }
 }
 
-async function makeTreeWritable(target: string): Promise<void> {
-  let info;
-  try {
-    info = await lstat(target);
-  } catch (err: unknown) {
-    if (isMissingEntryError(err)) {
-      return;
-    }
-    throw err;
-  }
-  if (info.isSymbolicLink()) {
-    return;
-  }
-  if (info.isDirectory()) {
-    await chmod(target, 0o700);
-    const entries = await readdir(target);
-    for (const entry of entries) {
-      await makeTreeWritable(join(target, entry));
-    }
-    return;
-  }
-  if (info.isFile()) {
-    await chmod(target, 0o600);
-  }
-}
-
 async function cleanupPrebuiltDir(distDir: string): Promise<void> {
-  if (!isAbsolute(distDir) || !basename(distDir).startsWith(PREBUILT_BOARD_DIR_PREFIX)) {
-    return;
-  }
-  await makeTreeWritable(distDir);
-  await rm(distDir, { recursive: true, force: true });
+  await removeReadOnlyTree(distDir, PREBUILT_BOARD_DIR_PREFIX);
 }
 
 function restoreEnvVar(previousValue: string | undefined): void {
