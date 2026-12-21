@@ -1,17 +1,23 @@
 // #1111 验收预写共用桩（源码检出直装）：零拷贝克隆跑测试的这份 node（APFS clonefile / reflink，交办人真实的 node 一字不动）、文件指纹、
-// 带 inode 的整树清单、写盘观察（按 inode 记账：硬链接回已有 inode 不算写；递归 fs.watch 记下全程出现过的 .tar.gz，建了又删的也算），
+// 带 inode 的整树清单、写盘观察（按 inode 记账：硬链接回已有 inode 不算写；递归 fs.watch 记下全程出现过的 .tar.gz，建了又删的也算；
+// 开始前迟到的旧事件不记，收尾先等迟到的事件送齐再关），
 // 从当前仓库同一提交克隆一份合规的本地检出（干净、HEAD 是 origin/main 的祖先），以及让已装 orca 的打包子进程找得到 pnpm 的环境。
 // 只用 Node 标准库与 @orca-board/contract 公开入口，不碰实现内部函数。
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
 import { appendFile, chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join, relative } from "node:path";
+import { basename, delimiter, dirname, join, relative } from "node:path";
 import { RELEASE_PUBLIC_KEY_REPO_PATH } from "@orca-board/contract";
 import { REPO_ROOT, runProcess } from "./install-release.e2e-helper.ts";
 
 /** 测试文件载入时的进程环境（测试隔离已钉好 pnpm 的缓存与仓库位置）。 */
 const LAUNCH_ENV: Readonly<Record<string, string | undefined>> = { ...process.env };
 const ARCHIVE_NAME_RE = /\.(?:tar\.gz|tgz)$/u;
+/** 收尾等 watch 报出结束标记的上限：e2e 单条 20 秒，升级本身实测约 7～9 秒（本机负载 5～20），只多等这么久。 */
+const FLUSH_TIMEOUT_MS = 5_000;
+/** 开始标记的放置间隔（watch 报出任一个之前一直补放）。 */
+const MARK_INTERVAL_MS = 100;
+const markerName = (kind: string): string => `.write-observer-${kind}-${randomBytes(6).toString("hex")}`;
 
 /** 把跑测试的这份 node 零拷贝克隆到 dest（克隆不可用时退回普通拷贝），权限 0755；返回 dest。 */
 export async function cloneHostNode(dest: string): Promise<string> {
@@ -79,8 +85,11 @@ export async function inodeTree(root: string): Promise<TreeEntry[]> {
 }
 
 /**
- * 写盘观察：start 时记下各根目录已有普通文件的 inode；checkpoint 把新出现的 inode 按见过的最大字节数记账（硬链接回已有 inode 不算新写）；
- * 递归 fs.watch 记下全程出现过的 .tar.gz / .tgz 路径（子进程里建了又删的也能看到名字）。
+ * 写盘观察：start 时记下各根目录已有普通文件的 inode；checkpoint 先等 watch 把迟到的事件送齐，再把新出现的 inode 按见过的最大字节数记账
+ * （硬链接回已有 inode 不算新写）；递归 fs.watch 记下全程出现过的 .tar.gz / .tgz 路径（子进程里建了又删的也能看到名字）。
+ * macOS FSEvents 高负载时事件会晚几秒送达（本机负载 15 左右实测 0.8～4.4 秒，偶有 20 秒以上），两头各用空标记文件对齐（事件按发生顺序送达）：
+ * watch 报出开始标记之前到的归档事件是开始前的旧事件（例如准备阶段 install.sh 下载又删掉的安装包），不记；收尾等 watch 报出结束标记再关，
+ * 免得尾段的归档事件被丢掉。两处都尽力而为：等不到只告警、不判失败（CI 的 Linux 走 Node 用户态递归 watch，inotify 不补发旧事件，标记几乎立刻就到）。
  */
 export class WriteObserver {
   readonly watchErrors: string[] = [];
@@ -89,6 +98,10 @@ export class WriteObserver {
   private readonly written = new Map<string, number>();
   private readonly archiveHits = new Set<string>();
   private readonly watchers: FSWatcher[] = [];
+  private readonly markerSeen = new Map<string, () => void>();
+  private readonly armedRoots = new Set<string>();
+  private arming: Promise<void> = Promise.resolve();
+  private stopArming = false;
 
   constructor(roots: readonly string[]) {
     this.roots = roots;
@@ -99,14 +112,57 @@ export class WriteObserver {
       await mkdir(root, { recursive: true });
       for (const entry of await inodeTree(root)) if (entry.kind === "file") this.known.add(entry.inode);
       const watcher = watch(root, { recursive: true }, (...[, name]) => {
-        if (name !== null && ARCHIVE_NAME_RE.test(name)) this.archiveHits.add(join(root, name));
+        if (name === null) return;
+        if (this.armedRoots.has(root) && ARCHIVE_NAME_RE.test(name)) this.archiveHits.add(join(root, name));
+        this.markerSeen.get(basename(name))?.();
       });
       watcher.on("error", (err: Error) => { this.watchErrors.push(`${root}: ${err.message}`); });
       this.watchers.push(watcher);
     }
+    this.stopArming = false;
+    this.arming = Promise.all(this.roots.map((root) => this.arm(root))).then(
+      () => undefined,
+      (err: unknown) => { this.watchErrors.push(`arming: ${err instanceof Error ? err.message : String(err)}`); },
+    );
+  }
+
+  /** 每 MARK_INTERVAL_MS 放一个开始标记（watch 刚建好时最早的事件可能丢），直到 watch 报出其中一个或 checkpoint 开始；不阻塞调用方。 */
+  private async arm(root: string): Promise<void> {
+    const names: string[] = [];
+    while (!this.armedRoots.has(root) && !this.stopArming) {
+      const name = markerName("start");
+      this.markerSeen.set(name, () => { this.armedRoots.add(root); });
+      names.push(name);
+      await writeFile(join(root, name), "");
+      await new Promise<void>((done) => { setTimeout(done, MARK_INTERVAL_MS); });
+    }
+    await Promise.all(names.map((name) => rm(join(root, name), { force: true })));
+  }
+
+  /** 每个根目录放一个结束标记，等 watch 按序报出它（此前的事件都已送到）再删掉；最多等 FLUSH_TIMEOUT_MS。 */
+  private async flush(): Promise<void> {
+    await Promise.all(this.roots.map(async (root) => {
+      const name = markerName("flush");
+      const seen = new Promise<boolean>((done) => {
+        const timer = setTimeout(() => { done(false); }, FLUSH_TIMEOUT_MS);
+        this.markerSeen.set(name, () => { clearTimeout(timer); done(true); });
+      });
+      await writeFile(join(root, name), "");
+      const delivered = await seen;
+      await rm(join(root, name), { force: true });
+      if (!delivered) {
+        process.emitWarning(`WriteObserver: watch on ${root} did not report its flush marker within ${String(FLUSH_TIMEOUT_MS)}ms (start marker seen: ${this.armedRoots.has(root) ? "yes" : "no"}); archive events near the end may be missed`);
+      } else if (!this.armedRoots.has(root)) {
+        process.emitWarning(`WriteObserver: watch on ${root} never reported a start marker; archive events were not recorded`);
+      }
+    }));
+    await new Promise<void>((done) => { setImmediate(done); });
   }
 
   async checkpoint(): Promise<void> {
+    this.stopArming = true;
+    await this.arming;
+    await this.flush();
     for (const root of this.roots) {
       for (const entry of await inodeTree(root)) {
         if (entry.kind !== "file") continue;
@@ -117,6 +173,7 @@ export class WriteObserver {
   }
 
   stop(): void {
+    this.stopArming = true;
     for (const watcher of this.watchers.splice(0)) watcher.close();
   }
 
