@@ -13,6 +13,17 @@ interface ActiveProcessLease {
   readonly dispose: () => void;
 }
 
+export interface WorkerLimitProjectLike {
+  readonly config: { maxWorkers: number };
+}
+
+export interface WorkerLimitContextLike extends WorkerLimitProjectLike {
+  readonly vitest: {
+    readonly config: { maxWorkers: number };
+    readonly projects: readonly WorkerLimitProjectLike[];
+  };
+}
+
 function getActiveProcessLease(): ActiveProcessLease | null {
   const stored: unknown = Reflect.get(globalThis, ACTIVE_LEASE_KEY);
   if (
@@ -41,16 +52,34 @@ function getActiveProcessLease(): ActiveProcessLease | null {
   return null;
 }
 
-function resolveRequestedSlots(
-  project: TestProject,
+export function resolveAndClampRequestedSlots(
+  project: WorkerLimitContextLike,
   defaultSlots: number,
   maxDeviceSlots: number,
+  writeNotice?: (text: string) => void,
 ): number {
-  const configured: unknown = project.vitest.config.maxWorkers;
-  if (typeof configured === "number" && Number.isInteger(configured) && configured >= 1) {
-    return Math.min(configured, maxDeviceSlots);
+  const configured = project.vitest.config.maxWorkers;
+  const requested =
+    Number.isInteger(configured) && configured >= 1 ? configured : defaultSlots;
+  const effectiveSlots = Math.min(requested, maxDeviceSlots);
+  let clamped = false;
+  if (project.vitest.config.maxWorkers > effectiveSlots) {
+    project.vitest.config.maxWorkers = effectiveSlots;
+    clamped = true;
   }
-  return Math.min(defaultSlots, maxDeviceSlots);
+  for (const subProject of [project, ...project.vitest.projects]) {
+    if (subProject.config.maxWorkers > effectiveSlots) {
+      subProject.config.maxWorkers = effectiveSlots;
+      clamped = true;
+    }
+  }
+  if (clamped && requested > maxDeviceSlots) {
+    const notify = writeNotice ?? ((text: string) => { process.stderr.write(text); });
+    notify(
+      `[test-concurrency] 提示：请求的 maxWorkers=${String(requested)} 超过同设备上限 ${String(maxDeviceSlots)}，已自动封顶为 ${String(effectiveSlots)}。\n`,
+    );
+  }
+  return effectiveSlots;
 }
 
 function registerProcessLease(handle: QuotaHandle): ActiveProcessLease {
@@ -58,29 +87,16 @@ function registerProcessLease(handle: QuotaHandle): ActiveProcessLease {
   const onExit = (): void => {
     handle.release();
   };
-  const onSignal = (signal: NodeJS.Signals): void => {
-    const hadOtherListeners = process.listenerCount(signal) > 1;
-    dispose();
-    if (!hadOtherListeners) {
-      process.kill(process.pid, signal);
-    }
-  };
-  const onSigint = (): void => { onSignal("SIGINT"); };
-  const onSigterm = (): void => { onSignal("SIGTERM"); };
 
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
     process.off("exit", onExit);
-    process.off("SIGINT", onSigint);
-    process.off("SIGTERM", onSigterm);
     Reflect.set(globalThis, ACTIVE_LEASE_KEY, null);
     handle.release();
   };
 
   process.once("exit", onExit);
-  process.once("SIGINT", onSigint);
-  process.once("SIGTERM", onSigterm);
 
   const entry: ActiveProcessLease = { refCount: 1, dispose };
   Reflect.set(globalThis, ACTIVE_LEASE_KEY, entry);
@@ -97,6 +113,9 @@ export default async function setupTestConcurrency(
 
   const existing = getActiveProcessLease();
   if (existing !== null) {
+    if (project.config.maxWorkers > plan.maxWorkersPerDevice) {
+      project.config.maxWorkers = plan.maxWorkersPerDevice;
+    }
     existing.refCount += 1;
     let releasedRef = false;
     return () => {
@@ -109,7 +128,7 @@ export default async function setupTestConcurrency(
     };
   }
 
-  const requestedSlots = resolveRequestedSlots(
+  const requestedSlots = resolveAndClampRequestedSlots(
     project,
     plan.maxWorkersPerRun,
     plan.maxWorkersPerDevice,
