@@ -85,12 +85,11 @@ export interface GithubMergeParams {
 const PR_MERGE_STATE_QUERY = [
   "query($owner: String!, $name: String!, $number: Int!) {",
   "  repository(owner: $owner, name: $name) {",
-  "    allowRebaseMerge allowSquashMerge allowMergeCommit autoMergeAllowed",
-  "    mergeQueue { id url }",
+  "    rebaseMergeAllowed squashMergeAllowed mergeCommitAllowed autoMergeAllowed",
   "    pullRequest(number: $number) {",
   "      number url state headRefOid baseRefName",
-  "      baseRef { name branchProtectionRule { requiresMergeQueue } }",
-  "      isInMergeQueue mergeQueueEntry { state position }",
+  "      baseRef { name }",
+  "      isMergeQueueEnabled isInMergeQueue mergeQueueEntry { state position }",
   "      autoMergeRequest { enabledAt mergeMethod }",
   "      mergeQueue { id url }",
   "      statusCheckRollup { state contexts(first: 100) { nodes {",
@@ -109,20 +108,19 @@ const PullRequestSchema = z.object({
   state: z.enum(["OPEN", "MERGED", "CLOSED"]),
   headRefOid: z.string().min(1),
   baseRefName: z.string().optional().default(""),
-  baseRef: z.object({ name: z.string().optional(), branchProtectionRule: z.object({ requiresMergeQueue: z.boolean().optional() }).nullish() }).nullish(),
+  baseRef: z.object({ name: z.string().optional() }).nullish(),
+  isMergeQueueEnabled: z.boolean().optional().default(false),
   isInMergeQueue: z.boolean().optional().default(false),
   mergeQueueEntry: z.object({ state: z.string(), position: z.number().int().nullish() }).nullish(),
   autoMergeRequest: z.object({ enabledAt: z.string(), mergeMethod: z.string().nullish() }).nullish(),
   mergeQueue: MergeQueueSchema,
   statusCheckRollup: RollupSchema.nullish(),
-  commits: z.object({ nodes: z.array(z.object({ commit: z.object({ oid: z.string().optional(), statusCheckRollup: RollupSchema.nullish() }).nullish() })).nullish() }).nullish(),
 });
 const RepositorySchema = z.object({
-  allowRebaseMerge: z.boolean(),
-  allowSquashMerge: z.boolean(),
-  allowMergeCommit: z.boolean(),
+  rebaseMergeAllowed: z.boolean(),
+  squashMergeAllowed: z.boolean(),
+  mergeCommitAllowed: z.boolean(),
   autoMergeAllowed: z.boolean().optional().default(false),
-  mergeQueue: MergeQueueSchema,
   pullRequest: PullRequestSchema.nullish(),
 });
 const GraphqlResponseSchema = z.object({
@@ -171,15 +169,14 @@ function buildSnapshot(
   pullRequest: z.infer<typeof PullRequestSchema>,
 ): PullRequestMergeStateSnapshot {
   const repoAllowedMethods = RepoAllowedMergeMethodsSchema.parse({
-    allowRebaseMerge: repository.allowRebaseMerge,
-    allowSquashMerge: repository.allowSquashMerge,
-    allowMergeCommit: repository.allowMergeCommit,
+    allowRebaseMerge: repository.rebaseMergeAllowed,
+    allowSquashMerge: repository.squashMergeAllowed,
+    allowMergeCommit: repository.mergeCommitAllowed,
   });
-  const rollup = pullRequest.statusCheckRollup ?? pullRequest.commits?.nodes?.[0]?.commit?.statusCheckRollup ?? null;
+  const rollup = pullRequest.statusCheckRollup ?? null;
   const requiresMergeQueue =
-    (pullRequest.mergeQueue !== null && pullRequest.mergeQueue !== undefined) ||
-    (repository.mergeQueue !== null && repository.mergeQueue !== undefined) ||
-    pullRequest.baseRef?.branchProtectionRule?.requiresMergeQueue === true;
+    pullRequest.isMergeQueueEnabled ||
+    (pullRequest.mergeQueue !== null && pullRequest.mergeQueue !== undefined);
   return {
     remote,
     repoSlug,
