@@ -64,8 +64,8 @@ function hcStatusFields(status: HcStatus): { readonly turn: number; readonly rep
   return { turn: 1, reported: true, status: { state: status, app } };
 }
 
-function toDotTerminalSpec(workDir: string, spec: DotTerminal, index: number): FakeHerdrTerminalSpec {
-  const createdMs = Date.now() - 120_000 + index * 1_000;
+function toDotTerminalSpec(workDir: string, spec: DotTerminal, index: number, baseCreatedMs: number): FakeHerdrTerminalSpec {
+  const createdMs = baseCreatedMs + index * 1_000;
   const program = spec.status === "shell" ? "bash" : "claude";
   return {
     ...hcStatusFields(spec.status),
@@ -86,11 +86,12 @@ function toDotTerminalSpec(workDir: string, spec: DotTerminal, index: number): F
 async function startDotFakeHerdr(rootDir: string, terminals: readonly DotTerminal[]): Promise<FakeHerdrServerHandle> {
   const workDir = join(rootDir, "demo-repo");
   mkdirSync(workDir, { recursive: true });
+  const baseCreatedMs = Date.now() - 150_000;
   return startFakeHerdrServer({
     coreInfo: { id: "local-core", name: "local-host" },
     matchTerminalByName: true,
     stripAttachMachinePrefix: true,
-    terminals: terminals.map((spec, index) => toDotTerminalSpec(workDir, spec, index)),
+    terminals: terminals.map((spec, index) => toDotTerminalSpec(workDir, spec, index, baseCreatedMs)),
   });
 }
 

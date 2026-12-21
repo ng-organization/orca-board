@@ -88,10 +88,10 @@ function statusFields(kind: HcKind): { readonly turn: number; readonly reported:
   return { turn: 1, reported: true, status };
 }
 
-function toScenarioSpec(rootDir: string, spec: ScenarioTerminal, index: number): FakeHerdrTerminalSpec {
+function toScenarioSpec(rootDir: string, spec: ScenarioTerminal, index: number, baseCreatedMs: number): FakeHerdrTerminalSpec {
   const cwd = spec.cwd.startsWith("/") ? spec.cwd : join(rootDir, spec.cwd);
   const program = spec.kind === "shell" ? "bash" : "claude";
-  const created = Date.now() - 120_000 + index * 1_000;
+  const created = baseCreatedMs + index * 1_000;
   const pid = 5_000 + index;
   return {
     ...statusFields(spec.kind),
@@ -101,7 +101,7 @@ function toScenarioSpec(rootDir: string, spec: ScenarioTerminal, index: number):
     parent: spec.parent ?? null,
     cwd,
     createdMs: created,
-    statusMs: created + 30_000,
+    statusMs: created + 60_000,
     pid,
     argv: [program],
     foreground: { pid: pid + 100, name: program, argv: [program], cwd },
@@ -114,10 +114,11 @@ async function startRowsFakeHerdr(rootDir: string): Promise<FakeHerdrServerHandl
   const localDir = join(rootDir, LOCAL_PROJECT);
   mkdirSync(localDir, { recursive: true });
   execFileSync("git", ["init", "-q", localDir], { stdio: "ignore" });
+  const baseCreatedMs = Date.now() - 150_000;
   return startFakeHerdrServer({
     coreInfo: { id: "rows-399-core", name: "rows-399-host" },
     machines: MACHINES,
-    terminals: SCENARIO.map((spec, index) => toScenarioSpec(rootDir, spec, index)),
+    terminals: SCENARIO.map((spec, index) => toScenarioSpec(rootDir, spec, index, baseCreatedMs)),
     handlers: {
       "machine.exec": (params) => {
         const parsed = ExecParamsSchema.safeParse(params);
