@@ -15,7 +15,11 @@ import {
   checkConsistentMachineReachability,
   checkUniqueProjects,
 } from "./schemas.ts";
-import { SnapshotReasonSchema } from "../shared/vocabulary.ts";
+import {
+  AgentAnomalySchema,
+  AgentWaitingOnSchema,
+  SnapshotReasonSchema,
+} from "../shared/vocabulary.ts";
 
 export const SubscribeEventsInputSchema = z.strictObject({
   afterSeq: EventSeqSchema.optional(),
@@ -92,6 +96,9 @@ export const AgentActivityEventSchema = z.strictObject({
   serverTime: IsoTimestampSchema,
   agentId: AgentIdSchema,
   activity: z.string().min(1).max(500).nullable(),
+  lastActivityAt: IsoTimestampSchema.optional(),
+  waitingOn: AgentWaitingOnSchema.nullable().optional(),
+  anomaly: AgentAnomalySchema.nullable().optional(),
 });
 export type AgentActivityEvent = z.infer<typeof AgentActivityEventSchema>;
 

@@ -1,6 +1,6 @@
 import {
   decideSseResumeAction,
-  type AgentActivityEvent, type AgentId, type AlertTriggeredEvent,
+  type AgentActivityEvent, type AgentAnomaly, type AgentId, type AgentWaitingOn, type AlertTriggeredEvent,
   type ConversationUpdatedEvent, type DeviceId, type ProjectGroup,
   type PushDeliveryAlertEvent, type QuestionId, type QuestionsChangedEvent,
   type Segment5BoardEvent, type SnapshotEvent, type VapidRotatedEvent,
@@ -37,9 +37,15 @@ interface SubscriberQueue {
   revoked: boolean;
 }
 
+interface AgentActivityExtras {
+  readonly lastActivityAt?: string;
+  readonly waitingOn?: AgentWaitingOn | null;
+  readonly anomaly?: AgentAnomaly | null;
+}
+
 export interface BoardEventBus {
   publishDurable(draft: DurableBoardEventDraft, liveActivity?: string | null): DurableBoardEvent;
-  publishActivity(agentId: AgentId, activity: string | null): AgentActivityEvent;
+  publishActivity(agentId: AgentId, activity: string | null, extras?: AgentActivityExtras): AgentActivityEvent;
   publishConversationUpdated(agentId: AgentId, conversationSeq: number): ConversationUpdatedEvent;
   publishQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): QuestionsChangedEvent;
   publishAlertEvent(draft: AlertEphemeralEventDraft): AlertEphemeralEvent;
@@ -124,13 +130,16 @@ class BoardEventBusImpl implements BoardEventBus {
     return persisted;
   }
 
-  publishActivity(agentId: AgentId, activity: string | null): AgentActivityEvent {
+  publishActivity(agentId: AgentId, activity: string | null, extras?: AgentActivityExtras): AgentActivityEvent {
     const event: AgentActivityEvent = {
       kind: "agent_activity",
       seq: this.options.store.getEventRetentionBounds().latestSeq,
       serverTime: this.now().toISOString(),
       agentId,
       activity,
+      ...(extras?.lastActivityAt !== undefined ? { lastActivityAt: extras.lastActivityAt } : {}),
+      ...(extras?.waitingOn !== undefined ? { waitingOn: extras.waitingOn } : {}),
+      ...(extras?.anomaly !== undefined ? { anomaly: extras.anomaly } : {}),
     };
     this.pushToAll(event);
     return event;

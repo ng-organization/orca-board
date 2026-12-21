@@ -26,6 +26,10 @@ import {
 } from "./board-terminal-screen.ts";
 import { executeRenameAgent } from "./board-agent-rename.ts";
 import { executePinTerminal } from "./board-terminal-pin.ts";
+import {
+  applyActiveMergeTasksOnBoard,
+  applyWorkGroupContextOnBoard,
+} from "./board-activity-events.ts";
 import type { ActiveMergeTaskSummary, WorkGroupBoardContext } from "./board-activity-state.ts";
 import { buildDecoratedOwnerProjects } from "./plain-terminal-registry.ts";
 import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
@@ -271,8 +275,8 @@ class BoardServiceImpl implements BoardService {
     this.state.eventBus.publishConversationUpdated(agentId, conversationSeq);
   }
 
-  updateActiveMergeTasks(tasks: readonly ActiveMergeTaskSummary[]): void { this.state.activeMergeTasks = [...tasks]; }
-  updateWorkGroupContext(context: WorkGroupBoardContext): void { this.state.workGroupContext = context; }
+  updateActiveMergeTasks(tasks: readonly ActiveMergeTaskSummary[]): void { applyActiveMergeTasksOnBoard(this.state, tasks); }
+  updateWorkGroupContext(context: WorkGroupBoardContext): void { applyWorkGroupContextOnBoard(this.state, context); }
 
   notifyQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void {
     this.state.eventBus.publishQuestionsChanged(changeKind, questionId, pendingCount);

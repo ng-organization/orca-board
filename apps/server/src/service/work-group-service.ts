@@ -26,7 +26,7 @@ import { WorkGroupMergeWatcher, type WorkGroupMergeWatcherDeps } from "./work-gr
 import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
 import { normalizeStartIssueQueue, setWorkGroupQueueInDocs } from "./work-group-queue.ts";
-import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot } from "./work-group-reconcile.ts";
+import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot, scheduleWorkGroupBoardContextRefresh } from "./work-group-reconcile.ts";
 import { runReportWorkGroupOp, runWaitWorkGroupOp } from "./work-group-report-ops.ts";
 import { disbandWorkGroupInDocs, getWorkGroupFromDocs, listWorkGroupsFromDocs, startWorkGroupInDocs, type RosterOpContext } from "./work-group-roster-ops.ts";
 import { startSideTaskOp } from "./work-group-side.ts";
@@ -100,6 +100,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     const listeners = this.waitListeners.get(groupId);
     if (listeners !== undefined) for (const fn of [...listeners]) fn();
     this.supervisor.triggerEventPatrol();
+    scheduleWorkGroupBoardContextRefresh({ herdrClient: this.opts.herdrClient, boardService: this.opts.boardService, logger: this.opts.logger });
   }
 
   private async wrapCall<T>(fn: () => Promise<WorkGroupResult<T>>): Promise<WorkGroupResult<T>> {

@@ -7,25 +7,25 @@ import {
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
 import {
-  BoardActivityTracker,
-  DEFAULT_STALL_MINUTES,
-  EMPTY_WORK_GROUP_BOARD_CONTEXT,
-  type ActiveMergeTaskSummary,
-  type WorkGroupBoardContext,
+  decorateAgentForPublish, publishLiveActivityOnBoard, restoreBoardLineageAndCrashes,
+} from "./board-activity-events.ts";
+import {
+  BoardActivityTracker, DEFAULT_STALL_MINUTES, EMPTY_WORK_GROUP_BOARD_CONTEXT,
+  type ActiveMergeTaskSummary, type WorkGroupBoardContext,
 } from "./board-activity-state.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
 import {
   buildScopedIds, durableSummaryEquals, parseHerdrAddress, projectSummaryEquals,
 } from "./board-helpers.ts";
-import { MachineRegistry, loadActiveCrashEntries, type PublishedEntry } from "./board-machine-registry.ts";
+import { MachineRegistry, type PublishedEntry } from "./board-machine-registry.ts";
 import { ProjectLineageTracker } from "./board-project-grouping.ts";
 import type { ResolvedMachineTarget } from "./board-reconciler.ts";
 import type {
   AgentLifecycleEvent, AgentLifecycleListener, BoardServiceOptions, MarkReadResult,
 } from "./board-terminal-screen.ts";
 import type { BoardEventBus } from "./event-bus.ts";
-import { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
 import { NameLabelWriter } from "./name-label-writer.ts";
+import { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
 import { SeenLabelWriter } from "./seen-label-writer.ts";
 import { createStatusClearTracker, type StatusClearTracker } from "./status-clear-tracker.ts";
 
@@ -62,34 +62,6 @@ export interface BoardRuntimeState {
 
 const DEFAULT_STATUS_CLEAR_GRACE_MS = 1000;
 
-function restoreLineageAndCrashes(
-  store: BoardServiceOptions["store"],
-  nowIso: string,
-  remoteProjectAliases: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>,
-  localMachineLabel: string,
-): {
-  readonly projectsById: Map<string, ProjectSummary>;
-  readonly publishedByAgentId: Map<AgentId, PublishedEntry>;
-  readonly lineage: ProjectLineageTracker;
-  readonly preRestartAgentIds: Set<AgentId>;
-} {
-  const projectsById = new Map<string, ProjectSummary>();
-  const publishedByAgentId = new Map<AgentId, PublishedEntry>();
-  const lineage = new ProjectLineageTracker();
-  const preRestartAgentIds = new Set<AgentId>();
-  for (const rec of store.listAgentRecords()) preRestartAgentIds.add(rec.agentId);
-  for (const restored of loadActiveCrashEntries(store, nowIso, remoteProjectAliases, localMachineLabel)) {
-    projectsById.set(restored.entry.project.id, restored.entry.project);
-    publishedByAgentId.set(restored.agentId, restored.entry);
-    lineage.set(
-      restored.entry.summary.terminalId,
-      restored.entry.project,
-      restored.entry.summary.parentTerminalId,
-    );
-  }
-  return { projectsById, publishedByAgentId, lineage, preRestartAgentIds };
-}
-
 function buildIsRecognizedAgent(
   machines: MachineRegistry,
   recognizeProvider: BoardRuntimeState["recognizeProvider"],
@@ -105,6 +77,15 @@ function buildIsRecognizedAgent(
   };
 }
 
+function buildRecognizeProvider(options: BoardServiceOptions): BoardRuntimeState["recognizeProvider"] {
+  return (terminal, agentId) =>
+    recognizeAgentProvider({
+      terminal,
+      persistedProvider: options.store.getAgentRecord(agentId)?.provider ?? null,
+      ...(options.extraKnownCommands !== undefined ? { extraCommands: options.extraKnownCommands } : {}),
+    });
+}
+
 export function createBoardRuntimeState(
   options: BoardServiceOptions,
   callbacks: {
@@ -117,31 +98,51 @@ export function createBoardRuntimeState(
   const now = options.now ?? (() => new Date());
   const localMachineLabel = options.localMachineLabel ?? DEFAULT_LOCAL_MACHINE_FALLBACK_NAME;
   const machines = new MachineRegistry(options.store, localMachineLabel);
-  const terminalsByAddress = new Map<string, HerdrTerminal>();
   const remoteProjectAliases = buildRemoteProjectAliasTargets(options.remoteAliases);
-  const restored = restoreLineageAndCrashes(options.store, now().toISOString(), remoteProjectAliases, localMachineLabel);
-  const recognizeProvider = (terminal: HerdrTerminal, agentId: AgentId) =>
-    recognizeAgentProvider({
-      terminal,
-      persistedProvider: options.store.getAgentRecord(agentId)?.provider ?? null,
-      ...(options.extraKnownCommands !== undefined
-        ? { extraCommands: options.extraKnownCommands }
-        : {}),
-    });
-  return {
-    options, now, machines, terminalsByAddress, remoteProjectAliases, ...restored,
-    statusClearTracker: createStatusClearTracker({ graceMs: options.statusClearGraceMs ?? DEFAULT_STATUS_CLEAR_GRACE_MS, onExpire: callbacks.onClearGraceExpire }),
-    throttler: createActivityThrottler({ throttleMs: options.activityThrottleMs, now: () => now().getTime(), emit: (agentId, activity) => { options.eventBus.publishActivity(agentId, activity); } }),
-    nameLabelWriter: new NameLabelWriter(options.herdrClient), seenLabelWriter: new SeenLabelWriter(options.herdrClient, options.logger),
-    eventBus: options.eventBus, plainTerminals: new PlainTerminalRegistry(),
-    addressByAgentId: new Map<AgentId, string>(), activitiesByAgentId: new Map<AgentId, string | null>(),
-    conversationSeqByAgentId: new Map<AgentId, number>(), activityTracker: new BoardActivityTracker(),
-    stallMinutes: options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES, activeMergeTasks: [],
-    workGroupContext: EMPTY_WORK_GROUP_BOARD_CONTEXT, lifecycleListeners: new Set<AgentLifecycleListener>(),
-    recognizeProvider, isRecognizedAgent: buildIsRecognizedAgent(machines, recognizeProvider),
-    syncAndGetMachineInfo: callbacks.syncAndGetMachineInfo, syncOtherProjects: callbacks.syncOtherProjects,
+  const restored = restoreBoardLineageAndCrashes(
+    options.store,
+    now().toISOString(),
+    remoteProjectAliases,
+    localMachineLabel,
+  );
+  const recognizeProvider = buildRecognizeProvider(options);
+  const state: BoardRuntimeState = {
+    options,
+    now,
+    machines,
+    terminalsByAddress: new Map<string, HerdrTerminal>(),
+    remoteProjectAliases,
+    ...restored,
+    statusClearTracker: createStatusClearTracker({
+      graceMs: options.statusClearGraceMs ?? DEFAULT_STATUS_CLEAR_GRACE_MS,
+      onExpire: callbacks.onClearGraceExpire,
+    }),
+    throttler: createActivityThrottler({
+      throttleMs: options.activityThrottleMs,
+      now: () => now().getTime(),
+      emit: (agentId, activity) => {
+        publishLiveActivityOnBoard(state, agentId, activity);
+      },
+    }),
+    nameLabelWriter: new NameLabelWriter(options.herdrClient),
+    seenLabelWriter: new SeenLabelWriter(options.herdrClient, options.logger),
+    eventBus: options.eventBus,
+    plainTerminals: new PlainTerminalRegistry(),
+    addressByAgentId: new Map<AgentId, string>(),
+    activitiesByAgentId: new Map<AgentId, string | null>(),
+    conversationSeqByAgentId: new Map<AgentId, number>(),
+    activityTracker: new BoardActivityTracker(),
+    stallMinutes: options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES,
+    activeMergeTasks: [],
+    workGroupContext: EMPTY_WORK_GROUP_BOARD_CONTEXT,
+    lifecycleListeners: new Set<AgentLifecycleListener>(),
+    recognizeProvider,
+    isRecognizedAgent: buildIsRecognizedAgent(machines, recognizeProvider),
+    syncAndGetMachineInfo: callbacks.syncAndGetMachineInfo,
+    syncOtherProjects: callbacks.syncOtherProjects,
     pruneExpiredCrashes: callbacks.pruneExpiredCrashes,
   };
+  return state;
 }
 
 export function emitBoardLifecycle(state: BoardRuntimeState, event: AgentLifecycleEvent): void {
@@ -167,12 +168,9 @@ export function publishAgentOnBoard(
   const prevActivity = state.activitiesByAgentId.get(summary.id) ?? null;
   state.activitiesByAgentId.set(summary.id, activity);
   const convSeq = state.conversationSeqByAgentId.get(summary.id);
-  const decorated: AgentSummary =
+  const withConv: AgentSummary =
     convSeq !== undefined ? { ...summary, conversationSeq: convSeq } : summary;
-  const addr = state.addressByAgentId.get(decorated.id);
-  state.activityTracker.recordSummary(
-    decorated, activity, convSeq, addr !== undefined ? state.terminalsByAddress.get(addr) : undefined, state.now().toISOString(),
-  );
+  const decorated = decorateAgentForPublish(state, withConv, activity, convSeq);
   state.publishedByAgentId.set(summary.id, { summary: decorated, project });
   const durableChanged =
     prevEntry === undefined ||
@@ -181,7 +179,12 @@ export function publishAgentOnBoard(
   if (durableChanged) {
     state.throttler.cancel(decorated.id);
     state.eventBus.publishDurable(
-      { kind: "agent_upserted", serverTime: state.now().toISOString(), project, agent: decorated },
+      {
+        kind: "agent_upserted",
+        serverTime: state.now().toISOString(),
+        project,
+        agent: decorated,
+      },
       activity,
     );
     emitBoardLifecycle(state, {
