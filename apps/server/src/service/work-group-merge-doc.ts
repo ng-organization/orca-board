@@ -23,6 +23,7 @@ import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
+import type { ActiveMergeTaskSummary } from "./board-activity-state.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { pruneInboxEntries } from "./work-group-inbox.ts";
 import { loadFreshMachineLookup, resolveTerminalRef } from "./work-group-terminal-address.ts";
@@ -45,6 +46,7 @@ export interface WorkGroupMergeWatcherDeps {
   readonly logger: ServerLogger;
   readonly now: () => Date;
   readonly onReportAdvanced: (groupId: WorkGroupDocGroupId) => void;
+  readonly onActiveMergesChanged?: (tasks: readonly ActiveMergeTaskSummary[]) => void;
 }
 
 export function buildMergeSlotKey(groupId: WorkGroupDocGroupId, prNumber: number): string {

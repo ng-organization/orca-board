@@ -189,14 +189,16 @@ function shouldAutoReclaimHolder(
   return terminal === undefined || terminal.state === "finished";
 }
 
-export async function readSlotHolderSnapshot(herdrClient: HerdrClientPort): Promise<ReadonlySet<string>> {
+export async function readSlotHolderSnapshot(
+  herdrClient: HerdrClientPort,
+): Promise<{ readonly doc: OrcaSlotsDoc | null; readonly holders: ReadonlySet<string> }> {
   const { value } = await readDocOrNull(herdrClient, ORCA_SLOTS_DOC_NAME, parseSlotsDoc);
   const holders = new Set<string>();
   for (const s of value?.scopes ?? []) {
     for (const h of s.holders) holders.add(h.holder);
     for (const q of s.queue) holders.add(q.holder);
   }
-  return holders;
+  return { doc: value, holders };
 }
 
 function sweepSlotsDoc(

@@ -2,6 +2,7 @@ import {
   AgentIdSchema, LOCAL_MACHINE_CODE,
   type AgentId, type AgentProvider, type AgentSummary, type DeviceId,
   type Identity, type ListAgentsOutput, type MachineCode, type MarkAgentReadOutput,
+  type OrchestrationLimits,
   type PinTerminalOutput, type ProjectSummary, type QuestionId,
   type QuestionsChangedEvent, type ReadTerminalScreenOutput, type RemoteAliases,
   type RemoteProjectAliasTarget, type RemoteRepoProjectId, type RenameAgentOutput,
@@ -28,6 +29,7 @@ import type {
   SendTerminalScreenInputResult,
 } from "./terminal-screen-stream-registry.ts";
 import type { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
+import type { ActiveMergeTaskSummary, WorkGroupBoardContext } from "./board-activity-state.ts";
 
 export type { ResizeTerminalScreenResult, SendTerminalScreenInputResult };
 
@@ -44,6 +46,7 @@ export interface BoardServiceOptions {
   readonly extraKnownCommands?: readonly KnownCommandRule[];
   readonly remoteAliases?: RemoteAliases;
   readonly localMachineLabel?: string;
+  readonly limits?: Pick<OrchestrationLimits, "stallMinutes">;
   readonly homeDir?: string;
   readonly now?: () => Date;
 }
@@ -83,6 +86,8 @@ export interface BoardService {
   getTerminalRuntime(terminalId: TerminalId): TerminalRuntimeTarget | null;
   getRemoteProjectAliases?(): ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>;
   notifyConversationUpdated(agentId: AgentId, conversationSeq: number): void;
+  updateActiveMergeTasks?(tasks: readonly ActiveMergeTaskSummary[]): void;
+  updateWorkGroupContext?(context: WorkGroupBoardContext): void;
   notifyQuestionsChanged?(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
   readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult>;

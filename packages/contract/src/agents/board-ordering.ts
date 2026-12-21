@@ -8,45 +8,51 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function attentionSince(agent: AgentSummary): string | null {
+  const anomaly = agent.anomaly ?? null;
+  if (anomaly !== null && agent.status === "waiting") {
+    return compareText(anomaly.since, agent.statusSince) <= 0
+      ? anomaly.since
+      : agent.statusSince;
+  }
+  if (anomaly !== null) {
+    return anomaly.since;
+  }
+  if (agent.status === "waiting") {
+    return agent.statusSince;
+  }
+  return null;
+}
+
+function compareByAttention(
+  aSince: string | null,
+  bSince: string | null,
+  a: { readonly name: string; readonly id: string },
+  b: { readonly name: string; readonly id: string },
+): number {
+  const aHot = aSince !== null;
+  const bHot = bSince !== null;
+  if (aHot !== bHot) {
+    return aHot ? -1 : 1;
+  }
+  if (aSince !== null && bSince !== null && aSince !== bSince) {
+    return compareText(aSince, bSince);
+  }
+  const nameDiff = compareText(a.name, b.name);
+  return nameDiff !== 0 ? nameDiff : compareText(a.id, b.id);
+}
+
 export function compareAgentSummaries(
   a: AgentSummary,
   b: AgentSummary,
 ): number {
-  const aWaiting = a.status === "waiting";
-  const bWaiting = b.status === "waiting";
-  if (aWaiting !== bWaiting) {
-    return aWaiting ? -1 : 1;
-  }
-  if (aWaiting && bWaiting && a.statusSince !== b.statusSince) {
-    return compareText(a.statusSince, b.statusSince);
-  }
-  const nameDiff = compareText(a.name, b.name);
-  if (nameDiff !== 0) {
-    return nameDiff;
-  }
-  return compareText(a.id, b.id);
+  return compareByAttention(attentionSince(a), attentionSince(b), a, b);
 }
 
 export function compareProjectGroups(a: ProjectGroup, b: ProjectGroup): number {
-  const topA = a.agents[0];
-  const topB = b.agents[0];
-  const aWaiting = topA?.status === "waiting";
-  const bWaiting = topB?.status === "waiting";
-  if (aWaiting !== bWaiting) {
-    return aWaiting ? -1 : 1;
-  }
-  if (
-    topA?.status === "waiting" &&
-    topB?.status === "waiting" &&
-    topA.statusSince !== topB.statusSince
-  ) {
-    return compareText(topA.statusSince, topB.statusSince);
-  }
-  const nameDiff = compareText(a.name, b.name);
-  if (nameDiff !== 0) {
-    return nameDiff;
-  }
-  return compareText(a.id, b.id);
+  const aSince = a.agents[0] !== undefined ? attentionSince(a.agents[0]) : null;
+  const bSince = b.agents[0] !== undefined ? attentionSince(b.agents[0]) : null;
+  return compareByAttention(aSince, bSince, a, b);
 }
 
 function buildProjectGroup(

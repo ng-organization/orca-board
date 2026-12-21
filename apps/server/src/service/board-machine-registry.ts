@@ -305,6 +305,11 @@ export function withAgentMachineReachability(
     ...(summary.conversationSeq !== undefined
       ? { conversationSeq: summary.conversationSeq }
       : {}),
+    ...(summary.lastActivityAt !== undefined
+      ? { lastActivityAt: summary.lastActivityAt }
+      : {}),
+    ...(summary.waitingOn !== undefined ? { waitingOn: summary.waitingOn } : {}),
+    ...(summary.anomaly !== undefined ? { anomaly: summary.anomaly } : {}),
     ...reachability,
   };
   return summary.status === "waiting"

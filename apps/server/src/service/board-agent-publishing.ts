@@ -6,25 +6,22 @@ import {
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createActivityThrottler, type ActivityThrottler } from "./activity-throttler.ts";
+import {
+  BoardActivityTracker,
+  DEFAULT_STALL_MINUTES,
+  EMPTY_WORK_GROUP_BOARD_CONTEXT,
+  type ActiveMergeTaskSummary,
+  type WorkGroupBoardContext,
+} from "./board-activity-state.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
 import {
-  buildScopedIds,
-  durableSummaryEquals,
-  parseHerdrAddress,
-  projectSummaryEquals,
+  buildScopedIds, durableSummaryEquals, parseHerdrAddress, projectSummaryEquals,
 } from "./board-helpers.ts";
-import {
-  MachineRegistry,
-  loadActiveCrashEntries,
-  type PublishedEntry,
-} from "./board-machine-registry.ts";
+import { MachineRegistry, loadActiveCrashEntries, type PublishedEntry } from "./board-machine-registry.ts";
 import { ProjectLineageTracker } from "./board-project-grouping.ts";
 import type { ResolvedMachineTarget } from "./board-reconciler.ts";
 import type {
-  AgentLifecycleEvent,
-  AgentLifecycleListener,
-  BoardServiceOptions,
-  MarkReadResult,
+  AgentLifecycleEvent, AgentLifecycleListener, BoardServiceOptions, MarkReadResult,
 } from "./board-terminal-screen.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
@@ -48,6 +45,10 @@ export interface BoardRuntimeState {
   readonly publishedByAgentId: Map<AgentId, PublishedEntry>;
   readonly activitiesByAgentId: Map<AgentId, string | null>;
   readonly conversationSeqByAgentId: Map<AgentId, number>;
+  readonly activityTracker: BoardActivityTracker;
+  readonly stallMinutes: number;
+  activeMergeTasks: readonly ActiveMergeTaskSummary[];
+  workGroupContext: WorkGroupBoardContext;
   readonly projectsById: Map<string, ProjectSummary>;
   readonly remoteProjectAliases: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>;
   readonly preRestartAgentIds: Set<AgentId>;
@@ -128,35 +129,17 @@ export function createBoardRuntimeState(
         : {}),
     });
   return {
-    options,
-    now,
-    machines,
-    terminalsByAddress,
-    remoteProjectAliases,
-    ...restored,
-    statusClearTracker: createStatusClearTracker({
-      graceMs: options.statusClearGraceMs ?? DEFAULT_STATUS_CLEAR_GRACE_MS,
-      onExpire: callbacks.onClearGraceExpire,
-    }),
-    throttler: createActivityThrottler({
-      throttleMs: options.activityThrottleMs,
-      now: () => now().getTime(),
-      emit: (agentId, activity) => {
-        options.eventBus.publishActivity(agentId, activity);
-      },
-    }),
-    nameLabelWriter: new NameLabelWriter(options.herdrClient),
-    seenLabelWriter: new SeenLabelWriter(options.herdrClient, options.logger),
-    eventBus: options.eventBus,
-    plainTerminals: new PlainTerminalRegistry(),
-    addressByAgentId: new Map<AgentId, string>(),
-    activitiesByAgentId: new Map<AgentId, string | null>(),
-    conversationSeqByAgentId: new Map<AgentId, number>(),
-    lifecycleListeners: new Set<AgentLifecycleListener>(),
-    recognizeProvider,
-    isRecognizedAgent: buildIsRecognizedAgent(machines, recognizeProvider),
-    syncAndGetMachineInfo: callbacks.syncAndGetMachineInfo,
-    syncOtherProjects: callbacks.syncOtherProjects,
+    options, now, machines, terminalsByAddress, remoteProjectAliases, ...restored,
+    statusClearTracker: createStatusClearTracker({ graceMs: options.statusClearGraceMs ?? DEFAULT_STATUS_CLEAR_GRACE_MS, onExpire: callbacks.onClearGraceExpire }),
+    throttler: createActivityThrottler({ throttleMs: options.activityThrottleMs, now: () => now().getTime(), emit: (agentId, activity) => { options.eventBus.publishActivity(agentId, activity); } }),
+    nameLabelWriter: new NameLabelWriter(options.herdrClient), seenLabelWriter: new SeenLabelWriter(options.herdrClient, options.logger),
+    eventBus: options.eventBus, plainTerminals: new PlainTerminalRegistry(),
+    addressByAgentId: new Map<AgentId, string>(), activitiesByAgentId: new Map<AgentId, string | null>(),
+    conversationSeqByAgentId: new Map<AgentId, number>(), activityTracker: new BoardActivityTracker(),
+    stallMinutes: options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES, activeMergeTasks: [],
+    workGroupContext: EMPTY_WORK_GROUP_BOARD_CONTEXT, lifecycleListeners: new Set<AgentLifecycleListener>(),
+    recognizeProvider, isRecognizedAgent: buildIsRecognizedAgent(machines, recognizeProvider),
+    syncAndGetMachineInfo: callbacks.syncAndGetMachineInfo, syncOtherProjects: callbacks.syncOtherProjects,
     pruneExpiredCrashes: callbacks.pruneExpiredCrashes,
   };
 }
@@ -186,6 +169,10 @@ export function publishAgentOnBoard(
   const convSeq = state.conversationSeqByAgentId.get(summary.id);
   const decorated: AgentSummary =
     convSeq !== undefined ? { ...summary, conversationSeq: convSeq } : summary;
+  const addr = state.addressByAgentId.get(decorated.id);
+  state.activityTracker.recordSummary(
+    decorated, activity, convSeq, addr !== undefined ? state.terminalsByAddress.get(addr) : undefined, state.now().toISOString(),
+  );
   state.publishedByAgentId.set(summary.id, { summary: decorated, project });
   const durableChanged =
     prevEntry === undefined ||
@@ -220,6 +207,7 @@ export function removeAgentFromBoard(
   state.throttler.cancel(agentId);
   state.activitiesByAgentId.delete(agentId);
   state.conversationSeqByAgentId.delete(agentId);
+  state.activityTracker.delete(agentId);
   state.preRestartAgentIds.delete(agentId);
   if (dropTerminal) {
     dropAddressMappingOnBoard(state, agentId);

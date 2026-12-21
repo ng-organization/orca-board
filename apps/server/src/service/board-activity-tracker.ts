@@ -1,0 +1,172 @@
+import type {
+  AgentId,
+  AgentSummary,
+  OrcaSlotsDoc,
+  WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import { normalizeLeadRef } from "./work-group-supervisor-quota.ts";
+
+export const DEFAULT_STALL_MINUTES = 20;
+const GEMINI_APP_SCOPE_PATTERN = /^resource:[^:]+:gemini_app(?::|$)/u;
+
+export interface ActiveMergeTaskSummary {
+  readonly taskId: string;
+  readonly groupId: string;
+  readonly prNumber: number;
+  readonly position: number | null;
+  readonly enqueuedAt: string;
+}
+
+export interface WorkGroupBoardContext {
+  readonly rosters: readonly WorkGroupRosterDoc[];
+  readonly geminiSlotHolders: ReadonlySet<string>;
+  readonly completedGroupIds?: ReadonlySet<string>;
+}
+
+export const EMPTY_WORK_GROUP_BOARD_CONTEXT: WorkGroupBoardContext = {
+  rosters: [],
+  geminiSlotHolders: new Set(),
+};
+
+interface AgentActivityTrackerEntry {
+  readonly lastActivityAt: string;
+  readonly status: AgentSummary["status"];
+  readonly waitingKind: AgentSummary["waitingKind"];
+  readonly activity: string | null;
+  readonly turnSeq: number;
+  readonly title: string;
+  readonly foregroundKey: string;
+  readonly conversationSeq: number | undefined;
+}
+
+function toIsoIfValid(ms: number | null | undefined): string | null {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+function maxIso(candidates: readonly (string | null | undefined)[]): string | null {
+  let best: string | null = null;
+  let bestMs = Number.NEGATIVE_INFINITY;
+  for (const raw of candidates) {
+    if (raw === null || raw === undefined) continue;
+    const ms = Date.parse(raw);
+    if (!Number.isFinite(ms)) continue;
+    if (best === null || ms > bestMs) {
+      best = raw;
+      bestMs = ms;
+    }
+  }
+  return best;
+}
+
+function foregroundKeyOf(terminal: HerdrTerminal | undefined): string {
+  if (terminal?.foreground === null || terminal?.foreground === undefined) return "";
+  return `${terminal.foreground.name}\0${terminal.foreground.cwd}`;
+}
+
+export function extractGeminiSlotHolders(slotsDoc: OrcaSlotsDoc | null): ReadonlySet<string> {
+  const holders = new Set<string>();
+  if (slotsDoc === null) return holders;
+  for (const scope of slotsDoc.scopes) {
+    if (!GEMINI_APP_SCOPE_PATTERN.test(scope.scope)) continue;
+    for (const entry of scope.holders) {
+      holders.add(entry.holder);
+      holders.add(normalizeLeadRef(entry.holder));
+    }
+  }
+  return holders;
+}
+
+export class BoardActivityTracker {
+  private readonly entries = new Map<AgentId, AgentActivityTrackerEntry>();
+
+  record(params: {
+    readonly agentId: AgentId;
+    readonly status: AgentSummary["status"];
+    readonly waitingKind: AgentSummary["waitingKind"];
+    readonly activity: string | null;
+    readonly turnSeq: number;
+    readonly statusSince: string;
+    readonly conversationSeq: number | undefined;
+    readonly terminal: HerdrTerminal | undefined;
+    readonly nowIso: string;
+  }): string {
+    const prev = this.entries.get(params.agentId);
+    const title = params.terminal?.title ?? "";
+    const foregroundKey = foregroundKeyOf(params.terminal);
+    const statusMsIso = toIsoIfValid(params.terminal?.status_ms);
+    const createdMsIso = toIsoIfValid(params.terminal?.created_ms);
+    let lastActivityAt: string;
+    if (prev === undefined) {
+      lastActivityAt =
+        maxIso([statusMsIso, createdMsIso, params.statusSince]) ?? params.statusSince;
+    } else {
+      const convAdvanced =
+        params.conversationSeq !== undefined &&
+        (prev.conversationSeq === undefined || params.conversationSeq > prev.conversationSeq);
+      const changed =
+        params.status !== prev.status ||
+        params.waitingKind !== prev.waitingKind ||
+        params.activity !== prev.activity ||
+        params.turnSeq !== prev.turnSeq ||
+        title !== prev.title ||
+        foregroundKey !== prev.foregroundKey ||
+        convAdvanced;
+      lastActivityAt = changed
+        ? (maxIso([prev.lastActivityAt, params.nowIso, statusMsIso, params.statusSince]) ??
+          prev.lastActivityAt)
+        : (maxIso([prev.lastActivityAt, statusMsIso]) ?? prev.lastActivityAt);
+    }
+    this.entries.set(params.agentId, {
+      lastActivityAt,
+      status: params.status,
+      waitingKind: params.waitingKind,
+      activity: params.activity,
+      turnSeq: params.turnSeq,
+      title,
+      foregroundKey,
+      conversationSeq: params.conversationSeq ?? prev?.conversationSeq,
+    });
+    return lastActivityAt;
+  }
+
+  recordSummary(
+    summary: AgentSummary,
+    activity: string | null,
+    convSeq: number | undefined,
+    terminal: HerdrTerminal | undefined,
+    nowIso: string,
+  ): string {
+    return this.record({
+      agentId: summary.id,
+      status: summary.status,
+      waitingKind: summary.waitingKind,
+      activity,
+      turnSeq: summary.turnSeq,
+      statusSince: summary.statusSince,
+      conversationSeq: convSeq,
+      terminal,
+      nowIso,
+    });
+  }
+
+  advanceConversation(agentId: AgentId, conversationSeq: number, nowIso: string): void {
+    const prev = this.entries.get(agentId);
+    if (prev === undefined) return;
+    if (prev.conversationSeq !== undefined && conversationSeq <= prev.conversationSeq) return;
+    this.entries.set(agentId, {
+      ...prev,
+      lastActivityAt: maxIso([prev.lastActivityAt, nowIso]) ?? prev.lastActivityAt,
+      conversationSeq,
+    });
+  }
+
+  getLastActivityAt(agentId: AgentId): string | undefined {
+    return this.entries.get(agentId)?.lastActivityAt;
+  }
+
+  delete(agentId: AgentId): void {
+    this.entries.delete(agentId);
+  }
+}

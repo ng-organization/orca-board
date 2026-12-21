@@ -29,6 +29,7 @@ export const SnapshotEventSchema = z
     serverTime: IsoTimestampSchema,
     reason: SnapshotReasonSchema,
     projects: z.array(ProjectGroupSchema),
+    stallMinutes: z.number().int().positive().optional(),
   })
   .superRefine((event, ctx) => {
     checkUniqueProjects(event.projects, ctx);

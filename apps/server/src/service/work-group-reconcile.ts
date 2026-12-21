@@ -5,6 +5,7 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
+import { extractGeminiSlotHolders } from "./board-activity-state.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { readAllWorkGroupRosters, reconcilePersistedOrphanMembers } from "./work-group-orphan-cleanup.ts";
 import { extractLabelsFromFactEvent, reconcileSingleTerminalReport } from "./work-group-report-labels.ts";
@@ -38,10 +39,15 @@ async function reconcileSlotsAndOrphans(params: {
   // Snapshot rosters, slot holders, and tracked cleanup entries BEFORE listTerminals(true)
   // so roles spawned/rebound while listing cannot be misclassified as exited.
   const eligibleTrackedEntries = deps.cleanupTracker.snapshotTrackedEntries();
-  const [rosters, eligibleSlotHolders] = await Promise.all([
+  const [rosters, slotSnapshot] = await Promise.all([
     readAllWorkGroupRosters(deps.herdrClient),
     readSlotHolderSnapshot(deps.herdrClient),
   ]);
+  const eligibleSlotHolders = slotSnapshot.holders;
+  deps.boardService.updateWorkGroupContext?.({
+    rosters,
+    geminiSlotHolders: extractGeminiSlotHolders(slotSnapshot.doc),
+  });
   const listed = await deps.herdrClient.listTerminals(true);
   const ctx = {
     herdrClient: deps.herdrClient,
