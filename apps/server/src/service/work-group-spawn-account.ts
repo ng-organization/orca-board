@@ -1,5 +1,5 @@
 import {
-  ACCOUNT_SELECTION_FAILURES_MAX, AccountSelectionFailureRecordSchema, LOCAL_MACHINE_CODE, WorkGroupRosterDocSchema, workGroupRosterDocName,
+  ACCOUNT_SELECTION_FAILURES_MAX, AccountSelectionFailureRecordSchema, WorkGroupRosterDocSchema, workGroupRosterDocName,
   wrapCommandWithAccountBinding,
   type AccountBindingEntry, type AccountSelectionRecord, type AiProgramEntry, type RoleEntry, type SpawnWorkGroupInput,
   type WorkGroupRosterDoc,
@@ -13,7 +13,7 @@ import type { WorkGroupServiceError } from "./work-group-access.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import type { SpawnWorkGroupDeps } from "./work-group-spawn-helpers.ts";
 import type { ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
-import { validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
+import { resolveSelectionMachineId, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
 /** One execution (one spawn call) may spend at most this long on per-account model checks. */
@@ -111,11 +111,6 @@ function bindingOnlyFailure(params: PickSpawnAccountParams, record: AccountSelec
     role, program, target, accountBindings: params.deps.accountBindings, localCoreId: params.deps.localCoreId,
   });
   return checked.ok ? null : checked;
-}
-
-/** Machine key used to resolve bindings; the local machine keeps picking before its core id is known. */
-export function resolveSelectionMachineId(target: { readonly isLocal: boolean; readonly hcMachineId: string | null }): string | null {
-  return target.hcMachineId ?? (target.isLocal ? LOCAL_MACHINE_CODE : null);
 }
 
 export interface PickSpawnAccountParams {

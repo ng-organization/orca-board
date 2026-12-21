@@ -8,7 +8,7 @@ import {
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createAccountSelectionRuntime, type AccountSelectionRuntime } from "./work-group-account-runtime.ts";
-import { selectAccountForRole, type SelectAccountForRoleResult } from "./work-group-account-select.ts";
+import { buildProtectedLiaisonAliases, selectAccountForRole, type SelectAccountForRoleResult } from "./work-group-account-select.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
@@ -215,11 +215,10 @@ const NOOP_ACCOUNT_LOG = { warn: (): void => undefined, info: (): void => undefi
  */
 export function resolveRelaunchPool(input: RelaunchQuotaExhaustedLeadInput): readonly string[] {
   const own = normalizeRoleAccountAliases(input.leadRole.accountAlias);
-  const liaison = input.allRoles?.find((role) => role.id === "liaison");
-  const reserved = new Set([
-    ...(liaison !== undefined ? normalizeRoleAccountAliases(liaison.accountAlias) : []),
-    ...input.terminals.filter((t) => t.state === "live" && t.labels["orca.role"] === "liaison").map((t) => t.labels["orca.account"] ?? ""),
-  ]);
+  const reserved = buildProtectedLiaisonAliases(
+    { allRoles: input.allRoles ?? [input.leadRole], aiPrograms: input.aiPrograms ?? [input.aiProgram], bindings: input.accountBindings, localCoreId: input.localCoreId ?? null },
+    { capturedAtMs: input.nowMs ?? Date.now(), terminals: input.terminals }, input.quotaOutput ?? null,
+  );
   const bound = input.accountBindings
     .filter((entry) => !reserved.has(entry.accountAlias))
     .filter((entry) => isLocalMachineBindingKey(entry.machineId, input.localCoreId) || entry.machineId === input.machineId)
