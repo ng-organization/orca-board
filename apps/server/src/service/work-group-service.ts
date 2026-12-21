@@ -5,7 +5,7 @@ import {
   type ListSlotsOutput, type ListWorkGroupsOutput, type MergeWorkGroupInput, type MergeWorkGroupOutput, type OrchestrationMergeConfig,
   type ProjectOverridesTable, type ReleaseSlotInput, type ReleaseSlotOutput, type ReportDispatchInput, type ReportDispatchOutput,
   type ReportWorkGroupInput, type ReportWorkGroupOutput, type RoleEntry, type SetWorkGroupQueueInput, type SetWorkGroupQueueOutput,
-  type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type StartWorkGroupInput, type StartWorkGroupOutput,
+  type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type StartSideTaskInput, type StartSideTaskOutput, type StartWorkGroupInput, type StartWorkGroupOutput,
   type WaitAllWorkGroupsInput, type WaitAllWorkGroupsOutput, type WaitWorkGroupInput, type WaitWorkGroupOutput,
   type WorkGroupDocGroupId, type WorkGroupMergeTaskRecord, type WorkflowNode,
 } from "@orca-board/contract";
@@ -29,6 +29,7 @@ import { normalizeStartIssueQueue, setWorkGroupQueueInDocs } from "./work-group-
 import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot } from "./work-group-reconcile.ts";
 import { runReportWorkGroupOp, runWaitWorkGroupOp } from "./work-group-report-ops.ts";
 import { disbandWorkGroupInDocs, getWorkGroupFromDocs, listWorkGroupsFromDocs, startWorkGroupInDocs, type RosterOpContext } from "./work-group-roster-ops.ts";
+import { startSideTaskOp } from "./work-group-side.ts";
 import { acquireSlotInDoc, listSlotsFromDoc, releaseSlotInDoc } from "./work-group-slots.ts";
 import { spawnWorkGroupRole } from "./work-group-spawn.ts";
 import { checkWorkGroupDeviceImpl } from "./work-group-spawn-checks.ts";
@@ -192,6 +193,10 @@ class WorkGroupServiceImpl implements WorkGroupService {
   ): Promise<WorkGroupServiceError | null> {
     if (identity.kind === "owner") return null;
     return check(identity, groupId, await readEffectiveGroupRoles(this.opts.herdrClient, groupId, this.roles));
+  }
+
+  startSideTask(identity: Identity, input: StartSideTaskInput): Promise<WorkGroupResult<StartSideTaskOutput>> {
+    return this.wrapCall(() => startSideTaskOp({ herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store, callerIdentity: identity, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, localCoreId: this.effectiveLocalCoreId(), stateDir: this.opts.stateDir, nowIso: this.now().toISOString() }, input));
   }
 
   disbandWorkGroup(identity: Identity, input: DisbandWorkGroupInput): Promise<WorkGroupResult<DisbandWorkGroupOutput>> {

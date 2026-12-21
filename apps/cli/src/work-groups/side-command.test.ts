@@ -139,6 +139,8 @@ it("formatRootHelp, formatSideHelp, and formatSideWaitHelp list side, wait, and 
   const enGroup = formatSideHelp("v1-test", en);
   const zhWait = formatSideWaitHelp("v1-test", zh);
   const enWait = formatSideWaitHelp("v1-test", en);
+  expect(zhGroup).toContain("start");
+  expect(enGroup).toContain("start");
   expect(zhGroup).toContain("wait");
   expect(enGroup).toContain("wait");
   for (const flag of ["--file", "--marker", "--timeout-seconds", "--poll-ms", "--terminal-id", "--since-ms"]) {
@@ -291,4 +293,26 @@ it("executeSideWaitCommand caps hung probe duration and still returns completed 
     ok: true,
     output: { status: "completed", firstLine: "Finished Title" },
   });
+});
+
+it("parseSideCommandArgs parses side start flags and rejects missing required ones", () => {
+  expect(
+    parseSideCommandArgs(["start", "--role", "researcher", "--purpose", "p", "--prompt", "q", "--marker", "DONE"], en),
+  ).toMatchObject({
+    ok: true,
+    kind: "start",
+    input: { role: "researcher", purpose: "p", prompt: "q", marker: "DONE" },
+  });
+  expect(parseSideCommandArgs(["start", "--help"], en)).toEqual({ ok: true, kind: "start_help" });
+  for (const argv of [
+    ["start", "--role", "researcher", "--purpose", "p"],
+    ["start", "--role", "researcher", "--purpose", "p", "--prompt", "  "],
+    ["start", "--role", "researcher", "--purpose", "p", "--prompt", "q", "--bogus", "x"],
+    ["start", "--role", "Bad Role", "--purpose", "p", "--prompt", "q"],
+  ]) {
+    expect(parseSideCommandArgs(argv, en), argv.join(" ")).toMatchObject({
+      ok: false,
+      failure: { exitCode: CLI_EXIT_CODES.USAGE },
+    });
+  }
 });

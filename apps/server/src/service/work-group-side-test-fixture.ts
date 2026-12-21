@@ -1,0 +1,188 @@
+import {
+  LOCAL_MACHINE_CODE,
+  ProjectIdSchema,
+  type AccountBindingEntry,
+  type AiProgramEntry,
+  type Identity,
+  type RoleEntry,
+} from "@orca-board/contract";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { StartSideTaskDeps } from "./work-group-side.ts";
+
+export const PROJECT_ID = ProjectIdSchema.parse("repo:0123456789abcdef");
+
+export const LIAISON_ROLE: RoleEntry = {
+  id: "liaison",
+  layer: 1,
+  displayName: "Liaison",
+  summary: "Liaison",
+  invocation: "cli",
+  aiProgram: "claude_code",
+  model: "claude-opus-5-5",
+  canSpawnChildren: false,
+  mustDifferVendorFrom: [],
+  escalateQuestionsToParent: false,
+  toolPolicy: "read_only",
+};
+
+export const SIDE_REVIEWER_ROLE: RoleEntry = {
+  id: "side_reviewer",
+  layer: 1,
+  displayName: "Side Reviewer",
+  summary: "Blind side reviewer",
+  invocation: "cli",
+  aiProgram: "agy",
+  model: "gemini-4-neon-high",
+  canSpawnChildren: false,
+  mustDifferVendorFrom: ["liaison"],
+  escalateQuestionsToParent: false,
+  toolPolicy: "read_only",
+};
+
+const AI_PROGRAMS: readonly AiProgramEntry[] = [
+  {
+    id: "claude_code",
+    mode: "cli",
+    defaultMachine: "m1",
+    adapter: "builtin:claude_code",
+    statusReporting: "osc7501",
+    modelVendorRules: { claude: "anthropic", gemini: "google" },
+  },
+  {
+    id: "agy",
+    mode: "cli",
+    defaultMachine: "m1",
+    adapter: "builtin:agy",
+    statusReporting: "osc7501",
+    modelCheckCommand: ["agy", "models"],
+    modelVendorRules: { claude: "anthropic", gemini: "google" },
+  },
+];
+
+export const ROLES: readonly RoleEntry[] = [
+  LIAISON_ROLE,
+  SIDE_REVIEWER_ROLE,
+  {
+    id: "researcher",
+    layer: 1,
+    displayName: "Researcher",
+    summary: "Researcher",
+    invocation: "cli",
+    aiProgram: "claude_code",
+    model: "claude-opus-5-5",
+    canSpawnChildren: false,
+    mustDifferVendorFrom: [],
+    escalateQuestionsToParent: false,
+    toolPolicy: "read_only",
+  },
+  {
+    id: "dispatcher",
+    layer: 1,
+    displayName: "Dispatcher",
+    summary: "Dispatcher",
+    invocation: "cli",
+    aiProgram: "agy",
+    model: "gemini-4-neon-high",
+    canSpawnChildren: true,
+    mustDifferVendorFrom: [],
+    escalateQuestionsToParent: false,
+    toolPolicy: "read_only",
+  },
+  {
+    id: "verifier",
+    layer: 1,
+    displayName: "Verifier",
+    summary: "Verifier",
+    invocation: "cli",
+    aiProgram: "agy",
+    model: "gemini-4-neon-high",
+    canSpawnChildren: false,
+    mustDifferVendorFrom: [],
+    escalateQuestionsToParent: false,
+    toolPolicy: "verifier",
+  },
+  {
+    id: "worker",
+    layer: 2,
+    displayName: "Worker",
+    summary: "Worker",
+    invocation: "cli",
+    aiProgram: "agy",
+    model: "gemini-helium-high",
+    canSpawnChildren: false,
+    mustDifferVendorFrom: [],
+    escalateQuestionsToParent: true,
+    toolPolicy: "worker",
+  },
+];
+
+function fakeTerminal(params: HerdrRunParams): HerdrTerminal {
+  return {
+    address: "t99",
+    parent: null,
+    argv: [...params.argv],
+    cwd: params.cwd ?? "/tmp",
+    state: "live",
+    name: params.name ?? null,
+    labels: { ...(params.labels ?? {}) },
+    created_ms: 0,
+    title: params.name ?? "",
+    turn: 0,
+    reported: false,
+  };
+}
+
+export function makeDeps(options: {
+  readonly identity?: Identity;
+  readonly roles?: readonly RoleEntry[];
+  readonly programs?: readonly AiProgramEntry[];
+  readonly accountBindings?: readonly AccountBindingEntry[];
+  readonly modelsStdout?: string;
+  readonly stateDir?: string;
+} = {}): {
+  readonly deps: StartSideTaskDeps;
+  readonly runs: HerdrRunParams[];
+  readonly writes: Array<{ readonly path: string; readonly content: string }>;
+  readonly execs: string[][];
+} {
+  const execs: string[][] = [];
+  const runs: HerdrRunParams[] = [];
+  const writes: Array<{ readonly path: string; readonly content: string }> = [];
+  const modelsStdout = options.modelsStdout ?? "gemini-4-neon-high\nclaude-opus-5-5\n";
+  const herdrDispatch: HerdrDispatchPort = {
+    sendToTerminal: () => Promise.reject(new Error("unused")),
+    runTerminal: (params) => {
+      runs.push(params);
+      const terminal = fakeTerminal(params);
+      return Promise.resolve(terminal);
+    },
+    writeFile: (params) => {
+      writes.push({ path: params.path, content: Buffer.from(params.dataBase64, "base64").toString("utf8") });
+      return Promise.resolve({ ok: true, path: params.path, bytes: 0 });
+    },
+  };
+  const herdrClient: StartSideTaskDeps["herdrClient"] = {
+    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
+    execOnMachine: (params) => {
+      execs.push([...params.argv]);
+      return Promise.resolve(fakeHcExecResult({ stdout: modelsStdout }));
+    },
+  };
+  const deps: StartSideTaskDeps = {
+    herdrClient,
+    herdrDispatch,
+    boardService: { listMachineStates: () => [] },
+    store: { ensureMachineCode: () => LOCAL_MACHINE_CODE },
+    callerIdentity: options.identity ?? { kind: "owner" },
+    roles: options.roles ?? ROLES,
+    aiPrograms: options.programs ?? AI_PROGRAMS,
+    accountBindings: options.accountBindings ?? [],
+    localCoreId: "hub-core-id",
+    stateDir: options.stateDir ?? "/tmp/orca-side-test-state",
+    nowIso: "2026-12-20T00:00:00.000Z",
+  };
+  return { deps, runs, writes, execs };
+}
+

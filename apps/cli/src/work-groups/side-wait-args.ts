@@ -10,6 +10,7 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "../shared/messages.ts";
+import { parseSideStartArgs, type SideStartArgsResult } from "./side-start-args.ts";
 import {
   DEFAULT_SIDE_CONCLUSION_MARKER,
   DEFAULT_SIDE_WAIT_POLL_MS,
@@ -20,6 +21,7 @@ const MAX_TIMEOUT_SECONDS = Math.floor(Number.MAX_SAFE_INTEGER / 1_000);
 const MAX_POLL_MS = 600_000;
 
 export type SideCommandArgsResult =
+  | Exclude<SideStartArgsResult, { readonly ok: false }>
   | { readonly ok: true; readonly kind: "help" }
   | { readonly ok: true; readonly kind: "wait_help" }
   | {
@@ -211,6 +213,9 @@ export function parseSideCommandArgs(
   if (first === undefined || first === "-h" || first === "--help" || first === "help") {
     return { ok: true, kind: "help" };
   }
+  if (first === "start") {
+    return parseSideStartArgs(args.slice(1), globalHelp, translator);
+  }
   if (first === "wait") {
     return parseSideWaitArgs(args.slice(1), globalHelp, translator);
   }
@@ -236,6 +241,7 @@ export function formatSideHelp(
     translator(CLI_DETAIL_I18N_KEYS.COMMAND_SIDE_SUMMARY),
     "",
     `${translator(CLI_DETAIL_I18N_KEYS.SUBCOMMANDS_HEADING)}:`,
+    `  start ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_SIDE_START_SUMMARY)}`,
     `  wait  ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_SIDE_WAIT_SUMMARY)}`,
     "",
     `${translator(CLI_DETAIL_I18N_KEYS.OPTIONS_HEADING)}:`,

@@ -57,8 +57,8 @@ function invalidInput(field: string, message: string): WorkGroupServiceError {
 export function resolveTargetMachineFromViews(params: {
   readonly rawMachine: string;
   readonly machines: readonly HerdrMachineView[];
-  readonly boardService: BoardService;
-  readonly store: StoragePort;
+  readonly boardService: Pick<BoardService, "listMachineStates">;
+  readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly nowIso: string;
   readonly localCoreId?: string | null;
 }): { readonly ok: true; readonly target: ResolvedSpawnTargetMachine } | WorkGroupServiceError {

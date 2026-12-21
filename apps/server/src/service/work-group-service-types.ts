@@ -6,7 +6,7 @@ import type {
   OrchestrationLimits, OrchestrationMergeConfig, ProjectOverridesTable, ReleaseSlotInput, ReleaseSlotOutput,
   ReportDispatchInput, ReportDispatchOutput, ReportWorkGroupInput, ReportWorkGroupOutput, RoleEntry,
   SetWorkGroupQueueInput, SetWorkGroupQueueOutput, SpawnWorkGroupInput, SpawnWorkGroupOutput,
-  StartWorkGroupInput, StartWorkGroupOutput, WaitAllWorkGroupsInput, WaitAllWorkGroupsOutput,
+  StartSideTaskInput, StartSideTaskOutput, StartWorkGroupInput, StartWorkGroupOutput, WaitAllWorkGroupsInput, WaitAllWorkGroupsOutput,
   WaitWorkGroupInput, WaitWorkGroupOutput, WorkflowNode,
 } from "@orca-board/contract";
 import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
@@ -32,7 +32,7 @@ export interface WorkGroupServiceOptions {
   readonly mainAheadWatches?: readonly MainAheadWatchEntry[]; readonly projectResolver?: ProjectResolverPort; readonly githubMergeAdapter?: GithubMergeAdapter;
   readonly mergeConfig?: OrchestrationMergeConfig; readonly projectOverrides?: ProjectOverridesTable;
   readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
-  readonly mergePollIntervalMs?: number; readonly quoteSync?: WorkGroupQuoteSync; readonly authService?: AuthService;
+  readonly mergePollIntervalMs?: number; readonly quoteSync?: WorkGroupQuoteSync; readonly authService?: AuthService; readonly stateDir?: string;
   readonly getApiBaseUrl?: () => string; readonly getRemoteApiBaseUrl?: () => string | null;
   readonly allowInsecureRemoteSpawnUrl?: boolean; readonly logger: ServerLogger; readonly now?: () => Date;
 }
@@ -43,6 +43,7 @@ export interface WorkGroupService {
   getWorkGroup(identity: Identity, input: GetWorkGroupInput): Promise<WorkGroupResult<GetWorkGroupOutput>>;
   checkDevice(identity: Identity, input: CheckWorkGroupDeviceInput): Promise<WorkGroupResult<CheckWorkGroupDeviceOutput>>;
   spawnWorkGroup(identity: Identity, input: SpawnWorkGroupInput): Promise<WorkGroupResult<SpawnWorkGroupOutput>>;
+  startSideTask(identity: Identity, input: StartSideTaskInput): Promise<WorkGroupResult<StartSideTaskOutput>>;
   reportWorkGroup(identity: Identity, input: ReportWorkGroupInput): Promise<WorkGroupResult<ReportWorkGroupOutput>>;
   setWorkGroupQueue(identity: Identity, input: SetWorkGroupQueueInput): Promise<WorkGroupResult<SetWorkGroupQueueOutput>>;
   waitWorkGroup(identity: Identity, input: WaitWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitWorkGroupOutput>>;

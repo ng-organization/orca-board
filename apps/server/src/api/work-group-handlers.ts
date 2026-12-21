@@ -13,6 +13,21 @@ export const CHECK_DEVICE_RAW_BODY_SPEC: RawJsonBodySpec = {
   allowedKeys: ["machine"],
 };
 
+export const START_SIDE_RAW_BODY_SPEC: RawJsonBodySpec = {
+  allowedKeys: [
+    "role",
+    "purpose",
+    "prompt",
+    "projectId",
+    "outputFile",
+    "cwd",
+    "machine",
+    "authorRole",
+    "authorVendor",
+    "marker",
+  ],
+};
+
 export const DISBAND_RAW_BODY_SPEC: RawJsonBodySpec = {
   expectedTypes: { force: "boolean" },
   allowedKeys: ["groupId", "force"],

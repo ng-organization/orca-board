@@ -26,7 +26,15 @@ interface Layout {
 const SHA256 = /^(?:sha256:)?[0-9a-f]{64}$/u;
 const HEADER = /^\[\[?[\w.\- "]+\]\]?$/u;
 const DEFAULT_ROLE_LAYERS: Readonly<Record<string, number>> = {
-  liaison: 1, dispatcher: 1, verifier: 1, lead: 2, worker: 2, reviewer: 2,
+  liaison: 1,
+  dispatcher: 1,
+  verifier: 1,
+  researcher: 1,
+  side_reviewer: 1,
+  prototyper: 1,
+  lead: 2,
+  worker: 2,
+  reviewer: 2,
 };
 
 const isRecord = (value: unknown): value is Json =>

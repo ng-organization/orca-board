@@ -1,3 +1,4 @@
+import { SIDE_COMMON_SCHEMAS, startSideTaskProcedure } from "../work-groups/side-contract.ts";
 import type {
   InferContractRouterInputs,
   InferContractRouterOutputs,
@@ -190,6 +191,9 @@ export const contract = {
     release: releaseSlotProcedure,
     list: listSlotsProcedure,
   },
+  side: {
+    start: startSideTaskProcedure,
+  },
   events: {
     subscribe: subscribeEventsProcedure,
   },
@@ -243,4 +247,5 @@ export const CONTRACT_COMMON_SCHEMAS = {
   ...SEGMENT5_COMMON_SCHEMAS,
   ...ALERTS_COMMON_SCHEMAS,
   ...WORK_GROUPS_COMMON_SCHEMAS,
+  ...SIDE_COMMON_SCHEMAS,
 } as const;

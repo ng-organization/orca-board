@@ -13,6 +13,8 @@ import {
   formatSideWaitHelp,
   parseSideCommandArgs,
 } from "./side-wait-args.ts";
+import { formatSideStartHelp } from "./side-start-args.ts";
+import { executeSideStartCommand } from "./side-start.ts";
 import { createBackendTerminalProbe } from "./side-wait-probe.ts";
 import {
   waitForSideConclusion,
@@ -170,6 +172,17 @@ export async function handleSideBuiltin(
   if (parsed.kind === "help") {
     ctx.writeStdout(formatSideHelp(contractVersion, ctx.translator));
     return CLI_EXIT_CODES.OK;
+  }
+  if (parsed.kind === "start_help") {
+    ctx.writeStdout(formatSideStartHelp(contractVersion, ctx.translator));
+    return CLI_EXIT_CODES.OK;
+  }
+  if (parsed.kind === "start") {
+    const input = parsed.input;
+    return ctx.runAuthenticated(globals, parsed, contractVersion, async (opts) => {
+      const out = await executeSideStartCommand(opts, input);
+      return out.ok ? { ok: true, data: out.output } : out;
+    });
   }
   if (parsed.kind === "wait_help") {
     ctx.writeStdout(formatSideWaitHelp(contractVersion, ctx.translator));
