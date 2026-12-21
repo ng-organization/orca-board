@@ -46,7 +46,7 @@ export const U5_LAST_REPLY_MARK = "U5_CONVERSATION_LAST_REPLY";
 export const U5_PIN_LABEL_KEY = "orca.pinned";
 export const U5_NAME_LABEL_KEY = "orca.name";
 
-const BORN_MS = Date.now() - 120_000;
+const BORN_MS = Date.now() - 150_000;
 const SESSION_ID = "sess-u5-642";
 
 function buildU5Status(
@@ -75,7 +75,7 @@ function toU5TerminalSpec(spec: U5TerminalSpec, idx: number, rootDir: string): F
     argv: [bin],
     pid,
     createdMs: born,
-    statusMs: born + 30_000,
+    statusMs: born + 60_000,
     labels: { ...(spec.labels ?? {}) },
     screen: U5_SCREEN_TEXT,
     foreground: { pid, name: bin, argv: [bin], cwd },

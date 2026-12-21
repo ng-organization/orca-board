@@ -44,7 +44,7 @@ interface HeldStatus {
   activity: string | undefined;
 }
 
-const BORN_BASE_MS = Date.now() - 120_000;
+const BORN_BASE_MS = Date.now() - 150_000;
 const FAST_TOML = "[herdr]\nreconnect_initial_ms = 50\nreconnect_max_ms = 200\nmachine_poll_interval_ms = 200\n";
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 
@@ -86,7 +86,7 @@ function toU10Spec(
     turn: isShell ? 0 : 1,
     reported,
     status: herdrStatus,
-    statusMs: reported ? bornMs + 30_000 : null,
+    statusMs: reported ? bornMs + 60_000 : null,
     foreground: { pid: 7_500 + index, name: command, argv: [command], cwd },
     screen: "U10_SCREEN",
     ...(spec.labels !== undefined ? { labels: spec.labels } : {}),

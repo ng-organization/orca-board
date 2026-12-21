@@ -51,7 +51,7 @@ export interface WindowLabels {
   readonly sheetTitle: string;
 }
 
-const T0_MS = Date.now() - 120_000;
+const T0_MS = Date.now() - 150_000;
 const at = (second: number): string => new Date(T0_MS + second * 1_000).toISOString();
 
 /** 一条 Claude Code 真回复：正文 text、message.model、顶层 effort（不给就不写）；message.usage 三项输入之和 = usedTokens。 */

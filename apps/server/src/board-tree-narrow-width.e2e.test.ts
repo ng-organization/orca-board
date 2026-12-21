@@ -75,7 +75,7 @@ function makeAiRecord(
     readonly state: "idle" | "done" | "waiting";
   },
 ): FakeHerdrTerminalSpec {
-  const createdMs = Date.now() - 120_000;
+  const createdMs = Date.now() - 150_000;
   const status =
     spec.state === "waiting"
       ? { state: "blocked" as const, kind: "permission" as const, app: "claude-code", msg: "Approve edit" }
@@ -92,7 +92,7 @@ function makeAiRecord(
 }
 
 function buildNarrowTreeTerminals(workDir: string): readonly FakeHerdrTerminalSpec[] {
-  const createdMs = Date.now() - 120_000;
+  const createdMs = Date.now() - 150_000;
   return [
     makeAiRecord(workDir, { address: "t1", name: "lead-claude", parent: null, offset: 1, labels: {}, state: "idle" }),
     makeAiRecord(workDir, { address: "t2", name: "mid-claude", parent: "t1", offset: 2, labels: { role: "coder" }, state: "idle" }),

@@ -84,9 +84,9 @@ export const STANDARD_LAYERS: Readonly<Record<string, number>> = {
   "worker-1": 5, "review-1": 5, "verify-1": 5, "worker-2": 5, "review-2": 5, "verify-2": 5, "helper-x": 6,
 };
 
-function toLookTerminalSpec(rootDir: string, spec: LookTerminal, index: number): FakeHerdrTerminalSpec {
+function toLookTerminalSpec(rootDir: string, spec: LookTerminal, index: number, baseCreatedMs: number): FakeHerdrTerminalSpec {
   const cwd = join(rootDir, spec.project);
-  const created = Date.now() - 120_000 + index * 1_000;
+  const created = baseCreatedMs + index * 1_000;
   const program = { claude: "claude", agy: "antigravity", shell: "bash" }[spec.kind];
   const ai = spec.kind !== "shell";
   return {
@@ -112,9 +112,10 @@ async function startLookFakeHerdr(rootDir: string): Promise<FakeHerdrServerHandl
     mkdirSync(join(rootDir, project));
     execFileSync("git", ["init", "-q", join(rootDir, project)], { stdio: "ignore" });
   }
+  const baseCreatedMs = Date.now() - 150_000;
   return startFakeHerdrServer({
     coreInfo: { id: "tree-look-472-core", name: "tree-look-472-host" },
-    terminals: LOOK_TERMINALS.map((spec, index) => toLookTerminalSpec(rootDir, spec, index)),
+    terminals: LOOK_TERMINALS.map((spec, index) => toLookTerminalSpec(rootDir, spec, index, baseCreatedMs)),
   });
 }
 
