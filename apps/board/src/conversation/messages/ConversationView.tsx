@@ -146,7 +146,7 @@ function ConversationPanels(props: StagePanelProps): ReactElement {
       {stage.showManualTerminal ? null : (
         <ConversationStatusBanners
           locale={viewProps.locale} agentExited={viewProps.agent === null} viewingPrevious={conv.viewingSessionId !== null}
-          viewedSession={stage.viewedSession} refreshingCached={conv.snapshot.refreshingCached}
+          viewedSession={stage.viewedSession} refreshingCached={conv.snapshot.refreshingCached} mode={conv.snapshot.mode}
           errorCode={visibleErrorCode} errorDetail={visibleErrorCode === null ? null : conv.snapshot.errorDetail}
         />
       )}

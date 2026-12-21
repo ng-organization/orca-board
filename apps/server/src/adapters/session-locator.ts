@@ -150,6 +150,19 @@ export function deriveAgyPathsFromLock(lockPath: string): {
   };
 }
 
+function describeLocateFailure(stage: string, err: unknown): string {
+  if (err instanceof Error) {
+    const killed = "killed" in err && err.killed === true;
+    const signal = "signal" in err && typeof err.signal === "string" ? err.signal : null;
+    const code = "code" in err && (typeof err.code === "number" || typeof err.code === "string")
+      ? String(err.code)
+      : null;
+    if (killed || signal !== null) return `${stage}_killed_${signal ?? "signal"}`;
+    if (code !== null) return `${stage}_exit_${code}`;
+  }
+  return `${stage}_failed`;
+}
+
 /**
  * Locates an agy session by scanning the BFS-ordered process tree (shallowest
  * first) for an open `<dataDir>/presence/<sessionId>.lock` file descriptor and
@@ -159,8 +172,17 @@ async function locateAgyLocal(
   probe: LocalProcessProbe,
   descendants: readonly ProcessNodeInfo[],
 ): Promise<SessionLocateResult> {
+  let hadOpenFilesFailure = false;
+  let lastFailureReason = "list_open_files_failed";
   for (const node of descendants) {
-    const openFiles = await probe.listOpenFiles(node.pid);
+    let openFiles: readonly string[];
+    try {
+      openFiles = await probe.listOpenFiles(node.pid);
+    } catch (err: unknown) {
+      hadOpenFilesFailure = true;
+      lastFailureReason = describeLocateFailure("list_open_files", err);
+      continue;
+    }
     for (const fdPath of openFiles) {
       const derived = deriveAgyPathsFromLock(fdPath);
       if (derived === null) continue;
@@ -176,6 +198,9 @@ async function locateAgyLocal(
         },
       };
     }
+  }
+  if (hadOpenFilesFailure) {
+    return { kind: "temporarily_unavailable", scope: "local", reason: lastFailureReason };
   }
   return { kind: "empty" };
 }
@@ -210,7 +235,16 @@ export function createSessionLocator(
           timeoutSeconds: options.remoteExecTimeoutSeconds,
         });
       }
-      const allProcs = await probe.listProcesses();
+      let allProcs: readonly ProcessNodeInfo[];
+      try {
+        allProcs = await probe.listProcesses();
+      } catch (err: unknown) {
+        return {
+          kind: "temporarily_unavailable",
+          scope: "local",
+          reason: describeLocateFailure("list_processes", err),
+        };
+      }
       const descendants = collectDescendantProcessNodes(
         allProcs,
         target.rootPid,

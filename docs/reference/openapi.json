@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-e48afc7b22a5434b",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-e48afc7b22a5434b. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-f843705b011e4804",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-f843705b011e4804. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -16028,6 +16028,63 @@
                           "const": true
                         },
                         "code": {
+                          "const": "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "agentId": {
+                                  "type": "string",
+                                  "minLength": 4,
+                                  "maxLength": 136,
+                                  "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                                }
+                              },
+                              "required": [
+                                "agentId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
                           "const": "MACHINE_UNREACHABLE"
                         },
                         "status": {
@@ -16036,6 +16093,63 @@
                         "message": {
                           "type": "string",
                           "default": "MACHINE_UNREACHABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "machineCode": {
+                                  "type": "string",
+                                  "minLength": 2,
+                                  "maxLength": 7,
+                                  "pattern": "^m[1-9][0-9]{0,5}$"
+                                }
+                              },
+                              "required": [
+                                "machineCode"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "MACHINE_BUSY_TIMEOUT"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "MACHINE_BUSY_TIMEOUT"
                         },
                         "data": {
                           "type": "object",
@@ -17351,6 +17465,63 @@
                         "message": {
                           "type": "string",
                           "default": "MACHINE_UNREACHABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "machineCode": {
+                                  "type": "string",
+                                  "minLength": 2,
+                                  "maxLength": 7,
+                                  "pattern": "^m[1-9][0-9]{0,5}$"
+                                }
+                              },
+                              "required": [
+                                "machineCode"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "MACHINE_BUSY_TIMEOUT"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "MACHINE_BUSY_TIMEOUT"
                         },
                         "data": {
                           "type": "object",

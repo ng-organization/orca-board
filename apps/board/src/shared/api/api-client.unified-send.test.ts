@@ -180,6 +180,7 @@ const EXPECTED_MESSAGE_KEYS: Readonly<Record<BoardApiErrorCode, string>> = {
   TERMINAL_NOT_FOUND: "errors.message.agent_not_found",
   CONVERSATION_SESSION_NOT_FOUND: "errors.message.agent_not_found",
   CONVERSATION_OUTPUT_NOT_FOUND: "errors.message.agent_not_found",
+  CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE: "errors.message.backend_unavailable",
   INVALID_CURSOR: "errors.message.invalid_input",
   AGENT_STATUS_NOT_SENDABLE: "errors.message.forbidden",
   AGENT_NOT_RUNNING: "errors.message.forbidden",
@@ -188,6 +189,7 @@ const EXPECTED_MESSAGE_KEYS: Readonly<Record<BoardApiErrorCode, string>> = {
   IMAGE_TOO_LARGE: "errors.message.invalid_input",
   UNSUPPORTED_IMAGE_TYPE: "errors.message.invalid_input",
   MACHINE_UNREACHABLE: "errors.message.backend_unavailable",
+  MACHINE_BUSY_TIMEOUT: "errors.message.backend_unavailable",
   QUESTION_NOT_FOUND: "errors.message.agent_not_found",
   QUESTION_ALREADY_RESOLVED: "errors.message.forbidden",
   QUESTION_NOT_ANSWERABLE_ON_BOARD: "errors.message.forbidden",
@@ -209,7 +211,8 @@ const EXPECTED_MESSAGE_KEYS: Readonly<Record<BoardApiErrorCode, string>> = {
 describe("AC2 error classification reuses AllErrorCodeSchema with unchanged results", () => {
   it("AC2: classifyApiError returns every AllErrorCodeSchema code as-is regardless of HTTP status", () => {
     const named = [
-      "AGENT_STATUS_NOT_SENDABLE", "TERMINAL_NOT_READY", "DEVICE_NOT_FOUND", "RATE_LIMITED",
+      "AGENT_STATUS_NOT_SENDABLE", "TERMINAL_NOT_READY", "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE",
+      "MACHINE_BUSY_TIMEOUT", "DEVICE_NOT_FOUND", "RATE_LIMITED",
       "SLASH_COMMANDS_UNAVAILABLE", "AGENT_FILES_UNAVAILABLE", "GITHUB_UNAVAILABLE", "ISSUE_NOT_FOUND",
     ] as const;
     for (const code of named) expect(ALL_ERROR_CODES).toContain(code);

@@ -36,7 +36,12 @@ export type SessionLocateResult =
   | { readonly kind: "located"; readonly session: LocatedSession; readonly foregroundAlive?: boolean }
   | { readonly kind: "empty"; readonly foregroundAlive?: boolean }
   | { readonly kind: "unsupported"; readonly foregroundAlive?: boolean }
-  | { readonly kind: "unreachable" };
+  | { readonly kind: "unreachable" }
+  | {
+      readonly kind: "temporarily_unavailable";
+      readonly scope: "local" | "remote";
+      readonly reason: string;
+    };
 
 export interface SessionLocateTarget {
   readonly provider: AgentProvider;

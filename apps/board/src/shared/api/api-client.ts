@@ -191,7 +191,9 @@ export function getErrorMessageKey(
   switch (code) {
     case "NETWORK_ERROR":
     case "TERMINAL_NOT_READY":
+    case "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE":
     case "MACHINE_UNREACHABLE":
+    case "MACHINE_BUSY_TIMEOUT":
     case "AGENT_LAUNCH_FAILED":
     case "SLASH_COMMANDS_UNAVAILABLE":
     case "AGENT_FILES_UNAVAILABLE":

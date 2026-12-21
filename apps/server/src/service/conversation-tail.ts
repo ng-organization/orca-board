@@ -63,6 +63,7 @@ export class ActiveConversationTail {
     this.warnedUnrecognizedKeys = deps.warnedUnrecognizedKeys ?? new Set<string>();
   }
   getSeq(): number { return this.seq; }
+  getCurrentSession(): LocatedSession | null { return this.currentSession; }
   getCurrentSessionId(): ConversationSessionId | null { return this.currentSession?.sessionId ?? null; }
   getCurrentByteOffset(): number | null { return this.cursor !== null ? this.cursor.byteOffset : null; }
   isIdle(): boolean { return this.subscribers.size === 0 && !this.deps.deliveryMatcher.hasPending(this.deps.agentId, this.deps.now().getTime()); }
@@ -133,10 +134,8 @@ export class ActiveConversationTail {
   ): Promise<LocatedSession | null> {
     if (this.currentSession !== null && !forceRelocate) return this.currentSession;
     const located = await this.deps.locateSession(runtime);
-    if (located.kind === "unsupported") {
-      if (!this.inFallback) { this.inFallback = true; this.emitReset("fallback_to_terminal", null); }
-      return null;
-    }
+    if (located.kind === "unsupported") { if (!this.inFallback) { this.inFallback = true; this.emitReset("fallback_to_terminal", null); } return null; }
+    if (located.kind === "temporarily_unavailable") { this.deps.logger.warn("conversation_tail_locate_degraded", { agentId: this.deps.agentId, scope: located.scope, reason: located.reason, hasKnownSession: this.currentSession !== null }); return this.currentSession; }
     if (located.kind !== "located") return null;
     const prev = this.currentSession;
     const wasKnown = this.knownSessionIds.has(located.session.sessionId);
@@ -303,10 +302,5 @@ export class ActiveConversationTail {
   }
 
   private stopTimer(): void { if (this.pollTimer !== null) { clearTimeout(this.pollTimer); this.pollTimer = null; } }
-
-  dispose(): void {
-    this.disposed = true; this.stopTimer();
-    for (const sub of this.subscribers) { sub.closed = true; if (sub.notify !== null) sub.notify(); }
-    this.subscribers.clear();
-  }
+  dispose(): void { this.disposed = true; this.stopTimer(); for (const sub of this.subscribers) { sub.closed = true; if (sub.notify !== null) sub.notify(); } this.subscribers.clear(); }
 }

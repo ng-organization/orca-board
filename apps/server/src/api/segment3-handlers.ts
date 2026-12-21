@@ -41,10 +41,14 @@ export function throwConversationError(err: ConversationErrorResult): never {
       throw buildOrpcError("CONVERSATION_SESSION_NOT_FOUND", 404, { agentId: err.agentId, sessionId: err.sessionId }, false, "verify_session_id");
     case "CONVERSATION_OUTPUT_NOT_FOUND":
       throw buildOrpcError("CONVERSATION_OUTPUT_NOT_FOUND", 404, { agentId: err.agentId, outputId: err.outputId }, false, "verify_output_id");
+    case "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE":
+      throw buildOrpcError("CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE", 503, { agentId: err.agentId }, true, "retry_with_backoff");
     case "INVALID_CURSOR":
       throw buildOrpcError("INVALID_CURSOR", 400, { field: err.field }, false, "reset_cursor");
     case "MACHINE_UNREACHABLE":
       throw buildOrpcError("MACHINE_UNREACHABLE", 503, { machineCode: err.machineCode }, true, "retry_with_backoff");
+    case "MACHINE_BUSY_TIMEOUT":
+      throw buildOrpcError("MACHINE_BUSY_TIMEOUT", 503, { machineCode: err.machineCode }, true, "retry_with_backoff");
   }
 }
 

@@ -12,9 +12,11 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue, RemoteMachineExecError, createRemoteFileSliceReader } from "../adapters/remote-file-slice-reader.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AgentRuntimeTarget, BoardService } from "./board-service.ts";
+import { findPersistedConversationSession, resolveTargetSessionForGet } from "./conversation-locate-resolve.ts";
 import { ConversationOutputStore, sliceUtf8TextByBytes } from "./conversation-output-store.ts";
 import {
-  buildEmptyConversationOutput, buildFallbackConversationOutput, loadSessionConversationPage, toStoredSessionsSummary,
+  buildEmptyConversationOutput, buildFallbackConversationOutput, loadSessionConversationPage,
+  toRemoteExecErrorResult, toStoredSessionsSummary,
   type ConversationErrorResult, type GetConversationResult, type GetOutputResult, type ListSessionsResult, type SubscribeConversationResult,
 } from "./conversation-paging.ts";
 import { logUnrecognizedRecordOnce } from "./conversation-queue-state.ts";
@@ -114,14 +116,8 @@ class ConversationServiceImpl implements ConversationService {
 
   private locateForRuntime(runtime: AgentRuntimeTarget): Promise<SessionLocateResult> {
     if (runtime.terminal === null || runtime.terminal.state === "finished") {
-      const persisted = this.options.store.listConversationSessions(runtime.summary.id);
-      const current = persisted.find((s) => s.isCurrent) ?? persisted[persisted.length - 1];
-      if (current !== undefined && current.filePath !== null) {
-        return Promise.resolve({
-          kind: "located",
-          session: { provider: current.provider, sessionId: current.sessionId, filePath: current.filePath, fullFilePath: current.fullFilePath, fileExists: true },
-        });
-      }
+      const persisted = findPersistedConversationSession(this.options.store, runtime.summary.id);
+      if (persisted !== null) return Promise.resolve({ kind: "located", session: persisted });
       return Promise.resolve(runtime.summary.provider === "claude_code" || runtime.summary.provider === "agy" ? { kind: "empty" } : { kind: "unsupported" });
     }
     return this.options.sessionLocator.locate({
@@ -160,21 +156,6 @@ class ConversationServiceImpl implements ConversationService {
     return tail;
   }
 
-  private async resolveTargetSessionForGet(runtime: AgentRuntimeTarget, requestedSessionId: ConversationSessionId | undefined) {
-    if (requestedSessionId !== undefined) {
-      const stored = this.options.store.getConversationSession(runtime.summary.id, requestedSessionId);
-      if (stored === null) return { kind: "error" as const, error: { ok: false as const, code: "CONVERSATION_SESSION_NOT_FOUND" as const, agentId: runtime.summary.id, sessionId: requestedSessionId } };
-      if (stored.filePath === null) return { kind: "fallback" as const, reason: "file_unavailable" as const, sessionId: stored.sessionId, isCurrent: stored.isCurrent };
-      return { kind: "session" as const, session: { provider: stored.provider, sessionId: stored.sessionId, filePath: stored.filePath, fullFilePath: stored.fullFilePath, fileExists: true }, isCurrent: stored.isCurrent };
-    }
-    const located = await this.locateForRuntime(runtime);
-    if (located.kind === "unreachable") return { kind: "error" as const, error: { ok: false as const, code: "MACHINE_UNREACHABLE" as const, machineCode: runtime.summary.machineCode } };
-    if (located.kind === "unsupported") return { kind: "fallback" as const, reason: "unsupported_provider" as const, sessionId: null, isCurrent: true };
-    if (located.kind === "empty") return { kind: "empty" as const };
-    this.persistLocatedSession(runtime.summary.id, located.session, null);
-    return { kind: "session" as const, session: located.session, isCurrent: true };
-  }
-
   async getConversation(identity: Identity, input: GetConversationInput): Promise<GetConversationResult> {
     if (!canIdentityReadAgentConversation(identity, input.agentId)) return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "conversations.get" };
     const runtime = this.options.boardService.getAgentRuntime(input.agentId);
@@ -182,7 +163,12 @@ class ConversationServiceImpl implements ConversationService {
     const nowDate = this.now();
     const nowIso = nowDate.toISOString();
     const conversationSeq = this.activeTails.get(input.agentId)?.getSeq() ?? 0;
-    const targetRes = await this.resolveTargetSessionForGet(runtime, input.sessionId);
+    const targetRes = await resolveTargetSessionForGet({
+      runtime, requestedSessionId: input.sessionId, store: this.options.store, logger: this.options.logger,
+      locateForRuntime: (rt) => this.locateForRuntime(rt),
+      getLiveKnownSession: (id) => this.activeTails.get(id)?.getCurrentSession() ?? null,
+      persistLocatedSession: (id, session, title) => { this.persistLocatedSession(id, session, title); },
+    });
     const hasPreviousSessions = this.options.store.listConversationSessions(input.agentId).length > 1;
     if (targetRes.kind === "error") return targetRes.error;
     if (targetRes.kind === "empty" || (targetRes.kind === "session" && !targetRes.session.fileExists && targetRes.isCurrent)) {
@@ -219,6 +205,7 @@ class ConversationServiceImpl implements ConversationService {
     if (runtime === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId };
     const located = await this.locateForRuntime(runtime);
     if (located.kind === "located") this.persistLocatedSession(agentId, located.session, null);
+    else if (located.kind === "temporarily_unavailable") this.options.logger.warn("conversation_list_sessions_locate_degraded", { agentId, scope: located.scope, reason: located.reason });
     const sessions = this.options.store.listConversationSessions(agentId);
     const current = sessions.find((s) => s.isCurrent) ?? null;
     return { ok: true, output: { agentId, serverTime: this.now().toISOString(), currentSessionId: current?.sessionId ?? null, sessions: toStoredSessionsSummary(sessions) } };
@@ -234,7 +221,7 @@ class ConversationServiceImpl implements ConversationService {
       const text = (await this.readers.get(runtime.summary.provider)?.resolveFullOutput?.(ref, fileReader, this.options.homeDir)) ?? null;
       return { ok: true, text };
     } catch (err: unknown) {
-      if (err instanceof RemoteMachineExecError) return { ok: false, error: { ok: false, code: "MACHINE_UNREACHABLE", machineCode: err.machineCode } };
+      if (err instanceof RemoteMachineExecError) return { ok: false, error: toRemoteExecErrorResult(err) };
       throw err;
     }
   }
@@ -284,6 +271,10 @@ class ConversationServiceImpl implements ConversationService {
     if (runtime === null) return { sessionId: null, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false };
     const hadPersisted = this.options.store.listConversationSessions(agentId).length > 0;
     const located = await this.locateForRuntime(runtime);
+    if (located.kind === "temporarily_unavailable") {
+      this.options.logger.warn("conversation_presend_locate_degraded", { agentId, scope: located.scope, reason: located.reason });
+      return { sessionId: null, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false };
+    }
     const remoteForegroundDead = located.kind !== "unreachable" && located.foregroundAlive === false;
     if (located.kind !== "located") {
       return { sessionId: null, byteOffset: null, liveSessionVanished: located.kind === "empty" && hadPersisted, remoteForegroundDead };

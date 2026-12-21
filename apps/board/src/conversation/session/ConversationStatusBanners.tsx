@@ -5,7 +5,15 @@ import { formatBoardApiError } from "../../agents/state/labels.ts";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { DetailedOrFallbackError } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
+import type { ConversationViewMode } from "./conversation-store.ts";
 import { formatSessionStartedAt } from "./SessionSelector.tsx";
+
+function isSoftRetryingConversationError(code: BoardApiErrorCode | null): boolean {
+  return (
+    code === "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE" ||
+    code === "MACHINE_BUSY_TIMEOUT"
+  );
+}
 
 export interface ConversationStatusBannersProps {
   readonly locale: Locale;
@@ -13,6 +21,7 @@ export interface ConversationStatusBannersProps {
   readonly viewingPrevious: boolean;
   readonly viewedSession: ConversationSessionSummary | null;
   readonly refreshingCached: boolean;
+  readonly mode: ConversationViewMode;
   readonly errorCode: BoardApiErrorCode | null;
   readonly errorDetail: InternalErrorDetail | null;
 }
@@ -65,6 +74,10 @@ export function ConversationStatusBanners(
   props: ConversationStatusBannersProps,
 ): ReactElement {
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
+  const isSoftRetry = isSoftRetryingConversationError(props.errorCode);
+  const showSoftRetryBanner =
+    isSoftRetry &&
+    !(props.errorCode === "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE" && props.mode === "loading");
   return (
     <>
       {props.viewingPrevious ? (
@@ -82,7 +95,12 @@ export function ConversationStatusBanners(
           {t(props.locale, "conversation.agent_exited_notice")}
         </div>
       ) : null}
-      {props.errorCode !== null ? (
+      {showSoftRetryBanner && props.errorCode !== null ? (
+        <div data-testid="conversation-retrying" role="status" className="shrink-0 border-b border-solid border-border-subtle bg-bg-subtle px-3 py-2 text-caption text-text-muted">
+          {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
+        </div>
+      ) : null}
+      {props.errorCode !== null && !isSoftRetry ? (
         <DetailedOrFallbackError
           locale={props.locale}
           detail={props.errorCode === "INTERNAL_ERROR" ? props.errorDetail : null}

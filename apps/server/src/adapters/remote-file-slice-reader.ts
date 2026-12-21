@@ -14,11 +14,13 @@ const REMOTE_SLICE_MAX_BYTES = 2 * 1024 * 1024;
 
 export class RemoteMachineExecError extends Error {
   readonly machineCode: MachineCode;
+  readonly timedOut: boolean;
 
-  constructor(machineCode: MachineCode, message: string) {
+  constructor(machineCode: MachineCode, message: string, timedOut = false) {
     super(message);
     this.name = "RemoteMachineExecError";
     this.machineCode = machineCode;
+    this.timedOut = timedOut;
   }
 }
 
@@ -215,6 +217,7 @@ async function execRemoteSlice(
       throw new RemoteMachineExecError(
         options.machineCode,
         `remote slice exec failed (code=${String(res.code ?? "null")} timedOut=${String(res.timed_out)})`,
+        res.timed_out,
       );
     }
     return parseRemoteStdoutBuffer(res.stdout);
