@@ -9,8 +9,8 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
-import { selectQueuedTrayItems } from "./conversation-queue-view.ts";
-import { createConversationStore, type ConversationStore } from "./conversation-store.ts";
+import { selectQueuedTrayItems } from "../session/conversation-queue-view.ts";
+import { createConversationStore, type ConversationStore } from "../session/conversation-store.ts";
 import {
   OutboundSendRetryController,
   generateOutboundMessageId,

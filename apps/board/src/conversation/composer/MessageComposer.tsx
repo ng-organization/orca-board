@@ -9,7 +9,7 @@ import { formatAgentDisplayName, formatBoardApiError } from "../../agents/state/
 import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
-import type { PendingRetryMessageInput } from "../session/outbound-send-retry.ts";
+import type { PendingRetryMessageInput } from "../delivery/outbound-send-retry.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
 import { ComposerInputBar } from "./ComposerInputBar.tsx";
 import { ComposerImageStrip, ComposerLockBanner, getComposerLockInfo } from "./ComposerLockBanner.tsx";

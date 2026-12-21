@@ -8,7 +8,7 @@ import type { ReactElement } from "react";
 import { formatBoardApiError, formatDeliveryStateLabel } from "../../agents/state/labels.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
-import type { RetryingFailureCode } from "./conversation-store-state.ts";
+import type { RetryingFailureCode } from "../session/conversation-store-state.ts";
 
 export interface OwnerDeliveryStatusProps {
   readonly locale: Locale;

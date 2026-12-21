@@ -8,7 +8,7 @@ import {
   type BoardApiErrorCode,
   type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
-import { createPendingImageItem, readImageAsDataUrl, validateImageFileForUpload, type ComposerImageItem } from "./image-attachments.ts";
+import { createPendingImageItem, readImageAsDataUrl, validateImageFileForUpload, type ComposerImageItem } from "../composer/image-attachments.ts";
 
 interface UploadImageRequest {
   readonly localId: string; readonly agentId: AgentId; readonly expectedStatus: SendableAgentStatus;

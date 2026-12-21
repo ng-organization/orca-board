@@ -12,10 +12,10 @@ import {
   generateOutboundMessageId,
   isRetryableSendError,
   type PendingRetryMessageInput,
-} from "../session/outbound-send-retry.ts";
+} from "../delivery/outbound-send-retry.ts";
 import { formatQuotedMessage, type ComposerQuote } from "./composer-quote-format.ts";
 import type { ComposerImageItem } from "./image-attachments.ts";
-import { useImageUploadQueue } from "./use-image-upload-queue.ts";
+import { useImageUploadQueue } from "../attachments/use-image-upload-queue.ts";
 
 export interface ComposerDraft {
   readonly text: string;
