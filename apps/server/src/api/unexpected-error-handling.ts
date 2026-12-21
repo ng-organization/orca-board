@@ -218,7 +218,7 @@ export function attachLeaseToStream<T>(
   return proxy;
 }
 
-function wrapTrackedLeaseStream<T>(params: {
+export function wrapTrackedLeaseStream<T>(params: {
   readonly stream: AsyncGenerator<T, void, void>;
   readonly step: string;
   readonly lease: { readonly signal: AbortSignal | undefined; release(): void };

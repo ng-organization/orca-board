@@ -275,7 +275,9 @@ class ConversationServiceImpl implements ConversationService {
     if (runtime.summary.machineCode !== LOCAL_MACHINE_CODE && !runtime.machineInfo.machineConnected) {
       return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: runtime.summary.machineCode };
     }
-    return { ok: true, stream: this.getOrCreateTail(agentId).subscribe(afterSeq, signal) };
+    const tail = this.getOrCreateTail(agentId);
+    const stream = tail.subscribe(afterSeq, signal);
+    return { ok: true, stream, ready: tail.waitForInitialAnchor(signal) };
   }
 
   async capturePreSendWatermark(agentId: AgentId): Promise<PreSendWatermark> {

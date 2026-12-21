@@ -198,8 +198,9 @@ it("releases stream leases without leaking eager tail subscribers when return() 
   expect(await evStream.return(undefined)).toEqual({ value: undefined, done: true });
   expect({ leases: getActiveLeases(), subscribers: getActiveSubscribers() }).toEqual({ leases: 0, subscribers: 0 });
 
+  // conversations.subscribe anchors the tail cursor eagerly (#1043), so one subscriber exists before the first next(); return() must still drop it.
   const convStream = await call(router.conversations.subscribe, { agentId: AgentIdSchema.parse("m1:t1") }, { context: ctx });
-  expect({ leases: getActiveLeases(), subscribers: getActiveSubscribers() }).toEqual({ leases: 1, subscribers: 0 });
+  expect({ leases: getActiveLeases(), subscribers: getActiveSubscribers() }).toEqual({ leases: 1, subscribers: 1 });
   expect(await convStream.return(undefined)).toEqual({ value: undefined, done: true });
   expect({ leases: getActiveLeases(), subscribers: getActiveSubscribers() }).toEqual({ leases: 0, subscribers: 0 });
   expect(h.recentErrorsService.listRecentErrors().items).toEqual([]);

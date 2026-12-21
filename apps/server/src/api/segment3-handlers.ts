@@ -1,5 +1,6 @@
 import {
   MAX_IMAGE_UPLOAD_BYTES,
+  type AgentId,
   type ConversationEvent,
   type Segment5BoardEvent,
   type SendTerminalScreenInput,
@@ -14,7 +15,7 @@ import type {
   ReadTerminalScreenResult,
   RenameAgentResult,
 } from "../service/board-service.ts";
-import type { ConversationErrorResult } from "../service/conversation-service.ts";
+import type { ConversationErrorResult, ConversationService } from "../service/conversation-service.ts";
 
 export function buildOrpcError(
   code: string,
@@ -175,7 +176,7 @@ export function requireService<T>(service: T | undefined): T {
   return service;
 }
 
-export async function* wrapConversationEventStream(
+async function* wrapConversationEventStream(
   stream: AsyncGenerator<ConversationEvent, void, void>,
 ): AsyncGenerator<ConversationEvent, void, void> {
   for await (const event of stream) {
@@ -189,6 +190,43 @@ export async function* wrapBoardEventStream(
   for await (const event of stream) {
     yield withEventMeta(event, { id: String(event.seq) });
   }
+}
+
+/**
+ * Opens the conversation stream eagerly so the initial tail cursor is anchored before the first read.
+ * The caller owns the lease on success (wrap the result with the lease-releasing tracker); this function releases it only when it throws.
+ * `return()` before the first `next()` still closes the underlying subscription.
+ */
+export async function openConversationEventStream(params: {
+  readonly service: ConversationService | undefined;
+  readonly agentId: AgentId;
+  readonly afterSeq: number | undefined;
+  readonly lease: { readonly signal: AbortSignal | undefined; readonly release: () => void };
+}): Promise<AsyncGenerator<ConversationEvent, void, void>> {
+  let res;
+  try {
+    res = requireService(params.service).subscribeConversation(
+      params.agentId,
+      params.afterSeq,
+      params.lease.signal,
+    );
+    if (!res.ok) throwConversationError(res);
+    if (res.ready !== undefined) await res.ready;
+  } catch (err: unknown) {
+    if (res?.ok === true) await res.stream.return();
+    params.lease.release();
+    throw err;
+  }
+  const source = res.stream;
+  const wrapped = wrapConversationEventStream(source);
+  const proxy: AsyncGenerator<ConversationEvent, void, void> = {
+    [Symbol.asyncIterator]: () => proxy,
+    [Symbol.asyncDispose]: async () => { try { await wrapped[Symbol.asyncDispose](); } finally { await source.return(); } },
+    next: (...args) => wrapped.next(...args),
+    return: async (value) => { try { return await wrapped.return(value); } finally { await source.return(); } },
+    throw: async (err?: unknown) => { try { return await wrapped.throw(err); } finally { await source.return(); } },
+  };
+  return proxy;
 }
 
 export async function dispatchTerminalScreenInput(

@@ -12,13 +12,12 @@ import type { ConversationOutputStore } from "./conversation-output-store.ts";
 import { applyJsonlLinesToState, createBlockStreamState, shouldFallbackToTerminal, type BlockStreamState } from "./conversation-parser.ts";
 import { logUnrecognizedRecordOnce, type ParsedStreamSegment } from "./conversation-queue-state.ts";
 import { buildConversationTelemetry, serializeTelemetryKey } from "./conversation-telemetry.ts";
+import { buildInitialReplayFrames, drainTailSubscriber, waitForPromiseOrAbort, type TailSubscriber } from "./conversation-tail-stream.ts";
 import type { DeliveryMatcher } from "./delivery-matcher.ts";
 
 const REMOTE_WORKING_POLL_MS = 1000;
 const SESSION_RECHECK_IDLE_POLLS = 5;
 const RECENT_EVENT_RING_SIZE = 200;
-
-interface TailSubscriber { readonly buffer: ConversationEvent[]; notify: (() => void) | null; closed: boolean; }
 
 export interface ConversationTailDeps {
   readonly agentId: AgentId; readonly logger: ServerLogger; readonly outputStore: ConversationOutputStore;
@@ -31,30 +30,9 @@ export interface ConversationTailDeps {
   readonly onConversationSeqAdvanced: (agentId: AgentId, seq: number) => void; readonly onEmpty: (agentId: AgentId) => void;
 }
 
-function waitForTailWake(sub: TailSubscriber, signal: AbortSignal | undefined): Promise<void> {
-  if (sub.buffer.length > 0 || sub.closed || signal?.aborted === true) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const onAbort = (): void => { sub.notify = null; resolve(); };
-    sub.notify = (): void => { signal?.removeEventListener("abort", onAbort); sub.notify = null; resolve(); };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 function shouldRelocateSession(runtime: AgentRuntimeTarget, session: LocatedSession | null, idlePolls: number, forceRelocate: boolean): boolean {
   const skip = runtime.summary.machineCode === LOCAL_MACHINE_CODE && session !== null && session.fileExists && runtime.summary.status !== "working";
   return forceRelocate || session === null || (!skip && idlePolls >= SESSION_RECHECK_IDLE_POLLS);
-}
-
-function buildInitialReplayFrames(params: {
-  readonly afterSeq: number | undefined; readonly currentSeq: number; readonly recentEvents: readonly ConversationEvent[];
-  readonly agentId: AgentId; readonly currentSessionId: ConversationSessionId | null; readonly nowIso: string;
-}): readonly ConversationEvent[] {
-  if (params.afterSeq === undefined) return [];
-  const oldest = params.recentEvents[0]?.seq ?? null;
-  if (params.afterSeq > params.currentSeq || (oldest !== null && params.afterSeq < oldest - 1)) {
-    return [{ kind: "conversation_reset", seq: params.currentSeq, serverTime: params.nowIso, agentId: params.agentId, reason: "resync", sessionId: params.currentSessionId }];
-  }
-  return params.recentEvents.filter((ev) => ev.seq > (params.afterSeq ?? 0));
 }
 
 export class ActiveConversationTail {
@@ -75,7 +53,7 @@ export class ActiveConversationTail {
   private inFallback = false;
   private idlePollsWithoutGrowth = 0;
   private pollTimer: NodeJS.Timeout | null = null;
-  private polling = false;
+  private inFlightPoll: Promise<void> | null = null;
   private pendingNudge = false;
   private pendingForceRelocate = false;
   private disposed = false;
@@ -246,10 +224,7 @@ export class ActiveConversationTail {
     this.emitTelemetryIfChanged(runtime, session.sessionId);
   }
 
-  async pollOnce(forceRelocate = false): Promise<void> {
-    if (this.disposed) return;
-    if (this.polling) { this.pendingNudge = true; if (forceRelocate) this.pendingForceRelocate = true; return; }
-    this.polling = true;
+  private async runPollLifecycle(forceRelocate: boolean): Promise<void> {
     try {
       const runtime = this.deps.getRuntime();
       if (runtime === null) { this.dispose(); return; }
@@ -257,12 +232,31 @@ export class ActiveConversationTail {
     } catch (err: unknown) {
       this.deps.logger.debug("conversation_tail_poll_failed", { agentId: this.deps.agentId, error: err });
     } finally {
-      this.polling = false;
+      this.inFlightPoll = null;
       const shouldImmediate = this.pendingNudge && !this.disposed;
       const relocateNext = this.pendingForceRelocate;
       this.pendingNudge = false; this.pendingForceRelocate = false;
       this.scheduleNextPoll(shouldImmediate, relocateNext);
     }
+  }
+
+  pollOnce(forceRelocate = false): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    if (this.inFlightPoll !== null) {
+      this.pendingNudge = true;
+      if (forceRelocate) this.pendingForceRelocate = true;
+      return this.inFlightPoll;
+    }
+    const run = this.runPollLifecycle(forceRelocate);
+    this.inFlightPoll = run;
+    return run;
+  }
+
+  waitForInitialAnchor(signal?: AbortSignal): Promise<void> {
+    if (this.initialPollCompleted || this.cursorInitialized || this.disposed || signal?.aborted === true) {
+      return Promise.resolve();
+    }
+    return waitForPromiseOrAbort(this.inFlightPoll ?? this.pollOnce(true), signal);
   }
 
   private scheduleNextPoll(immediate: boolean, forceRelocate = false): void {
@@ -285,29 +279,25 @@ export class ActiveConversationTail {
     void this.pollOnce(forceRelocate).catch((err: unknown) => { this.deps.logger.debug("conversation_tail_nudge_failed", { error: err }); });
   }
 
-  private async *drainSubscriber(sub: TailSubscriber, replay: readonly ConversationEvent[], signal: AbortSignal | undefined): AsyncGenerator<ConversationEvent, void, void> {
-    try {
-      for (const frame of replay) { if (signal?.aborted === true) return; yield frame; }
-      while (signal?.aborted !== true && (!sub.closed || sub.buffer.length > 0)) {
-        if (sub.buffer.length === 0) { await waitForTailWake(sub, signal); continue; }
-        const next = sub.buffer.shift();
-        if (next !== undefined) yield next;
-      }
-    } finally {
-      sub.closed = true; this.subscribers.delete(sub);
-      if (this.isIdle()) { this.stopTimer(); this.deps.onEmpty(this.deps.agentId); }
-    }
+  private detachSubscriber(sub: TailSubscriber): void {
+    if (sub.closed) return;
+    sub.closed = true;
+    this.subscribers.delete(sub);
+    if (sub.notify !== null) sub.notify();
+    if (this.isIdle()) { this.stopTimer(); this.deps.onEmpty(this.deps.agentId); }
   }
 
   subscribe(afterSeq: number | undefined, signal?: AbortSignal): AsyncGenerator<ConversationEvent, void, void> {
     const sub: TailSubscriber = { buffer: [], notify: null, closed: false };
-    this.subscribers.add(sub);
+    const onAbort = (): void => { this.detachSubscriber(sub); };
+    if (signal?.aborted === true) sub.closed = true;
+    else { this.subscribers.add(sub); signal?.addEventListener("abort", onAbort, { once: true }); }
     const replay = buildInitialReplayFrames({
       afterSeq, currentSeq: this.seq, recentEvents: this.recentEvents,
       agentId: this.deps.agentId, currentSessionId: this.currentSession?.sessionId ?? null, nowIso: this.deps.now().toISOString(),
     });
-    this.nudge(true);
-    return this.drainSubscriber(sub, replay, signal);
+    if (!sub.closed) this.nudge(true);
+    return drainTailSubscriber({ sub, replay, signal, onAbort, onFinish: () => { this.detachSubscriber(sub); } });
   }
 
   private stopTimer(): void { if (this.pollTimer !== null) { clearTimeout(this.pollTimer); this.pollTimer = null; } }
