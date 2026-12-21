@@ -1,15 +1,13 @@
-import { findTomlPathLine, mergeConfigRecords, parseTomlKeyPath } from "./toml-merge.ts";
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { findTomlPathLine, mergeConfigRecords, parseTomlTableHeader } from "./toml-merge.ts";
 
 function camelToSnakeKey(key: string): string {
   return key.replace(/[A-Z]/gu, (ch) => `_${ch.toLowerCase()}`);
 }
-
 function snakeToCamelKey(key: string): string {
   return key.replace(/_([a-z])/gu, (match) => match.slice(1).toUpperCase());
+}
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 interface SectionRowMeta {
@@ -75,11 +73,11 @@ export interface MergedSectionResult {
 }
 
 function originKey(sectionName: string, id: string, field: string): string {
-  return `${sectionName}.${id}.${field}`;
+  return `${sectionName}\0${id}\0${field}`;
 }
 
-function rowOriginKey(sectionName: string, id: string): string {
-  return `${sectionName}.${id}`;
+export function rowOriginKey(sectionName: string, id: string): string {
+  return `${sectionName}\0${id}`;
 }
 
 /**
@@ -162,8 +160,8 @@ export function convertRowKeysToCamel(id: string, row: Readonly<Record<string, u
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (isPlainObject(value)) {
-    const pairs = Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`);
-    return `{${pairs.join(",")}}`;
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -220,22 +218,19 @@ function findLineWithArrayFallback(tomlText: string, path: readonly string[]): n
   return null;
 }
 
-function isHeaderFor(trimmed: string, section: string, id: string, arrayIndex: number | null): boolean {
-  if (arrayIndex !== null) {
-    if (!trimmed.startsWith("[[") || !trimmed.endsWith("]]")) return false;
-    const path = parseTomlKeyPath(trimmed.slice(2, -2).trim());
-    return path !== null && path.length === 1 && path[0] === section;
-  }
-  if (!trimmed.startsWith("[") || trimmed.startsWith("[[") || !trimmed.endsWith("]")) return false;
-  const path = parseTomlKeyPath(trimmed.slice(1, -1).trim());
-  return path !== null && path.length === 2 && path[0] === section && path[1] === id;
+function isHeaderFor(line: string, section: string, id: string, arrayIndex: number | null): boolean {
+  const header = parseTomlTableHeader(line);
+  if (header === null) return false;
+  return arrayIndex !== null
+    ? header.isArrayTable && header.path.length === 1 && header.path[0] === section
+    : !header.isArrayTable && header.path.length === 2 && header.path[0] === section && header.path[1] === id;
 }
 
 function findEntryHeaderLine(tomlText: string, section: string, id: string, arrayIndex: number | null): number | null {
   const lines = tomlText.split(/\r?\n/u);
   let seen = -1;
   for (let i = 0; i < lines.length; i += 1) {
-    if (!isHeaderFor((lines[i] ?? "").trim(), section, id, arrayIndex)) continue;
+    if (!isHeaderFor(lines[i] ?? "", section, id, arrayIndex)) continue;
     seen += 1;
     if (arrayIndex === null || seen === arrayIndex) return i + 1;
   }

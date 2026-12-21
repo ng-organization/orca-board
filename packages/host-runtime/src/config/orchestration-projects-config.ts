@@ -1,7 +1,9 @@
 import type { ProjectOverridesTable } from "@orca-board/contract";
+import type { z } from "zod";
 import {
   SectionNormalizeError,
   locateIssueSource,
+  rowOriginKey,
   type EnvRoleOverrideEntry,
   type MergedFieldOrigin,
   type OrchestrationPathLookup,
@@ -25,12 +27,31 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function formatMergeRangeHint(pathText: string): string {
+function formatMergeRangeHint(pathText: string): string {
   const range = MERGE_FIELD_RANGES[pathText];
   if (range !== undefined) {
     return `Set ${pathText} to an integer within ${range}.`;
   }
   return "Check that the [merge] setting is a positive integer within the allowed range (default_wait_minutes: 1..1440, poll_interval_seconds: 1..600, github_retry_attempts: 1..20, github_retry_backoff_seconds: 1..120).";
+}
+
+export function formatOrchestrationIssueHint(issue: z.core.$ZodIssue, pathText: string): string {
+  if (pathText.endsWith(".machine")) {
+    return issue.message.includes("cannot be pinned to remote machine")
+      ? 'Keep liaison and roles with can_spawn_children = true pinned to machine = "m1".'
+      : 'Set machine to "m1" or a valid herdr-core machine identifier.';
+  }
+  if (pathText.endsWith(".model")) return "Specify a fixed model id instead of an empty string or floating alias (e.g. latest/auto/default/*-latest/opus).";
+  if (pathText.endsWith(".account_alias")) return "Use a semantic account alias starting with a letter instead of a numeric account index.";
+  if (pathText.endsWith(".account_ref")) return 'Provide a non-empty account_ref without whitespace or control characters (or omit it when adapter = "default").';
+  if (pathText.endsWith(".ai_program")) return "Ensure ai_program matches an id defined under [ai_programs.<id>].";
+  if (pathText.endsWith(".merge_method")) return "Set merge_method to one of: rebase, squash, merge.";
+  if (/^account_bindings\.\d+$/u.test(pathText) && issue.message.includes("duplicate")) {
+    return "Remove the duplicate (machine_id, account_alias) binding so each machine and alias pair is declared once.";
+  }
+  if (issue.code === "unrecognized_keys") return `Remove unknown keys (${issue.keys.join(", ")}) or check field spelling.`;
+  if (pathText.startsWith("merge.")) return formatMergeRangeHint(pathText);
+  return "Check the expected field type and constraints against orchestration-tables.toml.";
 }
 
 export function mergeSingleTableSection(
@@ -54,13 +75,13 @@ export function mergeSingleTableSection(
   const overrideRow = overrideRaw ?? {};
   const fieldOrigins = new Map<string, MergedFieldOrigin>();
   for (const key of Object.keys(baseRow)) {
-    fieldOrigins.set(`${sectionName}.${key}`, {
+    fieldOrigins.set(rowOriginKey(sectionName, key), {
       layer: "defaults",
       arrayIndex: null,
     });
   }
   for (const key of Object.keys(overrideRow)) {
-    fieldOrigins.set(`${sectionName}.${key}`, {
+    fieldOrigins.set(rowOriginKey(sectionName, key), {
       layer: "override",
       arrayIndex: null,
     });

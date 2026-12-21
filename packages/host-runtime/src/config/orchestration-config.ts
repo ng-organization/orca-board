@@ -32,11 +32,11 @@ import {
 import {
   buildOrchestrationLookup,
   buildProjectMergeMethodOrigins,
-  formatMergeRangeHint,
+  formatOrchestrationIssueHint,
   mergeSingleTableSection,
   type OrchestrationFieldOrigin,
 } from "./orchestration-projects-config.ts";
-import { findTomlPathLine, parseTomlKeyPath } from "./toml-merge.ts";
+import { findTomlPathLine, parseTomlKeyPath, parseTomlTableHeader } from "./toml-merge.ts";
 
 export type { OrchestrationFieldOrigin };
 
@@ -125,12 +125,14 @@ function parseTomlOrThrow(source: string, tomlText: string): Record<string, unkn
 function findTopLevelKeyLine(tomlText: string, key: string): number | null {
   const lines = tomlText.split(/\r?\n/u);
   for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = (lines[i] ?? "").trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      const inner = trimmed.replace(/^\[+/u, "").replace(/\]+$/u, "").trim();
-      const firstSeg = parseTomlKeyPath(inner)?.[0];
-      if (firstSeg === key) return i + 1;
-    } else if (trimmed.includes("=")) {
+    const line = lines[i] ?? "";
+    const header = parseTomlTableHeader(line);
+    if (header !== null) {
+      if (header.path[0] === key) return i + 1;
+      continue;
+    }
+    const trimmed = line.trim();
+    if (trimmed.includes("=")) {
       const lhs = trimmed.slice(0, trimmed.indexOf("=")).trim();
       const firstSeg = parseTomlKeyPath(lhs)?.[0] ?? lhs;
       if (firstSeg === key) return i + 1;
@@ -149,25 +151,6 @@ function assertKnownTopLevelSections(doc: Readonly<Record<string, unknown>>, sou
   })));
 }
 
-function hintForIssue(issue: z.core.$ZodIssue, pathText: string): string {
-  if (pathText.endsWith(".machine")) {
-    return issue.message.includes("cannot be pinned to remote machine")
-      ? 'Keep liaison and roles with can_spawn_children = true pinned to machine = "m1".'
-      : 'Set machine to "m1" or a valid herdr-core machine identifier.';
-  }
-  if (pathText.endsWith(".model")) return "Specify a fixed model id instead of an empty string or floating alias (e.g. latest/auto/default/*-latest/opus).";
-  if (pathText.endsWith(".account_alias")) return "Use a semantic account alias starting with a letter instead of a numeric account index.";
-  if (pathText.endsWith(".account_ref")) return 'Provide a non-empty account_ref without whitespace or control characters (or omit it when adapter = "default").';
-  if (pathText.endsWith(".ai_program")) return "Ensure ai_program matches an id defined under [ai_programs.<id>].";
-  if (pathText.endsWith(".merge_method")) return "Set merge_method to one of: rebase, squash, merge.";
-  if (/^account_bindings\.\d+$/u.test(pathText) && issue.message.includes("duplicate")) {
-    return "Remove the duplicate (machine_id, account_alias) binding so each machine and alias pair is declared once.";
-  }
-  if (issue.code === "unrecognized_keys") return `Remove unknown keys (${issue.keys.join(", ")}) or check field spelling.`;
-  if (pathText.startsWith("merge.")) return formatMergeRangeHint(pathText);
-  return "Check the expected field type and constraints against orchestration-tables.toml.";
-}
-
 function buildZodIssues(
   issues: readonly z.core.$ZodIssue[],
   lookup: OrchestrationPathLookup,
@@ -180,7 +163,7 @@ function buildZodIssues(
     const { source, line } = tomlPath[0] === "account_bindings"
       ? locateAccountBindingIssueSource(tomlPath, bindingCtx)
       : locateIssueSource(tomlPath, lookup);
-    return { source, line, path: pathText, message: issue.message, hint: hintForIssue(issue, pathText) };
+    return { source, line, path: pathText, message: issue.message, hint: formatOrchestrationIssueHint(issue, pathText) };
   });
 }
 
