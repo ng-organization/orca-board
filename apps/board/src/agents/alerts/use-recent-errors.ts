@@ -164,23 +164,16 @@ export interface RecentErrorBadgeController {
 export function useRecentErrorCount(params: {
   readonly enabled: boolean;
   readonly apiBundle: BoardApiClientBundle;
-  readonly onUnauthorized?: () => void;
   readonly onVersionMismatch?: () => void;
 }): RecentErrorBadgeController {
   const { enabled, apiBundle } = params;
   const [count, setCount] = useState<number>(0);
   const [probeTick, setProbeTick] = useState<number>(0);
   const seenIdsRef = useRef<Set<string>>(new Set());
-  const callbacksRef = useRef({
-    onUnauthorized: params.onUnauthorized,
-    onVersionMismatch: params.onVersionMismatch,
-  });
+  const onVersionMismatchRef = useRef(params.onVersionMismatch);
 
   useEffect(() => {
-    callbacksRef.current = {
-      onUnauthorized: params.onUnauthorized,
-      onVersionMismatch: params.onVersionMismatch,
-    };
+    onVersionMismatchRef.current = params.onVersionMismatch;
   });
 
   useEffect(() => {
@@ -194,10 +187,8 @@ export function useRecentErrorCount(params: {
         if (parsed.success) setCount(parsed.data.items.length);
       })
       .catch((err: unknown) => {
-        if (!controller.signal.aborted) {
-          const code = classifyApiError(err);
-          if (code === "UNAUTHORIZED") callbacksRef.current.onUnauthorized?.();
-          else if (code === "CONTRACT_VERSION_MISMATCH") callbacksRef.current.onVersionMismatch?.();
+        if (!controller.signal.aborted && classifyApiError(err) === "CONTRACT_VERSION_MISMATCH") {
+          onVersionMismatchRef.current?.();
         }
       });
     return () => {

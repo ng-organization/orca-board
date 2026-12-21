@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState, type ReactElement, type RefObje
 import { useScopedRecentErrorsNav, type RecentErrorsViewModel } from "./agents/alerts/use-recent-errors-nav.ts";
 import { BoardEmptyState } from "./agents/shell/BoardEmptyState.tsx";
 import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
-import { BoardStateCard, DesktopSidebarChrome, NarrowListChrome, type SidebarChromeNavHandlers } from "./agents/shell/BoardSidebarChrome.tsx";
+import { BoardStateCard, DesktopSidebarChrome, NarrowListChrome, type SidebarChromeNavHandlers } from "./agents/sidebar/BoardSidebarChrome.tsx";
 import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
 import { MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
 import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
