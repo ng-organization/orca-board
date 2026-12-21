@@ -33,6 +33,17 @@ export type BoundedCommandResult =
       readonly error?: Error;
     };
 
+export function processGroupHasMembers(pid: number | undefined): boolean {
+  if (pid === undefined || pid <= 0 || process.platform === "win32") return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (err: unknown) {
+    const code = err instanceof Error && "code" in err ? err.code : undefined;
+    return code === "EPERM";
+  }
+}
+
 export function sendProcessGroupSignal(
   pid: number | undefined,
   signal: NodeJS.Signals,
@@ -56,7 +67,8 @@ export function sendProcessGroupSignal(
 interface ChildOutputCollector {
   readonly stdoutChunks: Buffer[];
   readonly stderrChunks: Buffer[];
-  totalBytes: number;
+  stdoutBytes: number;
+  stderrBytes: number;
   overflowed: boolean;
 }
 
@@ -72,11 +84,11 @@ function scheduleBackgroundCleanup(
   child.stdout?.destroy();
   child.stderr?.destroy();
   sendProcessGroupSignal(child.pid, "SIGTERM");
-  if (!isExited()) {
+  if (!isExited() || processGroupHasMembers(child.pid)) {
     const killTimer = setTimeout(() => {
       onSigkillTimer(null);
-      if (!isExited()) {
-        sendProcessGroupSignal(child.pid, "SIGKILL");
+      if (!isExited() || processGroupHasMembers(child.pid)) {
+        sendProcessGroupSignal(child.pid, "SIGKILL", isExited());
       }
     }, SIGKILL_GRACE_MS);
     killTimer.unref();
@@ -92,21 +104,27 @@ function attachStreamCollector(
   isSettled: () => boolean,
   onOverflow: () => void,
 ): void {
-  const handleChunk = (target: Buffer[], chunk: Buffer): void => {
+  const handleChunk = (stream: "stdout" | "stderr", chunk: Buffer): void => {
     if (isSettled() || collector.overflowed) return;
-    if (collector.totalBytes + chunk.length > maxBufferBytes) {
+    const nextBytes = (stream === "stdout" ? collector.stdoutBytes : collector.stderrBytes) + chunk.length;
+    if (nextBytes > maxBufferBytes) {
       collector.overflowed = true;
       onOverflow();
       return;
     }
-    target.push(chunk);
-    collector.totalBytes += chunk.length;
+    if (stream === "stdout") {
+      collector.stdoutChunks.push(chunk);
+      collector.stdoutBytes = nextBytes;
+    } else {
+      collector.stderrChunks.push(chunk);
+      collector.stderrBytes = nextBytes;
+    }
   };
   child.stdout?.on("data", (chunk: Buffer) => {
-    handleChunk(collector.stdoutChunks, chunk);
+    handleChunk("stdout", chunk);
   });
   child.stderr?.on("data", (chunk: Buffer) => {
-    handleChunk(collector.stderrChunks, chunk);
+    handleChunk("stderr", chunk);
   });
 }
 
@@ -147,15 +165,19 @@ function runSpawnedChild(
     const collector: ChildOutputCollector = {
       stdoutChunks: [],
       stderrChunks: [],
-      totalBytes: 0,
+      stdoutBytes: 0,
+      stderrBytes: 0,
       overflowed: false,
     };
     let settled = false;
     let exited = false;
     let sigkillTimer: NodeJS.Timeout | null = null;
 
-    const clearSigkillTimer = (): void => {
-      if (sigkillTimer !== null) { clearTimeout(sigkillTimer); sigkillTimer = null; }
+    const clearSigkillIfGroupGone = (): void => {
+      if (sigkillTimer !== null && !processGroupHasMembers(child.pid)) {
+        clearTimeout(sigkillTimer);
+        sigkillTimer = null;
+      }
     };
     const finish = (result: BoundedCommandResult): void => {
       if (settled) return;
@@ -175,9 +197,9 @@ function runSpawnedChild(
     const timeoutTimer = setTimeout(() => { abortAndCleanup("timeout"); }, Math.max(1, timeoutMs));
     timeoutTimer.unref();
     attachStreamCollector(child, collector, maxBufferBytes, () => settled, () => { abortAndCleanup("overflow"); });
-    child.on("exit", () => { exited = true; clearSigkillTimer(); });
-    child.on("error", (err: Error) => { exited = true; clearSigkillTimer(); finish(buildSpawnErrorResult(err)); });
-    child.on("close", (code, signal) => { exited = true; clearSigkillTimer(); finish(buildCloseResult(code, signal, collector)); });
+    child.on("exit", () => { exited = true; clearSigkillIfGroupGone(); });
+    child.on("error", (err: Error) => { exited = true; clearSigkillIfGroupGone(); finish(buildSpawnErrorResult(err)); });
+    child.on("close", (code, signal) => { exited = true; clearSigkillIfGroupGone(); finish(buildCloseResult(code, signal, collector)); });
   });
 }
 

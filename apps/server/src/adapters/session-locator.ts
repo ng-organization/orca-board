@@ -150,6 +150,13 @@ export function deriveAgyPathsFromLock(lockPath: string): {
   };
 }
 
+function isCommandExecutionFailure(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if ("killed" in err && err.killed === true) return true;
+  if ("signal" in err && typeof err.signal === "string") return true;
+  return "code" in err && typeof err.code === "number" && err.code !== 0;
+}
+
 function describeLocateFailure(stage: string, err: unknown): string {
   if (err instanceof Error) {
     const killed = "killed" in err && err.killed === true;
@@ -179,6 +186,7 @@ async function locateAgyLocal(
     try {
       openFiles = await probe.listOpenFiles(node.pid);
     } catch (err: unknown) {
+      if (!isCommandExecutionFailure(err)) throw err;
       hadOpenFilesFailure = true;
       lastFailureReason = describeLocateFailure("list_open_files", err);
       continue;
@@ -239,6 +247,7 @@ export function createSessionLocator(
       try {
         allProcs = await probe.listProcesses();
       } catch (err: unknown) {
+        if (!isCommandExecutionFailure(err)) throw err;
         return {
           kind: "temporarily_unavailable",
           scope: "local",

@@ -131,11 +131,14 @@ export class ActiveConversationTail {
 
   private async ensureLocatedSession(
     runtime: AgentRuntimeTarget, fileReader: FileSliceReaderPort, providerReader: ProviderConversationReader, forceRelocate: boolean,
-  ): Promise<LocatedSession | null> {
+  ): Promise<LocatedSession | "degraded" | null> {
     if (this.currentSession !== null && !forceRelocate) return this.currentSession;
     const located = await this.deps.locateSession(runtime);
     if (located.kind === "unsupported") { if (!this.inFallback) { this.inFallback = true; this.emitReset("fallback_to_terminal", null); } return null; }
-    if (located.kind === "temporarily_unavailable") { this.deps.logger.warn("conversation_tail_locate_degraded", { agentId: this.deps.agentId, scope: located.scope, reason: located.reason, hasKnownSession: this.currentSession !== null }); return this.currentSession; }
+    if (located.kind === "temporarily_unavailable") {
+      this.deps.logger.warn("conversation_tail_locate_degraded", { agentId: this.deps.agentId, scope: located.scope, reason: located.reason, hasKnownSession: this.currentSession !== null });
+      return this.currentSession ?? "degraded";
+    }
     if (located.kind !== "located") return null;
     const prev = this.currentSession;
     const wasKnown = this.knownSessionIds.has(located.session.sessionId);
@@ -196,6 +199,7 @@ export class ActiveConversationTail {
     const shouldRelocate = shouldRelocateSession(runtime, this.currentSession, this.idlePollsWithoutGrowth, forceRelocate);
     const session = await this.ensureLocatedSession(runtime, fileReader, providerReader, shouldRelocate);
     if (shouldRelocate) this.idlePollsWithoutGrowth = 0;
+    if (session === "degraded") return;
     if (session === null) { this.initialPollCompleted = true; return; }
     if (!this.cursorInitialized && !(await this.initializeCursorForSession(runtime, fileReader, providerReader, session))) {
       this.initialPollCompleted = true; return;

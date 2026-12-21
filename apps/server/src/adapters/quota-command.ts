@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { sendProcessGroupSignal } from "./bounded-command.ts";
+import { processGroupHasMembers, sendProcessGroupSignal } from "./bounded-command.ts";
 import { buildScrubbedSubprocessEnv } from "./paths.ts";
 
 const DEFAULT_QUOTA_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
@@ -41,17 +41,6 @@ interface QuotaRunTracker {
   overflow: boolean;
   timedOut: boolean;
   disposed: boolean;
-}
-
-function processGroupHasMembers(pid: number | undefined): boolean {
-  if (pid === undefined || pid <= 0) return false;
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (err: unknown) {
-    const code = err instanceof Error && "code" in err ? err.code : undefined;
-    return code === "EPERM";
-  }
 }
 
 function buildFailureResult(

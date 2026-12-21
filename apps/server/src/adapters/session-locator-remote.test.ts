@@ -38,9 +38,14 @@ it("#949-1b 远端会话定位 machine.exec 抛错：返回 unreachable 而不�
   expect(execOnMachine).toHaveBeenCalledTimes(3);
 });
 
-it("#1035 远端会话定位执行超时返回 remote temporarily_unavailable，与连接断开的 unreachable 分开", async () => {
+it("#1035 远端会话定位执行超时与全进程 lsof 失败返回 remote temporarily_unavailable，与连接断开的 unreachable 分开", async () => {
   const execOnMachine = vi.fn<(params: RemoteExecParams) => Promise<HerdrExecResult>>()
-    .mockResolvedValueOnce(fakeHcExecResult({ timedOut: true, code: null }));
+    .mockResolvedValueOnce(fakeHcExecResult({ timedOut: true, code: null }))
+    .mockResolvedValueOnce(
+      fakeHcExecResult({
+        stdout: `${JSON.stringify({ kind: "temporarily_unavailable", reason: "remote_lsof_failed" })}\n`,
+      }),
+    );
   const herdrClient: HerdrClientPort = {
     start: vi.fn(), listTerminals: vi.fn(), listMachines: vi.fn(), execOnMachine, isConnected: () => true, close: vi.fn(),
   };
@@ -52,6 +57,14 @@ it("#1035 远端会话定位执行超时返回 remote temporarily_unavailable，
     kind: "temporarily_unavailable",
     scope: "remote",
     reason: "remote_exec_timeout",
+  });
+
+  await expect(
+    locateRemoteSession({ target: { ...REMOTE_TARGET, provider: "agy" }, herdrClient, remoteQueue, timeoutSeconds: 5 }),
+  ).resolves.toEqual({
+    kind: "temporarily_unavailable",
+    scope: "remote",
+    reason: "remote_lsof_failed",
   });
 
   await expect(
