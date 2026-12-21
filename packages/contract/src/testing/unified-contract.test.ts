@@ -27,7 +27,7 @@ const ACCESS = {
 type AccessKey = keyof typeof ACCESS;
 type Row = readonly [keyPath: string, method: string, path: string, access: AccessKey, exposeToAiCli: boolean, exposeToOwnerCli?: boolean];
 
-// 全量接口元数据：原 45 个接口 + #988 新增 6 个 alerts 接口 + #1039 新增 board.listRecentErrors + #1056 新增 workGroups.merge + #1098 新增 workGroups.setQueue（共 54 个操作、51 条路径）。
+// 全量接口元数据：原 45 个接口 + #988 新增 6 个 alerts 接口 + #1039 新增 board.listRecentErrors + #1056 新增 workGroups.merge + #1098 新增 workGroups.setQueue + #1030 新增 workGroups.waitAll（共 55 个操作、52 条路径）。
 const EXPECTED: readonly Row[] = [
   ["agents.interrupt", "POST", "/agents/{agentId}/interrupt", "owner", false],
   ["agents.launch", "POST", "/agents/launch", "owner", false],
@@ -83,12 +83,13 @@ const EXPECTED: readonly Row[] = [
   ["workGroups.spawn", "POST", "/work-groups/{groupId}/spawn", "ownerRole", true],
   ["workGroups.start", "POST", "/work-groups", "ownerRole", true],
   ["workGroups.wait", "POST", "/work-groups/{groupId}/wait", "ownerRole", true],
+  ["workGroups.waitAll", "POST", "/work-groups/wait-all", "ownerRole", true],
 ];
 
 const CLI_VISIBLE_BEFORE: readonly string[] = [
   "agents.list", "alerts.rotateVapid", "questions.cancel", "questions.register", "questions.wait", "slots.acquire", "slots.list", "slots.release",
   "workGroups.checkDevice", "workGroups.disband", "workGroups.get", "workGroups.list", "workGroups.merge", "workGroups.report",
-  "workGroups.setQueue", "workGroups.spawn", "workGroups.start", "workGroups.wait",
+  "workGroups.setQueue", "workGroups.spawn", "workGroups.start", "workGroups.wait", "workGroups.waitAll",
 ];
 
 const LEGACY_EXPORTS: readonly string[] = [
@@ -165,14 +166,14 @@ it("标准1：包入口只导出唯一契约 contract（及 CONTRACT_VERSION、C
   expect(Object.keys(contractExports).filter((name) => /_CONTRACT_VERSION$/u.test(name)), "各自独立的 *CONTRACT_VERSION").toEqual([]);
 });
 
-it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 54 个接口", () => {
+it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 55 个接口", () => {
   expect(contractExports.validateContractMetadata(contractExports.contract)).toEqual([]);
   const keyPaths = contractExports.listContractProcedures(contractExports.contract).map((entry) => entry.keyPath);
-  expect(EXPECTED).toHaveLength(54);
+  expect(EXPECTED).toHaveLength(55);
   expect(sorted(keyPaths)).toEqual(sorted(EXPECTED.map((row) => row[0])));
 });
 
-it("标准1：contract 中 54 个接口的 method / path / access / cli 元数据与契约一致", () => {
+it("标准1：contract 中 55 个接口的 method / path / access / cli 元数据与契约一致", () => {
   const actual = Object.fromEntries(unifiedProcedures().map(({ keyPath, def }) => [
     keyPath, { method: def.route.method, path: def.route.path, access: def.meta.access, cli: def.meta.cli },
   ]));
@@ -244,11 +245,11 @@ function listSpecOperations(spec: z.infer<typeof OpenApiSpecSchema>): { key: str
     .map(([method, operation]) => ({ key: `${method.toUpperCase()} ${path}`, operation })));
 }
 
-it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 51 条路径、54 个操作", () => {
+it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 52 条路径、55 个操作", () => {
   const spec = readOpenApiSpec();
   expect(spec.info.version).toBe(contractExports.CONTRACT_VERSION);
   expect(sorted(Object.keys(spec.paths))).toEqual(sorted(new Set(EXPECTED.map((row) => row[2]))));
-  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(51);
+  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(52);
   expect(sorted(listSpecOperations(spec).map((entry) => entry.key))).toEqual(sorted(EXPECTED.map((row) => `${row[1]} ${row[2]}`)));
 });
 
@@ -263,10 +264,10 @@ it("标准3：openapi.json 每个操作的 x-orca-access 与改前一字不差�
   expect(actual).toEqual(expected);
 });
 
-it("标准4：contract 中命令行可见（exposeToAiCli 或 exposeToOwnerCli 为 true）的接口集合与当前 18 个严格一致", () => {
+it("标准4：contract 中命令行可见（exposeToAiCli 或 exposeToOwnerCli 为 true）的接口集合与当前 19 个严格一致", () => {
   const visible = unifiedProcedures()
     .filter(({ def }) => def.meta.cli.exposeToAiCli || def.meta.cli.exposeToOwnerCli === true)
     .map(({ keyPath }) => keyPath);
-  expect(CLI_VISIBLE_BEFORE).toHaveLength(18);
+  expect(CLI_VISIBLE_BEFORE).toHaveLength(19);
   expect(sorted(visible)).toEqual(sorted(CLI_VISIBLE_BEFORE));
 });

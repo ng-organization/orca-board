@@ -72,6 +72,7 @@ it("generates only exposeToAiCli=true procedures from contract and excludes hidd
     "workGroups.spawn",
     "workGroups.start",
     "workGroups.wait",
+    "workGroups.waitAll",
   ]);
   const listCmd = commands[0];
   expect(listCmd?.commandPath).toEqual(["agents", "list"]);

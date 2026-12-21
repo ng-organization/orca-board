@@ -11,7 +11,7 @@ type UnknownRecord = Readonly<Record<string, unknown>>;
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const WORK_GROUPS_DIR = resolve(import.meta.dirname, "../work-groups");
-// #855（M1c-2）起新增 workGroups.checkDevice 与 workGroups.spawn；#1056 新增 workGroups.merge；#1098 新增 workGroups.setQueue，共 13 个接口。
+// #855（M1c-2）新增 workGroups.checkDevice 与 workGroups.spawn，#1056 新增 workGroups.merge，#1098 新增 workGroups.setQueue，#1030 新增 workGroups.waitAll，共 14 个接口。
 const EXPECTED_ROUTES: readonly { readonly keyPath: string; readonly method: string; readonly path: string }[] = [
   { keyPath: "slots.acquire", method: "POST", path: "/slots/acquire" },
   { keyPath: "slots.list", method: "GET", path: "/slots" },
@@ -26,6 +26,7 @@ const EXPECTED_ROUTES: readonly { readonly keyPath: string; readonly method: str
   { keyPath: "workGroups.spawn", method: "POST", path: "/work-groups/{groupId}/spawn" },
   { keyPath: "workGroups.start", method: "POST", path: "/work-groups" },
   { keyPath: "workGroups.wait", method: "POST", path: "/work-groups/{groupId}/wait" },
+  { keyPath: "workGroups.waitAll", method: "POST", path: "/work-groups/wait-all" },
 ];
 const PRE_EXISTING_SCHEMAS: ReadonlySet<string> = new Set([
   "AccountSlotSchema", "IssueWorkGroupAgentSchema", "IssueWorkGroupSchema", "OrcaWorkGroupLabelSchema",
@@ -70,7 +71,7 @@ function listTsFiles(dir: string): string[] {
   });
 }
 
-it("#805 标准1：@orca-board/contract 导出工作组与名额全部接口（#1056 + #1098 起 13 个），方法与路径照约定", () => {
+it("#805 标准1：@orca-board/contract 导出工作组与名额全部接口（#1056、#1098、#1030 起 14 个），方法与路径照约定", () => {
   const procedures = workGroupProcedures();
   const routes = [...procedures.entries()]
     .map(([keyPath, procedure]) => ({ keyPath, ...z.looseObject({ method: z.string(), path: z.string() }).parse(readPath(procedure, ["~orpc", "route"])) }))
