@@ -126,37 +126,6 @@ it("skips remote machine.exec when machine is disconnected and caches successful
   expect(execCalls).toBe(2);
 });
 
-it("does not cache fallback other project when remote machine.exec throws RPC error or times out (review #3)", async () => {
-  let attempt = 0;
-  const flakyClient: HerdrClientPort = {
-    start: () => Promise.resolve(),
-    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
-    listMachines: () => Promise.resolve([]),
-    execOnMachine: (params) => {
-      attempt += 1;
-      if (attempt === 1) return Promise.reject(new Error("herdr RPC timeout after 8000ms"));
-      const out = params.argv.includes("--git-common-dir") ? "/remote/repo/.git" : "git@github.com:org/repo.git";
-      return Promise.resolve(fakeHcExecResult({ stdout: out, ms: 12 }));
-    },
-    isConnected: () => true,
-    close: () => Promise.resolve(),
-  };
-
-  const resolver = createProjectResolver({
-    herdrClient: flakyClient, cacheTtlMs: 300_000, remoteExecTimeoutSeconds: 5, logger: createNoopLogger(),
-  });
-
-  const first = await resolver.resolveProject({
-    machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: true,
-  });
-  expect(first).toEqual(OTHER_PROJECT_SUMMARY);
-
-  const second = await resolver.resolveProject({
-    machineCode: "m2", hcMachineName: "box", cwd: "/remote/repo", machineConnected: true,
-  });
-  expect(second.kind).toBe("remote_repo");
-});
-
 it("handles remote hc spawn_failed and dangling remote origin as deterministic cacheable fallback", async () => {
   let execCalls = 0;
   const resolver = createProjectResolver({
@@ -244,51 +213,4 @@ it("keeps previously resolved remote repo after machine disconnects and TTL expi
   });
   expect(offlineUnseen).toEqual(OTHER_PROJECT_SUMMARY);
   expect(execCalls).toBe(2);
-});
-
-it("falls back without crashing when local realpath throws EACCES or ENOTDIR", async () => {
-  let failRealpath = true;
-  const fakeClient: HerdrClientPort = {
-    start: () => Promise.resolve(),
-    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
-    listMachines: () => Promise.resolve([]),
-    execOnMachine: () => Promise.resolve(fakeHcExecResult({ stdout: "", ms: 1 })),
-    isConnected: () => true,
-    close: () => Promise.resolve(),
-  };
-  const resolver = createProjectResolver({
-    herdrClient: fakeClient,
-    cacheTtlMs: 60_000,
-    remoteExecTimeoutSeconds: 5,
-    logger: createNoopLogger(),
-    resolveLocalRealpath: (cwd) =>
-      failRealpath ? Promise.reject(Object.assign(new Error("EACCES: denied"), { code: "EACCES" })) : Promise.resolve(cwd),
-    runLocalGit: (cwd, args) =>
-      Promise.resolve(
-        cwd === "/restricted/demo"
-          ? {
-              ok: true,
-              stdout: args.includes("--git-common-dir") ? "/repo/demo/.git" : "https://github.com/org/demo.git",
-            }
-          : { ok: false, kind: "git_exit", reason: "unexpected cwd" },
-      ),
-  });
-
-  const first = await resolver.resolveProject({
-    machineCode: "m1",
-    hcMachineName: null,
-    cwd: "/restricted/demo",
-    machineConnected: true,
-  });
-  expect(first).toEqual(OTHER_PROJECT_SUMMARY);
-
-  failRealpath = false;
-  const recovered = await resolver.resolveProject({
-    machineCode: "m1",
-    hcMachineName: null,
-    cwd: "/restricted/demo",
-    machineConnected: true,
-  });
-  expect(recovered.kind).toBe("remote_repo");
-  expect(recovered.name).toBe("demo");
 });

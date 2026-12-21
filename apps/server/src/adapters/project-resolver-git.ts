@@ -10,7 +10,12 @@ import {
 export type GitCommandOutcome =
   | { readonly ok: true; readonly stdout: string }
   | { readonly ok: false; readonly kind: "git_exit"; readonly reason: string }
-  | { readonly ok: false; readonly kind: "transient"; readonly reason: string };
+  | {
+      readonly ok: false;
+      readonly kind: "transient";
+      readonly reason: string;
+      readonly durationMs?: number;
+    };
 
 export type GitRunner = (
   cwd: string,

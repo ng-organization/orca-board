@@ -101,6 +101,9 @@ function toProjectSummary(group: ProjectGroup): ProjectSummary {
   if (group.kind === "local") {
     return { kind: "local", id: group.id, machineCode: group.machineCode, name: group.name };
   }
+  if (group.kind === "resolving") {
+    return { kind: "resolving", id: group.id, machineCode: null, name: group.name };
+  }
   return { kind: "other", id: group.id, machineCode: null, name: group.name };
 }
 

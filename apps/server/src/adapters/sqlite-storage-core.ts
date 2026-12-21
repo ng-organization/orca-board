@@ -22,6 +22,11 @@ import {
   type UpsertPushSubscriptionInput,
 } from "./sqlite-push-subscriptions.ts";
 import {
+  SqliteProjectCacheRepo,
+  type StoredProjectResolutionEntry,
+  type UpsertProjectResolutionEntryInput,
+} from "./sqlite-project-cache.ts";
+import {
   assertSqliteSchemaVersionSupported,
   runSqliteMigrations,
   type MigrationRunResult,
@@ -127,6 +132,7 @@ export class SqliteStorage implements StoragePort {
   private readonly authEvents: SqliteAuthAndEventRepo;
   private readonly devices: SqliteDeviceRepo;
   private readonly pushSubscriptions: SqlitePushSubscriptionRepo;
+  private readonly projectCache: SqliteProjectCacheRepo;
   private readonly sessions: SqliteConversationSessionRepo;
   private readonly migrationResult: MigrationRunResult;
 
@@ -137,6 +143,7 @@ export class SqliteStorage implements StoragePort {
     this.authEvents = new SqliteAuthAndEventRepo(params.db);
     this.devices = new SqliteDeviceRepo(params.db);
     this.pushSubscriptions = new SqlitePushSubscriptionRepo(params.db);
+    this.projectCache = new SqliteProjectCacheRepo(params.db);
     this.sessions = new SqliteConversationSessionRepo(params.db);
   }
 
@@ -243,6 +250,10 @@ export class SqliteStorage implements StoragePort {
   deletePushSubscription(deviceId: DeviceId): boolean { return this.pushSubscriptions.delete(deviceId); }
   clearAllPushSubscriptions(): number { return this.pushSubscriptions.clearAll(); }
   recordPushDeliveryReceipt(input: RecordPushDeliveryReceiptInput): StoredPushSubscription | null { return this.pushSubscriptions.recordDeliveryReceipt(input); }
+  listProjectResolutionCache(): readonly StoredProjectResolutionEntry[] { return this.projectCache.list(); }
+  upsertProjectResolutionCache(input: UpsertProjectResolutionEntryInput): void { this.projectCache.upsert(input); }
+  deleteProjectResolutionCache(machineCode: MachineCode, cwd: string): void { this.projectCache.delete(machineCode, cwd); }
+  deleteProjectResolutionCacheForMachine(machineCode: MachineCode): void { this.projectCache.deleteForMachine(machineCode); }
   saveStagedHookAssets(record: StoredStagedHookAssets): void { this.authEvents.saveStagedHookAssets(record); }
   getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null { return this.authEvents.getStagedHookAssets(agentId); }
   listStagedHookAssets(): readonly StoredStagedHookAssets[] { return this.authEvents.listStagedHookAssets(); }

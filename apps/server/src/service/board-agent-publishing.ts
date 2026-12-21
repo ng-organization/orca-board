@@ -270,6 +270,7 @@ export function removeMachineFromBoard(
     if (id.startsWith(`${machineCode}:`)) ids.add(id);
   }
   state.lineage.deleteForMachine(machineCode);
+  state.options.projectResolver.cancelRetriesForMachine?.(machineCode);
   for (const id of ids) removeAgentFromBoard(state, id, true, true);
   const removedPlain = state.plainTerminals.removeForMachine(
     machineCode,

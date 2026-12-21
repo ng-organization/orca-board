@@ -9,6 +9,7 @@ import {
 } from "./board-agent-publishing.ts";
 import { filterProjectGroupsForIdentity } from "./board-helpers.ts";
 import type { MachineRuntimeInfo } from "./board-machine-registry.ts";
+import { reconcileTerminalsForResolvedDirectoryOnBoard } from "./board-project-retry-sync.ts";
 import {
   applyFactEventToBoard, applySnapshotToBoard, reconcileSingleTerminalOnBoard,
   syncMachinesFromHerdrOnBoard, syncOtherProjectsOnBoard, syncPublishedReachabilityOnBoard,
@@ -42,6 +43,7 @@ class BoardServiceImpl implements BoardService {
   private machinePollTimer: NodeJS.Timeout | null = null;
   private crashPruneTimer: NodeJS.Timeout | null = null;
   private stopped = false;
+  private unsubscribeProjectResolved: (() => void) | null = null;
 
   constructor(options: BoardServiceOptions) {
     this.state = createBoardRuntimeState(options, {
@@ -81,6 +83,18 @@ class BoardServiceImpl implements BoardService {
   private isStopped(): boolean { return this.stopped; }
 
   async start(): Promise<void> {
+    this.unsubscribeProjectResolved?.();
+    this.unsubscribeProjectResolved =
+      this.state.options.projectResolver.onProjectResolved?.((event) => {
+        this.scheduleWork(() =>
+          reconcileTerminalsForResolvedDirectoryOnBoard(
+            this.state,
+            event.machineCode,
+            event.cwd,
+            (terminal) => reconcileSingleTerminalOnBoard(this.state, terminal),
+          ),
+        );
+      }) ?? null;
     await this.state.options.herdrClient.start({
       onSnapshot: (snapshot: HerdrSnapshotPayload) => {
         if (this.isStopped()) return Promise.resolve();
@@ -109,6 +123,8 @@ class BoardServiceImpl implements BoardService {
     this.stopped = true;
     if (this.machinePollTimer !== null) { clearInterval(this.machinePollTimer); this.machinePollTimer = null; }
     if (this.crashPruneTimer !== null) { clearInterval(this.crashPruneTimer); this.crashPruneTimer = null; }
+    this.unsubscribeProjectResolved?.();
+    this.unsubscribeProjectResolved = null;
     this.state.nameLabelWriter.markStopping();
     this.state.seenLabelWriter.markStopping();
     this.state.statusClearTracker.close();

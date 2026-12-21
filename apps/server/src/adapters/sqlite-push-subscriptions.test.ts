@@ -169,11 +169,11 @@ const EXPECTED_SCHEMA = {
   foreignKeys: ["device_id->devices"],
 };
 
-it("标准3：空库直接迁到 v18（create_push_subscriptions），SUPPORTED_SQLITE_SCHEMA_VERSION 为 18，表为 STRICT 且主键 device_id 关联 devices", () => {
-  expect(SUPPORTED_SQLITE_SCHEMA_VERSION).toBe(18);
-  expect(SQLITE_MIGRATIONS.at(-1)).toMatchObject({ version: 18, name: "create_push_subscriptions" });
+it("标准3：空库直接迁到 v18（create_push_subscriptions），SUPPORTED_SQLITE_SCHEMA_VERSION >= 18，表为 STRICT 且主键 device_id 关联 devices", () => {
+  expect(SUPPORTED_SQLITE_SCHEMA_VERSION).toBeGreaterThanOrEqual(18);
+  expect(SQLITE_MIGRATIONS.find((m) => m.version === 18)).toMatchObject({ version: 18, name: "create_push_subscriptions" });
   const { dbFile, backupsDir } = scratchDb();
-  const store = createSqliteStore({ dbFile, backupsDir });
+  const store = createSqliteStore({ dbFile, backupsDir, migrations: SQLITE_MIGRATIONS.filter((m) => m.version <= 18) });
   expect(store.getMigrationResult()).toMatchObject({ fromVersion: 0, toVersion: 18 });
   store.close();
   expect(describeSchema(dbFile)).toEqual(EXPECTED_SCHEMA);
@@ -186,7 +186,7 @@ it("标准3：v17 旧库升级到 v18：只补跑 v18，已配对设备保留，
   pair(v17, DEV_PHONE, "2026-12-20T09:00:00.000Z");
   v17.close();
 
-  const store = createSqliteStore({ dbFile, backupsDir });
+  const store = createSqliteStore({ dbFile, backupsDir, migrations: SQLITE_MIGRATIONS.filter((m) => m.version <= 18) });
   expect(store.getMigrationResult()).toMatchObject({ fromVersion: 17, toVersion: 18, appliedVersions: [18] });
   expect(store.listActiveDevices().map((d) => d.deviceId)).toEqual([DEV_PHONE]);
   subscribe(store, DEV_PHONE, APPLE, "2026-12-20T09:01:00.000Z");

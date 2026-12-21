@@ -49,7 +49,7 @@ export type ReconcileOutcome =
       readonly activity: string | null;
     };
 
-function getEffectiveCwd(terminal: HerdrTerminal): string {
+export function getEffectiveCwd(terminal: HerdrTerminal): string {
   const fgCwd = terminal.foreground?.cwd;
   return fgCwd !== undefined && fgCwd.length > 0 ? fgCwd : terminal.cwd;
 }
@@ -196,10 +196,14 @@ export function projectFinishedTerminal(params: {
   const crashedAtIso = new Date(crashMs).toISOString();
   const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir, project.name);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
+  const persistedProjectFields =
+    project.kind === "resolving"
+      ? {}
+      : { lastProjectId: project.id, lastProjectKind: project.kind, lastProjectName: project.name };
   params.store.upsertAgentRecord({
     agentId: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     provider: params.provider, crashedAt: crashedAtIso, crashExpiresAt: expiresAtIso,
-    lastProjectId: project.id, lastProjectKind: project.kind, lastProjectName: project.name,
+    ...persistedProjectFields,
     lastName: persistedDisplayName(displayParts), updatedAt: nowIso,
     ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });
@@ -250,10 +254,14 @@ export function projectLiveTerminal(params: {
   const { project } = params;
   const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir, project.name);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
+  const persistedProjectFields =
+    project.kind === "resolving"
+      ? {}
+      : { lastProjectId: project.id, lastProjectKind: project.kind, lastProjectName: project.name };
   const saved = params.store.upsertAgentRecord({
     agentId: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     provider: params.provider, crashedAt: null, crashExpiresAt: null,
-    lastProjectId: project.id, lastProjectKind: project.kind, lastProjectName: project.name,
+    ...persistedProjectFields,
     lastName: persistedDisplayName(displayParts), updatedAt: params.nowIso,
     ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
   });

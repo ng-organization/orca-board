@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-f843705b011e4804",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-f843705b011e4804. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-686eee6fef3824ab",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-686eee6fef3824ab. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -62,6 +62,9 @@
                       },
                       {
                         "const": "other"
+                      },
+                      {
+                        "const": "resolving"
                       }
                     ]
                   },
@@ -120,6 +123,9 @@
                       },
                       {
                         "const": "other"
+                      },
+                      {
+                        "const": "resolving"
                       }
                     ]
                   },
@@ -315,6 +321,9 @@
                   },
                   {
                     "const": "other"
+                  },
+                  {
+                    "const": "resolving"
                   }
                 ]
               },
@@ -506,6 +515,9 @@
                   },
                   {
                     "const": "other"
+                  },
+                  {
+                    "const": "resolving"
                   }
                 ]
               },
@@ -740,6 +752,32 @@
               "name"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "resolving"
+              },
+              "id": {
+                "const": "resolving"
+              },
+              "machineCode": {
+                "type": "null"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "machineCode",
+              "name"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -840,6 +878,45 @@
               },
               "id": {
                 "const": "other"
+              },
+              "machineCode": {
+                "type": "null"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "agents": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AgentSummary"
+                }
+              },
+              "terminals": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlainTerminalSummary"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "machineCode",
+              "name",
+              "agents"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "resolving"
+              },
+              "id": {
+                "const": "resolving"
               },
               "machineCode": {
                 "type": "null"
@@ -1016,6 +1093,9 @@
               },
               {
                 "const": "other"
+              },
+              {
+                "const": "resolving"
               }
             ]
           }
@@ -1140,6 +1220,9 @@
               },
               {
                 "const": "other"
+              },
+              {
+                "const": "resolving"
               }
             ]
           }
@@ -1589,6 +1672,9 @@
               },
               {
                 "const": "other"
+              },
+              {
+                "const": "resolving"
               }
             ]
           },
@@ -4212,6 +4298,9 @@
                   },
                   {
                     "const": "other"
+                  },
+                  {
+                    "const": "resolving"
                   }
                 ]
               },
@@ -4300,6 +4389,9 @@
                   },
                   {
                     "const": "other"
+                  },
+                  {
+                    "const": "resolving"
                   }
                 ]
               },
@@ -4413,6 +4505,9 @@
               },
               {
                 "const": "other"
+              },
+              {
+                "const": "resolving"
               }
             ]
           },
@@ -5801,6 +5896,9 @@
                     },
                     {
                       "const": "other"
+                    },
+                    {
+                      "const": "resolving"
                     }
                   ]
                 },
@@ -6630,6 +6728,9 @@
               },
               {
                 "const": "other"
+              },
+              {
+                "const": "resolving"
               }
             ]
           },
@@ -6792,6 +6893,9 @@
               },
               {
                 "const": "other"
+              },
+              {
+                "const": "resolving"
               }
             ]
           },
@@ -7795,6 +7899,9 @@
               },
               {
                 "const": "other"
+              },
+              {
+                "const": "resolving"
               }
             ]
           },
@@ -28477,6 +28584,9 @@
                 },
                 {
                   "const": "other"
+                },
+                {
+                  "const": "resolving"
                 }
               ]
             }
@@ -28506,6 +28616,9 @@
                         },
                         {
                           "const": "other"
+                        },
+                        {
+                          "const": "resolving"
                         }
                       ]
                     },
@@ -29222,6 +29335,9 @@
                 },
                 {
                   "const": "other"
+                },
+                {
+                  "const": "resolving"
                 }
               ]
             }
@@ -29645,6 +29761,9 @@
                                     },
                                     {
                                       "const": "other"
+                                    },
+                                    {
+                                      "const": "resolving"
                                     }
                                   ]
                                 },
