@@ -1,5 +1,5 @@
 import { contract, type BoardLocale, type Segment5BoardEvent } from "@orca-board/contract";
-import { implement, withEventMeta } from "@orpc/server";
+import { implement } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
 import type { AgentFilesService } from "../service/agent-files-service.ts";
 import type { AgentLaunchService } from "../service/agent-launch-service.ts";
@@ -14,20 +14,22 @@ import type { QuestionService } from "../service/question-service.ts";
 import { resolveAgentQuota } from "../service/quota-agent.ts";
 import type { QuotaService } from "../service/quota-service.ts";
 import type { SessionQuotaStore } from "../service/quota-session-store.ts";
+import type { RecentErrorsService } from "../service/recent-errors-service.ts";
 import type { WorkGroupService } from "../service/work-group-service.ts";
 import { requireAlertsService, type AlertsRouterService } from "./alerts-handlers.ts";
 import { throwIssuesServiceError } from "./issues-handlers.ts";
 import {
   attachLeaseToStream, createContractAuthMiddleware, parseOptionalAfterSeq, requireAuth, requireIdentity,
-  type ApiLogger, type RequestContext,
+  type ApiLogger, type AuthRequireTracking, type RequestContext,
 } from "./orpc-shared.ts";
+import { dispatchWatchTerminalScreen, resolveRecentErrorsService, runTrackedLeaseStream } from "./unexpected-error-handling.ts";
 import {
   dispatchAgentInterrupt, dispatchAgentLaunch, dispatchAgentRename, dispatchAgentUploadImage,
   dispatchListAgentFiles, dispatchListSlashCommands, dispatchOwnerSendMessage,
 } from "./owner-handlers.ts";
 import {
   buildOrpcError, dispatchTerminalScreenInput, requireService, throwConversationError,
-  throwPinTerminalError, throwReadTerminalError, wrapConversationEventStream,
+  throwPinTerminalError, throwReadTerminalError, wrapBoardEventStream, wrapConversationEventStream,
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
 import {
@@ -47,18 +49,27 @@ export interface CreateOrpcRouterOptions {
   readonly agentActionService?: AgentActionService; readonly ownerSendService?: OwnerSendService;
   readonly agentLaunchService?: AgentLaunchService; readonly agentSlashCommandsService?: AgentSlashCommandsService;
   readonly agentFilesService?: AgentFilesService; readonly questionService?: QuestionService;
-  readonly workGroupService?: WorkGroupService; readonly getPairingBoardUrl?: () => string | null;
+  readonly workGroupService?: WorkGroupService; readonly recentErrorsService?: RecentErrorsService;
+  readonly getPairingBoardUrl?: () => string | null;
 }
 
-function createGuardedImplementer(options: CreateOrpcRouterOptions) {
-  return implement(contract).$context<RequestContext>().use(createContractAuthMiddleware(options.authService, options.logger));
+interface ResolvedRouterOptions extends CreateOrpcRouterOptions {
+  readonly recentErrorsService: RecentErrorsService;
+}
+
+const trackCtx = (ctx: { readonly procedurePath: string }, opts: ResolvedRouterOptions): AuthRequireTracking => ({
+  step: ctx.procedurePath, logger: opts.logger, recentErrors: opts.recentErrorsService,
+});
+
+function createGuardedImplementer(options: ResolvedRouterOptions) {
+  return implement(contract).$context<RequestContext>().use(createContractAuthMiddleware(options.authService, options.logger, options.recentErrorsService));
 }
 
 type GuardedImplementer = ReturnType<typeof createGuardedImplementer>;
 
-function buildAgentHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+function buildAgentHandlers(guarded: GuardedImplementer, options: ResolvedRouterOptions) {
   return {
-    list: guarded.agents.list.handler(({ context }) => options.boardService.listAgents(requireIdentity(context.identity))),
+    list: guarded.agents.list.handler(({ context }) => options.boardService.listAgents(requireIdentity(context.identity, trackCtx(context, options)))),
     markRead: guarded.agents.markRead.handler(({ input, errors }) => {
       const result = options.boardService.markAgentRead(input.agentId, input.upToTurn);
       if (!result.ok) throw errors.AGENT_NOT_FOUND({ data: { params: { agentId: input.agentId }, retryable: false, aiHint: "verify_agent_id" } });
@@ -74,60 +85,48 @@ function buildAgentHandlers(guarded: GuardedImplementer, options: CreateOrpcRout
   };
 }
 
-function buildQuestionHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+function buildQuestionHandlers(guarded: GuardedImplementer, options: ResolvedRouterOptions) {
+  const svc = () => requireService(options.questionService);
+  const auth = (ctx: { readonly auth: Parameters<typeof requireAuth>[0]; readonly procedurePath: string }) => requireAuth(ctx.auth, trackCtx(ctx, options));
   return {
-    register: guarded.questions.register.handler(({ input, context }) => {
-      const res = requireService(options.questionService).registerQuestion(requireAuth(context.auth), input);
-      if (!res.ok) throwQuestionServiceError(res);
-      return res.output;
-    }),
-    wait: guarded.questions.wait.handler(async ({ input, context, signal }) => {
-      const res = await requireService(options.questionService).waitQuestion(requireAuth(context.auth), input, signal ?? context.signal);
-      if (!res.ok) throwQuestionServiceError(res);
-      return res.output;
-    }),
-    cancel: guarded.questions.cancel.handler(({ input, context }) => {
-      const res = requireService(options.questionService).cancelQuestion(requireAuth(context.auth), input);
-      if (!res.ok) throwQuestionServiceError(res);
-      return res.output;
-    }),
-    list: guarded.questions.list.handler(() => requireService(options.questionService).listQuestions()),
-    answer: guarded.questions.answer.handler(async ({ input, context }) => {
-      const res = await requireService(options.questionService).answerQuestion(requireAuth(context.auth), input);
-      if (!res.ok) throwQuestionServiceError(res);
-      return res.output;
-    }),
+    register: guarded.questions.register.handler(({ input, context }) => { const res = svc().registerQuestion(auth(context), input); if (!res.ok) throwQuestionServiceError(res); return res.output; }),
+    wait: guarded.questions.wait.handler(async ({ input, context, signal }) => { const res = await svc().waitQuestion(auth(context), input, signal ?? context.signal); if (!res.ok) throwQuestionServiceError(res); return res.output; }),
+    cancel: guarded.questions.cancel.handler(({ input, context }) => { const res = svc().cancelQuestion(auth(context), input); if (!res.ok) throwQuestionServiceError(res); return res.output; }),
+    list: guarded.questions.list.handler(() => svc().listQuestions()),
+    answer: guarded.questions.answer.handler(async ({ input, context }) => { const res = await svc().answerQuestion(auth(context), input); if (!res.ok) throwQuestionServiceError(res); return res.output; }),
   };
 }
 
-function buildConversationHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+function buildConversationHandlers(guarded: GuardedImplementer, options: ResolvedRouterOptions) {
+  const svc = () => requireService(options.conversationService);
+  const id = (ctx: { readonly identity: Parameters<typeof requireIdentity>[0]; readonly procedurePath: string }) =>
+    requireIdentity(ctx.identity, trackCtx(ctx, options));
   return {
     get: guarded.conversations.get.handler(async ({ input, context }) => {
-      const res = await requireService(options.conversationService).getConversation(requireIdentity(context.identity), input);
+      const res = await svc().getConversation(id(context), input);
       if (!res.ok) throwConversationError(res);
       return res.output;
     }),
     listSessions: guarded.conversations.listSessions.handler(async ({ input, context }) => {
-      const res = await requireService(options.conversationService).listSessions(requireIdentity(context.identity), input.agentId);
+      const res = await svc().listSessions(id(context), input.agentId);
       if (!res.ok) throwConversationError(res);
       return res.output;
     }),
     getOutput: guarded.conversations.getOutput.handler(async ({ input, context }) => {
-      const res = await requireService(options.conversationService).getOutput(requireIdentity(context.identity), input);
+      const res = await svc().getOutput(id(context), input);
       if (!res.ok) throwConversationError(res);
       return res.output;
     }),
-    subscribe: guarded.conversations.subscribe.handler(async function* ({ input, context, signal }) {
+    subscribe: guarded.conversations.subscribe.handler(({ input, context, signal }) => {
       const lease = options.authService.acquireDeviceStreamLease(context.auth?.deviceId ?? null, signal ?? context.signal);
-      try {
-        const res = requireService(options.conversationService).subscribeConversation(
-          input.agentId, parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader), lease.signal,
-        );
-        if (!res.ok) throwConversationError(res);
-        yield* wrapConversationEventStream(res.stream);
-      } finally {
-        lease.release();
-      }
+      return runTrackedLeaseStream({
+        step: "conversations.subscribe", lease, logger: options.logger, recentErrors: options.recentErrorsService,
+        run: () => {
+          const res = svc().subscribeConversation(input.agentId, parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader), lease.signal);
+          if (!res.ok) throwConversationError(res);
+          return wrapConversationEventStream(res.stream);
+        },
+      });
     }),
   };
 }
@@ -160,38 +159,29 @@ function buildCiAndIssuesHandlers(guarded: GuardedImplementer, options: CreateOr
   };
 }
 
-function buildTerminalHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+function buildTerminalHandlers(guarded: GuardedImplementer, options: ResolvedRouterOptions) {
   return {
     readScreen: guarded.terminals.readScreen.handler(async ({ input }) => {
       const res = await options.boardService.readTerminalScreen(input.terminalId, input.lines);
       if (!res.ok) throwReadTerminalError(res);
       return res.output;
     }),
-    watchScreen: guarded.terminals.watchScreen.handler(async ({ input, context, signal }) => {
+    watchScreen: guarded.terminals.watchScreen.handler(({ input, context, signal }) => {
       const deviceId = context.auth?.deviceId ?? null;
       const lease = options.authService.acquireDeviceStreamLease(deviceId, signal ?? context.signal);
-      const dims = input.cols !== undefined && input.rows !== undefined ? { cols: input.cols, rows: input.rows } : undefined;
-      try {
-        const res = await options.boardService.watchTerminalScreen(input.terminalId, lease.signal, dims, deviceId);
-        if (!res.ok) { lease.release(); throwReadTerminalError(res); }
-        return attachLeaseToStream(res.stream, () => { lease.release(); });
-      } catch (err: unknown) {
-        lease.release();
-        throw err;
-      }
+      return dispatchWatchTerminalScreen({
+        boardService: options.boardService, terminalId: input.terminalId, cols: input.cols, rows: input.rows,
+        deviceId, lease, logger: options.logger, recentErrors: options.recentErrorsService,
+      });
     }),
     resizeScreen: guarded.terminals.resizeScreen.handler(async ({ input, context }) => {
-      if (options.boardService.resizeTerminalScreen === undefined) {
-        throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
-      }
-      const res = await options.boardService.resizeTerminalScreen(
-        input.terminalId, input.streamId, input.cols, input.rows, context.auth?.deviceId ?? null,
-      );
+      if (options.boardService.resizeTerminalScreen === undefined) throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
+      const res = await options.boardService.resizeTerminalScreen(input.terminalId, input.streamId, input.cols, input.rows, context.auth?.deviceId ?? null);
       if (!res.ok) throwReadTerminalError(res);
       return res.output;
     }),
     sendScreenInput: guarded.terminals.sendScreenInput.handler(({ input, context }) =>
-      dispatchTerminalScreenInput(options.boardService, requireAuth(context.auth), input),
+      dispatchTerminalScreenInput(options.boardService, requireAuth(context.auth, trackCtx(context, options)), input),
     ),
     pin: guarded.terminals.pin.handler(async ({ input }) => {
       if (options.boardService.pinTerminal === undefined) throwPinTerminalError({ ok: false, code: "BACKEND_UNAVAILABLE" });
@@ -205,15 +195,11 @@ function buildTerminalHandlers(guarded: GuardedImplementer, options: CreateOrpcR
 function buildPairingAndDeviceHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
   return {
     pairing: {
-      create: guarded.pairing.create.handler(({ input }) =>
-        options.authService.createPairing(input, options.getPairingBoardUrl !== undefined ? { boardUrl: options.getPairingBoardUrl() } : undefined),
-      ),
+      create: guarded.pairing.create.handler(({ input }) => options.authService.createPairing(input, options.getPairingBoardUrl !== undefined ? { boardUrl: options.getPairingBoardUrl() } : undefined)),
       exchange: guarded.pairing.exchange.handler(({ input, errors }) => {
         const exchanged = options.authService.exchangePairing(input);
         if (!exchanged.ok) {
-          if (exchanged.code === "RATE_LIMITED") {
-            throw errors.RATE_LIMITED({ data: { params: { retryAfterMs: exchanged.retryAfterMs }, retryable: true, aiHint: "retry_with_backoff" } });
-          }
+          if (exchanged.code === "RATE_LIMITED") throw errors.RATE_LIMITED({ data: { params: { retryAfterMs: exchanged.retryAfterMs }, retryable: true, aiHint: "retry_with_backoff" } });
           throw errors.INVALID_ONE_TIME_CODE({ data: { params: {}, retryable: false, aiHint: "refresh_one_time_code" } });
         }
         return exchanged.output;
@@ -231,9 +217,10 @@ function buildPairingAndDeviceHandlers(guarded: GuardedImplementer, options: Cre
   };
 }
 
-function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: CreateOrpcRouterOptions) {
+function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: ResolvedRouterOptions) {
   const svc = () => requireWorkGroupService(options.workGroupService);
-  const id = (ctx: { readonly identity: Parameters<typeof requireIdentity>[0] }) => requireIdentity(ctx.identity);
+  const id = (ctx: { readonly identity: Parameters<typeof requireIdentity>[0]; readonly procedurePath: string }) =>
+    requireIdentity(ctx.identity, trackCtx(ctx, options));
   return {
     workGroups: {
       start: guarded.workGroups.start.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { issueNumber: "number" } }, () => svc().startWorkGroup(id(context), input))),
@@ -265,11 +252,16 @@ function buildAlertsHandlers(guarded: GuardedImplementer, options: CreateOrpcRou
   };
 }
 
-function buildRouter(options: CreateOrpcRouterOptions) {
+function buildRouter(rawOptions: CreateOrpcRouterOptions) {
+  const recentErrorsService = resolveRecentErrorsService(rawOptions.recentErrorsService, rawOptions.logger, rawOptions.now);
+  const options: ResolvedRouterOptions = { ...rawOptions, recentErrorsService };
   const guarded = createGuardedImplementer(options);
   return guarded.router({
     agents: buildAgentHandlers(guarded, options),
-    board: { getSettings: guarded.board.getSettings.handler(() => ({ defaultLocale: options.defaultLocale ?? null })) },
+    board: {
+      getSettings: guarded.board.getSettings.handler(() => ({ defaultLocale: options.defaultLocale ?? null })),
+      listRecentErrors: guarded.board.listRecentErrors.handler(() => recentErrorsService.listRecentErrors()),
+    },
     conversations: buildConversationHandlers(guarded, options),
     questions: buildQuestionHandlers(guarded, options),
     alerts: buildAlertsHandlers(guarded, options),
@@ -291,14 +283,13 @@ function buildRouter(options: CreateOrpcRouterOptions) {
     },
     terminals: buildTerminalHandlers(guarded, options),
     events: {
-      subscribe: guarded.events.subscribe.handler(async function* ({ input, context, signal }): AsyncGenerator<Segment5BoardEvent, void, void> {
+      subscribe: guarded.events.subscribe.handler(({ input, context, signal }): AsyncGenerator<Segment5BoardEvent, void, void> => {
         const deviceId = context.auth?.deviceId ?? null;
         const lease = options.authService.acquireDeviceStreamLease(deviceId, signal ?? context.signal);
-        try {
-          for await (const event of options.boardService.subscribeEvents(parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader), lease.signal, deviceId)) {
-            yield withEventMeta(event, { id: String(event.seq) });
-          }
-        } finally { lease.release(); }
+        return runTrackedLeaseStream({
+          step: "events.subscribe", lease, logger: options.logger, recentErrors: recentErrorsService,
+          run: () => wrapBoardEventStream(options.boardService.subscribeEvents(parseOptionalAfterSeq(input.afterSeq, context.lastEventIdHeader), lease.signal, deviceId)),
+        });
       }),
     },
     ...buildPairingAndDeviceHandlers(guarded, options),

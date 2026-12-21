@@ -99,6 +99,11 @@ import {
   startWorkGroupProcedure,
   waitWorkGroupProcedure,
 } from "../work-groups/work-groups-contract.ts";
+import {
+  ListRecentErrorsOutputSchema,
+  RecentErrorEntrySchema,
+  listRecentErrorsProcedure,
+} from "./recent-errors.ts";
 import { computeContractVersion } from "./version.ts";
 
 /**
@@ -119,6 +124,7 @@ export const contract = {
   },
   board: {
     getSettings: getBoardSettingsProcedure,
+    listRecentErrors: listRecentErrorsProcedure,
   },
   conversations: {
     get: getConversationProcedure,
@@ -197,6 +203,8 @@ export const CONTRACT_COMMON_SCHEMAS = {
   OwnerIdentity: { schema: OwnerIdentitySchema },
   Identity: { schema: IdentitySchema },
   BoardSettingsOutput: { schema: BoardSettingsOutputSchema },
+  RecentErrorEntry: { schema: RecentErrorEntrySchema },
+  ListRecentErrorsOutput: { schema: ListRecentErrorsOutputSchema },
   AgentSummary: { schema: AgentSummarySchema },
   ProjectSummary: { schema: ProjectSummarySchema },
   ProjectGroup: { schema: ProjectGroupSchema },

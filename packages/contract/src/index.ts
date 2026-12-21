@@ -59,6 +59,7 @@ export {
   type UnsubscribePushOutput,
 } from "./alerts/alerts-contract.ts";
 export * from "./api-definition/errors.ts";
+export * from "./api-definition/recent-errors.ts";
 export {
   AgentActivityEventSchema,
   AgentRemovedEventSchema,

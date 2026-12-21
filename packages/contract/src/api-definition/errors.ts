@@ -1,6 +1,10 @@
 import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
-import { AgentIdSchema, DeviceIdSchema } from "../shared/identifiers.ts";
+import {
+  AgentIdSchema,
+  DeviceIdSchema,
+  PAIRING_SHORT_CODE_ALPHABET,
+} from "../shared/identifiers.ts";
 import {
   ALERTS_AI_HINT_CODES, ALERTS_AI_HINT_I18N_KEYS, ALERTS_ERROR_CODES,
   ALERTS_ERROR_EXIT_CATEGORIES, ALERTS_ERROR_MESSAGE_I18N_KEYS,
@@ -230,7 +234,27 @@ export const InvalidInputErrorDataSchema = z.strictObject({ params: z.strictObje
 export const AgentNotFoundErrorDataSchema = z.strictObject({ params: z.strictObject({ agentId: AgentIdSchema }), retryable: z.literal(false), aiHint: z.literal("verify_agent_id") });
 export const InvalidOneTimeCodeErrorDataSchema = z.strictObject({ params: EmptyErrorParamsSchema, retryable: z.literal(false), aiHint: z.literal("refresh_one_time_code") });
 export const BackendUnavailableErrorDataSchema = z.strictObject({ params: z.strictObject({ retryAfterMs: z.number().int().min(1).optional() }), retryable: z.literal(true), aiHint: z.literal("retry_with_backoff") });
-export const InternalErrorDataSchema = z.strictObject({ params: EmptyErrorParamsSchema, retryable: z.literal(false), aiHint: z.literal("report_internal_error") });
+export const RECENT_ERROR_ID_ALPHABET = PAIRING_SHORT_CODE_ALPHABET;
+export const RECENT_ERROR_ID_LENGTH = 6;
+export const RECENT_ERROR_ID_PATTERN = /^E-[0-9A-HJKMNP-TV-Z]{6}$/u;
+export const RECENT_ERROR_STEP_MAX_LENGTH = 120;
+export const RECENT_ERROR_SUMMARY_MAX_LENGTH = 200;
+
+export const RecentErrorIdSchema = z
+  .string()
+  .regex(
+    RECENT_ERROR_ID_PATTERN,
+    "errorId must match E- followed by 6 Crockford Base32 characters",
+  );
+export type RecentErrorId = z.infer<typeof RecentErrorIdSchema>;
+
+export const InternalErrorParamsSchema = z.strictObject({
+  errorId: RecentErrorIdSchema.optional(),
+  step: z.string().min(1).max(RECENT_ERROR_STEP_MAX_LENGTH).optional(),
+  summary: z.string().min(1).max(RECENT_ERROR_SUMMARY_MAX_LENGTH).optional(),
+});
+export type InternalErrorParams = z.infer<typeof InternalErrorParamsSchema>;
+export const InternalErrorDataSchema = z.strictObject({ params: InternalErrorParamsSchema, retryable: z.literal(false), aiHint: z.literal("report_internal_error") });
 
 export const COMMON_ERRORS = {
   UNAUTHORIZED: {

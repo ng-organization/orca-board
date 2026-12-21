@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-e4b5a951ce1df75a",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-e4b5a951ce1df75a. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-eb3dd7d13245b358",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-eb3dd7d13245b358. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -201,6 +201,66 @@
         },
         "required": [
           "defaultLocale"
+        ],
+        "additionalProperties": false
+      },
+      "RecentErrorEntry": {
+        "type": "object",
+        "properties": {
+          "errorId": {
+            "type": "string",
+            "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+          },
+          "step": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "firstSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "errorId",
+          "step",
+          "summary",
+          "retryable",
+          "count",
+          "firstSeenAt",
+          "lastSeenAt"
+        ],
+        "additionalProperties": false
+      },
+      "ListRecentErrorsOutput": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecentErrorEntry"
+            }
+          }
+        },
+        "required": [
+          "items"
         ],
         "additionalProperties": false
       },
@@ -7692,6 +7752,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -8237,6 +8313,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -8791,6 +8883,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -9695,6 +9803,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -10542,6 +10666,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -11293,6 +11433,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -11927,6 +12083,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -12659,6 +12831,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -13383,6 +13571,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -13957,6 +14161,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -14071,6 +14291,466 @@
         },
         "x-orca-cli": {
           "exposeToAiCli": false
+        }
+      }
+    },
+    "/board/recent-errors": {
+      "get": {
+        "operationId": "board.listRecentErrors",
+        "summary": "List recent unexpected server errors",
+        "description": "Owner-only endpoint returning deduplicated recent unexpected server errors ordered by most recent occurrence first, with short error IDs, failing step names, sanitized single-line summaries, retryability, occurrence counts, and first/last seen timestamps.",
+        "tags": [
+          "board"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListRecentErrorsOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INVALID_INPUT"
+                        },
+                        "status": {
+                          "const": 400
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INVALID_INPUT"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "field": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "fix_input"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "UNAUTHORIZED"
+                        },
+                        "status": {
+                          "const": 401
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "UNAUTHORIZED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "check_credentials"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "FORBIDDEN"
+                        },
+                        "status": {
+                          "const": 403
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "FORBIDDEN"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "identity": {
+                                  "enum": [
+                                    "owner",
+                                    "role",
+                                    "standalone_agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "procedure": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "identity",
+                                "procedure"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "request_owner_action"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "426",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "status": {
+                          "const": 426
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "CONTRACT_VERSION_MISMATCH"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "clientVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "serverVersion": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "clientVersion",
+                                "serverVersion"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "restart_cli"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "INTERNAL_ERROR"
+                        },
+                        "status": {
+                          "const": 500
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "INTERNAL_ERROR"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "report_internal_error"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "BACKEND_UNAVAILABLE"
+                        },
+                        "status": {
+                          "const": 503
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "BACKEND_UNAVAILABLE"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "retryAfterMs": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": true
+                            },
+                            "aiHint": {
+                              "const": "retry_with_backoff"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/UndefinedError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-orca-access": {
+          "auth": "bearer",
+          "allowedIdentities": [
+            "owner"
+          ]
+        },
+        "x-orca-cli": {
+          "exposeToAiCli": false
+        },
+        "x-orca-scope": {
+          "owner": "all"
         }
       }
     },
@@ -14633,6 +15313,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -15222,6 +15918,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -15916,6 +16628,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -16574,6 +17302,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -17167,6 +17911,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -17829,6 +18589,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -18443,6 +19219,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -19106,6 +19898,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -19731,6 +20539,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -20310,6 +21134,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -20784,6 +21624,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -21328,6 +22184,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -21879,6 +22751,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -22830,6 +23718,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -23271,6 +24175,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -23722,6 +24642,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -24161,6 +25097,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -24740,6 +25692,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -25181,6 +26149,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -25633,6 +26617,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -26544,6 +27544,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -27192,6 +28208,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -27989,6 +29021,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -29214,6 +30262,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -30112,6 +31176,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -30563,6 +31643,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -31007,6 +32103,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -31465,6 +32577,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -31922,6 +33050,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -32439,6 +33583,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -33035,6 +34195,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -33512,6 +34688,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -33987,6 +35179,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -34443,6 +35651,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -34899,6 +36123,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -35345,6 +36585,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -35862,6 +37118,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -36313,6 +37585,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -36880,6 +38168,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -37320,6 +38624,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {
@@ -37845,6 +39165,22 @@
                           "properties": {
                             "params": {
                               "type": "object",
+                              "properties": {
+                                "errorId": {
+                                  "type": "string",
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{6}$"
+                                },
+                                "step": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 120
+                                },
+                                "summary": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
                               "additionalProperties": false
                             },
                             "retryable": {

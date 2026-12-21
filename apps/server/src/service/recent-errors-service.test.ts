@@ -1,0 +1,156 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  RECENT_ERROR_ID_PATTERN,
+  RECENT_ERROR_SUMMARY_MAX_LENGTH,
+  RecentErrorIdSchema,
+  parseJson,
+} from "@orca-board/contract";
+import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
+import { createFileLogger } from "../adapters/logger.ts";
+import { createRecentErrorsService } from "./recent-errors-service.ts";
+
+const FAKE_TS_DOMAIN = ["node9", "tail9999", "ts", "net"].join(".");
+const FAKE_BEARER = ["tok", "sample", "12345678"].join("_");
+const FAKE_GH_PAT = `github_pat_${"a".repeat(24)}`;
+const FAKE_OPENAI_KEY = `sk-proj-${"b".repeat(20)}`;
+const FAKE_ORCA_KEY = `orca_${"c".repeat(22)}`;
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function createTempLogger() {
+  const dir = mkdtempSync(join(tmpdir(), "orca-recent-errors-svc-"));
+  tempDirs.push(dir);
+  const logDir = join(dir, "logs");
+  const logger = createFileLogger({
+    logDir,
+    ringBufferSize: 10,
+    maxDiagnosticFileBytes: 1_048_576,
+    maxDiagnosticFiles: 2,
+    maxOperationFileBytes: 65_536,
+    maxOperationFiles: 2,
+    maxUsageFileBytes: 65_536,
+    maxUsageFiles: 2,
+    sanitizerContext: {
+      homeDir: "/Users/owner-demo",
+      hostName: "studio-box.local",
+      extraSecrets: ["super-extra-token-987654321"],
+    },
+  });
+  return { logger, logDir };
+}
+
+it("deduplicates by (step, summary), preserves firstSeenAt, promotes recency, and caps entries at maxEntries", () => {
+  let nowMs = Date.parse("2026-12-20T10:00:00.000Z");
+  const service = createRecentErrorsService({ maxEntries: 2, now: () => new Date(nowMs) });
+
+  const first = service.recordUnexpectedError({ step: "conversations.get", error: new Error("socket closed") });
+  expect(first.errorId).toMatch(RECENT_ERROR_ID_PATTERN);
+  expect(first.count).toBe(1);
+
+  nowMs += 1_000;
+  const second = service.recordUnexpectedError({ step: "agents.sendMessage", error: new Error("socket closed") });
+  expect(second.errorId).not.toBe(first.errorId);
+
+  nowMs += 1_000;
+  const repeatedFirst = service.recordUnexpectedError({ step: "conversations.get", error: new Error("socket closed") });
+  expect(repeatedFirst.errorId).toBe(first.errorId);
+  expect(repeatedFirst.count).toBe(2);
+  expect(repeatedFirst.firstSeenAt).toBe("2026-12-20T10:00:00.000Z");
+  expect(repeatedFirst.lastSeenAt).toBe("2026-12-20T10:00:02.000Z");
+
+  nowMs += 1_000;
+  const third = service.recordUnexpectedError({ step: "http.api", error: new Error("different failure") });
+  expect(service.listRecentErrors().items.map((item) => item.errorId)).toEqual([third.errorId, first.errorId]);
+});
+
+it("avoids active ID collisions when the generator repeats an active errorId", () => {
+  const ids = [
+    RecentErrorIdSchema.parse("E-AAAAAA"),
+    RecentErrorIdSchema.parse("E-AAAAAA"),
+    RecentErrorIdSchema.parse("E-BBBBBB"),
+  ];
+  let idx = 0;
+  const service = createRecentErrorsService({
+    generateErrorId: () => {
+      const picked = ids[idx] ?? RecentErrorIdSchema.parse("E-CCCCCC");
+      idx += 1;
+      return picked;
+    },
+  });
+
+  const a = service.recordUnexpectedError({ step: "step.a", error: new Error("cause a") });
+  const b = service.recordUnexpectedError({ step: "step.b", error: new Error("cause b") });
+  expect(a.errorId).toBe("E-AAAAAA");
+  expect(b.errorId).toBe("E-BBBBBB");
+});
+
+it("scrubs paths, emails, hostnames, remote machines, Tailscale domains, secrets, and stack lines while preserving diagnostic fields", () => {
+  const { logger, logDir } = createTempLogger();
+  logger.registerRemoteMachines([
+    { machineCode: "m2", name: "buildbox", host: "buildbox.lan", target: "ops@buildbox.lan" },
+  ]);
+  const service = createRecentErrorsService({
+    logger,
+    sanitizerContext: {
+      homeDir: "/Users/owner-demo",
+      hostName: "studio-box.local",
+      extraSecrets: ["super-extra-token-987654321"],
+    },
+  });
+  service.registerRemoteMachines([
+    { machineCode: "m3", name: "gpuworker", host: "gpuworker.lan", target: "ci@gpuworker.lan" },
+  ]);
+
+  const raw = [
+    `failed reading C:\\Users\\carol\\secret.txt and /Users/owner-demo/repo/.env on studio-box.local (studio-box) via ${FAKE_TS_DOMAIN}`,
+    `remote buildbox gpuworker alice@example.com Bearer ${FAKE_BEARER} ${FAKE_GH_PAT} ${FAKE_OPENAI_KEY} ${FAKE_ORCA_KEY} super-extra-token-987654321`,
+    "    at secretFunction (/Users/owner-demo/app/src/index.ts:42:9)",
+  ].join("\n");
+
+  const entry = service.recordUnexpectedError({ step: "conversations.get", error: new Error(raw), event: "api_unhandled_error" });
+  expect(entry.summary.length).toBeLessThanOrEqual(RECENT_ERROR_SUMMARY_MAX_LENGTH);
+  expect(entry.summary).not.toMatch(/[\r\n]/u);
+  const forbidden = [
+    "C:\\Users\\carol", "/Users/owner-demo", "studio-box.local", "studio-box",
+    FAKE_TS_DOMAIN, "tail9999", "buildbox", "gpuworker", "alice@example.com",
+    FAKE_BEARER, FAKE_GH_PAT, FAKE_OPENAI_KEY, FAKE_ORCA_KEY, "super-extra-token-987654321", "secretFunction",
+  ];
+  expect(forbidden.filter((item) => entry.summary.includes(item))).toEqual([]);
+
+  const record = parseJson(
+    readFileSync(join(logDir, "diagnostic.jsonl"), "utf8").trim(),
+    z.object({
+      event: z.string(),
+      level: z.string(),
+      fields: z.object({ errorId: z.string(), errorStep: z.string(), errorSummary: z.string(), occurrenceCount: z.number() }),
+    }),
+  );
+  expect(record).toMatchObject({
+    event: "api_unhandled_error",
+    level: "error",
+    fields: { errorId: entry.errorId, errorStep: "conversations.get", errorSummary: entry.summary, occurrenceCount: 1 },
+  });
+});
+
+it("handles non-Error values, empty messages, and oversized strings without leaking newlines", () => {
+  const service = createRecentErrorsService();
+  const fromEmpty = service.recordUnexpectedError({ step: " ", error: new Error("") });
+  expect(fromEmpty.step).toBe("server.unexpected");
+  expect(fromEmpty.summary).toBe("Error");
+
+  const fromLong = service.recordUnexpectedError({ step: "agents.list", error: `${"x".repeat(260)}\nignored` });
+  expect(fromLong.summary.length).toBeLessThanOrEqual(RECENT_ERROR_SUMMARY_MAX_LENGTH);
+  expect(fromLong.summary).not.toMatch(/[\r\n]/u);
+
+  const fromObject = service.recordUnexpectedError({ step: "agents.list", error: { opaque: true } });
+  expect(fromObject.summary).toBe("Unexpected error");
+});
