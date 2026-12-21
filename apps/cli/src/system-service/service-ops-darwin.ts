@@ -2,6 +2,7 @@ import { finalizeServiceStart, inspectInstalledServiceRuntime } from "./service-
 import {
   parseLaunchctlPrintOutput,
   parseLaunchdPlistSessionType,
+  rewriteLaunchdPlistProcessType,
   type ParsedLaunchctlPrint,
 } from "./service-parsers.ts";
 import { assertServiceOpAllowed, withIsolatedRunServiceEnv } from "../shared/owner-copy-guard.ts";
@@ -199,6 +200,7 @@ async function bootoutInstalledDarwinService(ctx: ServiceOpContext): Promise<
       readonly domain: string;
       readonly stoppedDomain: string;
       readonly fallbackToUserDomain: boolean;
+      readonly plistText: string | null;
       readonly runtime: Awaited<ReturnType<typeof inspectInstalledServiceRuntime>>;
       readonly previousPid: number | null;
     }
@@ -218,7 +220,7 @@ async function bootoutInstalledDarwinService(ctx: ServiceOpContext): Promise<
   const usedAlt = primary.previousPid === null && alt.previousPid !== null;
   return {
     ok: true, domain, stoppedDomain: usedAlt ? alt.altDomain : domain,
-    fallbackToUserDomain, runtime, previousPid: usedAlt ? alt.previousPid : primary.previousPid,
+    fallbackToUserDomain, plistText, runtime, previousPid: usedAlt ? alt.previousPid : primary.previousPid,
   };
 }
 
@@ -285,6 +287,7 @@ export async function statusDarwinService(
 
 export async function restartDarwinService(
   ctx: ServiceOpContext,
+  options?: { readonly preserveExistingPlist?: boolean },
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
   assertServiceOpAllowed(ctx, usesRealServicePlatformIo(ctx.adapter));
   const runtimeCheck = await inspectInstalledServiceRuntime(ctx);
@@ -293,6 +296,12 @@ export async function restartDarwinService(
   }
   const stopped = await bootoutInstalledDarwinService(ctx);
   if (!stopped.ok) return stopped;
+  if (options?.preserveExistingPlist !== true && stopped.plistText !== null) {
+    const rewritten = rewriteLaunchdPlistProcessType(stopped.plistText);
+    if (rewritten.changed) {
+      await ctx.adapter.writeFileAtomic(ctx.spec.paths.serviceFile, rewritten.content, 0o600);
+    }
+  }
   const { domain, fallbackToUserDomain, runtime, previousPid } = stopped;
   const cmdDesc = `launchctl bootstrap ${domain} ${ctx.spec.paths.serviceFile}`;
   const bootstrap = await ctx.adapter.runCommand("launchctl", ["bootstrap", domain, ctx.spec.paths.serviceFile], LAUNCHCTL_TIMEOUT_MS);

@@ -2,12 +2,16 @@ import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   parseLaunchctlPrintOutput,
+  parseLaunchctlSpawnType,
+  parseLaunchdPlistProcessType,
   parseLaunchdPlistSessionType,
   parseLingerOutput,
   parseSystemctlShowOutput,
+  rewriteLaunchdPlistProcessType,
 } from "./service-parsers.ts";
 import { defaultIsProcessAlive } from "./service-platform.ts";
 import {
+  DARWIN_SERVICE_PROCESS_TYPE,
   buildServiceEnvironment,
   normalizeServicePlatform,
   renderLaunchdPlist,
@@ -170,6 +174,8 @@ it("renders macOS launchd plist with XML escaping, KeepAlive on failure, and /de
   expect(plist).toContain("<integer>15</integer>");
   expect(plist).toContain("<key>StandardOutPath</key>");
   expect(plist).toContain("<string>/dev/null</string>");
+  expect(parseLaunchdPlistProcessType(plist)).toBe(DARWIN_SERVICE_PROCESS_TYPE);
+  expect(plist).not.toMatch(/<key>ProcessType<\/key>\s*<string>Background<\/string>/u);
   expect(plist).not.toContain("LimitLoadToSessionType");
 
   const bgPlist = renderLaunchdPlist(
@@ -184,6 +190,7 @@ it("renders macOS launchd plist with XML escaping, KeepAlive on failure, and /de
     { limitLoadToSessionType: "Background" },
   );
   expect(bgPlist).toMatch(/<key>LimitLoadToSessionType<\/key>\s*<string>Background<\/string>/u);
+  expect(parseLaunchdPlistProcessType(bgPlist)).toBe(DARWIN_SERVICE_PROCESS_TYPE);
   expect(parseLaunchdPlistSessionType(bgPlist)).toBe("Background");
   expect(parseLaunchdPlistSessionType(plist)).toBeNull();
 });
@@ -262,4 +269,39 @@ it("parses systemctl show, loginctl linger, and launchctl print outputs", () => 
     pid: 92895,
     lastExitCode: 0,
   });
+
+  expect(parseLaunchctlSpawnType("\tstate = running\n\tspawn type = interactive (4)\n")).toBe("interactive (4)");
+  expect(parseLaunchctlSpawnType("\tstate = running\n\tspawn type = background (5)\n")).toBe("background (5)");
+  expect(parseLaunchctlSpawnType("\tstate = running\n")).toBeNull();
+});
+
+it("rewrites legacy launchd plist ProcessType to Interactive while preserving all other keys", () => {
+  const legacyBg = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<plist version="1.0">',
+    "<dict>",
+    "  <key>Label</key>",
+    "  <string>io.orca-board.server</string>",
+    "  <key>ProcessType</key>",
+    "  <string>Background</string>",
+    "  <key>LimitLoadToSessionType</key>",
+    "  <string>Background</string>",
+    "</dict>",
+    "</plist>",
+    "",
+  ].join("\n");
+
+  const fromBg = rewriteLaunchdPlistProcessType(legacyBg);
+  expect(fromBg.changed).toBe(true);
+  expect(parseLaunchdPlistProcessType(fromBg.content)).toBe("Interactive");
+  expect(parseLaunchdPlistSessionType(fromBg.content)).toBe("Background");
+
+  const already = rewriteLaunchdPlistProcessType(fromBg.content);
+  expect(already).toEqual({ changed: false, content: fromBg.content });
+
+  const missingKey = legacyBg.replace("  <key>ProcessType</key>\n  <string>Background</string>\n", "");
+  const fromMissing = rewriteLaunchdPlistProcessType(missingKey);
+  expect(fromMissing.changed).toBe(true);
+  expect(parseLaunchdPlistProcessType(fromMissing.content)).toBe("Interactive");
+  expect(parseLaunchdPlistSessionType(fromMissing.content)).toBe("Background");
 });

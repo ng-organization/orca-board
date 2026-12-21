@@ -99,8 +99,8 @@ function installServiceForPlatform(ctx: ServiceOpContext): Promise<ServiceOpResu
   return ctx.spec.platform === "linux" ? installLinuxService(ctx) : installDarwinService(ctx);
 }
 
-function restartServiceForPlatform(ctx: ServiceOpContext): Promise<ServiceOpResult<ServiceMutationOutput>> {
-  return ctx.spec.platform === "linux" ? restartLinuxService(ctx) : restartDarwinService(ctx);
+function restartServiceForPlatform(ctx: ServiceOpContext, options?: { readonly preserveExistingPlist?: boolean }): Promise<ServiceOpResult<ServiceMutationOutput>> {
+  return ctx.spec.platform === "linux" ? restartLinuxService(ctx) : restartDarwinService(ctx, options);
 }
 
 const CHECKOUT_ERR_KEYS: Readonly<Record<CheckoutValidationErrorCode, (typeof CLI_DETAIL_I18N_KEYS)[keyof typeof CLI_DETAIL_I18N_KEYS]>> = {
@@ -179,7 +179,7 @@ async function restoreOldFilesAndRestart(params: {
     if (params.dbBackupPath !== null && existsSync(params.dbBackupPath)) {
       restoreSqliteFromBackup(params.dbBackupPath, params.prep.oldRuntime.dbFile);
     }
-    const restarted = await restartServiceForPlatform({ ...params.newCtx, explicitPortOverride: false });
+    const restarted = await restartServiceForPlatform({ ...params.newCtx, explicitPortOverride: false }, { preserveExistingPlist: true });
     if (restarted.ok) {
       return buildAdoptFailure(params.prep.installRoot, params.checkId, params.translate(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_VERIFY_FAILED_REVERTED, { reason: params.reason, logDir: params.prep.oldRuntime.logDir }));
     }
