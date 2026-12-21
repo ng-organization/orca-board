@@ -243,9 +243,9 @@ it("re-checks runtime right after verifyLiveAgentProcessBeforeSend so state or a
 
   const hMoved = makeHarness({ onInspect: () => { hMoved.setRuntime({ ...makeRuntime("idle"), hcAddress: "t2" }); } });
   try {
-    expect((await hMoved.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/clear" })).ok).toBe(true);
+    expect(await hMoved.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/clear" })).toMatchObject({ ok: false, code: "TERMINAL_NOT_READY" });
     expect(hMoved.typeSlashCommand).not.toHaveBeenCalled();
-    expect(hMoved.sendToTerminal).toHaveBeenCalledWith({ terminal: "t2", text: "/clear", ifStatus: "idle" });
+    expect(hMoved.sendToTerminal).not.toHaveBeenCalled();
   } finally { hMoved.stagedImages.close(); }
 });
 
