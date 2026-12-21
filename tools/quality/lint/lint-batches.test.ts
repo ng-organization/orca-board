@@ -34,6 +34,7 @@ it("resolveLintBatches 按规则拆分批次并对 apps/server/src 直属文件�
     "apps/server/src/adapters/a.ts",
     "apps/server/src/api/b.ts",
     "apps/server/src/service/c.ts",
+    "apps/server/src/shared/e.ts",
     "apps/server/src/testing/d.ts",
     "apps/server/src/entry-1.ts",
     "apps/server/src/entry-2.ts",

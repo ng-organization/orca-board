@@ -62,6 +62,7 @@ export const DEFAULT_LINT_BATCH_RULES: readonly BatchRule[] = [
       "apps/server/src/adapters",
       "apps/server/src/api",
       "apps/server/src/service",
+      "apps/server/src/shared",
     ],
   },
   {

@@ -6,7 +6,7 @@ import {
 import {
   negotiateContentEncoding,
   type HttpContentEncoding,
-} from "../http-content-encoding.ts";
+} from "../shared/http-content-encoding.ts";
 
 export type StaticContentEncoding = HttpContentEncoding;
 export type StaticCompressionMode = "text" | "generic";

@@ -79,7 +79,12 @@ it("respects the 1024-byte threshold boundary and preserves uncompressed body wh
 it("skips compression for HEAD, 204, 304, empty body, and pre-encoded responses", async () => {
   const app = createTestApp();
   const largeJson = buildJsonOfExactByteLength(4096);
-  const preEncoded = new Uint8Array(gzipSync(Buffer.from(largeJson, "utf8")));
+  const preEncoded = new Uint8Array(
+    gzipSync(Buffer.from(largeJson, "utf8"), { level: 0 }),
+  );
+  expect(preEncoded.byteLength).toBeGreaterThanOrEqual(
+    DEFAULT_JSON_COMPRESSION_MIN_BYTES * 2,
+  );
 
   app.get("/head", () => new Response(largeJson, {
     status: 200,
@@ -128,7 +133,9 @@ it("skips compression for HEAD, 204, 304, empty body, and pre-encoded responses"
   const preEncodedRes = await app.request("/pre-encoded", { headers });
   expect(preEncodedRes.status).toBe(200);
   expect(preEncodedRes.headers.get("content-encoding")).toBe("gzip");
+  expect(preEncodedRes.headers.get("content-length")).toBe(String(preEncoded.byteLength));
   const body = new Uint8Array(await preEncodedRes.arrayBuffer());
+  expect(Buffer.compare(Buffer.from(body), Buffer.from(preEncoded))).toBe(0);
   expect(gunzipSync(body).toString("utf8")).toBe(largeJson);
 });
 
