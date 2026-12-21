@@ -75,14 +75,62 @@ export class SqliteConversationSessionRepo {
       );
   }
 
-  private updateExisting(
+  private resolveNextValues(
     existing: StoredConversationSession,
     input: UpsertConversationSessionInput,
+  ): {
+    readonly filePath: string | null;
+    readonly fullFilePath: string | null;
+    readonly title: string | null;
+    readonly isCurrent: boolean;
+    readonly lastActivityAt: string;
+    readonly changed: boolean;
+  } {
+    const filePath = input.filePath !== undefined ? input.filePath : existing.filePath;
+    const fullFilePath =
+      input.fullFilePath !== undefined ? input.fullFilePath : existing.fullFilePath;
+    const title = input.title !== undefined ? input.title : existing.title;
+    const isCurrent = input.markCurrent || existing.isCurrent;
+    const fieldsChanged =
+      existing.provider !== input.provider ||
+      existing.filePath !== filePath ||
+      existing.fullFilePath !== fullFilePath ||
+      existing.title !== title ||
+      existing.isCurrent !== isCurrent;
+    const shouldAdvanceActivity =
+      input.nowIso > existing.lastActivityAt &&
+      (input.recordActivity === true || (input.recordActivity !== false && fieldsChanged));
+    const lastActivityAt = shouldAdvanceActivity ? input.nowIso : existing.lastActivityAt;
+    return {
+      filePath,
+      fullFilePath,
+      title,
+      isCurrent,
+      lastActivityAt,
+      changed: fieldsChanged || lastActivityAt !== existing.lastActivityAt,
+    };
+  }
+
+  private hasOtherCurrent(agentId: AgentId, sessionId: ConversationSessionId): boolean {
+    return (
+      this.db
+        .prepare(
+          "SELECT 1 FROM conversation_sessions WHERE agent_id = ? AND session_id != ? AND is_current != 0 LIMIT 1",
+        )
+        .get(agentId, sessionId) !== undefined
+    );
+  }
+
+  private updateExisting(
+    input: UpsertConversationSessionInput,
+    next: {
+      readonly filePath: string | null;
+      readonly fullFilePath: string | null;
+      readonly title: string | null;
+      readonly isCurrent: boolean;
+      readonly lastActivityAt: string;
+    },
   ): void {
-    const nextLastActivity =
-      input.nowIso >= existing.lastActivityAt
-        ? input.nowIso
-        : existing.lastActivityAt;
     this.db
       .prepare(`
         UPDATE conversation_sessions SET
@@ -92,13 +140,11 @@ export class SqliteConversationSessionRepo {
       `)
       .run(
         input.provider,
-        input.filePath !== undefined ? input.filePath : existing.filePath,
-        input.fullFilePath !== undefined
-          ? input.fullFilePath
-          : existing.fullFilePath,
-        nextLastActivity,
-        input.title !== undefined ? input.title : existing.title,
-        input.markCurrent || existing.isCurrent ? 1 : 0,
+        next.filePath,
+        next.fullFilePath,
+        next.lastActivityAt,
+        next.title,
+        next.isCurrent ? 1 : 0,
         input.agentId,
         input.sessionId,
       );
@@ -106,19 +152,25 @@ export class SqliteConversationSessionRepo {
 
   upsert(input: UpsertConversationSessionInput): StoredConversationSession {
     const existing = this.get(input.agentId, input.sessionId);
+    const next = existing !== null ? this.resolveNextValues(existing, input) : null;
+    const clearOtherCurrent =
+      input.markCurrent && this.hasOtherCurrent(input.agentId, input.sessionId);
+    if (existing !== null && next !== null && !next.changed && !clearOtherCurrent) {
+      return existing;
+    }
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      if (input.markCurrent) {
+      if (clearOtherCurrent) {
         this.db
           .prepare(
-            "UPDATE conversation_sessions SET is_current = 0 WHERE agent_id = ?",
+            "UPDATE conversation_sessions SET is_current = 0 WHERE agent_id = ? AND session_id != ? AND is_current != 0",
           )
-          .run(input.agentId);
+          .run(input.agentId, input.sessionId);
       }
       if (existing === null) {
         this.insertNew(input);
-      } else {
-        this.updateExisting(existing, input);
+      } else if (next !== null && next.changed) {
+        this.updateExisting(input, next);
       }
       this.db.exec("COMMIT");
     } catch (err: unknown) {

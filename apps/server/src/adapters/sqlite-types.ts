@@ -129,6 +129,8 @@ export interface UpsertConversationSessionInput {
   readonly nowIso: string;
   readonly title?: string | null;
   readonly markCurrent: boolean;
+  /** 为 `true` 时视为本次确实读到新对话内容并推进 `last_activity_at`；为 `false` 时即使更新了其他字段也不推进 `last_activity_at`。 */
+  readonly recordActivity?: boolean;
 }
 
 export type DurableBoardEvent =
