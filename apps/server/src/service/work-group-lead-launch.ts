@@ -279,8 +279,8 @@ export async function startWorkGroupWithDirectLead(
     state.credentialRegistered = true;
     deps.cleanupTracker.track({ groupId, agentId, terminalId, address: terminal.address, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, dirPath: staged.dirPath });
     state.tracked = true;
-    const started = await startWorkGroupInDocs(deps.ctx, { projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: terminalId, groupId }, issueQueue);
     state.docsCreated = true;
+    const started = await startWorkGroupInDocs(deps.ctx, { projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: terminalId, groupId }, issueQueue);
     await deps.herdrDispatch.sendToTerminal({ terminal: terminal.address, text: buildLeadInitialPrompt(role, input.prompt) });
     return { ok: true, output: { ...started, baseTerminalId: base.terminalId, leadLaunched: true } };
   } catch (err: unknown) {

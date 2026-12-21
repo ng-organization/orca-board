@@ -4,13 +4,14 @@ import {
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
   WorkGroupIndexDocSchema,
+  WorkGroupRosterDocSchema,
   type LiaisonRoleIdentity,
   type StandaloneAgentIdentity,
 } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { statusAndCode } from "../device-pairing-test-fixture.ts";
-import { PROJECT_ID, boot, donePayload, okJson, type Booted } from "./work-groups-805-test-fixture.ts";
+import { PROJECT_ID, SETTLE, boot, donePayload, inboxEntries, okJson, type Booted } from "./work-groups-805-test-fixture.ts";
 import {
   ACCOUNT,
   EVENT,
@@ -81,18 +82,13 @@ it("#1127 加固1：调度角色未显式指定 machine 但其 AI 程序默认�
 it("#1127 加固2：并发直起两组时串行化底座创建，只建一个 orca-base 且两组复用同一个底座", async () => {
   const h = await createLaunchHarness();
   const originalRun = h.launch.dispatch.runTerminal.bind(h.launch.dispatch);
+  const originalList = h.launch.client.listTerminals.bind(h.launch.client);
   let releaseBase: (() => void) | undefined;
   let baseStarted = false;
-  let releaseReady = false;
-  const originalList = h.launch.client.listTerminals.bind(h.launch.client);
-  let listCount = 0;
+  let secondListReturned = false;
   h.launch.client.listTerminals = async (all) => {
     const res = await originalList(all);
-    listCount += 1;
-    if (listCount >= 2 && releaseBase !== undefined && !releaseReady) {
-      releaseReady = true;
-      releaseBase();
-    }
+    if (baseStarted) secondListReturned = true;
     return res;
   };
   h.launch.dispatch.runTerminal = async (params) => {
@@ -100,20 +96,21 @@ it("#1127 加固2：并发直起两组时串行化底座创建，只建一个 or
       baseStarted = true;
       await new Promise<void>((resolve) => {
         releaseBase = resolve;
-        if (listCount >= 2 && !releaseReady) {
-          releaseReady = true;
-          resolve();
-        }
       });
     }
     return originalRun(params);
   };
   const { server } = await bootLaunch(h);
-  const [firstRes, secondRes] = await Promise.all([
-    startDirect(server, { name: "lead-conc-a" }),
-    startDirect(server, { name: "lead-conc-b" }),
-  ]);
+  const firstPromise = startDirect(server, { name: "lead-conc-a" });
+  await vi.waitFor(() => {
+    expect(baseStarted).toBe(true);
+  }, SETTLE);
+  const secondPromise = startDirect(server, { name: "lead-conc-b" });
+  await vi.waitFor(() => {
+    expect(secondListReturned).toBe(true);
+  }, SETTLE);
   releaseBase?.();
+  const [firstRes, secondRes] = await Promise.all([firstPromise, secondPromise]);
   const first = directOk(firstRes, "concurrent start A");
   const second = directOk(secondRes, "concurrent start B");
   const bases = baseRuns(h);
@@ -204,7 +201,22 @@ it("#1127 加固4：首次调度上报优先叫醒同项目主控机活跃 liais
 it("#1127 加固5：直起负责人中途 sendToTerminal 失败时按序停终端/吊销凭证/清目录再 tombstones 文档，底座保持存活", async () => {
   const h = await createLaunchHarness();
   const originalSend = h.launch.dispatch.sendToTerminal.bind(h.launch.dispatch);
+  const originalKill = h.launch.dispatch.killTerminal?.bind(h.launch.dispatch);
+  const originalSetDoc = h.launch.dispatch.setDoc?.bind(h.launch.dispatch);
+  const rollbackOrder: string[] = [];
   let leadAddress = "";
+  if (originalKill !== undefined) {
+    h.launch.dispatch.killTerminal = (params) => {
+      if (params.terminal === leadAddress) rollbackOrder.push("kill_terminal");
+      return originalKill(params);
+    };
+  }
+  if (originalSetDoc !== undefined) {
+    h.launch.dispatch.setDoc = (params) => {
+      if (params.value === null && params.name.startsWith("owg-")) rollbackOrder.push("tombstone_doc");
+      return originalSetDoc(params);
+    };
+  }
   h.launch.dispatch.sendToTerminal = (params) => {
     leadAddress = params.terminal;
     return Promise.reject(new Error("simulated send failure"));
@@ -218,6 +230,7 @@ it("#1127 加固5：直起负责人中途 sendToTerminal 失败时按序停终�
   if (base === undefined) throw new Error("expected base terminal");
   const lead = launchedNamed(h, "lead-fail");
   expect(leadAddress).toBe(lead.address);
+  expect(rollbackOrder).toEqual(["kill_terminal", "tombstone_doc"]);
   expect(h.core.kills).toContain(lead.address);
   expect(h.core.kills).not.toContain(base.address);
   expect(h.core.removes).not.toContain(base.address);
@@ -241,4 +254,30 @@ it("#1127 加固4b：无活跃对接终端时调度上报仍返回 200 且不报
   const token = launchAssets(h, launchedRole(h, "dispatcher")).token;
   const res = await reportDispatch(server, { from: output.terminalId, seq: 1, report: { ...donePayload("1127"), links: [LINK] } }, token);
   expect(ReportReplySchema.parse(okJson(res, "report without liaison")).duplicate).toBe(false);
+});
+
+it("#1127 加固4c：叫醒 liaison 的 sendToTerminal 抛错时 reportDispatch 仍返回 200 且写入 oin-dispatch", async () => {
+  const h = await createLaunchHarness();
+  await h.core.addTerminal("t3");
+  await h.core.setLabels("t3", { "orca.role": "liaison", "orca.project": PROJECT_ID });
+  const { server } = await bootLaunch(h);
+  const output = dispatchOk(await startDispatch(server, { name: "dispatch-wake-fail", event: EVENT }), "workGroups.dispatch");
+  const token = launchAssets(h, launchedRole(h, "dispatcher")).token;
+  const originalSend = h.launch.dispatch.sendToTerminal.bind(h.launch.dispatch);
+  h.launch.dispatch.sendToTerminal = (params) => {
+    if (params.terminal === "t3") return Promise.reject(new Error("liaison offline"));
+    return originalSend(params);
+  };
+  const res = await reportDispatch(server, { from: output.terminalId, seq: 1, report: { ...donePayload("1127"), links: [LINK] } }, token);
+  expect(ReportReplySchema.parse(okJson(res, "report despite wake failure")).duplicate).toBe(false);
+  expect(inboxEntries(h, "dispatch").map((e) => e["seq"])).toEqual([1]);
+});
+
+it("#1127 加固6：直起负责人模式传 issueQueue 时，owg-* 正确落盘 issueQueue", async () => {
+  const h = await createLaunchHarness();
+  const { server } = await bootLaunch(h);
+  const res = await startDirect(server, { name: "lead-queue", issueQueue: [1127, 2001, 2002] });
+  const start = directOk(res, "direct start with issueQueue");
+  const roster = WorkGroupRosterDocSchema.parse(h.core.readDoc(`owg-${start.groupId}`).value);
+  expect(roster.issueQueue).toEqual([1127, 2001, 2002]);
 });

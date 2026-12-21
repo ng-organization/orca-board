@@ -216,7 +216,7 @@ function canReportDispatch(
   }
   if (identity.role === LIAISON_ROLE_ID) {
     const projectLabel = targetTerminal?.labels["orca.project"];
-    return projectLabel === undefined || projectLabel === identity.projectId;
+    return projectLabel !== undefined && projectLabel === identity.projectId;
   }
   return false;
 }
@@ -228,17 +228,33 @@ function findMasterLiaisonTerminal(
 ): HerdrTerminal | null {
   let fallback: HerdrTerminal | null = null;
   for (const terminal of terminals) {
-    if (terminal.state !== "live") continue;
-    if (terminal.labels["orca.role"] !== LIAISON_ROLE_ID) continue;
+    if (terminal.state !== "live" || terminal.labels["orca.role"] !== LIAISON_ROLE_ID) continue;
     if (!resolveTerminalRef(terminal.address, machineCtx).terminalId.startsWith(`${LOCAL_MACHINE_CODE}:`)) continue;
-    if (preferredProjectId !== undefined && terminal.labels["orca.project"] === preferredProjectId) return terminal;
+    const terminalProject = terminal.labels["orca.project"];
+    if (preferredProjectId !== undefined && terminalProject !== undefined && terminalProject !== preferredProjectId) continue;
+    if (preferredProjectId !== undefined && terminalProject === preferredProjectId) return terminal;
     fallback ??= terminal;
   }
   return fallback;
 }
 
+async function wakeLiaisonBestEffort(
+  deps: Pick<DispatchServiceDeps, "herdrDispatch" | "logger">,
+  liaison: HerdrTerminal,
+  text: string,
+): Promise<void> {
+  try {
+    await deps.herdrDispatch.sendToTerminal({ terminal: liaison.address, text });
+  } catch (err: unknown) {
+    deps.logger.warn("work_group_dispatch_wake_liaison_failed", {
+      terminal: liaison.address,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export async function runReportDispatchOp(
-  deps: Pick<DispatchServiceDeps, "herdrClient" | "herdrDispatch" | "boardService" | "store" | "nowIso">,
+  deps: Pick<DispatchServiceDeps, "herdrClient" | "herdrDispatch" | "boardService" | "store" | "logger" | "nowIso">,
   identity: Identity,
   input: ReportDispatchInput,
 ): Promise<WorkGroupResult<ReportDispatchOutput>> {
@@ -249,41 +265,24 @@ export async function runReportDispatchOp(
   if (!canReportDispatch(identity, resolvedFrom, targetTerminal, machineCtx)) return forbiddenError(identity, "workGroups.reportDispatch");
   const compact = summarizeReportPayload(input.report);
   const entry: WorkGroupInboxEntry = {
-    id: `${resolvedFrom.address}#${String(input.seq)}`,
-    seq: input.seq,
-    time: deps.nowIso,
-    from: input.from,
-    role: findMemberRoleFromTerminals(listed.terminals, resolvedFrom),
-    kind: compact.kind,
-    summary: compact.summary,
-    links: [...compact.links],
-    read: false,
+    id: `${resolvedFrom.address}#${String(input.seq)}`, seq: input.seq, time: deps.nowIso, from: input.from,
+    role: findMemberRoleFromTerminals(listed.terminals, resolvedFrom), kind: compact.kind, summary: compact.summary,
+    links: [...compact.links], read: false,
   };
   const outcome = await casUpdateDoc({
-    herdrClient: deps.herdrClient,
-    herdrDispatch: deps.herdrDispatch,
-    docName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
+    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, docName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
     parseDoc: (raw) => DispatchInboxDocSchema.parse(raw),
     mutate: (current) => {
       const base = current ?? { groupId: WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID, entries: [] };
-      const existing = base.entries.find(
-        (item) => item.id === entry.id || (item.seq === entry.seq && sameTerminalRef(item.from, entry.from, machineCtx)),
-      );
+      const existing = base.entries.find((item) => item.id === entry.id || (item.seq === entry.seq && sameTerminalRef(item.from, entry.from, machineCtx)));
       if (existing !== undefined) return { nextDoc: base, shouldWrite: false, result: { entry: existing, duplicate: true } };
-      return {
-        nextDoc: { groupId: WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID, entries: pruneInboxEntries([...base.entries, entry]) },
-        shouldWrite: true,
-        result: { entry, duplicate: false },
-      };
+      return { nextDoc: { groupId: WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID, entries: pruneInboxEntries([...base.entries, entry]) }, shouldWrite: true, result: { entry, duplicate: false } };
     },
   });
   if (!outcome.duplicate) {
     const liaison = findMasterLiaisonTerminal(listed.terminals, machineCtx, targetTerminal?.labels["orca.project"]);
     if (liaison !== null) {
-      await deps.herdrDispatch.sendToTerminal({
-        terminal: liaison.address,
-        text: `[${WORK_GROUP_DISPATCH_INBOX_DOC_NAME}] ${resolvedFrom.terminalId} (${entry.role}) ${entry.kind} #${String(entry.seq)}: ${entry.summary}`,
-      });
+      await wakeLiaisonBestEffort(deps, liaison, `[${WORK_GROUP_DISPATCH_INBOX_DOC_NAME}] ${resolvedFrom.terminalId} (${entry.role}) ${entry.kind} #${String(entry.seq)}: ${entry.summary}`);
     }
   }
   return { ok: true, output: { inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME, entry: outcome.entry, duplicate: outcome.duplicate } };
