@@ -1,0 +1,150 @@
+// #1084 验收测试共用：看板事件与 VAPID 公钥的造数据。只给通用的造法，具体的项目名、AI 名放在各测试文件里（真实中文内容）。
+import { Segment5BoardEventSchema, type Segment5BoardEvent } from "@orca-board/contract";
+
+export const SERVER_TIME = "2026-12-20T09:30:00.000Z";
+export const SERVER_MS = Date.parse(SERVER_TIME);
+
+export type AgentStatus = "waiting" | "working" | "new_reply" | "error" | "idle";
+
+export interface ProjectSpec {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface AgentSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly project: ProjectSpec;
+  readonly status: AgentStatus;
+  readonly statusSince?: string;
+  readonly pinnedAt?: string;
+}
+
+export interface AgentJson {
+  readonly id: string;
+  readonly terminalId: string;
+  readonly machineCode: string;
+  readonly machineLabel: null;
+  readonly projectId: string;
+  readonly name: string;
+  readonly provider: "claude_code";
+  readonly status: AgentStatus;
+  readonly waitingKind: "answer" | null;
+  readonly statusSince: string;
+  readonly activity: null;
+  readonly turnSeq: number;
+  readonly conversationSeq: number;
+  readonly parentTerminalId: null;
+  readonly roleLabel: null;
+  readonly groupLabel: null;
+  readonly pinnedAt?: string;
+}
+
+export function agentJson(spec: AgentSpec, status: AgentStatus = spec.status): AgentJson {
+  return {
+    id: spec.id, terminalId: spec.id, machineCode: "m1", machineLabel: null, projectId: spec.project.id,
+    name: spec.name, provider: "claude_code", status, waitingKind: status === "waiting" ? "answer" : null,
+    statusSince: spec.statusSince ?? "2026-12-20T09:00:00.000Z", activity: null, turnSeq: 2, conversationSeq: 2,
+    parentTerminalId: null, roleLabel: null, groupLabel: null,
+    ...(spec.pinnedAt !== undefined ? { pinnedAt: spec.pinnedAt } : {}),
+  };
+}
+
+/** 按 AI 出现的先后把它们归到各自项目里，造一份初始快照。 */
+export function boardSnapshot(agents: readonly AgentSpec[]): Segment5BoardEvent {
+  const projects = new Map<string, ProjectSpec>();
+  for (const agent of agents) projects.set(agent.project.id, agent.project);
+  return Segment5BoardEventSchema.parse({
+    kind: "snapshot", reason: "initial", seq: 1, serverTime: SERVER_TIME,
+    projects: [...projects.values()].map((project) => ({
+      kind: "local", id: project.id, machineCode: "m1", name: project.name,
+      agents: agents.filter((a) => a.project.id === project.id).map((a) => agentJson(a)), terminals: [],
+    })),
+  });
+}
+
+let durableSeq = 1;
+
+export function resetEventSeq(): void {
+  durableSeq = 1;
+}
+
+export function agentStatusEvent(spec: AgentSpec, status: AgentStatus): Segment5BoardEvent {
+  durableSeq += 1;
+  return Segment5BoardEventSchema.parse({
+    kind: "agent_upserted", seq: durableSeq, serverTime: SERVER_TIME,
+    project: { kind: "local", id: spec.project.id, machineCode: "m1", name: spec.project.name },
+    agent: { ...agentJson(spec, status), statusSince: SERVER_TIME },
+  });
+}
+
+export type AlertSeverity = "waiting" | "error" | "new_reply";
+
+export function alertTriggeredEvent(params: {
+  readonly agents: readonly AgentSpec[];
+  readonly severity: AlertSeverity;
+  readonly questionId?: string;
+  readonly unread?: { readonly waiting: number; readonly error: number; readonly newReply: number };
+}): Segment5BoardEvent {
+  const unread = params.unread ?? { waiting: 1, error: 1, newReply: 1 };
+  const waitingKind = params.severity === "waiting" ? "answer" : null;
+  const items = params.agents.map((spec) => ({
+    agentId: spec.id, agentName: spec.name, provider: "claude_code", projectId: spec.project.id,
+    projectName: spec.project.name, status: params.severity, waitingKind, questionId: params.questionId ?? null,
+  }));
+  const merged = items.length > 1;
+  return Segment5BoardEventSchema.parse({
+    kind: "alert_triggered", seq: durableSeq, serverTime: SERVER_TIME,
+    tag: merged ? `merged:${params.severity}` : `agent:${params.agents[0]?.id ?? "none"}`,
+    severity: params.severity, waitingKind, merged, agentCount: items.length, items,
+    unreadCounts: { total: unread.waiting + unread.error + unread.newReply, ...unread },
+  });
+}
+
+export function vapidRotatedEvent(vapidPublicKey: string): Segment5BoardEvent {
+  return Segment5BoardEventSchema.parse({ kind: "vapid_rotated", seq: durableSeq, serverTime: SERVER_TIME, vapidPublicKey });
+}
+
+export function pushDeliveryAlertEvent(params: {
+  readonly deviceId: string;
+  readonly deviceName: string;
+  readonly reason: "expired" | "consecutive_failures";
+  readonly consecutiveFailures: number;
+}): Segment5BoardEvent {
+  return Segment5BoardEventSchema.parse({ kind: "push_delivery_alert", seq: durableSeq, serverTime: SERVER_TIME, ...params });
+}
+
+// ---------- VAPID 公钥 ----------
+
+export function bytesOf(length: number, valueAt: (index: number) => number): Uint8Array {
+  const out = new Uint8Array(length);
+  for (let index = 0; index < length; index += 1) out[index] = valueAt(index) % 256;
+  return out;
+}
+
+export function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return globalThis.btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
+}
+
+function decodeBase64Url(text: string): Uint8Array {
+  const padded = `${text}${"=".repeat((4 - (text.length % 4)) % 4)}`.replace(/-/gu, "+").replace(/_/gu, "/");
+  const binary = globalThis.atob(padded);
+  return bytesOf(binary.length, (index) => binary.charCodeAt(index));
+}
+
+export const VAPID_KEY_OLD = encodeBase64Url(bytesOf(65, (i) => (i === 0 ? 4 : i * 7 + 17)));
+export const VAPID_KEY_NEW = encodeBase64Url(bytesOf(65, (i) => (i === 0 ? 4 : i * 11 + 17)));
+
+export function vapidKeyBytes(key: string): readonly number[] {
+  return [...decodeBase64Url(key)];
+}
+
+/** 把 pushManager.subscribe 收到的 applicationServerKey（字符串 / ArrayBuffer / TypedArray）统一成字节数组。 */
+export function toKeyBytes(raw: unknown): readonly number[] | null {
+  if (typeof raw === "string") return vapidKeyBytes(raw);
+  if (raw instanceof ArrayBuffer) return [...new Uint8Array(raw)];
+  if (ArrayBuffer.isView(raw)) return [...new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)];
+  return null;
+}
