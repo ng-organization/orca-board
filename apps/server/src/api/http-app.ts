@@ -25,6 +25,12 @@ import {
   type ApiLogger,
   type RequestContext,
 } from "./orpc-shared.ts";
+import type { RecentErrorsService } from "../service/recent-errors-service.ts";
+import {
+  buildInternalErrorResponseBody,
+  deriveHttpErrorStep,
+  resolveRecentErrorsService,
+} from "./unexpected-error-handling.ts";
 
 export { API_PREFIX };
 
@@ -196,19 +202,36 @@ function buildApiRequestContext(c: Context): RequestContext {
   };
 }
 
+function mountHttpErrorHandler(
+  app: Hono,
+  recentErrorsService: RecentErrorsService,
+  logger: ApiLogger,
+): void {
+  app.onError((err, c) => {
+    const entry = recentErrorsService.recordUnexpectedError({
+      step: deriveHttpErrorStep(c.req.path),
+      error: err,
+      retryable: false,
+      event: "http_unhandled_error",
+      logger,
+    });
+    const csp = isApiPath(c.req.path) ? API_RESPONSE_CSP : BOARD_SHELL_CSP;
+    return applyDefaultSecurityHeaders(
+      c.json(buildInternalErrorResponseBody(entry), 500),
+      csp,
+    );
+  });
+}
+
 export function createHttpApp(options: CreateHttpAppOptions): Hono {
-  const resolveExtraAllowedHosts = buildAllowedHostsResolver(
-    options.allowedHosts,
-    options.getAllowedHosts,
-  );
+  const resolveExtraAllowedHosts = buildAllowedHostsResolver(options.allowedHosts, options.getAllowedHosts);
+  const recentErrorsService = resolveRecentErrorsService(options.recentErrorsService, options.logger, options.now);
   const apiHandler = new OpenAPIHandler(
-    createOrpcRouter(options),
-    buildOpenApiHandlerOptions({
-      logger: options.logger,
-      sseHeartbeatSeconds: options.sseHeartbeatSeconds,
-    }),
+    createOrpcRouter({ ...options, recentErrorsService }),
+    buildOpenApiHandlerOptions({ logger: options.logger, recentErrorsService, sseHeartbeatSeconds: options.sseHeartbeatSeconds }),
   );
   const app = new Hono();
+  mountHttpErrorHandler(app, recentErrorsService, options.logger);
   const isShuttingDown = options.isShuttingDown ?? (() => false);
   const pid = options.pid ?? process.pid;
   const startedAt = options.startedAt ?? new Date().toISOString();

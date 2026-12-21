@@ -26,6 +26,7 @@ export interface ServerLogger {
   warn(event: string, fields?: Readonly<Record<string, unknown>>): void;
   error(event: string, fields?: Readonly<Record<string, unknown>>): void;
   registerRemoteMachines(entries: readonly RemoteMachineSanitizerEntry[]): void;
+  sanitizeText?(raw: string): string;
   getDroppedCount(): number;
 }
 
@@ -265,6 +266,10 @@ class FileServerLogger implements ServerLogger {
       ...this.sanitizer,
       remoteMachines: [...entries],
     };
+  }
+
+  sanitizeText(raw: string): string {
+    return sanitizeLogString(raw, this.sanitizer);
   }
 
   getDroppedCount(): number {

@@ -22,7 +22,7 @@ import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts"
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, executeServerTeardown, isServiceModeEnv, listenHttpServer, recordStartupFailure, type ServerTeardownSteps } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
-import { buildSpawnUrlConfig, createCoreBoardAndWorkGroups, createDefaultLoggerAndLock, createGithubCiRuntime, createServerTailscaleHostResolver, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
+import { buildSpawnUrlConfig, createCoreBoardAndWorkGroups, createDefaultLoggerAndLock, createGithubCiRuntime, createServerRecentErrorsService, createServerTailscaleHostResolver, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
@@ -77,7 +77,8 @@ interface AssembledRuntime {
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService; readonly workGroupService: WorkGroupService;
-  readonly agentLaunchService: AgentLaunchService; readonly boundPortRef: { port: number };
+  readonly agentLaunchService: AgentLaunchService; readonly recentErrorsService: ReturnType<typeof createServerRecentErrorsService>;
+  readonly boundPortRef: { port: number };
 }
 
 function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions) {
@@ -167,7 +168,8 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}),
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
-  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, workGroupService, agentLaunchService, boundPortRef };
+  const recentErrorsService = createServerRecentErrorsService(config, logger, options);
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, workGroupService, agentLaunchService, recentErrorsService, boundPortRef };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
@@ -234,6 +236,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
       ownerSendService: activeRuntime.ownerSendService, agentLaunchService: activeRuntime.agentLaunchService,
       agentSlashCommandsService: activeRuntime.agentSlashCommandsService, agentFilesService: activeRuntime.agentFilesService,
       questionService: activeRuntime.questionService, workGroupService: activeRuntime.workGroupService,
+      recentErrorsService: activeRuntime.recentErrorsService,
       logger, sseHeartbeatSeconds: config.server.sse_heartbeat_seconds,
       getAllowedHosts: () => activeRuntime.tailscaleHostResolver.getAllowedHosts(),
       getTailscaleHostStatus: () => activeRuntime.tailscaleHostResolver.getHostStatus(),

@@ -7,14 +7,24 @@ import {
 } from "@orca-board/contract";
 import { SmartCoercionPlugin } from "@orpc/json-schema";
 import type { OpenAPIHandlerOptions } from "@orpc/openapi/fetch";
-import { ORPCError, os, ValidationError } from "@orpc/server";
+import { ORPCError, os } from "@orpc/server";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import type { AuthenticatedCredential, AuthService } from "../service/auth-service.ts";
-import { mapSegment3ValidationError } from "./segment3-handlers.ts";
+import type { RecentErrorsService } from "../service/recent-errors-service.ts";
+import {
+  attachLeaseToStream,
+  buildTrackedInternalOrpcError,
+  deriveHttpErrorStep,
+  normalizeApiOrpcError,
+  resolveRecentErrorsService,
+} from "./unexpected-error-handling.ts";
+
+export { attachLeaseToStream };
 
 export interface ApiLogger {
   warn(event: string, fields?: Readonly<Record<string, unknown>>): void;
   error(event: string, fields?: Readonly<Record<string, unknown>>): void;
+  sanitizeText?(raw: string): string;
 }
 
 export interface RequestContext {
@@ -28,43 +38,13 @@ export interface RequestContext {
 interface ResolvedAuthContext {
   readonly identity: Identity | null;
   readonly auth: AuthenticatedCredential | null;
+  readonly procedurePath: string;
 }
 
-function extractFirstValidationField(error: ValidationError): string | undefined {
-  const firstIssue = error.issues[0];
-  if (firstIssue === undefined || firstIssue.path === undefined) return undefined;
-  const parts = firstIssue.path.map((segment) =>
-    typeof segment === "object" && "key" in segment
-      ? String(segment.key)
-      : String(segment),
-  );
-  return parts.length > 0 ? parts.join(".") : undefined;
-}
-
-function normalizeOrpcError(error: unknown, logger: ApiLogger): Error {
-  if (error instanceof ORPCError) {
-    if (error.code === "BAD_REQUEST" && error.cause instanceof ValidationError) {
-      const field = extractFirstValidationField(error.cause);
-      const specialized = mapSegment3ValidationError(error.cause, field);
-      if (specialized !== null) return specialized;
-      return new ORPCError("INVALID_INPUT", {
-        status: 400,
-        message: "INVALID_INPUT",
-        data: {
-          params: field !== undefined ? { field } : {},
-          retryable: false,
-          aiHint: "fix_input",
-        },
-      });
-    }
-    return error;
-  }
-  logger.error("api_unhandled_error", { error });
-  return new ORPCError("INTERNAL_ERROR", {
-    status: 500,
-    message: "INTERNAL_ERROR",
-    data: { params: {}, retryable: false, aiHint: "report_internal_error" },
-  });
+export interface AuthRequireTracking {
+  readonly step: string;
+  readonly logger: ApiLogger;
+  readonly recentErrors: RecentErrorsService;
 }
 
 function toTypedBearerAccess(
@@ -106,6 +86,7 @@ function enforceContractAuth(params: {
   readonly accessMeta: unknown;
   readonly authService: AuthService;
   readonly logger: ApiLogger;
+  readonly recentErrors: RecentErrorsService;
 }): ResolvedAuthContext {
   const clientVersion = params.context.contractVersionHeader?.trim() ?? "";
   if (clientVersion !== CONTRACT_VERSION) {
@@ -123,13 +104,15 @@ function enforceContractAuth(params: {
     });
   }
 
+  const procedurePath = params.path.join(".");
   const parsedAccess = ProcedureAccessSchema.safeParse(params.accessMeta);
   if (!parsedAccess.success) {
-    params.logger.error("procedure_missing_access_metadata", { procedure: params.path.join(".") });
-    throw new ORPCError("INTERNAL_ERROR", {
-      status: 500,
-      message: "INTERNAL_ERROR",
-      data: { params: {}, retryable: false, aiHint: "report_internal_error" },
+    throw buildTrackedInternalOrpcError({
+      step: procedurePath.length > 0 ? procedurePath : "api.auth",
+      error: new Error("Procedure is missing access metadata"),
+      event: "procedure_missing_access_metadata",
+      logger: params.logger,
+      recentErrors: params.recentErrors,
     });
   }
 
@@ -150,10 +133,14 @@ function enforceContractAuth(params: {
     resolvedAuth = auth;
   }
 
-  return { identity: resolvedAuth?.identity ?? null, auth: resolvedAuth };
+  return { identity: resolvedAuth?.identity ?? null, auth: resolvedAuth, procedurePath };
 }
 
-function buildContractAuthMiddleware(authService: AuthService, logger: ApiLogger) {
+function buildContractAuthMiddleware(
+  authService: AuthService,
+  logger: ApiLogger,
+  recentErrors: RecentErrorsService,
+) {
   return os.$context<RequestContext>().middleware(({ context, next, path, procedure }) => {
     const meta: object = procedure["~orpc"].meta;
     return next({
@@ -163,6 +150,7 @@ function buildContractAuthMiddleware(authService: AuthService, logger: ApiLogger
         accessMeta: Reflect.get(meta, "access"),
         authService,
         logger,
+        recentErrors,
       }),
     });
   });
@@ -173,14 +161,24 @@ type ContractAuthMiddleware = ReturnType<typeof buildContractAuthMiddleware>;
 export function createContractAuthMiddleware(
   authService: AuthService,
   logger: ApiLogger,
+  recentErrors?: RecentErrorsService,
 ): ContractAuthMiddleware {
-  return buildContractAuthMiddleware(authService, logger);
+  return buildContractAuthMiddleware(
+    authService,
+    logger,
+    resolveRecentErrorsService(recentErrors, logger),
+  );
 }
 
 export function buildOpenApiHandlerOptions(options: {
   readonly logger: ApiLogger;
+  readonly recentErrorsService?: RecentErrorsService;
   readonly sseHeartbeatSeconds?: number;
 }): OpenAPIHandlerOptions<RequestContext> {
+  const recentErrors = resolveRecentErrorsService(
+    options.recentErrorsService,
+    options.logger,
+  );
   return {
     plugins: [
       new SmartCoercionPlugin({
@@ -196,12 +194,34 @@ export function buildOpenApiHandlerOptions(options: {
           eventIteratorInitialComment: "connected",
         }
       : {}),
+    clientInterceptors: [
+      async (interceptOpts) => {
+        try {
+          return await interceptOpts.next();
+        } catch (err: unknown) {
+          const step = interceptOpts.path.join(".");
+          throw normalizeApiOrpcError({
+            error: err,
+            step: step.length > 0 ? step : "http.api",
+            logger: options.logger,
+            recentErrors,
+            classifyMalformedJson: false,
+          });
+        }
+      },
+    ],
     interceptors: [
       async (interceptOpts) => {
         try {
           return await interceptOpts.next();
         } catch (err: unknown) {
-          throw normalizeOrpcError(err, options.logger);
+          throw normalizeApiOrpcError({
+            error: err,
+            step: deriveHttpErrorStep(interceptOpts.request.url.pathname),
+            logger: options.logger,
+            recentErrors,
+            classifyMalformedJson: true,
+          });
         }
       },
     ],
@@ -220,42 +240,32 @@ export function parseOptionalAfterSeq(
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-export function requireIdentity(identity: Identity | null): Identity {
+export function requireIdentity(
+  identity: Identity | null,
+  tracking?: AuthRequireTracking,
+): Identity {
   if (identity === null) {
-    throw new ORPCError("INTERNAL_ERROR", {
-      status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" },
+    throw buildTrackedInternalOrpcError({
+      step: tracking !== undefined && tracking.step.length > 0 ? tracking.step : "api.auth",
+      error: new Error("Missing authenticated identity in request context"),
+      event: "api_missing_identity",
+      ...(tracking !== undefined ? { logger: tracking.logger, recentErrors: tracking.recentErrors } : {}),
     });
   }
   return identity;
 }
 
-export function requireAuth(auth: AuthenticatedCredential | null): AuthenticatedCredential {
+export function requireAuth(
+  auth: AuthenticatedCredential | null,
+  tracking?: AuthRequireTracking,
+): AuthenticatedCredential {
   if (auth === null) {
-    throw new ORPCError("INTERNAL_ERROR", {
-      status: 500, message: "INTERNAL_ERROR", data: { params: {}, retryable: false, aiHint: "report_internal_error" },
+    throw buildTrackedInternalOrpcError({
+      step: tracking !== undefined && tracking.step.length > 0 ? tracking.step : "api.auth",
+      error: new Error("Missing authenticated credential in request context"),
+      event: "api_missing_auth",
+      ...(tracking !== undefined ? { logger: tracking.logger, recentErrors: tracking.recentErrors } : {}),
     });
   }
   return auth;
-}
-
-export function attachLeaseToStream<T>(
-  stream: AsyncGenerator<T, void, void>,
-  release: () => void,
-): AsyncGenerator<T, void, void> {
-  let released = false;
-  const releaseOnce = (): void => { if (!released) { released = true; release(); } };
-  const proxy: AsyncGenerator<T, void, void> = {
-    [Symbol.asyncIterator]: () => proxy,
-    [Symbol.asyncDispose]: async () => { try { await stream[Symbol.asyncDispose](); } finally { releaseOnce(); } },
-    next: async (...args) => {
-      try {
-        const res = await stream.next(...args);
-        if (res.done === true) releaseOnce();
-        return res;
-      } catch (err: unknown) { releaseOnce(); throw err; }
-    },
-    return: async (value) => { try { return await stream.return(value); } finally { releaseOnce(); } },
-    throw: async (err?: unknown) => { try { return await stream.throw(err); } finally { releaseOnce(); } },
-  };
-  return proxy;
 }

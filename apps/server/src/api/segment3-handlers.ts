@@ -1,6 +1,7 @@
 import {
   MAX_IMAGE_UPLOAD_BYTES,
   type ConversationEvent,
+  type Segment5BoardEvent,
   type SendTerminalScreenInput,
   type SendTerminalScreenOutput,
 } from "@orca-board/contract";
@@ -169,11 +170,7 @@ export function mapSegment3ValidationError(
 
 export function requireService<T>(service: T | undefined): T {
   if (service === undefined) {
-    throw new ORPCError("INTERNAL_ERROR", {
-      status: 500,
-      message: "INTERNAL_ERROR",
-      data: { params: {}, retryable: false, aiHint: "report_internal_error" },
-    });
+    throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
   }
   return service;
 }
@@ -181,6 +178,14 @@ export function requireService<T>(service: T | undefined): T {
 export async function* wrapConversationEventStream(
   stream: AsyncGenerator<ConversationEvent, void, void>,
 ): AsyncGenerator<ConversationEvent, void, void> {
+  for await (const event of stream) {
+    yield withEventMeta(event, { id: String(event.seq) });
+  }
+}
+
+export async function* wrapBoardEventStream(
+  stream: AsyncGenerator<Segment5BoardEvent, void, void>,
+): AsyncGenerator<Segment5BoardEvent, void, void> {
   for await (const event of stream) {
     yield withEventMeta(event, { id: String(event.seq) });
   }

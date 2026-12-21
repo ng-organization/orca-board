@@ -40,6 +40,10 @@ import { createWiredCiService } from "./service/ci-wiring.ts";
 import { createBoardEventBus } from "./service/event-bus.ts";
 import { createIssuesService, type IssuesService } from "./service/issues-service.ts";
 import type { AuthService } from "./service/auth-service.ts";
+import {
+  createRecentErrorsService,
+  type RecentErrorsService,
+} from "./service/recent-errors-service.ts";
 import { createRuntimeWorkGroupQuoteSync } from "./service/work-group-quote-runtime.ts";
 import { wrapHerdrClientWithObserver, type HerdrActivityObserver } from "./service/work-group-report-labels.ts";
 import { createWorkGroupService, type WorkGroupService } from "./service/work-group-service.ts";
@@ -124,26 +128,30 @@ export function createServerTailscaleHostResolver(
   });
 }
 
-function createDefaultLogger(
-  config: ServerConfig,
-  options?: StartupHelperOptions,
-): ServerLogger {
+function buildBootstrapSanitizerContext(config: ServerConfig, options?: StartupHelperOptions) {
   const homeDir = resolveEffectiveHomeDir(options);
   const extraSecrets = config.ownerTokenOverride !== null ? [config.ownerTokenOverride] : [];
+  return buildServerSanitizerContext({
+    homeDir,
+    ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
+    ...(extraSecrets.length > 0 ? { extraSecrets } : {}),
+  });
+}
+
+function createDefaultLogger(config: ServerConfig, options?: StartupHelperOptions): ServerLogger {
   return createFileLogger({
-    logDir: config.paths.logDir,
-    maxDiagnosticFileBytes: config.logging.max_diagnostic_file_bytes,
-    maxDiagnosticFiles: config.logging.max_diagnostic_files,
-    maxOperationFileBytes: config.logging.max_operation_file_bytes,
-    maxOperationFiles: config.logging.max_operation_files,
-    maxUsageFileBytes: config.logging.max_usage_file_bytes,
-    maxUsageFiles: config.logging.max_usage_files,
-    ringBufferSize: config.logging.ring_buffer_size,
-    sanitizerContext: buildServerSanitizerContext({
-      homeDir,
-      ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
-      ...(extraSecrets.length > 0 ? { extraSecrets } : {}),
-    }),
+    logDir: config.paths.logDir, maxDiagnosticFileBytes: config.logging.max_diagnostic_file_bytes,
+    maxDiagnosticFiles: config.logging.max_diagnostic_files, maxOperationFileBytes: config.logging.max_operation_file_bytes,
+    maxOperationFiles: config.logging.max_operation_files, maxUsageFileBytes: config.logging.max_usage_file_bytes,
+    maxUsageFiles: config.logging.max_usage_files, ringBufferSize: config.logging.ring_buffer_size,
+    sanitizerContext: buildBootstrapSanitizerContext(config, options),
+    ...(options?.now !== undefined ? { now: options.now } : {}),
+  });
+}
+
+export function createServerRecentErrorsService(config: ServerConfig, logger: ServerLogger, options?: StartupHelperOptions): RecentErrorsService {
+  return createRecentErrorsService({
+    logger, sanitizerContext: buildBootstrapSanitizerContext(config, options),
     ...(options?.now !== undefined ? { now: options.now } : {}),
   });
 }
