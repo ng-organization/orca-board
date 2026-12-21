@@ -1,5 +1,5 @@
-import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { expect, it } from "vitest";
+import { resolveLocalMachineDisplayName } from "./adapters/config.ts";
 import { measureLoginLockBanner } from "./board-conversation-question-card-test-fixture.ts";
 import {
   LOGIN,
@@ -12,6 +12,7 @@ import {
 // #432 验收标准 4，按 #645 U8 / #646 U9 / #654 U18 同步：
 // 对话流内已不再放 question-card，要登录的问题迁至底部锁住说明（composer-lock-banner）。
 // 验证桌面视口下：底部登录锁住说明不溢出、含电脑标识、等宽次行原因叠在主句下方、全宽「看终端画面」按钮叠在最下方。
+const LOCAL_MACHINE = resolveLocalMachineDisplayName(null);
 const TERMINAL_BUTTON_TEXT: Readonly<Record<BoardLocale, string>> = {
   "zh-CN": "看终端画面",
   en: "Terminal screen",
@@ -32,7 +33,8 @@ it.each(["zh-CN", "en"] as const)(
       expect(lock.composerTextareaCount, `${where}：锁住时不渲染输入框`).toBe(0);
       expect(lock.htmlOverflowPx, `${where}：页面无横向溢出`).toBeLessThanOrEqual(1);
       expect(lock.bannerScrollWidth, `${where}：锁住框不横向溢出`).toBeLessThanOrEqual(lock.bannerClientWidth + 1);
-      expect(lock.noticeText, `${where}：主句包含电脑名`).toContain(LOCAL_MACHINE_CODE);
+      expect(lock.noticeText, `${where}：主句包含电脑显示名`).toContain(LOCAL_MACHINE);
+      expect(lock.noticeText, `${where}：主句不含内部代号 m1`).not.toMatch(/\bm1\b/u);
       expect(lock.reasonText, `${where}：次行显示等宽原因原文`).toBe("Session expired");
       expect(lock.reasonFontFamily.toLowerCase(), `${where}：原因原文用等宽字体`).toContain("mono");
       expect(lock.reasonTop, `${where}：原因原文排在主句下方`).toBeGreaterThanOrEqual(lock.noticeBottom - 2);

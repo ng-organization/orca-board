@@ -1,5 +1,6 @@
 import type { Locator } from "playwright-core";
 import { expect, it } from "vitest";
+import { resolveLocalMachineDisplayName } from "./adapters/config.ts";
 import {
   ALPHA,
   BETA,
@@ -19,6 +20,7 @@ import { registerSeg5Question } from "./board-seg5-test-fixture.ts";
 // 批准与选择题均在各自对话底部区域（approval-dock-<id> / ask-user-dock-<id>）展示；
 // 要登录的问题迁至各自对话底部只读锁住说明（composer-lock-banner），对话流内不再放登录卡片。
 
+const LOCAL_MACHINE = resolveLocalMachineDisplayName(null);
 const ANSWER_CONTROLS =
   '[data-testid^="question-allow"], [data-testid^="question-deny"], [data-testid^="ask-option-"], [data-testid^="question-submit-ask-"]';
 
@@ -92,10 +94,12 @@ it("#430 验收标准 5（网页答不了的，按 #645 U8 / #654 U18 同步）�
     expect(await loginView.getByTestId(`question-card-${LOGIN_QUESTION_ID}`).count(), "对话流里不再放登录卡片").toBe(0);
     expect(await loginView.getByTestId(`question-login-notice-${LOGIN_QUESTION_ID}`).count(), "对话流里不再放旧登录说明框").toBe(0);
     expect(await loginView.getByTestId("composer-textarea").count(), "锁住时不渲染输入框").toBe(0);
+    const expectedLoginNotice = `这个 AI 正在等登录，请回到电脑 ${LOCAL_MACHINE} 的终端完成登录。看板不会代输密码，也不转发登录链接。`;
     expect(
-      await loginBanner.getByText("这个 AI 正在等登录，请回到电脑 m1 的终端完成登录。看板不会代输密码，也不转发登录链接。").isVisible(),
-      "底部锁住区显示回电脑终端登录的提示",
+      await loginBanner.getByText(expectedLoginNotice).isVisible(),
+      "底部锁住区显示回电脑终端登录的提示（含本机显示名）",
     ).toBe(true);
+    expect(await loginBanner.innerText(), "底部锁住区不含内部代号 m1").not.toMatch(/\bm1\b/u);
     expect(await loginBanner.getByRole("button", { name: "看终端画面" }).isVisible(), "底部锁住区提供看终端画面按钮").toBe(true);
     expect(await loginBanner.locator(ANSWER_CONTROLS).count(), "没有允许、拒绝或选项可以点").toBe(0);
   });
