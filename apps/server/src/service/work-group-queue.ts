@@ -10,14 +10,23 @@ import {
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
-import type { RosterOpContext } from "./work-group-roster-ops.ts";
 import {
   buildMachineLookupFromViews,
   resolveTerminalRef,
   type MachineLookupContext,
 } from "./work-group-terminal-address.ts";
+
+export interface SetWorkGroupQueueContext {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly boardService: BoardService;
+  readonly store: StoragePort;
+  readonly nowIso: string;
+}
 
 const SUMMARY_ISSUE_PATTERN = /(?<![\w/])#([1-9]\d*)(?!\d)/gu;
 const NAME_ISSUE_TAG_PATTERN = /#\d+(?!\d)/u;
@@ -239,7 +248,7 @@ export async function wakeLeadForReport(params: {
 }
 
 export async function setWorkGroupQueueInDocs(
-  ctx: RosterOpContext,
+  ctx: SetWorkGroupQueueContext,
   input: SetWorkGroupQueueInput,
 ): Promise<WorkGroupResult<SetWorkGroupQueueOutput>> {
   const headIssue = input.issues[0];
