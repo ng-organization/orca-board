@@ -12,6 +12,7 @@ import {
   ORCA_SHORT_SOCKET_DIR_ENV,
 } from "../temp-cleanup/temp-cleanup-config.ts";
 import { forceRemoveDirSync } from "../temp-cleanup/temp-cleanup-fs.ts";
+import { stopHerdrCoreSessionsInRootSync } from "../temp-cleanup/temp-cleanup-herdr.ts";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
 import {
   UNIT_PORT_VIOLATIONS_DIR_NAME,
@@ -40,6 +41,7 @@ function safeRemoveFileRoot(root: unknown): void {
     return;
   }
   try {
+    stopHerdrCoreSessionsInRootSync(root, { env: process.env });
     forceRemoveDirSync(root);
   } catch (err: unknown) {
     if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) {

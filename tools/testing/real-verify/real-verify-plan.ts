@@ -24,13 +24,19 @@ import {
 const DEFAULT_INSTANCE_NAME = "default";
 export const VERIFY_CACHE_SUBDIR = "orca-board-verify";
 const INSTANCE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/u;
-const USAGE = "Usage: pnpm run verify:real -- [--instance <name>] [--clean] <orca args...>";
+const USAGE = "Usage: pnpm run verify:real -- [--instance <name>] [--clean | --list] <orca args...>";
 const DIR_ENV_KEYS: readonly string[] = [
   ORCA_HOME_ENV, ORCA_DATA_DIR_ENV, ORCA_STATE_DIR_ENV, ORCA_LOG_DIR_ENV,
 ];
 
 export type ParsedVerifyArgv =
-  | { readonly ok: true; readonly instanceName: string; readonly clean: boolean; readonly orcaArgs: readonly string[] }
+  | {
+      readonly ok: true;
+      readonly instanceName: string;
+      readonly clean: boolean;
+      readonly list: boolean;
+      readonly orcaArgs: readonly string[];
+    }
   | { readonly ok: false; readonly reason: string };
 
 /** Environment variable that swaps in a stand-in server entry (tests); a stand-in serves no board, so none is built. */
@@ -52,6 +58,7 @@ export interface RealVerifyPlan {
   readonly ownedRuntimeDir: string | null;
   readonly ignoredOuterHcSession: string | null;
   readonly clean: boolean;
+  readonly list: boolean;
   readonly orcaArgs: readonly string[];
   /** Where the board front end is built (inside `instanceDir`, so `--clean` removes it). */
   readonly boardDistDir: string;
@@ -101,11 +108,17 @@ export function parseVerifyArgv(rawArgv: readonly string[]): ParsedVerifyArgv {
   const args = rawArgv[0] === "--" ? rawArgv.slice(1) : rawArgv;
   let instanceName: string | undefined;
   let clean = false;
+  let list = false;
   let idx = 0;
 
   while (idx < args.length) {
     if (args[idx] === "--clean") {
       clean = true;
+      idx += 1;
+      continue;
+    }
+    if (args[idx] === "--list") {
+      list = true;
       idx += 1;
       continue;
     }
@@ -123,7 +136,7 @@ export function parseVerifyArgv(rawArgv: readonly string[]): ParsedVerifyArgv {
       reason: `Refused: invalid --instance name "${finalName}". Only lowercase letters, digits, and hyphens are allowed.`,
     };
   }
-  return { ok: true, instanceName: finalName, clean, orcaArgs: args.slice(idx) };
+  return { ok: true, instanceName: finalName, clean, list, orcaArgs: args.slice(idx) };
 }
 
 function firstCollisionRefusal(
@@ -238,9 +251,10 @@ function inspectOrcaArgs(orcaArgs: readonly string[]): ArgInspectionResult {
   return { refusal: null, cliPort };
 }
 
-function assembleResolvedPlan(params: {
+function resolveInstanceTarget(params: {
   readonly instanceName: string;
   readonly clean: boolean;
+  readonly list: boolean;
   readonly orcaArgs: readonly string[];
   readonly cliPort: string | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -248,82 +262,42 @@ function assembleResolvedPlan(params: {
   const verifyRoot = resolve(resolveXdgCacheHome({ env: params.env }), VERIFY_CACHE_SUBDIR);
   const instanceDir = resolve(verifyRoot, params.instanceName);
   if (dirname(instanceDir) !== verifyRoot || !instanceDir.startsWith(`${verifyRoot}${sep}`)) {
-    return {
-      ok: false,
-      reason: `Refused: --instance "${params.instanceName}" resolves outside ${VERIFY_CACHE_SUBDIR}.`,
-    };
+    return { ok: false, reason: `Refused: --instance "${params.instanceName}" resolves outside ${VERIFY_CACHE_SUBDIR}.` };
   }
   const verifyEnv = buildRealVerifyEnv(instanceDir, params.env);
-  const boardDistDir = join(instanceDir, REAL_VERIFY_BOARD_DIST_SUBDIR);
-  const runtimeDir = resolveRealVerifyRuntimeDir(instanceDir, params.env);
-  const ownedRuntimeDir = runtimeDir.owned ? runtimeDir.dir : null;
-  const hcSession = deriveRealVerifyHcSession(instanceDir);
-  const ignoredOuterHcSession = readNonEmptyEnv(params.env, HC_SESSION_ENV) ?? null;
+  const ownedRuntimeDir = resolveRealVerifyRuntimeDir(instanceDir, params.env);
+  const runtimeDirPath = ownedRuntimeDir.owned ? ownedRuntimeDir.dir : null;
   const isolatedPort = deriveIsolatedPort(instanceDir);
-  const portRes = resolveRuntimePort({
-    purpose: "listen",
-    env: verifyEnv,
-    paths: { isolated: true, defaultPort: isolatedPort },
-    ...(params.cliPort !== undefined ? { portOverride: params.cliPort } : {}),
-  });
+  const portRes = resolveRuntimePort({ purpose: "listen", env: verifyEnv, paths: { isolated: true, defaultPort: isolatedPort }, ...(params.cliPort !== undefined ? { portOverride: params.cliPort } : {}) });
   const port = portRes.ok ? portRes.port : isolatedPort;
   const serviceName = deriveIsolatedServiceIdentity(instanceDir).serviceName;
-  const targetCollision = firstCollisionRefusal("resolved target", {
-    dirs: ownedRuntimeDir !== null ? [instanceDir, ownedRuntimeDir] : [instanceDir],
-    ports: [port],
-    serviceNames: [serviceName],
-  });
-  if (targetCollision !== null) return { ok: false, reason: targetCollision };
+  const collision = firstCollisionRefusal("resolved target", { dirs: runtimeDirPath !== null ? [instanceDir, runtimeDirPath] : [instanceDir], ports: [port], serviceNames: [serviceName] });
+  if (collision !== null) return { ok: false, reason: collision };
   return {
     ok: true,
     plan: {
-      instanceName: params.instanceName,
-      verifyRoot,
-      instanceDir,
-      port,
-      serviceName,
-      hcSession,
-      ownedRuntimeDir,
-      ignoredOuterHcSession,
-      clean: params.clean,
-      orcaArgs: params.orcaArgs,
-      boardDistDir,
-      buildsBoard:
-        !params.clean &&
-        startsBackend(params.orcaArgs) &&
-        readNonEmptyEnv(verifyEnv, ORCA_SERVER_ENTRY_ENV) === undefined,
+      instanceName: params.instanceName, verifyRoot, instanceDir, port, serviceName,
+      hcSession: deriveRealVerifyHcSession(instanceDir),
+      ownedRuntimeDir: runtimeDirPath,
+      ignoredOuterHcSession: readNonEmptyEnv(params.env, HC_SESSION_ENV) ?? null,
+      clean: params.clean, list: params.list, orcaArgs: params.orcaArgs,
+      boardDistDir: join(instanceDir, REAL_VERIFY_BOARD_DIST_SUBDIR),
+      buildsBoard: !params.clean && !params.list && startsBackend(params.orcaArgs) && readNonEmptyEnv(verifyEnv, ORCA_SERVER_ENTRY_ENV) === undefined,
       verifyEnv,
     },
   };
 }
 
-export function planRealVerifyRun(
-  rawArgv: readonly string[],
-  env: Readonly<Record<string, string | undefined>>,
-): PlanRealVerifyResult {
+export function planRealVerifyRun(rawArgv: readonly string[], env: Readonly<Record<string, string | undefined>>): PlanRealVerifyResult {
   const parsed = parseVerifyArgv(rawArgv);
   if (!parsed.ok) return parsed;
-
   const envRefusal = checkExternalEnvRefusals(env);
   if (envRefusal !== null) return { ok: false, reason: envRefusal };
-
   const inspected = inspectOrcaArgs(parsed.orcaArgs);
   if (inspected.refusal !== null) return { ok: false, reason: inspected.refusal };
-
-  if (parsed.clean && parsed.orcaArgs.length > 0) {
-    return {
-      ok: false,
-      reason: `Refused: --clean cannot be combined with orca arguments (${parsed.orcaArgs.join(" ")}). ${USAGE}`,
-    };
-  }
-  if (!parsed.clean && parsed.orcaArgs.length === 0) {
-    return { ok: false, reason: `Missing orca command arguments. ${USAGE}` };
-  }
-  return assembleResolvedPlan({
-    instanceName: parsed.instanceName,
-    clean: parsed.clean,
-    orcaArgs: parsed.orcaArgs,
-    cliPort: inspected.cliPort,
-    env,
-  });
+  if (parsed.list && parsed.clean) return { ok: false, reason: `Refused: --list cannot be combined with --clean. ${USAGE}` };
+  if (parsed.list && parsed.orcaArgs.length > 0) return { ok: false, reason: `Refused: --list cannot be combined with orca arguments (${parsed.orcaArgs.join(" ")}). ${USAGE}` };
+  if (parsed.clean && parsed.orcaArgs.length > 0) return { ok: false, reason: `Refused: --clean cannot be combined with orca arguments (${parsed.orcaArgs.join(" ")}). ${USAGE}` };
+  if (!parsed.clean && !parsed.list && parsed.orcaArgs.length === 0) return { ok: false, reason: `Missing orca command arguments. ${USAGE}` };
+  return resolveInstanceTarget({ instanceName: parsed.instanceName, clean: parsed.clean, list: parsed.list, orcaArgs: parsed.orcaArgs, cliPort: inspected.cliPort, env });
 }

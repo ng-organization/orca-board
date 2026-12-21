@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { forceRemoveDir, getTreeLatestMtimeMs, isMissingOrGone, isPidAlive } from "./temp-cleanup-fs.ts";
+import { stopHerdrCoreSessionsInRootSync } from "./temp-cleanup-herdr.ts";
 import {
   RUN_ROOT_PREFIX,
   SHORT_SOCKET_PREFIX,
@@ -20,6 +21,7 @@ export interface SweepStaleOptions {
   readonly nowMs?: number;
   readonly currentUid?: number | null;
   readonly checkPidAlive?: (pid: number) => boolean;
+  readonly stopHerdrSessions?: (dir: string) => void;
 }
 
 interface SweepRunOutcome {
@@ -71,6 +73,7 @@ async function maybeSweepRunDir(
   nowMs: number,
   currentUid: number | null,
   checkPidAlive: (pid: number) => boolean,
+  stopHerdrSessions: (dir: string) => void,
 ): Promise<SweepRunOutcome> {
   if (!(await readRunDirIfCandidate(runDir, currentUid))) {
     return { removedRun: false, removedShortDir: null, protectedShortKey: null };
@@ -92,8 +95,10 @@ async function maybeSweepRunDir(
     return { removedRun: false, removedShortDir: null, protectedShortKey };
   }
   if (removableShortDir !== null) {
+    stopHerdrSessions(removableShortDir);
     await forceRemoveDir(removableShortDir);
   }
+  stopHerdrSessions(runDir);
   await forceRemoveDir(runDir);
   return { removedRun: true, removedShortDir: removableShortDir, protectedShortKey: null };
 }
@@ -104,6 +109,7 @@ async function maybeSweepOrphanShortDir(
   nowMs: number,
   currentUid: number | null,
   checkPidAlive: (pid: number) => boolean,
+  stopHerdrSessions: (dir: string) => void,
 ): Promise<boolean> {
   if (!(await readRunDirIfCandidate(shortDir, currentUid))) {
     return false;
@@ -116,6 +122,7 @@ async function maybeSweepOrphanShortDir(
   if (latestMtime === null || nowMs - latestMtime < staleMs) {
     return false;
   }
+  stopHerdrSessions(shortDir);
   await forceRemoveDir(shortDir);
   return true;
 }
@@ -137,6 +144,7 @@ async function sweepOrphanShortDirs(
   nowMs: number,
   currentUid: number | null,
   checkPidAlive: (pid: number) => boolean,
+  stopHerdrSessions: (dir: string) => void,
 ): Promise<string[]> {
   if (!existsSync(shortSocketBaseDir)) {
     return [];
@@ -147,7 +155,7 @@ async function sweepOrphanShortDirs(
     if (!name.startsWith(SHORT_SOCKET_PREFIX)) continue;
     if (protectedShortKeys.has(join(realShortBase, basename(name)))) continue;
     const shortDir = join(shortSocketBaseDir, name);
-    if (await maybeSweepOrphanShortDir(shortDir, staleMs, nowMs, currentUid, checkPidAlive)) {
+    if (await maybeSweepOrphanShortDir(shortDir, staleMs, nowMs, currentUid, checkPidAlive, stopHerdrSessions)) {
       removed.push(shortDir);
     }
   }
@@ -163,6 +171,7 @@ export async function sweepStaleTestRuns(
   const nowMs = options?.nowMs ?? Date.now();
   const currentUid = options?.currentUid === undefined ? getCurrentUid() : options.currentUid;
   const checkPidAlive = options?.checkPidAlive ?? isPidAlive;
+  const stopHerdrSessions = options?.stopHerdrSessions ?? ((dir) => { stopHerdrCoreSessionsInRootSync(dir); });
   const removedRunDirs: string[] = [];
   const removedShortDirs: string[] = [];
   const protectedShortKeys = new Set<string>();
@@ -170,7 +179,7 @@ export async function sweepStaleTestRuns(
   for (const name of await sweepDirNames(systemTmpDir)) {
     if (!name.startsWith(RUN_ROOT_PREFIX)) continue;
     const runDir = join(systemTmpDir, name);
-    const outcome = await maybeSweepRunDir(runDir, shortSocketBaseDir, staleMs, nowMs, currentUid, checkPidAlive);
+    const outcome = await maybeSweepRunDir(runDir, shortSocketBaseDir, staleMs, nowMs, currentUid, checkPidAlive, stopHerdrSessions);
     if (outcome.protectedShortKey !== null) protectedShortKeys.add(outcome.protectedShortKey);
     if (outcome.removedShortDir !== null) removedShortDirs.push(outcome.removedShortDir);
     if (outcome.removedRun) removedRunDirs.push(runDir);
@@ -183,6 +192,7 @@ export async function sweepStaleTestRuns(
     nowMs,
     currentUid,
     checkPidAlive,
+    stopHerdrSessions,
   );
   removedShortDirs.push(...orphanShortDirs);
   return { removedRunDirs, removedShortDirs };
