@@ -110,8 +110,8 @@ describe("标准 4 ③：已知与未知同负载时已知优先，已知号有�
   });
 });
 
-describe("标准 4 ④：7 天已开始倒计时且最早重置优先，未开始倒计时的排后", () => {
-  it("标准 4 ④ 同负载同用量时按 7 天重置时间升序，resetsAt 为空（未开始倒计时）排最后", () => {
+describe("标准 4 ④（#1148 按决定第 115 条改为剩余额度÷离清零小时数比值）：同用量下重置越早越优先，未开始倒计时按 168 小时折算", () => {
+  it("标准 4 ④ 同负载同用量时按剩余额度÷离清零小时数降序：重置越早越优先，resetsAt 为空（未开始倒计时）按 168 小时折算排最后", () => {
     const order = rankedAliases({
       pool: ["agy-none", "agy-late", "agy-early"],
       bindings: [agyBinding("agy-none", "1"), agyBinding("agy-late", "2"), agyBinding("agy-early", "3")],
@@ -124,13 +124,13 @@ describe("标准 4 ④：7 天已开始倒计时且最早重置优先，未开�
     expect(order).toEqual(["agy-early", "agy-late", "agy-none"]);
   });
 
-  it("标准 4 ④ 7 天重置时间相同时再按相关窗口最大用量（含 5 小时窗口）升序", () => {
+  it("标准 4 ④ 比值相同时再按相关窗口最大用量（含 5 小时窗口）升序", () => {
     const order = rankedAliases({
       pool: ["agy-hot", "agy-cool"],
       bindings: [agyBinding("agy-hot", "1"), agyBinding("agy-cool", "2")],
       accounts: [
         quotaAccount("1", { fiveHour: measured(70, 2), sevenDay: measured(20, 72) }),
-        quotaAccount("2", { fiveHour: measured(10, 2), sevenDay: measured(30, 72) }),
+        quotaAccount("2", { fiveHour: measured(10, 2), sevenDay: measured(20, 72) }),
       ],
     });
     expect(order).toEqual(["agy-cool", "agy-hot"]);

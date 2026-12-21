@@ -4,8 +4,7 @@
 //
 // 待实现（apps/server/src/service/work-group-supervisor-relaunch.ts）的公开契约（见 #1029 评论）：
 //   new QuotaRelaunchThrottle({ gapMinutes, nowMs? })：tryAcquire(groupId, nowMs?) → boolean；lastRelaunchAt(groupId) → number | null
-//   selectAlternateLeadAccount({ currentAccountAlias, aiProgram, machineId, accountBindings, terminals, quotaOutput? })
-//     → { ok: true, accountAlias, binding } | { ok: false, reason }
+//   （#1148：旧 selectAlternateLeadAccount 已删除，换号共用 selectAccountForRole；下面的挑号用例改走它）
 //   buildLeadTakeoverPrompt({ roster, inbox, newAccountAlias, reason, charterText? }) → string
 //   relaunchQuotaExhaustedLead({ roster, inbox, leadTerminal, leadRole, aiProgram, machineId, accountBindings, terminals,
 //     quotaOutput?, throttle, herdrClient, herdrDispatch, reason, nowMs?, buildLeadCommand? })
@@ -23,6 +22,8 @@ import { expect, it } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
+import { selectAccountForRole } from "./work-group-account-select.ts";
 
 // ───────── 按约定对齐：只改这一节 ─────────
 const MODULE_PATH = "./work-group-supervisor-relaunch.ts";
@@ -68,8 +69,10 @@ const LEAD_ROLE: RoleEntry = {
   mustDifferVendorFrom: [], escalateQuestionsToParent: false, toolPolicy: "worker",
 };
 
+// 账号编号与下面 quota() 按出场顺序编的 accountId（51 起）对上，挑号才能按编号找到额度。
+const REFS: Readonly<Record<string, string>> = { "claude-a": "51", "claude-c": "52", "claude-b": "53" };
 const bind = (accountAlias: string, adapter: "cswap" | "agy_swap", machineId = "m1"): AccountBindingEntry =>
-  ({ machineId, accountAlias, adapter, accountRef: `ref-${accountAlias}` });
+  ({ machineId, accountAlias, adapter, accountRef: REFS[accountAlias] ?? `ref-${accountAlias}` });
 const ALL_BINDINGS = [bind("claude-a", "cswap"), bind("agy-x", "agy_swap"), bind("claude-remote", "cswap", "box2-core-id"), bind("claude-c", "cswap"), bind("claude-b", "cswap")];
 const NO_ALTERNATE = [bind("claude-a", "cswap"), bind("agy-x", "agy_swap"), bind("claude-remote", "cswap", "box2-core-id")];
 
@@ -133,10 +136,23 @@ interface RelaunchArgs {
 
 function relaunch(h: Harness, args: RelaunchArgs): Promise<unknown> {
   return call("relaunchQuotaExhaustedLead", {
-    roster: args.roster ?? ROSTER, inbox: INBOX, leadTerminal: args.lead, leadRole: LEAD_ROLE, aiProgram: CLAUDE, machineId: "m1",
-    accountBindings: args.bindings ?? ALL_BINDINGS, terminals: [args.lead], throttle: args.throttle,
+    roster: args.roster ?? ROSTER, inbox: INBOX, leadTerminal: args.lead, leadRole: { ...LEAD_ROLE, accountAlias: (args.bindings ?? ALL_BINDINGS).map((entry) => entry.accountAlias) },
+    aiProgram: CLAUDE, machineId: "m1", accountBindings: args.bindings ?? ALL_BINDINGS, terminals: [args.lead], throttle: args.throttle,
     herdrClient: h.core.client, herdrDispatch: h.dispatch, reason: QUOTA_MSG, nowMs: args.nowMs,
     ...(args.quotaOutput !== undefined ? { quotaOutput: args.quotaOutput } : {}),
+  });
+}
+
+async function pickAlternate(input: {
+  readonly current: string; readonly bindings: readonly AccountBindingEntry[];
+  readonly terminals: readonly HerdrTerminal[]; readonly quotaOutput: ListQuotaOutput;
+}) {
+  const runtime = createAccountSelectionRuntime({ logger: { warn: () => undefined, info: () => undefined }, now: () => T0 });
+  return selectAccountForRole({
+    runtime, role: { id: "lead", accountAlias: input.bindings.map((entry) => entry.accountAlias) }, aiProgram: CLAUDE,
+    model: LEAD_ROLE.model, targetMachineId: "m1", targetMachineKey: "m1", localCoreId: null, bindings: input.bindings,
+    aiPrograms: [CLAUDE], allRoles: [], snapshot: { capturedAtMs: T0, terminals: input.terminals },
+    quotaOutput: input.quotaOutput, excludeAccountAliases: [input.current],
   });
 }
 
@@ -165,8 +181,8 @@ it("#1029 标准3：负责人命中额度提示 → 挑非耗尽备选号、停�
   expect(h.runs).toHaveLength(1);
   const run = h.runs[0];
   expect(run?.labels).toMatchObject({ group: GROUP, "orca.role": "lead", "orca.account": "claude-b" });
-  expect(run?.argv).toContain("ref-claude-b");
-  expect(run?.argv).not.toContain("ref-claude-a");
+  expect(run?.argv).toContain("53");
+  expect(run?.argv).not.toContain("51");
   const prompt = field(out, "takeoverPrompt");
   expect(typeof prompt).toBe("string");
   for (const fact of ["1029", "t-wk", WORKTREE, "claude-b", "INBOX-MARK-1", "INBOX-MARK-2"]) expect(String(prompt)).toContain(fact);
@@ -196,18 +212,17 @@ it("#1029 标准3：没有可用备选号时返回失败，不起新终端", asy
   expect(out).toMatchObject({ ok: false, code: "no_alternate_account" });
   expect(typeof field(out, "reason")).toBe("string");
   expect(h.runs).toHaveLength(0);
-  const allFull = await call("selectAlternateLeadAccount", {
-    currentAccountAlias: "claude-a", aiProgram: CLAUDE, machineId: "m1", accountBindings: [bind("claude-a", "cswap"), bind("claude-c", "cswap")],
+  const allFull = await pickAlternate({
+    current: "claude-a", bindings: [bind("claude-a", "cswap"), bind("claude-c", "cswap")],
     terminals: [], quotaOutput: quota({ "claude-a": [100, 50], "claude-c": [100, 80] }),
   });
   expect(allFull).toMatchObject({ ok: false });
-  expect(typeof field(allFull, "reason")).toBe("string");
+  expect(typeof field(allFull, "message")).toBe("string");
 });
 
-it("#1029 标准3：selectAlternateLeadAccount 跳过当前号、不兼容的号、别的机器的号和 5h/7d 已满的号", async () => {
-  const out = await call("selectAlternateLeadAccount", {
-    currentAccountAlias: "claude-a", aiProgram: CLAUDE, machineId: "m1", accountBindings: ALL_BINDINGS,
-    terminals: [leadTerminal(OLD_LEAD, "claude-a")], quotaOutput: QUOTA,
+it("#1029 标准3：换号挑号（共用 selectAccountForRole）跳过当前号、不兼容的号、别的机器的号和 5h/7d 已满的号", async () => {
+  const out = await pickAlternate({
+    current: "claude-a", bindings: ALL_BINDINGS, terminals: [leadTerminal(OLD_LEAD, "claude-a")], quotaOutput: QUOTA,
   });
   expect(out).toMatchObject({ ok: true, accountAlias: "claude-b", binding: { accountAlias: "claude-b", machineId: "m1" } });
 });

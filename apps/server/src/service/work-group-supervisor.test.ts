@@ -1,4 +1,5 @@
 import {
+  DEFAULT_ORCHESTRATION_LIMITS,
   LOCAL_MACHINE_CODE,
   ProjectIdSchema,
   WorkGroupRosterDocSchema,
@@ -198,7 +199,7 @@ it("relaunches quota-exhausted lead once, enforces cooldown gap, and detects sta
   const supervisor = new WorkGroupSupervisor({
     herdrClient: core.client, herdrDispatch: core.dispatch, boardService: STUB_BOARD, store: STUB_STORE,
     roles: ROLES, aiPrograms: AI_PROGRAMS, accountBindings: BINDINGS, enablePeriodicPatrol: false,
-    limits: { stallMinutes: 20, quotaRelaunchGapMinutes: 30, newGroupGraceSeconds: 180, supervisorIntervalSeconds: 30, gcSweepGapSeconds: 300 },
+    limits: { ...DEFAULT_ORCHESTRATION_LIMITS, quotaRelaunchGapMinutes: 30 },
     getLocalCoreId: () => "hub-core-id", logger: NOOP_LOGGER, now: clock.now,
   });
   try {

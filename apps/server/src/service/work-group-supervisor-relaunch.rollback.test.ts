@@ -14,8 +14,9 @@ import {
   QuotaRelaunchThrottle,
   buildLeadTakeoverPrompt,
   relaunchQuotaExhaustedLead,
-  selectAlternateLeadAccount,
 } from "./work-group-supervisor-relaunch.ts";
+import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
+import { selectAccountForRole } from "./work-group-account-select.ts";
 
 const NOW = Date.UTC(2026, 11, 20, 12, 0, 0);
 const GROUP = "wg-1029-relxt1";
@@ -147,17 +148,38 @@ async function setupHarness(rosterLeadId = OLD_LEAD): Promise<{ readonly core: F
   return { core, steps, runTerminal };
 }
 
-it("rotates circularly A -> B -> C -> A when no quota data is provided", () => {
+// #1148: the old selectAlternateLeadAccount was replaced by the shared selectAccountForRole; these cases keep
+// the original intent (skip the current account, known quota before unknown, load before usage) on the new ranking.
+async function pickAlternate(input: {
+  readonly current: string;
+  readonly bindings: readonly AccountBindingEntry[];
+  readonly terminals: readonly HerdrTerminal[];
+  readonly quotaOutput?: ListQuotaOutput;
+}) {
+  const runtime = createAccountSelectionRuntime({ logger: { warn: () => undefined, info: () => undefined }, now: () => NOW });
+  const aliases = input.bindings.map((entry) => entry.accountAlias);
+  return selectAccountForRole({
+    runtime, role: { id: "lead", accountAlias: aliases }, aiProgram: CLAUDE_PROGRAM, model: LEAD_ROLE.model,
+    targetMachineId: "m1", targetMachineKey: "m1", localCoreId: null, bindings: input.bindings, aiPrograms: [CLAUDE_PROGRAM], allRoles: [],
+    snapshot: { capturedAtMs: NOW, terminals: input.terminals }, excludeAccountAliases: [input.current],
+    ...(input.quotaOutput !== undefined ? { quotaOutput: input.quotaOutput } : {}),
+  });
+}
+
+function bindForQuota(quotaOutput: ListQuotaOutput, aliases: readonly string[]): AccountBindingEntry[] {
+  const accounts = quotaOutput.providers[0]?.accounts ?? [];
+  return aliases.map((alias) => ({ ...bind(alias), accountRef: accounts.find((acc) => acc.shortName === alias)?.accountId ?? `ref-${alias}` }));
+}
+
+it("falls back to configured pool order when no quota data is provided (current account excluded)", async () => {
   const bindings = [bind("claude-a"), bind("claude-b"), bind("claude-c")];
-  const next = (current: string) =>
-    selectAlternateLeadAccount({ currentAccountAlias: current, aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: bindings, terminals: [] });
-  expect(next("claude-a")).toMatchObject({ ok: true, accountAlias: "claude-b" });
-  expect(next("claude-b")).toMatchObject({ ok: true, accountAlias: "claude-c" });
-  expect(next("claude-c")).toMatchObject({ ok: true, accountAlias: "claude-a" });
+  const next = (current: string) => pickAlternate({ current, bindings, terminals: [] });
+  expect(await next("claude-a")).toMatchObject({ ok: true, accountAlias: "claude-b" });
+  expect(await next("claude-b")).toMatchObject({ ok: true, accountAlias: "claude-a" });
+  expect(await next("claude-c")).toMatchObject({ ok: true, accountAlias: "claude-a" });
 });
 
-it("skips disabled accounts, ranks unknown quota after known accounts, and prefers lower load then usage", () => {
-  const bindings = [bind("claude-a"), bind("claude-dis"), bind("claude-unknown"), bind("claude-busy"), bind("claude-high"), bind("claude-low")];
+it("skips disabled accounts, ranks unknown quota after known accounts, and prefers lower load then remaining quota", async () => {
   const quotaOutput = makeQuota([
     { shortName: "claude-a", five: 100, seven: 10 },
     { shortName: "claude-dis", five: 0, seven: 0, disabled: true },
@@ -165,40 +187,26 @@ it("skips disabled accounts, ranks unknown quota after known accounts, and prefe
     { shortName: "claude-high", five: 70, seven: 20 },
     { shortName: "claude-low", five: 20, seven: 15 },
   ]);
-  const pick = selectAlternateLeadAccount({
-    currentAccountAlias: "claude-a",
-    aiProgram: CLAUDE_PROGRAM,
-    machineId: "m1",
-    accountBindings: bindings,
-    terminals: [makeTerminal("t-busy1", "claude-busy")],
-    quotaOutput,
+  const all = ["claude-a", "claude-dis", "claude-unknown", "claude-busy", "claude-high", "claude-low"];
+  const pick = await pickAlternate({
+    current: "claude-a", bindings: bindForQuota(quotaOutput, all), terminals: [makeTerminal("t-busy1", "claude-busy")], quotaOutput,
   });
   expect(pick).toMatchObject({ ok: true, accountAlias: "claude-low" });
-  const onlyUnknown = selectAlternateLeadAccount({
-    currentAccountAlias: "claude-a",
-    aiProgram: CLAUDE_PROGRAM,
-    machineId: "m1",
-    accountBindings: [bind("claude-a"), bind("claude-unknown"), bind("claude-low")],
-    terminals: [],
-    quotaOutput,
+  const onlyUnknown = await pickAlternate({
+    current: "claude-a", bindings: bindForQuota(quotaOutput, ["claude-a", "claude-unknown", "claude-low"]), terminals: [], quotaOutput,
   });
   expect(onlyUnknown).toMatchObject({ ok: true, accountAlias: "claude-low" });
 });
 
-it("prefers known 30% account over accounts with unavailable or not_reported windows", () => {
+it("prefers known 30% account over accounts with unavailable or not_reported windows", async () => {
   const quotaOutput = makeQuota([
     { shortName: "claude-a", five: 100, seven: 20 },
     { shortName: "claude-unavail", five: "unavailable", seven: "unavailable" },
     { shortName: "claude-noreport", five: "not_reported", seven: "not_reported" },
     { shortName: "claude-30", five: 30, seven: 10 },
   ]);
-  const pick = selectAlternateLeadAccount({
-    currentAccountAlias: "claude-a",
-    aiProgram: CLAUDE_PROGRAM,
-    machineId: "m1",
-    accountBindings: [bind("claude-a"), bind("claude-unavail"), bind("claude-noreport"), bind("claude-30")],
-    terminals: [],
-    quotaOutput,
+  const pick = await pickAlternate({
+    current: "claude-a", bindings: bindForQuota(quotaOutput, ["claude-a", "claude-unavail", "claude-noreport", "claude-30"]), terminals: [], quotaOutput,
   });
   expect(pick).toMatchObject({ ok: true, accountAlias: "claude-30" });
 });

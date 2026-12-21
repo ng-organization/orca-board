@@ -119,6 +119,7 @@ export class FakeDevices {
       ["echo", ({ args }) => ({ stdout: `${args.join(" ")}\n` })],
       ["printf", ({ args }) => ({ stdout: args.length > 1 ? args.slice(1).join("") : (args[0] ?? "") })],
       ["agy", ({ machine, args }) => (args[0] === "models" ? { stdout: `${this.profile(machine).models.join("\n")}\n` } : {})],
+      ["agy-swap", ({ machine, args }) => (args[0] === "run" && args.includes("models") ? { stdout: `${this.profile(machine).models.join("\n")}\n` } : {})],
       ["git", ({ machine, args }) => this.git(machine, args)],
     ];
   }

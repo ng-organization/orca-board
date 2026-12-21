@@ -1,6 +1,4 @@
 import type {
-  AccountBindingEntry,
-  AiProgramEntry,
   ListQuotaOutput,
   QuotaAccount,
   QuotaProvider,
@@ -32,36 +30,6 @@ export function hasWorkingChild(
       terminal.state === "live" &&
       terminal.status?.state === "working",
   );
-}
-
-export function aiProgramToQuotaProvider(aiProgram: AiProgramEntry): QuotaProvider | null {
-  switch (aiProgram.adapter) {
-    case "builtin:claude_code":
-      return "claude_code";
-    case "builtin:agy":
-      return "agy";
-    case "builtin:codex":
-      return "codex";
-    case "builtin:gemini_app":
-    case "custom":
-      return null;
-  }
-}
-
-export function isCompatibleBindingAdapter(
-  binding: AccountBindingEntry,
-  aiProgram: AiProgramEntry,
-): boolean {
-  if (aiProgram.mode === "gemini_app") {
-    return binding.adapter === "default";
-  }
-  if (binding.adapter === "cswap") {
-    return aiProgram.adapter === "builtin:claude_code";
-  }
-  if (binding.adapter === "agy_swap") {
-    return aiProgram.adapter === "builtin:agy";
-  }
-  return true;
 }
 
 export function findQuotaAccountByAlias(
@@ -96,21 +64,6 @@ export function isAccountQuotaExhausted(account: QuotaAccount): boolean {
   return (fiveHour !== null && fiveHour >= 100) || (sevenDay !== null && sevenDay >= 100);
 }
 
-export function isAccountQuotaUsable(account: QuotaAccount | null): boolean {
-  if (account === null) {
-    return true;
-  }
-  return !account.disabled && !isAccountQuotaExhausted(account);
-}
-
-function isKnownQuotaWindow(window: QuotaWindow): boolean {
-  return window.status === "measured" || window.status === "unlimited";
-}
-
-export function hasUsableQuotaData(account: QuotaAccount | null): boolean {
-  return account !== null && (isKnownQuotaWindow(account.fiveHour) || isKnownQuotaWindow(account.sevenDay));
-}
-
 export function accountExhaustedWindowDetail(account: QuotaAccount): string | null {
   const fiveHour = windowUsedPct(account.fiveHour);
   if (fiveHour !== null && fiveHour >= 100) {
@@ -121,13 +74,4 @@ export function accountExhaustedWindowDetail(account: QuotaAccount): string | nu
     return `7-day quota at ${String(sevenDay)}%`;
   }
   return null;
-}
-
-export function accountMaxUsedPct(account: QuotaAccount | null): number {
-  if (account === null) {
-    return 0;
-  }
-  const fiveHour = windowUsedPct(account.fiveHour) ?? 0;
-  const sevenDay = windowUsedPct(account.sevenDay) ?? 0;
-  return Math.max(fiveHour, sevenDay);
 }

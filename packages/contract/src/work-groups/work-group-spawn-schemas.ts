@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AiProgramIdSchema, TargetMachineSchema } from "../config/ai-programs.ts";
 import { FixedModelIdSchema } from "../config/roles.ts";
+import { AccountSelectionRecordSchema } from "../quota/account-selection-schemas.ts";
 import { IssueNumberSchema } from "../shared/collaboration-identifiers.ts";
 import { MAX_AGENT_NAME_LENGTH } from "../shared/identifiers.ts";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
@@ -104,6 +105,7 @@ export const SpawnWorkGroupOutputSchema = z.strictObject({
   aiProgram: AiProgramIdSchema,
   model: FixedModelIdSchema,
   degradedToSameVendor: z.boolean(),
+  accountSelection: AccountSelectionRecordSchema.optional(),
   warning: z.string().min(1).max(2000).optional(),
 });
 export type SpawnWorkGroupOutput = z.infer<typeof SpawnWorkGroupOutputSchema>;

@@ -18,7 +18,7 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
-import { verifyTargetDeviceModelUncached } from "./work-group-model-check.ts";
+import { verifyTargetDeviceModelUncached, type TargetModelCheckResult } from "./work-group-model-check.ts";
 import {
   checkMergeMethodAllowed,
   runPretestsWorkflowGate,
@@ -180,6 +180,8 @@ export interface RunSpawnPreChecksParams {
   readonly projectId?: string;
   readonly projectOverrides?: ProjectOverridesTable;
   readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
+  /** True when the picked account already passed its own wrapped model check, replacing the default-account check. */
+  readonly accountModelVerified?: boolean;
   readonly logger?: ServerLogger;
 }
 
@@ -206,6 +208,28 @@ function runMergeMethodWorkflowGate(params: RunSpawnPreChecksParams): WorkGroupS
     : invalidInput("workflowNode", `Workflow node "${node.id}" check "merge_method_allowed" failed: ${mergeRes.message}`);
 }
 
+async function runModelAvailabilityCheck(
+  params: RunSpawnPreChecksParams,
+): Promise<{ readonly ok: true; readonly check: Extract<TargetModelCheckResult, { readonly ok: true }> } | WorkGroupServiceError> {
+  const { role, program, target } = params.validated;
+  const modelNode =
+    params.workflowNode !== undefined && params.workflowNode.checks.includes("model_id_available")
+      ? params.workflowNode
+      : undefined;
+  const modelCheck: TargetModelCheckResult = params.accountModelVerified === true
+    ? { ok: true, verified: true }
+    : await verifyTargetDeviceModelUncached(params.herdrClient, {
+      machine: target.hcMachineName,
+      program,
+      model: role.model,
+      requireVerified: modelNode !== undefined,
+    });
+  if (modelCheck.ok) return { ok: true, check: modelCheck };
+  return modelNode !== undefined
+    ? invalidInput("workflowNode", `Workflow node "${modelNode.id}" check "model_id_available" failed: ${modelCheck.message}`)
+    : invalidInput("role", modelCheck.message);
+}
+
 export async function runSpawnPreChecks(
   params: RunSpawnPreChecksParams,
 ): Promise<{ readonly ok: true; readonly value: SpawnPreCheckOutcome } | WorkGroupServiceError> {
@@ -213,21 +237,9 @@ export async function runSpawnPreChecks(
   const preflight = await runControllerDevicePreflight(params.herdrClient, target.hcMachineName);
   if (!preflight.ok) return invalidInput("machine", formatPreflightRefusalMessage(preflight));
 
-  const modelNode =
-    params.workflowNode !== undefined && params.workflowNode.checks.includes("model_id_available")
-      ? params.workflowNode
-      : undefined;
-  const modelCheck = await verifyTargetDeviceModelUncached(params.herdrClient, {
-    machine: target.hcMachineName,
-    program,
-    model: role.model,
-    requireVerified: modelNode !== undefined,
-  });
-  if (!modelCheck.ok) {
-    return modelNode !== undefined
-      ? invalidInput("workflowNode", `Workflow node "${modelNode.id}" check "model_id_available" failed: ${modelCheck.message}`)
-      : invalidInput("role", modelCheck.message);
-  }
+  const modelRes = await runModelAvailabilityCheck(params);
+  if (!modelRes.ok) return modelRes;
+  const modelCheck = modelRes.check;
 
   if (params.workflowNode !== undefined && params.workflowNode.checks.includes("pretests_unchanged")) {
     const pretestsRes = await runPretestsWorkflowGate(params.herdrClient, target.hcMachineName, params.workflowNode, params.pretests);

@@ -66,3 +66,13 @@ export function resolveAgentQuotaAccount(
 
   return null;
 }
+
+/** Number of running processes the quota tool reported per account id. */
+export function countRunningInstancesByAccount(instances: readonly QuotaRunningInstance[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const instance of instances) {
+    const accountId = String(instance.accountNumber);
+    counts.set(accountId, (counts.get(accountId) ?? 0) + 1);
+  }
+  return counts;
+}

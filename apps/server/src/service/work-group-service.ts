@@ -17,6 +17,7 @@ import {
   forbiddenError, isCallerGroupHolder, isValidMasterLeadTerminal, readEffectiveGroupRoles, resolvePermittedWaitAllGroupIds,
   type WorkGroupResult, type WorkGroupServiceError,
 } from "./work-group-access.ts";
+import { createAccountSelectionRuntime, type AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { removeMachineQuoteSnapshotWithLog, WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { checkDispatchWorkGroupsAccess, dispatchWorkGroupsOp, runReportDispatchOp } from "./work-group-dispatch.ts";
 import { createGeminiAppPreflightChecker, type GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
@@ -47,6 +48,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private readonly accountBindings: readonly AccountBindingEntry[]; private readonly mergeConfig: OrchestrationMergeConfig;
   private readonly projectOverrides: ProjectOverridesTable; private readonly projectMergeMethodOrigins: Readonly<Record<string, MergeMethodOverrideOrigin>>;
   private readonly githubMergeAdapter: GithubMergeAdapter; private readonly cleanupTracker: WorkGroupCleanupTracker;
+  private readonly accountRuntime: AccountSelectionRuntime;
   private readonly geminiPreflight: GeminiAppPreflightChecker; private readonly mergeWatcherDeps: WorkGroupMergeWatcherDeps;
   private readonly mergeWatcher: WorkGroupMergeWatcher; private readonly supervisor: WorkGroupSupervisor;
   private readonly now: () => Date; private readonly waitListeners = new Map<WorkGroupDocGroupId, Set<() => void>>();
@@ -62,12 +64,13 @@ class WorkGroupServiceImpl implements WorkGroupService {
     this.projectOverrides = options.projectOverrides ?? []; this.projectMergeMethodOrigins = options.projectMergeMethodOrigins ?? {};
     this.githubMergeAdapter = options.githubMergeAdapter ?? createGithubMergeAdapter(); this.now = options.now ?? (() => new Date());
     const authOpt = options.authService !== undefined ? { authService: options.authService } : {};
+    this.accountRuntime = createAccountSelectionRuntime({ herdrClient: options.herdrClient, quotaService: options.quotaService, limits: options.supervisorLimits, logger: options.logger, now: () => this.now().getTime() });
     this.cleanupTracker = new WorkGroupCleanupTracker({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, ...authOpt, logger: options.logger });
     this.geminiPreflight = createGeminiAppPreflightChecker({ client: options.herdrClient, dispatch: options.herdrDispatch, isGeminiLoggedIn: ({ machine }) => probeGeminiAppLoggedIn(options.herdrClient, machine) });
     const pollOpt = options.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {};
     this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); }, onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); }, onMergedIssue: (gid) => this.reapIssueSafe(gid) };
     this.mergeWatcher = new WorkGroupMergeWatcher(this.mergeWatcherDeps);
-    this.supervisor = new WorkGroupSupervisor({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.authService !== undefined ? { authService: options.authService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), logger: options.logger, now: this.now });
+    this.supervisor = new WorkGroupSupervisor({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.authService !== undefined ? { authService: options.authService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), accountRuntime: this.accountRuntime, logger: options.logger, now: this.now });
   }
 
   private opContext(): RosterOpContext {
@@ -183,7 +186,8 @@ class WorkGroupServiceImpl implements WorkGroupService {
       activeSpawningAgentIds: this.activeSpawningAgentIds, callerIdentity: identity,
       roles: this.roles, aiPrograms: this.aiPrograms, workflow: this.workflow, accountBindings: this.accountBindings,
       projectOverrides: this.projectOverrides, projectMergeMethodOrigins: this.projectMergeMethodOrigins,
-      localCoreId: this.effectiveLocalCoreId(), geminiPreflight: this.geminiPreflight,
+      localCoreId: this.effectiveLocalCoreId(), geminiPreflight: this.geminiPreflight, accountRuntime: this.accountRuntime,
+      listRosters: async () => (await listWorkGroupsFromDocs(this.opContext())).workGroups,
       ...(this.opts.quoteSync !== undefined ? { quoteSync: this.opts.quoteSync } : {}),
       getApiBaseUrl: this.opts.getApiBaseUrl ?? (() => ""),
       ...(this.opts.getRemoteApiBaseUrl !== undefined ? { getRemoteApiBaseUrl: this.opts.getRemoteApiBaseUrl } : {}),
@@ -301,6 +305,9 @@ class WorkGroupServiceImpl implements WorkGroupService {
   }
 
   private isClosed(): boolean { return this.closed; }
+  private releaseReservationOnTerminalEnd(event: HerdrFactEvent): void {
+    if ((event.type === "finished" || event.type === "removed") && event.terminal !== null) this.accountRuntime.registry.releaseAddress(event.terminal);
+  }
   async handleHerdrSnapshot(snapshot: HerdrSnapshotPayload): Promise<void> {
     if (this.isClosed()) return;
     if (snapshot.localCore !== undefined) this.localCoreId = snapshot.localCore.id;
@@ -309,6 +316,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   }
   async handleHerdrFactEvent(event: HerdrFactEvent): Promise<void> {
     if (this.isClosed()) return;
+    this.releaseReservationOnTerminalEnd(event);
     await reconcileWorkGroupFactEvent(this.reconcileDeps(), event);
     if (!this.isClosed() && (event.type === "status" || event.type === "finished" || event.type === "removed" || event.type === "labels")) this.supervisor.triggerEventPatrol();
   }

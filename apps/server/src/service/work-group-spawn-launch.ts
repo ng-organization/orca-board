@@ -1,0 +1,216 @@
+import { randomBytes } from "node:crypto";
+import {
+  LOCAL_MACHINE_CODE,
+  type AccountSelectionRecord, type AgentId, type RoleIdentity, type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
+import type { AccountReservation } from "./work-group-account-reservations.ts";
+import type { WorkGroupResult } from "./work-group-access.ts";
+import { registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
+import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
+import { rebindSlotHolderInDoc, type SlotDeps } from "./work-group-slots.ts";
+import type { SpawnPreCheckOutcome, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
+import {
+  appendExplicitEffortArg, buildSpawnTerminalEnv, buildSpawnTerminalLabels, provisionOptionalWorktree,
+  reserveSlotsForPendingSpawn, resolveSpawnDisplayName, type SpawnWorkGroupDeps,
+} from "./work-group-spawn-helpers.ts";
+import { emptyRollbackState, rollbackFailedSpawn, type SpawnRollbackState } from "./work-group-spawn-rollback.ts";
+import { applyAccountBindingToCommand, buildEffectiveSlotReservations } from "./work-group-spawn-wiring.ts";
+import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
+import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+
+interface CommitContext {
+  readonly deps: SpawnWorkGroupDeps;
+  readonly input: SpawnWorkGroupInput;
+  readonly roster: WorkGroupRosterDoc;
+  readonly validated: ValidatedRoleAndTarget;
+  readonly identity: RoleIdentity;
+  readonly preChecks: SpawnPreCheckOutcome;
+  readonly staged: StagedRoleAssets;
+  readonly preparedToken: string;
+  readonly pendingHolder: string;
+  readonly hasSlots: boolean;
+  readonly terminalAddress: string;
+  readonly terminalState: "live" | "finished";
+  readonly rollbackState: SpawnRollbackState;
+  readonly machineCtx: MachineLookupContext;
+  readonly accountSelection: AccountSelectionRecord | null;
+}
+
+function registerAndTrackRole(params: CommitContext, agentId: AgentId, terminalId: string): void {
+  const { role, target } = params.validated;
+  params.deps.authService?.registerPreparedCredential({
+    token: params.preparedToken,
+    identity: params.identity,
+    origin: "restricted_role",
+    boundAgentId: agentId,
+    isWorkerRole: role.toolPolicy === "worker",
+  });
+  params.rollbackState.credentialRegistered = true;
+  params.deps.cleanupTracker.track({
+    groupId: params.input.groupId,
+    agentId,
+    terminalId,
+    address: params.terminalAddress,
+    hcMachineName: target.hcMachineName,
+    isLocal: target.isLocal,
+    dirPath: params.staged.dirPath,
+  });
+  params.rollbackState.trackedInCleanup = true;
+}
+
+async function persistCommittedMember(params: CommitContext, agentId: AgentId, terminalId: string): Promise<void> {
+  const { role, program, target } = params.validated;
+  if (params.hasSlots) {
+    await rebindSlotHolderInDoc(
+      { herdrClient: params.deps.herdrClient, herdrDispatch: params.deps.herdrDispatch },
+      params.pendingHolder,
+      terminalId,
+      params.machineCtx,
+    );
+  }
+  const wt = params.input.worktree;
+  const issueNumber = params.input.ticket ?? params.roster.issueNumber;
+  await registerSpawnedMemberInRoster({
+    herdrClient: params.deps.herdrClient,
+    herdrDispatch: params.deps.herdrDispatch,
+    groupId: params.input.groupId,
+    member: {
+      terminalId,
+      address: params.terminalAddress,
+      role: role.id,
+      deliveredReportSeq: 0,
+      aiProgram: program.id,
+      model: role.model,
+      agentId,
+      stagedDir: params.staged.dirPath,
+      ...(params.preChecks.degradedToSameVendor ? { degradedToSameVendor: true } : {}),
+      ...(params.accountSelection !== null ? { accountSelection: params.accountSelection } : {}),
+    },
+    ...(wt !== undefined ? { worktree: { machineCode: target.machineCode, branch: wt.branch, repoPath: wt.repoPath, worktreePath: wt.worktreePath, issueNumber } } : {}),
+    pendingCleanupDir: { machineCode: target.machineCode, dirPath: params.staged.dirPath, agentId, issueNumber },
+    machineCtx: params.machineCtx,
+  });
+}
+
+async function commitSpawnedRole(params: CommitContext): Promise<SpawnWorkGroupOutput> {
+  const { role, program, target } = params.validated;
+  const { agentId, terminalId } = buildScopedIds(target.machineCode, parseHerdrAddress(params.terminalAddress).rawLocalId);
+  params.rollbackState.agentId = agentId;
+  params.rollbackState.terminalId = terminalId;
+  params.deps.activeSpawningAgentIds.add(agentId);
+  try {
+    registerAndTrackRole(params, agentId, terminalId);
+    await persistCommittedMember(params, agentId, terminalId);
+    if (params.terminalState === "finished") {
+      await params.deps.cleanupTracker.cleanupTerminalRef(params.terminalAddress, params.machineCtx);
+    }
+    return {
+      groupId: params.input.groupId,
+      terminalId,
+      address: params.terminalAddress,
+      machine: target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName,
+      role: role.id,
+      aiProgram: program.id,
+      model: role.model,
+      degradedToSameVendor: params.preChecks.degradedToSameVendor,
+      ...(params.accountSelection !== null ? { accountSelection: params.accountSelection } : {}),
+      ...(params.preChecks.warning !== undefined ? { warning: params.preChecks.warning } : {}),
+    };
+  } finally {
+    params.deps.activeSpawningAgentIds.delete(agentId);
+  }
+}
+
+export interface LaunchParams {
+  readonly deps: SpawnWorkGroupDeps;
+  readonly input: SpawnWorkGroupInput;
+  readonly roster: WorkGroupRosterDoc;
+  readonly validated: ValidatedRoleAndTarget;
+  readonly identity: RoleIdentity;
+  readonly preChecks: SpawnPreCheckOutcome;
+  readonly backendUrl: string;
+  readonly machineCtx: MachineLookupContext;
+  readonly accountSelection: AccountSelectionRecord | null;
+  readonly reservation: AccountReservation | null;
+}
+
+async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbackState, preparedToken: string) {
+  const { role, program, target } = params.validated;
+  const staged = await stageWorkGroupRoleAssets({
+    herdrClient: params.deps.herdrClient,
+    herdrDispatch: params.deps.herdrDispatch,
+    hcMachineName: target.hcMachineName,
+    isLocal: target.isLocal,
+    role,
+    program,
+    wrapCliCommand: (command) =>
+      applyAccountBindingToCommand({
+        command: appendExplicitEffortArg(command, role, program),
+        role,
+        targetMachineCoreId: target.hcMachineId,
+        targetMachineName: target.hcMachineName,
+        accountBindings: params.deps.accountBindings,
+        localCoreId: params.deps.localCoreId,
+      }),
+    ...(program.mode === "gemini_app"
+      ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } }
+      : {}),
+    token: preparedToken,
+    backendUrl: params.backendUrl,
+    ...(params.input.worktree !== undefined ? { cwd: params.input.worktree.worktreePath } : {}),
+    ticket: params.input.ticket ?? params.roster.issueNumber,
+    ...(params.input.prompt !== undefined ? { prompt: params.input.prompt } : {}),
+  });
+  rollbackState.staged = staged;
+  const terminal = await params.deps.herdrDispatch.runTerminal({
+    ...(target.isLocal ? {} : { on: target.hcMachineName }),
+    caller: resolveTerminalRef(params.roster.leadTerminalId, params.machineCtx).address,
+    ...(params.input.worktree !== undefined ? { cwd: params.input.worktree.worktreePath } : {}),
+    name: resolveSpawnDisplayName(params.input, params.roster, role),
+    argv: staged.command,
+    labels: buildSpawnTerminalLabels(params.input, params.roster, params.validated, params.preChecks),
+    env: buildSpawnTerminalEnv(params.input, params.validated, staged, params.backendUrl),
+  });
+  rollbackState.terminalAddress = terminal.address;
+  params.reservation?.bind(terminal.address);
+  return { staged, terminal };
+}
+
+export async function launchAndCommitRole(params: LaunchParams): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
+  const slotDeps: SlotDeps = { herdrClient: params.deps.herdrClient, herdrDispatch: params.deps.herdrDispatch };
+  const slotSpecsRes = buildEffectiveSlotReservations({
+    roster: params.roster, validated: params.validated, extraScopes: params.input.slotScopes,
+  });
+  if (!slotSpecsRes.ok) return slotSpecsRes;
+  const slotSpecs = slotSpecsRes.specs;
+  const pendingHolder = `${LOCAL_MACHINE_CODE}:t_pending_${randomBytes(6).toString("hex")}`;
+  const rollbackState = emptyRollbackState(false);
+  const wtOpt = params.input.worktree !== undefined ? { worktree: params.input.worktree } : {};
+  params.deps.activePendingSlotHolders.add(pendingHolder);
+  try {
+    if (slotSpecs.length > 0) {
+      const reserved = await reserveSlotsForPendingSpawn(slotDeps, slotSpecs, pendingHolder, params.machineCtx);
+      if (!reserved.ok) return reserved;
+    }
+    const wtRes = await provisionOptionalWorktree(params.deps, params.validated.target.hcMachineName, params.input.worktree);
+    if (!wtRes.ok) {
+      await rollbackFailedSpawn({ deps: params.deps, validated: params.validated, ...wtOpt, state: rollbackState, slotSpecs, pendingHolder, machineCtx: params.machineCtx });
+      return wtRes;
+    }
+    rollbackState.worktreeCreated = wtRes.created;
+    const preparedToken = params.deps.authService?.generateSecretToken() ?? "";
+    const { staged, terminal } = await stageAndRunRole(params, rollbackState, preparedToken);
+    const output = await commitSpawnedRole({
+      ...params, staged, preparedToken, pendingHolder, hasSlots: slotSpecs.length > 0,
+      terminalAddress: terminal.address, terminalState: terminal.state, rollbackState,
+    });
+    return { ok: true, output };
+  } catch (err: unknown) {
+    await rollbackFailedSpawn({ deps: params.deps, validated: params.validated, ...wtOpt, state: rollbackState, slotSpecs, pendingHolder, machineCtx: params.machineCtx });
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: err instanceof Error ? err.message : String(err) };
+  } finally {
+    params.deps.activePendingSlotHolders.delete(pendingHolder);
+  }
+}
+

@@ -16,6 +16,7 @@ const REMOTE_ID = "mach-remote-1";
 
 const LIMITS = {
   accountQuotaCapPct: 95,
+  fiveHourQuotaCapPct: 95,
   burnBeforeResetHours: 24,
   borrowMinRemainingPct: 10,
   quotaMaxStaleSeconds: 1800,
