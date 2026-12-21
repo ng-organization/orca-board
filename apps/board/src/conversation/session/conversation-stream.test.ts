@@ -155,7 +155,7 @@ it("anchors SSE before initial reload and buffers concurrent SSE frames without 
       eventsOrder.push("get_start");
       initialGetStarted.resolve();
       await initialGetGate.promise;
-      if (reason === "resync") store.applyResyncedPage(makePage(0, ["from-get"]));
+      if (reason === "resync") store.applyResyncedPage(makePage(1, ["from-get", "from-sse-during-get"]));
       else store.applyInitialPage(makePage(0, ["from-get"]));
       eventsOrder.push("get_done");
     },

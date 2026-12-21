@@ -95,27 +95,50 @@ function mergeSyncReasons(
   return current ?? incoming;
 }
 
+interface DrainBufferResult {
+  readonly followUp: ConversationSyncReason | null;
+  readonly bridgedInitialSnapshot: boolean;
+}
+
+function resolveResetFollowUp(
+  ev: Extract<ConversationEvent, { readonly kind: "conversation_reset" }>,
+  store: ConversationStore,
+): ConversationSyncReason | null {
+  const curSeq = store.getSnapshot().conversationSeq;
+  return ev.reason !== "resync" || curSeq === null || ev.seq > curSeq ? ev.reason : null;
+}
+
 function drainBufferedEvents(
   buffered: ConversationEvent[],
   store: ConversationStore,
-): ConversationSyncReason | null {
+): DrainBufferResult {
+  const pageSeq = store.getSnapshot().conversationSeq;
   let followUp: ConversationSyncReason | null = null;
+  let sawReset = false;
+  let sawGap = false;
+  let sawAtOrBeforePage = false;
+  let appliedCount = 0;
   while (buffered.length > 0) {
     const ev = buffered.shift();
     if (ev === undefined) break;
     if (ev.kind === "conversation_reset") {
-      const curSeq = store.getSnapshot().conversationSeq;
-      if (ev.reason !== "resync" || curSeq === null || ev.seq > curSeq) {
-        followUp = mergeSyncReasons(followUp, ev.reason);
-      }
+      sawReset = true;
+      const reason = resolveResetFollowUp(ev, store);
+      if (reason !== null) followUp = mergeSyncReasons(followUp, reason);
       continue;
     }
-    if (store.applyEvent(ev) === "reload_required") {
+    if (pageSeq !== null && ev.seq <= pageSeq) sawAtOrBeforePage = true;
+    const status = store.applyEvent(ev);
+    if (status === "applied") appliedCount += 1;
+    else if (status === "reload_required") {
+      sawGap = true;
       followUp = mergeSyncReasons(followUp, "resync");
       break;
     }
   }
-  return followUp;
+  const bridgedInitialSnapshot =
+    pageSeq !== null && pageSeq > 0 && !sawReset && !sawGap && sawAtOrBeforePage && appliedCount > 0;
+  return { followUp, bridgedInitialSnapshot };
 }
 
 function classifySyncFailure(
@@ -149,6 +172,20 @@ async function runOneReloadStep(
   }
 }
 
+function resolveNextSyncReason(
+  completedReason: ConversationSyncReason,
+  queuedReason: ConversationSyncReason | null,
+  drained: DrainBufferResult,
+): ConversationSyncReason | null {
+  const skipRedundantResync =
+    completedReason === "initial" &&
+    queuedReason === "resync" &&
+    drained.followUp === null &&
+    drained.bridgedInitialSnapshot;
+  if (skipRedundantResync || queuedReason === null) return drained.followUp;
+  return mergeSyncReasons(drained.followUp, queuedReason);
+}
+
 function createStreamSyncCoordinator(
   options: ConversationEventStreamOptions,
   outerSignal: AbortSignal,
@@ -170,8 +207,8 @@ function createStreamSyncCoordinator(
           return;
         }
         if (isAborted(outerSignal) || isAborted(attemptController.signal)) return;
-        const fromBuffer = drainBufferedEvents(buffered, options.store);
-        nextReason = queuedReason !== null ? mergeSyncReasons(fromBuffer, queuedReason) : fromBuffer;
+        const drained = drainBufferedEvents(buffered, options.store);
+        nextReason = resolveNextSyncReason(nextReason, queuedReason, drained);
         queuedReason = null;
       }
     } finally {

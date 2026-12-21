@@ -238,3 +238,61 @@ it("aborts a pending subscribeConversation and stops immediately when parallel i
   expect(subscribeAborted).toBe(true);
   expect(unauthorizedCount).toBe(1);
 });
+
+it("recovers live seq 1..2 after reconnect when server tail recycled and sent conversation_reset(resync, seq 0)", async () => {
+  const store = createConversationStore();
+  const s1 = createControllableStream();
+  const s2 = createControllableStream();
+  let subCalls = 0;
+  const firstSettled = createDeferred();
+  const reconnectStarted = createDeferred();
+  const reconnectGate = createDeferred();
+  const reconnectDone = createDeferred();
+
+  const handle = startConversationEventStream({
+    agentId: AgentIdSchema.parse("m1:t1"),
+    adapter: {
+      subscribeConversation: () => {
+        subCalls += 1;
+        return Promise.resolve((subCalls === 1 ? s1 : s2).iterable);
+      },
+    },
+    store,
+    onReloadRequired: async (reason) => {
+      if (reason === "initial") {
+        store.applyInitialPage(makePage(10, [["b-1", "v1"]]));
+      } else if (reason === "resync") {
+        store.applyResyncedPage(makePage(10, [["b-1", "v1"]]));
+        firstSettled.resolve();
+      } else {
+        reconnectStarted.resolve();
+        await reconnectGate.promise;
+        store.applyResyncedPage(makePage(0, [["b-1", "v1"], ["b-3", "during-disconnect"]]));
+        reconnectDone.resolve();
+      }
+    },
+    onUnauthorized: () => { throw new Error("unexpected unauthorized"); },
+    onVersionMismatch: () => { throw new Error("unexpected version mismatch"); },
+    waitForReconnect: () => Promise.resolve(),
+  });
+
+  await firstSettled.promise;
+  s1.end();
+  await reconnectStarted.promise;
+  s2.push(ConversationEventSchema.parse({
+    kind: "conversation_reset", seq: 0, serverTime: "2026-12-20T10:00:05.000Z",
+    agentId: "m1:t1", reason: "resync", sessionId: "sess-1",
+  }));
+  await s2.waitDrained();
+  reconnectGate.resolve();
+  await reconnectDone.promise;
+
+  s2.push(makeAppendEvent(1, "b-4", "live-1-after-reconnect"));
+  s2.push(makeAppendEvent(2, "b-5", "live-2-after-reconnect"));
+  await waitStoreCondition(store, () => store.getSnapshot().conversationSeq === 2);
+  handle.stop();
+  s2.end();
+  await handle.done;
+
+  expect(replyTexts(store)).toEqual(["v1", "during-disconnect", "live-1-after-reconnect", "live-2-after-reconnect"]);
+});

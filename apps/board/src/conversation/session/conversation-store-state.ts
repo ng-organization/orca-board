@@ -239,7 +239,6 @@ export function updateTrackedListForDelivery(
 export function mergeResyncedBlocks(
   existing: readonly ConversationBlock[],
   incoming: readonly ConversationBlock[],
-  isStaleComparedToStore: boolean,
 ): readonly ConversationBlock[] {
   const firstIncoming = incoming[0];
   if (firstIncoming === undefined) return existing;
@@ -247,11 +246,7 @@ export function mergeResyncedBlocks(
   if (anchorIdx === -1) return incoming;
   const incomingIds = new Set(incoming.map((b) => b.id));
   const prefix = existing.slice(0, anchorIdx).filter((b) => !incomingIds.has(b.id));
-  if (!isStaleComparedToStore) return [...prefix, ...incoming];
-  const existingById = new Map(existing.map((b) => [b.id, b]));
-  const mergedIncoming = incoming.map((b) => existingById.get(b.id) ?? b);
-  const trailingLive = existing.slice(anchorIdx).filter((b) => !incomingIds.has(b.id));
-  return [...prefix, ...mergedIncoming, ...trailingLive];
+  return [...prefix, ...incoming];
 }
 
 export function computePageApplyVersions(
