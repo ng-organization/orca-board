@@ -186,11 +186,9 @@ function resolvePairingViewMode(state: ReturnType<typeof useBoardRuntimeState>):
 function buildPairingView(props: BoardRuntimeProps, state: ReturnType<typeof useBoardRuntimeState>, activeError: BoardApiErrorCode | null): ReactElement {
   return (
     <PairingPage
-      locale={props.locale} deviceEnvironment={props.session.deviceEnvironment}
-      customDeviceName={state.customDeviceName} onChangeDeviceName={state.setCustomDeviceName}
-      isSubmitting={state.exchange.isSubmittingShortCode || state.exchange.isAwaitingTakeover}
-      viewMode={resolvePairingViewMode(state)} activeError={activeError} rateLimitRetrySeconds={state.rateLimitRetrySeconds}
-      onToggleLocale={props.onToggleLocale} onEnterBoard={state.exchange.enterBoardNow}
+      locale={props.locale} deviceEnvironment={props.session.deviceEnvironment} customDeviceName={state.customDeviceName} onChangeDeviceName={state.setCustomDeviceName}
+      isSubmitting={state.exchange.isSubmittingShortCode || state.exchange.isAwaitingTakeover} viewMode={resolvePairingViewMode(state)} activeError={activeError}
+      rateLimitRetrySeconds={state.rateLimitRetrySeconds} onToggleLocale={props.onToggleLocale} onEnterBoard={state.exchange.enterBoardNow}
       onSubmitShortCode={(shortCode, deviceName) => {
         state.markPairingStarted(); state.setErrorState(null, null); props.session.boardStore.setError(null);
         state.exchange.exchangeInput({ kind: "short_code", shortCode, deviceName });
@@ -202,42 +200,27 @@ function buildPairingView(props: BoardRuntimeProps, state: ReturnType<typeof use
 
 function buildDevicesView(props: BoardRuntimeProps, state: ReturnType<typeof useBoardRuntimeState>, alertsNode: ReactElement): ReactElement | null {
   if (state.activeMainPage !== "devices" || state.token === null) return null;
-  return (
-    <DevicesView
-      locale={props.locale} apiBundle={props.session.apiBundle} now={props.now} nowMs={state.nowMs} alertsNode={alertsNode}
-      onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch}
-    />
-  );
+  return <DevicesView locale={props.locale} apiBundle={props.session.apiBundle} now={props.now} nowMs={state.nowMs} alertsNode={alertsNode} onUnauthorized={state.handleUnauthorized} onVersionMismatch={state.handleVersionMismatch} />;
 }
 
-function useBoardAlertsView(
-  props: BoardRuntimeProps,
-  state: ReturnType<typeof useBoardRuntimeState>,
-  versionUpdate: ReturnType<typeof useForegroundVersionUpdate>,
-  pageAlertStackNode: ReactElement | null,
-) {
-  const isAuthenticated = state.token !== null;
+function useBoardAlertsView(props: BoardRuntimeProps, state: ReturnType<typeof useBoardRuntimeState>, versionUpdate: ReturnType<typeof useForegroundVersionUpdate>, pageAlertStackNode: ReactElement | null) {
   const isForegroundQuiet = useForegroundQuietWindow({ sessionKey: !state.versionMismatch ? state.token : null, boardStore: props.session.boardStore });
   const visibleAlerts = resolveVisibleBoardAlerts({
-    isAuthenticated, disconnectedSinceMs: state.disconnectedSinceMs, isForegroundQuiet,
-    bannerError: state.bannerError, bannerErrorDetail: state.bannerErrorDetail,
-    storeError: state.snapshot.errorCode, storeErrorDetail: state.snapshot.errorDetail,
+    isAuthenticated: state.token !== null, disconnectedSinceMs: state.disconnectedSinceMs, isForegroundQuiet,
+    bannerError: state.bannerError, bannerErrorDetail: state.bannerErrorDetail, storeError: state.snapshot.errorCode, storeErrorDetail: state.snapshot.errorDetail,
   });
   const offlineNotice = { versionMismatch: state.versionMismatch, isOffline: visibleAlerts.showOfflineNotice, isHostUnreachable: state.snapshot.hostUnreachable };
-  const offlineShowsTailscaleHint = doesOfflineNoticeShowTailscaleHint(offlineNotice);
   const alertsNode = (
     <>
       <BoardAlerts
-        locale={props.locale} {...offlineNotice}
-        activeError={visibleAlerts.authenticatedError} activeErrorDetail={visibleAlerts.authenticatedErrorDetail}
-        rateLimitRetrySeconds={state.rateLimitRetrySeconds}
-        updateAvailable={versionUpdate.updateAvailable} onReloadForUpdate={versionUpdate.reloadNow}
+        locale={props.locale} {...offlineNotice} activeError={visibleAlerts.authenticatedError} activeErrorDetail={visibleAlerts.authenticatedErrorDetail}
+        rateLimitRetrySeconds={state.rateLimitRetrySeconds} updateAvailable={versionUpdate.updateAvailable} onReloadForUpdate={versionUpdate.reloadNow}
         onDismissError={() => { state.setErrorState(null, null); props.session.boardStore.setError(null); }}
       />
       {pageAlertStackNode}
     </>
   );
-  return { isForegroundQuiet, visibleAlerts, offlineShowsTailscaleHint, alertsNode };
+  return { isForegroundQuiet, visibleAlerts, offlineShowsTailscaleHint: doesOfflineNoticeShowTailscaleHint(offlineNotice), alertsNode };
 }
 
 function useBoardNavWithAlerts(props: BoardRuntimeProps, state: ReturnType<typeof useBoardRuntimeState>) {

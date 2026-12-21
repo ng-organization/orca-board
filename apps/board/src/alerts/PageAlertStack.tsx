@@ -208,6 +208,7 @@ export function PageAlertStack(props: PageAlertStackProps): ReactElement | null 
 
   return (
     <div
+      role="region"
       className="flex w-full max-w-full min-w-0 shrink-0 flex-col"
       aria-label={t(props.locale, "board.page_alert_region_aria")}
     >

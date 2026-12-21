@@ -143,11 +143,12 @@ function useSendTestPushAction(
         inFlightTestPushRef.current.delete(deviceId);
         const info = toApiErrorInfo(err);
         const handledGlobally = dispatchGlobalAuthOrVersionError(info, paramsRef.current);
-        if (!handledGlobally && mountedRef.current) {
-          setTestPushStates((prev) => ({
-            ...prev,
-            [deviceId]: { status: "failed", expired: info.code === "PUSH_SUBSCRIPTION_NOT_FOUND" },
-          }));
+        if (mountedRef.current) {
+          setTestPushStates((prev) =>
+            handledGlobally
+              ? Object.fromEntries(Object.entries(prev).filter(([key]) => key !== deviceId))
+              : { ...prev, [deviceId]: { status: "failed", expired: info.code === "PUSH_SUBSCRIPTION_NOT_FOUND" } },
+          );
         }
       });
   }, [mountedRef, paramsRef]);
