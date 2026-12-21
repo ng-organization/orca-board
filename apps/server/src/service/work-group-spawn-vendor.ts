@@ -13,6 +13,7 @@ import {
   type TargetModelCheckResult,
   type VendorCheckPeer,
 } from "./work-group-model-check.ts";
+import { isSideTaskRole } from "./work-group-side-role.ts";
 import { sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 function invalidInput(field: string, message: string): WorkGroupServiceError {
@@ -50,7 +51,7 @@ function addVendorsFromModels(vendors: Set<string>, models: Iterable<string>, pr
 async function collectOneProgramVendors(params: {
   readonly vendors: Set<string>;
   readonly program: AiProgramEntry;
-  readonly herdrClient: HerdrClientPort;
+  readonly herdrClient: Pick<HerdrClientPort, "execOnMachine">;
   readonly hcMachineName: string;
   readonly primaryProgram: AiProgramEntry;
   readonly primaryModelCheck: TargetModelCheckResult;
@@ -84,17 +85,26 @@ async function collectOneProgramVendors(params: {
   return { ok: true };
 }
 
-async function collectAvailableVendors(params: {
-  readonly herdrClient: HerdrClientPort;
+export async function collectAvailableVendors(params: {
+  readonly herdrClient: Pick<HerdrClientPort, "execOnMachine">;
   readonly hcMachineName: string;
-  readonly primaryProgram: AiProgramEntry;
-  readonly primaryModelCheck: TargetModelCheckResult;
+  readonly primaryProgram?: AiProgramEntry;
+  readonly primaryModelCheck?: TargetModelCheckResult;
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly roles: readonly RoleEntry[];
 }): Promise<{ readonly ok: true; readonly vendors: string[] } | WorkGroupServiceError> {
   const vendors = new Set<string>();
+  const dummyCheck: TargetModelCheckResult = { ok: true, verified: false, reason: "no_model_check_command" };
   for (const program of params.aiPrograms) {
-    const res = await collectOneProgramVendors({ ...params, vendors, program });
+    const res = await collectOneProgramVendors({
+      herdrClient: params.herdrClient,
+      hcMachineName: params.hcMachineName,
+      primaryProgram: params.primaryProgram ?? program,
+      primaryModelCheck: params.primaryModelCheck ?? dummyCheck,
+      roles: params.roles,
+      vendors,
+      program,
+    });
     if (!res.ok) return res;
   }
   return { ok: true, vendors: [...vendors] };
@@ -139,7 +149,7 @@ export async function evaluateSpawnVendorRules(
     primaryProgram: params.primaryProgram,
     primaryModelCheck: params.primaryModelCheck,
     aiPrograms: params.aiPrograms,
-    roles: params.roles,
+    roles: params.roles.filter((r) => !isSideTaskRole(r)),
   });
   if (!availableRes.ok) return availableRes;
   if (vendorNode !== undefined && workerRoleIds.length > 0) {

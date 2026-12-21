@@ -33,7 +33,7 @@ import {
 } from "./segment3-handlers.ts";
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
 import {
-  CHECK_DEVICE_RAW_BODY_SPEC, DISBAND_RAW_BODY_SPEC, DISPATCH_RAW_BODY_SPEC, MERGE_RAW_BODY_SPEC, SPAWN_RAW_BODY_SPEC, WAIT_ALL_RAW_BODY_SPEC,
+  CHECK_DEVICE_RAW_BODY_SPEC, DISBAND_RAW_BODY_SPEC, DISPATCH_RAW_BODY_SPEC, MERGE_RAW_BODY_SPEC, SPAWN_RAW_BODY_SPEC, START_SIDE_RAW_BODY_SPEC, WAIT_ALL_RAW_BODY_SPEC,
   requireWorkGroupService, runCheckedWorkGroupCall, unwrapWorkGroupResult,
 } from "./work-group-handlers.ts";
 
@@ -242,6 +242,9 @@ function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: Res
       acquire: guarded.slots.acquire.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { limit: "number" } }, () => svc().acquireSlot(id(context), input))),
       release: guarded.slots.release.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { force: "boolean" } }, () => svc().releaseSlot(id(context), input))),
       list: guarded.slots.list.handler(({ context }) => unwrapWorkGroupResult(svc().listSlots(id(context)))),
+    },
+    side: {
+      start: guarded.side.start.handler(({ input, context }) => runCheckedWorkGroupCall(context, START_SIDE_RAW_BODY_SPEC, () => svc().startSideTask(id(context), input))),
     },
   };
 }

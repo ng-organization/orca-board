@@ -103,6 +103,42 @@ must_differ_vendor_from = ["worker"]
 escalate_questions_to_parent = false
 tool_policy = "read_only"
 
+[roles.researcher]
+layer = 1
+display_name = "Researcher"
+summary = "Conducts independent technical research and writes sourced findings without editing repository source code."
+invocation = "cli"
+ai_program = "claude_code"
+model = "claude-opus-5-5"
+can_spawn_children = false
+must_differ_vendor_from = []
+escalate_questions_to_parent = false
+tool_policy = "read_only"
+
+[roles.side_reviewer]
+layer = 1
+display_name = "Side Reviewer"
+summary = "Performs an independent blind review using a different model vendor and writes a conclusion file."
+invocation = "cli"
+ai_program = "agy"
+model = "gemini-4-neon-high"
+can_spawn_children = false
+must_differ_vendor_from = ["liaison"]
+escalate_questions_to_parent = false
+tool_policy = "read_only"
+
+[roles.prototyper]
+layer = 1
+display_name = "Prototyper"
+summary = "Explores prototype designs and writes findings to an isolated conclusion file without editing repository source code."
+invocation = "cli"
+ai_program = "agy"
+model = "gemini-4-neon-high"
+can_spawn_children = false
+must_differ_vendor_from = []
+escalate_questions_to_parent = false
+tool_policy = "read_only"
+
 [workflow.open_issue]
 order = 1
 owner_role = "liaison"

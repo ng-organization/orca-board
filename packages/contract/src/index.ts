@@ -267,6 +267,8 @@ export * from "./config/roles.ts";
 export * from "./config/workflow.ts";
 export * from "./config/project-merge.ts";
 export * from "./work-groups/machine-selection.ts";
+export * from "./work-groups/side-schemas.ts";
+export { startSideTaskProcedure } from "./work-groups/side-contract.ts";
 export * from "./work-groups/slot-schemas.ts";
 export * from "./work-groups/work-group-dispatch-schemas.ts";
 export * from "./work-groups/work-group-merge-schemas.ts";

@@ -289,7 +289,7 @@ export function createCoreBoardAndWorkGroups(params: {
     ...(params.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: params.mergePollIntervalMs } : {}),
     supervisorLimits: params.orchestration.limits, mainAheadWatches: params.orchestration.mainAhead,
     ...(params.quotaService !== undefined ? { quotaService: params.quotaService } : {}), quoteSync,
-    authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
+    authService: params.authService, stateDir: params.config.paths.stateDir, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
     allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
   });
   params.authService.onDeviceRevoked((deviceId) => {

@@ -27,7 +27,7 @@ const ACCESS = {
 type AccessKey = keyof typeof ACCESS;
 type Row = readonly [keyPath: string, method: string, path: string, access: AccessKey, exposeToAiCli: boolean, exposeToOwnerCli?: boolean];
 
-// 全量接口元数据：原 45 个接口 + #988 新增 6 个 alerts 接口 + #1039 新增 board.listRecentErrors + #1056 新增 workGroups.merge + #1098 新增 workGroups.setQueue + #1030 新增 workGroups.waitAll + #1127 新增 workGroups.dispatch 与 workGroups.reportDispatch（共 57 个操作、54 条路径）。
+// 全量接口元数据：原 45 个接口 + #988 新增 6 个 alerts 接口 + #1039 新增 board.listRecentErrors + #1056 新增 workGroups.merge + #1098 新增 workGroups.setQueue + #1030 新增 workGroups.waitAll + #1127 新增 workGroups.dispatch 与 workGroups.reportDispatch + #1085 新增 side.start（共 58 个操作、55 条路径）。
 const EXPECTED: readonly Row[] = [
   ["agents.interrupt", "POST", "/agents/{agentId}/interrupt", "owner", false],
   ["agents.launch", "POST", "/agents/launch", "owner", false],
@@ -65,6 +65,7 @@ const EXPECTED: readonly Row[] = [
   ["questions.wait", "POST", "/questions/{questionId}/wait", "agentOnly", true],
   ["quota.forAgent", "GET", "/quota/agents/{agentId}", "owner", false],
   ["quota.list", "GET", "/quota", "owner", false],
+  ["side.start", "POST", "/side/start", "ownerRole", false],
   ["slots.acquire", "POST", "/slots/acquire", "ownerRole", true],
   ["slots.list", "GET", "/slots", "ownerRole", true],
   ["slots.release", "POST", "/slots/release", "ownerRole", true],
@@ -168,14 +169,14 @@ it("标准1：包入口只导出唯一契约 contract（及 CONTRACT_VERSION、C
   expect(Object.keys(contractExports).filter((name) => /_CONTRACT_VERSION$/u.test(name)), "各自独立的 *CONTRACT_VERSION").toEqual([]);
 });
 
-it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 57 个接口", () => {
+it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 58 个接口", () => {
   expect(contractExports.validateContractMetadata(contractExports.contract)).toEqual([]);
   const keyPaths = contractExports.listContractProcedures(contractExports.contract).map((entry) => entry.keyPath);
-  expect(EXPECTED).toHaveLength(57);
+  expect(EXPECTED).toHaveLength(58);
   expect(sorted(keyPaths)).toEqual(sorted(EXPECTED.map((row) => row[0])));
 });
 
-it("标准1：contract 中 57 个接口的 method / path / access / cli 元数据与契约一致", () => {
+it("标准1：contract 中 58 个接口的 method / path / access / cli 元数据与契约一致", () => {
   const actual = Object.fromEntries(unifiedProcedures().map(({ keyPath, def }) => [
     keyPath, { method: def.route.method, path: def.route.path, access: def.meta.access, cli: def.meta.cli },
   ]));
@@ -247,11 +248,11 @@ function listSpecOperations(spec: z.infer<typeof OpenApiSpecSchema>): { key: str
     .map(([method, operation]) => ({ key: `${method.toUpperCase()} ${path}`, operation })));
 }
 
-it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 54 条路径、57 个操作", () => {
+it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 55 条路径、58 个操作", () => {
   const spec = readOpenApiSpec();
   expect(spec.info.version).toBe(contractExports.CONTRACT_VERSION);
   expect(sorted(Object.keys(spec.paths))).toEqual(sorted(new Set(EXPECTED.map((row) => row[2]))));
-  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(54);
+  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(55);
   expect(sorted(listSpecOperations(spec).map((entry) => entry.key))).toEqual(sorted(EXPECTED.map((row) => `${row[1]} ${row[2]}`)));
 });
 

@@ -51,6 +51,24 @@ export const DEFAULT_ROLE_CHARTERS: Readonly<Record<string, string>> = {
     "- Review worker diffs independently using a model from a different vendor.",
     "- Report defects, standards violations, and scope drift via `orca` without editing source code.",
   ].join("\n"),
+  researcher: [
+    "# Researcher Charter",
+    "- Investigate the assigned question against primary sources and keep findings factual.",
+    "- Write the complete report to the assigned conclusion file and end it with the requested marker.",
+    "- Never edit repository source code or create a work group.",
+  ].join("\n"),
+  side_reviewer: [
+    "# Side Reviewer Charter",
+    "- Perform an independent blind review using a model from a different vendor than the author.",
+    "- Write concrete findings to the assigned conclusion file and end it with the requested marker.",
+    "- Never edit repository source code or create a work group.",
+  ].join("\n"),
+  prototyper: [
+    "# Prototyper Charter",
+    "- Explore design options and trade-offs concisely for the assigned side task.",
+    "- Write prototype notes to the assigned conclusion file and end it with the requested marker.",
+    "- Never edit repository source code or create a work group.",
+  ].join("\n"),
 };
 
 export interface CharterValidationIssue {
