@@ -179,6 +179,7 @@ export function buildOpenApiHandlerOptions(options: {
     options.recentErrorsService,
     options.logger,
   );
+  const enteredProcedureContexts = new WeakSet<RequestContext>();
   return {
     plugins: [
       new SmartCoercionPlugin({
@@ -196,6 +197,7 @@ export function buildOpenApiHandlerOptions(options: {
       : {}),
     clientInterceptors: [
       async (interceptOpts) => {
+        enteredProcedureContexts.add(interceptOpts.context);
         try {
           return await interceptOpts.next();
         } catch (err: unknown) {
@@ -205,7 +207,7 @@ export function buildOpenApiHandlerOptions(options: {
             step: step.length > 0 ? step : "http.api",
             logger: options.logger,
             recentErrors,
-            classifyMalformedJson: false,
+            beforeProcedure: false,
           });
         }
       },
@@ -220,7 +222,7 @@ export function buildOpenApiHandlerOptions(options: {
             step: deriveHttpErrorStep(interceptOpts.request.url.pathname),
             logger: options.logger,
             recentErrors,
-            classifyMalformedJson: true,
+            beforeProcedure: !enteredProcedureContexts.has(interceptOpts.context),
           });
         }
       },

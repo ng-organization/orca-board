@@ -13,7 +13,6 @@ import {
 import {
   createDefaultSanitizerContext,
   sanitizeLogString,
-  type RemoteMachineSanitizerEntry,
   type SanitizerContext,
 } from "../adapters/log-sanitizer.ts";
 import { scrubHomePaths, truncateUtf16Safe } from "../adapters/path-scrubber.ts";
@@ -22,7 +21,8 @@ const DEFAULT_MAX_RECENT_ERRORS = 100;
 const FALLBACK_STEP = "server.unexpected";
 const FALLBACK_SUMMARY = "Unexpected error";
 const ANSI_CSI_PATTERN = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
-const CONTROL_CHAR_PATTERN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const FORMAT_CHAR_PATTERN = /\p{Cf}/gu;
+const LINE_BREAK_CONTROL_PATTERN = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
 const STACK_LINE_PATTERN = /^\s*(?:at\s+|Caused by:\s*)/iu;
 
 export interface UnexpectedErrorLogger {
@@ -49,7 +49,6 @@ export interface RecentErrorsServiceOptions {
 export interface RecentErrorsService {
   recordUnexpectedError(input: RecordUnexpectedErrorInput): RecentErrorEntry;
   listRecentErrors(): ListRecentErrorsOutput;
-  registerRemoteMachines(entries: readonly RemoteMachineSanitizerEntry[]): void;
 }
 
 function defaultGenerateErrorId(): RecentErrorId {
@@ -62,24 +61,8 @@ function defaultGenerateErrorId(): RecentErrorId {
   return RecentErrorIdSchema.parse(`E-${suffix}`);
 }
 
-function escapeRegExp(literal: string): string {
-  return literal.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-}
-
-function scrubLocalHostShortName(text: string, hostName: string): string {
-  const trimmed = hostName.trim();
-  if (!trimmed.toLowerCase().endsWith(".local")) {
-    return text;
-  }
-  const shortHost = trimmed.slice(0, -".local".length);
-  if (shortHost.length < 4 || shortHost.toLowerCase() === "localhost") {
-    return text;
-  }
-  const pattern = new RegExp(
-    `(?<![A-Za-z0-9_-])${escapeRegExp(shortHost)}(?![A-Za-z0-9_-])`,
-    "giu",
-  );
-  return text.replace(pattern, "m1");
+function stripAnsiAndFormatChars(raw: string): string {
+  return raw.replace(ANSI_CSI_PATTERN, "").replace(FORMAT_CHAR_PATTERN, "");
 }
 
 function extractRawErrorText(error: unknown): string {
@@ -105,9 +88,8 @@ function stripStackLines(raw: string): string {
 }
 
 function collapseToSingleLine(text: string): string {
-  return text
-    .replace(ANSI_CSI_PATTERN, "")
-    .replace(CONTROL_CHAR_PATTERN, " ")
+  return stripAnsiAndFormatChars(text)
+    .replace(LINE_BREAK_CONTROL_PATTERN, " ")
     .replace(/\s+/gu, " ")
     .trim();
 }
@@ -124,12 +106,12 @@ function sanitizeSummary(
   context: SanitizerContext,
   logger: UnexpectedErrorLogger | undefined,
 ): string {
-  let text = stripStackLines(extractRawErrorText(error));
+  // Strip ANSI escape codes and zero-width format characters before redaction so split tokens still match.
+  let text = stripStackLines(stripAnsiAndFormatChars(extractRawErrorText(error)));
   if (logger?.sanitizeText !== undefined) {
     text = logger.sanitizeText(text);
   }
   text = sanitizeLogString(text, context);
-  text = scrubLocalHostShortName(text, context.hostName);
   text = replaceEmailLikeSubstrings(text, "[redacted-email]");
   text = scrubHomePaths(text, context.homeDir);
   const collapsed = collapseToSingleLine(text);
@@ -156,7 +138,7 @@ class RecentErrorsServiceImpl implements RecentErrorsService {
   private readonly now: () => Date;
   private readonly generateErrorId: () => RecentErrorId;
   private readonly defaultLogger: UnexpectedErrorLogger | undefined;
-  private sanitizerContext: SanitizerContext;
+  private readonly sanitizerContext: SanitizerContext;
 
   constructor(options?: RecentErrorsServiceOptions) {
     this.defaultLogger = options?.logger;
@@ -226,13 +208,6 @@ class RecentErrorsServiceImpl implements RecentErrorsService {
   listRecentErrors(): ListRecentErrorsOutput {
     return {
       items: [...this.entries.values()].reverse(),
-    };
-  }
-
-  registerRemoteMachines(entries: readonly RemoteMachineSanitizerEntry[]): void {
-    this.sanitizerContext = {
-      ...this.sanitizerContext,
-      remoteMachines: [...entries],
     };
   }
 }

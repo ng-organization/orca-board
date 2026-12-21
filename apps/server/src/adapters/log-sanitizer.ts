@@ -17,6 +17,8 @@ export interface SanitizerContext {
 
 const MAX_FIELD_STRING_LEN = 1024;
 const MAX_OBJECT_DEPTH = 4;
+const ANSI_CSI_PATTERN = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
+const FORMAT_CHAR_PATTERN = /\p{Cf}/gu;
 
 /**
  * Keys whose values must never enter logs under ADR 0013 (status descriptions,
@@ -134,8 +136,16 @@ function scrubShortAddressPrefix(
   return text.replace(pattern, replacement);
 }
 
+function scrubLocalHostShortName(text: string, hostName: string): string {
+  const trimmed = hostName.trim();
+  if (!trimmed.toLowerCase().endsWith(".local")) return text;
+  const shortHost = trimmed.slice(0, -".local".length);
+  return scrubTokenWord(text, shortHost, "m1");
+}
+
 function scrubMachineNames(text: string, context: SanitizerContext): string {
   let out = scrubTokenWord(text, context.hostName, "m1");
+  out = scrubLocalHostShortName(out, context.hostName);
   const remotes = context.remoteMachines;
   if (remotes === undefined || remotes.length === 0) {
     return out;
@@ -189,7 +199,8 @@ export function sanitizeLogString(
   raw: string,
   context: SanitizerContext,
 ): string {
-  let out = scrubSecrets(raw, context.extraSecrets);
+  let out = raw.replace(ANSI_CSI_PATTERN, "").replace(FORMAT_CHAR_PATTERN, "");
+  out = scrubSecrets(out, context.extraSecrets);
   out = redactTailscaleDomains(out);
   out = scrubHomeVariants(out, context.homeDir);
   out = scrubMachineNames(out, context);

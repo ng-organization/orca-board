@@ -17,6 +17,8 @@ const FAKE_BEARER = ["tok", "sample", "12345678"].join("_");
 const FAKE_GH_PAT = `github_pat_${"a".repeat(24)}`;
 const FAKE_OPENAI_KEY = `sk-proj-${"b".repeat(20)}`;
 const FAKE_ORCA_KEY = `orca_${"c".repeat(22)}`;
+const FAKE_GH_CLASSIC = `ghp_${"d".repeat(24)}`;
+const ESC = String.fromCharCode(0x1b);
 
 const tempDirs: string[] = [];
 
@@ -93,7 +95,7 @@ it("avoids active ID collisions when the generator repeats an active errorId", (
   expect(b.errorId).toBe("E-BBBBBB");
 });
 
-it("scrubs paths, emails, hostnames, remote machines, Tailscale domains, secrets, and stack lines while preserving diagnostic fields", () => {
+it("scrubs paths, emails, hostnames, remote machines via logger.sanitizeText, Tailscale domains, secrets, and stack lines", () => {
   const { logger, logDir } = createTempLogger();
   logger.registerRemoteMachines([
     { machineCode: "m2", name: "buildbox", host: "buildbox.lan", target: "ops@buildbox.lan" },
@@ -106,13 +108,10 @@ it("scrubs paths, emails, hostnames, remote machines, Tailscale domains, secrets
       extraSecrets: ["super-extra-token-987654321"],
     },
   });
-  service.registerRemoteMachines([
-    { machineCode: "m3", name: "gpuworker", host: "gpuworker.lan", target: "ci@gpuworker.lan" },
-  ]);
 
   const raw = [
     `failed reading C:\\Users\\carol\\secret.txt and /Users/owner-demo/repo/.env on studio-box.local (studio-box) via ${FAKE_TS_DOMAIN}`,
-    `remote buildbox gpuworker alice@example.com Bearer ${FAKE_BEARER} ${FAKE_GH_PAT} ${FAKE_OPENAI_KEY} ${FAKE_ORCA_KEY} super-extra-token-987654321`,
+    `remote buildbox ops@buildbox.lan alice@example.com Bearer ${FAKE_BEARER} ${FAKE_GH_PAT} ${FAKE_OPENAI_KEY} ${FAKE_ORCA_KEY} super-extra-token-987654321`,
     "    at secretFunction (/Users/owner-demo/app/src/index.ts:42:9)",
   ].join("\n");
 
@@ -121,13 +120,14 @@ it("scrubs paths, emails, hostnames, remote machines, Tailscale domains, secrets
   expect(entry.summary).not.toMatch(/[\r\n]/u);
   const forbidden = [
     "C:\\Users\\carol", "/Users/owner-demo", "studio-box.local", "studio-box",
-    FAKE_TS_DOMAIN, "tail9999", "buildbox", "gpuworker", "alice@example.com",
+    FAKE_TS_DOMAIN, "tail9999", "buildbox", "ops@buildbox.lan", "alice@example.com",
     FAKE_BEARER, FAKE_GH_PAT, FAKE_OPENAI_KEY, FAKE_ORCA_KEY, "super-extra-token-987654321", "secretFunction",
   ];
   expect(forbidden.filter((item) => entry.summary.includes(item))).toEqual([]);
 
+  const diagText = readFileSync(join(logDir, "diagnostic.jsonl"), "utf8").trim();
   const record = parseJson(
-    readFileSync(join(logDir, "diagnostic.jsonl"), "utf8").trim(),
+    diagText,
     z.object({
       event: z.string(),
       level: z.string(),
@@ -139,6 +139,28 @@ it("scrubs paths, emails, hostnames, remote machines, Tailscale domains, secrets
     level: "error",
     fields: { errorId: entry.errorId, errorStep: "conversations.get", errorSummary: entry.summary, occurrenceCount: 1 },
   });
+  expect(diagText).not.toContain("studio-box");
+});
+
+it("strips ANSI color codes and zero-width format chars before redaction in both summary and diagnostic logs", () => {
+  const { logger, logDir } = createTempLogger();
+  const service = createRecentErrorsService({
+    logger,
+    sanitizerContext: { homeDir: "/Users/owner-demo", hostName: "studio-box.local" },
+  });
+  const coloredToken = `${ESC}[31mghp_${ESC}[0m\u200b${"d".repeat(12)}\u200d${"d".repeat(12)}`;
+  const coloredBearer = `Bearer ${ESC}[33m${FAKE_BEARER.slice(0, 6)}\u200b${FAKE_BEARER.slice(6)}${ESC}[0m`;
+  const coloredHost = `${ESC}[32mstudio\u200b-box${ESC}[0m`;
+  const coloredPath = `${ESC}[36m/Users/owner\u200b-demo/private/key.pem${ESC}[0m`;
+
+  const entry = service.recordUnexpectedError({
+    step: "conversations.get",
+    error: new Error(`auth ${coloredBearer} ${coloredToken} on ${coloredHost} at ${coloredPath}`),
+  });
+  const diagText = readFileSync(join(logDir, "diagnostic.jsonl"), "utf8");
+  const forbidden = [FAKE_GH_CLASSIC, "d".repeat(12), FAKE_BEARER, "studio-box", "/Users/owner-demo", ESC, "\u200b", "\u200d"];
+  expect(forbidden.filter((item) => entry.summary.includes(item))).toEqual([]);
+  expect(forbidden.filter((item) => diagText.includes(item))).toEqual([]);
 });
 
 it("handles non-Error values, empty messages, and oversized strings without leaking newlines", () => {

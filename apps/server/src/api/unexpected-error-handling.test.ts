@@ -19,7 +19,13 @@ import { createRecentErrorsService } from "../service/recent-errors-service.ts";
 import { EmptyHerdrClient } from "../testing/http-app-tailscale-test-fixture.ts";
 import { createHttpApp, type CreateHttpAppOptions } from "./http-app.ts";
 import { createOrpcRouter } from "./orpc-router.ts";
-import { createContractAuthMiddleware, requireAuth, requireIdentity, type RequestContext } from "./orpc-shared.ts";
+import {
+  buildOpenApiHandlerOptions,
+  createContractAuthMiddleware,
+  requireAuth,
+  requireIdentity,
+  type RequestContext,
+} from "./orpc-shared.ts";
 
 const BASE = "http://127.0.0.1:47821";
 const cleanups: Array<() => Promise<void>> = [];
@@ -153,6 +159,82 @@ it("records mid-stream unexpected errors for events.subscribe, conversations.sub
   expect(items.map((item) => item.step)).toEqual(["terminals.watchScreen", "conversations.subscribe", "events.subscribe"]);
   const diagText = readFileSync(join(h.logDir, "diagnostic.jsonl"), "utf8");
   for (const item of items) expect(diagText).toContain(item.errorId);
+});
+
+it("releases stream leases when return() is called before first next() on events.subscribe and conversations.subscribe", async () => {
+  const h = await createHarness();
+  const { router, getActiveLeases } = createStreamTestRouter(h);
+  const ctx: RequestContext = {
+    contractVersionHeader: CONTRACT_VERSION, authorizationHeader: `Bearer ${h.ownerToken}`, lastEventIdHeader: undefined, signal: undefined,
+  };
+
+  const evStream = await call(router.events.subscribe, {}, { context: ctx });
+  expect(getActiveLeases()).toBe(1);
+  expect(await evStream.return(undefined)).toEqual({ value: undefined, done: true });
+  expect(getActiveLeases()).toBe(0);
+
+  const convStream = await call(router.conversations.subscribe, { agentId: AgentIdSchema.parse("m1:t1") }, { context: ctx });
+  expect(getActiveLeases()).toBe(1);
+  expect(await convStream.return(undefined)).toEqual({ value: undefined, done: true });
+  expect(getActiveLeases()).toBe(0);
+  expect(h.recentErrorsService.listRecentErrors().items).toEqual([]);
+});
+
+it("tracks unregistered 5xx ORPCError such as output validation failure with errorId and diagnostic logs", async () => {
+  const h = await createHarness();
+  const miniContract = { board: { getSettings: contract.board.getSettings } };
+  const guarded = implement(miniContract)
+    .$context<RequestContext>()
+    .use(createContractAuthMiddleware(h.authService, h.logger, h.recentErrorsService));
+  const router = guarded.router({
+    board: {
+      // Extra key passes TypeScript assignability but fails BoardSettingsOutputSchema's strictObject validation at runtime.
+      getSettings: guarded.board.getSettings.handler(() => Object.assign({ defaultLocale: null }, { extra: 1 })),
+    },
+  });
+  const handler = new OpenAPIHandler(
+    router,
+    buildOpenApiHandlerOptions({ logger: h.logger, recentErrorsService: h.recentErrorsService }),
+  );
+  const res = await handler.handle(
+    new Request(`${BASE}${API_PREFIX}/board/settings`, { headers: authHeaders(h.ownerToken) }),
+    {
+      prefix: API_PREFIX,
+      context: { contractVersionHeader: CONTRACT_VERSION, authorizationHeader: `Bearer ${h.ownerToken}`, lastEventIdHeader: undefined, signal: undefined },
+    },
+  );
+  expect(res.matched).toBe(true);
+  expect(res.response?.status).toBe(500);
+  const body = parseJson(
+    await (res.response?.text() ?? Promise.resolve("")),
+    z.object({ code: z.string(), data: z.object({ params: z.record(z.string(), z.unknown()) }) }),
+  );
+  expect(body.code).toBe("INTERNAL_ERROR");
+  const errorId = String(body.data.params["errorId"]);
+  expect(errorId).toMatch(RECENT_ERROR_ID_PATTERN);
+  expect(body.data.params["step"]).toBe("board.getSettings");
+  expect(body.data.params["summary"]).toBe("Output validation failed");
+  expect(h.recentErrorsService.listRecentErrors().items).toHaveLength(1);
+  expect(readFileSync(join(h.logDir, "diagnostic.jsonl"), "utf8")).toContain(errorId);
+});
+
+it("maps malformed multipart/form-data body to 400 INVALID_INPUT without polluting recent errors", async () => {
+  const h = await createHarness();
+  const res = await h.app.request(`${BASE}${API_PREFIX}/agents/m1:t1/images`, {
+    method: "POST",
+    headers: {
+      ...authHeaders(h.ownerToken),
+      "content-type": "multipart/form-data; boundary=---broken",
+    },
+    body: "not-a-valid-multipart-body",
+  });
+  expect(res.status).toBe(400);
+  const body = parseJson(
+    await res.text(),
+    z.object({ code: z.string(), data: z.object({ retryable: z.boolean() }) }),
+  );
+  expect(body).toEqual({ code: "INVALID_INPUT", data: { retryable: false } });
+  expect(h.recentErrorsService.listRecentErrors().items).toEqual([]);
 });
 
 it("enforces owner-only access on recent-errors, maps missing optional services to 503, and keeps internal SyntaxError as 500", async () => {

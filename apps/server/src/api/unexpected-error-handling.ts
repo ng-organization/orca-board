@@ -1,10 +1,14 @@
 import {
   API_PREFIX,
+  AllAiHintCodeSchema,
+  AllErrorCodeSchema,
+  ErrorParamsSchema,
   type RecentErrorEntry,
   type SendTerminalScreenInput,
   type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
 import { ORPCError, ValidationError } from "@orpc/server";
+import { z } from "zod";
 import type { AuthenticatedCredential } from "../service/auth-service.ts";
 import type { BoardService } from "../service/board-service.ts";
 import {
@@ -13,6 +17,14 @@ import {
   type UnexpectedErrorLogger,
 } from "../service/recent-errors-service.ts";
 import { mapSegment3ValidationError, throwReadTerminalError } from "./segment3-handlers.ts";
+
+const ContractErrorDataShapeSchema = z.strictObject({
+  params: ErrorParamsSchema,
+  retryable: z.boolean(),
+  aiHint: AllAiHintCodeSchema,
+});
+
+const TRACKED_INTERNAL_ERRORS = new WeakSet<object>();
 
 export interface InternalErrorTrackingOptions {
   readonly step: string;
@@ -49,13 +61,8 @@ export function resolveRecentErrorsService(
   logger: UnexpectedErrorLogger,
   now?: () => Date,
 ): RecentErrorsService {
-  if (existing !== undefined) {
-    return existing;
-  }
-  return createRecentErrorsService({
-    logger,
-    ...(now !== undefined ? { now } : {}),
-  });
+  if (existing !== undefined) return existing;
+  return createRecentErrorsService({ logger, ...(now !== undefined ? { now } : {}) });
 }
 
 export function buildInternalErrorResponseBody(
@@ -65,11 +72,7 @@ export function buildInternalErrorResponseBody(
     code: "INTERNAL_ERROR",
     message: "INTERNAL_ERROR",
     data: {
-      params: {
-        errorId: entry.errorId,
-        step: entry.step,
-        summary: entry.summary,
-      },
+      params: { errorId: entry.errorId, step: entry.step, summary: entry.summary },
       retryable: false,
       aiHint: "report_internal_error",
     },
@@ -91,58 +94,56 @@ export function buildTrackedInternalOrpcError(
     ...(options.event !== undefined ? { event: options.event } : {}),
     ...(options.logger !== undefined ? { logger: options.logger } : {}),
   });
-  return new ORPCError("INTERNAL_ERROR", {
+  const orpcError = new ORPCError("INTERNAL_ERROR", {
     status: 500,
     message: "INTERNAL_ERROR",
     data: {
-      params: {
-        errorId: entry.errorId,
-        step: entry.step,
-        summary: entry.summary,
-      },
+      params: { errorId: entry.errorId, step: entry.step, summary: entry.summary },
       retryable: false,
       aiHint: "report_internal_error",
     },
+    cause: options.error,
   });
+  TRACKED_INTERNAL_ERRORS.add(orpcError);
+  return orpcError;
 }
 
 function extractFirstValidationField(error: ValidationError): string | undefined {
   const firstIssue = error.issues[0];
   if (firstIssue === undefined || firstIssue.path === undefined) return undefined;
   const parts = firstIssue.path.map((segment) =>
-    typeof segment === "object" && "key" in segment
-      ? String(segment.key)
-      : String(segment),
+    typeof segment === "object" && "key" in segment ? String(segment.key) : String(segment),
   );
   return parts.length > 0 ? parts.join(".") : undefined;
 }
 
-function normalizeValidationOrpcError(
-  cause: ValidationError,
-): ORPCError<string, unknown> {
+function normalizeValidationOrpcError(cause: ValidationError): ORPCError<string, unknown> {
   const field = extractFirstValidationField(cause);
   const specialized = mapSegment3ValidationError(cause, field);
   if (specialized !== null) return specialized;
   return new ORPCError("INVALID_INPUT", {
     status: 400,
     message: "INVALID_INPUT",
-    data: {
-      params: field !== undefined ? { field } : {},
-      retryable: false,
-      aiHint: "fix_input",
-    },
+    data: { params: field !== undefined ? { field } : {}, retryable: false, aiHint: "fix_input" },
+  });
+}
+
+function isKnownNonInternalContractError(code: unknown, data: unknown): boolean {
+  if (typeof code !== "string" || code === "INTERNAL_ERROR") return false;
+  return AllErrorCodeSchema.safeParse(code).success && ContractErrorDataShapeSchema.safeParse(data).success;
+}
+
+function buildInvalidInputError(): ORPCError<string, unknown> {
+  return new ORPCError("INVALID_INPUT", {
+    status: 400,
+    message: "INVALID_INPUT",
+    data: { params: {}, retryable: false, aiHint: "fix_input" },
   });
 }
 
 function isMalformedJsonSyntaxError(error: unknown): boolean {
-  if (error instanceof SyntaxError) {
-    return true;
-  }
-  return (
-    error instanceof ORPCError &&
-    error.code === "BAD_REQUEST" &&
-    error.cause instanceof SyntaxError
-  );
+  if (error instanceof SyntaxError) return true;
+  return error instanceof ORPCError && error.code === "BAD_REQUEST" && error.cause instanceof SyntaxError;
 }
 
 export function normalizeApiOrpcError(params: {
@@ -150,83 +151,47 @@ export function normalizeApiOrpcError(params: {
   readonly step: string;
   readonly logger: UnexpectedErrorLogger;
   readonly recentErrors: RecentErrorsService;
-  readonly classifyMalformedJson: boolean;
+  readonly beforeProcedure: boolean;
 }): Error {
-  if (params.classifyMalformedJson && isMalformedJsonSyntaxError(params.error)) {
-    return new ORPCError("INVALID_INPUT", {
-      status: 400,
-      message: "INVALID_INPUT",
-      data: { params: {}, retryable: false, aiHint: "fix_input" },
-    });
+  if (params.beforeProcedure && (!(params.error instanceof ORPCError) || isMalformedJsonSyntaxError(params.error))) {
+    return buildInvalidInputError();
   }
   if (params.error instanceof ORPCError) {
+    if (TRACKED_INTERNAL_ERRORS.has(params.error)) return params.error;
     if (params.error.code === "BAD_REQUEST" && params.error.cause instanceof ValidationError) {
       return normalizeValidationOrpcError(params.error.cause);
+    }
+    if (!params.error.defined && params.error.status >= 500 && !isKnownNonInternalContractError(params.error.code, params.error.data)) {
+      return buildTrackedInternalOrpcError({
+        step: params.step, error: params.error, event: "api_unhandled_error",
+        logger: params.logger, recentErrors: params.recentErrors,
+      });
     }
     return params.error;
   }
   return buildTrackedInternalOrpcError({
-    step: params.step,
-    error: params.error,
-    event: "api_unhandled_error",
-    logger: params.logger,
-    recentErrors: params.recentErrors,
+    step: params.step, error: params.error, event: "api_unhandled_error",
+    logger: params.logger, recentErrors: params.recentErrors,
   });
 }
 
 function isAbortError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) {
-    return false;
-  }
-  if ("name" in error && error.name === "AbortError") {
-    return true;
-  }
+  if (typeof error !== "object" || error === null) return false;
+  if ("name" in error && error.name === "AbortError") return true;
   return "code" in error && error.code === "ABORT_ERR";
 }
 
-function recordUnexpectedStreamError(
-  options: StreamErrorTrackingOptions,
-): void {
-  if (
-    options.aborted ||
-    options.error instanceof ORPCError ||
-    isAbortError(options.error)
-  ) {
+function recordUnexpectedStreamError(options: StreamErrorTrackingOptions): void {
+  if (options.aborted || options.error instanceof ORPCError || isAbortError(options.error)) {
     return;
   }
   options.recentErrors.recordUnexpectedError({
-    step: options.step,
-    error: options.error,
-    retryable: false,
-    event: "sse_stream_unhandled_error",
-    logger: options.logger,
+    step: options.step, error: options.error, retryable: false,
+    event: "sse_stream_unhandled_error", logger: options.logger,
   });
 }
 
-export async function* runTrackedLeaseStream<T>(params: {
-  readonly step: string;
-  readonly lease: { readonly signal: AbortSignal | undefined; release(): void };
-  readonly logger: UnexpectedErrorLogger;
-  readonly recentErrors: RecentErrorsService;
-  readonly run: () => AsyncGenerator<T, void, void>;
-}): AsyncGenerator<T, void, void> {
-  try {
-    yield* params.run();
-  } catch (err: unknown) {
-    recordUnexpectedStreamError({
-      step: params.step,
-      error: err,
-      aborted: params.lease.signal?.aborted === true,
-      logger: params.logger,
-      recentErrors: params.recentErrors,
-    });
-    throw err;
-  } finally {
-    params.lease.release();
-  }
-}
-
-export interface StreamLeaseHooks {
+interface StreamLeaseHooks {
   readonly onError?: (err: unknown) => void;
 }
 
@@ -253,6 +218,38 @@ export function attachLeaseToStream<T>(
   return proxy;
 }
 
+function wrapTrackedLeaseStream<T>(params: {
+  readonly stream: AsyncGenerator<T, void, void>;
+  readonly step: string;
+  readonly lease: { readonly signal: AbortSignal | undefined; release(): void };
+  readonly logger: UnexpectedErrorLogger;
+  readonly recentErrors: RecentErrorsService;
+}): AsyncGenerator<T, void, void> {
+  return attachLeaseToStream(params.stream, () => { params.lease.release(); }, {
+    onError: (err) => {
+      recordUnexpectedStreamError({
+        step: params.step, error: err, aborted: params.lease.signal?.aborted === true,
+        logger: params.logger, recentErrors: params.recentErrors,
+      });
+    },
+  });
+}
+
+export function runTrackedLeaseStream<T>(params: {
+  readonly step: string;
+  readonly lease: { readonly signal: AbortSignal | undefined; release(): void };
+  readonly logger: UnexpectedErrorLogger;
+  readonly recentErrors: RecentErrorsService;
+  readonly run: () => AsyncGenerator<T, void, void>;
+}): AsyncGenerator<T, void, void> {
+  try {
+    return wrapTrackedLeaseStream({ ...params, stream: params.run() });
+  } catch (err: unknown) {
+    params.lease.release();
+    throw err;
+  }
+}
+
 export async function dispatchWatchTerminalScreen(params: {
   readonly boardService: BoardService;
   readonly terminalId: SendTerminalScreenInput["terminalId"];
@@ -270,13 +267,9 @@ export async function dispatchWatchTerminalScreen(params: {
       params.lease.release();
       throwReadTerminalError(res);
     }
-    return attachLeaseToStream(res.stream, () => { params.lease.release(); }, {
-      onError: (err) => {
-        recordUnexpectedStreamError({
-          step: "terminals.watchScreen", error: err, aborted: params.lease.signal?.aborted === true,
-          logger: params.logger, recentErrors: params.recentErrors,
-        });
-      },
+    return wrapTrackedLeaseStream({
+      stream: res.stream, step: "terminals.watchScreen", lease: params.lease,
+      logger: params.logger, recentErrors: params.recentErrors,
     });
   } catch (err: unknown) {
     params.lease.release();
@@ -285,11 +278,7 @@ export async function dispatchWatchTerminalScreen(params: {
 }
 
 export function deriveHttpErrorStep(pathname: string): string {
-  if (pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`)) {
-    return "http.api";
-  }
-  if (pathname === "/health" || pathname.startsWith("/health/")) {
-    return "http.health";
-  }
+  if (pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`)) return "http.api";
+  if (pathname === "/health" || pathname.startsWith("/health/")) return "http.health";
   return "http.board";
 }
