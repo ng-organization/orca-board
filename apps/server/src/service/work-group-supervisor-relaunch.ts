@@ -1,6 +1,6 @@
 import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
-  WorkGroupRosterDocSchema, workGroupRosterDocName, wrapCommandWithAccountBinding,
+  WorkGroupRosterDocSchema, normalizeRoleAccountAliases, workGroupRosterDocName, wrapCommandWithAccountBinding,
   type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry,
   type WorkGroupInboxEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
@@ -269,7 +269,7 @@ function resolveLaunchArgv(input: RelaunchQuotaExhaustedLeadInput, accountAlias:
 
 export async function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLeadInput): Promise<RelaunchQuotaExhaustedLeadResult> {
   const selected = selectAlternateLeadAccount({
-    currentAccountAlias: input.leadTerminal.labels["orca.account"] ?? input.leadRole.accountAlias,
+    currentAccountAlias: input.leadTerminal.labels["orca.account"] ?? normalizeRoleAccountAliases(input.leadRole.accountAlias)[0],
     aiProgram: input.aiProgram, machineId: input.machineId, accountBindings: input.accountBindings,
     terminals: input.terminals, ...(input.quotaOutput !== undefined ? { quotaOutput: input.quotaOutput } : {}),
   });
