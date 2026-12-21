@@ -9,7 +9,6 @@ import {
   type ProjectSummary,
   type PushDeliveryAlertEvent,
   type Segment5BoardEvent,
-  type SnapshotEvent,
   type TerminalId,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
@@ -17,9 +16,9 @@ import { MS_PER_MINUTE } from "../../shared/store/duration.ts";
 import {
   EMPTY_BOARD_STORE_SNAPSHOT,
   applyAlertEphemeralEvent,
+  applyDurableBoardPayload,
   computeServerOffset,
   durableEventAffectsQuestions,
-  extractProjectSummary,
   isAlertEphemeralEvent,
   patchGroupAgent,
   summarizeProjectGroups,
@@ -27,6 +26,7 @@ import {
   type PageAlertEntry,
   type VapidRotationNotice,
 } from "./board-store-projection.ts";
+import { DEFAULT_STALL_MINUTES, patchAgentFromActivityEvent } from "./activity-waiting.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
 
 export type BoardConnectionState =
@@ -73,6 +73,7 @@ export interface BoardStoreSnapshot {
   readonly pageAlerts: readonly PageAlertEntry[];
   readonly latestVapidRotation: VapidRotationNotice | null;
   readonly pushDeliveryAlerts: readonly PushDeliveryAlertEvent[];
+  readonly stallMinutes: number;
 }
 
 export interface BoardStore {
@@ -102,25 +103,13 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     super(EMPTY_SNAPSHOT);
   }
 
-  private replaceFromSnapshot(event: SnapshotEvent): void {
-    this.projectsById.clear();
-    this.agentsById.clear();
-    this.terminalsById.clear();
-    for (const group of event.projects) {
-      this.projectsById.set(group.id, extractProjectSummary(group));
-      for (const agent of group.agents) this.agentsById.set(agent.id, agent);
-      for (const term of group.terminals ?? []) this.terminalsById.set(term.id, term);
-    }
-  }
-
-  private pruneEmptyProject(projectId: ProjectId): void {
-    for (const agent of this.agentsById.values()) if (agent.projectId === projectId) return;
-    for (const terminal of this.terminalsById.values()) if (terminal.projectId === projectId) return;
-    this.projectsById.delete(projectId);
-  }
   private applyEphemeralAgentPatch(
-    agentId: AgentId, serverTime: string, localNowMs: number,
-    bumpQuestionsOnWaiting: boolean, updater: (agent: AgentSummary) => AgentSummary,
+    agentId: AgentId,
+    serverTime: string,
+    localNowMs: number,
+    bumpQuestionsOnWaiting: boolean,
+    updater: (agent: AgentSummary) => AgentSummary,
+    resortOnChange: boolean = false,
   ): BoardEventApplyStatus {
     const existing = this.agentsById.get(agentId);
     if (existing === undefined) return "ignored";
@@ -135,46 +124,18 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       return "applied";
     }
     this.agentsById.set(agentId, updated);
+    const nextProjects = resortOnChange
+      ? summarizeProjectGroups(this.projectsById, this.agentsById, this.terminalsById).projects
+      : patchGroupAgent(this.snapshot.projects, existing.projectId, agentId, () => updated);
     this.setSnapshot({
       ...this.snapshot,
-      projects: patchGroupAgent(this.snapshot.projects, existing.projectId, agentId, () => updated),
-      serverTimeOffsetMs: nextOffset, questionsSyncTrigger: nextTrigger, errorCode: null, errorDetail: null,
+      projects: nextProjects,
+      serverTimeOffsetMs: nextOffset,
+      questionsSyncTrigger: nextTrigger,
+      errorCode: null,
+      errorDetail: null,
     });
     return "applied";
-  }
-
-  private applyDurablePayload(event: DurableBoardEvent): void {
-    switch (event.kind) {
-      case "snapshot":
-        this.replaceFromSnapshot(event);
-        return;
-      case "agent_upserted": {
-        const previous = this.agentsById.get(event.agent.id);
-        this.projectsById.set(event.project.id, event.project);
-        this.agentsById.set(event.agent.id, event.agent);
-        if (previous !== undefined && previous.projectId !== event.project.id) {
-          this.pruneEmptyProject(previous.projectId);
-        }
-        return;
-      }
-      case "agent_removed":
-        this.agentsById.delete(event.agentId);
-        this.pruneEmptyProject(event.projectId);
-        return;
-      case "terminal_upserted": {
-        const previous = this.terminalsById.get(event.terminal.id);
-        this.projectsById.set(event.project.id, event.project);
-        this.terminalsById.set(event.terminal.id, event.terminal);
-        if (previous !== undefined && previous.projectId !== event.project.id) {
-          this.pruneEmptyProject(previous.projectId);
-        }
-        return;
-      }
-      case "terminal_removed":
-        this.terminalsById.delete(event.terminalId);
-        this.pruneEmptyProject(event.projectId);
-        return;
-    }
   }
 
   private applyQuestionsChanged(serverTime: string, localNowMs: number): BoardEventApplyStatus {
@@ -189,14 +150,17 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
   private applyDurableEvent(event: DurableBoardEvent, nextDurableSeq: number | null, localNowMs: number): BoardEventApplyStatus {
     const previousAgent = event.kind === "agent_upserted" ? this.agentsById.get(event.agent.id) : event.kind === "agent_removed" ? this.agentsById.get(event.agentId) : undefined;
     const affectsQuestions = durableEventAffectsQuestions(event, previousAgent);
-    this.applyDurablePayload(event);
+    applyDurableBoardPayload(event, this.projectsById, this.agentsById, this.terminalsById);
     const grouped = summarizeProjectGroups(this.projectsById, this.agentsById, this.terminalsById);
+    const nextStallMinutes =
+      event.kind === "snapshot" ? (event.stallMinutes ?? DEFAULT_STALL_MINUTES) : this.snapshot.stallMinutes;
     this.setSnapshot({
       ...this.snapshot, ...grouped,
       hasSnapshot: this.snapshot.hasSnapshot || event.kind === "snapshot",
       lastAppliedDurableSeq: nextDurableSeq,
       serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
       questionsSyncTrigger: affectsQuestions ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger,
+      stallMinutes: nextStallMinutes,
       errorCode: null,
       errorDetail: null,
     });
@@ -223,8 +187,12 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       return "applied";
     }
     if (event.kind === "agent_activity") {
-      return this.applyEphemeralAgentPatch(event.agentId, event.serverTime, localNowMs, false, (a) =>
-        a.activity === event.activity ? a : { ...a, activity: event.activity },
+      const existing = this.agentsById.get(event.agentId);
+      if (existing === undefined) return "ignored";
+      const patched = patchAgentFromActivityEvent(existing, event);
+      return this.applyEphemeralAgentPatch(
+        event.agentId, event.serverTime, localNowMs, false,
+        () => patched.next, patched.anomalyChanged,
       );
     }
     if (event.kind === "conversation_updated") {

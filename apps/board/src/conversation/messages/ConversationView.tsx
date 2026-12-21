@@ -39,6 +39,7 @@ export interface ConversationViewProps {
   readonly questionsController: QuestionsController;
   readonly quotesController: QuoteDraftsController;
   readonly referenceNowMs: number;
+  readonly stallMinutes?: number | undefined;
   readonly agentId: AgentId;
   readonly agent: AgentSummary | null;
   readonly projectName?: string | null | undefined;
@@ -262,7 +263,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
     <section className={stage.isShowingTerminal ? "conversation-view conversation-view--terminal" : "conversation-view"} data-testid="conversation-view">
       <ConversationHeaderBar
         locale={locale} agent={agent} telemetry={conv.snapshot.telemetry} quota={agentQuota}
-        referenceNowMs={props.referenceNowMs} isDisconnected={props.isDisconnected === true}
+        referenceNowMs={props.referenceNowMs} stallMinutes={props.stallMinutes} isDisconnected={props.isDisconnected === true}
         manualTerminalMode={stage.showManualTerminal} sessionsOpen={stage.showSessionsList}
         viewingPreviousSession={conv.viewingSessionId !== null ? { order: stage.viewedSession?.order ?? null } : null}
         onToggleSessions={conv.toggleSessions} onCloseSessions={closeSessionsToChat}

@@ -120,6 +120,7 @@ function ConversationTreeRow(props: {
   readonly row: Extract<FlatTreeRow, { readonly kind: "terminal" }>;
   readonly isSidebar: boolean;
   readonly referenceNowMs: number;
+  readonly stallMinutes?: number;
   readonly selectedAgentId: AgentId | null;
   readonly tabIndex: number;
   readonly onFocusRow: () => void;
@@ -137,6 +138,7 @@ function ConversationTreeRow(props: {
       referenceNowMs={props.referenceNowMs} isSelected={props.selectedAgentId === agent.id}
       tabIndex={props.tabIndex} onFocusRow={props.onFocusRow} onKeyDownRow={props.onKeyDownRow}
       onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
+      {...(props.stallMinutes !== undefined ? { stallMinutes: props.stallMinutes } : {})}
       {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
       {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
     />
@@ -148,6 +150,7 @@ export interface TreeRowItemProps {
   readonly row: FlatTreeRow;
   readonly isSidebar: boolean;
   readonly referenceNowMs: number;
+  readonly stallMinutes?: number;
   readonly selectedAgentId: AgentId | null;
   readonly selectedTerminalId: TerminalId | null;
   readonly tabIndex: number;

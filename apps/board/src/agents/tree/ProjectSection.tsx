@@ -41,6 +41,7 @@ export interface ProjectSectionProps {
   readonly isProjectExpanded: boolean;
   readonly expandedToggleIds: ReadonlySet<string>;
   readonly referenceNowMs: number;
+  readonly stallMinutes?: number;
   readonly selectedAgentId: AgentId | null;
   readonly selectedTerminalId: TerminalId | null;
   readonly onToggleProject: (projectId: ProjectId) => void;
@@ -127,6 +128,7 @@ function ProjectTreeBlock(props: {
   readonly isSidebar: boolean;
   readonly expandedToggleIds: ReadonlySet<string>;
   readonly referenceNowMs: number;
+  readonly stallMinutes?: number;
   readonly selectedAgentId: AgentId | null;
   readonly selectedTerminalId: TerminalId | null;
   readonly onSelectAgent: (agent: AgentSummary) => void;
@@ -161,6 +163,7 @@ function ProjectTreeBlock(props: {
           }}
           onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
           onSelectTerminal={props.onSelectTerminal} onTogglePlainGroup={props.onTogglePlainGroup}
+          {...(props.stallMinutes !== undefined ? { stallMinutes: props.stallMinutes } : {})}
           {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
           {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
         />
@@ -198,6 +201,7 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
           selectedAgentId={props.selectedAgentId} selectedTerminalId={props.selectedTerminalId}
           onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent}
           onSelectTerminal={props.onSelectTerminal} onTogglePlainGroup={props.onTogglePlainGroup}
+          {...(props.stallMinutes !== undefined ? { stallMinutes: props.stallMinutes } : {})}
           {...(props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {})}
           {...(props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {})}
         />

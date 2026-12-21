@@ -105,15 +105,17 @@ export function agentUnhandledTier(status: AgentSummary["status"]): UnhandledPri
   return 3;
 }
 
-export function compareTerminalEntries(a: TerminalEntry, b: TerminalEntry): number {
+export type AgentAttentionComparator = (a: AgentSummary, b: AgentSummary) => number;
+
+export function compareTerminalEntries(
+  a: TerminalEntry,
+  b: TerminalEntry,
+  compareAgents: AgentAttentionComparator = compareAgentSummaries,
+): number {
   const pinDiff = compareOptionalPinOrder(pinOrderKeyOfEntry(a), pinOrderKeyOfEntry(b));
   if (pinDiff !== 0) return pinDiff;
   if (a.kind !== b.kind) return a.kind === "agent" ? -1 : 1;
-  if (a.kind === "agent" && b.kind === "agent") {
-    const tierDiff = agentUnhandledTier(a.agent.status) - agentUnhandledTier(b.agent.status);
-    if (tierDiff !== 0) return tierDiff;
-    return compareAgentSummaries(a.agent, b.agent);
-  }
+  if (a.kind === "agent" && b.kind === "agent") return compareAgents(a.agent, b.agent);
   if (a.kind === "plain" && b.kind === "plain") {
     return comparePlainTerminalSummaries(a.terminal, b.terminal);
   }

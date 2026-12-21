@@ -84,7 +84,7 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
         <ProjectSection
           key={section.project.id} locale={props.locale} section={section} isSidebar={props.isSidebar}
           isProjectExpanded={props.expandedProjectIds.has(section.project.id)} expandedToggleIds={props.expandedToggleIds}
-          referenceNowMs={props.referenceNowMs} selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
+          referenceNowMs={props.referenceNowMs} stallMinutes={props.snapshot.stallMinutes} selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
           onToggleProject={props.onToggleProject} onTogglePlainGroup={props.onTogglePlainGroup}
           onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent} onSelectTerminal={props.onSelectTerminal}
           {...renameOpts} {...pinOpts}
@@ -103,7 +103,7 @@ function BoardDetailStage(props: { readonly main: BoardMainViewProps; readonly s
         key={selection.agentId} locale={main.locale} apiBundle={main.apiBundle}
         conversationStreamAdapter={main.conversationStreamAdapter} conversationCache={main.conversationCache}
         terminalScreenStreamAdapter={main.terminalScreenStreamAdapter} questionsController={main.questionsController}
-        quotesController={main.quotesController} referenceNowMs={main.referenceNowMs}
+        quotesController={main.quotesController} referenceNowMs={main.referenceNowMs} stallMinutes={main.snapshot.stallMinutes}
         isDisconnected={main.isDisconnected} isForegroundQuiet={main.isForegroundQuiet} alertsNode={main.alertsNode}
         {...(main.onTogglePin !== undefined ? { onTogglePin: main.onTogglePin } : {})}
         {...(main.onRenameAgent !== undefined ? { onRenameAgent: main.onRenameAgent } : {})}
@@ -214,7 +214,10 @@ function DesktopSidebar(props: {
 function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, markPendingFocus: () => void) {
   const [expandedToggleIds, setExpandedToggleIds] = useState<ReadonlySet<string>>(() => new Set());
   const subpages = useMainSubpagesState({ projects: props.snapshot.projects, onUnauthorized: props.onUnauthorized, onCloseDrawer: closeDrawer });
-  const sections = useMemo(() => buildTerminalTree(props.snapshot.projects), [props.snapshot.projects]);
+  const sections = useMemo(
+    () => buildTerminalTree(props.snapshot.projects, { referenceNowMs: props.referenceNowMs, stallMinutes: props.snapshot.stallMinutes }),
+    [props.snapshot.projects, props.referenceNowMs, props.snapshot.stallMinutes],
+  );
   const { expandedProjectIds, toggleProject } = useSidebarProjectExpandState(sections, props.selection, { isAutoSelection: props.isAutoSelection === true });
   const togglePlainGroup = useCallback((id: string): void => { setExpandedToggleIds((p) => toggleIdInSet(p, id)); }, []);
   const handleSelectAgent = (agent: AgentSummary): void => {

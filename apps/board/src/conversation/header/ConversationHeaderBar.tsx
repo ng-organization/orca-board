@@ -1,6 +1,5 @@
 import {
   MAX_AGENT_NAME_LENGTH,
-  type AgentStatus,
   type AgentSummary,
   type ConversationTelemetry,
   type GetAgentQuotaOutput,
@@ -9,23 +8,21 @@ import {
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useRef, useState, type ReactElement } from "react";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
+import { DEFAULT_STALL_MINUTES } from "../../agents/state/activity-waiting.ts";
 import {
   formatAgentDisplayName,
-  formatAgentStatusLabel,
-  formatNonWaitingAgentStatusLabel,
   formatProviderLabel,
 } from "../../agents/state/labels.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { resolveTreeRowLabels } from "../../terminals/tree/role-labels.ts";
-import {
-  StatusDotIcon,
-  resolveAgentDotKind,
-  type SidebarStatusDotKind,
-} from "../../terminals/tree/TerminalTreeParts.tsx";
 import { ContextUsageControl } from "./ContextUsageControl.tsx";
 import { formatReasoningEffortLabel, isLongRoleLabel } from "./context-usage-format.ts";
 import { ConversationMenu } from "./ConversationMenu.tsx";
 import { ConversationRenameDialog } from "./ConversationRenameDialog.tsx";
+import {
+  HeaderStatusGroup,
+  HeaderWaitingOrAnomalyMeta,
+} from "./HeaderWaitingAnomalyMeta.tsx";
 
 export interface ViewingPreviousSessionHeaderInfo {
   readonly order: number | null;
@@ -37,6 +34,7 @@ export interface ConversationHeaderBarProps {
   readonly telemetry?: ConversationTelemetry | null | undefined;
   readonly quota?: GetAgentQuotaOutput | null | undefined;
   readonly referenceNowMs?: number | undefined;
+  readonly stallMinutes?: number | undefined;
   readonly isDisconnected?: boolean;
   readonly manualTerminalMode: boolean;
   readonly sessionsOpen?: boolean;
@@ -51,26 +49,6 @@ export interface ConversationHeaderBarProps {
 }
 
 const META_SEP_CLASS = "shrink-0 font-latin text-tree-guide select-none";
-
-const STATUS_TEXT_COLORS: Readonly<Record<AgentStatus, string>> = {
-  working: "text-status-working-fg", waiting: "text-status-waiting-fg",
-  new_reply: "text-status-reply-fg", error: "text-status-error-fg",
-  idle: "text-status-done-fg", unreported: "text-status-unreported-fg",
-};
-const STATUS_DOT_COLORS: Readonly<Record<SidebarStatusDotKind, string>> = {
-  waiting: "text-status-waiting-fg", error: "text-status-error-fg",
-  working: "text-status-working-fg", unseen: "text-status-reply-fg",
-  seen: "text-status-done-fg", unreported: "text-status-unreported-fg",
-};
-const resolveStatusTextColorClass = (status: AgentStatus, isDisconnected: boolean): string =>
-  isDisconnected ? "text-text-muted" : STATUS_TEXT_COLORS[status];
-const resolveStatusDotColorClass = (kind: SidebarStatusDotKind, isDisconnected: boolean): string =>
-  isDisconnected ? "text-text-muted" : STATUS_DOT_COLORS[kind];
-
-function resolveVisibleHeaderStatusLabel(locale: Locale, agent: AgentSummary): LocalizedText {
-  if (agent.status === "waiting") return t(locale, "board.status_waiting");
-  return formatNonWaitingAgentStatusLabel(locale, agent.status);
-}
 
 function HeaderBackButton(props: { readonly label: LocalizedText; readonly onClick: () => void }): ReactElement {
   return (
@@ -111,37 +89,12 @@ function SubpageSubtitleRow(props: {
   );
 }
 
-function HeaderStatusGroup(props: {
-  readonly locale: Locale;
-  readonly agent: AgentSummary;
-  readonly isDisconnected: boolean;
-}): ReactElement {
-  const { locale, agent, isDisconnected } = props;
-  const fullStatusLabel = formatAgentStatusLabel(locale, agent);
-  const visibleStatusLabel = resolveVisibleHeaderStatusLabel(locale, agent);
-  const dotKind = resolveAgentDotKind(agent.status);
-  const dotColorClass = resolveStatusDotColorClass(dotKind, isDisconnected);
-  const statusTextColorClass = resolveStatusTextColorClass(agent.status, isDisconnected);
-  return (
-    <span
-      role="group"
-      aria-label={fullStatusLabel}
-      title={fullStatusLabel}
-      className={mergeClassNames("inline-flex shrink-0 items-center gap-0.5 lg:gap-1", statusTextColorClass)}
-    >
-      <span aria-hidden="true" className={mergeClassNames("inline-flex size-3 shrink-0 items-center justify-center", dotColorClass)}>
-        <StatusDotIcon kind={dotKind} className="size-3 shrink-0" />
-      </span>
-      <span>{visibleStatusLabel}</span>
-    </span>
-  );
-}
-
 function ConversationHeaderSubtitle(props: {
   readonly locale: Locale; readonly agent: AgentSummary; readonly displayName: string;
   readonly telemetry: ConversationTelemetry | null; readonly isDisconnected: boolean;
+  readonly referenceNowMs: number | undefined; readonly stallMinutes: number;
 }): ReactElement {
-  const { locale, agent, displayName, telemetry, isDisconnected } = props;
+  const { locale, agent, displayName, telemetry, isDisconnected, referenceNowMs, stallMinutes } = props;
   const { roleLabel, hideRoleTag } = resolveTreeRowLabels(locale, agent.roleLabel, null, true, displayName);
   const role = roleLabel !== null && roleLabel.length > 0 ? roleLabel : null;
   const roleText = role !== null ? t(locale, "board.terminal_role_tag", { value: role }) : null;
@@ -187,6 +140,10 @@ function ConversationHeaderSubtitle(props: {
       ) : null}
       <span className={META_SEP_CLASS}>{separator}</span>
       <HeaderStatusGroup locale={locale} agent={agent} isDisconnected={isDisconnected} />
+      <HeaderWaitingOrAnomalyMeta
+        locale={locale} agent={agent} isDisconnected={isDisconnected}
+        referenceNowMs={referenceNowMs} stallMinutes={stallMinutes} separatorClassName={META_SEP_CLASS}
+      />
     </div>
   );
 }
@@ -257,7 +214,13 @@ function resolveHeaderChrome(props: ConversationHeaderBarProps, displayName: str
     surfaceClass: "bg-bg-page",
     leftControl: <MobileDrawerTrigger locale={locale} />,
     subtitle: agent !== null
-      ? <ConversationHeaderSubtitle locale={locale} agent={agent} displayName={displayName} telemetry={props.telemetry ?? null} isDisconnected={isDisconnected} />
+      ? (
+        <ConversationHeaderSubtitle
+          locale={locale} agent={agent} displayName={displayName}
+          telemetry={props.telemetry ?? null} isDisconnected={isDisconnected}
+          referenceNowMs={props.referenceNowMs} stallMinutes={props.stallMinutes ?? DEFAULT_STALL_MINUTES}
+        />
+      )
       : null,
     showMenu: true,
   };

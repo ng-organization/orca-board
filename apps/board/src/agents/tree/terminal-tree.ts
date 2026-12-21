@@ -1,4 +1,5 @@
-import type { AgentId, ProjectGroup, ProjectId, TerminalId } from "@orca-board/contract";
+import type { AgentId, AgentSummary, ProjectGroup, ProjectId, TerminalId } from "@orca-board/contract";
+import { attentionSinceOfAgent, compareAgentsByAttention, DEFAULT_STALL_MINUTES } from "../state/activity-waiting.ts";
 import {
   agentUnhandledTier,
   buildTreeEntriesAndRawParents,
@@ -7,12 +8,18 @@ import {
   compareTerminalEntries,
   minPinOrderKey,
   pinOrderKeyOfEntry,
+  type AgentAttentionComparator,
   type GroupEntry,
   type PinOrderKey,
   type TerminalEntry,
   type TreeEntry,
   type UnhandledPriorityTier,
 } from "../../terminals/tree/team-tree-roles.ts";
+
+export interface BuildTerminalTreeOptions {
+  readonly referenceNowMs?: number | undefined;
+  readonly stallMinutes?: number | undefined;
+}
 
 interface BaseTreeNode<TItem> {
   readonly item: TItem;
@@ -51,34 +58,15 @@ export interface ProjectTreeSection {
   readonly plainCount: number;
 }
 
-function compareText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const minTimestamp = (a: string | null, b: string | null): string | null =>
+  a === null ? b : b === null ? a : a <= b ? a : b;
+const minUnhandledTier = (a: UnhandledPriorityTier, b: UnhandledPriorityTier): UnhandledPriorityTier =>
+  a <= b ? a : b;
 
-function minTimestamp(a: string | null, b: string | null): string | null {
-  if (a === null) return b;
-  if (b === null) return a;
-  return a <= b ? a : b;
-}
-
-function compareWaitingOrder(
-  aWaitingSince: string | null,
-  bWaitingSince: string | null,
-): number {
-  const aWaiting = aWaitingSince !== null;
-  const bWaiting = bWaitingSince !== null;
-  if (aWaiting !== bWaiting) return aWaiting ? -1 : 1;
-  if (aWaitingSince !== null && bWaitingSince !== null && aWaitingSince !== bWaitingSince) {
-    return compareText(aWaitingSince, bWaitingSince);
-  }
-  return 0;
-}
-
-function minUnhandledTier(
-  a: UnhandledPriorityTier,
-  b: UnhandledPriorityTier,
-): UnhandledPriorityTier {
-  return a <= b ? a : b;
+function compareWaitingOrder(a: string | null, b: string | null): number {
+  if ((a !== null) !== (b !== null)) return a !== null ? -1 : 1;
+  return a !== null && b !== null && a !== b ? compareText(a, b) : 0;
 }
 
 function compareGroupNodes(a: TeamGroupTreeNode, b: TeamGroupTreeNode): number {
@@ -88,19 +76,22 @@ function compareGroupNodes(a: TeamGroupTreeNode, b: TeamGroupTreeNode): number {
   return tierDiff !== 0 ? tierDiff : compareText(a.item.groupName, b.item.groupName);
 }
 
-function compareTreeNodes(a: AnyTreeNode, b: AnyTreeNode): number {
+function compareTreeNodes(a: AnyTreeNode, b: AnyTreeNode, compareAgents: AgentAttentionComparator): number {
   const pinDiff = compareOptionalPinOrder(a.earliestPin, b.earliestPin);
   if (pinDiff !== 0) return pinDiff;
   if (a.item.kind === "group" && b.item.kind === "group") {
-    return compareGroupNodes(
-      { ...a, item: a.item },
-      { ...b, item: b.item },
-    );
+    return compareGroupNodes({ ...a, item: a.item }, { ...b, item: b.item });
   }
   if (a.item.kind === "group") return b.item.kind === "agent" ? 1 : -1;
   if (b.item.kind === "group") return a.item.kind === "agent" ? -1 : 1;
-  return compareTerminalEntries(a.item, b.item);
+  return compareTerminalEntries(a.item, b.item, compareAgents);
 }
+
+const compareByTier = (a: AgentSummary, b: AgentSummary): number =>
+  agentUnhandledTier(a.status) - agentUnhandledTier(b.status);
+
+const makeAgentAttentionComparator = (options?: BuildTerminalTreeOptions): AgentAttentionComparator =>
+  (a, b) => compareAgentsByAttention(a, b, options?.referenceNowMs, options?.stallMinutes ?? DEFAULT_STALL_MINUTES, compareByTier);
 
 function compareProjectTreeSections(a: ProjectTreeSection, b: ProjectTreeSection): number {
   const pinDiff = compareOptionalPinOrder(a.earliestPin, b.earliestPin);
@@ -188,12 +179,14 @@ function buildNode(
   depth: number,
   entriesByKey: ReadonlyMap<string, TreeEntry>,
   childrenByParent: ReadonlyMap<string, readonly string[]>,
+  options: BuildTerminalTreeOptions | undefined,
+  compareAgents: AgentAttentionComparator,
 ): AnyTreeNode {
   const item = entriesByKey.get(key);
   if (item === undefined) throw new Error(`Missing terminal tree item: ${key}`);
   const children = (childrenByParent.get(key) ?? [])
-    .map((childKey) => buildNode(childKey, depth + 1, entriesByKey, childrenByParent))
-    .sort(compareTreeNodes);
+    .map((childKey) => buildNode(childKey, depth + 1, entriesByKey, childrenByParent, options, compareAgents))
+    .sort((a, b) => compareTreeNodes(a, b, compareAgents));
   const s = partitionNodes(children);
   if (item.kind === "group") {
     return {
@@ -207,7 +200,10 @@ function buildNode(
   }
   const subtreeAgentCount = s.agentCount + (item.kind === "agent" ? 1 : 0);
   const isWaiting = item.kind === "agent" && item.agent.status === "waiting";
-  const selfWaitingSince = isWaiting ? item.agent.statusSince : null;
+  const selfAttentionSince =
+    item.kind === "agent"
+      ? attentionSinceOfAgent(item.agent, options?.referenceNowMs, options?.stallMinutes ?? DEFAULT_STALL_MINUTES)
+      : null;
   const selfUnhandledTier: UnhandledPriorityTier =
     item.kind === "agent" ? agentUnhandledTier(item.agent.status) : 3;
   const earliestPin = minPinOrderKey(s.earliestPin, pinOrderKeyOfEntry(item));
@@ -217,7 +213,7 @@ function buildNode(
     visibleChildren: s.visible, collapsedPlainChildren: s.collapsedPlain,
     collapsedPlainCount: s.collapsedPlainCount, subtreeTerminalCount: s.terminalCount + 1,
     subtreeAgentCount, subtreeWaitingCount: s.waitingCount + (isWaiting ? 1 : 0),
-    earliestWaitingSince: minTimestamp(s.earliestWaitingSince, selfWaitingSince),
+    earliestWaitingSince: minTimestamp(s.earliestWaitingSince, selfAttentionSince),
     unhandledTier: minUnhandledTier(s.unhandledTier, selfUnhandledTier),
     subtreePlainCount: s.plainCount + (item.kind === "plain" ? 1 : 0),
   };
@@ -256,15 +252,17 @@ function indexTreeEdges(projects: readonly ProjectGroup[]): {
  */
 export function buildTerminalTree(
   projects: readonly ProjectGroup[],
+  options?: BuildTerminalTreeOptions,
 ): readonly ProjectTreeSection[] {
+  const compareAgents = makeAgentAttentionComparator(options);
   const { entriesByKey, childrenByParent, rootsByProject } = indexTreeEdges(projects);
   const sections: ProjectTreeSection[] = [];
   for (const project of projects) {
     const rootKeys = rootsByProject.get(project.id);
     if (rootKeys === undefined || rootKeys.length === 0) continue;
     const roots = rootKeys
-      .map((key) => buildNode(key, 0, entriesByKey, childrenByParent))
-      .sort(compareTreeNodes);
+      .map((key) => buildNode(key, 0, entriesByKey, childrenByParent, options, compareAgents))
+      .sort((a, b) => compareTreeNodes(a, b, compareAgents));
     const s = partitionNodes(roots);
     sections.push({
       project, visibleRoots: s.visible, collapsedPlainRoots: s.collapsedPlain,
