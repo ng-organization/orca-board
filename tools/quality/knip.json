@@ -21,10 +21,6 @@
       "entry": ["src/pairing/shell/service-worker.ts", "src/pairing/shell/boot-fallback.ts"],
       "project": ["src/**/*.{ts,tsx}"]
     },
-    "apps/server": {
-      "entry": ["src/service/machine-load-service.ts"],
-      "project": ["src/**/*.{ts,tsx}"]
-    },
     "packages/*": {
       "project": ["src/**/*.{ts,tsx}", "zh-CN/**/*.ts", "en/**/*.ts"]
     },

@@ -102,6 +102,7 @@ export function parseMemInfoAvailablePct(
 
 export function parseLinuxPsiMemoryPressure(
   lines: readonly string[],
+  fallbackPressure: MachineMemoryPressure = "unknown",
 ): MachineMemoryPressure {
   let someAvg10: number | null = null;
   let fullAvg10: number | null = null;
@@ -117,7 +118,7 @@ export function parseLinuxPsiMemoryPressure(
     }
   }
   if (someAvg10 === null && fullAvg10 === null) {
-    return "unknown";
+    return fallbackPressure;
   }
   if (
     (someAvg10 !== null && someAvg10 >= 50) ||
@@ -155,7 +156,7 @@ export function parseLinuxLoadProbeOutput(
     cpuCores,
     loadPerCore: loadAvg1m / cpuCores,
     availableMemoryPct,
-    memoryPressure: parseLinuxPsiMemoryPressure(restLines),
+    memoryPressure: parseLinuxPsiMemoryPressure(restLines, "normal"),
   };
 }
 

@@ -134,9 +134,15 @@ async function probeLocalMemoryDefault(platform: NodeJS.Platform): Promise<Local
       readOptionalFile("/proc/meminfo"),
       readOptionalFile("/proc/pressure/memory"),
     ]);
+    const availableMemoryPct = parseMemInfoAvailablePct(
+      memInfoText.split(/\r?\n/u).map((l) => l.trim()),
+    );
     return {
-      availableMemoryPct: parseMemInfoAvailablePct(memInfoText.split(/\r?\n/u).map((l) => l.trim())),
-      memoryPressure: parseLinuxPsiMemoryPressure(psiText.split(/\r?\n/u).map((l) => l.trim())),
+      availableMemoryPct,
+      memoryPressure: parseLinuxPsiMemoryPressure(
+        psiText.split(/\r?\n/u).map((l) => l.trim()),
+        availableMemoryPct !== null ? "normal" : "unknown",
+      ),
     };
   }
   return { availableMemoryPct: null, memoryPressure: "unknown" };
@@ -260,10 +266,21 @@ export class MachineLoadService {
   }
 
   private async runRemoteProbe(machineName: string): Promise<ProbeOutcome> {
-    const raced = await withTimeout(
-      this.execOnMachine(machineName, ["sh", "-c", REMOTE_LOAD_PROBE_SCRIPT], LOAD_PROBE_TIMEOUT_SECONDS),
-      LOAD_PROBE_TIMEOUT_MS,
-    );
+    let pending: Promise<HerdrExecResult>;
+    try {
+      pending = this.execOnMachine(
+        machineName,
+        ["sh", "-c", REMOTE_LOAD_PROBE_SCRIPT],
+        LOAD_PROBE_TIMEOUT_SECONDS,
+      );
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        status: "probe_failed",
+        reasonCode: classifyErrorReason(err, "exec_rejected"),
+      };
+    }
+    const raced = await withTimeout(pending, LOAD_PROBE_TIMEOUT_MS);
     if (raced.timedOut) return { ok: false, status: "probe_timeout", reasonCode: "timed_out" };
     if (raced.failed) return { ok: false, status: "probe_failed", reasonCode: raced.reasonCode };
     if (raced.value.timed_out) return { ok: false, status: "probe_timeout", reasonCode: "timed_out" };

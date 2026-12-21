@@ -185,9 +185,11 @@ function collectBusyReasons(
     reasons.push("machine_memory_pressure");
   }
   const maxHeavyTasks =
-    snapshot.cpuCores === null
-      ? resolveEffectiveMaxHeavyTasks(0, { ...input.limits, machineCoresPerHeavyTask: 0 }, candidate.overrideMaxHeavyTasks)
-      : resolveEffectiveMaxHeavyTasks(snapshot.cpuCores, input.limits, candidate.overrideMaxHeavyTasks);
+    snapshot.cpuCores !== null
+      ? resolveEffectiveMaxHeavyTasks(snapshot.cpuCores, input.limits, candidate.overrideMaxHeavyTasks)
+      : candidate.overrideMaxHeavyTasks !== undefined && candidate.overrideMaxHeavyTasks !== 0
+        ? candidate.overrideMaxHeavyTasks
+        : null;
   if (input.effectiveHeavyWorkload && maxHeavyTasks !== null && heavyTaskLoad >= maxHeavyTasks) {
     reasons.push("machine_heavy_limit");
   }

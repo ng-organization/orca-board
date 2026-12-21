@@ -35,6 +35,7 @@ import type { CiService } from "./service/ci-service.ts";
 import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
 import type { BoardEventBus } from "./service/event-bus.ts";
 import type { IssuesService } from "./service/issues-service.ts";
+import { LOAD_PROBE_CACHE_TTL_MS, LOAD_PROBE_TIMEOUT_SECONDS, MachineLoadService, REMOTE_LOAD_PROBE_SCRIPT, parseLinuxLoadProbeOutput, parseMacOsLoadProbeOutput, type LocalLoadProbeDeps, type LocalMemoryProbeResult, type MachineLoadProbeMetrics, type MachineLoadProbeOptions, type MachineLoadProbeTarget, type MachineLoadServiceDeps } from "./service/machine-load-service.ts";
 import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
 import { createQuestionService, type QuestionService } from "./service/question-service.ts";
 import { createQuotaService, type QuotaService } from "./service/quota-service.ts";
@@ -43,9 +44,9 @@ import { StagedImageStore } from "./service/staged-image-store.ts";
 import type { WorkGroupService } from "./service/work-group-service.ts";
 
 export {
-  API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig, resolveAccountNumberByShortName, resolveAccountShortNameByNumber,
+  API_PREFIX, ConfigValidationError, LOAD_PROBE_CACHE_TTL_MS, LOAD_PROBE_TIMEOUT_SECONDS, MachineLoadService, REMOTE_LOAD_PROBE_SCRIPT, ServerAlreadyRunningError, loadServerConfig, parseLinuxLoadProbeOutput, parseMacOsLoadProbeOutput, resolveAccountNumberByShortName, resolveAccountShortNameByNumber,
   type AccountsConfigMap, type AgentActionService, type AgentFilesService, type AgentLaunchService, type AgentSlashCommandsService, type AuthService, type BoardEventBus, type BoardService, type ConversationService,
-  type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort, type IssuesService, type LoadConfigOptions, type OwnerSendService, type ProjectResolverPort,
+  type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort, type IssuesService, type LoadConfigOptions, type LocalLoadProbeDeps, type LocalMemoryProbeResult, type MachineLoadProbeMetrics, type MachineLoadProbeOptions, type MachineLoadProbeTarget, type MachineLoadServiceDeps, type OwnerSendService, type ProjectResolverPort,
   type QuestionService, type QuotaSectionConfig, type QuotaService, type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort, type WorkGroupService,
 };
 
