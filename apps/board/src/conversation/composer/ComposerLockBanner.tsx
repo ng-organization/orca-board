@@ -1,6 +1,7 @@
 import {
   hasUnscrubbedHomePath,
   isAgentMachineReachable,
+  isInternalMachineCodeLabel,
   type AgentSummary,
   type PendingQuestion,
 } from "@orca-board/contract";
@@ -53,19 +54,38 @@ function resolveLoginRawDetail(
   return null;
 }
 
+function resolveReadableMachineLabel(
+  ...candidates: readonly (string | null | undefined)[]
+): string | null {
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (trimmed.length > 0 && !isInternalMachineCodeLabel(trimmed)) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
 function buildLoginLockInfo(
   locale: Locale,
   agent: AgentSummary,
   loginQuestion: PendingQuestion | null,
 ): ComposerLockInfo {
   const isMachineScope = loginQuestion?.login?.scope === "machine";
+  const machine = isMachineScope
+    ? resolveReadableMachineLabel(
+        loginQuestion.machineLabel,
+        loginQuestion.machineCode === agent.machineCode ? agent.machineLabel : null,
+      )
+    : resolveReadableMachineLabel(loginQuestion?.machineLabel, agent.machineLabel);
   const reason = isMachineScope
-    ? t(locale, "questions.login_machine_notice", {
-        machine: loginQuestion.machineLabel ?? loginQuestion.machineCode,
-      })
-    : t(locale, "questions.login_agent_notice", {
-        machine: loginQuestion?.machineLabel ?? loginQuestion?.machineCode ?? agent.machineLabel ?? agent.machineCode,
-      });
+    ? machine !== null
+      ? t(locale, "questions.login_machine_notice", { machine })
+      : t(locale, "questions.login_machine_notice_unknown_machine")
+    : machine !== null
+      ? t(locale, "questions.login_agent_notice", { machine })
+      : t(locale, "questions.login_agent_notice_unknown_machine");
   const rawDetail = resolveLoginRawDetail(agent, loginQuestion);
   return {
     kind: "login",

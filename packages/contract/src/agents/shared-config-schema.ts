@@ -105,8 +105,30 @@ export const REMOVED_CONFIG_SECTION_SCHEMAS = {
 export const BoardLocaleSchema = z.enum(["zh-CN", "en"]);
 export type BoardLocale = z.infer<typeof BoardLocaleSchema>;
 
+export const MAX_MACHINE_NAME_LENGTH = 120;
+export const DEFAULT_LOCAL_MACHINE_FALLBACK_NAME = "board-host";
+export const INTERNAL_MACHINE_CODE_NAME_PATTERN = /^m[1-9]\d*$/iu;
+
+export function isInternalMachineCodeLabel(value: string): boolean {
+  return INTERNAL_MACHINE_CODE_NAME_PATTERN.test(value.trim());
+}
+
+export const BoardMachineNameSchema = z
+  .string()
+  .trim()
+  .min(1, "machine_name must be non-empty after trimming")
+  .max(
+    MAX_MACHINE_NAME_LENGTH,
+    `machine_name must be at most ${String(MAX_MACHINE_NAME_LENGTH)} characters`,
+  )
+  .refine(
+    (value) => !INTERNAL_MACHINE_CODE_NAME_PATTERN.test(value),
+    "machine_name must not use an internal machine code format like m1 or m2",
+  );
+
 export const BoardSectionSchema = z.strictObject({
   default_locale: BoardLocaleSchema.optional(),
+  machine_name: BoardMachineNameSchema.optional(),
 });
 export type BoardSectionConfig = z.infer<typeof BoardSectionSchema>;
 

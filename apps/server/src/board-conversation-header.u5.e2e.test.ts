@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { resolveLocalMachineDisplayName } from "./adapters/config.ts";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { NARROW, withConversationBoard } from "./board-conversation-style-test-fixture.ts";
 import {
@@ -72,15 +73,17 @@ interface StatusCase {
   readonly colorKind: keyof ColorTokens;
 }
 
+const LOCAL_MACHINE_RE = resolveLocalMachineDisplayName(null).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
 const STATUS_CASES: readonly StatusCase[] = [
-  { id: "m1:t1", name: "liaison-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "处理中", en: "Processing" }, expectedMeta: { "zh-CN": /^对接\s*·\s*Claude Code\s*·\s*处理中$/u, en: /^Liaison\s*·\s*Claude Code\s*·\s*Processing$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "working" },
-  { id: "m1:t2", name: "reply-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "待查看", en: "To review" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*待查看$/u, en: /^Claude Code\s*·\s*To review$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "reply" },
-  { id: "m1:t3", name: "idle-agy", provider: { "zh-CN": "agy", en: "agy" }, visibleWord: { "zh-CN": "完成", en: "Done" }, expectedMeta: { "zh-CN": /^agy\s*·\s*完成$/u, en: /^agy\s*·\s*Done$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "done" },
-  { id: "m1:t4", name: "unknown-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "未知", en: "Unknown" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*未知$/u, en: /^Claude Code\s*·\s*Unknown$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "unreported" },
-  { id: "m1:t5", name: "wait-approve", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "等你", en: "Waiting" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*等你$/u, en: /^Claude Code\s*·\s*Waiting$/u }, fullDetail: { "zh-CN": "等你 · 要批准", en: "Waiting · Approval" }, forbiddenVisible: { "zh-CN": /要批准/u, en: /Approval/iu }, colorKind: "waiting" },
-  { id: "m1:t6", name: "wait-answer", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "等你", en: "Waiting" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*等你$/u, en: /^Claude Code\s*·\s*Waiting$/u }, fullDetail: { "zh-CN": "等你 · 要回答", en: "Waiting · Answer" }, forbiddenVisible: { "zh-CN": /要回答/u, en: /Answer/iu }, colorKind: "waiting" },
-  { id: "m1:t7", name: "wait-login", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "等你", en: "Waiting" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*等你$/u, en: /^Claude Code\s*·\s*Waiting$/u }, fullDetail: { "zh-CN": "等你 · 要登录", en: "Waiting · Login" }, forbiddenVisible: { "zh-CN": /要登录/u, en: /Login/iu }, colorKind: "waiting" },
-  { id: "m1:t8", name: "error-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "出错", en: "Error" }, expectedMeta: { "zh-CN": /^Claude Code\s*·\s*出错$/u, en: /^Claude Code\s*·\s*Error$/u }, fullDetail: null, forbiddenVisible: null, colorKind: "error" },
+  { id: "m1:t1", name: "liaison-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "处理中", en: "Processing" }, expectedMeta: { "zh-CN": new RegExp(`^对接\\s*·\\s*${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*处理中$`, "u"), en: new RegExp(`^Liaison\\s*·\\s*${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*Processing$`, "u") }, fullDetail: null, forbiddenVisible: null, colorKind: "working" },
+  { id: "m1:t2", name: "reply-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "待查看", en: "To review" }, expectedMeta: { "zh-CN": new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*待查看$`, "u"), en: new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*To review$`, "u") }, fullDetail: null, forbiddenVisible: null, colorKind: "reply" },
+  { id: "m1:t3", name: "idle-agy", provider: { "zh-CN": "agy", en: "agy" }, visibleWord: { "zh-CN": "完成", en: "Done" }, expectedMeta: { "zh-CN": new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*agy\\s*·\\s*完成$`, "u"), en: new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*agy\\s*·\\s*Done$`, "u") }, fullDetail: null, forbiddenVisible: null, colorKind: "done" },
+  { id: "m1:t4", name: "unknown-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "未知", en: "Unknown" }, expectedMeta: { "zh-CN": new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*未知$`, "u"), en: new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*Unknown$`, "u") }, fullDetail: null, forbiddenVisible: null, colorKind: "unreported" },
+  { id: "m1:t5", name: "wait-approve", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "等你", en: "Waiting" }, expectedMeta: { "zh-CN": new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*等你$`, "u"), en: new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*Waiting$`, "u") }, fullDetail: { "zh-CN": "等你 · 要批准", en: "Waiting · Approval" }, forbiddenVisible: { "zh-CN": /要批准/u, en: /Approval/iu }, colorKind: "waiting" },
+  { id: "m1:t6", name: "wait-answer", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "等你", en: "Waiting" }, expectedMeta: { "zh-CN": new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*等你$`, "u"), en: new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*Waiting$`, "u") }, fullDetail: { "zh-CN": "等你 · 要回答", en: "Waiting · Answer" }, forbiddenVisible: { "zh-CN": /要回答/u, en: /Answer/iu }, colorKind: "waiting" },
+  { id: "m1:t7", name: "wait-login", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "等你", en: "Waiting" }, expectedMeta: { "zh-CN": new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*等你$`, "u"), en: new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*Waiting$`, "u") }, fullDetail: { "zh-CN": "等你 · 要登录", en: "Waiting · Login" }, forbiddenVisible: { "zh-CN": /要登录/u, en: /Login/iu }, colorKind: "waiting" },
+  { id: "m1:t8", name: "error-bot", provider: { "zh-CN": "Claude Code", en: "Claude Code" }, visibleWord: { "zh-CN": "出错", en: "Error" }, expectedMeta: { "zh-CN": new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*出错$`, "u"), en: new RegExp(`^${LOCAL_MACHINE_RE}\\s*·\\s*Claude Code\\s*·\\s*Error$`, "u") }, fullDetail: null, forbiddenVisible: null, colorKind: "error" },
 ];
 
 async function readColorTokens(page: Page): Promise<ColorTokens> {

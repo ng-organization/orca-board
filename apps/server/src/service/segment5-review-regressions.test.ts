@@ -73,7 +73,7 @@ function makeFakeBoardHarness(opts?: {
         address: "t1", name: found.name, parent: null, labels: { ...(opts?.terminalLabels ?? {}) }, argv: ["claude"], cwd: "/work",
         state: "live", created_ms: Date.parse(found.statusSince), title: "", turn: found.turnSeq, reported: true, status: null, foreground: null,
       };
-      return { summary: found, project: proj, terminal, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true } };
+      return { summary: found, project: proj, terminal, hcAddress: "t1", machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true } };
     },
     getTerminalRuntime: () => null, notifyConversationUpdated: () => undefined,
     onAgentLifecycleChange: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },

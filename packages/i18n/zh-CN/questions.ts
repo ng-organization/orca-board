@@ -31,8 +31,12 @@ export const zhCnQuestions = {
   "questions.observed_options_readonly_label": "识别到的选项（只读）",
   "questions.login_agent_notice":
     "这个 AI 正在等登录，请回到电脑 {machine} 的终端完成登录。看板不会代输密码，也不转发登录链接。",
+  "questions.login_agent_notice_unknown_machine":
+    "这个 AI 正在等登录，请回到对应电脑的终端完成登录。看板不会代输密码，也不转发登录链接。",
   "questions.login_machine_notice":
     "电脑 {machine} 需要重新登录，请直接去对应电脑完成登录。看板不会代输密码，也不转发登录链接。",
+  "questions.login_machine_notice_unknown_machine":
+    "对应电脑需要重新登录，请直接去对应电脑完成登录。看板不会代输密码，也不转发登录链接。",
   "questions.feedback_already_answered": "这个问题已在别处回答，已为你刷新列表。",
   "questions.feedback_withdrawn":
     "这个问题已被撤回或已在终端处理，已为你刷新列表。",

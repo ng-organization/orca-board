@@ -52,29 +52,20 @@ export interface ConversationHeaderBarProps {
 
 const META_SEP_CLASS = "shrink-0 font-latin text-tree-guide select-none";
 
-function resolveStatusTextColorClass(status: AgentStatus, isDisconnected: boolean): string {
-  if (isDisconnected) return "text-text-muted";
-  switch (status) {
-    case "working": return "text-status-working-fg";
-    case "waiting": return "text-status-waiting-fg";
-    case "new_reply": return "text-status-reply-fg";
-    case "error": return "text-status-error-fg";
-    case "idle": return "text-status-done-fg";
-    case "unreported": return "text-status-unreported-fg";
-  }
-}
-
-function resolveStatusDotColorClass(kind: SidebarStatusDotKind, isDisconnected: boolean): string {
-  if (isDisconnected) return "text-text-muted";
-  switch (kind) {
-    case "waiting": return "text-status-waiting-fg";
-    case "error": return "text-status-error-fg";
-    case "working": return "text-status-working-fg";
-    case "unseen": return "text-status-reply-fg";
-    case "seen": return "text-status-done-fg";
-    case "unreported": return "text-status-unreported-fg";
-  }
-}
+const STATUS_TEXT_COLORS: Readonly<Record<AgentStatus, string>> = {
+  working: "text-status-working-fg", waiting: "text-status-waiting-fg",
+  new_reply: "text-status-reply-fg", error: "text-status-error-fg",
+  idle: "text-status-done-fg", unreported: "text-status-unreported-fg",
+};
+const STATUS_DOT_COLORS: Readonly<Record<SidebarStatusDotKind, string>> = {
+  waiting: "text-status-waiting-fg", error: "text-status-error-fg",
+  working: "text-status-working-fg", unseen: "text-status-reply-fg",
+  seen: "text-status-done-fg", unreported: "text-status-unreported-fg",
+};
+const resolveStatusTextColorClass = (status: AgentStatus, isDisconnected: boolean): string =>
+  isDisconnected ? "text-text-muted" : STATUS_TEXT_COLORS[status];
+const resolveStatusDotColorClass = (kind: SidebarStatusDotKind, isDisconnected: boolean): string =>
+  isDisconnected ? "text-text-muted" : STATUS_DOT_COLORS[kind];
 
 function resolveVisibleHeaderStatusLabel(locale: Locale, agent: AgentSummary): LocalizedText {
   if (agent.status === "waiting") return t(locale, "board.status_waiting");
@@ -154,6 +145,8 @@ function ConversationHeaderSubtitle(props: {
   const { roleLabel, hideRoleTag } = resolveTreeRowLabels(locale, agent.roleLabel, null, true, displayName);
   const role = roleLabel !== null && roleLabel.length > 0 ? roleLabel : null;
   const roleText = role !== null ? t(locale, "board.terminal_role_tag", { value: role }) : null;
+  const rawMachineLabel = agent.machineLabel?.trim() ?? "";
+  const machineLabel = rawMachineLabel.length > 0 ? rawMachineLabel : null;
   const separator = t(locale, "conversation.header_meta_separator");
   const rawShortModel = telemetry?.modelShortName?.trim() ?? "";
   const modelShortName = rawShortModel.length > 0 ? rawShortModel : null;
@@ -168,6 +161,14 @@ function ConversationHeaderSubtitle(props: {
       {roleText !== null && !hideRoleTag ? (
         <>
           <span title={roleText} className={isLongRoleLabel(roleText) ? "meta-role-long truncate" : "shrink-0"}>{roleText}</span>
+          <span className={META_SEP_CLASS}>{separator}</span>
+        </>
+      ) : null}
+      {machineLabel !== null ? (
+        <>
+          <span data-testid="conversation-header-machine" title={t(locale, "board.machine_label", { label: machineLabel })} className="min-w-0 shrink truncate">
+            {t(locale, "board.machine_label", { label: machineLabel })}
+          </span>
           <span className={META_SEP_CLASS}>{separator}</span>
         </>
       ) : null}

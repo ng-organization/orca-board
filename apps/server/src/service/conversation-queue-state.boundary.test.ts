@@ -78,7 +78,7 @@ function buildTargetRuntime(): AgentRuntimeTarget {
       title: "", turn: 1, reported: true, pid: 222, status: { state: "working" },
     },
     hcAddress: "t9",
-    machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true },
+    machineInfo: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true },
   };
 }
 

@@ -44,7 +44,7 @@ it("prepareSnapshotTerminalsBounded stops claiming new terminals and drains acti
   vi.spyOn(machines, "resolveForAddress").mockImplementation((address: string) => {
     calls += 1;
     if (address === "t1") throw boom;
-    return { machineCode: "m1", hcMachineName: null, machineConnected: true };
+    return { machineCode: "m1", hcMachineName: null, machineLabel: "board-host", machineConnected: true };
   });
 
   const promise = prepareSnapshotTerminalsBounded({

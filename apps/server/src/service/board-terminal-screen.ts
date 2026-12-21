@@ -43,6 +43,7 @@ export interface BoardServiceOptions {
   readonly statusClearGraceMs?: number;
   readonly extraKnownCommands?: readonly KnownCommandRule[];
   readonly remoteAliases?: RemoteAliases;
+  readonly localMachineLabel?: string;
   readonly homeDir?: string;
   readonly now?: () => Date;
 }
@@ -74,6 +75,7 @@ export interface BoardService {
   subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void>;
   closeDeviceSubscribers?(deviceId: DeviceId): number;
   listMachineStates(): readonly MachineRuntimeInfo[];
+  getMachineLabel?(machineCode: MachineCode): string | null;
   getLocalCoreId?(): string | null;
   pollMachinesOnce(): Promise<void>;
   pruneExpiredCrashesOnce(): void;
@@ -146,6 +148,9 @@ function resolveRuntimeMachineTarget(
   return {
     machineCode,
     hcMachineName: info?.hcMachineName ?? null,
+    machineLabel: isLocalMachineCode(machineCode)
+      ? machines.getLocalMachineLabel()
+      : (info?.hcMachineName ?? machines.getMachineLabel(machineCode)),
     machineConnected: isLocalMachineCode(machineCode) || info?.state === "connected",
   };
 }

@@ -1,4 +1,4 @@
-import { isAgentMachineReachable, type AgentSummary } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, isAgentMachineReachable, type AgentSummary } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, useRef, type KeyboardEvent, type ReactElement } from "react";
 import { RenamableAgentRowBody, useAgentRowRename } from "../../conversation/rename/AgentRowRename.tsx";
@@ -72,7 +72,7 @@ function AgentRowPrimaryLine(props: {
           groupLabel={groupLabel}
           hideRoleTag={hideRoleTag}
         />
-        {agent.machineLabel !== null ? (
+        {agent.machineCode !== LOCAL_MACHINE_CODE && agent.machineLabel !== null ? (
           <span
             className={mergeClassNames("machine-tag", !machineReachable && "machine-tag--offline")}
             title={!machineReachable ? t(locale, "board.machine_unreachable") : undefined}

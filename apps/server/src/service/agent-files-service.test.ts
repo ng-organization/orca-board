@@ -67,6 +67,7 @@ function makeRuntime(overrides: {
     machineInfo: {
       machineCode,
       hcMachineName: overrides.hcMachineName ?? (machineCode === "m1" ? null : "box2"),
+      machineLabel: overrides.hcMachineName ?? (machineCode === "m1" ? "board-host" : "box2"),
       machineConnected: overrides.machineConnected ?? true,
     },
   };

@@ -1,5 +1,6 @@
 import {
   AgentIdSchema,
+  DEFAULT_LOCAL_MACHINE_FALLBACK_NAME,
   TerminalIdSchema,
   buildRemoteProjectAliasTargets,
   resolveRemoteProjectAlias,
@@ -73,6 +74,7 @@ function restoreLineageAndCrashes(
   store: BoardServiceOptions["store"],
   nowIso: string,
   remoteProjectAliases: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>,
+  localMachineLabel: string,
 ): {
   readonly projectsById: Map<string, ProjectSummary>;
   readonly publishedByAgentId: Map<AgentId, PublishedEntry>;
@@ -84,7 +86,7 @@ function restoreLineageAndCrashes(
   const lineage = new ProjectLineageTracker();
   const preRestartAgentIds = new Set<AgentId>();
   for (const rec of store.listAgentRecords()) preRestartAgentIds.add(rec.agentId);
-  for (const restored of loadActiveCrashEntries(store, nowIso, remoteProjectAliases)) {
+  for (const restored of loadActiveCrashEntries(store, nowIso, remoteProjectAliases, localMachineLabel)) {
     projectsById.set(restored.entry.project.id, restored.entry.project);
     publishedByAgentId.set(restored.agentId, restored.entry);
     lineage.set(
@@ -121,10 +123,11 @@ export function createBoardRuntimeState(
   },
 ): BoardRuntimeState {
   const now = options.now ?? (() => new Date());
-  const machines = new MachineRegistry(options.store);
+  const localMachineLabel = options.localMachineLabel ?? DEFAULT_LOCAL_MACHINE_FALLBACK_NAME;
+  const machines = new MachineRegistry(options.store, localMachineLabel);
   const terminalsByAddress = new Map<string, HerdrTerminal>();
   const remoteProjectAliases = buildRemoteProjectAliasTargets(options.remoteAliases);
-  const restored = restoreLineageAndCrashes(options.store, now().toISOString(), remoteProjectAliases);
+  const restored = restoreLineageAndCrashes(options.store, now().toISOString(), remoteProjectAliases, localMachineLabel);
   const recognizeProvider = (terminal: HerdrTerminal, agentId: AgentId) =>
     recognizeAgentProvider({
       terminal,

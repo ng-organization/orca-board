@@ -3,6 +3,7 @@ import {
   BoardSectionSchema,
   HerdrSectionSchema,
   LoggingSectionSchema,
+  MAX_MACHINE_NAME_LENGTH,
   ModelAssignmentSchema,
   ProjectsSectionSchema,
   QuotaToolsSectionSchema,
@@ -19,6 +20,7 @@ import {
 } from "@orca-board/contract";
 import {
   ORCA_DEFAULT_LOCALE_ENV,
+  ORCA_MACHINE_NAME_ENV,
   ORCA_PORT_ENV,
   findTomlPathLine,
   mergeConfigRecords as mergeRawConfigObjects,
@@ -208,6 +210,9 @@ export function hintForConfigZodIssue(
   }
   if (pathText === "board.default_locale") {
     return `Set board.default_locale to "zh-CN" or "en", or omit it to fall back to browser language (override via ${ORCA_DEFAULT_LOCALE_ENV}).`;
+  }
+  if (pathText === "board.machine_name") {
+    return `Set board.machine_name to a non-empty name (1–${String(MAX_MACHINE_NAME_LENGTH)} characters) without internal codes like "m1" (override via ${ORCA_MACHINE_NAME_ENV}).`;
   }
   const quotaHint = QUOTA_RANGE_HINTS[pathText];
   if (quotaHint !== undefined) {

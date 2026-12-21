@@ -31,7 +31,7 @@ function remoteRuntime(): AgentRuntimeTarget {
     },
     project: { kind: "remote_repo", id: PROJECT_ID, machineCode: null, name: "demo" },
     terminal, hcAddress: "t1",
-    machineInfo: { machineCode: REMOTE_MACHINE, hcMachineName: "box-b", machineConnected: true },
+    machineInfo: { machineCode: REMOTE_MACHINE, hcMachineName: "box-b", machineLabel: "box-b", machineConnected: true },
   };
 }
 
