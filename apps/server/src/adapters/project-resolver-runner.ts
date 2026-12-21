@@ -210,14 +210,24 @@ export async function probeProjectOnce(params: {
     try {
       canonicalCwd = await params.ctx.resolveLocalRealpath(params.cwd);
     } catch (err: unknown) {
-      logGitTransientFailure({
-        logger: params.ctx.logger,
+      const classified = classifyRealpathError(err);
+      const durationMs = Math.max(0, params.ctx.now() - startedMs);
+      if (classified.kind === "transient") {
+        logGitTransientFailure({
+          logger: params.ctx.logger,
+          machineCode: params.machineCode,
+          scope: "local",
+          reason: classified.reason,
+          durationMs,
+        });
+        return { project: params.lastKnown ?? RESOLVING_PROJECT_SUMMARY, cacheable: false };
+      }
+      params.ctx.logger.warn("local_realpath_failed", {
         machineCode: params.machineCode,
-        scope: "local",
-        reason: classifyRealpathError(err),
-        durationMs: Math.max(0, params.ctx.now() - startedMs),
+        reason: classified.reason,
+        durationMs,
       });
-      return { project: params.lastKnown ?? RESOLVING_PROJECT_SUMMARY, cacheable: false };
+      return { project: OTHER_PROJECT_SUMMARY, cacheable: true };
     }
     return resolveWithGitRunner({
       ctx: params.ctx,

@@ -1,5 +1,5 @@
 import { LOCAL_MACHINE_CODE, OTHER_PROJECT_SUMMARY } from "@orca-board/contract";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { HerdrRpcError } from "./herdr-connection.ts";
 import { fakeHcExecResult } from "./herdr-exec-test-fixture.ts";
 import type { HerdrClientPort } from "./herdr-types.ts";
@@ -213,4 +213,42 @@ it("keeps previously resolved remote repo after machine disconnects and TTL expi
   });
   expect(offlineUnseen).toEqual(OTHER_PROJECT_SUMMARY);
   expect(execCalls).toBe(2);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+it("falls back to other without retrying when local realpath throws permanent EACCES or ENOTDIR", async () => {
+  vi.useFakeTimers();
+  const resolver = createProjectResolver({
+    herdrClient: {
+      start: () => Promise.resolve(),
+      listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
+      listMachines: () => Promise.resolve([]),
+      execOnMachine: () => Promise.resolve(fakeHcExecResult({ stdout: "", ms: 1 })),
+      isConnected: () => true,
+      close: () => Promise.resolve(),
+    },
+    cacheTtlMs: 60_000,
+    remoteExecTimeoutSeconds: 5,
+    retryBackoffMs: [100],
+    logger: createNoopLogger(),
+    resolveLocalRealpath: (cwd) =>
+      Promise.reject(
+        cwd === "/restricted/denied"
+          ? Object.assign(new Error("EACCES: denied"), { code: "EACCES" })
+          : Object.assign(new Error("ENOTDIR: not a dir"), { code: "ENOTDIR" }),
+      ),
+    runLocalGit: () => Promise.resolve({ ok: false, kind: "git_exit", reason: "unused" }),
+  });
+
+  expect(await resolver.resolveProject({
+    machineCode: "m1", hcMachineName: null, cwd: "/restricted/denied", machineConnected: true,
+  })).toEqual(OTHER_PROJECT_SUMMARY);
+  expect(await resolver.resolveProject({
+    machineCode: "m1", hcMachineName: null, cwd: "/restricted/notdir", machineConnected: true,
+  })).toEqual(OTHER_PROJECT_SUMMARY);
+  expect(vi.getTimerCount()).toBe(0);
+  resolver.dispose?.();
 });

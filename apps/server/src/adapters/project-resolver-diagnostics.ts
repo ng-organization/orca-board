@@ -57,15 +57,33 @@ export function classifyLocalGitError(err: unknown): {
   return { kind: "transient", reason: "local_git_transient_error" };
 }
 
-export function classifyRealpathError(err: unknown): string {
+const TRANSIENT_REALPATH_CODES: ReadonlySet<string> = new Set([
+  "EMFILE",
+  "ENFILE",
+  "EIO",
+  "EAGAIN",
+  "EBUSY",
+  "EINTR",
+  "ENOMEM",
+  "ETIMEDOUT",
+]);
+
+export function classifyRealpathError(err: unknown): {
+  readonly kind: "permanent" | "transient";
+  readonly reason: string;
+} {
   const code =
     err instanceof Error && "code" in err && typeof err.code === "string"
       ? err.code
       : null;
-  if (code !== null && SAFE_REASON_TOKEN_RE.test(code)) {
-    return `local_realpath_${code}`;
+  const reason =
+    code !== null && SAFE_REASON_TOKEN_RE.test(code)
+      ? `local_realpath_${code}`
+      : "local_realpath_failed";
+  if (code !== null && TRANSIENT_REALPATH_CODES.has(code)) {
+    return { kind: "transient", reason };
   }
-  return "local_realpath_failed";
+  return { kind: "permanent", reason };
 }
 
 function sanitizeTransientReason(raw: string, fallback: string): string {
