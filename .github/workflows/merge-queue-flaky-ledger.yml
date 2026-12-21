@@ -1,0 +1,53 @@
+# 合并队列偶发失败台账：监听 ci 工作流的 workflow_run completed，
+# 仅在 merge_group 且 failure 时（或手工 workflow_dispatch 补录指定 run_id 时）
+# 运行默认分支主干脚本，绝不检出合并队列临时提交或 PR 代码。
+name: merge-queue-flaky-ledger
+
+on:
+  workflow_run:
+    workflows: ["ci"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "要补录的 merge_group ci workflow run ID"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: merge-queue-flaky-ledger
+  cancel-in-progress: false
+
+jobs:
+  record:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'merge_group' &&
+       github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install base branch dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Record merge queue flaky failures
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TARGET_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.run_id || github.event.workflow_run.id }}
+        run: |
+          node tools/run-with-ci-env.ts node tools/ci-guards/flaky-ledger/record-merge-queue-flaky.ts \
+            --run-id "$TARGET_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY"
