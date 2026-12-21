@@ -2,13 +2,16 @@ import { RELEASE_REPOSITORY } from "@orca-board/contract";
 import type { DocsCheckSource, DocsViolation } from "./bilingual.ts";
 import { splitMarkdownLines } from "./markdown-lines.ts";
 
-const OFFICIAL_INSTALL_SCRIPT_URL = `https://github.com/${RELEASE_REPOSITORY}/releases/latest/download/install.sh`;
+const OFFICIAL_RELEASE_URL_PREFIX = `https://github.com/${RELEASE_REPOSITORY}/releases/`;
+const OFFICIAL_INSTALL_SCRIPT_URL = `${OFFICIAL_RELEASE_URL_PREFIX}latest/download/install.sh`;
 
-const PLACEHOLDER_INSTALL_URL_PATTERNS: readonly RegExp[] = [
-  /<(?!https?:\/\/)[^<>\s]*url[^<>\s]*>/iu,
-  /https?:\/\/(?:[\w-]+\.)*example\.(?:com|org|net|invalid)\/\S*install\.sh\b/iu,
-  /https?:\/\/github\.com\/<[^<>\s]+>\/<[^<>\s]+>\S*install\.sh\b/iu,
-];
+const ANGLE_URL_PLACEHOLDER_PATTERN = /<(?!https?:\/\/)[^<>\s]*url[^<>\s]*>/iu;
+const HTTP_URL_PATTERN = /https?:\/\/[^\s`"'()[\]]+/giu;
+const URL_ANGLE_PLACEHOLDER_PATTERN = /<[^<>\s]+>/u;
+const URL_OWNER_REPO_PATTERN = /\bOWNER\/REPO\b/iu;
+const EXAMPLE_HOST_URL_PATTERN =
+  /^https?:\/\/(?:[\w-]+\.)*example\.(?:com|org|net|test|invalid)(?:[/:?#]|$)/iu;
+const INSTALL_SCRIPT_URL_SUFFIX_PATTERN = /\/install\.sh(?:\.sig)?(?:[?#].*)?$/iu;
 
 function isInstallUrlCheckedDoc(filePath: string): boolean {
   return (
@@ -18,10 +21,29 @@ function isInstallUrlCheckedDoc(filePath: string): boolean {
   );
 }
 
+function isDisallowedHttpUrl(rawUrl: string): boolean {
+  const url = rawUrl.replace(/[.,;:!?]+$/u, "");
+  if (
+    URL_ANGLE_PLACEHOLDER_PATTERN.test(url) ||
+    URL_OWNER_REPO_PATTERN.test(url) ||
+    EXAMPLE_HOST_URL_PATTERN.test(url)
+  ) {
+    return true;
+  }
+  return (
+    INSTALL_SCRIPT_URL_SUFFIX_PATTERN.test(url) &&
+    !url.startsWith(OFFICIAL_RELEASE_URL_PREFIX)
+  );
+}
+
 function findPlaceholderUrlMatch(line: string): string | null {
-  for (const pattern of PLACEHOLDER_INSTALL_URL_PATTERNS) {
-    const match = pattern.exec(line);
-    if (match !== null) return match[0];
+  const angleMatch = ANGLE_URL_PLACEHOLDER_PATTERN.exec(line);
+  if (angleMatch !== null) return angleMatch[0];
+  for (const urlMatch of line.matchAll(HTTP_URL_PATTERN)) {
+    const candidate = urlMatch[0];
+    if (isDisallowedHttpUrl(candidate)) {
+      return candidate.replace(/[.,;:!?]+$/u, "");
+    }
   }
   return null;
 }
@@ -46,7 +68,7 @@ export async function checkInstallUrlPlaceholders(
         violations.push({
           file: filePath,
           line: lineIdx + 1,
-          message: `发现占位下载地址 "${found}"；请改用正式下载地址 ${OFFICIAL_INSTALL_SCRIPT_URL}。`,
+          message: `发现占位或非官方下载地址 "${found}"；请改用正式下载地址 ${OFFICIAL_INSTALL_SCRIPT_URL}。`,
         });
       }
     }

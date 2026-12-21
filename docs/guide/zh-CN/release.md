@@ -27,21 +27,26 @@ pnpm run release:keygen
 
 ## 打标签、盖章与发布
 
-1. 确认目标提交已在 `main` 主干，创建并推送语义化标签 `vX.Y.Z`（首次发版前可先在一个预发布测试标签上跑通整套流程）：
+1. **演练打包**：不占用版本号和发版序号时，先在 GitHub Actions 手动触发 `release` 工作流的 `workflow_dispatch` 并保持 `dry_run=true`，验证四平台打包与冒烟检查。
+2. **创建并推送标签**：确认目标提交已在 `main` 主干后，打 `vX.Y.Z` 语义化标签并推送（`release` 工作流只认主干上的 `vX.Y.Z` 标签，并默认创建普通草稿 Release）：
 
 ```bash
 git tag v<version> main
 git push origin v<version>
 ```
 
-2. GitHub Actions 的 `release` 工作流会校验主干祖先关系与固定公钥，打包四个平台归档、导出 `install.sh`、生成 `SHA256SUMS.txt` 与 `release-manifest.json`，对压缩包、`SHA256SUMS.txt` 与 `install.sh` 一并签发构建来源证明（artifact attestation），随后创建草稿 Release。
-3. 草稿就绪后，维护者在本机非 AI 终端执行盖章命令：
+3. **生成草稿与来源证明**：`release` 工作流会校验主干祖先关系与固定公钥，打包四个平台归档、导出 `install.sh`、生成 `SHA256SUMS.txt` 与 `release-manifest.json`，对压缩包、`SHA256SUMS.txt` 与 `install.sh` 一并签发构建来源证明（artifact attestation），随后创建草稿 Release。
+4. **本地盖章上传与公开**：草稿就绪后，维护者在本机非 AI 终端执行盖章命令。命令会先核验草稿资产与构建来源证明，再从本地干净导出目标提交重打四个包并逐字节比对 `install.sh`；全部一致后才询问一次私钥密码，签出并先后上传 `release-manifest.sig.json` 与 `install.sh.sig`：
 
 ```bash
+# 正式发布：上传两份签名并公开为 latest Release
 pnpm run release:sign -- --tag v<version>
+
+# 对草稿做演练或先人工核对草稿资产：先加 --no-publish 仅上传签名、不公开
+pnpm run release:sign -- --tag v<version> --no-publish
 ```
 
-命令会先核验草稿资产与构建来源证明，再从本地干净导出目标提交重打四个包并逐字节比对 `install.sh`；全部一致后才询问一次私钥密码，签出并先后上传 `release-manifest.sig.json` 与 `install.sh.sig`，全部上传完成后再公开该 Release。
+若确需将该版本标为预发布（而非公开为 `latest`），须在公开前先执行 `gh release edit v<version> --prerelease --repo ng-organization/orca-board` 再公开；注意公开后的预发布仍会占用该 `vX.Y.Z` 版本号与只增不减的发版序号 `releaseSeq`。
 
 ## 验签 install.sh 与发布产物
 
@@ -77,5 +82,5 @@ pnpm run release:keygen -- --force
 ```
 
 3. 按上述办法将新私钥离线备份进密钥库，只把新公钥提交到 `apps/cli/src/release/release-signing.pub.pem` 并合入主干。
-4. 发布换钥公告，明确列出旧公钥停用时间、新公钥 64 位 SHA-256 指纹与受影响版本，并用新密钥发布新版本。
-5. 已经装了旧版 `orca-board` 的机器仍认本地旧公钥，会自动拒绝新密钥签出的升级包；需先核对新公钥指纹，执行 `orca uninstall` 卸载后再带 `--expected-key-fingerprint` 重新安装新版。
+4. 发布换钥公告，明确列出旧公钥停用时间与旧公钥指纹、新公钥 64 位 SHA-256 指纹及换钥后的版本号，并用新密钥发布新版本。
+5. 已经装了旧版 `orca-board` 的机器仍认本地旧公钥，会自动拒绝新密钥签出的升级包；需先核对新公钥指纹，执行 `orca uninstall` 卸载后再带 `--expected-key-fingerprint` 重新安装新版。注意：私钥一旦泄露，已装机器在手动卸载重装前仍会信任旧钥匙，请尽快发布换钥公告提醒重装。
