@@ -11,7 +11,7 @@ import {
 import {
   OptionalTruncatedLoader,
   type BlockLoaderContext,
-} from "../messages/ConversationMessageBubbles.tsx";
+} from "../session/TruncatedOutputLoader.tsx";
 import {
   classifyToolCategory,
   formatTraceGroupLabel,

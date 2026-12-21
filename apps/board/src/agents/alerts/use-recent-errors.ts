@@ -14,6 +14,7 @@ import {
 
 export interface UseRecentErrorsListParams {
   readonly apiBundle: BoardApiClientBundle;
+  readonly refreshNonce?: number | undefined;
   readonly onCountChange?: ((count: number) => void) | undefined;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
@@ -90,7 +91,7 @@ function applyFailureState(
 }
 
 export function useRecentErrorsList(params: UseRecentErrorsListParams): RecentErrorsListController {
-  const { apiBundle } = params;
+  const { apiBundle, refreshNonce = 0 } = params;
   const [state, setState] = useState<RecentErrorsListState>({ status: "loading" });
   const [reloadTick, setReloadTick] = useState<number>(0);
   const requestSeqRef = useRef<number>(0);
@@ -149,7 +150,7 @@ export function useRecentErrorsList(params: UseRecentErrorsListParams): RecentEr
     return () => {
       controller.abort();
     };
-  }, [apiBundle, reloadTick]);
+  }, [apiBundle, reloadTick, refreshNonce]);
 
   return { state, refresh };
 }
@@ -174,14 +175,13 @@ export function useRecentErrorCount(params: {
     if (!enabled) return;
     let cancelled = false;
     const controller = new AbortController();
-    fetchRecentErrorsSafe(apiBundle, controller.signal).then(
-      (outcome) => {
+    fetchRecentErrorsSafe(apiBundle, controller.signal)
+      .then((outcome) => {
         if (!cancelled && outcome.ok) setCount(outcome.items.length);
-      },
-      (err: unknown) => {
-        if (!cancelled && err instanceof Error) setCount((prev) => prev);
-      },
-    );
+      })
+      .catch((err: unknown) => {
+        throw err;
+      });
     return () => {
       cancelled = true;
       controller.abort();

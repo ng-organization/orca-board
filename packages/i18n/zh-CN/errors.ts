@@ -112,7 +112,7 @@ export const zhCnErrors = {
   "errors.step.events_subscribe": "订阅实时状态失败",
   "errors.step.board_get_settings": "读取看板设置失败",
   "errors.step.board_list_recent_errors": "读取出错记录失败",
-  "errors.step.alerts_config": "读取提醒配置失败",
+  "errors.step.alerts_config": "读取提醒设置失败",
   "errors.step.alerts_update": "更新提醒设置失败",
   "errors.step.fallback": "处理请求失败",
   "errors.detail.id": "编号 {errorId}",
@@ -132,6 +132,6 @@ export const zhCnErrors = {
   "errors.recent.empty": "暂无出错记录",
   "errors.recent.retry": "重试",
   "errors.recent.count": { other: "{count} 次" },
-  "errors.recent.last_seen": "最近：{time}",
+  "errors.recent.last_seen": "最近发生：{time}",
   "errors.recent.raw_value": "{value}",
 } as const;

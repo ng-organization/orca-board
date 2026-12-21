@@ -1,19 +1,21 @@
 import {
-  extractMachineCode, isAgentMachineReachable,
-  type AgentId, type AgentSummary, type ConversationSessionId, type ConversationSessionSummary, type TerminalId,
+  extractMachineCode,
+  isAgentMachineReachable,
+  type AgentId,
+  type AgentSummary,
+  type ConversationSessionId,
+  type TerminalId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
-import { formatAgentDisplayName, formatBoardApiError, formatFallbackReasonLabel } from "../../agents/state/labels.ts";
+import { formatAgentDisplayName, formatFallbackReasonLabel } from "../../agents/state/labels.ts";
 import { ApprovalDockPanel } from "../../questions/ApprovalDockPanel.tsx";
 import { AskUserDockPanel } from "../../questions/AskUserDockPanel.tsx";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
 import { selectEarliestPendingDockQuestion, selectEarliestPendingLoginQuestion, type ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { QuestionsController } from "../../questions/use-questions.ts";
-import type { BoardApiClientBundle, InternalErrorDetail } from "../../shared/api/api-client.ts";
-import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
+import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { useForegroundNetworkErrorQuiet } from "../../shared/api/foreground-wake.ts";
-import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import { TerminalScreenView } from "../../terminals/screen/TerminalScreenView.tsx";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
@@ -21,64 +23,32 @@ import { MessageComposer } from "../composer/MessageComposer.tsx";
 import { useComposerDraft } from "../composer/use-composer.ts";
 import { ConversationHeaderBar } from "../header/ConversationHeaderBar.tsx";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
-import { SessionSelector, formatSessionStartedAt } from "../session/SessionSelector.tsx";
+import { ConversationStatusBanners } from "../session/ConversationStatusBanners.tsx";
+import { SessionSelector } from "../session/SessionSelector.tsx";
 import { useAgentQuota } from "../session/use-agent-quota.ts";
 import { useConversation } from "../session/use-conversation.ts";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
 
 export interface ConversationViewProps {
-  readonly locale: Locale; readonly apiBundle: BoardApiClientBundle;
-  readonly conversationStreamAdapter: ConversationStreamAdapter; readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
-  readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
-  readonly referenceNowMs: number; readonly agentId: AgentId; readonly agent: AgentSummary | null;
-  readonly projectName?: string | null | undefined; readonly isDisconnected?: boolean | undefined;
-  readonly isForegroundQuiet?: boolean | undefined; readonly alertsNode?: ReactElement | null | undefined;
+  readonly locale: Locale;
+  readonly apiBundle: BoardApiClientBundle;
+  readonly conversationStreamAdapter: ConversationStreamAdapter;
+  readonly terminalScreenStreamAdapter?: TerminalScreenStreamAdapter;
+  readonly questionsController: QuestionsController;
+  readonly quotesController: QuoteDraftsController;
+  readonly referenceNowMs: number;
+  readonly agentId: AgentId;
+  readonly agent: AgentSummary | null;
+  readonly projectName?: string | null | undefined;
+  readonly isDisconnected?: boolean | undefined;
+  readonly isForegroundQuiet?: boolean | undefined;
+  readonly alertsNode?: ReactElement | null | undefined;
   readonly onTogglePin?: (terminalId: TerminalId, nextPinned: boolean) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
-  readonly onBack: () => void; readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
-}
-
-function ConversationStatusBanners(props: {
-  readonly locale: Locale;
-  readonly agentExited: boolean;
-  readonly viewingPrevious: boolean;
-  readonly viewedSession: ConversationSessionSummary | null;
-  readonly errorCode: ReturnType<typeof useConversation>["snapshot"]["errorCode"];
-  readonly errorDetail: InternalErrorDetail | null;
-}): ReactElement {
-  const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
-  const startedAtText = props.viewedSession !== null ? formatSessionStartedAt(props.locale, props.viewedSession.startedAt) : null;
-  const previousLabel = startedAtText !== null
-    ? t(props.locale, "conversation.previous_session_history_banner", { time: startedAtText })
-    : t(props.locale, "conversation.viewing_previous_banner");
-  return (
-    <>
-      {props.viewingPrevious ? (
-        <div role="status" data-testid="previous-session-banner" className="flex shrink-0 items-center justify-center gap-1.5 border-b border-solid border-border-subtle bg-bg-subtle px-3 py-1.5 text-caption leading-tight text-text-muted">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="size-3.5 shrink-0">
-            <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.9" />
-            <polyline points="12 7 12 12 15.5 14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span>{previousLabel}</span>
-        </div>
-      ) : null}
-      {props.agentExited ? (
-        <div role="status" data-testid="agent-exited-notice" className="shrink-0 border-b border-solid border-border-subtle bg-status-waiting-bg px-3 py-2 text-caption text-status-waiting-fg">
-          {t(props.locale, "conversation.agent_exited_notice")}
-        </div>
-      ) : null}
-      {props.errorCode !== null ? (
-        props.errorCode === "INTERNAL_ERROR" && props.errorDetail !== null ? (
-          <DetailedErrorAlert locale={props.locale} detail={props.errorDetail} variant="banner" testId="conversation-error" />
-        ) : (
-          <div data-testid="conversation-error" role="alert" className="shrink-0 border-b border-solid border-border-subtle bg-danger-bg px-3 py-2 text-caption text-danger-fg">
-            {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
-          </div>
-        )
-      ) : null}
-    </>
-  );
+  readonly onBack: () => void;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
 }
 
 interface StagePanelProps {

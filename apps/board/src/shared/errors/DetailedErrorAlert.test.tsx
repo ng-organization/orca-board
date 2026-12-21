@@ -42,9 +42,13 @@ it("renders step label, retryability, error ID, collapsible brief reason, and er
 
   const toggle = screen.getByRole("button", { name: "查看简短原因" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.getAttribute("aria-controls")).toBeNull();
   expect(toggle.getAttribute("aria-haspopup")).toBeNull();
   fireEvent.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  const panelId = toggle.getAttribute("aria-controls");
+  expect(panelId).not.toBeNull();
+  expect(document.getElementById(panelId ?? "")?.textContent).toContain("ps snapshot unavailable");
   expect(alert.textContent).toContain("ps snapshot unavailable");
 
   const shortcut = screen.getByRole("button", { name: "查看出错记录" });
@@ -73,6 +77,7 @@ it("renders English copy without Chinese characters and supports retryable flag"
   expect(alert.textContent).toContain("Failed to send message");
   expect(alert.textContent).toContain("You can retry later");
   expect(alert.textContent).toContain("Error ID E-9P3R5T");
+  expect(screen.getByRole("button", { name: "View recent errors" })).toBeTruthy();
   expect(HAN_RE.test(alert.textContent)).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Show brief reason" }));
   expect(alert.textContent).toContain("dispatch timeout");
