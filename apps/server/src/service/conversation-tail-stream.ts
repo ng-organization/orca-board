@@ -28,7 +28,7 @@ export function waitForPromiseOrAbort(pending: Promise<void>, signal: AbortSigna
   });
 }
 
-export async function* drainTailSubscriber(params: {
+async function* drainTailSubscriberBody(params: {
   readonly sub: TailSubscriber;
   readonly replay: readonly ConversationEvent[];
   readonly signal: AbortSignal | undefined;
@@ -47,6 +47,39 @@ export async function* drainTailSubscriber(params: {
     signal?.removeEventListener("abort", onAbort);
     onFinish();
   }
+}
+
+/**
+ * Wraps the drain generator so cleanup runs once even when `return()`/`throw()`/dispose is called
+ * before the first `next()` (a native async generator skips its `finally` in that state).
+ */
+export function drainTailSubscriber(params: {
+  readonly sub: TailSubscriber;
+  readonly replay: readonly ConversationEvent[];
+  readonly signal: AbortSignal | undefined;
+  readonly onAbort: () => void;
+  readonly onFinish: () => void;
+}): AsyncGenerator<ConversationEvent, void, void> {
+  let cleaned = false;
+  const cleanup = (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    params.signal?.removeEventListener("abort", params.onAbort);
+    params.onFinish();
+  };
+  const inner = drainTailSubscriberBody({ ...params, onFinish: cleanup });
+  const wrapper: AsyncGenerator<ConversationEvent, void, void> = {
+    [Symbol.asyncIterator]: () => wrapper,
+    next: (...args) => inner.next(...args),
+    return: async (value) => { cleanup(); return inner.return(value); },
+    throw: async (err?: unknown) => { cleanup(); return inner.throw(err); },
+    [Symbol.asyncDispose]: async () => { cleanup(); await inner[Symbol.asyncDispose](); },
+  };
+  return wrapper;
+}
+
+export async function* emptyConversationStream(): AsyncGenerator<ConversationEvent, void, void> {
+  // intentionally yields nothing
 }
 
 export function buildInitialReplayFrames(params: {

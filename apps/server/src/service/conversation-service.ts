@@ -20,21 +20,20 @@ import {
 import { logUnrecognizedRecordOnce } from "./conversation-queue-state.ts";
 import { buildConversationTelemetry, createRawConversationTelemetry } from "./conversation-telemetry.ts";
 import { ActiveConversationTail } from "./conversation-tail.ts";
+import { emptyConversationStream } from "./conversation-tail-stream.ts";
 import { createCursorSigner, type CursorSigner } from "./cursor-signer.ts";
 import { DeliveryMatcher } from "./delivery-matcher.ts";
 
 export type { ConversationErrorResult };
-
 export interface ConversationServiceOptions {
   readonly boardService: BoardService; readonly herdrClient: HerdrClientPort; readonly store: StoragePort;
   readonly sessionLocator: SessionLocatorPort; readonly logger: ServerLogger; readonly remoteQueue: PerMachineSerialQueue;
-  readonly remoteExecTimeoutSeconds: number; readonly localFileReader?: FileSliceReaderPort;
-  readonly cursorSigner?: CursorSigner; readonly homeDir?: string; readonly now?: () => Date;
+  readonly remoteExecTimeoutSeconds: number; readonly localFileReader?: FileSliceReaderPort; readonly cursorSigner?: CursorSigner;
+  readonly homeDir?: string; readonly now?: () => Date;
 }
 
 export interface PreSendWatermark {
-  readonly sessionId: ConversationSessionId | null; readonly byteOffset: number | null;
-  readonly liveSessionVanished: boolean; readonly remoteForegroundDead: boolean;
+  readonly sessionId: ConversationSessionId | null; readonly byteOffset: number | null; readonly liveSessionVanished: boolean; readonly remoteForegroundDead: boolean;
 }
 
 interface OutboundMessageTrackParams {
@@ -275,9 +274,9 @@ class ConversationServiceImpl implements ConversationService {
     if (runtime.summary.machineCode !== LOCAL_MACHINE_CODE && !runtime.machineInfo.machineConnected) {
       return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: runtime.summary.machineCode };
     }
+    if (signal?.aborted === true) return { ok: true, stream: emptyConversationStream() };
     const tail = this.getOrCreateTail(agentId);
-    const stream = tail.subscribe(afterSeq, signal);
-    return { ok: true, stream, ready: tail.waitForInitialAnchor(signal) };
+    return { ok: true, stream: tail.subscribe(afterSeq, signal), ready: tail.waitForInitialAnchor(signal) };
   }
 
   async capturePreSendWatermark(agentId: AgentId): Promise<PreSendWatermark> {
