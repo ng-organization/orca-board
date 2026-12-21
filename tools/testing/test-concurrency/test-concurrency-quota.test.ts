@@ -141,11 +141,11 @@ it("acquireDeviceQuota：自动回收死进程遗留的互斥锁目录与损坏�
   const lockDir = join(quotaDir, "quota.lock");
   mkdirSync(lockDir, { recursive: true });
   writeFileSync(
-    join(lockDir, "owner.json"),
-    JSON.stringify({ pid: 99999, acquiredAt: 1 }),
+    join(lockDir, "owner.toml"),
+    "pid = 99999\nacquired_at = 1\n",
     "utf8",
   );
-  writeFileSync(join(quotaDir, "leases.json"), "{broken json", "utf8");
+  writeFileSync(join(quotaDir, "leases.toml"), "version = [broken", "utf8");
 
   const notices: string[] = [];
   const handle = await acquireDeviceQuota({

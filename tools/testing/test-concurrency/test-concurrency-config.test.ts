@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveRuntimePaths } from "@orca-board/host-runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CONCURRENCY_CONFIG_FILE_NAME,
@@ -8,6 +9,7 @@ import {
   TestConcurrencyConfigError,
   isRealCiEnv,
   parseConcurrencyToml,
+  resolveConcurrencyRuntimeDirs,
   resolveTestConcurrencyPlan,
   resolveWorkerCount,
 } from "./test-concurrency-config.ts";
@@ -169,4 +171,21 @@ describe("resolveWorkerCount 与 resolveTestConcurrencyPlan", () => {
     });
     expect(plan).toEqual({ mode: "ci-unrestricted" });
   });
+});
+
+it("resolveConcurrencyRuntimeDirs 与 @orca-board/host-runtime 的 resolveRuntimePaths 完全等价", () => {
+  const samples: ReadonlyArray<Readonly<Record<string, string | undefined>>> = [
+    { HOME: "/tmp/h1" },
+    { HOME: "/tmp/h2", XDG_CONFIG_HOME: "/tmp/xc", XDG_STATE_HOME: "/tmp/xs" },
+    { HOME: "/tmp/h3", XDG_CONFIG_HOME: "relative/path", XDG_STATE_HOME: "" },
+    { HOME: "/tmp/h4", ORCA_HOME: "/tmp/oh4" },
+    { HOME: "/tmp/h5", ORCA_HOME: "/tmp/oh5", ORCA_STATE_DIR: "/tmp/os5" },
+  ];
+  for (const env of samples) {
+    const expected = resolveRuntimePaths({ env });
+    expect(resolveConcurrencyRuntimeDirs(env)).toEqual({
+      configDir: expected.configDir,
+      stateDir: expected.stateDir,
+    });
+  }
 });
