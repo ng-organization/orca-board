@@ -80,7 +80,7 @@ function switchableProbe(sw: LocateSwitch, claudeHome: string, convFile: string)
   return {
     listProcesses: () => (sw.failing ? Promise.reject(psKilledByTimeout()) : Promise.resolve([{ pid, ppid: 1, startTimeTicks: null }])),
     listOpenFiles: () => Promise.resolve([]),
-    readFileText: (path) => Promise.resolve(path === sessionFile ? sessionText : null),
+    readFileText: (path) => Promise.resolve(!sw.failing && path === sessionFile ? sessionText : null),
     fileExists: (path) => Promise.resolve(path === convFile),
     listDirEntries: () => Promise.resolve([]),
   };
