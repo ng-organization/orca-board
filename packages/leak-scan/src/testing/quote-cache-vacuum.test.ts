@@ -13,8 +13,8 @@ import {
   validateAndRepairPublicMainDbInTx,
 } from "../leak-guard/public-main-schema.ts";
 import { openOrResetSqliteDb } from "../shared/sqlite-wal-open.ts";
-import { CACHE_DB_FILENAME, openOrResetQuoteCacheDb } from "./quote-cache-db.ts";
-import { QuoteCacheStore } from "./quote-cache-store.ts";
+import { CACHE_DB_FILENAME, openOrResetQuoteCacheDb } from "../conversation/quote-cache-db.ts";
+import { QuoteCacheStore } from "../conversation/quote-cache-store.ts";
 
 const AUTO_VACUUM_INCREMENTAL = 2;
 const AUTO_VACUUM_NONE = 0;
