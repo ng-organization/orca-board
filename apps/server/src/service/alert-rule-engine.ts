@@ -224,6 +224,7 @@ function handleAgentUpserted(
   }
   if (!isNewAlertEntry(prevAgent, input.agent, severity)) return;
   entry.holdTimer = clearTimer(entry.holdTimer);
+  ctx.mergeBuffer.remove(input.agent.id);
   if (!isSuppressedByLock(entry.pushedSeverity, severity)) {
     scheduleHoldTimer(ctx, entry, severity);
   }
