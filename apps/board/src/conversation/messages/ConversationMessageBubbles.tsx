@@ -15,7 +15,7 @@ import {
   OptionalTruncatedLoader,
   type BlockLoaderContext,
 } from "../session/TruncatedOutputLoader.tsx";
-import { OwnerDeliveryStatus } from "./OwnerDeliveryStatus.tsx";
+import { OwnerDeliveryStatus } from "../session/OwnerDeliveryStatus.tsx";
 import { trimCodeBlankEdgeLines } from "./quote-selection-dom.ts";
 
 const OWNER_BUBBLE_CLASS =
