@@ -15,7 +15,7 @@ import {
   reserveSlotsForPendingSpawn, resolveSpawnDisplayName, type SpawnWorkGroupDeps,
 } from "./work-group-spawn-helpers.ts";
 import { emptyRollbackState, rollbackFailedSpawn, type SpawnRollbackState } from "./work-group-spawn-rollback.ts";
-import { applyAccountBindingToCommand, buildEffectiveSlotReservations } from "./work-group-spawn-wiring.ts";
+import { applyAccountBindingToCommand, buildEffectiveSlotReservations, resolveSelectionMachineId } from "./work-group-spawn-wiring.ts";
 import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
@@ -148,7 +148,7 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
       applyAccountBindingToCommand({
         command: appendExplicitEffortArg(command, role, program),
         role,
-        targetMachineCoreId: target.hcMachineId,
+        targetMachineCoreId: resolveSelectionMachineId(target),
         targetMachineName: target.hcMachineName,
         accountBindings: params.deps.accountBindings,
         localCoreId: params.deps.localCoreId,

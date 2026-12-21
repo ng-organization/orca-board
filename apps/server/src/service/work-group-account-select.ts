@@ -78,7 +78,7 @@ function liveLiaisonTerminalAliases(snapshot: AccountSnapshot): readonly string[
 }
 
 /** Local bindings of the liaison program's default login account (used when the liaison has no configured account). */
-function defaultLoginAliases(input: SelectAccountForRoleInput, liaison: RoleEntry, quota: ListQuotaOutput | null): readonly string[] {
+function defaultLoginAliases(input: Pick<SelectAccountForRoleInput, "aiPrograms" | "bindings" | "localCoreId">, liaison: RoleEntry, quota: ListQuotaOutput | null): readonly string[] {
   const program = input.aiPrograms.find((candidate) => candidate.id === liaison.aiProgram);
   const provider = program !== undefined ? resolveQuotaProviderForAiProgram(program) : null;
   const group = findQuotaGroup(quota, provider);
@@ -94,8 +94,8 @@ function defaultLoginAliases(input: SelectAccountForRoleInput, liaison: RoleEntr
  * Accounts that must never be lent out: the liaison role's configured accounts, accounts of live liaison
  * terminals, and (when the liaison has no configured account) the default login account of its program.
  */
-function buildProtectedLiaisonAliases(
-  input: SelectAccountForRoleInput, snapshot: AccountSnapshot, quota: ListQuotaOutput | null,
+export function buildProtectedLiaisonAliases(
+  input: Pick<SelectAccountForRoleInput, "allRoles" | "aiPrograms" | "bindings" | "localCoreId">, snapshot: AccountSnapshot, quota: ListQuotaOutput | null,
 ): ReadonlySet<string> {
   const liaison = input.allRoles.find((role) => role.id === LIAISON_ROLE_ID);
   const configured = liaison !== undefined ? aliasesOfRole(liaison) : [];

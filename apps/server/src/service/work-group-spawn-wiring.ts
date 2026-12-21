@@ -62,6 +62,11 @@ function checkBindingAdapterCompatibility(
   return null;
 }
 
+/** Machine key used to resolve bindings; the local machine keeps working before its core id is known. */
+export function resolveSelectionMachineId(target: { readonly isLocal: boolean; readonly hcMachineId: string | null }): string | null {
+  return target.hcMachineId ?? (target.isLocal ? LOCAL_MACHINE_CODE : null);
+}
+
 export function validateRoleAccountBinding(params: {
   readonly role: RoleEntry;
   readonly program: AiProgramEntry;
@@ -74,7 +79,7 @@ export function validateRoleAccountBinding(params: {
   if (primaryAccountAlias === undefined) {
     return { ok: true, binding: null };
   }
-  const machineCoreId = target.hcMachineId;
+  const machineCoreId = resolveSelectionMachineId(target);
   if (machineCoreId === null) {
     return invalidRoleOrMachine(
       "role",
