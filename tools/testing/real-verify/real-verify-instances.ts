@@ -31,9 +31,12 @@ const InstanceRecordSchema = z.object({
 
 export type InstanceRecord = z.infer<typeof InstanceRecordSchema>;
 
+type VerifyProcessRole = "entry" | "cli";
+
 export interface InstanceDeps {
   readonly nowMs?: () => number;
   readonly checkPidAlive?: (pid: number) => boolean;
+  readonly checkProcessMatches?: (pid: number, role: VerifyProcessRole) => boolean;
   readonly pathExists?: (targetPath: string) => boolean;
   readonly signalPid?: (pid: number, signal: NodeJS.Signals) => boolean;
   readonly stopSession?: (plan: { readonly hcSession: string; readonly verifyEnv: Readonly<Record<string, string | undefined>> }) => Promise<HcStopResult>;
@@ -74,7 +77,7 @@ function defaultSignalPid(pid: number, signal: NodeJS.Signals): boolean {
   }
 }
 
-export function isProcessAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -86,6 +89,23 @@ export function isProcessAlive(pid: number): boolean {
   const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
   return ps.error !== undefined || ps.status !== 0 || !ps.stdout.trim().startsWith("Z");
 }
+
+function isExpectedVerifyProcess(pid: number, role: VerifyProcessRole): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  const ps = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
+  if (ps.error !== undefined || ps.status !== 0) return false;
+  const command = ps.stdout.trim();
+  return role === "entry" ? command.includes("real-verify") : command.replaceAll("\\", "/").includes("apps/cli/src/bin.ts");
+}
+
+export function isVerifyEntryAlive(pid: number): boolean {
+  return isProcessAlive(pid) && isExpectedVerifyProcess(pid, "entry");
+}
+
+const resolveProcessMatcher = (
+  deps?: Pick<InstanceDeps, "checkPidAlive" | "checkProcessMatches">,
+): ((pid: number, role: VerifyProcessRole) => boolean) =>
+  deps?.checkProcessMatches ?? (deps?.checkPidAlive === undefined ? isExpectedVerifyProcess : () => true);
 
 export const instanceRecordPath = (instanceDir: string): string => join(instanceDir, INSTANCE_RECORD_FILE);
 
@@ -169,20 +189,26 @@ async function resolveSafeDirInsideRoot(verifyRoot: string, realRoot: string, na
 
 async function terminateProcessTree(
   record: InstanceRecord,
-  deps: Required<Pick<InstanceDeps, "checkPidAlive" | "signalPid" | "waitMs">>,
+  deps: Required<Pick<InstanceDeps, "checkPidAlive" | "checkProcessMatches" | "signalPid" | "waitMs">>,
 ): Promise<void> {
-  const targets = [record.pid, record.cliPid].filter((pid): pid is number => pid !== null && pid > 0 && pid !== process.pid && deps.checkPidAlive(pid));
+  const isTargetAlive = ([pid, role]: readonly [number, VerifyProcessRole]): boolean =>
+    deps.checkPidAlive(pid) && deps.checkProcessMatches(pid, role);
+  const candidates: ReadonlyArray<readonly [number | null, VerifyProcessRole]> = [[record.pid, "entry"], [record.cliPid, "cli"]];
+  const targets = candidates.filter((pair): pair is readonly [number, VerifyProcessRole] => {
+    const [pid, role] = pair;
+    return pid !== null && pid > 0 && pid !== process.pid && isTargetAlive([pid, role]);
+  });
   if (targets.length === 0) return;
-  for (const pid of targets) deps.signalPid(pid, "SIGTERM");
+  for (const [pid] of targets) deps.signalPid(pid, "SIGTERM");
   const deadline = Date.now() + TERMINATE_GRACE_MS;
-  let remaining = targets.filter((pid) => deps.checkPidAlive(pid));
+  let remaining = targets.filter(isTargetAlive);
   while (remaining.length > 0 && Date.now() < deadline) {
     await deps.waitMs(TERMINATE_POLL_MS);
-    remaining = remaining.filter((pid) => deps.checkPidAlive(pid));
+    remaining = remaining.filter(isTargetAlive);
   }
-  for (const pid of remaining) deps.signalPid(pid, "SIGKILL");
+  for (const [pid] of remaining) deps.signalPid(pid, "SIGKILL");
   const killDeadline = Date.now() + 1_000;
-  while (remaining.some((pid) => deps.checkPidAlive(pid)) && Date.now() < killDeadline) await deps.waitMs(TERMINATE_POLL_MS);
+  while (remaining.some(isTargetAlive) && Date.now() < killDeadline) await deps.waitMs(TERMINATE_POLL_MS);
 }
 
 async function readRealVerifyRoot(verifyRoot: string): Promise<string | null> {
@@ -201,6 +227,7 @@ interface SweepSingleContext {
   readonly realRoot: string;
   readonly baseEnv: Readonly<Record<string, string | undefined>>;
   readonly checkPidAlive: (pid: number) => boolean;
+  readonly checkProcessMatches: (pid: number, role: VerifyProcessRole) => boolean;
   readonly pathExists: (targetPath: string) => boolean;
   readonly signalPid: (pid: number, signal: NodeJS.Signals) => boolean;
   readonly stopSession: NonNullable<InstanceDeps["stopSession"]>;
@@ -213,7 +240,7 @@ async function sweepSingleEntry(name: string, ctx: SweepSingleContext): Promise<
   const instanceDir = await resolveSafeDirInsideRoot(ctx.verifyRoot, ctx.realRoot, name);
   if (instanceDir === null) return "skipped";
   const record = await readInstanceRecord(instanceDir);
-  if (record === null || (ctx.checkPidAlive(record.pid) && ctx.pathExists(record.cwd))) return "skipped";
+  if (record === null || (ctx.checkPidAlive(record.pid) && ctx.checkProcessMatches(record.pid, "entry") && ctx.pathExists(record.cwd))) return "skipped";
 
   await terminateProcessTree(record, ctx);
   const stopRes = await ctx.stopSession({ hcSession: record.hcSession, verifyEnv: buildStopEnvForRecord(instanceDir, record, ctx.baseEnv) });
@@ -242,6 +269,7 @@ export async function sweepStaleInstances(
   const ctx: SweepSingleContext = {
     verifyRoot, realRoot, baseEnv: options.env,
     checkPidAlive: options.deps?.checkPidAlive ?? isProcessAlive,
+    checkProcessMatches: resolveProcessMatcher(options.deps),
     pathExists: options.deps?.pathExists ?? existsSync,
     signalPid: options.deps?.signalPid ?? defaultSignalPid,
     stopSession: options.deps?.stopSession ?? stopHerdrCoreSession,
@@ -264,12 +292,13 @@ export async function sweepStaleInstances(
 
 export async function listVerifyInstances(
   verifyRoot: string,
-  deps?: Pick<InstanceDeps, "nowMs" | "checkPidAlive">,
+  deps?: Pick<InstanceDeps, "nowMs" | "checkPidAlive" | "checkProcessMatches">,
 ): Promise<readonly ListedVerifyInstance[]> {
   const realRoot = await readRealVerifyRoot(verifyRoot);
   if (realRoot === null) return [];
   const nowMs = (deps?.nowMs ?? Date.now)();
   const checkPidAlive = deps?.checkPidAlive ?? isProcessAlive;
+  const checkProcessMatches = resolveProcessMatcher(deps);
   const results: ListedVerifyInstance[] = [];
   for (const name of (await readdir(verifyRoot)).sort()) {
     const instanceDir = await resolveSafeDirInsideRoot(verifyRoot, realRoot, name);
@@ -279,7 +308,7 @@ export async function listVerifyInstances(
     if (record !== null) {
       const updatedMs = Date.parse(record.updatedAt);
       const lastActiveMs = Number.isFinite(updatedMs) ? Math.max(updatedMs, dirStat.mtimeMs) : dirStat.mtimeMs;
-      results.push({ instanceName: record.instanceName, hcSession: record.hcSession, alive: checkPidAlive(record.pid), idleMs: Math.max(0, nowMs - lastActiveMs), hasRecord: true });
+      results.push({ instanceName: record.instanceName, hcSession: record.hcSession, alive: checkPidAlive(record.pid) && checkProcessMatches(record.pid, "entry"), idleMs: Math.max(0, nowMs - lastActiveMs), hasRecord: true });
     } else {
       results.push({ instanceName: name, hcSession: deriveRealVerifyHcSession(instanceDir), alive: false, idleMs: Math.max(0, nowMs - dirStat.mtimeMs), hasRecord: false });
     }
