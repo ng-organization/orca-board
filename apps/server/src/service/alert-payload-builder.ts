@@ -163,6 +163,50 @@ function assemblePayload(
   };
 }
 
+type RawNameSlot = readonly [string | Promise<string>, string | Promise<string>];
+
+function collectStartedPromises(slots: readonly RawNameSlot[]): Promise<string>[] {
+  const started: Promise<string>[] = [];
+  for (const [agentName, projectName] of slots) {
+    if (isPromiseLike(agentName)) started.push(agentName);
+    if (isPromiseLike(projectName)) started.push(projectName);
+  }
+  return started;
+}
+
+function toThrownError(reason: unknown): Error {
+  return reason instanceof Error ? reason : new Error(String(reason));
+}
+
+async function awaitFilteredNames(
+  slots: readonly RawNameSlot[],
+): Promise<readonly FilteredItemNames[]> {
+  const flat: Promise<string>[] = [];
+  for (const [agentName, projectName] of slots) {
+    flat.push(
+      isPromiseLike(agentName) ? agentName : Promise.resolve(agentName),
+      isPromiseLike(projectName) ? projectName : Promise.resolve(projectName),
+    );
+  }
+  const settled = await Promise.allSettled(flat);
+  const results: FilteredItemNames[] = [];
+  for (let i = 0; i < settled.length; i += 2) {
+    const agentRes = settled[i];
+    const projectRes = settled[i + 1];
+    if (agentRes?.status === "rejected") {
+      throw toThrownError(agentRes.reason);
+    }
+    if (projectRes?.status === "rejected") {
+      throw toThrownError(projectRes.reason);
+    }
+    if (agentRes?.status !== "fulfilled" || projectRes?.status !== "fulfilled") {
+      throw new Error("Unexpected alert filter settlement state");
+    }
+    results.push({ agentName: agentRes.value, projectName: projectRes.value });
+  }
+  return results;
+}
+
 function resolveFilteredNames(
   items: readonly AlertTriggeredItem[],
   filter: PrivateTextFilter | undefined,
@@ -173,30 +217,30 @@ function resolveFilteredNames(
       projectName: item.projectName,
     }));
   }
+  const slots: RawNameSlot[] = [];
   const syncResults: FilteredItemNames[] = [];
-  let pending: (readonly [string | Promise<string>, string | Promise<string>])[] | null =
-    null;
-  for (const item of items) {
-    const agentOut = filter(item.agentName, "agentName");
-    const projectOut = filter(item.projectName, "projectName");
-    if (pending === null && !isPromiseLike(agentOut) && !isPromiseLike(projectOut)) {
-      syncResults.push({ agentName: agentOut, projectName: projectOut });
-      continue;
+  let hasPromise = false;
+  try {
+    for (const item of items) {
+      const agentOut = filter(item.agentName, "agentName");
+      const projectOut = filter(item.projectName, "projectName");
+      slots.push([agentOut, projectOut]);
+      if (isPromiseLike(agentOut) || isPromiseLike(projectOut)) {
+        hasPromise = true;
+      } else if (!hasPromise) {
+        syncResults.push({ agentName: agentOut, projectName: projectOut });
+      }
     }
-    if (pending === null) {
-      pending = syncResults.map((entry) => [entry.agentName, entry.projectName]);
+  } catch (err: unknown) {
+    const started = collectStartedPromises(slots);
+    if (started.length > 0) {
+      return Promise.allSettled(started).then(() => {
+        throw toThrownError(err);
+      });
     }
-    pending.push([agentOut, projectOut]);
+    throw err;
   }
-  if (pending === null) {
-    return syncResults;
-  }
-  return Promise.all(
-    pending.map(async ([agentName, projectName]) => ({
-      agentName: await agentName,
-      projectName: await projectName,
-    })),
-  );
+  return hasPromise ? awaitFilteredNames(slots) : syncResults;
 }
 
 /**

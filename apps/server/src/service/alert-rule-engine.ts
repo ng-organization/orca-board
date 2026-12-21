@@ -24,6 +24,12 @@ export const DEFAULT_ALERT_HOLD_MS: Readonly<Record<AlertSeverity, number>> = {
 export const DEFAULT_ALERT_MERGE_WINDOW_MS = 3_000;
 export const DEFAULT_ALERT_WORKING_RESET_MS = 5_000;
 
+export type AlertSnapshotReason = "initial" | "resync";
+
+export interface AlertSnapshotOptions {
+  readonly reason?: AlertSnapshotReason;
+}
+
 export interface AlertPresenceReader {
   getSuppressionState(nowMs: number): AlertSuppressionState;
 }
@@ -38,11 +44,8 @@ export interface AlertRuleEngineOptions {
 }
 
 export interface AlertRuleEngine {
-  onSnapshot(projects: readonly ProjectGroup[]): void;
-  onAgentUpserted(input: {
-    readonly project: ProjectSummary;
-    readonly agent: AgentSummary;
-  }): void;
+  onSnapshot(projects: readonly ProjectGroup[], options?: AlertSnapshotOptions): void;
+  onAgentUpserted(input: { readonly project: ProjectSummary; readonly agent: AgentSummary }): void;
   onAgentRemoved(agentId: AgentId): void;
   onAgentMarkedRead(agentId: AgentId): void;
   close(): void;
@@ -56,6 +59,13 @@ interface TrackedAgent {
   workingResetTimer: ReturnType<typeof setTimeout> | null;
 }
 
+interface UpsertContext {
+  readonly tracked: Map<AgentId, TrackedAgent>;
+  readonly mergeBuffer: MergeBuffer;
+  readonly holdMs: Readonly<Record<AlertSeverity, number>>;
+  readonly workingResetMs: number;
+}
+
 function clearTimer(timer: ReturnType<typeof setTimeout> | null): null {
   if (timer !== null) clearTimeout(timer);
   return null;
@@ -66,10 +76,7 @@ function clearTrackedTimers(entry: TrackedAgent): void {
   entry.workingResetTimer = clearTimer(entry.workingResetTimer);
 }
 
-function isSuppressedByLock(
-  pushed: AlertSeverity | null,
-  next: AlertSeverity,
-): boolean {
+function isSuppressedByLock(pushed: AlertSeverity | null, next: AlertSeverity): boolean {
   return pushed !== null && SEVERITY_RANK[next] <= SEVERITY_RANK[pushed];
 }
 
@@ -88,12 +95,7 @@ function toProjectSummary(group: ProjectGroup): ProjectSummary {
     return { kind: "remote_repo", id: group.id, machineCode: null, name: group.name };
   }
   if (group.kind === "local") {
-    return {
-      kind: "local",
-      id: group.id,
-      machineCode: group.machineCode,
-      name: group.name,
-    };
+    return { kind: "local", id: group.id, machineCode: group.machineCode, name: group.name };
   }
   return { kind: "other", id: group.id, machineCode: null, name: group.name };
 }
@@ -119,10 +121,7 @@ function markItemsPushed(
     const entry = tracked.get(item.agentId);
     const sev = toAlertSeverity(item.status);
     if (entry === undefined || sev === null) continue;
-    if (
-      entry.pushedSeverity === null ||
-      SEVERITY_RANK[sev] > SEVERITY_RANK[entry.pushedSeverity]
-    ) {
+    if (entry.pushedSeverity === null || SEVERITY_RANK[sev] > SEVERITY_RANK[entry.pushedSeverity]) {
       entry.pushedSeverity = sev;
     }
   }
@@ -148,18 +147,14 @@ function upsertTracked(
   return { entry, prevAgent };
 }
 
-function resetSnapshot(
-  tracked: Map<AgentId, TrackedAgent>,
-  mergeBuffer: MergeBuffer,
-  projects: readonly ProjectGroup[],
-): void {
-  for (const entry of tracked.values()) clearTrackedTimers(entry);
-  mergeBuffer.clear();
-  tracked.clear();
+function resetBaselineSnapshot(ctx: UpsertContext, projects: readonly ProjectGroup[]): void {
+  for (const entry of ctx.tracked.values()) clearTrackedTimers(entry);
+  ctx.mergeBuffer.clear();
+  ctx.tracked.clear();
   for (const group of projects) {
     const project = toProjectSummary(group);
     for (const agent of group.agents) {
-      tracked.set(agent.id, {
+      ctx.tracked.set(agent.id, {
         agent,
         project,
         holdTimer: null,
@@ -170,45 +165,38 @@ function resetSnapshot(
   }
 }
 
-function scheduleHoldTimer(
-  tracked: ReadonlyMap<AgentId, TrackedAgent>,
-  mergeBuffer: MergeBuffer,
-  entry: TrackedAgent,
-  severity: AlertSeverity,
-  delayMs: number,
-): void {
+function resetAgentEntry(ctx: UpsertContext, agentId: AgentId, remove: boolean): void {
+  const entry = ctx.tracked.get(agentId);
+  if (entry !== undefined) {
+    clearTrackedTimers(entry);
+    if (remove) ctx.tracked.delete(agentId);
+    else entry.pushedSeverity = null;
+  }
+  ctx.mergeBuffer.remove(agentId);
+}
+
+function scheduleHoldTimer(ctx: UpsertContext, entry: TrackedAgent, severity: AlertSeverity): void {
   entry.holdTimer = clearTimer(entry.holdTimer);
   const agentId = entry.agent.id;
   entry.holdTimer = setTimeout(() => {
     entry.holdTimer = null;
-    const current = tracked.get(agentId);
+    const current = ctx.tracked.get(agentId);
     if (current === undefined || current.agent.machineReachable === false) return;
     if (current.agent.status !== severity) return;
     if (isSuppressedByLock(current.pushedSeverity, severity)) return;
-    mergeBuffer.enqueue(buildTriggeredItem(current), severity);
-  }, delayMs);
+    ctx.mergeBuffer.enqueue(buildTriggeredItem(current), severity);
+  }, ctx.holdMs[severity]);
 }
 
-function scheduleWorkingResetTimer(
-  tracked: ReadonlyMap<AgentId, TrackedAgent>,
-  entry: TrackedAgent,
-  delayMs: number,
-): void {
-  if (entry.workingResetTimer !== null || entry.pushedSeverity === null) return;
+function scheduleWorkingResetTimer(ctx: UpsertContext, entry: TrackedAgent): void {
+  if (entry.workingResetTimer !== null) return;
   const agentId = entry.agent.id;
   entry.workingResetTimer = setTimeout(() => {
-    const current = tracked.get(agentId);
+    const current = ctx.tracked.get(agentId);
     if (current === undefined) return;
     current.workingResetTimer = null;
     current.pushedSeverity = null;
-  }, delayMs);
-}
-
-interface UpsertContext {
-  readonly tracked: Map<AgentId, TrackedAgent>;
-  readonly mergeBuffer: MergeBuffer;
-  readonly holdMs: Readonly<Record<AlertSeverity, number>>;
-  readonly workingResetMs: number;
+  }, ctx.workingResetMs);
 }
 
 function handleAgentUpserted(
@@ -218,23 +206,40 @@ function handleAgentUpserted(
   const { entry, prevAgent } = upsertTracked(ctx.tracked, input.project, input.agent);
   if (input.agent.machineReachable === false) {
     clearTrackedTimers(entry);
+    ctx.mergeBuffer.remove(input.agent.id);
     return;
   }
   if (input.agent.status === "working") {
     entry.holdTimer = clearTimer(entry.holdTimer);
-    scheduleWorkingResetTimer(ctx.tracked, entry, ctx.workingResetMs);
+    ctx.mergeBuffer.remove(input.agent.id);
+    scheduleWorkingResetTimer(ctx, entry);
     return;
   }
   entry.workingResetTimer = clearTimer(entry.workingResetTimer);
   const severity = toAlertSeverity(input.agent.status);
   if (severity === null) {
     entry.holdTimer = clearTimer(entry.holdTimer);
+    ctx.mergeBuffer.remove(input.agent.id);
     return;
   }
   if (!isNewAlertEntry(prevAgent, input.agent, severity)) return;
   entry.holdTimer = clearTimer(entry.holdTimer);
   if (!isSuppressedByLock(entry.pushedSeverity, severity)) {
-    scheduleHoldTimer(ctx.tracked, ctx.mergeBuffer, entry, severity, ctx.holdMs[severity]);
+    scheduleHoldTimer(ctx, entry, severity);
+  }
+}
+
+function applyResyncSnapshot(ctx: UpsertContext, projects: readonly ProjectGroup[]): void {
+  const seen = new Set<AgentId>();
+  for (const group of projects) {
+    const project = toProjectSummary(group);
+    for (const agent of group.agents) {
+      seen.add(agent.id);
+      handleAgentUpserted(ctx, { project, agent });
+    }
+  }
+  for (const existingId of [...ctx.tracked.keys()]) {
+    if (!seen.has(existingId)) resetAgentEntry(ctx, existingId, true);
   }
 }
 
@@ -243,20 +248,25 @@ function handleAgentUpserted(
  * locks with 5s continuous working / mark-read reset, priority escalation,
  * 3s cross-AI merging, and board-presence Web Push suppression (ADR 0016).
  */
-export function createAlertRuleEngine(
-  options: AlertRuleEngineOptions,
-): AlertRuleEngine {
+export function createAlertRuleEngine(options: AlertRuleEngineOptions): AlertRuleEngine {
   const holdMs: Readonly<Record<AlertSeverity, number>> = {
     waiting: options.holdMs?.waiting ?? DEFAULT_ALERT_HOLD_MS.waiting,
     error: options.holdMs?.error ?? DEFAULT_ALERT_HOLD_MS.error,
     new_reply: options.holdMs?.new_reply ?? DEFAULT_ALERT_HOLD_MS.new_reply,
   };
-  const workingResetMs = options.workingResetMs ?? DEFAULT_ALERT_WORKING_RESET_MS;
   const tracked = new Map<AgentId, TrackedAgent>();
   const mergeBuffer = createAlertMergeBuffer(
     options.mergeWindowMs ?? DEFAULT_ALERT_MERGE_WINDOW_MS,
     {
       listAgents: () => [...tracked.values()].map((entry) => entry.agent),
+      isItemStillActive: (item) => {
+        const current = tracked.get(item.agentId);
+        return (
+          current !== undefined &&
+          current.agent.machineReachable !== false &&
+          current.agent.status === item.status
+        );
+      },
       onItemsFlushed: (items) => {
         markItemsPushed(tracked, items);
       },
@@ -266,30 +276,31 @@ export function createAlertRuleEngine(
       sendWebPush: options.sendWebPush,
     },
   );
-  const upsertCtx: UpsertContext = { tracked, mergeBuffer, holdMs, workingResetMs };
-
-  function resetAgent(agentId: AgentId, remove: boolean): void {
-    const entry = tracked.get(agentId);
-    if (entry !== undefined) {
-      clearTrackedTimers(entry);
-      if (remove) tracked.delete(agentId);
-      else entry.pushedSeverity = null;
-    }
-    mergeBuffer.remove(agentId);
-  }
+  const ctx: UpsertContext = {
+    tracked,
+    mergeBuffer,
+    holdMs,
+    workingResetMs: options.workingResetMs ?? DEFAULT_ALERT_WORKING_RESET_MS,
+  };
+  let hasBaseline = false;
 
   return {
-    onSnapshot(projects): void {
-      resetSnapshot(tracked, mergeBuffer, projects);
+    onSnapshot(projects, snapshotOptions): void {
+      const isInitial =
+        snapshotOptions?.reason === "initial" ||
+        (!hasBaseline && snapshotOptions?.reason === undefined);
+      hasBaseline = true;
+      if (isInitial) resetBaselineSnapshot(ctx, projects);
+      else applyResyncSnapshot(ctx, projects);
     },
     onAgentUpserted(input): void {
-      handleAgentUpserted(upsertCtx, input);
+      handleAgentUpserted(ctx, input);
     },
     onAgentRemoved(agentId): void {
-      resetAgent(agentId, true);
+      resetAgentEntry(ctx, agentId, true);
     },
     onAgentMarkedRead(agentId): void {
-      resetAgent(agentId, false);
+      resetAgentEntry(ctx, agentId, false);
     },
     close(): void {
       for (const entry of tracked.values()) clearTrackedTimers(entry);

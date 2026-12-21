@@ -25,6 +25,7 @@ export interface MergeBuffer {
 
 export interface MergeBufferHost {
   readonly listAgents: () => readonly AgentSummary[];
+  readonly isItemStillActive: (item: AlertTriggeredItem) => boolean;
   readonly onItemsFlushed: (items: readonly AlertTriggeredItem[]) => void;
   readonly isPushSuppressed: (nowMs: number) => boolean;
   readonly emitSseAlert: (event: AlertTriggeredDraft) => void;
@@ -105,8 +106,9 @@ export function createAlertMergeBuffer(
   function flush(): void {
     mergeTimer = null;
     if (pending.size === 0) return;
-    const items = [...pending.values()];
+    const items = [...pending.values()].filter((item) => host.isItemStillActive(item));
     pending.clear();
+    if (items.length === 0) return;
     host.onItemsFlushed(items);
     const event = buildAlertDraft(items, host.listAgents());
     host.emitSseAlert(event);
