@@ -1,12 +1,12 @@
 import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { runBoundedCommand, toBoundedCommandError } from "./bounded-command.ts";
-import { isExpectedFsAccessError } from "./process-subtree-linux.ts";
+import { isExpectedFsAccessError, type SubtreeDebugLogger } from "./process-subtree-linux.ts";
 import {
   createCoalescedProcessLister,
   inspectLinuxLocalProcess,
   inspectPosixLocalProcess,
-  isLocalPidAlive,
+  isBareShellProcessStatus,
   isProcessCommandFailure,
   type ListProcessesOptions,
 } from "./process-subtree.ts";
@@ -17,7 +17,7 @@ import {
   type ProcessNodeInfo,
 } from "./remote-process-check.ts";
 
-export { isLocalPidAlive, isProcessCommandFailure };
+export { isBareShellProcessStatus, isProcessCommandFailure };
 export type { ListProcessesOptions, LocalProcessStatus, ProcessNodeInfo };
 
 export interface LocalProcessProbe {
@@ -26,6 +26,7 @@ export interface LocalProcessProbe {
   readFileText(filePath: string): Promise<string | null>;
   fileExists(filePath: string): Promise<boolean>;
   listDirEntries(dirPath: string): Promise<readonly string[]>;
+  inspectLocalProcess?(pid: number): Promise<LocalProcessStatus>;
 }
 
 /**
@@ -94,13 +95,14 @@ export async function inspectLocalProcess(pid: number): Promise<LocalProcessStat
     : inspectPosixLocalProcess(pid);
 }
 
-export function createLocalProcessProbe(): LocalProcessProbe {
+export function createLocalProcessProbe(options?: { readonly logger?: SubtreeDebugLogger }): LocalProcessProbe {
   const isLinux = process.platform === "linux";
-  const listProcesses = createCoalescedProcessLister(isLinux);
+  const listProcesses = createCoalescedProcessLister(isLinux, options?.logger);
   return {
-    listProcesses(options?: ListProcessesOptions): Promise<readonly ProcessNodeInfo[]> {
-      return listProcesses(options);
+    listProcesses(listOptions?: ListProcessesOptions): Promise<readonly ProcessNodeInfo[]> {
+      return listProcesses(listOptions);
     },
+    inspectLocalProcess,
     listOpenFiles(pid: number): Promise<readonly string[]> {
       return isLinux ? listLinuxOpenFiles(pid) : listLsofOpenFiles(pid);
     },

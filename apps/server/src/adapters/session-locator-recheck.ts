@@ -11,7 +11,11 @@ import type {
   LocatedSession,
   LocatedSessionMeta,
 } from "./conversation-types.ts";
-import { isLocalPidAlive, type LocalProcessProbe } from "./process-tree.ts";
+import {
+  inspectLocalProcess,
+  isBareShellProcessStatus,
+  type LocalProcessProbe,
+} from "./process-tree.ts";
 
 export const ClaudeSessionFileSchema = z.object({
   sessionId: z.string().min(1),
@@ -90,6 +94,17 @@ export async function readAgyLockNames(
   return names;
 }
 
+async function isMatchedProcessStillAgent(
+  probe: LocalProcessProbe,
+  matchedPid: number,
+): Promise<boolean> {
+  const status =
+    probe.inspectLocalProcess !== undefined
+      ? await probe.inspectLocalProcess(matchedPid)
+      : await inspectLocalProcess(matchedPid);
+  return status.alive && !isBareShellProcessStatus(status);
+}
+
 export async function recheckClaudeCached(params: {
   readonly probe: LocalProcessProbe;
   readonly claudeHomeDir: string;
@@ -98,7 +113,7 @@ export async function recheckClaudeCached(params: {
   readonly options: CachedSessionRecheckOptions;
 }): Promise<CachedSessionRecheckResult> {
   const { probe, claudeHomeDir, meta, cachedSession, options } = params;
-  if (options.checkPidAlive && !isLocalPidAlive(meta.matchedPid)) {
+  if (options.checkPidAlive && !(await isMatchedProcessStillAgent(probe, meta.matchedPid))) {
     return { kind: "invalidated" };
   }
   const raw = await probe.readFileText(meta.sessionFilePath);
@@ -147,7 +162,7 @@ export async function recheckAgyCached(params: {
   readonly options: CachedSessionRecheckOptions;
 }): Promise<CachedSessionRecheckResult> {
   const { probe, meta, cachedSession, options } = params;
-  if (options.checkPidAlive && !isLocalPidAlive(meta.matchedPid)) {
+  if (options.checkPidAlive && !(await isMatchedProcessStillAgent(probe, meta.matchedPid))) {
     return { kind: "invalidated" };
   }
   if (!(await probe.fileExists(meta.lockPath))) {
