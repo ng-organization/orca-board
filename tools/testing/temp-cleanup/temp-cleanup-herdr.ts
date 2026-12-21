@@ -19,6 +19,8 @@ export interface DiscoveredHerdrSocket {
 export interface StopHerdrSessionsOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly stopSession?: (target: DiscoveredHerdrSocket) => void;
+  /** Injectable scanner (tests); defaults to {@link discoverHerdrCoreSockets}. */
+  readonly discoverSockets?: (rootDir: string) => readonly DiscoveredHerdrSocket[];
 }
 
 function isMissingOrUnreadable(err: unknown): boolean {
@@ -140,18 +142,36 @@ function defaultStopSession(
   });
 }
 
+type StopScanResult =
+  | { readonly ok: true; readonly sockets: readonly DiscoveredHerdrSocket[] }
+  | { readonly ok: false; readonly reason: string };
+
+function scanForStop(rootDir: string, options: StopHerdrSessionsOptions | undefined): StopScanResult {
+  try {
+    return { ok: true, sockets: (options?.discoverSockets ?? discoverHerdrCoreSockets)(rootDir) };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /**
  * Stops every isolated herdr-core session whose socket lives under `rootDir`.
  * Must be called *before* deleting `rootDir`, otherwise `hc server stop` can no
  * longer locate `<XDG_RUNTIME_DIR>/herdr-core/<session>.sock`.
- * Safe to invoke synchronously inside a `process.on("exit")` handler.
+ * Never throws (scan and per-session failures are reported on stderr), so it is
+ * safe to invoke synchronously inside a `process.on("exit")` handler.
  */
 export function stopHerdrCoreSessionsInRootSync(
   rootDir: string | null | undefined,
   options?: StopHerdrSessionsOptions,
 ): readonly DiscoveredHerdrSocket[] {
   if (typeof rootDir !== "string" || rootDir.length === 0) return [];
-  const sockets = discoverHerdrCoreSockets(rootDir);
+  const scan = scanForStop(rootDir, options);
+  if (!scan.ok) {
+    process.stderr.write(`[temp-cleanup] failed to scan ${rootDir} for herdr-core sessions: ${scan.reason}\n`);
+    return [];
+  }
+  const sockets = scan.sockets;
   if (sockets.length === 0) return [];
   const baseEnv = options?.env ?? process.env;
   const stopFn = options?.stopSession ?? ((target) => { defaultStopSession(target, baseEnv); });

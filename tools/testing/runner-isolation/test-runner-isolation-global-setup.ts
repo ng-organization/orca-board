@@ -87,6 +87,26 @@ function assertServiceManagerUnreachable(): void {
   }
 }
 
+/**
+ * Stops isolated herdr-core sessions, then removes the dirs. Each stop is isolated
+ * (`try ... finally`) so a failing stop can never skip a later stop or any dir removal.
+ */
+async function stopSessionsThenCleanup(runRoot: string, shortSocketDir: string | null): Promise<void> {
+  try {
+    stopHerdrCoreSessionsInRootSync(shortSocketDir, { env: process.env });
+  } finally {
+    try {
+      stopHerdrCoreSessionsInRootSync(runRoot, { env: process.env });
+    } finally {
+      try {
+        await cleanupShortSocketDir(shortSocketDir);
+      } finally {
+        await cleanupRunRootDir(runRoot);
+      }
+    }
+  }
+}
+
 function createIsolationCloseHandler(
   runRoot: string,
   shortSocketDir: string | null,
@@ -105,10 +125,7 @@ function createIsolationCloseHandler(
       if (isOwner()) {
         Reflect.deleteProperty(globalThis, ACTIVE_ISOLATION_KEY);
       }
-      stopHerdrCoreSessionsInRootSync(shortSocketDir, { env: process.env });
-      stopHerdrCoreSessionsInRootSync(runRoot, { env: process.env });
-      await cleanupShortSocketDir(shortSocketDir);
-      await cleanupRunRootDir(runRoot);
+      await stopSessionsThenCleanup(runRoot, shortSocketDir);
     }
     const leakMessage = await checkNoNewOrcaEntries(snapshot);
     if (deferredError !== null) {
@@ -154,10 +171,7 @@ async function initializeTestRunnerIsolation(
     assertDefaultDirsNotOwnerCopy();
     assertServiceManagerUnreachable();
   } catch (err: unknown) {
-    stopHerdrCoreSessionsInRootSync(shortSocketDir, { env: process.env });
-    stopHerdrCoreSessionsInRootSync(runRoot, { env: process.env });
-    await cleanupShortSocketDir(shortSocketDir);
-    await cleanupRunRootDir(runRoot);
+    await stopSessionsThenCleanup(runRoot, shortSocketDir);
     throw err;
   }
   project.vitest.onClose(
