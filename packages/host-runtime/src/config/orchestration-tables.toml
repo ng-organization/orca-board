@@ -182,3 +182,9 @@ inputs = ["group_summary"]
 outputs = ["owner_delivery"]
 handoff_to = []
 checks = []
+
+[merge]
+default_wait_minutes = 120
+poll_interval_seconds = 60
+github_retry_attempts = 5
+github_retry_backoff_seconds = 10

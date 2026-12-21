@@ -4,6 +4,75 @@ export const MERGE_METHODS = ["rebase", "squash", "merge"] as const;
 export const MergeMethodSchema = z.enum(MERGE_METHODS);
 export type MergeMethod = z.infer<typeof MergeMethodSchema>;
 
+export const ORCHESTRATION_MERGE_DEFAULTS = {
+  defaultWaitMinutes: 120,
+  pollIntervalSeconds: 60,
+  githubRetryAttempts: 5,
+  githubRetryBackoffSeconds: 10,
+} as const;
+
+export const OrchestrationMergeConfigSchema = z.strictObject({
+  defaultWaitMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(1440)
+    .default(ORCHESTRATION_MERGE_DEFAULTS.defaultWaitMinutes),
+  pollIntervalSeconds: z
+    .number()
+    .int()
+    .min(1)
+    .max(600)
+    .default(ORCHESTRATION_MERGE_DEFAULTS.pollIntervalSeconds),
+  githubRetryAttempts: z
+    .number()
+    .int()
+    .min(1)
+    .max(20)
+    .default(ORCHESTRATION_MERGE_DEFAULTS.githubRetryAttempts),
+  githubRetryBackoffSeconds: z
+    .number()
+    .int()
+    .min(1)
+    .max(120)
+    .default(ORCHESTRATION_MERGE_DEFAULTS.githubRetryBackoffSeconds),
+});
+export type OrchestrationMergeConfig = z.infer<
+  typeof OrchestrationMergeConfigSchema
+>;
+
+export const ProjectMergeOverrideSchema = z.strictObject({
+  id: z
+    .string()
+    .min(1)
+    .max(200)
+    .refine(
+      (value) => value.trim().length > 0,
+      "project override id must not be blank",
+    ),
+  mergeMethod: MergeMethodSchema.optional(),
+});
+export type ProjectMergeOverride = z.infer<typeof ProjectMergeOverrideSchema>;
+
+export const ProjectOverridesTableSchema = z
+  .array(ProjectMergeOverrideSchema)
+  .superRefine((entries, ctx) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (entry === undefined) continue;
+      if (seen.has(entry.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [i, "id"],
+          message: `duplicate project override id "${entry.id}"`,
+        });
+      }
+      seen.add(entry.id);
+    }
+  });
+export type ProjectOverridesTable = z.infer<typeof ProjectOverridesTableSchema>;
+
 export const RepoAllowedMergeMethodsSchema = z.strictObject({
   allowRebaseMerge: z.boolean(),
   allowSquashMerge: z.boolean(),

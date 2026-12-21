@@ -1,4 +1,12 @@
-import type { SpawnWorkGroupInput, WorkflowNode } from "@orca-board/contract";
+import {
+  inferProjectMergeMethod,
+  type MergeMethod,
+  type ProjectMergeOverride,
+  type ProjectOverridesTable,
+  type RepoAllowedMergeMethods,
+  type SpawnWorkGroupInput,
+  type WorkflowNode,
+} from "@orca-board/contract";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import {
@@ -19,7 +27,102 @@ export const WORKFLOW_NODE_SPAWN_CHECK_IDS = [
   "pretests_unchanged",
   "vendor_differs_from_worker",
   "model_id_available",
+  "merge_method_allowed",
 ] as const;
+
+export interface MergeMethodOverrideOrigin {
+  readonly source: string;
+  readonly line: number | null;
+  readonly path?: string;
+}
+
+export interface CheckMergeMethodAllowedInput {
+  readonly repoAllowed?: RepoAllowedMergeMethods;
+  readonly repoAllowedMergeMethods?: RepoAllowedMergeMethods;
+  readonly repoSlug?: string;
+  readonly projectId?: string;
+  readonly projectOverrides?: ProjectOverridesTable;
+  readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
+  readonly config?: {
+    readonly projectOverrides?: ProjectOverridesTable;
+    readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
+  };
+}
+
+export type CheckMergeMethodAllowedResult =
+  | { readonly ok: true; readonly method: MergeMethod; readonly overridden: boolean }
+  | {
+      readonly ok: false;
+      readonly reason: "missing_repo_allowed" | "no_allowed_merge_method" | "merge_method_disallowed";
+      readonly message: string;
+      readonly origin?: MergeMethodOverrideOrigin;
+    };
+
+function findProjectMergeOverride(
+  overrides: readonly ProjectMergeOverride[],
+  repoSlug?: string,
+  projectId?: string,
+): ProjectMergeOverride | undefined {
+  const normalizedSlug = repoSlug?.trim().toLowerCase();
+  if (normalizedSlug !== undefined && normalizedSlug.length > 0) {
+    const bySlug = overrides.find(
+      (entry) => entry.mergeMethod !== undefined && entry.id.trim().toLowerCase() === normalizedSlug,
+    );
+    if (bySlug !== undefined) return bySlug;
+  }
+  const normalizedProjectId = projectId?.trim();
+  if (normalizedProjectId !== undefined && normalizedProjectId.length > 0) {
+    return overrides.find(
+      (entry) => entry.mergeMethod !== undefined && entry.id.trim() === normalizedProjectId,
+    );
+  }
+  return undefined;
+}
+
+function formatOriginLocation(origin: MergeMethodOverrideOrigin | undefined): string | null {
+  if (origin === undefined) return null;
+  return origin.line !== null ? `${origin.source}:${String(origin.line)}` : origin.source;
+}
+
+/**
+ * Resolves and validates the effective merge method for a repository against
+ * optional local project overrides, preferring `rebase -> squash -> merge`
+ * when no override is configured and reporting `source:line` on disallowed overrides.
+ */
+export function checkMergeMethodAllowed(input: CheckMergeMethodAllowedInput): CheckMergeMethodAllowedResult {
+  const repoAllowed = input.repoAllowed ?? input.repoAllowedMergeMethods;
+  if (repoAllowed === undefined) {
+    return {
+      ok: false,
+      reason: "missing_repo_allowed",
+      message: "Repository allowed merge methods are required for merge_method_allowed check.",
+    };
+  }
+  const overrides = input.projectOverrides ?? input.config?.projectOverrides ?? [];
+  const origins = input.projectMergeMethodOrigins ?? input.config?.projectMergeMethodOrigins ?? {};
+  const matched = findProjectMergeOverride(overrides, input.repoSlug, input.projectId);
+  if (matched === undefined || matched.mergeMethod === undefined) {
+    const inferred = inferProjectMergeMethod(repoAllowed);
+    return inferred.ok
+      ? { ok: true, method: inferred.method, overridden: false }
+      : { ok: false, reason: "no_allowed_merge_method", message: inferred.error };
+  }
+  const checked = inferProjectMergeMethod(repoAllowed, matched.mergeMethod);
+  if (checked.ok) {
+    return { ok: true, method: checked.method, overridden: true };
+  }
+  const origin = origins[matched.id];
+  const location = formatOriginLocation(origin);
+  const message = location !== null
+    ? `${checked.error} (configured at ${location})`
+    : checked.error;
+  return {
+    ok: false,
+    reason: "merge_method_disallowed",
+    message,
+    ...(origin !== undefined ? { origin } : {}),
+  };
+}
 
 const KNOWN_SPAWN_NODE_CHECKS: ReadonlySet<string> = new Set(WORKFLOW_NODE_SPAWN_CHECK_IDS);
 

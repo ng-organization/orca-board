@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { findTomlPathLine, mergeConfigRecords } from "./toml-merge.ts";
+import { findTomlPathLine, mergeConfigRecords, parseTomlKeyPath } from "./toml-merge.ts";
 
 it("deeply merges plain records and replaces arrays", () => {
   const merged = mergeConfigRecords(
@@ -25,4 +25,26 @@ it("locates exact line numbers for scalar fields and array-of-tables fields", ()
   expect(findTomlPathLine(toml, ["server", "host"])).toBe(3);
   expect(findTomlPathLine(toml, ["models", 1, "role"])).toBe(7);
   expect(findTomlPathLine(toml, [])).toBe(1);
+});
+
+it("parses and locates quoted TOML table headers and assignment keys", () => {
+  expect(parseTomlKeyPath('projects."example/repo"')).toEqual(["projects", "example/repo"]);
+  expect(parseTomlKeyPath("projects.'a.b/c'")).toEqual(["projects", "a.b/c"]);
+  expect(parseTomlKeyPath('projects."a\\"b"')).toEqual(["projects", 'a"b']);
+  expect(parseTomlKeyPath("")).toBeNull();
+
+  const toml = [
+    '[projects."other/repo"]',
+    'merge_method = "rebase"',
+    '[projects."a.b/repo"]',
+    '"merge_method" = "squash"',
+    "[projects.'single/repo']",
+    'merge_method = "merge"',
+    '[projects."empty/repo"]',
+  ].join("\n");
+  expect(findTomlPathLine(toml, ["projects", "other/repo", "merge_method"])).toBe(2);
+  expect(findTomlPathLine(toml, ["projects", "a.b/repo", "merge_method"])).toBe(4);
+  expect(findTomlPathLine(toml, ["projects", "single/repo", "merge_method"])).toBe(6);
+  expect(findTomlPathLine(toml, ["projects", "a.b/repo"])).toBe(4);
+  expect(findTomlPathLine(toml, ["projects", "empty/repo"])).toBe(7);
 });

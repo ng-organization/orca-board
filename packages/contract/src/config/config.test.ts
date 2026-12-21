@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   AiProgramTableSchema,
   FixedModelIdSchema,
+  ORCHESTRATION_MERGE_DEFAULTS,
+  OrchestrationMergeConfigSchema,
   OrchestrationTablesSchema,
+  ProjectOverridesTableSchema,
   RoleTableSchema,
   WorkflowTableSchema,
   inferProjectMergeMethod,
@@ -160,5 +163,38 @@ describe("resolveModelVendor and inferProjectMergeMethod edge cases", () => {
     expect(noMethod.ok).toBe(false);
 
     expect(inferProjectMergeMethod(squashOnly, "squash")).toEqual({ ok: true, method: "squash" });
+  });
+});
+
+describe("OrchestrationMergeConfigSchema and ProjectOverridesTableSchema", () => {
+  it("applies defaults and rejects out-of-range or unknown keys", () => {
+    expect(OrchestrationMergeConfigSchema.parse({})).toEqual(ORCHESTRATION_MERGE_DEFAULTS);
+    expect(OrchestrationMergeConfigSchema.safeParse({ defaultWaitMinutes: 0 }).success).toBe(false);
+    expect(OrchestrationMergeConfigSchema.safeParse({ defaultWaitMinutes: 1441 }).success).toBe(false);
+    expect(OrchestrationMergeConfigSchema.safeParse({ pollIntervalSeconds: 601 }).success).toBe(false);
+    expect(OrchestrationMergeConfigSchema.safeParse({ githubRetryAttempts: 21 }).success).toBe(false);
+    expect(OrchestrationMergeConfigSchema.safeParse({ githubRetryBackoffSeconds: 121 }).success).toBe(false);
+    expect(OrchestrationMergeConfigSchema.safeParse({ unknownField: 1 }).success).toBe(false);
+  });
+
+  it("rejects duplicate or blank project override ids and keeps OrchestrationTablesSchema backward compatible", () => {
+    expect(ProjectOverridesTableSchema.safeParse([{ id: "  " }]).success).toBe(false);
+    expect(
+      ProjectOverridesTableSchema.safeParse([
+        { id: "example/repo", mergeMethod: "rebase" },
+        { id: "example/repo", mergeMethod: "squash" },
+      ]).success,
+    ).toBe(false);
+
+    const parsed = OrchestrationTablesSchema.safeParse({
+      roles: [makeRole("liaison", { layer: 1 })],
+      aiPrograms: [makeProgram("claude_code")],
+      workflow: [makeNode("open_issue", 1)],
+      reportKinds: ["done", "decide", "stuck"],
+    });
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(parsed.data.merge).toEqual(ORCHESTRATION_MERGE_DEFAULTS);
+    expect(parsed.data.projectOverrides).toEqual([]);
   });
 });

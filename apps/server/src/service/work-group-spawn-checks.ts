@@ -6,6 +6,8 @@ import {
   type CheckWorkGroupDeviceInput,
   type CheckWorkGroupDeviceOutput,
   type MachineCode,
+  type ProjectOverridesTable,
+  type RepoAllowedMergeMethods,
   type RoleEntry,
   type SpawnWorkGroupInput,
   type WorkGroupRosterDoc,
@@ -17,7 +19,11 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
 import { verifyTargetDeviceModelUncached } from "./work-group-model-check.ts";
-import { runPretestsWorkflowGate } from "./work-group-node-checks.ts";
+import {
+  checkMergeMethodAllowed,
+  runPretestsWorkflowGate,
+  type MergeMethodOverrideOrigin,
+} from "./work-group-node-checks.ts";
 import {
   formatPreflightRefusalMessage,
   runControllerDevicePreflight,
@@ -169,7 +175,29 @@ export interface RunSpawnPreChecksParams {
   readonly machineCtx: MachineLookupContext;
   readonly workflowNode?: WorkflowNode;
   readonly pretests?: SpawnWorkGroupInput["pretests"];
+  readonly repoAllowedMergeMethods?: RepoAllowedMergeMethods;
+  readonly repoSlug?: string;
+  readonly projectId?: string;
+  readonly projectOverrides?: ProjectOverridesTable;
+  readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
   readonly logger?: ServerLogger;
+}
+
+function runMergeMethodWorkflowGate(params: RunSpawnPreChecksParams): WorkGroupServiceError | null {
+  const node = params.workflowNode;
+  if (node === undefined || !node.checks.includes("merge_method_allowed") || params.repoAllowedMergeMethods === undefined) {
+    return null;
+  }
+  const mergeRes = checkMergeMethodAllowed({
+    repoAllowed: params.repoAllowedMergeMethods,
+    ...(params.repoSlug !== undefined ? { repoSlug: params.repoSlug } : {}),
+    ...(params.projectId !== undefined ? { projectId: params.projectId } : {}),
+    ...(params.projectOverrides !== undefined ? { projectOverrides: params.projectOverrides } : {}),
+    ...(params.projectMergeMethodOrigins !== undefined ? { projectMergeMethodOrigins: params.projectMergeMethodOrigins } : {}),
+  });
+  return mergeRes.ok
+    ? null
+    : invalidInput("workflowNode", `Workflow node "${node.id}" check "merge_method_allowed" failed: ${mergeRes.message}`);
 }
 
 export async function runSpawnPreChecks(
@@ -199,6 +227,9 @@ export async function runSpawnPreChecks(
     const pretestsRes = await runPretestsWorkflowGate(params.herdrClient, target.hcMachineName, params.workflowNode, params.pretests);
     if (!pretestsRes.ok) return pretestsRes;
   }
+
+  const mergeGateError = runMergeMethodWorkflowGate(params);
+  if (mergeGateError !== null) return mergeGateError;
 
   const modelCheckUnverified = !modelCheck.verified;
   let modelWarning: string | undefined;
