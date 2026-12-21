@@ -9,6 +9,7 @@ import {
 export { DEFAULT_DARWIN_LABEL, DEFAULT_SERVICE_NAME };
 
 export const ORCA_INSTALL_ROOT_ENV = "ORCA_INSTALL_ROOT";
+export const DARWIN_SERVICE_PROCESS_TYPE = "Interactive";
 
 export type ServicePlatform = "linux" | "darwin";
 
@@ -39,21 +40,13 @@ export interface ServiceDefinitionSpec {
   readonly environment: Readonly<Record<string, string>>;
 }
 
-export function normalizeServicePlatform(
-  platform: NodeJS.Platform,
-): ServicePlatform | null {
-  if (platform === "linux" || platform === "darwin") {
-    return platform;
-  }
-  return null;
+export function normalizeServicePlatform(platform: NodeJS.Platform): ServicePlatform | null {
+  return platform === "linux" || platform === "darwin" ? platform : null;
 }
 
 export function validateServiceName(raw: string): string | null {
   const trimmed = raw.trim().toLowerCase();
-  if (!SERVICE_NAME_PATTERN.test(trimmed)) {
-    return null;
-  }
-  if (trimmed.includes("..") || trimmed.endsWith(".service") || trimmed.endsWith(".plist")) {
+  if (!SERVICE_NAME_PATTERN.test(trimmed) || trimmed.includes("..") || trimmed.endsWith(".service") || trimmed.endsWith(".plist")) {
     return null;
   }
   return trimmed;
@@ -316,7 +309,7 @@ export function renderLaunchdPlist(
     "  <key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>",
     "  <key>ThrottleInterval</key>\n  <integer>2</integer>",
     "  <key>ExitTimeOut</key>\n  <integer>15</integer>",
-    "  <key>ProcessType</key>\n  <string>Background</string>",
+    `  <key>ProcessType</key>\n  <string>${DARWIN_SERVICE_PROCESS_TYPE}</string>`,
     ...sessionTypeLines,
     "  <key>StandardOutPath</key>\n  <string>/dev/null</string>",
     "  <key>StandardErrorPath</key>\n  <string>/dev/null</string>",

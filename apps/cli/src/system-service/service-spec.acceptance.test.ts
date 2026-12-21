@@ -79,7 +79,7 @@ const EXPECTED_DARWIN_FILES: Readonly<Record<string, string>> = {
     "  <key>ExitTimeOut</key>",
     "  <integer>15</integer>",
     "  <key>ProcessType</key>",
-    "  <string>Background</string>",
+    "  <string>Interactive</string>",
     "  <key>StandardOutPath</key>",
     "  <string>/dev/null</string>",
     "  <key>StandardErrorPath</key>",

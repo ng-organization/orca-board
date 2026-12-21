@@ -54,7 +54,7 @@ function runCliRecovery(params: CliRecoveryParams): Promise<PreviousReleaseRecov
       });
     },
     restartAndCheckHealth: async () => {
-      const r = await startOrRestartInstalledService(opCtx);
+      const r = await startOrRestartInstalledService(opCtx, { preserveExistingPlist: true });
       const healthy = r.ok && (await probeServerHealth(opCtx.baseUrl, opCtx.adapter.fetchImpl)).ok;
       return { startedOk: r.ok, startDetail: r.ok ? "" : r.detail, healthy };
     },
@@ -222,7 +222,7 @@ async function executeLockedRollbackCore(
         },
         deriveBuildId: deriveVersionDirBuildId,
       }),
-    restartOldService: () => startOrRestartInstalledService({ ...opCtx, explicitPortOverride: false }),
+    restartOldService: () => startOrRestartInstalledService({ ...opCtx, explicitPortOverride: false }, { preserveExistingPlist: true }),
     probeHealth: async () => {
       const h = await probeServerHealth(opCtx.baseUrl, ctx.adapter.fetchImpl);
       return {

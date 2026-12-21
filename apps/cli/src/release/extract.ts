@@ -203,10 +203,11 @@ export function checkAdapterProcessAlive(
 
 export async function startOrRestartInstalledService(
   ctx: ServiceOpContext,
+  options?: { readonly preserveExistingPlist?: boolean },
 ): Promise<ServiceOpResult<ServiceMutationOutput>> {
   const installed = await ctx.adapter.fileExists(ctx.spec.paths.serviceFile);
   if (ctx.spec.platform === "linux") return installed ? restartLinuxService(ctx) : installLinuxService(ctx);
-  return installed ? restartDarwinService(ctx) : installDarwinService(ctx);
+  return installed ? restartDarwinService(ctx, options) : installDarwinService(ctx);
 }
 
 function buildUninspectedServiceOpContext(params: {
