@@ -187,7 +187,7 @@ function showDockedBar(): void {
   expect(screen.queryByTestId(BAR)).not.toBeNull();
 }
 
-it("#817 does not move scrollTop while the finger is still held when the docked bar mounts for a selection near the bottom", () => {
+it("#817/#871 defers docked bar mount and does not move scrollTop while the finger is still held near the bottom", () => {
   vi.useFakeTimers();
   mockPointer(true);
   const rect = new DOMRect(20, 620, 180, 22);
@@ -203,15 +203,16 @@ it("#817 does not move scrollTop while the finger is still held when the docked 
 
   act(() => { fingerDown(para, 630); });
   selectAndFlush("bottom-para", 0, 26);
-  expect(screen.queryByTestId(BAR)).not.toBeNull();
+  expect(screen.queryByTestId(BAR)).toBeNull();
   expect(scroller.scrollTop).toBe(100);
 
   act(() => { vi.advanceTimersByTime(1000); });
-  expect(screen.queryByTestId(BAR)).not.toBeNull();
+  expect(screen.queryByTestId(BAR)).toBeNull();
   expect(scroller.scrollTop).toBe(100);
 
   act(() => { fingerUp(para, 630); vi.advanceTimersByTime(500); });
   expect(screen.queryByTestId(BAR)).not.toBeNull();
+  expect(scroller.scrollTop).toBe(114);
 });
 
 it("#817 keeps the docked bar when tapping the still-valid reply selection to bring back the iOS copy menu", () => {

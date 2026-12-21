@@ -298,7 +298,7 @@ export function attachSelectionListeners(scroller: HTMLDivElement | null, handle
 }
 
 export function attachTouchHoldListeners(
-  onHoldStart: () => void,
+  onHoldStart: (event: TouchEvent) => void,
   onHoldRelease: () => void,
 ): () => void {
   const onRelease = (event: TouchEvent): void => {
