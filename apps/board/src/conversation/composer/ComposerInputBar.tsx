@@ -12,7 +12,7 @@ import { SlashCommandPicker } from "../picker/SlashCommandPicker.tsx";
 import { useComposerPickers } from "../picker/use-composer-pickers.ts";
 import type { ComposerQuote } from "./composer-quote-format.ts";
 import type { StopAgentController } from "./ComposerStopConfirmDialog.tsx";
-import { ComposerToolbar } from "./ComposerToolbar.tsx";
+import { ActionButtonGlyph, ComposerToolbar } from "./ComposerToolbar.tsx";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
 import { useAutoGrowTextarea } from "./use-auto-grow-textarea.ts";
 import { useComposerPasteAction, type SelectionRange } from "./use-composer-paste.ts";
@@ -163,6 +163,48 @@ function shouldShowStopButton(props: ComposerInputBarProps): boolean {
   return stop.submitting || (!isLocked && agent.status === "working" && isAgentMachineReachable(agent));
 }
 
+function ComposerRightActionButton(props: {
+  readonly locale: Locale;
+  readonly showStop: boolean;
+  readonly isLocked: boolean;
+  readonly sending: boolean;
+  readonly canSubmit: boolean;
+  readonly stop: StopAgentController;
+}): ReactElement {
+  const { locale, showStop, isLocked, sending, canSubmit, stop } = props;
+  if (showStop) {
+    const stopLabel = stop.submitting ? t(locale, "conversation.stop_stopping") : t(locale, "conversation.stop_button");
+    return (
+      <button
+        type="button" data-testid="stop-agent-button" aria-label={stopLabel} title={stopLabel}
+        disabled={stop.submitting || isLocked} onClick={stop.openConfirm}
+        className="inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-text-primary p-0 text-text-on-accent transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <span className="sr-only">{stopLabel}</span>
+        <ActionButtonGlyph kind="stop" />
+      </button>
+    );
+  }
+
+  const sendLabel = sending ? t(locale, "conversation.composer_sending") : t(locale, "conversation.composer_send");
+  return (
+    <button
+      type="submit" data-testid="composer-send-button" aria-label={sendLabel} title={sendLabel}
+      className={mergeClassNames(
+        "inline-flex size-(--size-icon-btn) shrink-0 items-center justify-center rounded-full border-0 p-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+        sending
+          ? "cursor-progress bg-accent-bg text-accent"
+          : canSubmit
+            ? "cursor-pointer bg-accent text-text-on-accent hover:bg-accent-strong"
+            : "cursor-not-allowed bg-bg-subtle text-text-muted",
+      )}
+      disabled={!canSubmit}
+    >
+      <ActionButtonGlyph kind={sending ? "sending" : "send"} />
+    </button>
+  );
+}
+
 function buildCapsuleClass(isLocked: boolean, isDisconnected: boolean): string {
   return mergeClassNames(
     "composer-capsule gap-1.5 rounded-composer border px-3 py-2 transition-colors",
@@ -226,9 +268,9 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
           onSubmitMessage={handleSubmit} onTextChange={handleTextChange} onSelectionChange={pickers.handleSelectionChange}
         />
         <ComposerToolbar
-          locale={locale} disabled={isDisabled} showStop={shouldShowStopButton(props)}
-          isLocked={isLocked} sending={ctrl.sending} canSubmit={ctrl.canSubmit} stop={stop}
+          locale={locale} disabled={isDisabled}
           onPasteClick={paste.handlePasteClick} onAttachClick={() => { fileInputRef.current?.click(); }}
+          rightAction={<ComposerRightActionButton locale={locale} showStop={shouldShowStopButton(props)} isLocked={isLocked} sending={ctrl.sending} canSubmit={ctrl.canSubmit} stop={stop} />}
         />
       </div>
       {paste.pasteErrorKey !== null ? (
