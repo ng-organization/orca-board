@@ -1,45 +1,19 @@
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { OwnerQuotePass, ShinglePosting } from "../leak-guard/owner-quote-matcher.ts";
+import { PASS_BOTH, type PostingInsertRow, type ShingleHashSeed } from "../shared/shingle-hash.ts";
+import { bloomAddHash, computeTargetBloomBytes, flushBloomMetaInTx } from "../shared/sqlite-bloom.ts";
+import { runIncrementalVacuumIfNeeded } from "../shared/sqlite-wal-open.ts";
 import {
-  PASS_BOTH,
-  type PostingInsertRow,
-  type ShingleHashSeed,
-} from "../shared/shingle-hash.ts";
-import {
-  bloomAddHash,
-  computeTargetBloomBytes,
-  flushBloomMetaInTx,
-} from "../shared/sqlite-bloom.ts";
-import {
-  CACHE_DB_FILENAME,
-  deleteFilesPostingsInDb,
-  insertPostingsBatchInDb,
-  listStoredFilesInDb,
-  openOrResetQuoteCacheDb,
-  prepareQuoteStoreStatements,
-  queryPostingsInDb,
-  syncQuoteBloomOffLock,
-  upsertStoredFileInDb,
-  type OpenQuoteCacheOptions,
-  type OpenedQuoteCacheDb,
-  type PreparedQuoteStoreStatements,
+  CACHE_DB_FILENAME, deleteFilesPostingsInDb, insertPostingsBatchInDb, listStoredFilesInDb,
+  openOrResetQuoteCacheDb, prepareQuoteStoreStatements, queryPostingsInDb, syncQuoteBloomOffLock,
+  upsertStoredFileInDb, type OpenQuoteCacheOptions, type OpenedQuoteCacheDb, type PreparedQuoteStoreStatements,
 } from "./quote-cache-db.ts";
 import {
-  OwnerQuoteCacheError,
-  acquireWriteLockWithHolder,
-  ensureCacheDirWritable,
-  tightenDbFilePermissions,
-  toCacheIoError,
-  type OwnerQuoteCacheErrorCode,
-  type OwnerQuoteLockHolder,
-  type OwnerQuoteLockOperation,
+  OwnerQuoteCacheError, acquireWriteLockWithHolder, ensureCacheDirWritable, tightenDbFilePermissions,
+  toCacheIoError, type OwnerQuoteCacheErrorCode, type OwnerQuoteLockHolder, type OwnerQuoteLockOperation,
 } from "../shared/sqlite-cache-error.ts";
-import {
-  readCacheMetaState,
-  type StoredFileRow,
-  type UpsertFileInput,
-} from "./quote-cache-schema.ts";
+import { readCacheMetaState, type StoredFileRow, type UpsertFileInput } from "./quote-cache-schema.ts";
 
 export {
   OwnerQuoteCacheError,
@@ -64,6 +38,7 @@ export class QuoteCacheStore {
   private bloomDirty = false;
   private bloomNeedsRebuild = false;
   private excludeHashDirty = false;
+  private deletedPostingsInTx = false;
   private inTx = false;
   private releaseWriteHolder: (() => void) | null = null;
 
@@ -105,17 +80,25 @@ export class QuoteCacheStore {
 
   commitWrite(options?: { readonly deferBloomResize?: boolean }): void {
     if (!this.inTx) return;
+    const shouldVacuum = this.deletedPostingsInTx;
     try {
       this.writeGen += 1;
       this.stmts.stmtPutMeta.run("write_gen", Buffer.from(String(this.writeGen), "utf8"));
       this.syncBloomAndMeta(options?.deferBloomResize === true);
       this.db.exec("COMMIT;");
       this.inTx = false;
+      this.deletedPostingsInTx = false;
     } catch (err: unknown) {
       this.rollback();
       throw toCacheIoError(err, this.dbPath);
     }
-    this.clearWriteHolder();
+    try {
+      if (shouldVacuum) runIncrementalVacuumIfNeeded(this.db);
+    } catch (err: unknown) {
+      throw toCacheIoError(err, this.dbPath);
+    } finally {
+      this.clearWriteHolder();
+    }
     tightenDbFilePermissions(this.dbPath);
   }
 
@@ -133,6 +116,7 @@ export class QuoteCacheStore {
       this.bloomDirty = false;
       this.bloomNeedsRebuild = false;
       this.excludeHashDirty = false;
+      this.deletedPostingsInTx = false;
       this.clearWriteHolder();
     }
   }
@@ -197,6 +181,7 @@ export class QuoteCacheStore {
     if (!this.inTx) this.beginWrite();
     const removed = deleteFilesPostingsInDb(this.db, fileIds);
     this.postingCount = Math.max(0, this.postingCount - removed);
+    this.deletedPostingsInTx = true;
   }
 
   deleteFileRecordsBatch(fileIds: readonly number[]): void {
