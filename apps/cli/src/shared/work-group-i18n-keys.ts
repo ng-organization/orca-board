@@ -16,6 +16,10 @@ export const WORK_GROUP_I18N_KEYS = {
   COMMAND_WORK_GROUPS_WAIT_ALL_SUMMARY: "cli.help.command.work_groups.wait_all",
   COMMAND_WORK_GROUPS_DISBAND_SUMMARY: "cli.help.command.work_groups.disband",
   COMMAND_WORK_GROUPS_MERGE_SUMMARY: "cli.help.command.work_groups.merge",
+  COMMAND_WORK_GROUPS_DISPATCH_SUMMARY:
+    "cli.help.command.work_groups.dispatch",
+  COMMAND_WORK_GROUPS_REPORT_DISPATCH_SUMMARY:
+    "cli.help.command.work_groups.report_dispatch",
   COMMAND_SLOTS_ACQUIRE_SUMMARY: "cli.help.command.slots.acquire",
   COMMAND_SLOTS_RELEASE_SUMMARY: "cli.help.command.slots.release",
   COMMAND_SLOTS_LIST_SUMMARY: "cli.help.command.slots.list",
@@ -51,6 +55,10 @@ export const WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS = {
     WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_DISBAND_SUMMARY,
   "workGroups.merge":
     WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_MERGE_SUMMARY,
+  "workGroups.dispatch":
+    WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_DISPATCH_SUMMARY,
+  "workGroups.reportDispatch":
+    WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_REPORT_DISPATCH_SUMMARY,
   "slots.acquire": WORK_GROUP_I18N_KEYS.COMMAND_SLOTS_ACQUIRE_SUMMARY,
   "slots.release": WORK_GROUP_I18N_KEYS.COMMAND_SLOTS_RELEASE_SUMMARY,
   "slots.list": WORK_GROUP_I18N_KEYS.COMMAND_SLOTS_LIST_SUMMARY,

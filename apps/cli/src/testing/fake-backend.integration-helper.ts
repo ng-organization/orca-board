@@ -283,6 +283,8 @@ function createFakeWorkGroupAndSlotHandlers() {
       setQueue: os.workGroups.setQueue.handler(unavailable),
       wait: os.workGroups.wait.handler(unavailable), waitAll: os.workGroups.waitAll.handler(unavailable),
       disband: os.workGroups.disband.handler(unavailable), merge: os.workGroups.merge.handler(unavailable),
+      dispatch: os.workGroups.dispatch.handler(unavailable),
+      reportDispatch: os.workGroups.reportDispatch.handler(unavailable),
     },
     slots: {
       acquire: os.slots.acquire.handler(unavailable), release: os.slots.release.handler(unavailable),

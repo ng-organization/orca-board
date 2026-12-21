@@ -223,6 +223,8 @@ export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.help.command.work_groups.wait_all": "Wait across work groups for reports, supervisor notices, or main-ahead updates",
   "cli.help.command.work_groups.disband": "Disband a work group and clean up members, worktrees, and slots",
   "cli.help.command.work_groups.merge": "Merge a work group pull request and watch queue completion",
+  "cli.help.command.work_groups.dispatch": "Launch a controller-pinned dispatcher terminal outside any work group",
+  "cli.help.command.work_groups.report_dispatch": "Submit a structured report to the dispatch inbox",
   "cli.help.command.slots.acquire": "Acquire or enqueue a concurrency slot",
   "cli.help.command.slots.release": "Release a held or queued concurrency slot",
   "cli.help.command.slots.list": "List concurrency slot holders, queues, and offline occupation markers",

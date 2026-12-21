@@ -28,6 +28,10 @@ export const WAIT_ALL_RAW_BODY_SPEC: RawJsonBodySpec = {
   allowedKeys: ["timeoutSeconds", "groupIds", "includeMainAhead"],
 };
 
+export const DISPATCH_RAW_BODY_SPEC: RawJsonBodySpec = {
+  allowedKeys: ["projectId", "event", "role", "machine", "name", "cwd"],
+};
+
 export const SPAWN_RAW_BODY_SPEC: RawJsonBodySpec = {
   expectedTypes: { ticket: "number" },
   allowedKeys: [

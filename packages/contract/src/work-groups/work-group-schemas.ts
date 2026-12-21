@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   AiProgramIdSchema,
   PinnedAiProgramEntrySchema,
+  TargetMachineSchema,
   type PinnedAiProgramEntry,
 } from "../config/ai-programs.ts";
 import { FixedModelIdSchema, RoleEntrySchema } from "../config/roles.ts";
@@ -17,6 +18,7 @@ import {
 import {
   AgentIdSchema,
   IsoTimestampSchema,
+  MAX_AGENT_NAME_LENGTH,
   MachineCodeSchema,
   OrcaWorkGroupLabelSchema,
   ProjectIdSchema,
@@ -149,12 +151,17 @@ export type WorkGroupInboxDoc = z.infer<typeof WorkGroupInboxDocSchema>;
 export const StartWorkGroupInputSchema = z.strictObject({
   projectId: ProjectIdSchema,
   issueNumber: IssueNumberSchema,
-  leadTerminalId: WorkGroupTerminalRefSchema,
+  leadTerminalId: WorkGroupTerminalRefSchema.optional(),
   issueQueue: z
     .array(IssueNumberSchema)
     .max(WORK_GROUP_ISSUE_QUEUE_MAX)
     .refine(hasUniqueIssueNumbers, "issueQueue must not contain duplicate issue numbers")
     .optional(),
+  leadRole: RoleIdSchema.optional(),
+  machine: TargetMachineSchema.optional(),
+  name: z.string().trim().min(1).max(MAX_AGENT_NAME_LENGTH).optional(),
+  cwd: z.string().trim().min(1).max(1024).optional(),
+  prompt: z.string().min(1).max(32_000).optional(),
 });
 export type StartWorkGroupInput = z.infer<typeof StartWorkGroupInputSchema>;
 
@@ -162,6 +169,8 @@ export const StartWorkGroupOutputSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   configVersion: Sha256HexSchema,
   workGroup: WorkGroupRosterDocSchema,
+  baseTerminalId: WorkGroupTerminalRefSchema.optional(),
+  leadLaunched: z.boolean().optional(),
 });
 export type StartWorkGroupOutput = z.infer<typeof StartWorkGroupOutputSchema>;
 

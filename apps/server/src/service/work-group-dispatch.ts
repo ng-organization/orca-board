@@ -1,0 +1,224 @@
+import { randomBytes } from "node:crypto";
+import { resolveRoleCharterBundle } from "@orca-board/charters";
+import {
+  DEFAULT_DISPATCHER_ROLE_ID,
+  DispatchInboxDocSchema,
+  LIAISON_ROLE_ID,
+  LOCAL_MACHINE_CODE,
+  StandaloneAgentIdentitySchema,
+  WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID,
+  WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
+  parseModelMetadata,
+  type AccountBindingEntry,
+  type AiProgramEntry,
+  type DispatchWorkGroupsInput,
+  type DispatchWorkGroupsOutput,
+  type Identity,
+  type ReportDispatchInput,
+  type ReportDispatchOutput,
+  type RoleEntry,
+  type WorkGroupInboxEntry,
+} from "@orca-board/contract";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
+import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type { AuthService } from "./auth-service.ts";
+import type { BoardService } from "./board-service.ts";
+import { forbiddenError, type WorkGroupResult, type WorkGroupServiceError } from "./work-group-access.ts";
+import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import { casUpdateDoc } from "./work-group-doc-cas.ts";
+import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
+import { findMemberRoleFromTerminals, pruneInboxEntries, summarizeReportPayload } from "./work-group-inbox.ts";
+import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-group-lead-launch.ts";
+import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
+import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
+import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
+import { buildMachineLookupFromViews, resolveTerminalRef, sameTerminalRef } from "./work-group-terminal-address.ts";
+
+export interface DispatchServiceDeps {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly boardService: BoardService;
+  readonly store: StoragePort;
+  readonly authService?: AuthService;
+  readonly cleanupTracker: WorkGroupCleanupTracker;
+  readonly roles: readonly RoleEntry[];
+  readonly aiPrograms: readonly AiProgramEntry[];
+  readonly accountBindings: readonly AccountBindingEntry[];
+  readonly localCoreId: string | null;
+  readonly getApiBaseUrl: () => string;
+  readonly logger: ServerLogger;
+  readonly nowIso: string;
+}
+
+function invalidInput(field: string, message: string): WorkGroupServiceError {
+  return { ok: false, code: "INVALID_INPUT", field, message };
+}
+
+export function checkDispatchWorkGroupsAccess(identity: Identity, projectId: string): WorkGroupServiceError | null {
+  if (identity.kind === "owner") return null;
+  if (identity.kind === "role" && identity.role === LIAISON_ROLE_ID && identity.projectId === projectId) return null;
+  return forbiddenError(identity, "workGroups.dispatch");
+}
+
+function validateDispatcherRequest(
+  deps: DispatchServiceDeps,
+  input: DispatchWorkGroupsInput,
+): { readonly ok: true; readonly role: RoleEntry; readonly program: AiProgramEntry; readonly backendUrl: string } | WorkGroupServiceError {
+  const roleId = input.role ?? DEFAULT_DISPATCHER_ROLE_ID;
+  if (input.machine !== undefined && input.machine !== LOCAL_MACHINE_CODE) {
+    return invalidInput(
+      "machine",
+      `Dispatcher role "${roleId}" is pinned to master machine ${LOCAL_MACHINE_CODE} and cannot run on remote machine "${input.machine}".`,
+    );
+  }
+  const role = deps.roles.find((r) => r.id === roleId);
+  if (role === undefined) return invalidInput("role", `Unknown role "${roleId}" in orchestration role table.`);
+  if (role.layer !== 1) return invalidInput("role", `Role "${role.id}" must be layer 1 to run as dispatcher.`);
+  if (role.machine !== undefined && role.machine !== LOCAL_MACHINE_CODE) {
+    return invalidInput(
+      "machine",
+      `Dispatcher role "${role.id}" is pinned to master machine ${LOCAL_MACHINE_CODE} and cannot run on remote machine "${role.machine}".`,
+    );
+  }
+  const program = deps.aiPrograms.find((p) => p.id === role.aiProgram);
+  if (program === undefined) return invalidInput("role", `Role "${role.id}" references unknown AI program "${role.aiProgram}".`);
+  if (role.invocation !== program.mode) {
+    return invalidInput("role", `Role "${role.id}" invocation "${role.invocation}" does not match AI program "${program.id}" mode "${program.mode}".`);
+  }
+  const target = { isLocal: true, machineCode: LOCAL_MACHINE_CODE, hcMachineName: LOCAL_MACHINE_CODE, hcMachineId: deps.localCoreId };
+  const bindingRes = validateRoleAccountBinding({ role, program, target, accountBindings: deps.accountBindings });
+  if (!bindingRes.ok) return bindingRes;
+  const backendUrl = deps.getApiBaseUrl();
+  if (backendUrl.length === 0) return { ok: false, code: "BACKEND_UNAVAILABLE", message: "Master local API URL is unavailable" };
+  return { ok: true, role, program, backendUrl };
+}
+
+function buildDispatcherLabels(dispatchId: string, displayName: string, role: RoleEntry, program: AiProgramEntry): Record<string, string> {
+  const effort = role.effort ?? parseModelMetadata(role.model).effort;
+  return {
+    "orca.managed": "1",
+    "orca.role": role.id,
+    "orca.provider": program.id,
+    "orca.name": displayName,
+    "orca.model": role.model,
+    "orca.dispatch": dispatchId,
+    ...(effort !== null ? { "orca.effort": effort } : {}),
+    ...(role.accountAlias !== undefined ? { "orca.account": role.accountAlias } : {}),
+  };
+}
+
+function buildDispatcherInitialPrompt(role: RoleEntry, event: string): string {
+  const bundle = resolveRoleCharterBundle(role.id, role.charter);
+  return [bundle.commonRules, bundle.roleCharter, event].join("\n\n");
+}
+
+function extractRawLocalId(address: string): string {
+  const slashIdx = address.lastIndexOf("/");
+  return slashIdx >= 0 ? address.slice(slashIdx + 1) : address;
+}
+
+export async function dispatchWorkGroupsOp(
+  deps: DispatchServiceDeps,
+  input: DispatchWorkGroupsInput,
+): Promise<WorkGroupResult<DispatchWorkGroupsOutput>> {
+  if (deps.authService === undefined) return { ok: false, code: "BACKEND_UNAVAILABLE", message: "authService unavailable" };
+  const validRes = validateDispatcherRequest(deps, input);
+  if (!validRes.ok) return validRes;
+  const { role, program, backendUrl } = validRes;
+  const dispatchId = `dispatch-${randomBytes(6).toString("hex")}`;
+  const displayName = input.name ?? `${role.id}-${dispatchId}`;
+  const state: LaunchedRoleRollbackState = { staged: null, terminalAddress: null, agentId: null, credentialRegistered: false, tracked: false };
+  try {
+    const token = deps.authService.generateSecretToken();
+    const staged = await stageWorkGroupRoleAssets({
+      herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
+      hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
+      wrapCliCommand: (command) => applyAccountBindingToCommand({
+        command: appendExplicitEffortArg(command, role, program),
+        role, targetMachineCoreId: deps.localCoreId, targetMachineName: LOCAL_MACHINE_CODE, accountBindings: deps.accountBindings,
+      }),
+      ...(program.mode === "gemini_app" ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } } : {}),
+      token, backendUrl, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), prompt: input.event,
+    });
+    state.staged = staged;
+    const terminal = await deps.herdrDispatch.runTerminal({
+      noParent: true,
+      ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+      name: displayName,
+      argv: staged.command,
+      labels: buildDispatcherLabels(dispatchId, displayName, role, program),
+      env: {
+        ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`,
+        ORCA_API_URL: backendUrl, ORCA_TOKEN_FILE: staged.credentialFilePath,
+        ORCA_DISPATCH_ID: dispatchId, ORCA_ROLE: role.id, ORCA_MACHINE: LOCAL_MACHINE_CODE,
+      },
+    });
+    state.terminalAddress = terminal.address;
+    const terminalId = `${LOCAL_MACHINE_CODE}:${extractRawLocalId(terminal.address)}`;
+    const agentIdentity = StandaloneAgentIdentitySchema.parse({ kind: "standalone_agent", machineCode: LOCAL_MACHINE_CODE, agentId: terminalId });
+    state.agentId = agentIdentity.agentId;
+    deps.authService.registerPreparedCredential({ token, identity: agentIdentity, origin: "restricted_role", boundAgentId: agentIdentity.agentId, isWorkerRole: role.toolPolicy === "worker" });
+    state.credentialRegistered = true;
+    deps.cleanupTracker.track({ groupId: null, agentId: agentIdentity.agentId, terminalId, address: terminal.address, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, dirPath: staged.dirPath });
+    state.tracked = true;
+    await deps.herdrDispatch.sendToTerminal({ terminal: terminal.address, text: buildDispatcherInitialPrompt(role, input.event) });
+    return {
+      ok: true,
+      output: {
+        dispatchId, terminalId, address: terminal.address, machine: LOCAL_MACHINE_CODE,
+        role: role.id, aiProgram: program.id, model: role.model, inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
+      },
+    };
+  } catch (err: unknown) {
+    await rollbackLaunchedRole(deps, "work_group_dispatch_rollback", state);
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function runReportDispatchOp(
+  deps: Pick<DispatchServiceDeps, "herdrClient" | "herdrDispatch" | "boardService" | "store" | "nowIso">,
+  identity: Identity,
+  input: ReportDispatchInput,
+): Promise<WorkGroupResult<ReportDispatchOutput>> {
+  const listed = await deps.herdrClient.listTerminals(true);
+  const machineCtx = buildMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso: deps.nowIso });
+  const resolvedFrom = resolveTerminalRef(input.from, machineCtx);
+  const allowed =
+    identity.kind === "owner" ||
+    (identity.kind === "standalone_agent" && sameTerminalRef(identity.agentId, resolvedFrom.terminalId, machineCtx)) ||
+    (identity.kind === "role" && identity.role === LIAISON_ROLE_ID);
+  if (!allowed) return forbiddenError(identity, "workGroups.reportDispatch");
+  const compact = summarizeReportPayload(input.report);
+  const entry: WorkGroupInboxEntry = {
+    id: `${resolvedFrom.address}#${String(input.seq)}`,
+    seq: input.seq,
+    time: deps.nowIso,
+    from: input.from,
+    role: findMemberRoleFromTerminals(listed.terminals, resolvedFrom),
+    kind: compact.kind,
+    summary: compact.summary,
+    links: [...compact.links],
+    read: false,
+  };
+  const outcome = await casUpdateDoc({
+    herdrClient: deps.herdrClient,
+    herdrDispatch: deps.herdrDispatch,
+    docName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
+    parseDoc: (raw) => DispatchInboxDocSchema.parse(raw),
+    mutate: (current) => {
+      const base = current ?? { groupId: WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID, entries: [] };
+      const existing = base.entries.find(
+        (item) => item.id === entry.id || (item.seq === entry.seq && sameTerminalRef(item.from, entry.from, machineCtx)),
+      );
+      if (existing !== undefined) return { nextDoc: base, shouldWrite: false, result: { entry: existing, duplicate: true } };
+      return {
+        nextDoc: { groupId: WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID, entries: pruneInboxEntries([...base.entries, entry]) },
+        shouldWrite: true,
+        result: { entry, duplicate: false },
+      };
+    },
+  });
+  return { ok: true, output: { inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME, entry: outcome.entry, duplicate: outcome.duplicate } };
+}
