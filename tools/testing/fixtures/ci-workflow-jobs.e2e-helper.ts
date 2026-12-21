@@ -230,7 +230,11 @@ export interface GateOutcome {
 
 function gateBaseScope(scenario: ScenarioName, results: Readonly<Record<string, NeedResult>>): Scope {
   const values = Object.values(results);
-  const needs = Object.fromEntries(Object.entries(results).map(([n, result]) => [n, { result, outputs: {} }]));
+  // PR 触发下 pr-guard 的 outputs 取 evaluate-local 写出的模拟值（is_bug 为 true），check 的事件感知核对要读它（#1107）。
+  const guardOutputs = prGuardOutputs(scenario) ?? {};
+  const needs = Object.fromEntries(
+    Object.entries(results).map(([n, result]) => [n, { result, outputs: n === "pr-guard" ? guardOutputs : {} }]),
+  );
   const status = {
     success: values.every((v) => v === "success"),
     failure: values.includes("failure"),

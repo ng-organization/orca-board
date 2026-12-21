@@ -46,6 +46,8 @@ const REQUIRED_CI_SCRIPTS = [
   "check:workflows",
   "check:style-tokens",
 ] as const;
+// #1107：这两个 job 的步骤本来就只在 pull_request 下执行，merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行。
+const PR_ONLY_JOBS: ReadonlySet<string> = new Set(["pr-guard", "bug-regression"]);
 const READONLY_LEVELS: ReadonlySet<string> = new Set(["read", "none"]);
 const PINNED_USES_RE = /^[^/\s@]+\/[^\s@]+@[0-9a-f]{40}$/u;
 const CHECKOUT_RE = /^actions\/checkout@/iu;
@@ -147,7 +149,13 @@ function reachableJobsFromCheck(wf: LoadedWorkflow): { problems: string[]; jobs:
     seen.add(id);
     const job = wf.workflow.jobs[id];
     if (job === undefined) problems.push(`${wf.path} 的 needs 引用了不存在的 job ${id}`);
-    else if (!conditionUnderMergeGroup(job.if, true)) problems.push(`job ${id} 在 merge_group 下被 if 跳过（跳过的必过检查会被当成通过）`);
+    else if (!conditionUnderMergeGroup(job.if, true)) {
+      // #1107：只有 PR 专属 job（pr-guard / bug-regression）可在 merge_group 下被 job 级 if 跳过，且它不得带任何必过脚本；
+      // 必过检查是否仍被别的 job 照跑，由调用方的逐脚本覆盖核对兜底，check 对这两个 job 的事件感知核对在 #1107 验收测试里守死。
+      if (!PR_ONLY_JOBS.has(id) || job.steps.some((s) => REQUIRED_CI_SCRIPTS.some((script) => invokesScript(s.run, script)))) {
+        problems.push(`job ${id} 在 merge_group 下被 if 跳过（跳过的必过检查会被当成通过）`);
+      }
+    }
     else if (conditionUnderMergeGroup(job["continue-on-error"], false)) problems.push(`job ${id} 设了 continue-on-error，失败也算过`);
     else { jobs.push(job); queue.push(...needsOfJob(wf, id)); }
   }

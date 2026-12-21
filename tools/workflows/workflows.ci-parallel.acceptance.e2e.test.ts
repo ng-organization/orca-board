@@ -56,12 +56,18 @@ const STATIC_SCRIPTS = [
 ] as const;
 const STATIC_SET: ReadonlySet<string> = new Set(STATIC_SCRIPTS);
 const PROJECTS = ["unit", "integration", "e2e"] as const;
-const BAD_RESULTS: readonly NeedResult[] = ["failure", "cancelled", "skipped"];
+const ALL_RESULTS: readonly NeedResult[] = ["success", "failure", "cancelled", "skipped"];
+// #1107：pr-guard 只在 pull_request 下跑，bug-regression 只在 bug PR 下跑（模拟的 PR 守卫输出 is_bug 为 true）；其余 job 任何触发都必须 success。
+const PR_ONLY_JOBS: ReadonlySet<string> = new Set(["pr-guard", "bug-regression"]);
 const PR_SCENARIOS: ReadonlySet<ScenarioName> = new Set(["pr-normal", "pr-check-adjustment"]);
 const PINNED_USES_RE = /^[^/\s@]+\/[^\s@]+@[0-9a-f]{40}$/u;
 const HOOKS_VERIFY_RE = /\bgit\s+config\b[^\n]*core\.hooksPath[\s\S]*\.githooks/u;
 
 const ci = loadCi();
+
+function requiredResult(scenario: ScenarioName, jobId: string): NeedResult {
+  return PR_ONLY_JOBS.has(jobId) && !PR_SCENARIOS.has(scenario) ? "skipped" : "success";
+}
 const CHECK_ID = checkJobIds(ci)[0] ?? "check";
 const simulations = new Map<ScenarioName, readonly JobRun[]>();
 const listings = new Map<string, ListedFiles>();
@@ -259,17 +265,17 @@ describe("#617 验收标准 1：拆成并行 job，e2e 用矩阵分片，测试�
 });
 
 describe("#617 验收标准 2：检查不放松，check 汇总 fail-closed，ADR 0012 防改松与 #751 合并队列触发照旧", () => {
-  it("check 设 if: always()：任一上游失败、取消或被跳过时照跑并判红（真跑 bash / node），上游全部成功才判绿", () => {
+  it("check 设 if: always()：每个上游 job 的结果只要不是该触发下要求的那个（success / skipped）就照跑并判红（真跑 bash / node），全部符合才判绿（#1107 事件感知）", () => {
     const upstream = needsOf(ci.jobs[CHECK_ID]);
     const problems = upstream.length === 0 ? ["check 没有 needs，汇总不到任何上游 job"] : [];
-    const allOk = Object.fromEntries(upstream.map((n): [string, NeedResult] => [n, "success"]));
     for (const scenario of upstream.length === 0 ? [] : SCENARIOS) {
-      const green = runGate(ci, scenario, allOk);
-      if (!green.ran || green.red) problems.push(`${scenario}：上游全部成功时 check 没判绿（${green.trace.join("；")}）`);
-      for (const [need, bad] of upstream.flatMap((n) => BAD_RESULTS.map((r) => [n, r] as const))) {
-        const gate = runGate(ci, scenario, { ...allOk, [need]: bad });
-        if (!gate.ran) problems.push(`${scenario}：上游 ${need} 为 ${bad} 时 check 被跳过（跳过的必过检查会被当成通过）`);
-        else if (!gate.red) problems.push(`${scenario}：上游 ${need} 为 ${bad} 时 check 仍判绿（${gate.trace.length === 0 ? "没有步骤真跑" : gate.trace.join("；")}）`);
+      const required = Object.fromEntries(upstream.map((n): [string, NeedResult] => [n, requiredResult(scenario, n)]));
+      const green = runGate(ci, scenario, required);
+      if (!green.ran || green.red) problems.push(`${scenario}：上游结果全部符合要求时 check 没判绿（${green.trace.join("；")}）`);
+      for (const [need, other] of upstream.flatMap((n) => ALL_RESULTS.filter((r) => r !== required[n]).map((r) => [n, r] as const))) {
+        const gate = runGate(ci, scenario, { ...required, [need]: other });
+        if (!gate.ran) problems.push(`${scenario}：上游 ${need} 为 ${other} 时 check 被跳过（跳过的必过检查会被当成通过）`);
+        else if (!gate.red) problems.push(`${scenario}：上游 ${need} 为 ${other} 时 check 仍判绿（${gate.trace.length === 0 ? "没有步骤真跑" : gate.trace.join("；")}）`);
       }
     }
     expect(problems).toEqual([]);
