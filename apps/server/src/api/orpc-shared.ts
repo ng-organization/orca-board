@@ -31,6 +31,7 @@ export interface RequestContext {
   readonly contractVersionHeader: string | undefined;
   readonly authorizationHeader: string | undefined;
   readonly lastEventIdHeader: string | undefined;
+  readonly idempotencyKeyHeader?: string | undefined;
   readonly signal: AbortSignal | undefined;
   readonly readRawJsonBody?: () => Promise<unknown>;
 }

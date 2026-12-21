@@ -92,7 +92,9 @@ function ConversationStageBody(props: StagePanelProps): ReactElement {
       agentId={agentId} agent={agent} viewingPreviousSession={viewingPrevious}
       referenceNowMs={viewProps.referenceNowMs} snapshot={conv.snapshot} decisionRecords={decisionRecords}
       forceScrollBottomNonce={props.scrollNonce} onLoadOlder={conv.loadOlder} onOpenSession={props.selectSession}
-      onOpenTerminalFallback={props.onOpenTerminal} onQuote={props.onQuote} onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
+      onOpenTerminalFallback={props.onOpenTerminal} onQuote={props.onQuote}
+      onCancelRetry={conv.cancelRetryingMessage}
+      onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
     />
   );
 }
@@ -225,6 +227,7 @@ function ConversationComposerDock(props: {
       sessionSwitchBus={props.sessionSwitchBus} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote} onQuotesSent={quotes.onQuotesSent}
       onBackToCurrentSession={props.onBackToCurrent} onOpenTerminalFallback={props.onOpenTerminal}
       onMessageSent={(output, sentText) => { clearPostDenyPrompt(viewProps.agentId); conv.recordSentMessage(output, sentText); props.onBumpScroll(); }}
+      onTransientSendFailure={(entry) => { clearPostDenyPrompt(viewProps.agentId); conv.enqueueRetryingMessage(entry); props.onBumpScroll(); }}
       onUnauthorized={viewProps.onUnauthorized} onVersionMismatch={viewProps.onVersionMismatch}
     />
   );
@@ -236,7 +239,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const [scrollNonce, setScrollNonce] = useState<number>(0);
   const [quotaDetailsOpenNonce, setQuotaDetailsOpenNonce] = useState<number>(0);
   const conv = useConversation({
-    agentId, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter,
+    agentId, agent, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter,
     conversationCache: props.conversationCache, onUnauthorized, onVersionMismatch,
   });
   const { sessionSwitchBus, selectSession } = useSessionSwitch(conv.selectSession);

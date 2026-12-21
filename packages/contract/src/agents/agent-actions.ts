@@ -63,6 +63,27 @@ export type UploadAgentImageOutput = z.infer<
   typeof UploadAgentImageOutputSchema
 >;
 
+export const MESSAGE_DELIVERY_TRACKING_STATES = [
+  "tracked",
+  "unverified",
+] as const;
+export const MessageDeliveryTrackingSchema = z.enum(
+  MESSAGE_DELIVERY_TRACKING_STATES,
+);
+export type MessageDeliveryTracking = z.infer<
+  typeof MessageDeliveryTrackingSchema
+>;
+
+export const MESSAGE_DELIVERY_UNVERIFIED_REASONS = [
+  "session_locate_unavailable",
+] as const;
+export const MessageDeliveryUnverifiedReasonSchema = z.enum(
+  MESSAGE_DELIVERY_UNVERIFIED_REASONS,
+);
+export type MessageDeliveryUnverifiedReason = z.infer<
+  typeof MessageDeliveryUnverifiedReasonSchema
+>;
+
 export const SendAgentMessageInputSchema = z
   .strictObject({
     agentId: AgentIdSchema,
@@ -72,6 +93,7 @@ export const SendAgentMessageInputSchema = z
       .array(ImageAttachmentIdSchema)
       .max(MAX_IMAGES_PER_MESSAGE)
       .optional(),
+    messageId: OutboundMessageIdSchema.optional(),
   })
   .superRefine((input, ctx) => {
     const hasText = input.text.trim().length > 0;
@@ -99,13 +121,40 @@ export const SendAgentMessageInputSchema = z
   });
 export type SendAgentMessageInput = z.infer<typeof SendAgentMessageInputSchema>;
 
-export const SendAgentMessageOutputSchema = z.strictObject({
-  messageId: OutboundMessageIdSchema,
-  agentId: AgentIdSchema,
-  deliveryState: InitialMessageDeliveryStateSchema,
-  sentAt: IsoTimestampSchema,
-  imageCount: z.number().int().min(0).max(MAX_IMAGES_PER_MESSAGE),
-});
+export const SendAgentMessageOutputSchema = z
+  .strictObject({
+    messageId: OutboundMessageIdSchema,
+    agentId: AgentIdSchema,
+    deliveryState: InitialMessageDeliveryStateSchema,
+    deliveryTracking: MessageDeliveryTrackingSchema.optional(),
+    deliveryTrackingReason: MessageDeliveryUnverifiedReasonSchema.optional(),
+    sentAt: IsoTimestampSchema,
+    imageCount: z.number().int().min(0).max(MAX_IMAGES_PER_MESSAGE),
+  })
+  .superRefine((output, ctx) => {
+    if (
+      output.deliveryTracking === "unverified" &&
+      output.deliveryTrackingReason === undefined
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["deliveryTrackingReason"],
+        message:
+          "deliveryTrackingReason is required when deliveryTracking is unverified",
+      });
+    }
+    if (
+      output.deliveryTracking !== "unverified" &&
+      output.deliveryTrackingReason !== undefined
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["deliveryTrackingReason"],
+        message:
+          "deliveryTrackingReason must be omitted unless deliveryTracking is unverified",
+      });
+    }
+  });
 export type SendAgentMessageOutput = z.infer<
   typeof SendAgentMessageOutputSchema
 >;

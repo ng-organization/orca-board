@@ -1,22 +1,21 @@
 import type {
   AssistantReplyBlock,
   MessageDeliveryState,
+  MessageDeliveryTracking,
+  OutboundMessageId,
   OwnerMessageBlock,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, type ReactElement } from "react";
-import { formatDeliveryStateLabel } from "../../agents/state/labels.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
-import {
-  parseLeadingQuotedMessage,
-  type ComposerQuote,
-} from "../composer/composer-quote-format.ts";
+import { parseLeadingQuotedMessage, type ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
 import {
   OptionalTruncatedLoader,
   type BlockLoaderContext,
 } from "../session/TruncatedOutputLoader.tsx";
+import { OwnerDeliveryStatus } from "./OwnerDeliveryStatus.tsx";
 import { trimCodeBlankEdgeLines } from "./quote-selection-dom.ts";
 
 const OWNER_BUBBLE_CLASS =
@@ -28,11 +27,15 @@ function OwnerMessageFooter(props: {
   readonly loadedSkillTestId?: string | undefined;
   readonly imageCount: number;
   readonly delivery: MessageDeliveryState | undefined;
+  readonly deliveryTracking?: MessageDeliveryTracking | undefined;
+  readonly retrying?: boolean | undefined;
+  readonly retryMessageId?: OutboundMessageId | undefined;
+  readonly onCancelRetry?: ((messageId: OutboundMessageId) => void) | undefined;
   readonly deliveryTestId: string;
   readonly isLastOwnerMessage: boolean;
 }): ReactElement | null {
-  const { locale, loadedSkill, loadedSkillTestId, imageCount, delivery, deliveryTestId, isLastOwnerMessage } = props;
-  if (loadedSkill === undefined && imageCount === 0 && delivery === undefined) return null;
+  const { locale, loadedSkill, loadedSkillTestId, imageCount, delivery, retrying } = props;
+  if (loadedSkill === undefined && imageCount === 0 && delivery === undefined && retrying !== true) return null;
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 bg-transparent text-caption leading-tight text-text-muted">
       {loadedSkill !== undefined ? (
@@ -41,14 +44,11 @@ function OwnerMessageFooter(props: {
       {imageCount > 0 ? (
         <span className="text-text-muted">{t(locale, "conversation.owner_image_count", { count: imageCount })}</span>
       ) : null}
-      {delivery !== undefined ? (
-        <span
-          data-testid={deliveryTestId}
-          className={mergeClassNames("bg-transparent p-0 font-medium", isLastOwnerMessage ? "text-accent" : "text-text-muted")}
-        >
-          {formatDeliveryStateLabel(locale, delivery)}
-        </span>
-      ) : null}
+      <OwnerDeliveryStatus
+        locale={locale} delivery={delivery} deliveryTracking={props.deliveryTracking}
+        retrying={retrying} retryMessageId={props.retryMessageId} onCancelRetry={props.onCancelRetry}
+        deliveryTestId={props.deliveryTestId} isLastOwnerMessage={props.isLastOwnerMessage}
+      />
     </div>
   );
 }
@@ -126,8 +126,9 @@ export function QueuedOwnerMessageView(props: {
   readonly locale: Locale;
   readonly item: QueuedTrayItem;
   readonly isLastOwnerMessage: boolean;
+  readonly onCancelRetry?: ((messageId: OutboundMessageId) => void) | undefined;
 }): ReactElement {
-  const { locale, item, isLastOwnerMessage } = props;
+  const { locale, item, isLastOwnerMessage, onCancelRetry } = props;
   return (
     <article data-testid={item.testId} className="relative flex w-full min-w-0 flex-col items-end gap-1">
       <span className="sr-only top-0 left-0 m-0">{t(locale, "conversation.role_owner")}</span>
@@ -136,6 +137,8 @@ export function QueuedOwnerMessageView(props: {
       </div>
       <OwnerMessageFooter
         locale={locale} imageCount={item.imageCount} delivery={item.deliveryState}
+        deliveryTracking={item.deliveryTracking} retrying={item.retrying}
+        retryMessageId={item.retryMessageId} onCancelRetry={onCancelRetry}
         deliveryTestId={item.badgeTestId} isLastOwnerMessage={isLastOwnerMessage}
       />
     </article>

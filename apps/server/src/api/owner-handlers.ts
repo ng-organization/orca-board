@@ -1,19 +1,20 @@
-import type {
-  AgentFilesUnavailableReason,
-  InterruptAgentInput,
-  InterruptAgentOutput,
-  LaunchAgentInput,
-  LaunchAgentOutput,
-  ListAgentFilesInput,
-  ListAgentFilesOutput,
-  ListAgentSlashCommandsInput,
-  ListAgentSlashCommandsOutput,
-  RenameAgentInput,
-  RenameAgentOutput,
-  SendAgentMessageInput,
-  SendAgentMessageOutput,
-  UploadAgentImageInput,
-  UploadAgentImageOutput,
+import {
+  OutboundMessageIdSchema,
+  type AgentFilesUnavailableReason,
+  type InterruptAgentInput,
+  type InterruptAgentOutput,
+  type LaunchAgentInput,
+  type LaunchAgentOutput,
+  type ListAgentFilesInput,
+  type ListAgentFilesOutput,
+  type ListAgentSlashCommandsInput,
+  type ListAgentSlashCommandsOutput,
+  type RenameAgentInput,
+  type RenameAgentOutput,
+  type SendAgentMessageInput,
+  type SendAgentMessageOutput,
+  type UploadAgentImageInput,
+  type UploadAgentImageOutput,
 } from "@orca-board/contract";
 import type { AgentActionService } from "../service/agent-action-service.ts";
 import type {
@@ -119,11 +120,29 @@ export async function dispatchAgentInterrupt(
   return res.output;
 }
 
+function resolveSendMessageInputWithIdempotencyKey(
+  input: SendAgentMessageInput,
+  idempotencyKeyHeader: string | undefined,
+): SendAgentMessageInput {
+  const trimmed = idempotencyKeyHeader?.trim();
+  if (trimmed === undefined || trimmed.length === 0) return input;
+  const parsed = OutboundMessageIdSchema.safeParse(trimmed);
+  if (!parsed.success) {
+    throw buildOrpcError("INVALID_INPUT", 400, { field: "idempotencyKey" }, false, "fix_input");
+  }
+  if (input.messageId !== undefined && input.messageId !== parsed.data) {
+    throw buildOrpcError("INVALID_INPUT", 400, { field: "idempotencyKey" }, false, "fix_input");
+  }
+  return input.messageId !== undefined ? input : { ...input, messageId: parsed.data };
+}
+
 export async function dispatchOwnerSendMessage(
   service: OwnerSendService | undefined,
   input: SendAgentMessageInput,
+  idempotencyKeyHeader?: string,
 ): Promise<SendAgentMessageOutput> {
-  const res = await requireAvailableService(service).sendMessage(input);
+  const effectiveInput = resolveSendMessageInputWithIdempotencyKey(input, idempotencyKeyHeader);
+  const res = await requireAvailableService(service).sendMessage(effectiveInput);
   if (!res.ok) throwAgentActionError(res);
   return res.output;
 }

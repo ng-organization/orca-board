@@ -217,14 +217,17 @@ it("uploads image, retries 503 send, updates delivery state to read, and enforce
   await user.type(screen.getByTestId("composer-textarea"), "Ship it");
   await user.click(screen.getByTestId("composer-send-button"));
   await waitFor(() => {
-    expect(screen.getByTestId("composer-retry-button")).toBeTruthy();
+    expect(screen.getByText("未送出，重试中…")).toBeTruthy();
   });
   expect(fakeState.uploadedImages).toBe(1);
 
-  await user.click(screen.getByTestId("composer-retry-button"));
-  await waitFor(() => {
-    expect(screen.getByTestId("delivery-badge-msg:001122334455").textContent).toBe("已送达");
-  });
+  await waitFor(
+    () => {
+      expect(screen.getByTestId("delivery-badge-msg:001122334455").textContent).toBe("已送达");
+    },
+    { timeout: 3_000 },
+  );
+  expect(fakeState.uploadedImages).toBe(1);
 
   convStream.push(ConversationEventSchema.parse({
     kind: "conversation_delivery_updated", seq: 3, serverTime: "2026-12-07T10:11:05.000Z",

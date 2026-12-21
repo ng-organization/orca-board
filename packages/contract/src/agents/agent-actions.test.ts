@@ -50,6 +50,7 @@ const VALID_SEND_INPUTS: readonly unknown[] = [
   { agentId: "m1:t1", expectedStatus: "working", text: "Please check line 12" },
   { agentId: "m1:t1", expectedStatus: "new_reply", text: "", imageIds: [IMG_1] },
   { agentId: "m1:t1", expectedStatus: "idle", text: "See screenshot", imageIds: [IMG_1, IMG_2] },
+  { agentId: "m1:t1", expectedStatus: "idle", text: "Idempotent retry", messageId: MSG_1 },
 ];
 
 const INVALID_SEND_INPUTS: readonly unknown[] = [
@@ -61,6 +62,7 @@ const INVALID_SEND_INPUTS: readonly unknown[] = [
   { agentId: "m1:t1", expectedStatus: "idle", text: "dup", imageIds: [IMG_1, IMG_1] },
   { agentId: "m1:t1", expectedStatus: "idle", text: "many", imageIds: buildTooManyImageIds() },
   { agentId: "m1:t1", expectedStatus: "idle", text: "hi", force: true },
+  { agentId: "m1:t1", expectedStatus: "idle", text: "bad id", messageId: "not-a-msg-id" },
 ];
 
 describe("sendable agent status policy (ADR 0015 & decisions #47/#51)", () => {
@@ -151,6 +153,34 @@ describe("sendMessage and interrupt schemas", () => {
       }).success,
     ).toBe(false);
   });
+});
+
+it("validates deliveryTracking and deliveryTrackingReason consistency on sendMessage output", () => {
+  expect(
+    SendAgentMessageOutputSchema.safeParse({
+      messageId: MSG_1, agentId: "m1:t1", deliveryState: "delivered", deliveryTracking: "tracked", sentAt: TS, imageCount: 1,
+    }).success,
+  ).toBe(true);
+  expect(
+    SendAgentMessageOutputSchema.safeParse({
+      messageId: MSG_1, agentId: "m1:t1", deliveryState: "delivered",
+      deliveryTracking: "unverified", deliveryTrackingReason: "session_locate_unavailable",
+      sentAt: TS, imageCount: 0,
+    }).success,
+  ).toBe(true);
+  expect(
+    SendAgentMessageOutputSchema.safeParse({
+      messageId: MSG_1, agentId: "m1:t1", deliveryState: "delivered",
+      deliveryTracking: "unverified", sentAt: TS, imageCount: 0,
+    }).success,
+  ).toBe(false);
+  expect(
+    SendAgentMessageOutputSchema.safeParse({
+      messageId: MSG_1, agentId: "m1:t1", deliveryState: "delivered",
+      deliveryTracking: "tracked", deliveryTrackingReason: "session_locate_unavailable",
+      sentAt: TS, imageCount: 0,
+    }).success,
+  ).toBe(false);
 });
 
 describe("Segment 3 error schemas, i18n keys, and exit categories", () => {

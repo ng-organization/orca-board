@@ -198,6 +198,7 @@ function buildApiRequestContext(c: Context): RequestContext {
     contractVersionHeader: c.req.header(CONTRACT_VERSION_HEADER),
     authorizationHeader: c.req.header(AUTHORIZATION_HEADER),
     lastEventIdHeader: c.req.header("last-event-id"),
+    idempotencyKeyHeader: c.req.header("idempotency-key"),
     signal: c.req.raw.signal,
     ...(rawClone !== null ? { readRawJsonBody: () => (rawJsonPromise ??= rawClone.json()) } : {}),
   };
