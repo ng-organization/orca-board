@@ -1,3 +1,4 @@
+import type { AccountBindingTable } from "@orca-board/contract";
 import { findTomlPathLine } from "./toml-merge.ts";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -127,4 +128,36 @@ export function locateAccountBindingIssueSource(
   const fieldLine = tomlPath.length > 2 ? findTomlPathLine(text, effectivePath) : null;
   const line = fieldLine ?? findArrayTableHeaderLine(text, "account_bindings", localIndex);
   return { source, line };
+}
+
+export function checkLocalMachineKeyDuplicates(
+  accountBindings: AccountBindingTable,
+  localCoreId: string | null | undefined,
+  bindingCtx: AccountBindingSourceContext,
+  isLocalKey: (machineId: string, coreId: string | null | undefined) => boolean,
+): NormalizedAccountBindingsError[] {
+  if (localCoreId === undefined || localCoreId === null || localCoreId.length === 0) {
+    return [];
+  }
+  const seenLocalAliases = new Map<string, string>();
+  const issues: NormalizedAccountBindingsError[] = [];
+  for (let i = 0; i < accountBindings.length; i += 1) {
+    const entry = accountBindings[i];
+    if (entry === undefined || !isLocalKey(entry.machineId, localCoreId)) continue;
+    const firstMachineId = seenLocalAliases.get(entry.accountAlias);
+    if (firstMachineId !== undefined) {
+      const tomlPath = ["account_bindings", String(i)];
+      const { source, line } = locateAccountBindingIssueSource(tomlPath, bindingCtx);
+      issues.push({
+        source,
+        line,
+        path: tomlPath.join("."),
+        message: `duplicate local account binding for accountAlias "${entry.accountAlias}" (machine_id="${firstMachineId}" and machine_id="${entry.machineId}" both refer to the local host)`,
+        hint: 'Remove one of the duplicate bindings; "m1" and the local herdr-core id are equivalent on the local host.',
+      });
+    } else {
+      seenLocalAliases.set(entry.accountAlias, entry.machineId);
+    }
+  }
+  return issues;
 }

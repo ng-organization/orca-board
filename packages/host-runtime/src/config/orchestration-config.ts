@@ -14,6 +14,7 @@ import type {
 import { parse as parseToml, TomlError } from "smol-toml";
 import type { z } from "zod";
 import {
+  checkLocalMachineKeyDuplicates,
   locateAccountBindingIssueSource,
   normalizeAccountBindingsSection,
   type AccountBindingSourceContext,
@@ -236,38 +237,6 @@ export function resolveEffectiveOrchestrationRoleIds(options?: {
     : {};
   const roleMerged = mergeSectionOrThrow("roles", defaultsDoc["roles"], overrideDoc["roles"], override.source, override.text, defaultsText);
   return new Set(Object.keys(roleMerged.rows));
-}
-
-function checkLocalMachineKeyDuplicates(
-  accountBindings: AccountBindingTable,
-  localCoreId: string | null | undefined,
-  bindingCtx: AccountBindingSourceContext,
-  isLocalKey: (machineId: string, coreId: string | null | undefined) => boolean,
-): OrchestrationConfigIssue[] {
-  if (localCoreId === undefined || localCoreId === null || localCoreId.length === 0) {
-    return [];
-  }
-  const seenLocalAliases = new Map<string, string>();
-  const issues: OrchestrationConfigIssue[] = [];
-  for (let i = 0; i < accountBindings.length; i += 1) {
-    const entry = accountBindings[i];
-    if (entry === undefined || !isLocalKey(entry.machineId, localCoreId)) continue;
-    const firstMachineId = seenLocalAliases.get(entry.accountAlias);
-    if (firstMachineId !== undefined) {
-      const tomlPath = ["account_bindings", String(i)];
-      const { source, line } = locateAccountBindingIssueSource(tomlPath, bindingCtx);
-      issues.push({
-        source,
-        line,
-        path: tomlPath.join("."),
-        message: `duplicate local account binding for accountAlias "${entry.accountAlias}" (machine_id="${firstMachineId}" and machine_id="${entry.machineId}" both refer to the local host)`,
-        hint: 'Remove one of the duplicate bindings; "m1" and the local herdr-core id are equivalent on the local host.',
-      });
-    } else {
-      seenLocalAliases.set(entry.accountAlias, entry.machineId);
-    }
-  }
-  return issues;
 }
 
 export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigOptions): Promise<LoadedOrchestrationConfig> {
