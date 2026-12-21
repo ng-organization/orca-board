@@ -3,17 +3,20 @@ import { join, posix } from "node:path";
 import {
   ConversationSessionIdSchema,
   LOCAL_MACHINE_CODE,
-  parseJson,
   type ConversationSessionId,
 } from "@orca-board/contract";
-import { z } from "zod";
 import type {
+  CachedSessionRecheckOptions,
+  CachedSessionRecheckResult,
   LocatedSession,
+  LocatedSessionMeta,
   SessionLocateResult,
   SessionLocateTarget,
+  SessionLocateWithMetaResult,
   SessionLocatorPort,
 } from "./conversation-types.ts";
 import type { HerdrClientPort } from "./herdr-types.ts";
+import { isProcessCommandFailure } from "./process-subtree.ts";
 import {
   collectDescendantProcessNodes,
   createLocalProcessProbe,
@@ -21,89 +24,36 @@ import {
   type ProcessNodeInfo,
 } from "./process-tree.ts";
 import type { PerMachineSerialQueue } from "./remote-file-slice-reader.ts";
+import {
+  encodeClaudeProjectDirName,
+  matchesProcStart,
+  parseClaudeSessionJson,
+  readAgyLockNames,
+  recheckAgyCached,
+  recheckClaudeCached,
+  resolveClaudeJsonlPath,
+} from "./session-locator-recheck.ts";
 import { locateRemoteSession } from "./session-locator-remote.ts";
 
-const ClaudeSessionFileSchema = z.object({
-  sessionId: z.string().min(1),
-  pid: z.number().int().positive().optional(),
-  cwd: z.string().optional(),
-  procStart: z.union([z.number(), z.string()]).optional(),
-  transcriptPath: z.string().optional(),
-});
+export { encodeClaudeProjectDirName };
 
 const AGY_LOCK_RE = /^(.+)\/presence\/([A-Za-z0-9._:-]+)\.lock(?:\s+\(deleted\))?$/u;
-
-export function encodeClaudeProjectDirName(cwd: string): string {
-  return cwd.replace(/[^A-Za-z0-9]/gu, "-");
-}
-
-function matchesProcStart(
-  fileProcStart: number | string | undefined,
-  nodeStartTicks: number | null,
-): boolean {
-  if (fileProcStart === undefined || nodeStartTicks === null) {
-    return true;
-  }
-  const numeric =
-    typeof fileProcStart === "number"
-      ? fileProcStart
-      : Number.parseInt(fileProcStart, 10);
-  if (!Number.isSafeInteger(numeric) || numeric > 1_000_000_000_000) {
-    return true;
-  }
-  return numeric === nodeStartTicks;
-}
-
-async function resolveClaudeJsonlPath(
-  probe: LocalProcessProbe,
-  claudeHomeDir: string,
-  sessionId: ConversationSessionId,
-  cwd: string,
-  explicitPath: string | undefined,
-): Promise<{ readonly filePath: string; readonly fileExists: boolean }> {
-  if (explicitPath !== undefined && explicitPath.length > 0) {
-    return { filePath: explicitPath, fileExists: await probe.fileExists(explicitPath) };
-  }
-  const encoded = encodeClaudeProjectDirName(cwd);
-  const direct = join(claudeHomeDir, "projects", encoded, `${sessionId}.jsonl`);
-  if (await probe.fileExists(direct)) {
-    return { filePath: direct, fileExists: true };
-  }
-  const projectDirs = await probe.listDirEntries(join(claudeHomeDir, "projects"));
-  for (const dirName of projectDirs) {
-    const candidate = join(claudeHomeDir, "projects", dirName, `${sessionId}.jsonl`);
-    if (await probe.fileExists(candidate)) {
-      return { filePath: candidate, fileExists: true };
-    }
-  }
-  return { filePath: direct, fileExists: false };
-}
-
-function parseClaudeSessionJson(raw: string): z.infer<typeof ClaudeSessionFileSchema> | null {
-  try {
-    return parseJson(raw, ClaudeSessionFileSchema);
-  } catch (err: unknown) {
-    if (err instanceof Error) {
-      return null;
-    }
-    throw err;
-  }
-}
 
 /**
  * Locates a Claude Code session strictly via `<claudeHomeDir>/sessions/<pid>.json`
  * (never reading `*.key` files) and validates `procStart` to guard against PID reuse.
  */
-async function locateClaudeLocal(
+async function locateClaudeLocalWithMeta(
   probe: LocalProcessProbe,
   descendants: readonly ProcessNodeInfo[],
   claudeHomeDir: string,
   fallbackCwd: string,
-): Promise<SessionLocateResult> {
+): Promise<SessionLocateWithMetaResult> {
   const sessionsDir = join(claudeHomeDir, "sessions");
   for (const node of descendants) {
     if (!Number.isSafeInteger(node.pid) || node.pid <= 0) continue;
-    const raw = await probe.readFileText(join(sessionsDir, `${String(node.pid)}.json`));
+    const sessionFilePath = join(sessionsDir, `${String(node.pid)}.json`);
+    const raw = await probe.readFileText(sessionFilePath);
     if (raw === null) continue;
     const parsed = parseClaudeSessionJson(raw);
     if (parsed === null || !matchesProcStart(parsed.procStart, node.startTimeTicks)) {
@@ -111,11 +61,12 @@ async function locateClaudeLocal(
     }
     const sidParsed = ConversationSessionIdSchema.safeParse(parsed.sessionId);
     if (!sidParsed.success) continue;
+    const nextCwd = parsed.cwd ?? fallbackCwd;
     const resolved = await resolveClaudeJsonlPath(
       probe,
       claudeHomeDir,
       sidParsed.data,
-      parsed.cwd ?? fallbackCwd,
+      nextCwd,
       parsed.transcriptPath,
     );
     const session: LocatedSession = {
@@ -125,9 +76,18 @@ async function locateClaudeLocal(
       fullFilePath: null,
       fileExists: resolved.fileExists,
     };
-    return { kind: "located", session };
+    return {
+      result: { kind: "located", session },
+      meta: {
+        provider: "claude_code",
+        matchedPid: node.pid,
+        startTimeTicks: node.startTimeTicks,
+        sessionFilePath,
+        fallbackCwd: nextCwd,
+      },
+    };
   }
-  return { kind: "empty" };
+  return { result: { kind: "empty" }, meta: null };
 }
 
 export function deriveAgyPathsFromLock(lockPath: string): {
@@ -150,13 +110,6 @@ export function deriveAgyPathsFromLock(lockPath: string): {
   };
 }
 
-function isCommandExecutionFailure(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  if ("killed" in err && err.killed === true) return true;
-  if ("signal" in err && typeof err.signal === "string") return true;
-  return "code" in err && typeof err.code === "number" && err.code !== 0;
-}
-
 function describeLocateFailure(stage: string, err: unknown): string {
   if (err instanceof Error) {
     const killed = "killed" in err && err.killed === true;
@@ -175,10 +128,10 @@ function describeLocateFailure(stage: string, err: unknown): string {
  * first) for an open `<dataDir>/presence/<sessionId>.lock` file descriptor and
  * deriving `<dataDir>` two levels up (compatible with direct `agy` and `agy-swap`).
  */
-async function locateAgyLocal(
+async function locateAgyLocalWithMeta(
   probe: LocalProcessProbe,
   descendants: readonly ProcessNodeInfo[],
-): Promise<SessionLocateResult> {
+): Promise<SessionLocateWithMetaResult> {
   let hadOpenFilesFailure = false;
   let lastFailureReason = "list_open_files_failed";
   for (const node of descendants) {
@@ -186,7 +139,7 @@ async function locateAgyLocal(
     try {
       openFiles = await probe.listOpenFiles(node.pid);
     } catch (err: unknown) {
-      if (!isCommandExecutionFailure(err)) throw err;
+      if (!isProcessCommandFailure(err)) throw err;
       hadOpenFilesFailure = true;
       lastFailureReason = describeLocateFailure("list_open_files", err);
       continue;
@@ -194,23 +147,91 @@ async function locateAgyLocal(
     for (const fdPath of openFiles) {
       const derived = deriveAgyPathsFromLock(fdPath);
       if (derived === null) continue;
-      const fileExists = await probe.fileExists(derived.filePath);
+      const lockDir = posix.dirname(fdPath);
+      const [fileExists, knownLockNames] = await Promise.all([
+        probe.fileExists(derived.filePath),
+        readAgyLockNames(probe, lockDir),
+      ]);
       return {
-        kind: "located",
-        session: {
+        result: {
+          kind: "located",
+          session: {
+            provider: "agy",
+            sessionId: derived.sessionId,
+            filePath: derived.filePath,
+            fullFilePath: derived.fullFilePath,
+            fileExists,
+          },
+        },
+        meta: {
           provider: "agy",
-          sessionId: derived.sessionId,
-          filePath: derived.filePath,
-          fullFilePath: derived.fullFilePath,
-          fileExists,
+          matchedPid: node.pid,
+          lockPath: fdPath,
+          lockDir,
+          knownLockNames,
         },
       };
     }
   }
   if (hadOpenFilesFailure) {
-    return { kind: "temporarily_unavailable", scope: "local", reason: lastFailureReason };
+    return {
+      result: { kind: "temporarily_unavailable", scope: "local", reason: lastFailureReason },
+      meta: null,
+    };
   }
-  return { kind: "empty" };
+  return { result: { kind: "empty" }, meta: null };
+}
+
+async function runLocateWithMeta(params: {
+  readonly target: SessionLocateTarget;
+  readonly options: SessionLocatorOptions;
+  readonly probe: LocalProcessProbe;
+  readonly claudeHomeDir: string;
+}): Promise<SessionLocateWithMetaResult> {
+  const { target, options, probe, claudeHomeDir } = params;
+  if (target.provider !== "claude_code" && target.provider !== "agy") {
+    return { result: { kind: "unsupported" }, meta: null };
+  }
+  if (target.rootPid === null && target.foregroundPid === null) {
+    return { result: { kind: "empty" }, meta: null };
+  }
+  if (target.machineCode !== LOCAL_MACHINE_CODE) {
+    const result = await locateRemoteSession({
+      target,
+      herdrClient: options.herdrClient,
+      remoteQueue: options.remoteQueue,
+      timeoutSeconds: options.remoteExecTimeoutSeconds,
+    });
+    return { result, meta: null };
+  }
+  let allProcs: readonly ProcessNodeInfo[];
+  try {
+    allProcs = await probe.listProcesses({
+      rootPid: target.rootPid,
+      foregroundPid: target.foregroundPid,
+    });
+  } catch (err: unknown) {
+    if (!isProcessCommandFailure(err)) throw err;
+    return {
+      result: {
+        kind: "temporarily_unavailable",
+        scope: "local",
+        reason: describeLocateFailure("list_processes", err),
+      },
+      meta: null,
+    };
+  }
+  const descendants = collectDescendantProcessNodes(
+    allProcs,
+    target.rootPid,
+    target.foregroundPid,
+  );
+  if (descendants.length === 0) {
+    return { result: { kind: "empty" }, meta: null };
+  }
+  return target.provider === "claude_code"
+    ? locateClaudeLocalWithMeta(probe, descendants, claudeHomeDir, target.cwd)
+    : locateAgyLocalWithMeta(probe, descendants);
 }
 
 export interface SessionLocatorOptions {
@@ -226,45 +247,26 @@ export function createSessionLocator(
 ): SessionLocatorPort {
   const probe = options.localProbe ?? createLocalProcessProbe();
   const claudeHomeDir = options.claudeHomeDir ?? join(homedir(), ".claude");
+  const locateWithMeta = (target: SessionLocateTarget): Promise<SessionLocateWithMetaResult> =>
+    runLocateWithMeta({ target, options, probe, claudeHomeDir });
 
   return {
     async locate(target: SessionLocateTarget): Promise<SessionLocateResult> {
-      if (target.provider !== "claude_code" && target.provider !== "agy") {
-        return { kind: "unsupported" };
+      return (await locateWithMeta(target)).result;
+    },
+    locateWithMeta,
+    recheckCached(
+      target: SessionLocateTarget,
+      meta: LocatedSessionMeta,
+      cachedSession: LocatedSession,
+      checkOptions: CachedSessionRecheckOptions,
+    ): Promise<CachedSessionRecheckResult> {
+      if (target.machineCode !== LOCAL_MACHINE_CODE || meta.provider !== target.provider) {
+        return Promise.resolve({ kind: "invalidated" });
       }
-      if (target.rootPid === null && target.foregroundPid === null) {
-        return { kind: "empty" };
-      }
-      if (target.machineCode !== LOCAL_MACHINE_CODE) {
-        return locateRemoteSession({
-          target,
-          herdrClient: options.herdrClient,
-          remoteQueue: options.remoteQueue,
-          timeoutSeconds: options.remoteExecTimeoutSeconds,
-        });
-      }
-      let allProcs: readonly ProcessNodeInfo[];
-      try {
-        allProcs = await probe.listProcesses();
-      } catch (err: unknown) {
-        if (!isCommandExecutionFailure(err)) throw err;
-        return {
-          kind: "temporarily_unavailable",
-          scope: "local",
-          reason: describeLocateFailure("list_processes", err),
-        };
-      }
-      const descendants = collectDescendantProcessNodes(
-        allProcs,
-        target.rootPid,
-        target.foregroundPid,
-      );
-      if (descendants.length === 0) {
-        return { kind: "empty" };
-      }
-      return target.provider === "claude_code"
-        ? locateClaudeLocal(probe, descendants, claudeHomeDir, target.cwd)
-        : locateAgyLocal(probe, descendants);
+      return meta.provider === "claude_code"
+        ? recheckClaudeCached({ probe, claudeHomeDir, meta, cachedSession, options: checkOptions })
+        : recheckAgyCached({ probe, meta, cachedSession, options: checkOptions });
     },
   };
 }

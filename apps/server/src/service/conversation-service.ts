@@ -25,6 +25,7 @@ import { ActiveConversationTail } from "./conversation-tail.ts";
 import { emptyConversationStream } from "./conversation-tail-stream.ts";
 import { createCursorSigner, type CursorSigner } from "./cursor-signer.ts";
 import { DeliveryMatcher } from "./delivery-matcher.ts";
+import { SessionLocateCache, buildSessionLocateTarget, type SessionLocateReason } from "./session-locate-cache.ts";
 
 export type { ConversationErrorResult };
 export interface ConversationServiceOptions {
@@ -64,6 +65,7 @@ class ConversationServiceImpl implements ConversationService {
   private readonly cursorSigner: CursorSigner;
   private readonly outputStore = new ConversationOutputStore();
   private readonly deliveryMatcher: DeliveryMatcher;
+  private readonly locateCache: SessionLocateCache;
   private readonly readers: ReadonlyMap<AgentProvider, ProviderConversationReader>;
   private readonly activeTails = new Map<AgentId, ActiveConversationTail>();
   private readonly warnedUnrecognizedByAgent = new Map<AgentId, Set<string>>();
@@ -74,26 +76,24 @@ class ConversationServiceImpl implements ConversationService {
     this.now = options.now ?? (() => new Date());
     this.localFileReader = options.localFileReader ?? createLocalFileSliceReader();
     this.cursorSigner = options.cursorSigner ?? createCursorSigner();
+    this.locateCache = new SessionLocateCache(options.sessionLocator);
     this.deliveryMatcher = new DeliveryMatcher(options.homeDir, (expired) => {
       const provider = options.boardService.getAgentRuntime(expired.agentId)?.summary.provider ?? null;
-      options.logger.warn("conversation_outbound_unmatched", {
-        agentId: expired.agentId, messageId: expired.messageId,
-        ...(provider !== null ? { provider } : {}), ageMs: expired.ageMs,
-        observedUnrecognizedTypes: expired.observedUnrecognizedTypes,
-      });
+      options.logger.warn("conversation_outbound_unmatched", { agentId: expired.agentId, messageId: expired.messageId, ...(provider !== null ? { provider } : {}), ageMs: expired.ageMs, observedUnrecognizedTypes: expired.observedUnrecognizedTypes });
     });
-    this.readers = new Map<AgentProvider, ProviderConversationReader>([
-      ["claude_code", createClaudeConversationReader()], ["agy", createAgyConversationReader()],
-    ]);
+    this.readers = new Map<AgentProvider, ProviderConversationReader>([["claude_code", createClaudeConversationReader()], ["agy", createAgyConversationReader()]]);
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
       if (ev.kind === "removed") { this.disposeAgentState(ev.agentId); return; }
-      if (ev.kind === "updated") this.activeTails.get(ev.agentId)?.nudge(true);
+      if (ev.kind === "updated" && this.locateCache.shouldRecheckForLifecycle(ev.agentId, ev.status, ev.turnSeq, options.boardService.getAgentRuntime(ev.agentId))) {
+        this.activeTails.get(ev.agentId)?.nudge(true);
+      }
     });
   }
 
   private disposeAgentState(agentId: AgentId): void {
     const tail = this.activeTails.get(agentId);
     if (tail !== undefined) { tail.dispose(); this.activeTails.delete(agentId); }
+    this.locateCache.delete(agentId);
     this.outputStore.deleteForAgent(agentId);
     this.deliveryMatcher.deleteForAgent(agentId);
     this.warnedUnrecognizedByAgent.delete(agentId);
@@ -114,18 +114,15 @@ class ConversationServiceImpl implements ConversationService {
     });
   }
 
-  private locateForRuntime(runtime: AgentRuntimeTarget): Promise<SessionLocateResult> {
-    if (runtime.terminal === null || runtime.terminal.state === "finished") {
+  private locateForRuntime(runtime: AgentRuntimeTarget, reason: SessionLocateReason): Promise<SessionLocateResult> {
+    this.locateCache.observeRuntime(runtime.summary.id, runtime);
+    const target = buildSessionLocateTarget(runtime);
+    if (target === null) {
       const persisted = findPersistedConversationSession(this.options.store, runtime.summary.id);
       if (persisted !== null) return Promise.resolve({ kind: "located", session: persisted });
       return Promise.resolve(runtime.summary.provider === "claude_code" || runtime.summary.provider === "agy" ? { kind: "empty" } : { kind: "unsupported" });
     }
-    return this.options.sessionLocator.locate({
-      provider: runtime.summary.provider, machineCode: runtime.summary.machineCode,
-      hcMachineName: runtime.machineInfo.hcMachineName, machineConnected: runtime.machineInfo.machineConnected,
-      rootPid: runtime.terminal.pid ?? null, foregroundPid: runtime.terminal.foreground?.pid ?? null,
-      cwd: runtime.terminal.foreground?.cwd ?? runtime.terminal.cwd,
-    });
+    return this.locateCache.locate(runtime.summary.id, target, reason);
   }
 
   private persistLocatedSession(agentId: AgentId, session: LocatedSession, title: string | null, recordActivity = false): void {
@@ -144,7 +141,7 @@ class ConversationServiceImpl implements ConversationService {
       ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}), now: this.now,
       warnedUnrecognizedKeys: this.getAgentWarnSet(agentId),
       getRuntime: () => this.options.boardService.getAgentRuntime(agentId),
-      locateSession: (runtime) => this.locateForRuntime(runtime),
+      locateSession: (runtime, reason) => this.locateForRuntime(runtime, reason),
       getFileReader: (runtime) => this.getFileReader(runtime),
       getProviderReader: (provider) => this.readers.get(provider) ?? null,
       persistSession: (session, title, hasNewActivity) => { this.persistLocatedSession(agentId, session, title, hasNewActivity); },
@@ -165,7 +162,7 @@ class ConversationServiceImpl implements ConversationService {
     const conversationSeq = this.activeTails.get(input.agentId)?.getSeq() ?? 0;
     const targetRes = await resolveTargetSessionForGet({
       runtime, requestedSessionId: input.sessionId, store: this.options.store, logger: this.options.logger,
-      locateForRuntime: (rt) => this.locateForRuntime(rt),
+      locateForRuntime: (rt) => this.locateForRuntime(rt, "read"),
       getLiveKnownSession: (id) => this.activeTails.get(id)?.getCurrentSession() ?? null,
       persistLocatedSession: (id, session, title) => { this.persistLocatedSession(id, session, title); },
     });
@@ -203,7 +200,7 @@ class ConversationServiceImpl implements ConversationService {
     if (!canIdentityReadAgentConversation(identity, agentId)) return { ok: false, code: "FORBIDDEN", identity: identity.kind, procedure: "conversations.listSessions" };
     const runtime = this.options.boardService.getAgentRuntime(agentId);
     if (runtime === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId };
-    const located = await this.locateForRuntime(runtime);
+    const located = await this.locateForRuntime(runtime, "read");
     if (located.kind === "located") this.persistLocatedSession(agentId, located.session, null);
     else if (located.kind === "temporarily_unavailable") this.options.logger.warn("conversation_list_sessions_locate_degraded", { agentId, scope: located.scope, reason: located.reason });
     const sessions = this.options.store.listConversationSessions(agentId);
@@ -270,7 +267,7 @@ class ConversationServiceImpl implements ConversationService {
     const runtime = this.options.boardService.getAgentRuntime(agentId);
     if (runtime === null) return { sessionId: null, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false };
     const hadPersisted = this.options.store.listConversationSessions(agentId).length > 0;
-    const located = await this.locateForRuntime(runtime);
+    const located = await this.locateForRuntime(runtime, "presend");
     if (located.kind === "temporarily_unavailable") {
       this.options.logger.warn("conversation_presend_locate_degraded", { agentId, scope: located.scope, reason: located.reason });
       return { sessionId: null, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false };
@@ -306,6 +303,7 @@ class ConversationServiceImpl implements ConversationService {
     this.unsubscribeLifecycle();
     for (const tail of this.activeTails.values()) tail.dispose();
     this.activeTails.clear();
+    this.locateCache.clear();
   }
 }
 
