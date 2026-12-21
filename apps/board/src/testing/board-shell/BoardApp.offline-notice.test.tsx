@@ -226,16 +226,16 @@ it("renders slim offline banner below header, disables composer without lock ban
 
   const convView = screen.getByTestId("conversation-view");
   const textarea = screen.getByTestId<HTMLTextAreaElement>("composer-textarea");
-  const plusBtn = screen.getByTestId<HTMLButtonElement>("composer-plus-button");
+  const attachBtn = screen.getByRole<HTMLButtonElement>("button", { name: "加附件" });
   fireEvent.change(textarea, { target: { value: "draft before disconnect" } });
   expect(textarea.disabled).toBe(false);
-  expect(plusBtn.disabled).toBe(false);
+  expect(attachBtn.disabled).toBe(false);
   expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(false);
 
   act(() => { events.cut(); });
   await flushMicrotasks();
   await act(async () => { await vi.advanceTimersByTimeAsync(7 * 60_000 + 2_000); });
-  assertDisconnectedConversationState(convView, textarea, plusBtn);
+  assertDisconnectedConversationState(convView, textarea, attachBtn);
 
   fireEvent.click(screen.getByTestId("locale-toggle"));
   const enText = screen.getByTestId("offline-notice").textContent;
@@ -248,7 +248,7 @@ it("renders slim offline banner below header, disables composer without lock ban
   expect(screen.queryByTestId("offline-notice")).toBeNull();
   expect(document.querySelector(".board-shell--offline")).toBeNull();
   expect(textarea.disabled).toBe(false);
-  expect(plusBtn.disabled).toBe(false);
+  expect(attachBtn.disabled).toBe(false);
   expect(screen.getByTestId<HTMLButtonElement>("composer-send-button").disabled).toBe(false);
   expect(textarea.closest(".composer-capsule")?.classList.contains("opacity-60")).toBe(false);
   expect(screen.getByTestId("sidebar-project-list").textContent).toContain("west-ai-joined");

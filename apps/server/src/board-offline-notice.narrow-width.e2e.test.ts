@@ -75,7 +75,7 @@ async function checkComposer(page: Page, proxy: OfflineProxy, locale: (typeof LO
   expect.soft(notices[0]?.box.top ?? 0, `${tag} 发话框：断网细横幅位于对话页头下方`).toBeGreaterThanOrEqual(convHeaderBox.bottom - 1);
   await expectNotBlocking(page, COMPOSER_PARTS, 2, `${tag} 发话框`);
   expect.soft(await page.getByTestId("composer-textarea").isDisabled(), `${tag} 发话框：断网时输入框置灰禁用`).toBe(true);
-  expect.soft(await page.getByTestId("composer-plus-button").isDisabled(), `${tag} 发话框：断网时加号按钮禁用`).toBe(true);
+  expect.soft(await page.getByTestId("message-composer").locator(".composer-capsule").getByRole("button", { name: /加附件|add attachment/iu }).isDisabled(), `${tag} 发话框：断网时加附件按钮禁用`).toBe(true);
   expect.soft(await page.getByTestId("composer-send-button").isDisabled(), `${tag} 发话框：断网时发送键禁用`).toBe(true);
   expect.soft(await page.getByTestId("composer-lock-banner").count(), `${tag} 发话框：整站断网不显示锁住条`).toBe(0);
   await goOnline(page, proxy);

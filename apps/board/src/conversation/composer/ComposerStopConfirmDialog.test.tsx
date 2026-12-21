@@ -186,7 +186,7 @@ it("keeps pending stop disabled across session switch, guards synchronous double
   expect(document.activeElement).toBe(textarea);
 });
 
-it("auto-closes plus menu and stop dialog when locked or sending", async () => {
+it("disables attach button while sending and auto-closes stop dialog when locked or sending", async () => {
   const user = userEvent.setup();
   let releaseSend = (): void => undefined;
   let currentHoldSend: Promise<void> | undefined;
@@ -197,19 +197,12 @@ it("auto-closes plus menu and stop dialog when locked or sending", async () => {
     getHoldSend: () => currentHoldSend,
   });
 
-  await user.click(screen.getByTestId("composer-plus-button"));
-  expect(await screen.findByRole("menu")).toBeTruthy();
-  rerenderWith({ agent: makeAgent("unreported") });
-  await waitFor(() => { expect(screen.queryByRole("menu")).toBeNull(); });
-
   armSendHold();
   rerenderWith({ agent: makeAgent("working"), quotes: [{ text: "引用片段", fromCode: false }] });
-  await user.click(screen.getByTestId("composer-plus-button"));
-  expect(await screen.findByRole("menu")).toBeTruthy();
   fireEvent.submit(screen.getByTestId("message-composer"));
-  await waitFor(() => { expect(screen.queryByRole("menu")).toBeNull(); });
+  await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>("button", { name: "加附件" }).disabled).toBe(true); });
   releaseSend();
-  await waitFor(() => { expect(screen.getByTestId<HTMLButtonElement>("composer-plus-button").disabled).toBe(false); });
+  await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>("button", { name: "加附件" }).disabled).toBe(false); });
 
   rerenderWith({ agent: makeAgent("working"), quotes: [] });
   await user.click(screen.getByTestId("stop-agent-button"));
@@ -225,7 +218,7 @@ it("auto-closes plus menu and stop dialog when locked or sending", async () => {
   fireEvent.submit(screen.getByTestId("message-composer"));
   await waitFor(() => { expect(screen.queryByRole("alertdialog")).toBeNull(); });
   releaseSend();
-  await waitFor(() => { expect(screen.getByTestId<HTMLButtonElement>("composer-plus-button").disabled).toBe(false); });
+  await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>("button", { name: "加附件" }).disabled).toBe(false); });
 });
 
 it("isolates pending stop state per agent when the same composer instance switches agents", async () => {

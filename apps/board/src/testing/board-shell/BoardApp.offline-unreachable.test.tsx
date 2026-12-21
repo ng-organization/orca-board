@@ -235,7 +235,7 @@ it("标准1前半：连不上电脑时提示 Tailscale，推送恢复后断线�
   expect(screen.queryByTestId("error-banner")).toBeNull();
   expect(TAILSCALE_RE.test(visibleAlertsText())).toBe(false);
   expect(textarea.disabled).toBe(false);
-  expect(screen.getByTestId<HTMLButtonElement>("composer-plus-button").disabled).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "加附件" }).disabled).toBe(false);
   expect(screen.getByTestId("sidebar-project-list").textContent).toContain("west-ai-joined");
 });
 

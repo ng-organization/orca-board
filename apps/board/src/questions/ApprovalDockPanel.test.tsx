@@ -190,7 +190,7 @@ it("unlocks composer immediately after deny even while agent status is still wai
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
   reconnectStream.streams[0]?.push(makeSnapshot("working", 2));
-  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("给 样式工人 发话…");
+  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toMatch(/^给 样式工人 发话/u);
 });
 
 it("resets post-deny placeholder when switching to another AI and opens terminal screen from manual AI approval dock", async () => {

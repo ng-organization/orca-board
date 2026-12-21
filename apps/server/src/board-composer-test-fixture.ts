@@ -187,8 +187,12 @@ export const COMPOSER_BROWSER_HELPERS = `
   };
   const composerRightButton = () => byTestId("composer-send-button") ?? byTestId("stop-agent-button");
   const composerControls = () => {
-    const els = [byTestId("composer-plus-button"), byTestId("composer-textarea"), composerRightButton()];
-    if (els.some((e) => e === null)) throw new Error("composer controls missing");
+    const right = composerRightButton();
+    const capsule = byTestId("message-composer")?.querySelector(".composer-capsule") ?? null;
+    const leftBtns = capsule ? Array.from(capsule.querySelectorAll("button")).filter((b) => b !== right) : [];
+    const attach = leftBtns[1] ?? null;
+    const els = [attach, byTestId("composer-textarea"), right];
+    if (leftBtns.length < 2 || els.some((e) => e === null)) throw new Error("composer controls missing");
     return els;
   };
   const capsuleOf = () => {
