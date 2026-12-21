@@ -2,6 +2,7 @@ import type {
   AgentId,
   AgentSummary,
   OrcaSlotsDoc,
+  WorkGroupInboxDoc,
   WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
@@ -76,6 +77,35 @@ export function extractGeminiSlotHolders(slotsDoc: OrcaSlotsDoc | null): Readonl
     }
   }
   return holders;
+}
+
+const MERGE_INBOX_FROM = "orca:merge";
+
+function isGroupLeadOrMergeDone(
+  roster: WorkGroupRosterDoc,
+  inbox: WorkGroupInboxDoc,
+): boolean {
+  const leadNorm = normalizeLeadRef(roster.leadTerminalId);
+  return inbox.entries.some((entry) => {
+    if (entry.kind !== "done") return false;
+    if (entry.from === MERGE_INBOX_FROM) return true;
+    if (entry.role === "lead" || entry.role === "group_lead") return true;
+    return normalizeLeadRef(entry.from) === leadNorm;
+  });
+}
+
+export function extractCompletedGroupIds(
+  rosters: readonly WorkGroupRosterDoc[],
+  inboxesByGroupId: ReadonlyMap<string, WorkGroupInboxDoc | null>,
+): ReadonlySet<string> {
+  const completed = new Set<string>();
+  for (const roster of rosters) {
+    const inbox = inboxesByGroupId.get(roster.groupId);
+    if (inbox !== undefined && inbox !== null && isGroupLeadOrMergeDone(roster, inbox)) {
+      completed.add(roster.groupId);
+    }
+  }
+  return completed;
 }
 
 export class BoardActivityTracker {

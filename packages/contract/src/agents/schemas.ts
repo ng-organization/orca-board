@@ -29,11 +29,9 @@ import {
 } from "../terminals/terminals.ts";
 import {
   AgentAnomalySchema,
-  AgentWaitingOnSchema,
-} from "../shared/agent-activity.ts";
-import {
   AgentProviderSchema,
   AgentStatusSchema,
+  AgentWaitingOnSchema,
   NonWaitingAgentStatusSchema,
   WaitingKindSchema,
 } from "../shared/vocabulary.ts";

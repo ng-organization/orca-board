@@ -208,7 +208,6 @@ export {
 } from "./agents/rename.ts";
 export { sha256Hex } from "./shared/sha256.ts";
 export { computeContractVersion } from "./api-definition/version.ts";
-export * from "./shared/agent-activity.ts";
 export * from "./shared/vocabulary.ts";
 export * from "./shared/session-identifiers.ts";
 export * from "./conversation/conversation-errors.ts";

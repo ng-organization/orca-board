@@ -1,12 +1,23 @@
-import type { AgentId, WorkGroupDocGroupId } from "@orca-board/contract";
+import {
+  WorkGroupInboxDocSchema,
+  workGroupInboxDocName,
+  type AgentId,
+  type WorkGroupDocGroupId,
+  type WorkGroupInboxDoc,
+  type WorkGroupRosterDoc,
+} from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrFactEvent, HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
-import { extractGeminiSlotHolders } from "./board-activity-state.ts";
+import {
+  extractCompletedGroupIds,
+  extractGeminiSlotHolders,
+} from "./board-activity-state.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { readAllWorkGroupRosters, reconcilePersistedOrphanMembers } from "./work-group-orphan-cleanup.ts";
 import { extractLabelsFromFactEvent, reconcileSingleTerminalReport } from "./work-group-report-labels.ts";
 import { readSlotHolderSnapshot, reconcileSlotsInDoc } from "./work-group-slots.ts";
@@ -30,6 +41,62 @@ export interface WorkGroupReconcileDeps {
   readonly onReportAdvanced: (groupId: WorkGroupDocGroupId) => void;
 }
 
+async function readInboxesByGroupId(
+  herdrClient: HerdrClientPort,
+  rosters: readonly WorkGroupRosterDoc[],
+  logger: ServerLogger,
+): Promise<ReadonlyMap<string, WorkGroupInboxDoc | null>> {
+  const entries = await Promise.all(
+    rosters.map(async (roster) => {
+      try {
+        const doc = await readDocOrNull(
+          herdrClient,
+          workGroupInboxDocName(roster.groupId),
+          (raw) => WorkGroupInboxDocSchema.parse(raw),
+        );
+        return [roster.groupId, doc.value] as const;
+      } catch (err: unknown) {
+        logger.warn("work_group_inbox_read_failed", {
+          groupId: roster.groupId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return [roster.groupId, null] as const;
+      }
+    }),
+  );
+  return new Map(entries);
+}
+
+async function syncWorkGroupBoardContext(
+  deps: Pick<WorkGroupReconcileDeps, "herdrClient" | "boardService" | "logger">,
+  rosters: readonly WorkGroupRosterDoc[],
+  slotsDoc: Awaited<ReturnType<typeof readSlotHolderSnapshot>>["doc"],
+): Promise<void> {
+  if (deps.boardService.updateWorkGroupContext === undefined) return;
+  const inboxes = await readInboxesByGroupId(deps.herdrClient, rosters, deps.logger);
+  deps.boardService.updateWorkGroupContext({
+    rosters,
+    geminiSlotHolders: extractGeminiSlotHolders(slotsDoc),
+    completedGroupIds: extractCompletedGroupIds(rosters, inboxes),
+  });
+}
+
+export function scheduleWorkGroupBoardContextRefresh(
+  deps: Pick<WorkGroupReconcileDeps, "herdrClient" | "boardService" | "logger">,
+): void {
+  if (deps.boardService.updateWorkGroupContext === undefined) return;
+  void Promise.all([
+    readAllWorkGroupRosters(deps.herdrClient),
+    readSlotHolderSnapshot(deps.herdrClient),
+  ])
+    .then(([rosters, slotSnapshot]) => syncWorkGroupBoardContext(deps, rosters, slotSnapshot.doc))
+    .catch((err: unknown) => {
+      deps.logger.warn("work_group_board_context_refresh_failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+}
+
 async function reconcileSlotsAndOrphans(params: {
   readonly deps: WorkGroupReconcileDeps;
   readonly nowIso: string;
@@ -44,10 +111,7 @@ async function reconcileSlotsAndOrphans(params: {
     readSlotHolderSnapshot(deps.herdrClient),
   ]);
   const eligibleSlotHolders = slotSnapshot.holders;
-  deps.boardService.updateWorkGroupContext?.({
-    rosters,
-    geminiSlotHolders: extractGeminiSlotHolders(slotSnapshot.doc),
-  });
+  await syncWorkGroupBoardContext(deps, rosters, slotSnapshot.doc);
   const listed = await deps.herdrClient.listTerminals(true);
   const ctx = {
     herdrClient: deps.herdrClient,
