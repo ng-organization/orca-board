@@ -177,7 +177,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride, getPairingBoardUrl: () => tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port), ...nowOpt,
   });
-  const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver, store, options?.now);
+  const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver, options?.now);
   const { boardService, workGroupService, eventBus } = createCoreBoardAndWorkGroups({
     config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService, quotaService,
     getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, logger, homeOpt, nowOpt,

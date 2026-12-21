@@ -148,22 +148,4 @@ export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
       `);
     },
   },
-  {
-    version: 19,
-    name: "create_project_resolution_cache",
-    up(db: DatabaseSync): void {
-      db.exec(`
-        CREATE TABLE project_resolution_cache (
-          machine_code TEXT NOT NULL,
-          cwd TEXT NOT NULL,
-          project_id TEXT NOT NULL,
-          project_kind TEXT NOT NULL,
-          project_name TEXT NOT NULL,
-          normalized_remote TEXT,
-          updated_at TEXT NOT NULL,
-          PRIMARY KEY (machine_code, cwd)
-        ) STRICT;
-      `);
-    },
-  },
 ];
