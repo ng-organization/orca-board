@@ -25,11 +25,15 @@
 ## 定了什么
 
 1. **单一来源定档 `Interactive`**：在 `apps/cli/src/system-service/service-spec.ts` 导出常量 `DARWIN_SERVICE_PROCESS_TYPE = "Interactive"`，供 plist 渲染、旧配置迁移与 `orca doctor` 共用。新生成的 LaunchAgent plist 写入 `<key>ProcessType</key><string>Interactive</string>`，不再写入 `ProcessType=Background`；无桌面回落 `user/<uid>` 时照旧保留 `LimitLoadToSessionType=Background`。
-2. **旧 plist 升级自动改写、回滚原样保真**：在 `restartDarwinService`（`orca service restart` 与 `orca upgrade` 共用的重启入口）里，默认检查已安装的 plist；若 `ProcessType` 缺失或不为 `Interactive`，先原子改写该键为 `Interactive`（原样保留 `Label`、`ProgramArguments`、`EnvironmentVariables`、`LimitLoadToSessionType` 等其余全部字段），再执行 `launchctl bootstrap` 加载生效；若已是 `Interactive` 则不改写文件。回滚路径（`orca upgrade --rollback`、升级失败自动恢复以及 `orca setup --adopt` 核对失败自动恢复）显式传入跳过改写选项，保证备份下来的旧 plist 原样写回并重新加载，备份文件亦不被改写。
-3. **`orca doctor` 只读体检**：在 macOS 上检查已安装服务的 plist `ProcessType` 与（服务运行时的）`launchctl print` 中 `spawn type`：
+2. **旧 plist 升级自动改写、首次托管升级边界与回滚原样保真**：
+   - 在 `restartDarwinService`（`orca service restart` 与 `orca upgrade` 共用的重启入口）里，默认先检查已安装的 plist；若 `ProcessType` 缺失或不为 `Interactive`，先在停服前原子改写该键为 `Interactive`（原样保留 `Label`、`ProgramArguments`、`EnvironmentVariables`、`LimitLoadToSessionType` 等其余全部字段；避免停服后写盘失败导致服务一直停着），再执行 `launchctl bootout` 与 `launchctl bootstrap` 加载生效；若已是 `Interactive` 则不改写文件。
+   - **首次托管升级边界**：从本单之前的旧托管版本首次运行 `orca upgrade` 时，发起升级的是旧版进程代码，其重启步骤执行的是旧版 `restartDarwinService`，因此该次升级本身不会改写旧 plist；升级完成后运行 `orca doctor` 会立即报 `warn` 并提示运行一次新版 `orca service restart` 完成自动迁移与重启。对于先更新代码再运行新版 `orca service restart` 的升级流程，以及从本版起之后的 `orca upgrade`，重启时会自动改写旧 plist 为 `Interactive` 并生效。
+   - **回滚原样保真**：回滚路径（`orca upgrade --rollback`、升级失败自动恢复以及 `orca setup --adopt` 核对失败自动恢复）显式传入跳过改写选项，保证备份下来的旧 plist 原样写回并重新加载，备份文件亦不被改写。
+3. **`orca doctor` 只读体检**：在 macOS 上检查已安装服务的 plist `ProcessType` 与（服务运行时的）`launchctl print` 中 `spawn type`（查询超时对齐 `10_000` 毫秒）：
    - plist 为 `Interactive` 且运行中 `spawn type` 为 `interactive`（或服务未运行）时标 `pass`；
    - plist 仍为 `Background`、缺失或其他非 `Interactive` 值时标 `warn`，提示运行 `orca service restart` 自动更新并重启；
    - plist 已是 `Interactive` 但运行中 `spawn type` 仍非 `interactive`（例如改了文件尚未重启）时标 `warn`，提示运行 `orca service restart` 重启生效；
+   - 查询 `launchctl print` 发生超时或非未加载报错时标 `warn`（不静默判 `pass`），提示核对 `launchctl` 或运行 `orca service status`；
    - 全程只读、不写文件、不输出本机绝对路径；Linux 上不执行 `launchctl` 也不误报。
 
 ## 考虑过的做法
@@ -41,5 +45,5 @@
 
 ## 参考资料
 
-- Apple `launchd.plist(5)` 系统手册（`ProcessType` 节：`Background` / `Standard` / `Adaptive` / `Interactive` 语义与限流说明）。
-- 开源常驻服务对比：如 Syncthing 等纯后台同步服务显式采用 `Background` 与 `LowPriorityIO`，而本机交互代理与高频响应服务在 Apple Silicon 上需设为 `Interactive` 以避免被压到能效核导致延迟飙升。
+- Apple macOS 系统手册 `launchd.plist(5)`（`ProcessType` 节：`Background` / `Standard` / `Adaptive` / `Interactive` 语义与限流说明，参见 <https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html> 与本机 `man 5 launchd.plist`）。
+- 开源常驻服务对比：纯后台同步服务如 Syncthing（<https://github.com/syncthing/syncthing/blob/main/etc/macos-launchd/syncthing.plist>）显式采用 `Background` 与 `LowPriorityIO`，而本机交互代理与高频响应服务在 Apple Silicon 上需设为 `Interactive` 以避免被压到能效核导致延迟飙升。

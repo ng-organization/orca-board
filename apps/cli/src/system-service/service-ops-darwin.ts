@@ -1,5 +1,7 @@
 import { finalizeServiceStart, inspectInstalledServiceRuntime } from "./service-installed.ts";
 import {
+  LAUNCHCTL_TIMEOUT_MS,
+  isNotLoadedLaunchctlPrint,
   parseLaunchctlPrintOutput,
   parseLaunchdPlistSessionType,
   rewriteLaunchdPlistProcessType,
@@ -30,8 +32,6 @@ import {
   type ServiceStatusOutput,
 } from "./service-types.ts";
 
-const LAUNCHCTL_TIMEOUT_MS = 10_000;
-
 interface ResolvedLaunchdDomain {
   readonly domain: string;
   readonly fallbackToUserDomain: boolean;
@@ -54,17 +54,6 @@ async function resolveLaunchdDomain(
     lastProbe ??= probe;
   }
   return formatManagerCommandError(`launchctl print ${candidates[0] ?? desktopDomain}`, lastProbe ?? { exitCode: 1, stdout: "", stderr: "", timedOut: false, spawnErrorCode: null }, "launchctl not found");
-}
-
-function isNotLoadedLaunchctlPrint(res: CommandExecResult): boolean {
-  if (res.exitCode === 113) return true;
-  const combined = `${res.stderr}\n${res.stdout}`.toLowerCase();
-  return (
-    combined.includes("could not find service") ||
-    combined.includes("could not find domain") ||
-    combined.includes("no such process") ||
-    combined.includes("not found")
-  );
 }
 
 async function queryDarwinJobState(
@@ -200,7 +189,6 @@ async function bootoutInstalledDarwinService(ctx: ServiceOpContext): Promise<
       readonly domain: string;
       readonly stoppedDomain: string;
       readonly fallbackToUserDomain: boolean;
-      readonly plistText: string | null;
       readonly runtime: Awaited<ReturnType<typeof inspectInstalledServiceRuntime>>;
       readonly previousPid: number | null;
     }
@@ -220,7 +208,7 @@ async function bootoutInstalledDarwinService(ctx: ServiceOpContext): Promise<
   const usedAlt = primary.previousPid === null && alt.previousPid !== null;
   return {
     ok: true, domain, stoppedDomain: usedAlt ? alt.altDomain : domain,
-    fallbackToUserDomain, plistText, runtime, previousPid: usedAlt ? alt.previousPid : primary.previousPid,
+    fallbackToUserDomain, runtime, previousPid: usedAlt ? alt.previousPid : primary.previousPid,
   };
 }
 
@@ -294,14 +282,17 @@ export async function restartDarwinService(
   if (!runtimeCheck.installed) {
     return { ok: false, errorKind: "not_installed", command: "orca service restart", detail: `service plist not found at ${ctx.spec.paths.serviceFile}` };
   }
-  const stopped = await bootoutInstalledDarwinService(ctx);
-  if (!stopped.ok) return stopped;
-  if (options?.preserveExistingPlist !== true && stopped.plistText !== null) {
-    const rewritten = rewriteLaunchdPlistProcessType(stopped.plistText);
-    if (rewritten.changed) {
-      await ctx.adapter.writeFileAtomic(ctx.spec.paths.serviceFile, rewritten.content, 0o600);
+  if (options?.preserveExistingPlist !== true) {
+    const plistText = await ctx.adapter.readFileIfExists(ctx.spec.paths.serviceFile);
+    if (plistText !== null) {
+      const rewritten = rewriteLaunchdPlistProcessType(plistText);
+      if (rewritten.changed) {
+        await ctx.adapter.writeFileAtomic(ctx.spec.paths.serviceFile, rewritten.content, 0o600);
+      }
     }
   }
+  const stopped = await bootoutInstalledDarwinService(ctx);
+  if (!stopped.ok) return stopped;
   const { domain, fallbackToUserDomain, runtime, previousPid } = stopped;
   const cmdDesc = `launchctl bootstrap ${domain} ${ctx.spec.paths.serviceFile}`;
   const bootstrap = await ctx.adapter.runCommand("launchctl", ["bootstrap", domain, ctx.spec.paths.serviceFile], LAUNCHCTL_TIMEOUT_MS);

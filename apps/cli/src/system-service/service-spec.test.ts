@@ -1,6 +1,9 @@
 import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { createI18nCliTranslator } from "../shared/messages.ts";
 import {
+  LAUNCHCTL_TIMEOUT_MS,
+  inspectDarwinServiceSchedulingCheck,
   parseLaunchctlPrintOutput,
   parseLaunchctlSpawnType,
   parseLaunchdPlistProcessType,
@@ -9,7 +12,7 @@ import {
   parseSystemctlShowOutput,
   rewriteLaunchdPlistProcessType,
 } from "./service-parsers.ts";
-import { defaultIsProcessAlive } from "./service-platform.ts";
+import { defaultIsProcessAlive, type CommandExecResult, type ServicePlatformAdapter } from "./service-platform.ts";
 import {
   DARWIN_SERVICE_PROCESS_TYPE,
   buildServiceEnvironment,
@@ -275,33 +278,45 @@ it("parses systemctl show, loginctl linger, and launchctl print outputs", () => 
   expect(parseLaunchctlSpawnType("\tstate = running\n")).toBeNull();
 });
 
-it("rewrites legacy launchd plist ProcessType to Interactive while preserving all other keys", () => {
-  const legacyBg = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<plist version="1.0">',
-    "<dict>",
-    "  <key>Label</key>",
-    "  <string>io.orca-board.server</string>",
-    "  <key>ProcessType</key>",
-    "  <string>Background</string>",
-    "  <key>LimitLoadToSessionType</key>",
-    "  <string>Background</string>",
-    "</dict>",
-    "</plist>",
-    "",
-  ].join("\n");
-
+it("rewrites legacy launchd plist ProcessType edge cases while preserving all other keys", () => {
+  const legacyBg = '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n  <key>Label</key>\n  <string>io.orca-board.server</string>\n  <key>ProcessType</key>\n  <string>Background</string>\n  <key>LimitLoadToSessionType</key>\n  <string>Background</string>\n</dict>\n</plist>\n';
   const fromBg = rewriteLaunchdPlistProcessType(legacyBg);
-  expect(fromBg.changed).toBe(true);
-  expect(parseLaunchdPlistProcessType(fromBg.content)).toBe("Interactive");
-  expect(parseLaunchdPlistSessionType(fromBg.content)).toBe("Background");
+  expect({ changed: fromBg.changed, pt: parseLaunchdPlistProcessType(fromBg.content), st: parseLaunchdPlistSessionType(fromBg.content) }).toEqual({ changed: true, pt: "Interactive", st: "Background" });
+  expect(rewriteLaunchdPlistProcessType(fromBg.content)).toEqual({ changed: false, content: fromBg.content });
+  const fromStd = rewriteLaunchdPlistProcessType(legacyBg.replace("<string>Background</string>", "<string>Standard</string>"));
+  expect({ changed: fromStd.changed, pt: parseLaunchdPlistProcessType(fromStd.content), st: parseLaunchdPlistSessionType(fromStd.content) }).toEqual({ changed: true, pt: "Interactive", st: "Background" });
+  const fromEmpty = rewriteLaunchdPlistProcessType(legacyBg.replace("<string>Background</string>", "<string/>"));
+  expect({ changed: fromEmpty.changed, pt: parseLaunchdPlistProcessType(fromEmpty.content) }).toEqual({ changed: true, pt: "Interactive" });
+  const crlfTab = '<?xml version="1.0" encoding="UTF-8"?>\r\n<plist version="1.0">\r\n<dict>\r\n\t<key>Label</key>\r\n\t<string>io.orca-board.server</string>\r\n</dict>\r\n</plist>\r\n';
+  const fromCrlf = rewriteLaunchdPlistProcessType(crlfTab);
+  expect(fromCrlf.changed).toBe(true);
+  expect(fromCrlf.content).toContain("\t<key>ProcessType</key>\r\n\t<string>Interactive</string>\r\n</dict>");
+  const malformed = "<plist><dict><key>Label</key><string>x</string>";
+  expect(rewriteLaunchdPlistProcessType(malformed)).toEqual({ changed: false, content: malformed });
+});
 
-  const already = rewriteLaunchdPlistProcessType(fromBg.content);
-  expect(already).toEqual({ changed: false, content: fromBg.content });
-
-  const missingKey = legacyBg.replace("  <key>ProcessType</key>\n  <string>Background</string>\n", "");
-  const fromMissing = rewriteLaunchdPlistProcessType(missingKey);
-  expect(fromMissing.changed).toBe(true);
-  expect(parseLaunchdPlistProcessType(fromMissing.content)).toBe("Interactive");
-  expect(parseLaunchdPlistSessionType(fromMissing.content)).toBe("Background");
+it("doctor scheduling check warns on launchctl print query failure and uses clean missing-key copy", async () => {
+  const timeouts: number[] = [];
+  const makeCtx = (plistText: string, res: CommandExecResult) => {
+    const adapter: ServicePlatformAdapter = {
+      platform: "darwin", execPath: "/opt/node", getUid: () => 501,
+      runCommand: (bin, args, timeoutMs) => { if (bin === "launchctl" && args[0] === "print") timeouts.push(timeoutMs); return Promise.resolve(res); },
+      writeFileAtomic: () => Promise.resolve(), readFileIfExists: () => Promise.resolve(plistText),
+      removeFileIfExists: () => Promise.resolve(false), fileExists: () => Promise.resolve(true),
+      fetchImpl: () => Promise.reject(new Error("unused")), sleep: () => Promise.resolve(), nowMs: () => 0,
+    };
+    const identity = { serviceName: "orca-board", systemdUnit: "orca-board.service", darwinLabel: "io.orca-board.server" };
+    return { spec: { platform: "darwin" as const, identity, paths: { unitDir: "/u", serviceFile: "/u/p.plist", envFile: null }, nodePath: "/opt/node", serverEntryPath: "/s.js", environment: {} }, homeDir: "/h", baseUrl: "http://127.0.0.1:1", port: 1, logDir: "/l", explicitPortOverride: false, timeoutMs: 5000, adapter };
+  };
+  const interactivePlist = "<plist><dict><key>ProcessType</key><string>Interactive</string></dict></plist>";
+  const zh = createI18nCliTranslator("zh-CN");
+  const timedOut = await inspectDarwinServiceSchedulingCheck(makeCtx(interactivePlist, { exitCode: null, stdout: "", stderr: "", timedOut: true, spawnErrorCode: null }), zh);
+  const failed = await inspectDarwinServiceSchedulingCheck(makeCtx(interactivePlist, { exitCode: 1, stdout: "", stderr: "permission denied", timedOut: false, spawnErrorCode: null }), zh);
+  const missing = await inspectDarwinServiceSchedulingCheck(makeCtx("<plist><dict><key>Label</key><string>x</string></dict></plist>", { exitCode: 113, stdout: "", stderr: "not found", timedOut: false, spawnErrorCode: null }), zh);
+  expect(timeouts.every((t) => t === LAUNCHCTL_TIMEOUT_MS)).toBe(true);
+  expect(timedOut[0]?.status).toBe("warn");
+  expect(failed[0]?.status).toBe("warn");
+  expect(missing[0]?.status).toBe("warn");
+  expect(missing[0]?.summary).toContain("缺少 ProcessType");
+  expect(missing[0]?.summary.endsWith("。")).toBe(true);
 });

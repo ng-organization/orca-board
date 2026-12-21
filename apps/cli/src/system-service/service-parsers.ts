@@ -1,7 +1,21 @@
 import type { DiagnosticCheckItem } from "@orca-board/contract";
 import { CLI_DETAIL_I18N_KEYS, type CliTranslator } from "../shared/messages.ts";
+import type { CommandExecResult } from "./service-platform.ts";
 import { DARWIN_SERVICE_PROCESS_TYPE } from "./service-spec.ts";
 import type { ServiceOpContext } from "./service-types.ts";
+
+export const LAUNCHCTL_TIMEOUT_MS = 10_000;
+
+export function isNotLoadedLaunchctlPrint(res: CommandExecResult): boolean {
+  if (res.exitCode === 113) return true;
+  const combined = `${res.stderr}\n${res.stdout}`.toLowerCase();
+  return (
+    combined.includes("could not find service") ||
+    combined.includes("could not find domain") ||
+    combined.includes("no such process") ||
+    combined.includes("not found")
+  );
+}
 
 export interface ParsedSystemdShow {
   readonly loadState: string;
@@ -114,21 +128,58 @@ export function rewriteLaunchdPlistProcessType(
   return { changed: content !== plistText, content };
 }
 
-async function queryRunningDarwinSpawnType(ctx: ServiceOpContext, plistText: string): Promise<string | null> {
+type SpawnTypeQueryResult =
+  | { readonly kind: "loaded"; readonly spawnType: string | null }
+  | { readonly kind: "not_loaded" }
+  | { readonly kind: "query_failed"; readonly detail: string };
+
+function describeLaunchctlQueryFailure(res: CommandExecResult): string {
+  if (res.timedOut) return "command timed out";
+  if (res.spawnErrorCode !== null) return res.spawnErrorCode;
+  const stderr = res.stderr.trim();
+  if (stderr.length > 0) return stderr;
+  const stdout = res.stdout.trim();
+  if (stdout.length > 0) return stdout;
+  return `exit code ${String(res.exitCode)}`;
+}
+
+async function queryRunningDarwinSpawnType(ctx: ServiceOpContext, plistText: string): Promise<SpawnTypeQueryResult> {
   const uid = ctx.adapter.getUid();
-  if (uid === null) return null;
+  if (uid === null) return { kind: "query_failed", detail: "unable to determine numeric account uid" };
   const userDomain = `user/${String(uid)}`;
   const desktopDomain = "gui/uid".replace("uid", String(uid));
   const domains = parseLaunchdPlistSessionType(plistText) === "Background"
     ? [userDomain, desktopDomain]
     : [desktopDomain, userDomain];
+  let lastFailure: string | null = null;
   for (const domain of domains) {
-    const res = await ctx.adapter.runCommand("launchctl", ["print", `${domain}/${ctx.spec.identity.darwinLabel}`], 3_000);
+    const res = await ctx.adapter.runCommand("launchctl", ["print", `${domain}/${ctx.spec.identity.darwinLabel}`], LAUNCHCTL_TIMEOUT_MS);
     if (res.exitCode === 0 && !res.timedOut && res.spawnErrorCode === null) {
-      return parseLaunchctlSpawnType(res.stdout);
+      return { kind: "loaded", spawnType: parseLaunchctlSpawnType(res.stdout) };
+    }
+    if (res.timedOut || res.spawnErrorCode !== null || !isNotLoadedLaunchctlPrint(res)) {
+      lastFailure ??= describeLaunchctlQueryFailure(res);
     }
   }
-  return null;
+  return lastFailure !== null ? { kind: "query_failed", detail: lastFailure } : { kind: "not_loaded" };
+}
+
+function buildPlistProcessTypeWarnCheck(
+  processType: string | null,
+  translator: CliTranslator,
+): DiagnosticCheckItem {
+  const summary = processType === null
+    ? translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SERVICE_SCHEDULING_MISSING, { expected: DARWIN_SERVICE_PROCESS_TYPE })
+    : translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SERVICE_SCHEDULING_NOT_INTERACTIVE, {
+        processType,
+        expected: DARWIN_SERVICE_PROCESS_TYPE,
+      });
+  return {
+    id: "service_scheduling",
+    status: "warn",
+    summary,
+    data: { processType, expectedProcessType: DARWIN_SERVICE_PROCESS_TYPE },
+  };
 }
 
 export async function inspectDarwinServiceSchedulingCheck(
@@ -140,27 +191,29 @@ export async function inspectDarwinServiceSchedulingCheck(
   if (plistText === null) return [];
   const processType = parseLaunchdPlistProcessType(plistText);
   if (processType !== DARWIN_SERVICE_PROCESS_TYPE) {
-    const currentLabel = processType ?? translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SERVICE_SCHEDULING_UNSET);
+    return [buildPlistProcessTypeWarnCheck(processType, translator)];
+  }
+  const query = await queryRunningDarwinSpawnType(ctx, plistText);
+  if (query.kind === "query_failed") {
     return [{
       id: "service_scheduling",
       status: "warn",
-      summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SERVICE_SCHEDULING_NOT_INTERACTIVE, {
-        processType: currentLabel,
+      summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SERVICE_SCHEDULING_QUERY_FAILED, {
         expected: DARWIN_SERVICE_PROCESS_TYPE,
+        detail: query.detail,
       }),
-      data: { processType, expectedProcessType: DARWIN_SERVICE_PROCESS_TYPE },
+      data: { processType, expectedProcessType: DARWIN_SERVICE_PROCESS_TYPE, queryError: query.detail },
     }];
   }
-  const spawnType = await queryRunningDarwinSpawnType(ctx, plistText);
-  if (spawnType !== null && !/^interactive\b/iu.test(spawnType)) {
+  if (query.kind === "loaded" && query.spawnType !== null && !/^interactive\b/iu.test(query.spawnType)) {
     return [{
       id: "service_scheduling",
       status: "warn",
       summary: translator(CLI_DETAIL_I18N_KEYS.DOCTOR_SERVICE_SCHEDULING_RELOAD_NEEDED, {
         expected: DARWIN_SERVICE_PROCESS_TYPE,
-        spawnType,
+        spawnType: query.spawnType,
       }),
-      data: { processType, expectedProcessType: DARWIN_SERVICE_PROCESS_TYPE, spawnType },
+      data: { processType, expectedProcessType: DARWIN_SERVICE_PROCESS_TYPE, spawnType: query.spawnType },
     }];
   }
   return [{
@@ -170,7 +223,7 @@ export async function inspectDarwinServiceSchedulingCheck(
     data: {
       processType,
       expectedProcessType: DARWIN_SERVICE_PROCESS_TYPE,
-      ...(spawnType !== null ? { spawnType } : {}),
+      ...(query.kind === "loaded" && query.spawnType !== null ? { spawnType: query.spawnType } : {}),
     },
   }];
 }
