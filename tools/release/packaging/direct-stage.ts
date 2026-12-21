@@ -69,7 +69,7 @@ async function readRequiredCommitText(repoRoot: string, commitSha: string, repoR
   return content;
 }
 
-export async function readCommitRootTexts(repoRoot: string, commitSha: string): Promise<CommitRootTexts> {
+async function readCommitRootTexts(repoRoot: string, commitSha: string): Promise<CommitRootTexts> {
   const [licenseResult, noticesResult] = await Promise.allSettled([
     readRequiredCommitText(repoRoot, commitSha, "LICENSE"),
     readRequiredCommitText(repoRoot, commitSha, THIRD_PARTY_NOTICES_REPO_PATH),
