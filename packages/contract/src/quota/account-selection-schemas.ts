@@ -49,6 +49,7 @@ export const ACCOUNT_SELECTION_SKIP_REASONS = [
   "account_quarantined",
   "account_unusable",
   "quota_exhausted",
+  "five_hour_quota_high",
   "pool_rate_limited",
   ...ACCOUNT_SELECTION_QUOTA_UNKNOWN_REASONS,
 ] as const;
@@ -106,6 +107,7 @@ export interface AccountLoadMetrics {
 
 export interface AccountSelectionLimits {
   readonly accountQuotaCapPct: number;
+  readonly fiveHourQuotaCapPct: number;
   readonly burnBeforeResetHours: number;
   readonly borrowMinRemainingPct: number;
   readonly quotaMaxStaleSeconds: number;
@@ -124,6 +126,7 @@ export interface RankAccountCandidatesInput {
   readonly loads: Readonly<Record<string, AccountLoadMetrics>>;
   readonly allowBorrowExpiring: boolean;
   readonly excludeAccountAliases?: readonly string[];
+  readonly protectedLiaisonAliases?: ReadonlySet<string>;
   readonly limits: AccountSelectionLimits;
 }
 

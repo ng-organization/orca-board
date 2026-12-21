@@ -14,6 +14,7 @@ const HOUR_MS = 3_600_000;
 
 const DEFAULT_LIMITS = {
   accountQuotaCapPct: 95,
+  fiveHourQuotaCapPct: 95,
   burnBeforeResetHours: 24,
   borrowMinRemainingPct: 10,
   quotaMaxStaleSeconds: 1800,

@@ -21,6 +21,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
+import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import type { GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
 import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
@@ -48,6 +49,8 @@ export interface SpawnWorkGroupDeps {
   readonly projectOverrides?: ProjectOverridesTable;
   readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
   readonly localCoreId: string | null;
+  readonly accountRuntime?: AccountSelectionRuntime;
+  readonly listRosters?: () => Promise<readonly WorkGroupRosterDoc[]>;
   readonly geminiPreflight: GeminiAppPreflightChecker;
   readonly quoteSync?: WorkGroupQuoteSync;
   readonly getApiBaseUrl: () => string;

@@ -1,15 +1,7 @@
 import {
-  LOCAL_MACHINE_CODE,
-  QUOTA_PROVIDERS,
-  scrubEmailFromQuotaOutput,
-  type AccountBindingEntry,
-  type ListQuotaInput,
-  type ListQuotaOutput,
-  type QuotaProvider,
-  type QuotaProviderGroup,
-  type QuotaRecommendedTool,
-  type QuotaToolsSection,
-  type QuotaUnavailableReason,
+  LOCAL_MACHINE_CODE, QUOTA_PROVIDERS, scrubEmailFromQuotaOutput,
+  type AccountBindingEntry, type ListQuotaInput, type ListQuotaOutput, type QuotaProvider, type QuotaProviderGroup,
+  type QuotaRecommendedTool, type QuotaToolsSection, type QuotaUnavailableReason,
 } from "@orca-board/contract";
 import type { AccountsConfigMap, QuotaSectionConfig } from "../adapters/config-schema.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -17,8 +9,7 @@ import type { ListProcessesOptions, ProcessNodeInfo } from "../adapters/process-
 import { runQuotaCommand } from "../adapters/quota-command.ts";
 import { parseQuotaCommandOutput, type QuotaRunningInstance } from "../adapters/quota-parsers.ts";
 import {
-  resolveAgentQuotaAccount,
-  type ResolveAgentQuotaAccountInput,
+  countRunningInstancesByAccount, resolveAgentQuotaAccount, type ResolveAgentQuotaAccountInput,
 } from "./quota-resolve-account.ts";
 
 type ProviderQuotaCommands = Partial<Record<QuotaProvider, readonly string[] | undefined>>;
@@ -42,6 +33,8 @@ export interface QuotaService {
   listQuota(input?: ListQuotaInput): Promise<ListQuotaOutput>;
   resolveAgentQuotaAccount(input: ResolveAgentQuotaAccountInput): string | null;
   listLocalProcesses?(options?: ListProcessesOptions): Promise<readonly ProcessNodeInfo[]>;
+  /** Local processes the quota tool saw running per account id (including ones started by hand). */
+  getRunningAccountCounts?(provider: QuotaProvider): ReadonlyMap<string, number>;
   dispose(): void;
 }
 
@@ -306,6 +299,10 @@ class QuotaServiceImpl implements QuotaService {
       machineId: this.localMachineId,
       runningInstances,
     });
+  }
+
+  getRunningAccountCounts(provider: QuotaProvider): ReadonlyMap<string, number> {
+    return countRunningInstancesByAccount(this.runningInstancesByProvider.get(provider) ?? []);
   }
 
   async listLocalProcesses(options?: ListProcessesOptions): Promise<readonly ProcessNodeInfo[]> {

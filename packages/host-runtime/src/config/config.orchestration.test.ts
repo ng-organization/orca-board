@@ -214,7 +214,7 @@ describe("验收 2：默认三张表零配置可用", () => {
     const text = await defaultsText();
     expect(text).not.toMatch(/\/Users\/|\/home\/|\/private\/|\/var\/folders\/|[A-Za-z]:\\/u);
     expect(text).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.-]+/u);
-    expect(text).not.toMatch(/^\s*account\w*\s*=\s*"?\d+"?\s*$/mu);
+    expect(text).not.toMatch(/^\s*account(?:_ref|_id|_index|_number)?\s*=\s*"?\d+"?\s*$/mu);
     const machines = [...text.matchAll(/^\s*(?:default_)?machine\s*=\s*"([^"]*)"/gmu)].map((match) => match[1]);
     expect(machines.length).toBeGreaterThan(0);
     expect(machines.filter((machine) => machine !== "m1")).toEqual([]);

@@ -6,10 +6,11 @@ import { resolveQuotaProviderForAiProgram } from "../config/ai-programs.ts";
 import type { AccountSelectionStrategy } from "../config/roles.ts";
 import type { QuotaAccount, QuotaProvider, QuotaUnavailableReason } from "./quota-schemas.ts";
 import { LOCAL_MACHINE_CODE } from "../shared/identifiers.ts";
+import { computeBurnRate, type WindowScaleRank } from "./account-selection-burn.ts";
 import {
   ACCOUNT_SELECTION_MAX_SKIPPED_SAMPLE, buildAccountIdentityKey, compareLex, compareNumber, firstNonZero,
   mapUnavailableReasonToQuotaUnknown, parseTimestampMs, resolveTargetPoolSnapshot,
-  type AccountLoadMetrics, type AccountSelectionQuotaUnknownReason, type AccountSelectionRecord,
+  type AccountLoadMetrics, type AccountSelectionLimits, type AccountSelectionQuotaUnknownReason, type AccountSelectionRecord,
   type AccountSelectionSkipReason, type AccountSelectionSkippedSample, type RankAccountCandidatesInput,
   type RankAccountCandidatesResult, type RankedAccountCandidate, type SkippedAccountCandidate, type TargetPoolSnapshot,
 } from "./account-selection-schemas.ts";
@@ -32,14 +33,15 @@ interface EvaluatedQuota {
   readonly known: boolean; readonly unknownReason: AccountSelectionQuotaUnknownReason | null;
   readonly hasSevenDayReset: boolean; readonly sevenDayResetsAtMs: number;
   readonly sevenDayUsedPct: number | null; readonly maxRelevantUsedPct: number;
+  readonly windowScaleRank: WindowScaleRank; readonly burnRateScore: number;
 }
 
 interface SortableCandidate {
   readonly accountAlias: string; readonly borrowedExpiring: boolean;
   readonly unknownReason: AccountSelectionQuotaUnknownReason | null; readonly idleBorrowRank: 0 | 1;
   readonly effectiveGlobalLoad: number; readonly effectiveTargetMachineLoad: number;
-  readonly knownQuotaRank: 0 | 1; readonly hasSevenDayReset: boolean;
-  readonly sevenDayResetsAtMs: number; readonly maxRelevantUsedPct: number; readonly configOrder: number;
+  readonly knownQuotaRank: 0 | 1; readonly windowScaleRank: WindowScaleRank;
+  readonly burnRateScore: number; readonly maxRelevantUsedPct: number; readonly configOrder: number;
 }
 
 interface EvalContext {
@@ -53,7 +55,10 @@ type QuotaAccountLookup =
   | { readonly found: false; readonly unknownReason: AccountSelectionQuotaUnknownReason };
 
 function unknownMetrics(reason: AccountSelectionQuotaUnknownReason): EvaluatedQuota {
-  return { known: false, unknownReason: reason, hasSevenDayReset: false, sevenDayResetsAtMs: Number.POSITIVE_INFINITY, sevenDayUsedPct: null, maxRelevantUsedPct: 0 };
+  return {
+    known: false, unknownReason: reason, hasSevenDayReset: false, sevenDayResetsAtMs: Number.POSITIVE_INFINITY,
+    sevenDayUsedPct: null, maxRelevantUsedPct: 0, windowScaleRank: 2, burnRateScore: 0,
+  };
 }
 
 function lookupQuotaAccount(ctx: EvalContext, accountAlias: string): QuotaAccountLookup {
@@ -75,8 +80,9 @@ function lookupQuotaAccount(ctx: EvalContext, accountAlias: string): QuotaAccoun
 }
 
 function collectQuotaSkipReasons(
-  quotaAccount: QuotaAccount, pool: TargetPoolSnapshot | null, capPct: number, reasons: AccountSelectionSkipReason[],
+  quotaAccount: QuotaAccount, pool: TargetPoolSnapshot | null, limits: AccountSelectionLimits, reasons: AccountSelectionSkipReason[],
 ): void {
+  const capPct = limits.accountQuotaCapPct;
   if (quotaAccount.disabled) reasons.push("account_disabled");
   if (quotaAccount.quarantined === true) reasons.push("account_quarantined");
   if (quotaAccount.unavailableReason !== null && UNUSABLE_QUOTA_REASONS.has(quotaAccount.unavailableReason)) {
@@ -87,6 +93,9 @@ function collectQuotaSkipReasons(
     (pool.sevenDay.kind === "measured" && pool.sevenDay.usedPct >= capPct)
   );
   if (exhausted) reasons.push("quota_exhausted");
+  if (pool?.fiveHour.kind === "measured" && pool.fiveHour.usedPct >= limits.fiveHourQuotaCapPct && pool.fiveHour.usedPct < capPct) {
+    reasons.push("five_hour_quota_high");
+  }
   if (pool?.rateLimitedActive === true) reasons.push("pool_rate_limited");
 }
 
@@ -109,7 +118,7 @@ function collectSkipReasons(
     reasons.push("account_is_default_login");
   }
   if (ctx.excludedSet.has(accountAlias)) reasons.push("recently_exhausted");
-  if (quotaAccount !== null) collectQuotaSkipReasons(quotaAccount, pool, ctx.input.limits.accountQuotaCapPct, reasons);
+  if (quotaAccount !== null) collectQuotaSkipReasons(quotaAccount, pool, ctx.input.limits, reasons);
   return reasons;
 }
 
@@ -135,9 +144,12 @@ function evaluateQuotaMetrics(ctx: EvalContext, lookup: QuotaAccountLookup, pool
     pool.fiveHour.kind === "measured" ? pool.fiveHour.usedPct : 0,
     pool.sevenDay.kind === "measured" ? pool.sevenDay.usedPct : 0,
   );
+  const burn = computeBurnRate(pool, ctx.input.nowMs);
   return {
     known: true,
     unknownReason: null,
+    windowScaleRank: burn.windowScaleRank,
+    burnRateScore: burn.burnRateScore,
     hasSevenDayReset: resetsAtMs !== null,
     sevenDayResetsAtMs: resetsAtMs ?? Number.POSITIVE_INFINITY,
     sevenDayUsedPct: pool.sevenDay.kind === "measured" ? pool.sevenDay.usedPct : null,
@@ -160,8 +172,8 @@ function buildSortableCandidate(
     effectiveGlobalLoad: load.effectiveGlobalLoad,
     effectiveTargetMachineLoad: load.effectiveTargetMachineLoad,
     knownQuotaRank: metrics.known ? 0 : 1,
-    hasSevenDayReset: metrics.hasSevenDayReset,
-    sevenDayResetsAtMs: metrics.sevenDayResetsAtMs,
+    windowScaleRank: metrics.windowScaleRank,
+    burnRateScore: metrics.burnRateScore,
     maxRelevantUsedPct: metrics.maxRelevantUsedPct,
     configOrder,
   };
@@ -170,6 +182,7 @@ function buildSortableCandidate(
 function isBorrowEligibleBinding(ctx: EvalContext, binding: AccountBindingEntry, poolSet: ReadonlySet<string>, seen: ReadonlySet<string>): boolean {
   return (
     binding.lendable === true &&
+    ctx.input.protectedLiaisonAliases?.has(binding.accountAlias) !== true &&
     !poolSet.has(binding.accountAlias) &&
     !seen.has(binding.accountAlias) &&
     bindingMatchesTargetMachine(binding.machineId, ctx.input.targetMachineId, ctx.input.localCoreId) &&
@@ -216,8 +229,8 @@ function compareCandidates(strategy: AccountSelectionStrategy, a: SortableCandid
     a.effectiveGlobalLoad - b.effectiveGlobalLoad,
     a.effectiveTargetMachineLoad - b.effectiveTargetMachineLoad,
     a.knownQuotaRank - b.knownQuotaRank,
-    (a.hasSevenDayReset ? 0 : 1) - (b.hasSevenDayReset ? 0 : 1),
-    compareNumber(a.sevenDayResetsAtMs, b.sevenDayResetsAtMs),
+    a.windowScaleRank - b.windowScaleRank,
+    compareNumber(b.burnRateScore, a.burnRateScore),
     compareNumber(a.maxRelevantUsedPct, b.maxRelevantUsedPct),
     a.configOrder - b.configOrder,
     compareLex(a.accountAlias, b.accountAlias),

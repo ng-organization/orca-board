@@ -27,6 +27,9 @@ interface TargetModelCheckInput {
   readonly program: AiProgramEntry;
   readonly model: string;
   readonly requireVerified?: boolean;
+  /** Per-account check: the account short name and the account-wrapped model-list command line. */
+  readonly accountAlias?: string;
+  readonly argv?: readonly string[];
 }
 
 export type TargetModelCheckResult =
@@ -86,9 +89,52 @@ function formatCheckFailure(
 function cacheKey(
   machine: string,
   programId: string,
+  accountAlias: string | undefined,
   command: readonly string[],
 ): string {
-  return JSON.stringify([machine, programId, command]);
+  return JSON.stringify([machine, programId, accountAlias ?? null, command]);
+}
+
+const ISOLATION_UNAVAILABLE_PATTERN = /isolat/iu;
+const ISOLATION_FAILURE_PATTERN = /unavailable|unsupported|not support|cannot|can't|unable/iu;
+
+/**
+ * Account-wrapped checks run through an account switcher that may print account e-mails or tokens on stderr.
+ * Failures are classified from stderr here and then reduced to an exit-code-only message: raw stderr/stdout
+ * never leaves this function.
+ */
+async function listWrappedAccountModels(
+  client: Pick<HerdrClientPort, "execOnMachine">,
+  machine: string,
+  programId: string,
+  model: string,
+  argv: readonly string[],
+): Promise<
+  | { readonly ok: true; readonly models: ReadonlySet<string> }
+  | { readonly ok: false; readonly reason: string; readonly message: string }
+> {
+  const fail = (reason: string, detail: string) => ({
+    ok: false as const, reason, message: formatCheckFailure(machine, programId, model, detail),
+  });
+  let res;
+  try {
+    res = await client.execOnMachine(buildExecParams(machine, argv));
+  } catch (err: unknown) {
+    return fail("model_check_exec_failed", isErrorCommandNotInstalled(err, errorMessage(err)) ? "account switcher is not installed" : "command could not be started");
+  }
+  if (res.timed_out) return fail("model_check_timeout", "command timed out");
+  if (res.code !== 0) {
+    const stderr = res.stderr.toString("utf8");
+    if (ISOLATION_UNAVAILABLE_PATTERN.test(stderr) && ISOLATION_FAILURE_PATTERN.test(stderr)) {
+      return fail("account_isolation_unavailable", "account isolation is unavailable on this device");
+    }
+    return fail(
+      isResultCommandNotInstalled(res.code, stderr) ? "command_not_installed" : "model_check_failed",
+      `command exited with code ${String(res.code ?? "null")}`,
+    );
+  }
+  const models = parseModelList(res.stdout);
+  return models.size === 0 ? fail("model_list_empty", "command returned an empty model list") : { ok: true, models };
 }
 
 const NOT_INSTALLED_PATTERN = /\b(?:command not found|ENOENT)\b/iu;
@@ -168,10 +214,28 @@ export async function listTargetDeviceModels(
   return { ok: true, models };
 }
 
+async function verifyWrappedAccountModel(
+  client: Pick<HerdrClientPort, "execOnMachine">,
+  input: TargetModelCheckInput,
+  argv: readonly string[],
+): Promise<TargetModelCheckResult> {
+  const fetched = await listWrappedAccountModels(client, input.machine, input.program.id, input.model, argv);
+  if (!fetched.ok) return fetched;
+  if (!fetched.models.has(input.model)) {
+    return {
+      ok: false,
+      reason: "model_not_available",
+      message: formatCheckFailure(input.machine, input.program.id, input.model, "model is not in the account's available model list"),
+    };
+  }
+  return { ok: true, verified: true, models: fetched.models };
+}
+
 export async function verifyTargetDeviceModelUncached(
   client: Pick<HerdrClientPort, "execOnMachine">,
   input: TargetModelCheckInput,
 ): Promise<TargetModelCheckResult> {
+  if (input.argv !== undefined && input.argv.length > 0) return verifyWrappedAccountModel(client, input, input.argv);
   const command = input.program.modelCheckCommand;
   if (command === undefined || command.length === 0) {
     if (input.requireVerified === true) {
@@ -218,7 +282,7 @@ export function createTargetModelChecker(
         return verifyTargetDeviceModelUncached(deps.client, input);
       }
 
-      const key = cacheKey(input.machine, input.program.id, command);
+      const key = cacheKey(input.machine, input.program.id, input.accountAlias, input.argv ?? command);
       const cached = cache.get(key);
       if (cached !== undefined && deps.now() < cached.expiresAt && cached.models.has(input.model)) {
         return { ok: true, verified: true };

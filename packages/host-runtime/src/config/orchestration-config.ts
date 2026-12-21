@@ -20,6 +20,11 @@ import {
   type AccountBindingSourceContext,
 } from "./account-bindings-config.ts";
 import {
+  checkLiaisonAccountGuards,
+  findMissingDefaultLimitKeys,
+  type OrchestrationConfigWarningSink,
+} from "./orchestration-account-guards.ts";
+import {
   SectionNormalizeError,
   applyRoleEnvOverrides,
   canonicalJson,
@@ -78,7 +83,10 @@ export class OrchestrationConfigError extends Error {
   }
 }
 
-export interface LoadOrchestrationConfigOptions {
+export interface LoadOrchestrationConfigOptions extends OrchestrationConfigWarningSink {
+  /** Test injection: replaces the bundled default table text (reported under `defaultsSource`). */
+  readonly defaultsToml?: string;
+  readonly defaultsSource?: string;
   readonly localOverrideToml?: string;
   readonly localOverridePath?: string;
   readonly localCoreId?: string | null;
@@ -239,11 +247,21 @@ export function resolveEffectiveOrchestrationRoleIds(options?: {
   return new Set(Object.keys(roleMerged.rows));
 }
 
+function readDefaultsOrThrow(
+  options: LoadOrchestrationConfigOptions | undefined, knownLimitKeys: readonly string[],
+): { readonly defaultsText: string; readonly defaultsSource: string; readonly defaultsDoc: Record<string, unknown> } {
+  const defaultsText = options?.defaultsToml ?? readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
+  const defaultsSource = options?.defaultsSource ?? "orchestration-tables.toml";
+  const defaultsDoc = parseTomlOrThrow(defaultsSource, defaultsText);
+  assertKnownTopLevelSections(defaultsDoc, defaultsSource, defaultsText);
+  const missingLimits = findMissingDefaultLimitKeys(defaultsDoc, defaultsText, defaultsSource, knownLimitKeys);
+  if (missingLimits.length > 0) throw new OrchestrationConfigError(missingLimits);
+  return { defaultsText, defaultsSource, defaultsDoc };
+}
+
 export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigOptions): Promise<LoadedOrchestrationConfig> {
-  const { OrchestrationTablesSchema, REPORT_KINDS, isLocalMachineBindingKey, sha256Hex } = await import("@orca-board/contract");
-  const defaultsText = readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
-  const defaultsDoc = parseTomlOrThrow("orchestration-tables.toml", defaultsText);
-  assertKnownTopLevelSections(defaultsDoc, "orchestration-tables.toml", defaultsText);
+  const { OrchestrationLimitsSchema, OrchestrationTablesSchema, REPORT_KINDS, isLocalMachineBindingKey, sha256Hex } = await import("@orca-board/contract");
+  const { defaultsText, defaultsSource, defaultsDoc } = readDefaultsOrThrow(options, Object.keys(OrchestrationLimitsSchema.shape));
   const override = resolveOverrideInput(options);
   const overrideDoc = override.text !== null && override.text.trim().length > 0
     ? parseTomlOrThrow(override.source ?? "orchestration.toml", override.text)
@@ -258,7 +276,7 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
   const limitsMerged = mergeSingleTableOrThrow("limits", defaultsDoc["limits"], overrideDoc["limits"], override.source, override.text, defaultsText);
   const mainAheadMerged = mergeSectionOrThrow("main_ahead", defaultsDoc["main_ahead"], overrideDoc["main_ahead"], override.source, override.text, defaultsText);
   const worktreeMerged = mergeSingleTableOrThrow("worktree", defaultsDoc["worktree"], overrideDoc["worktree"], override.source, override.text, defaultsText);
-  const defaultBindings = normalizeAccountBindingsSection(defaultsDoc["account_bindings"], "orchestration-tables.toml", defaultsText);
+  const defaultBindings = normalizeAccountBindingsSection(defaultsDoc["account_bindings"], defaultsSource, defaultsText);
   if (!defaultBindings.ok) throw new OrchestrationConfigError([defaultBindings.issue]);
   const overrideBindings = normalizeAccountBindingsSection(overrideDoc["account_bindings"], override.source ?? ORCHESTRATION_OVERRIDE_FILE_NAME, override.text ?? "");
   if (!overrideBindings.ok) throw new OrchestrationConfigError([overrideBindings.issue]);
@@ -297,6 +315,8 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
     isLocalMachineBindingKey,
   );
   if (localDupIssues.length > 0) throw new OrchestrationConfigError(localDupIssues);
+  const liaisonIssues = checkLiaisonAccountGuards(parsed.data.roles, parsed.data.accountBindings, bindingCtx, { ...options });
+  if (liaisonIssues.length > 0) throw new OrchestrationConfigError(liaisonIssues);
   const projectMergeMethodOrigins = buildProjectMergeMethodOrigins(parsed.data.projectOverrides, lookup);
   return { version: sha256Hex(canonicalJson(parsed.data)), ...parsed.data, projectMergeMethodOrigins };
 }

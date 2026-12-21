@@ -13,6 +13,7 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrReadParams, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { QuotaService } from "./quota-service.ts";
+import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { mergeLiveGroupMembers } from "./work-group-roster-ops.ts";
 import { detectLeadQuotaExhaustion } from "./work-group-supervisor-detectors.ts";
 import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
@@ -29,6 +30,7 @@ export interface QuotaScanDeps {
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly accountBindings: readonly AccountBindingEntry[];
   readonly quotaService?: QuotaService;
+  readonly accountRuntime?: AccountSelectionRuntime;
   readonly getLocalCoreId: () => string | null;
   readonly throttle: QuotaRelaunchThrottle;
   readonly logger: ServerLogger;
@@ -188,6 +190,8 @@ export async function checkAndRelaunchQuotaLead(params: {
     leadRole: resolved.leadRole,
     aiProgram: resolved.aiProgram,
     machineId: resolveMasterMachineId(deps.accountBindings, deps.getLocalCoreId()),
+    localCoreId: deps.getLocalCoreId(), aiPrograms: deps.aiPrograms, allRoles: deps.roles,
+    ...(deps.accountRuntime !== undefined ? { accountRuntime: deps.accountRuntime } : {}),
     accountBindings: deps.accountBindings,
     terminals,
     ...(quotaOutput !== undefined ? { quotaOutput } : {}),

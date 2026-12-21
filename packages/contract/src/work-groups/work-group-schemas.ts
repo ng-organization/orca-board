@@ -7,6 +7,11 @@ import {
 } from "../config/ai-programs.ts";
 import { FixedModelIdSchema, RoleEntrySchema } from "../config/roles.ts";
 import {
+  ACCOUNT_SELECTION_FAILURES_MAX,
+  AccountSelectionFailureRecordSchema,
+  AccountSelectionRecordReadSchema,
+} from "../quota/account-selection-record-read.ts";
+import {
   ReportKindSchema,
   ReportPayloadSchema,
   WorkflowNodeSchema,
@@ -71,6 +76,7 @@ export const WorkGroupMemberRecordSchema = z.strictObject({
   aiProgram: AiProgramIdSchema.optional(),
   model: FixedModelIdSchema.optional(),
   degradedToSameVendor: z.boolean().optional(),
+  accountSelection: AccountSelectionRecordReadSchema.optional(),
   agentId: AgentIdSchema.optional(),
   stagedDir: z.string().min(1).max(1024).optional(),
 });
@@ -154,6 +160,10 @@ export const WorkGroupRosterDocSchema = z.strictObject({
   pendingCleanupDirs: z.array(WorkGroupPendingCleanupDirRecordSchema).default([]),
   isolatedSessions: z.array(WorkGroupIsolatedSessionRecordSchema).default([]),
   pinnedTables: WorkGroupPinnedTablesSchema.optional(),
+  recentSelectionFailures: z
+    .array(AccountSelectionFailureRecordSchema)
+    .max(ACCOUNT_SELECTION_FAILURES_MAX)
+    .optional(),
 });
 export type WorkGroupRosterDoc = z.infer<typeof WorkGroupRosterDocSchema>;
 

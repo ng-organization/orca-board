@@ -1,17 +1,18 @@
 import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
-  WorkGroupRosterDocSchema, normalizeRoleAccountAliases, workGroupRosterDocName, wrapCommandWithAccountBinding,
+  LOCAL_MACHINE_CODE, WorkGroupRosterDocSchema, isAccountBindingCompatibleWithProgram, isLocalMachineBindingKey,
+  normalizeRoleAccountAliases, workGroupRosterDocName, wrapCommandWithAccountBinding,
   type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry,
   type WorkGroupInboxEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { createAccountSelectionRuntime, type AccountSelectionRuntime } from "./work-group-account-runtime.ts";
+import { selectAccountForRole, type SelectAccountForRoleResult } from "./work-group-account-select.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
-import {
-  accountMaxUsedPct, aiProgramToQuotaProvider, findQuotaAccountByAlias,
-  hasUsableQuotaData, isAccountQuotaUsable, isCompatibleBindingAdapter, normalizeLeadRef,
-} from "./work-group-supervisor-quota.ts";
+import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
+import { normalizeLeadRef } from "./work-group-supervisor-quota.ts";
 
 const MS_PER_MINUTE = 60_000;
 const INBOX_TAIL_LIMIT = 30;
@@ -43,72 +44,6 @@ export class QuotaRelaunchThrottle {
     this.lastByGroup.set(groupId, current);
     return true;
   }
-}
-
-interface SelectAlternateLeadAccountInput {
-  readonly currentAccountAlias: string | undefined;
-  readonly aiProgram: AiProgramEntry;
-  readonly machineId: string;
-  readonly accountBindings: readonly AccountBindingEntry[];
-  readonly terminals: readonly HerdrTerminal[];
-  readonly quotaOutput?: ListQuotaOutput;
-}
-
-type SelectAlternateLeadAccountResult =
-  | { readonly ok: true; readonly accountAlias: string; readonly binding: AccountBindingEntry }
-  | { readonly ok: false; readonly reason: string };
-
-interface RankedCandidate {
-  readonly binding: AccountBindingEntry;
-  readonly order: number;
-  readonly hasQuotaData: boolean;
-  readonly liveCount: number;
-  readonly usedPct: number;
-}
-
-function compareQuotaCandidates(a: RankedCandidate, b: RankedCandidate): number {
-  if (a.hasQuotaData !== b.hasQuotaData) return a.hasQuotaData ? -1 : 1;
-  if (a.liveCount !== b.liveCount) return a.liveCount - b.liveCount;
-  if (a.usedPct !== b.usedPct) return a.usedPct - b.usedPct;
-  return a.order - b.order;
-}
-
-function countLiveTerminalsByAccount(terminals: readonly HerdrTerminal[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const terminal of terminals) {
-    if (terminal.state !== "live") continue;
-    const alias = terminal.labels["orca.account"];
-    if (alias !== undefined && alias.length > 0) counts.set(alias, (counts.get(alias) ?? 0) + 1);
-  }
-  return counts;
-}
-
-export function selectAlternateLeadAccount(input: SelectAlternateLeadAccountInput): SelectAlternateLeadAccountResult {
-  const total = input.accountBindings.length;
-  const startIdx = input.accountBindings.findIndex(
-    (entry) => entry.machineId === input.machineId && entry.accountAlias === input.currentAccountAlias,
-  );
-  const provider = aiProgramToQuotaProvider(input.aiProgram);
-  const liveCounts = countLiveTerminalsByAccount(input.terminals);
-  const candidates: RankedCandidate[] = [];
-  for (let offset = 0; offset < total; offset += 1) {
-    const idx = startIdx >= 0 ? (startIdx + 1 + offset) % total : offset;
-    const binding = input.accountBindings[idx];
-    if (binding === undefined || binding.machineId !== input.machineId) continue;
-    if (binding.accountAlias === input.currentAccountAlias || !isCompatibleBindingAdapter(binding, input.aiProgram)) continue;
-    const account = findQuotaAccountByAlias(input.quotaOutput, binding.accountAlias, provider);
-    if (!isAccountQuotaUsable(account)) continue;
-    candidates.push({
-      binding, order: offset, hasQuotaData: hasUsableQuotaData(account),
-      liveCount: liveCounts.get(binding.accountAlias) ?? 0, usedPct: accountMaxUsedPct(account),
-    });
-  }
-  if (input.quotaOutput !== undefined) candidates.sort(compareQuotaCandidates);
-  const chosen = candidates[0];
-  if (chosen === undefined) {
-    return { ok: false, reason: `No available alternate account binding for "${input.aiProgram.id}" on machine "${input.machineId}"` };
-  }
-  return { ok: true, accountAlias: chosen.binding.accountAlias, binding: chosen.binding };
 }
 
 interface BuildLeadTakeoverPromptInput {
@@ -169,6 +104,10 @@ interface RelaunchQuotaExhaustedLeadInput {
   readonly accountBindings: readonly AccountBindingEntry[];
   readonly terminals: readonly HerdrTerminal[];
   readonly quotaOutput?: ListQuotaOutput;
+  readonly accountRuntime?: AccountSelectionRuntime;
+  readonly aiPrograms?: readonly AiProgramEntry[];
+  readonly allRoles?: readonly RoleEntry[];
+  readonly localCoreId?: string | null;
   readonly throttle: QuotaRelaunchThrottle;
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
@@ -267,31 +206,69 @@ function resolveLaunchArgv(input: RelaunchQuotaExhaustedLeadInput, accountAlias:
   }).argv;
 }
 
-export async function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLeadInput): Promise<RelaunchQuotaExhaustedLeadResult> {
-  const selected = selectAlternateLeadAccount({
-    currentAccountAlias: input.leadTerminal.labels["orca.account"] ?? normalizeRoleAccountAliases(input.leadRole.accountAlias)[0],
-    aiProgram: input.aiProgram, machineId: input.machineId, accountBindings: input.accountBindings,
-    terminals: input.terminals, ...(input.quotaOutput !== undefined ? { quotaOutput: input.quotaOutput } : {}),
+const NOOP_ACCOUNT_LOG = { warn: (): void => undefined, info: (): void => undefined };
+
+/**
+ * Replacement pool for a quota relaunch: the lead role's own pool first, then every other compatible account
+ * bound on its machine (a lead may always move to any usable bound account, as before the shared ranking).
+ */
+function resolveRelaunchPool(input: RelaunchQuotaExhaustedLeadInput): readonly string[] {
+  const own = normalizeRoleAccountAliases(input.leadRole.accountAlias);
+  const bound = input.accountBindings
+    .filter((entry) => isLocalMachineBindingKey(entry.machineId, input.localCoreId) || entry.machineId === input.machineId)
+    .filter((entry) => isAccountBindingCompatibleWithProgram(entry, input.aiProgram))
+    .map((entry) => entry.accountAlias);
+  return [...new Set([...own, ...bound])];
+}
+
+function selectReplacementAccount(input: RelaunchQuotaExhaustedLeadInput): Promise<SelectAccountForRoleResult> {
+  const nowMs = input.nowMs ?? Date.now();
+  const runtime = input.accountRuntime ?? createAccountSelectionRuntime({ logger: NOOP_ACCOUNT_LOG, now: () => nowMs });
+  const currentAlias = input.leadTerminal.labels["orca.account"] ?? normalizeRoleAccountAliases(input.leadRole.accountAlias)[0];
+  return selectAccountForRole({
+    runtime, role: { ...input.leadRole, accountAlias: [...resolveRelaunchPool(input)] }, aiProgram: input.aiProgram,
+    model: input.leadRole.model, targetMachineId: input.machineId, targetMachineKey: LOCAL_MACHINE_CODE,
+    localCoreId: input.localCoreId ?? null, bindings: input.accountBindings, aiPrograms: input.aiPrograms ?? [input.aiProgram],
+    allRoles: input.allRoles ?? [input.leadRole], snapshot: { capturedAtMs: nowMs, terminals: input.terminals },
+    ...(input.quotaOutput !== undefined ? { quotaOutput: input.quotaOutput } : {}),
+    excludeAccountAliases: currentAlias !== undefined ? [currentAlias] : [],
   });
-  if (!selected.ok) return { ok: false, code: "no_alternate_account", reason: selected.reason };
+}
+
+export function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLeadInput): Promise<RelaunchQuotaExhaustedLeadResult> {
+  return withGroupSpawnLock(input.roster.groupId, async () => {
+    const selected = await selectReplacementAccount(input);
+    if (!selected.ok) return { ok: false, code: "no_alternate_account", reason: selected.message } as const;
+    try {
+      return await relaunchOnAccount(input, selected.accountAlias, (address) => { selected.reservation.bind(address); });
+    } finally {
+      selected.reservation.release();
+    }
+  });
+}
+
+async function relaunchOnAccount(
+  input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, bindReservation: (address: string) => void,
+): Promise<RelaunchQuotaExhaustedLeadResult> {
   if (!input.throttle.tryAcquire(input.roster.groupId, input.nowMs)) {
     return { ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` };
   }
   const takeoverPrompt = buildLeadTakeoverPrompt({
-    roster: input.roster, inbox: input.inbox, newAccountAlias: selected.accountAlias, reason: input.reason,
+    roster: input.roster, inbox: input.inbox, newAccountAlias: accountAlias, reason: input.reason,
     ...(input.charterText !== undefined ? { charterText: input.charterText } : {}),
   });
-  const argv = resolveLaunchArgv(input, selected.accountAlias, takeoverPrompt);
+  const argv = resolveLaunchArgv(input, accountAlias, takeoverPrompt);
   const stopErr = await stopSafely(input.herdrDispatch, input.leadTerminal.address);
   if (stopErr !== null) return { ok: false, code: "launch_failed", reason: stopErr };
   let launched: HerdrTerminal;
   try {
     launched = await input.herdrDispatch.runTerminal({
-      argv, cwd: input.leadTerminal.cwd, labels: buildReplacementLabels(input.leadTerminal.labels, input.roster, selected.accountAlias),
+      argv, cwd: input.leadTerminal.cwd, labels: buildReplacementLabels(input.leadTerminal.labels, input.roster, accountAlias),
     });
   } catch (err: unknown) {
     return { ok: false, code: "launch_failed", reason: err instanceof Error ? err.message : String(err) };
   }
+  bindReservation(launched.address);
   const casOutcome = await updateRosterLeadTerminal({
     herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch, groupId: input.roster.groupId,
     expectedLeadId: input.roster.leadTerminalId, expectedTerminalAddress: input.leadTerminal.address, newLeadAddress: launched.address,
@@ -302,5 +279,5 @@ export async function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLe
   } catch (err: unknown) {
     return failAndRollback(input, launched.address, err instanceof Error ? err.message : String(err), casOutcome.previousLeadId);
   }
-  return { ok: true, newTerminalAddress: launched.address, newAccountAlias: selected.accountAlias, takeoverPrompt };
+  return { ok: true, newTerminalAddress: launched.address, newAccountAlias: accountAlias, takeoverPrompt };
 }

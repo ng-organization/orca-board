@@ -22,6 +22,11 @@ const DEFAULT_LIMITS = {
   newGroupGraceSeconds: 180,
   supervisorIntervalSeconds: 30,
   gcSweepGapSeconds: 300,
+  accountQuotaCapPct: 100,
+  fiveHourQuotaCapPct: 90,
+  burnBeforeResetHours: 12,
+  borrowMinRemainingPct: 10,
+  quotaMaxStaleSeconds: 1800,
 } as const;
 const COMMENT = "# local orchestration override";
 const DEMO_HEADER = "[main_ahead.demo]";
