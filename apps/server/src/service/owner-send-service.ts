@@ -233,13 +233,19 @@ class OwnerSendServiceImpl implements OwnerSendService {
       inspectRemote: this.remoteInspector,
     });
     if (liveBlocked !== null) return liveBlocked;
-    if (fresh.hcAddress === null) {
-      return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: fresh.summary.machineCode };
+    const latest = this.options.boardService.getAgentRuntime(input.agentId);
+    if (latest === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
+    const latestBlocked = checkSendableRuntime(latest, input.expectedStatus);
+    if (latestBlocked !== null) return latestBlocked;
+    if (latest.hcAddress === null) {
+      return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: latest.summary.machineCode };
     }
     const stillMatchesIdleSlash =
-      fresh.summary.provider === runtime.summary.provider && fresh.terminal?.status?.state === "idle";
+      latest.hcAddress === fresh.hcAddress &&
+      latest.summary.provider === runtime.summary.provider &&
+      latest.terminal?.status?.state === "idle";
     return {
-      ok: true, fresh, hcAddress: fresh.hcAddress, watermark, payload,
+      ok: true, fresh: latest, hcAddress: latest.hcAddress, watermark, payload,
       slash: stillMatchesIdleSlash ? slashCandidate : null,
     };
   }
