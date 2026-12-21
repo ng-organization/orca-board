@@ -1,0 +1,166 @@
+# 合并队列提速：去掉空转任务、同 PR 去重、Ruleset 同时构建数 5 降为 2
+
+本页定下「把合并队列里一次检查的中位时长从 33.2 分钟压到 16 分钟以内，同时检查和测试一条不少」的方案（工单 #1107，属母单 #1096 子单 3；照决定第 103 条「CI 时长算进验收，交办人用的功能和安全检查一样不少」）。衔接合并队列接入时定下的触发与主干信任根做法（#751，`merge-group-guard.yml`）与 ADR 0012（PR 防改松守卫）。
+
+## 背景与问题
+
+最近 50 次已完成的 `merge_group` 触发 `ci.yml` 运行（全为 `success` / `failure`，`cancelled` 为 0）：
+
+| 指标 | 数值 |
+| :- | -: |
+| 成功 / 失败 | 30 次 / 20 次，失败率 40.0% |
+| 墙钟中位 | 33.2 分钟 |
+| 墙钟平均 | 34.2 分钟 |
+| P90 | 46.8 分钟（范围 15.1–57.8 分钟） |
+
+另两个必过工作流（最近 20 次 `merge_group`）：`secrets.yml`（`gitleaks`）等机器中位 1.90 分钟 + 真在跑中位 5.33 分钟；`merge-group-guard.yml`（`guard`）等机器中位 2.52 分钟 + 真在跑中位 0.35 分钟，均 0 失败。
+
+### 各任务「等机器」与「真在跑」（最近 30 次已完成运行，单位分钟，取中位）
+
+| 任务 | 失败数 | 等机器 | 真在跑 | 合计 | 说明 |
+| :- | -: | -: | -: | -: | :- |
+| `pr-guard` | 0 | 4.08 | 0.07 | 4.13 | 全空转，却阻塞后续 9 个测试任务创建 |
+| `bug-regression` | 0 | 6.45 | 0.07 | 6.51 | 全空转，仍占机排队 |
+| `static` | 0 | 3.98 | 2.90 | 6.84 | 15 项静态检查 |
+| `test-unit` | 0 | 5.38 | 3.37 | 8.62 | 717 文件 / 5,283 条 |
+| `test-integration` | 10 | 6.02 | 2.44 | 8.69 | 188 文件 / 1,098 条 |
+| `test-e2e` 分片 1–6 | 0 | 10.98–12.38 | 3.83–5.53 | 15.48–17.32 | 6 分片共 298 文件 / 1,583 条 |
+| `check` | 10 | 1.28 | 0.07 | 1.36 | 汇总门禁 |
+
+结论：纯执行关键路径只有约 5.5 分钟，80% 以上的耗时是排队等 GitHub 免费公开仓库的 20 台并发机器（单次 `merge_group` 共起 14 个任务：`ci.yml` 12 个 + `gitleaks` 1 个 + `guard` 1 个，总机时 43.6 分钟）。根因有四条，均已实测：
+
+1. **僵尸 `merge_group` 运行**：Ruleset `main-merge-queue`（ID `29958705`）当前 `max_entries_to_build` 为 5。前排条目失败被踢后，后排 4 个堆叠条目会被销毁重建，但 `merge_group` 事件只有 `checks_requested`，GitHub 不会自动取消已作废临时分支上的旧运行。实时核查正在排队或运行的 12 个 `merge_group` `ci.yml` 运行：**7 个（58%）的 `head_sha` 已不在活跃队列里**，3 个 `in_progress` 的运行全部是僵尸，把真正排在队头的 PR 挡在外面。
+2. **`pr-guard` 与 `bug-regression` 在 `merge_group` / `push` 上空转并形成串行阻塞**：见下节。
+3. **`pull_request` 没有 `concurrency`**：最近 100 次 `ci.yml` 运行里同一 PR 分支出现 15 次重叠未取消的旧运行，与合并队列抢同一个 20 台机器池。
+4. **偶发失败集中且没进自动台账**：最近 15 次 `merge_group` 失败里 14 次（93%）集中在两条已知的 `integration` 偶发失败（#1078、#1077）。
+
+## 零检查实证：被跳过的两个任务本来就什么都不检查
+
+改动前（提交 `d5e27d0e` 的 `.github/workflows/ci.yml`）：
+
+- `pr-guard`：5 个步骤（`checkout`、`pnpm/action-setup`、`setup-node`、安装依赖、`Evaluate PR linked issues and protected files`）**全部**带 `if: github.event_name == 'pull_request'`。
+- `bug-regression`：12 个步骤**全部**带 `if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'`（其中一步再加 `mode == 'normal'`）。
+- 运行证据：最近 30 次 `merge_group` 里这两个任务每次都只跑 `Set up job` 和 `Complete job`，约 4 秒，没有任何检查步骤执行。
+- `merge_group` 的 PR 策略（队列里每个 PR 的关联工单与受保护文件）由独立的 `.github/workflows/merge-group-guard.yml`（检查名 `guard`）在只检出主干的信任根上执行，与 `ci.yml` 的 `pr-guard` 无关；本单不改它，也不改 `secrets.yml`。
+
+所以把这两个任务改成 job 级 `if` 直接跳过，**减掉的只是 2 台空转机器和 `pr-guard` 的排队阻塞，没有减掉任何一项检查**。
+
+## 定了什么
+
+### 1. `ci.yml`（本单代码改动）
+
+- `pr-guard` 加 job 级 `if: github.event_name == 'pull_request'`；`bug-regression` 加 job 级 `if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'`。
+- `test-unit`、`test-integration`、`test-e2e` 保留 `needs: [pr-guard]`，加 job 级 `if: always() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')`：PR 下仍必须等 `pr-guard` 成功（失败、取消、跳过都不放行）；`merge_group` 与 `push(main)` 下 `pr-guard` 被跳过，测试任务与 `static` 同时从 +0 分钟启动。
+- `check` 保持 `if: always()`、`needs` 直接列出其余全部任务，判定改成按事件严格 fail-closed：
+
+  | 任务 | `pull_request` | `pull_request` 且 `is_bug` 为 `true` | `merge_group` / `push` |
+  | :- | :- | :- | :- |
+  | `static`、`test-unit`、`test-integration`、`test-e2e` | 必须 `success` | 必须 `success` | 必须 `success` |
+  | `pr-guard` | 必须 `success` | 必须 `success` | 必须 `skipped` |
+  | `bug-regression` | 必须 `skipped` | 必须 `success` | 必须 `skipped` |
+
+  凡不等于上表要求的结果（含该跳过却成功、该成功却被跳过）一律判红；`needs` 里出现表外任务也判红。
+- 顶层 `concurrency`：同一 PR 的 `pull_request` 按 PR 号分组、`cancel-in-progress` 为 `true`（新推送取消旧运行）；`merge_group` 与 `push` 的 `cancel-in-progress` 为 `false`，组名带事件名、`ref` 和提交号，按各自 ref 隔离。组名里带提交号是有意的：`cancel-in-progress: false` 时同组只允许 1 个运行加 1 个排队，新的排队运行会替换旧的排队运行（[官方文档](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs)），连推两次 `main` 会让前一次的主干验证悄悄消失；每个提交单独成组就不会被替换。
+- 所有第三方 action 仍钉 40 位提交号；超时上限不变（`check` ≤ 5 分钟，其余 ≤ 15 分钟）。
+
+### 2. 守卫测试与模拟器同步（不放松）
+
+`workflows.ci-parallel.acceptance.e2e.test.ts` 的 `check` 判红测试改成按触发给出「要求的结果」，对每个上游任务的每个**不等于要求**的结果都必须判红（比原来「非 success 判红」更严）；`ci-workflow-jobs.e2e-helper.ts` 里模拟 `check` 时给 `pr-guard` 带上 PR 守卫的模拟输出；`workflows.merge-queue.acceptance.integration.test.ts` 只允许 `pr-guard` / `bug-regression` 这两个本身不带任何必过脚本的任务在 `merge_group` 下被 job 级 `if` 跳过，必过脚本是否仍被别的任务照跑由原有的逐脚本覆盖检查兜底。预写验收测试 `workflows.merge-queue-speedup.e2e.test.ts` 不改。
+
+### 3. 配套（拆为别的小单，不在本单）
+
+- Ruleset `max_entries_to_build` 由 5 改为 2（方案 A），合入并观测后另单执行，见「正式上线与回退」。
+- 僵尸 `merge_group` 运行自动清理、偶发失败自动台账与自动开单：各自独立小单。
+- 合入后连续 50 次合并检查的中位、平均、P90 与被偶发失败踢出队列的比例，在母单 #1096 验收。
+
+## 改动前后对照：检查与测试一条不少
+
+改动前基线取绿运行 `#50754817231`；改动后由 `workflows.merge-queue-speedup.e2e.test.ts` 与 `workflows.ci-parallel.acceptance.e2e.test.ts` 在 `push-main`、`pr-normal`、`pr-check-adjustment`、`merge-group` 四种触发下逐项核对。
+
+| 项目 | 改动前 | 改动后 |
+| :- | :- | :- |
+| 15 项静态检查（`typecheck`、`lint`、`check:decisions`、`check:openapi`、`check:layout`、`check:deps`、`check:dup`、`check:unused`、`check:stopgap`、`check:adr`、`check:glossary`、`check:i18n`、`check:docs`、`check:workflows`、`check:style-tokens`） | `static` 任务全跑 | 同，一项不少 |
+| git hooks 核对（`core.hooksPath` 为 `.githooks`） | `static` 与 3 个测试任务各核对 | 同 |
+| `unit` | 717 文件 / 5,283 条 | 717 文件 / 5,283 条 |
+| `integration` | 188 文件 / 1,098 条 | 188 文件 / 1,098 条 |
+| `e2e`（6 分片） | 298 文件 / 1,583 条 | 298 文件 / 1,583 条 |
+| 测试合计 | 1,203 文件 / 7,964 条 | 1,203 文件 / 7,964 条 |
+| `gitleaks`（`secrets.yml`，全历史扫描） | 照跑 | 不动 |
+| `guard`（`merge-group-guard.yml`，只读核对 `ALLGREEN` 与 PR 策略） | 照跑 | 不动 |
+| PR 防改松与 bug 回归（`sync-base-config`、`pnpm install --frozen-lockfile --force`、`check-bug-regression.ts`） | 照跑 | 照跑；`merge_group` / `push` 上本来就不跑 |
+| `check:decisions` / `check:glossary` 比较基准 | 不变 | 不变 |
+
+没有任何一条测试被挪到「只在别处跑」「抽样跑」或「跳过」，也没有带放松参数。
+
+## 考虑过的做法
+
+先排除（不再比较）：
+
+- **精简检查集、按改动范围抽样跑测试**：违背决定第 103 条「该测的一样不少」。
+- **把 `ALLGREEN` 改成 `HEADGREEN`**：前排条目失败时后排仍会合入，会让 `merge-group-guard` 的「队列里每个 PR 都过策略」这条安全不变量失效。
+- **迁到自托管 `ng-ci` 机器**：公开仓库受组织策略拒绝，且只有 5 个节点。
+- **缩减 `secrets.yml` 扫描范围**：触及防泄露红线，且不是关键路径瓶颈（真在跑中位约 5.3 分钟）。
+
+可比较的三种：
+
+| 维度 | 方案 A（选这个）：`max_entries_to_build` 5→2 + 僵尸清理 + 去空转与 PR 并发去重 + 偶发台账 | 方案 B：`max_entries_to_build` 5→1，其余同 A | 方案 C：不改 Ruleset，把任务合并成少而大的任务 |
+| :- | :- | :- | :- |
+| 预期合并检查中位 | 约 8–11 分钟（P90 约 12–14 分钟），估计值，合入后用 50 次实测验收 | 约 6–9 分钟（P90 约 9–11 分钟） | 约 18–25 分钟，达不到 16 分钟目标 |
+| 预期吞吐 | 约 12–15 个 PR/小时 | 约 7–9 个 PR/小时 | 约 5–8 个 PR/小时 |
+| 并发占用 | 2 组共约 22 个任务，贴合 20 台上限 | 1 组约 11 个任务，留一半给 PR 的 CI | 同现状，5 组仍会级联作废 4 组 |
+| 回退 | 一条 `gh api` 调回 5，或降到 1 | 同 | `git revert` |
+
+选 A 的理由：1 组构建的吞吐不到 A 的 60%，而二十多个 PR 排队的现状更怕吞吐不够；A 的 2 组占满并发池又不至于堆叠 5 组造成级联作废；若合入后观测到并发抖动偏高，可一条命令降到 1 兜底。方案 C 把单任务拉长到 10 分钟以上再叠排队，目标达不到，且合并任务会让失败定位变差。
+
+公开出处（2026-12-21 查阅，用之前请按日期再核实）：
+
+- 管理合并队列（`max_entries_to_build`、`ALLGREEN` 与 `HEADGREEN`）：https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue
+- 触发工作流的事件（`merge_group` 只有 `checks_requested`）：https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows
+- 用量限制（免费计划公开仓库 20 个并发 Linux 机器）：https://docs.github.com/en/actions/administering-github-actions/usage-limits-billing-and-administration
+- 控制工作流与任务的并发（`concurrency`、`cancel-in-progress`）：https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs
+
+## 正式上线与一键回退
+
+上线分两步，**两步都可以单独回退**：
+
+1. **合入本单的 `ci.yml` 与测试改动**（走合并队列，经审查与验收）。
+2. **改远端 Ruleset**（ID `29958705`，名称 `main-merge-queue`）：改之前必须先把现值存档，改之后立即读回核对。Ruleset 的更新接口会整体替换 `rules`，所以回退命令必须带上全部规则，不能只传 `max_entries_to_build`。改动前的现值（2026-12-21 读取）：`max_entries_to_build` 为 5，`max_entries_to_merge` 为 5，`min_entries_to_merge` 为 1，`min_entries_to_merge_wait_minutes` 为 1，`merge_method` 为 `REBASE`，`grouping_strategy` 为 `ALLGREEN`，`check_response_timeout_minutes` 为 60，必过检查为 `check`、`gitleaks`、`guard`，无绕过者。
+
+改动前先存档（存到仓库之外的位置，文件名随意，下文用 `ruleset-before.json`）：
+
+```sh
+gh api repos/ng-organization/orca-board/rulesets/29958705 > ruleset-before.json
+```
+
+改为 2（方案 A）：
+
+```sh
+jq '{name,target,enforcement,conditions,bypass_actors,rules: (.rules | map(if .type=="merge_queue" then .parameters.max_entries_to_build=2 else . end))}' ruleset-before.json \
+  | gh api -X PUT repos/ng-organization/orca-board/rulesets/29958705 --input -
+```
+
+**一键回退到原值 5**（用存档，其余字段原样带回）：
+
+```sh
+jq '{name,target,enforcement,conditions,bypass_actors,rules: (.rules | map(if .type=="merge_queue" then .parameters.max_entries_to_build=5 else . end))}' ruleset-before.json \
+  | gh api -X PUT repos/ng-organization/orca-board/rulesets/29958705 --input -
+```
+
+**应急降到 1**（并发抖动偏高或队列异常时，把 `max_entries_to_build` 降为串行）：
+
+```sh
+jq '{name,target,enforcement,conditions,bypass_actors,rules: (.rules | map(if .type=="merge_queue" then .parameters.max_entries_to_build=1 else . end))}' ruleset-before.json \
+  | gh api -X PUT repos/ng-organization/orca-board/rulesets/29958705 --input -
+```
+
+每次改完读回核对：`gh api repos/ng-organization/orca-board/rulesets/29958705 --jq '.rules[] | select(.type=="merge_queue") | .parameters.max_entries_to_build'`。
+
+**回退工作流改动**：`git revert <本单合入的提交>`，走正常 PR 与合并队列合入；回退后 `pr-guard` 与 `bug-regression` 恢复在所有事件下运行（只是恢复空转，检查没有变化），`check` 恢复为「全部上游必须 `success`」。工作流回退与 Ruleset 回退互不依赖，可任意先后。
+
+回退触发条件（任一出现就先回退、再查原因）：合入后连续出现 `check` 在应当通过时被判红；合并检查中位反而变长；队列里出现应被拦住的 PR 被放行（这一条同时提醒交办人）。
+
+## 后果
+
+- 好处：合并队列单组少 2 个任务、测试任务不再等 `pr-guard`，单组并发任务数由 12 个降到 10 个；同一 PR 的旧运行被取消，少抢机器。
+- 代价与风险：`check` 的判定变复杂，所以由程序守死（四种触发 × 每个任务 × 每种非要求结果都必须判红，见 `workflows.merge-queue-speedup.e2e.test.ts`）；`concurrency` 取消同 PR 的旧运行后，PR 页面上旧运行显示为已取消，属预期。
+- 验收：合入并改 Ruleset 后，取连续 50 次合并检查，报中位、平均、P90 与被偶发失败踢出队列的比例，对照本页基线，在 #1096 记录；未达 16 分钟以内则按本页回退办法处理并另开单。
