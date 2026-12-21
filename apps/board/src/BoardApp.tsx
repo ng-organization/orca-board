@@ -163,6 +163,8 @@ function usePinnedDefaultNavigation(
     onManualNavigate: autoOpen.markManualNavigation,
     onSelectRecentErrorsPage: useCallback((): void => { setActiveMainPage("recent_errors"); }, [setActiveMainPage]),
     onToggleRecentErrorsPage: useCallback((): void => { setActiveMainPage((prev) => (prev === "recent_errors" ? null : "recent_errors")); }, [setActiveMainPage]),
+    onUnauthorized: state.handleUnauthorized,
+    onVersionMismatch: state.handleVersionMismatch,
   });
   const handlers = createSelectionHandlers({
     markRead: state.markRead, setSelection: (next) => { state.setSelectionState({ value: next, isAuto: false }); },
