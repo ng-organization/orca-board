@@ -166,6 +166,13 @@ export function createPresenceReporter(
     sendHiddenNow(state);
   };
 
+  const onPageShow = (): void => {
+    if (!state.active) return;
+    if (isDocumentVisible()) {
+      sendVisibleNow(state);
+    }
+  };
+
   return {
     start() {
       if (state.active) return;
@@ -175,6 +182,7 @@ export function createPresenceReporter(
       }
       if (typeof window !== "undefined") {
         window.addEventListener("pagehide", onPageHide);
+        window.addEventListener("pageshow", onPageShow);
       }
       if (isDocumentVisible()) sendVisibleNow(state);
     },
@@ -187,6 +195,7 @@ export function createPresenceReporter(
       }
       if (typeof window !== "undefined") {
         window.removeEventListener("pagehide", onPageHide);
+        window.removeEventListener("pageshow", onPageShow);
       }
     },
     recordInteraction: () => {

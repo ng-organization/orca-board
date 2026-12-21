@@ -5,6 +5,7 @@ import {
   QuestionIdSchema,
   parseJson,
 } from "@orca-board/contract";
+import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
 import { z } from "zod";
 import {
   buildAlertNavigationUrl,
@@ -29,6 +30,7 @@ export interface AlertDisplayData {
 export interface AlertDisplayOptions {
   readonly body?: string;
   readonly tag?: string;
+  readonly renotify?: boolean;
   readonly data?: AlertDisplayData;
 }
 
@@ -52,9 +54,14 @@ export interface ServiceWorkerPushHandlers {
 }
 
 const FALLBACK_ALERT_TITLE = "orca-board";
-const FALLBACK_ALERT_BODY = "Open board to check the latest status";
 const FALLBACK_ALERT_TAG = "orca-board:fallback";
 const NAVIGATE_ALERT_MESSAGE_TYPE = "orca:navigate-alert";
+
+function formatBilingualFallbackBody(): string {
+  const zh = zhCnShellRecovery["shell_recovery.push_fallback_body"];
+  const en = enShellRecovery["shell_recovery.push_fallback_body"];
+  return `${zh} / ${en}`;
+}
 
 const PushPayloadSchema = z.object({
   title: z.string().trim().min(1),
@@ -103,16 +110,10 @@ function sanitizeAlertUrl(rawUrl: string | undefined, origin: string): string {
 }
 
 function buildBadgeHost(host: ServiceWorkerPushHost): BadgeHostLike {
-  const badgeHost: BadgeHostLike = {};
-  if (host.setAppBadge !== undefined) {
-    badgeHost.setAppBadge = (count: number) =>
-      host.setAppBadge !== undefined ? host.setAppBadge(count) : Promise.resolve();
-  }
-  if (host.clearAppBadge !== undefined) {
-    badgeHost.clearAppBadge = () =>
-      host.clearAppBadge !== undefined ? host.clearAppBadge() : Promise.resolve();
-  }
-  return badgeHost;
+  return {
+    ...(host.setAppBadge !== undefined ? { setAppBadge: (count: number) => host.setAppBadge?.(count) ?? Promise.resolve() } : {}),
+    ...(host.clearAppBadge !== undefined ? { clearAppBadge: () => host.clearAppBadge?.() ?? Promise.resolve() } : {}),
+  };
 }
 
 function isSameOriginClientUrl(clientUrl: string, origin: string): boolean {
@@ -135,39 +136,62 @@ function resolveClickNavigation(
   return { safeUrl: buildAlertNavigationUrl(target), target };
 }
 
-async function handlePushEvent(
-  host: ServiceWorkerPushHost,
-  badgeHost: BadgeHostLike,
-  payloadText: string | null,
-): Promise<void> {
+async function handlePushEvent(host: ServiceWorkerPushHost, badgeHost: BadgeHostLike, payloadText: string | null): Promise<void> {
   const parsed = parsePushPayload(payloadText);
   if (!parsed.ok) {
     await host.showNotification(FALLBACK_ALERT_TITLE, {
-      body: FALLBACK_ALERT_BODY,
-      tag: FALLBACK_ALERT_TAG,
+      body: formatBilingualFallbackBody(), tag: FALLBACK_ALERT_TAG, renotify: true,
       data: { url: "/", agentId: null, kind: null, questionId: null },
     });
     return;
   }
   const { payload } = parsed;
   const displayTask = host.showNotification(payload.title, {
-    body: payload.body,
-    tag: payload.tag,
+    body: payload.body, tag: payload.tag, renotify: true,
     data: {
       url: sanitizeAlertUrl(payload.url, host.origin),
-      agentId: payload.agentId ?? null,
-      kind: payload.kind ?? null,
-      questionId: payload.questionId ?? null,
+      agentId: payload.agentId ?? null, kind: payload.kind ?? null, questionId: payload.questionId ?? null,
     },
   });
   if (payload.unreadCounts !== undefined) {
-    await Promise.all([
-      displayTask,
-      syncBoardUnreadBadge(payload.unreadCounts.total, badgeHost),
-    ]);
+    await Promise.all([displayTask, syncBoardUnreadBadge(payload.unreadCounts.total, badgeHost)]);
     return;
   }
   await displayTask;
+}
+
+type ClientActionOutcome =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string };
+
+async function tryFocusWindowClient(
+  client: AlertWindowClientLike,
+): Promise<ClientActionOutcome> {
+  try {
+    await client.focus();
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function tryPostNavigationMessage(
+  client: AlertWindowClientLike,
+  safeUrl: string,
+  target: AlertNavigationTarget,
+): ClientActionOutcome {
+  try {
+    client.postMessage({
+      type: NAVIGATE_ALERT_MESSAGE_TYPE,
+      url: safeUrl,
+      agentId: target.agentId,
+      focus: target.focus,
+      questionId: target.questionId,
+    });
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 async function handleClickEvent(
@@ -181,15 +205,12 @@ async function handleClickEvent(
     isSameOriginClientUrl(client.url, host.origin),
   );
   if (sameOriginClient !== undefined) {
-    await sameOriginClient.focus();
+    const focusOutcome = await tryFocusWindowClient(sameOriginClient);
     if (target !== null) {
-      sameOriginClient.postMessage({
-        type: NAVIGATE_ALERT_MESSAGE_TYPE,
-        url: safeUrl,
-        agentId: target.agentId,
-        focus: target.focus,
-        questionId: target.questionId,
-      });
+      tryPostNavigationMessage(sameOriginClient, safeUrl, target);
+    }
+    if (!focusOutcome.ok) {
+      await host.openWindow(safeUrl);
     }
     return;
   }

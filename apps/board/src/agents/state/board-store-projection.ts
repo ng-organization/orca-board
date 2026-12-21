@@ -2,12 +2,50 @@ import {
   groupAndSortProjectItems,
   type AgentId,
   type AgentSummary,
+  type AlertTriggeredEvent,
   type PlainTerminalSummary,
   type ProjectGroup,
   type ProjectId,
   type ProjectSummary,
+  type PushDeliveryAlertEvent,
   type Segment5BoardEvent,
 } from "@orca-board/contract";
+
+export interface PageAlertEntry {
+  readonly id: string;
+  readonly event: AlertTriggeredEvent;
+}
+
+export interface VapidRotationNotice {
+  readonly rotationId: number;
+  readonly vapidPublicKey: string;
+}
+
+export interface AlertEphemeralState {
+  readonly pageAlerts: readonly PageAlertEntry[];
+  readonly latestVapidRotation: VapidRotationNotice | null;
+  readonly pushDeliveryAlerts: readonly PushDeliveryAlertEvent[];
+}
+
+export const EMPTY_BOARD_STORE_SNAPSHOT = {
+  projects: [],
+  hasSnapshot: false,
+  lastAppliedDurableSeq: null,
+  serverTimeOffsetMs: 0,
+  connectionState: "idle" as const,
+  disconnectedSinceMs: null,
+  hostUnreachable: false,
+  errorCode: null,
+  errorDetail: null,
+  totalAgentCount: 0,
+  waitingAgentCount: 0,
+  unhandledAgentCount: 0,
+  totalTerminalCount: 0,
+  questionsSyncTrigger: 0,
+  pageAlerts: [],
+  latestVapidRotation: null,
+  pushDeliveryAlerts: [],
+};
 
 export function extractProjectSummary(group: ProjectGroup): ProjectSummary {
   if (group.kind === "remote_repo") {
@@ -42,12 +80,17 @@ export function summarizeProjectGroups(
   readonly projects: readonly ProjectGroup[];
   readonly totalAgentCount: number;
   readonly waitingAgentCount: number;
+  readonly unhandledAgentCount: number;
   readonly totalTerminalCount: number;
 } {
   let waitingAgentCount = 0;
+  let unhandledAgentCount = 0;
   for (const agent of agentsById.values()) {
     if (agent.status === "waiting") {
       waitingAgentCount += 1;
+      unhandledAgentCount += 1;
+    } else if (agent.status === "new_reply" || agent.status === "error") {
+      unhandledAgentCount += 1;
     }
   }
   return {
@@ -58,6 +101,7 @@ export function summarizeProjectGroups(
     ),
     totalAgentCount: agentsById.size,
     waitingAgentCount,
+    unhandledAgentCount,
     totalTerminalCount: terminalsById.size,
   };
 }
@@ -118,6 +162,42 @@ export function isAlertEphemeralEvent(
     event.kind === "vapid_rotated" ||
     event.kind === "push_delivery_alert"
   );
+}
+
+const MAX_PAGE_ALERTS = 5;
+
+export function applyAlertEphemeralEvent(
+  state: AlertEphemeralState,
+  event: Extract<
+    Segment5BoardEvent,
+    { readonly kind: "alert_triggered" | "vapid_rotated" | "push_delivery_alert" }
+  >,
+  serial: number,
+): AlertEphemeralState {
+  if (event.kind === "alert_triggered") {
+    const nextEntry: PageAlertEntry = { id: `alert:${String(serial)}:${event.tag}`, event };
+    const rest = state.pageAlerts.filter((entry) => entry.event.tag !== event.tag);
+    return {
+      ...state,
+      pageAlerts: [nextEntry, ...rest].slice(0, MAX_PAGE_ALERTS),
+    };
+  }
+  if (event.kind === "vapid_rotated") {
+    return {
+      ...state,
+      latestVapidRotation: {
+        rotationId: serial,
+        vapidPublicKey: event.vapidPublicKey,
+      },
+    };
+  }
+  const otherDevices = state.pushDeliveryAlerts.filter(
+    (entry) => entry.deviceId !== event.deviceId,
+  );
+  return {
+    ...state,
+    pushDeliveryAlerts: [...otherDevices, event],
+  };
 }
 
 export function durableEventAffectsQuestions(

@@ -16,4 +16,5 @@ export const zhCnShellRecovery = {
   "shell_recovery.unavailable_heading": "后台启动或恢复中",
   "shell_recovery.unavailable_body": "服务暂时不可用，请几秒后重试。",
   "shell_recovery.reload_action": "重新载入",
+  "shell_recovery.push_fallback_body": "打开看板查看最新状态",
 } as const;

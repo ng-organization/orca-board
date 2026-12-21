@@ -19,4 +19,5 @@ export const enShellRecovery = defineTranslation<typeof zhCnShellRecovery>()({
   "shell_recovery.unavailable_heading": "Server is starting up",
   "shell_recovery.unavailable_body": "The service is temporarily unavailable. Please try again in a few seconds.",
   "shell_recovery.reload_action": "Reload",
+  "shell_recovery.push_fallback_body": "Open board to check the latest status",
 });

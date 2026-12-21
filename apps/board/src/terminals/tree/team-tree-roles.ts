@@ -95,11 +95,24 @@ export function minPinOrderKey(
   return comparePinOrderKeys(a, b) <= 0 ? a : b;
 }
 
+export type UnhandledPriorityTier = 0 | 1 | 2 | 3;
+
+export function agentUnhandledTier(status: AgentSummary["status"]): UnhandledPriorityTier {
+  if (status === "waiting") return 0;
+  if (status === "error") return 1;
+  if (status === "new_reply") return 2;
+  return 3;
+}
+
 export function compareTerminalEntries(a: TerminalEntry, b: TerminalEntry): number {
   const pinDiff = compareOptionalPinOrder(pinOrderKeyOfEntry(a), pinOrderKeyOfEntry(b));
   if (pinDiff !== 0) return pinDiff;
   if (a.kind !== b.kind) return a.kind === "agent" ? -1 : 1;
-  if (a.kind === "agent" && b.kind === "agent") return compareAgentSummaries(a.agent, b.agent);
+  if (a.kind === "agent" && b.kind === "agent") {
+    const tierDiff = agentUnhandledTier(a.agent.status) - agentUnhandledTier(b.agent.status);
+    if (tierDiff !== 0) return tierDiff;
+    return compareAgentSummaries(a.agent, b.agent);
+  }
   if (a.kind === "plain" && b.kind === "plain") {
     return comparePlainTerminalSummaries(a.terminal, b.terminal);
   }
