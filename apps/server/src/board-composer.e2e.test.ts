@@ -12,10 +12,10 @@ import {
 } from "./board-composer-test-fixture.ts";
 
 // #401 验收标准第 1–4、6 条（#1015 更新为上下卡片布局与 36px 按钮）：
-// 宽屏 760px 卡片与无分隔线、36px 圆形按钮与双语可读名字、纯空白停用与发送可用性（m1）、多行长高与滚轮、503 原位报错、390 窄屏零重叠。
+// 宽屏 1280px 卡片上限与无分隔线、36px 圆形按钮与双语可读名字、纯空白停用与发送可用性（m1）、多行长高与滚轮、503 原位报错、390 窄屏零重叠。
 const WIDE = { width: 1440, height: 900 } as const;
 const NARROW = { width: 390, height: 844 } as const;
-const READING_COL_PX = 760;
+const READING_COL_PX = 1280;
 const COMPOSER_BTN_PX = 36;
 const TEXTAREA_MAX_PX = 180;
 const SEND_PATH = "/api/agents/m1:t1/messages";

@@ -18,7 +18,7 @@ import { readLeftColumnBox, readTokenColor } from "./board-shell-test-fixture.ts
 const SAFE_TOP_PX = 59;
 const SAFE_BOTTOM_PX = 34;
 const KEYBOARD_OPEN_HEIGHT = 520;
-const DESKTOP_CONTENT_MAX_PX = 760;
+const DESKTOP_CONTENT_MAX_PX = 1280;
 
 const MSG_TERMINALS: readonly U6TerminalSpec[] = [
   { address: "t1", name: "u6-history-bot", project: "u6-repo", state: "idle", records: buildU6HistoryRecords() },
@@ -207,7 +207,7 @@ it("#643 验收（消息气泡、正文 16px/1.6 排版与空状态补画 7-2）
       const desktopIssues: string[] = [];
       if (vp.width === U6_DESKTOP.width) {
         if ((await readLeftColumnBox(page)) === null) desktopIssues.push("电脑左栏未常开");
-        if (m.aiWidth > DESKTOP_CONTENT_MAX_PX + 2) desktopIssues.push(`电脑正文宽度 ${m.aiWidth.toFixed(1)}px > 760px`);
+        if (m.aiWidth > DESKTOP_CONTENT_MAX_PX + 2) desktopIssues.push(`电脑正文宽度 ${m.aiWidth.toFixed(1)}px > 1280px`);
       }
       expect.soft(desktopIssues, `${label} 电脑布局不回归`).toEqual([]);
       await openU6Conversation(page, "m1:t5");

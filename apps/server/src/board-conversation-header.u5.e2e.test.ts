@@ -22,7 +22,7 @@ const LONG_NAME = "conversation-header-very-long-agent-name-u5-0642";
 const SAFE_TOP_PX = 59;
 const SAFE_BOTTOM_PX = 34;
 const KEYBOARD_OPEN_HEIGHT = 520;
-const DESKTOP_CONTENT_MAX_PX = 760;
+const DESKTOP_CONTENT_MAX_PX = 1280;
 
 const HEADER_TERMINALS: readonly U5TerminalSpec[] = [
   { address: "t1", name: "liaison-bot", project: "alpha-repo", state: "working", provider: "claude-code", labels: { role: "liaison" } },
@@ -219,7 +219,7 @@ async function collectHeaderControlsIssues(page: Page, label: string, snap: Head
   if (viewport.width === U5_DESKTOP.width) {
     if ((await readLeftColumnBox(page)) === null) issues.push(`${label}: 左栏未常开`);
     const convW = z.number().parse(await page.evaluate('document.querySelector(\'[data-testid="conversation-view"]\')?.getBoundingClientRect().width ?? 0'));
-    if (convW > DESKTOP_CONTENT_MAX_PX + 1) issues.push(`${label}: 对话宽度 ${convW.toFixed(1)}px > 760px`);
+    if (convW > DESKTOP_CONTENT_MAX_PX + 1) issues.push(`${label}: 对话宽度 ${convW.toFixed(1)}px > 1280px`);
   }
   return issues;
 }

@@ -273,7 +273,7 @@ export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactE
   return (
     <header
       className={mergeClassNames(
-        "relative z-10 flex w-full max-w-full min-w-0 shrink-0 items-center justify-between gap-1 border-b border-border-subtle px-1.5 py-1.5 lg:gap-2 lg:px-3",
+        "relative z-10 flex w-full max-w-full min-w-0 shrink-0 items-center justify-between gap-1 border-b border-border-subtle px-1.5 py-1.5 lg:gap-2 lg:px-4",
         chrome.surfaceClass,
       )}
     >

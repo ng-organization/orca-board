@@ -48,7 +48,7 @@ body:has(.board-shell--detail-open) {
   position: sticky; top: calc(var(--spacing) * 3 + var(--space-safe-top));
   height: calc(100dvh - var(--spacing) * 9 - var(--space-safe-top) - var(--space-safe-bottom));
   max-height: calc(100dvh - var(--spacing) * 9 - var(--space-safe-top) - var(--space-safe-bottom));
-  min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding-right: calc(var(--spacing) * 0.5);
+  min-height: 0; display: flex; flex-direction: column; overflow: hidden;
 }
 
 @media (display-mode: standalone), (display-mode: fullscreen) {
@@ -220,9 +220,43 @@ li:focus-within > .agent-row-container .row-hover-actions,
 .disclosure-chevron { display: inline-block; width: 7px; height: 7px; border-right: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor; transform: rotate(-45deg); transition: transform 120ms ease; flex-shrink: 0; }
 .disclosure-chevron--open { transform: rotate(45deg); }
 
+/* Auto-hiding thin scrollbars for fine-pointer desktop devices (#1122); touch devices keep OS defaults */
+@media (hover: hover) and (pointer: fine) {
+  *::-webkit-scrollbar {
+    width: var(--size-scrollbar-thickness);
+    height: var(--size-scrollbar-thickness);
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border-radius: var(--radius-full);
+  }
+  *:hover::-webkit-scrollbar-thumb,
+  *[data-scrolling="true"]::-webkit-scrollbar-thumb {
+    background-color: var(--color-scrollbar-thumb);
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-scrollbar-thumb-hover);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
+    }
+    *:hover,
+    *[data-scrolling="true"] {
+      scrollbar-color: var(--color-scrollbar-thumb) transparent;
+    }
+  }
+}
+
 @media (min-width: 1024px) {
-  .board-detail-stage > .conversation-view:not(.conversation-view--terminal),
   .board-detail-stage > .main-subpage-view { max-width: var(--size-desktop-content-max); margin-left: auto; margin-right: auto; }
+  .conversation-scroll { padding-left: calc(var(--spacing) * 4); padding-right: calc(var(--spacing) * 4); }
+  .message-composer { padding-left: calc(var(--spacing) * 4); padding-right: calc(var(--spacing) * 4); }
 }
 
 @media (max-width: 1023px) {
