@@ -18,6 +18,7 @@ import {
 } from "./board-activity-state.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
+import { runGcSweep } from "./work-group-gc-sweep.ts";
 import { readAllWorkGroupRosters, reconcilePersistedOrphanMembers } from "./work-group-orphan-cleanup.ts";
 import { extractLabelsFromFactEvent, reconcileSingleTerminalReport } from "./work-group-report-labels.ts";
 import { readSlotHolderSnapshot, reconcileSlotsInDoc } from "./work-group-slots.ts";
@@ -148,6 +149,14 @@ async function reconcileSlotsAndOrphans(params: {
     strictMachineCtx: strictCtx,
     protectedAgentIds: deps.activeSpawningAgentIds,
   });
+  // 重启后内存里的清理登记已空：按组文档里持久化的清单，补收已退出成员的临时目录和隔离会话（不动工作目录，那归定时巡检）。
+  await runGcSweep(
+    {
+      herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, boardService: deps.boardService, store: deps.store,
+      ...(deps.authService !== undefined ? { authService: deps.authService } : {}), logger: deps.logger, nowIso,
+    },
+    { rosters, terminals: listed.terminals, machineCtx: strictCtx, worktrees: false },
+  );
   return { ctx, listed };
 }
 

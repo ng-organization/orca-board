@@ -217,6 +217,7 @@ export const DEFAULT_ORCHESTRATION_LIMITS = {
   quotaRelaunchGapMinutes: 10,
   newGroupGraceSeconds: 180,
   supervisorIntervalSeconds: 30,
+  gcSweepGapSeconds: 300,
 } as const;
 
 export const OrchestrationLimitsSchema = z.strictObject({
@@ -224,6 +225,7 @@ export const OrchestrationLimitsSchema = z.strictObject({
   quotaRelaunchGapMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.quotaRelaunchGapMinutes),
   newGroupGraceSeconds: z.number().int().min(0).max(3600).default(DEFAULT_ORCHESTRATION_LIMITS.newGroupGraceSeconds),
   supervisorIntervalSeconds: z.number().int().min(1).max(600).default(DEFAULT_ORCHESTRATION_LIMITS.supervisorIntervalSeconds),
+  gcSweepGapSeconds: z.number().int().min(0).max(86400).default(DEFAULT_ORCHESTRATION_LIMITS.gcSweepGapSeconds),
 });
 export type OrchestrationLimits = z.infer<typeof OrchestrationLimitsSchema>;
 

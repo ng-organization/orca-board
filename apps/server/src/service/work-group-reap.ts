@@ -1,4 +1,3 @@
-import { posix } from "node:path";
 import {
   AgentIdSchema, LOCAL_MACHINE_CODE, WorkGroupRosterDocSchema, workGroupRosterDocName,
   type WorkGroupDocGroupId, type WorkGroupIsolatedSessionRecord, type WorkGroupMemberRecord,
@@ -11,10 +10,10 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
+import { execRmRf, execStopIsolatedSession, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { checkLiveTerminalsInside, dropScratchWorktrees, reapMergedWorktree } from "./work-group-gc-rules.ts";
 import { buildMachineLookupFromViews, resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
-import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams, formatExecFailure } from "./work-group-worktree-helpers.ts";
 
 export interface WorkGroupReapDeps {
   readonly herdrClient: HerdrClientPort;
@@ -39,10 +38,27 @@ interface RemovedKeys {
   readonly clearedMemberIds: Set<string>;
 }
 
+/** 巡检清扫用：同一工作目录刚被判过「不能收」就先歇一阵，避免每轮都去问 gh。 */
+export interface WorktreeReapGate {
+  readonly isCoolingDown: (key: string) => boolean;
+  readonly recordSkip: (key: string) => void;
+}
+
+/**
+ * `issueNumber` 为数字时只收这一张单登记的资源；为 `null` 是巡检清扫：
+ * 工作目录看全部单（靠合入证据挡未合入的），临时目录与会话只收「能证明成员已退出」的，验收临时目录不动。
+ */
+export interface ReapScope {
+  readonly issueNumber: number | null;
+  readonly worktrees: boolean;
+  readonly gate?: WorktreeReapGate;
+}
+
 interface ReapState {
   readonly deps: WorkGroupReapDeps;
   readonly roster: WorkGroupRosterDoc;
-  readonly issueNumber: number;
+  readonly issueNumber: number | null;
+  readonly gate: WorktreeReapGate | undefined;
   readonly terminals: readonly HerdrTerminal[];
   readonly machineCtx: MachineLookupContext;
   readonly removed: RemovedKeys;
@@ -54,11 +70,11 @@ const scratchKey = (s: WorkGroupScratchDirRecord): string => `${s.machineCode}\0
 const sessionKey = (s: WorkGroupIsolatedSessionRecord): string => `${s.machineCode}\0${s.sessionName}`;
 const dirKey = (d: WorkGroupPendingCleanupDirRecord): string => `${d.machineCode}\0${d.dirPath}`;
 
-function resolveOnlineMachine(machineCode: string, machineCtx: MachineLookupContext): { readonly hcMachineName: string } | null {
-  if (machineCode === LOCAL_MACHINE_CODE) return { hcMachineName: LOCAL_MACHINE_CODE };
-  const info = machineCtx.byCode.get(machineCode);
-  return info !== undefined && info.state === "connected" ? { hcMachineName: info.hcMachineName } : null;
-}
+const worktreeInScope = (state: ReapState, issueNumber: number | undefined): boolean =>
+  state.issueNumber === null || issueNumber === state.issueNumber;
+/** 巡检清扫时，没登记成员编号的记录无从判断成员退没退出，一律不碰。 */
+const memberItemInScope = (state: ReapState, item: { readonly issueNumber?: number | undefined; readonly agentId?: string | undefined }): boolean =>
+  state.issueNumber === null ? item.agentId !== undefined : item.issueNumber === state.issueNumber;
 
 function isAgentLiveOrOffline(agentId: string, terminals: readonly HerdrTerminal[], machineCtx: MachineLookupContext): boolean {
   const resolved = resolveTerminalRef(agentId, machineCtx);
@@ -68,41 +84,10 @@ function isAgentLiveOrOffline(agentId: string, terminals: readonly HerdrTerminal
   );
 }
 
-const isValidSessionName = (sessionName: string): boolean => sessionName.length > 0 && !/[\s=\p{Cc}]/u.test(sessionName);
-
-function isSafeCleanupDirPath(dirPath: string): boolean {
-  if (!dirPath.startsWith("/") || /\p{Cc}/u.test(dirPath)) return false;
-  if (dirPath.split("/").includes("..")) return false;
-  const normalized = posix.normalize(dirPath).replace(/\/+$/u, "");
-  return normalized.startsWith("/") && normalized.length > 1;
-}
-
-async function execRmRf(
-  deps: WorkGroupReapDeps, machine: string, dirPath: string,
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly detail: string }> {
-  if (!isSafeCleanupDirPath(dirPath)) {
-    const detail = "refused unsafe cleanup directory path";
-    deps.logger.warn("work_group_reap_rm_unsafe_path", { machine, dirPath, detail });
-    return { ok: false, detail };
-  }
-  try {
-    const res = await deps.herdrClient.execOnMachine(buildExecParams(machine, ["rm", "-rf", "--", dirPath], SHORT_GIT_TIMEOUT_SECONDS));
-    if (res.timed_out || res.code !== 0) {
-      const detail = formatExecFailure("rm -rf", machine, res);
-      deps.logger.warn("work_group_reap_rm_failed", { machine, dirPath, detail });
-      return { ok: false, detail };
-    }
-    return { ok: true };
-  } catch (err: unknown) {
-    const detail = err instanceof Error ? err.message : String(err);
-    deps.logger.warn("work_group_reap_rm_failed", { machine, dirPath, error: detail });
-    return { ok: false, detail };
-  }
-}
-
 async function reapIssueWorktrees(state: ReapState): Promise<void> {
   for (const wt of state.roster.worktrees) {
-    if (wt.issueNumber !== state.issueNumber || wt.repoPath === undefined || wt.worktreePath === undefined) continue;
+    if (!worktreeInScope(state, wt.issueNumber) || wt.repoPath === undefined || wt.worktreePath === undefined) continue;
+    if (state.gate?.isCoolingDown(wtKey(wt)) === true) continue;
     const online = resolveOnlineMachine(wt.machineCode, state.machineCtx);
     if (online === null) continue;
     const result = await reapMergedWorktree(
@@ -113,6 +98,7 @@ async function reapIssueWorktrees(state: ReapState): Promise<void> {
       state.removed.worktrees.add(wtKey(wt));
       continue;
     }
+    state.gate?.recordSkip(wtKey(wt));
     state.deps.logger.info("work_group_reap_worktree_skipped", {
       groupId: state.roster.groupId, issueNumber: state.issueNumber, branch: wt.branch, worktreePath: wt.worktreePath,
       reason: result.reason, ...(result.detail !== undefined ? { detail: result.detail } : {}),
@@ -121,6 +107,7 @@ async function reapIssueWorktrees(state: ReapState): Promise<void> {
 }
 
 async function reapIssueScratchDirs(state: ReapState): Promise<void> {
+  if (state.issueNumber === null) return;
   for (const scratch of state.roster.scratchDirs) {
     if (scratch.issueNumber !== state.issueNumber) continue;
     const online = resolveOnlineMachine(scratch.machineCode, state.machineCtx);
@@ -152,27 +139,14 @@ async function stopSingleSession(state: ReapState, session: WorkGroupIsolatedSes
     state.exitedAgentIds.add(session.agentId);
   }
   const online = resolveOnlineMachine(session.machineCode, state.machineCtx);
-  if (online === null || !isValidSessionName(session.sessionName)) return;
-  try {
-    const argv = ["env", `HC_SESSION=${session.sessionName}`, "hc", "server", "stop"];
-    const res = await state.deps.herdrClient.execOnMachine(buildExecParams(online.hcMachineName, argv, SHORT_GIT_TIMEOUT_SECONDS));
-    if (!res.timed_out && res.code === 0) {
-      state.removed.isolatedSessions.add(sessionKey(session));
-      return;
-    }
-    state.deps.logger.warn("work_group_reap_isolated_session_failed", {
-      groupId: state.roster.groupId, sessionName: session.sessionName, detail: formatExecFailure("hc server stop", online.hcMachineName, res),
-    });
-  } catch (err: unknown) {
-    state.deps.logger.warn("work_group_reap_isolated_session_failed", {
-      groupId: state.roster.groupId, sessionName: session.sessionName, error: err instanceof Error ? err.message : String(err),
-    });
-  }
+  if (online === null) return;
+  const stopped = await execStopIsolatedSession(state.deps, online.hcMachineName, session.sessionName, { groupId: state.roster.groupId });
+  if (stopped.ok) state.removed.isolatedSessions.add(sessionKey(session));
 }
 
 async function stopIsolatedSessions(state: ReapState): Promise<void> {
   for (const session of state.roster.isolatedSessions) {
-    if (session.issueNumber === state.issueNumber) await stopSingleSession(state, session);
+    if (memberItemInScope(state, session)) await stopSingleSession(state, session);
   }
 }
 
@@ -198,7 +172,8 @@ async function cleanSinglePendingDir(state: ReapState, item: WorkGroupPendingCle
 
 async function cleanExitedMemberStage(state: ReapState, member: WorkGroupMemberRecord, cleanedPaths: ReadonlySet<string>): Promise<void> {
   const id = member.agentId ?? member.terminalId;
-  if (member.stagedDir === undefined || !state.exitedAgentIds.has(id) || isAgentLiveOrOffline(id, state.terminals, state.machineCtx)) return;
+  if (member.stagedDir === undefined || (state.issueNumber !== null && !state.exitedAgentIds.has(id))) return;
+  if (isAgentLiveOrOffline(id, state.terminals, state.machineCtx)) return;
   const colon = id.indexOf(":");
   const machineCode = colon > 0 ? id.slice(0, colon) : LOCAL_MACHINE_CODE;
   const online = resolveOnlineMachine(machineCode, state.machineCtx);
@@ -213,7 +188,7 @@ async function cleanExitedMemberStage(state: ReapState, member: WorkGroupMemberR
 async function cleanPendingDirsAndMemberStages(state: ReapState): Promise<void> {
   const cleanedPaths = new Set<string>();
   for (const item of state.roster.pendingCleanupDirs) {
-    if (item.issueNumber === state.issueNumber) await cleanSinglePendingDir(state, item, cleanedPaths);
+    if (memberItemInScope(state, item)) await cleanSinglePendingDir(state, item, cleanedPaths);
   }
   for (const member of state.roster.members) {
     await cleanExitedMemberStage(state, member, cleanedPaths);
@@ -249,6 +224,23 @@ async function applyReapRemovals(deps: WorkGroupReapDeps, groupId: WorkGroupDocG
   });
 }
 
+export async function reapRosterResources(
+  deps: WorkGroupReapDeps,
+  input: { readonly roster: WorkGroupRosterDoc; readonly terminals: readonly HerdrTerminal[]; readonly machineCtx: MachineLookupContext; readonly scope: ReapScope },
+): Promise<void> {
+  const state: ReapState = {
+    deps, roster: input.roster, issueNumber: input.scope.issueNumber, gate: input.scope.gate, terminals: input.terminals,
+    machineCtx: input.machineCtx,
+    removed: { worktrees: new Set(), scratchDirs: new Set(), isolatedSessions: new Set(), pendingCleanupDirs: new Set(), clearedMemberIds: new Set() },
+    exitedAgentIds: new Set(),
+  };
+  if (input.scope.worktrees) await reapIssueWorktrees(state);
+  await reapIssueScratchDirs(state);
+  await stopIsolatedSessions(state);
+  await cleanPendingDirsAndMemberStages(state);
+  await applyReapRemovals(deps, input.roster.groupId, state.removed);
+}
+
 export async function reapMergedIssueResources(deps: WorkGroupReapDeps, input: ReapMergedIssueInput): Promise<void> {
   const [rosterDoc, listed] = await Promise.all([
     readDocOrNull(deps.herdrClient, workGroupRosterDocName(input.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw)),
@@ -256,15 +248,9 @@ export async function reapMergedIssueResources(deps: WorkGroupReapDeps, input: R
   ]);
   const roster = rosterDoc.value;
   if (roster === null) return;
-  const state: ReapState = {
-    deps, roster, issueNumber: input.completedIssue ?? roster.issueNumber, terminals: listed.terminals,
+  await reapRosterResources(deps, {
+    roster, terminals: listed.terminals,
     machineCtx: buildMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso: deps.nowIso }),
-    removed: { worktrees: new Set(), scratchDirs: new Set(), isolatedSessions: new Set(), pendingCleanupDirs: new Set(), clearedMemberIds: new Set() },
-    exitedAgentIds: new Set(),
-  };
-  await reapIssueWorktrees(state);
-  await reapIssueScratchDirs(state);
-  await stopIsolatedSessions(state);
-  await cleanPendingDirsAndMemberStages(state);
-  await applyReapRemovals(deps, input.groupId, state.removed);
+    scope: { issueNumber: input.completedIssue ?? roster.issueNumber, worktrees: true },
+  });
 }

@@ -230,3 +230,4 @@ stall_minutes = 20
 quota_relaunch_gap_minutes = 10
 new_group_grace_seconds = 180
 supervisor_interval_seconds = 30
+gc_sweep_gap_seconds = 300
