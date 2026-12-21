@@ -7,7 +7,7 @@ import { HC_SESSION_ENV, XDG_RUNTIME_DIR_ENV, XDG_STATE_HOME_ENV } from "@orca-b
 import { build as viteBuild } from "vite";
 import { assertSafeOwnedRuntimeDir, cleanSafeOwnedRuntimeDir, ensureSafeOwnedRuntimeDir, stopHerdrCoreSession } from "./real-verify-hc.ts";
 import {
-  formatListedInstanceLine, isProcessAlive, listVerifyInstances, readInstanceRecord,
+  formatListedInstanceLine, isVerifyEntryAlive, listVerifyInstances, readInstanceRecord,
   removeInstanceRecord, sweepStaleInstances, writeInstanceRecord, type InstanceRecord,
 } from "./real-verify-instances.ts";
 import { buildBoardUnlessFresh } from "./real-verify-board-build.ts";
@@ -185,7 +185,7 @@ async function runList(plan: RealVerifyPlan): Promise<number> {
 
 async function runTrackedServe(plan: RealVerifyPlan): Promise<number> {
   const existing = await readInstanceRecord(plan.instanceDir);
-  const ownsSession = existing === null || existing.pid === process.pid || !isProcessAlive(existing.pid);
+  const ownsSession = existing === null || existing.pid === process.pid || !isVerifyEntryAlive(existing.pid);
   if (!ownsSession) return spawnOrcaCli(plan.orcaArgs, plan.verifyEnv);
   const startedAt = new Date().toISOString();
   await writeInstanceRecord(plan.instanceDir, buildInstanceRecord(plan, null, startedAt));

@@ -189,3 +189,45 @@ it("lists live, dead, and unrecorded instances read-only without deleting anythi
   expect(existsSync(liveDir)).toBe(true);
   expect(existsSync(legacyDir)).toBe(true);
 });
+
+it("treats reused pids with mismatched commands as stale and never signals unrelated processes", async () => {
+  const verifyRoot = await makeTempDir("orca-rv-reuse-");
+  const reusedDir = join(verifyRoot, "reused");
+  const rec = sampleRecord(reusedDir, {
+    instanceName: "reused",
+    pid: 7001,
+    cliPid: 7002,
+    cwd: "/wt/still-here",
+    ownedRuntimeDir: "/tmp/ov-1-reused",
+  });
+  await writeInstanceRecord(reusedDir, rec);
+
+  const listed = await listVerifyInstances(verifyRoot, {
+    checkPidAlive: () => true,
+    checkProcessMatches: () => false,
+  });
+  expect(listed).toEqual([
+    expect.objectContaining({ instanceName: "reused", alive: false, hasRecord: true }),
+  ]);
+
+  const signaled: string[] = [];
+  const stopped: string[] = [];
+  const cleaned: string[] = [];
+  const res = await sweepStaleInstances(verifyRoot, {
+    env: {},
+    deps: {
+      checkPidAlive: () => true,
+      checkProcessMatches: () => false,
+      pathExists: () => true,
+      signalPid: (pid, signal) => { signaled.push(`${String(pid)}:${signal}`); return true; },
+      stopSession: ({ hcSession }) => { stopped.push(hcSession); return Promise.resolve({ kind: "stopped" }); },
+      cleanRuntimeDir: (rt) => { cleaned.push(rt); return Promise.resolve({ ok: true }); },
+      waitMs: () => Promise.resolve(),
+    },
+  });
+  expect(res).toEqual({ removedInstances: ["reused"], skippedInstances: [], failedInstances: [] });
+  expect(signaled).toEqual([]);
+  expect(stopped).toEqual([rec.hcSession]);
+  expect(cleaned).toEqual(["/tmp/ov-1-reused"]);
+  expect(existsSync(reusedDir)).toBe(false);
+});
