@@ -1,4 +1,5 @@
 import { parseJson } from "@orca-board/contract";
+import { formatUnknownError } from "../../quality/check-shared.ts";
 import type { FetchLike, RepoSlug } from "../../quality/stopgap-github.ts";
 import { extractApiErrorSuffix } from "../github/github-api.ts";
 import {
@@ -11,8 +12,8 @@ import {
   REST_PER_PAGE,
   classifyInFlightRuns,
   matchesTargetBranch,
-  parseLinkNextUrl,
   parseMergeQueuePageShas,
+  resolveSameOriginNextUrl,
   toInFlightRun,
   type CancelFailure,
   type CleanupOutcome,
@@ -170,7 +171,7 @@ async function listRunsForStatus(
     for (const item of parsed.workflow_runs) {
       runs.push(toInFlightRun(item));
     }
-    const linkNext = parseLinkNextUrl(res.linkHeader);
+    const linkNext = resolveSameOriginNextUrl(res.linkHeader, base);
     if (linkNext !== null) {
       nextUrl = linkNext;
     } else if (res.linkHeader === null && parsed.workflow_runs.length === REST_PER_PAGE) {
@@ -217,7 +218,19 @@ async function cancelWorkflowRunById(
   const owner = encodeURIComponent(client.repo.owner);
   const repo = encodeURIComponent(client.repo.repo);
   const url = `${base}/repos/${owner}/${repo}/actions/runs/${String(runId)}/cancel`;
-  const res = await sendGitHubRequest(client, url, "POST");
+  let res: HttpResult;
+  try {
+    res = await sendGitHubRequest(client, url, "POST");
+  } catch (err: unknown) {
+    return {
+      kind: "failed",
+      failure: {
+        runId,
+        status: 0,
+        message: `网络请求或超时失败（${formatUnknownError(err)}）`,
+      },
+    };
+  }
   if (res.status === 409) {
     return { kind: "already_completed" };
   }
