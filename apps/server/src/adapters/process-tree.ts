@@ -160,6 +160,19 @@ async function inspectLinuxLocalProcess(pid: number): Promise<LocalProcessStatus
   }
 }
 
+function resolvePosixPsFailure(
+  argv: readonly string[],
+  res: Extract<Awaited<ReturnType<typeof runBoundedCommand>>, { readonly ok: false }>,
+): LocalProcessStatus {
+  if (res.kind === "non_zero_exit" && res.exitCode === 1) {
+    return { alive: false, comm: null, argv: [] };
+  }
+  if (res.kind === "timeout" || res.kind === "killed") {
+    return { alive: true, comm: null, argv: [] };
+  }
+  throw toBoundedCommandError(argv, res);
+}
+
 async function inspectPosixLocalProcess(pid: number): Promise<LocalProcessStatus> {
   try {
     process.kill(pid, 0);
@@ -175,18 +188,8 @@ async function inspectPosixLocalProcess(pid: number): Promise<LocalProcessStatus
     runBoundedCommand({ argv: scArgv, timeoutMs: 2000, maxBufferBytes: 64 * 1024 }),
     runBoundedCommand({ argv: argsArgv, timeoutMs: 2000, maxBufferBytes: 64 * 1024 }),
   ]);
-  if (!scRes.ok) {
-    if (scRes.kind === "non_zero_exit" && scRes.exitCode === 1) {
-      return { alive: false, comm: null, argv: [] };
-    }
-    throw toBoundedCommandError(scArgv, scRes);
-  }
-  if (!argsRes.ok) {
-    if (argsRes.kind === "non_zero_exit" && argsRes.exitCode === 1) {
-      return { alive: false, comm: null, argv: [] };
-    }
-    throw toBoundedCommandError(argsArgv, argsRes);
-  }
+  if (!scRes.ok) return resolvePosixPsFailure(scArgv, scRes);
+  if (!argsRes.ok) return resolvePosixPsFailure(argsArgv, argsRes);
   return parsePosixPsOutput(scRes.stdout, argsRes.stdout);
 }
 

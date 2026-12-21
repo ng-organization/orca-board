@@ -81,3 +81,46 @@ it("returns local temporarily_unavailable when listProcesses fails or every agy 
     }),
   ).toMatchObject({ kind: "temporarily_unavailable", scope: "local" });
 });
+
+it("does not swallow ENOENT or programming errors in listProcesses/listOpenFiles", async () => {
+  const enoentErr = Object.assign(new Error("spawn ps ENOENT"), { code: "ENOENT" });
+  const enoentLocator = createSessionLocator({
+    herdrClient: makeHerdrClient(),
+    remoteQueue: new PerMachineSerialQueue(),
+    remoteExecTimeoutSeconds: 5,
+    localProbe: makeProbe({ listProcesses: () => Promise.reject(enoentErr) }),
+  });
+  await expect(
+    enoentLocator.locate({
+      provider: "claude_code",
+      machineCode: LOCAL_MACHINE_CODE,
+      hcMachineName: null,
+      machineConnected: true,
+      rootPid: 10,
+      foregroundPid: 10,
+      cwd: "/workspace/demo",
+    }),
+  ).rejects.toThrow("spawn ps ENOENT");
+
+  const typeErr = new TypeError("unexpected probe bug");
+  const bugLocator = createSessionLocator({
+    herdrClient: makeHerdrClient(),
+    remoteQueue: new PerMachineSerialQueue(),
+    remoteExecTimeoutSeconds: 5,
+    localProbe: makeProbe({
+      listProcesses: () => Promise.resolve([{ pid: 10, ppid: 1, startTimeTicks: null }]),
+      listOpenFiles: () => Promise.reject(typeErr),
+    }),
+  });
+  await expect(
+    bugLocator.locate({
+      provider: "agy",
+      machineCode: LOCAL_MACHINE_CODE,
+      hcMachineName: null,
+      machineConnected: true,
+      rootPid: 10,
+      foregroundPid: 10,
+      cwd: "/workspace/demo",
+    }),
+  ).rejects.toThrow("unexpected probe bug");
+});

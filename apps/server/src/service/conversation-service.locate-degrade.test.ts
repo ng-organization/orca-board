@@ -160,6 +160,69 @@ it("listSessions returns persisted sessions without throwing when locate returns
   }
 });
 
+it("ActiveConversationTail does not replay historical messages from byte 0 after initial locate temporarily_unavailable recovers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orca-1035-init-degrade-"));
+  tempDirs.push(dir);
+  const file = join(dir, `${SESSION_ID}.jsonl`);
+  writeFileSync(
+    file,
+    `${JSON.stringify({ type: "user", timestamp: NOW.toISOString(), message: { content: "old history question" } })}\n${JSON.stringify({ type: "assistant", timestamp: NOW.toISOString(), message: { content: [{ type: "text", text: "OLD_HISTORY_SHOULD_NOT_REPLAY" }] } })}\n`,
+    "utf8",
+  );
+  let locateResult: SessionLocateResult = {
+    kind: "temporarily_unavailable",
+    scope: "local",
+    reason: "list_processes_killed_SIGTERM",
+  };
+  let locateCalls = 0;
+  const h = makeHarness({
+    locate: () => {
+      locateCalls += 1;
+      return Promise.resolve(locateResult);
+    },
+  });
+  const ac = new AbortController();
+  try {
+    const sub = h.service.subscribeConversation(AGENT_LOCAL, undefined, ac.signal);
+    expect(sub.ok).toBe(true);
+    if (!sub.ok) return;
+    const iter = sub.stream[Symbol.asyncIterator]();
+
+    await vi.waitFor(() => {
+      expect(locateCalls).toBeGreaterThanOrEqual(1);
+      expect(h.warns).toContain("conversation_tail_locate_degraded");
+    });
+
+    locateResult = {
+      kind: "located",
+      session: { provider: "claude_code", sessionId: SESSION_ID, filePath: file, fullFilePath: null, fileExists: true },
+    };
+    h.emitLifecycle({ kind: "updated", agentId: AGENT_LOCAL, status: "idle", turnSeq: 2 });
+
+    await vi.waitFor(() => {
+      expect(h.service.getCurrentSessionId?.(AGENT_LOCAL)).toBe(SESSION_ID);
+    });
+
+    appendFileSync(
+      file,
+      `${JSON.stringify({ type: "assistant", timestamp: NOW.toISOString(), message: { content: [{ type: "text", text: "FRESH_LIVE_REPLY_AFTER_RECOVERY" }] } })}\n`,
+      "utf8",
+    );
+    h.emitLifecycle({ kind: "updated", agentId: AGENT_LOCAL, status: "idle", turnSeq: 3 });
+
+    const next = await iter.next();
+    expect(next.done).toBe(false);
+    expect(next.value?.kind).toBe("conversation_blocks_appended");
+    const rendered = JSON.stringify(next.value);
+    expect(rendered).toContain("FRESH_LIVE_REPLY_AFTER_RECOVERY");
+    expect(rendered).not.toContain("OLD_HISTORY_SHOULD_NOT_REPLAY");
+  } finally {
+    ac.abort();
+    h.service.close();
+    h.store.close();
+  }
+});
+
 it("getConversation maps remote file read timeout to MACHINE_BUSY_TIMEOUT instead of MACHINE_UNREACHABLE", async () => {
   const execOnMachine = vi.fn<HerdrClientPort["execOnMachine"]>()
     .mockResolvedValueOnce(fakeHcExecResult({ timedOut: true, code: null }));

@@ -9,6 +9,7 @@ import type { PerMachineSerialQueue } from "./remote-file-slice-reader.ts";
 
 const RemoteLocateResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("empty"), foregroundAlive: z.boolean().optional() }),
+  z.object({ kind: z.literal("temporarily_unavailable"), reason: z.string().min(1) }),
   z.object({
     kind: z.literal("located"),
     sessionId: ConversationSessionIdSchema,
@@ -95,6 +96,7 @@ export const REMOTE_LOCATE_PY = [
   " print(json.dumps({'kind':'empty','foregroundAlive':fg_alive}));sys.exit(0)",
   "if prov=='agy':",
   " pat=re.compile(r'^(.+)/presence/([A-Za-z0-9._:-]+)\\.lock(?:\\s+\\(deleted\\))?$')",
+  " lsof_failed=False",
   " for pid in order:",
   "  fds=[]",
   "  if os.path.isdir(f'/proc/{pid}/fd'):",
@@ -105,9 +107,10 @@ export const REMOTE_LOCATE_PY = [
   "   except Exception: pass",
   "  else:",
   "   try:",
-  "    out=subprocess.run(['lsof','-Fn','-p',str(pid)],capture_output=True,text=True,timeout=2).stdout",
-  "    fds=[ln[1:] for ln in out.splitlines() if ln.startswith('n')]",
-  "   except Exception: pass",
+  "    r=subprocess.run(['lsof','-Fn','-p',str(pid)],capture_output=True,text=True,timeout=2)",
+  "    if r.returncode not in (0,1): lsof_failed=True;continue",
+  "    fds=[ln[1:] for ln in r.stdout.splitlines() if ln.startswith('n')]",
+  "   except Exception: lsof_failed=True;continue",
   "  for p in fds:",
   "   m=pat.match(p)",
   "   if not m: continue",
@@ -115,6 +118,7 @@ export const REMOTE_LOCATE_PY = [
   "   ld=os.path.join(dd,'brain',sid,'.system_generated','logs')",
   "   fp=os.path.join(ld,'transcript.jsonl');ffp=os.path.join(ld,'transcript_full.jsonl')",
   "   print(json.dumps({'kind':'located','sessionId':sid,'filePath':fp,'fullFilePath':ffp,'fileExists':os.path.isfile(fp),'foregroundAlive':fg_alive}));sys.exit(0)",
+  " if lsof_failed: print(json.dumps({'kind':'temporarily_unavailable','reason':'remote_lsof_failed'}));sys.exit(0)",
   " print(json.dumps({'kind':'empty','foregroundAlive':fg_alive}));sys.exit(0)",
 ].join("\n");
 
@@ -124,6 +128,9 @@ function parseRemoteLocateStdout(
 ): SessionLocateResult {
   if (stdout.length === 0) return { kind: "empty" };
   const parsed = parseJson(stdout, RemoteLocateResultSchema);
+  if (parsed.kind === "temporarily_unavailable") {
+    return { kind: "temporarily_unavailable", scope: "remote", reason: parsed.reason };
+  }
   const fg = parsed.foregroundAlive !== undefined ? { foregroundAlive: parsed.foregroundAlive } : {};
   if (parsed.kind === "empty") return { kind: "empty", ...fg };
   return {
