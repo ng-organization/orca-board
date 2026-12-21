@@ -20,6 +20,7 @@ export interface ReplyQuoteButtonProps {
 }
 
 const SELECTION_DEBOUNCE_MS = 150;
+const TOUCH_RELEASE_MOUNT_DELAY_MS = 16;
 const CLICK_FALLBACK_RELEASE_MS = 400;
 const QUOTE_BUTTON_BASE_CLASS =
   "cursor-pointer touch-manipulation appearance-none items-center rounded-full border border-solid border-border-strong bg-bg-raised font-sans text-caption leading-tight font-semibold text-text-primary select-none hover:border-accent-border hover:bg-bg-raised-hover hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
@@ -66,15 +67,14 @@ function createInitialSyncState(): QuoteSyncState {
 
 function flushTouchHoldRelease(
   refs: QuoteControlRefs,
-  clearSchedule: () => void,
-  syncNow: () => void,
+  scheduler: ReturnType<typeof createSyncScheduler>,
 ): void {
   const state = refs.stateRef.current;
   state.touchHeld = false;
   if (state.deferredMount && !state.pressing) {
     state.deferredMount = false;
-    clearSchedule();
-    syncNow();
+    scheduler.clear();
+    scheduler.schedule(TOUCH_RELEASE_MOUNT_DELAY_MS);
     return;
   }
   if (!state.pendingScroll) return;
@@ -149,7 +149,7 @@ function bindSelectionSync(
   return {
     handlers,
     onTouchStart: (event) => { if (!isTargetInsideQuoteControl(event.target, refs.buttonRef.current, refs.barRef.current)) state.touchHeld = true; },
-    onTouchRelease: () => { flushTouchHoldRelease(refs, scheduler.clear, syncNow); },
+    onTouchRelease: () => { flushTouchHoldRelease(refs, scheduler); },
     cleanup: () => { scheduler.clear(); resetTransientSyncState(state); },
   };
 }

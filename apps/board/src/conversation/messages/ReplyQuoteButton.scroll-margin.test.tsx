@@ -168,7 +168,7 @@ function selectOnPhone(flow: Flow, reply: HTMLElement, sample: ContentSample): s
   const text = sample.select(reply);
   notifySelectionAndDebounce();
   expect(screen.queryByTestId(BAR)).toBeNull();
-  act(() => { fingerUp(paragraph); });
+  act(() => { fingerUp(paragraph); vi.advanceTimersByTime(16); });
   expect(screen.queryByTestId(BAR)).not.toBeNull();
   return text;
 }
