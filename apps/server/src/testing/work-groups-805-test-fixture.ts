@@ -20,7 +20,7 @@ import { expect, vi } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import { api, type ApiResult } from "../device-pairing-test-fixture.ts";
-import { startServer, type RunningServer } from "../index.ts";
+import { startServer, type RunningServer, type StartServerOptions } from "../index.ts";
 import { FakeWorkGroupCore, toAddress } from "./work-groups-805-core-test-fixture.ts";
 
 export const PROJECT_ID = "repo:0123456789abcdef";
@@ -63,9 +63,11 @@ export interface Booted {
 /**
  * 每次都用一个全新的数据目录（空 SQLite）起后台，状态只能从 herdr-core 重建。
  * `ports` 默认用 `h.core` 自己的端口；#855 起派角色的测试传入包了一层 terminal.run / file.write 的端口。
+ * `extra` 是额外的 startServer 注入项（#1139 传假 GitHub 与项目解析）。
  */
 export async function boot(
   h: Harness, orchestrationToml?: string, ports: Pick<FakeWorkGroupCore, "client" | "dispatch"> = h.core,
+  extra: Omit<StartServerOptions, "configOptions" | "herdrClient" | "herdrDispatch"> = {},
 ): Promise<Booted> {
   homeCount += 1;
   const home = join(h.root, `home-${String(homeCount)}`);
@@ -74,8 +76,9 @@ export async function boot(
   updateOwnerQuoteCache({ cacheDir: join(home, ".cache", "orca-board", "owner-quote"), roots: [] });
   if (orchestrationToml !== undefined) writeFileSync(overridePath, orchestrationToml, "utf8");
   const server = await startServer({
+    sessionLocator: EMPTY_SESSIONS, boardDistDir: "", ...extra,
     configOptions: { env: { ORCA_HOME: home, ORCA_PORT: "0" }, homeDir: home },
-    herdrClient: ports.client, herdrDispatch: ports.dispatch, sessionLocator: EMPTY_SESSIONS, boardDistDir: "",
+    herdrClient: ports.client, herdrDispatch: ports.dispatch,
   });
   cleanups.push(() => server.stop());
   const loaded = await loadOrchestrationConfig({ localOverridePath: overridePath });
