@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-c5cda40fbbd7060f",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-c5cda40fbbd7060f. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-5174d6f2dd1b5478",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-5174d6f2dd1b5478. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -6249,6 +6249,56 @@
         ],
         "additionalProperties": false
       },
+      "WorkGroupPendingQueueAdvance": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 136,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9./_:-]{0,135}$"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "completedIssue": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "nextIssue": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remainingIssues": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "required": [
+          "from",
+          "seq",
+          "completedIssue",
+          "nextIssue",
+          "remainingIssues"
+        ],
+        "additionalProperties": false
+      },
       "WorkGroupWorktreeRecord": {
         "type": "object",
         "properties": {
@@ -6607,6 +6657,9 @@
               "maximum": 9007199254740991
             },
             "default": []
+          },
+          "pendingQueueAdvance": {
+            "$ref": "#/components/schemas/WorkGroupPendingQueueAdvance"
           },
           "leadTerminalId": {
             "type": "string",
@@ -7172,8 +7225,7 @@
           "groupId",
           "issueNumber",
           "issueQueue",
-          "completedIssues",
-          "leadName"
+          "completedIssues"
         ],
         "additionalProperties": false
       },

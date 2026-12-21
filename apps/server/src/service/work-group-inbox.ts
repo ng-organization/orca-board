@@ -11,6 +11,7 @@ import {
   type WorkGroupInboxDoc,
   type WorkGroupInboxEntry,
   type WorkGroupMemberRecord,
+  type WorkGroupPendingQueueAdvance,
   type WorkGroupQueueAdvanced,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
@@ -20,6 +21,8 @@ import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import {
   dequeueIssueFromRoster,
   formatQueueMismatchMessage,
+  matchesPendingQueueAdvance,
+  omitPendingQueueAdvance,
   validateDoneIssueForRoster,
   wakeLeadForReport,
 } from "./work-group-queue.ts";
@@ -83,7 +86,8 @@ export interface DeliverReportParams {
 export type DeliverReportOutcome =
   | { readonly ok: true; readonly deduplicated: boolean; readonly deliveredReportSeq: number; readonly queueAdvanced?: WorkGroupQueueAdvanced }
   | { readonly ok: false; readonly code: "WORK_GROUP_NOT_FOUND" }
-  | { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field: string; readonly message: string };
+  | { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field: string; readonly message: string }
+  | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE"; readonly message: string };
 
 function buildInboxEntry(params: DeliverReportParams): WorkGroupInboxEntry {
   return {
@@ -166,60 +170,57 @@ interface RosterAdvanceOutcome {
   readonly advanced: boolean;
   readonly deliveredSeq: number;
   readonly leadRef: string;
-  readonly queueAdvanced?: WorkGroupQueueAdvanced;
-  readonly queueMismatchHead?: number | null;
 }
 
-function advanceRosterSeqCas(
-  params: DeliverReportParams,
-  expectedQueueHead?: number,
-): Promise<RosterAdvanceOutcome> {
+function advanceRosterSeqCas(params: DeliverReportParams): Promise<RosterAdvanceOutcome> {
   return casUpdateDoc<WorkGroupRosterDoc, RosterAdvanceOutcome>({
-    herdrClient: params.herdrClient,
-    herdrDispatch: params.herdrDispatch,
-    docName: workGroupRosterDocName(params.groupId),
-    parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
+    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch,
+    docName: workGroupRosterDocName(params.groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
     mutate: (current) => {
-      if (current === null) {
-        return { nextDoc: null, shouldWrite: false, result: { found: false, advanced: false, deliveredSeq: 0, leadRef: "" } };
-      }
+      if (current === null) return { nextDoc: null, shouldWrite: false, result: { found: false, advanced: false, deliveredSeq: 0, leadRef: "" } };
       const upserted = upsertRosterMember(current.members, params.resolvedMember, params.role, params.seq, params.machineCtx);
       const advanced = params.seq > upserted.prevSeq;
-      if (advanced && expectedQueueHead !== undefined) {
-        const dequeued = dequeueIssueFromRoster(current, expectedQueueHead);
-        if (!dequeued.ok) {
-          return {
-            nextDoc: current,
-            shouldWrite: false,
-            result: { found: true, advanced: false, deliveredSeq: upserted.prevSeq, leadRef: current.leadTerminalId, queueMismatchHead: dequeued.actualHead },
-          };
-        }
-        return {
-          nextDoc: { ...current, issueNumber: dequeued.issueNumber, issueQueue: dequeued.issueQueue, completedIssues: dequeued.completedIssues, members: upserted.nextMembers },
-          shouldWrite: true,
-          result: { found: true, advanced: true, deliveredSeq: upserted.deliveredSeq, leadRef: current.leadTerminalId, queueAdvanced: dequeued.queueAdvanced },
-        };
-      }
-      const isNewMember = upserted.nextMembers.length !== current.members.length;
-      return {
-        nextDoc: { ...current, members: upserted.nextMembers },
-        shouldWrite: advanced || isNewMember,
-        result: { found: true, advanced, deliveredSeq: upserted.deliveredSeq, leadRef: current.leadTerminalId },
-      };
+      const base = matchesPendingQueueAdvance(current.pendingQueueAdvance, params.resolvedMember, params.seq, params.machineCtx)
+        ? omitPendingQueueAdvance(current) : current;
+      const shouldWrite = advanced || upserted.nextMembers.length !== current.members.length || base !== current;
+      return { nextDoc: { ...base, members: upserted.nextMembers }, shouldWrite, result: { found: true, advanced, deliveredSeq: upserted.deliveredSeq, leadRef: current.leadTerminalId } };
     },
   });
 }
 
-function sendWake(
-  params: DeliverReportParams,
-  entry: WorkGroupInboxEntry,
-  leadRef: string,
-  queueAdvanced?: WorkGroupQueueAdvanced,
-): Promise<WorkGroupQueueAdvanced | undefined> {
+type BeginQueuedOutcome =
+  | { readonly status: "not_found" }
+  | { readonly status: "already_delivered"; readonly deliveredSeq: number }
+  | { readonly status: "pending_conflict"; readonly pending: WorkGroupPendingQueueAdvance }
+  | { readonly status: "queue_mismatch"; readonly actualHead: number | null }
+  | { readonly status: "ready"; readonly pending: WorkGroupPendingQueueAdvance; readonly leadRef: string };
+
+function beginQueuedReportCas(params: DeliverReportParams, expectedQueueHead: number | undefined): Promise<BeginQueuedOutcome> {
+  return casUpdateDoc<WorkGroupRosterDoc, BeginQueuedOutcome>({
+    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch,
+    docName: workGroupRosterDocName(params.groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
+    mutate: (current) => {
+      if (current === null) return { nextDoc: null, shouldWrite: false, result: { status: "not_found" } };
+      const prevSeq = current.members.find((m) => sameTerminalRef(m.terminalId, params.resolvedMember.terminalId, params.machineCtx) || sameTerminalRef(m.address, params.resolvedMember.address, params.machineCtx))?.deliveredReportSeq ?? 0;
+      if (params.seq <= prevSeq) return { nextDoc: current, shouldWrite: false, result: { status: "already_delivered", deliveredSeq: prevSeq } };
+      const existingPending = current.pendingQueueAdvance;
+      if (existingPending !== undefined) {
+        return matchesPendingQueueAdvance(existingPending, params.resolvedMember, params.seq, params.machineCtx)
+          ? { nextDoc: current, shouldWrite: false, result: { status: "ready", pending: existingPending, leadRef: current.leadTerminalId } }
+          : { nextDoc: current, shouldWrite: false, result: { status: "pending_conflict", pending: existingPending } };
+      }
+      if (expectedQueueHead === undefined) return { nextDoc: current, shouldWrite: false, result: { status: "queue_mismatch", actualHead: current.issueQueue[0] ?? null } };
+      const dequeued = dequeueIssueFromRoster(current, expectedQueueHead);
+      if (!dequeued.ok) return { nextDoc: current, shouldWrite: false, result: { status: "queue_mismatch", actualHead: dequeued.actualHead } };
+      const pending: WorkGroupPendingQueueAdvance = { from: params.resolvedMember.terminalId, seq: params.seq, completedIssue: dequeued.queueAdvanced.completedIssue, nextIssue: dequeued.queueAdvanced.nextIssue, remainingIssues: dequeued.queueAdvanced.remainingIssues };
+      return { nextDoc: { ...current, issueNumber: dequeued.issueNumber, issueQueue: dequeued.issueQueue, completedIssues: dequeued.completedIssues, pendingQueueAdvance: pending }, shouldWrite: true, result: { status: "ready", pending, leadRef: current.leadTerminalId } };
+    },
+  });
+}
+
+function sendWake(params: DeliverReportParams, entry: WorkGroupInboxEntry, leadRef: string, queueAdvanced?: WorkGroupQueueAdvanced): Promise<WorkGroupQueueAdvanced | undefined> {
   return wakeLeadForReport({
-    herdrClient: params.herdrClient,
-    herdrDispatch: params.herdrDispatch,
-    leadRef,
+    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, leadRef,
     baseText: `[${params.groupId}] ${params.resolvedMember.terminalId} (${entry.role}) ${params.kind} #${String(params.seq)}: ${params.summary}`,
     machineCtx: params.machineCtx,
     ...(params.listedTerminals !== undefined ? { listedTerminals: params.listedTerminals } : {}),
@@ -228,48 +229,41 @@ function sendWake(
   });
 }
 
-function checkDoneQueueTarget(
-  params: DeliverReportParams,
-  roster: WorkGroupRosterDoc,
-): { readonly ok: true; readonly expectedHead?: number } | { readonly ok: false; readonly message: string } {
+function checkDoneQueueTarget(params: DeliverReportParams, roster: WorkGroupRosterDoc): { readonly ok: true; readonly expectedHead?: number } | { readonly ok: false; readonly message: string } {
   if (params.recoveredFromLabel || params.kind !== "done") return { ok: true };
-  const isFromLead =
-    sameTerminalRef(roster.leadTerminalId, params.resolvedMember.terminalId, params.machineCtx) ||
-    sameTerminalRef(roster.leadTerminalId, params.resolvedMember.address, params.machineCtx);
+  const isFromLead = sameTerminalRef(roster.leadTerminalId, params.resolvedMember.terminalId, params.machineCtx) || sameTerminalRef(roster.leadTerminalId, params.resolvedMember.address, params.machineCtx);
   const validation = validateDoneIssueForRoster(roster, isFromLead, params.summary, params.reportIssueNumber);
   if (!validation.ok) return { ok: false, message: validation.message };
-  return validation.advanceFromIssue !== undefined
-    ? { ok: true, expectedHead: validation.advanceFromIssue }
-    : { ok: true };
+  return validation.advanceFromIssue !== undefined ? { ok: true, expectedHead: validation.advanceFromIssue } : { ok: true };
 }
 
-async function deliverQueuedReport(
-  params: DeliverReportParams,
-  entry: WorkGroupInboxEntry,
-  expectedQueueHead: number,
-): Promise<DeliverReportOutcome> {
-  const step = await advanceRosterSeqCas(params, expectedQueueHead);
-  if (!step.found) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
-  if (step.queueMismatchHead !== undefined) {
-    return { ok: false, code: "INVALID_INPUT", field: "report.issueNumber", message: formatQueueMismatchMessage(expectedQueueHead, step.queueMismatchHead) };
+async function deliverQueuedReport(params: DeliverReportParams, entry: WorkGroupInboxEntry, expectedQueueHead: number | undefined): Promise<DeliverReportOutcome> {
+  const began = await beginQueuedReportCas(params, expectedQueueHead);
+  if (began.status === "not_found") return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
+  if (began.status === "already_delivered") return { ok: true, deduplicated: true, deliveredReportSeq: began.deliveredSeq };
+  if (began.status === "pending_conflict") {
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: `Queued report advance for #${String(began.pending.completedIssue)} (seq ${String(began.pending.seq)}) is still pending completion.` };
   }
-  if (!step.advanced) return { ok: true, deduplicated: true, deliveredReportSeq: step.deliveredSeq };
+  if (began.status === "queue_mismatch") {
+    return { ok: false, code: "INVALID_INPUT", field: "report.issueNumber", message: formatQueueMismatchMessage(expectedQueueHead ?? began.actualHead ?? 0, began.actualHead) };
+  }
   await upsertInboxEntryCas(params, entry);
-  const queueAdvanced = await sendWake(params, entry, step.leadRef, step.queueAdvanced);
-  return { ok: true, deduplicated: false, deliveredReportSeq: step.deliveredSeq, ...(queueAdvanced !== undefined ? { queueAdvanced } : {}) };
+  const queueAdvanced = await sendWake(params, entry, began.leadRef, { completedIssue: began.pending.completedIssue, nextIssue: began.pending.nextIssue, remainingIssues: began.pending.remainingIssues });
+  const finalized = await advanceRosterSeqCas(params);
+  if (!finalized.found) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
+  return { ok: true, deduplicated: false, deliveredReportSeq: finalized.deliveredSeq, ...(queueAdvanced !== undefined ? { queueAdvanced } : {}) };
 }
 
 export async function deliverWorkGroupReport(params: DeliverReportParams): Promise<DeliverReportOutcome> {
-  const initialRoster = await readDocOrNull(params.herdrClient, workGroupRosterDocName(params.groupId), (raw) =>
-    WorkGroupRosterDocSchema.parse(raw),
-  );
+  const initialRoster = await readDocOrNull(params.herdrClient, workGroupRosterDocName(params.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw));
   if (initialRoster.value === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
   const entry = buildInboxEntry(params);
-  const existing = initialRoster.value.members.find(
-    (m) => sameTerminalRef(m.terminalId, params.resolvedMember.terminalId, params.machineCtx) || sameTerminalRef(m.address, params.resolvedMember.address, params.machineCtx),
-  );
+  const existing = initialRoster.value.members.find((m) => sameTerminalRef(m.terminalId, params.resolvedMember.terminalId, params.machineCtx) || sameTerminalRef(m.address, params.resolvedMember.address, params.machineCtx));
   if (existing !== undefined && existing.deliveredReportSeq >= params.seq && (params.recoveredFromLabel || !(await hasRecoverablePlaceholder(params, entry)))) {
     return { ok: true, deduplicated: true, deliveredReportSeq: existing.deliveredReportSeq };
+  }
+  if (!params.recoveredFromLabel && matchesPendingQueueAdvance(initialRoster.value.pendingQueueAdvance, params.resolvedMember, params.seq, params.machineCtx)) {
+    return deliverQueuedReport(params, entry, undefined);
   }
   const target = checkDoneQueueTarget(params, initialRoster.value);
   if (!target.ok) return { ok: false, code: "INVALID_INPUT", field: "report.issueNumber", message: target.message };

@@ -94,12 +94,24 @@ export const WorkGroupPinnedTablesSchema = z.strictObject({
 });
 export type WorkGroupPinnedTables = z.infer<typeof WorkGroupPinnedTablesSchema>;
 
+export const WorkGroupPendingQueueAdvanceSchema = z.strictObject({
+  from: WorkGroupTerminalRefSchema,
+  seq: z.number().int().min(1),
+  completedIssue: IssueNumberSchema,
+  nextIssue: IssueNumberSchema.nullable(),
+  remainingIssues: z.array(IssueNumberSchema).max(WORK_GROUP_ISSUE_QUEUE_MAX),
+});
+export type WorkGroupPendingQueueAdvance = z.infer<
+  typeof WorkGroupPendingQueueAdvanceSchema
+>;
+
 export const WorkGroupRosterDocSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   projectId: ProjectIdSchema,
   issueNumber: IssueNumberSchema,
   issueQueue: z.array(IssueNumberSchema).max(WORK_GROUP_ISSUE_QUEUE_MAX).default([]),
   completedIssues: z.array(IssueNumberSchema).max(WORK_GROUP_COMPLETED_ISSUES_MAX).default([]),
+  pendingQueueAdvance: WorkGroupPendingQueueAdvanceSchema.optional(),
   leadTerminalId: WorkGroupTerminalRefSchema,
   configVersion: Sha256HexSchema,
   createdAt: IsoTimestampSchema,
@@ -184,7 +196,7 @@ export const SetWorkGroupQueueOutputSchema = z.strictObject({
   issueNumber: IssueNumberSchema,
   issueQueue: z.array(IssueNumberSchema).min(1).max(WORK_GROUP_ISSUE_QUEUE_MAX),
   completedIssues: z.array(IssueNumberSchema).max(WORK_GROUP_COMPLETED_ISSUES_MAX),
-  leadName: z.string().min(1).max(200),
+  leadName: z.string().min(1).max(200).optional(),
 });
 export type SetWorkGroupQueueOutput = z.infer<typeof SetWorkGroupQueueOutputSchema>;
 

@@ -72,6 +72,9 @@ export async function runReportWorkGroupOp(
       },
     };
   }
+  if (outcome.code === "BACKEND_UNAVAILABLE") {
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: outcome.message };
+  }
   return outcome.code === "INVALID_INPUT"
     ? { ok: false, code: "INVALID_INPUT", field: outcome.field, message: outcome.message }
     : { ok: false, code: "INVALID_INPUT", field: "groupId" };
