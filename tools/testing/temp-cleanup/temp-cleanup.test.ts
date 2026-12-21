@@ -228,3 +228,57 @@ describe("temp-cleanup-run snapshot", () => {
     expect(msg).toContain("orca-s-3333-dead");
   });
 });
+
+describe("temp-cleanup-run live parent tmpdir guard", () => {
+  it("skips systemTmpDir scan inside a live parent run root while still checking shortSocketBaseDir", async () => {
+    const work = await makeTempWork();
+    const parentRun = join(work, "orca-test-run-2222-parent");
+    const parentTmp = join(parentRun, "tmp");
+    const shortBase = join(work, "short");
+    await Promise.all([mkdir(parentTmp, { recursive: true }), mkdir(shortBase, { recursive: true })]);
+    await writeFile(join(parentRun, RUN_META_FILE_NAME), formatRunMeta({ pid: 2222, uid: null, shortSocketDir: null }), "utf8");
+
+    const snap = await takeOrcaEntriesSnapshot(parentTmp, shortBase);
+    await mkdir(join(parentTmp, "orca-fake-herdr-sibling"), { recursive: true });
+    await mkdir(join(parentTmp, "orca-u5-642-sibling"), { recursive: true });
+
+    const opts = { currentPid: 1111, checkPidAlive: (pid: number) => pid === 2222 || pid === 1111 };
+    expect(await checkNoNewOrcaEntries(snap, opts)).toBeNull();
+
+    await mkdir(join(shortBase, "orca-s-leaked-short"), { recursive: true });
+    const msg = await checkNoNewOrcaEntries(snap, opts);
+    expect(msg).not.toBeNull();
+    expect(msg).not.toContain("orca-fake-herdr-sibling");
+    expect(msg).not.toContain("orca-u5-642-sibling");
+    expect(msg).toContain("orca-s-leaked-short");
+  });
+
+  it("strictly flags leaks for dead parent run, own run, and ordinary sandbox dirs", async () => {
+    const work = await makeTempWork();
+    const shortBase = join(work, "short");
+    await mkdir(shortBase, { recursive: true });
+    const opts = { currentPid: 1111, checkPidAlive: (pid: number) => pid === 2222 || pid === 1111 };
+
+    const cases = [
+      { dir: join(work, "orca-test-run-3333-dead", "tmp"), metaPid: 3333 },
+      { dir: join(work, "orca-test-run-1111-own", "tmp"), metaPid: 1111 },
+      { dir: join(work, "orca-1101-work-abc", "sys"), metaPid: null },
+      { dir: join(work, "orca-889-prebuilt-abc", "tmp"), metaPid: null },
+    ];
+    for (const item of cases) {
+      await mkdir(item.dir, { recursive: true });
+      if (item.metaPid !== null) {
+        await writeFile(
+          join(item.dir, "..", RUN_META_FILE_NAME),
+          formatRunMeta({ pid: item.metaPid, uid: null, shortSocketDir: null }),
+          "utf8",
+        );
+      }
+      const snap = await takeOrcaEntriesSnapshot(item.dir, shortBase);
+      await mkdir(join(item.dir, "orca-leaked-entry"), { recursive: true });
+      const msg = await checkNoNewOrcaEntries(snap, opts);
+      expect(msg, `expected leak error for ${item.dir}`).not.toBeNull();
+      expect(msg).toContain("orca-leaked-entry");
+    }
+  });
+});

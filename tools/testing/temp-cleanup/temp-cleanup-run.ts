@@ -241,6 +241,22 @@ async function filterLeakedEntries(
   return leaked;
 }
 
+async function isLiveParentRunTmpDir(
+  dirPath: string,
+  currentPid: number,
+  checkPidAlive: (pid: number) => boolean,
+): Promise<boolean> {
+  if (basename(dirPath) !== "tmp") {
+    return false;
+  }
+  const parentDir = dirname(dirPath);
+  if (!basename(parentDir).startsWith(RUN_ROOT_PREFIX)) {
+    return false;
+  }
+  const { ownerPid } = await resolveEntryOwnerPid(parentDir);
+  return ownerPid !== null && ownerPid !== currentPid && checkPidAlive(ownerPid);
+}
+
 export async function checkNoNewOrcaEntries(
   snapshot: OrcaEntriesSnapshot,
   options?: {
@@ -250,16 +266,23 @@ export async function checkNoNewOrcaEntries(
 ): Promise<string | null> {
   const currentPid = options?.currentPid ?? process.pid;
   const checkPidAlive = options?.checkPidAlive ?? isPidAlive;
-  const [sysAfter, shortAfter] = await Promise.all([
-    listOrcaEntries(snapshot.systemTmpDir),
-    listOrcaEntries(snapshot.shortSocketBaseDir),
-  ]);
-  const addedSys = await filterLeakedEntries(
+  const skipSystemTmp = await isLiveParentRunTmpDir(
     snapshot.systemTmpDir,
-    sysAfter.filter((name) => !snapshot.sysEntries.has(name)),
     currentPid,
     checkPidAlive,
   );
+  const [sysAfter, shortAfter] = await Promise.all([
+    skipSystemTmp ? Promise.resolve<string[]>([]) : listOrcaEntries(snapshot.systemTmpDir),
+    listOrcaEntries(snapshot.shortSocketBaseDir),
+  ]);
+  const addedSys = skipSystemTmp
+    ? []
+    : await filterLeakedEntries(
+      snapshot.systemTmpDir,
+      sysAfter.filter((name) => !snapshot.sysEntries.has(name)),
+      currentPid,
+      checkPidAlive,
+    );
   const addedShort = await filterLeakedEntries(
     snapshot.shortSocketBaseDir,
     shortAfter.filter((name) => !snapshot.shortEntries.has(name)),
