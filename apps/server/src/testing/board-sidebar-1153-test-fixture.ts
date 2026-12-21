@@ -20,7 +20,7 @@ const PROJECT_NAME = "orca-board";
 const AGY_ARGV = ["agy-swap", "run", "3", "--no-failover", "--", "--model", "gemini-helium-high"] as const;
 const cwdOf = (address: string): string => `/work/repo/${address}`;
 
-/** agy-swap 起的 agy 终端：在 /work/repo/<地址> 里一直 working（status_ms 由 patch 给），前台进程是 agy-swap。 */
+/** agy-swap 起的 agy 终端：在 /work/repo/<地址> 里一直 working（status_ms 由 patch 给），当前主进程是 agy-swap。 */
 export function agyTerminal(address: string, patch: Partial<HerdrTerminal> = {}): HerdrTerminal {
   const cwd = cwdOf(address);
   return terminal(address, {
