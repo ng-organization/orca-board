@@ -143,8 +143,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
     config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService,
     getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl,
-    ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}),
-    ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
+    ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}), ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
     logger, homeOpt, nowOpt,
   });
