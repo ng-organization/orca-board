@@ -159,21 +159,6 @@ export function convertRowKeysToCamel(id: string, row: Readonly<Record<string, u
   return { id, ...convertKeysToCamel(row) };
 }
 
-export function mergeSingleTableSection(sectionName: string, baseRaw: unknown, overrideRaw: unknown): {
-  readonly row: Record<string, unknown>;
-  readonly fieldOrigins: ReadonlyMap<string, MergedFieldOrigin>;
-} {
-  if ((baseRaw !== undefined && !isPlainObject(baseRaw)) || (overrideRaw !== undefined && !isPlainObject(overrideRaw))) {
-    throw new SectionNormalizeError(`Invalid ${sectionName} section: expected a table`, [sectionName]);
-  }
-  const baseRow = baseRaw ?? {};
-  const overrideRow = overrideRaw ?? {};
-  const fieldOrigins = new Map<string, MergedFieldOrigin>();
-  for (const key of Object.keys(baseRow)) fieldOrigins.set(`${sectionName}.${key}`, { layer: "defaults", arrayIndex: null });
-  for (const key of Object.keys(overrideRow)) fieldOrigins.set(`${sectionName}.${key}`, { layer: "override", arrayIndex: null });
-  return { row: mergeConfigRecords(baseRow, overrideRow), fieldOrigins };
-}
-
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (isPlainObject(value)) {

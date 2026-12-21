@@ -177,7 +177,7 @@ describe("OrchestrationMergeConfigSchema and ProjectOverridesTableSchema", () =>
     expect(OrchestrationMergeConfigSchema.safeParse({ unknownField: 1 }).success).toBe(false);
   });
 
-  it("rejects duplicate or blank project override ids and keeps OrchestrationTablesSchema backward compatible", () => {
+  it("rejects duplicate or blank project override ids (case-insensitive for repo slugs) and keeps OrchestrationTablesSchema backward compatible", () => {
     expect(ProjectOverridesTableSchema.safeParse([{ id: "  " }]).success).toBe(false);
     expect(
       ProjectOverridesTableSchema.safeParse([
@@ -185,6 +185,18 @@ describe("OrchestrationMergeConfigSchema and ProjectOverridesTableSchema", () =>
         { id: "example/repo", mergeMethod: "squash" },
       ]).success,
     ).toBe(false);
+    expect(
+      ProjectOverridesTableSchema.safeParse([
+        { id: "Example/Repo", mergeMethod: "rebase" },
+        { id: "example/repo", mergeMethod: "squash" },
+      ]).success,
+    ).toBe(false);
+    expect(
+      ProjectOverridesTableSchema.safeParse([
+        { id: "ProjectA", mergeMethod: "rebase" },
+        { id: "projecta", mergeMethod: "squash" },
+      ]).success,
+    ).toBe(true);
 
     const parsed = OrchestrationTablesSchema.safeParse({
       roles: [makeRole("liaison", { layer: 1 })],
