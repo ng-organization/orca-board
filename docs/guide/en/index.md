@@ -47,6 +47,29 @@ orca doctor
 orca doctor --json
 ```
 
+## Viewing Quota
+
+The Quota page groups account 5-hour and 7-day usage by AI program. `orca-board` never stores login credentials or calls private usage APIs directly; instead, it runs local quota query tools installed on the machine:
+
+- **Auto-detect and configure**: Running `orca setup` detects known quota query tools already installed on the machine and writes their commands to `~/.config/orca-board/config.toml` without overwriting existing entries.
+- **Read-only checks**: Run `orca doctor` anytime to inspect whether each AI program's quota command is ready without modifying files or making network calls.
+- **Install a public query tool**: When a supported public query tool is missing, both the Quota page and `orca doctor` show the tool name and install command. For example, Claude Code supports the public tool `claude-swap` (CLI `cswap`):
+
+```bash
+uv tool install claude-swap
+orca setup
+```
+
+After installing, run `orca setup` and refresh the Quota page to view usage.
+
+- **Programs without a public query tool**: For AI programs that have no public query tool available yet (such as Codex, or tools without a public install command), the Quota page and `orca doctor` state that clearly rather than reporting a configuration error.
+- **Manual `quota_command` configuration**: To wire up a custom script or explicit query command, configure `quota_command` manually in `~/.config/orca-board/config.toml` following ADR 0027 (placeholder values below):
+
+```toml
+[providers.claude_code]
+quota_command = ["cswap", "list", "--json"]
+```
+
 ## Upgrading and Rolling Back
 
 Upgrade from official signed GitHub Releases, or package directly from a clean local `origin/main` checkout on developer machines:

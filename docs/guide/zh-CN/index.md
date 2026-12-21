@@ -47,6 +47,29 @@ orca doctor
 orca doctor --json
 ```
 
+## 看额度
+
+看板「额度」页按 AI 程序分组展示各账号的 5 小时与 7 天用量。`orca-board` 本身不保存登录凭证，也不直接调用私有接口，而是通过本机已安装的查询工具读取额度：
+
+- **自动探测与写入**：运行 `orca setup` 时会自动检查本机已安装且认得的额度查询工具，将对应命令写入 `~/.config/orca-board/config.toml`（已有配置不会被覆盖）。
+- **只读核查**：随时运行 `orca doctor` 检查各 AI 程序的额度工具是否就绪，不会改动任何文件，也不发外网请求。
+- **安装公开查询工具**：若本机尚未安装公开查询工具，看板「额度」页与 `orca doctor` 会直接给出工具名与安装命令。例如 Claude Code 可安装公开工具 `claude-swap`（命令名 `cswap`）：
+
+```bash
+uv tool install claude-swap
+orca setup
+```
+
+安装完成后运行 `orca setup`，再在看板「额度」页点「刷新」即可看到用量。
+
+- **暂无公开查询工具的程序**：部分 AI 程序（如 Codex，或未提供公开安装命令的工具）在未配置命令时，看板与 `orca doctor` 会如实显示「暂时没有公开的查询工具」，并不代表配置出错。
+- **手动配置 `quota_command`**：如需接入自定义脚本或指定查询命令，可按 ADR 0027 在 `~/.config/orca-board/config.toml` 中手动配置 `quota_command`（以下均为示例假值）：
+
+```toml
+[providers.claude_code]
+quota_command = ["cswap", "list", "--json"]
+```
+
 ## 升级与退回上一版
 
 支持从官方签名 GitHub Release 升级，也支持在开发机上从干净的本地 `origin/main` 检出直接打包升级：

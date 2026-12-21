@@ -1,4 +1,4 @@
-import type { QuotaProviderGroup } from "@orca-board/contract";
+import type { QuotaProviderGroup, QuotaRecommendedTool } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
@@ -15,21 +15,22 @@ export interface QuotaProviderCardProps {
   readonly referenceNowMs: number;
 }
 
-function NotConfiguredHint(props: {
+function RecommendedToolGuidance(props: {
   readonly locale: Locale;
-  readonly provider: QuotaProviderGroup["provider"];
+  readonly tool: QuotaRecommendedTool;
 }): ReactElement {
-  const { locale, provider } = props;
-  const section = t(locale, "quota.config_section", { provider });
-  const key = t(locale, "quota.config_key");
+  const { locale, tool } = props;
 
   return (
-    <div className="flex flex-col gap-1 rounded-lg bg-bg-subtle px-3 py-2">
-      <p className="m-0 text-agent leading-tight font-medium text-text-secondary">
-        {t(locale, "quota.provider_not_configured")}
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <p className="m-0 text-caption leading-body wrap-anywhere text-text-secondary">
+        {t(locale, "quota.provider_install_tool_intro", { toolName: tool.toolName })}
       </p>
+      <code className="block max-w-full min-w-0 rounded-md bg-bg-surface px-2 py-1.5 font-mono text-caption leading-body wrap-anywhere text-text-primary">
+        {t(locale, "quota.text_value", { value: tool.installCommand })}
+      </code>
       <p className="m-0 text-caption leading-body wrap-anywhere text-text-muted">
-        {t(locale, "quota.provider_not_configured_hint", { section, key })}
+        {t(locale, "quota.provider_install_tool_next")}
       </p>
     </div>
   );
@@ -41,16 +42,35 @@ function ProviderUnavailableBox(props: {
 }): ReactElement {
   const { locale, group } = props;
   const reason = group.unavailableReason ?? "no_data";
+  const recommendedTool = group.recommendedTool ?? null;
+
   if (reason === "not_configured") {
-    return <NotConfiguredHint locale={locale} provider={group.provider} />;
+    return (
+      <div className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-bg-subtle px-3 py-2">
+        <p className="m-0 text-agent leading-tight font-medium text-text-secondary">
+          {t(locale, "quota.provider_not_configured")}
+        </p>
+        {recommendedTool !== null ? (
+          <RecommendedToolGuidance locale={locale} tool={recommendedTool} />
+        ) : (
+          <p className="m-0 text-caption leading-body wrap-anywhere text-text-muted">
+            {t(locale, "quota.provider_no_public_tool")}
+          </p>
+        )}
+      </div>
+    );
   }
+
   return (
-    <div className="flex flex-col gap-1 rounded-lg bg-bg-subtle px-3 py-2">
+    <div className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-bg-subtle px-3 py-2">
       <p className="m-0 text-agent leading-tight font-medium text-text-secondary">
         {t(locale, "quota.provider_unavailable", {
           reason: formatQuotaUnavailableShortReason(locale, reason),
         })}
       </p>
+      {reason === "command_not_found" && recommendedTool !== null ? (
+        <RecommendedToolGuidance locale={locale} tool={recommendedTool} />
+      ) : null}
     </div>
   );
 }
