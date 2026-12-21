@@ -9,6 +9,8 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { AuthService } from "./auth-service.ts";
 import { cleanupPersistedMemberAssets } from "./work-group-orphan-cleanup.ts";
+import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
+import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
 import { removeStagedRoleDir } from "./work-group-staging.ts";
 import {
   resolveTerminalRef,
@@ -182,5 +184,24 @@ export class WorkGroupCleanupTracker {
     for (const entry of exited) {
       await this.executeCleanup(entry);
     }
+  }
+}
+
+function logQuoteSnapshotFailure(logger: ServerLogger, machine: string, reason: string): QuoteSyncOutcome {
+  logger.warn("work_group_quote_snapshot_remove_failed", { machine, reason });
+  return { ok: false, reason };
+}
+
+export async function removeMachineQuoteSnapshotWithLog(
+  quoteSync: WorkGroupQuoteSync | undefined,
+  logger: ServerLogger,
+  machine: string,
+): Promise<QuoteSyncOutcome> {
+  if (quoteSync === undefined) return logQuoteSnapshotFailure(logger, machine, "Quote snapshot sync service is unavailable");
+  try {
+    const outcome = await quoteSync.removeMachineQuoteSnapshot(machine);
+    return outcome.ok ? outcome : logQuoteSnapshotFailure(logger, machine, outcome.reason);
+  } catch (err: unknown) {
+    return logQuoteSnapshotFailure(logger, machine, err instanceof Error ? err.message : String(err));
   }
 }

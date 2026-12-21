@@ -17,7 +17,7 @@ import {
   forbiddenError, isCallerGroupHolder, isValidMasterLeadTerminal, readEffectiveGroupRoles, resolvePermittedWaitAllGroupIds,
   type WorkGroupResult, type WorkGroupServiceError,
 } from "./work-group-access.ts";
-import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import { removeMachineQuoteSnapshotWithLog, WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { checkDispatchWorkGroupsAccess, dispatchWorkGroupsOp, runReportDispatchOp } from "./work-group-dispatch.ts";
 import { createGeminiAppPreflightChecker, type GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
 import { startWorkGroupWithDirectLead, type BaseTerminalFlight } from "./work-group-lead-launch.ts";
@@ -291,19 +291,8 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return this.wrapCall(async () => ({ ok: true, output: await listSlotsFromDoc(this.opts.herdrClient, await this.freshMachineLookup()) }));
   }
 
-  async removeMachineQuoteSnapshot(machine: string): Promise<QuoteSyncOutcome> {
-    if (this.opts.quoteSync === undefined) return this.logQuoteSnapshotFailure(machine, "Quote snapshot sync service is unavailable");
-    try {
-      const outcome = await this.opts.quoteSync.removeMachineQuoteSnapshot(machine);
-      return outcome.ok ? outcome : this.logQuoteSnapshotFailure(machine, outcome.reason);
-    } catch (err: unknown) {
-      return this.logQuoteSnapshotFailure(machine, err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  private logQuoteSnapshotFailure(machine: string, reason: string): QuoteSyncOutcome {
-    this.opts.logger.warn("work_group_quote_snapshot_remove_failed", { machine, reason });
-    return { ok: false, reason };
+  removeMachineQuoteSnapshot(machine: string): Promise<QuoteSyncOutcome> {
+    return removeMachineQuoteSnapshotWithLog(this.opts.quoteSync, this.opts.logger, machine);
   }
 
   private isClosed(): boolean { return this.closed; }
