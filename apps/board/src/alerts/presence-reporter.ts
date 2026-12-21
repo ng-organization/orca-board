@@ -166,8 +166,8 @@ export function createPresenceReporter(
     sendHiddenNow(state);
   };
 
-  const onPageShow = (): void => {
-    if (!state.active) return;
+  const onPageShow = (event: Event): void => {
+    if (!state.active || Reflect.get(event, "persisted") !== true) return;
     if (isDocumentVisible()) {
       sendVisibleNow(state);
     }

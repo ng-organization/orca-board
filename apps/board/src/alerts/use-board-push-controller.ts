@@ -60,7 +60,9 @@ function readBrowserPermission(): PushPermissionState | null {
   return parsePermissionState(Notification.permission);
 }
 
-function invokeBrowserRequestPermissionSync(): Promise<PushPermissionState> {
+function invokeBrowserRequestPermissionSync(
+  onError: (reason: string) => void,
+): Promise<PushPermissionState> {
   if (typeof Notification === "undefined") {
     return Promise.resolve("denied");
   }
@@ -69,6 +71,10 @@ function invokeBrowserRequestPermissionSync(): Promise<PushPermissionState> {
   }
   return Promise.resolve(Notification.requestPermission()).then(
     (result) => parsePermissionState(result) ?? readBrowserPermission() ?? "denied",
+    (err: unknown) => {
+      onError(err instanceof Error ? err.message : String(err));
+      return readBrowserPermission() ?? "denied";
+    },
   );
 }
 
@@ -87,25 +93,41 @@ function isPushManagerLike(value: unknown): value is PushManager {
   );
 }
 
+const SW_READY_TIMEOUT_MS = 3_000;
+
+function extractPushManager(registration: unknown): PushManager | null {
+  if (!isObjectRecord(registration)) return null;
+  const pm: unknown = Reflect.get(registration, "pushManager");
+  return isPushManagerLike(pm) ? pm : null;
+}
+
+async function waitForReadyWithTimeout(ready: unknown): Promise<unknown> {
+  let resolveTimeout: ((value: null) => void) | undefined;
+  const timeoutPromise = new Promise<null>((resolve) => {
+    resolveTimeout = resolve;
+  });
+  const timer = globalThis.setTimeout(() => {
+    resolveTimeout?.(null);
+  }, SW_READY_TIMEOUT_MS);
+  try {
+    return await Promise.race([Promise.resolve(ready), timeoutPromise]);
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 async function resolveBrowserPushManager(): Promise<PushManager | null> {
   if (typeof navigator === "undefined") return null;
   const sw: unknown = Reflect.get(navigator, "serviceWorker");
   if (!isObjectRecord(sw)) return null;
-  const ready: unknown = Reflect.get(sw, "ready");
-  if (ready !== undefined && ready !== null) {
-    const registration: unknown = await Promise.resolve(ready);
-    if (isObjectRecord(registration)) {
-      const pm: unknown = Reflect.get(registration, "pushManager");
-      if (isPushManagerLike(pm)) return pm;
-    }
-  }
   const getReg: unknown = Reflect.get(sw, "getRegistration");
   if (typeof getReg === "function") {
-    const registration: unknown = await Promise.resolve(Reflect.apply(getReg, sw, []));
-    if (isObjectRecord(registration)) {
-      const pm: unknown = Reflect.get(registration, "pushManager");
-      if (isPushManagerLike(pm)) return pm;
-    }
+    const pm = extractPushManager(await Promise.resolve(Reflect.apply(getReg, sw, [])));
+    if (pm !== null) return pm;
+  }
+  const ready: unknown = Reflect.get(sw, "ready");
+  if (ready !== undefined && ready !== null) {
+    return extractPushManager(await waitForReadyWithTimeout(ready));
   }
   return null;
 }
@@ -223,7 +245,7 @@ function usePushOperations(params: {
 
   const requestPushPermission = useCallback((dismissDeviceId?: DeviceId): void => {
     if (!canUseMobilePush) return;
-    const permissionPromise = invokeBrowserRequestPermissionSync();
+    const permissionPromise = invokeBrowserRequestPermissionSync((reason) => { lastErrorRef.current = reason; });
     enqueuePushOp(async () => {
       const pushManager = await resolveBrowserPushManager();
       if (pushManager === null) {
@@ -281,7 +303,7 @@ export function useBoardPushController(
 
   const canReenableOnThisDevice = useCallback(
     (deviceId: DeviceId): boolean =>
-      canUseMobilePush && (currentDeviceId === null || currentDeviceId === deviceId),
+      canUseMobilePush && currentDeviceId !== null && currentDeviceId === deviceId,
     [canUseMobilePush, currentDeviceId],
   );
 
