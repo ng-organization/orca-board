@@ -133,11 +133,11 @@ class ConversationServiceImpl implements ConversationService {
     });
   }
 
-  private persistLocatedSession(agentId: AgentId, session: LocatedSession, title: string | null): void {
+  private persistLocatedSession(agentId: AgentId, session: LocatedSession, title: string | null, recordActivity = false): void {
     this.options.store.upsertConversationSession({
       agentId, sessionId: session.sessionId, provider: session.provider,
       filePath: session.filePath, fullFilePath: session.fullFilePath,
-      nowIso: this.now().toISOString(), ...(title !== null ? { title } : {}), markCurrent: true,
+      nowIso: this.now().toISOString(), ...(title !== null ? { title } : {}), markCurrent: true, recordActivity,
     });
   }
 
@@ -152,7 +152,7 @@ class ConversationServiceImpl implements ConversationService {
       locateSession: (runtime) => this.locateForRuntime(runtime),
       getFileReader: (runtime) => this.getFileReader(runtime),
       getProviderReader: (provider) => this.readers.get(provider) ?? null,
-      persistSession: (session, title) => { this.persistLocatedSession(agentId, session, title); },
+      persistSession: (session, title, hasNewActivity) => { this.persistLocatedSession(agentId, session, title, hasNewActivity); },
       snapshotKnownSessionIds: () => this.options.store.listConversationSessions(agentId).map((s) => s.sessionId),
       onConversationSeqAdvanced: (id, seq) => { this.options.boardService.notifyConversationUpdated(id, seq); },
       onEmpty: (id) => { const cur = this.activeTails.get(id); if (cur !== undefined && cur.isIdle()) { cur.dispose(); this.activeTails.delete(id); } },
