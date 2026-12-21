@@ -118,19 +118,32 @@ async function locateSafelyForPreSend(
   }
 }
 
+type ByteOffsetReadResult =
+  | { readonly ok: true; readonly byteOffset: number | null }
+  | { readonly ok: false; readonly reason: string };
+
 async function readSessionByteOffset(
+  runtime: AgentRuntimeTarget,
   session: LocatedSession,
   fileReader: FileSliceReaderPort | null,
   tailOffset: number | null,
-): Promise<number | null> {
-  if (!session.fileExists) return 0;
-  if (fileReader === null) return tailOffset;
+  logger: ServerLogger,
+): Promise<ByteOffsetReadResult> {
+  if (!session.fileExists) return { ok: true, byteOffset: 0 };
+  if (fileReader === null) return { ok: true, byteOffset: tailOffset };
   try {
     const st = await fileReader.statFile(session.filePath);
-    return st.exists ? st.sizeBytes : 0;
+    return { ok: true, byteOffset: st.exists ? st.sizeBytes : 0 };
   } catch (err: unknown) {
-    if (err instanceof RemoteMachineExecError) return tailOffset;
-    throw err;
+    if (err instanceof RemoteMachineExecError) return { ok: true, byteOffset: tailOffset };
+    const reason = err instanceof Error ? err.message : "stat_failed";
+    logger.warn("conversation_presend_stat_degraded", {
+      agentId: runtime.summary.id,
+      sessionId: session.sessionId,
+      scope: runtime.summary.machineCode === LOCAL_MACHINE_CODE ? "local" : "remote",
+      reason,
+    });
+    return { ok: false, reason };
   }
 }
 
@@ -157,10 +170,27 @@ export async function resolvePreSendWatermark(params: {
     };
   }
   params.persistLocatedSession(located.session);
-  const byteOffset = await readSessionByteOffset(
+  const offsetRes = await readSessionByteOffset(
+    params.runtime,
     located.session,
     params.getFileReader(params.runtime),
     params.getTailByteOffset(located.session.sessionId),
+    params.logger,
   );
-  return { sessionId: located.session.sessionId, byteOffset, liveSessionVanished: false, remoteForegroundDead, locateUnavailable: false };
+  if (!offsetRes.ok) {
+    return {
+      sessionId: located.session.sessionId,
+      byteOffset: null,
+      liveSessionVanished: false,
+      remoteForegroundDead,
+      locateUnavailable: true,
+    };
+  }
+  return {
+    sessionId: located.session.sessionId,
+    byteOffset: offsetRes.byteOffset,
+    liveSessionVanished: false,
+    remoteForegroundDead,
+    locateUnavailable: false,
+  };
 }
