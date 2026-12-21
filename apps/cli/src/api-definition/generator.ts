@@ -87,7 +87,7 @@ export function generateCliCommands(
   const aliasMap = options?.aliases ?? {};
   const commands: GeneratedCommandSpec[] = [];
   const seenPaths = new Set<string>([
-    "open", "serve", "service", "pair", "device", "tailscale", "run", "setup", "doctor", "upgrade", "uninstall", "help",
+    "open", "serve", "service", "pair", "device", "tailscale", "run", "side", "setup", "doctor", "upgrade", "uninstall", "help",
   ]);
 
   for (const entry of listContractProcedures(router)) {

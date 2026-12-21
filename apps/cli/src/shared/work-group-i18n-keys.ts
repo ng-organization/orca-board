@@ -20,6 +20,16 @@ export const WORK_GROUP_I18N_KEYS = {
   COMMAND_SLOTS_LIST_SUMMARY: "cli.help.command.slots.list",
   REPORT_LABEL_PRESERVED: "cli.error.report_label_preserved",
   REPORT_LABEL_FAILED: "cli.error.report_label_failed",
+  COMMAND_SIDE_SUMMARY: "cli_side.help.command.side",
+  COMMAND_SIDE_WAIT_SUMMARY: "cli_side.help.command.wait",
+  OPTION_SIDE_FILE: "cli_side.help.option_file",
+  OPTION_SIDE_MARKER: "cli_side.help.option_marker",
+  OPTION_SIDE_TIMEOUT_SECONDS: "cli_side.help.option_timeout_seconds",
+  OPTION_SIDE_POLL_MS: "cli_side.help.option_poll_ms",
+  OPTION_SIDE_TERMINAL_ID: "cli_side.help.option_terminal_id",
+  OPTION_SIDE_SINCE_MS: "cli_side.help.option_since_ms",
+  SIDE_WAIT_TIMEOUT: "cli_side.error.wait_timeout",
+  SIDE_WAIT_STOPPED_INCOMPLETE: "cli_side.error.wait_stopped_incomplete",
 } as const satisfies Readonly<Record<string, MessageKey>>;
 
 export const WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS = {
