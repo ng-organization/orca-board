@@ -1,4 +1,5 @@
 import {
+  MergeWorkGroupInputSchema,
   MergeWorkGroupOutputSchema,
   type WorkGroupMergeStatus,
 } from "@orca-board/contract";
@@ -11,8 +12,13 @@ import {
 import { callContractProcedure } from "../shared/client.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 
-function isNonZeroMergeStatus(status: WorkGroupMergeStatus): boolean {
-  return status === "ejected" || status === "closed" || status === "timed_out";
+function shouldExitZeroForMergeStatus(
+  status: WorkGroupMergeStatus,
+  waitRequested: boolean,
+): boolean {
+  if (status === "merged") return true;
+  if (status === "waiting") return !waitRequested;
+  return false;
 }
 
 export async function handleWorkGroupMergeCommand(params: {
@@ -25,6 +31,8 @@ export async function handleWorkGroupMergeCommand(params: {
   readonly contractVersion: string;
   readonly input: unknown;
 }): Promise<CliExitCode> {
+  const parsedInput = MergeWorkGroupInputSchema.safeParse(params.input);
+  const waitRequested = parsedInput.success ? parsedInput.data.wait : true;
   const captured: { hasData: boolean; data: unknown } = {
     hasData: false,
     data: null,
@@ -50,8 +58,11 @@ export async function handleWorkGroupMergeCommand(params: {
   const parsed = MergeWorkGroupOutputSchema.safeParse(captured.data);
   const payload = parsed.success ? parsed.data : captured.data;
   emitCliJson(params.deps.writeStdout, payload);
-  if (parsed.success && isNonZeroMergeStatus(parsed.data.status)) {
-    return CLI_EXIT_CODES.ERROR;
+  if (
+    parsed.success &&
+    shouldExitZeroForMergeStatus(parsed.data.status, waitRequested)
+  ) {
+    return CLI_EXIT_CODES.OK;
   }
-  return CLI_EXIT_CODES.OK;
+  return CLI_EXIT_CODES.ERROR;
 }

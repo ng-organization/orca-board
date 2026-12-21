@@ -6,7 +6,7 @@ import {
   type Identity,
 } from "@orca-board/contract";
 import { loadOrchestrationConfig } from "@orca-board/host-runtime";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
 import type {
   ExecutePullRequestMergeResult,
@@ -172,4 +172,105 @@ it("marks waiting task as timed_out when deadline passes and writes stuck inbox 
   expect(res.ok && res.output.status).toBe("timed_out");
   const inbox = WorkGroupInboxDocSchema.parse(core.readDoc(workGroupInboxDocName(groupId)).value);
   expect(inbox.entries.some((entry) => entry.kind === "stuck" && entry.summary.includes("timed out"))).toBe(true);
+});
+
+it("delivers a fresh inbox entry and wakes lead when the same PR and headCommit are re-enqueued after a prior terminal outcome", async () => {
+  let phase: "round1_queue" | "round1_ejected" | "round2_queue" | "round2_ejected" = "round1_queue";
+  let execCalls = 0;
+  const fixedNow = new Date("2026-12-20T00:00:00.000Z");
+  const { core, service, groupId } = await setupService({
+    now: () => fixedNow,
+    mergePollIntervalMs: 5,
+    inspect: () => {
+      if (phase === "round1_queue") return Promise.resolve(snapshot({ isInMergeQueue: false }));
+      if (phase === "round1_ejected") {
+        return Promise.resolve(snapshot({ isInMergeQueue: false, failedChecks: [{ name: "ci-r1", conclusion: "FAILURE", url: "https://ci.example.test/r1" }] }));
+      }
+      if (phase === "round2_queue") return Promise.resolve(snapshot({ isInMergeQueue: false }));
+      return Promise.resolve(snapshot({ isInMergeQueue: false, failedChecks: [{ name: "ci-r2", conclusion: "FAILURE", url: "https://ci.example.test/r2" }] }));
+    },
+    execute: () => {
+      execCalls += 1;
+      phase = execCalls === 1 ? "round1_ejected" : "round2_ejected";
+      return Promise.resolve({ ok: true, outcome: "queued", headRefOid: HEAD_SHA, usedMergeQueue: true, message: "queued" });
+    },
+  });
+
+  const round1 = await service.mergeWorkGroup(OWNER, { groupId, pr: 42, wait: true });
+  expect(round1.ok && round1.output.status).toBe("ejected");
+  expect(core.sendsTo("m1:t1")).toHaveLength(1);
+
+  phase = "round2_queue";
+  const round2 = await service.mergeWorkGroup(OWNER, { groupId, pr: 42, wait: true });
+  expect(round2.ok && round2.output.status).toBe("ejected");
+  expect(execCalls).toBe(2);
+  const inbox = WorkGroupInboxDocSchema.parse(core.readDoc(workGroupInboxDocName(groupId)).value);
+  expect(inbox.entries).toHaveLength(2);
+  expect(inbox.entries.map((entry) => entry.seq)).toEqual([1, 2]);
+  expect(inbox.entries[1]?.summary).toContain("ci-r2");
+  expect(core.sendsTo("m1:t1")).toHaveLength(2);
+});
+
+it("does not resurrect oin-<groupId> when a group is disbanded while a merge poll is in flight", async () => {
+  let inspectCount = 0;
+  const pollGate = Promise.withResolvers<undefined>();
+  const pollStarted = Promise.withResolvers<undefined>();
+  const { core, service, groupId } = await setupService({
+    mergePollIntervalMs: 5,
+    inspect: async () => {
+      inspectCount += 1;
+      if (inspectCount === 1) return snapshot();
+      pollStarted.resolve(undefined);
+      await pollGate.promise;
+      return snapshot({ state: "MERGED" });
+    },
+    execute: () => Promise.resolve({ ok: true, outcome: "queued", headRefOid: HEAD_SHA, usedMergeQueue: true, message: "queued" }),
+  });
+
+  const enqueued = await service.mergeWorkGroup(OWNER, { groupId, pr: 42, wait: false });
+  expect(enqueued.ok && enqueued.output.status).toBe("waiting");
+  await pollStarted.promise;
+  await service.disbandWorkGroup(OWNER, { groupId, force: false });
+  expect(core.readDoc(workGroupInboxDocName(groupId)).value).toBeNull();
+
+  let claimReads = 0;
+  const client = core.client;
+  const origGetDoc = client.getDoc !== undefined ? (params: { readonly name: string }) => client.getDoc?.(params) : undefined;
+  if (origGetDoc !== undefined) {
+    const readOriginal = core.readDoc.bind(core);
+    core.client.getDoc = (params) => {
+      if (params.name === WORK_GROUPS_MERGES_DOC_NAME) claimReads += 1;
+      return Promise.resolve(readOriginal(params.name));
+    };
+  }
+  pollGate.resolve(undefined);
+  await vi.waitFor(() => { expect(claimReads).toBeGreaterThanOrEqual(1); });
+  expect(core.readDoc(workGroupInboxDocName(groupId)).value).toBeNull();
+  expect(core.sendsTo("m1:t1")).toHaveLength(0);
+});
+
+it("does not reuse a stale waiting task when PR headCommit has changed", async () => {
+  const newHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  let liveHead = HEAD_SHA;
+  let execCalls = 0;
+  const { core, service, groupId } = await setupService({
+    mergePollIntervalMs: 5_000,
+    inspect: () => Promise.resolve(snapshot({ headRefOid: liveHead, isInMergeQueue: false })),
+    execute: () => {
+      execCalls += 1;
+      return Promise.resolve({ ok: true, outcome: "queued", headRefOid: liveHead, usedMergeQueue: true, message: "queued" });
+    },
+  });
+
+  const first = await service.mergeWorkGroup(OWNER, { groupId, pr: 42, wait: false });
+  expect(first.ok && first.output.headCommit).toBe(HEAD_SHA);
+  expect(execCalls).toBe(1);
+
+  liveHead = newHead;
+  const second = await service.mergeWorkGroup(OWNER, { groupId, pr: 42, headCommit: newHead, wait: false });
+  expect(second.ok && second.output.headCommit).toBe(newHead);
+  expect(execCalls).toBe(2);
+  const mergesDoc = WorkGroupMergesDocSchema.parse(core.readDoc(WORK_GROUPS_MERGES_DOC_NAME).value);
+  expect(mergesDoc.tasks).toHaveLength(1);
+  expect(mergesDoc.tasks[0]?.headCommit).toBe(newHead);
 });

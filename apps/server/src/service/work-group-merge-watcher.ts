@@ -1,14 +1,18 @@
-import type {
-  MergeFailedCheck,
-  WorkGroupDocGroupId,
-  WorkGroupMergeTaskRecord,
+import {
+  WorkGroupRosterDocSchema,
+  workGroupRosterDocName,
+  type MergeFailedCheck,
+  type WorkGroupDocGroupId,
+  type WorkGroupMergeTaskRecord,
 } from "@orca-board/contract";
 import { evaluateMergePollState } from "../adapters/github-merge.ts";
+import { readDocOrNull } from "./work-group-doc-cas.ts";
 import {
+  backfillMergeTaskDeliveryInDoc,
+  claimMergeTaskTerminalInDoc,
   deliverMergeTerminalReport,
   readMergesDoc,
   removeGroupTasksFromMergesDoc,
-  updateMergeTaskInDoc,
   type TerminalMergeStatus,
   type WorkGroupMergeWatcherDeps,
 } from "./work-group-merge-doc.ts";
@@ -39,6 +43,16 @@ export class WorkGroupMergeWatcher {
     if (this.isClosed() || task.status !== "waiting") return;
     this.terminalCache.delete(task.id);
     this.schedulePoll(task.id);
+  }
+
+  cancelTask(taskId: string): void {
+    const timer = this.timers.get(taskId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.timers.delete(taskId);
+    }
+    this.terminalCache.delete(taskId);
+    this.resolveTaskWaiters(taskId, null);
   }
 
   private schedulePoll(taskId: string): void {
@@ -87,6 +101,45 @@ export class WorkGroupMergeWatcher {
     });
   }
 
+  private clearTimer(taskId: string): void {
+    const timer = this.timers.get(taskId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.timers.delete(taskId);
+    }
+  }
+
+  private async deliverAndBackfill(
+    claimed: WorkGroupMergeTaskRecord,
+    status: TerminalMergeStatus,
+  ): Promise<WorkGroupMergeTaskRecord | null> {
+    const rosterDoc = await readDocOrNull(this.deps.herdrClient, workGroupRosterDocName(claimed.groupId), (raw) =>
+      WorkGroupRosterDocSchema.parse(raw),
+    );
+    if (rosterDoc.value === null) {
+      this.resolveTaskWaiters(claimed.id, null);
+      return null;
+    }
+    const reportedAt = this.deps.now().toISOString();
+    const delivery = await deliverMergeTerminalReport(this.deps, {
+      roundKey: claimed.id,
+      groupId: claimed.groupId,
+      prNumber: claimed.prNumber,
+      repoSlug: claimed.repoSlug,
+      prUrl: claimed.prUrl,
+      headCommit: claimed.headCommit,
+      method: claimed.method,
+      status,
+      failedChecks: claimed.failedChecks,
+      ...(claimed.inboxSeq !== undefined ? { existingInboxSeq: claimed.inboxSeq } : {}),
+    });
+    const persisted = await backfillMergeTaskDeliveryInDoc(this.deps, claimed.id, delivery.seq, reportedAt);
+    const finalized: WorkGroupMergeTaskRecord = persisted ?? { ...claimed, inboxSeq: delivery.seq, reportedAt };
+    this.terminalCache.set(claimed.id, finalized);
+    this.resolveTaskWaiters(claimed.id, finalized);
+    return finalized;
+  }
+
   async finalizeTask(
     task: WorkGroupMergeTaskRecord,
     update: {
@@ -95,37 +148,22 @@ export class WorkGroupMergeWatcher {
       readonly headCommit: string;
       readonly failedChecks: readonly MergeFailedCheck[];
     },
-  ): Promise<WorkGroupMergeTaskRecord> {
-    const reportedAt = this.deps.now().toISOString();
-    const delivery = await deliverMergeTerminalReport(this.deps, {
-      groupId: task.groupId,
-      prNumber: task.prNumber,
-      repoSlug: task.repoSlug,
-      prUrl: update.prUrl,
-      headCommit: update.headCommit,
-      method: task.method,
-      status: update.status,
-      failedChecks: update.failedChecks,
-      ...(task.inboxSeq !== undefined ? { existingInboxSeq: task.inboxSeq } : {}),
-    });
-    const finalized: WorkGroupMergeTaskRecord = {
-      ...task,
-      prUrl: update.prUrl,
-      headCommit: update.headCommit,
-      status: update.status,
-      failedChecks: [...update.failedChecks],
-      inboxSeq: delivery.seq,
-      reportedAt,
-    };
-    await updateMergeTaskInDoc(this.deps, finalized);
-    const timer = this.timers.get(task.id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      this.timers.delete(task.id);
+  ): Promise<WorkGroupMergeTaskRecord | null> {
+    this.clearTimer(task.id);
+    const claim = await claimMergeTaskTerminalInDoc(this.deps, task.id, update);
+    if (claim.kind === "missing") {
+      this.resolveTaskWaiters(task.id, null);
+      return null;
     }
-    this.terminalCache.set(task.id, finalized);
-    this.resolveTaskWaiters(task.id, finalized);
-    return finalized;
+    if (claim.kind === "already_final") {
+      if (claim.task.reportedAt !== undefined || claim.task.status === "waiting") {
+        this.terminalCache.set(claim.task.id, claim.task);
+        this.resolveTaskWaiters(claim.task.id, claim.task);
+        return claim.task;
+      }
+      return this.deliverAndBackfill(claim.task, claim.task.status);
+    }
+    return this.deliverAndBackfill(claim.task, update.status);
   }
 
   private async pollTaskOnce(taskId: string): Promise<void> {
@@ -196,7 +234,11 @@ export class WorkGroupMergeWatcher {
     try {
       const doc = await readMergesDoc(this.deps.herdrClient);
       for (const task of doc.tasks) {
-        if (task.status === "waiting") this.trackAndPoll(task);
+        if (task.status === "waiting") {
+          this.trackAndPoll(task);
+        } else if (task.reportedAt === undefined) {
+          await this.deliverAndBackfill(task, task.status);
+        }
       }
     } catch (err: unknown) {
       this.deps.logger.warn("work_group_merge_recover_failed", {
