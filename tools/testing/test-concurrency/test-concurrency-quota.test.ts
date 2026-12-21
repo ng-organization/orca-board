@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { resolveAndClampRequestedSlots } from "./test-concurrency-global-setup.ts";
 import {
   acquireDeviceQuota,
   formatWaitingNotice,
@@ -161,4 +162,52 @@ it("acquireDeviceQuota：自动回收死进程遗留的互斥锁目录与损坏�
   expect(handle.lease.pid).toBe(3001);
   expect(notices.some((line) => line.includes("损坏"))).toBe(true);
   handle.release();
+});
+
+describe("resolveAndClampRequestedSlots", () => {
+  it("当 CLI 或环境变量请求的 maxWorkers 超过同设备上限时，同步封顶 vitest 与所有子工程配置并提示", () => {
+    const unitProject = { config: { maxWorkers: 8 } };
+    const e2eProject = { config: { maxWorkers: 8 } };
+    const ctx = {
+      config: unitProject.config,
+      vitest: {
+        config: { maxWorkers: 8 },
+        projects: [unitProject, e2eProject],
+      },
+    };
+    const notices: string[] = [];
+
+    const slots = resolveAndClampRequestedSlots(ctx, 2, 4, (text) => {
+      notices.push(text);
+    });
+
+    expect(slots).toBe(4);
+    expect(ctx.vitest.config.maxWorkers).toBe(4);
+    expect(unitProject.config.maxWorkers).toBe(4);
+    expect(e2eProject.config.maxWorkers).toBe(4);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("8");
+    expect(notices[0]).toContain("4");
+  });
+
+  it("请求的 maxWorkers 不超过同设备上限时保持原值且不输出提示", () => {
+    const unitProject = { config: { maxWorkers: 2 } };
+    const ctx = {
+      config: unitProject.config,
+      vitest: {
+        config: { maxWorkers: 2 },
+        projects: [unitProject],
+      },
+    };
+    const notices: string[] = [];
+
+    const slots = resolveAndClampRequestedSlots(ctx, 2, 4, (text) => {
+      notices.push(text);
+    });
+
+    expect(slots).toBe(2);
+    expect(ctx.vitest.config.maxWorkers).toBe(2);
+    expect(unitProject.config.maxWorkers).toBe(2);
+    expect(notices).toEqual([]);
+  });
 });

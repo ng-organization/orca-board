@@ -3,6 +3,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import {
+  LOCK_DIR_NAME,
   getErrnoCode,
   isProcessAlive,
   waitForDirectoryChange,
@@ -244,13 +245,17 @@ async function waitForQuotaLease(params: {
   readonly maxDeviceSlots: number;
   readonly label: string;
   readonly deps: QuotaMutexDeps;
-  readonly waitTurn: (quotaDir: string, intervalMs: number) => Promise<void>;
+  readonly waitMutexTurn: (quotaDir: string, intervalMs: number) => Promise<void>;
+  readonly waitLedgerTurn: (quotaDir: string, intervalMs: number) => Promise<void>;
   readonly pollIntervalMs: number;
 }): Promise<QuotaLease> {
   let lastSignature: string | null = null;
   for (;;) {
-    const attempt = await withQuotaMutexAsync(params.quotaDir, params.deps, params.waitTurn, () =>
-      tryAcquireInCriticalSection(params),
+    const attempt = await withQuotaMutexAsync(
+      params.quotaDir,
+      params.deps,
+      params.waitMutexTurn,
+      () => tryAcquireInCriticalSection(params),
     );
     if (attempt.acquired) {
       return attempt.lease;
@@ -267,7 +272,7 @@ async function waitForQuotaLease(params: {
         }),
       );
     }
-    await params.waitTurn(params.quotaDir, params.pollIntervalMs);
+    await params.waitLedgerTurn(params.quotaDir, params.pollIntervalMs);
   }
 }
 
@@ -277,7 +282,12 @@ export async function acquireDeviceQuota(
   const maxDeviceSlots = Math.max(1, Math.floor(options.maxDeviceSlots));
   const requestedSlots = Math.min(maxDeviceSlots, Math.max(1, Math.floor(options.requestedSlots)));
   const deps = buildRuntimeDeps(options);
-  const waitTurn = options.waitNextTurn ?? waitForDirectoryChange;
+  const waitMutexTurn =
+    options.waitNextTurn ??
+    ((dir: string, ms: number) => waitForDirectoryChange(dir, ms, LOCK_DIR_NAME));
+  const waitLedgerTurn =
+    options.waitNextTurn ??
+    ((dir: string, ms: number) => waitForDirectoryChange(dir, ms, LEDGER_FILE_NAME));
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const quotaDir = join(options.stateDir, QUOTA_SUBDIR_NAME);
   const leasesPath = join(quotaDir, LEDGER_FILE_NAME);
@@ -292,7 +302,8 @@ export async function acquireDeviceQuota(
     maxDeviceSlots,
     label,
     deps,
-    waitTurn,
+    waitMutexTurn,
+    waitLedgerTurn,
     pollIntervalMs,
   });
 
