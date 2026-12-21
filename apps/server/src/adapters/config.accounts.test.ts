@@ -61,6 +61,47 @@ it("prefers authoritative accountBindings with m1 == localCoreId and falls back 
   expect(resolveAccountShortNameByNumber(cfg, "m1", "agy", "7", opts)).toBeNull();
 });
 
+it("ignores email account_ref during transitional consistency check and never leaks account_ref values in errors", () => {
+  const emailRef = "owner.alias@example.com";
+  const readPair = (configToml: string, orchToml: string) =>
+    loadServerConfig({
+      env: { ORCA_HOME: "/tmp/orca-accounts-consistency-review" },
+      readFileText: (filePath) => {
+        if (filePath.endsWith("config.toml")) return configToml;
+        if (filePath.endsWith("orchestration.toml")) return orchToml;
+        return null;
+      },
+    });
+
+  const emailOrch = [
+    "[[account_bindings]]",
+    'machine_id = "m1"',
+    'account_alias = "agy-a"',
+    'adapter = "agy_swap"',
+    `account_ref = "${emailRef}"`,
+  ].join("\n");
+  expect(() => readPair(['[accounts.m1.agy]', 'agy-a = "5"'].join("\n"), emailOrch)).not.toThrow();
+
+  const conflictOrch = [
+    "[[account_bindings]]",
+    'machine_id = "m1"',
+    'account_alias = "agy-a"',
+    'adapter = "agy_swap"',
+    'account_ref = "98765"',
+  ].join("\n");
+  let caught: unknown;
+  try {
+    readPair(['[accounts.m1.agy]', 'agy-a = "12345"'].join("\n"), conflictOrch);
+  } catch (err: unknown) {
+    caught = err;
+  }
+  expect(caught).toBeInstanceOf(ConfigValidationError);
+  const errorText = caught instanceof ConfigValidationError ? `${caught.message} ${JSON.stringify(caught.issues)}` : "";
+  expect(errorText).not.toContain("98765");
+  expect(errorText).not.toContain("12345");
+  expect(errorText).not.toContain(emailRef);
+});
+
 it("returns null for prototype-chain keys in resolveAccountNumberByShortName and resolveAccountShortNameByNumber", () => {
   const cfg = loadWithToml(
     [

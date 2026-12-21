@@ -99,12 +99,12 @@ function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, option
 }
 
 function createQuotaServiceForRuntime(
-  config: ServerConfig, orchestration: LoadedOrchestrationConfig, localProbe: LocalProcessProbe, logger: ServerLogger, nowOpt: { readonly now?: () => Date },
+  config: ServerConfig, orchestration: LoadedOrchestrationConfig, localProbe: LocalProcessProbe, getLocalCoreId: () => string | null, logger: ServerLogger, nowOpt: { readonly now?: () => Date },
 ): QuotaService {
   return createQuotaService({
     commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
     quotaTools: config.quotaTools, quotaConfig: config.quota, accountsConfig: config.accounts,
-    accountBindings: orchestration.accountBindings, logger, ...nowOpt,
+    accountBindings: orchestration.accountBindings, getLocalCoreId, logger, ...nowOpt,
     listLocalProcesses: (opts) => localProbe.listProcesses(opts).catch((err: unknown) => {
       if (!isProcessCommandFailure(err)) throw err;
       logger.debug("quota_process_list_failed", { error: err }); return [];
@@ -164,7 +164,8 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
   const localProbe = createLocalProcessProbe({ logger });
-  const quotaService = createQuotaServiceForRuntime(config, orchestration, localProbe, logger, nowOpt);
+  const boardRef: { current?: BoardService } = {};
+  const quotaService = createQuotaServiceForRuntime(config, orchestration, localProbe, () => boardRef.current?.getLocalCoreId?.() ?? null, logger, nowOpt);
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const sessionQuotaStore = createSessionQuotaStore({ stateDir: config.paths.stateDir, extraHomePrefixes: [homeOpt.homeDir] });
   const boundPortRef = { port: config.server.port };
@@ -187,6 +188,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
   });
+  boardRef.current = boardService;
   const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, herdrClient, herdrDispatch, localProbe, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
     boardService, projectResolver, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}),
@@ -248,6 +250,8 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     runtime = assembleRuntime(config, orchestration, logger, options);
     const activeRuntime = runtime;
     await Promise.all([activeRuntime.boardService.start(), activeRuntime.tailscaleHostResolver.start()]);
+    const localCoreId = activeRuntime.boardService.getLocalCoreId?.() ?? null;
+    if (localCoreId !== null) await loadServerOrchestrationConfig(config, options, localCoreId);
     const readBoardStaticAsset = resolveBoardStaticReader(options);
     const app = createHttpApp({
       authService: activeRuntime.authService, boardService: activeRuntime.boardService, defaultLocale: config.board.defaultLocale,

@@ -6,17 +6,39 @@ import {
   AccountSelectionStrategySchema,
   type AccountSelectionStrategy,
 } from "../config/roles.ts";
-import { selectAccountQuotaWindowsForModel } from "../quota/quota-functions.ts";
+import {
+  isExplicitThirdPartyModel,
+  selectAccountQuotaWindowsForModel,
+} from "../quota/quota-functions.ts";
 import {
   QuotaUnavailableReasonSchema,
   type QuotaAccount,
   type QuotaExtraPool,
   type QuotaProvider,
   type QuotaProviderGroup,
+  type QuotaUnavailableReason,
   type QuotaWindow,
 } from "../quota/quota-schemas.ts";
 
 export const ACCOUNT_SELECTION_MAX_SKIPPED_SAMPLE = 8;
+
+export const ACCOUNT_SELECTION_QUOTA_UNKNOWN_REASONS = [
+  "quota_unknown:remote_unmapped",
+  "quota_unknown:missing_account",
+  "quota_unknown:rate_limited",
+  "quota_unknown:timeout",
+  "quota_unknown:command_failed",
+  "quota_unknown:parse_error",
+  "quota_unknown:no_data",
+  "quota_unknown:window_not_reported",
+  "quota_unknown:stale_data",
+] as const;
+export const AccountSelectionQuotaUnknownReasonSchema = z.enum(
+  ACCOUNT_SELECTION_QUOTA_UNKNOWN_REASONS,
+);
+export type AccountSelectionQuotaUnknownReason = z.infer<
+  typeof AccountSelectionQuotaUnknownReasonSchema
+>;
 
 export const ACCOUNT_SELECTION_SKIP_REASONS = [
   "no_target_binding",
@@ -28,6 +50,7 @@ export const ACCOUNT_SELECTION_SKIP_REASONS = [
   "account_unusable",
   "quota_exhausted",
   "pool_rate_limited",
+  ...ACCOUNT_SELECTION_QUOTA_UNKNOWN_REASONS,
 ] as const;
 export const AccountSelectionSkipReasonSchema = z.enum(
   ACCOUNT_SELECTION_SKIP_REASONS,
@@ -107,6 +130,7 @@ export interface RankAccountCandidatesInput {
 export interface RankedAccountCandidate {
   readonly accountAlias: string;
   readonly borrowedExpiring: boolean;
+  readonly unknownReason?: AccountSelectionQuotaUnknownReason;
 }
 
 export interface SkippedAccountCandidate {
@@ -133,10 +157,10 @@ export function buildAccountIdentityKey(
 }
 
 interface EffectiveWindow {
-  readonly measured: boolean;
-  readonly notReported: boolean;
+  readonly kind: "measured" | "unlimited" | "not_reported" | "unavailable";
   readonly usedPct: number;
   readonly resetsAtMs: number | null;
+  readonly unavailableReason: QuotaUnavailableReason | null;
 }
 
 export interface TargetPoolSnapshot {
@@ -145,21 +169,55 @@ export interface TargetPoolSnapshot {
   readonly rateLimitedActive: boolean;
 }
 
+const NOT_REPORTED_WINDOW: EffectiveWindow = {
+  kind: "not_reported",
+  usedPct: 0,
+  resetsAtMs: null,
+  unavailableReason: null,
+};
+
 export function parseTimestampMs(iso: string | null | undefined): number | null {
   if (iso === null || iso === undefined) return null;
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : null;
 }
 
+export function mapUnavailableReasonToQuotaUnknown(
+  reason: QuotaUnavailableReason | null | undefined,
+): AccountSelectionQuotaUnknownReason {
+  switch (reason) {
+    case "rate_limited":
+      return "quota_unknown:rate_limited";
+    case "timeout":
+      return "quota_unknown:timeout";
+    case "command_failed":
+      return "quota_unknown:command_failed";
+    case "parse_error":
+      return "quota_unknown:parse_error";
+    case "no_data":
+    case "not_configured":
+    case "command_not_found":
+    case "not_logged_in":
+    case "login_expired":
+    case "free_plan":
+    case null:
+    case undefined:
+      return "quota_unknown:no_data";
+  }
+}
+
 function toEffectiveWindow(window: QuotaWindow, nowMs: number): EffectiveWindow {
   if (window.status === "measured") {
     const resetsAtMs = parseTimestampMs(window.resetsAt);
     if (resetsAtMs !== null && resetsAtMs <= nowMs) {
-      return { measured: true, notReported: false, usedPct: 0, resetsAtMs: null };
+      return { kind: "measured", usedPct: 0, resetsAtMs: null, unavailableReason: null };
     }
-    return { measured: true, notReported: false, usedPct: window.usedPct, resetsAtMs };
+    return { kind: "measured", usedPct: window.usedPct, resetsAtMs, unavailableReason: null };
   }
-  return { measured: false, notReported: window.status === "not_reported", usedPct: 0, resetsAtMs: null };
+  if (window.status === "unavailable") {
+    return { kind: "unavailable", usedPct: 0, resetsAtMs: null, unavailableReason: window.reason };
+  }
+  return { kind: window.status, usedPct: 0, resetsAtMs: null, unavailableReason: null };
 }
 
 function isRateLimitActive(rateLimited: boolean | undefined, until: string | null | undefined, nowMs: number): boolean {
@@ -169,8 +227,8 @@ function isRateLimitActive(rateLimited: boolean | undefined, until: string | nul
 }
 
 function mergeHigherUsageWindow(primary: EffectiveWindow, scoped: EffectiveWindow): EffectiveWindow {
-  if (!scoped.measured) return primary;
-  if (!primary.measured) return scoped;
+  if (scoped.kind !== "measured") return primary;
+  if (primary.kind !== "measured") return scoped;
   return scoped.usedPct > primary.usedPct ? scoped : primary;
 }
 
@@ -196,6 +254,9 @@ export function resolveTargetPoolSnapshot(
       rateLimitedActive: isRateLimitActive(matched?.rateLimited, matched?.rateLimitedUntil, nowMs),
     };
   }
+  if (quotaProvider === "agy" && isExplicitThirdPartyModel(model.trim().toLowerCase())) {
+    return { fiveHour: NOT_REPORTED_WINDOW, sevenDay: NOT_REPORTED_WINDOW, rateLimitedActive: false };
+  }
   let fiveHour = toEffectiveWindow(account.fiveHour, nowMs);
   let sevenDay = toEffectiveWindow(account.sevenDay, nowMs);
   let rateLimitedActive = isRateLimitActive(account.rateLimited, account.rateLimitedUntil, nowMs);
@@ -207,4 +268,19 @@ export function resolveTargetPoolSnapshot(
     }
   }
   return { fiveHour, sevenDay, rateLimitedActive };
+}
+
+export function compareLex(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function compareNumber(a: number, b: number): number {
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+export function firstNonZero(diffs: readonly number[]): number {
+  for (const diff of diffs) {
+    if (diff !== 0) return diff;
+  }
+  return 0;
 }

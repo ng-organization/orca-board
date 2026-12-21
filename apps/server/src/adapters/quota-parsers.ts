@@ -216,7 +216,12 @@ function mapAgyPayload(raw: unknown, options: ParseQuotaOutputOptions): QuotaPar
         return { fiveHour: mapAgyBucket(usage["gemini-5h"]), sevenDay: mapAgyBucket(usage["gemini-weekly"]), extraPools };
       },
     });
-    return { ...base, ...(geminiLimited !== null ? geminiLimited : {}), ...(item.quarantined === true ? { quarantined: true } : {}) };
+    const hasThirdPartyPool = base.extraPools.some((pool) => pool.poolKey === QUOTA_THIRD_PARTY_POOL_KEY);
+    const extraPools: readonly QuotaExtraPool[] =
+      thirdPartyLimited !== null && !hasThirdPartyPool
+        ? [...base.extraPools, { poolKey: QUOTA_THIRD_PARTY_POOL_KEY, label: "Third-Party", fiveHour: base.fiveHour, sevenDay: base.sevenDay, ...thirdPartyLimited }]
+        : base.extraPools;
+    return { ...base, extraPools: [...extraPools], ...(geminiLimited !== null ? geminiLimited : {}), ...(item.quarantined === true ? { quarantined: true } : {}) };
   });
   return buildQuotaParseSuccess(accounts, parsed.data.runningInstances);
 }

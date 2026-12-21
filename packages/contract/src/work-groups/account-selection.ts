@@ -1,53 +1,26 @@
 import {
-  bindingMatchesTargetMachine,
-  isAccountBindingCompatibleWithProgram,
-  resolveAccountBindingForMachine,
-  resolveQuotaProviderForBindingAdapter,
-  type AccountBindingEntry,
+  bindingMatchesTargetMachine, isAccountBindingCompatibleWithProgram, isLocalMachineBindingKey,
+  resolveAccountBindingForMachine, resolveQuotaProviderForBindingAdapter, type AccountBindingEntry,
 } from "../config/account-bindings.ts";
 import { resolveQuotaProviderForAiProgram } from "../config/ai-programs.ts";
 import type { AccountSelectionStrategy } from "../config/roles.ts";
-import type {
-  QuotaAccount,
-  QuotaProvider,
-  QuotaUnavailableReason,
-} from "../quota/quota-schemas.ts";
+import type { QuotaAccount, QuotaProvider, QuotaUnavailableReason } from "../quota/quota-schemas.ts";
 import { LOCAL_MACHINE_CODE } from "../shared/identifiers.ts";
 import {
-  ACCOUNT_SELECTION_MAX_SKIPPED_SAMPLE,
-  buildAccountIdentityKey,
-  parseTimestampMs,
-  resolveTargetPoolSnapshot,
-  type AccountLoadMetrics,
-  type AccountSelectionRecord,
-  type AccountSelectionSkipReason,
-  type AccountSelectionSkippedSample,
-  type RankAccountCandidatesInput,
-  type RankAccountCandidatesResult,
-  type RankedAccountCandidate,
-  type SkippedAccountCandidate,
-  type TargetPoolSnapshot,
+  ACCOUNT_SELECTION_MAX_SKIPPED_SAMPLE, buildAccountIdentityKey, compareLex, compareNumber, firstNonZero,
+  mapUnavailableReasonToQuotaUnknown, parseTimestampMs, resolveTargetPoolSnapshot,
+  type AccountLoadMetrics, type AccountSelectionQuotaUnknownReason, type AccountSelectionRecord,
+  type AccountSelectionSkipReason, type AccountSelectionSkippedSample, type RankAccountCandidatesInput,
+  type RankAccountCandidatesResult, type RankedAccountCandidate, type SkippedAccountCandidate, type TargetPoolSnapshot,
 } from "./account-selection-schemas.ts";
 
 export {
-  ACCOUNT_SELECTION_MAX_SKIPPED_SAMPLE,
-  ACCOUNT_SELECTION_QUOTA_DATA_STATUSES,
-  ACCOUNT_SELECTION_SKIP_REASONS,
-  AccountSelectionQuotaDataStatusSchema,
-  AccountSelectionRecordSchema,
-  AccountSelectionSkipReasonSchema,
-  AccountSelectionSkippedSampleSchema,
-  buildAccountIdentityKey,
-  type AccountLoadMetrics,
-  type AccountSelectionLimits,
-  type AccountSelectionQuotaDataStatus,
-  type AccountSelectionRecord,
-  type AccountSelectionSkipReason,
-  type AccountSelectionSkippedSample,
-  type RankAccountCandidatesInput,
-  type RankAccountCandidatesResult,
-  type RankedAccountCandidate,
-  type SkippedAccountCandidate,
+  ACCOUNT_SELECTION_MAX_SKIPPED_SAMPLE, ACCOUNT_SELECTION_QUOTA_DATA_STATUSES, ACCOUNT_SELECTION_QUOTA_UNKNOWN_REASONS,
+  ACCOUNT_SELECTION_SKIP_REASONS, AccountSelectionQuotaDataStatusSchema, AccountSelectionQuotaUnknownReasonSchema,
+  AccountSelectionRecordSchema, AccountSelectionSkipReasonSchema, AccountSelectionSkippedSampleSchema, buildAccountIdentityKey,
+  type AccountLoadMetrics, type AccountSelectionLimits, type AccountSelectionQuotaDataStatus, type AccountSelectionQuotaUnknownReason,
+  type AccountSelectionRecord, type AccountSelectionSkipReason, type AccountSelectionSkippedSample,
+  type RankAccountCandidatesInput, type RankAccountCandidatesResult, type RankedAccountCandidate, type SkippedAccountCandidate,
 } from "./account-selection-schemas.ts";
 
 const HOUR_MS = 3_600_000;
@@ -56,50 +29,49 @@ const UNUSABLE_QUOTA_REASONS: ReadonlySet<QuotaUnavailableReason> = new Set(["lo
 const ZERO_LOAD: AccountLoadMetrics = { effectiveGlobalLoad: 0, effectiveTargetMachineLoad: 0 };
 
 interface EvaluatedQuota {
-  readonly known: boolean;
-  readonly hasSevenDayReset: boolean;
-  readonly sevenDayResetsAtMs: number;
-  readonly sevenDayUsedPct: number | null;
-  readonly maxRelevantUsedPct: number;
+  readonly known: boolean; readonly unknownReason: AccountSelectionQuotaUnknownReason | null;
+  readonly hasSevenDayReset: boolean; readonly sevenDayResetsAtMs: number;
+  readonly sevenDayUsedPct: number | null; readonly maxRelevantUsedPct: number;
 }
 
 interface SortableCandidate {
-  readonly accountAlias: string;
-  readonly borrowedExpiring: boolean;
-  readonly idleBorrowRank: 0 | 1;
-  readonly effectiveGlobalLoad: number;
-  readonly effectiveTargetMachineLoad: number;
-  readonly knownQuotaRank: 0 | 1;
-  readonly hasSevenDayReset: boolean;
-  readonly sevenDayResetsAtMs: number;
-  readonly maxRelevantUsedPct: number;
-  readonly configOrder: number;
+  readonly accountAlias: string; readonly borrowedExpiring: boolean;
+  readonly unknownReason: AccountSelectionQuotaUnknownReason | null; readonly idleBorrowRank: 0 | 1;
+  readonly effectiveGlobalLoad: number; readonly effectiveTargetMachineLoad: number;
+  readonly knownQuotaRank: 0 | 1; readonly hasSevenDayReset: boolean;
+  readonly sevenDayResetsAtMs: number; readonly maxRelevantUsedPct: number; readonly configOrder: number;
 }
 
 interface EvalContext {
-  readonly input: RankAccountCandidatesInput;
-  readonly quotaProvider: QuotaProvider | null;
-  readonly quotaOk: boolean;
-  readonly identityDomain: string;
-  readonly excludedSet: ReadonlySet<string>;
-  readonly accountsById: ReadonlyMap<string, QuotaAccount>;
+  readonly input: RankAccountCandidatesInput; readonly quotaProvider: QuotaProvider | null;
+  readonly quotaOk: boolean; readonly targetIsLocal: boolean; readonly identityDomain: string;
+  readonly excludedSet: ReadonlySet<string>; readonly accountsById: ReadonlyMap<string, QuotaAccount>;
 }
 
-const UNKNOWN_METRICS: EvaluatedQuota = {
-  known: false, hasSevenDayReset: false, sevenDayResetsAtMs: Number.POSITIVE_INFINITY, sevenDayUsedPct: null, maxRelevantUsedPct: 0,
-};
+type QuotaAccountLookup =
+  | { readonly found: true; readonly account: QuotaAccount }
+  | { readonly found: false; readonly unknownReason: AccountSelectionQuotaUnknownReason };
 
-function lookupQuotaAccount(ctx: EvalContext, accountAlias: string): QuotaAccount | null {
-  if (!ctx.quotaOk || ctx.quotaProvider === null) return null;
+function unknownMetrics(reason: AccountSelectionQuotaUnknownReason): EvaluatedQuota {
+  return { known: false, unknownReason: reason, hasSevenDayReset: false, sevenDayResetsAtMs: Number.POSITIVE_INFINITY, sevenDayUsedPct: null, maxRelevantUsedPct: 0 };
+}
+
+function lookupQuotaAccount(ctx: EvalContext, accountAlias: string): QuotaAccountLookup {
+  if (!ctx.quotaOk || ctx.quotaProvider === null) {
+    return { found: false, unknownReason: mapUnavailableReasonToQuotaUnknown(ctx.input.quota?.unavailableReason) };
+  }
   const localBinding = resolveAccountBindingForMachine(ctx.input.bindings, LOCAL_MACHINE_CODE, ctx.input.localCoreId, accountAlias);
   if (
     localBinding === null ||
     localBinding.accountRef === undefined ||
     resolveQuotaProviderForBindingAdapter(localBinding.adapter) !== ctx.quotaProvider
   ) {
-    return null;
+    return { found: false, unknownReason: "quota_unknown:remote_unmapped" };
   }
-  return ctx.accountsById.get(localBinding.accountRef) ?? null;
+  const account = ctx.accountsById.get(localBinding.accountRef);
+  return account !== undefined
+    ? { found: true, account }
+    : { found: false, unknownReason: "quota_unknown:missing_account" };
 }
 
 function collectQuotaSkipReasons(
@@ -111,8 +83,8 @@ function collectQuotaSkipReasons(
     reasons.push("account_unusable");
   }
   const exhausted = pool !== null && (
-    (pool.fiveHour.measured && pool.fiveHour.usedPct >= capPct) ||
-    (pool.sevenDay.measured && pool.sevenDay.usedPct >= capPct)
+    (pool.fiveHour.kind === "measured" && pool.fiveHour.usedPct >= capPct) ||
+    (pool.sevenDay.kind === "measured" && pool.sevenDay.usedPct >= capPct)
   );
   if (exhausted) reasons.push("quota_exhausted");
   if (pool?.rateLimitedActive === true) reasons.push("pool_rate_limited");
@@ -128,7 +100,12 @@ function collectSkipReasons(
   } else if (!isAccountBindingCompatibleWithProgram(targetBinding, ctx.input.aiProgram)) {
     reasons.push("adapter_incompatible");
   }
-  if (targetBinding !== null && (targetBinding.extraArgs?.includes(REQUIRE_SESSION_FLAG) ?? false) && quotaAccount?.active === true) {
+  if (
+    ctx.targetIsLocal &&
+    targetBinding !== null &&
+    (targetBinding.extraArgs?.includes(REQUIRE_SESSION_FLAG) ?? false) &&
+    quotaAccount?.active === true
+  ) {
     reasons.push("account_is_default_login");
   }
   if (ctx.excludedSet.has(accountAlias)) reasons.push("recently_exhausted");
@@ -136,21 +113,34 @@ function collectSkipReasons(
   return reasons;
 }
 
-function evaluateQuotaMetrics(ctx: EvalContext, quotaAccount: QuotaAccount | null, pool: TargetPoolSnapshot | null): EvaluatedQuota {
-  if (quotaAccount === null || pool === null || quotaAccount.status !== "ok") return UNKNOWN_METRICS;
-  if (pool.fiveHour.notReported && pool.sevenDay.notReported) return UNKNOWN_METRICS;
-  const updatedAtMs = parseTimestampMs(quotaAccount.dataUpdatedAt);
-  if (updatedAtMs === null || ctx.input.nowMs - updatedAtMs > ctx.input.limits.quotaMaxStaleSeconds * 1_000) return UNKNOWN_METRICS;
-  const resetsAtMs = pool.sevenDay.measured ? pool.sevenDay.resetsAtMs : null;
+function evaluateQuotaMetrics(ctx: EvalContext, lookup: QuotaAccountLookup, pool: TargetPoolSnapshot | null): EvaluatedQuota {
+  if (!lookup.found) return unknownMetrics(lookup.unknownReason);
+  const { account } = lookup;
+  if (account.status !== "ok") return unknownMetrics(mapUnavailableReasonToQuotaUnknown(account.unavailableReason));
+  if (pool === null || (pool.fiveHour.kind === "not_reported" && pool.sevenDay.kind === "not_reported")) {
+    return unknownMetrics("quota_unknown:window_not_reported");
+  }
+  const hasUsableWindow =
+    pool.fiveHour.kind === "measured" || pool.fiveHour.kind === "unlimited" ||
+    pool.sevenDay.kind === "measured" || pool.sevenDay.kind === "unlimited";
+  if (!hasUsableWindow) {
+    return unknownMetrics(mapUnavailableReasonToQuotaUnknown(pool.fiveHour.unavailableReason ?? pool.sevenDay.unavailableReason));
+  }
+  const updatedAtMs = parseTimestampMs(account.dataUpdatedAt);
+  if (updatedAtMs === null || ctx.input.nowMs - updatedAtMs > ctx.input.limits.quotaMaxStaleSeconds * 1_000) {
+    return unknownMetrics("quota_unknown:stale_data");
+  }
+  const resetsAtMs = pool.sevenDay.kind === "measured" ? pool.sevenDay.resetsAtMs : null;
   const maxRelevantUsedPct = Math.max(
-    pool.fiveHour.measured ? pool.fiveHour.usedPct : 0,
-    pool.sevenDay.measured ? pool.sevenDay.usedPct : 0,
+    pool.fiveHour.kind === "measured" ? pool.fiveHour.usedPct : 0,
+    pool.sevenDay.kind === "measured" ? pool.sevenDay.usedPct : 0,
   );
   return {
     known: true,
+    unknownReason: null,
     hasSevenDayReset: resetsAtMs !== null,
     sevenDayResetsAtMs: resetsAtMs ?? Number.POSITIVE_INFINITY,
-    sevenDayUsedPct: pool.sevenDay.measured ? pool.sevenDay.usedPct : null,
+    sevenDayUsedPct: pool.sevenDay.kind === "measured" ? pool.sevenDay.usedPct : null,
     maxRelevantUsedPct,
   };
 }
@@ -165,6 +155,7 @@ function buildSortableCandidate(
   return {
     accountAlias,
     borrowedExpiring,
+    unknownReason: metrics.unknownReason,
     idleBorrowRank: borrowedExpiring && load.effectiveGlobalLoad === 0 ? 0 : 1,
     effectiveGlobalLoad: load.effectiveGlobalLoad,
     effectiveTargetMachineLoad: load.effectiveTargetMachineLoad,
@@ -186,6 +177,22 @@ function isBorrowEligibleBinding(ctx: EvalContext, binding: AccountBindingEntry,
   );
 }
 
+function tryBuildBorrowCandidate(
+  ctx: EvalContext, binding: AccountBindingEntry, configOrder: number,
+): SortableCandidate | null {
+  const { input } = ctx;
+  const lookup = lookupQuotaAccount(ctx, binding.accountAlias);
+  const quotaAccount = lookup.found ? lookup.account : null;
+  const pool = quotaAccount !== null ? resolveTargetPoolSnapshot(quotaAccount, ctx.quotaProvider, input.model, input.nowMs) : null;
+  if (collectSkipReasons(ctx, binding.accountAlias, binding, quotaAccount, pool).length > 0) return null;
+  const metrics = evaluateQuotaMetrics(ctx, lookup, pool);
+  if (!metrics.known || !metrics.hasSevenDayReset || metrics.sevenDayUsedPct === null) return null;
+  const hoursUntilReset = (metrics.sevenDayResetsAtMs - input.nowMs) / HOUR_MS;
+  if (hoursUntilReset <= 0 || hoursUntilReset > input.limits.burnBeforeResetHours) return null;
+  if (100 - metrics.sevenDayUsedPct < input.limits.borrowMinRemainingPct) return null;
+  return buildSortableCandidate(binding.accountAlias, true, getLoad(ctx, binding.accountAlias), metrics, configOrder);
+}
+
 function collectBorrowCandidates(ctx: EvalContext, poolSet: ReadonlySet<string>, startOrder: number): readonly SortableCandidate[] {
   const { input } = ctx;
   if (!ctx.quotaOk || !input.allowBorrowExpiring || input.limits.burnBeforeResetHours <= 0) return [];
@@ -194,32 +201,10 @@ function collectBorrowCandidates(ctx: EvalContext, poolSet: ReadonlySet<string>,
   for (const binding of input.bindings) {
     if (!isBorrowEligibleBinding(ctx, binding, poolSet, seenAliases)) continue;
     seenAliases.add(binding.accountAlias);
-    const quotaAccount = lookupQuotaAccount(ctx, binding.accountAlias);
-    const pool = quotaAccount !== null ? resolveTargetPoolSnapshot(quotaAccount, ctx.quotaProvider, input.model, input.nowMs) : null;
-    if (collectSkipReasons(ctx, binding.accountAlias, binding, quotaAccount, pool).length > 0) continue;
-    const metrics = evaluateQuotaMetrics(ctx, quotaAccount, pool);
-    if (!metrics.known || !metrics.hasSevenDayReset || metrics.sevenDayUsedPct === null) continue;
-    const hoursUntilReset = (metrics.sevenDayResetsAtMs - input.nowMs) / HOUR_MS;
-    if (hoursUntilReset <= 0 || hoursUntilReset > input.limits.burnBeforeResetHours) continue;
-    if (100 - metrics.sevenDayUsedPct < input.limits.borrowMinRemainingPct) continue;
-    borrowed.push(buildSortableCandidate(binding.accountAlias, true, getLoad(ctx, binding.accountAlias), metrics, startOrder + borrowed.length));
+    const candidate = tryBuildBorrowCandidate(ctx, binding, startOrder + borrowed.length);
+    if (candidate !== null) borrowed.push(candidate);
   }
   return borrowed;
-}
-
-function compareLex(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function compareNumber(a: number, b: number): number {
-  return a === b ? 0 : a < b ? -1 : 1;
-}
-
-function firstNonZero(diffs: readonly number[]): number {
-  for (const diff of diffs) {
-    if (diff !== 0) return diff;
-  }
-  return 0;
 }
 
 function compareCandidates(strategy: AccountSelectionStrategy, a: SortableCandidate, b: SortableCandidate): number {
@@ -249,8 +234,9 @@ function buildSelectionRecord(
     return { accountAlias: item.accountAlias, reason: item.reason, allReasons: [...item.allReasons], ...(liveLoad > 0 ? { liveLoad } : {}) };
   });
   const top = ranked[0];
-  const rawReason = ctx.input.quota?.unavailableReason;
-  const unavailableReason = !ctx.quotaOk && rawReason !== null && rawReason !== undefined ? rawReason : undefined;
+  const unavailableReason: QuotaUnavailableReason | undefined = !ctx.quotaOk
+    ? (ctx.input.quota?.unavailableReason ?? "not_configured")
+    : undefined;
   return {
     strategy: ctx.input.strategy,
     quotaDataStatus: ctx.quotaOk ? "ok" : "unavailable",
@@ -267,13 +253,14 @@ function evaluatePoolEntry(
   ctx: EvalContext, accountAlias: string, configOrder: number,
 ): { readonly kind: "ranked"; readonly candidate: SortableCandidate } | { readonly kind: "skipped"; readonly entry: SkippedAccountCandidate } {
   const targetBinding = resolveAccountBindingForMachine(ctx.input.bindings, ctx.input.targetMachineId, ctx.input.localCoreId, accountAlias);
-  const quotaAccount = lookupQuotaAccount(ctx, accountAlias);
+  const lookup = lookupQuotaAccount(ctx, accountAlias);
+  const quotaAccount = lookup.found ? lookup.account : null;
   const pool = quotaAccount !== null ? resolveTargetPoolSnapshot(quotaAccount, ctx.quotaProvider, ctx.input.model, ctx.input.nowMs) : null;
   const reasons = collectSkipReasons(ctx, accountAlias, targetBinding, quotaAccount, pool);
   if (reasons.length > 0 && reasons[0] !== undefined) {
     return { kind: "skipped", entry: { accountAlias, reason: reasons[0], allReasons: reasons } };
   }
-  const metrics = evaluateQuotaMetrics(ctx, quotaAccount, pool);
+  const metrics = evaluateQuotaMetrics(ctx, lookup, pool);
   return { kind: "ranked", candidate: buildSortableCandidate(accountAlias, false, getLoad(ctx, accountAlias), metrics, configOrder) };
 }
 
@@ -288,6 +275,7 @@ export function rankAccountCandidates(input: RankAccountCandidatesInput): RankAc
     input,
     quotaProvider,
     quotaOk,
+    targetIsLocal: isLocalMachineBindingKey(input.targetMachineId, input.localCoreId),
     identityDomain: quotaProvider ?? input.aiProgram.adapter,
     excludedSet: new Set(input.excludeAccountAliases ?? []),
     accountsById: new Map<string, QuotaAccount>(quotaOk ? input.quota.accounts.map((acc) => [acc.accountId, acc]) : []),
@@ -306,6 +294,7 @@ export function rankAccountCandidates(input: RankAccountCandidatesInput): RankAc
   const ranked: readonly RankedAccountCandidate[] = candidates.map((item) => ({
     accountAlias: item.accountAlias,
     borrowedExpiring: item.borrowedExpiring,
+    ...(item.unknownReason !== null ? { unknownReason: item.unknownReason } : {}),
   }));
   return { ranked, skipped, record: buildSelectionRecord(ctx, ranked, skipped) };
 }

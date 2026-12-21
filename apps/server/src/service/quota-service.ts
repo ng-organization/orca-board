@@ -30,6 +30,7 @@ export interface CreateQuotaServiceOptions {
   readonly accountsConfig: AccountsConfigMap;
   readonly accountBindings?: readonly AccountBindingEntry[] | undefined;
   readonly localCoreId?: string | null | undefined;
+  readonly getLocalCoreId?: (() => string | null | undefined) | undefined;
   readonly localMachineId?: string;
   readonly logger: ServerLogger;
   readonly now?: () => Date;
@@ -103,6 +104,7 @@ class QuotaServiceImpl implements QuotaService {
   private readonly accountsConfig: AccountsConfigMap;
   private readonly accountBindings: readonly AccountBindingEntry[] | undefined;
   private readonly localCoreId: string | null | undefined;
+  private readonly getLocalCoreId: (() => string | null | undefined) | undefined;
   private readonly localMachineId: string;
   private readonly logger: ServerLogger;
   private readonly now: () => Date;
@@ -123,11 +125,16 @@ class QuotaServiceImpl implements QuotaService {
     this.accountsConfig = options.accountsConfig;
     this.accountBindings = options.accountBindings;
     this.localCoreId = options.localCoreId;
+    this.getLocalCoreId = options.getLocalCoreId;
     this.localMachineId = options.localMachineId ?? LOCAL_MACHINE_CODE;
     this.logger = options.logger;
     this.now = options.now ?? (() => new Date());
     this.env = options.env;
     this.listLocalProcessesFn = options.listLocalProcesses;
+  }
+
+  private effectiveLocalCoreId(): string | null | undefined {
+    return this.getLocalCoreId?.() ?? this.localCoreId;
   }
 
   private computeNextManualRefreshAt(nowMs: number): string | null {
@@ -190,7 +197,7 @@ class QuotaServiceImpl implements QuotaService {
       machineId: this.localMachineId,
       accountsConfig: this.accountsConfig,
       accountBindings: this.accountBindings,
-      localCoreId: this.localCoreId,
+      localCoreId: this.effectiveLocalCoreId(),
       completedAtMs,
     });
     if (!parsed.ok) {
@@ -295,7 +302,7 @@ class QuotaServiceImpl implements QuotaService {
     return resolveAgentQuotaAccount(input, {
       accounts: this.accountsConfig,
       accountBindings: this.accountBindings,
-      localCoreId: this.localCoreId,
+      localCoreId: this.effectiveLocalCoreId(),
       machineId: this.localMachineId,
       runningInstances,
     });
