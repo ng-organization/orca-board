@@ -5,6 +5,7 @@ import {
   workGroupRosterDocName,
   type SetWorkGroupQueueInput,
   type SetWorkGroupQueueOutput,
+  type WorkGroupPendingQueueAdvance,
   type WorkGroupQueueAdvanced,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
@@ -13,17 +14,19 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
-import { casUpdateDoc } from "./work-group-doc-cas.ts";
+import { DocBackendUnavailableError, casUpdateDoc } from "./work-group-doc-cas.ts";
 import {
   buildMachineLookupFromViews,
   resolveTerminalRef,
+  sameTerminalRef,
   type MachineLookupContext,
+  type ResolvedTerminalRef,
 } from "./work-group-terminal-address.ts";
 
 export interface SetWorkGroupQueueContext {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
-  readonly boardService: BoardService;
+  readonly boardService: Pick<BoardService, "listMachineStates">;
   readonly store: StoragePort;
   readonly nowIso: string;
 }
@@ -36,14 +39,9 @@ export type StartIssueQueueOutcome =
   | { readonly ok: true; readonly issueQueue: readonly number[] }
   | { readonly ok: false; readonly message: string };
 
-export function normalizeStartIssueQueue(
-  issueNumber: number,
-  rawQueue?: readonly number[],
-): StartIssueQueueOutcome {
+export function normalizeStartIssueQueue(issueNumber: number, rawQueue?: readonly number[]): StartIssueQueueOutcome {
   if (rawQueue === undefined || rawQueue.length === 0) return { ok: true, issueQueue: [] };
-  if (new Set(rawQueue).size !== rawQueue.length) {
-    return { ok: false, message: "issueQueue must not contain duplicate issue numbers." };
-  }
+  if (new Set(rawQueue).size !== rawQueue.length) return { ok: false, message: "issueQueue must not contain duplicate issue numbers." };
   if (rawQueue[0] === issueNumber) return { ok: true, issueQueue: [...rawQueue] };
   if (!rawQueue.includes(issueNumber)) {
     const combined = [issueNumber, ...rawQueue];
@@ -62,9 +60,7 @@ export function formatLeadNameForIssue(existingName: string | undefined, nextIss
   const tag = `#${String(nextIssue)}`;
   const trimmed = existingName?.trim() ?? "";
   if (trimmed.length === 0) return `lead ${tag}`;
-  if (NAME_ISSUE_TAG_PATTERN.test(trimmed)) {
-    return trimmed.replace(NAME_ISSUE_TAG_PATTERN, tag).slice(0, MAX_LEAD_NAME_LENGTH);
-  }
+  if (NAME_ISSUE_TAG_PATTERN.test(trimmed)) return trimmed.replace(NAME_ISSUE_TAG_PATTERN, tag).slice(0, MAX_LEAD_NAME_LENGTH);
   const suffix = ` ${tag}`;
   return `${trimmed.slice(0, Math.max(0, MAX_LEAD_NAME_LENGTH - suffix.length))}${suffix}`;
 }
@@ -75,16 +71,19 @@ export async function updateLeadIssueLabels(params: {
   readonly leadTerminalId: string;
   readonly nextIssue: number;
   readonly machineCtx: MachineLookupContext;
-}): Promise<string> {
+}): Promise<string | undefined> {
+  if (params.herdrClient.setTerminalLabels === undefined) {
+    throw new DocBackendUnavailableError("herdrClient.setTerminalLabels is not configured");
+  }
   const leadAddress = resolveTerminalRef(params.leadTerminalId, params.machineCtx).address;
   const leadTerminal = params.terminals.find((t) => t.address === leadAddress);
-  const leadName = formatLeadNameForIssue(leadTerminal?.labels["orca.name"], params.nextIssue);
-  if (params.herdrClient.setTerminalLabels !== undefined) {
-    await params.herdrClient.setTerminalLabels({
-      terminal: leadAddress,
-      labels: { "orca.ticket": String(params.nextIssue), "orca.name": leadName },
-    });
+  const labels: Record<string, string> = { "orca.ticket": String(params.nextIssue) };
+  let leadName: string | undefined;
+  if (leadTerminal !== undefined) {
+    leadName = formatLeadNameForIssue(leadTerminal.labels["orca.name"], params.nextIssue);
+    labels["orca.name"] = leadName;
   }
+  await params.herdrClient.setTerminalLabels({ terminal: leadAddress, labels });
   return leadName;
 }
 
@@ -114,24 +113,15 @@ export type DoneIssueValidation =
 function validateSummaryAgainstHead(summary: string, head: number): DoneIssueValidation {
   const found = extractUniqueIssueNumberFromSummary(summary);
   if (found.kind === "missing") {
-    return {
-      ok: false,
-      message: `Done report for queued work group must identify current issue #${String(head)} via issueNumber or a single #<number> in summary.`,
-    };
+    return { ok: false, message: `Done report for queued work group must identify current issue #${String(head)} via issueNumber or a single #<number> in summary.` };
   }
   if (found.kind === "ambiguous") {
     const list = found.issues.map((n) => `#${String(n)}`).join(", ");
-    return {
-      ok: false,
-      message: `Done report summary mentions multiple issues (${list}); specify current issue #${String(head)} explicitly.`,
-    };
+    return { ok: false, message: `Done report summary mentions multiple issues (${list}); specify current issue #${String(head)} explicitly.` };
   }
   return found.issueNumber === head
     ? { ok: true, advanceFromIssue: head }
-    : {
-        ok: false,
-        message: `Done report references #${String(found.issueNumber)}, which does not match current queue head #${String(head)}.`,
-      };
+    : { ok: false, message: `Done report references #${String(found.issueNumber)}, which does not match current queue head #${String(head)}.` };
 }
 
 export function validateDoneIssueForRoster(
@@ -145,27 +135,17 @@ export function validateDoneIssueForRoster(
     if (explicitIssueNumber === undefined) return validateSummaryAgainstHead(summary, head);
     return explicitIssueNumber === head
       ? { ok: true, advanceFromIssue: head }
-      : {
-          ok: false,
-          message: `Report issueNumber #${String(explicitIssueNumber)} does not match current queue head #${String(head)}.`,
-        };
+      : { ok: false, message: `Report issueNumber #${String(explicitIssueNumber)} does not match current queue head #${String(head)}.` };
   }
   if (explicitIssueNumber !== undefined && explicitIssueNumber !== roster.issueNumber) {
-    return {
-      ok: false,
-      message: `Report issueNumber #${String(explicitIssueNumber)} does not match current group issue #${String(roster.issueNumber)}.`,
-    };
+    return { ok: false, message: `Report issueNumber #${String(explicitIssueNumber)} does not match current group issue #${String(roster.issueNumber)}.` };
   }
   return { ok: true };
 }
 
 export function appendCompletedIssue(completedIssues: readonly number[], completedIssue: number): number[] {
-  const next = completedIssues.includes(completedIssue)
-    ? [...completedIssues]
-    : [...completedIssues, completedIssue];
-  return next.length > WORK_GROUP_COMPLETED_ISSUES_MAX
-    ? next.slice(-WORK_GROUP_COMPLETED_ISSUES_MAX)
-    : next;
+  const next = completedIssues.includes(completedIssue) ? [...completedIssues] : [...completedIssues, completedIssue];
+  return next.length > WORK_GROUP_COMPLETED_ISSUES_MAX ? next.slice(-WORK_GROUP_COMPLETED_ISSUES_MAX) : next;
 }
 
 export function formatQueueAdvanceWakeText(params: {
@@ -183,18 +163,26 @@ export function formatQueueMismatchMessage(expectedHead: number, actualHead: num
   return `Report issue #${String(expectedHead)} no longer matches current queue head${headDesc}.`;
 }
 
+export function matchesPendingQueueAdvance(
+  pending: WorkGroupPendingQueueAdvance | undefined,
+  resolvedMember: ResolvedTerminalRef,
+  seq: number,
+  machineCtx: MachineLookupContext,
+): pending is WorkGroupPendingQueueAdvance {
+  return (
+    pending !== undefined &&
+    pending.seq === seq &&
+    (sameTerminalRef(pending.from, resolvedMember.terminalId, machineCtx) ||
+      sameTerminalRef(pending.from, resolvedMember.address, machineCtx))
+  );
+}
+
 export function dequeueIssueFromRoster(
   current: WorkGroupRosterDoc,
   expectedQueueHead: number,
 ):
   | { readonly ok: false; readonly actualHead: number | null }
-  | {
-      readonly ok: true;
-      readonly issueNumber: number;
-      readonly issueQueue: number[];
-      readonly completedIssues: number[];
-      readonly queueAdvanced: WorkGroupQueueAdvanced;
-    } {
+  | { readonly ok: true; readonly issueNumber: number; readonly issueQueue: number[]; readonly completedIssues: number[]; readonly queueAdvanced: WorkGroupQueueAdvanced } {
   if (current.issueQueue.length === 0 || current.issueQueue[0] !== expectedQueueHead) {
     return { ok: false, actualHead: current.issueQueue[0] ?? null };
   }
@@ -208,6 +196,12 @@ export function dequeueIssueFromRoster(
     completedIssues,
     queueAdvanced: { completedIssue: expectedQueueHead, nextIssue, remainingIssues: issueQueue },
   };
+}
+
+export function omitPendingQueueAdvance(roster: WorkGroupRosterDoc): WorkGroupRosterDoc {
+  const copy: WorkGroupRosterDoc = { ...roster };
+  delete copy.pendingQueueAdvance;
+  return copy;
 }
 
 export async function wakeLeadForReport(params: {
@@ -230,7 +224,7 @@ export async function wakeLeadForReport(params: {
       nextIssue: finalAdvanced.nextIssue,
       machineCtx: params.machineCtx,
     });
-    finalAdvanced = { ...finalAdvanced, leadName };
+    finalAdvanced = leadName !== undefined ? { ...finalAdvanced, leadName } : finalAdvanced;
   }
   params.onNotify?.();
   const leadAddress = resolveTerminalRef(params.leadRef, params.machineCtx).address;
@@ -252,11 +246,17 @@ export async function setWorkGroupQueueInDocs(
   input: SetWorkGroupQueueInput,
 ): Promise<WorkGroupResult<SetWorkGroupQueueOutput>> {
   const headIssue = input.issues[0];
-  if (headIssue === undefined) {
-    return { ok: false, code: "INVALID_INPUT", field: "issues", message: "issues must not be empty." };
+  if (headIssue === undefined) return { ok: false, code: "INVALID_INPUT", field: "issues", message: "issues must not be empty." };
+  if (ctx.herdrClient.setTerminalLabels === undefined) {
+    throw new DocBackendUnavailableError("herdrClient.setTerminalLabels is not configured");
   }
   const listed = await ctx.herdrClient.listTerminals(true);
-  const machineCtx = buildMachineLookupFromViews({ ...ctx, machines: listed.machines });
+  const machineCtx = buildMachineLookupFromViews({
+    boardService: ctx.boardService,
+    store: ctx.store,
+    machines: listed.machines,
+    nowIso: ctx.nowIso,
+  });
   const updated = await casUpdateDoc<WorkGroupRosterDoc, WorkGroupRosterDoc | null>({
     herdrClient: ctx.herdrClient,
     herdrDispatch: ctx.herdrDispatch,
@@ -286,7 +286,7 @@ export async function setWorkGroupQueueInDocs(
       issueNumber: updated.issueNumber,
       issueQueue: updated.issueQueue,
       completedIssues: updated.completedIssues,
-      leadName,
+      ...(leadName !== undefined ? { leadName } : {}),
     },
   };
 }

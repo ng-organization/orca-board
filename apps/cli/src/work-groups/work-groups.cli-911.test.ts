@@ -194,7 +194,7 @@ it("#911 标准1：orca --help（英文）列出全部 work-groups / slots 命�
 
 it("#911 标准1：work-groups / work-group / slots 每个子命令 --help 都退出 0，给出接口路径与中英文摘要", async () => {
   const forms = [
-    ...WORK_GROUP_SUBS.flatMap((s) => [["work-groups", s], ["work-group", s]]),
+    ...WORK_GROUP_SUBS.flatMap((s) => (s === "set-queue" ? [["work-groups", s], ["work-groups", "queue"], ["work-group", "queue"]] : [["work-groups", s], ["work-group", s]])),
     ...SLOT_SUBS.map((s) => ["slots", s]),
   ];
   for (const form of forms) {

@@ -57,6 +57,15 @@ it("rejects invalid report payloads including https:example.com and mixed bad li
   expect(validateWorkGroupReportInput(decideWithExtraBlank).ok).toBe(true);
 });
 
+it("accepts valid optional report.issueNumber on done payloads and rejects invalid values", () => {
+  expect(validateWorkGroupReportInput({ ...DONE, report: { ...DONE.report, issueNumber: 101 } }).ok).toBe(true);
+  for (const bad of [0, -5, 1.5, "101"]) {
+    const res = validateWorkGroupReportInput({ ...DONE, report: { ...DONE.report, issueNumber: bad } });
+    expect(res.ok, String(bad)).toBe(false);
+    expect(!res.ok ? res.failure.envelope.error.code : "").toBe("INVALID_INPUT");
+  }
+});
+
 it("sets orca.report.ref for done, clears stale orca.report.ref= for decide/stuck, and skips ENOENT", async () => {
   expect(buildLocalReportLabelArgs("t7", DONE)).toEqual([
     "label", "t7", "orca.report=done", "orca.report.seq=3", `orca.report.ref=${LINK}`,
