@@ -85,7 +85,7 @@ export function DesktopSidebarChrome(props: {
   const { locale, waitingAgentCount, isDisconnected, activeBottomEntry, sidebarRef, navHandlers, onToggleLocale, children } = props;
   return (
     <aside ref={sidebarRef} className="board-sidebar">
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain scroll-pt-(--size-sidebar-sticky-top) scroll-pb-(--size-sidebar-sticky-bottom)">
         <SidebarHeader
           locale={locale}
           waitingAgentCount={waitingAgentCount}
