@@ -7,6 +7,7 @@ import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale
 import type { BoardApiClientBundle, BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { AddDevicePanel } from "./AddDevicePanel.tsx";
+import { DevicePushControls, type DeviceTestPushState } from "./DevicePushControls.tsx";
 import { DeviceRevokeDialog } from "./DeviceRevokeDialog.tsx";
 import {
   computeCalibratedServerNowMs,
@@ -32,6 +33,8 @@ interface DeviceRowProps {
   readonly isCurrentDevice: boolean;
   readonly referenceServerNowMs: number;
   readonly isAnyRevoking: boolean;
+  readonly testPushState: DeviceTestPushState | undefined;
+  readonly onSendTestPush: (deviceId: DeviceId) => void;
   readonly onRequestRevoke: (triggerEl: HTMLElement) => void;
 }
 
@@ -41,6 +44,8 @@ function DeviceRowInfo(props: {
   readonly isCurrentDevice: boolean;
   readonly stale: boolean;
   readonly referenceServerNowMs: number;
+  readonly testPushState: DeviceTestPushState | undefined;
+  readonly onSendTestPush: (deviceId: DeviceId) => void;
 }): ReactElement {
   const { locale, device, isCurrentDevice, stale, referenceServerNowMs } = props;
   const relativeLastUsed = formatDeviceLastUsedRelative(locale, device.lastUsedAt, referenceServerNowMs);
@@ -67,6 +72,15 @@ function DeviceRowInfo(props: {
           {t(locale, "board.devices_last_used", { relative: relativeLastUsed })}
         </span>
       </div>
+      {device.push !== undefined ? (
+        <DevicePushControls
+          locale={locale}
+          deviceId={device.id}
+          push={device.push}
+          testPushState={props.testPushState}
+          onSendTestPush={props.onSendTestPush}
+        />
+      ) : null}
       {stale ? (
         <p className="m-0 text-caption leading-body wrap-anywhere text-status-waiting-fg">
           {t(locale, "board.devices_stale_revoke_hint")}
@@ -87,6 +101,7 @@ function DeviceRow(props: DeviceRowProps): ReactElement {
       <DeviceRowInfo
         locale={locale} device={device} isCurrentDevice={isCurrentDevice}
         stale={stale} referenceServerNowMs={referenceServerNowMs}
+        testPushState={props.testPushState} onSendTestPush={props.onSendTestPush}
       />
       {!isCurrentDevice ? (
         <button
@@ -180,6 +195,8 @@ function DevicesListSection(props: {
           key={device.id} locale={locale} device={device}
           isCurrentDevice={currentDeviceId !== null && device.id === currentDeviceId}
           referenceServerNowMs={referenceServerNowMs} isAnyRevoking={controller.revokingDeviceId !== null}
+          testPushState={controller.testPushStates[device.id]}
+          onSendTestPush={controller.sendTestPush}
           onRequestRevoke={(triggerEl) => { props.onRequestRevoke(device, triggerEl); }}
         />
       ))}

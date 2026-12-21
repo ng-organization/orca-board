@@ -17,6 +17,7 @@ import { HEALTH_PROBE_PATH, isFetchNetworkError } from "../shell/host-reachabili
 
 export interface BoardClientContext {
   readonly lastEventId?: string;
+  readonly keepalive?: boolean;
 }
 
 export type BoardContractClient = ContractRouterClient<Contract, BoardClientContext>;
@@ -87,9 +88,20 @@ function buildBoardApiHeaders(
 }
 
 export function createBoardApiClient(options: CreateBoardApiClientOptions): BoardApiClientBundle {
+  const fetchWithKeepalive = (
+    request: Request,
+    init: RequestInit | undefined,
+    extra: { readonly context: BoardClientContext },
+  ): Promise<Response> => {
+    const fetchImpl = options.fetch ?? globalThis.fetch;
+    if (extra.context.keepalive === true) {
+      return fetchImpl(request, { ...init, keepalive: true });
+    }
+    return fetchImpl(request, init);
+  };
   const link = new OpenAPILink<BoardClientContext>(contract, {
     url: normalizeBoardApiUrl(options.baseUrl),
-    ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+    fetch: fetchWithKeepalive,
     headers: ({ context }): Record<string, string> =>
       buildBoardApiHeaders(options.getToken, context.lastEventId),
   });

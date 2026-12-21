@@ -1,5 +1,6 @@
 import type { AgentId, ProjectGroup, ProjectId, TerminalId } from "@orca-board/contract";
 import {
+  agentUnhandledTier,
   buildTreeEntriesAndRawParents,
   collectNonBaseTerminals,
   compareOptionalPinOrder,
@@ -10,6 +11,7 @@ import {
   type PinOrderKey,
   type TerminalEntry,
   type TreeEntry,
+  type UnhandledPriorityTier,
 } from "../../terminals/tree/team-tree-roles.ts";
 
 interface BaseTreeNode<TItem> {
@@ -25,6 +27,7 @@ interface BaseTreeNode<TItem> {
   readonly subtreeAgentCount: number;
   readonly subtreeWaitingCount: number;
   readonly earliestWaitingSince: string | null;
+  readonly unhandledTier: UnhandledPriorityTier;
   readonly subtreePlainCount: number;
 }
 
@@ -43,6 +46,7 @@ export interface ProjectTreeSection {
   readonly earliestPin: PinOrderKey | null;
   readonly waitingCount: number;
   readonly earliestWaitingSince: string | null;
+  readonly unhandledTier: UnhandledPriorityTier;
   readonly agentCount: number;
   readonly plainCount: number;
 }
@@ -70,9 +74,18 @@ function compareWaitingOrder(
   return 0;
 }
 
+function minUnhandledTier(
+  a: UnhandledPriorityTier,
+  b: UnhandledPriorityTier,
+): UnhandledPriorityTier {
+  return a <= b ? a : b;
+}
+
 function compareGroupNodes(a: TeamGroupTreeNode, b: TeamGroupTreeNode): number {
   const waitDiff = compareWaitingOrder(a.earliestWaitingSince, b.earliestWaitingSince);
-  return waitDiff !== 0 ? waitDiff : compareText(a.item.groupName, b.item.groupName);
+  if (waitDiff !== 0) return waitDiff;
+  const tierDiff = a.unhandledTier - b.unhandledTier;
+  return tierDiff !== 0 ? tierDiff : compareText(a.item.groupName, b.item.groupName);
 }
 
 function compareTreeNodes(a: AnyTreeNode, b: AnyTreeNode): number {
@@ -94,6 +107,8 @@ function compareProjectTreeSections(a: ProjectTreeSection, b: ProjectTreeSection
   if (pinDiff !== 0) return pinDiff;
   const waitDiff = compareWaitingOrder(a.earliestWaitingSince, b.earliestWaitingSince);
   if (waitDiff !== 0) return waitDiff;
+  const tierDiff = a.unhandledTier - b.unhandledTier;
+  if (tierDiff !== 0) return tierDiff;
   const nameDiff = compareText(a.project.name, b.project.name);
   return nameDiff !== 0 ? nameDiff : compareText(a.project.id, b.project.id);
 }
@@ -145,6 +160,7 @@ function partitionNodes(nodes: readonly AnyTreeNode[]) {
   let agentCount = 0;
   let waitingCount = 0;
   let earliestWaitingSince: string | null = null;
+  let unhandledTier: UnhandledPriorityTier = 3;
   let earliestPin: PinOrderKey | null = null;
   let plainCount = 0;
   for (const node of nodes) {
@@ -152,6 +168,7 @@ function partitionNodes(nodes: readonly AnyTreeNode[]) {
     agentCount += node.subtreeAgentCount;
     waitingCount += node.subtreeWaitingCount;
     earliestWaitingSince = minTimestamp(earliestWaitingSince, node.earliestWaitingSince);
+    unhandledTier = minUnhandledTier(unhandledTier, node.unhandledTier);
     earliestPin = minPinOrderKey(earliestPin, node.earliestPin);
     plainCount += node.subtreePlainCount;
     if (node.containsAgent || node.containsPinned) visible.push(node);
@@ -162,7 +179,7 @@ function partitionNodes(nodes: readonly AnyTreeNode[]) {
   }
   return {
     visible, collapsedPlain, collapsedPlainCount,
-    terminalCount, agentCount, waitingCount, earliestWaitingSince, earliestPin, plainCount,
+    terminalCount, agentCount, waitingCount, earliestWaitingSince, unhandledTier, earliestPin, plainCount,
   };
 }
 
@@ -185,12 +202,14 @@ function buildNode(
       visibleChildren: s.visible, collapsedPlainChildren: s.collapsedPlain,
       collapsedPlainCount: s.collapsedPlainCount, subtreeTerminalCount: s.terminalCount,
       subtreeAgentCount: s.agentCount, subtreeWaitingCount: s.waitingCount,
-      earliestWaitingSince: s.earliestWaitingSince, subtreePlainCount: s.plainCount,
+      earliestWaitingSince: s.earliestWaitingSince, unhandledTier: s.unhandledTier, subtreePlainCount: s.plainCount,
     };
   }
   const subtreeAgentCount = s.agentCount + (item.kind === "agent" ? 1 : 0);
   const isWaiting = item.kind === "agent" && item.agent.status === "waiting";
   const selfWaitingSince = isWaiting ? item.agent.statusSince : null;
+  const selfUnhandledTier: UnhandledPriorityTier =
+    item.kind === "agent" ? agentUnhandledTier(item.agent.status) : 3;
   const earliestPin = minPinOrderKey(s.earliestPin, pinOrderKeyOfEntry(item));
   return {
     item, depth, containsAgent: subtreeAgentCount > 0,
@@ -199,6 +218,7 @@ function buildNode(
     collapsedPlainCount: s.collapsedPlainCount, subtreeTerminalCount: s.terminalCount + 1,
     subtreeAgentCount, subtreeWaitingCount: s.waitingCount + (isWaiting ? 1 : 0),
     earliestWaitingSince: minTimestamp(s.earliestWaitingSince, selfWaitingSince),
+    unhandledTier: minUnhandledTier(s.unhandledTier, selfUnhandledTier),
     subtreePlainCount: s.plainCount + (item.kind === "plain" ? 1 : 0),
   };
 }
@@ -251,7 +271,9 @@ export function buildTerminalTree(
       collapsedPlainCount: s.collapsedPlainCount,
       hasPinned: s.earliestPin !== null, earliestPin: s.earliestPin,
       waitingCount: s.waitingCount,
-      earliestWaitingSince: s.earliestWaitingSince, agentCount: s.agentCount,
+      earliestWaitingSince: s.earliestWaitingSince,
+      unhandledTier: s.unhandledTier,
+      agentCount: s.agentCount,
       plainCount: s.plainCount,
     });
   }

@@ -1,5 +1,6 @@
 import {
   ListDevicesOutputSchema,
+  SendTestPushOutputSchema,
   type DeviceId,
   type DeviceSummary,
   type ListDevicesOutput,
@@ -13,6 +14,7 @@ import {
   type BoardApiErrorCode,
   type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
+import type { DeviceTestPushState } from "./DevicePushControls.tsx";
 
 interface ApiErrorInfo {
   readonly code: BoardApiErrorCode;
@@ -37,10 +39,12 @@ export interface DevicesController {
   readonly confirmingDevice: DeviceSummary | null;
   readonly revokingDeviceId: DeviceId | null;
   readonly actionError: ApiErrorInfo | null;
+  readonly testPushStates: Readonly<Record<string, DeviceTestPushState>>;
   readonly retryList: () => void;
   readonly requestRevoke: (device: DeviceSummary) => void;
   readonly cancelRevoke: () => void;
   readonly confirmRevoke: (device: DeviceSummary) => void;
+  readonly sendTestPush: (deviceId: DeviceId) => void;
 }
 
 function toApiErrorInfo(err: unknown): ApiErrorInfo {
@@ -111,6 +115,46 @@ function useDevicesListEffect(params: {
   }, [apiBundle, mountedRef, paramsRef, reloadNonce, setListState]);
 }
 
+function useSendTestPushAction(
+  mountedRef: React.RefObject<boolean>,
+  paramsRef: React.RefObject<UseDevicesControllerParams>,
+) {
+  const [testPushStates, setTestPushStates] = useState<Readonly<Record<string, DeviceTestPushState>>>({});
+  const inFlightTestPushRef = useRef<Set<DeviceId>>(new Set());
+
+  const sendTestPush = useCallback((deviceId: DeviceId): void => {
+    if (inFlightTestPushRef.current.has(deviceId)) return;
+    inFlightTestPushRef.current.add(deviceId);
+    setTestPushStates((prev) => ({ ...prev, [deviceId]: { status: "sending" } }));
+    paramsRef.current.apiBundle.client.alerts
+      .sendTestPush({ deviceId })
+      .then((raw) => {
+        inFlightTestPushRef.current.delete(deviceId);
+        if (!mountedRef.current) return;
+        const parsed = SendTestPushOutputSchema.safeParse(raw);
+        if (parsed.success && parsed.data.status === "ok") {
+          setTestPushStates((prev) => ({ ...prev, [deviceId]: { status: "sent" } }));
+        } else {
+          const expired = parsed.success && parsed.data.status === "expired";
+          setTestPushStates((prev) => ({ ...prev, [deviceId]: { status: "failed", expired } }));
+        }
+      })
+      .catch((err: unknown) => {
+        inFlightTestPushRef.current.delete(deviceId);
+        const info = toApiErrorInfo(err);
+        const handledGlobally = dispatchGlobalAuthOrVersionError(info, paramsRef.current);
+        if (!handledGlobally && mountedRef.current) {
+          setTestPushStates((prev) => ({
+            ...prev,
+            [deviceId]: { status: "failed", expired: info.code === "PUSH_SUBSCRIPTION_NOT_FOUND" },
+          }));
+        }
+      });
+  }, [mountedRef, paramsRef]);
+
+  return { testPushStates, sendTestPush };
+}
+
 export function useDevicesController(params: UseDevicesControllerParams): DevicesController {
   const [listState, setListState] = useState<DevicesListState>({ status: "loading" });
   const [reloadNonce, setReloadNonce] = useState<number>(0);
@@ -134,11 +178,9 @@ export function useDevicesController(params: UseDevicesControllerParams): Device
   const retryList = useCallback((): void => {
     setActionError(null); setListState({ status: "loading" }); setReloadNonce((n) => n + 1);
   }, []);
-
   const requestRevoke = useCallback((device: DeviceSummary): void => {
     if (!inFlightRevokeRef.current) { setActionError(null); setConfirmingDevice(device); }
   }, []);
-
   const cancelRevoke = useCallback((): void => {
     if (!inFlightRevokeRef.current) setConfirmingDevice(null);
   }, []);
@@ -153,8 +195,7 @@ export function useDevicesController(params: UseDevicesControllerParams): Device
       .then(() => {
         inFlightRevokeRef.current = false;
         if (mountedRef.current) {
-          setRevokingDeviceId(null);
-          setConfirmingDevice(null);
+          setRevokingDeviceId(null); setConfirmingDevice(null);
           setListState((prev) => removeDeviceFromState(prev, device.id));
           setReloadNonce((n) => n + 1);
         }
@@ -164,15 +205,16 @@ export function useDevicesController(params: UseDevicesControllerParams): Device
         const info = toApiErrorInfo(err);
         const handledGlobally = dispatchGlobalAuthOrVersionError(info, paramsRef.current);
         if (mountedRef.current) {
-          setRevokingDeviceId(null);
-          setConfirmingDevice(null);
+          setRevokingDeviceId(null); setConfirmingDevice(null);
           if (!handledGlobally) setActionError(info);
         }
       });
   }, []);
 
+  const { testPushStates, sendTestPush } = useSendTestPushAction(mountedRef, paramsRef);
+
   return {
-    listState, confirmingDevice, revokingDeviceId, actionError,
-    retryList, requestRevoke, cancelRevoke, confirmRevoke,
+    listState, confirmingDevice, revokingDeviceId, actionError, testPushStates,
+    retryList, requestRevoke, cancelRevoke, confirmRevoke, sendTestPush,
   };
 }

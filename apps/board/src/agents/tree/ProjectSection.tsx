@@ -191,7 +191,7 @@ function ProjectSectionView(props: ProjectSectionProps): ReactElement {
         section={section}
         isExpanded={props.isProjectExpanded}
       />
-      <ShellCollapsiblePanel className="px-1.5 pb-1.5">
+      <ShellCollapsiblePanel keepMounted className="px-1.5 pb-1.5">
         <ProjectTreeBlock
           locale={locale} displayName={displayName} section={section} isSidebar={isSidebar}
           expandedToggleIds={props.expandedToggleIds} referenceNowMs={props.referenceNowMs}
