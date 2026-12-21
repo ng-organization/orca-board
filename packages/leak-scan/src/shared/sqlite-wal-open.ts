@@ -1,21 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
+import { buildBloomFromPostings, computeBloomSha256, computeTargetBloomBytes } from "./sqlite-bloom.ts";
 import {
-  buildBloomFromPostings,
-  computeBloomSha256,
-  computeTargetBloomBytes,
-} from "./sqlite-bloom.ts";
-import {
-  DEFAULT_CACHE_BUSY_TIMEOUT_MS,
-  OwnerQuoteCacheError,
-  acquireWriteLockWithHolder,
-  cleanupStaleHolderFiles,
-  ensureDbFileCreatedPrivate,
-  isCorruptSqliteError,
-  removeDbFiles,
-  tightenDbFilePermissions,
-  toCacheIoError,
-  withResetFileLock,
+  DEFAULT_CACHE_BUSY_TIMEOUT_MS, OwnerQuoteCacheError, acquireWriteLockWithHolder,
+  cleanupStaleHolderFiles, ensureDbFileCreatedPrivate, extractSafeCacheErrorCode,
+  isCorruptSqliteError, removeDbFiles, tightenDbFilePermissions, toCacheIoError, withResetFileLock,
 } from "./sqlite-cache-error.ts";
+
+const DEFAULT_JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
+const AUTO_VACUUM_INCREMENTAL = 2;
+const DEFAULT_INCREMENTAL_VACUUM_PAGES = 4096;
 
 export type ReadInspectResult<T> =
   | { readonly kind: "ok"; readonly state: T }
@@ -31,27 +24,46 @@ function readJournalMode(db: DatabaseSync): string {
   return typeof rawMode === "string" ? rawMode.toLowerCase() : "";
 }
 
-function configureWalConnection(
+function readIntPragma(db: DatabaseSync, pragma: string): number {
+  const row = db.prepare(`PRAGMA ${pragma}`).get();
+  const value = row === undefined ? undefined : Object.values(row)[0];
+  return typeof value === "number" || typeof value === "bigint" ? Number(value) : -1;
+}
+
+export function runIncrementalVacuumIfNeeded(
   db: DatabaseSync,
-  dbPath: string,
-  busyTimeoutMs: number,
+  maxPages = DEFAULT_INCREMENTAL_VACUUM_PAGES,
 ): void {
+  const pages = Math.trunc(maxPages);
+  if (pages <= 0) return;
+  try {
+    if (readIntPragma(db, "auto_vacuum") !== AUTO_VACUUM_INCREMENTAL) return;
+    if (readIntPragma(db, "freelist_count") <= 0) return;
+    db.exec(`PRAGMA incremental_vacuum(${String(pages)});`);
+  } catch (err: unknown) {
+    const safeCode = extractSafeCacheErrorCode(err);
+    if (safeCode === "SQLITE_BUSY" || safeCode === "SQLITE_LOCKED") return;
+    throw err;
+  }
+}
+
+function configureWalConnection(db: DatabaseSync, dbPath: string, busyTimeoutMs: number): void {
   const timeout = Math.max(0, Math.trunc(busyTimeoutMs));
   db.exec(`PRAGMA busy_timeout = ${String(timeout)};`);
   db.exec("PRAGMA synchronous = NORMAL;");
   db.exec("PRAGMA temp_store = MEMORY;");
   db.exec("PRAGMA cache_size = -32768;");
   db.exec("PRAGMA wal_autocheckpoint = 4000;");
+  db.exec(`PRAGMA journal_size_limit = ${String(DEFAULT_JOURNAL_SIZE_LIMIT_BYTES)};`);
   if (readJournalMode(db) !== "wal") {
     let switchedMode = "";
     const release = acquireWriteLockWithHolder(dbPath, "init", () => {
+      if (readIntPragma(db, "page_count") === 0) db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
       const updated = db.prepare("PRAGMA journal_mode = WAL").get()?.["journal_mode"];
       switchedMode = typeof updated === "string" ? updated.toLowerCase() : "";
     });
     release();
-    if (switchedMode !== "wal") {
-      throw new OwnerQuoteCacheError("cache_io_error");
-    }
+    if (switchedMode !== "wal") throw new OwnerQuoteCacheError("cache_io_error");
   }
   tightenDbFilePermissions(dbPath);
 }

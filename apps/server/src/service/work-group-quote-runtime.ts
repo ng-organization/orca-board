@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import {
   exportPureHashSnapshot,
@@ -23,6 +24,18 @@ import {
 
 const OWNER_QUOTE_DB_FILE = "owner-quote.sqlite";
 const SNAPSHOT_TEMP_FILE = "hub-owner-quote.snapshot.sqlite";
+const NON_NEG_INT_RE = /^(?:0|[1-9][0-9]*)$/u;
+
+interface LocalQuoteSnapshotCacheKey {
+  readonly cacheDir: string;
+  readonly hashKeyHex: string;
+  readonly writeGen: number;
+}
+
+interface CachedLocalQuoteSnapshot {
+  readonly key: LocalQuoteSnapshotCacheKey;
+  readonly exported: ExportedQuoteSnapshot;
+}
 
 interface RuntimeWorkGroupQuoteSyncParams {
   readonly herdrClient: HerdrClientPort;
@@ -45,16 +58,59 @@ function resolveRuntimeOwnerQuoteCacheDir(
   return resolveDefaultOwnerQuoteCacheDir(effectiveEnv);
 }
 
-function exportLocalPureHashQuoteSnapshot(
-  cacheDir: string,
-  exportedAtMs: number,
-): ExportedQuoteSnapshot {
+function assertLocalQuoteDbExists(cacheDir: string): string {
   const localDbPath = join(cacheDir, OWNER_QUOTE_DB_FILE);
   if (!existsSync(localDbPath)) {
     throw new Error(
       "Local owner-quote index database is missing; cannot export pure-hash quote snapshot for remote dispatch.",
     );
   }
+  return localDbPath;
+}
+
+function isSameQuoteSnapshotCacheKey(
+  a: LocalQuoteSnapshotCacheKey,
+  b: LocalQuoteSnapshotCacheKey,
+): boolean {
+  return a.cacheDir === b.cacheDir && a.hashKeyHex === b.hashKeyHex && a.writeGen === b.writeGen;
+}
+
+function parseWriteGenValue(raw: unknown): number | null {
+  if (!(raw instanceof Uint8Array) || raw.byteLength === 0) return null;
+  const text = Buffer.from(raw).toString("utf8");
+  if (!NON_NEG_INT_RE.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+function readLocalQuoteSnapshotCacheKey(
+  cacheDir: string,
+  localDbPath: string,
+): LocalQuoteSnapshotCacheKey | null {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(localDbPath, { readOnly: true });
+    db.exec("BEGIN;");
+    const stmt = db.prepare("SELECT value FROM meta WHERE key = ?");
+    const rawKey = stmt.get("hash_key")?.["value"];
+    const rawGen = stmt.get("write_gen")?.["value"];
+    db.exec("COMMIT;");
+    if (!(rawKey instanceof Uint8Array) || rawKey.byteLength === 0) return null;
+    const writeGen = parseWriteGenValue(rawGen);
+    if (writeGen === null) return null;
+    return { cacheDir, hashKeyHex: Buffer.from(rawKey).toString("hex"), writeGen };
+  } catch (err: unknown) {
+    if (err instanceof Error) return null;
+    throw err;
+  } finally {
+    db?.close();
+  }
+}
+
+function exportLocalPureHashQuoteSnapshot(
+  cacheDir: string,
+  exportedAtMs: number,
+): ExportedQuoteSnapshot {
   const tempDir = mkdtempSync(join(tmpdir(), "orca-quote-snap-"));
   try {
     const snapshotPath = join(tempDir, SNAPSHOT_TEMP_FILE);
@@ -68,6 +124,29 @@ function exportLocalPureHashQuoteSnapshot(
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
+}
+
+function createCachedLocalQuoteSnapshotExporter(): (
+  cacheDir: string,
+  exportedAtMs: number,
+) => ExportedQuoteSnapshot {
+  let cached: CachedLocalQuoteSnapshot | null = null;
+  return (cacheDir: string, exportedAtMs: number): ExportedQuoteSnapshot => {
+    let localDbPath: string;
+    try {
+      localDbPath = assertLocalQuoteDbExists(cacheDir);
+    } catch (err: unknown) {
+      cached = null;
+      throw err;
+    }
+    const liveKey = readLocalQuoteSnapshotCacheKey(cacheDir, localDbPath);
+    if (cached !== null && liveKey !== null && isSameQuoteSnapshotCacheKey(cached.key, liveKey)) {
+      return cached.exported;
+    }
+    const exported = exportLocalPureHashQuoteSnapshot(cacheDir, exportedAtMs);
+    cached = liveKey !== null ? { key: liveKey, exported } : null;
+    return exported;
+  };
 }
 
 function addRemoteMachineFromAddress(
@@ -120,13 +199,14 @@ export function createRuntimeWorkGroupQuoteSync(
   params: RuntimeWorkGroupQuoteSyncParams,
 ): WorkGroupQuoteSync {
   const nowFn = params.now ?? (() => new Date());
+  const exportCachedSnapshot = createCachedLocalQuoteSnapshotExporter();
   return createWorkGroupQuoteSync({
     client: params.herdrClient,
     dispatch: params.herdrDispatch,
     now: () => nowFn().getTime(),
     exportSnapshot: () => {
       const cacheDir = resolveRuntimeOwnerQuoteCacheDir(params.homeDir, params.env);
-      return Promise.resolve(exportLocalPureHashQuoteSnapshot(cacheDir, nowFn().getTime()));
+      return Promise.resolve(exportCachedSnapshot(cacheDir, nowFn().getTime()));
     },
     listActiveMemberMachines: () =>
       listActiveRemoteMemberMachines({
