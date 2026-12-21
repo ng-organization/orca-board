@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { OutboundMessageIdSchema, SLASH_COMMAND_NAME_MAX_LENGTH, type AgentId, type OutboundMessageId, type SendAgentMessageInput, type SendableAgentStatus, type SlashCommand } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import { SLASH_COMMAND_TOKEN_PATTERN, type HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrStatus } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { inspectLocalProcess, type LocalProcessStatus } from "../adapters/process-tree.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
@@ -18,6 +18,35 @@ interface SlashCommandCandidate {
   readonly command: string;
   readonly trailingSpace: boolean;
   readonly rest: string;
+}
+
+/**
+ * Exhaustive classification of all 5 `herdr-core` `terminal.status.state` values (`HerdrStatus["state"]`):
+ * - `idle`: stopped at the input prompt waiting for input with no finished turn yet (e.g. right after startup; board `idle`).
+ * - `done`: finished a turn and stopped at the input prompt waiting for input (reported by Claude Code after answering;
+ *   board shows `new_reply` until read, then `idle`).
+ * - `working`: actively executing a turn; slash commands are not typed key-by-key into running work (pasted/queued instead).
+ * - `blocked`: stopped on an interactive approval/question/login dialog (board `waiting`); not sendable.
+ * - `error`: terminal reported an error (board `error`); not sendable.
+ *
+ * Both `idle` and `done` mean the terminal is waiting for input (eligible for key-by-key slash-command typing and
+ * residual prefix backspace cleanup). Because `herdr-core` `terminal.send` `if` only accepts `"idle" | "working"`
+ * with strict equality (`hc send --if`), `done` must omit `ifStatus` (`undefined`) rather than passing `"idle"`.
+ */
+const HERDR_STATE_WAITING_FOR_INPUT: Readonly<Record<HerdrStatus["state"], boolean>> = {
+  idle: true, done: true, working: false, blocked: false, error: false,
+};
+
+export function isHerdrStateWaitingForInput(
+  state: HerdrStatus["state"] | null | undefined,
+): state is "idle" | "done" {
+  return state !== null && state !== undefined && HERDR_STATE_WAITING_FOR_INPUT[state];
+}
+
+function resolveHerdrSendIfStatus(
+  state: HerdrStatus["state"] | null | undefined,
+): "idle" | "working" | undefined {
+  return state === "working" ? "working" : state === "idle" ? "idle" : undefined;
 }
 
 const SLASH_COMMAND_CANDIDATE_RE = new RegExp(
@@ -53,8 +82,9 @@ function isSafeToClearTypedPrefix(
   const kind = extractHerdrRpcErrorKind(err);
   if (kind !== null && UNSAFE_CLEANUP_RPC_KINDS.has(kind)) return false;
   if (after === null || after.hcAddress !== hcAddress) return false;
-  return after.terminal?.status?.state === "idle" && checkSendableRuntime(after, expectedStatus) === null;
+  return isHerdrStateWaitingForInput(after.terminal?.status?.state) && checkSendableRuntime(after, expectedStatus) === null;
 }
+
 export interface OwnerSendServiceOptions {
   readonly boardService: BoardService;
   readonly conversationService: ConversationService;
@@ -83,13 +113,11 @@ class OwnerSendServiceImpl implements OwnerSendService {
   constructor(options: OwnerSendServiceOptions) {
     this.options = options;
     this.now = options.now ?? (() => new Date());
-    this.remoteInspector =
-      options.inspectRemoteProcess ??
-      createRemoteProcessInspector({
-        herdrClient: options.herdrClient,
-        remoteQueue: options.remoteQueue ?? new PerMachineSerialQueue(),
-        timeoutSeconds: options.remoteExecTimeoutSeconds ?? 5,
-      });
+    this.remoteInspector = options.inspectRemoteProcess ?? createRemoteProcessInspector({
+      herdrClient: options.herdrClient,
+      remoteQueue: options.remoteQueue ?? new PerMachineSerialQueue(),
+      timeoutSeconds: options.remoteExecTimeoutSeconds ?? 5,
+    });
     this.dedupeStore = new OwnerSendDedupeStore({ now: this.now });
     options.boardService.onAgentLifecycleChange((ev) => {
       if (ev.kind === "removed") this.dedupeStore.deleteForAgent(ev.agentId);
@@ -105,7 +133,7 @@ class OwnerSendServiceImpl implements OwnerSendService {
       slashService === undefined ||
       this.options.herdrDispatch.typeSlashCommand === undefined ||
       runtime.summary.provider !== "claude_code" ||
-      runtime.terminal?.status?.state !== "idle"
+      !isHerdrStateWaitingForInput(runtime.terminal?.status?.state)
     ) {
       return null;
     }
@@ -116,15 +144,12 @@ class OwnerSendServiceImpl implements OwnerSendService {
       .catch((err: unknown) => ({ ok: false as const, code: "SLASH_COMMANDS_UNAVAILABLE" as const, reason: err instanceof Error ? err.message : String(err) }));
     if (!res.ok) {
       this.options.logger.warn("agent_slash_command_lookup_failed", {
-        agentId: runtime.summary.id,
-        command: candidate.command,
-        code: res.code,
+        agentId: runtime.summary.id, command: candidate.command, code: res.code,
         ...("reason" in res ? { reason: res.reason } : {}),
       });
       return null;
     }
-    if (!res.output.supported) return null;
-    return isRecognizedSlashCommand(res.output.commands, candidate.command) ? candidate : null;
+    return res.output.supported && isRecognizedSlashCommand(res.output.commands, candidate.command) ? candidate : null;
   }
 
   private async handleSlashArgsFailure(params: {
@@ -138,9 +163,7 @@ class OwnerSendServiceImpl implements OwnerSendService {
     const typedCount = 1 + params.slash.command.length + (params.slash.trailingSpace ? 1 : 0);
     const clearTyped = this.options.herdrDispatch.clearTypedSlashCommand?.bind(this.options.herdrDispatch);
     const after = this.options.boardService.getAgentRuntime(params.agentId);
-    const canClear =
-      clearTyped !== undefined &&
-      isSafeToClearTypedPrefix(params.err, after, params.hcAddress, params.expectedStatus);
+    const canClear = clearTyped !== undefined && isSafeToClearTypedPrefix(params.err, after, params.hcAddress, params.expectedStatus);
     if (!canClear) {
       this.options.logger.warn("agent_slash_command_args_send_failed", {
         agentId: params.agentId, messageId: params.messageId, command: params.slash.command,
@@ -166,6 +189,7 @@ class OwnerSendServiceImpl implements OwnerSendService {
     readonly hcAddress: string;
     readonly payload: string;
     readonly slash: SlashCommandCandidate | null;
+    readonly waitingForInput: boolean;
     readonly ifStatus: "idle" | "working" | undefined;
     readonly agentId: AgentId;
     readonly messageId: OutboundMessageId;
@@ -173,7 +197,7 @@ class OwnerSendServiceImpl implements OwnerSendService {
   }): Promise<{ readonly started: boolean | null | undefined }> {
     const ifStatusOpt = params.ifStatus !== undefined ? { ifStatus: params.ifStatus } : {};
     const typeSlash = this.options.herdrDispatch.typeSlashCommand?.bind(this.options.herdrDispatch);
-    if (params.slash === null || typeSlash === undefined || params.ifStatus !== "idle") {
+    if (params.slash === null || typeSlash === undefined || !params.waitingForInput) {
       const res = await this.options.herdrDispatch.sendToTerminal({
         terminal: params.hcAddress, text: params.payload, ...ifStatusOpt,
       });
@@ -226,15 +250,15 @@ class OwnerSendServiceImpl implements OwnerSendService {
     if (latest.hcAddress === null) {
       return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: latest.summary.machineCode };
     }
-    if (latest.hcAddress !== fresh.hcAddress) {
+    if (latest.hcAddress !== runtime.hcAddress || latest.hcAddress !== fresh.hcAddress) {
       return { ok: false, code: "TERMINAL_NOT_READY", agentId: input.agentId, retryAfterMs: 1_000 };
     }
-    const stillMatchesIdleSlash =
+    const stillWaitingForInput =
       latest.summary.provider === runtime.summary.provider &&
-      latest.terminal?.status?.state === "idle";
+      isHerdrStateWaitingForInput(latest.terminal?.status?.state);
     return {
       ok: true, fresh: latest, hcAddress: latest.hcAddress, watermark, payload,
-      slash: stillMatchesIdleSlash ? slashCandidate : null,
+      slash: stillWaitingForInput ? slashCandidate : null,
     };
   }
 
@@ -254,14 +278,13 @@ class OwnerSendServiceImpl implements OwnerSendService {
     if (blocked !== null) return blocked;
     const imageIds = input.imageIds ?? [];
     const resolvedImages = this.options.stagedImages.resolveForSend(input.agentId, imageIds);
-    if (!resolvedImages.ok) {
-      return { ok: false, code: "IMAGE_ATTACHMENT_NOT_FOUND", imageId: resolvedImages.missingImageId };
-    }
+    if (!resolvedImages.ok) return { ok: false, code: "IMAGE_ATTACHMENT_NOT_FOUND", imageId: resolvedImages.missingImageId };
     const imagePaths = resolvedImages.records.map((r) => r.remotePath);
     const target = await this.resolveAndCheckTarget(input, runtime, imagePaths);
     if (!target.ok) return target;
     const herdrState = target.fresh.terminal?.status?.state;
-    const ifStatus = herdrState === "working" ? "working" : herdrState === "idle" ? "idle" : undefined;
+    const waitingForInput = isHerdrStateWaitingForInput(herdrState);
+    const ifStatus = resolveHerdrSendIfStatus(herdrState);
     const trackDelivery = target.watermark.locateUnavailable !== true;
     if (trackDelivery) {
       this.options.conversationService.registerPendingOutboundMessage({
@@ -272,7 +295,7 @@ class OwnerSendServiceImpl implements OwnerSendService {
     let sendOutcome: { readonly started: boolean | null | undefined };
     try {
       sendOutcome = await this.dispatchPayload({
-        hcAddress: target.hcAddress, payload: target.payload, slash: target.slash, ifStatus,
+        hcAddress: target.hcAddress, payload: target.payload, slash: target.slash, waitingForInput, ifStatus,
         agentId: input.agentId, messageId, expectedStatus: input.expectedStatus,
       });
     } catch (err: unknown) {
