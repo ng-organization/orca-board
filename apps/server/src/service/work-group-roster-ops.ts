@@ -96,16 +96,9 @@ async function updateIndexDoc(
   });
 }
 
-type StartWorkGroupInDocsInput = Pick<StartWorkGroupInput, "projectId" | "issueNumber"> & {
-  readonly leadTerminalId: string;
-  readonly groupId?: WorkGroupDocGroupId;
-};
+type StartWorkGroupInDocsInput = Pick<StartWorkGroupInput, "projectId" | "issueNumber"> & { readonly leadTerminalId: string; readonly groupId?: WorkGroupDocGroupId };
 
-async function allocateFreshGroupRoster(
-  ctx: RosterOpContext,
-  input: StartWorkGroupInDocsInput,
-  issueQueue: readonly number[],
-): Promise<WorkGroupRosterDoc> {
+async function allocateFreshGroupRoster(ctx: RosterOpContext, input: StartWorkGroupInDocsInput, issueQueue: readonly number[]): Promise<WorkGroupRosterDoc> {
   const candidates = input.groupId !== undefined ? [input.groupId] : Array.from({ length: 8 }, () => generateGroupId(input.issueNumber));
   for (const groupId of candidates) {
     const roster: WorkGroupRosterDoc = {
@@ -126,11 +119,7 @@ async function allocateFreshGroupRoster(
   throw new DocBackendUnavailableError("failed to allocate unique work group id");
 }
 
-export async function startWorkGroupInDocs(
-  ctx: RosterOpContext,
-  input: StartWorkGroupInDocsInput,
-  issueQueue: readonly number[] = [],
-): Promise<StartWorkGroupOutput> {
+export async function startWorkGroupInDocs(ctx: RosterOpContext, input: StartWorkGroupInDocsInput, issueQueue: readonly number[] = []): Promise<StartWorkGroupOutput> {
   const roster = await allocateFreshGroupRoster(ctx, input, issueQueue);
   await casUpdateDoc({
     herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
