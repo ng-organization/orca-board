@@ -218,11 +218,7 @@ export const DEFAULT_ORCHESTRATION_LIMITS = {
   newGroupGraceSeconds: 180,
   supervisorIntervalSeconds: 30,
   gcSweepGapSeconds: 300,
-  accountQuotaCapPct: 100,
-  fiveHourQuotaCapPct: 90,
-  burnBeforeResetHours: 12,
-  borrowMinRemainingPct: 10,
-  quotaMaxStaleSeconds: 1800,
+  accountQuotaCapPct: 100, fiveHourQuotaCapPct: 90, burnBeforeResetHours: 12, borrowMinRemainingPct: 10, quotaMaxStaleSeconds: 1800,
 } as const;
 
 export const OrchestrationLimitsSchema = z.strictObject({
