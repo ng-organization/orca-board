@@ -29,6 +29,9 @@ const AlreadyResolvedParamsSchema = z.object({
 const RateLimitedParamsSchema = z.object({
   params: z.object({ retryAfterMs: z.number().positive() }),
 });
+const InternalErrorIdParamsSchema = z.object({
+  params: z.object({ errorId: z.string().regex(/^E-[0-9A-HJKMNP-TV-Z]{6}$/u) }),
+});
 
 export type BoardApiErrorCode =
   | AllErrorCode
@@ -130,6 +133,17 @@ export function extractObservedScreenMismatchReason(error: unknown): ObservedScr
   if (!(error instanceof ORPCError) || error.code !== "OBSERVED_SCREEN_MISMATCH") return null;
   const parsed = ObservedScreenMismatchErrorDataSchema.safeParse(error.data);
   return parsed.success ? parsed.data.params.reason : null;
+}
+
+export function extractInternalErrorId(error: unknown): string | null {
+  if (
+    !(error instanceof ORPCError) ||
+    classifyOrpcCodeAndStatus(error.code, error.status) !== "INTERNAL_ERROR"
+  ) {
+    return null;
+  }
+  const parsed = InternalErrorIdParamsSchema.safeParse(error.data);
+  return parsed.success ? parsed.data.params.errorId : null;
 }
 
 export function extractSlashCommandsUnavailableReason(error: unknown): string | null {

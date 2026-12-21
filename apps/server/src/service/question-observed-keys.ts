@@ -1,240 +1,127 @@
-import {
-  isAgentMachineReachable,
-  type AgentId,
-  type ApprovalAnswerPayload,
-  type AskUserAnswerEntry,
-  type AskUserAnswerPayload,
-  type ObservedFreeTextReason,
-  type ObservedScreenMismatchReason,
-  type PendingQuestion,
-  type QuestionId,
-  type SubmitQuestionAnswerPayload,
-  type TerminalId,
+import type {
+  AgentId,
+  PendingQuestion,
+  QuestionId,
+  SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { BoardService } from "./board-service.ts";
-import type { AnswerQuestionResult } from "./question-caller-meta.ts";
-import { validateAndBuildQuestionAnswer } from "./question-helpers.ts";
+import type { AnswerQuestionResult, QuestionServiceError } from "./question-caller-meta.ts";
 import type { CollectedObservedQuestions, ObservedReadOnlyReason } from "./question-observed-builder.ts";
 import {
-  isSameApprovalStillOnScreen,
-  isSameAskItemStillOnScreen,
-  planApprovalKeysForScreen,
-  planAskUserKeysForScreen,
-} from "./question-observed-screen.ts";
+  POST_KEY_MISMATCH_REASONS,
+  executeObservedQuestionAnswer,
+} from "./question-observed-press.ts";
 
-const POST_KEYS_RETRY_DELAYS_MS: readonly number[] = [50, 100, 150, 200];
-
-interface AnswerObservedQuestionParams {
-  readonly question: PendingQuestion;
+interface TrackerAnswerParams {
+  readonly questionId: QuestionId;
   readonly payload: SubmitQuestionAnswerPayload;
   readonly boardService: BoardService;
   readonly herdrDispatch: HerdrDispatchPort | undefined;
-  readonly answeredAt: string;
+  readonly logger: ServerLogger;
+  readonly now: () => Date;
+  readonly countPendingInMemory: () => number;
+  readonly ensureCollectedOnce: () => Promise<void>;
   readonly sleep?: (ms: number) => Promise<void>;
-}
-
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
-function checkObservedFreeTextGuard(
-  question: PendingQuestion,
-  payload: SubmitQuestionAnswerPayload,
-): ObservedFreeTextReason | null {
-  if (payload.kind === "approval") {
-    if (payload.message !== undefined) return "approval_message_not_allowed";
-    if (question.kind !== "approval") return "non_option_answer";
-    return null;
-  }
-  if (payload.answers.some((entry) => entry.freeText !== undefined)) {
-    return "free_text_not_allowed";
-  }
-  if (question.kind !== "ask_user" || question.askUser === undefined) {
-    return "non_option_answer";
-  }
-  for (const item of question.askUser.items) {
-    const entry = payload.answers.find((a) => a.question === item.question);
-    if (entry === undefined) continue;
-    const validLabels = new Set(item.options.map((opt) => opt.label));
-    if (entry.selectedLabels.length === 0 || entry.selectedLabels.some((lbl) => !validLabels.has(lbl))) {
-      return "non_option_answer";
-    }
-  }
-  return null;
-}
-
-async function readScreenText(boardService: BoardService, terminalId: TerminalId): Promise<string | null> {
-  try {
-    const res = await boardService.readTerminalScreen(terminalId);
-    if (!res.ok || res.output.incomplete) return null;
-    return res.output.content;
-  } catch (err: unknown) {
-    return err instanceof Error ? null : null;
-  }
-}
-
-async function sendKeysSafely(
-  sendKeys: NonNullable<HerdrDispatchPort["sendTerminalKeys"]>,
-  hcAddress: string,
-  keys: readonly string[],
-): Promise<boolean> {
-  try {
-    await sendKeys({ terminal: hcAddress, keys });
-    return true;
-  } catch (err: unknown) {
-    return err instanceof Error ? false : false;
-  }
-}
-
-async function confirmPromptClearedAfterKeys(params: {
-  readonly boardService: BoardService;
-  readonly terminalId: TerminalId;
-  readonly isStillSamePrompt: (screenText: string) => boolean;
-  readonly sleep: (ms: number) => Promise<void>;
-}): Promise<ObservedScreenMismatchReason | null> {
-  for (let attempt = 0; attempt <= POST_KEYS_RETRY_DELAYS_MS.length; attempt += 1) {
-    if (attempt > 0) await params.sleep(POST_KEYS_RETRY_DELAYS_MS[attempt - 1] ?? 200);
-    const afterScreen = await readScreenText(params.boardService, params.terminalId);
-    if (afterScreen === null) return "post_key_screen_read_failed";
-    if (!params.isStillSamePrompt(afterScreen)) return null;
-  }
-  return "screen_unchanged_after_keys";
-}
-
-async function verifyAndPressApproval(params: {
-  readonly question: PendingQuestion;
-  readonly payload: ApprovalAnswerPayload;
-  readonly boardService: BoardService;
-  readonly sendKeys: NonNullable<HerdrDispatchPort["sendTerminalKeys"]>;
-  readonly terminalId: TerminalId;
-  readonly hcAddress: string;
-  readonly sleep: (ms: number) => Promise<void>;
-}): Promise<ObservedScreenMismatchReason | null> {
-  const detail = params.question.approval;
-  if (detail === undefined) return "prompt_not_on_screen";
-  const beforeScreen = await readScreenText(params.boardService, params.terminalId);
-  if (beforeScreen === null) return "screen_read_failed";
-  const plan = planApprovalKeysForScreen(beforeScreen, detail, params.payload);
-  if (!plan.ok) return plan.reason;
-  if (!(await sendKeysSafely(params.sendKeys, params.hcAddress, plan.keys))) {
-    return "post_key_send_failed";
-  }
-  return confirmPromptClearedAfterKeys({
-    boardService: params.boardService, terminalId: params.terminalId,
-    isStillSamePrompt: (after) => isSameApprovalStillOnScreen(after, detail),
-    sleep: params.sleep,
-  });
-}
-
-async function verifyAndPressAskBatch(params: {
-  readonly question: PendingQuestion;
-  readonly payload: AskUserAnswerPayload;
-  readonly boardService: BoardService;
-  readonly sendKeys: NonNullable<HerdrDispatchPort["sendTerminalKeys"]>;
-  readonly terminalId: TerminalId;
-  readonly hcAddress: string;
-  readonly sleep: (ms: number) => Promise<void>;
-}): Promise<ObservedScreenMismatchReason | null> {
-  const detail = params.question.askUser;
-  if (detail === undefined) return "prompt_not_on_screen";
-  const byQuestion = new Map<string, AskUserAnswerEntry>(
-    params.payload.answers.map((entry) => [entry.question, entry]),
-  );
-  for (const item of detail.items) {
-    const entry = byQuestion.get(item.question);
-    if (entry === undefined) return "option_missing";
-    const beforeScreen = await readScreenText(params.boardService, params.terminalId);
-    if (beforeScreen === null) return "screen_read_failed";
-    const plan = planAskUserKeysForScreen(beforeScreen, item, entry);
-    if (!plan.ok) return plan.reason;
-    if (!(await sendKeysSafely(params.sendKeys, params.hcAddress, plan.keys))) {
-      return "post_key_send_failed";
-    }
-    const postErr = await confirmPromptClearedAfterKeys({
-      boardService: params.boardService, terminalId: params.terminalId,
-      isStillSamePrompt: (after) => isSameAskItemStillOnScreen(after, item),
-      sleep: params.sleep,
-    });
-    if (postErr !== null) return postErr;
-  }
-  return null;
-}
-
-function mismatchError(questionId: QuestionId, reason: ObservedScreenMismatchReason): AnswerQuestionResult {
-  return { ok: false, code: "OBSERVED_SCREEN_MISMATCH", questionId, reason };
-}
-
-async function executeObservedQuestionAnswer(
-  params: AnswerObservedQuestionParams,
-): Promise<AnswerQuestionResult> {
-  const { question, payload, boardService, herdrDispatch, answeredAt } = params;
-  const isMultiItemAsk = question.kind === "ask_user" && (question.askUser?.items.length ?? 0) > 1;
-  if (question.kind === "login" || !question.answerableOnBoard || question.agentId === null || isMultiItemAsk) {
-    return {
-      ok: false, code: "QUESTION_NOT_ANSWERABLE_ON_BOARD", questionId: question.id,
-      reason: question.kind === "login" ? "login_on_machine" : "observed_terminal_only",
-    };
-  }
-  const freeTextViolation = checkObservedFreeTextGuard(question, payload);
-  if (freeTextViolation !== null) {
-    return { ok: false, code: "OBSERVED_FREE_TEXT_NOT_ALLOWED", questionId: question.id, reason: freeTextViolation };
-  }
-  const built = validateAndBuildQuestionAnswer({ question, payload, answeredAt });
-  if (!built.ok) {
-    return { ok: false, code: "INVALID_QUESTION_ANSWER", questionId: question.id, reason: built.reason };
-  }
-  const runtime = boardService.getAgentRuntime(question.agentId);
-  if (
-    runtime === null || runtime.hcAddress === null ||
-    !isAgentMachineReachable(runtime.summary) || herdrDispatch?.sendTerminalKeys === undefined
-  ) {
-    return mismatchError(question.id, "screen_read_failed");
-  }
-  const sendKeys = herdrDispatch.sendTerminalKeys.bind(herdrDispatch);
-  const sleep = params.sleep ?? defaultSleep;
-  const mismatch = payload.kind === "approval"
-    ? await verifyAndPressApproval({ question, payload, boardService, sendKeys, terminalId: runtime.summary.terminalId, hcAddress: runtime.hcAddress, sleep })
-    : await verifyAndPressAskBatch({ question, payload, boardService, sendKeys, terminalId: runtime.summary.terminalId, hcAddress: runtime.hcAddress, sleep });
-  if (mismatch !== null) return mismatchError(question.id, mismatch);
-  return { ok: true, output: { questionId: question.id, serverTime: answeredAt, answer: built.resolved } };
 }
 
 function buildObservedFingerprint(question: PendingQuestion): string {
   return JSON.stringify({
-    agentId: question.agentId, askedAt: question.askedAt, kind: question.kind,
-    approval: question.approval ?? null, askUser: question.askUser ?? null,
+    agentId: question.agentId,
+    askedAt: question.askedAt,
+    kind: question.kind,
+    approval: question.approval ?? null,
+    askUser: question.askUser ?? null,
   });
+}
+
+function logObservedAnswerFailure(
+  logger: ServerLogger,
+  err: QuestionServiceError,
+  questionId: QuestionId,
+  agentId: AgentId | null,
+): void {
+  const reason = "reason" in err ? err.reason : err.code;
+  const keysSent = err.code === "OBSERVED_SCREEN_MISMATCH" && POST_KEY_MISMATCH_REASONS.has(err.reason);
+  logger.operation("observed_question_answer_failed", {
+    questionId,
+    ...(agentId !== null ? { agentId } : {}),
+    errorCode: err.code,
+    reason,
+    keysSent,
+  });
+}
+
+function canReuseCachedAnswerable(
+  item: PendingQuestion,
+  cached: PendingQuestion | undefined,
+  observed: CollectedObservedQuestions,
+): cached is PendingQuestion {
+  return (
+    cached !== undefined &&
+    !item.answerableOnBoard &&
+    item.kind !== "login" &&
+    observed.extractionUnavailableIds?.has(item.id) === true &&
+    cached.agentId !== null &&
+    cached.agentId === item.agentId &&
+    cached.askedAt === item.askedAt
+  );
 }
 
 export class ObservedQuestionTracker {
   private readonly readOnlyIds = new Map<QuestionId, ObservedReadOnlyReason>();
   private readonly answerableById = new Map<QuestionId, PendingQuestion>();
+  private readonly agentIdByQuestionId = new Map<QuestionId, AgentId>();
   private readonly answeredFingerprintByAgent = new Map<AgentId, string>();
+  private readonly answeredAskedAtByAgent = new Map<AgentId, string>();
   private readonly agentQueues = new Map<AgentId, Promise<void>>();
 
   clearAgentAnswered(agentId: AgentId): void {
     this.answeredFingerprintByAgent.delete(agentId);
+    this.answeredAskedAtByAgent.delete(agentId);
+  }
+
+  private isAlreadyAnsweredItem(
+    effective: PendingQuestion,
+    extractionUnavailable: boolean,
+  ): boolean {
+    if (effective.agentId === null) return false;
+    if (this.answeredFingerprintByAgent.get(effective.agentId) === buildObservedFingerprint(effective)) {
+      return true;
+    }
+    return extractionUnavailable && this.answeredAskedAtByAgent.get(effective.agentId) === effective.askedAt;
+  }
+
+  private recordVisibleItem(
+    item: PendingQuestion,
+    effective: PendingQuestion,
+    observed: CollectedObservedQuestions,
+  ): void {
+    if (effective.answerableOnBoard) {
+      this.answerableById.set(effective.id, effective);
+      return;
+    }
+    const readOnlyReason = observed.readOnlyIds.get(item.id);
+    if (readOnlyReason !== undefined) {
+      this.readOnlyIds.set(item.id, readOnlyReason);
+    }
   }
 
   applyCollected(observed: CollectedObservedQuestions): readonly PendingQuestion[] {
+    const previousAnswerable = new Map(this.answerableById);
     this.readOnlyIds.clear();
     this.answerableById.clear();
+    this.agentIdByQuestionId.clear();
     const visible: PendingQuestion[] = [];
     for (const item of observed.items) {
-      if (
-        item.agentId !== null &&
-        this.answeredFingerprintByAgent.get(item.agentId) === buildObservedFingerprint(item)
-      ) {
-        continue;
-      }
-      visible.push(item);
-      const ro = observed.readOnlyIds.get(item.id);
-      if (ro !== undefined) this.readOnlyIds.set(item.id, ro);
-      if (observed.answerableById.has(item.id)) this.answerableById.set(item.id, item);
+      if (item.agentId !== null) this.agentIdByQuestionId.set(item.id, item.agentId);
+      const cached = previousAnswerable.get(item.id);
+      const effective = canReuseCachedAnswerable(item, cached, observed) ? cached : item;
+      const extractionUnavailable = observed.extractionUnavailableIds?.has(item.id) === true;
+      if (this.isAlreadyAnsweredItem(effective, extractionUnavailable)) continue;
+      visible.push(effective);
+      this.recordVisibleItem(item, effective, observed);
     }
     return visible;
   }
@@ -249,8 +136,7 @@ export class ObservedQuestionTracker {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const nextChain = prev.then(() => gate);
-    this.agentQueues.set(agentId, nextChain);
+    this.agentQueues.set(agentId, prev.then(() => gate));
     await prev;
     try {
       return await work();
@@ -259,33 +145,31 @@ export class ObservedQuestionTracker {
     }
   }
 
-  async answer(params: {
-    readonly questionId: QuestionId;
-    readonly payload: SubmitQuestionAnswerPayload;
-    readonly boardService: BoardService;
-    readonly herdrDispatch: HerdrDispatchPort | undefined;
-    readonly logger: ServerLogger;
-    readonly now: () => Date;
-    readonly countPendingInMemory: () => number;
-    readonly ensureCollectedOnce: () => Promise<void>;
-    readonly sleep?: (ms: number) => Promise<void>;
-  }): Promise<AnswerQuestionResult> {
+  async answer(params: TrackerAnswerParams): Promise<AnswerQuestionResult> {
+    const res = await this.answerInternal(params);
+    if (!res.ok) {
+      const agentId =
+        this.answerableById.get(params.questionId)?.agentId ??
+        this.agentIdByQuestionId.get(params.questionId) ??
+        null;
+      logObservedAnswerFailure(params.logger, res, params.questionId, agentId);
+    }
+    return res;
+  }
+
+  private async answerInternal(params: TrackerAnswerParams): Promise<AnswerQuestionResult> {
     const { questionId } = params;
     if (questionId.startsWith("q:login_")) {
       return { ok: false, code: "QUESTION_NOT_ANSWERABLE_ON_BOARD", questionId, reason: "login_on_machine" };
     }
-    if (!this.hasQuestion(questionId)) {
-      await params.ensureCollectedOnce();
-    }
+    if (!this.hasQuestion(questionId)) await params.ensureCollectedOnce();
     const readOnlyReason = this.readOnlyIds.get(questionId);
     if (readOnlyReason !== undefined) {
       return { ok: false, code: "QUESTION_NOT_ANSWERABLE_ON_BOARD", questionId, reason: readOnlyReason };
     }
     const question = this.answerableById.get(questionId);
     const agentId = question?.agentId ?? null;
-    if (question === undefined || agentId === null) {
-      return { ok: false, code: "QUESTION_NOT_FOUND", questionId };
-    }
+    if (question === undefined || agentId === null) return { ok: false, code: "QUESTION_NOT_FOUND", questionId };
     const fingerprint = buildObservedFingerprint(question);
     return this.enqueueForAgent(agentId, async () => {
       if (this.answeredFingerprintByAgent.get(agentId) === fingerprint) {
@@ -302,6 +186,7 @@ export class ObservedQuestionTracker {
       });
       if (res.ok) {
         this.answeredFingerprintByAgent.set(agentId, fingerprint);
+        this.answeredAskedAtByAgent.set(agentId, question.askedAt);
         this.answerableById.delete(questionId);
         params.boardService.notifyQuestionsChanged?.("answered", questionId, params.countPendingInMemory());
         params.logger.operation("observed_question_answered", { questionId, kind: question.kind, agentId });
@@ -313,7 +198,9 @@ export class ObservedQuestionTracker {
   clearAll(): void {
     this.readOnlyIds.clear();
     this.answerableById.clear();
+    this.agentIdByQuestionId.clear();
     this.answeredFingerprintByAgent.clear();
+    this.answeredAskedAtByAgent.clear();
     this.agentQueues.clear();
   }
 }

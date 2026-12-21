@@ -60,9 +60,11 @@ function buildMultiSelectKeys(
   const wanted = new Set(selectedLabels);
   const keys: string[] = [];
   let current = cursorIndex;
-  for (const [idx, opt] of item.options.entries()) {
+  for (let idx = 0; idx < submitRow.index; idx += 1) {
+    const itemOpt = item.options[idx];
+    const shouldBeChecked = itemOpt !== undefined && wanted.has(itemOpt.label);
     const isChecked = screenOptions[idx]?.checked === true;
-    if (wanted.has(opt.label) !== isChecked) {
+    if (shouldBeChecked !== isChecked) {
       keys.push(...buildMoveKeys(current, idx), "space");
       current = idx;
     }

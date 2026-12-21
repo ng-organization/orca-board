@@ -10,6 +10,7 @@ import {
   type ConversationSessionId,
   type PendingQuestion,
   type QuestionId,
+  type TerminalId,
 } from "@orca-board/contract";
 import {
   extractObservedQuestionFromBlocks,
@@ -38,11 +39,24 @@ export interface CollectedObservedQuestions {
   readonly items: readonly PendingQuestion[];
   readonly readOnlyIds: ReadonlyMap<QuestionId, ObservedReadOnlyReason>;
   readonly answerableById: ReadonlyMap<QuestionId, PendingQuestion>;
+  readonly extractionUnavailableIds?: ReadonlySet<QuestionId>;
 }
 
 const URL_OR_TOKEN_PATTERN = /\b[a-z][a-z0-9+.-]{1,15}:\/\/|\b(?:token|code|secret|state|nonce)=[^\s&]+/iu;
 const MAX_FULL_TOOL_INPUT_BYTES = 128 * 1024;
 const MAX_FULL_TOOL_INPUT_PAGES = 4;
+
+type ExtractionAttemptResult =
+  | {
+      readonly ok: true;
+      readonly sessionAvailable: boolean;
+      readonly extracted: ExtractedObservedQuestion | null;
+    }
+  | { readonly ok: false; readonly cause: unknown };
+
+type FallbackScreenReadResult =
+  | { readonly ok: true; readonly content: string | null }
+  | { readonly ok: false; readonly cause: unknown };
 
 function sanitizeLoginReason(raw: string | null, homeDir?: string): string | null {
   if (raw === null) return null;
@@ -133,22 +147,73 @@ function normalizeObservedAskDetail(detail: AskUserQuestionDetail): AskUserQuest
   };
 }
 
+function isObservedAgentReachableForKeys(
+  agent: AgentSummary,
+  boardService: BoardService,
+): boolean {
+  if (!isAgentMachineReachable(agent) || agent.terminalId.trim().length === 0) {
+    return false;
+  }
+  const runtime = boardService.getAgentRuntime(agent.id);
+  return runtime !== null && runtime.hcAddress !== null && runtime.machineInfo.machineConnected;
+}
+
 function canAnswerObservedExtraction(
   agent: AgentSummary,
   boardService: BoardService,
   extracted: ExtractedObservedQuestion | null,
 ): boolean {
-  if (extracted === null || !isAgentMachineReachable(agent) || agent.terminalId.trim().length === 0) {
-    return false;
-  }
-  const runtime = boardService.getAgentRuntime(agent.id);
-  if (runtime === null || runtime.hcAddress === null || !runtime.machineInfo.machineConnected) {
+  if (extracted === null || !isObservedAgentReachableForKeys(agent, boardService)) {
     return false;
   }
   if (extracted.kind === "ask_user") {
     return extracted.askUser.items.length === 1 && (extracted.askUser.items[0]?.options.length ?? 0) > 0;
   }
   return hasVerifiableApprovalTarget(extracted.approval);
+}
+
+async function tryExtractFromConversation(
+  conversationService: ConversationService | undefined,
+  agentId: AgentId,
+): Promise<ExtractionAttemptResult> {
+  if (conversationService === undefined) {
+    return { ok: true, sessionAvailable: false, extracted: null };
+  }
+  try {
+    const conv = await conversationService.getConversation({ kind: "owner" }, { agentId, limit: 20 });
+    if (!conv.ok || conv.output.mode !== "conversation") {
+      return { ok: true, sessionAvailable: false, extracted: null };
+    }
+    const fullInputs = await resolveTruncatedRunningInput(
+      conversationService, agentId, conv.output.sessionId, conv.output.blocks,
+    );
+    const extracted = extractObservedQuestionFromBlocks(
+      conv.output.blocks,
+      (outputId) => fullInputs.get(outputId) ?? null,
+    );
+    return { ok: true, sessionAvailable: true, extracted };
+  } catch (err: unknown) {
+    return { ok: false, cause: err };
+  }
+}
+
+async function tryReadFallbackScreen(
+  boardService: BoardService,
+  terminalId: TerminalId,
+  homeDir?: string,
+): Promise<FallbackScreenReadResult> {
+  try {
+    const screen = await boardService.readTerminalScreen(terminalId, 60);
+    if (!screen.ok || screen.output.content.trim().length === 0) {
+      return { ok: true, content: null };
+    }
+    return {
+      ok: true,
+      content: scrubHomePaths(screen.output.content, homeDir).slice(0, MAX_OBSERVED_SCREEN_CHARS),
+    };
+  } catch (err: unknown) {
+    return { ok: false, cause: err };
+  }
 }
 
 async function buildObservedAgentQuestion(params: {
@@ -160,28 +225,23 @@ async function buildObservedAgentQuestion(params: {
   readonly homeDir?: string;
   readonly readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>;
   readonly answerableById: Map<QuestionId, PendingQuestion>;
+  readonly extractionUnavailableIds: Set<QuestionId>;
 }): Promise<PendingQuestion> {
   const { agent, projectName, questionNumber } = params;
   if (agent.waitingKind === "login") {
     return buildObservedLoginQuestion(agent, projectName, questionNumber, params.homeDir, params.readOnlyIds);
   }
   const id = makeObservedQuestionId("obs", agent.id);
-  let extracted: ExtractedObservedQuestion | null = null;
-  if (params.conversationService !== undefined) {
-    const conv = await params.conversationService.getConversation({ kind: "owner" }, { agentId: agent.id, limit: 20 });
-    if (conv.ok && conv.output.mode === "conversation") {
-      const fullInputs = await resolveTruncatedRunningInput(
-        params.conversationService, agent.id, conv.output.sessionId, conv.output.blocks,
-      );
-      extracted = extractObservedQuestionFromBlocks(conv.output.blocks, (outputId) => fullInputs.get(outputId) ?? null);
-    }
-  }
+  const extraction = await tryExtractFromConversation(params.conversationService, agent.id);
+  const extracted = extraction.ok ? extraction.extracted : null;
+  const sessionUnavailable = !extraction.ok || !extraction.sessionAvailable;
   let fallbackScreen: string | null = null;
   if (extracted === null) {
-    const screen = await params.boardService.readTerminalScreen(agent.terminalId, 60);
-    if (screen.ok && screen.output.content.trim().length > 0) {
-      fallbackScreen = scrubHomePaths(screen.output.content, params.homeDir).slice(0, MAX_OBSERVED_SCREEN_CHARS);
+    if (sessionUnavailable && isObservedAgentReachableForKeys(agent, params.boardService)) {
+      params.extractionUnavailableIds.add(id);
     }
+    const screen = await tryReadFallbackScreen(params.boardService, agent.terminalId, params.homeDir);
+    fallbackScreen = screen.ok ? screen.content : null;
   }
   const answerableOnBoard = canAnswerObservedExtraction(agent, params.boardService, extracted);
   if (!answerableOnBoard) {
@@ -214,6 +274,7 @@ export async function collectObservedQuestions(
   const items: PendingQuestion[] = [];
   const readOnlyIds = new Map<QuestionId, ObservedReadOnlyReason>();
   const answerableById = new Map<QuestionId, PendingQuestion>();
+  const extractionUnavailableIds = new Set<QuestionId>();
   let nextSeq = params.startingQuestionNumber;
 
   const agentsSnapshot = params.boardService.listAgents({ kind: "owner" });
@@ -228,12 +289,11 @@ export async function collectObservedQuestions(
           projectName: project.name,
           questionNumber: nextSeq,
           boardService: params.boardService,
-          ...(params.conversationService !== undefined
-            ? { conversationService: params.conversationService }
-            : {}),
+          ...(params.conversationService !== undefined ? { conversationService: params.conversationService } : {}),
           ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
           readOnlyIds,
           answerableById,
+          extractionUnavailableIds,
         }),
       );
       nextSeq += 1;
@@ -245,24 +305,13 @@ export async function collectObservedQuestions(
     const id = makeObservedQuestionId("login", `machine_${machine.machineCode}`);
     readOnlyIds.set(id, "login_on_machine");
     items.push({
-      id,
-      questionNumber: nextSeq,
-      source: "observed",
-      answerableOnBoard: false,
-      kind: "login",
-      agentId: null,
-      agentName: null,
-      provider: null,
-      machineCode: machine.machineCode,
-      machineLabel: machine.hcMachineName,
-      projectId: null,
-      projectName: null,
-      isWorkerRole: false,
-      askedAt: params.nowIso,
-      login: { scope: "machine", reason: null },
+      id, questionNumber: nextSeq, source: "observed", answerableOnBoard: false, kind: "login",
+      agentId: null, agentName: null, provider: null, machineCode: machine.machineCode,
+      machineLabel: machine.hcMachineName, projectId: null, projectName: null,
+      isWorkerRole: false, askedAt: params.nowIso, login: { scope: "machine", reason: null },
     });
     nextSeq += 1;
   }
 
-  return { items, readOnlyIds, answerableById };
+  return { items, readOnlyIds, answerableById, extractionUnavailableIds };
 }

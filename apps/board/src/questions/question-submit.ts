@@ -7,6 +7,7 @@ import type {
 import {
   classifyApiError,
   extractAlreadyResolvedStatus,
+  extractInternalErrorId,
   extractObservedScreenMismatchReason,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
@@ -33,6 +34,7 @@ type SubmitAnswerOutcome =
       readonly code: BoardApiErrorCode;
       readonly resolvedStatus: "answered" | "cancelled" | null;
       readonly mismatchReason: ObservedScreenMismatchReason | null;
+      readonly errorId: string | null;
     };
 
 async function submitAnswerSafe(
@@ -49,6 +51,7 @@ async function submitAnswerSafe(
       code: classifyApiError(err),
       resolvedStatus: extractAlreadyResolvedStatus(err),
       mismatchReason: extractObservedScreenMismatchReason(err),
+      errorId: extractInternalErrorId(err),
     };
   }
 }
@@ -88,6 +91,7 @@ function applySubmitFailure(
     agentId,
     errorCode: outcome.code,
     ...(outcome.mismatchReason !== null ? { mismatchReason: outcome.mismatchReason } : {}),
+    ...(outcome.errorId !== null ? { errorId: outcome.errorId } : {}),
   });
 }
 
@@ -167,6 +171,13 @@ export function dispatchSubmitAnswer(params: {
   executeSubmitAnswer({
     apiBundle, questionStore, state, questionId, agentId, approvalSummary, approvalAnchor, answer, triggerRefresh,
   }).catch((err: unknown) => {
-    questionStore.setFeedback({ kind: "error", questionId, agentId, errorCode: classifyApiError(err) });
+    const errorId = extractInternalErrorId(err);
+    questionStore.setFeedback({
+      kind: "error",
+      questionId,
+      agentId,
+      errorCode: classifyApiError(err),
+      ...(errorId !== null ? { errorId } : {}),
+    });
   });
 }
