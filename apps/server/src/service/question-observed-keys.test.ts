@@ -299,15 +299,16 @@ it("#1058 refuses multi-select when Type something is pre-ticked or edited into 
 
   const base = [RULE, MULTI_1058_ITEM.question, "❯ 1. [ ] typecheck", "  2. [x] lint", "  3. [ ] e2e"];
   const editedScreens = [
-    [...base, "  4. [✔] Done", "     Submit", RULE].join("\n"),
-    [...base, "  4. [ ] Submit", RULE].join("\n"),
-    [...base, "  4. [✔] Done", RULE].join("\n"),
-  ];
-  for (const screen of editedScreens) {
+    [[...base, "  4. [ ] Done", "     Submit", RULE].join("\n"), "option_order_mismatch"],
+    [[...base, "  4. [✔] Done", "     Submit", RULE].join("\n"), "option_order_mismatch"],
+    [[...base, "  4. [ ] Submit", RULE].join("\n"), "option_missing"],
+    [[...base, "  4. [✔] Done", RULE].join("\n"), "option_missing"],
+  ] as const;
+  for (const [screen, reason] of editedScreens) {
     expect(
       planAskUserKeysForScreen(screen, MULTI_1058_ITEM, {
         question: MULTI_1058_ITEM.question, selectedLabels: ["typecheck"],
-      }).ok,
-    ).toBe(false);
+      }),
+    ).toEqual({ ok: false, reason });
   }
 });
