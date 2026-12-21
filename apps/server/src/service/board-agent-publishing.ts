@@ -302,6 +302,7 @@ export function markAgentReadOnBoard(
     terminal: hcAddress !== undefined ? state.terminalsByAddress.get(hcAddress) : undefined,
     upToTurn,
   });
+  emitBoardLifecycle(state, { kind: "marked_read", agentId });
   state.options.logger.operation("agent_marked_read", { agentId, readUpToTurn: nextRead, changed });
   return { ok: true, output: { agentId, readUpToTurn: nextRead, status: nextSummary.status, changed } };
 }

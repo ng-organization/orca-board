@@ -130,6 +130,10 @@ export class ObservedQuestionTracker {
     return this.readOnlyIds.has(questionId) || this.answerableById.has(questionId);
   }
 
+  findQuestionIdForAgent(agentId: AgentId): QuestionId | null {
+    return [...this.answerableById.values()].find((q) => q.agentId === agentId)?.id ?? null;
+  }
+
   private async enqueueForAgent<T>(agentId: AgentId, work: () => Promise<T>): Promise<T> {
     const prev = this.agentQueues.get(agentId) ?? Promise.resolve();
     let release!: () => void;

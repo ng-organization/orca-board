@@ -124,6 +124,7 @@ export type AgentLifecycleEvent =
   | { readonly kind: "updated"; readonly agentId: AgentId; readonly status: AgentSummary["status"]; readonly statusSince?: string; readonly turnSeq: number }
   | { readonly kind: "terminal_finished"; readonly agentId: AgentId }
   | { readonly kind: "removed"; readonly agentId: AgentId }
+  | { readonly kind: "marked_read"; readonly agentId: AgentId }
   | { readonly kind: "snapshot_reconciled"; readonly liveAgentIds: ReadonlySet<AgentId>; readonly connectedMachines: ReadonlySet<MachineCode>; readonly isInitial: boolean };
 
 export type AgentLifecycleListener = (event: AgentLifecycleEvent) => void;
