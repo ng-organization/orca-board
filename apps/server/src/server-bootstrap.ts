@@ -14,6 +14,7 @@ import type { GithubMergeAdapter } from "./adapters/github-merge.ts";
 import { acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
+import { PROJECT_RESOLUTION_CACHE_FILE_NAME, createFileProjectResolutionCacheStore } from "./adapters/project-resolution-cache.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { TAILSCALE_HOST_CACHE_FILE_NAME } from "./adapters/tailscale/tailscale-host-cache.ts";
 import { createTailscaleHostResolver, type TailscaleHostResolver } from "./adapters/tailscale/tailscale-host-resolver.ts";
@@ -56,18 +57,13 @@ export function resolveProjectResolver(
   herdrClient: HerdrClientPort,
   logger: ServerLogger,
   resolver?: StartServerProjectResolverOption,
-  store?: StoragePort,
   now?: () => Date,
 ): ProjectResolverPort {
   if (resolver === undefined) {
+    const store = createFileProjectResolutionCacheStore(join(config.paths.stateDir, PROJECT_RESOLUTION_CACHE_FILE_NAME), logger);
     return createProjectResolver({
-      herdrClient,
-      cacheTtlMs: config.herdr.project_cache_ttl_ms,
-      remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
-      remoteAliases: config.projects.remoteAliases,
-      ...(store !== undefined ? { store } : {}),
-      ...(now !== undefined ? { now: () => now().getTime() } : {}),
-      logger,
+      herdrClient, cacheTtlMs: config.herdr.project_cache_ttl_ms, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
+      remoteAliases: config.projects.remoteAliases, store, ...(now !== undefined ? { now: () => now().getTime() } : {}), logger,
     });
   }
   return {

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   OTHER_PROJECT_SUMMARY,
   RESOLVING_PROJECT_SUMMARY,
@@ -7,11 +10,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import { fakeHcExecResult } from "./herdr-exec-test-fixture.ts";
 import type { HerdrClientPort } from "./herdr-types.ts";
 import { createNoopLogger, type ServerLogger } from "./logger.ts";
+import {
+  PROJECT_RESOLUTION_CACHE_FILE_NAME,
+  createFileProjectResolutionCacheStore,
+} from "./project-resolution-cache.ts";
 import { classifyLocalGitError } from "./project-resolver-diagnostics.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./project-resolver.ts";
-import { createSqliteStore } from "./sqlite-store.ts";
 
 const activeResolvers: ProjectResolverPort[] = [];
+const tempDirs: string[] = [];
 
 function track(resolver: ProjectResolverPort): ProjectResolverPort {
   activeResolvers.push(resolver);
@@ -42,6 +49,10 @@ function createWarnRecorder() {
 
 afterEach(() => {
   while (activeResolvers.length > 0) activeResolvers.pop()?.dispose?.();
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  }
   vi.useRealTimers();
 });
 
@@ -125,14 +136,18 @@ it("returns resolving without leaking paths on local realpath EACCES and recover
   expect(recovered.name).toBe("demo");
 });
 
-it("persists confirmed projects in SQLite and restores immediately via SWR across restarts", async () => {
-  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+it("persists confirmed projects on disk and restores immediately via SWR across restarts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orca-proj-cache-"));
+  tempDirs.push(dir);
+  const cacheFile = join(dir, PROJECT_RESOLUTION_CACHE_FILE_NAME);
+  const logger = createNoopLogger();
+  const firstStore = createFileProjectResolutionCacheStore(cacheFile, logger);
   const firstResolver = track(createProjectResolver({
     herdrClient: makeUnusedClient(),
     cacheTtlMs: 300_000,
     remoteExecTimeoutSeconds: 5,
-    store,
-    logger: createNoopLogger(),
+    store: firstStore,
+    logger,
     resolveLocalRealpath: (cwd) => Promise.resolve(cwd),
     runLocalGit: (cwd, args) =>
       Promise.resolve(
@@ -145,7 +160,7 @@ it("persists confirmed projects in SQLite and restores immediately via SWR acros
     machineCode: "m1", hcMachineName: null, cwd: "/work/demo", machineConnected: true,
   });
   expect(resolved.kind).toBe("remote_repo");
-  expect(store.listProjectResolutionCache()).toHaveLength(1);
+  expect(firstStore.listProjectResolutionCache()).toHaveLength(1);
   firstResolver.dispose?.();
 
   const releaseRef: { fn: (() => void) | null } = { fn: null };
@@ -154,8 +169,8 @@ it("persists confirmed projects in SQLite and restores immediately via SWR acros
     herdrClient: makeUnusedClient(),
     cacheTtlMs: 300_000,
     remoteExecTimeoutSeconds: 5,
-    store,
-    logger: createNoopLogger(),
+    store: createFileProjectResolutionCacheStore(cacheFile, logger),
+    logger,
     resolveLocalRealpath: (cwd) => Promise.resolve(cwd),
     runLocalGit: () => {
       gitStarted += 1;
@@ -173,7 +188,6 @@ it("persists confirmed projects in SQLite and restores immediately via SWR acros
   releaseRef.fn?.();
   await Promise.resolve();
   secondResolver.dispose?.();
-  store.close();
 });
 
 it("classifies killed/timed-out and signal-exited local git errors as transient without leaking paths", () => {

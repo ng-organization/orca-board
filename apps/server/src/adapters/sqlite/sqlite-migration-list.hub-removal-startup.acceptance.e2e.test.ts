@@ -16,7 +16,7 @@ import { loadServerConfig } from "../config.ts";
 const SERVER_ENTRY = join(import.meta.dirname, "../../index.ts");
 const OLD_DB_SQL = readFileSync(join(import.meta.dirname, "sqlite-migration-list.hub-removal.acceptance.old-db-v14.test.sql"), "utf8");
 const OWNER_TOKEN = "orca_acceptance_342_owner_token_0123456789abcdef";
-// 升到最新后仍留下的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表，含 #575 新增的 devices 表、#988 新增的 push_subscriptions 表与 #1064 新增的 project_resolution_cache 表）。
+// 升到最新后仍留下的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表，含 #575 新增的 devices 表与 #988 新增的 push_subscriptions 表）。
 const KEPT_TABLES = [
   "agent_records",
   "board_events",
@@ -25,7 +25,6 @@ const KEPT_TABLES = [
   "devices",
   "machines",
   "one_time_codes",
-  "project_resolution_cache",
   "push_subscriptions",
   "staged_hook_assets",
 ];

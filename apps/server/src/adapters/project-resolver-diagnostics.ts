@@ -10,9 +10,10 @@ import {
 import type { ServerLogger } from "./logger.ts";
 import type {
   PersistedProjectSummary,
-  StoredProjectResolutionEntry,
-  UpsertProjectResolutionEntryInput,
-} from "./sqlite-project-cache.ts";
+  ProjectResolutionCacheStore,
+} from "./project-resolution-cache.ts";
+
+export type { ProjectResolutionCacheStore };
 
 /**
  * Exponential backoff delays (ms) for transient git project-resolution failures:
@@ -22,13 +23,6 @@ import type {
 export const DEFAULT_RETRY_BACKOFF_MS: readonly number[] = [
   1_000, 1_500, 2_500, 4_000, 6_000, 10_000, 15_000, 30_000,
 ];
-
-export interface ProjectResolutionCacheStore {
-  listProjectResolutionCache(): readonly StoredProjectResolutionEntry[];
-  upsertProjectResolutionCache(input: UpsertProjectResolutionEntryInput): void;
-  deleteProjectResolutionCache(machineCode: MachineCode, cwd: string): void;
-  deleteProjectResolutionCacheForMachine?(machineCode: MachineCode): void;
-}
 
 const SAFE_REASON_TOKEN_RE = /^[A-Za-z0-9_.:-]+$/u;
 
