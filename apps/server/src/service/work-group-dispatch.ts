@@ -9,6 +9,7 @@ import {
   WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID,
   WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
   parseModelMetadata,
+  resolveRoleTargetMachine,
   type AccountBindingEntry,
   type AiProgramEntry,
   type DispatchWorkGroupsInput,
@@ -20,7 +21,7 @@ import {
   type WorkGroupInboxEntry,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
@@ -34,7 +35,13 @@ import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-gro
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
-import { buildMachineLookupFromViews, resolveTerminalRef, sameTerminalRef } from "./work-group-terminal-address.ts";
+import {
+  buildMachineLookupFromViews,
+  resolveTerminalRef,
+  sameTerminalRef,
+  type MachineLookupContext,
+  type ResolvedTerminalRef,
+} from "./work-group-terminal-address.ts";
 
 export interface DispatchServiceDeps {
   readonly herdrClient: HerdrClientPort;
@@ -87,6 +94,13 @@ function validateDispatcherRequest(
   if (role.invocation !== program.mode) {
     return invalidInput("role", `Role "${role.id}" invocation "${role.invocation}" does not match AI program "${program.id}" mode "${program.mode}".`);
   }
+  const resolvedMachine = resolveRoleTargetMachine(role, program);
+  if (resolvedMachine !== LOCAL_MACHINE_CODE) {
+    return invalidInput(
+      "machine",
+      `Dispatcher role "${role.id}" must run on master machine ${LOCAL_MACHINE_CODE} (AI program "${program.id}" defaults to remote "${resolvedMachine}").`,
+    );
+  }
   const target = { isLocal: true, machineCode: LOCAL_MACHINE_CODE, hcMachineName: LOCAL_MACHINE_CODE, hcMachineId: deps.localCoreId };
   const bindingRes = validateRoleAccountBinding({ role, program, target, accountBindings: deps.accountBindings });
   if (!bindingRes.ok) return bindingRes;
@@ -95,7 +109,13 @@ function validateDispatcherRequest(
   return { ok: true, role, program, backendUrl };
 }
 
-function buildDispatcherLabels(dispatchId: string, displayName: string, role: RoleEntry, program: AiProgramEntry): Record<string, string> {
+function buildDispatcherLabels(
+  dispatchId: string,
+  displayName: string,
+  projectId: string,
+  role: RoleEntry,
+  program: AiProgramEntry,
+): Record<string, string> {
   const effort = role.effort ?? parseModelMetadata(role.model).effort;
   return {
     "orca.managed": "1",
@@ -104,6 +124,7 @@ function buildDispatcherLabels(dispatchId: string, displayName: string, role: Ro
     "orca.name": displayName,
     "orca.model": role.model,
     "orca.dispatch": dispatchId,
+    "orca.project": projectId,
     ...(effort !== null ? { "orca.effort": effort } : {}),
     ...(role.accountAlias !== undefined ? { "orca.account": role.accountAlias } : {}),
   };
@@ -148,7 +169,7 @@ export async function dispatchWorkGroupsOp(
       ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
       name: displayName,
       argv: staged.command,
-      labels: buildDispatcherLabels(dispatchId, displayName, role, program),
+      labels: buildDispatcherLabels(dispatchId, displayName, input.projectId, role, program),
       env: {
         ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`,
         ORCA_API_URL: backendUrl, ORCA_TOKEN_FILE: staged.credentialFilePath,
@@ -177,6 +198,45 @@ export async function dispatchWorkGroupsOp(
   }
 }
 
+function hasDispatchLabel(terminal: HerdrTerminal | undefined): boolean {
+  const raw = terminal?.labels["orca.dispatch"];
+  return raw !== undefined && raw.length > 0;
+}
+
+function canReportDispatch(
+  identity: Identity,
+  resolvedFrom: ResolvedTerminalRef,
+  targetTerminal: HerdrTerminal | undefined,
+  machineCtx: MachineLookupContext,
+): boolean {
+  if (identity.kind === "owner") return true;
+  if (!hasDispatchLabel(targetTerminal)) return false;
+  if (identity.kind === "standalone_agent") {
+    return sameTerminalRef(identity.agentId, resolvedFrom.terminalId, machineCtx);
+  }
+  if (identity.role === LIAISON_ROLE_ID) {
+    const projectLabel = targetTerminal?.labels["orca.project"];
+    return projectLabel === undefined || projectLabel === identity.projectId;
+  }
+  return false;
+}
+
+function findMasterLiaisonTerminal(
+  terminals: readonly HerdrTerminal[],
+  machineCtx: MachineLookupContext,
+  preferredProjectId: string | undefined,
+): HerdrTerminal | null {
+  let fallback: HerdrTerminal | null = null;
+  for (const terminal of terminals) {
+    if (terminal.state !== "live") continue;
+    if (terminal.labels["orca.role"] !== LIAISON_ROLE_ID) continue;
+    if (!resolveTerminalRef(terminal.address, machineCtx).terminalId.startsWith(`${LOCAL_MACHINE_CODE}:`)) continue;
+    if (preferredProjectId !== undefined && terminal.labels["orca.project"] === preferredProjectId) return terminal;
+    fallback ??= terminal;
+  }
+  return fallback;
+}
+
 export async function runReportDispatchOp(
   deps: Pick<DispatchServiceDeps, "herdrClient" | "herdrDispatch" | "boardService" | "store" | "nowIso">,
   identity: Identity,
@@ -185,11 +245,8 @@ export async function runReportDispatchOp(
   const listed = await deps.herdrClient.listTerminals(true);
   const machineCtx = buildMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso: deps.nowIso });
   const resolvedFrom = resolveTerminalRef(input.from, machineCtx);
-  const allowed =
-    identity.kind === "owner" ||
-    (identity.kind === "standalone_agent" && sameTerminalRef(identity.agentId, resolvedFrom.terminalId, machineCtx)) ||
-    (identity.kind === "role" && identity.role === LIAISON_ROLE_ID);
-  if (!allowed) return forbiddenError(identity, "workGroups.reportDispatch");
+  const targetTerminal = listed.terminals.find((t) => t.address === resolvedFrom.address);
+  if (!canReportDispatch(identity, resolvedFrom, targetTerminal, machineCtx)) return forbiddenError(identity, "workGroups.reportDispatch");
   const compact = summarizeReportPayload(input.report);
   const entry: WorkGroupInboxEntry = {
     id: `${resolvedFrom.address}#${String(input.seq)}`,
@@ -220,5 +277,14 @@ export async function runReportDispatchOp(
       };
     },
   });
+  if (!outcome.duplicate) {
+    const liaison = findMasterLiaisonTerminal(listed.terminals, machineCtx, targetTerminal?.labels["orca.project"]);
+    if (liaison !== null) {
+      await deps.herdrDispatch.sendToTerminal({
+        terminal: liaison.address,
+        text: `[${WORK_GROUP_DISPATCH_INBOX_DOC_NAME}] ${resolvedFrom.terminalId} (${entry.role}) ${entry.kind} #${String(entry.seq)}: ${entry.summary}`,
+      });
+    }
+  }
   return { ok: true, output: { inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME, entry: outcome.entry, duplicate: outcome.duplicate } };
 }

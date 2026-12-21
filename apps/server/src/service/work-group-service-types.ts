@@ -1,0 +1,61 @@
+import type {
+  AccountBindingEntry, AcquireSlotInput, AcquireSlotOutput, AiProgramEntry,
+  CheckWorkGroupDeviceInput, CheckWorkGroupDeviceOutput, DisbandWorkGroupInput, DisbandWorkGroupOutput,
+  DispatchWorkGroupsInput, DispatchWorkGroupsOutput, GetWorkGroupInput, GetWorkGroupOutput, Identity,
+  ListSlotsOutput, ListWorkGroupsOutput, MainAheadWatchEntry, MergeWorkGroupInput, MergeWorkGroupOutput,
+  OrchestrationLimits, OrchestrationMergeConfig, ProjectOverridesTable, ReleaseSlotInput, ReleaseSlotOutput,
+  ReportDispatchInput, ReportDispatchOutput, ReportWorkGroupInput, ReportWorkGroupOutput, RoleEntry,
+  SetWorkGroupQueueInput, SetWorkGroupQueueOutput, SpawnWorkGroupInput, SpawnWorkGroupOutput,
+  StartWorkGroupInput, StartWorkGroupOutput, WaitAllWorkGroupsInput, WaitAllWorkGroupsOutput,
+  WaitWorkGroupInput, WaitWorkGroupOutput, WorkflowNode,
+} from "@orca-board/contract";
+import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort, HerdrFactEvent, HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
+import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type { AuthService } from "./auth-service.ts";
+import type { BoardService } from "./board-service.ts";
+import type { QuotaService } from "./quota-service.ts";
+import type { WorkGroupResult } from "./work-group-access.ts";
+import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
+import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
+import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
+
+export interface WorkGroupServiceOptions {
+  readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
+  readonly boardService: BoardService; readonly store: StoragePort; readonly configVersion: string;
+  readonly roles?: readonly RoleEntry[]; readonly aiPrograms?: readonly AiProgramEntry[];
+  readonly workflow?: readonly WorkflowNode[]; readonly accountBindings?: readonly AccountBindingEntry[];
+  readonly quotaService?: QuotaService; readonly supervisorLimits?: OrchestrationLimits;
+  readonly mainAheadWatches?: readonly MainAheadWatchEntry[]; readonly projectResolver?: ProjectResolverPort; readonly githubMergeAdapter?: GithubMergeAdapter;
+  readonly mergeConfig?: OrchestrationMergeConfig; readonly projectOverrides?: ProjectOverridesTable;
+  readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
+  readonly mergePollIntervalMs?: number; readonly quoteSync?: WorkGroupQuoteSync; readonly authService?: AuthService;
+  readonly getApiBaseUrl?: () => string; readonly getRemoteApiBaseUrl?: () => string | null;
+  readonly allowInsecureRemoteSpawnUrl?: boolean; readonly logger: ServerLogger; readonly now?: () => Date;
+}
+
+export interface WorkGroupService {
+  startWorkGroup(identity: Identity, input: StartWorkGroupInput): Promise<WorkGroupResult<StartWorkGroupOutput>>;
+  listWorkGroups(identity: Identity): Promise<WorkGroupResult<ListWorkGroupsOutput>>;
+  getWorkGroup(identity: Identity, input: GetWorkGroupInput): Promise<WorkGroupResult<GetWorkGroupOutput>>;
+  checkDevice(identity: Identity, input: CheckWorkGroupDeviceInput): Promise<WorkGroupResult<CheckWorkGroupDeviceOutput>>;
+  spawnWorkGroup(identity: Identity, input: SpawnWorkGroupInput): Promise<WorkGroupResult<SpawnWorkGroupOutput>>;
+  reportWorkGroup(identity: Identity, input: ReportWorkGroupInput): Promise<WorkGroupResult<ReportWorkGroupOutput>>;
+  setWorkGroupQueue(identity: Identity, input: SetWorkGroupQueueInput): Promise<WorkGroupResult<SetWorkGroupQueueOutput>>;
+  waitWorkGroup(identity: Identity, input: WaitWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitWorkGroupOutput>>;
+  waitAllWorkGroups(identity: Identity, input: WaitAllWorkGroupsInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitAllWorkGroupsOutput>>;
+  disbandWorkGroup(identity: Identity, input: DisbandWorkGroupInput): Promise<WorkGroupResult<DisbandWorkGroupOutput>>;
+  mergeWorkGroup(identity: Identity, input: MergeWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<MergeWorkGroupOutput>>;
+  dispatchWorkGroups(identity: Identity, input: DispatchWorkGroupsInput): Promise<WorkGroupResult<DispatchWorkGroupsOutput>>;
+  reportDispatch(identity: Identity, input: ReportDispatchInput): Promise<WorkGroupResult<ReportDispatchOutput>>;
+  acquireSlot(identity: Identity, input: AcquireSlotInput): Promise<WorkGroupResult<AcquireSlotOutput>>;
+  releaseSlot(identity: Identity, input: ReleaseSlotInput): Promise<WorkGroupResult<ReleaseSlotOutput>>;
+  listSlots(identity: Identity): Promise<WorkGroupResult<ListSlotsOutput>>;
+  removeMachineQuoteSnapshot(machine: string): Promise<QuoteSyncOutcome>;
+  handleHerdrSnapshot(snapshot: HerdrSnapshotPayload): Promise<void>;
+  handleHerdrFactEvent(event: HerdrFactEvent): Promise<void>;
+  close(): void;
+}
