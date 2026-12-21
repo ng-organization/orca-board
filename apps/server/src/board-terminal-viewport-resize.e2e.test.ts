@@ -158,10 +158,17 @@ async function readOverflow(page: Page): Promise<{ readonly doc: number; readonl
 }
 
 async function setDocumentVisibility(page: Page, nextState: "hidden" | "visible"): Promise<void> {
-  const hiddenFlag = nextState === "hidden" ? "true" : "false";
+  if (nextState === "hidden") {
+    await page.evaluate(`(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    })()`);
+    return;
+  }
   await page.evaluate(`(() => {
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => ${JSON.stringify(nextState)} });
-    Object.defineProperty(document, "hidden", { configurable: true, get: () => ${hiddenFlag} });
+    Reflect.deleteProperty(document, "visibilityState");
+    Reflect.deleteProperty(document, "hidden");
     document.dispatchEvent(new Event("visibilitychange"));
   })()`);
 }
@@ -267,8 +274,10 @@ it("第 5 条：锁屏/页面隐藏后还原 148×40 且恢复可见自动重连
     core.write(SHELL_SPEC.address, "vt625-after-visible\r\n");
     await waitScreenShows(first.page, "vt625-after-visible", 3000);
 
+    const attachesBeforeClose = core.attaches(SHELL_SPEC.address).length;
     await first.page.close();
     expect(await eventually(() => isDesktopSize(core, SHELL_SPEC.address), 2000)).toBe(true);
+    expect(core.attaches(SHELL_SPEC.address)).toHaveLength(attachesBeforeClose);
 
     const second = await openScreen(MOBILE_VP);
     expect(await openShellAndWaitMobile(core, second.page, "vt625-net-cut-ready")).toBe(true);
