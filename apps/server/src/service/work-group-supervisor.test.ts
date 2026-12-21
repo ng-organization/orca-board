@@ -254,3 +254,35 @@ it("honors includeMainAhead=false without dropping main_ahead notices for subseq
     supervisor.close();
   }
 });
+
+it("skips read inbox entries and does not replay them after supervisor restart", async () => {
+  const core = new FakeWorkGroupCore("/tmp/fake-supervisor-read-skip");
+  const nowMsRef = { value: Date.UTC(2026, 11, 20, 8, 0, 0) };
+  await core.addTerminal("t1", { "orca.role": "lead" });
+  await core.addTerminal("t9", { "orca.role": "liaison" });
+  core.writeDocDirect("owg-index", { groups: [GROUP_A] });
+  core.writeDocDirect(workGroupRosterDocName(GROUP_A), makeRoster(GROUP_A, PROJECT_A, "t1"));
+  const readEntry = { id: "t5#1", seq: 1, time: "2026-12-20T07:50:00.000Z", from: "t5", role: "worker", kind: "done", summary: "historical read report", links: [], read: true };
+  const unreadEntry = { id: "t5#2", seq: 2, time: "2026-12-20T08:00:00.000Z", from: "t5", role: "worker", kind: "done", summary: "fresh unread report", links: [], read: false };
+  core.writeDocDirect(workGroupInboxDocName(GROUP_A), { groupId: GROUP_A, entries: [readEntry, unreadEntry] });
+
+  const first = createUnitSupervisor(core, nowMsRef);
+  try {
+    const out = await first.waitAll({ timeoutSeconds: 0.05, includeMainAhead: false, requestedGroupIds: undefined, resolvePermittedGroupIds: () => null });
+    expect(out.notices.map((n) => n.summary)).toEqual(["fresh unread report"]);
+    expect(core.sendsTo("t9")).toHaveLength(1);
+    expect(core.sendsTo("t9")[0]?.text).toContain("fresh unread report");
+  } finally {
+    first.close();
+  }
+
+  core.writeDocDirect(workGroupInboxDocName(GROUP_A), { groupId: GROUP_A, entries: [readEntry, { ...unreadEntry, read: true }] });
+  const restarted = createUnitSupervisor(core, nowMsRef);
+  try {
+    const afterRestart = await restarted.waitAll({ timeoutSeconds: 0.03, includeMainAhead: false, requestedGroupIds: undefined, resolvePermittedGroupIds: () => null });
+    expect(afterRestart).toEqual({ timedOut: true, reason: "timeout", notices: [] });
+    expect(core.sendsTo("t9")).toHaveLength(1);
+  } finally {
+    restarted.close();
+  }
+});
