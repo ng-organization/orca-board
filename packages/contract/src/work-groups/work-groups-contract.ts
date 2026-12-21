@@ -51,6 +51,11 @@ import {
   SpawnWorkGroupWorktreeInputSchema,
   WorkGroupDeviceCheckItemSchema,
 } from "./work-group-spawn-schemas.ts";
+import {
+  SupervisorNoticeSchema,
+  WaitAllWorkGroupsInputSchema,
+  WaitAllWorkGroupsOutputSchema,
+} from "./work-group-supervisor-schemas.ts";
 
 const WORK_GROUP_ACCESS = {
   auth: "bearer",
@@ -177,6 +182,20 @@ export const waitWorkGroupProcedure = defineProcedure({
   .input(WaitWorkGroupInputSchema)
   .output(WaitWorkGroupOutputSchema);
 
+export const waitAllWorkGroupsProcedure = defineProcedure({
+  method: "POST",
+  path: "/work-groups/wait-all",
+  summary: "Wait across permitted work groups for reports, supervisor alerts, and main-ahead updates",
+  description:
+    "Runs an immediate supervisor patrol across permitted work groups and optional main-ahead watches, returning all pending deduplicated notices or waiting until new notices arrive, timeout elapses, or the request is aborted.",
+  tags: ["work-groups"],
+  access: WORK_GROUP_ACCESS,
+  scope: WORK_GROUP_START_SCOPE,
+  cli: { exposeToAiCli: true },
+})
+  .input(WaitAllWorkGroupsInputSchema)
+  .output(WaitAllWorkGroupsOutputSchema);
+
 export const disbandWorkGroupProcedure = defineProcedure({
   method: "POST",
   path: "/work-groups/{groupId}/disband",
@@ -280,6 +299,9 @@ export const WORK_GROUPS_COMMON_SCHEMAS = {
   ReportWorkGroupOutput: { schema: ReportWorkGroupOutputSchema },
   WaitWorkGroupInput: { schema: WaitWorkGroupInputSchema },
   WaitWorkGroupOutput: { schema: WaitWorkGroupOutputSchema },
+  SupervisorNotice: { schema: SupervisorNoticeSchema },
+  WaitAllWorkGroupsInput: { schema: WaitAllWorkGroupsInputSchema },
+  WaitAllWorkGroupsOutput: { schema: WaitAllWorkGroupsOutputSchema },
   WorkGroupDisbandWorktreeItem: { schema: WorkGroupDisbandWorktreeItemSchema },
   DisbandWorkGroupInput: { schema: DisbandWorkGroupInputSchema },
   DisbandWorkGroupOutput: { schema: DisbandWorkGroupOutputSchema },

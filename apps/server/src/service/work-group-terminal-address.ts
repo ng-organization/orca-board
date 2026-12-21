@@ -35,7 +35,7 @@ const REMOTE_SCOPED_PREFIX_PATTERN = /^m[2-9][0-9]{0,5}:/u;
 function buildLookupInternal(
   params: {
     readonly boardService: Pick<BoardService, "listMachineStates">;
-    readonly store: StoragePort;
+    readonly store: Pick<StoragePort, "ensureMachineCode">;
     readonly machines: readonly HerdrMachineView[];
     readonly nowIso: string;
   },
@@ -74,7 +74,7 @@ function buildLookupInternal(
 
 export function buildMachineLookupFromViews(params: {
   readonly boardService: Pick<BoardService, "listMachineStates">;
-  readonly store: StoragePort;
+  readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly machines: readonly HerdrMachineView[];
   readonly nowIso: string;
 }): MachineLookupContext {

@@ -99,6 +99,7 @@ import {
   setWorkGroupQueueProcedure,
   spawnWorkGroupProcedure,
   startWorkGroupProcedure,
+  waitAllWorkGroupsProcedure,
   waitWorkGroupProcedure,
 } from "../work-groups/work-groups-contract.ts";
 import {
@@ -176,6 +177,7 @@ export const contract = {
     report: reportWorkGroupProcedure,
     setQueue: setWorkGroupQueueProcedure,
     wait: waitWorkGroupProcedure,
+    waitAll: waitAllWorkGroupsProcedure,
     disband: disbandWorkGroupProcedure,
     merge: mergeWorkGroupProcedure,
   },

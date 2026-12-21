@@ -1,0 +1,297 @@
+import {
+  DEFAULT_ORCHESTRATION_LIMITS,
+  type AccountBindingEntry,
+  type AiProgramEntry,
+  type MainAheadWatchEntry,
+  type OrchestrationLimits,
+  type RoleEntry,
+  type SupervisorNotice,
+  type WaitAllWorkGroupsOutput,
+  type WorkGroupDocGroupId,
+  type WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
+import type { GitRunner } from "../adapters/project-resolver-git.ts";
+import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type { BoardService } from "./board-service.ts";
+import type { QuotaService } from "./quota-service.ts";
+import { QuotaRelaunchThrottle } from "./work-group-supervisor-relaunch.ts";
+import {
+  pushNoticesToLiveLiaisons,
+  runSupervisorScan,
+  type SupervisorScanDeps,
+} from "./work-group-supervisor-scan.ts";
+
+const MAX_RETAINED_DEDUPE_KEYS = 5_000;
+const MS_PER_SECOND = 1_000;
+
+export interface WorkGroupSupervisorOptions {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly boardService: Pick<BoardService, "listMachineStates">;
+  readonly store: Pick<StoragePort, "ensureMachineCode">;
+  readonly roles: readonly RoleEntry[];
+  readonly aiPrograms: readonly AiProgramEntry[];
+  readonly accountBindings: readonly AccountBindingEntry[];
+  readonly quotaService?: QuotaService;
+  readonly limits?: OrchestrationLimits;
+  readonly mainAheadWatches?: readonly MainAheadWatchEntry[];
+  readonly getLocalCoreId: () => string | null;
+  readonly runGit?: GitRunner;
+  readonly enablePeriodicPatrol?: boolean;
+  readonly logger: ServerLogger;
+  readonly now?: () => Date;
+}
+
+export interface WaitAllNoticeFilter {
+  readonly permittedGroupIds: ReadonlySet<WorkGroupDocGroupId> | null;
+  readonly requestedGroupIds: ReadonlySet<WorkGroupDocGroupId> | null;
+  readonly includeMainAhead: boolean;
+}
+
+export interface SupervisorWaitAllRequest {
+  readonly timeoutSeconds: number;
+  readonly includeMainAhead: boolean;
+  readonly requestedGroupIds: readonly WorkGroupDocGroupId[] | undefined;
+  readonly resolvePermittedGroupIds: (rosters: readonly WorkGroupRosterDoc[]) => ReadonlySet<WorkGroupDocGroupId> | null;
+}
+
+interface PendingWaiter {
+  readonly resolveFilter: () => WaitAllNoticeFilter;
+  readonly wake: (output: WaitAllWorkGroupsOutput) => void;
+}
+
+function trimSet(set: Set<string>, limit: number): void {
+  while (set.size > limit) {
+    const first = set.values().next().value;
+    if (first === undefined) break;
+    set.delete(first);
+  }
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+function noticeMatchesFilter(notice: SupervisorNotice, filter: WaitAllNoticeFilter): boolean {
+  if (notice.kind === "main_ahead") {
+    return filter.includeMainAhead;
+  }
+  if (notice.groupId === undefined) return true;
+  if (filter.permittedGroupIds !== null && !filter.permittedGroupIds.has(notice.groupId)) {
+    return false;
+  }
+  if (filter.requestedGroupIds !== null && !filter.requestedGroupIds.has(notice.groupId)) {
+    return false;
+  }
+  return true;
+}
+
+export class WorkGroupSupervisor {
+  private readonly scanDeps: SupervisorScanDeps;
+  private readonly logger: ServerLogger;
+  private readonly seenNoticeKeys = new Set<string>();
+  private readonly liaisonPushedKeys = new Set<string>();
+  private readonly pendingNotices = new Map<string, SupervisorNotice>();
+  private readonly waiters = new Set<PendingWaiter>();
+  private lastRosters: readonly WorkGroupRosterDoc[] = [];
+  private inFlightScan: Promise<void> | null = null;
+  private queuedScan: Promise<void> | null = null;
+  private queuedIncludeMainAhead = false;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private closed = false;
+
+  constructor(options: WorkGroupSupervisorOptions) {
+    const limits = options.limits ?? DEFAULT_ORCHESTRATION_LIMITS;
+    const now = options.now ?? (() => new Date());
+    this.logger = options.logger;
+    this.scanDeps = {
+      herdrClient: options.herdrClient,
+      herdrDispatch: options.herdrDispatch,
+      boardService: options.boardService,
+      store: options.store,
+      roles: options.roles,
+      aiPrograms: options.aiPrograms,
+      accountBindings: options.accountBindings,
+      ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}),
+      limits,
+      mainAheadWatches: options.mainAheadWatches ?? [],
+      getLocalCoreId: options.getLocalCoreId,
+      throttle: new QuotaRelaunchThrottle({
+        gapMinutes: limits.quotaRelaunchGapMinutes,
+        nowMs: () => now().getTime(),
+      }),
+      seenHeadByWatchId: new Map<string, string>(),
+      ...(options.runGit !== undefined ? { runGit: options.runGit } : {}),
+      logger: options.logger,
+      now,
+    };
+    if (options.enablePeriodicPatrol !== false) {
+      const intervalMs = Math.max(1, limits.supervisorIntervalSeconds) * MS_PER_SECOND;
+      this.timer = setInterval(() => {
+        this.runPatrolInBackground(true);
+      }, intervalMs);
+      this.timer.unref();
+    }
+  }
+
+  private isClosed(): boolean {
+    return this.closed;
+  }
+
+  private runPatrolInBackground(includeMainAhead: boolean): void {
+    this.patrol({ includeMainAhead }).catch((err: unknown) => {
+      this.logger.warn("supervisor_background_patrol_failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }
+
+  private ingestNotices(notices: readonly SupervisorNotice[]): readonly SupervisorNotice[] {
+    const added: SupervisorNotice[] = [];
+    for (const notice of notices) {
+      if (this.seenNoticeKeys.has(notice.dedupeKey)) continue;
+      this.seenNoticeKeys.add(notice.dedupeKey);
+      this.pendingNotices.set(notice.dedupeKey, notice);
+      added.push(notice);
+    }
+    trimSet(this.seenNoticeKeys, MAX_RETAINED_DEDUPE_KEYS);
+    trimSet(this.liaisonPushedKeys, MAX_RETAINED_DEDUPE_KEYS);
+    return added;
+  }
+
+  private consumeMatching(filter: WaitAllNoticeFilter): SupervisorNotice[] {
+    const matched: SupervisorNotice[] = [];
+    for (const [key, notice] of this.pendingNotices.entries()) {
+      if (noticeMatchesFilter(notice, filter)) {
+        matched.push(notice);
+        this.pendingNotices.delete(key);
+      }
+    }
+    return matched;
+  }
+
+  private wakeMatchingWaiters(): void {
+    if (this.waiters.size === 0 || this.pendingNotices.size === 0) return;
+    for (const waiter of [...this.waiters]) {
+      const matched = this.consumeMatching(waiter.resolveFilter());
+      if (matched.length > 0) {
+        this.waiters.delete(waiter);
+        waiter.wake({ timedOut: false, reason: "notices", notices: matched });
+      }
+    }
+  }
+
+  private async executeSingleScan(includeMainAhead: boolean): Promise<void> {
+    if (this.isClosed()) return;
+    try {
+      const outcome = await runSupervisorScan(this.scanDeps, { includeMainAhead });
+      if (this.isClosed()) return;
+      this.lastRosters = outcome.rosters;
+      const fresh = this.ingestNotices(outcome.notices);
+      await pushNoticesToLiveLiaisons({
+        notices: fresh,
+        terminals: outcome.terminals,
+        liaisonPushedKeys: this.liaisonPushedKeys,
+        herdrDispatch: this.scanDeps.herdrDispatch,
+        logger: this.logger,
+      });
+      this.wakeMatchingWaiters();
+    } catch (err: unknown) {
+      this.logger.warn("supervisor_patrol_failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
+   * Serializes patrol runs while guaranteeing callers observe a full scan
+   * executed after they requested it (coalescing concurrent queued callers).
+   */
+  patrol(options: { readonly includeMainAhead: boolean }): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    if (this.inFlightScan === null) {
+      const run = this.executeSingleScan(options.includeMainAhead).finally(() => {
+        this.inFlightScan = null;
+      });
+      this.inFlightScan = run;
+      return run;
+    }
+    this.queuedIncludeMainAhead = this.queuedIncludeMainAhead || options.includeMainAhead;
+    this.queuedScan ??= this.inFlightScan.then(() => {
+      const includeMain = this.queuedIncludeMainAhead;
+      this.queuedIncludeMainAhead = false;
+      this.queuedScan = null;
+      return this.patrol({ includeMainAhead: includeMain });
+    });
+    return this.queuedScan;
+  }
+
+  triggerEventPatrol(): void {
+    if (this.isClosed()) return;
+    this.runPatrolInBackground(false);
+  }
+
+  async waitAll(
+    request: SupervisorWaitAllRequest,
+    signal?: AbortSignal,
+  ): Promise<WaitAllWorkGroupsOutput> {
+    if (this.isClosed() || isAborted(signal)) {
+      return { timedOut: false, reason: "aborted", notices: [] };
+    }
+    const requestedSet =
+      request.requestedGroupIds !== undefined ? new Set(request.requestedGroupIds) : null;
+    const resolveFilter = (): WaitAllNoticeFilter => ({
+      permittedGroupIds: request.resolvePermittedGroupIds(this.lastRosters),
+      requestedGroupIds: requestedSet,
+      includeMainAhead: request.includeMainAhead,
+    });
+
+    await this.patrol({ includeMainAhead: request.includeMainAhead });
+    if (this.isClosed() || isAborted(signal)) {
+      return { timedOut: false, reason: "aborted", notices: [] };
+    }
+    const immediate = this.consumeMatching(resolveFilter());
+    if (immediate.length > 0) {
+      return { timedOut: false, reason: "notices", notices: immediate };
+    }
+
+    const timeoutMs = Math.max(1, Math.round(request.timeoutSeconds * MS_PER_SECOND));
+    return new Promise<WaitAllWorkGroupsOutput>((resolveWait) => {
+      let settled = false;
+      let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+      const finish = (output: WaitAllWorkGroupsOutput): void => {
+        if (settled) return;
+        settled = true;
+        this.waiters.delete(waiter);
+        if (timeoutHandle !== null) clearTimeout(timeoutHandle);
+        signal?.removeEventListener("abort", onAbort);
+        resolveWait(output);
+      };
+      const onAbort = (): void => {
+        finish({ timedOut: false, reason: "aborted", notices: [] });
+      };
+      const waiter: PendingWaiter = { resolveFilter, wake: finish };
+      this.waiters.add(waiter);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      timeoutHandle = setTimeout(() => {
+        finish({ timedOut: true, reason: "timeout", notices: [] });
+      }, timeoutMs);
+      timeoutHandle.unref();
+    });
+  }
+
+  close(): void {
+    this.closed = true;
+    if (this.timer !== null) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    for (const waiter of [...this.waiters]) {
+      waiter.wake({ timedOut: false, reason: "aborted", notices: [] });
+    }
+    this.waiters.clear();
+  }
+}

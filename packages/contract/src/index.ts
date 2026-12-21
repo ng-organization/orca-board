@@ -266,6 +266,7 @@ export * from "./work-groups/slot-schemas.ts";
 export * from "./work-groups/work-group-merge-schemas.ts";
 export * from "./work-groups/work-group-schemas.ts";
 export * from "./work-groups/work-group-spawn-schemas.ts";
+export * from "./work-groups/work-group-supervisor-schemas.ts";
 export {
   acquireSlotProcedure,
   checkWorkGroupDeviceProcedure,
@@ -279,5 +280,6 @@ export {
   setWorkGroupQueueProcedure,
   spawnWorkGroupProcedure,
   startWorkGroupProcedure,
+  waitAllWorkGroupsProcedure,
   waitWorkGroupProcedure,
 } from "./work-groups/work-groups-contract.ts";

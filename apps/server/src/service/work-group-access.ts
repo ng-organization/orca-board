@@ -139,9 +139,10 @@ export function checkSpawnWorkGroupAccess(
   return checkSpawnerGroupAccess(identity, groupId, roles, "workGroups.spawn");
 }
 
-export function checkDeviceWorkGroupAccess(
+function checkFirstLayerWorkGroupAccess(
   identity: Identity,
   roles: readonly RoleEntry[],
+  procedure: string,
 ): WorkGroupServiceError | null {
   if (identity.kind === "owner") return null;
   if (
@@ -150,7 +151,36 @@ export function checkDeviceWorkGroupAccess(
   ) {
     return null;
   }
-  return forbiddenError(identity, "workGroups.checkDevice");
+  return forbiddenError(identity, procedure);
+}
+
+export function checkDeviceWorkGroupAccess(
+  identity: Identity,
+  roles: readonly RoleEntry[],
+): WorkGroupServiceError | null {
+  return checkFirstLayerWorkGroupAccess(identity, roles, "workGroups.checkDevice");
+}
+
+export function checkWaitAllWorkGroupsAccess(
+  identity: Identity,
+  roles: readonly RoleEntry[],
+): WorkGroupServiceError | null {
+  return checkFirstLayerWorkGroupAccess(identity, roles, "workGroups.waitAll");
+}
+
+export function resolvePermittedWaitAllGroupIds(
+  identity: Identity,
+  rosters: readonly WorkGroupRosterDoc[],
+): ReadonlySet<WorkGroupDocGroupId> | null {
+  if (identity.kind === "owner") return null;
+  if (identity.kind !== "role") return new Set();
+  const boundGroupId = extractCallerDocGroupId(identity);
+  if (boundGroupId !== null) return new Set([boundGroupId]);
+  return new Set(
+    rosters
+      .filter((roster) => roster.projectId === identity.projectId)
+      .map((roster) => roster.groupId),
+  );
 }
 
 export function checkForceReleaseAccess(

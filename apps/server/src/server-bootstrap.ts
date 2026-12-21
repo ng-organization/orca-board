@@ -24,6 +24,7 @@ import type { CiService } from "./service/ci-service.ts";
 import { createWiredCiService } from "./service/ci-wiring.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
 import { createIssuesService, type IssuesService } from "./service/issues-service.ts";
+import type { QuotaService } from "./service/quota-service.ts";
 import type { AuthService } from "./service/auth-service.ts";
 import {
   createRecentErrorsService,
@@ -256,6 +257,7 @@ export function createCoreBoardAndWorkGroups(params: {
   readonly projectResolver: ProjectResolverPort;
   readonly store: StoragePort;
   readonly authService: AuthService;
+  readonly quotaService?: QuotaService;
   readonly getApiBaseUrl: () => string;
   readonly getRemoteApiBaseUrl: () => string | null;
   readonly allowInsecureRemoteSpawnUrl: boolean;
@@ -291,7 +293,8 @@ export function createCoreBoardAndWorkGroups(params: {
     projectOverrides: params.orchestration.projectOverrides, projectMergeMethodOrigins: params.orchestration.projectMergeMethodOrigins,
     ...(params.githubMergeAdapter !== undefined ? { githubMergeAdapter: params.githubMergeAdapter } : {}),
     ...(params.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: params.mergePollIntervalMs } : {}),
-    quoteSync,
+    supervisorLimits: params.orchestration.limits, mainAheadWatches: params.orchestration.mainAhead,
+    ...(params.quotaService !== undefined ? { quotaService: params.quotaService } : {}), quoteSync,
     authService: params.authService, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
     allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
   });

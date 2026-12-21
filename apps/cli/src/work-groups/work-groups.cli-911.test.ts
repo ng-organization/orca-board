@@ -21,12 +21,12 @@ const SHA = "a".repeat(64);
 const OWNER_TOKEN = "owner_token_0123456789abcdef0123456789abcdef";
 const OTHER_TOKEN = "owner_token_fedcba9876543210fedcba9876543210";
 const HAN = /\p{Script=Han}/u;
-const WORK_GROUP_SUBS: readonly string[] = ["start", "list", "get", "check-device", "spawn", "report", "set-queue", "wait", "disband"];
+const WORK_GROUP_SUBS: readonly string[] = ["start", "list", "get", "check-device", "spawn", "report", "set-queue", "wait", "wait-all", "disband"];
 const SLOT_SUBS: readonly string[] = ["acquire", "release", "list"];
 const EXPECTED_KEY_PATHS: readonly string[] = [
   "slots.acquire", "slots.list", "slots.release",
   "workGroups.checkDevice", "workGroups.disband", "workGroups.get", "workGroups.list",
-  "workGroups.merge", "workGroups.report", "workGroups.setQueue", "workGroups.spawn", "workGroups.start", "workGroups.wait",
+  "workGroups.merge", "workGroups.report", "workGroups.setQueue", "workGroups.spawn", "workGroups.start", "workGroups.wait", "workGroups.waitAll",
 ];
 
 const ROSTER = {
@@ -44,6 +44,7 @@ const RESPONSES = new Map<string, unknown>([
     aiProgram: "agy", model: "gemini-helium-high", degradedToSameVendor: false,
   }],
   [`POST /work-groups/${GROUP}/wait`, { groupId: GROUP, ended: false, reason: "timeout", terminal: null, unreadCount: 0 }],
+  ["POST /work-groups/wait-all", { timedOut: true, reason: "timeout", notices: [] }],
   [`POST /work-groups/${GROUP}/disband`, { groupId: GROUP, disbanded: true, stoppedMembers: [], releasedHolders: [], worktrees: [] }],
   ["POST /slots/acquire", { scope: "project:other", holder: "t1", status: "acquired", position: 0 }],
   ["POST /slots/release", { scope: "project:other", holder: "t1", released: true, promotedHolders: [] }],
@@ -218,6 +219,7 @@ it("#911 标准1：work-groups 与单数别名 work-group、slots 子命令解�
     [["work-group", "check-device", "--machine", "m2"], "POST /work-groups/devices/m2/check"],
     [["work-group", "spawn", "--group-id", GROUP, "--role", "coder", "--machine", "m2"], `POST /work-groups/${GROUP}/spawn`],
     [["work-group", "wait", "--group-id", GROUP, "--timeout-seconds", "5"], `POST /work-groups/${GROUP}/wait`],
+    [["work-group", "wait-all", "--timeout-seconds", "5"], "POST /work-groups/wait-all"],
     [["work-group", "disband", "--group-id", GROUP, "--force"], `POST /work-groups/${GROUP}/disband`],
     [["slots", "acquire", "--scope", "project:other", "--holder", "t1"], "POST /slots/acquire"],
     [["slots", "release", "--scope", "project:other", "--holder", "t1"], "POST /slots/release"],
