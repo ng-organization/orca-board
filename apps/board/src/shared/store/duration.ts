@@ -57,3 +57,35 @@ export function formatStatusDuration(
   }
   return formatElapsedDuration(locale, referenceNowMs - sinceMs);
 }
+
+export function formatRelativeActivity(
+  locale: Locale,
+  activityAtIso: string,
+  referenceNowMs: number,
+): LocalizedText {
+  const atMs = Date.parse(activityAtIso);
+  if (!Number.isFinite(atMs)) {
+    return t(locale, "board.activity_just_now");
+  }
+  const elapsedMs = Math.max(0, referenceNowMs - atMs);
+  const totalMinutes = Math.floor(elapsedMs / MS_PER_MINUTE);
+  if (totalMinutes < 1) {
+    return t(locale, "board.activity_just_now");
+  }
+  if (totalMinutes < MINUTES_PER_HOUR) {
+    return t(locale, "board.activity_minutes_ago", { count: totalMinutes });
+  }
+  const totalHours = Math.floor(totalMinutes / MINUTES_PER_HOUR);
+  const remainingMinutes = totalMinutes % MINUTES_PER_HOUR;
+  if (totalHours < HOURS_PER_DAY) {
+    if (remainingMinutes === 0) {
+      return t(locale, "board.activity_hours_ago", { count: totalHours });
+    }
+    return t(locale, "board.activity_hours_minutes_ago", {
+      hours: totalHours,
+      minutes: remainingMinutes,
+    });
+  }
+  const days = Math.floor(totalHours / HOURS_PER_DAY);
+  return t(locale, "board.activity_days_ago", { count: days });
+}

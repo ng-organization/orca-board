@@ -11,6 +11,8 @@ import {
   type Segment5BoardEvent,
 } from "@orca-board/contract";
 
+import { DEFAULT_STALL_MINUTES } from "./activity-waiting.ts";
+
 export interface PageAlertEntry {
   readonly id: string;
   readonly event: AlertTriggeredEvent;
@@ -45,9 +47,10 @@ export const EMPTY_BOARD_STORE_SNAPSHOT = {
   pageAlerts: [],
   latestVapidRotation: null,
   pushDeliveryAlerts: [],
+  stallMinutes: DEFAULT_STALL_MINUTES,
 };
 
-export function extractProjectSummary(group: ProjectGroup): ProjectSummary {
+function extractProjectSummary(group: ProjectGroup): ProjectSummary {
   if (group.kind === "remote_repo") {
     return {
       kind: "remote_repo",
@@ -224,4 +227,61 @@ export function durableEventAffectsQuestions(
     return previousAgent?.status === "waiting";
   }
   return false;
+}
+
+function pruneEmptyProjectFromMaps(
+  projectsById: Map<ProjectId, ProjectSummary>,
+  agentsById: ReadonlyMap<AgentId, AgentSummary>,
+  terminalsById: ReadonlyMap<string, PlainTerminalSummary>,
+  projectId: ProjectId,
+): void {
+  for (const agent of agentsById.values()) if (agent.projectId === projectId) return;
+  for (const terminal of terminalsById.values()) if (terminal.projectId === projectId) return;
+  projectsById.delete(projectId);
+}
+
+export function applyDurableBoardPayload(
+  event: DurableBoardEvent,
+  projectsById: Map<ProjectId, ProjectSummary>,
+  agentsById: Map<AgentId, AgentSummary>,
+  terminalsById: Map<string, PlainTerminalSummary>,
+): void {
+  switch (event.kind) {
+    case "snapshot":
+      projectsById.clear();
+      agentsById.clear();
+      terminalsById.clear();
+      for (const group of event.projects) {
+        projectsById.set(group.id, extractProjectSummary(group));
+        for (const agent of group.agents) agentsById.set(agent.id, agent);
+        for (const term of group.terminals ?? []) terminalsById.set(term.id, term);
+      }
+      return;
+    case "agent_upserted": {
+      const previous = agentsById.get(event.agent.id);
+      projectsById.set(event.project.id, event.project);
+      agentsById.set(event.agent.id, event.agent);
+      if (previous !== undefined && previous.projectId !== event.project.id) {
+        pruneEmptyProjectFromMaps(projectsById, agentsById, terminalsById, previous.projectId);
+      }
+      return;
+    }
+    case "agent_removed":
+      agentsById.delete(event.agentId);
+      pruneEmptyProjectFromMaps(projectsById, agentsById, terminalsById, event.projectId);
+      return;
+    case "terminal_upserted": {
+      const previous = terminalsById.get(event.terminal.id);
+      projectsById.set(event.project.id, event.project);
+      terminalsById.set(event.terminal.id, event.terminal);
+      if (previous !== undefined && previous.projectId !== event.project.id) {
+        pruneEmptyProjectFromMaps(projectsById, agentsById, terminalsById, previous.projectId);
+      }
+      return;
+    }
+    case "terminal_removed":
+      terminalsById.delete(event.terminalId);
+      pruneEmptyProjectFromMaps(projectsById, agentsById, terminalsById, event.projectId);
+      return;
+  }
 }

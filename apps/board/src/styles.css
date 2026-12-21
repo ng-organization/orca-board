@@ -86,6 +86,15 @@ body:has(.board-shell--detail-open) {
 .board-shell--offline .machine-tag--offline { color: var(--color-text-muted); border-color: var(--color-border-subtle); }
 .board-shell--offline .machine-unreachable-tag { background: var(--color-bg-subtle); color: var(--color-text-muted); border-color: var(--color-border-subtle); }
 .board-shell--offline .agent-row-item--waiting:not(.agent-row-item--selected) { background-color: transparent; }
+.board-shell--offline .agent-row-item--anomaly:not(.agent-row-item--selected) {
+  background-color: transparent;
+  border-color: var(--color-border-subtle);
+}
+.board-shell--offline .agent-anomaly-badge {
+  background-color: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  border-color: var(--color-border-subtle);
+}
 
 @utility conversation-view { flex: 1; width: 100%; min-width: 0; max-width: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 @utility conversation-view--terminal { max-width: 100%; }
