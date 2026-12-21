@@ -92,18 +92,26 @@ function assertServiceManagerUnreachable(): void {
  * (`try ... finally`) so a failing stop can never skip a later stop or any dir removal.
  */
 async function stopSessionsThenCleanup(runRoot: string, shortSocketDir: string | null): Promise<void> {
+  stopSessionsBestEffort(shortSocketDir);
+  stopSessionsBestEffort(runRoot);
   try {
-    stopHerdrCoreSessionsInRootSync(shortSocketDir, { env: process.env });
+    await cleanupShortSocketDir(shortSocketDir);
   } finally {
-    try {
-      stopHerdrCoreSessionsInRootSync(runRoot, { env: process.env });
-    } finally {
-      try {
-        await cleanupShortSocketDir(shortSocketDir);
-      } finally {
-        await cleanupRunRootDir(runRoot);
-      }
-    }
+    await cleanupRunRootDir(runRoot);
+  }
+}
+
+/**
+ * Best-effort stop: any throw is reported on stderr and never rethrown, so it can
+ * never replace `deferredError`, skip the leak check, or mask an init error.
+ */
+function stopSessionsBestEffort(root: string | null): void {
+  try {
+    stopHerdrCoreSessionsInRootSync(root, { env: process.env });
+  } catch (err: unknown) {
+    process.stderr.write(
+      `Warning: failed to stop isolated herdr-core sessions under ${String(root)}: ${err instanceof Error ? err.message : String(err)}\n`,
+    );
   }
 }
 

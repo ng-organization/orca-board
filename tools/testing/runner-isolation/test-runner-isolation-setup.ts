@@ -43,9 +43,12 @@ function safeRemoveFileRoot(root: unknown): void {
   try {
     try {
       stopHerdrCoreSessionsInRootSync(root, { env: process.env });
-    } finally {
-      forceRemoveDirSync(root);
+    } catch (stopErr: unknown) {
+      process.stderr.write(
+        `Warning: failed to stop isolated herdr-core sessions under ${root}: ${stopErr instanceof Error ? stopErr.message : String(stopErr)}\n`,
+      );
     }
+    forceRemoveDirSync(root);
   } catch (err: unknown) {
     if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) {
       throw err;
