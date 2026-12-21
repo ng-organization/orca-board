@@ -218,6 +218,7 @@ export const zhCnCli = {
   "cli.help.command.work_groups.check_device": "核对对应电脑的工作组运行环境",
   "cli.help.command.work_groups.spawn": "在工作组内启动指定角色终端",
   "cli.help.command.work_groups.report": "先贴本机标签再向工作组提交结构化汇报",
+  "cli.help.command.work_groups.set_queue": "设置或更新工作组的有序单号队列并切换负责人",
   "cli.help.command.work_groups.wait": "等待工作组子成员状态变化或新汇报",
   "cli.help.command.work_groups.disband": "解散工作组并清理成员、工作副本与席位",
   "cli.help.command.work_groups.merge": "将工作组 PR 合入主干并持续等待队列结果",

@@ -104,6 +104,22 @@ export function checkMergeWorkGroupAccess(
   return checkSpawnerGroupAccess(identity, groupId, roles, "workGroups.merge");
 }
 
+export function checkSetWorkGroupQueueAccess(
+  identity: Identity,
+  groupId: WorkGroupDocGroupId,
+  roles: readonly RoleEntry[],
+): WorkGroupServiceError | null {
+  if (identity.kind === "owner") return null;
+  if (
+    identity.kind === "role" &&
+    extractCallerDocGroupId(identity) === groupId &&
+    (identity.role === LIAISON_ROLE_ID || canRoleSpawnChildren(identity.role, roles))
+  ) {
+    return null;
+  }
+  return forbiddenError(identity, "workGroups.setQueue");
+}
+
 export async function readEffectiveGroupRoles(
   herdrClient: HerdrClientPort,
   groupId: WorkGroupDocGroupId,
@@ -162,6 +178,12 @@ export function isReportFromGroupMember(
   terminals: readonly HerdrTerminal[],
   machineCtx: MachineLookupContext,
 ): boolean {
+  if (
+    sameTerminalRef(roster.leadTerminalId, fromResolved.terminalId, machineCtx) ||
+    sameTerminalRef(roster.leadTerminalId, fromResolved.address, machineCtx)
+  ) {
+    return true;
+  }
   const inRoster = roster.members.some(
     (m) =>
       sameTerminalRef(m.terminalId, fromResolved.terminalId, machineCtx) ||

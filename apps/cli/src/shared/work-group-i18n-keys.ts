@@ -10,6 +10,8 @@ export const WORK_GROUP_I18N_KEYS = {
     "cli.help.command.work_groups.check_device",
   COMMAND_WORK_GROUPS_SPAWN_SUMMARY: "cli.help.command.work_groups.spawn",
   COMMAND_WORK_GROUPS_REPORT_SUMMARY: "cli.help.command.work_groups.report",
+  COMMAND_WORK_GROUPS_SET_QUEUE_SUMMARY:
+    "cli.help.command.work_groups.set_queue",
   COMMAND_WORK_GROUPS_WAIT_SUMMARY: "cli.help.command.work_groups.wait",
   COMMAND_WORK_GROUPS_DISBAND_SUMMARY: "cli.help.command.work_groups.disband",
   COMMAND_WORK_GROUPS_MERGE_SUMMARY: "cli.help.command.work_groups.merge",
@@ -28,6 +30,8 @@ export const WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS = {
     WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_CHECK_DEVICE_SUMMARY,
   "workGroups.spawn": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_SPAWN_SUMMARY,
   "workGroups.report": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_REPORT_SUMMARY,
+  "workGroups.setQueue":
+    WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_SET_QUEUE_SUMMARY,
   "workGroups.wait": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_WAIT_SUMMARY,
   "workGroups.disband":
     WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_DISBAND_SUMMARY,

@@ -56,6 +56,7 @@ export const DEFAULT_CLI_ALIASES: Readonly<
   "workGroups.checkDevice": [["work-group", "check-device"]],
   "workGroups.spawn": [["work-group", "spawn"]],
   "workGroups.report": [["work-group", "report"]],
+  "workGroups.setQueue": [["work-groups", "queue"], ["work-group", "queue"], ["work-group", "set-queue"]],
   "workGroups.wait": [["work-group", "wait"]],
   "workGroups.disband": [["work-group", "disband"]],
   "workGroups.merge": [["work-group", "merge"]],

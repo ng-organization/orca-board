@@ -5,6 +5,7 @@ import {
   type GetWorkGroupInput, type GetWorkGroupOutput, type Identity, type ListSlotsOutput, type ListWorkGroupsOutput,
   type MergeWorkGroupInput, type MergeWorkGroupOutput, type OrchestrationMergeConfig, type ProjectOverridesTable,
   type ReleaseSlotInput, type ReleaseSlotOutput, type ReportWorkGroupInput, type ReportWorkGroupOutput, type RoleEntry,
+  type SetWorkGroupQueueInput, type SetWorkGroupQueueOutput,
   type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type StartWorkGroupInput, type StartWorkGroupOutput,
   type WaitWorkGroupInput, type WaitWorkGroupOutput, type WorkGroupDocGroupId, type WorkGroupMergeTaskRecord, type WorkflowNode,
 } from "@orca-board/contract";
@@ -18,8 +19,9 @@ import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import {
   checkDeviceWorkGroupAccess, checkDisbandWorkGroupAccess, checkForceReleaseAccess, checkGroupAccess,
-  checkMergeWorkGroupAccess, checkStartWorkGroupAccess, extractCallerDocGroupId, forbiddenError, isCallerGroupHolder,
-  isValidMasterLeadTerminal, readEffectiveGroupRoles, type WorkGroupResult, type WorkGroupServiceError,
+  checkMergeWorkGroupAccess, checkSetWorkGroupQueueAccess, checkStartWorkGroupAccess, extractCallerDocGroupId,
+  forbiddenError, isCallerGroupHolder, isValidMasterLeadTerminal, readEffectiveGroupRoles,
+  type WorkGroupResult, type WorkGroupServiceError,
 } from "./work-group-access.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { createGeminiAppPreflightChecker, type GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
@@ -28,6 +30,7 @@ import { WorkGroupMergeWatcher, type WorkGroupMergeWatcherDeps } from "./work-gr
 import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
+import { normalizeStartIssueQueue, setWorkGroupQueueInDocs } from "./work-group-queue.ts";
 import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot } from "./work-group-reconcile.ts";
 import { runReportWorkGroupOp, runWaitWorkGroupOp } from "./work-group-report-ops.ts";
 import {
@@ -61,6 +64,7 @@ export interface WorkGroupService {
   checkDevice(identity: Identity, input: CheckWorkGroupDeviceInput): Promise<WorkGroupResult<CheckWorkGroupDeviceOutput>>;
   spawnWorkGroup(identity: Identity, input: SpawnWorkGroupInput): Promise<WorkGroupResult<SpawnWorkGroupOutput>>;
   reportWorkGroup(identity: Identity, input: ReportWorkGroupInput): Promise<WorkGroupResult<ReportWorkGroupOutput>>;
+  setWorkGroupQueue(identity: Identity, input: SetWorkGroupQueueInput): Promise<WorkGroupResult<SetWorkGroupQueueOutput>>;
   waitWorkGroup(identity: Identity, input: WaitWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitWorkGroupOutput>>;
   disbandWorkGroup(identity: Identity, input: DisbandWorkGroupInput): Promise<WorkGroupResult<DisbandWorkGroupOutput>>;
   mergeWorkGroup(identity: Identity, input: MergeWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<MergeWorkGroupOutput>>;
@@ -152,12 +156,18 @@ class WorkGroupServiceImpl implements WorkGroupService {
   startWorkGroup(identity: Identity, input: StartWorkGroupInput): Promise<WorkGroupResult<StartWorkGroupOutput>> {
     const denied = checkStartWorkGroupAccess(identity, input.projectId, this.roles);
     if (denied !== null) return Promise.resolve(denied);
+    const normalizedQueue = normalizeStartIssueQueue(input.issueNumber, input.issueQueue);
+    if (!normalizedQueue.ok) {
+      return Promise.resolve({ ok: false, code: "INVALID_INPUT", field: "issueQueue", message: normalizedQueue.message });
+    }
     return this.wrapCall(async () => {
       const ctx = this.opContext();
       const listed = await this.opts.herdrClient.listTerminals(true);
       const machineCtx = buildMachineLookupFromViews({ ...ctx, machines: listed.machines });
-      if (!isValidMasterLeadTerminal(input.leadTerminalId, listed.terminals, machineCtx)) return { ok: false, code: "INVALID_INPUT", field: "leadTerminalId" };
-      return { ok: true, output: await startWorkGroupInDocs(ctx, input) };
+      if (!isValidMasterLeadTerminal(input.leadTerminalId, listed.terminals, machineCtx)) {
+        return { ok: false, code: "INVALID_INPUT", field: "leadTerminalId" };
+      }
+      return { ok: true, output: await startWorkGroupInDocs(ctx, input, normalizedQueue.issueQueue) };
     });
   }
 
@@ -253,6 +263,22 @@ class WorkGroupServiceImpl implements WorkGroupService {
   reportWorkGroup(identity: Identity, input: ReportWorkGroupInput): Promise<WorkGroupResult<ReportWorkGroupOutput>> {
     const denied = checkGroupAccess(identity, input.groupId, "workGroups.report");
     return denied !== null ? Promise.resolve(denied) : this.wrapCall(() => runReportWorkGroupOp(this.reportWaitDeps(), input));
+  }
+
+  setWorkGroupQueue(identity: Identity, input: SetWorkGroupQueueInput): Promise<WorkGroupResult<SetWorkGroupQueueOutput>> {
+    const groupDenied = checkGroupAccess(identity, input.groupId, "workGroups.setQueue");
+    if (groupDenied !== null) return Promise.resolve(groupDenied);
+    return this.wrapCall(async () => {
+      if (identity.kind !== "owner") {
+        const denied = checkSetWorkGroupQueueAccess(
+          identity,
+          input.groupId,
+          await readEffectiveGroupRoles(this.opts.herdrClient, input.groupId, this.roles),
+        );
+        if (denied !== null) return denied;
+      }
+      return setWorkGroupQueueInDocs(this.opContext(), input);
+    });
   }
 
   waitWorkGroup(identity: Identity, input: WaitWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitWorkGroupOutput>> {

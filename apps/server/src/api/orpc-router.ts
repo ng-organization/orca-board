@@ -230,6 +230,7 @@ function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: Res
       checkDevice: guarded.workGroups.checkDevice.handler(({ input, context }) => runCheckedWorkGroupCall(context, CHECK_DEVICE_RAW_BODY_SPEC, () => svc().checkDevice(id(context), input))),
       spawn: guarded.workGroups.spawn.handler(({ input, context }) => runCheckedWorkGroupCall(context, SPAWN_RAW_BODY_SPEC, () => svc().spawnWorkGroup(id(context), input))),
       report: guarded.workGroups.report.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { seq: "number" } }, () => svc().reportWorkGroup(id(context), input))),
+      setQueue: guarded.workGroups.setQueue.handler(({ input, context }) => unwrapWorkGroupResult(svc().setWorkGroupQueue(id(context), input))),
       wait: guarded.workGroups.wait.handler(({ input, context, signal }) => runCheckedWorkGroupCall(context, { expectedTypes: { timeoutSeconds: "number" } }, () => svc().waitWorkGroup(id(context), input, signal ?? context.signal))),
       disband: guarded.workGroups.disband.handler(({ input, context }) => runCheckedWorkGroupCall(context, DISBAND_RAW_BODY_SPEC, () => svc().disbandWorkGroup(id(context), input))),
       merge: guarded.workGroups.merge.handler(({ input, context, signal }) => runCheckedWorkGroupCall(context, MERGE_RAW_BODY_SPEC, () => svc().mergeWorkGroup(id(context), input, signal ?? context.signal))),

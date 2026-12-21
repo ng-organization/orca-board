@@ -68,6 +68,7 @@ it("generates only exposeToAiCli=true procedures from contract and excludes hidd
     "workGroups.list",
     "workGroups.merge",
     "workGroups.report",
+    "workGroups.setQueue",
     "workGroups.spawn",
     "workGroups.start",
     "workGroups.wait",

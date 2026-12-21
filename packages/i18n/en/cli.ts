@@ -218,6 +218,7 @@ export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.help.command.work_groups.check_device": "Run work group readiness checks on a target machine",
   "cli.help.command.work_groups.spawn": "Spawn a role member terminal inside a work group",
   "cli.help.command.work_groups.report": "Apply local report labels, then submit a structured report to a work group",
+  "cli.help.command.work_groups.set_queue": "Set or replace a work group's ordered issue queue and switch the lead issue",
   "cli.help.command.work_groups.wait": "Wait for work group member transitions or new inbox reports",
   "cli.help.command.work_groups.disband": "Disband a work group and clean up members, worktrees, and slots",
   "cli.help.command.work_groups.merge": "Merge a work group pull request and watch queue completion",

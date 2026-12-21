@@ -59,6 +59,8 @@ function makeRoster(leadTerminalId = OLD_LEAD): WorkGroupRosterDoc {
     groupId: GROUP,
     projectId: "repo:abcdef0123456789",
     issueNumber: 1029,
+    issueQueue: [],
+    completedIssues: [],
     leadTerminalId,
     configVersion: "a".repeat(64),
     createdAt: new Date(NOW - 120_000).toISOString(),

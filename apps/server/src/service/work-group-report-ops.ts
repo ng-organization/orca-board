@@ -54,10 +54,26 @@ export async function runReportWorkGroupOp(
     recoveredFromLabel: false,
     nowIso: deps.ctx.nowIso,
     machineCtx,
+    ...(input.report.kind === "done" && input.report.issueNumber !== undefined
+      ? { reportIssueNumber: input.report.issueNumber }
+      : {}),
+    listedTerminals: listed.terminals,
     onReportAdvanced: deps.notifyWaiters,
   });
-  return outcome.ok
-    ? { ok: true, output: { groupId: input.groupId, seq: input.seq, deliveredReportSeq: outcome.deliveredReportSeq, deduplicated: outcome.deduplicated } }
+  if (outcome.ok) {
+    return {
+      ok: true,
+      output: {
+        groupId: input.groupId,
+        seq: input.seq,
+        deliveredReportSeq: outcome.deliveredReportSeq,
+        deduplicated: outcome.deduplicated,
+        ...(outcome.queueAdvanced !== undefined ? { queueAdvanced: outcome.queueAdvanced } : {}),
+      },
+    };
+  }
+  return outcome.code === "INVALID_INPUT"
+    ? { ok: false, code: "INVALID_INPUT", field: outcome.field, message: outcome.message }
     : { ok: false, code: "INVALID_INPUT", field: "groupId" };
 }
 
