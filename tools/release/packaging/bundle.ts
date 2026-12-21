@@ -1,11 +1,9 @@
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  InstalledReleaseMetadataSchema,
   RELEASE_CHECKSUMS_FILENAME,
   RELEASE_MANIFEST_FILENAME,
-  RELEASE_METADATA_FILENAME,
   RELEASE_TARGETS,
   formatReleaseArchiveFilename,
   resolveReleaseTarget,
@@ -15,9 +13,9 @@ import {
 } from "@orca-board/contract";
 import { computeFileSha256AndSize } from "@orca-board/host-runtime";
 import {
-  RELEASE_THIRD_PARTY_NOTICES_FILENAME,
-} from "../notices/third-party-notices.ts";
-import { formatUnknownError } from "../../quality/check-shared.ts";
+  assembleTargetHeaderDir,
+  unwrapSettledResult,
+} from "./direct-stage.ts";
 import {
   RELEASE_INSTALL_SCRIPT_FILENAME,
   readCommitReleaseInputs,
@@ -70,47 +68,6 @@ export interface PackageReleaseResult {
   readonly archivePaths: readonly string[];
 }
 
-function unwrapSettledResult<T>(result: PromiseSettledResult<T>): T {
-  if (result.status === "fulfilled") {
-    return result.value;
-  }
-  const reason: unknown = result.reason;
-  throw reason instanceof Error ? reason : new Error(formatUnknownError(reason));
-}
-
-async function writeNonExecutableTextFile(filePath: string, content: string): Promise<void> {
-  await writeFile(filePath, content, "utf8");
-  await chmod(filePath, 0o644);
-}
-
-async function assembleTargetHeaderDir(params: {
-  readonly targetDir: string;
-  readonly nodeBinPath: string;
-  readonly nodeLicensePath: string;
-  readonly commitTexts: CommitReleaseInputs;
-  readonly metadata: InstalledReleaseMetadata;
-}): Promise<InstalledReleaseMetadata> {
-  const validMeta = InstalledReleaseMetadataSchema.parse(params.metadata);
-  const binDir = join(params.targetDir, "bin");
-  await mkdir(binDir, { recursive: true });
-  await copyFile(params.nodeBinPath, join(binDir, "node"));
-  await chmod(join(binDir, "node"), 0o755);
-  await writeFile(join(binDir, "orca"), renderOrcaLauncherScript(), "utf8");
-  await chmod(join(binDir, "orca"), 0o755);
-  await writeNonExecutableTextFile(join(params.targetDir, "LICENSE"), params.commitTexts.repoLicenseText);
-  await copyFile(params.nodeLicensePath, join(params.targetDir, "NODE_LICENSE"));
-  await chmod(join(params.targetDir, "NODE_LICENSE"), 0o644);
-  await writeNonExecutableTextFile(
-    join(params.targetDir, RELEASE_THIRD_PARTY_NOTICES_FILENAME),
-    params.commitTexts.thirdPartyNoticesText,
-  );
-  await writeNonExecutableTextFile(
-    join(params.targetDir, RELEASE_METADATA_FILENAME),
-    `${JSON.stringify(validMeta, null, 2)}\n`,
-  );
-  return validMeta;
-}
-
 async function packSingleTargetArchive(params: {
   readonly target: ReleaseTarget;
   readonly nodeBinPath: string;
@@ -122,7 +79,7 @@ async function packSingleTargetArchive(params: {
   readonly metadata: InstalledReleaseMetadata;
 }): Promise<{ readonly entry: ReleaseArtifactEntry; readonly archivePath: string }> {
   const targetDir = join(params.bundleBaseDir, params.target);
-  const validMeta = await assembleTargetHeaderDir({
+  const { metadata: validMeta } = await assembleTargetHeaderDir({
     targetDir,
     nodeBinPath: params.nodeBinPath,
     nodeLicensePath: params.nodeLicensePath,

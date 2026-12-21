@@ -1,12 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   GitCommitShaSchema,
   InstalledReleaseMetadataSchema,
   RELEASE_METADATA_FILENAME,
-  formatReleaseArchiveFilename,
   parseJson,
   resolveReleaseTarget,
 } from "@orca-board/contract";
@@ -116,6 +115,24 @@ export async function validateGitCheckout(
   return { ok: true, commitSha: fullCandidate, shortSha: fullCandidate.slice(0, 12) };
 }
 
+function swapStagedDirIntoPlace(tmpDir: string, versionDir: string): { readonly ok: true } | { readonly ok: false; readonly detail: string } {
+  const missing = findMissingManagedEntriesInVersionDir(tmpDir);
+  if (missing.length > 0) return { ok: false, detail: `staged checkout missing required entries: ${missing.join(", ")}` };
+  const parentDir = dirname(versionDir);
+  const trashDir = join(parentDir, `.${basename(versionDir)}-trash-${randomBytes(4).toString("hex")}`);
+  let movedOld = false;
+  try {
+    if (existsSync(versionDir)) { renameSync(versionDir, trashDir); movedOld = true; }
+    renameSync(tmpDir, versionDir);
+    fsyncFileOrDir(parentDir, true);
+    if (movedOld) rmSync(trashDir, { recursive: true, force: true });
+    return { ok: true };
+  } catch (err: unknown) {
+    if (movedOld && !existsSync(versionDir) && existsSync(trashDir)) renameSync(trashDir, versionDir);
+    return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 async function defaultCheckoutBuilder(
   adapter: ServicePlatformAdapter,
   params: Parameters<CheckoutBuilder>[0],
@@ -124,30 +141,13 @@ async function defaultCheckoutBuilder(
   if (!existsSync(pkgScript)) return { ok: false, detail: `release packager not found at ${pkgScript}` };
   const target = resolveReleaseTarget(adapter.platform, process.arch);
   if (target === null) return { ok: false, detail: `unsupported release target: ${adapter.platform}-${process.arch}` };
-  const fullSha =
-    params.commitSha ??
-    (await adapter.runCommand("git", ["-C", params.checkoutPath, "rev-parse", "HEAD"], 5_000)).stdout.trim();
-  if (!GitCommitShaSchema.safeParse(fullSha).success) {
-    return { ok: false, detail: "failed to read full HEAD commit sha" };
-  }
-  const stagingOut = join(params.installRoot, "staging", `${params.versionId}-pack-${randomBytes(3).toString("hex")}`);
-  mkdirSync(stagingOut, { recursive: true, mode: 0o700 });
+  const fullSha = params.commitSha ?? (await adapter.runCommand("git", ["-C", params.checkoutPath, "rev-parse", "HEAD"], 5_000)).stdout.trim();
+  if (!GitCommitShaSchema.safeParse(fullSha).success) return { ok: false, detail: "failed to read full HEAD commit sha" };
+  const parentDir = dirname(params.versionDir);
+  mkdirSync(parentDir, { recursive: true, mode: 0o755 });
+  const tmpDir = join(parentDir, `.${basename(params.versionDir)}-${randomBytes(4).toString("hex")}.tmp`);
   try {
-    const pkgArgs = [
-      pkgScript,
-      "--tag",
-      `v${CHECKOUT_PACK_VERSION}`,
-      "--commit",
-      fullSha,
-      "--seq",
-      "1",
-      "--target",
-      target,
-      "--out-dir",
-      stagingOut,
-      "--local-node-bin",
-      adapter.execPath,
-    ];
+    const pkgArgs = [pkgScript, "--tag", `v${CHECKOUT_PACK_VERSION}`, "--commit", fullSha, "--seq", "1", "--target", target, "--stage-dir", tmpDir, "--local-node-bin", adapter.execPath];
     const res = await adapter.runCommand(adapter.execPath, pkgArgs, 120_000);
     if (res.exitCode !== 0) {
       const errOut = res.stderr.trim();
@@ -155,14 +155,12 @@ async function defaultCheckoutBuilder(
       const detail = errOut.length > 0 ? errOut : stdOut.length > 0 ? stdOut : `exit code ${String(res.exitCode)}`;
       return { ok: false, detail };
     }
-    const archivePath = join(stagingOut, formatReleaseArchiveFilename(CHECKOUT_PACK_VERSION, target));
-    if (!existsSync(archivePath)) return { ok: false, detail: `packaged archive missing at ${archivePath}` };
-    const extracted = await extractArchiveIntoVersionDir(archivePath, params.versionDir);
-    if (!extracted.ok) return extracted;
+    const swapped = swapStagedDirIntoPlace(tmpDir, params.versionDir);
+    if (!swapped.ok) return swapped;
     const buildId = deriveVersionDirBuildId(params.versionDir);
     return { ok: true, ...(buildId !== null ? { buildId } : {}) };
   } finally {
-    rmSync(stagingOut, { recursive: true, force: true });
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
