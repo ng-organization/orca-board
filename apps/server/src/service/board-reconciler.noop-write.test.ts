@@ -15,7 +15,7 @@ import {
 import { HERDR_SEEN_LABEL, HERDR_WHERE_LABEL, ORCA_NAME_LABEL } from "./board-helpers.ts";
 import { projectFinishedTerminal, projectLiveTerminal } from "./board-reconciler.ts";
 
-// #1109 验收 1（单元）：同一个活跃终端连续收到纯活动 / 尺寸 / 标题 / 前台进程变化时，agent_records
+// #1109 验收 1（单元）：同一个活跃终端连续收到纯活动 / 尺寸 / 标题 / foreground 进程变化时，agent_records
 // 只在首次登记、或项目 / 名称 / 已读轮次 / 崩溃状态真正变化时写库。
 // 从外面看：连续调用已导出的 projectLiveTerminal（每次给新的 nowIso），在真实临时 SQLite 文件上用触发器
 // 数这一行被写了几次、看 updated_at 有没有被刷新；不管跳过写库放在 projectLiveTerminal 还是
@@ -111,7 +111,7 @@ describe("#1109 验收 1（单元）同一活跃终端的纯 activity / size 等
     expect(probe.updatedAtOf(AGENT_ID), "updated_at 没被刷新").toBe(registeredAt);
   });
 
-  it("多条尺寸（cols/rows）、标题、前台进程 pid 变化事件写 0 次，updated_at 停在首次登记时", () => {
+  it("多条尺寸（cols/rows）、标题、foreground 进程 pid 变化事件写 0 次，updated_at 停在首次登记时", () => {
     const feed = createLiveFeed(probe);
     feed.push(liveTerminal(working("开始")));
     const registeredAt = feed.lastNowIso();
@@ -127,7 +127,7 @@ describe("#1109 验收 1（单元）同一活跃终端的纯 activity / size 等
         ...working("开始"), foreground: { pid, name: "claude", argv: ["claude"], cwd: "/work/alpha" },
       }));
     }
-    expect(probe.writesFor(AGENT_ID), "尺寸 / 标题 / 前台进程变化不写库").toBe(1);
+    expect(probe.writesFor(AGENT_ID), "尺寸 / 标题 / foreground 进程变化不写库").toBe(1);
     expect(probe.updatedAtOf(AGENT_ID), "updated_at 没被刷新").toBe(registeredAt);
   });
 
