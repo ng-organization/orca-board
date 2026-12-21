@@ -76,15 +76,8 @@ export function formatRelativeActivity(
     return t(locale, "board.activity_minutes_ago", { count: totalMinutes });
   }
   const totalHours = Math.floor(totalMinutes / MINUTES_PER_HOUR);
-  const remainingMinutes = totalMinutes % MINUTES_PER_HOUR;
   if (totalHours < HOURS_PER_DAY) {
-    if (remainingMinutes === 0) {
-      return t(locale, "board.activity_hours_ago", { count: totalHours });
-    }
-    return t(locale, "board.activity_hours_minutes_ago", {
-      hours: totalHours,
-      minutes: remainingMinutes,
-    });
+    return t(locale, "board.activity_hours_ago", { count: totalHours });
   }
   const days = Math.floor(totalHours / HOURS_PER_DAY);
   return t(locale, "board.activity_days_ago", { count: days });

@@ -102,6 +102,7 @@ function prepareTerminalOnBoard(
     projectResolver: state.options.projectResolver,
     lineage: state.lineage,
     logger: state.options.logger,
+    probeConversationActivity: (input) => state.conversationActivityProbe.probe(input),
     onFinishedRemove: (agentId, terminalId) => {
       removeAgentFromBoard(state, agentId, true, false);
       state.plainTerminals.remove(terminalId, state.eventBus, state.now().toISOString());
@@ -126,8 +127,8 @@ function applyPreparedOnBoard(state: BoardRuntimeState, prepared: PreparedTermin
     removeAgent: (id, del) => {
       removeAgentFromBoard(state, id, del, false);
     },
-    publishAgent: (summary, project, activity) => {
-      publishAgentOnBoard(state, summary, project, activity);
+    publishAgent: (summary, project, activity, conversationActivityAt) => {
+      publishAgentOnBoard(state, summary, project, activity, conversationActivityAt);
     },
     emitFinished: (agentId) => {
       emitBoardLifecycle(state, { kind: "terminal_finished", agentId });

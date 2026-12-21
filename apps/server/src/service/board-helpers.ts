@@ -33,6 +33,8 @@ export interface TerminalParentLabels {
 export const HERDR_SEEN_LABEL = "herdr.seen";
 export const ORCA_NAME_LABEL = "orca.name";
 export const HERDR_WHERE_LABEL = "where";
+export const ORCA_PURPOSE_LABEL = "orca.purpose";
+export const HERDR_PURPOSE_LABEL = "purpose";
 const NON_NEGATIVE_INT_RE = /^[0-9]+$/u;
 
 /** Parses `herdr.seen` as a safe non-negative integer; missing or invalid values return null. */

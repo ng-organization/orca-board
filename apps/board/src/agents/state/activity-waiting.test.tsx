@@ -126,11 +126,15 @@ it("#1125 detects client-side stalled agents excluding merge_queue/children and 
   expect(sections.map((s) => s.project.name)).toEqual(["zeta", "alpha"]);
 });
 
-it("#1125 formats relative activity across minutes, hours, hours+minutes, and days", () => {
+it("#1125/#1153 formats relative activity with short single-unit copy across minutes, hours, and days", () => {
   expect(formatRelativeActivity("zh-CN", new Date(NOW_MS - 10_000).toISOString(), NOW_MS)).toBe("刚刚");
   expect(formatRelativeActivity("en", new Date(NOW_MS - 10_000).toISOString(), NOW_MS)).toBe("just now");
-  expect(formatRelativeActivity("zh-CN", new Date(NOW_MS - 90 * MIN).toISOString(), NOW_MS)).toBe("1 小时 30 分钟前");
-  expect(formatRelativeActivity("en", new Date(NOW_MS - 90 * MIN).toISOString(), NOW_MS)).toBe("1h 30m ago");
+  expect(formatRelativeActivity("zh-CN", new Date(NOW_MS - 6 * MIN).toISOString(), NOW_MS)).toBe("6 分钟前");
+  expect(formatRelativeActivity("en", new Date(NOW_MS - 6 * MIN).toISOString(), NOW_MS)).toBe("6m ago");
+  expect(formatRelativeActivity("zh-CN", new Date(NOW_MS - 90 * MIN).toISOString(), NOW_MS)).toBe("1 小时前");
+  expect(formatRelativeActivity("en", new Date(NOW_MS - 90 * MIN).toISOString(), NOW_MS)).toBe("1h ago");
+  expect(formatRelativeActivity("zh-CN", new Date(NOW_MS - (17 * 60 + 57) * MIN).toISOString(), NOW_MS)).toBe("17 小时前");
+  expect(formatRelativeActivity("en", new Date(NOW_MS - (17 * 60 + 57) * MIN).toISOString(), NOW_MS)).toBe("17h ago");
   expect(formatRelativeActivity("zh-CN", new Date(NOW_MS - 2 * 24 * 60 * MIN).toISOString(), NOW_MS)).toBe("2 天前");
   expect(formatRelativeActivity("en", new Date(NOW_MS - 2 * 24 * 60 * MIN).toISOString(), NOW_MS)).toBe("2d ago");
 });

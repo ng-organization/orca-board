@@ -82,7 +82,7 @@ function AgentRowPrimaryLine(props: {
   const machineReachable = isAgentMachineReachable(agent);
   const lastActivityIso = agent.lastActivityAt ?? agent.statusSince;
   return (
-    <span className="flex w-full min-w-0 items-center gap-1.5">
+    <span className="agent-primary-line flex w-full min-w-0 items-center gap-1.5">
       <span className="agent-name-content flex min-w-0 flex-1 items-center gap-1">
         <span className="agent-name-main min-w-0 shrink truncate text-agent leading-tight font-medium text-text-primary">
           {t(locale, "board.agent_name", { name: displayName })}
@@ -108,7 +108,7 @@ function AgentRowPrimaryLine(props: {
           <span className="machine-unreachable-tag">{t(locale, "board.machine_unreachable")}</span>
         ) : null}
       </span>
-      <span className="shrink-0 font-mono text-caption leading-tight whitespace-nowrap text-text-muted tabular-nums">
+      <span className="agent-activity-time shrink-0 font-mono text-caption leading-tight whitespace-nowrap text-text-muted tabular-nums">
         {formatRelativeActivity(locale, lastActivityIso, referenceNowMs)}
       </span>
     </span>

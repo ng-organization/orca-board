@@ -137,6 +137,7 @@ export function decorateAgentForPublish(
   summary: AgentSummary,
   activity: string | null,
   convSeq: number | undefined,
+  conversationActivityAt?: string | null,
 ): AgentSummary {
   const addr = state.addressByAgentId.get(summary.id);
   const terminal = addr !== undefined ? state.terminalsByAddress.get(addr) : undefined;
@@ -146,6 +147,7 @@ export function decorateAgentForPublish(
     convSeq,
     terminal,
     state.now().toISOString(),
+    conversationActivityAt,
   );
   const matched = decorateBoardAgents(state, { summary, activity }).find(
     (item) => item.id === summary.id,
@@ -179,23 +181,26 @@ function snapshotBoardLiveFields(
 function waitingOrAnomalyChanged(
   prev: AgentLiveSnapshotEntry | undefined,
   next: AgentLiveSnapshotEntry,
+  includeLastActivity = false,
 ): boolean {
   if (prev === undefined) {
     return next.waitingOn !== null || next.anomaly !== null;
   }
   return (
+    (includeLastActivity && prev.lastActivityAt !== next.lastActivityAt) ||
     JSON.stringify(prev.waitingOn) !== JSON.stringify(next.waitingOn) ||
     JSON.stringify(prev.anomaly) !== JSON.stringify(next.anomaly)
   );
 }
 
-function emitLiveDiff(
+export function emitLiveDiff(
   state: BoardActivityEventState,
   prev: ReadonlyMap<AgentId, AgentLiveSnapshotEntry>,
+  includeLastActivity = false,
 ): void {
   const next = snapshotBoardLiveFields(state);
   for (const [agentId, entry] of next.entries()) {
-    if (!waitingOrAnomalyChanged(prev.get(agentId), entry)) continue;
+    if (!waitingOrAnomalyChanged(prev.get(agentId), entry, includeLastActivity)) continue;
     state.eventBus.publishActivity(agentId, entry.activity, {
       lastActivityAt: entry.lastActivityAt,
       waitingOn: entry.waitingOn,
@@ -203,6 +208,8 @@ function emitLiveDiff(
     });
   }
 }
+
+export { snapshotBoardLiveFields };
 
 export function applyActiveMergeTasksOnBoard(
   state: BoardActivityEventState,

@@ -1,36 +1,33 @@
 import { dirname, join, resolve } from "node:path";
 import type { HealthBuildMetadata } from "@orca-board/contract";
 import {
-  ORCHESTRATION_OVERRIDE_FILE_NAME,
-  loadOrchestrationConfig,
-  resolveEffectiveHomeDir as resolveHostHomeDir,
-  type LoadedOrchestrationConfig,
+  ORCHESTRATION_OVERRIDE_FILE_NAME, loadOrchestrationConfig,
+  resolveEffectiveHomeDir as resolveHostHomeDir, type LoadedOrchestrationConfig,
 } from "@orca-board/host-runtime";
 import { createBoardStaticAssetReader, type BoardStaticAssetReader } from "./adapters/board-static.ts";
 import { loadInstalledReleaseMetadata } from "./adapters/release-metadata.ts";
 import type { LoadConfigOptions, ServerConfig } from "./adapters/config.ts";
+import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { createGithubCliAdapter, resolveGithubCliTimeoutMs, type GithubCliAdapter, type GithubCliAdapterOptions } from "./adapters/github-cli.ts";
 import type { GithubMergeAdapter } from "./adapters/github-merge.ts";
+import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { acquireExclusiveLock, type ExclusiveFileLock } from "./adapters/lock.ts";
 import { createFileLogger, type ServerLogger } from "./adapters/logger.ts";
 import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import { PROJECT_RESOLUTION_CACHE_FILE_NAME, createFileProjectResolutionCacheStore } from "./adapters/project-resolution-cache.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./adapters/project-resolver.ts";
+import type { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { TAILSCALE_HOST_CACHE_FILE_NAME } from "./adapters/tailscale/tailscale-host-cache.ts";
 import { createTailscaleHostResolver, type TailscaleHostResolver } from "./adapters/tailscale/tailscale-host-resolver.ts";
 import { buildServerSanitizerContext } from "./server-lifecycle.ts";
-import type { BoardService } from "./service/board-service.ts";
-import { createBoardService } from "./service/board-service.ts";
+import { createBoardService, type BoardService } from "./service/board-service.ts";
 import type { CiService } from "./service/ci-service.ts";
 import { createWiredCiService } from "./service/ci-wiring.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
 import { createIssuesService, type IssuesService } from "./service/issues-service.ts";
 import type { QuotaService } from "./service/quota-service.ts";
 import type { AuthService } from "./service/auth-service.ts";
-import {
-  createRecentErrorsService,
-  type RecentErrorsService,
-} from "./service/recent-errors-service.ts";
+import { createRecentErrorsService, type RecentErrorsService } from "./service/recent-errors-service.ts";
 import { createRuntimeWorkGroupQuoteSync } from "./service/work-group-quote-runtime.ts";
 import { wrapHerdrClientWithObserver, type HerdrActivityObserver } from "./service/work-group-report-labels.ts";
 import { createWorkGroupService, type WorkGroupService } from "./service/work-group-service.ts";
@@ -43,14 +40,11 @@ const DEFAULT_GITHUB_CLI_CACHE_TTL_MS = 30_000;
 
 export { resolveGithubCliTimeoutMs, type TailscaleHostResolver };
 
-export type GithubCliAdapterFactory = (
-  options: GithubCliAdapterOptions,
-) => GithubCliAdapter;
+export type GithubCliAdapterFactory = (options: GithubCliAdapterOptions) => GithubCliAdapter;
 
 export type StartServerProjectResolverOption =
   | ProjectResolverPort
-  | (Omit<ProjectResolverPort, "lookupRemoteRepo"> &
-      Partial<Pick<ProjectResolverPort, "lookupRemoteRepo">>);
+  | (Omit<ProjectResolverPort, "lookupRemoteRepo"> & Partial<Pick<ProjectResolverPort, "lookupRemoteRepo">>);
 
 export function resolveProjectResolver(
   config: ServerConfig,
@@ -275,6 +269,7 @@ export function createCoreBoardAndWorkGroups(params: {
   readonly getApiBaseUrl: () => string; readonly getRemoteApiBaseUrl: () => string | null;
   readonly allowInsecureRemoteSpawnUrl: boolean; readonly githubMergeAdapter?: GithubMergeAdapter;
   readonly mergePollIntervalMs?: number; readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly sessionLocator?: SessionLocatorPort; readonly localFileReader?: FileSliceReaderPort; readonly remoteQueue?: PerMachineSerialQueue;
   readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
 }): { readonly boardService: BoardService; readonly workGroupService: WorkGroupService; readonly eventBus: BoardEventBus } {
   let observer: HerdrActivityObserver | null = null;
@@ -290,7 +285,10 @@ export function createCoreBoardAndWorkGroups(params: {
     machinePollIntervalMs: params.config.herdr.machine_poll_interval_ms, extraKnownCommands: params.config.agents.known_commands,
     remoteAliases: params.config.projects.remoteAliases,
     localMachineLabel: params.config.board.localMachineLabel,
-    limits: params.orchestration.limits,
+    limits: params.orchestration.limits, remoteExecTimeoutSeconds: params.config.herdr.remote_exec_timeout_seconds,
+    ...(params.sessionLocator !== undefined ? { sessionLocator: params.sessionLocator } : {}),
+    ...(params.localFileReader !== undefined ? { localFileReader: params.localFileReader } : {}),
+    ...(params.remoteQueue !== undefined ? { remoteQueue: params.remoteQueue } : {}),
     ...params.homeOpt, ...params.nowOpt,
   });
   const quoteSync = createRuntimeWorkGroupQuoteSync({

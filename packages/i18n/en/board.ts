@@ -215,7 +215,6 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.activity_just_now": "just now",
   "board.activity_minutes_ago": { one: "{count}m ago", other: "{count}m ago" },
   "board.activity_hours_ago": { one: "{count}h ago", other: "{count}h ago" },
-  "board.activity_hours_minutes_ago": "{hours}h {minutes}m ago",
   "board.activity_days_ago": { one: "{count}d ago", other: "{count}d ago" },
   "board.waiting_merge_queue_position": "Waiting to merge #{pr}, #{position} in queue, {duration}",
   "board.waiting_merge_queue": "Waiting to merge #{pr}, {duration}",
