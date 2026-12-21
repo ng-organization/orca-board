@@ -1,0 +1,180 @@
+// @vitest-environment happy-dom
+// 验收测试：#870。对话贴底、用户在消息区里选着字时，AI 出字 / 内容更新 / 工作状态变化不能改滚动位置（会把字拖走、收起系统拷贝菜单），
+// 改为出现有的「有新消息」胶囊：
+// 标准1 有未折叠非空选区时追加、流式更新、isWorking 变化都不改 scrollTop 并出胶囊（触屏与电脑一致）；用户发送（强制滚底）照旧贴底并收起胶囊。
+// 标准2 点胶囊滚到最底并收起胶囊。
+// 标准3 选区折叠 / 清空 / 移出消息区后，仍在底部附近就自动滚到最底并收起胶囊；期间手动往上滚走则不拉回、胶囊保留。
+// 标准4 无选区、折叠光标或选区在消息区外时照旧贴底、不出胶囊。
+// 标准5（iOS 模拟器系统编辑菜单是否保留）留给判单阶段实测，这里不覆盖。
+// 每次触发后都把计时（含 requestAnimationFrame）往前推一段、补发真浏览器会发的 scroll 事件，再看结果；不卡实现是同步还是稍后执行。
+import { cleanup, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { findTextNode, setSelection } from "../../conversation/messages/quote-selection-test-fixture.tsx";
+import {
+  AT_BOTTOM_SCROLL_TOP_PX,
+  GROWTH_PX,
+  clearSelection,
+  mockPointer,
+  mountConversation,
+  queryPill,
+  selectInReply,
+  selectionChanged,
+  tapPill,
+  type AgentStatus,
+  type ConversationScrollView,
+  type Pointer,
+  type SelectionPick,
+  type TriggerKey,
+} from "./conversation-scroll-selection-test-fixture.tsx";
+
+const LONG_PARAGRAPH = "这是一段很长的说明文字，用来覆盖长段落选区的情况 long paragraph coverage。".repeat(12);
+const REPLY_TEXT = `**结论。**后文继续说明，全角标点「引号」、《书名》；以及中英混排 mixed English 内容。\n\n${LONG_PARAGRAPH}`;
+const OUTSIDE_TEXT = "消息区外的文字 outside text";
+const USER_SCROLLED_UP_TOP_PX = 40;
+const POINTERS: readonly Pointer[] = ["coarse", "fine"];
+
+const BOLD_PICK: SelectionPick = {
+  label: "中文不加空格的加粗 **结论。**后文",
+  startNode: "结论。", startText: "结论", endNode: "后文继续", endText: "后文", expected: "结论。后文",
+};
+const SELECTION_PICKS: readonly SelectionPick[] = [
+  BOLD_PICK,
+  { label: "全角标点", startNode: "「引号」", startText: "「引号」", endNode: "「引号」", endText: "《书名》；", expected: "「引号」、《书名》；" },
+  { label: "中英混排", startNode: "中英混排", startText: "中英混排", endNode: "中英混排", endText: "mixed English", expected: "中英混排 mixed English" },
+  { label: "长段落", startNode: "这是一段很长", startText: "这是一段很长", endNode: "这是一段很长", endText: "coverage。", expected: LONG_PARAGRAPH },
+];
+
+function mount(initialStatus: AgentStatus): ConversationScrollView {
+  return mountConversation({ initialStatus, replyText: REPLY_TEXT, outsideText: OUTSIDE_TEXT });
+}
+
+function collapseInReply(): void {
+  const node = findTextNode(screen.getByTestId("block-assistant-b-r1"), "后文继续");
+  setSelection(node, 2, node, 2);
+}
+
+function selectOutsideMessages(): void {
+  const node = findTextNode(screen.getByTestId("outside-para"), "消息区外");
+  setSelection(node, 0, node, 5);
+}
+
+const TRIGGERS: readonly { readonly key: TriggerKey; readonly label: string; readonly startStatus: AgentStatus }[] = [
+  { key: "append", label: "AI 追加新消息（liveAppendVersion 递增）", startStatus: "working" },
+  { key: "stream", label: "流式更新同一条消息内容（liveContentVersion 递增）", startStatus: "working" },
+  { key: "working", label: "isWorking 变化", startStatus: "idle" },
+];
+const TRIGGER_CASES = POINTERS.flatMap((pointer) => TRIGGERS.map((trigger) => ({ pointer, ...trigger })));
+const PICK_CASES = POINTERS.flatMap((pointer) => SELECTION_PICKS.map((pick) => ({ pointer, pick, label: pick.label })));
+const RELEASE_CASES = POINTERS.flatMap((pointer) => [
+  { pointer, label: "选区清空", release: clearSelection },
+  { pointer, label: "选区折叠成光标", release: collapseInReply },
+  { pointer, label: "选区移出消息区", release: selectOutsideMessages },
+]);
+const NO_SELECTION_CASES = POINTERS.flatMap((pointer) => [
+  { pointer, label: "无选区", prepare: clearSelection },
+  { pointer, label: "选区折叠成光标", prepare: collapseInReply },
+  { pointer, label: "选区在消息区外", prepare: selectOutsideMessages },
+]);
+
+const originalMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  document.getSelection()?.removeAllRanges();
+  cleanup();
+  vi.useRealTimers();
+  if (originalMatchMedia !== undefined) Object.defineProperty(window, "matchMedia", originalMatchMedia);
+});
+
+it.each(TRIGGER_CASES)("#870 标准1 贴底且选中加粗中文时，$label 不改 scrollTop 并出「有新消息」胶囊（$pointer）", ({ pointer, key, startStatus }) => {
+  mockPointer(pointer);
+  const view = mount(startStatus);
+  selectInReply(pointer, BOLD_PICK);
+  expect(view.scroller.scrollTop).toBe(AT_BOTTOM_SCROLL_TOP_PX);
+  view.run(key);
+  expect(document.getSelection()?.toString()).toContain(BOLD_PICK.expected);
+  expect(view.scroller.scrollTop).toBe(AT_BOTTOM_SCROLL_TOP_PX);
+  expect(queryPill()).not.toBeNull();
+});
+
+it.each(PICK_CASES)("#870 标准1 选区为$label 时 AI 追加和流式更新都不改 scrollTop 并出胶囊（$pointer）", ({ pointer, pick }) => {
+  mockPointer(pointer);
+  const view = mount("working");
+  selectInReply(pointer, pick);
+  expect(document.getSelection()?.toString()).toBe(pick.expected);
+  view.run("append");
+  view.run("stream");
+  expect(view.scroller.scrollTop).toBe(AT_BOTTOM_SCROLL_TOP_PX);
+  expect(queryPill()).not.toBeNull();
+  expect(document.getSelection()?.toString()).toBe(pick.expected);
+});
+
+it.each(POINTERS)("#870 标准1 例外：选字期间用户主动发送（强制滚底）照旧贴底并收起胶囊（%s）", (pointer) => {
+  mockPointer(pointer);
+  const view = mount("working");
+  selectInReply(pointer, BOLD_PICK);
+  view.run("append");
+  expect(queryPill()).not.toBeNull();
+  view.forceScrollBottom();
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
+  expect(queryPill()).toBeNull();
+});
+
+it.each(POINTERS)("#870 标准2 暂停跟随后点「有新消息」胶囊滚到最底并收起胶囊（%s）", (pointer) => {
+  mockPointer(pointer);
+  const view = mount("working");
+  selectInReply(pointer, BOLD_PICK);
+  view.run("append");
+  view.run("stream");
+  expect(view.scroller.scrollTop).toBe(AT_BOTTOM_SCROLL_TOP_PX);
+  tapPill(pointer);
+  view.settle();
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
+  expect(view.scroller.scrollTop).toBeGreaterThan(AT_BOTTOM_SCROLL_TOP_PX);
+  expect(queryPill()).toBeNull();
+});
+
+it.each(RELEASE_CASES)("#870 标准3 暂停跟随后$label 且仍在底部附近时自动滚到最底并收起胶囊（$pointer）", ({ pointer, release }) => {
+  mockPointer(pointer);
+  const view = mount("working");
+  selectInReply(pointer, BOLD_PICK);
+  view.run("append");
+  expect(view.scroller.scrollTop).toBe(AT_BOTTOM_SCROLL_TOP_PX);
+  expect(queryPill()).not.toBeNull();
+  selectionChanged(release);
+  view.settle();
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
+  expect(view.scroller.scrollTop).toBeGreaterThan(AT_BOTTOM_SCROLL_TOP_PX);
+  expect(queryPill()).toBeNull();
+});
+
+it.each(POINTERS)("#870 标准3 暂停期间手动往上滚离底部后取消选区，不拉回底部且胶囊保留（%s）", (pointer) => {
+  mockPointer(pointer);
+  const view = mount("working");
+  selectInReply(pointer, BOLD_PICK);
+  view.run("append");
+  expect(queryPill()).not.toBeNull();
+  view.userScrollTo(USER_SCROLLED_UP_TOP_PX);
+  view.run("stream");
+  selectionChanged(clearSelection);
+  view.settle();
+  expect(view.scroller.scrollTop).toBe(USER_SCROLLED_UP_TOP_PX);
+  expect(queryPill()).not.toBeNull();
+});
+
+it.each(NO_SELECTION_CASES)("#870 标准4 $label 时 isWorking 变化、追加、流式更新照旧贴底且不出胶囊（$pointer）", ({ pointer, prepare }) => {
+  mockPointer(pointer);
+  const view = mount("idle");
+  selectionChanged(prepare);
+  const offsetsFromBottom: number[] = [];
+  for (const trigger of ["working", "append", "stream"] as const) {
+    view.run(trigger);
+    offsetsFromBottom.push(view.bottomTop() - view.scroller.scrollTop);
+  }
+  expect(offsetsFromBottom).toEqual([0, 0, 0]);
+  expect(view.bottomTop()).toBe(AT_BOTTOM_SCROLL_TOP_PX + 3 * GROWTH_PX);
+  expect(queryPill()).toBeNull();
+});
