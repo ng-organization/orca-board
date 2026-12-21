@@ -6,7 +6,7 @@ import type {
   PendingQuestion,
   QuestionId,
 } from "@orca-board/contract";
-import type { BoardApiErrorCode } from "../shared/api/api-client.ts";
+import type { BoardApiErrorCode, InternalErrorDetail } from "../shared/api/api-client.ts";
 import { ObservableState } from "../shared/store/observable-store.ts";
 
 export type QuestionFeedbackNotice =
@@ -17,6 +17,7 @@ export type QuestionFeedbackNotice =
       readonly questionId: QuestionId;
       readonly agentId: AgentId | null;
       readonly errorCode: BoardApiErrorCode;
+      readonly errorDetail?: InternalErrorDetail | null | undefined;
       readonly mismatchReason?: ObservedScreenMismatchReason | null | undefined;
       readonly errorId?: string | null | undefined;
     };
@@ -35,6 +36,7 @@ export interface ApprovalDecisionRecord extends ApprovalDecisionAnchor {
 export interface QuestionStoreSnapshot {
   readonly questions: readonly PendingQuestion[];
   readonly errorCode: BoardApiErrorCode | null;
+  readonly errorDetail: InternalErrorDetail | null;
   readonly submittingIds: ReadonlySet<QuestionId>;
   readonly feedbackByAgent: Readonly<Record<string, QuestionFeedbackNotice>>;
   readonly decisionsByAgent: Readonly<Record<string, readonly ApprovalDecisionRecord[]>>;
@@ -45,7 +47,7 @@ export interface QuestionStore {
   getSnapshot(): QuestionStoreSnapshot;
   subscribe(listener: () => void): () => void;
   replaceFromList(output: ListQuestionsOutput): void;
-  setError(code: BoardApiErrorCode | null): void;
+  setError(code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null): void;
   beginSubmitting(questionId: QuestionId): boolean;
   finishSubmitting(questionId: QuestionId): void;
   removeQuestion(questionId: QuestionId): void;
@@ -62,12 +64,8 @@ const EMPTY_DECISIONS_BY_AGENT: Readonly<Record<string, readonly ApprovalDecisio
 const EMPTY_POST_DENY_BY_AGENT: Readonly<Record<string, QuestionId>> = {};
 
 const EMPTY_SNAPSHOT: QuestionStoreSnapshot = {
-  questions: [],
-  errorCode: null,
-  submittingIds: EMPTY_SUBMITTING_IDS,
-  feedbackByAgent: EMPTY_FEEDBACK_BY_AGENT,
-  decisionsByAgent: EMPTY_DECISIONS_BY_AGENT,
-  postDenyByAgent: EMPTY_POST_DENY_BY_AGENT,
+  questions: [], errorCode: null, errorDetail: null, submittingIds: EMPTY_SUBMITTING_IDS,
+  feedbackByAgent: EMPTY_FEEDBACK_BY_AGENT, decisionsByAgent: EMPTY_DECISIONS_BY_AGENT, postDenyByAgent: EMPTY_POST_DENY_BY_AGENT,
 };
 
 function hasOtherPendingDockQuestion(
@@ -203,16 +201,15 @@ class QuestionStoreImpl
       ...this.snapshot,
       questions: output.questions,
       errorCode: null,
+      errorDetail: null,
       postDenyByAgent: nextPostDeny,
     });
   }
 
-  setError(code: BoardApiErrorCode | null): void {
-    if (this.snapshot.errorCode === code) return;
-    this.setSnapshot({
-      ...this.snapshot,
-      errorCode: code,
-    });
+  setError(code: BoardApiErrorCode | null, detail: InternalErrorDetail | null = null): void {
+    const nextDetail = code === "INTERNAL_ERROR" ? detail : null;
+    if (this.snapshot.errorCode === code && this.snapshot.errorDetail === nextDetail) return;
+    this.setSnapshot({ ...this.snapshot, errorCode: code, errorDetail: nextDetail });
   }
 
   beginSubmitting(questionId: QuestionId): boolean {

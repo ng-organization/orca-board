@@ -7,10 +7,11 @@ import type {
 import {
   classifyApiError,
   extractAlreadyResolvedStatus,
-  extractInternalErrorId,
+  extractInternalErrorDetail,
   extractObservedScreenMismatchReason,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../shared/api/api-client.ts";
 import {
   formatApprovalDecisionSummary,
@@ -32,9 +33,9 @@ type SubmitAnswerOutcome =
   | {
       readonly ok: false;
       readonly code: BoardApiErrorCode;
+      readonly detail: InternalErrorDetail | null;
       readonly resolvedStatus: "answered" | "cancelled" | null;
       readonly mismatchReason: ObservedScreenMismatchReason | null;
-      readonly errorId: string | null;
     };
 
 async function submitAnswerSafe(
@@ -49,9 +50,9 @@ async function submitAnswerSafe(
     return {
       ok: false,
       code: classifyApiError(err),
+      detail: extractInternalErrorDetail(err),
       resolvedStatus: extractAlreadyResolvedStatus(err),
       mismatchReason: extractObservedScreenMismatchReason(err),
-      errorId: extractInternalErrorId(err),
     };
   }
 }
@@ -90,8 +91,8 @@ function applySubmitFailure(
     questionId,
     agentId,
     errorCode: outcome.code,
+    ...(outcome.detail !== null ? { errorDetail: outcome.detail } : {}),
     ...(outcome.mismatchReason !== null ? { mismatchReason: outcome.mismatchReason } : {}),
-    ...(outcome.errorId !== null ? { errorId: outcome.errorId } : {}),
   });
 }
 
@@ -171,13 +172,13 @@ export function dispatchSubmitAnswer(params: {
   executeSubmitAnswer({
     apiBundle, questionStore, state, questionId, agentId, approvalSummary, approvalAnchor, answer, triggerRefresh,
   }).catch((err: unknown) => {
-    const errorId = extractInternalErrorId(err);
+    const detail = extractInternalErrorDetail(err);
     questionStore.setFeedback({
       kind: "error",
       questionId,
       agentId,
       errorCode: classifyApiError(err),
-      ...(errorId !== null ? { errorId } : {}),
+      ...(detail !== null ? { errorDetail: detail } : {}),
     });
   });
 }

@@ -7,13 +7,16 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   extractRateLimitRetrySeconds,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
 
 interface ApiErrorInfo {
   readonly code: BoardApiErrorCode;
+  readonly detail: InternalErrorDetail | null;
   readonly retryAfterSeconds: number | null;
 }
 
@@ -43,6 +46,7 @@ export interface DevicesController {
 function toApiErrorInfo(err: unknown): ApiErrorInfo {
   return {
     code: classifyApiError(err),
+    detail: extractInternalErrorDetail(err),
     retryAfterSeconds: extractRateLimitRetrySeconds(err),
   };
 }
@@ -90,7 +94,7 @@ function useDevicesListEffect(params: {
         if (!isActive()) return;
         const parsed = ListDevicesOutputSchema.safeParse(raw);
         if (!parsed.success) {
-          setListState({ status: "error", error: { code: "INTERNAL_ERROR", retryAfterSeconds: null } });
+          setListState({ status: "error", error: { code: "INTERNAL_ERROR", detail: null, retryAfterSeconds: null } });
         } else {
           setListState({ status: "ready", data: parsed.data, fetchedAtClientMs: paramsRef.current.now() });
         }

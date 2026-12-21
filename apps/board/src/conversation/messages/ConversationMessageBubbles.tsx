@@ -1,28 +1,20 @@
 import type {
-  AgentId,
-  AssistantReplyBlock,
-  ConversationCursor,
-  ConversationSessionId,
-  MessageDeliveryState,
-  OutputRefId,
-  OwnerMessageBlock,
+  AgentId, AssistantReplyBlock, ConversationCursor, ConversationSessionId,
+  MessageDeliveryState, OutputRefId, OwnerMessageBlock,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useState, type ReactElement } from "react";
 import { formatBoardApiError, formatDeliveryStateLabel } from "../../agents/state/labels.ts";
-import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import {
-  classifyApiError,
-  type BoardApiClientBundle,
-  type BoardApiErrorCode,
+  classifyApiError, extractInternalErrorDetail,
+  type BoardApiClientBundle, type BoardApiErrorCode, type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
-import {
-  parseLeadingQuotedMessage,
-  type ComposerQuote,
-} from "../composer/composer-quote-format.ts";
+import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
+import { parseLeadingQuotedMessage, type ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
 import { trimCodeBlankEdgeLines } from "./quote-selection-dom.ts";
 
@@ -51,29 +43,27 @@ interface LoadedOutputState {
   readonly hasMore: boolean;
   readonly nextCursor: ConversationCursor | null;
   readonly errorCode: BoardApiErrorCode | null;
+  readonly errorDetail: InternalErrorDetail | null;
 }
 
 const OWNER_BUBBLE_CLASS =
   "max-w-(--size-owner-bubble-max-mobile) rounded-xl rounded-br-sm border-0 bg-bg-raised px-3 py-2 text-body leading-body text-text-primary md:max-w-(--size-owner-bubble-max-desktop)";
 
 function useTruncatedOutputLoader(props: TruncatedOutputLoaderProps) {
-  const [state, setState] = useState<LoadedOutputState>({ chunks: [], hasMore: true, nextCursor: null, errorCode: null });
+  const [state, setState] = useState<LoadedOutputState>({ chunks: [], hasMore: true, nextCursor: null, errorCode: null, errorDetail: null });
   const loadMutation = useMutation({
     mutationFn: (cursor: ConversationCursor | null) =>
       props.apiBundle.client.conversations.getOutput({
-        agentId: props.agentId,
-        outputId: props.outputId,
-        sessionId: props.sessionId,
-        ...(cursor !== null ? { cursor } : {}),
+        agentId: props.agentId, outputId: props.outputId, sessionId: props.sessionId, ...(cursor !== null ? { cursor } : {}),
       }),
     onSuccess: (res) => {
-      setState((prev) => ({ chunks: [...prev.chunks, res.content], hasMore: res.hasMore, nextCursor: res.nextCursor, errorCode: null }));
+      setState((prev) => ({ chunks: [...prev.chunks, res.content], hasMore: res.hasMore, nextCursor: res.nextCursor, errorCode: null, errorDetail: null }));
     },
     onError: (err: unknown) => {
       const code = classifyApiError(err);
       if (code === "UNAUTHORIZED") props.onUnauthorized();
       else if (code === "CONTRACT_VERSION_MISMATCH") props.onVersionMismatch();
-      else setState((prev) => ({ ...prev, errorCode: code }));
+      else setState((prev) => ({ ...prev, errorCode: code, errorDetail: extractInternalErrorDetail(err) }));
     },
   });
   return { state, loadMutation };
@@ -101,7 +91,11 @@ function TruncatedOutputLoader(props: TruncatedOutputLoaderProps): ReactElement 
         </pre>
       ) : null}
       {state.errorCode !== null ? (
-        <p role="alert" className="m-0 text-caption text-danger-fg">{formatBoardApiError(props.locale, state.errorCode, { suppressTailscaleHint })}</p>
+        state.errorCode === "INTERNAL_ERROR" && state.errorDetail !== null ? (
+          <DetailedErrorAlert locale={props.locale} detail={state.errorDetail} variant="inline" />
+        ) : (
+          <p role="alert" className="m-0 text-caption text-danger-fg">{formatBoardApiError(props.locale, state.errorCode, { suppressTailscaleHint })}</p>
+        )
       ) : null}
       {state.hasMore ? (
         <button

@@ -2,9 +2,11 @@ import {
   API_PREFIX, AUTHORIZATION_HEADER, AgentFilesUnavailableErrorDataSchema, AllErrorCodeSchema,
   CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ERROR_MESSAGE_I18N_KEYS,
   GithubUnavailableErrorDataSchema, ObservedScreenMismatchErrorDataSchema,
+  RECENT_ERROR_STEP_MAX_LENGTH, RECENT_ERROR_SUMMARY_MAX_LENGTH, RecentErrorIdSchema,
   SEGMENT2_ERROR_MESSAGE_I18N_KEYS, SlashCommandsUnavailableErrorDataSchema,
   contract, type AgentFilesUnavailableReason, type AllErrorCode, type BoardSettingsOutput,
-  type Contract, type ErrorMessageI18nKey, type GithubUnavailableReason, type ObservedScreenMismatchReason,
+  type Contract, type ErrorMessageI18nKey, type GithubUnavailableReason,
+  type ObservedScreenMismatchReason, type RecentErrorId,
 } from "@orca-board/contract";
 import { ORPCError, createORPCClient } from "@orpc/client";
 import type { ContractRouterClient } from "@orpc/contract";
@@ -29,9 +31,21 @@ const AlreadyResolvedParamsSchema = z.object({
 const RateLimitedParamsSchema = z.object({
   params: z.object({ retryAfterMs: z.number().positive() }),
 });
-const InternalErrorIdParamsSchema = z.object({
-  params: z.object({ errorId: z.string().regex(/^E-[0-9A-HJKMNP-TV-Z]{6}$/u) }),
+const TrackedInternalErrorDataSchema = z.object({
+  params: z.object({
+    errorId: RecentErrorIdSchema,
+    step: z.string().min(1).max(RECENT_ERROR_STEP_MAX_LENGTH).optional(),
+    summary: z.string().min(1).max(RECENT_ERROR_SUMMARY_MAX_LENGTH).optional(),
+  }),
+  retryable: z.boolean().optional(),
 });
+
+export interface InternalErrorDetail {
+  readonly errorId: RecentErrorId;
+  readonly step: string | null;
+  readonly summary: string | null;
+  readonly retryable: boolean;
+}
 
 export type BoardApiErrorCode =
   | AllErrorCode
@@ -135,17 +149,6 @@ export function extractObservedScreenMismatchReason(error: unknown): ObservedScr
   return parsed.success ? parsed.data.params.reason : null;
 }
 
-export function extractInternalErrorId(error: unknown): string | null {
-  if (
-    !(error instanceof ORPCError) ||
-    classifyOrpcCodeAndStatus(error.code, error.status) !== "INTERNAL_ERROR"
-  ) {
-    return null;
-  }
-  const parsed = InternalErrorIdParamsSchema.safeParse(error.data);
-  return parsed.success ? parsed.data.params.errorId : null;
-}
-
 export function extractSlashCommandsUnavailableReason(error: unknown): string | null {
   if (!(error instanceof ORPCError) || error.code !== "SLASH_COMMANDS_UNAVAILABLE") return null;
   const parsed = SlashCommandsUnavailableErrorDataSchema.safeParse(error.data);
@@ -162,6 +165,20 @@ export function extractGithubUnavailableReason(error: unknown): GithubUnavailabl
   if (!(error instanceof ORPCError) || error.code !== "GITHUB_UNAVAILABLE") return null;
   const parsed = GithubUnavailableErrorDataSchema.safeParse(error.data);
   return parsed.success ? parsed.data.params.reason : null;
+}
+
+export function extractInternalErrorDetail(error: unknown): InternalErrorDetail | null {
+  if (!(error instanceof ORPCError) || classifyOrpcCodeAndStatus(error.code, error.status) !== "INTERNAL_ERROR") {
+    return null;
+  }
+  const parsed = TrackedInternalErrorDataSchema.safeParse(error.data);
+  if (!parsed.success) return null;
+  return {
+    errorId: parsed.data.params.errorId,
+    step: parsed.data.params.step ?? null,
+    summary: parsed.data.params.summary ?? null,
+    retryable: parsed.data.retryable === true,
+  };
 }
 
 export function getErrorMessageKey(

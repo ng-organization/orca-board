@@ -1,6 +1,8 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../agents/state/labels.ts";
+import type { InternalErrorDetail } from "../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../shared/errors/DetailedErrorAlert.tsx";
 import { useOfflineNoticeShowsTailscaleHint } from "../shared/shell/tailscale-hint-context.ts";
 import { QuotaProviderCard } from "./QuotaProviderCard.tsx";
 import { formatQuotaStaleBanner } from "./quota-labels.ts";
@@ -35,10 +37,24 @@ function QuotaLoadingSkeleton(props: { readonly locale: Locale }): ReactElement 
 function QuotaErrorAlert(props: {
   readonly locale: Locale;
   readonly errorCode: Parameters<typeof formatBoardApiError>[1];
+  readonly errorDetail?: InternalErrorDetail | null | undefined;
   readonly isRefreshing: boolean;
   readonly onRetry: () => void;
 }): ReactElement {
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
+  const retryBtn = (
+    <button
+      type="button"
+      disabled={props.isRefreshing}
+      onClick={props.onRetry}
+      className="inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-strong bg-bg-raised px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {t(props.locale, "quota.retry")}
+    </button>
+  );
+  if (props.errorCode === "INTERNAL_ERROR" && props.errorDetail !== undefined && props.errorDetail !== null) {
+    return <DetailedErrorAlert locale={props.locale} detail={props.errorDetail} variant="card" trailingAction={retryBtn} />;
+  }
   return (
     <div
       role="alert"
@@ -47,14 +63,7 @@ function QuotaErrorAlert(props: {
       <p className="m-0 min-w-0 flex-1 text-caption leading-body wrap-anywhere text-danger-fg">
         {formatBoardApiError(props.locale, props.errorCode, { suppressTailscaleHint })}
       </p>
-      <button
-        type="button"
-        disabled={props.isRefreshing}
-        onClick={props.onRetry}
-        className="inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-strong bg-bg-raised px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {t(props.locale, "quota.retry")}
-      </button>
+      {retryBtn}
     </div>
   );
 }
@@ -86,12 +95,16 @@ function QuotaReadyBody(props: {
       ) : null}
 
       {state.refreshError !== null ? (
-        <div
-          role="status"
-          className="rounded-lg border border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-body text-status-waiting-fg"
-        >
-          {formatBoardApiError(locale, state.refreshError, { suppressTailscaleHint })}
-        </div>
+        state.refreshError === "INTERNAL_ERROR" && state.refreshErrorDetail !== undefined && state.refreshErrorDetail !== null ? (
+          <DetailedErrorAlert locale={locale} detail={state.refreshErrorDetail} variant="inline" />
+        ) : (
+          <div
+            role="status"
+            className="rounded-lg border border-warning-border bg-status-waiting-bg px-3 py-2 text-caption leading-body text-status-waiting-fg"
+          >
+            {formatBoardApiError(locale, state.refreshError, { suppressTailscaleHint })}
+          </div>
+        )
       ) : null}
 
       {state.data.providers.length === 0 ? (
@@ -127,6 +140,7 @@ export function QuotaPage(props: QuotaPageProps): ReactElement {
         <QuotaErrorAlert
           locale={locale}
           errorCode={state.errorCode}
+          errorDetail={state.errorDetail}
           isRefreshing={state.isRefreshing}
           onRetry={onRetry}
         />

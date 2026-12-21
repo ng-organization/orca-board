@@ -2,8 +2,10 @@ import { ListQuotaOutputSchema, type ListQuotaOutput } from "@orca-board/contrac
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../shared/api/api-client.ts";
 import { subscribeForegroundReturn } from "../shared/api/foreground-wake.ts";
 
@@ -21,10 +23,12 @@ export type QuotaListState =
       readonly data: ListQuotaOutput;
       readonly isRefreshing: boolean;
       readonly refreshError: BoardApiErrorCode | null;
+      readonly refreshErrorDetail?: InternalErrorDetail | null | undefined;
     }
   | {
       readonly status: "error";
       readonly errorCode: BoardApiErrorCode;
+      readonly errorDetail?: InternalErrorDetail | null | undefined;
       readonly isRefreshing: boolean;
     };
 
@@ -37,7 +41,7 @@ export interface QuotaListController {
 
 type QuotaFetchOutcome =
   | { readonly ok: true; readonly data: ListQuotaOutput }
-  | { readonly ok: false; readonly code: BoardApiErrorCode };
+  | { readonly ok: false; readonly code: BoardApiErrorCode; readonly detail: InternalErrorDetail | null };
 
 interface QuotaFetchCallbacks {
   onUnauthorized: () => void;
@@ -53,9 +57,9 @@ async function fetchQuotaSafe(
     const parsed = ListQuotaOutputSchema.safeParse(
       await apiBundle.client.quota.list(manualRefresh ? { refresh: true } : {}, { signal }),
     );
-    return parsed.success ? { ok: true, data: parsed.data } : { ok: false, code: "INTERNAL_ERROR" };
+    return parsed.success ? { ok: true, data: parsed.data } : { ok: false, code: "INTERNAL_ERROR", detail: null };
   } catch (err: unknown) {
-    return { ok: false, code: classifyApiError(err) };
+    return { ok: false, code: classifyApiError(err), detail: extractInternalErrorDetail(err) };
   }
 }
 
@@ -75,7 +79,7 @@ function isQuotaCacheExpired(data: ListQuotaOutput, nowMs: number): boolean {
 
 function markStateRefreshing(prev: QuotaListState): QuotaListState {
   if (prev.status === "ready") {
-    return { ...prev, isRefreshing: true, refreshError: null };
+    return { ...prev, isRefreshing: true, refreshError: null, refreshErrorDetail: null };
   }
   if (prev.status === "error") {
     return { ...prev, isRefreshing: true };
@@ -83,15 +87,21 @@ function markStateRefreshing(prev: QuotaListState): QuotaListState {
   return prev;
 }
 
-function applyQuotaFailure(prev: QuotaListState, code: BoardApiErrorCode, silent: boolean): QuotaListState {
+function applyQuotaFailure(
+  prev: QuotaListState,
+  code: BoardApiErrorCode,
+  detail: InternalErrorDetail | null,
+  silent: boolean,
+): QuotaListState {
   if (prev.status === "ready") {
     return {
       ...prev,
       isRefreshing: false,
       refreshError: silent ? prev.refreshError : code,
+      refreshErrorDetail: silent ? prev.refreshErrorDetail : detail,
     };
   }
-  return { status: "error", errorCode: code, isRefreshing: false };
+  return { status: "error", errorCode: code, errorDetail: detail, isRefreshing: false };
 }
 
 function useCooldownTicker(
@@ -131,7 +141,7 @@ function dispatchQuotaOutcome(
 ): void {
   if (outcome.ok) {
     setLatestData(outcome.data);
-    setState({ status: "ready", data: outcome.data, isRefreshing: false, refreshError: null });
+    setState({ status: "ready", data: outcome.data, isRefreshing: false, refreshError: null, refreshErrorDetail: null });
     return;
   }
   if (outcome.code === "UNAUTHORIZED") {
@@ -142,7 +152,7 @@ function dispatchQuotaOutcome(
     callbacks.onVersionMismatch();
     return;
   }
-  setState((prev) => applyQuotaFailure(prev, outcome.code, silent));
+  setState((prev) => applyQuotaFailure(prev, outcome.code, outcome.detail, silent));
 }
 
 interface InFlightQuotaRequest {
@@ -217,7 +227,7 @@ function startQuotaRequest(req: QuotaLoadRequest, deps: QuotaRequestDeps): void 
     });
   };
   fetchQuotaSafe(deps.apiBundle, req.manualRefresh, controller.signal).then(applyOutcome, (err: unknown) => {
-    applyOutcome({ ok: false, code: classifyApiError(err) });
+    applyOutcome({ ok: false, code: classifyApiError(err), detail: extractInternalErrorDetail(err) });
   });
 }
 

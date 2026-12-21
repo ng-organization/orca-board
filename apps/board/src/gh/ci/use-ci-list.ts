@@ -6,8 +6,10 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
 
 export interface UseCiListParams {
@@ -27,6 +29,7 @@ export type CiListState =
   | {
       readonly status: "error";
       readonly errorCode: BoardApiErrorCode;
+      readonly errorDetail: InternalErrorDetail | null;
       readonly isRefreshing: boolean;
     };
 
@@ -42,7 +45,7 @@ interface CiFetchCallbacks {
 
 type CiFetchOutcome =
   | { readonly ok: true; readonly projects: readonly CiProject[] }
-  | { readonly ok: false; readonly code: BoardApiErrorCode };
+  | { readonly ok: false; readonly code: BoardApiErrorCode; readonly detail: InternalErrorDetail | null };
 
 async function fetchCiListSafe(
   apiBundle: BoardApiClientBundle,
@@ -53,11 +56,11 @@ async function fetchCiListSafe(
     const raw = await apiBundle.client.ci.list(input);
     const parsed = ListCiOutputSchema.safeParse(raw);
     if (!parsed.success) {
-      return { ok: false, code: "INTERNAL_ERROR" };
+      return { ok: false, code: "INTERNAL_ERROR", detail: null };
     }
     return { ok: true, projects: parsed.data.projects };
   } catch (err: unknown) {
-    return { ok: false, code: classifyApiError(err) };
+    return { ok: false, code: classifyApiError(err), detail: extractInternalErrorDetail(err) };
   }
 }
 
@@ -110,13 +113,13 @@ export function useCiList(params: UseCiListParams): CiListController {
         callbacksRef.current.onVersionMismatch();
         return;
       }
-      setState({ status: "error", errorCode: outcome.code, isRefreshing: false });
+      setState({ status: "error", errorCode: outcome.code, errorDetail: outcome.detail, isRefreshing: false });
     };
 
     fetchCiListSafe(apiBundle, selectedProjectId).then(
       applyOutcome,
       (err: unknown) => {
-        applyOutcome({ ok: false, code: classifyApiError(err) });
+        applyOutcome({ ok: false, code: classifyApiError(err), detail: extractInternalErrorDetail(err) });
       },
     );
 

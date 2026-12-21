@@ -11,6 +11,9 @@ export interface BoardListDrawerProps {
   readonly waitingAgentCount: number;
   readonly isDisconnected: boolean;
   readonly activeEntry: BottomNavEntry | null;
+  readonly recentErrorCount?: number;
+  readonly isRecentErrorsActive?: boolean;
+  readonly onOpenRecentErrors?: (() => void) | undefined;
   readonly onOpenDevices: () => void;
   readonly onOpenIssues: () => void;
   readonly onOpenCi: () => void;
@@ -72,6 +75,9 @@ export function BoardListDrawer(props: BoardListDrawerProps): ReactElement {
         locale={props.locale}
         waitingAgentCount={props.waitingAgentCount}
         isDisconnected={props.isDisconnected}
+        recentErrorCount={props.recentErrorCount ?? 0}
+        isRecentErrorsActive={props.isRecentErrorsActive === true}
+        onOpenRecentErrors={props.onOpenRecentErrors}
         className="border-b border-border-subtle"
       />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-2 py-2">

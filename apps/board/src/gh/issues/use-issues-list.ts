@@ -16,8 +16,10 @@ import {
 import {
   classifyApiError,
   extractGithubUnavailableReason,
+  extractInternalErrorDetail,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
 
 export interface IssuesProjectOption {
@@ -27,7 +29,7 @@ export interface IssuesProjectOption {
 
 export type IssuesFetchFailure =
   | { readonly kind: "github"; readonly reason: GithubUnavailableReason }
-  | { readonly kind: "api"; readonly code: BoardApiErrorCode };
+  | { readonly kind: "api"; readonly code: BoardApiErrorCode; readonly detail?: InternalErrorDetail | null | undefined };
 
 export type IssuesProjectEntryState =
   | { readonly status: "loading" }
@@ -88,7 +90,7 @@ export function classifyIssuesError(err: unknown): IssuesFetchFailure {
   if (code === "GITHUB_UNAVAILABLE") {
     return { kind: "github", reason: "failed" };
   }
-  return { kind: "api", code };
+  return { kind: "api", code, detail: extractInternalErrorDetail(err) };
 }
 
 async function fetchProjectIssuesSafe(

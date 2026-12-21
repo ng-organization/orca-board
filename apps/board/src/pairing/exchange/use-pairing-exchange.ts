@@ -3,7 +3,8 @@ import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardStore } from "../../agents/state/board-store.ts";
 import {
-  classifyApiError, extractRateLimitRetrySeconds, type BoardApiClientBundle, type BoardApiErrorCode,
+  classifyApiError, extractInternalErrorDetail, extractRateLimitRetrySeconds,
+  type BoardApiClientBundle, type BoardApiErrorCode, type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
 import type { CredentialStore } from "../shell/auth.ts";
 import { waitForServiceWorkerTakeover, type ServiceWorkerContainerLike } from "../shell/register-service-worker.ts";
@@ -31,7 +32,11 @@ export interface UsePairingExchangeParams {
   readonly onTokenIssued: (token: string) => void;
   readonly onCodeSettled: () => void;
   readonly onVersionMismatch: () => void;
-  readonly onError: (code: BoardApiErrorCode | null, retryAfterSeconds?: number | null) => void;
+  readonly onError: (
+    code: BoardApiErrorCode | null,
+    retryAfterSeconds?: number | null,
+    internalDetail?: InternalErrorDetail | null,
+  ) => void;
 }
 
 export interface ExchangePairingController {
@@ -79,7 +84,7 @@ function handleExchangeError(params: UsePairingExchangeParams, err: unknown, isC
     return;
   }
   restoreStoredCredentialAfterFailedExchange(params, isCurrent);
-  params.onError(code, retrySeconds);
+  params.onError(code, retrySeconds, extractInternalErrorDetail(err));
 }
 
 function activateIssuedToken(

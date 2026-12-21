@@ -1,6 +1,7 @@
 import { ISSUE_GROUP_KEYS, type IssueGroup, type IssueGroupKey } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { Fragment, useId, type ReactElement } from "react";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import {
@@ -83,6 +84,36 @@ function ProjectHeaderNonErrorSummary(props: {
   );
 }
 
+function ProjectDetailedErrorHeader(props: {
+  readonly locale: Locale;
+  readonly headingId: string;
+  readonly panelId: string;
+  readonly projectName: string;
+  readonly isExpanded: boolean;
+  readonly detail: NonNullable<Extract<IssuesProjectEntryState, { readonly status: "error" }>["failure"] & { readonly kind: "api" }>["detail"];
+  readonly retryButton: ReactElement;
+  readonly onToggle: () => void;
+}): ReactElement {
+  return (
+    <div className="flex w-full max-w-full min-w-0 flex-col gap-2 rounded-xl border border-danger-border bg-danger-bg p-2">
+      <div className="flex w-full max-w-full min-w-0 items-center justify-between gap-2">
+        <h3 id={props.headingId} className="m-0 min-w-0 flex-1">
+          <button
+            type="button" aria-expanded={props.isExpanded} aria-controls={props.panelId} onClick={props.onToggle}
+            className="box-border flex min-h-(--size-quote-btn-min) w-full max-w-full min-w-0 cursor-pointer appearance-none items-center rounded-lg border-0 bg-transparent px-2 py-1 text-left transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          >
+            <ProjectHeaderTitleRow locale={props.locale} projectName={props.projectName} isExpanded={props.isExpanded} />
+          </button>
+        </h3>
+        {props.retryButton}
+      </div>
+      {props.detail !== undefined && props.detail !== null ? (
+        <DetailedErrorAlert locale={props.locale} detail={props.detail} variant="inline" />
+      ) : null}
+    </div>
+  );
+}
+
 function ProjectErrorHeader(props: {
   readonly locale: Locale;
   readonly headingId: string;
@@ -95,6 +126,26 @@ function ProjectErrorHeader(props: {
 }): ReactElement {
   const { locale, headingId, panelId, projectName, isExpanded, entry, onToggle, onRetry } = props;
   const suppressTailscaleHint = useOfflineNoticeShowsTailscaleHint();
+  const internalDetail =
+    entry.failure.kind === "api" && entry.failure.code === "INTERNAL_ERROR" ? (entry.failure.detail ?? null) : null;
+  const retryButton = (
+    <button
+      type="button"
+      className={mergeClassNames(ISSUES_ACTION_BUTTON_CLASS, "min-h-(--size-quote-btn-min) md:min-h-0")}
+      disabled={entry.isRefreshing}
+      onClick={onRetry}
+    >
+      {t(locale, "board.ci_retry")}
+    </button>
+  );
+  if (internalDetail !== null) {
+    return (
+      <ProjectDetailedErrorHeader
+        locale={locale} headingId={headingId} panelId={panelId} projectName={projectName}
+        isExpanded={isExpanded} detail={internalDetail} retryButton={retryButton} onToggle={onToggle}
+      />
+    );
+  }
   const errorText = formatIssuesFailureMessage(locale, entry.failure, { suppressTailscaleHint });
   return (
     <div
@@ -103,26 +154,14 @@ function ProjectErrorHeader(props: {
     >
       <h3 id={headingId} className="m-0 w-full max-w-full min-w-0 md:flex-1">
         <button
-          type="button"
-          aria-expanded={isExpanded}
-          aria-controls={panelId}
-          onClick={onToggle}
+          type="button" aria-expanded={isExpanded} aria-controls={panelId} onClick={onToggle}
           className="box-border flex min-h-(--size-quote-btn-min) w-full max-w-full min-w-0 cursor-pointer appearance-none flex-col items-start gap-1 rounded-lg border-0 bg-transparent px-2 py-1 text-left transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         >
           <ProjectHeaderTitleRow locale={locale} projectName={projectName} isExpanded={isExpanded} />
           <Fragment> <span className="min-w-0 pl-6 text-caption leading-body wrap-anywhere text-danger-fg">{errorText}</span></Fragment>
         </button>
       </h3>
-      <div className="flex shrink-0 items-center pl-8 md:pr-1 md:pl-0">
-        <button
-          type="button"
-          className={mergeClassNames(ISSUES_ACTION_BUTTON_CLASS, "min-h-(--size-quote-btn-min) md:min-h-0")}
-          disabled={entry.isRefreshing}
-          onClick={onRetry}
-        >
-          {t(locale, "board.ci_retry")}
-        </button>
-      </div>
+      <div className="flex shrink-0 items-center pl-8 md:pr-1 md:pl-0">{retryButton}</div>
     </div>
   );
 }

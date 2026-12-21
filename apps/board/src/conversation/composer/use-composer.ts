@@ -9,8 +9,10 @@ import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
   classifyApiError,
+  extractInternalErrorDetail,
   type BoardApiClientBundle,
   type BoardApiErrorCode,
+  type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
 import {
   createPendingImageItem,
@@ -27,7 +29,8 @@ export interface ComposerDraft {
   readonly text: string;
   readonly setText: (next: string) => void;
   readonly errorCode: BoardApiErrorCode | null;
-  readonly setErrorCode: (next: BoardApiErrorCode | null) => void;
+  readonly errorDetail: InternalErrorDetail | null;
+  readonly setError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
   readonly submitting: boolean;
   readonly setSubmitting: (next: boolean) => void;
   readonly uploadQueue: ReturnType<typeof useImageUploadQueue>;
@@ -54,6 +57,7 @@ export interface ComposerController {
   readonly hasFailedImage: boolean;
   readonly sending: boolean;
   readonly errorCode: BoardApiErrorCode | null;
+  readonly errorDetail: InternalErrorDetail | null;
   readonly canSubmit: boolean;
   readonly addFiles: (files: readonly File[]) => void;
   readonly retryImage: (localId: string) => void;
@@ -75,7 +79,7 @@ function useImageUploadMutation(params: {
   readonly setImages: React.Dispatch<React.SetStateAction<readonly ComposerImageItem[]>>;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
-  readonly onError: (code: BoardApiErrorCode | null) => void;
+  readonly onError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
 }) {
   return useMutation({
     mutationFn: async (req: UploadImageRequest) => {
@@ -100,7 +104,7 @@ function useImageUploadMutation(params: {
       if (code === "UNAUTHORIZED") params.onUnauthorized();
       else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
       else {
-        params.onError(code);
+        params.onError(code, extractInternalErrorDetail(err));
         params.setImages((prev) =>
           prev.map((item) => (item.localId === req.localId ? { ...item, status: "error", errorCode: code } : item)),
         );
@@ -117,7 +121,7 @@ function enqueueImageBatch(params: {
   readonly nextSeqRef: React.RefObject<number>;
   readonly setImages: React.Dispatch<React.SetStateAction<readonly ComposerImageItem[]>>;
   readonly mutate: (req: UploadImageRequest) => void;
-  readonly onError: (code: BoardApiErrorCode | null) => void;
+  readonly onError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
 }): void {
   let count = params.existingCount;
   let batchError: BoardApiErrorCode | null = null;
@@ -143,7 +147,7 @@ function useImageUploadQueue(params: {
   readonly apiBundle: BoardApiClientBundle;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
-  readonly onError: (code: BoardApiErrorCode | null) => void;
+  readonly onError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
 }) {
   const [images, setImages] = useState<readonly ComposerImageItem[]>([]);
   const nextImageSeqRef = useRef<number>(1);
@@ -210,14 +214,14 @@ function useSendMessageMutation(params: {
         });
         params.draft.setText("");
         params.draft.uploadQueue.clearImages();
-        params.draft.setErrorCode(null);
+        params.draft.setError(null);
         if (input.sentQuotes.length > 0) params.onQuotesSent(input.sentQuotes);
         params.onMessageSent(output, input.text);
       } catch (err: unknown) {
         const code = classifyApiError(err);
         if (code === "UNAUTHORIZED") params.onUnauthorized();
         else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
-        else params.draft.setErrorCode(code);
+        else params.draft.setError(code, extractInternalErrorDetail(err));
       } finally {
         params.draft.setSubmitting(false);
       }
@@ -262,25 +266,24 @@ export function useComposerDraft(params: {
 }): ComposerDraft {
   const { apiBundle, onUnauthorized, onVersionMismatch, onComposerDraftChange } = params;
   const [text, setText] = useState<string>("");
-  const [errorCode, setErrorCode] = useState<BoardApiErrorCode | null>(null);
+  const [errorState, setErrorState] = useState<{ readonly code: BoardApiErrorCode | null; readonly detail: InternalErrorDetail | null }>({ code: null, detail: null });
+  const setError = (code: BoardApiErrorCode | null, detail: InternalErrorDetail | null = null): void => {
+    setErrorState({ code, detail: code === "INTERNAL_ERROR" ? detail : null });
+  };
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [askHasDraft, setAskHasDraft] = useState<boolean>(false);
-  const uploadQueue = useImageUploadQueue({ apiBundle, onUnauthorized, onVersionMismatch, onError: setErrorCode });
+  const uploadQueue = useImageUploadQueue({ apiBundle, onUnauthorized, onVersionMismatch, onError: setError });
   const hasAnyDraft = text.trim().length > 0 || uploadQueue.images.length > 0 || askHasDraft;
-  useEffect(() => {
-    onComposerDraftChange?.(hasAnyDraft);
-  }, [hasAnyDraft, onComposerDraftChange]);
-  useEffect(() => () => {
-    onComposerDraftChange?.(false);
-  }, [onComposerDraftChange]);
-  return { text, setText, errorCode, setErrorCode, submitting, setSubmitting, uploadQueue, setAskHasDraft };
+  useEffect(() => { onComposerDraftChange?.(hasAnyDraft); }, [hasAnyDraft, onComposerDraftChange]);
+  useEffect(() => () => { onComposerDraftChange?.(false); }, [onComposerDraftChange]);
+  return { text, setText, errorCode: errorState.code, errorDetail: errorState.detail, setError, submitting, setSubmitting, uploadQueue, setAskHasDraft };
 }
 
 export function useComposerController(params: UseComposerControllerParams): ComposerController {
   const { apiBundle, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
   const internalDraft = useComposerDraft({ apiBundle, onUnauthorized, onVersionMismatch });
   const draft = params.draft ?? internalDraft;
-  const { text, setText, errorCode, setErrorCode, submitting, setSubmitting, uploadQueue } = draft;
+  const { text, setText, errorCode, errorDetail, setError, submitting, setSubmitting, uploadQueue } = draft;
   const sendMutation = useSendMessageMutation({
     apiBundle, draft, onQuotesSent, onMessageSent: params.onMessageSent, onUnauthorized, onVersionMismatch,
   });
@@ -291,14 +294,14 @@ export function useComposerController(params: UseComposerControllerParams): Comp
 
   return {
     text, setText, images: uploadQueue.images, hasFailedImage, sending,
-    errorCode, canSubmit, removeImage: uploadQueue.removeImage,
+    errorCode, errorDetail, canSubmit, removeImage: uploadQueue.removeImage,
     addFiles: (files) => { if (agent !== null && sendableStatus !== null) uploadQueue.enqueueFiles(files, agent.id, sendableStatus); },
     retryImage: (localId) => { if (agent !== null && sendableStatus !== null && !sending) uploadQueue.retryImage(localId, agent.id, sendableStatus); },
     retryFailedImages: () => { if (agent !== null && sendableStatus !== null && !sending) uploadQueue.retryAllFailed(agent.id, sendableStatus); },
     send: () => {
       if (!canSubmit || agent === null || sendableStatus === null) return;
       const sentQuotes = [...quotes];
-      setErrorCode(null);
+      setError(null);
       setSubmitting(true);
       sendMutation.mutate({
         agentId: agent.id, expectedStatus: sendableStatus,

@@ -2,6 +2,7 @@ import type { IssueGroup, IssueGroupKey, IssueSummary, ProjectId } from "@orca-b
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useId, type ReactElement } from "react";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import { formatCiTextValue } from "../ci/ci-labels.ts";
@@ -176,10 +177,16 @@ function IssuesProjectBody(props: {
     return <p role="status" className="m-0 rounded-xl bg-bg-subtle px-3 py-3 text-agent leading-body text-text-muted">{t(locale, "board.issues_loading")}</p>;
   }
   if (entry.status === "error") {
+    const retryBtn = (
+      <button type="button" className={ISSUES_ACTION_BUTTON_CLASS} disabled={entry.isRefreshing} onClick={onRetry}>{t(locale, "board.ci_retry")}</button>
+    );
+    if (entry.failure.kind === "api" && entry.failure.code === "INTERNAL_ERROR" && entry.failure.detail !== undefined && entry.failure.detail !== null) {
+      return <DetailedErrorAlert locale={locale} detail={entry.failure.detail} variant="card" trailingAction={retryBtn} />;
+    }
     return (
       <div role="alert" className="flex w-full max-w-full min-w-0 flex-col items-start gap-2 rounded-xl border border-danger-border bg-danger-bg px-3 py-3">
         <p className="m-0 min-w-0 text-agent leading-body wrap-anywhere text-danger-fg">{formatIssuesFailureMessage(locale, entry.failure, { suppressTailscaleHint })}</p>
-        <button type="button" className={ISSUES_ACTION_BUTTON_CLASS} disabled={entry.isRefreshing} onClick={onRetry}>{t(locale, "board.ci_retry")}</button>
+        {retryBtn}
       </div>
     );
   }

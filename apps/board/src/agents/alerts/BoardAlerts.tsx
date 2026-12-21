@@ -1,6 +1,7 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useEffect, useState, type ReactElement } from "react";
-import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
+import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import {
   FOREGROUND_RECONNECT_QUIET_MS,
   isDocumentHidden,
@@ -17,6 +18,7 @@ export interface BoardAlertsProps {
   readonly isOffline: boolean;
   readonly isHostUnreachable?: boolean | undefined;
   readonly activeError: BoardApiErrorCode | null;
+  readonly activeErrorDetail?: InternalErrorDetail | null | undefined;
   readonly rateLimitRetrySeconds?: number | null | undefined;
   readonly updateAvailable?: boolean | undefined;
   readonly onReloadForUpdate?: (() => void) | undefined;
@@ -86,22 +88,30 @@ export function resolveVisibleBoardAlerts(params: {
   readonly disconnectedSinceMs: number | null;
   readonly isForegroundQuiet: boolean;
   readonly bannerError: BoardApiErrorCode | null;
+  readonly bannerErrorDetail?: InternalErrorDetail | null | undefined;
   readonly storeError: BoardApiErrorCode | null;
+  readonly storeErrorDetail?: InternalErrorDetail | null | undefined;
 }): {
   readonly showOfflineNotice: boolean;
   readonly rawActiveError: BoardApiErrorCode | null;
   readonly authenticatedError: BoardApiErrorCode | null;
+  readonly authenticatedErrorDetail: InternalErrorDetail | null;
 } {
   const hasDisconnectedNotice = params.disconnectedSinceMs !== null;
   const quiet = params.isAuthenticated && params.isForegroundQuiet;
   const showOfflineNotice = hasDisconnectedNotice && !quiet;
   const visibleStoreError =
     hasDisconnectedNotice || quiet ? null : params.storeError;
+  const visibleStoreDetail =
+    visibleStoreError === null ? null : (params.storeErrorDetail ?? null);
   const rawActiveError = params.bannerError ?? visibleStoreError;
+  const rawActiveDetail =
+    params.bannerError !== null ? (params.bannerErrorDetail ?? null) : visibleStoreDetail;
   return {
     showOfflineNotice,
     rawActiveError,
     authenticatedError: params.isAuthenticated ? rawActiveError : null,
+    authenticatedErrorDetail: params.isAuthenticated ? rawActiveDetail : null,
   };
 }
 
@@ -167,6 +177,51 @@ export function doesOfflineNoticeShowTailscaleHint(params: {
   return !params.versionMismatch && params.isOffline && params.isHostUnreachable === true;
 }
 
+const DISMISS_BUTTON_CLASS =
+  "shrink-0 cursor-pointer rounded-md border border-danger-border bg-transparent px-2 py-1 text-caption leading-tight font-medium whitespace-nowrap text-danger-fg transition-colors hover:bg-bg-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+
+function BoardErrorBanner(props: {
+  readonly locale: Locale;
+  readonly activeError: BoardApiErrorCode;
+  readonly activeErrorDetail: InternalErrorDetail | null;
+  readonly rateLimitRetrySeconds?: number | null | undefined;
+  readonly isHostUnreachable?: boolean | undefined;
+  readonly suppressTailscaleHint: boolean;
+  readonly onDismissError: () => void;
+}): ReactElement {
+  const dismissBtn = (
+    <button type="button" onClick={props.onDismissError} className={DISMISS_BUTTON_CLASS}>
+      {t(props.locale, "board.error_banner_dismiss")}
+    </button>
+  );
+  if (props.activeError === "INTERNAL_ERROR" && props.activeErrorDetail !== null) {
+    return (
+      <DetailedErrorAlert
+        locale={props.locale}
+        detail={props.activeErrorDetail}
+        variant="banner"
+        testId="error-banner"
+        trailingAction={dismissBtn}
+      />
+    );
+  }
+  return (
+    <div className={ERROR_SLIM_BANNER_CLASS} role="alert" data-testid="error-banner">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <ErrorAlertIcon />
+        <span className="min-w-0 wrap-anywhere">
+          {formatBoardApiError(props.locale, props.activeError, {
+            retryAfterSeconds: props.rateLimitRetrySeconds,
+            isHostUnreachable: props.isHostUnreachable,
+            suppressTailscaleHint: props.suppressTailscaleHint,
+          })}
+        </span>
+      </div>
+      {dismissBtn}
+    </div>
+  );
+}
+
 export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
   const offlineNoticeShowsHint = doesOfflineNoticeShowTailscaleHint(props);
   const suppressFromContext = useOfflineNoticeShowsTailscaleHint();
@@ -184,11 +239,7 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
       {showUpdateBanner ? (
         <div className={UPDATE_SLIM_BANNER_CLASS} role="status" aria-atomic="true" data-testid="update-available-banner">
           <span className="min-w-0 flex-1 wrap-anywhere">{t(props.locale, "board.update_available_banner")}</span>
-          <button
-            type="button"
-            onClick={props.onReloadForUpdate}
-            className={UPDATE_RELOAD_BUTTON_CLASS}
-          >
+          <button type="button" onClick={props.onReloadForUpdate} className={UPDATE_RELOAD_BUTTON_CLASS}>
             {t(props.locale, "board.update_available_action")}
           </button>
         </div>
@@ -202,25 +253,15 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
         </div>
       ) : null}
       {props.activeError !== null ? (
-        <div className={ERROR_SLIM_BANNER_CLASS} role="alert" data-testid="error-banner">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <ErrorAlertIcon />
-            <span className="min-w-0 wrap-anywhere">
-              {formatBoardApiError(props.locale, props.activeError, {
-                retryAfterSeconds: props.rateLimitRetrySeconds,
-                isHostUnreachable: props.isHostUnreachable,
-                suppressTailscaleHint: offlineNoticeShowsHint || suppressFromContext,
-              })}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={props.onDismissError}
-            className="shrink-0 cursor-pointer rounded-md border border-danger-border bg-transparent px-2 py-1 text-caption leading-tight font-medium whitespace-nowrap text-danger-fg transition-colors hover:bg-bg-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-          >
-            {t(props.locale, "board.error_banner_dismiss")}
-          </button>
-        </div>
+        <BoardErrorBanner
+          locale={props.locale}
+          activeError={props.activeError}
+          activeErrorDetail={props.activeErrorDetail ?? null}
+          rateLimitRetrySeconds={props.rateLimitRetrySeconds}
+          isHostUnreachable={props.isHostUnreachable}
+          suppressTailscaleHint={offlineNoticeShowsHint || suppressFromContext}
+          onDismissError={props.onDismissError}
+        />
       ) : null}
     </>
   );
