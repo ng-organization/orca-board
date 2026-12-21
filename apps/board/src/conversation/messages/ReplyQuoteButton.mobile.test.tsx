@@ -220,7 +220,7 @@ it("#817/#871 defers docked bar mount and bottom scroll nudge while touch is hel
   selectAndFlush("bottom-para", 0, 26);
   expect(screen.queryByTestId("reply-quote-bar")).toBeNull();
   expect(scroller.scrollTop).toBe(100);
-  act(() => { fireEvent.touchEnd(para, { touches: [], changedTouches: [{ clientX: 60, clientY: 630 }] }); });
+  act(() => { fireEvent.touchEnd(para, { touches: [], changedTouches: [{ clientX: 60, clientY: 630 }] }); vi.advanceTimersByTime(16); });
   expect(screen.queryByTestId("reply-quote-bar")).not.toBeNull();
   expect(scroller.scrollTop).toBe(114);
 });
