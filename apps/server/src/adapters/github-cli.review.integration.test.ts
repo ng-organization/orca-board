@@ -1,10 +1,22 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isProcessAlive } from "../testing/host-process-inspection-test-fixture.ts";
-import { writeFakeGh } from "./github-cli-test-fixture.ts";
+import { writeFakeGh, type FakeGh } from "./github-cli-test-fixture.ts";
 import { createGithubCliAdapter } from "./github-cli.ts";
+
+const activeFakeGhs: FakeGh[] = [];
+
+afterEach(() => {
+  for (const gh of activeFakeGhs.splice(0)) gh.dispose();
+});
+
+function createFakeGh(behavior: Parameters<typeof writeFakeGh>[0]): FakeGh {
+  const gh = writeFakeGh(behavior);
+  activeFakeGhs.push(gh);
+  return gh;
+}
 
 const REMOTE = "github.com/acme/widgets";
 
@@ -57,7 +69,7 @@ describe("PR #535 review round 1: env, errors, allowlist, and path hygiene", () 
   });
 
   it("② classifies rate-limited HTTP 403 as failed instead of no_access", async () => {
-    const gh = writeFakeGh({
+    const gh = createFakeGh({
       exitCode: 1,
       stderr: "gh: API rate limit exceeded for user ID 1 (HTTP 403)\n",
     });
@@ -74,7 +86,7 @@ describe("PR #535 review round 1: env, errors, allowlist, and path hygiene", () 
   });
 
   it("③ rejects unsafe readApi paths and ④ rejects non-allowlisted readJson subcommands without calling gh", async () => {
-    const gh = writeFakeGh({ stdout: "{}" });
+    const gh = createFakeGh({ stdout: "{}" });
     const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 3_000, cacheTtlMs: 0 });
 
     for (const badPath of [
@@ -100,7 +112,7 @@ describe("PR #535 review round 1: env, errors, allowlist, and path hygiene", () 
 
 describe("PR #535 review round 1: cache isolation, dispose, and SIGKILL escalation", () => {
   it("⑤ isolates cached and concurrent single-flight data from caller mutations", async () => {
-    const gh = writeFakeGh({ stdout: JSON.stringify({ items: [{ number: 1, title: "orig" }] }) });
+    const gh = createFakeGh({ stdout: JSON.stringify({ items: [{ number: 1, title: "orig" }] }) });
     const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 3_000, cacheTtlMs: 10_000 });
 
     const [first, second] = await Promise.all([
@@ -121,7 +133,7 @@ describe("PR #535 review round 1: cache isolation, dispose, and SIGKILL escalati
   });
 
   it("⑦ dispose() terminates running gh processes and blocks subsequent reads", async () => {
-    const gh = writeFakeGh({ sleepMs: 60_000, stdout: "[]" });
+    const gh = createFakeGh({ sleepMs: 60_000, stdout: "[]" });
     const adapter = createGithubCliAdapter({ ghCommand: gh.command, timeoutMs: 30_000, cacheTtlMs: 0 });
 
     const inflight = adapter.readJson(REMOTE, ["issue", "list", "--json", "number"]);

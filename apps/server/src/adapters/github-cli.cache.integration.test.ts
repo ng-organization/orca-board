@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest";
-import { writeFakeGh } from "./github-cli-test-fixture.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { writeFakeGh, type FakeGh } from "./github-cli-test-fixture.ts";
 import { createGithubCliAdapter } from "./github-cli.ts";
 
 const REMOTE = "github.com/acme/widgets";
 const TTL_MS = 10_000;
+const activeFakeGhs: FakeGh[] = [];
+
+afterEach(() => {
+  for (const gh of activeFakeGhs.splice(0)) gh.dispose();
+});
 
 type Adapter = ReturnType<typeof createGithubCliAdapter>;
 type Read = "readJson" | "readApi";
@@ -15,8 +20,9 @@ function read(adapter: Adapter, kind: Read, variant: "a" | "b" = "a"): ReturnTyp
   return adapter.readApi(REMOTE, variant === "a" ? "repos/{owner}/{repo}/issues" : "repos/{owner}/{repo}/pulls");
 }
 
-function setup(stdout: string, exitCode = 0): { gh: ReturnType<typeof writeFakeGh>; adapter: Adapter; clock: { ms: number } } {
+function setup(stdout: string, exitCode = 0): { gh: FakeGh; adapter: Adapter; clock: { ms: number } } {
   const gh = writeFakeGh({ stdout, exitCode });
+  activeFakeGhs.push(gh);
   const clock = { ms: 1_000_000 };
   const adapter = createGithubCliAdapter({
     ghCommand: gh.command,

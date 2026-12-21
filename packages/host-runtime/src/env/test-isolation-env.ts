@@ -21,9 +21,14 @@ import {
 } from "../paths/owner-copy.ts";
 
 export const HOME_ENV = "HOME";
+const TMPDIR_ENV = "TMPDIR";
+const TMP_ENV = "TMP";
+const TEMP_ENV = "TEMP";
 export const XDG_RUNTIME_DIR_ENV = "XDG_RUNTIME_DIR";
 export const DBUS_SESSION_BUS_ADDRESS_ENV = "DBUS_SESSION_BUS_ADDRESS";
 export const DEFAULT_ISOLATED_RUN_MARKER = "1";
+const ORCA_SHORT_SOCKET_DIR_ENV = "ORCA_SHORT_SOCKET_DIR";
+const NODE_COMPILE_CACHE_ENV = "NODE_COMPILE_CACHE";
 
 export const TEST_ISOLATION_SCRUBBED_ENV_KEYS: readonly string[] = [
   ORCA_HOME_ENV,
@@ -44,6 +49,7 @@ export interface IsolatedTestEnvDirs {
   readonly xdgStateHome: string;
   readonly xdgCacheHome: string;
   readonly xdgRuntimeDir: string;
+  readonly tmpDir: string;
   readonly dbusSessionBusAddress: string;
 }
 
@@ -68,6 +74,9 @@ export interface PatchSubprocessIsolationEnvOptions {
   readonly markerValue: string;
   readonly fallbackRuntimeDir: string;
   readonly dbusSessionBusAddress: string;
+  readonly fallbackTmpDir?: string;
+  readonly shortSocketDir?: string;
+  readonly nodeCompileCacheDir?: string;
   readonly realRuntimeDirs?: readonly string[];
   readonly fallbackBaseEnv?: Readonly<Record<string, string | undefined>>;
 }
@@ -95,6 +104,7 @@ function computeIsolationDirs(rootDir: string): IsolatedTestEnvDirs {
     xdgStateHome: join(resolvedRoot, "xdg", "state"),
     xdgCacheHome: join(resolvedRoot, "xdg", "cache"),
     xdgRuntimeDir,
+    tmpDir: join(resolvedRoot, "tmp"),
     dbusSessionBusAddress: `unix:path=${join(xdgRuntimeDir, "no-such-bus")}`,
   };
 }
@@ -110,6 +120,9 @@ function buildIsolatedEntries(
     [XDG_STATE_HOME_ENV]: dirs.xdgStateHome,
     [XDG_CACHE_HOME_ENV]: dirs.xdgCacheHome,
     [XDG_RUNTIME_DIR_ENV]: dirs.xdgRuntimeDir,
+    [TMPDIR_ENV]: dirs.tmpDir,
+    [TMP_ENV]: dirs.tmpDir,
+    [TEMP_ENV]: dirs.tmpDir,
     [DBUS_SESSION_BUS_ADDRESS_ENV]: dirs.dbusSessionBusAddress,
     [ORCA_ISOLATED_RUN_ENV]: markerValue,
   };
@@ -190,6 +203,22 @@ function shouldReplaceRuntimeDir(
   return disallowedDirs.some((disallowed) => pathsOverlap(canonical, disallowed));
 }
 
+function fillMissingAbsoluteEnv(
+  target: Record<string, string | undefined>,
+  keys: readonly string[],
+  fallback: string | undefined,
+): void {
+  if (fallback === undefined || fallback.trim().length === 0) {
+    return;
+  }
+  for (const key of keys) {
+    const value = target[key]?.trim();
+    if (value === undefined || value.length === 0 || !isAbsolute(value)) {
+      target[key] = fallback;
+    }
+  }
+}
+
 export function patchSubprocessIsolationEnv(
   inputEnv: Readonly<Record<string, string | undefined>> | undefined,
   options: PatchSubprocessIsolationEnvOptions,
@@ -207,5 +236,8 @@ export function patchSubprocessIsolationEnv(
   if (shouldReplaceRuntimeDir(next[XDG_RUNTIME_DIR_ENV], disallowed)) {
     next[XDG_RUNTIME_DIR_ENV] = options.fallbackRuntimeDir;
   }
+  fillMissingAbsoluteEnv(next, [TMPDIR_ENV, TMP_ENV, TEMP_ENV], options.fallbackTmpDir);
+  fillMissingAbsoluteEnv(next, [ORCA_SHORT_SOCKET_DIR_ENV], options.shortSocketDir);
+  fillMissingAbsoluteEnv(next, [NODE_COMPILE_CACHE_ENV], options.nodeCompileCacheDir);
   return next;
 }

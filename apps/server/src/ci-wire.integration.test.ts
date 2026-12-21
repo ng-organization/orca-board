@@ -6,7 +6,7 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { GH_API_FORBIDDEN, GH_NOT_LOGGED_IN, writeFakeGh } from "./adapters/github-cli-test-fixture.ts";
+import { GH_API_FORBIDDEN, GH_NOT_LOGGED_IN, writeFakeGh, type FakeGh } from "./adapters/github-cli-test-fixture.ts";
 import {
   apiPathOf,
   arrayAt,
@@ -47,7 +47,21 @@ function withGithubAdapterFactory(options: StartServerOptions, probe: AdapterPro
 const GH_CONCURRENCY_LIMIT = 4;
 // ─────────────────────────────────────────
 
-afterEach(cleanupCiWire);
+const activeFakeGhs: FakeGh[] = [];
+
+afterEach(async () => {
+  try {
+    await cleanupCiWire();
+  } finally {
+    for (const gh of activeFakeGhs.splice(0)) gh.dispose();
+  }
+});
+
+function createFakeGh(behavior: Parameters<typeof writeFakeGh>[0]): FakeGh {
+  const gh = writeFakeGh(behavior);
+  activeFakeGhs.push(gh);
+  return gh;
+}
 
 function start(projects: readonly BoardProject[], probe: AdapterProbe): ReturnType<typeof startCiServer> {
   return startCiServer(projects, (options) => withGithubAdapterFactory(options, probe));
@@ -117,12 +131,12 @@ describe("#542 第 2 条 只算 GitHub 项目", () => {
 describe("#542 第 3 条 失败原因一处定义：项目标的出错种类就是共用 6 种里对应的那个", () => {
   const cases: ReadonlyArray<{ readonly kind: string; readonly probe: () => AdapterProbe }> = [
     { kind: "gh_not_found", probe: () => createAdapterProbe(join(realpathSync(tmpdir()), "orca-542-no-such-dir", "gh")) },
-    { kind: "not_logged_in", probe: () => createAdapterProbe(writeFakeGh(GH_NOT_LOGGED_IN).command) },
-    { kind: "no_access", probe: () => createAdapterProbe(writeFakeGh(GH_API_FORBIDDEN).command) },
+    { kind: "not_logged_in", probe: () => createAdapterProbe(createFakeGh(GH_NOT_LOGGED_IN).command) },
+    { kind: "no_access", probe: () => createAdapterProbe(createFakeGh(GH_API_FORBIDDEN).command) },
     {
       kind: "timeout",
       probe: () => {
-        const probe = createAdapterProbe(writeFakeGh({ stdout: "{}", sleepMs: 4_000 }).command);
+        const probe = createAdapterProbe(createFakeGh({ stdout: "{}", sleepMs: 4_000 }).command);
         probe.timeoutMs = 200;
         return probe;
       },

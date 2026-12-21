@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import {
@@ -7,6 +7,11 @@ import {
   applyIsolatedTestEnvToProcess,
   type IsolatedTestEnvDirs,
 } from "@orca-board/host-runtime";
+import {
+  NODE_COMPILE_CACHE_ENV,
+  ORCA_SHORT_SOCKET_DIR_ENV,
+} from "../temp-cleanup/temp-cleanup-config.ts";
+import { forceRemoveDirSync } from "../temp-cleanup/temp-cleanup-fs.ts";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
 import {
   UNIT_PORT_VIOLATIONS_DIR_NAME,
@@ -32,7 +37,7 @@ function safeRemoveFileRoot(root: unknown): void {
     return;
   }
   try {
-    rmSync(root, { recursive: true, force: true });
+    forceRemoveDirSync(root);
   } catch (err: unknown) {
     if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) {
       throw err;
@@ -48,6 +53,7 @@ function ensureFileIsolationDirs(dirs: IsolatedTestEnvDirs): void {
     dirs.xdgStateHome,
     dirs.xdgCacheHome,
     dirs.xdgRuntimeDir,
+    dirs.tmpDir,
   ];
   for (const dir of dirList) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -124,10 +130,15 @@ function setupFileIsolation(): void {
       : null,
   );
   installOwnerPortGuard();
+  const shortSocketDir = process.env[ORCA_SHORT_SOCKET_DIR_ENV];
+  const nodeCompileCacheDir = process.env[NODE_COMPILE_CACHE_ENV];
   installSubprocessIsolationGuard({
     markerValue,
     fallbackRuntimeDir: dirs.xdgRuntimeDir,
     dbusSessionBusAddress: dirs.dbusSessionBusAddress,
+    fallbackTmpDir: dirs.tmpDir,
+    ...(shortSocketDir !== undefined ? { shortSocketDir } : {}),
+    ...(nodeCompileCacheDir !== undefined ? { nodeCompileCacheDir } : {}),
     realRuntimeDirs,
   });
 }
