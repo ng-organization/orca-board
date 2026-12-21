@@ -6,8 +6,10 @@ import {
   matchesTargetBranch,
   parseLinkNextUrl,
   parseMergeQueuePageShas,
+  resolveSameOriginNextUrl,
   type InFlightRun,
 } from "./cleanup-policy.ts";
+import { runMergeQueueCleanup } from "./github-client.ts";
 
 const NOW_MS = Date.parse("2026-12-21T09:00:00Z");
 
@@ -121,11 +123,25 @@ describe("parseLinkNextUrl & matchesTargetBranch", () => {
     expect(parseLinkNextUrl(null)).toBeNull();
   });
 
-  it("仅在 gh-readonly-queue/ 前缀下按目标分支过滤", () => {
+  it("仅匹配 gh-readonly-queue/<targetBranch>/ 前缀，空值或未知前缀按 fail-safe 跳过", () => {
     expect(matchesTargetBranch("gh-readonly-queue/main/pr-1-abc", "main")).toBe(true);
     expect(matchesTargetBranch("gh-readonly-queue/release/v2/pr-2-abc", "release/v2")).toBe(true);
     expect(matchesTargetBranch("gh-readonly-queue/main/pr-1-abc", "release/v2")).toBe(false);
-    expect(matchesTargetBranch(null, "main")).toBe(true);
+    expect(matchesTargetBranch("feature/other", "main")).toBe(false);
+    expect(matchesTargetBranch("", "main")).toBe(false);
+    expect(matchesTargetBranch(null, "main")).toBe(false);
+  });
+
+  it("resolveSameOriginNextUrl 允许同源或相对路径，拒绝异源地址", () => {
+    expect(
+      resolveSameOriginNextUrl('<https://api.github.com/repos/o/r/actions/runs?page=2>; rel="next"', "https://api.github.com"),
+    ).toBe("https://api.github.com/repos/o/r/actions/runs?page=2");
+    expect(
+      resolveSameOriginNextUrl('</repos/o/r/actions/runs?page=2>; rel="next"', "https://api.github.com"),
+    ).toBe("https://api.github.com/repos/o/r/actions/runs?page=2");
+    expect(() =>
+      resolveSameOriginNextUrl('<https://evil.example/repos/o/r/actions/runs?page=2>; rel="next"', "https://api.github.com"),
+    ).toThrow(/异源/u);
   });
 });
 
@@ -163,5 +179,64 @@ describe("parseCleanupArgs & formatCleanupSummary", () => {
     expect(text).toContain("跳过保护的运行数：1");
     expect(text).toContain("101, 102");
     expect(text).toContain("run 103：HTTP 500");
+  });
+});
+
+function makeDisconnectFetch(requestedCancels: number[]) {
+  return (input: string, init?: RequestInit): Promise<Response> => {
+    if (input.endsWith("/graphql")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: { repository: { mergeQueue: { entries: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if ((init?.method ?? "GET") === "GET") {
+      const runs = input.includes("status=in_progress")
+        ? [
+            { id: 901, event: "merge_group", status: "in_progress", head_branch: "gh-readonly-queue/main/pr-1-a", head_sha: "a".repeat(40), created_at: "2026-12-21T08:00:00Z" },
+            { id: 902, event: "merge_group", status: "in_progress", head_branch: "gh-readonly-queue/main/pr-2-b", head_sha: "b".repeat(40), created_at: "2026-12-21T08:00:00Z" },
+          ]
+        : [];
+      return Promise.resolve(new Response(JSON.stringify({ workflow_runs: runs }), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    const runId = Number(/\/runs\/(\d+)\/cancel$/u.exec(input)?.[1] ?? "0");
+    requestedCancels.push(runId);
+    if (runId === 901) return Promise.reject(new TypeError("fetch failed: socket hang up"));
+    return Promise.resolve(new Response("{}", { status: 202 }));
+  };
+}
+
+describe("runMergeQueueCleanup 容错与安全", () => {
+  it("单条取消遭遇网络异常时记为 status: 0 并继续取消其余僵尸运行", async () => {
+    const requestedCancels: number[] = [];
+    const outcome = await runMergeQueueCleanup({
+      client: {
+        repo: { owner: "example-org", repo: "orca-board" },
+        token: "fake-token",
+        apiBase: "https://api.github.com",
+        graphqlUrl: "https://api.github.com/graphql",
+        fetchImpl: makeDisconnectFetch(requestedCancels),
+      },
+      branch: "main",
+      currentRunId: null,
+      protectSha: null,
+      graceSeconds: 0,
+      nowMs: NOW_MS,
+    });
+
+    expect(requestedCancels).toEqual([901, 902]);
+    expect(outcome.cancelledRunIds).toEqual([902]);
+    expect(outcome.failedCancels).toEqual([
+      {
+        runId: 901,
+        status: 0,
+        message: "网络请求或超时失败（fetch failed: socket hang up）",
+      },
+    ]);
+    expect(formatCleanupSummary(outcome)).toContain("run 901：网络请求或超时失败");
   });
 });

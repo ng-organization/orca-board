@@ -129,10 +129,7 @@ export function matchesTargetBranch(
   targetBranch: string,
 ): boolean {
   if (headBranch === null || headBranch.length === 0) {
-    return true;
-  }
-  if (!headBranch.startsWith("gh-readonly-queue/")) {
-    return true;
+    return false;
   }
   return headBranch.startsWith(`gh-readonly-queue/${targetBranch}/`);
 }
@@ -148,6 +145,24 @@ export function parseLinkNextUrl(linkHeader: string | null): string | null {
     }
   }
   return null;
+}
+
+export function resolveSameOriginNextUrl(
+  linkHeader: string | null,
+  apiBase: string,
+): string | null {
+  const rawNext = parseLinkNextUrl(linkHeader);
+  if (rawNext === null) {
+    return null;
+  }
+  const baseOrigin = new URL(apiBase).origin;
+  const nextUrl = new URL(rawNext, apiBase);
+  if (nextUrl.origin !== baseOrigin) {
+    throw new Error(
+      `REST 分页 Link 头指向异源地址（${nextUrl.origin}），已按安全策略拒绝携带令牌请求。`,
+    );
+  }
+  return nextUrl.toString();
 }
 
 function findProtectionReason(
