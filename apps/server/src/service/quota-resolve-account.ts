@@ -1,4 +1,4 @@
-import type { QuotaProvider } from "@orca-board/contract";
+import type { AccountBindingEntry, QuotaProvider } from "@orca-board/contract";
 import { resolveAccountNumberByShortName, type AccountsConfigMap } from "../adapters/config-schema.ts";
 import { collectDescendantProcessNodes, type ProcessNodeInfo } from "../adapters/process-tree.ts";
 import type { QuotaRunningInstance } from "../adapters/quota-parsers.ts";
@@ -12,6 +12,8 @@ export interface ResolveAgentQuotaAccountInput {
 
 export interface ResolveAgentQuotaAccountContext {
   readonly accounts: AccountsConfigMap;
+  readonly accountBindings?: readonly AccountBindingEntry[] | undefined;
+  readonly localCoreId?: string | null | undefined;
   readonly machineId: string;
   readonly runningInstances: readonly QuotaRunningInstance[];
 }
@@ -33,6 +35,10 @@ export function resolveAgentQuotaAccount(
       context.machineId,
       input.provider,
       label,
+      {
+        accountBindings: context.accountBindings,
+        localCoreId: context.localCoreId,
+      },
     );
     if (mapped !== null) {
       return mapped;

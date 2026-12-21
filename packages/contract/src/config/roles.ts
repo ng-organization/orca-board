@@ -99,6 +99,19 @@ export const FixedModelIdSchema = z
     "model must be a fixed model id, not an ambiguous or floating alias (e.g. latest/auto/default/*-latest/opus/opusplan/best/flash-lite)",
   );
 
+export const MAX_ROLE_ACCOUNT_ALIASES = 32;
+
+export const ACCOUNT_SELECTION_STRATEGIES = [
+  "quota_and_load",
+  "ordered_first_available",
+] as const;
+export const AccountSelectionStrategySchema = z.enum(
+  ACCOUNT_SELECTION_STRATEGIES,
+);
+export type AccountSelectionStrategy = z.infer<
+  typeof AccountSelectionStrategySchema
+>;
+
 export const AccountAliasSchema = z
   .string()
   .min(1)
@@ -111,6 +124,48 @@ export const AccountAliasSchema = z
     /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u,
     "accountAlias must start with a letter and contain only letters, digits, hyphens, or underscores",
   );
+
+const RoleAccountAliasArraySchema = z
+  .array(AccountAliasSchema)
+  .min(1, "accountAlias array must not be empty")
+  .max(
+    MAX_ROLE_ACCOUNT_ALIASES,
+    `accountAlias array must contain at most ${String(MAX_ROLE_ACCOUNT_ALIASES)} entries`,
+  )
+  .superRefine((aliases, ctx) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < aliases.length; i += 1) {
+      const alias = aliases[i];
+      if (alias === undefined) continue;
+      if (seen.has(alias)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [i],
+          message: `duplicate accountAlias "${alias}" in role account pool`,
+        });
+      }
+      seen.add(alias);
+    }
+  });
+
+export const RoleAccountAliasSchema = z.union([
+  AccountAliasSchema,
+  RoleAccountAliasArraySchema,
+]);
+export type RoleAccountAlias = z.infer<typeof RoleAccountAliasSchema>;
+
+/**
+ * Normalizes a role's polymorphic `accountAlias` (`string | string[] | undefined`)
+ * into an ordered readonly array of semantic aliases.
+ */
+export function normalizeRoleAccountAliases(
+  accountAlias: RoleAccountAlias | undefined,
+): readonly string[] {
+  if (accountAlias === undefined) {
+    return [];
+  }
+  return Array.isArray(accountAlias) ? accountAlias : [accountAlias];
+}
 
 export function isMasterPinnedRole(
   role: Pick<RoleEntry, "id" | "canSpawnChildren">,
@@ -129,7 +184,9 @@ export const RoleEntrySchema = z
     aiProgram: AiProgramIdSchema,
     model: FixedModelIdSchema,
     effort: ReasoningEffortSchema.optional(),
-    accountAlias: AccountAliasSchema.optional(),
+    accountAlias: RoleAccountAliasSchema.optional(),
+    accountSelectionStrategy: AccountSelectionStrategySchema.optional(),
+    allowBorrowExpiring: z.boolean().optional(),
     machine: TargetMachineSchema.optional(),
     canSpawnChildren: z.boolean().default(false),
     mustDifferVendorFrom: z.array(RoleIdSchema).default([]),
@@ -147,6 +204,16 @@ export const RoleEntrySchema = z
         code: "custom",
         path: ["machine"],
         message: `role "${role.id}" must run on "${LOCAL_MACHINE_CODE}" (liaison and roles with canSpawnChildren=true cannot be pinned to remote machine "${role.machine}")`,
+      });
+    }
+    if (
+      role.invocation === "gemini_app" &&
+      normalizeRoleAccountAliases(role.accountAlias).length > 1
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["accountAlias"],
+        message: `role "${role.id}" with invocation "gemini_app" supports at most one accountAlias`,
       });
     }
     if (role.mustDifferVendorFrom.includes(role.id)) {

@@ -131,11 +131,36 @@ const ProviderAccountShortNamesSchema = z
     }
   });
 
-const MachineAccountsConfigSchema = z.strictObject({
-  claude_code: ProviderAccountShortNamesSchema.optional(),
-  agy: ProviderAccountShortNamesSchema.optional(),
-  codex: ProviderAccountShortNamesSchema.optional(),
-});
+const MACHINE_ACCOUNT_PROVIDERS = ["claude_code", "agy", "codex"] as const;
+
+const MachineAccountsConfigSchema = z
+  .strictObject({
+    claude_code: ProviderAccountShortNamesSchema.optional(),
+    agy: ProviderAccountShortNamesSchema.optional(),
+    codex: ProviderAccountShortNamesSchema.optional(),
+  })
+  .superRefine((machineAccounts, ctx) => {
+    const firstProviderByShortName = new Map<string, QuotaProvider>();
+    for (const provider of MACHINE_ACCOUNT_PROVIDERS) {
+      const table = machineAccounts[provider];
+      if (table === undefined) continue;
+      for (const shortName of Object.keys(table)) {
+        const existingProvider = firstProviderByShortName.get(shortName);
+        if (existingProvider !== undefined) {
+          const safeShortName = containsEmailLikeText(shortName)
+            ? "<redacted-key>"
+            : shortName;
+          ctx.addIssue({
+            code: "custom",
+            path: [provider, shortName],
+            message: `Account short name "${safeShortName}" cannot be declared under both "${existingProvider}" and "${provider}" on the same machine`,
+          });
+        } else {
+          firstProviderByShortName.set(shortName, provider);
+        }
+      }
+    }
+  });
 
 const AccountsMachineIdSchema = z
   .string()
@@ -234,96 +259,7 @@ export function hintForConfigZodIssue(
   return "Check the expected type and allowed range in defaults.toml.";
 }
 
-interface ServerAccountsCarrier {
-  readonly accounts: AccountsConfigMap;
-  readonly ownerTokenOverride: string | null;
-}
-
-function readOwnRecordProperty(record: unknown, key: string): unknown {
-  if (
-    typeof record !== "object" ||
-    record === null ||
-    !Object.hasOwn(record, key)
-  ) {
-    return undefined;
-  }
-  return Object.getOwnPropertyDescriptor(record, key)?.value;
-}
-
-function isServerAccountsCarrier(
-  input: AccountsConfigMap | ServerAccountsCarrier,
-): input is ServerAccountsCarrier {
-  return (
-    Object.hasOwn(input, "ownerTokenOverride") &&
-    "ownerTokenOverride" in input &&
-    (typeof input.ownerTokenOverride === "string" ||
-      input.ownerTokenOverride === null)
-  );
-}
-
-function extractAccountsMap(
-  accountsOrConfig: AccountsConfigMap | ServerAccountsCarrier,
-): AccountsConfigMap {
-  return isServerAccountsCarrier(accountsOrConfig)
-    ? accountsOrConfig.accounts
-    : accountsOrConfig;
-}
-
-function lookupProviderAccountTable(
-  accountsOrConfig: AccountsConfigMap | ServerAccountsCarrier,
-  machineId: string,
-  provider: QuotaProvider,
-): unknown {
-  const accounts = extractAccountsMap(accountsOrConfig);
-  const machineEntry = readOwnRecordProperty(accounts, machineId);
-  return readOwnRecordProperty(machineEntry, provider);
-}
-
-/**
- * Forward lookup: resolves an owner-configured account short name to its
- * positive integer account number string on `(machineId, provider)`.
- * Guards every lookup level with `Object.hasOwn` to reject prototype keys.
- */
-export function resolveAccountNumberByShortName(
-  accountsOrConfig: AccountsConfigMap | ServerAccountsCarrier,
-  machineId: string,
-  provider: QuotaProvider,
-  shortName: string,
-): string | null {
-  const providerTable = lookupProviderAccountTable(
-    accountsOrConfig,
-    machineId,
-    provider,
-  );
-  const value = readOwnRecordProperty(providerTable, shortName);
-  return typeof value === "string" ? value : null;
-}
-
-/**
- * Reverse lookup: resolves a local positive integer account number string to
- * its owner-configured short name on `(machineId, provider)`.
- */
-export function resolveAccountShortNameByNumber(
-  accountsOrConfig: AccountsConfigMap | ServerAccountsCarrier,
-  machineId: string,
-  provider: QuotaProvider,
-  accountNumber: string,
-): string | null {
-  if (typeof accountNumber !== "string") {
-    return null;
-  }
-  const providerTable = lookupProviderAccountTable(
-    accountsOrConfig,
-    machineId,
-    provider,
-  );
-  if (typeof providerTable !== "object" || providerTable === null) {
-    return null;
-  }
-  for (const [shortName, mappedNumber] of Object.entries(providerTable)) {
-    if (typeof mappedNumber === "string" && mappedNumber === accountNumber) {
-      return shortName;
-    }
-  }
-  return null;
-}
+export {
+  resolveAccountNumberByShortName,
+  resolveAccountShortNameByNumber,
+} from "./config-accounts.ts";

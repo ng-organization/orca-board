@@ -101,7 +101,7 @@ export function resolveDataUpdatedAt(params: {
   return new Date(effectiveMs).toISOString();
 }
 
-export function computeGroupDataUpdatedAt(accounts: readonly QuotaAccount[]): string | null {
+function computeGroupDataUpdatedAt(accounts: readonly QuotaAccount[]): string | null {
   let oldestMs: number | null = null;
   let oldestIso: string | null = null;
   for (const account of accounts) {
@@ -200,5 +200,33 @@ export function buildUnavailableQuotaAccount(params: {
     dataUpdatedAt: null,
     lastKnownAt: normalizeIsoTimestamp(params.lastGoodFetchedAt),
     retryAt: normalizeIsoTimestamp(params.usageRetryAt),
+  };
+}
+
+interface RateLimitFlags {
+  readonly rateLimited: true;
+  readonly rateLimitedUntil: string | null;
+}
+
+export function mapLimitedPoolFlags(
+  entry: { readonly until?: unknown } | null | undefined,
+): RateLimitFlags | null {
+  if (entry === undefined || entry === null) return null;
+  const rawUntil = typeof entry.until === "string" ? entry.until : null;
+  return {
+    rateLimited: true,
+    rateLimitedUntil: normalizeIsoTimestamp(rawUntil),
+  };
+}
+
+export function buildQuotaParseSuccess(
+  accounts: readonly QuotaAccount[],
+  runningInstances: readonly QuotaRunningInstance[] | undefined,
+): QuotaParseResult {
+  return {
+    ok: true,
+    accounts,
+    runningInstances: runningInstances ?? [],
+    groupDataUpdatedAt: computeGroupDataUpdatedAt(accounts),
   };
 }

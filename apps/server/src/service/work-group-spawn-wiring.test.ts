@@ -125,14 +125,14 @@ it("M4: wraps remote and local (localCore.id) spawns with account bindings and r
   });
   expect(remoteRes.ok).toBe(true);
   const remoteArgv = env.wiring.roleRuns()[0]?.params.argv ?? [];
-  expect(remoteArgv.slice(0, 4)).toEqual(["agy-swap", "run", "5", "--"]);
+  expect(remoteArgv.slice(0, 5)).toEqual(["agy-swap", "run", "5", "--no-failover", "--"]);
   expect(remoteArgv).toContain("gemini-helium-high");
 
   const localRes = await env.workGroupService.spawnWorkGroup(OWNER, {
     groupId: env.groupId, role: WORKER_ROLE, machine: "m1", name: "wk-loc",
   });
   expect(localRes.ok).toBe(true);
-  expect((env.wiring.roleRuns()[1]?.params.argv ?? []).slice(0, 4)).toEqual(["agy-swap", "run", "8", "--"]);
+  expect((env.wiring.roleRuns()[1]?.params.argv ?? []).slice(0, 5)).toEqual(["agy-swap", "run", "8", "--no-failover", "--"]);
 
   const badEnv = await setupWiringService({
     toml: ['[roles.worker]\naccount_alias = "agy-helium"', binding(REMOTE_ID, "agy-helium", "cswap", "5")].join("\n"),

@@ -80,6 +80,7 @@ export class OrchestrationConfigError extends Error {
 export interface LoadOrchestrationConfigOptions {
   readonly localOverrideToml?: string;
   readonly localOverridePath?: string;
+  readonly localCoreId?: string | null;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -237,8 +238,40 @@ export function resolveEffectiveOrchestrationRoleIds(options?: {
   return new Set(Object.keys(roleMerged.rows));
 }
 
+function checkLocalMachineKeyDuplicates(
+  accountBindings: AccountBindingTable,
+  localCoreId: string | null | undefined,
+  bindingCtx: AccountBindingSourceContext,
+  isLocalKey: (machineId: string, coreId: string | null | undefined) => boolean,
+): OrchestrationConfigIssue[] {
+  if (localCoreId === undefined || localCoreId === null || localCoreId.length === 0) {
+    return [];
+  }
+  const seenLocalAliases = new Map<string, string>();
+  const issues: OrchestrationConfigIssue[] = [];
+  for (let i = 0; i < accountBindings.length; i += 1) {
+    const entry = accountBindings[i];
+    if (entry === undefined || !isLocalKey(entry.machineId, localCoreId)) continue;
+    const firstMachineId = seenLocalAliases.get(entry.accountAlias);
+    if (firstMachineId !== undefined) {
+      const tomlPath = ["account_bindings", String(i)];
+      const { source, line } = locateAccountBindingIssueSource(tomlPath, bindingCtx);
+      issues.push({
+        source,
+        line,
+        path: tomlPath.join("."),
+        message: `duplicate local account binding for accountAlias "${entry.accountAlias}" (machine_id="${firstMachineId}" and machine_id="${entry.machineId}" both refer to the local host)`,
+        hint: 'Remove one of the duplicate bindings; "m1" and the local herdr-core id are equivalent on the local host.',
+      });
+    } else {
+      seenLocalAliases.set(entry.accountAlias, entry.machineId);
+    }
+  }
+  return issues;
+}
+
 export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigOptions): Promise<LoadedOrchestrationConfig> {
-  const { OrchestrationTablesSchema, REPORT_KINDS, sha256Hex } = await import("@orca-board/contract");
+  const { OrchestrationTablesSchema, REPORT_KINDS, isLocalMachineBindingKey, sha256Hex } = await import("@orca-board/contract");
   const defaultsText = readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
   const defaultsDoc = parseTomlOrThrow("orchestration-tables.toml", defaultsText);
   assertKnownTopLevelSections(defaultsDoc, "orchestration-tables.toml", defaultsText);
@@ -288,6 +321,13 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
     worktree: convertKeysToCamel(worktreeMerged.row), reportKinds: [...REPORT_KINDS],
   });
   if (!parsed.success) throw new OrchestrationConfigError(buildZodIssues(parsed.error.issues, lookup, bindingCtx));
+  const localDupIssues = checkLocalMachineKeyDuplicates(
+    parsed.data.accountBindings,
+    options?.localCoreId,
+    bindingCtx,
+    isLocalMachineBindingKey,
+  );
+  if (localDupIssues.length > 0) throw new OrchestrationConfigError(localDupIssues);
   const projectMergeMethodOrigins = buildProjectMergeMethodOrigins(parsed.data.projectOverrides, lookup);
   return { version: sha256Hex(canonicalJson(parsed.data)), ...parsed.data, projectMergeMethodOrigins };
 }

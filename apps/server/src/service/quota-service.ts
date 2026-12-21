@@ -2,6 +2,7 @@ import {
   LOCAL_MACHINE_CODE,
   QUOTA_PROVIDERS,
   scrubEmailFromQuotaOutput,
+  type AccountBindingEntry,
   type ListQuotaInput,
   type ListQuotaOutput,
   type QuotaProvider,
@@ -27,6 +28,8 @@ export interface CreateQuotaServiceOptions {
   readonly quotaTools?: QuotaToolsSection;
   readonly quotaConfig: QuotaSectionConfig;
   readonly accountsConfig: AccountsConfigMap;
+  readonly accountBindings?: readonly AccountBindingEntry[] | undefined;
+  readonly localCoreId?: string | null | undefined;
   readonly localMachineId?: string;
   readonly logger: ServerLogger;
   readonly now?: () => Date;
@@ -98,6 +101,8 @@ class QuotaServiceImpl implements QuotaService {
   private readonly quotaTools: QuotaToolsSection | undefined;
   private readonly quotaConfig: QuotaSectionConfig;
   private readonly accountsConfig: AccountsConfigMap;
+  private readonly accountBindings: readonly AccountBindingEntry[] | undefined;
+  private readonly localCoreId: string | null | undefined;
   private readonly localMachineId: string;
   private readonly logger: ServerLogger;
   private readonly now: () => Date;
@@ -116,6 +121,8 @@ class QuotaServiceImpl implements QuotaService {
     this.quotaTools = options.quotaTools;
     this.quotaConfig = options.quotaConfig;
     this.accountsConfig = options.accountsConfig;
+    this.accountBindings = options.accountBindings;
+    this.localCoreId = options.localCoreId;
     this.localMachineId = options.localMachineId ?? LOCAL_MACHINE_CODE;
     this.logger = options.logger;
     this.now = options.now ?? (() => new Date());
@@ -182,6 +189,8 @@ class QuotaServiceImpl implements QuotaService {
       provider,
       machineId: this.localMachineId,
       accountsConfig: this.accountsConfig,
+      accountBindings: this.accountBindings,
+      localCoreId: this.localCoreId,
       completedAtMs,
     });
     if (!parsed.ok) {
@@ -285,6 +294,8 @@ class QuotaServiceImpl implements QuotaService {
     const runningInstances = this.runningInstancesByProvider.get(input.provider) ?? [];
     return resolveAgentQuotaAccount(input, {
       accounts: this.accountsConfig,
+      accountBindings: this.accountBindings,
+      localCoreId: this.localCoreId,
       machineId: this.localMachineId,
       runningInstances,
     });

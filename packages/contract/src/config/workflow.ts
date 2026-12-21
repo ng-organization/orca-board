@@ -9,7 +9,7 @@ import {
   OrchestrationWorktreeConfigSchema,
   ProjectOverridesTableSchema,
 } from "./project-merge.ts";
-import { RoleTableSchema } from "./roles.ts";
+import { RoleTableSchema, normalizeRoleAccountAliases } from "./roles.ts";
 
 export const REPORT_KINDS = ["done", "decide", "stuck"] as const;
 export const ReportKindSchema = z.enum(REPORT_KINDS);
@@ -179,6 +179,16 @@ function validateRoleProgramRefs(
         code: "custom",
         path: ["roles", i, "invocation"],
         message: `role "${role.id}" invocation "${role.invocation}" does not match aiProgram "${program.id}" mode "${program.mode}"`,
+      });
+    }
+    if (
+      program.mode === "gemini_app" &&
+      normalizeRoleAccountAliases(role.accountAlias).length > 1
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["roles", i, "accountAlias"],
+        message: `role "${role.id}" using gemini_app program "${program.id}" supports at most one accountAlias`,
       });
     }
   }

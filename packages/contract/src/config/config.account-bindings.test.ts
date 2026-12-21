@@ -201,7 +201,7 @@ describe("验收 3：薄适配生成纯 argv", () => {
       usedDefaultAccount: false,
     });
     expect(wrap({ machineId: REMOTE_A, accountAlias: "agy-helium", innerCommand: "agy", innerArgs: [...AGY_ARGS] }).argv).toEqual([
-      "agy-swap-next", "run", "8", "--", ...AGY_ARGS,
+      "agy-swap-next", "run", "8", "--no-failover", "--", ...AGY_ARGS,
     ]);
   });
 

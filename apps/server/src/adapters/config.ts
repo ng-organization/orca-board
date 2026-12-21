@@ -38,6 +38,9 @@ import {
   type RawConfig,
 } from "./config-schema.ts";
 import {
+  collectAccountBindingsConsistencyIssues,
+} from "./config-accounts.ts";
+import {
   hintForRemoteAliasesPath,
   mergeFileConfigWithAliases,
 } from "./config-remote-aliases.ts";
@@ -272,7 +275,10 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     throw new ConfigValidationError(validated.error.issues.map((i) => formatConfigIssue(sourceLabel, sourceText, i)));
   }
   validateModelRoles(validated.data.models, paths.configFile, sourceLabel, sourceText, readText);
-
+  const consistencyIssues = collectAccountBindingsConsistencyIssues({
+    accounts: validated.data.accounts, configFile: paths.configFile, sourceLabel, sourceText, readText,
+  });
+  if (consistencyIssues.length > 0) throw new ConfigValidationError(consistencyIssues);
   const boardMachineName = validated.data.board?.machine_name ?? null;
   return {
     paths, server: validated.data.server, herdr: validated.data.herdr, tailscale: validated.data.tailscale, logging: validated.data.logging,
