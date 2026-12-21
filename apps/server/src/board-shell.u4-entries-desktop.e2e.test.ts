@@ -11,11 +11,11 @@ import {
   type ShellTerminal,
 } from "./board-shell-test-fixture.ts";
 
-// #641 验收标准第 4、5 条：五种情况下入口不断与全局顶栏退场，以及电脑 1280×800 左栏常开、空提示与内容宽度 ≤ 760px 居中。
+// #641 验收标准第 4、5 条：五种情况下入口不断与全局顶栏退场，以及电脑 1280×800 左栏常开、空提示与内容宽度 ≤ 1280px 居中（#1122）。
 
 const MOBILE = { width: 390, height: 844 } as const;
 const DESKTOP = { width: 1280, height: 800 } as const;
-const DESKTOP_CONTENT_MAX_PX = 760;
+const DESKTOP_CONTENT_MAX_PX = 1280;
 
 const TERMINALS: readonly ShellTerminal[] = [
   { address: "t1", name: "alpha-working", project: "alpha-repo", status: "working" },
@@ -241,7 +241,7 @@ it("#641 验收 4（入口不断：加载中）：快照未到达时无全局顶
   });
 });
 
-it("#641 验收 5（电脑 1280×800）：左栏常开无三条杠，未选时右侧居中提示不重复列表，选中后内容不超 760px 居中且无溢出", async () => {
+it("#641 验收 5（电脑 1280×800）：左栏常开无三条杠，未选时右侧居中提示不重复列表，选中后内容不超 1280px 居中且无溢出", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: DESKTOP, locale: "zh-CN", waitForList: false });
     await waitForReadyWorkspace(page);
@@ -271,7 +271,7 @@ it("#641 验收 5（电脑 1280×800）：左栏常开无三条杠，未选时�
 
     const convMetrics = await readCenteringRightOfColumn(page, "conversation-view", columnAfter.right);
     expect.soft(convMetrics.left, "对话内容在左栏右侧").toBeGreaterThanOrEqual(columnAfter.right - 1);
-    expect.soft(convMetrics.width, `右侧内容宽度（${convMetrics.width.toFixed(1)}px）不超过 760px`).toBeLessThanOrEqual(DESKTOP_CONTENT_MAX_PX + 1);
+    expect.soft(convMetrics.width, `右侧内容宽度（${convMetrics.width.toFixed(1)}px）不超过 1280px`).toBeLessThanOrEqual(DESKTOP_CONTENT_MAX_PX + 1);
     assertCenteredInStage(convMetrics, "选中对话内容区");
 
     const afterOverflow = await readOverflow(page);

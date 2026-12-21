@@ -18,7 +18,7 @@ const AGENT_NAME = "u7-worker";
 const SAFE_TOP_PX = 59;
 const SAFE_BOTTOM_PX = 34;
 const KEYBOARD_OPEN_HEIGHT = 520;
-const DESKTOP_CONTENT_MAX_PX = 760;
+const DESKTOP_CONTENT_MAX_PX = 1280;
 const QUEUED_TEXT = "顺便核对一下电脑端左栏常开时的正文宽度";
 const INTERRUPT_PATH_RE = /^\/api\/agents\/[^/]+\/interrupt$/u;
 const SEND_PATH_RE = /^\/api\/agents\/[^/]+\/messages$/u;
@@ -235,7 +235,7 @@ async function verifyDesktopNoRegression(page: Page): Promise<void> {
     sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth,
     convW: document.querySelector('[data-testid="conversation-view"]')?.getBoundingClientRect().width ?? 0,
   })`));
-  expect(geo.convW, `电脑端内容列宽 ${geo.convW.toFixed(1)}px <= 760px`).toBeLessThanOrEqual(DESKTOP_CONTENT_MAX_PX + 1);
+  expect(geo.convW, `电脑端内容列宽 ${geo.convW.toFixed(1)}px <= 1280px`).toBeLessThanOrEqual(DESKTOP_CONTENT_MAX_PX + 1);
   expect(geo.sw, "电脑端无横向溢出").toBeLessThanOrEqual(geo.cw + 1);
 
   const capBox = await boxOf(page.getByTestId("message-composer").locator(".composer-capsule"));

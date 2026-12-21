@@ -8,8 +8,8 @@ import {
 } from "./board-conversation-style-measure-test-fixture.ts";
 import { NARROW, WIDE, withConversationBoard } from "./board-conversation-style-test-fixture.ts";
 
-// #400 验收标准第 1–3 条（#641 / #643 UI v2 阅读列最宽 760px）：阅读列、AI 的回复、你的话。量的是真浏览器里画出来的位置、尺寸和算出来的样式。
-const READING_COL_MAX_PX = 760;
+// #400 验收标准第 1–3 条（#1122 宽屏阅读列最宽 1280px）：阅读列、AI 的回复、你的话。量的是真浏览器里画出来的位置、尺寸和算出来的样式。
+const READING_COL_MAX_PX = 1280;
 
 type Bubble = NonNullable<OwnerBubbles["owners"][number]["bubble"]>;
 
@@ -18,7 +18,7 @@ function bubbleOf(owner: OwnerBubbles["owners"][number]): Bubble {
   return owner.bubble;
 }
 
-it("#400 第 1 条 阅读列：1440×900 时对话内容宽不超过 760px、左右留白相等（差 ≤2px），对话滚动区右沿就是主区右沿", async () => {
+it("#400 第 1 条 阅读列：1440×900 时对话内容宽不超过 1280px、左右留白相等（差 ≤2px），对话滚动区右沿就是主区右沿", async () => {
   await withConversationBoard({ size: WIDE }, async ({ page }) => {
     const col = await measureReadingColumn(page);
     expect(col.scrollable, "对话比滚动区高，滚动区能滚").toBe(true);

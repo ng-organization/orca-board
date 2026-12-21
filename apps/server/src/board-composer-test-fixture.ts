@@ -229,17 +229,17 @@ export interface SeparatorRow {
 }
 
 /**
- * Looks, in the picture, for a thin horizontal line across the main area from 80px above the capsule down to
- * its top edge (a box drawn across the whole main area has its top border there): a pixel row that differs
+ * Looks, in the picture, for a thin horizontal line across the main area from 80px above the capsule to 2px
+ * above its top edge (a box drawn across the whole main area has its top border there): a pixel row that differs
  * from the rows 3px above and 3px below it over at least 90% of the main area's width. A change of background
- * colour (an edge, not a line) does not count, and a 720px capsule is narrower than that, so only a separator
- * drawn across the main area is found.
+ * colour (an edge, not a line) does not count, and stopping 2px above the capsule avoids mistaking a wide
+ * capsule's own top border (#1122) for a separator.
  */
 export async function findSeparatorsAboveCapsule(page: Page, geometry: ComposerGeometry): Promise<readonly SeparatorRow[]> {
   const capsuleTop = Math.floor(geometry.capsule.top);
   const top = Math.max(0, capsuleTop - SEPARATOR_SCAN_PX);
   const left = Math.max(0, Math.floor(geometry.main.left));
-  const lastRow = capsuleTop + 2;
+  const lastRow = capsuleTop - 2;
   const clip = { x: left, y: top, width: Math.floor(geometry.main.right) - left, height: lastRow + SEPARATOR_NEIGHBOUR_PX + 1 - top };
   const img = decodePng(await page.screenshot({ clip, animations: "disabled" }));
   const found: SeparatorRow[] = [];

@@ -12,7 +12,7 @@ import {
 } from "./board-shell-test-fixture.ts";
 
 // #398 验收第 1、2 条（适配 #641 U4 桌面外壳）：宽屏左栏常开（300–360px）列出所有项目与 AI，
-// 未选对话时右侧主舞台铺满并居中展示空提示，选中后右侧主舞台铺满且对话内容宽不超过 760px。
+// 未选对话时右侧主舞台铺满并居中展示空提示，选中后右侧主舞台与对话视图铺满且内容列宽不超过 1280px（#1122）。
 const TERMINALS: readonly ShellTerminal[] = [
   { address: "t1", name: "alpha-waiting", project: "alpha-repo", status: "blocked" },
   { address: "t2", name: "alpha-working", project: "alpha-repo", status: "working" },
@@ -84,7 +84,7 @@ it("#398 验收 1 常驻左栏：1280×800 和 1920×1080 没选终端时左栏�
   });
 });
 
-it("#398 验收 2 铺满与居中限宽：1920×1080 时右侧主舞台铺满至窗口右沿（差 ≤ 24px），选中对话内容宽不超过 760px", async () => {
+it("#398 验收 2 铺满与居中限宽：1920×1080 时右侧主舞台与对话视图铺满至窗口右沿（差 ≤ 24px），内容列宽不超过 1280px", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard }) => {
     const viewport = { width: 1920, height: 1080 };
     const page = await openBoard({ viewport, locale: "zh-CN" });
@@ -95,7 +95,10 @@ it("#398 验收 2 铺满与居中限宽：1920×1080 时右侧主舞台铺满至
     await openFromSidebar(page, OPENED);
     const stageAfter = await boxOf(await firstInMainArea(page, page.locator(".board-detail-stage")));
     const detail = await boxOf(page.getByTestId("conversation-view"));
+    const capsule = await boxOf(page.getByTestId("message-composer").locator(".composer-capsule"));
     expect(viewport.width - stageAfter.right, "详情：主舞台右沿离窗口右沿不超过 24px").toBeLessThanOrEqual(24);
-    expect(detail.width, "详情：对话阅读区宽度不超过 760px").toBeLessThanOrEqual(761);
+    expect(Math.abs(detail.left - stageAfter.left), "详情：对话视图左沿贴齐主舞台").toBeLessThanOrEqual(1);
+    expect(Math.abs(detail.right - stageAfter.right), "详情：对话视图右沿贴齐主舞台").toBeLessThanOrEqual(1);
+    expect(capsule.width, "详情：内容列宽度不超过 1280px").toBeLessThanOrEqual(1281);
   });
 });
