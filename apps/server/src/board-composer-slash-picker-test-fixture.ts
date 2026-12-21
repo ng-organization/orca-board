@@ -163,11 +163,13 @@ export interface BoardServerSpec {
   readonly convFile: string;
   readonly sessionId: string;
   readonly hcSession: string;
+  /** Replaces the default locator (every Claude AI at `convFile`), e.g. to drive the real locator with a fake process probe. */
+  readonly sessionLocator?: SessionLocatorPort;
 }
 
 /** Builds the board into `rootDir/board-dist` and starts a real backend whose home, session and XDG paths are all in `rootDir`. */
 export async function startBoardServer(rootDir: string, spec: BoardServerSpec): Promise<RunningServer> {
-  const sessionLocator: SessionLocatorPort = {
+  const sessionLocator: SessionLocatorPort = spec.sessionLocator ?? {
     locate: (target) => Promise.resolve(target.provider === "claude_code"
       ? {
         kind: "located" as const,

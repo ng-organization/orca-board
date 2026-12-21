@@ -141,7 +141,7 @@ export interface DegradeHarness {
   readonly execOnMachine: ReturnType<typeof vi.fn<HerdrClientPort["execOnMachine"]>>;
   readonly seedKnownSession: () => void;
   readonly getConversation: () => Promise<HttpReply>;
-  readonly postMessage: (body: Readonly<Record<string, unknown>>) => Promise<HttpReply>;
+  readonly postMessage: (body: Readonly<Record<string, unknown>>, extraHeaders?: Readonly<Record<string, string>>) => Promise<HttpReply>;
   readonly close: () => void;
 }
 
@@ -209,8 +209,8 @@ export function createDegradeHarness(runtimeSpec: RuntimeSpec): DegradeHarness {
       });
     },
     getConversation: async () => toReply(await app.request(`${base}/conversation?limit=50`, { method: "GET", headers })),
-    postMessage: async (body) => toReply(await app.request(`${base}/messages`, {
-      method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body),
+    postMessage: async (body, extraHeaders = {}) => toReply(await app.request(`${base}/messages`, {
+      method: "POST", headers: { ...extraHeaders, ...headers, "content-type": "application/json" }, body: JSON.stringify(body),
     })),
     close: () => {
       conversationService.close();
