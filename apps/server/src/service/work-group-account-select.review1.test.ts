@@ -6,7 +6,7 @@ import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { buildCandidateVerifier } from "./work-group-spawn-account.ts";
 import { applyAccountBindingToCommand, resolveSelectionMachineId, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
-import { QuotaRelaunchThrottle, resolveLaunchArgv, resolveRelaunchPool } from "./work-group-supervisor-relaunch.ts";
+import { QuotaRelaunchThrottle, resolveLaunchArgv, resolveRelaunchPool, selectReplacementAccount } from "./work-group-supervisor-relaunch.ts";
 import { selectAccountForRole, type SelectAccountForRoleInput } from "./work-group-account-select.ts";
 import { createTargetModelChecker } from "./work-group-model-check.ts";
 
@@ -191,4 +191,38 @@ it("#1148 评审2-1：本机 m1 且 localCoreId 为空时，绑定校验与命�
     accountBindings: [binding], localCoreId: null,
   });
   expect(argv.slice(0, 3)).toEqual(["agy-swap", "run", "5"]);
+});
+
+it("#1148 评审3-1：直接传 targetMachineCoreId: null 的本机 m1 仍包装账号，远端设备则保持不包装", () => {
+  const binding = bind("agy-pool", "5", "agy_swap");
+  const role: RoleEntry = { ...LIAISON, id: "worker", aiProgram: "agy", model: "gemini-4-neon-high", accountAlias: "agy-pool", canSpawnChildren: false, machine: undefined };
+  const common = { command: ["agy", "--model", "gemini-4-neon-high"], role, targetMachineCoreId: null, accountBindings: [binding], localCoreId: null };
+  expect(applyAccountBindingToCommand({ ...common, targetMachineName: "m1" }).slice(0, 3)).toEqual(["agy-swap", "run", "5"]);
+  expect(applyAccountBindingToCommand({ ...common, targetMachineName: "box2" })).toEqual(common.command);
+});
+
+it("#1148 评审3-2：不预传 quotaOutput、经 accountRuntime 现读额度时，换号重起仍排除对接默认登录号", async () => {
+  const bindings = [bind("claude-a", "1", "cswap"), bind("claude-b", "2", "cswap"), bind("claude-default", "3", "cswap")];
+  const unconfigured: RoleEntry = { ...LIAISON, accountAlias: undefined };
+  const lead: RoleEntry = { ...LIAISON, id: "lead", accountAlias: ["claude-a", "claude-b"] };
+  const mk = (id: string, usedPct: number, active: boolean) => ({
+    accountId: id, slotNumber: Number(id), shortName: null, active, disabled: false, planLabel: "Max" as const,
+    fiveHour: { status: "measured" as const, usedPct: 5, resetsAt: iso(2) }, sevenDay: { status: "measured" as const, usedPct, resetsAt: iso(50) },
+    extraPools: [], status: "ok" as const, unavailableReason: null, dataUpdatedAt: iso(-0.01), lastKnownAt: iso(-0.01), retryAt: null,
+  });
+  const output: ListQuotaOutput = {
+    providers: [{ provider: "claude_code", status: "ok", unavailableReason: null, dataUpdatedAt: iso(-0.01), accounts: [mk("1", 90, false), mk("2", 80, false), mk("3", 0, true)] }],
+    fetchedAt: iso(-0.01), cacheTtlSeconds: 180, nextManualRefreshAt: null,
+  };
+  const accountRuntime = createAccountSelectionRuntime({
+    quotaService: { listQuota: () => Promise.resolve(output), resolveAgentQuotaAccount: () => null, dispose: () => undefined },
+    logger: { warn: () => undefined, info: () => undefined }, now: () => NOW,
+  });
+  const core = new FakeWorkGroupCore("/work");
+  const picked = await selectReplacementAccount({
+    roster: relaunchRoster(), inbox: [], leadTerminal: { ...leadTerminalFixture(), labels: { "orca.account": "claude-a" } }, leadRole: lead,
+    aiProgram: CLAUDE, machineId: "m1", localCoreId: null, accountBindings: bindings, terminals: [], allRoles: [unconfigured, lead], nowMs: NOW,
+    accountRuntime, throttle: new QuotaRelaunchThrottle({ gapMinutes: 1 }), herdrClient: core.client, herdrDispatch: core.dispatch, reason: "r",
+  });
+  expect(picked).toMatchObject({ ok: true, accountAlias: "claude-b" });
 });
