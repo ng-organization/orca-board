@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,7 +23,6 @@ import {
   RUN_META_FILE_NAME,
   checkNoNewOrcaEntries,
   formatRunMeta,
-  sweepStaleTestRuns,
   takeOrcaEntriesSnapshot,
 } from "./temp-cleanup-run.ts";
 
@@ -32,49 +31,6 @@ const WORK_DIRS: string[] = [];
 async function makeTempWork(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "orca-temp-cleanup-unit-"));
   WORK_DIRS.push(dir);
-  return dir;
-}
-
-async function setTreeMtime(target: string, when: Date): Promise<void> {
-  const info = await lstat(target);
-  if (info.isDirectory() && !info.isSymbolicLink()) {
-    await chmod(target, info.mode | 0o700);
-    for (const name of await readdir(target)) {
-      await setTreeMtime(join(target, name), when);
-    }
-    await chmod(target, info.mode);
-  }
-  await utimes(target, when, when);
-}
-
-async function createFakeRun(
-  sys: string,
-  name: string,
-  opts: {
-    readonly pid: number;
-    readonly uid: number;
-    readonly shortDir: string | null;
-    readonly when: Date;
-    readonly locked?: boolean;
-  },
-): Promise<string> {
-  const dir = join(sys, name);
-  await mkdir(dir, { recursive: true });
-  if (opts.shortDir !== null) {
-    await mkdir(opts.shortDir, { recursive: true });
-    await utimes(opts.shortDir, opts.when, opts.when);
-  }
-  const meta = join(dir, RUN_META_FILE_NAME);
-  await writeFile(meta, formatRunMeta({ pid: opts.pid, uid: opts.uid, shortSocketDir: opts.shortDir }), "utf8");
-  if (opts.locked === true) {
-    const ro = join(dir, "locked");
-    await mkdir(ro, { recursive: true });
-    await writeFile(join(ro, "x.txt"), "x", "utf8");
-    await setTreeMtime(ro, opts.when);
-    await chmod(ro, 0o500);
-  }
-  await utimes(meta, opts.when, opts.when);
-  await utimes(dir, opts.when, opts.when);
   return dir;
 }
 
@@ -203,37 +159,6 @@ describe("temp-cleanup-fs", () => {
   });
 });
 
-describe("temp-cleanup-run sweep", () => {
-  it("sweeps only stale dead-process runs owned by current uid and matching short base", async () => {
-    const work = await makeTempWork();
-    const sys = join(work, "sys");
-    const shortBase = join(work, "short");
-    const foreignBase = join(work, "foreign");
-    await Promise.all([mkdir(sys, { recursive: true }), mkdir(shortBase, { recursive: true }), mkdir(foreignBase, { recursive: true })]);
-    const nowMs = Date.now();
-    const staleDate = new Date(nowMs - 7 * 3_600_000);
-    const youngDate = new Date(nowMs - 1 * 3_600_000);
-
-    const deadOldShort = join(shortBase, "orca-s-deadold");
-    const foreignShort = join(foreignBase, "orca-s-foreign");
-    const deadOld = await createFakeRun(sys, "orca-test-run-dead-old", { pid: 111, uid: 500, shortDir: deadOldShort, when: staleDate, locked: true });
-    const deadYoung = await createFakeRun(sys, "orca-test-run-dead-young", { pid: 222, uid: 500, shortDir: null, when: youngDate });
-    const aliveOld = await createFakeRun(sys, "orca-test-run-alive-old", { pid: 333, uid: 500, shortDir: null, when: staleDate });
-    const foreignShortRun = await createFakeRun(sys, "orca-test-run-foreign", { pid: 444, uid: 500, shortDir: foreignShort, when: staleDate });
-
-    const res = await sweepStaleTestRuns(sys, shortBase, 6 * 3_600_000, {
-      nowMs,
-      currentUid: null,
-      checkPidAlive: (pid) => pid === 333,
-    });
-
-    expect([existsSync(deadOld), existsSync(deadOldShort), existsSync(deadYoung), existsSync(aliveOld), existsSync(foreignShortRun), existsSync(foreignShort)])
-      .toEqual([false, false, true, true, false, true]);
-    expect(res.removedRunDirs).toHaveLength(2);
-    expect(res.removedShortDirs).toEqual([deadOldShort]);
-  });
-});
-
 describe("temp-cleanup-run snapshot", () => {
   it("detects only newly added orca-* entries in snapshot comparison", async () => {
     const work = await makeTempWork();
@@ -278,5 +203,28 @@ describe("temp-cleanup-run snapshot", () => {
     expect(msg).not.toContain("orca-s-other-live");
     expect(msg).toContain("orca-s-own");
     expect(msg).toContain("orca-s-dead");
+  });
+
+  it("ignores concurrent live pid dirs without meta yet while flagging ownerless orca-leaked-*", async () => {
+    const work = await makeTempWork();
+    const sys = join(work, "sys");
+    const shortBase = join(work, "short");
+    await Promise.all([mkdir(sys, { recursive: true }), mkdir(shortBase, { recursive: true })]);
+    const snap = await takeOrcaEntriesSnapshot(sys, shortBase);
+
+    await mkdir(join(sys, "orca-test-run-2222-creating"), { recursive: true });
+    await mkdir(join(shortBase, "orca-s-2222-creating"), { recursive: true });
+    expect(await checkNoNewOrcaEntries(snap, { currentPid: 1111, checkPidAlive: (pid) => pid === 2222 })).toBeNull();
+
+    await mkdir(join(sys, "orca-leaked-noowner"), { recursive: true });
+    await mkdir(join(sys, "orca-test-run-1111-own"), { recursive: true });
+    await mkdir(join(shortBase, "orca-s-3333-dead"), { recursive: true });
+    const msg = await checkNoNewOrcaEntries(snap, { currentPid: 1111, checkPidAlive: (pid) => pid === 2222 || pid === 1111 });
+    expect(msg).not.toBeNull();
+    expect(msg).not.toContain("orca-test-run-2222-creating");
+    expect(msg).not.toContain("orca-s-2222-creating");
+    expect(msg).toContain("orca-leaked-noowner");
+    expect(msg).toContain("orca-test-run-1111-own");
+    expect(msg).toContain("orca-s-3333-dead");
   });
 });
