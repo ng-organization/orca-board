@@ -67,92 +67,92 @@ function readInbox(core: FakeWorkGroupCore) {
 }
 
 it("rejects concurrent CAS queue-head mismatch with INVALID_INPUT without consuming seq or dirtying inbox", async () => {
-    const core = await setupQueuedCore([101, 102, 103]);
-    const client = makeClientWithLabels(core, () => Promise.resolve());
-    core.injectConcurrentWrite(workGroupRosterDocName(GROUP_ID), (current) => ({
-      ...WorkGroupRosterDocSchema.parse(current.value),
-      issueNumber: 201,
-      issueQueue: [201, 202],
-    }));
-    const res = await deliverWorkGroupReport({
-      herdrClient: client, herdrDispatch: core.dispatch, groupId: GROUP_ID,
-      fromRef: LEAD, resolvedMember: resolveTerminalRef(LEAD, EMPTY_CTX),
-      role: "lead", seq: 1, kind: "done", summary: "done #101", links: ["https://example.com/pr/1"],
-      recoveredFromLabel: false, nowIso: NOW, machineCtx: EMPTY_CTX, reportIssueNumber: 101,
-    });
-    expect(res).toMatchObject({ ok: false, code: "INVALID_INPUT", field: "report.issueNumber" });
-    expect(readInbox(core).entries).toEqual([]);
-    const roster = readRoster(core);
-    expect(roster.members).toEqual([]);
-    expect(roster.pendingQueueAdvance).toBeUndefined();
-    expect(roster.issueQueue).toEqual([201, 202]);
+  const core = await setupQueuedCore([101, 102, 103]);
+  const client = makeClientWithLabels(core, () => Promise.resolve());
+  core.injectConcurrentWrite(workGroupRosterDocName(GROUP_ID), (current) => ({
+    ...WorkGroupRosterDocSchema.parse(current.value),
+    issueNumber: 201,
+    issueQueue: [201, 202],
+  }));
+  const res = await deliverWorkGroupReport({
+    herdrClient: client, herdrDispatch: core.dispatch, groupId: GROUP_ID,
+    fromRef: LEAD, resolvedMember: resolveTerminalRef(LEAD, EMPTY_CTX),
+    role: "lead", seq: 1, kind: "done", summary: "done #101", links: ["https://example.com/pr/1"],
+    recoveredFromLabel: false, nowIso: NOW, machineCtx: EMPTY_CTX, reportIssueNumber: 101,
   });
+  expect(res).toMatchObject({ ok: false, code: "INVALID_INPUT", field: "report.issueNumber" });
+  expect(readInbox(core).entries).toEqual([]);
+  const roster = readRoster(core);
+  expect(roster.members).toEqual([]);
+  expect(roster.pendingQueueAdvance).toBeUndefined();
+  expect(roster.issueQueue).toEqual([201, 202]);
+});
 
-  it("resumes pendingQueueAdvance when setTerminalLabels fails first, then completes and deduplicates replay", async () => {
-    const core = await setupQueuedCore([101, 102, 103]);
-    let labelAttempts = 0;
-    const client = makeClientWithLabels(core, () => {
-      labelAttempts += 1;
-      if (labelAttempts === 1) return Promise.reject(new Error("label boom"));
-      return Promise.resolve();
-    });
-    const baseParams = {
-      herdrClient: client, herdrDispatch: core.dispatch, groupId: GROUP_ID,
-      fromRef: LEAD, resolvedMember: resolveTerminalRef(LEAD, EMPTY_CTX),
-      role: "lead", seq: 1, kind: "done" as const, summary: "done #101", links: ["https://example.com/pr/1"],
-      recoveredFromLabel: false, nowIso: NOW, machineCtx: EMPTY_CTX, reportIssueNumber: 101,
-    };
-
-    await expect(deliverWorkGroupReport(baseParams)).rejects.toThrow("label boom");
-    const mid = readRoster(core);
-    expect(mid.issueQueue).toEqual([102, 103]);
-    expect(mid.pendingQueueAdvance).toMatchObject({ from: LEAD, seq: 1, completedIssue: 101, nextIssue: 102 });
-    expect(mid.members.find((m) => m.terminalId === LEAD)?.deliveredReportSeq ?? 0).toBe(0);
-
-    const retry = await deliverWorkGroupReport(baseParams);
-    expect(retry).toMatchObject({ ok: true, deduplicated: false, deliveredReportSeq: 1, queueAdvanced: { completedIssue: 101, nextIssue: 102 } });
-    const after = readRoster(core);
-    expect(after.issueQueue).toEqual([102, 103]);
-    expect(after.pendingQueueAdvance).toBeUndefined();
-    expect(after.members.find((m) => m.terminalId === LEAD)?.deliveredReportSeq).toBe(1);
-    expect(readInbox(core).entries).toHaveLength(1);
-    expect(core.sendsTo(LEAD)).toHaveLength(1);
-
-    const replay = await deliverWorkGroupReport(baseParams);
-    expect(replay).toEqual({ ok: true, deduplicated: true, deliveredReportSeq: 1 });
-    expect(readRoster(core).issueQueue).toEqual([102, 103]);
-    expect(core.sendsTo(LEAD)).toHaveLength(1);
+it("resumes pendingQueueAdvance when setTerminalLabels fails first, then completes and deduplicates replay", async () => {
+  const core = await setupQueuedCore([101, 102, 103]);
+  let labelAttempts = 0;
+  const client = makeClientWithLabels(core, () => {
+    labelAttempts += 1;
+    if (labelAttempts === 1) return Promise.reject(new Error("label boom"));
+    return Promise.resolve();
   });
+  const baseParams = {
+    herdrClient: client, herdrDispatch: core.dispatch, groupId: GROUP_ID,
+    fromRef: LEAD, resolvedMember: resolveTerminalRef(LEAD, EMPTY_CTX),
+    role: "lead", seq: 1, kind: "done" as const, summary: "done #101", links: ["https://example.com/pr/1"],
+    recoveredFromLabel: false, nowIso: NOW, machineCtx: EMPTY_CTX, reportIssueNumber: 101,
+  };
 
-  it("resumes pendingQueueAdvance when sendToTerminal fails first without duplicating inbox or dequeuing next issue", async () => {
-    const core = await setupQueuedCore([101, 102, 103]);
-    const client = makeClientWithLabels(core, () => Promise.resolve());
-    let sendAttempts = 0;
-    const flakyDispatch: HerdrDispatchPort = {
-      ...core.dispatch,
-      sendToTerminal: (params) => {
-        sendAttempts += 1;
-        if (sendAttempts === 1) return Promise.reject(new Error("send boom"));
-        return core.dispatch.sendToTerminal(params);
-      },
-    };
-    const baseParams = {
-      herdrClient: client, herdrDispatch: flakyDispatch, groupId: GROUP_ID,
-      fromRef: LEAD, resolvedMember: resolveTerminalRef(LEAD, EMPTY_CTX),
-      role: "lead", seq: 1, kind: "done" as const, summary: "done #101", links: ["https://example.com/pr/1"],
-      recoveredFromLabel: false, nowIso: NOW, machineCtx: EMPTY_CTX, reportIssueNumber: 101,
-    };
+  await expect(deliverWorkGroupReport(baseParams)).rejects.toThrow("label boom");
+  const mid = readRoster(core);
+  expect(mid.issueQueue).toEqual([102, 103]);
+  expect(mid.pendingQueueAdvance).toMatchObject({ from: LEAD, seq: 1, completedIssue: 101, nextIssue: 102 });
+  expect(mid.members.find((m) => m.terminalId === LEAD)?.deliveredReportSeq ?? 0).toBe(0);
 
-    await expect(deliverWorkGroupReport(baseParams)).rejects.toThrow("send boom");
-    expect(readInbox(core).entries).toHaveLength(1);
-    expect(readRoster(core).pendingQueueAdvance?.seq).toBe(1);
+  const retry = await deliverWorkGroupReport(baseParams);
+  expect(retry).toMatchObject({ ok: true, deduplicated: false, deliveredReportSeq: 1, queueAdvanced: { completedIssue: 101, nextIssue: 102 } });
+  const after = readRoster(core);
+  expect(after.issueQueue).toEqual([102, 103]);
+  expect(after.pendingQueueAdvance).toBeUndefined();
+  expect(after.members.find((m) => m.terminalId === LEAD)?.deliveredReportSeq).toBe(1);
+  expect(readInbox(core).entries).toHaveLength(1);
+  expect(core.sendsTo(LEAD)).toHaveLength(1);
 
-    const retry = await deliverWorkGroupReport(baseParams);
-    expect(retry).toMatchObject({ ok: true, deduplicated: false, deliveredReportSeq: 1 });
-    expect(readInbox(core).entries).toHaveLength(1);
-    expect(readRoster(core).issueQueue).toEqual([102, 103]);
-    expect(readRoster(core).pendingQueueAdvance).toBeUndefined();
-    expect(core.sendsTo(LEAD)).toHaveLength(1);
+  const replay = await deliverWorkGroupReport(baseParams);
+  expect(replay).toEqual({ ok: true, deduplicated: true, deliveredReportSeq: 1 });
+  expect(readRoster(core).issueQueue).toEqual([102, 103]);
+  expect(core.sendsTo(LEAD)).toHaveLength(1);
+});
+
+it("resumes pendingQueueAdvance when sendToTerminal fails first without duplicating inbox or dequeuing next issue", async () => {
+  const core = await setupQueuedCore([101, 102, 103]);
+  const client = makeClientWithLabels(core, () => Promise.resolve());
+  let sendAttempts = 0;
+  const flakyDispatch: HerdrDispatchPort = {
+    ...core.dispatch,
+    sendToTerminal: (params) => {
+      sendAttempts += 1;
+      if (sendAttempts === 1) return Promise.reject(new Error("send boom"));
+      return core.dispatch.sendToTerminal(params);
+    },
+  };
+  const baseParams = {
+    herdrClient: client, herdrDispatch: flakyDispatch, groupId: GROUP_ID,
+    fromRef: LEAD, resolvedMember: resolveTerminalRef(LEAD, EMPTY_CTX),
+    role: "lead", seq: 1, kind: "done" as const, summary: "done #101", links: ["https://example.com/pr/1"],
+    recoveredFromLabel: false, nowIso: NOW, machineCtx: EMPTY_CTX, reportIssueNumber: 101,
+  };
+
+  await expect(deliverWorkGroupReport(baseParams)).rejects.toThrow("send boom");
+  expect(readInbox(core).entries).toHaveLength(1);
+  expect(readRoster(core).pendingQueueAdvance?.seq).toBe(1);
+
+  const retry = await deliverWorkGroupReport(baseParams);
+  expect(retry).toMatchObject({ ok: true, deduplicated: false, deliveredReportSeq: 1 });
+  expect(readInbox(core).entries).toHaveLength(1);
+  expect(readRoster(core).issueQueue).toEqual([102, 103]);
+  expect(readRoster(core).pendingQueueAdvance).toBeUndefined();
+  expect(core.sendsTo(LEAD)).toHaveLength(1);
 });
 
 describe("updateLeadIssueLabels and setWorkGroupQueueInDocs safeguards", () => {
