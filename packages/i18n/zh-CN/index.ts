@@ -1,3 +1,4 @@
+import { zhCnAlerts } from "./alerts.ts";
 import { zhCnBoard } from "./board.ts";
 import { zhCnCli } from "./cli.ts";
 import { zhCnCliStatusline } from "./cli_statusline.ts";
@@ -9,6 +10,7 @@ import { zhCnQuota } from "./quota.ts";
 import { zhCnShellRecovery } from "./shell_recovery.ts";
 
 export const zhCnMessages = {
+  ...zhCnAlerts,
   ...zhCnBoard,
   ...zhCnCli,
   ...zhCnCliStatusline,
