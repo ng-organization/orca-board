@@ -13,6 +13,7 @@ export const WORK_GROUP_I18N_KEYS = {
   COMMAND_WORK_GROUPS_SET_QUEUE_SUMMARY:
     "cli.help.command.work_groups.set_queue",
   COMMAND_WORK_GROUPS_WAIT_SUMMARY: "cli.help.command.work_groups.wait",
+  COMMAND_WORK_GROUPS_WAIT_ALL_SUMMARY: "cli.help.command.work_groups.wait_all",
   COMMAND_WORK_GROUPS_DISBAND_SUMMARY: "cli.help.command.work_groups.disband",
   COMMAND_WORK_GROUPS_MERGE_SUMMARY: "cli.help.command.work_groups.merge",
   COMMAND_SLOTS_ACQUIRE_SUMMARY: "cli.help.command.slots.acquire",
@@ -33,6 +34,8 @@ export const WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS = {
   "workGroups.setQueue":
     WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_SET_QUEUE_SUMMARY,
   "workGroups.wait": WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_WAIT_SUMMARY,
+  "workGroups.waitAll":
+    WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_WAIT_ALL_SUMMARY,
   "workGroups.disband":
     WORK_GROUP_I18N_KEYS.COMMAND_WORK_GROUPS_DISBAND_SUMMARY,
   "workGroups.merge":

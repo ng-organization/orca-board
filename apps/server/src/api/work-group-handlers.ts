@@ -23,6 +23,11 @@ export const MERGE_RAW_BODY_SPEC: RawJsonBodySpec = {
   allowedKeys: ["groupId", "pr", "waitMinutes", "headCommit", "wait"],
 };
 
+export const WAIT_ALL_RAW_BODY_SPEC: RawJsonBodySpec = {
+  expectedTypes: { timeoutSeconds: "number", includeMainAhead: "boolean" },
+  allowedKeys: ["timeoutSeconds", "groupIds", "includeMainAhead"],
+};
+
 export const SPAWN_RAW_BODY_SPEC: RawJsonBodySpec = {
   expectedTypes: { ticket: "number" },
   allowedKeys: [

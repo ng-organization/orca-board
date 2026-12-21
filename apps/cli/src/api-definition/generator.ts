@@ -58,6 +58,7 @@ export const DEFAULT_CLI_ALIASES: Readonly<
   "workGroups.report": [["work-group", "report"]],
   "workGroups.setQueue": [["work-groups", "queue"], ["work-group", "queue"]],
   "workGroups.wait": [["work-group", "wait"]],
+  "workGroups.waitAll": [["work-group", "wait-all"]],
   "workGroups.disband": [["work-group", "disband"]],
   "workGroups.merge": [["work-group", "merge"]],
 };

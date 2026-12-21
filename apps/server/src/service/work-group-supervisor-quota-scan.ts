@@ -1,0 +1,201 @@
+import {
+  LOCAL_MACHINE_CODE,
+  type AccountBindingEntry,
+  type AiProgramEntry,
+  type ListQuotaOutput,
+  type RoleEntry,
+  type SupervisorNotice,
+  type WorkGroupInboxEntry,
+  type WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort, HerdrReadParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
+import type { QuotaService } from "./quota-service.ts";
+import { mergeLiveGroupMembers } from "./work-group-roster-ops.ts";
+import { detectLeadQuotaExhaustion } from "./work-group-supervisor-detectors.ts";
+import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
+import {
+  relaunchQuotaExhaustedLead,
+  type QuotaRelaunchThrottle,
+} from "./work-group-supervisor-relaunch.ts";
+import type { MachineLookupContext } from "./work-group-terminal-address.ts";
+
+export interface QuotaScanDeps {
+  readonly herdrClient: HerdrClientPort;
+  readonly herdrDispatch: HerdrDispatchPort;
+  readonly roles: readonly RoleEntry[];
+  readonly aiPrograms: readonly AiProgramEntry[];
+  readonly accountBindings: readonly AccountBindingEntry[];
+  readonly quotaService?: QuotaService;
+  readonly getLocalCoreId: () => string | null;
+  readonly throttle: QuotaRelaunchThrottle;
+  readonly logger: ServerLogger;
+}
+
+export type QuotaReadOutcome =
+  | { readonly ok: true; readonly output: ListQuotaOutput }
+  | { readonly ok: false; readonly reason: string };
+
+export async function readQuotaOutputOutcome(
+  quotaService: QuotaService | undefined,
+  logger: ServerLogger,
+): Promise<QuotaReadOutcome> {
+  if (quotaService === undefined) return { ok: false, reason: "quota_service_unavailable" };
+  try {
+    return { ok: true, output: await quotaService.listQuota() };
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
+    logger.warn("supervisor_quota_read_failed", { error: reason });
+    return { ok: false, reason };
+  }
+}
+
+function resolveLeadRoleAndProgram(
+  roster: WorkGroupRosterDoc,
+  lead: HerdrTerminal,
+  fallbackRoles: readonly RoleEntry[],
+  aiPrograms: readonly AiProgramEntry[],
+): { readonly leadRole: RoleEntry; readonly aiProgram: AiProgramEntry } | null {
+  const effectiveRoles = roster.pinnedTables?.roles ?? fallbackRoles;
+  const labelRole = lead.labels["orca.role"];
+  const leadRole =
+    (labelRole !== undefined ? effectiveRoles.find((r) => r.id === labelRole) : undefined) ??
+    effectiveRoles.find((r) => r.id === "lead") ??
+    effectiveRoles.find((r) => r.canSpawnChildren);
+  if (leadRole === undefined) return null;
+  const aiProgram = aiPrograms.find((p) => p.id === leadRole.aiProgram);
+  return aiProgram !== undefined ? { leadRole, aiProgram } : null;
+}
+
+function resolveMasterMachineId(
+  accountBindings: readonly AccountBindingEntry[],
+  localCoreId: string | null,
+): string {
+  if (localCoreId !== null && accountBindings.some((entry) => entry.machineId === localCoreId)) {
+    return localCoreId;
+  }
+  return LOCAL_MACHINE_CODE;
+}
+
+function buildQuotaNotice(params: {
+  readonly roster: WorkGroupRosterDoc;
+  readonly lead: HerdrTerminal;
+  readonly outcome: Awaited<ReturnType<typeof relaunchQuotaExhaustedLead>>;
+  readonly source: string | null;
+  readonly nowIso: string;
+}): SupervisorNotice {
+  const { roster, lead, outcome, source, nowIso } = params;
+  if (outcome.ok) {
+    return {
+      kind: "quota_relaunched",
+      dedupeKey: `quota-relaunched:${roster.groupId}:${lead.address}:${outcome.newTerminalAddress}`,
+      time: nowIso,
+      summary: `Lead "${lead.address}" relaunched as "${outcome.newTerminalAddress}" on account "${outcome.newAccountAlias}"`,
+      groupId: roster.groupId,
+      terminal: outcome.newTerminalAddress,
+      links: [],
+      meta: { previousLead: lead.address, newLead: outcome.newTerminalAddress, newAccountAlias: outcome.newAccountAlias, source },
+    };
+  }
+  return {
+    kind: "quota_relaunch_failed",
+    dedupeKey: `quota-relaunch-failed:${roster.groupId}:${lead.address}:${String(lead.status_ms ?? 0)}:${outcome.code}`,
+    time: nowIso,
+    summary: `Failed to relaunch quota-exhausted lead "${lead.address}" (${outcome.code}): ${outcome.reason}`,
+    groupId: roster.groupId,
+    terminal: lead.address,
+    links: [],
+    meta: { code: outcome.code, reason: outcome.reason, source },
+  };
+}
+
+async function readTerminalScreenSafely(
+  herdrClient: HerdrClientPort,
+  params: HerdrReadParams,
+): Promise<string> {
+  if (herdrClient.readTerminalScreen === undefined) return "";
+  try {
+    return (await herdrClient.readTerminalScreen(params)).text;
+  } catch (err: unknown) {
+    if (extractHerdrRpcErrorKind(err) === "not_found") return "";
+    throw err;
+  }
+}
+
+export interface LeadQuotaCheckOutcome {
+  readonly handledQuota: boolean;
+  readonly relaunched: boolean;
+  readonly notice: SupervisorNotice | null;
+}
+
+const NO_QUOTA_ACTION: LeadQuotaCheckOutcome = { handledQuota: false, relaunched: false, notice: null };
+
+function buildMissingRoleNotice(
+  roster: WorkGroupRosterDoc,
+  lead: HerdrTerminal,
+  source: string | null,
+  nowIso: string,
+): SupervisorNotice {
+  return {
+    kind: "quota_relaunch_failed",
+    dedupeKey: `quota-relaunch-failed:${roster.groupId}:${lead.address}:${String(lead.status_ms ?? 0)}:missing_role`,
+    time: nowIso,
+    summary: `Failed to relaunch quota-exhausted lead "${lead.address}": missing lead role or AI program config`,
+    groupId: roster.groupId,
+    terminal: lead.address,
+    links: [],
+    meta: { code: "missing_role", source },
+  };
+}
+
+export async function checkAndRelaunchQuotaLead(params: {
+  readonly deps: QuotaScanDeps;
+  readonly roster: WorkGroupRosterDoc;
+  readonly inbox: readonly WorkGroupInboxEntry[];
+  readonly terminals: readonly HerdrTerminal[];
+  readonly machineCtx: MachineLookupContext;
+  readonly getQuotaOutcome: () => Promise<QuotaReadOutcome>;
+  readonly nowMs: number;
+  readonly nowIso: string;
+}): Promise<LeadQuotaCheckOutcome> {
+  const { deps, roster, terminals, nowMs, nowIso } = params;
+  const lead = findLeadTerminal(terminals, roster.leadTerminalId);
+  const state = lead?.status?.state;
+  if (lead === undefined || lead.state !== "live" || (state !== "error" && state !== "done" && state !== "blocked")) {
+    return NO_QUOTA_ACTION;
+  }
+  const quotaRes = await params.getQuotaOutcome();
+  const quotaOutput = quotaRes.ok ? quotaRes.output : undefined;
+  const verdict = await detectLeadQuotaExhaustion({
+    lead,
+    terminals,
+    ...(deps.herdrClient.readTerminalScreen !== undefined
+      ? { readScreen: (readParams) => readTerminalScreenSafely(deps.herdrClient, readParams) }
+      : {}),
+    ...(quotaOutput !== undefined ? { quotaOutput } : {}),
+  });
+  if (!verdict.exhausted) return NO_QUOTA_ACTION;
+  const resolved = resolveLeadRoleAndProgram(roster, lead, deps.roles, deps.aiPrograms);
+  if (resolved === null) {
+    return { handledQuota: true, relaunched: false, notice: buildMissingRoleNotice(roster, lead, verdict.source, nowIso) };
+  }
+  const outcome = await relaunchQuotaExhaustedLead({
+    roster: mergeLiveGroupMembers(roster, terminals, params.machineCtx),
+    inbox: params.inbox,
+    leadTerminal: lead,
+    leadRole: resolved.leadRole,
+    aiProgram: resolved.aiProgram,
+    machineId: resolveMasterMachineId(deps.accountBindings, deps.getLocalCoreId()),
+    accountBindings: deps.accountBindings,
+    terminals,
+    ...(quotaOutput !== undefined ? { quotaOutput } : {}),
+    throttle: deps.throttle,
+    herdrClient: deps.herdrClient,
+    herdrDispatch: deps.herdrDispatch,
+    reason: verdict.reason ?? "quota exhausted",
+    nowMs,
+  });
+  return { handledQuota: true, relaunched: outcome.ok, notice: buildQuotaNotice({ roster, lead, outcome, source: verdict.source, nowIso }) };
+}

@@ -155,7 +155,12 @@ function defaultRunGit(cwd: string, args: readonly string[]): Promise<GitCommand
     execFile(
       "git",
       [...args],
-      { cwd, timeout: DEFAULT_GIT_TIMEOUT_MS, maxBuffer: DEFAULT_GIT_MAX_BUFFER_BYTES },
+      {
+        cwd,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: DEFAULT_GIT_TIMEOUT_MS,
+        maxBuffer: DEFAULT_GIT_MAX_BUFFER_BYTES,
+      },
       (err, stdout) => {
         if (err !== null) {
           resolve({ ok: false, kind: "transient", reason: err.message });

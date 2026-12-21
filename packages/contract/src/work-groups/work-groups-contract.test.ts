@@ -18,6 +18,11 @@ import {
   workGroupInboxDocName,
   workGroupRosterDocName,
 } from "./work-group-schemas.ts";
+import {
+  SupervisorNoticeSchema,
+  WaitAllWorkGroupsInputSchema,
+  WaitAllWorkGroupsOutputSchema,
+} from "./work-group-supervisor-schemas.ts";
 import { contract } from "../index.ts";
 
 it("enforces <= 32 lowercase doc names for owg-, oin-, owg-index, orca-slots, and orca-merges", () => {
@@ -90,4 +95,30 @@ it("strictly validates report payloads and compact inbox entry fields", () => {
 
 it("passes validateContractMetadata for workGroups and slots on unified contract", () => {
   expect(validateContractMetadata({ workGroups: contract.workGroups, slots: contract.slots })).toEqual([]);
+});
+
+it("validates waitAll input defaults, fractional timeoutSeconds, and SupervisorNotice fields", () => {
+  expect(WaitAllWorkGroupsInputSchema.parse({})).toEqual({
+    timeoutSeconds: 30,
+    includeMainAhead: true,
+  });
+  expect(WaitAllWorkGroupsInputSchema.parse({ timeoutSeconds: 0.3, groupIds: ["wg-1030-abc123"], includeMainAhead: false })).toEqual({
+    timeoutSeconds: 0.3,
+    groupIds: ["wg-1030-abc123"],
+    includeMainAhead: false,
+  });
+  expect(WaitAllWorkGroupsInputSchema.safeParse({ timeoutSeconds: 0 }).success).toBe(false);
+  expect(WaitAllWorkGroupsInputSchema.safeParse({ timeoutSeconds: 3601 }).success).toBe(false);
+  const notice = SupervisorNoticeSchema.parse({
+    kind: "lead_stalled",
+    dedupeKey: "stall:wg-1030-abc123:t1:1000",
+    time: "2026-12-20T08:00:00.000Z",
+    summary: "Lead stalled",
+    groupId: "wg-1030-abc123",
+    terminal: "t1",
+  });
+  expect(notice.links).toEqual([]);
+  expect(
+    WaitAllWorkGroupsOutputSchema.parse({ timedOut: false, reason: "notices", notices: [notice] }).notices,
+  ).toHaveLength(1);
 });

@@ -3,10 +3,12 @@ import {
   type AccountBindingEntry, type AcquireSlotInput, type AcquireSlotOutput, type AgentId, type AiProgramEntry,
   type CheckWorkGroupDeviceInput, type CheckWorkGroupDeviceOutput, type DisbandWorkGroupInput, type DisbandWorkGroupOutput,
   type GetWorkGroupInput, type GetWorkGroupOutput, type Identity, type ListSlotsOutput, type ListWorkGroupsOutput,
-  type MergeWorkGroupInput, type MergeWorkGroupOutput, type OrchestrationMergeConfig, type ProjectOverridesTable,
+  type MainAheadWatchEntry, type MergeWorkGroupInput, type MergeWorkGroupOutput, type OrchestrationLimits,
+  type OrchestrationMergeConfig, type ProjectOverridesTable,
   type ReleaseSlotInput, type ReleaseSlotOutput, type ReportWorkGroupInput, type ReportWorkGroupOutput, type RoleEntry,
   type SetWorkGroupQueueInput, type SetWorkGroupQueueOutput, type SpawnWorkGroupInput, type SpawnWorkGroupOutput,
-  type StartWorkGroupInput, type StartWorkGroupOutput, type WaitWorkGroupInput, type WaitWorkGroupOutput,
+  type StartWorkGroupInput, type StartWorkGroupOutput, type WaitAllWorkGroupsInput, type WaitAllWorkGroupsOutput,
+  type WaitWorkGroupInput, type WaitWorkGroupOutput,
   type WorkGroupDocGroupId, type WorkGroupMergeTaskRecord, type WorkflowNode,
 } from "@orca-board/contract";
 import { createGithubMergeAdapter, type GithubMergeAdapter } from "../adapters/github-merge.ts";
@@ -17,10 +19,12 @@ import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
+import type { QuotaService } from "./quota-service.ts";
 import {
   checkDeviceWorkGroupAccess, checkDisbandWorkGroupAccess, checkForceReleaseAccess, checkGroupAccess, checkMergeWorkGroupAccess,
-  checkSetWorkGroupQueueAccess, checkStartWorkGroupAccess, extractCallerDocGroupId, forbiddenError, isCallerGroupHolder,
-  isValidMasterLeadTerminal, readEffectiveGroupRoles, type WorkGroupResult, type WorkGroupServiceError,
+  checkSetWorkGroupQueueAccess, checkStartWorkGroupAccess, checkWaitAllWorkGroupsAccess, extractCallerDocGroupId,
+  forbiddenError, isCallerGroupHolder, isValidMasterLeadTerminal, readEffectiveGroupRoles, resolvePermittedWaitAllGroupIds,
+  type WorkGroupResult, type WorkGroupServiceError,
 } from "./work-group-access.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { createGeminiAppPreflightChecker, type GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
@@ -37,6 +41,7 @@ import { acquireSlotInDoc, listSlotsFromDoc, releaseSlotInDoc } from "./work-gro
 import { spawnWorkGroupRole } from "./work-group-spawn.ts";
 import { checkWorkGroupDeviceImpl } from "./work-group-spawn-checks.ts";
 import { probeGeminiAppLoggedIn } from "./work-group-spawn-wiring.ts";
+import { WorkGroupSupervisor } from "./work-group-supervisor.ts";
 import { buildMachineLookupFromViews, loadFreshMachineLookup } from "./work-group-terminal-address.ts";
 
 export type { WorkGroupResult, WorkGroupServiceError };
@@ -46,6 +51,8 @@ export interface WorkGroupServiceOptions {
   readonly boardService: BoardService; readonly store: StoragePort; readonly configVersion: string;
   readonly roles?: readonly RoleEntry[]; readonly aiPrograms?: readonly AiProgramEntry[];
   readonly workflow?: readonly WorkflowNode[]; readonly accountBindings?: readonly AccountBindingEntry[];
+  readonly quotaService?: QuotaService; readonly supervisorLimits?: OrchestrationLimits;
+  readonly mainAheadWatches?: readonly MainAheadWatchEntry[];
   readonly projectResolver?: ProjectResolverPort; readonly githubMergeAdapter?: GithubMergeAdapter;
   readonly mergeConfig?: OrchestrationMergeConfig; readonly projectOverrides?: ProjectOverridesTable;
   readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
@@ -63,6 +70,7 @@ export interface WorkGroupService {
   reportWorkGroup(identity: Identity, input: ReportWorkGroupInput): Promise<WorkGroupResult<ReportWorkGroupOutput>>;
   setWorkGroupQueue(identity: Identity, input: SetWorkGroupQueueInput): Promise<WorkGroupResult<SetWorkGroupQueueOutput>>;
   waitWorkGroup(identity: Identity, input: WaitWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitWorkGroupOutput>>;
+  waitAllWorkGroups(identity: Identity, input: WaitAllWorkGroupsInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitAllWorkGroupsOutput>>;
   disbandWorkGroup(identity: Identity, input: DisbandWorkGroupInput): Promise<WorkGroupResult<DisbandWorkGroupOutput>>;
   mergeWorkGroup(identity: Identity, input: MergeWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<MergeWorkGroupOutput>>;
   acquireSlot(identity: Identity, input: AcquireSlotInput): Promise<WorkGroupResult<AcquireSlotOutput>>;
@@ -81,7 +89,8 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private readonly projectOverrides: ProjectOverridesTable; private readonly projectMergeMethodOrigins: Readonly<Record<string, MergeMethodOverrideOrigin>>;
   private readonly githubMergeAdapter: GithubMergeAdapter; private readonly cleanupTracker: WorkGroupCleanupTracker;
   private readonly geminiPreflight: GeminiAppPreflightChecker; private readonly mergeWatcherDeps: WorkGroupMergeWatcherDeps;
-  private readonly mergeWatcher: WorkGroupMergeWatcher; private readonly now: () => Date;
+  private readonly mergeWatcher: WorkGroupMergeWatcher; private readonly supervisor: WorkGroupSupervisor;
+  private readonly now: () => Date;
   private readonly waitListeners = new Map<WorkGroupDocGroupId, Set<() => void>>();
   private readonly activePendingSlotHolders = new Set<string>(); private readonly activeSpawningAgentIds = new Set<AgentId>();
   private readonly inFlightMergeEnqueues = new Map<string, Promise<WorkGroupResult<WorkGroupMergeTaskRecord | MergeWorkGroupOutput>>>();
@@ -99,13 +108,20 @@ class WorkGroupServiceImpl implements WorkGroupService {
     const pollOpt = options.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {};
     this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); } };
     this.mergeWatcher = new WorkGroupMergeWatcher(this.mergeWatcherDeps);
+    this.supervisor = new WorkGroupSupervisor({
+      herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService,
+      store: options.store, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings,
+      ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}),
+      ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}),
+      ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}),
+      getLocalCoreId: () => this.effectiveLocalCoreId(), logger: options.logger, now: this.now,
+    });
   }
 
   private opContext(): RosterOpContext {
     return {
-      herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService,
-      store: this.opts.store, configVersion: this.opts.configVersion,
-      pinnedTables: { roles: [...this.roles], aiPrograms: [...this.aiPrograms], workflow: [...this.workflow] },
+      herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store,
+      configVersion: this.opts.configVersion, pinnedTables: { roles: [...this.roles], aiPrograms: [...this.aiPrograms], workflow: [...this.workflow] },
       nowIso: this.now().toISOString(),
     };
   }
@@ -116,10 +132,9 @@ class WorkGroupServiceImpl implements WorkGroupService {
 
   private reconcileDeps() {
     return {
-      herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService,
-      store: this.opts.store, ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}),
-      cleanupTracker: this.cleanupTracker, activePendingSlotHolders: this.activePendingSlotHolders,
-      activeSpawningAgentIds: this.activeSpawningAgentIds, logger: this.opts.logger, now: this.now,
+      herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store,
+      ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}), cleanupTracker: this.cleanupTracker,
+      activePendingSlotHolders: this.activePendingSlotHolders, activeSpawningAgentIds: this.activeSpawningAgentIds, logger: this.opts.logger, now: this.now,
       onReportAdvanced: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
     };
   }
@@ -127,6 +142,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private notifyWaiters(groupId: WorkGroupDocGroupId): void {
     const listeners = this.waitListeners.get(groupId);
     if (listeners !== undefined) for (const fn of [...listeners]) fn();
+    this.supervisor.triggerEventPatrol();
   }
 
   private async wrapCall<T>(fn: () => Promise<WorkGroupResult<T>>): Promise<WorkGroupResult<T>> {
@@ -256,6 +272,18 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return denied !== null ? Promise.resolve(denied) : this.wrapCall(() => runWaitWorkGroupOp(this.reportWaitDeps(), input, signal));
   }
 
+  waitAllWorkGroups(identity: Identity, input: WaitAllWorkGroupsInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitAllWorkGroupsOutput>> {
+    const denied = checkWaitAllWorkGroupsAccess(identity, this.roles);
+    if (denied !== null) return Promise.resolve(denied);
+    return this.wrapCall(async () => ({
+      ok: true,
+      output: await this.supervisor.waitAll({
+        timeoutSeconds: input.timeoutSeconds, includeMainAhead: input.includeMainAhead, requestedGroupIds: input.groupIds,
+        resolvePermittedGroupIds: (rosters) => resolvePermittedWaitAllGroupIds(identity, rosters),
+      }, signal),
+    }));
+  }
+
   private async checkSlotHolder(identity: Identity, holder: string, procedure: string): Promise<WorkGroupServiceError | null> {
     if (identity.kind !== "role") return null;
     return (await isCallerGroupHolder({ ...this.opContext(), identity, holder })) ? null : forbiddenError(identity, procedure);
@@ -307,11 +335,20 @@ class WorkGroupServiceImpl implements WorkGroupService {
     if (this.isClosed()) return;
     if (snapshot.localCore !== undefined) this.localCoreId = snapshot.localCore.id;
     await reconcileWorkGroupSnapshot(this.reconcileDeps(), snapshot);
-    if (!this.isClosed()) await this.mergeWatcher.recoverFromDoc();
+    if (!this.isClosed()) {
+      await this.mergeWatcher.recoverFromDoc();
+      this.supervisor.triggerEventPatrol();
+    }
   }
-  handleHerdrFactEvent(event: HerdrFactEvent): Promise<void> { return this.isClosed() ? Promise.resolve() : reconcileWorkGroupFactEvent(this.reconcileDeps(), event); }
+  async handleHerdrFactEvent(event: HerdrFactEvent): Promise<void> {
+    if (this.isClosed()) return;
+    await reconcileWorkGroupFactEvent(this.reconcileDeps(), event);
+    if (!this.isClosed() && (event.type === "status" || event.type === "finished" || event.type === "removed" || event.type === "labels")) {
+      this.supervisor.triggerEventPatrol();
+    }
+  }
   close(): void {
-    this.closed = true; this.mergeWatcher.close(); this.opts.quoteSync?.close();
+    this.closed = true; this.mergeWatcher.close(); this.supervisor.close(); this.opts.quoteSync?.close();
     for (const set of this.waitListeners.values()) for (const fn of [...set]) fn();
     this.waitListeners.clear();
   }
