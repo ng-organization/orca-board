@@ -8,7 +8,7 @@ import type { MiddlewareHandler } from "hono";
 import {
   negotiateContentEncoding,
   type HttpContentEncoding,
-} from "../http-content-encoding.ts";
+} from "../shared/http-content-encoding.ts";
 
 export interface JsonCompressionOptions {
   readonly minBytes?: number;
