@@ -1,14 +1,6 @@
-import {
-  ListAgentsOutputSchema,
-  type ListAgentsOutput,
-} from "@orca-board/contract";
 import type { GlobalCliFlags } from "../api-definition/arg-router.ts";
 import type { BuiltinHandlerContext } from "../builtin-handlers.ts";
-import {
-  callParsedContractProcedure,
-  type CliFetchFn,
-  type OrcaClientOptions,
-} from "../shared/client.ts";
+import type { OrcaClientOptions } from "../shared/client.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 import {
   CLI_DETAIL_I18N_KEYS,
@@ -16,18 +8,17 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "../shared/messages.ts";
-import { defaultCliFetch } from "../shared/owner-copy-guard.ts";
 import {
   formatSideHelp,
   formatSideWaitHelp,
   parseSideCommandArgs,
 } from "./side-wait-args.ts";
+import { createBackendTerminalProbe } from "./side-wait-probe.ts";
 import {
   waitForSideConclusion,
   type SideReadFileFn,
   type SideStatFileFn,
   type SideTerminalProbeFn,
-  type SideTerminalProbeState,
   type WaitForSideConclusionResult,
 } from "./side-wait.ts";
 
@@ -37,23 +28,6 @@ export interface SideWaitOutput {
   readonly marker: string;
   readonly firstLine: string;
   readonly elapsedMs: number;
-}
-
-export function isSideTerminalAliveInAgentList(
-  list: ListAgentsOutput,
-  terminalId: string,
-): boolean {
-  for (const project of list.projects) {
-    for (const agent of project.agents) {
-      if (agent.terminalId === terminalId || agent.id === terminalId) {
-        return agent.status !== "error";
-      }
-    }
-    for (const terminal of project.terminals ?? []) {
-      if (terminal.id === terminalId) return true;
-    }
-  }
-  return false;
 }
 
 export interface ExecuteSideWaitCommandOptions {
@@ -70,70 +44,6 @@ export interface ExecuteSideWaitCommandOptions {
   readonly statFile?: SideStatFileFn;
   readonly readFile?: SideReadFileFn;
   readonly translator?: CliTranslator;
-}
-
-function fetchWithTimeout(
-  baseFetch: CliFetchFn,
-  request: Request,
-  init: RequestInit | undefined,
-  timeoutMs: number,
-  onTimeout: () => void,
-): Promise<Response> {
-  const controller = new AbortController();
-  const signals: AbortSignal[] = [controller.signal, request.signal];
-  if (init?.signal !== undefined && init.signal !== null) {
-    signals.push(init.signal);
-  }
-  const merged = AbortSignal.any(signals);
-  const timedRequest = new Request(request, { signal: merged });
-  const timedInit = init !== undefined ? { ...init, signal: merged } : { signal: merged };
-  return new Promise<Response>((resolvePromise, rejectPromise) => {
-    const timer = setTimeout(() => {
-      onTimeout();
-      controller.abort();
-      rejectPromise(new DOMException("Side terminal probe timed out", "AbortError"));
-    }, Math.max(1, timeoutMs));
-    baseFetch(timedRequest, timedInit).then(
-      (res) => {
-        clearTimeout(timer);
-        resolvePromise(res);
-      },
-      (err: unknown) => {
-        clearTimeout(timer);
-        rejectPromise(err instanceof Error ? err : new Error(String(err)));
-      },
-    );
-  });
-}
-
-function createBackendTerminalProbe(
-  clientOptions: OrcaClientOptions,
-  terminalId: string,
-  onAbort: (failure: CliFailure) => void,
-): SideTerminalProbeFn {
-  const baseFetch = clientOptions.fetchImpl ?? defaultCliFetch;
-  return async (remainingMs: number): Promise<SideTerminalProbeState> => {
-    const state = { timedOut: false };
-    const timedClientOptions: OrcaClientOptions = {
-      ...clientOptions,
-      fetchImpl: (request, init) =>
-        fetchWithTimeout(baseFetch, request, init, remainingMs, () => {
-          state.timedOut = true;
-        }),
-    };
-    const rpcResult = await callParsedContractProcedure(
-      timedClientOptions,
-      ["agents", "list"],
-      undefined,
-      ListAgentsOutputSchema,
-    );
-    if (!rpcResult.ok) {
-      if (state.timedOut || rpcResult.failure.envelope.error.retryable) return "alive";
-      onAbort(rpcResult.failure);
-      return "abort";
-    }
-    return isSideTerminalAliveInAgentList(rpcResult.data, terminalId) ? "alive" : "stopped";
-  };
 }
 
 type SideWaitFailureOutcome = Exclude<
@@ -208,9 +118,14 @@ export async function executeSideWaitCommand(
   const probeTerminal =
     options.probeTerminal ??
     (options.terminalId !== undefined && options.clientOptions !== undefined
-      ? createBackendTerminalProbe(options.clientOptions, options.terminalId, (failure) => {
-          abortedFailure = failure;
-        })
+      ? createBackendTerminalProbe(
+          options.clientOptions,
+          options.terminalId,
+          options.pollMs,
+          (failure) => {
+            abortedFailure = failure;
+          },
+        )
       : undefined);
 
   const outcome = await waitForSideConclusion({

@@ -264,3 +264,31 @@ it("waitForSideConclusion stops with read_failed on non-ENOENT fs errors like EA
     elapsedMs: 500,
   });
 });
+
+it("waitForSideConclusion rechecks the file right before returning timeout and returns completed if finished during probe", async () => {
+  let current = 1_000;
+  let finished = false;
+  const result = await waitForSideConclusion({
+    filePath: "/virtual/late.md",
+    sinceMs: 1_000,
+    timeoutMs: 1_000,
+    pollMs: 500,
+    now: () => current,
+    sleep: () => Promise.resolve(),
+    probeTerminal: () => {
+      current = 2_000;
+      finished = true;
+      return Promise.resolve<SideTerminalProbeState>("alive");
+    },
+    statFile: () => Promise.resolve({ isFile: true, mtimeMs: current }),
+    readFile: () => Promise.resolve(finished ? "Late title\n\nREVIEW-DONE\n" : "Late title\nhalf"),
+  });
+
+  expect(result).toEqual({
+    status: "completed",
+    filePath: "/virtual/late.md",
+    marker: DEFAULT_SIDE_CONCLUSION_MARKER,
+    firstLine: "Late title",
+    elapsedMs: 1_000,
+  });
+});

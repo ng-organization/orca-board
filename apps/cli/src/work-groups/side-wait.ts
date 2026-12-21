@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { extractFsErrorCode, isMissingFsErrorCode } from "../shared/fs-defaults.ts";
 
 export const DEFAULT_SIDE_CONCLUSION_MARKER = "REVIEW-DONE";
 export const DEFAULT_SIDE_WAIT_TIMEOUT_SECONDS = 7_200;
@@ -87,18 +88,6 @@ export type WaitForSideConclusionResult =
       readonly elapsedMs: number;
     };
 
-function extractFsErrorCode(err: unknown): string {
-  if (typeof err === "object" && err !== null && "code" in err) {
-    const code = err.code;
-    if (typeof code === "string" && code.length > 0) return code;
-  }
-  return "UNKNOWN";
-}
-
-function isMissingFsCode(code: string): boolean {
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
 async function defaultStatFile(
   filePath: string,
 ): Promise<SideConclusionFileStat | null> {
@@ -142,7 +131,7 @@ export async function isSideConclusionComplete(
     content = await readText(options.filePath);
   } catch (err: unknown) {
     const code = extractFsErrorCode(err);
-    return isMissingFsCode(code) ? { complete: false } : { complete: false, readErrorCode: code };
+    return isMissingFsErrorCode(code) ? { complete: false } : { complete: false, readErrorCode: code };
   }
 
   if (content === null) return { complete: false };
@@ -242,6 +231,14 @@ export async function waitForSideConclusion(
 
     const remainingMs = deadline - now();
     if (remainingMs <= 0) {
+      const finalCheck = await checkFile();
+      const finalOutcome = toCheckTerminalOutcome(
+        finalCheck,
+        options.filePath,
+        marker,
+        elapsed(),
+      );
+      if (finalOutcome !== null) return finalOutcome;
       return {
         status: "timeout",
         reason: "timeout",

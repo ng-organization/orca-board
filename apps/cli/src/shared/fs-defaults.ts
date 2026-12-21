@@ -21,7 +21,7 @@ export type StatFileOutcome =
   | { readonly ok: true; readonly identity: FileIdentity; readonly isFile: boolean }
   | { readonly ok: false; readonly kind: "not_found" | "fs_error"; readonly code: string };
 
-function extractFsErrorCode(err: unknown): string {
+export function extractFsErrorCode(err: unknown): string {
   if (typeof err === "object" && err !== null && "code" in err) {
     const code = err.code;
     if (typeof code === "string" && code.length > 0) {
@@ -29,6 +29,10 @@ function extractFsErrorCode(err: unknown): string {
     }
   }
   return "UNKNOWN";
+}
+
+export function isMissingFsErrorCode(code: string): boolean {
+  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 function classifyFsFailure(err: unknown): {
@@ -39,7 +43,7 @@ function classifyFsFailure(err: unknown): {
   const code = extractFsErrorCode(err);
   return {
     ok: false,
-    kind: code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "fs_error",
+    kind: isMissingFsErrorCode(code) ? "not_found" : "fs_error",
     code,
   };
 }
