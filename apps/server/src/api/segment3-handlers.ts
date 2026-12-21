@@ -213,8 +213,11 @@ export async function openConversationEventStream(params: {
     if (!res.ok) throwConversationError(res);
     if (res.ready !== undefined) await res.ready;
   } catch (err: unknown) {
-    if (res?.ok === true) await res.stream.return();
-    params.lease.release();
+    try {
+      if (res?.ok === true) await res.stream.return();
+    } finally {
+      params.lease.release();
+    }
     throw err;
   }
   const source = res.stream;

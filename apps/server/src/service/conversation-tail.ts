@@ -232,7 +232,6 @@ export class ActiveConversationTail {
     } catch (err: unknown) {
       this.deps.logger.debug("conversation_tail_poll_failed", { agentId: this.deps.agentId, error: err });
     } finally {
-      this.inFlightPoll = null;
       const shouldImmediate = this.pendingNudge && !this.disposed;
       const relocateNext = this.pendingForceRelocate;
       this.pendingNudge = false; this.pendingForceRelocate = false;
@@ -247,7 +246,10 @@ export class ActiveConversationTail {
       if (forceRelocate) this.pendingForceRelocate = true;
       return this.inFlightPoll;
     }
-    const run = this.runPollLifecycle(forceRelocate);
+    // `.finally` always runs after this assignment (promise callbacks are async), so a poll that settled synchronously cannot be written back.
+    const run: Promise<void> = this.runPollLifecycle(forceRelocate).finally(() => {
+      if (this.inFlightPoll === run) this.inFlightPoll = null;
+    });
     this.inFlightPoll = run;
     return run;
   }
