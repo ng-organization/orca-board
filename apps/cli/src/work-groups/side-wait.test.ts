@@ -234,3 +234,33 @@ it("waitForSideConclusion returns aborted immediately when probe signals abort",
     elapsedMs: 0,
   });
 });
+
+it("waitForSideConclusion stops with read_failed on non-ENOENT fs errors like EACCES while ignoring ENOENT", async () => {
+  const clock = createClock(1_000);
+  const eacces = Object.assign(new Error("permission denied"), { code: "EACCES" });
+  const enoent = Object.assign(new Error("missing"), { code: "ENOENT" });
+
+  let attempts = 0;
+  const failed = await waitForSideConclusion({
+    filePath: "/virtual/secret.md",
+    timeoutMs: 5_000,
+    pollMs: 500,
+    now: clock.now,
+    sleep: clock.sleep,
+    statFile: () => {
+      attempts += 1;
+      return Promise.reject(attempts === 1 ? enoent : eacces);
+    },
+    readFile: () => Promise.resolve(null),
+  });
+
+  expect(attempts).toBe(2);
+  expect(failed).toEqual({
+    status: "read_failed",
+    reason: "read_failed",
+    filePath: "/virtual/secret.md",
+    marker: DEFAULT_SIDE_CONCLUSION_MARKER,
+    fsErrorCode: "EACCES",
+    elapsedMs: 500,
+  });
+});

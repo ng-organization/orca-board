@@ -9,6 +9,7 @@ import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
 const VERSION_PATTERN = /\(v\d+-[0-9a-f]+\)/gu;
 const ADR_0026_COMMAND_LINE = /^\s+(?:work-groups?|slots)(?:\s|$)/u;
 const ALERTS_988_COMMAND_LINE = /^\s+alerts rotate-vapid\s+轮换 VAPID 密钥并作废全部旧推送订阅$/u;
+const SIDE_1047_COMMAND_LINE = /^\s+side\s+旁活命令（wait）$/u;
 const ADR_0026_DEVICE_SUMMARY_LINE = /^( {2}device {5}.*)（ls、revoke、check）$/u;
 const COMMAND_SECTIONS = new Set(["接口命令:", "内置命令:"]);
 
@@ -28,7 +29,9 @@ function normalizeAdr0026RootHelp(helpText: string): string {
     }
     if (
       COMMAND_SECTIONS.has(section) &&
-      (ADR_0026_COMMAND_LINE.test(line) || (section === "接口命令:" && ALERTS_988_COMMAND_LINE.test(line)))
+      (ADR_0026_COMMAND_LINE.test(line) ||
+        (section === "接口命令:" && ALERTS_988_COMMAND_LINE.test(line)) ||
+        (section === "内置命令:" && SIDE_1047_COMMAND_LINE.test(line)))
     ) {
       continue;
     }

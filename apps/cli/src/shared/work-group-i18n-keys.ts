@@ -30,6 +30,7 @@ export const WORK_GROUP_I18N_KEYS = {
   OPTION_SIDE_SINCE_MS: "cli_side.help.option_since_ms",
   SIDE_WAIT_TIMEOUT: "cli_side.error.wait_timeout",
   SIDE_WAIT_STOPPED_INCOMPLETE: "cli_side.error.wait_stopped_incomplete",
+  SIDE_WAIT_READ_FAILED: "cli_side.error.wait_read_failed",
 } as const satisfies Readonly<Record<string, MessageKey>>;
 
 export const WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS = {

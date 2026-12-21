@@ -6,6 +6,7 @@ import type { GlobalCliFlags } from "../api-definition/arg-router.ts";
 import type { BuiltinHandlerContext } from "../builtin-handlers.ts";
 import {
   callParsedContractProcedure,
+  type CliFetchFn,
   type OrcaClientOptions,
 } from "../shared/client.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
@@ -15,6 +16,7 @@ import {
   type CliFailure,
   type CliTranslator,
 } from "../shared/messages.ts";
+import { defaultCliFetch } from "../shared/owner-copy-guard.ts";
 import {
   formatSideHelp,
   formatSideWaitHelp,
@@ -24,7 +26,9 @@ import {
   waitForSideConclusion,
   type SideReadFileFn,
   type SideStatFileFn,
+  type SideTerminalProbeFn,
   type SideTerminalProbeState,
+  type WaitForSideConclusionResult,
 } from "./side-wait.ts";
 
 export interface SideWaitOutput {
@@ -46,9 +50,7 @@ export function isSideTerminalAliveInAgentList(
       }
     }
     for (const terminal of project.terminals ?? []) {
-      if (terminal.id === terminalId) {
-        return true;
-      }
+      if (terminal.id === terminalId) return true;
     }
   }
   return false;
@@ -62,7 +64,7 @@ export interface ExecuteSideWaitCommandOptions {
   readonly sinceMs?: number;
   readonly terminalId?: string;
   readonly clientOptions?: OrcaClientOptions;
-  readonly probeTerminal?: () => Promise<SideTerminalProbeState>;
+  readonly probeTerminal?: SideTerminalProbeFn;
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly statFile?: SideStatFileFn;
@@ -70,45 +72,77 @@ export interface ExecuteSideWaitCommandOptions {
   readonly translator?: CliTranslator;
 }
 
+function fetchWithTimeout(
+  baseFetch: CliFetchFn,
+  request: Request,
+  init: RequestInit | undefined,
+  timeoutMs: number,
+  onTimeout: () => void,
+): Promise<Response> {
+  const controller = new AbortController();
+  const signals: AbortSignal[] = [controller.signal, request.signal];
+  if (init?.signal !== undefined && init.signal !== null) {
+    signals.push(init.signal);
+  }
+  const merged = AbortSignal.any(signals);
+  const timedRequest = new Request(request, { signal: merged });
+  const timedInit = init !== undefined ? { ...init, signal: merged } : { signal: merged };
+  return new Promise<Response>((resolvePromise, rejectPromise) => {
+    const timer = setTimeout(() => {
+      onTimeout();
+      controller.abort();
+      rejectPromise(new DOMException("Side terminal probe timed out", "AbortError"));
+    }, Math.max(1, timeoutMs));
+    baseFetch(timedRequest, timedInit).then(
+      (res) => {
+        clearTimeout(timer);
+        resolvePromise(res);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        rejectPromise(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+  });
+}
+
 function createBackendTerminalProbe(
   clientOptions: OrcaClientOptions,
   terminalId: string,
   onAbort: (failure: CliFailure) => void,
-): () => Promise<SideTerminalProbeState> {
-  return async (): Promise<SideTerminalProbeState> => {
+): SideTerminalProbeFn {
+  const baseFetch = clientOptions.fetchImpl ?? defaultCliFetch;
+  return async (remainingMs: number): Promise<SideTerminalProbeState> => {
+    const state = { timedOut: false };
+    const timedClientOptions: OrcaClientOptions = {
+      ...clientOptions,
+      fetchImpl: (request, init) =>
+        fetchWithTimeout(baseFetch, request, init, remainingMs, () => {
+          state.timedOut = true;
+        }),
+    };
     const rpcResult = await callParsedContractProcedure(
-      clientOptions,
+      timedClientOptions,
       ["agents", "list"],
       undefined,
       ListAgentsOutputSchema,
     );
     if (!rpcResult.ok) {
-      if (rpcResult.failure.envelope.error.retryable) {
-        return "alive";
-      }
+      if (state.timedOut || rpcResult.failure.envelope.error.retryable) return "alive";
       onAbort(rpcResult.failure);
       return "abort";
     }
-    return isSideTerminalAliveInAgentList(rpcResult.data, terminalId)
-      ? "alive"
-      : "stopped";
+    return isSideTerminalAliveInAgentList(rpcResult.data, terminalId) ? "alive" : "stopped";
   };
 }
 
+type SideWaitFailureOutcome = Exclude<
+  WaitForSideConclusionResult,
+  { readonly status: "completed" } | { readonly status: "aborted" }
+>;
+
 function buildSideWaitFailure(
-  outcome:
-    | {
-        readonly status: "timeout";
-        readonly filePath: string;
-        readonly marker: string;
-        readonly elapsedMs: number;
-      }
-    | {
-        readonly status: "stopped_incomplete";
-        readonly filePath: string;
-        readonly marker: string;
-        readonly elapsedMs: number;
-      },
+  outcome: SideWaitFailureOutcome,
   options: ExecuteSideWaitCommandOptions,
 ): CliFailure {
   const translatorOpt =
@@ -128,6 +162,25 @@ function buildSideWaitFailure(
       detailKey: CLI_DETAIL_I18N_KEYS.SIDE_WAIT_STOPPED_INCOMPLETE,
       ...translatorOpt,
     });
+  }
+  if (outcome.status === "read_failed") {
+    return {
+      ...buildCliFailure({
+        code: "INTERNAL_ERROR",
+        params: {
+          reason: "read_failed",
+          filePath: outcome.filePath,
+          marker: outcome.marker,
+          fsErrorCode: outcome.fsErrorCode,
+          elapsedMs: outcome.elapsedMs,
+        },
+        retryable: false,
+        aiHint: "fix_input",
+        detailKey: CLI_DETAIL_I18N_KEYS.SIDE_WAIT_READ_FAILED,
+        ...translatorOpt,
+      }),
+      exitCode: CLI_EXIT_CODES.ERROR,
+    };
   }
   return buildCliFailure({
     code: "INTERNAL_ERROR",
@@ -155,13 +208,9 @@ export async function executeSideWaitCommand(
   const probeTerminal =
     options.probeTerminal ??
     (options.terminalId !== undefined && options.clientOptions !== undefined
-      ? createBackendTerminalProbe(
-          options.clientOptions,
-          options.terminalId,
-          (failure) => {
-            abortedFailure = failure;
-          },
-        )
+      ? createBackendTerminalProbe(options.clientOptions, options.terminalId, (failure) => {
+          abortedFailure = failure;
+        })
       : undefined);
 
   const outcome = await waitForSideConclusion({
@@ -177,9 +226,7 @@ export async function executeSideWaitCommand(
     ...(options.readFile !== undefined ? { readFile: options.readFile } : {}),
   });
 
-  if (outcome.status === "completed") {
-    return { ok: true, output: outcome };
-  }
+  if (outcome.status === "completed") return { ok: true, output: outcome };
   if (outcome.status === "aborted") {
     return {
       ok: false,
