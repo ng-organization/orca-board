@@ -7,8 +7,8 @@ import { U19_AI_PARAGRAPH, U19_DESKTOP, withU19Board } from "../board-u19-test-f
 
 // #835 验收测试（真实看板，确定性复现）：CI 上偶发 `missing paragraph Bar check bravo:`，
 // 是因为打开对话后只等到 AI 名字和输入框就开始同步查消息段落，而会话内容（GET /api/agents/<id>/conversation）还没渲染出来。
-// 这里从「打开对话」那一刻（会话事件流请求发出时）起，让 Chromium 给这个窗口之后的每个网络请求都加 500ms 往返延迟
-// （模拟慢网络，不改看板代码、不改被测文件）。会话内容要先等事件流应答、再发一次 GET，至少晚输入框 500ms 才出现，
+// 这里从「打开对话」那一刻（首屏 GET /api/agents/<id>/conversation 或事件流请求发出时）起，让 Chromium 给这个窗口之后的每个网络请求都加 500ms 往返延迟
+// （模拟慢网络，不改看板代码、不改被测文件）。即便首屏与事件流并行发出，慢网络在两者放行前先开启，会话内容仍至少晚输入框 500ms 才出现，
 // 于是「壳子已就绪、内容还没到」这段窗口每次都稳定出现，然后：
 // 1. 前提自检：输入框出现后至少 500ms 消息段落才出现——旧的就绪条件确实早于内容满足，复现条件成立；
 // 2. 原样跑共用 withU19Board 且读会话内容的 e2e 测试（下面 CALLER_FILES，连同全部既有断言）：同等慢网络下必须全部通过。
@@ -17,7 +17,7 @@ import { U19_AI_PARAGRAPH, U19_DESKTOP, withU19Board } from "../board-u19-test-f
 
 const SERVER_SRC_DIR = resolve(import.meta.dirname, "..");
 const LATENCY_MS = 500;
-const CONVERSATION_EVENTS_PATH_RE = /^\/api\/agents\/[^/]+\/conversation\/events$/u;
+const CONVERSATION_OPEN_PATH_RE = /^\/api\/agents\/[^/]+\/conversation(?:\/events)?$/u;
 const CALLER_FILES: readonly string[] = [
   "board-mobile-quote.e2e.test.ts",
   "board-mobile-quote-bottom.e2e.test.ts",
@@ -43,7 +43,7 @@ async function emulateSlowNetwork(context: BrowserContext, page: Page): Promise<
   await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: LATENCY_MS, downloadThroughput: -1, uploadThroughput: -1 });
 }
 
-/** 会话事件流请求先压住，等这个窗口的慢网络开好再放行：之后的会话内容 GET 一定带上延迟。 */
+/** 打开对话时并行发出的首屏 GET 与事件流请求先压住，等这个窗口的慢网络开好再放行，确保首屏一定带上延迟。 */
 async function slowDownFromConversationOpen(context: BrowserContext, route: Route): Promise<void> {
   const page = route.request().frame().page();
   const pending = slowed.get(page) ?? emulateSlowNetwork(context, page);
@@ -60,7 +60,7 @@ beforeAll(async () => {
   vi.spyOn(shared, "newContext").mockImplementation(async (contextOptions) => {
     const context = await realNewContext(contextOptions);
     await context.addInitScript(TIMELINE_SCRIPT);
-    await context.route((url) => CONVERSATION_EVENTS_PATH_RE.test(decodeURIComponent(url.pathname)), (route) => slowDownFromConversationOpen(context, route));
+    await context.route((url) => CONVERSATION_OPEN_PATH_RE.test(decodeURIComponent(url.pathname)), (route) => slowDownFromConversationOpen(context, route));
     return context;
   });
 });
