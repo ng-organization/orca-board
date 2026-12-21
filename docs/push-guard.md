@@ -28,7 +28,7 @@
     - **当前扫描范围**：`gitleaks`（默认密钥规则与本机私人词规则）当前扫的是改动文件的**整份文件**内容（`extractPrePushFiles` 经 `extractGitRangeContent` 用 `git diff-tree` 列出新增/修改/重命名/复制/类型变化的文件后，通过 `git cat-file blob` 取回整份 blob，不只扫 diff 里的新增行；此外还会扫提交信息、作者/提交者信息、重命名路径、引用名及附注标签内容）。这是有意保留的做法而非只扫新增行，以免只靠 diff 上下文漏掉跨行或历史已留在改动文件里的秘密、或引发误判；因此旧行里本来就有的词只要本次提交碰到了该文件，在非私有或无法确认私有的仓库里仍会被扫到并拦下。交办人原话检查只扫本次新带出去的新增行、提交说明、新增/重命名文件路径、分支名、标签名和附注标签说明。
     - **已知边界**：
       - `sanitizeGitEnv` 不放行 `GH_TOKEN` / `GH_CONFIG_DIR`，调用 `gh` 校验仓库可见性需靠配置文件或钥匙串登录（Linux 服务器需留意）。
-      - SSH 主机别名与带用户名的 `https://` URL 无法确认为 `github.com`，一律照旧拦；`core.sshCommand` / SSH `HostName` 属于信任边界（照决定第 70 条）。
+      - SSH 主机别名与带账号名的 `https://` URL 无法确认为 `github.com`，一律照旧拦；`core.sshCommand` / SSH `HostName` 属于信任边界（照决定第 70 条）。
   - 缓存被其他进程长时间占锁超时或原话库不可用时一律按 fail-closed 拦下推送，不静默放行，也不放松现有的密钥与私人词检查。
 - **保留仓库自己的钩子**：
   - 非 `push` 命令完全不碰 `core.hooksPath`，仓库的 `pre-commit`、`commit-msg` 等钩子照常原生运行。
