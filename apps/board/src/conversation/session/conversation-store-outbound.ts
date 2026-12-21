@@ -12,6 +12,7 @@ import {
   collectBaselineOwnerBlockIds,
   type ConversationStoreSnapshot,
   type RecordedDeliveryEvent,
+  type RetryingFailureCode,
   type RetryingOutboundMessage,
   type TrackedOutboundMessage,
 } from "./conversation-store-state.ts";
@@ -106,5 +107,28 @@ export function removeRetryingMessage(
 ): ConversationStoreSnapshot | null {
   const next = snapshot.retryingMessages.filter((item) => item.messageId !== messageId);
   if (next.length === snapshot.retryingMessages.length) return null;
+  return { ...snapshot, retryingMessages: next, liveContentVersion: snapshot.liveContentVersion + 1 };
+}
+
+export function markRetryingMessageFailed(
+  snapshot: ConversationStoreSnapshot,
+  messageId: OutboundMessageId,
+  failureCode: RetryingFailureCode,
+): ConversationStoreSnapshot | null {
+  if (!snapshot.retryingMessages.some((item) => item.messageId === messageId)) return null;
+  const next = snapshot.retryingMessages.map((item) =>
+    item.messageId === messageId ? { ...item, status: "failed" as const, failureCode } : item,
+  );
+  return { ...snapshot, retryingMessages: next, liveContentVersion: snapshot.liveContentVersion + 1 };
+}
+
+export function markAllRetryingMessagesFailed(
+  snapshot: ConversationStoreSnapshot,
+  failureCode: RetryingFailureCode,
+): ConversationStoreSnapshot | null {
+  if (!snapshot.retryingMessages.some((item) => item.status !== "failed")) return null;
+  const next = snapshot.retryingMessages.map((item) =>
+    item.status === "failed" ? item : { ...item, status: "failed" as const, failureCode },
+  );
   return { ...snapshot, retryingMessages: next, liveContentVersion: snapshot.liveContentVersion + 1 };
 }

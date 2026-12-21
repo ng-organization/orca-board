@@ -30,10 +30,14 @@ export interface TrackedOutboundMessage {
   readonly baselineOwnerBlockIds: readonly string[];
 }
 
+export type RetryingFailureCode = BoardApiErrorCode | "RETRY_EXPIRED";
+
 export interface RetryingOutboundMessage {
   readonly messageId: OutboundMessageId;
   readonly text: string;
   readonly imageCount: number;
+  readonly status?: "retrying" | "failed" | undefined;
+  readonly failureCode?: RetryingFailureCode | undefined;
 }
 
 export interface RecordedDeliveryEvent {

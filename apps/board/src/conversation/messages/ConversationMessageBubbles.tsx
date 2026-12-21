@@ -11,10 +11,8 @@ import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
 import { parseLeadingQuotedMessage, type ComposerQuote } from "../composer/composer-quote-format.ts";
 import type { QueuedTrayItem } from "../session/conversation-queue-view.ts";
-import {
-  OptionalTruncatedLoader,
-  type BlockLoaderContext,
-} from "../session/TruncatedOutputLoader.tsx";
+import type { RetryingFailureCode } from "../session/conversation-store-state.ts";
+import { OptionalTruncatedLoader, type BlockLoaderContext } from "../session/TruncatedOutputLoader.tsx";
 import { OwnerDeliveryStatus } from "../session/OwnerDeliveryStatus.tsx";
 import { trimCodeBlankEdgeLines } from "./quote-selection-dom.ts";
 
@@ -22,20 +20,15 @@ const OWNER_BUBBLE_CLASS =
   "max-w-(--size-owner-bubble-max-mobile) rounded-xl rounded-br-sm border-0 bg-bg-raised px-3 py-2 text-body leading-body text-text-primary md:max-w-(--size-owner-bubble-max-desktop)";
 
 function OwnerMessageFooter(props: {
-  readonly locale: Locale;
-  readonly loadedSkill?: string | undefined;
-  readonly loadedSkillTestId?: string | undefined;
-  readonly imageCount: number;
-  readonly delivery: MessageDeliveryState | undefined;
-  readonly deliveryTracking?: MessageDeliveryTracking | undefined;
-  readonly retrying?: boolean | undefined;
-  readonly retryMessageId?: OutboundMessageId | undefined;
-  readonly onCancelRetry?: ((messageId: OutboundMessageId) => void) | undefined;
-  readonly deliveryTestId: string;
-  readonly isLastOwnerMessage: boolean;
+  readonly locale: Locale; readonly loadedSkill?: string | undefined; readonly loadedSkillTestId?: string | undefined;
+  readonly imageCount: number; readonly delivery: MessageDeliveryState | undefined;
+  readonly deliveryTracking?: MessageDeliveryTracking | undefined; readonly retrying?: boolean | undefined;
+  readonly retryMessageId?: OutboundMessageId | undefined; readonly failed?: boolean | undefined;
+  readonly failureCode?: RetryingFailureCode | undefined; readonly onCancelRetry?: ((messageId: OutboundMessageId) => void) | undefined;
+  readonly deliveryTestId: string; readonly isLastOwnerMessage: boolean;
 }): ReactElement | null {
-  const { locale, loadedSkill, loadedSkillTestId, imageCount, delivery, retrying } = props;
-  if (loadedSkill === undefined && imageCount === 0 && delivery === undefined && retrying !== true) return null;
+  const { locale, loadedSkill, loadedSkillTestId, imageCount, delivery, retrying, failed } = props;
+  if (loadedSkill === undefined && imageCount === 0 && delivery === undefined && retrying !== true && failed !== true) return null;
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 bg-transparent text-caption leading-tight text-text-muted">
       {loadedSkill !== undefined ? (
@@ -46,8 +39,8 @@ function OwnerMessageFooter(props: {
       ) : null}
       <OwnerDeliveryStatus
         locale={locale} delivery={delivery} deliveryTracking={props.deliveryTracking}
-        retrying={retrying} retryMessageId={props.retryMessageId} onCancelRetry={props.onCancelRetry}
-        deliveryTestId={props.deliveryTestId} isLastOwnerMessage={props.isLastOwnerMessage}
+        retrying={retrying} retryMessageId={props.retryMessageId} failed={failed} failureCode={props.failureCode}
+        onCancelRetry={props.onCancelRetry} deliveryTestId={props.deliveryTestId} isLastOwnerMessage={props.isLastOwnerMessage}
       />
     </div>
   );
@@ -138,8 +131,8 @@ export function QueuedOwnerMessageView(props: {
       <OwnerMessageFooter
         locale={locale} imageCount={item.imageCount} delivery={item.deliveryState}
         deliveryTracking={item.deliveryTracking} retrying={item.retrying}
-        retryMessageId={item.retryMessageId} onCancelRetry={onCancelRetry}
-        deliveryTestId={item.badgeTestId} isLastOwnerMessage={isLastOwnerMessage}
+        retryMessageId={item.retryMessageId} failed={item.failed} failureCode={item.failureCode}
+        onCancelRetry={onCancelRetry} deliveryTestId={item.badgeTestId} isLastOwnerMessage={isLastOwnerMessage}
       />
     </article>
   );

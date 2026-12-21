@@ -1,32 +1,15 @@
-import type {
-  ConversationBlock,
-  MessageDeliveryState,
-  MessageDeliveryTracking,
-  MessageDeliveryUnverifiedReason,
-  OutboundMessageId,
-  QueuedConversationMessage,
-} from "@orca-board/contract";
-import {
-  normalizeCompareText,
-  reconcileTrackedWithBlocks,
-  type ConversationStoreSnapshot,
-  type RetryingOutboundMessage,
-  type TrackedOutboundMessage,
-} from "./conversation-store-state.ts";
+import type { ConversationBlock, MessageDeliveryState, MessageDeliveryTracking, MessageDeliveryUnverifiedReason, OutboundMessageId, QueuedConversationMessage } from "@orca-board/contract";
+import { normalizeCompareText, reconcileTrackedWithBlocks, type ConversationStoreSnapshot, type RetryingFailureCode, type RetryingOutboundMessage, type TrackedOutboundMessage } from "./conversation-store-state.ts";
 
 const MAX_DEQUEUED_TRACKED = 32;
 
 export interface QueuedTrayItem {
-  readonly key: string;
-  readonly testId: string;
-  readonly badgeTestId: string;
-  readonly text: string;
-  readonly imageCount: number;
-  readonly deliveryState: MessageDeliveryState;
+  readonly key: string; readonly testId: string; readonly badgeTestId: string;
+  readonly text: string; readonly imageCount: number; readonly deliveryState: MessageDeliveryState;
   readonly deliveryTracking?: MessageDeliveryTracking | undefined;
   readonly deliveryTrackingReason?: MessageDeliveryUnverifiedReason | undefined;
-  readonly retrying?: boolean | undefined;
-  readonly retryMessageId?: OutboundMessageId | undefined;
+  readonly retrying?: boolean | undefined; readonly retryMessageId?: OutboundMessageId | undefined;
+  readonly failed?: boolean | undefined; readonly failureCode?: RetryingFailureCode | undefined;
 }
 
 interface QueueTrackedPairing {
@@ -279,16 +262,15 @@ function appendRetryingItems(
   items: QueuedTrayItem[],
 ): void {
   for (const r of retryingMessages) {
-    items.push({
-      key: `outbound:${r.messageId}`,
-      testId: `outbound-msg-${r.messageId}`,
-      badgeTestId: `delivery-badge-${r.messageId}`,
-      text: r.text,
-      imageCount: r.imageCount,
-      deliveryState: "queued",
-      retrying: true,
-      retryMessageId: r.messageId,
-    });
+    const base = {
+      key: `outbound:${r.messageId}`, testId: `outbound-msg-${r.messageId}`,
+      badgeTestId: `delivery-badge-${r.messageId}`, text: r.text, imageCount: r.imageCount, deliveryState: "queued" as const,
+    };
+    items.push(
+      r.status === "failed"
+        ? { ...base, failed: true, ...(r.failureCode !== undefined ? { failureCode: r.failureCode } : {}) }
+        : { ...base, retrying: true, retryMessageId: r.messageId },
+    );
   }
 }
 

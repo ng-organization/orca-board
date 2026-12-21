@@ -15,6 +15,7 @@ import type { SessionLocateResult } from "../adapters/conversation-types.ts";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import type { AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, BoardService } from "./board-service.ts";
@@ -69,6 +70,7 @@ function makeHarness(params: {
   readonly remote?: boolean;
   readonly locate: () => Promise<SessionLocateResult>;
   readonly execOnMachine?: HerdrClientPort["execOnMachine"];
+  readonly localFileReader?: FileSliceReaderPort;
 }) {
   const runtime = makeRuntime(params.remote === true);
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
@@ -89,6 +91,7 @@ function makeHarness(params: {
   const service = createConversationService({
     boardService, herdrClient, store, sessionLocator: { locate: params.locate }, logger,
     remoteQueue: new PerMachineSerialQueue(), remoteExecTimeoutSeconds: 5, now: () => NOW,
+    ...(params.localFileReader !== undefined ? { localFileReader: params.localFileReader } : {}),
   });
   return {
     service, store, warns, runtime,
@@ -237,6 +240,31 @@ it("getConversation maps remote file read timeout to MACHINE_BUSY_TIMEOUT instea
   try {
     const res = await h.service.getConversation(OWNER, { agentId: AGENT_REMOTE });
     expect(res).toEqual({ ok: false, code: "MACHINE_BUSY_TIMEOUT", machineCode: REMOTE_MACHINE });
+  } finally {
+    h.service.close();
+    h.store.close();
+  }
+});
+
+it("capturePreSendWatermark degrades to locateUnavailable and logs warn when local statFile throws IO error", async () => {
+  const localFileReader: FileSliceReaderPort = {
+    statFile: () => Promise.reject(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })),
+    readRange: vi.fn(),
+    readTail: vi.fn(),
+  };
+  const h = makeHarness({
+    locate: () => Promise.resolve({
+      kind: "located",
+      session: { provider: "claude_code", sessionId: SESSION_ID, filePath: "/protected/sess.jsonl", fullFilePath: null, fileExists: true },
+    }),
+    localFileReader,
+  });
+  try {
+    const wm = await h.service.capturePreSendWatermark(AGENT_LOCAL);
+    expect(wm).toEqual({
+      sessionId: SESSION_ID, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false, locateUnavailable: true,
+    });
+    expect(h.warns).toContain("conversation_presend_stat_degraded");
   } finally {
     h.service.close();
     h.store.close();

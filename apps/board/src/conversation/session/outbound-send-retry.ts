@@ -17,6 +17,7 @@ import {
 import type { ConversationStore } from "./conversation-store.ts";
 
 const RETRY_BACKOFF_DELAYS_MS = [500, 1_000, 2_000, 4_000] as const;
+const MAX_RETRY_DURATION_MS = 5 * 60_000;
 
 export interface PendingRetryMessageInput {
   readonly messageId: OutboundMessageId;
@@ -28,6 +29,7 @@ export interface PendingRetryMessageInput {
 
 interface ActiveRetryTask {
   readonly input: PendingRetryMessageInput;
+  readonly startedAtMs: number;
   cancelled: boolean;
   timer: ReturnType<typeof setTimeout> | null;
   controller: AbortController | null;
@@ -106,32 +108,36 @@ async function sendAttemptSafe(
   }
 }
 
-interface RetryControllerDeps {
+export interface RetryControllerDeps {
+  readonly agentId: AgentId;
   readonly apiBundle: BoardApiClientBundle;
   readonly store: ConversationStore;
   readonly getAgent: () => AgentSummary | null;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+  readonly now?: () => number;
+  readonly maxRetryDurationMs?: number;
 }
 
-class OutboundSendRetryController {
+export class OutboundSendRetryController {
   private readonly tasks = new Map<OutboundMessageId, ActiveRetryTask>();
+  private readonly now: () => number;
+  private readonly maxRetryDurationMs: number;
   private deps: RetryControllerDeps;
+  private disposed = false;
 
   constructor(deps: RetryControllerDeps) {
     this.deps = deps;
-  }
-
-  updateDeps(deps: RetryControllerDeps): void {
-    this.deps = deps;
+    this.now = deps.now ?? (() => Date.now());
+    this.maxRetryDurationMs = deps.maxRetryDurationMs ?? MAX_RETRY_DURATION_MS;
   }
 
   enqueue(input: PendingRetryMessageInput): void {
-    if (this.tasks.has(input.messageId)) return;
+    if (this.disposed || input.agentId !== this.deps.agentId || this.tasks.has(input.messageId)) return;
     this.deps.store.addRetryingOutboundMessage({
-      messageId: input.messageId, text: input.text, imageCount: input.imageIds.length,
+      messageId: input.messageId, text: input.text, imageCount: input.imageIds.length, status: "retrying",
     });
-    const task: ActiveRetryTask = { input, cancelled: false, timer: null, controller: null };
+    const task: ActiveRetryTask = { input, startedAtMs: this.now(), cancelled: false, timer: null, controller: null };
     this.tasks.set(input.messageId, task);
     this.scheduleAttempt(task, 0);
   }
@@ -145,17 +151,28 @@ class OutboundSendRetryController {
     this.deps.store.removeRetryingOutboundMessage(messageId);
   }
 
-  cancelAll(): void {
+  dispose(): void {
+    this.disposed = true;
+    this.stopAllTasks();
+  }
+
+  private stopAllTasks(): void {
     for (const task of this.tasks.values()) stopRetryTask(task);
     this.tasks.clear();
   }
 
   private isTaskActive(task: ActiveRetryTask): boolean {
-    return !task.cancelled && this.tasks.get(task.input.messageId) === task;
+    return !this.disposed && !task.cancelled && this.tasks.get(task.input.messageId) === task;
   }
 
   private scheduleAttempt(task: ActiveRetryTask, attemptIndex: number): void {
     if (!this.isTaskActive(task)) return;
+    const delayMs = backoffDelayMs(attemptIndex);
+    if (this.now() - task.startedAtMs + delayMs > this.maxRetryDurationMs) {
+      this.tasks.delete(task.input.messageId);
+      this.deps.store.markRetryingOutboundMessageFailed(task.input.messageId, "RETRY_EXPIRED");
+      return;
+    }
     task.timer = setTimeout(() => {
       task.timer = null;
       this.runAttempt(task, attemptIndex).catch((err: unknown) => {
@@ -163,7 +180,7 @@ class OutboundSendRetryController {
           this.handleAttemptFailure(task, attemptIndex, classifyApiError(err));
         }
       });
-    }, backoffDelayMs(attemptIndex));
+    }, delayMs);
   }
 
   private async runAttempt(task: ActiveRetryTask, attemptIndex: number): Promise<void> {
@@ -183,17 +200,16 @@ class OutboundSendRetryController {
   }
 
   private handleAttemptFailure(task: ActiveRetryTask, attemptIndex: number, code: BoardApiErrorCode): void {
-    if (code === "UNAUTHORIZED") {
-      this.cancelAll();
-      this.deps.onUnauthorized();
-    } else if (code === "CONTRACT_VERSION_MISMATCH") {
-      this.cancelAll();
-      this.deps.onVersionMismatch();
+    if (code === "UNAUTHORIZED" || code === "CONTRACT_VERSION_MISMATCH") {
+      this.stopAllTasks();
+      this.deps.store.markAllRetryingOutboundMessagesFailed(code);
+      if (code === "UNAUTHORIZED") this.deps.onUnauthorized();
+      else this.deps.onVersionMismatch();
     } else if (isRetryableSendError(code)) {
       this.scheduleAttempt(task, attemptIndex + 1);
     } else {
       this.tasks.delete(task.input.messageId);
-      this.deps.store.removeRetryingOutboundMessage(task.input.messageId);
+      this.deps.store.markRetryingOutboundMessageFailed(task.input.messageId, code);
       this.deps.store.setError(code);
     }
   }
@@ -212,24 +228,24 @@ export function useOutboundSendRetry(params: {
   const { agentId, agent, apiBundle, store, authRef } = params;
   const agentRef = useRef<AgentSummary | null>(agent);
   const controllerRef = useRef<OutboundSendRetryController | null>(null);
-  controllerRef.current ??= new OutboundSendRetryController({
-    apiBundle, store, getAgent: () => agentRef.current,
-    onUnauthorized: () => { authRef.current.onUnauthorized(); },
-    onVersionMismatch: () => { authRef.current.onVersionMismatch(); },
-  });
 
   useEffect(() => {
     agentRef.current = agent;
-    controllerRef.current?.updateDeps({
-      apiBundle, store, getAgent: () => agentRef.current,
+  }, [agent]);
+
+  useEffect(() => {
+    const ctrl = new OutboundSendRetryController({
+      agentId, apiBundle, store,
+      getAgent: () => agentRef.current,
       onUnauthorized: () => { authRef.current.onUnauthorized(); },
       onVersionMismatch: () => { authRef.current.onVersionMismatch(); },
     });
-  }, [agent, apiBundle, authRef, store]);
-
-  useEffect(() => () => {
-    controllerRef.current?.cancelAll();
-  }, [agentId]);
+    controllerRef.current = ctrl;
+    return () => {
+      ctrl.dispose();
+      if (controllerRef.current === ctrl) controllerRef.current = null;
+    };
+  }, [agentId, apiBundle, authRef, store]);
 
   const enqueueRetryingMessage = useCallback((input: PendingRetryMessageInput): void => {
     controllerRef.current?.enqueue(input);
