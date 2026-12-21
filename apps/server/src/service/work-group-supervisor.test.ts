@@ -80,6 +80,8 @@ function makeRoster(groupId: WorkGroupRosterDoc["groupId"], projectId: WorkGroup
     groupId,
     projectId,
     issueNumber: 1030,
+    issueQueue: [1030],
+    completedIssues: [],
     leadTerminalId,
     configVersion: SHA,
     createdAt: "2026-12-20T07:00:00.000Z",
