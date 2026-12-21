@@ -186,7 +186,9 @@ export class MachineRegistry {
     return { removedCodes, reconnectedCodes, renamedCodes, sanitizerEntries };
   }
 
-  resolveForAddress(address: string): ResolvedMachineTarget | null {
+  resolveForAddress(
+    address: string,
+  ): (ResolvedMachineTarget & { readonly machineLabel: string }) | null {
     const parsed = parseHerdrAddress(address);
     if (parsed.hcMachineName === null) {
       return { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: this.localMachineLabel, machineConnected: true };
