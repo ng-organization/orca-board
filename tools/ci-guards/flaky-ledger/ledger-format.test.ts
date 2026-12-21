@@ -81,17 +81,23 @@ it("按 7 天滑窗精确边界与最后一次关单时间筛选有效失败记�
   expect(afterClose.map((o) => o.runId)).toEqual([3, 4]);
 });
 
-it("区分同名不同目录与路径前缀重叠的测试文件，并兼容无路径老单", () => {
+it("区分同名不同目录与路径前缀重叠的测试文件，兼容无路径老单与正文命中但标题非前缀工单", () => {
   const failureA = { kind: "test-file", key: "a/index.test.ts", displayName: "index.test.ts" } as const;
   const issueB: FlakyIssueRef = { number: 2, state: "open", title: "偶发失败：index.test.ts", body: "`b/index.test.ts` 偶发失败。", closedAt: null };
   const issueSubA: FlakyIssueRef = { number: 3, state: "open", title: "偶发失败：index.test.ts", body: "`sub/a/index.test.ts` 偶发失败。", closedAt: null };
   const issueA: FlakyIssueRef = { number: 4, state: "open", title: "偶发失败：index.test.ts", body: "`a/index.test.ts` 偶发失败。", closedAt: null };
   const legacyNoPath: FlakyIssueRef = { number: 5, state: "closed", title: "偶发失败：index.test.ts", body: "历史老单未写路径。", closedAt: new Date(T0).toISOString() };
   const ledger: FlakyIssueRef = { number: 1, state: "open", title: LEDGER_TITLE, body: failureA.key, closedAt: null };
-  const unrelated: FlakyIssueRef = { number: 6, state: "open", title: "普通需求", body: failureA.key, closedAt: null };
+  const bodyHitOtherTitle: FlakyIssueRef = { number: 6, state: "open", title: "合并队列里 index 偶发超时", body: `\`${failureA.key}\` 偶发失败。`, closedAt: null };
+  const otherTitleOverlap: FlakyIssueRef = { number: 7, state: "open", title: "合并队列里 sub/a/index 偶发超时", body: "`sub/a/index.test.ts` 偶发失败。", closedAt: null };
+  const otherTitleDiffDir: FlakyIssueRef = { number: 8, state: "open", title: "合并队列里 b/index 偶发超时", body: "`b/index.test.ts` 偶发失败。", closedAt: null };
+  const closedLedger: FlakyIssueRef = { number: 9, state: "closed", title: LEDGER_TITLE, body: failureA.key, closedAt: new Date(T0).toISOString() };
 
   expect(issueMatchesFailure(ledger, 1, failureA)).toBe(false);
-  expect(issueMatchesFailure(unrelated, 1, failureA)).toBe(false);
+  expect(issueMatchesFailure(closedLedger, 1, failureA)).toBe(false);
+  expect(issueMatchesFailure(bodyHitOtherTitle, 1, failureA)).toBe(true);
+  expect(issueMatchesFailure(otherTitleOverlap, 1, failureA)).toBe(false);
+  expect(issueMatchesFailure(otherTitleDiffDir, 1, failureA)).toBe(false);
   expect(issueMatchesFailure(issueB, 1, failureA)).toBe(false);
   expect(issueMatchesFailure(issueSubA, 1, failureA)).toBe(false);
   expect(issueMatchesFailure(issueA, 1, failureA)).toBe(true);

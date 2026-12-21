@@ -160,17 +160,17 @@ function containsExactFailureKey(body: string, failure: FailureEntry): boolean {
 }
 
 /**
- * 判断候选工单是否与指定失败项对应（排除台账工单本身；正文中出现同名路径时严格按完整路径区分）。
+ * 判断候选工单是否与指定失败项对应（排除台账工单本身；正文命中完整失败标识时不限制标题前缀）。
  */
 export function issueMatchesFailure(
   issue: FlakyIssueRef,
   ledgerIssueNumber: number,
   failure: FailureEntry,
 ): boolean {
-  if (issue.number === ledgerIssueNumber) {
+  if (issue.number === ledgerIssueNumber || issue.title === LEDGER_TITLE) {
     return false;
   }
-  if (issue.title.startsWith(FLAKY_TITLE_PREFIX) && containsExactFailureKey(issue.body, failure)) {
+  if (containsExactFailureKey(issue.body, failure)) {
     return true;
   }
   if (issue.title !== `${FLAKY_TITLE_PREFIX}${failure.displayName}`) {
