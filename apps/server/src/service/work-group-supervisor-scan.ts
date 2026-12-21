@@ -84,6 +84,7 @@ function collectReportNotices(
   const notices: SupervisorNotice[] = [];
   for (const roster of rosters) {
     for (const entry of inboxes.get(roster.groupId) ?? []) {
+      if (entry.read) continue;
       notices.push(buildReportNotice(roster.groupId, entry));
     }
   }
