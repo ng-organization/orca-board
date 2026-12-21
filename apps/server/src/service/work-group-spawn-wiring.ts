@@ -2,7 +2,8 @@ import {
   LOCAL_MACHINE_CODE,
   SlotScopeSchema,
   isMasterPinnedRole,
-  resolveAccountBinding,
+  normalizeRoleAccountAliases,
+  resolveAccountBindingForMachine,
   wrapCommandWithAccountBinding,
   type AccountBindingEntry,
   type AiProgramEntry,
@@ -37,25 +38,25 @@ function invalidRoleOrMachine(field: "role" | "machine", message: string): WorkG
 
 function checkBindingAdapterCompatibility(
   binding: AccountBindingEntry,
-  role: RoleEntry,
+  accountAlias: string,
   program: AiProgramEntry,
 ): WorkGroupServiceError | null {
   if (binding.adapter === "cswap" && program.adapter !== "builtin:claude_code") {
     return invalidRoleOrMachine(
       "role",
-      `Account binding adapter "cswap" for accountAlias "${role.accountAlias ?? ""}" only matches claude_code AI programs, not "${program.id}" (${program.adapter}).`,
+      `Account binding adapter "cswap" for accountAlias "${accountAlias}" only matches claude_code AI programs, not "${program.id}" (${program.adapter}).`,
     );
   }
   if (binding.adapter === "agy_swap" && program.adapter !== "builtin:agy") {
     return invalidRoleOrMachine(
       "role",
-      `Account binding adapter "agy_swap" for accountAlias "${role.accountAlias ?? ""}" only matches agy AI programs, not "${program.id}" (${program.adapter}).`,
+      `Account binding adapter "agy_swap" for accountAlias "${accountAlias}" only matches agy AI programs, not "${program.id}" (${program.adapter}).`,
     );
   }
   if (program.mode === "gemini_app" && binding.adapter !== "default") {
     return invalidRoleOrMachine(
       "role",
-      `Account binding adapter "${binding.adapter}" for accountAlias "${role.accountAlias ?? ""}" is incompatible with gemini_app AI program "${program.id}" (only "default" is supported).`,
+      `Account binding adapter "${binding.adapter}" for accountAlias "${accountAlias}" is incompatible with gemini_app AI program "${program.id}" (only "default" is supported).`,
     );
   }
   return null;
@@ -66,31 +67,33 @@ export function validateRoleAccountBinding(params: {
   readonly program: AiProgramEntry;
   readonly target: ResolvedSpawnTargetMachine;
   readonly accountBindings: readonly AccountBindingEntry[];
+  readonly localCoreId?: string | null;
 }): { readonly ok: true; readonly binding: AccountBindingEntry | null } | WorkGroupServiceError {
   const { role, program, target } = params;
-  if (role.accountAlias === undefined) {
+  const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
+  if (primaryAccountAlias === undefined) {
     return { ok: true, binding: null };
   }
   const machineCoreId = target.hcMachineId;
   if (machineCoreId === null) {
     return invalidRoleOrMachine(
       "role",
-      `No account binding found for accountAlias "${role.accountAlias}" on machine "${target.hcMachineName}" (herdr-core machineId unavailable).`,
+      `No account binding found for accountAlias "${primaryAccountAlias}" on machine "${target.hcMachineName}" (herdr-core machineId unavailable).`,
     );
   }
-  const binding = resolveAccountBinding({
-    bindings: [...params.accountBindings],
-    machineId: machineCoreId,
-    accountAlias: role.accountAlias,
-    machineDisplayName: target.hcMachineName,
-  });
+  const binding = resolveAccountBindingForMachine(
+    params.accountBindings,
+    machineCoreId,
+    params.localCoreId,
+    primaryAccountAlias,
+  );
   if (binding === null) {
     return invalidRoleOrMachine(
       "role",
-      `No account binding configured for accountAlias "${role.accountAlias}" on machine "${target.hcMachineName}" (machineId "${machineCoreId}").`,
+      `No account binding configured for accountAlias "${primaryAccountAlias}" on machine "${target.hcMachineName}" (machineId "${machineCoreId}").`,
     );
   }
-  const incompatible = checkBindingAdapterCompatibility(binding, role, program);
+  const incompatible = checkBindingAdapterCompatibility(binding, primaryAccountAlias, program);
   if (incompatible !== null) return incompatible;
   return { ok: true, binding };
 }
@@ -101,11 +104,13 @@ export function applyAccountBindingToCommand(params: {
   readonly targetMachineCoreId: string | null;
   readonly targetMachineName: string;
   readonly accountBindings: readonly AccountBindingEntry[];
+  readonly localCoreId?: string | null;
 }): readonly string[] {
   const first = params.command[0];
+  const primaryAccountAlias = normalizeRoleAccountAliases(params.role.accountAlias)[0];
   if (
     first === undefined ||
-    params.role.accountAlias === undefined ||
+    primaryAccountAlias === undefined ||
     params.targetMachineCoreId === null
   ) {
     return params.command;
@@ -113,7 +118,8 @@ export function applyAccountBindingToCommand(params: {
   return wrapCommandWithAccountBinding({
     bindings: [...params.accountBindings],
     machineId: params.targetMachineCoreId,
-    accountAlias: params.role.accountAlias,
+    localCoreId: params.localCoreId,
+    accountAlias: primaryAccountAlias,
     machineDisplayName: params.targetMachineName,
     innerCommand: first,
     innerArgs: params.command.slice(1),
@@ -202,6 +208,7 @@ function filterBindingEligibleCandidates(params: {
       program: params.program,
       target: resolved.target,
       accountBindings: params.accountBindings,
+      localCoreId: params.localCoreId,
     });
     if (bindingRes.ok) candidates.push(resolved.target.hcMachineName);
     else firstBindingError ??= bindingRes;
@@ -278,8 +285,11 @@ export function buildEffectiveSlotReservations(params: {
       `Refusing gemini_app spawn on "${params.validated.target.hcMachineName}" because herdr-core machineId is unavailable.`,
     );
   }
+  const primaryAccountAlias = normalizeRoleAccountAliases(
+    params.validated.role.accountAlias,
+  )[0];
   const resourceScope = SlotScopeSchema.parse(
-    geminiAppSlotScope(machineCoreId, params.validated.role.accountAlias),
+    geminiAppSlotScope(machineCoreId, primaryAccountAlias),
   );
   if (specs.some((spec) => spec.scope === resourceScope)) {
     return {

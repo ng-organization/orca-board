@@ -155,6 +155,7 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
         targetMachineCoreId: target.hcMachineId,
         targetMachineName: target.hcMachineName,
         accountBindings: params.deps.accountBindings,
+        localCoreId: params.deps.localCoreId,
       }),
     ...(program.mode === "gemini_app"
       ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } }
@@ -236,7 +237,11 @@ async function resolveModeAndAccountTarget(
     });
   }
   const bindingRes = validateRoleAccountBinding({
-    role: initial.role, program: initial.program, target: initial.target, accountBindings: deps.accountBindings,
+    role: initial.role,
+    program: initial.program,
+    target: initial.target,
+    accountBindings: deps.accountBindings,
+    localCoreId: deps.localCoreId,
   });
   return bindingRes.ok ? { ok: true, value: initial } : bindingRes;
 }

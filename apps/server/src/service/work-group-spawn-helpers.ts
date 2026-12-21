@@ -1,6 +1,7 @@
 import {
   LOCAL_MACHINE_CODE,
   SlotScopeSchema,
+  normalizeRoleAccountAliases,
   parseModelMetadata,
   type AccountBindingEntry,
   type AgentId,
@@ -139,6 +140,7 @@ export function buildSpawnTerminalLabels(
 ): Record<string, string> {
   const { role, program } = validated;
   const resolvedEffort = role.effort ?? parseModelMetadata(role.model).effort;
+  const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
   return {
     group: input.groupId,
     "orca.managed": "1",
@@ -148,7 +150,7 @@ export function buildSpawnTerminalLabels(
     "orca.ticket": String(input.ticket ?? roster.issueNumber),
     "orca.model": role.model,
     ...(resolvedEffort !== null ? { "orca.effort": resolvedEffort } : {}),
-    ...(role.accountAlias !== undefined ? { "orca.account": role.accountAlias } : {}),
+    ...(primaryAccountAlias !== undefined ? { "orca.account": primaryAccountAlias } : {}),
     ...(preChecks.degradedToSameVendor ? { "orca.vendor.degraded": "true" } : {}),
   };
 }

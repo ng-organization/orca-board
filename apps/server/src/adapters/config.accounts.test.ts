@@ -43,6 +43,24 @@ it("supports forward and reverse account short-name lookups across ServerConfig 
   expect(resolveAccountShortNameByNumber(cfg, "m1", "codex", "1")).toBeNull();
 });
 
+it("prefers authoritative accountBindings with m1 == localCoreId and falls back to transitional [accounts.*]", () => {
+  const cfg = loadWithToml(["[accounts.m1.agy]", 'legacy-only = "9"'].join("\n"));
+  const bindings = [
+    { machineId: "core-local-1", accountAlias: "agy-main", adapter: "agy_swap" as const, accountRef: "3" },
+    { machineId: "m1", accountAlias: "claude-main", adapter: "cswap" as const, accountRef: "2" },
+    { machineId: "m1", accountAlias: "custom-acct", adapter: "custom" as const, command: "run-acct", accountRef: "7" },
+  ];
+  const opts = { accountBindings: bindings, localCoreId: "core-local-1" };
+  expect(resolveAccountNumberByShortName(cfg, "m1", "agy", "agy-main", opts)).toBe("3");
+  expect(resolveAccountNumberByShortName(cfg, "core-local-1", "claude_code", "claude-main", opts)).toBe("2");
+  expect(resolveAccountNumberByShortName(cfg, "m1", "agy", "legacy-only", opts)).toBe("9");
+  expect(resolveAccountNumberByShortName(cfg, "m1", "agy", "custom-acct", opts)).toBeNull();
+  expect(resolveAccountShortNameByNumber(cfg, "m1", "agy", "3", opts)).toBe("agy-main");
+  expect(resolveAccountShortNameByNumber(cfg, "core-local-1", "claude_code", "2", opts)).toBe("claude-main");
+  expect(resolveAccountShortNameByNumber(cfg, "m1", "agy", "9", opts)).toBe("legacy-only");
+  expect(resolveAccountShortNameByNumber(cfg, "m1", "agy", "7", opts)).toBeNull();
+});
+
 it("returns null for prototype-chain keys in resolveAccountNumberByShortName and resolveAccountShortNameByNumber", () => {
   const cfg = loadWithToml(
     [

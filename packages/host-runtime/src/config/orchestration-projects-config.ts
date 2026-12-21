@@ -42,8 +42,9 @@ export function formatOrchestrationIssueHint(issue: z.core.$ZodIssue, pathText: 
       : 'Set machine to "m1" or a valid herdr-core machine identifier.';
   }
   if (pathText.endsWith(".model")) return "Specify a fixed model id instead of an empty string or floating alias (e.g. latest/auto/default/*-latest/opus).";
-  if (pathText.endsWith(".account_alias")) return "Use a semantic account alias starting with a letter instead of a numeric account index.";
+  if (pathText.endsWith(".account_alias")) return "Use a non-empty semantic account alias or a unique array of up to 32 aliases (gemini_app roles support at most 1 alias).";
   if (pathText.endsWith(".account_ref")) return 'Provide a non-empty account_ref without whitespace or control characters (or omit it when adapter = "default").';
+  if (pathText.endsWith(".extra_args")) return 'Remove forbidden flags such as "--" (all adapters) or "--strategy" (agy_swap) from extra_args.';
   if (pathText.endsWith(".ai_program")) return "Ensure ai_program matches an id defined under [ai_programs.<id>].";
   if (pathText.endsWith(".merge_method")) return "Set merge_method to one of: rebase, squash, merge.";
   if (/^account_bindings\.\d+$/u.test(pathText) && issue.message.includes("duplicate")) {

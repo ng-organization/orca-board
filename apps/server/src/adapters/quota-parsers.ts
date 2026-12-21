@@ -6,6 +6,7 @@ import {
   QuotaUnavailableReasonSchema,
   QuotaWindowSchema,
   parseJson,
+  type AccountBindingEntry,
   type QuotaAccount,
   type QuotaExtraPool,
   type QuotaProvider,
@@ -17,9 +18,10 @@ import {
   POSITIVE_INT_SCHEMA,
   SAFE_RUNNING_INSTANCES_SCHEMA,
   USED_PCT_SCHEMA,
+  buildQuotaParseSuccess,
   buildUnavailableQuotaAccount,
-  computeGroupDataUpdatedAt,
   isPlainObject,
+  mapLimitedPoolFlags,
   normalizeIsoTimestamp,
   normalizePlanLabel,
   resolveDataUpdatedAt,
@@ -36,36 +38,38 @@ export interface ParseQuotaOutputOptions {
   readonly provider: QuotaProvider;
   readonly machineId: string;
   readonly accountsConfig: AccountsConfigMap;
+  readonly accountBindings?: readonly AccountBindingEntry[] | undefined;
+  readonly localCoreId?: string | null | undefined;
   readonly completedAtMs: number;
 }
 
 const STANDARD_ACCOUNT_SCHEMA = z.object({
-  accountId: QuotaAccountIdSchema,
-  slotNumber: POSITIVE_INT_SCHEMA.nullable().optional(),
-  active: z.boolean().optional(),
-  disabled: z.boolean().optional(),
-  planLabel: z.string().nullable().optional(),
-  fiveHour: QuotaWindowSchema.optional(),
-  sevenDay: QuotaWindowSchema.optional(),
-  extraPools: z.array(QuotaExtraPoolSchema).optional(),
-  status: QuotaStatusSchema.optional(),
-  unavailableReason: QuotaUnavailableReasonSchema.nullable().optional(),
-  dataUpdatedAt: z.string().nullable().optional(),
-  lastKnownAt: z.string().nullable().optional(),
-  retryAt: z.string().nullable().optional(),
-  usageFetchedAt: z.string().nullable().optional(),
-  usageAgeSeconds: z.number().nonnegative().nullable().optional(),
+  accountId: QuotaAccountIdSchema, slotNumber: POSITIVE_INT_SCHEMA.nullable().optional(),
+  active: z.boolean().optional(), disabled: z.boolean().optional(), planLabel: z.string().nullable().optional(),
+  fiveHour: QuotaWindowSchema.optional(), sevenDay: QuotaWindowSchema.optional(),
+  extraPools: z.array(QuotaExtraPoolSchema).optional(), status: QuotaStatusSchema.optional(),
+  unavailableReason: QuotaUnavailableReasonSchema.nullable().optional(), dataUpdatedAt: z.string().nullable().optional(),
+  lastKnownAt: z.string().nullable().optional(), retryAt: z.string().nullable().optional(),
+  usageFetchedAt: z.string().nullable().optional(), usageAgeSeconds: z.number().nonnegative().nullable().optional(),
+  rateLimited: z.boolean().optional(), rateLimitedUntil: z.string().nullable().optional(), quarantined: z.boolean().optional(),
 });
 
 const STANDARD_PAYLOAD_SCHEMA = z.object({
   orcaQuotaSchemaVersion: z.literal(1), accounts: z.array(STANDARD_ACCOUNT_SCHEMA), runningInstances: SAFE_RUNNING_INSTANCES_SCHEMA,
 });
 const AGY_BUCKET_SCHEMA = z.object({ usedPct: USED_PCT_SCHEMA, resetsAt: z.string().nullable().optional() });
+const AGY_LIMITED_POOL_ENTRY_SCHEMA = z.object({ until: z.unknown().optional() });
+const AGY_LIMITED_POOLS_SCHEMA = z.object({
+  gemini: AGY_LIMITED_POOL_ENTRY_SCHEMA.nullable().optional(),
+  "3p": AGY_LIMITED_POOL_ENTRY_SCHEMA.nullable().optional(),
+});
 const AGY_ACCOUNT_SCHEMA = z.object({
   number: POSITIVE_INT_SCHEMA, active: z.boolean().optional(), disabled: z.boolean().optional(), usageStatus: z.string(),
   usage: z.record(z.string(), AGY_BUCKET_SCHEMA).nullable().optional(), usageFetchedAt: z.string().nullable().optional(),
   usageAgeSeconds: z.number().nonnegative().nullable().optional(), usageError: z.string().nullable().optional(),
   usageRetryAt: z.string().nullable().optional(), lastGoodFetchedAt: z.string().nullable().optional(),
+  limitedPools: AGY_LIMITED_POOLS_SCHEMA.nullable().optional(),
+  quarantined: z.boolean().optional(),
   plan: z.object({ label: z.string().nullable().optional(), tier: z.string().nullable().optional(), expired: z.boolean().optional() }).nullable().optional(),
 });
 const AGY_PAYLOAD_SCHEMA = z.object({
@@ -94,7 +98,9 @@ const CSWAP_PAYLOAD_SCHEMA = z.object({
 });
 
 function lookupShortName(options: ParseQuotaOutputOptions, accountId: string): string | null {
-  return resolveAccountShortNameByNumber(options.accountsConfig, options.machineId, options.provider, accountId);
+  return resolveAccountShortNameByNumber(options.accountsConfig, options.machineId, options.provider, accountId, {
+    accountBindings: options.accountBindings, localCoreId: options.localCoreId,
+  });
 }
 
 function hasAgyUsageBuckets(accounts: readonly unknown[]): boolean {
@@ -134,26 +140,17 @@ function mapStandardPayload(raw: unknown, options: ParseQuotaOutputOptions): Quo
         ? resolveDataUpdatedAt({ usageFetchedAt: item.usageFetchedAt, usageAgeSeconds: item.usageAgeSeconds, completedAtMs: options.completedAtMs })
         : null;
     return {
-      accountId: item.accountId,
-      slotNumber: parseSlotNumberFromId(item.accountId, item.slotNumber),
-      shortName: lookupShortName(options, item.accountId),
-      active: item.active ?? false,
-      disabled: item.disabled ?? false,
-      planLabel: normalizePlanLabel(item.planLabel),
-      fiveHour: item.fiveHour ?? { status: "not_reported" },
-      sevenDay: item.sevenDay ?? { status: "not_reported" },
-      extraPools: item.extraPools ?? [],
-      status,
-      unavailableReason: status === "unavailable" ? (item.unavailableReason ?? "no_data") : null,
-      dataUpdatedAt,
-      lastKnownAt: normalizeIsoTimestamp(item.lastKnownAt),
-      retryAt: normalizeIsoTimestamp(item.retryAt),
+      accountId: item.accountId, slotNumber: parseSlotNumberFromId(item.accountId, item.slotNumber),
+      shortName: lookupShortName(options, item.accountId), active: item.active ?? false, disabled: item.disabled ?? false,
+      planLabel: normalizePlanLabel(item.planLabel), fiveHour: item.fiveHour ?? { status: "not_reported" },
+      sevenDay: item.sevenDay ?? { status: "not_reported" }, extraPools: item.extraPools ?? [], status,
+      unavailableReason: status === "unavailable" ? (item.unavailableReason ?? "no_data") : null, dataUpdatedAt,
+      lastKnownAt: normalizeIsoTimestamp(item.lastKnownAt), retryAt: normalizeIsoTimestamp(item.retryAt),
+      ...(item.rateLimited === true ? { rateLimited: true, rateLimitedUntil: normalizeIsoTimestamp(item.rateLimitedUntil) } : {}),
+      ...(item.quarantined === true ? { quarantined: true } : {}),
     };
   });
-  return {
-    ok: true, accounts, runningInstances: parsed.data.runningInstances ?? [],
-    groupDataUpdatedAt: computeGroupDataUpdatedAt(accounts),
-  };
+  return buildQuotaParseSuccess(accounts, parsed.data.runningInstances);
 }
 
 function mapAgyBucket(bucket: z.infer<typeof AGY_BUCKET_SCHEMA> | undefined): QuotaWindow {
@@ -202,25 +199,26 @@ function mapParsedToolAccount(params: {
 function mapAgyPayload(raw: unknown, options: ParseQuotaOutputOptions): QuotaParseResult {
   const parsed = AGY_PAYLOAD_SCHEMA.safeParse(raw);
   if (!parsed.success) return schemaMismatchFailure(parsed.error.issues);
-  const accounts: QuotaAccount[] = parsed.data.accounts.map((item) =>
-    mapParsedToolAccount({
+  const accounts: QuotaAccount[] = parsed.data.accounts.map((item) => {
+    const geminiLimited = mapLimitedPoolFlags(item.limitedPools?.gemini);
+    const thirdPartyLimited = mapLimitedPoolFlags(item.limitedPools?.["3p"]);
+    const base = mapParsedToolAccount({
       item, activeAccountNumber: parsed.data.activeAccountNumber, options,
       mapWindows: () => {
         const usage = item.usage;
         if (usage === undefined || usage === null) return null;
         const thirdParty5h = usage["3p-5h"];
         const thirdPartyWeekly = usage["3p-weekly"];
-        const extraPools: QuotaExtraPool[] = thirdParty5h !== undefined || thirdPartyWeekly !== undefined
-          ? [{ poolKey: QUOTA_THIRD_PARTY_POOL_KEY, label: "Third-Party", fiveHour: mapAgyBucket(thirdParty5h), sevenDay: mapAgyBucket(thirdPartyWeekly) }]
-          : [];
+        const extraPools: QuotaExtraPool[] =
+          thirdParty5h !== undefined || thirdPartyWeekly !== undefined || thirdPartyLimited !== null
+            ? [{ poolKey: QUOTA_THIRD_PARTY_POOL_KEY, label: "Third-Party", fiveHour: mapAgyBucket(thirdParty5h), sevenDay: mapAgyBucket(thirdPartyWeekly), ...(thirdPartyLimited !== null ? thirdPartyLimited : {}) }]
+            : [];
         return { fiveHour: mapAgyBucket(usage["gemini-5h"]), sevenDay: mapAgyBucket(usage["gemini-weekly"]), extraPools };
       },
-    }),
-  );
-  return {
-    ok: true, accounts, runningInstances: parsed.data.runningInstances ?? [],
-    groupDataUpdatedAt: computeGroupDataUpdatedAt(accounts),
-  };
+    });
+    return { ...base, ...(geminiLimited !== null ? geminiLimited : {}), ...(item.quarantined === true ? { quarantined: true } : {}) };
+  });
+  return buildQuotaParseSuccess(accounts, parsed.data.runningInstances);
 }
 
 function mapCswapScopedPools(scoped: readonly z.infer<typeof CSWAP_SCOPED_WINDOW_SCHEMA>[] | undefined): QuotaExtraPool[] {
@@ -269,12 +267,7 @@ function mapCswapPayload(raw: unknown, options: ParseQuotaOutputOptions): QuotaP
   const parsed = CSWAP_PAYLOAD_SCHEMA.safeParse(raw);
   if (!parsed.success) return schemaMismatchFailure(parsed.error.issues);
   const accounts = parsed.data.accounts.map((item) => mapCswapAccount(item, parsed.data.activeAccountNumber, options));
-  return {
-    ok: true,
-    accounts,
-    runningInstances: parsed.data.runningInstances ?? [],
-    groupDataUpdatedAt: computeGroupDataUpdatedAt(accounts),
-  };
+  return buildQuotaParseSuccess(accounts, parsed.data.runningInstances);
 }
 
 /**

@@ -99,11 +99,12 @@ function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, option
 }
 
 function createQuotaServiceForRuntime(
-  config: ServerConfig, localProbe: LocalProcessProbe, logger: ServerLogger, nowOpt: { readonly now?: () => Date },
+  config: ServerConfig, orchestration: LoadedOrchestrationConfig, localProbe: LocalProcessProbe, logger: ServerLogger, nowOpt: { readonly now?: () => Date },
 ): QuotaService {
   return createQuotaService({
     commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
-    quotaTools: config.quotaTools, quotaConfig: config.quota, accountsConfig: config.accounts, logger, ...nowOpt,
+    quotaTools: config.quotaTools, quotaConfig: config.quota, accountsConfig: config.accounts,
+    accountBindings: orchestration.accountBindings, logger, ...nowOpt,
     listLocalProcesses: (opts) => localProbe.listProcesses(opts).catch((err: unknown) => {
       if (!isProcessCommandFailure(err)) throw err;
       logger.debug("quota_process_list_failed", { error: err }); return [];
@@ -162,7 +163,8 @@ function createRuntimeAgentAndAlertsServices(params: {
 function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {
   const nowOpt = options?.now !== undefined ? { now: options.now } : {};
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
-  const localProbe = createLocalProcessProbe({ logger }); const quotaService = createQuotaServiceForRuntime(config, localProbe, logger, nowOpt);
+  const localProbe = createLocalProcessProbe({ logger });
+  const quotaService = createQuotaServiceForRuntime(config, orchestration, localProbe, logger, nowOpt);
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const sessionQuotaStore = createSessionQuotaStore({ stateDir: config.paths.stateDir, extraHomePrefixes: [homeOpt.homeDir] });
   const boundPortRef = { port: config.server.port };

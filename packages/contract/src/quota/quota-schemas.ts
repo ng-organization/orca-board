@@ -139,6 +139,8 @@ export const QuotaExtraPoolSchema = z.strictObject({
   label: NonEmailShortTextSchema.nullable().optional(),
   fiveHour: QuotaWindowSchema,
   sevenDay: QuotaWindowSchema,
+  rateLimited: z.boolean().optional(),
+  rateLimitedUntil: IsoTimestampSchema.nullable().optional(),
 });
 export type QuotaExtraPool = z.infer<typeof QuotaExtraPoolSchema>;
 
@@ -157,6 +159,9 @@ export const QuotaAccountSchema = z.strictObject({
   dataUpdatedAt: IsoTimestampSchema.nullable(),
   lastKnownAt: IsoTimestampSchema.nullable(),
   retryAt: IsoTimestampSchema.nullable(),
+  rateLimited: z.boolean().optional(),
+  rateLimitedUntil: IsoTimestampSchema.nullable().optional(),
+  quarantined: z.boolean().optional(),
 });
 export type QuotaAccount = z.infer<typeof QuotaAccountSchema>;
 

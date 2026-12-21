@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { TargetMachineSchema } from "./ai-programs.ts";
+import type { QuotaProvider } from "../quota/quota-schemas.ts";
+import { LOCAL_MACHINE_CODE } from "../shared/identifiers.ts";
+import { TargetMachineSchema, type AiProgramEntry } from "./ai-programs.ts";
 import { AccountAliasSchema } from "./roles.ts";
 
 export const ACCOUNT_SWAP_ADAPTERS = [
@@ -13,6 +15,8 @@ export type AccountSwapAdapter = z.infer<typeof AccountSwapAdapterSchema>;
 
 const NO_WHITESPACE_OR_CONTROL = (value: string): boolean =>
   !/[\s\p{Cc}]/u.test(value);
+
+const AGY_NO_FAILOVER_FLAG = "--no-failover";
 
 const AccountRefSchema = z
   .string()
@@ -32,6 +36,37 @@ const AdapterCommandSchema = z
     "command must not contain whitespace or control characters",
   );
 
+function validateBindingExtraArgs(
+  adapter: AccountSwapAdapter,
+  extraArgs: readonly string[] | undefined,
+  ctx: z.RefinementCtx,
+): void {
+  if (extraArgs === undefined) {
+    return;
+  }
+  for (const arg of extraArgs) {
+    if (arg === "--") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["extraArgs"],
+        message: 'extraArgs must not contain "--" (reserved as wrapper argument separator)',
+      });
+      return;
+    }
+    if (
+      adapter === "agy_swap" &&
+      (arg === "--strategy" || arg.startsWith("--strategy="))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["extraArgs"],
+        message: 'adapter "agy_swap" forbids "--strategy" in extraArgs (failover is disabled by orca-board)',
+      });
+      return;
+    }
+  }
+}
+
 export const AccountBindingEntrySchema = z
   .strictObject({
     machineId: TargetMachineSchema,
@@ -40,6 +75,7 @@ export const AccountBindingEntrySchema = z
     accountRef: AccountRefSchema.optional(),
     command: AdapterCommandSchema.optional(),
     extraArgs: z.array(z.string()).max(64).optional(),
+    lendable: z.boolean().optional(),
   })
   .superRefine((entry, ctx) => {
     if (
@@ -66,6 +102,7 @@ export const AccountBindingEntrySchema = z
         message: 'adapter "default" must not specify accountRef',
       });
     }
+    validateBindingExtraArgs(entry.adapter, entry.extraArgs, ctx);
   });
 export type AccountBindingEntry = z.infer<typeof AccountBindingEntrySchema>;
 
@@ -89,10 +126,99 @@ export const AccountBindingTableSchema = z
   });
 export type AccountBindingTable = z.infer<typeof AccountBindingTableSchema>;
 
+/**
+ * Returns whether `machineId` refers to the local master machine (`"m1"` or `localCoreId`).
+ */
+export function isLocalMachineBindingKey(
+  machineId: string,
+  localCoreId: string | null | undefined,
+): boolean {
+  return (
+    machineId === LOCAL_MACHINE_CODE ||
+    (localCoreId !== undefined &&
+      localCoreId !== null &&
+      localCoreId.length > 0 &&
+      machineId === localCoreId)
+  );
+}
+
+/**
+ * Returns whether a binding's `machineId` matches `targetMachineCoreId`, treating
+ * `"m1"` and `localCoreId` as equivalent keys when targeting the local master machine.
+ */
+export function bindingMatchesTargetMachine(
+  bindingMachineId: string,
+  targetMachineCoreId: string,
+  localCoreId: string | null | undefined,
+): boolean {
+  if (isLocalMachineBindingKey(targetMachineCoreId, localCoreId)) {
+    return isLocalMachineBindingKey(bindingMachineId, localCoreId);
+  }
+  return bindingMachineId === targetMachineCoreId;
+}
+
+/**
+ * Unified lookup for an account binding on `targetMachineCoreId`, treating `"m1"`
+ * and `localCoreId` as equivalent machine keys on the local master host.
+ */
+export function resolveAccountBindingForMachine(
+  bindings: readonly AccountBindingEntry[],
+  targetMachineCoreId: string,
+  localCoreId: string | null | undefined,
+  accountAlias: string | undefined,
+): AccountBindingEntry | null {
+  if (accountAlias === undefined) {
+    return null;
+  }
+  return (
+    bindings.find(
+      (entry) =>
+        entry.accountAlias === accountAlias &&
+        bindingMatchesTargetMachine(
+          entry.machineId,
+          targetMachineCoreId,
+          localCoreId,
+        ),
+    ) ?? null
+  );
+}
+
+/**
+ * Maps an account binding swap adapter to its quota provider domain.
+ * Only `cswap` and `agy_swap` participate in numeric account ID alignment.
+ */
+export function resolveQuotaProviderForBindingAdapter(
+  adapter: AccountSwapAdapter,
+): QuotaProvider | null {
+  if (adapter === "cswap") return "claude_code";
+  if (adapter === "agy_swap") return "agy";
+  return null;
+}
+
+/**
+ * Checks whether an account binding adapter is compatible with an AI program.
+ */
+export function isAccountBindingCompatibleWithProgram(
+  binding: Pick<AccountBindingEntry, "adapter">,
+  program: Pick<AiProgramEntry, "mode" | "adapter">,
+): boolean {
+  if (binding.adapter === "cswap") {
+    return program.adapter === "builtin:claude_code";
+  }
+  if (binding.adapter === "agy_swap") {
+    return program.adapter === "builtin:agy";
+  }
+  if (program.mode === "gemini_app") {
+    return binding.adapter === "default";
+  }
+  return true;
+}
+
 export interface ResolveAccountBindingInput {
   readonly bindings: AccountBindingTable;
   readonly machineId: string;
   readonly accountAlias?: string | undefined;
+  readonly localCoreId?: string | null | undefined;
   readonly machineDisplayName?: string | undefined;
 }
 
@@ -103,15 +229,11 @@ export interface ResolveAccountBindingInput {
 export function resolveAccountBinding(
   input: ResolveAccountBindingInput,
 ): AccountBindingEntry | null {
-  if (input.accountAlias === undefined) {
-    return null;
-  }
-  return (
-    input.bindings.find(
-      (entry) =>
-        entry.machineId === input.machineId &&
-        entry.accountAlias === input.accountAlias,
-    ) ?? null
+  return resolveAccountBindingForMachine(
+    input.bindings,
+    input.machineId,
+    input.localCoreId,
+    input.accountAlias,
   );
 }
 
@@ -119,6 +241,7 @@ export interface WrapCommandWithAccountBindingInput {
   readonly bindings: AccountBindingTable;
   readonly machineId: string;
   readonly accountAlias?: string | undefined;
+  readonly localCoreId?: string | null | undefined;
   readonly machineDisplayName?: string | undefined;
   readonly innerCommand: string;
   readonly innerArgs: readonly string[];
@@ -169,6 +292,21 @@ export function wrapCommandWithAccountBinding(
   }
   const command =
     binding.command ?? (binding.adapter === "cswap" ? "cswap" : "agy-swap");
+  if (binding.adapter === "agy_swap") {
+    const filteredExtraArgs = extraArgs.filter((arg) => arg !== AGY_NO_FAILOVER_FLAG);
+    return {
+      argv: [
+        command,
+        "run",
+        binding.accountRef,
+        AGY_NO_FAILOVER_FLAG,
+        ...filteredExtraArgs,
+        "--",
+        ...input.innerArgs,
+      ],
+      usedDefaultAccount: false,
+    };
+  }
   return {
     argv: [command, "run", binding.accountRef, ...extraArgs, "--", ...input.innerArgs],
     usedDefaultAccount: false,

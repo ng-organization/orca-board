@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { QuotaProvider } from "../quota/quota-schemas.ts";
 
 export const AI_PROGRAM_MODES = ["cli", "gemini_app"] as const;
 export const AiProgramModeSchema = z.enum(AI_PROGRAM_MODES);
@@ -152,4 +153,24 @@ export function resolveModelVendor(
     }
   }
   return null;
+}
+
+/**
+ * Maps an AI program strictly by its `adapter` to its quota provider domain.
+ * Custom adapters and `builtin:gemini_app` have no quota provider (`null`).
+ */
+export function resolveQuotaProviderForAiProgram(
+  program: Pick<AiProgramEntry, "adapter">,
+): QuotaProvider | null {
+  switch (program.adapter) {
+    case "builtin:claude_code":
+      return "claude_code";
+    case "builtin:agy":
+      return "agy";
+    case "builtin:codex":
+      return "codex";
+    case "builtin:gemini_app":
+    case "custom":
+      return null;
+  }
 }
