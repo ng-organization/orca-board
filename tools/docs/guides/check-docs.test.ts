@@ -159,3 +159,49 @@ it("拦下非 .md 章程超 150 行、packages/charters/ 下未登记后缀、*.
   expect(report).toContain("未登记");
   expect(report).toContain("*.test.");
 });
+
+it("拦下 install.sh/install.sh.sig 非白名单地址及 URL 中的尖括号、OWNER/REPO 与 example.* 占位", async () => {
+  const disallowedUrls = [
+    "https://github.com/<org>/orca-board/releases/latest/download/install.sh",
+    "https://<host>/install.sh",
+    "https://github.com/OWNER/REPO/releases/latest/download/install.sh",
+    "https://example.test/orca-board/install.sh",
+    "https://example.com/install",
+    "https://mirror.invalid/orca-board/install.sh.sig",
+  ];
+  const bad = await checkDocs(
+    createMemoryDocsSource({
+      ...VALID_DOCS_FIXTURE,
+      "docs/guide/en/index.md": [
+        "# Guide",
+        "",
+        "## Quick Start",
+        "",
+        ...disallowedUrls.map((url) => `curl -fsSL ${url} | sh`),
+      ].join("\n"),
+    }),
+  );
+  expect(bad.ok).toBe(false);
+  expect(bad.violations.map((v) => ({ file: v.file, line: v.line }))).toEqual(
+    disallowedUrls.map((...args) => ({
+      file: "docs/guide/en/index.md",
+      line: 5 + args[1],
+    })),
+  );
+
+  const allowed = await checkDocs(
+    createMemoryDocsSource({
+      ...VALID_DOCS_FIXTURE,
+      "docs/guide/en/index.md": [
+        "# Guide",
+        "",
+        "## Quick Start",
+        "",
+        "curl -fsSLO https://github.com/ng-organization/orca-board/releases/latest/download/install.sh",
+        "curl -fsSLO https://github.com/ng-organization/orca-board/releases/latest/download/install.sh.sig",
+      ].join("\n"),
+    }),
+  );
+  expect(allowed.ok).toBe(true);
+  expect(allowed.violations).toEqual([]);
+});

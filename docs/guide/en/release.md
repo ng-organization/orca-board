@@ -27,21 +27,26 @@ After verifying the output, commit only `apps/cli/src/release/release-signing.pu
 
 ## Tagging, Stamping, and Publishing
 
-1. Confirm the target commit is on `main`, then create and push a semantic version tag `vX.Y.Z` (run through a prerelease test tag first before the initial public release):
+1. **Dry-run packaging**: To test four-target packaging and smoke checks without consuming a version number or `releaseSeq`, manually run the `release` workflow via `workflow_dispatch` with `dry_run=true`.
+2. **Create and push a tag**: Confirm the target commit is on `main`, then create and push a `vX.Y.Z` tag (the `release` workflow only accepts `vX.Y.Z` tags on `main` and creates a regular draft Release by default):
 
 ```bash
 git tag v<version> main
 git push origin v<version>
 ```
 
-2. The `release` GitHub Actions workflow checks `main` ancestry and the pinned public key, builds all four platform archives, exports `install.sh`, writes `SHA256SUMS.txt` and `release-manifest.json`, generates artifact build provenance attestations for the archives, `SHA256SUMS.txt`, and `install.sh`, and creates a draft Release.
-3. Once the draft Release is ready, run the local stamping command in a local non-AI terminal:
+3. **Draft Release and attestations**: The `release` workflow checks `main` ancestry and the pinned public key, builds all four platform archives, exports `install.sh`, writes `SHA256SUMS.txt` and `release-manifest.json`, generates artifact build provenance attestations for the archives, `SHA256SUMS.txt`, and `install.sh`, and creates a draft Release.
+4. **Local stamping and publication**: Once the draft Release is ready, run the local stamping command in a local non-AI terminal. It verifies the draft assets and attestations, cleanly rebuilds the four archives from the tagged commit, and checks `install.sh` byte for byte before prompting once for the passphrase and uploading both `release-manifest.sig.json` and `install.sh.sig`:
 
 ```bash
+# Formal release: upload both signatures and publish as the latest Release
 pnpm run release:sign -- --tag v<version>
+
+# Rehearse or inspect the stamped draft first without publishing
+pnpm run release:sign -- --tag v<version> --no-publish
 ```
 
-The command verifies the draft assets and build provenance attestations, cleanly rebuilds the four archives from the tagged commit, and checks `install.sh` byte for byte. Only when everything matches does it prompt once for the passphrase, then signs and uploads both `release-manifest.sig.json` and `install.sh.sig` before publishing the Release.
+If you need to publish as a prerelease instead of `latest`, run `gh release edit v<version> --prerelease --repo ng-organization/orca-board` before publishing; note that a published prerelease still consumes that `vX.Y.Z` version number and the strictly monotonic `releaseSeq`.
 
 ## Verifying install.sh and Release Artifacts
 
@@ -77,5 +82,5 @@ pnpm run release:keygen -- --force
 ```
 
 3. Back up the new private key offline to the release key store, then commit the new public key to `apps/cli/src/release/release-signing.pub.pem` on `main`.
-4. Publish a key-rotation announcement stating the retired fingerprint, the new 64-character SHA-256 fingerprint, and the rotated release version, then publish a new release signed with the rotated key.
-5. Machines with an existing installation still pin the old public key and will automatically reject upgrades signed by the new key; people running an existing install must verify the new fingerprint out of band, run `orca uninstall`, and reinstall the rotated release with `--expected-key-fingerprint`.
+4. Publish a key-rotation announcement stating the old public key retirement time and fingerprint, the new 64-character SHA-256 fingerprint, and the rotated release version, then publish a new release signed with the rotated key.
+5. Machines with an existing installation still pin the old public key and will automatically reject upgrades signed by the new key; people running an existing install must verify the new fingerprint out of band, run `orca uninstall`, and reinstall the rotated release with `--expected-key-fingerprint`. Note: if the private key is compromised, existing installations still trust the old key until manually uninstalled and reinstalled, so publish the rotation announcement promptly.
