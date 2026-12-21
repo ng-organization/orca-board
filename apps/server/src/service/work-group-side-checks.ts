@@ -58,7 +58,7 @@ export function validateSideRole(
   if (!isSideTaskRole(role)) {
     return invalidInput(
       "role",
-      `Role "${role.id}" is not a layer-1 non-spawning side task role (layer=${String(role.layer)}, canSpawnChildren=${String(role.canSpawnChildren)}).`,
+      `Role "${role.id}" is not a layer-1 non-spawning read-only side task role (layer=${String(role.layer)}, canSpawnChildren=${String(role.canSpawnChildren)}, toolPolicy=${role.toolPolicy}; side roles require toolPolicy=read_only).`,
     );
   }
   const program = aiPrograms.find((entry) => entry.id === role.aiProgram);

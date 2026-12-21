@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { join, posix } from "node:path";
 import { renderRoleLaunchAssets } from "@orca-board/charters";
+import { HOME_ENV, formatRemoteDefaultPath } from "@orca-board/host-runtime";
 import {
   DEFAULT_SIDE_CONCLUSION_MARKER,
   LOCAL_MACHINE_CODE,
@@ -12,7 +13,7 @@ import {
   type StartSideTaskOutput,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
@@ -25,6 +26,8 @@ import {
 import { resolveTargetMachineFromViews, type ResolvedSpawnTargetMachine } from "./work-group-spawn-checks.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
+
+const SIDE_EXEC_TIMEOUT_SECONDS = 30;
 
 export interface StartSideTaskDeps {
   readonly herdrClient: Pick<HerdrClientPort, "listTerminals" | "execOnMachine">;
@@ -151,22 +154,51 @@ function buildSideEnv(params: {
   };
 }
 
+function sideExecParams(target: ResolvedSpawnTargetMachine, argv: readonly string[]): RemoteExecParams {
+  return {
+    machineName: target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName,
+    ...(target.isLocal ? { onLocalCore: true } : {}),
+    argv,
+    timeoutSeconds: SIDE_EXEC_TIMEOUT_SECONDS,
+  };
+}
+
+async function runSideExec(
+  client: Pick<HerdrClientPort, "execOnMachine">,
+  target: ResolvedSpawnTargetMachine,
+  argv: readonly string[],
+): Promise<string> {
+  const res = await client.execOnMachine(sideExecParams(target, argv));
+  if (res.timed_out || res.code !== 0) {
+    const stderr = res.stderr.toString("utf8").trim();
+    const outcome = res.timed_out ? "timed out" : `exit code ${String(res.code)}`;
+    throw new Error(`side dir ${argv[0] ?? "exec"} failed on "${target.hcMachineName}" (${outcome})${stderr.length > 0 ? `: ${stderr}` : ""}`);
+  }
+  return res.stdout.toString("utf8");
+}
+
+/** 默认隔离目录：本机用 Hub 的数据目录；远端机用远端 HOME 下的默认数据目录，不拿 Hub 本机路径去远端建目录。 */
+async function resolveSideDefaultDir(
+  client: Pick<HerdrClientPort, "execOnMachine">,
+  target: ResolvedSpawnTargetMachine,
+  stateDir: string,
+  sideId: string,
+): Promise<string> {
+  if (target.isLocal) return join(stateDir, "side", sideId);
+  const rawHome = (await runSideExec(client, target, ["printenv", HOME_ENV])).replace(/[\r\n]+$/u, "");
+  if (!rawHome.startsWith("/") || rawHome.includes("\0") || posix.resolve(rawHome) === "/") {
+    throw new Error(`Invalid remote HOME path on "${target.hcMachineName}"`);
+  }
+  return formatRemoteDefaultPath("state", { homePrefix: posix.resolve(rawHome), subpaths: ["side", sideId] });
+}
+
 async function ensureSideDir(
   client: Pick<HerdrClientPort, "execOnMachine">,
   target: ResolvedSpawnTargetMachine,
   dirPath: string,
 ): Promise<void> {
-  for (const argv of [["mkdir", "-p", dirPath], ["chmod", "0700", dirPath]]) {
-    const res = await client.execOnMachine({
-      machineName: target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName,
-      ...(target.isLocal ? { onLocalCore: true } : {}),
-      argv,
-      timeoutSeconds: 30,
-    });
-    if (res.timed_out || res.code !== 0) {
-      throw new Error(`side dir ${argv[0] ?? ""} failed on "${target.hcMachineName}": ${res.stderr.toString("utf8").trim()}`);
-    }
-  }
+  await runSideExec(client, target, ["mkdir", "-p", dirPath]);
+  await runSideExec(client, target, ["chmod", "0700", dirPath]);
 }
 
 async function launchSideTerminal(params: {
@@ -179,15 +211,18 @@ async function launchSideTerminal(params: {
   readonly stateDir: string;
 }): Promise<StartSideTaskOutput> {
   const sideId = `side-${randomBytes(6).toString("hex")}`;
-  const defaultDir = join(params.stateDir, "side", sideId);
-  const outputFile = params.input.outputFile ?? join(defaultDir, "report.md");
+  const needsDefaultDir = params.input.cwd === undefined || params.input.outputFile === undefined;
+  const defaultDir = needsDefaultDir
+    ? await resolveSideDefaultDir(params.deps.herdrClient, params.target, params.stateDir, sideId)
+    : "";
+  const outputFile = params.input.outputFile ?? (params.target.isLocal ? join(defaultDir, "report.md") : posix.join(defaultDir, "report.md"));
   const cwd = params.input.cwd ?? defaultDir;
   const marker = params.input.marker ?? DEFAULT_SIDE_CONCLUSION_MARKER;
   const labels = buildSideLabels({
     role: params.role, program: params.program, outputFile,
     degradedToSameVendor: params.vendorRes.degradedToSameVendor,
   });
-  if (params.input.cwd === undefined || params.input.outputFile === undefined) {
+  if (needsDefaultDir) {
     await ensureSideDir(params.deps.herdrClient, params.target, defaultDir);
   }
   const roleDirPath = posix.join("/tmp", `orca-side-${sideId}`);
