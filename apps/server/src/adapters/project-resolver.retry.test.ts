@@ -224,3 +224,80 @@ it("does not retry definitive non-repo directories", async () => {
   await vi.advanceTimersByTimeAsync(500);
   expect(calls).toBe(1);
 });
+
+it("returns resolving (not local) when --git-common-dir succeeds but remote get-url fails transiently, then recovers", async () => {
+  vi.useFakeTimers();
+  let failOrigin = true;
+  const resolver = track(createProjectResolver({
+    herdrClient: makeUnusedClient(),
+    cacheTtlMs: 300_000,
+    remoteExecTimeoutSeconds: 5,
+    retryBackoffMs: [100],
+    random: () => 1,
+    logger: createNoopLogger(),
+    resolveLocalRealpath: (cwd) => Promise.resolve(cwd),
+    runLocalGit: (cwd, args) => {
+      if (args.includes("--git-common-dir")) return Promise.resolve({ ok: true, stdout: `${cwd}/.git` });
+      if (failOrigin) return Promise.resolve({ ok: false, kind: "transient", reason: "local_git_timeout", durationMs: 3000 });
+      return Promise.resolve({ ok: true, stdout: "https://github.com/org/partial.git" });
+    },
+  }));
+  const first = await resolver.resolveProject({
+    machineCode: "m1", hcMachineName: null, cwd: "/work/partial", machineConnected: true,
+  });
+  expect(first).toEqual(RESOLVING_PROJECT_SUMMARY);
+
+  failOrigin = false;
+  await vi.advanceTimersByTimeAsync(100);
+  const recovered = await resolver.resolveProject({
+    machineCode: "m1", hcMachineName: null, cwd: "/work/partial", machineConnected: true,
+  });
+  expect(recovered.kind).toBe("remote_repo");
+  expect(recovered.name).toBe("partial");
+});
+
+it("treats remote signal and exit code > 128 (e.g. 137 OOM) as transient and preserves persisted cache across restarts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "orca-remote-sig-"));
+  tempDirs.push(dir);
+  const cacheFile = join(dir, PROJECT_RESOLUTION_CACHE_FILE_NAME);
+  const { records, logger } = createWarnRecorder();
+  const onlineClient: HerdrClientPort = {
+    ...makeUnusedClient(),
+    execOnMachine: (p) =>
+      Promise.resolve(fakeHcExecResult({
+        stdout: p.argv.includes("--git-common-dir") ? "/srv/demo/.git" : "https://github.com/org/demo.git",
+        ms: 8,
+      })),
+  };
+  const firstResolver = track(createProjectResolver({
+    herdrClient: onlineClient, cacheTtlMs: 300_000, remoteExecTimeoutSeconds: 5,
+    store: createFileProjectResolutionCacheStore(cacheFile, logger), logger,
+  }));
+  const expected = await firstResolver.resolveProject({
+    machineCode: "m2", hcMachineName: "box", cwd: "/srv/demo", machineConnected: true,
+  });
+  expect(expected.kind).toBe("remote_repo");
+  firstResolver.dispose?.();
+
+  for (const execRes of [
+    fakeHcExecResult({ code: 137, stdout: "", stderr: "Killed", ms: 42 }),
+    { ...fakeHcExecResult({ code: 0, stdout: "", stderr: "", ms: 19 }), signal: 9 },
+  ]) {
+    const flakyResolver = track(createProjectResolver({
+      herdrClient: { ...makeUnusedClient(), execOnMachine: () => Promise.resolve(execRes) },
+      cacheTtlMs: 300_000, remoteExecTimeoutSeconds: 5, retryBackoffMs: [60_000],
+      store: createFileProjectResolutionCacheStore(cacheFile, logger), logger,
+    }));
+    expect(await flakyResolver.resolveProject({
+      machineCode: "m2", hcMachineName: "box", cwd: "/srv/demo", machineConnected: true,
+    })).toEqual(expected);
+    await Promise.resolve();
+    await Promise.resolve();
+    flakyResolver.dispose?.();
+  }
+  expect(records.some((r) => r.fields?.["reason"] === "remote_git_exit_signal_9")).toBe(true);
+  expect(records.some((r) => r.fields?.["reason"] === "remote_git_signal_9")).toBe(true);
+
+  const afterRestart = createFileProjectResolutionCacheStore(cacheFile, logger);
+  expect(afterRestart.listProjectResolutionCache().map((e) => e.project)).toEqual([expected]);
+});

@@ -105,6 +105,27 @@ function remoteTransientOutcome(
   return { ok: false, kind: "transient", reason, durationMs };
 }
 
+function classifyRemoteExecFailure(result: {
+  readonly timed_out: boolean;
+  readonly signal?: number | null | undefined;
+  readonly code?: number | null | undefined;
+}): { readonly kind: "transient" | "git_exit"; readonly reason: string } | null {
+  if (result.timed_out) return { kind: "transient", reason: "remote_git_timeout" };
+  if (result.signal !== null && result.signal !== undefined) {
+    return { kind: "transient", reason: `remote_git_signal_${String(result.signal)}` };
+  }
+  if (result.code === null || result.code === undefined) {
+    return { kind: "transient", reason: "remote_git_signaled" };
+  }
+  if (result.code > 128) {
+    return { kind: "transient", reason: `remote_git_exit_signal_${String(result.code - 128)}` };
+  }
+  if (result.code !== 0) {
+    return { kind: "git_exit", reason: `remote_git_exit_${String(result.code)}` };
+  }
+  return null;
+}
+
 async function runRemoteGit(
   ctx: GitProbeContext,
   machineCode: MachineCode,
@@ -125,14 +146,12 @@ async function runRemoteGit(
       typeof result.ms === "number" && Number.isFinite(result.ms) && result.ms >= 0
         ? result.ms
         : Math.max(0, ctx.now() - startedMs);
-    if (result.timed_out) {
-      return remoteTransientOutcome(ctx, machineCode, "remote_git_timeout", durationMs);
-    }
-    if (result.code === null || result.code === undefined) {
-      return remoteTransientOutcome(ctx, machineCode, "remote_git_signaled", durationMs);
-    }
-    if (result.code !== 0) {
-      return { ok: false, kind: "git_exit", reason: `remote_git_exit_${String(result.code)}` };
+    const failure = classifyRemoteExecFailure(result);
+    if (failure !== null) {
+      if (failure.kind === "transient") {
+        return remoteTransientOutcome(ctx, machineCode, failure.reason, durationMs);
+      }
+      return { ok: false, kind: "git_exit", reason: failure.reason };
     }
     return { ok: true, stdout: result.stdout.toString("utf8").trim() };
   } catch (err: unknown) {
@@ -172,7 +191,7 @@ async function resolveWithGitRunner(params: {
     runGit: params.runGit,
   });
   if (!outcome.cacheable) {
-    return { project: params.lastKnown ?? outcome.project, cacheable: false };
+    return { project: params.lastKnown ?? RESOLVING_PROJECT_SUMMARY, cacheable: false };
   }
   return outcome;
 }
