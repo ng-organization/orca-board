@@ -82,7 +82,7 @@ export const zhCnConversation = {
   "conversation.delivery_retry_cancel": "取消",
   "conversation.delivery_failed": "未送出",
   "conversation.delivery_failed_with_reason": "未送出：{reason}",
-  "conversation.delivery_retry_timed_out": "长时间未连上，已停止重发",
+  "conversation.delivery_retry_timed_out": "长时间未连上，已停止重试",
   "conversation.thinking_toggle": "思考",
   "conversation.trace_join_separator": "、",
   "conversation.trace_pair": "{left}{sep}{right}",
