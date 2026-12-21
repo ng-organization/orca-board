@@ -7,6 +7,7 @@ import {
 import { formatBuiltinCommandHelp, invalidOptionFailure, type GlobalCliFlags } from "../api-definition/arg-router.ts";
 import { runClaudeStatuslineSetupCheck } from "../claude-statusline/claude-statusline-checks.ts";
 import type { ResolvedCliConfig, ResolveCliConfigResult } from "../config/config.ts";
+import { runQuotaToolsSetupStep } from "../config/quota-tool-checks.ts";
 import type { TailscaleCommandRunner } from "../pairing/tailscale.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
 import { CLI_DETAIL_I18N_KEYS, defaultCliTranslator, type CliFailure, type CliTranslator } from "../shared/messages.ts";
@@ -214,6 +215,7 @@ async function executeSetupCommand(options: ExecuteSetupCommandOptions): Promise
   const aiCheck = runAiProgramsCheckStep(env, translator);
   const shimCheck = await runInstallShimsStep({ env, homeDir, adapter, translator, ...optHome });
   const configCheck = runConfigPathsStep(env, config.paths.configFilePath, translator);
+  const quotaChecks = runQuotaToolsSetupStep({ config, env, translator });
   const serviceStep = await runServiceStep({
     env, homeDir, config, adapter, translator, ...optHome,
     ...(args.portOverride !== undefined ? { portOverride: args.portOverride } : {}),
@@ -230,7 +232,7 @@ async function executeSetupCommand(options: ExecuteSetupCommandOptions): Promise
   });
   const extraHomeDirs = config.paths.orcaHomeRoot !== null ? [homeDir, realHomeDir, config.paths.orcaHomeRoot] : [homeDir, realHomeDir];
   const tsStep = await runTailscaleCheckStep({ backendPort: config.port, runTailscaleCommand, extraHomeDirs, translator, skipTailscale: args.skipTailscale });
-  const checks: readonly DiagnosticCheckItem[] = [hcCheck, aiCheck, shimCheck, configCheck, serviceStep.check, statuslineCheck, tsStep.check, buildPairStep(args, translator)];
+  const checks: readonly DiagnosticCheckItem[] = [hcCheck, aiCheck, shimCheck, configCheck, ...quotaChecks, serviceStep.check, statuslineCheck, tsStep.check, buildPairStep(args, translator)];
   const notices = [...serviceStep.notices, ...tsStep.notices];
   return {
     ok: checks.every((c) => c.status !== "fail"), mode: "setup", installRoot: installPaths.installRoot, checks,

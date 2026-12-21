@@ -15,6 +15,7 @@ import { z } from "zod";
 import { formatBuiltinCommandHelp, invalidOptionFailure } from "../api-definition/arg-router.ts";
 import { buildClaudeStatuslineDoctorChecks } from "../claude-statusline/claude-statusline-checks.ts";
 import type { ResolvedCliConfig } from "../config/config.ts";
+import { buildQuotaToolDoctorChecks } from "../config/quota-tool-checks.ts";
 import { checkTailscaleSetup, toPublicTailscaleReport } from "../pairing/tailscale.ts";
 import { redactSensitiveDetail } from "../pairing/tailscale-schemas.ts";
 import { CLI_EXIT_CODES, type CliExitCode } from "../shared/exit-codes.ts";
@@ -283,10 +284,11 @@ export async function executeDoctorCommand(options: ExecuteDoctorCommandOptions)
     adapter: options.adapter, translator: options.translator,
   });
   const statuslineChecks = await buildClaudeStatuslineDoctorChecks({ installPaths, runtimePaths, serviceStateDir: svcCtxRes.ok ? svcCtxRes.serviceStateDir : null, translator: options.translator });
+  const quotaChecks = options.config !== null ? buildQuotaToolDoctorChecks({ config: options.config, env: options.env, translator: options.translator }) : [];
   const schedulingChecks = svcCtxRes.ok ? await inspectDarwinServiceSchedulingCheck(svcCtxRes.opCtx, options.translator) : [];
   const dbChecks = checkDatabaseAndBackups(runtimePaths.dbFile, runtimePaths.backupsDir, options.translator);
   const liveChecks = options.config !== null ? await checkServiceHealthAndTailscale(options, options.config, installInfo.receipt?.buildId ?? null) : [];
-  const checks: readonly DiagnosticCheckItem[] = [...installInfo.checks, ...configChecks, ...depChecks, ...statuslineChecks, ...liveChecks, ...schedulingChecks, ...dbChecks];
+  const checks: readonly DiagnosticCheckItem[] = [...installInfo.checks, ...configChecks, ...depChecks, ...quotaChecks, ...statuslineChecks, ...liveChecks, ...schedulingChecks, ...dbChecks];
   return { ok: checks.every((c) => c.status !== "fail"), readOnly: true, installRoot: installPaths.installRoot, externalPackageManager: installInfo.external.external, externalPackageManagerKind: installInfo.external.kind, receipt: installInfo.receipt, checks };
 }
 
