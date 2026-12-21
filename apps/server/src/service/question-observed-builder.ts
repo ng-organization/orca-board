@@ -16,6 +16,7 @@ import {
   extractObservedQuestionFromBlocks,
   type ExtractedObservedQuestion,
 } from "../adapters/observed-question-extractor.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
 import { scrubHomePaths } from "../adapters/path-scrubber.ts";
 import type { BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
@@ -30,6 +31,7 @@ export interface CollectObservedQuestionsParams {
   readonly boardService: BoardService;
   readonly conversationService?: ConversationService;
   readonly homeDir?: string;
+  readonly logger?: ServerLogger;
   readonly agentsWithActiveHook: ReadonlySet<AgentId>;
   readonly startingQuestionNumber: number;
   readonly nowIso: string;
@@ -47,16 +49,28 @@ const MAX_FULL_TOOL_INPUT_BYTES = 128 * 1024;
 const MAX_FULL_TOOL_INPUT_PAGES = 4;
 
 type ExtractionAttemptResult =
-  | {
-      readonly ok: true;
-      readonly sessionAvailable: boolean;
-      readonly extracted: ExtractedObservedQuestion | null;
-    }
+  | { readonly ok: true; readonly sessionAvailable: boolean; readonly extracted: ExtractedObservedQuestion | null }
   | { readonly ok: false; readonly cause: unknown };
 
 type FallbackScreenReadResult =
   | { readonly ok: true; readonly content: string | null }
   | { readonly ok: false; readonly cause: unknown };
+
+function logExtractFailure(
+  logger: ServerLogger | undefined,
+  agentId: AgentId,
+  stage: "conversation" | "screen",
+  cause: unknown,
+  homeDir: string | undefined,
+): void {
+  if (cause instanceof Error) {
+    logger?.warn("observed_question_extract_failed", {
+      agentId,
+      stage,
+      reason: scrubHomePaths(cause.message, homeDir).slice(0, 200),
+    });
+  }
+}
 
 function sanitizeLoginReason(raw: string | null, homeDir?: string): string | null {
   if (raw === null) return null;
@@ -175,15 +189,13 @@ function canAnswerObservedExtraction(
 async function tryExtractFromConversation(
   conversationService: ConversationService | undefined,
   agentId: AgentId,
+  logger: ServerLogger | undefined,
+  homeDir: string | undefined,
 ): Promise<ExtractionAttemptResult> {
-  if (conversationService === undefined) {
-    return { ok: true, sessionAvailable: false, extracted: null };
-  }
+  if (conversationService === undefined) return { ok: true, sessionAvailable: false, extracted: null };
   try {
     const conv = await conversationService.getConversation({ kind: "owner" }, { agentId, limit: 20 });
-    if (!conv.ok || conv.output.mode !== "conversation") {
-      return { ok: true, sessionAvailable: false, extracted: null };
-    }
+    if (!conv.ok || conv.output.mode !== "conversation") return { ok: true, sessionAvailable: false, extracted: null };
     const fullInputs = await resolveTruncatedRunningInput(
       conversationService, agentId, conv.output.sessionId, conv.output.blocks,
     );
@@ -193,60 +205,64 @@ async function tryExtractFromConversation(
     );
     return { ok: true, sessionAvailable: true, extracted };
   } catch (err: unknown) {
+    logExtractFailure(logger, agentId, "conversation", err, homeDir);
     return { ok: false, cause: err };
   }
 }
 
 async function tryReadFallbackScreen(
   boardService: BoardService,
+  agentId: AgentId,
   terminalId: TerminalId,
-  homeDir?: string,
+  logger: ServerLogger | undefined,
+  homeDir: string | undefined,
 ): Promise<FallbackScreenReadResult> {
   try {
     const screen = await boardService.readTerminalScreen(terminalId, 60);
-    if (!screen.ok || screen.output.content.trim().length === 0) {
-      return { ok: true, content: null };
-    }
+    if (!screen.ok || screen.output.content.trim().length === 0) return { ok: true, content: null };
     return {
       ok: true,
       content: scrubHomePaths(screen.output.content, homeDir).slice(0, MAX_OBSERVED_SCREEN_CHARS),
     };
   } catch (err: unknown) {
+    logExtractFailure(logger, agentId, "screen", err, homeDir);
     return { ok: false, cause: err };
   }
 }
 
-async function buildObservedAgentQuestion(params: {
-  readonly agent: AgentSummary;
-  readonly projectName: string;
-  readonly questionNumber: number;
-  readonly boardService: BoardService;
-  readonly conversationService?: ConversationService;
-  readonly homeDir?: string;
+interface BuildObservedContext {
+  readonly collect: CollectObservedQuestionsParams;
   readonly readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>;
   readonly answerableById: Map<QuestionId, PendingQuestion>;
   readonly extractionUnavailableIds: Set<QuestionId>;
-}): Promise<PendingQuestion> {
-  const { agent, projectName, questionNumber } = params;
+}
+
+async function buildObservedAgentQuestion(
+  agent: AgentSummary,
+  projectName: string,
+  questionNumber: number,
+  ctx: BuildObservedContext,
+): Promise<PendingQuestion> {
+  const { boardService, conversationService, homeDir, logger } = ctx.collect;
   if (agent.waitingKind === "login") {
-    return buildObservedLoginQuestion(agent, projectName, questionNumber, params.homeDir, params.readOnlyIds);
+    return buildObservedLoginQuestion(agent, projectName, questionNumber, homeDir, ctx.readOnlyIds);
   }
   const id = makeObservedQuestionId("obs", agent.id);
-  const extraction = await tryExtractFromConversation(params.conversationService, agent.id);
+  const extraction = await tryExtractFromConversation(
+    conversationService, agent.id, logger, homeDir,
+  );
   const extracted = extraction.ok ? extraction.extracted : null;
   const sessionUnavailable = !extraction.ok || !extraction.sessionAvailable;
   let fallbackScreen: string | null = null;
   if (extracted === null) {
-    if (sessionUnavailable && isObservedAgentReachableForKeys(agent, params.boardService)) {
-      params.extractionUnavailableIds.add(id);
+    if (sessionUnavailable && isObservedAgentReachableForKeys(agent, boardService)) {
+      ctx.extractionUnavailableIds.add(id);
     }
-    const screen = await tryReadFallbackScreen(params.boardService, agent.terminalId, params.homeDir);
+    const screen = await tryReadFallbackScreen(boardService, agent.id, agent.terminalId, logger, homeDir);
     fallbackScreen = screen.ok ? screen.content : null;
   }
-  const answerableOnBoard = canAnswerObservedExtraction(agent, params.boardService, extracted);
-  if (!answerableOnBoard) {
-    params.readOnlyIds.set(id, "observed_terminal_only");
-  }
+  const answerableOnBoard = canAnswerObservedExtraction(agent, boardService, extracted);
+  if (!answerableOnBoard) ctx.readOnlyIds.set(id, "observed_terminal_only");
   const base = {
     id, questionNumber, source: "observed" as const, answerableOnBoard,
     agentId: agent.id, ...questionAgentNameProps(questionAgentNameFields(agent)), provider: agent.provider,
@@ -264,7 +280,7 @@ async function buildObservedAgentQuestion(params: {
           summary: agent.activity, command: null, inputPreview: null, suggestions: [],
         },
       };
-  if (answerableOnBoard) params.answerableById.set(id, built);
+  if (answerableOnBoard) ctx.answerableById.set(id, built);
   return built;
 }
 
@@ -275,27 +291,13 @@ export async function collectObservedQuestions(
   const readOnlyIds = new Map<QuestionId, ObservedReadOnlyReason>();
   const answerableById = new Map<QuestionId, PendingQuestion>();
   const extractionUnavailableIds = new Set<QuestionId>();
+  const ctx: BuildObservedContext = { collect: params, readOnlyIds, answerableById, extractionUnavailableIds };
   let nextSeq = params.startingQuestionNumber;
 
-  const agentsSnapshot = params.boardService.listAgents({ kind: "owner" });
-  for (const project of agentsSnapshot.projects) {
+  for (const project of params.boardService.listAgents({ kind: "owner" }).projects) {
     for (const agent of project.agents) {
-      if (agent.status !== "waiting" || params.agentsWithActiveHook.has(agent.id)) {
-        continue;
-      }
-      items.push(
-        await buildObservedAgentQuestion({
-          agent,
-          projectName: project.name,
-          questionNumber: nextSeq,
-          boardService: params.boardService,
-          ...(params.conversationService !== undefined ? { conversationService: params.conversationService } : {}),
-          ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
-          readOnlyIds,
-          answerableById,
-          extractionUnavailableIds,
-        }),
-      );
+      if (agent.status !== "waiting" || params.agentsWithActiveHook.has(agent.id)) continue;
+      items.push(await buildObservedAgentQuestion(agent, project.name, nextSeq, ctx));
       nextSeq += 1;
     }
   }

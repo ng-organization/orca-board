@@ -23,6 +23,7 @@ import {
 
 const POST_KEYS_RETRY_DELAYS_MS: readonly number[] = [50, 100, 150, 200];
 
+// Conservative post-key boundary: post_key_send_failed may have delivered partial keys, so keysSent is logged as true.
 export const POST_KEY_MISMATCH_REASONS: ReadonlySet<ObservedScreenMismatchReason> = new Set([
   "post_key_send_failed",
   "post_key_screen_read_failed",

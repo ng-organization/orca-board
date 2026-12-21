@@ -229,6 +229,7 @@ class QuestionServiceImpl implements QuestionService {
       boardService: this.options.boardService,
       ...(this.options.conversationService !== undefined ? { conversationService: this.options.conversationService } : {}),
       ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
+      logger: this.options.logger,
       agentsWithActiveHook: this.activeHookAgents(), startingQuestionNumber: this.nextQuestionNumber + 10_000, nowIso,
     });
     return this.observedTracker.applyCollected(observed);

@@ -119,17 +119,21 @@ function createHarness() {
   const boardService = makeTestBoardService(terminal, state);
   const conversationService = makeTestConversationService(state);
   const ops: Array<{ readonly action: string; readonly fields: Readonly<Record<string, unknown>> }> = [];
+  const warns: Array<{ readonly event: string; readonly fields: Readonly<Record<string, unknown>> }> = [];
   const logger: ServerLogger = {
     ...createNoopLogger(),
     operation: (action, fields) => {
       ops.push({ action, fields: sanitizeLogFields(fields ?? {}, createDefaultSanitizerContext()) });
     },
+    warn: (event, fields) => {
+      warns.push({ event, fields: sanitizeLogFields(fields ?? {}, createDefaultSanitizerContext()) });
+    },
   };
   const tracker = new ObservedQuestionTracker();
   const collect = async () => tracker.applyCollected(await collectObservedQuestions({
-    boardService, conversationService, agentsWithActiveHook: new Set(), startingQuestionNumber: 10001, nowIso: "2026-12-20T11:45:00.000Z",
+    boardService, conversationService, logger, agentsWithActiveHook: new Set(), startingQuestionNumber: 10001, nowIso: "2026-12-20T11:45:00.000Z",
   }));
-  return { terminal, state, boardService, ops, logger, tracker, collect };
+  return { terminal, state, boardService, ops, warns, logger, tracker, collect };
 }
 
 it("#1058 rejects uncached ps_error answer without pressing keys and records sanitized operation logs for pre/post-key failures", async () => {
@@ -150,6 +154,10 @@ it("#1058 rejects uncached ps_error answer without pressing keys and records san
   expect(h.ops.at(-1)).toEqual({
     action: "observed_question_answer_failed",
     fields: { questionId: "q:obs_m1_t1", agentId: "m1:t1", errorCode: "QUESTION_NOT_ANSWERABLE_ON_BOARD", reason: "observed_terminal_only", keysSent: false },
+  });
+  expect(h.warns.at(-1)).toMatchObject({
+    event: "observed_question_extract_failed",
+    fields: { agentId: "m1:t1", stage: "conversation", reason: "ps -eo pid=,ppid=,comm= timed out" },
   });
 
   h.state.mode = "ok";

@@ -15,8 +15,9 @@ import {
 const ALLOW_ONCE_LABEL_RE = /^(?:yes|allow|allow once|yes,\s*allow once)$/iu;
 const DENY_LABEL_RE = /^(?:no\b|deny\b)/iu;
 // Matches English and CJK ("提交", "确认", "下一步") submit rows using escapes for lint rule compliance.
-const SUBMIT_ROW_LABEL_RE =
-  /^(?:submit|confirm|done|next)\b|^(?:\u63d0\u4ea4|\u786e\u8ba4|\u4e0b\u4e00\u6b65)/iu;
+const SUBMIT_ROW_EXACT_RE =
+  /^(?:submit|confirm|done|next|\u63d0\u4ea4|\u786e\u8ba4|\u4e0b\u4e00\u6b65)$/iu;
+const UNEDITED_FREE_TEXT_PLACEHOLDER_RE = /^type something\.?$/iu;
 
 export type ScreenKeyPlanResult =
   | { readonly ok: true; readonly keys: readonly string[] }
@@ -51,18 +52,31 @@ function buildMultiSelectKeys(
       return { ok: false, reason: "option_missing" };
     }
   }
-  const submitRow = screenOptions
-    .slice(item.options.length)
-    .find((opt) => SUBMIT_ROW_LABEL_RE.test(opt.cleanLabel));
+  const submitRow = screenOptions.find(
+    (opt) =>
+      opt.index >= item.options.length &&
+      opt.optionNumber === null &&
+      opt.checked === null &&
+      SUBMIT_ROW_EXACT_RE.test(opt.cleanLabel),
+  );
   if (submitRow === undefined) {
     return { ok: false, reason: "option_missing" };
+  }
+  for (let idx = item.options.length; idx < submitRow.index; idx += 1) {
+    const extraOpt = screenOptions[idx];
+    if (
+      extraOpt === undefined ||
+      extraOpt.checked === true ||
+      !UNEDITED_FREE_TEXT_PLACEHOLDER_RE.test(extraOpt.cleanLabel)
+    ) {
+      return { ok: false, reason: "option_order_mismatch" };
+    }
   }
   const wanted = new Set(selectedLabels);
   const keys: string[] = [];
   let current = cursorIndex;
-  for (let idx = 0; idx < submitRow.index; idx += 1) {
-    const itemOpt = item.options[idx];
-    const shouldBeChecked = itemOpt !== undefined && wanted.has(itemOpt.label);
+  for (const [idx, itemOpt] of item.options.entries()) {
+    const shouldBeChecked = wanted.has(itemOpt.label);
     const isChecked = screenOptions[idx]?.checked === true;
     if (shouldBeChecked !== isChecked) {
       keys.push(...buildMoveKeys(current, idx), "space");
