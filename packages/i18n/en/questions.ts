@@ -67,5 +67,7 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
     "Keys were sent, but re-reading the terminal screen failed. The terminal result cannot be confirmed. Check the terminal screen.",
   "questions.mismatch_unchanged_after_keys":
     "Keys were sent, but the terminal screen did not change. Check the terminal screen to confirm the result.",
+  "questions.error_submit_internal_with_id":
+    "Failed to submit answer. Retry shortly (error ID {errorId}).",
   "questions.error_stale_dismiss": "Dismiss",
 });

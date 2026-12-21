@@ -18,6 +18,7 @@ export type QuestionFeedbackNotice =
       readonly agentId: AgentId | null;
       readonly errorCode: BoardApiErrorCode;
       readonly mismatchReason?: ObservedScreenMismatchReason | null | undefined;
+      readonly errorId?: string | null | undefined;
     };
 
 export interface ApprovalDecisionAnchor {

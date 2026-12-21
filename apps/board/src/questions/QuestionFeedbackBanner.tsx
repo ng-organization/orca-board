@@ -53,6 +53,15 @@ function formatFeedbackText(
       if (feedback.errorCode === "OBSERVED_SCREEN_MISMATCH") {
         return formatObservedScreenMismatchError(locale, feedback.mismatchReason ?? null);
       }
+      if (
+        (feedback.errorCode === "INTERNAL_ERROR" || feedback.errorCode === "UNKNOWN_ERROR") &&
+        feedback.errorId !== undefined &&
+        feedback.errorId !== null
+      ) {
+        return t(locale, "questions.error_submit_internal_with_id", {
+          errorId: feedback.errorId,
+        });
+      }
       return formatBoardApiError(locale, feedback.errorCode, { suppressTailscaleHint });
   }
 }
