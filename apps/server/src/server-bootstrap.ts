@@ -71,6 +71,8 @@ export function resolveProjectResolver(
     lookupRemoteRepo: (projectId) => resolver.lookupRemoteRepo?.(projectId) ?? Promise.resolve(null),
     clearCache: () => { resolver.clearCache(); },
     ...(resolver.onProjectResolved !== undefined ? { onProjectResolved: (l) => resolver.onProjectResolved?.(l) ?? (() => undefined) } : {}),
+    ...(resolver.setRetryActiveChecker !== undefined ? { setRetryActiveChecker: (c) => { resolver.setRetryActiveChecker?.(c); } } : {}),
+    ...(resolver.pruneInactiveRetries !== undefined ? { pruneInactiveRetries: () => { resolver.pruneInactiveRetries?.(); } } : {}),
     ...(resolver.cancelRetry !== undefined ? { cancelRetry: (m, c) => { resolver.cancelRetry?.(m, c); } } : {}),
     ...(resolver.cancelRetriesForMachine !== undefined ? { cancelRetriesForMachine: (m) => { resolver.cancelRetriesForMachine?.(m); } } : {}),
     ...(resolver.dispose !== undefined ? { dispose: () => { resolver.dispose?.(); } } : {}),

@@ -48,6 +48,8 @@ export interface ProjectResolverPort {
   lookupRemoteRepo(projectId: ProjectId): Promise<string | null>;
   clearCache(): void;
   onProjectResolved?(listener: (event: ProjectResolvedNotification) => void): () => void;
+  setRetryActiveChecker?(checker: ((machineCode: MachineCode, cwd: string) => boolean) | null): void;
+  pruneInactiveRetries?(): void;
   cancelRetry?(machineCode: MachineCode, cwd: string): void;
   cancelRetriesForMachine?(machineCode: MachineCode): void;
   dispose?(): void;
@@ -94,6 +96,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
   private readonly inflight = new Map<string, Promise<ProjectSummary>>();
   private readonly retryStates = new Map<string, RetryState>();
   private readonly resolvedListeners = new Set<(event: ProjectResolvedNotification) => void>();
+  private isRetryDirectoryActive: ((machineCode: MachineCode, cwd: string) => boolean) | null = null;
   private disposed = false;
 
   constructor(options: ProjectResolverOptions) {
@@ -139,22 +142,29 @@ class ProjectResolverImpl implements ProjectResolverPort {
     );
   }
 
+  private isDirectoryStillActive(input: ResolveProjectInput): boolean {
+    if (this.disposed) return false;
+    if (input.machineCode !== LOCAL_MACHINE_CODE && !input.machineConnected) return false;
+    return this.isRetryDirectoryActive === null || this.isRetryDirectoryActive(input.machineCode, input.cwd);
+  }
+
   private scheduleRetry(key: string, input: ResolveProjectInput): void {
-    if (this.disposed) return;
-    if (input.machineCode !== LOCAL_MACHINE_CODE && !input.machineConnected) {
+    if (!this.isDirectoryStillActive(input)) {
       this.clearRetryState(key);
       return;
     }
     const existing = this.retryStates.get(key);
-    if (existing?.timer !== null && existing?.timer !== undefined) {
-      clearTimeout(existing.timer);
-    }
+    if (existing?.timer !== null && existing?.timer !== undefined) clearTimeout(existing.timer);
     const attempt = (existing?.attempt ?? 0) + 1;
     const delayMs = computeRetryDelayMs(attempt, this.retryBackoffMs, this.random);
     const state: RetryState = { attempt, timer: null, lastInput: input };
     const timer = setTimeout(() => {
       state.timer = null;
-      if (this.disposed || this.retryStates.get(key) !== state) return;
+      if (this.retryStates.get(key) !== state) return;
+      if (!this.isDirectoryStillActive(state.lastInput)) {
+        this.clearRetryState(key);
+        return;
+      }
       this.runBackgroundAttempt(state.lastInput, key);
     }, delayMs);
     timer.unref();
@@ -162,18 +172,12 @@ class ProjectResolverImpl implements ProjectResolverPort {
     this.retryStates.set(key, state);
   }
 
-  private persistDefinitiveOutcome(
-    input: ResolveProjectInput,
-    outcome: UncachedProjectOutcome,
-  ): void {
+  private persistDefinitiveOutcome(input: ResolveProjectInput, outcome: UncachedProjectOutcome): void {
     if (this.options.store === undefined) return;
     if (isPersistableProject(outcome.project)) {
       this.options.store.upsertProjectResolutionCache({
-        machineCode: input.machineCode,
-        cwd: input.cwd,
-        project: outcome.project,
-        normalizedRemote: outcome.normalizedRemote ?? null,
-        updatedAt: new Date(this.now()).toISOString(),
+        machineCode: input.machineCode, cwd: input.cwd, project: outcome.project,
+        normalizedRemote: outcome.normalizedRemote ?? null, updatedAt: new Date(this.now()).toISOString(),
       });
       return;
     }
@@ -193,66 +197,38 @@ class ProjectResolverImpl implements ProjectResolverPort {
     }
   }
 
-  private applyOutcome(
-    input: ResolveProjectInput,
-    key: string,
-    outcome: UncachedProjectOutcome,
-    isBackground: boolean,
-  ): ProjectSummary {
+  private applyOutcome(input: ResolveProjectInput, key: string, outcome: UncachedProjectOutcome, isBackground: boolean): ProjectSummary {
     if (this.disposed) return outcome.project;
     if (outcome.project.kind === "remote_repo" && outcome.normalizedRemote !== undefined) {
       this.remoteReposByProjectId.set(outcome.project.id, outcome.normalizedRemote);
     }
     if (!outcome.cacheable) {
-      if (input.machineCode === LOCAL_MACHINE_CODE || input.machineConnected) {
-        this.scheduleRetry(key, input);
-      } else {
-        this.clearRetryState(key);
-      }
+      if (input.machineCode === LOCAL_MACHINE_CODE || input.machineConnected) this.scheduleRetry(key, input);
+      else this.clearRetryState(key);
       return outcome.project;
     }
     const prevLastKnown = this.lastKnownProjects.get(key);
     const wasRetrying = this.retryStates.has(key);
     this.clearRetryState(key);
-    this.cache.set(key, {
-      project: outcome.project,
-      expiresAtMs: this.now() + this.options.cacheTtlMs,
-    });
-    if (outcome.project.kind === "other") {
-      this.lastKnownProjects.delete(key);
-    } else {
-      this.lastKnownProjects.set(key, outcome.project);
-    }
+    this.cache.set(key, { project: outcome.project, expiresAtMs: this.now() + this.options.cacheTtlMs });
+    if (outcome.project.kind === "other") this.lastKnownProjects.delete(key);
+    else this.lastKnownProjects.set(key, outcome.project);
     this.persistDefinitiveOutcome(input, outcome);
     if (isBackground && (wasRetrying || !projectSummaryEquals(prevLastKnown, outcome.project))) {
-      this.notifyResolved({
-        machineCode: input.machineCode,
-        cwd: input.cwd,
-        project: outcome.project,
-      });
+      this.notifyResolved({ machineCode: input.machineCode, cwd: input.cwd, project: outcome.project });
     }
     return outcome.project;
   }
 
-  private runAttempt(
-    input: ResolveProjectInput,
-    key: string,
-    isBackground: boolean,
-  ): Promise<ProjectSummary> {
+  private runAttempt(input: ResolveProjectInput, key: string, isBackground: boolean): Promise<ProjectSummary> {
     const existing = this.inflight.get(key);
     if (existing !== undefined) return existing;
     const promise = probeProjectOnce({
-      ctx: this.probeCtx,
-      machineCode: input.machineCode,
-      hcMachineName: input.hcMachineName,
-      cwd: input.cwd,
-      machineConnected: input.machineConnected,
-      lastKnown: this.lastKnownProjects.get(key),
+      ctx: this.probeCtx, machineCode: input.machineCode, hcMachineName: input.hcMachineName,
+      cwd: input.cwd, machineConnected: input.machineConnected, lastKnown: this.lastKnownProjects.get(key),
     })
       .then((outcome) => this.applyOutcome(input, key, outcome, isBackground))
-      .finally(() => {
-        this.inflight.delete(key);
-      });
+      .finally(() => { this.inflight.delete(key); });
     this.inflight.set(key, promise);
     return promise;
   }
@@ -288,9 +264,17 @@ class ProjectResolverImpl implements ProjectResolverPort {
 
   onProjectResolved(listener: (event: ProjectResolvedNotification) => void): () => void {
     this.resolvedListeners.add(listener);
-    return () => {
-      this.resolvedListeners.delete(listener);
-    };
+    return () => { this.resolvedListeners.delete(listener); };
+  }
+
+  setRetryActiveChecker(checker: ((machineCode: MachineCode, cwd: string) => boolean) | null): void {
+    this.isRetryDirectoryActive = checker;
+  }
+
+  pruneInactiveRetries(): void {
+    for (const [key, state] of [...this.retryStates.entries()]) {
+      if (!this.isDirectoryStillActive(state.lastInput)) this.clearRetryState(key);
+    }
   }
 
   cancelRetry(machineCode: MachineCode, cwd: string): void {
@@ -312,6 +296,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
 
   dispose(): void {
     this.disposed = true;
+    this.isRetryDirectoryActive = null;
     for (const key of [...this.retryStates.keys()]) this.clearRetryState(key);
     this.resolvedListeners.clear();
   }

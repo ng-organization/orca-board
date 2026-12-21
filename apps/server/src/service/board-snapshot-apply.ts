@@ -162,6 +162,7 @@ export async function reconcileSingleTerminalOnBoard(
   if (result.status === "unknown_machine") return null;
   if (result.status === "removed") {
     syncOtherProjectsOnBoard(state);
+    state.options.projectResolver.pruneInactiveRetries?.();
     return result.agentId;
   }
   const { prepared } = result;
@@ -173,6 +174,7 @@ export async function reconcileSingleTerminalOnBoard(
   );
   applyPreparedOnBoard(state, prepared);
   syncOtherProjectsOnBoard(state, prepared.terminalId);
+  state.options.projectResolver.pruneInactiveRetries?.();
   return prepared.agentId;
 }
 
@@ -248,6 +250,7 @@ export async function applySnapshotToBoard(
     isInitial: snapshot.source === "initial",
   });
   state.preRestartAgentIds.clear();
+  state.options.projectResolver.pruneInactiveRetries?.();
   state.pruneExpiredCrashes();
 }
 

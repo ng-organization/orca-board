@@ -9,7 +9,10 @@ import {
 } from "./board-agent-publishing.ts";
 import { filterProjectGroupsForIdentity } from "./board-helpers.ts";
 import type { MachineRuntimeInfo } from "./board-machine-registry.ts";
-import { reconcileTerminalsForResolvedDirectoryOnBoard } from "./board-project-retry-sync.ts";
+import {
+  isDirectoryActiveOnBoard,
+  reconcileTerminalsForResolvedDirectoryOnBoard,
+} from "./board-project-retry-sync.ts";
 import {
   applyFactEventToBoard, applySnapshotToBoard, reconcileSingleTerminalOnBoard,
   syncMachinesFromHerdrOnBoard, syncOtherProjectsOnBoard, syncPublishedReachabilityOnBoard,
@@ -83,6 +86,9 @@ class BoardServiceImpl implements BoardService {
   private isStopped(): boolean { return this.stopped; }
 
   async start(): Promise<void> {
+    this.state.options.projectResolver.setRetryActiveChecker?.((machineCode, cwd) =>
+      isDirectoryActiveOnBoard(this.state, machineCode, cwd),
+    );
     this.unsubscribeProjectResolved?.();
     this.unsubscribeProjectResolved =
       this.state.options.projectResolver.onProjectResolved?.((event) => {
@@ -125,6 +131,8 @@ class BoardServiceImpl implements BoardService {
     if (this.crashPruneTimer !== null) { clearInterval(this.crashPruneTimer); this.crashPruneTimer = null; }
     this.unsubscribeProjectResolved?.();
     this.unsubscribeProjectResolved = null;
+    this.state.options.projectResolver.setRetryActiveChecker?.(() => false);
+    this.state.options.projectResolver.pruneInactiveRetries?.();
     this.state.nameLabelWriter.markStopping();
     this.state.seenLabelWriter.markStopping();
     this.state.statusClearTracker.close();
