@@ -7,7 +7,7 @@ import {
   type ProjectId,
   type TerminalId,
 } from "@orca-board/contract";
-import { parseKnownTeamRole } from "./role-labels.ts";
+import { isSideRole, parseKnownTeamRole } from "./role-labels.ts";
 
 export interface PinOrderKey {
   readonly pinnedAt: string;
@@ -45,6 +45,7 @@ export interface GroupEntry {
 type TeamRole =
   | { readonly kind: "liaison" }
   | { readonly kind: "dispatcher" }
+  | { readonly kind: "side" }
   | { readonly kind: "lead"; readonly group: string }
   | { readonly kind: "member"; readonly group: string };
 
@@ -111,11 +112,13 @@ function classifyTeamRole(
   groupLabel: string | null,
 ): TeamRole | null {
   const known = parseKnownTeamRole(roleLabel);
-  if (known === null) return null;
-  if (known === "liaison" || known === "dispatcher") return { kind: known };
-  const group = groupLabel !== null && groupLabel.trim().length > 0 ? groupLabel : null;
-  if (group === null) return null;
-  return known === "lead" ? { kind: "lead", group } : { kind: "member", group };
+  if (known !== null) {
+    if (known === "liaison" || known === "dispatcher") return { kind: known };
+    const group = groupLabel !== null && groupLabel.trim().length > 0 ? groupLabel : null;
+    if (group === null) return null;
+    return known === "lead" ? { kind: "lead", group } : { kind: "member", group };
+  }
+  return isSideRole(roleLabel, groupLabel) ? { kind: "side" } : null;
 }
 
 function termNodeKey(terminalId: TerminalId): string {
@@ -218,7 +221,7 @@ function buildProjectAnchors(entries: readonly TerminalEntry[]): ProjectAnchors 
 
   for (const entry of entries) {
     const role = classifyTeamRole(entry.roleLabel, entry.groupLabel);
-    if (role === null) continue;
+    if (role === null || role.kind === "side") continue;
     if (role.kind === "liaison") liaisons.push(entry);
     else if (role.kind === "dispatcher") dispatchers.push(entry);
     else {
@@ -254,6 +257,7 @@ function resolveTeamParentKey(
     case "liaison":
       return null;
     case "dispatcher":
+    case "side":
       return anchors.primaryLiaisonKey;
     case "lead":
       return groupNodeKey(entry.projectId, role.group);
