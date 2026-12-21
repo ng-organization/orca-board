@@ -250,23 +250,14 @@ export function buildSpawnUrlConfig(params: {
 }
 
 export function createCoreBoardAndWorkGroups(params: {
-  readonly config: ServerConfig;
-  readonly orchestration: LoadedOrchestrationConfig;
-  readonly herdrClient: HerdrClientPort;
-  readonly herdrDispatch: HerdrDispatchPort;
-  readonly projectResolver: ProjectResolverPort;
-  readonly store: StoragePort;
-  readonly authService: AuthService;
-  readonly quotaService?: QuotaService;
-  readonly getApiBaseUrl: () => string;
-  readonly getRemoteApiBaseUrl: () => string | null;
-  readonly allowInsecureRemoteSpawnUrl: boolean;
-  readonly githubMergeAdapter?: GithubMergeAdapter;
-  readonly mergePollIntervalMs?: number;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly logger: ServerLogger;
-  readonly homeOpt: { readonly homeDir: string };
-  readonly nowOpt: { readonly now?: () => Date };
+  readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
+  readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
+  readonly projectResolver: ProjectResolverPort; readonly store: StoragePort;
+  readonly authService: AuthService; readonly quotaService?: QuotaService;
+  readonly getApiBaseUrl: () => string; readonly getRemoteApiBaseUrl: () => string | null;
+  readonly allowInsecureRemoteSpawnUrl: boolean; readonly githubMergeAdapter?: GithubMergeAdapter;
+  readonly mergePollIntervalMs?: number; readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
 }): { readonly boardService: BoardService; readonly workGroupService: WorkGroupService; readonly eventBus: BoardEventBus } {
   let observer: HerdrActivityObserver | null = null;
   const observedHerdrClient = wrapHerdrClientWithObserver(params.herdrClient, () => observer, (err) => {
@@ -302,10 +293,7 @@ export function createCoreBoardAndWorkGroups(params: {
     eventBus.closeSubscribersForDevice(deviceId);
     if (deviceId.startsWith("dev:")) return;
     void workGroupService.removeMachineQuoteSnapshot(deviceId).catch((err: unknown) => {
-      params.logger.warn("work_group_quote_snapshot_remove_failed", {
-        machine: deviceId,
-        reason: err instanceof Error ? err.message : String(err),
-      });
+      params.logger.warn("work_group_quote_snapshot_remove_failed", { machine: deviceId, reason: err instanceof Error ? err.message : String(err) });
     });
   });
   observer = { onSnapshot: (s) => workGroupService.handleHerdrSnapshot(s), onEvent: (e) => workGroupService.handleHerdrFactEvent(e) };
