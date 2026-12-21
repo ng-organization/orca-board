@@ -262,6 +262,7 @@ export * from "./config/ai-programs.ts";
 export * from "./config/roles.ts";
 export * from "./config/workflow.ts";
 export * from "./config/project-merge.ts";
+export * from "./work-groups/machine-selection.ts";
 export * from "./work-groups/slot-schemas.ts";
 export * from "./work-groups/work-group-merge-schemas.ts";
 export * from "./work-groups/work-group-schemas.ts";
