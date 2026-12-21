@@ -26,13 +26,12 @@ export function useRecentErrorsBoardState(params: {
   readonly onManualNavigate: () => void;
   readonly onSelectRecentErrorsPage: () => void;
   readonly onToggleRecentErrorsPage: () => void;
-  readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }): RecentErrorsBoardController {
-  const { enabled, apiBundle, onManualNavigate, onSelectRecentErrorsPage, onToggleRecentErrorsPage, onUnauthorized, onVersionMismatch } = params;
+  const { enabled, apiBundle, onManualNavigate, onSelectRecentErrorsPage, onToggleRecentErrorsPage, onVersionMismatch } = params;
   const [highlightedErrorId, setHighlightedErrorId] = useState<RecentErrorId | null>(null);
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
-  const badge = useRecentErrorCount({ enabled, apiBundle, onUnauthorized, onVersionMismatch });
+  const badge = useRecentErrorCount({ enabled, apiBundle, onVersionMismatch });
 
   const onOpenRecentErrors = useCallback(
     (highlightId?: RecentErrorId | null): void => {

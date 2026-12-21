@@ -4,7 +4,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import { BoardAlerts, doesOfflineNoticeShowTailscaleHint, resolveVisibleBoardAlerts, useForegroundQuietWindow } from "./agents/alerts/BoardAlerts.tsx";
 import { useRecentErrorsBoardState } from "./agents/alerts/use-recent-errors-nav.ts";
-import { defaultReloadPage, formatBoardDocumentTitle, readIsWideViewport, subscribeWideViewport } from "./agents/shell/board-viewport.ts";
+import { defaultReloadPage, formatBoardDocumentTitle, readIsWideViewport, subscribeWideViewport } from "./agents/sidebar/board-viewport.ts";
 import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { isMainStageSubpage, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
@@ -163,7 +163,6 @@ function usePinnedDefaultNavigation(
     onManualNavigate: autoOpen.markManualNavigation,
     onSelectRecentErrorsPage: useCallback((): void => { setActiveMainPage("recent_errors"); }, [setActiveMainPage]),
     onToggleRecentErrorsPage: useCallback((): void => { setActiveMainPage((prev) => (prev === "recent_errors" ? null : "recent_errors")); }, [setActiveMainPage]),
-    onUnauthorized: state.handleUnauthorized,
     onVersionMismatch: state.handleVersionMismatch,
   });
   const handlers = createSelectionHandlers({

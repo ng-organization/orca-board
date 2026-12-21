@@ -1,9 +1,9 @@
 import type { Locale, LocalizedText } from "@orca-board/i18n";
 import type { ReactElement, RefObject } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import type { SafeJsxChildren } from "./ShellDrawer.tsx";
-import { SidebarBottomEntries, type BottomNavEntry } from "./SidebarBottomEntries.tsx";
-import { SidebarHeader, type SidebarRecentErrorsEntry } from "./SidebarHeader.tsx";
+import type { SafeJsxChildren } from "../shell/ShellDrawer.tsx";
+import { SidebarBottomEntries, type BottomNavEntry } from "../shell/SidebarBottomEntries.tsx";
+import { SidebarHeader, type SidebarRecentErrorsEntry } from "../shell/SidebarHeader.tsx";
 
 export interface SidebarChromeNavHandlers {
   readonly onOpenDevices: () => void;
