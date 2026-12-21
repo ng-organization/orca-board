@@ -130,6 +130,7 @@ interface DetectStalledLeadsInput {
   readonly terminals: readonly HerdrTerminal[];
   readonly slots?: readonly SlotHolderLike[];
   readonly completedGroupIds?: IdCollection;
+  readonly activeMergeGroupIds?: IdCollection;
   readonly limits: { readonly stallMinutes: number };
   readonly nowMs: number;
 }
@@ -139,6 +140,7 @@ export function detectStalledLeads(input: DetectStalledLeadsInput): readonly Lea
   const events: LeadStallEvent[] = [];
   for (const roster of input.rosters) {
     if (collectionHas(input.completedGroupIds, roster.groupId)) continue;
+    if (collectionHas(input.activeMergeGroupIds, roster.groupId)) continue;
     const event = evaluateStalledLead({ roster, terminals: input.terminals, slots: input.slots, thresholdMs, nowMs: input.nowMs });
     if (event !== null) events.push(event);
   }

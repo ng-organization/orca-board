@@ -26,6 +26,7 @@ import {
 } from "./board-terminal-screen.ts";
 import { executeRenameAgent } from "./board-agent-rename.ts";
 import { executePinTerminal } from "./board-terminal-pin.ts";
+import type { ActiveMergeTaskSummary, WorkGroupBoardContext } from "./board-activity-state.ts";
 import { buildDecoratedOwnerProjects } from "./plain-terminal-registry.ts";
 import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
 import {
@@ -149,11 +150,12 @@ class BoardServiceImpl implements BoardService {
 
   private buildOwnerProjectGroups(): ProjectGroup[] {
     return buildDecoratedOwnerProjects({
-      projectsById: this.state.projectsById,
-      publishedByAgentId: this.state.publishedByAgentId,
-      activitiesByAgentId: this.state.activitiesByAgentId,
-      conversationSeqByAgentId: this.state.conversationSeqByAgentId,
-      plainTerminals: this.state.plainTerminals,
+      projectsById: this.state.projectsById, publishedByAgentId: this.state.publishedByAgentId,
+      activitiesByAgentId: this.state.activitiesByAgentId, conversationSeqByAgentId: this.state.conversationSeqByAgentId,
+      plainTerminals: this.state.plainTerminals, activityTracker: this.state.activityTracker,
+      addressByAgentId: this.state.addressByAgentId, terminalsByAddress: this.state.terminalsByAddress,
+      activeMergeTasks: this.state.activeMergeTasks, workGroupContext: this.state.workGroupContext,
+      stallMinutes: this.state.stallMinutes, nowMs: this.state.now().getTime(),
     });
   }
 
@@ -162,6 +164,7 @@ class BoardServiceImpl implements BoardService {
       serverTime: this.state.now().toISOString(),
       latestSeq: this.state.eventBus.getLatestSeq(),
       projects: filterProjectGroupsForIdentity(this.buildOwnerProjectGroups(), identity),
+      stallMinutes: this.state.stallMinutes,
     };
   }
 
@@ -186,7 +189,11 @@ class BoardServiceImpl implements BoardService {
   subscribeEvents(afterSeq: number | undefined, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void> {
     return this.state.eventBus.subscribe(
       afterSeq,
-      { getSnapshotProjects: () => this.buildOwnerProjectGroups(), getLiveActivities: () => new Map(this.state.activitiesByAgentId) },
+      {
+        getSnapshotProjects: () => this.buildOwnerProjectGroups(),
+        getLiveActivities: () => new Map(this.state.activitiesByAgentId),
+        getStallMinutes: () => this.state.stallMinutes,
+      },
       signal, deviceId,
     );
   }
@@ -260,8 +267,12 @@ class BoardServiceImpl implements BoardService {
     const existingSeq = this.state.conversationSeqByAgentId.get(agentId) ?? 0;
     if (!this.state.publishedByAgentId.has(agentId) || conversationSeq <= existingSeq) return;
     this.state.conversationSeqByAgentId.set(agentId, conversationSeq);
+    this.state.activityTracker.advanceConversation(agentId, conversationSeq, this.state.now().toISOString());
     this.state.eventBus.publishConversationUpdated(agentId, conversationSeq);
   }
+
+  updateActiveMergeTasks(tasks: readonly ActiveMergeTaskSummary[]): void { this.state.activeMergeTasks = [...tasks]; }
+  updateWorkGroupContext(context: WorkGroupBoardContext): void { this.state.workGroupContext = context; }
 
   notifyQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void {
     this.state.eventBus.publishQuestionsChanged(changeKind, questionId, pendingCount);

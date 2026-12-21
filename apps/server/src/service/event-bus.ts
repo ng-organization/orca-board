@@ -27,6 +27,7 @@ export interface EventBusOptions {
 interface SnapshotSource {
   readonly getSnapshotProjects: () => readonly ProjectGroup[];
   readonly getLiveActivities: () => ReadonlyMap<AgentId, string | null>;
+  readonly getStallMinutes?: () => number;
 }
 
 interface SubscriberQueue {
@@ -177,7 +178,11 @@ class BoardEventBusImpl implements BoardEventBus {
   private buildSnapshotFrames(
     reason: SnapshotEvent["reason"], latestSeq: number, serverTime: string, source: SnapshotSource,
   ): { readonly frames: readonly Segment5BoardEvent[]; readonly watermarkSeq: number } {
-    const snapshot: SnapshotEvent = { kind: "snapshot", seq: latestSeq, serverTime, reason, projects: [...source.getSnapshotProjects()] };
+    const stallMinutes = source.getStallMinutes?.();
+    const snapshot: SnapshotEvent = {
+      kind: "snapshot", seq: latestSeq, serverTime, reason, projects: [...source.getSnapshotProjects()],
+      ...(stallMinutes !== undefined ? { stallMinutes } : {}),
+    };
     return { frames: [snapshot], watermarkSeq: latestSeq };
   }
 

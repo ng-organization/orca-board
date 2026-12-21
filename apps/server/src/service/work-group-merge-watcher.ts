@@ -6,6 +6,7 @@ import {
   type WorkGroupMergeTaskRecord,
 } from "@orca-board/contract";
 import { evaluateMergePollState } from "../adapters/github-merge.ts";
+import type { ActiveMergeTaskSummary } from "./board-activity-state.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import {
   backfillMergeTaskDeliveryInDoc,
@@ -25,6 +26,7 @@ export class WorkGroupMergeWatcher {
   private readonly polling = new Set<string>();
   private readonly waiters = new Map<string, Set<(task: WorkGroupMergeTaskRecord | null) => void>>();
   private readonly terminalCache = new Map<string, WorkGroupMergeTaskRecord>();
+  private readonly activeWaitingTasks = new Map<string, ActiveMergeTaskSummary>();
   private closed = false;
 
   constructor(deps: WorkGroupMergeWatcherDeps) {
@@ -39,9 +41,28 @@ export class WorkGroupMergeWatcher {
     return this.deps.mergePollIntervalMs ?? this.deps.mergeConfig.pollIntervalSeconds * 1000;
   }
 
+  private emitActiveMerges(): void {
+    this.deps.onActiveMergesChanged?.([...this.activeWaitingTasks.values()]);
+  }
+
+  private setActiveTask(task: ActiveMergeTaskSummary): void {
+    const prev = this.activeWaitingTasks.get(task.taskId);
+    if (prev !== undefined && prev.groupId === task.groupId && prev.prNumber === task.prNumber && prev.position === task.position && prev.enqueuedAt === task.enqueuedAt) return;
+    this.activeWaitingTasks.set(task.taskId, task);
+    this.emitActiveMerges();
+  }
+
+  private clearActiveTask(taskId: string): void {
+    if (this.activeWaitingTasks.delete(taskId)) this.emitActiveMerges();
+  }
+
   trackAndPoll(task: WorkGroupMergeTaskRecord): void {
     if (this.isClosed() || task.status !== "waiting") return;
     this.terminalCache.delete(task.id);
+    this.setActiveTask({
+      taskId: task.id, groupId: task.groupId, prNumber: task.prNumber,
+      position: this.activeWaitingTasks.get(task.id)?.position ?? null, enqueuedAt: task.enqueuedAt,
+    });
     this.schedulePoll(task.id);
   }
 
@@ -52,6 +73,7 @@ export class WorkGroupMergeWatcher {
       this.timers.delete(taskId);
     }
     this.terminalCache.delete(taskId);
+    this.clearActiveTask(taskId);
     this.resolveTaskWaiters(taskId, null);
   }
 
@@ -152,10 +174,12 @@ export class WorkGroupMergeWatcher {
     this.clearTimer(task.id);
     const claim = await claimMergeTaskTerminalInDoc(this.deps, task.id, update);
     if (claim.kind === "missing") {
+      this.clearActiveTask(task.id);
       this.resolveTaskWaiters(task.id, null);
       return null;
     }
     if (claim.kind === "already_final") {
+      if (claim.task.status !== "waiting") this.clearActiveTask(task.id);
       if (claim.task.reportedAt !== undefined || claim.task.status === "waiting") {
         this.terminalCache.set(claim.task.id, claim.task);
         this.resolveTaskWaiters(claim.task.id, claim.task);
@@ -163,6 +187,7 @@ export class WorkGroupMergeWatcher {
       }
       return this.deliverAndBackfill(claim.task, claim.task.status);
     }
+    this.clearActiveTask(task.id);
     return this.deliverAndBackfill(claim.task, update.status);
   }
 
@@ -174,6 +199,7 @@ export class WorkGroupMergeWatcher {
       const doc = await readMergesDoc(this.deps.herdrClient);
       const task = doc.tasks.find((item) => item.id === taskId);
       if (task === undefined || task.status !== "waiting") {
+        this.clearActiveTask(taskId);
         if (task !== undefined) this.terminalCache.set(task.id, task);
         this.resolveTaskWaiters(taskId, task ?? null);
       } else {
@@ -214,7 +240,12 @@ export class WorkGroupMergeWatcher {
       await this.finalizeTask(task, { status: "ejected", prUrl: poll.url, headCommit: poll.headRefOid, failedChecks: poll.failedChecks });
       return false;
     }
-    if (poll.verdict === "unknown") {
+    if (poll.verdict === "waiting") {
+      this.setActiveTask({
+        taskId: task.id, groupId: task.groupId, prNumber: task.prNumber,
+        position: poll.mergeQueueEntry?.position ?? null, enqueuedAt: task.enqueuedAt,
+      });
+    } else {
       this.deps.logger.warn("work_group_merge_poll_transient", { taskId: task.id, reason: poll.reason, message: poll.message });
     }
     if (this.deps.now().getTime() >= Date.parse(task.deadlineAt)) {
@@ -261,6 +292,11 @@ export class WorkGroupMergeWatcher {
     for (const taskId of [...this.terminalCache.keys()]) {
       if (taskId.startsWith(prefix)) this.terminalCache.delete(taskId);
     }
+    let removedActive = false;
+    for (const taskId of [...this.activeWaitingTasks.keys()]) {
+      if (taskId.startsWith(prefix)) { this.activeWaitingTasks.delete(taskId); removedActive = true; }
+    }
+    if (removedActive) this.emitActiveMerges();
     await removeGroupTasksFromMergesDoc(this.deps, groupId);
   }
 
@@ -268,6 +304,7 @@ export class WorkGroupMergeWatcher {
     this.closed = true;
     for (const handle of this.timers.values()) clearTimeout(handle);
     this.timers.clear();
+    if (this.activeWaitingTasks.size > 0) { this.activeWaitingTasks.clear(); this.emitActiveMerges(); }
     for (const taskId of [...this.waiters.keys()]) this.resolveTaskWaiters(taskId, null);
   }
 }

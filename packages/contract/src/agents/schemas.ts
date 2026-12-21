@@ -28,6 +28,10 @@ import {
   checkProjectGroupTerminals,
 } from "../terminals/terminals.ts";
 import {
+  AgentAnomalySchema,
+  AgentWaitingOnSchema,
+} from "../shared/agent-activity.ts";
+import {
   AgentProviderSchema,
   AgentStatusSchema,
   NonWaitingAgentStatusSchema,
@@ -63,6 +67,9 @@ const AgentBaseFields = {
    * Local host (`m1`) cannot be marked unreachable.
    */
   machineReachable: z.boolean().optional(),
+  lastActivityAt: IsoTimestampSchema.optional(),
+  waitingOn: AgentWaitingOnSchema.nullable().optional(),
+  anomaly: AgentAnomalySchema.nullable().optional(),
 } as const;
 
 const WaitingAgentSummarySchema = z.strictObject({
@@ -304,6 +311,7 @@ export const ListAgentsOutputSchema = z
     serverTime: IsoTimestampSchema,
     latestSeq: EventSeqSchema,
     projects: z.array(ProjectGroupSchema),
+    stallMinutes: z.number().int().positive().optional(),
   })
   .superRefine((output, ctx) => {
     checkUniqueProjects(output.projects, ctx);

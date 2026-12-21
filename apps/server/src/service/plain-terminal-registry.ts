@@ -8,6 +8,12 @@ import {
   type TerminalId,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import {
+  decorateAgentsWithActivityAndAnomaly,
+  type ActiveMergeTaskSummary,
+  type BoardActivityTracker,
+  type WorkGroupBoardContext,
+} from "./board-activity-state.ts";
 import { plainTerminalSummaryEquals, projectSummaryEquals, type TerminalParentLabels } from "./board-helpers.ts";
 import type { PublishedEntry } from "./board-machine-registry.ts";
 import {
@@ -61,8 +67,15 @@ export function buildDecoratedOwnerProjects(params: {
   readonly activitiesByAgentId: ReadonlyMap<AgentId, string | null>;
   readonly conversationSeqByAgentId: ReadonlyMap<AgentId, number>;
   readonly plainTerminals: PlainTerminalRegistry;
+  readonly activityTracker?: BoardActivityTracker;
+  readonly addressByAgentId?: ReadonlyMap<AgentId, string>;
+  readonly terminalsByAddress?: ReadonlyMap<string, HerdrTerminal>;
+  readonly activeMergeTasks?: readonly ActiveMergeTaskSummary[];
+  readonly workGroupContext?: WorkGroupBoardContext;
+  readonly stallMinutes?: number;
+  readonly nowMs?: number;
 }): ProjectGroup[] {
-  const summaries = [...params.publishedByAgentId.values()].map((e) => {
+  const baseSummaries = [...params.publishedByAgentId.values()].map((e) => {
     const convSeq = params.conversationSeqByAgentId.get(e.summary.id);
     return {
       ...e.summary,
@@ -70,6 +83,25 @@ export function buildDecoratedOwnerProjects(params: {
       ...(convSeq !== undefined ? { conversationSeq: convSeq } : {}),
     };
   });
+  const summaries =
+    params.activityTracker !== undefined &&
+    params.addressByAgentId !== undefined &&
+    params.terminalsByAddress !== undefined &&
+    params.activeMergeTasks !== undefined &&
+    params.workGroupContext !== undefined &&
+    params.stallMinutes !== undefined &&
+    params.nowMs !== undefined
+      ? decorateAgentsWithActivityAndAnomaly({
+          agents: baseSummaries,
+          activityTracker: params.activityTracker,
+          addressByAgentId: params.addressByAgentId,
+          terminalsByAddress: params.terminalsByAddress,
+          activeMergeTasks: params.activeMergeTasks,
+          workGroupContext: params.workGroupContext,
+          stallMinutes: params.stallMinutes,
+          nowMs: params.nowMs,
+        })
+      : baseSummaries;
   const plain = [...params.plainTerminals.values()].map((e) => e.summary);
   return groupAndSortProjectItems(params.projectsById, summaries, plain);
 }
