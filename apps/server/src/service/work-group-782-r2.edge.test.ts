@@ -115,6 +115,9 @@ it("checks vendor_differs_from_worker using toolPolicy === 'worker' instead of h
     createdAt: "2026-12-19T00:00:00.000Z",
     members: [{ terminalId: "m1:t2", address: "t2", role: "builder", deliveredReportSeq: 0, aiProgram: "agy", model: "gemini-helium-high" }],
     worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
   };
   const { boardService, store } = await setupHarness(roles);
   const machineCtx = buildMachineLookupFromViews({

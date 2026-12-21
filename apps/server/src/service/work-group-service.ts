@@ -26,6 +26,7 @@ import { WorkGroupMergeWatcher, type WorkGroupMergeWatcherDeps } from "./work-gr
 import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
 import { normalizeStartIssueQueue, setWorkGroupQueueInDocs } from "./work-group-queue.ts";
+import { reapMergedIssueResources } from "./work-group-reap.ts";
 import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot, scheduleWorkGroupBoardContextRefresh } from "./work-group-reconcile.ts";
 import { runReportWorkGroupOp, runWaitWorkGroupOp } from "./work-group-report-ops.ts";
 import { disbandWorkGroupInDocs, getWorkGroupFromDocs, listWorkGroupsFromDocs, startWorkGroupInDocs, type RosterOpContext } from "./work-group-roster-ops.ts";
@@ -64,12 +65,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     this.cleanupTracker = new WorkGroupCleanupTracker({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, ...authOpt, logger: options.logger });
     this.geminiPreflight = createGeminiAppPreflightChecker({ client: options.herdrClient, dispatch: options.herdrDispatch, isGeminiLoggedIn: ({ machine }) => probeGeminiAppLoggedIn(options.herdrClient, machine) });
     const pollOpt = options.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {};
-    this.mergeWatcherDeps = {
-      herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService,
-      store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig,
-      ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); },
-      onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); },
-    };
+    this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); }, onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); }, onMergedIssue: (gid) => this.reapIssueSafe(gid) };
     this.mergeWatcher = new WorkGroupMergeWatcher(this.mergeWatcherDeps);
     this.supervisor = new WorkGroupSupervisor({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), logger: options.logger, now: this.now });
   }
@@ -101,6 +97,14 @@ class WorkGroupServiceImpl implements WorkGroupService {
     if (listeners !== undefined) for (const fn of [...listeners]) fn();
     this.supervisor.triggerEventPatrol();
     scheduleWorkGroupBoardContextRefresh({ herdrClient: this.opts.herdrClient, boardService: this.opts.boardService, logger: this.opts.logger });
+  }
+
+  private async reapIssueSafe(groupId: WorkGroupDocGroupId, completedIssue?: number): Promise<void> {
+    try {
+      await reapMergedIssueResources({ herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store, ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}), logger: this.opts.logger, nowIso: this.now().toISOString() }, { groupId, ...(completedIssue !== undefined ? { completedIssue } : {}) });
+    } catch (err: unknown) {
+      this.opts.logger.warn("work_group_reap_failed", { groupId, ...(completedIssue !== undefined ? { completedIssue } : {}), error: err instanceof Error ? err.message : String(err) });
+    }
   }
 
   private async wrapCall<T>(fn: () => Promise<WorkGroupResult<T>>): Promise<WorkGroupResult<T>> {
@@ -238,6 +242,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return {
       ctx: this.opContext(), herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch,
       waitListeners: this.waitListeners, notifyWaiters: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
+      onQueueAdvanced: (gid: WorkGroupDocGroupId, completedIssue: number) => this.reapIssueSafe(gid, completedIssue),
     };
   }
 

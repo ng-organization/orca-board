@@ -87,6 +87,9 @@ function makeRoster(groupId: WorkGroupRosterDoc["groupId"], projectId: WorkGroup
     createdAt: "2026-12-20T07:00:00.000Z",
     members: [],
     worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
   };
 }
 

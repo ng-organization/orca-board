@@ -47,6 +47,7 @@ export interface WorkGroupMergeWatcherDeps {
   readonly now: () => Date;
   readonly onReportAdvanced: (groupId: WorkGroupDocGroupId) => void;
   readonly onActiveMergesChanged?: (tasks: readonly ActiveMergeTaskSummary[]) => void;
+  readonly onMergedIssue?: (groupId: WorkGroupDocGroupId) => Promise<void>;
 }
 
 export function buildMergeSlotKey(groupId: WorkGroupDocGroupId, prNumber: number): string {
@@ -161,6 +162,9 @@ export async function deliverMergeTerminalReport(
   });
   if (inboxRes.inserted) {
     deps.onReportAdvanced(params.groupId);
+    if (params.status === "merged" && deps.onMergedIssue !== undefined) {
+      await deps.onMergedIssue(params.groupId);
+    }
     await wakeCurrentLeadTerminal(deps, params.groupId, params.prNumber, params.status, summary);
   }
   return { seq: inboxRes.seq, summary };

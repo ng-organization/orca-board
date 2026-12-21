@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import {
   LOCAL_MACHINE_CODE,
   normalizeGitRemoteUrl,
@@ -9,6 +10,7 @@ import type {
   HerdrRunParams,
   RemoteExecParams,
 } from "../adapters/herdr-types.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
 
 export const SHORT_GIT_TIMEOUT_SECONDS = 60;
 export const FETCH_TIMEOUT_SECONDS = 300;
@@ -22,6 +24,7 @@ export interface WorktreeDeps {
     HerdrDispatchPort,
     "runTerminal" | "removeTerminal" | "killTerminal"
   >;
+  readonly logger?: ServerLogger;
 }
 
 type WorktreeBaseSpec =
@@ -233,6 +236,26 @@ async function cleanupTempTerminal(
     errors.push(`removeTerminal: ${errorMessage(err)}`);
   }
   return errors;
+}
+
+async function isMacMachine(deps: WorktreeDeps, machine: string): Promise<boolean> {
+  if (machine === LOCAL_MACHINE_CODE) return process.platform === "darwin";
+  const uname = await runExec(deps, machine, ["uname", "-s"], SHORT_GIT_TIMEOUT_SECONDS);
+  return uname.ok && !uname.res.timed_out && uname.res.code === 0 && uname.res.stdout.toString("utf8").trim() === "Darwin";
+}
+
+export async function excludeWorktreeParentOnMac(
+  deps: WorktreeDeps,
+  machine: string,
+  worktreePath: string,
+): Promise<void> {
+  const parentDir = posix.dirname(worktreePath);
+  if (parentDir.length === 0 || parentDir === "." || parentDir === "/") return;
+  if (!(await isMacMachine(deps, machine))) return;
+  const tmRes = await runExec(deps, machine, ["tmutil", "addexclusion", parentDir], SHORT_GIT_TIMEOUT_SECONDS);
+  if (tmRes.ok && !tmRes.res.timed_out && tmRes.res.code === 0) return;
+  const detail = tmRes.ok ? formatExecFailure("tmutil addexclusion", machine, tmRes.res) : tmRes.message;
+  deps.logger?.warn("work_group_time_machine_exclusion_failed", { machine, parentDir, error: detail });
 }
 
 export async function cloneViaTempTerminal(

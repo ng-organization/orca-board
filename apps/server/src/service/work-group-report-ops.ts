@@ -23,6 +23,7 @@ export interface ReportAndWaitDeps {
   readonly herdrDispatch: HerdrDispatchPort;
   readonly waitListeners: Map<WorkGroupDocGroupId, Set<() => void>>;
   readonly notifyWaiters: (groupId: WorkGroupDocGroupId) => void;
+  readonly onQueueAdvanced?: (groupId: WorkGroupDocGroupId, completedIssue: number) => Promise<void>;
 }
 
 export async function runReportWorkGroupOp(
@@ -61,6 +62,9 @@ export async function runReportWorkGroupOp(
     onReportAdvanced: deps.notifyWaiters,
   });
   if (outcome.ok) {
+    if (outcome.queueAdvanced !== undefined && deps.onQueueAdvanced !== undefined) {
+      await deps.onQueueAdvanced(input.groupId, outcome.queueAdvanced.completedIssue);
+    }
     return {
       ok: true,
       output: {

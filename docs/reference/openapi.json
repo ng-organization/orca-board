@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-e4890f900ba0517f",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-e4890f900ba0517f. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-24b85b7e76584ae6",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-24b85b7e76584ae6. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -6987,6 +6987,11 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1024
+          },
+          "issueNumber": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -7349,6 +7354,113 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkGroupWorktreeRecord"
+            },
+            "default": []
+          },
+          "scratchDirs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "machineCode": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 7,
+                  "pattern": "^m[1-9][0-9]{0,5}$"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "repoPath": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "issueNumber": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "machineCode",
+                "path"
+              ],
+              "additionalProperties": false
+            },
+            "default": []
+          },
+          "pendingCleanupDirs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "machineCode": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 7,
+                  "pattern": "^m[1-9][0-9]{0,5}$"
+                },
+                "dirPath": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "agentId": {
+                  "type": "string",
+                  "minLength": 4,
+                  "maxLength": 136,
+                  "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "issueNumber": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "machineCode",
+                "dirPath"
+              ],
+              "additionalProperties": false
+            },
+            "default": []
+          },
+          "isolatedSessions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "machineCode": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 7,
+                  "pattern": "^m[1-9][0-9]{0,5}$"
+                },
+                "sessionName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "agentId": {
+                  "type": "string",
+                  "minLength": 4,
+                  "maxLength": 136,
+                  "pattern": "^m[1-9][0-9]{0,5}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "issueNumber": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "machineCode",
+                "sessionName"
+              ],
+              "additionalProperties": false
             },
             "default": []
           },

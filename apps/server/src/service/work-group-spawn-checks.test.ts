@@ -77,6 +77,9 @@ async function buildBaseParams(overrideToml?: string): Promise<RunSpawnPreChecks
     configVersion: config.version,
     members: [],
     worktrees: [],
+    scratchDirs: [],
+    pendingCleanupDirs: [],
+    isolatedSessions: [],
   };
   return {
     herdrClient: wiring.client,

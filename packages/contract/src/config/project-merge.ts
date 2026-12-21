@@ -11,6 +11,24 @@ export const ORCHESTRATION_MERGE_DEFAULTS = {
   githubRetryBackoffSeconds: 10,
 } as const;
 
+export const WorktreeParentDirSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine((value) => value.trim().length > 0, "worktree parent dir must not be blank")
+  .refine((value) => !/\p{Cc}/u.test(value), "worktree parent dir must not contain control characters")
+  .refine(
+    (value) => value.startsWith("/") && !value.split(/[\\/]/u).includes(".."),
+    "worktree parent dir must be an absolute path without '..' segments",
+  );
+
+export const OrchestrationWorktreeConfigSchema = z.strictObject({
+  parentDirs: z.array(WorktreeParentDirSchema).max(64).default([]),
+});
+export type OrchestrationWorktreeConfig = z.infer<
+  typeof OrchestrationWorktreeConfigSchema
+>;
+
 export const OrchestrationMergeConfigSchema = z.strictObject({
   defaultWaitMinutes: z
     .number()

@@ -6,6 +6,7 @@ import type {
   MainAheadWatchTable,
   OrchestrationLimits,
   OrchestrationMergeConfig,
+  OrchestrationWorktreeConfig,
   ProjectOverridesTable,
   RoleTable,
   WorkflowTable,
@@ -51,6 +52,7 @@ const ALLOWED_TOP_LEVEL_SECTIONS: ReadonlySet<string> = new Set([
   "projects",
   "limits",
   "main_ahead",
+  "worktree",
 ]);
 
 export interface OrchestrationConfigIssue {
@@ -89,6 +91,7 @@ export interface LoadedOrchestrationConfig {
   readonly accountBindings: AccountBindingTable;
   readonly limits: OrchestrationLimits;
   readonly mainAhead: MainAheadWatchTable;
+  readonly worktree: OrchestrationWorktreeConfig;
   readonly reportKinds: readonly ["done", "decide", "stuck"];
   readonly merge: OrchestrationMergeConfig;
   readonly projectOverrides: ProjectOverridesTable;
@@ -252,6 +255,7 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
   const projectsMerged = mergeSectionOrThrow("projects", defaultsDoc["projects"], overrideDoc["projects"], override.source, override.text, defaultsText);
   const limitsMerged = mergeSingleTableOrThrow("limits", defaultsDoc["limits"], overrideDoc["limits"], override.source, override.text, defaultsText);
   const mainAheadMerged = mergeSectionOrThrow("main_ahead", defaultsDoc["main_ahead"], overrideDoc["main_ahead"], override.source, override.text, defaultsText);
+  const worktreeMerged = mergeSingleTableOrThrow("worktree", defaultsDoc["worktree"], overrideDoc["worktree"], override.source, override.text, defaultsText);
   const defaultBindings = normalizeAccountBindingsSection(defaultsDoc["account_bindings"], "orchestration-tables.toml", defaultsText);
   if (!defaultBindings.ok) throw new OrchestrationConfigError([defaultBindings.issue]);
   const overrideBindings = normalizeAccountBindingsSection(overrideDoc["account_bindings"], override.source ?? ORCHESTRATION_OVERRIDE_FILE_NAME, override.text ?? "");
@@ -268,7 +272,7 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
     projectIds: projectsList.ids, mainAheadIds: mainAheadList.ids,
     fieldOriginMaps: [
       roleMerged.fieldOrigins, progMerged.fieldOrigins, flowMerged.fieldOrigins,
-      mergeMerged.fieldOrigins, projectsMerged.fieldOrigins, limitsMerged.fieldOrigins, mainAheadMerged.fieldOrigins,
+      mergeMerged.fieldOrigins, projectsMerged.fieldOrigins, limitsMerged.fieldOrigins, mainAheadMerged.fieldOrigins, worktreeMerged.fieldOrigins,
     ],
     rowOriginMaps: [roleMerged.rowOrigins, progMerged.rowOrigins, flowMerged.rowOrigins, projectsMerged.rowOrigins, mainAheadMerged.rowOrigins],
     envOverrides, override, defaultsText,
@@ -280,7 +284,8 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
     roles: rolesList.items, aiPrograms: programsList.items, workflow: workflowList.items,
     accountBindings: [...defaultBindings.items, ...overrideBindings.items],
     merge: convertKeysToCamel(mergeMerged.row), projectOverrides: projectsList.items,
-    limits: convertKeysToCamel(limitsMerged.row), mainAhead: mainAheadList.items, reportKinds: [...REPORT_KINDS],
+    limits: convertKeysToCamel(limitsMerged.row), mainAhead: mainAheadList.items,
+    worktree: convertKeysToCamel(worktreeMerged.row), reportKinds: [...REPORT_KINDS],
   });
   if (!parsed.success) throw new OrchestrationConfigError(buildZodIssues(parsed.error.issues, lookup, bindingCtx));
   const projectMergeMethodOrigins = buildProjectMergeMethodOrigins(parsed.data.projectOverrides, lookup);

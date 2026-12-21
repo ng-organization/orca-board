@@ -90,6 +90,7 @@ const ROSTER: WorkGroupRosterDoc = {
   configVersion: "b".repeat(64), createdAt: new Date(T0 - 60 * MIN).toISOString(),
   members: [{ terminalId: "t-wk", address: "t-wk", role: "worker", deliveredReportSeq: 1 }],
   worktrees: [{ machineCode: "m1", branch: "feat/1029-demo", repoPath: "/work/fake-repo", worktreePath: WORKTREE }],
+  scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
 };
 const INBOX: WorkGroupInboxEntry[] = [
   { id: "e1", seq: 1, time: new Date(T0 - 30 * MIN).toISOString(), from: "t-wk", role: "worker", kind: "stuck", summary: "INBOX-MARK-1 工人卡在装依赖", links: [], read: true },

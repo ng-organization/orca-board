@@ -110,6 +110,7 @@ it("R2: hard-refuses local gemini_app when localCore.id is missing and forces li
     roster: {
       groupId: "wg-910-local", projectId: PROJECT_ID, issueNumber: 910, issueQueue: [], completedIssues: [], leadTerminalId: LEAD_TERMINAL,
       configVersion: orchestration.version, createdAt: "2026-12-19T00:00:00.000Z", members: [], worktrees: [],
+      scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
     },
     validated: {
       role: workerRole,
@@ -125,6 +126,7 @@ it("R2: hard-refuses local gemini_app when localCore.id is missing and forces li
     roster: {
       groupId: "wg-910-limit", projectId: PROJECT_ID, issueNumber: 910, issueQueue: [], completedIssues: [], leadTerminalId: LEAD_TERMINAL,
       configVersion: orchestration.version, createdAt: "2026-12-19T00:00:00.000Z", members: [], worktrees: [],
+      scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
     },
     validated: {
       role: workerRole,

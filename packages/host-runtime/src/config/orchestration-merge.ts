@@ -174,6 +174,7 @@ const SECTION_TO_TOML_KEY: Readonly<Record<string, string>> = {
   projectOverrides: "projects",
   limits: "limits",
   mainAhead: "main_ahead",
+  worktree: "worktree",
 };
 
 export interface OrchestrationPathLookup {

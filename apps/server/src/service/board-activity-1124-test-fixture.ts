@@ -63,6 +63,7 @@ export function rosterDoc(configVersion: string, members: readonly string[]): Wo
   return {
     groupId: GROUP, projectId: REPO_PROJECT_ID, issueNumber: 1124, issueQueue: [], completedIssues: [], leadTerminalId: "m1:t1", configVersion,
     createdAt: iso(NOW - 240 * MIN), worktrees: [],
+    scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
     members: members.map((address) => ({ terminalId: `m1:${address}`, address, role: "worker", deliveredReportSeq: 0 })),
   };
 }

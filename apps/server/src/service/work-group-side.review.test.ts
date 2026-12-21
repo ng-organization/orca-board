@@ -128,6 +128,7 @@ it("keeps verifier counted for work-group vendor availability (evaluateSpawnVend
     mergedRoster: {
       groupId: "wg-1085-aaaaaa", projectId: "repo:abcdef0123456789", issueNumber: 1, issueQueue: [], completedIssues: [],
       leadTerminalId: "m1:t1", configVersion: "1".repeat(64), createdAt: "2026-12-19T00:00:00.000Z", worktrees: [],
+      scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
       members: [{ terminalId: "m1:t2", address: "t2", role: "builder", deliveredReportSeq: 0, aiProgram: "agy", model: "gemini-helium-high" }],
     },
     terminals: [], aiPrograms: [agy, claude], role: reviewer,

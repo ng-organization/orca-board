@@ -27,7 +27,7 @@ import {
 import {
   buildReleaseServiceOpContext, checkAdapterProcessAlive, startOrRestartInstalledService,
 } from "./extract.ts";
-import { collectPostUpgradeTailscaleIssues, refreshShimsFromVersionDir } from "./setup-checks.ts";
+import { collectPostUpgradeTailscaleIssues, refreshShimsFromVersionDir } from "../config/setup-checks.ts";
 import type { ReleaseBuiltinContext } from "./setup-command.ts";
 
 interface CliRecoveryParams extends Omit<
