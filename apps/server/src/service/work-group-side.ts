@@ -3,14 +3,9 @@ import { join, posix } from "node:path";
 import { renderRoleLaunchAssets } from "@orca-board/charters";
 import { HOME_ENV, formatRemoteDefaultPath } from "@orca-board/host-runtime";
 import {
-  DEFAULT_SIDE_CONCLUSION_MARKER,
-  LOCAL_MACHINE_CODE,
-  type AccountBindingEntry,
-  type AiProgramEntry,
-  type Identity,
-  type RoleEntry,
-  type StartSideTaskInput,
-  type StartSideTaskOutput,
+  DEFAULT_SIDE_CONCLUSION_MARKER, LOCAL_MACHINE_CODE, normalizeRoleAccountAliases,
+  type AccountBindingEntry, type AiProgramEntry, type Identity, type RoleEntry,
+  type StartSideTaskInput, type StartSideTaskOutput,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
@@ -56,6 +51,7 @@ function buildSideLabels(params: {
   readonly outputFile: string;
   readonly degradedToSameVendor: boolean;
 }): Record<string, string> {
+  const primaryAccountAlias = normalizeRoleAccountAliases(params.role.accountAlias)[0];
   return {
     group: "side",
     "orca.managed": "1",
@@ -65,7 +61,7 @@ function buildSideLabels(params: {
     "orca.name": params.role.displayName,
     "orca.model": params.role.model,
     "orca.side.output": params.outputFile,
-    ...(params.role.accountAlias !== undefined ? { "orca.account": params.role.accountAlias } : {}),
+    ...(primaryAccountAlias !== undefined ? { "orca.account": primaryAccountAlias } : {}),
     ...(params.degradedToSameVendor ? { "orca.vendor.degraded": "true" } : {}),
   };
 }
@@ -240,11 +236,12 @@ async function launchSideTerminal(params: {
     ...(params.target.isLocal ? {} : { on: params.target.hcMachineName }),
     cwd, name: params.role.displayName, argv: asset.command, labels, env,
   });
+  const primaryAccountAlias = normalizeRoleAccountAliases(params.role.accountAlias)[0];
   return {
     sideId, role: params.role.id, terminalId: terminal.address,
     machine: params.target.isLocal ? LOCAL_MACHINE_CODE : params.target.hcMachineName,
     aiProgram: params.program.id, model: params.role.model, vendor: params.vendorRes.vendor,
-    ...(params.role.accountAlias !== undefined ? { accountAlias: params.role.accountAlias } : {}),
+    ...(primaryAccountAlias !== undefined ? { accountAlias: primaryAccountAlias } : {}),
     outputFile, marker, degradedToSameVendor: params.vendorRes.degradedToSameVendor,
     ...(params.vendorRes.warning !== undefined ? { warning: params.vendorRes.warning } : {}),
     labels,
@@ -267,12 +264,7 @@ async function resolveSideTarget(
     localCoreId: deps.localCoreId,
   });
   if (!targetRes.ok) return targetRes;
-  const bindingRes = validateRoleAccountBinding({
-    role,
-    program,
-    target: targetRes.target,
-    accountBindings: deps.accountBindings,
-  });
+  const bindingRes = validateRoleAccountBinding({ role, program, target: targetRes.target, accountBindings: deps.accountBindings });
   return bindingRes.ok ? { ok: true, target: targetRes.target } : bindingRes;
 }
 

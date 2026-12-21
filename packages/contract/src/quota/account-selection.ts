@@ -4,7 +4,7 @@ import {
 } from "../config/account-bindings.ts";
 import { resolveQuotaProviderForAiProgram } from "../config/ai-programs.ts";
 import type { AccountSelectionStrategy } from "../config/roles.ts";
-import type { QuotaAccount, QuotaProvider, QuotaUnavailableReason } from "../quota/quota-schemas.ts";
+import type { QuotaAccount, QuotaProvider, QuotaUnavailableReason } from "./quota-schemas.ts";
 import { LOCAL_MACHINE_CODE } from "../shared/identifiers.ts";
 import {
   ACCOUNT_SELECTION_MAX_SKIPPED_SAMPLE, buildAccountIdentityKey, compareLex, compareNumber, firstNonZero,
