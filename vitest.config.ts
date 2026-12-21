@@ -1,8 +1,15 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import { resolveVitestConcurrencyTestConfig } from "./tools/testing/test-concurrency/test-concurrency-config.ts";
+
+const concurrencyTestConfig = resolveVitestConcurrencyTestConfig();
 
 export default defineConfig({
   test: {
-    globalSetup: ["tools/testing/runner-isolation/test-runner-isolation-global-setup.ts"],
+    ...concurrencyTestConfig,
+    globalSetup: [
+      "tools/testing/test-concurrency/test-concurrency-global-setup.ts",
+      "tools/testing/runner-isolation/test-runner-isolation-global-setup.ts",
+    ],
     setupFiles: ["tools/testing/runner-isolation/test-runner-isolation-setup.ts"],
     retry: 0,
     allowOnly: false,

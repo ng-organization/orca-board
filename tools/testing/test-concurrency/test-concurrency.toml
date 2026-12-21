@@ -1,0 +1,12 @@
+# 本机测试并发上限默认配置（真实 CI 环境不受此限制）。
+# 本机覆盖文件位于 resolveRuntimePaths({ env }).configDir/test-concurrency.toml
+# （未设 ORCA_HOME 时通常为 ~/.config/orca-board/test-concurrency.toml）；
+# 覆盖文件中的两个键均可选，省略时回退到本文件默认值。
+#
+# 合法值：正整数（>= 1），或 "1%"–"100%" 整数百分比（按本机逻辑核数向下取整，至少 1）。
+
+# 本机单次 pnpm test 最多同时开启的 Vitest 工作进程数（取逻辑核数一部分，不写死个数）。
+max_workers_per_run = "25%"
+
+# 同一台设备上所有本机测试运行合计最多同时占用的工作进程名额。
+max_workers_per_device = "50%"

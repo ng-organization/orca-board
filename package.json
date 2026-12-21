@@ -64,6 +64,7 @@
     "knip": "catalog:",
     "postcss": "catalog:",
     "postcss-value-parser": "catalog:",
+    "smol-toml": "catalog:",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "typescript-eslint": "catalog:",

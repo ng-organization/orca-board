@@ -422,6 +422,9 @@ importers:
       postcss-value-parser:
         specifier: 'catalog:'
         version: 4.2.0
+      smol-toml:
+        specifier: 'catalog:'
+        version: 1.9.1
       tailwindcss:
         specifier: 'catalog:'
         version: 4.3.5
