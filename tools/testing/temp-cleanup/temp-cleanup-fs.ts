@@ -157,20 +157,34 @@ interface FileStatEntry {
   readonly mtimeMs: number;
 }
 
+const PRUNE_BENIGN_ERRNO_CODES = new Set(["EACCES", "EPERM", "EBUSY", "ENOTEMPTY", "EEXIST"]);
+
+function isBenignPruneError(err: unknown): boolean {
+  if (isMissingOrGone(err)) {
+    return true;
+  }
+  return err instanceof Error && "code" in err && typeof err.code === "string" && PRUNE_BENIGN_ERRNO_CODES.has(err.code);
+}
+
 async function collectCacheFiles(
   dir: string,
   files: FileStatEntry[],
   subdirs: string[],
 ): Promise<void> {
-  const entries = await readDirEntriesOrEmpty(dir);
-  if (entries === null) return;
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch (err: unknown) {
+    if (isBenignPruneError(err)) return;
+    throw err;
+  }
   for (const name of entries) {
     const fullPath = join(dir, name);
     let info;
     try {
       info = await lstat(fullPath);
     } catch (err: unknown) {
-      if (isMissingOrGone(err)) continue;
+      if (isBenignPruneError(err)) continue;
       throw err;
     }
     if (info.isSymbolicLink()) continue;
@@ -198,7 +212,7 @@ async function evictOldestFiles(
       afterBytes -= file.size;
       removedFiles += 1;
     } catch (err: unknown) {
-      if (!isMissingOrGone(err)) throw err;
+      if (!isBenignPruneError(err)) throw err;
     }
   }
   return { afterBytes, removedFiles };
@@ -209,7 +223,7 @@ async function removeEmptySubdirs(subdirs: readonly string[]): Promise<void> {
     try {
       await rmdir(subdir);
     } catch (err: unknown) {
-      if (!isMissingOrGone(err) && !isErrnoCode(err, "ENOTEMPTY") && !isErrnoCode(err, "EEXIST")) {
+      if (!isBenignPruneError(err)) {
         throw err;
       }
     }

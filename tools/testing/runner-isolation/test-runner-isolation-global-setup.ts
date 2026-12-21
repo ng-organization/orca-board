@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { TestProject } from "vitest/node";
 import {
@@ -18,15 +18,15 @@ import {
 } from "../temp-cleanup/temp-cleanup-config.ts";
 import { pruneCompileCacheDir } from "../temp-cleanup/temp-cleanup-fs.ts";
 import {
-  RUN_ROOT_PREFIX,
   checkNoNewOrcaEntries,
   cleanupRunRootDir,
   cleanupShortSocketDir,
+  createRunRootDir,
   createShortSocketDir,
-  sweepStaleTestRuns,
   takeOrcaEntriesSnapshot,
   writeRunMeta,
 } from "../temp-cleanup/temp-cleanup-run.ts";
+import { sweepStaleTestRuns } from "../temp-cleanup/temp-cleanup-sweep.ts";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
 import {
   UNIT_PORT_VIOLATIONS_DIR_NAME,
@@ -95,10 +95,10 @@ export default async function setupTestRunnerIsolation(project: TestProject): Pr
   await pruneCompileCacheDir(cleanupConfig.compileCacheDir, cleanupConfig.compileCacheMaxBytes);
   const snapshot = await takeOrcaEntriesSnapshot(systemTmpDir, cleanupConfig.shortSocketBaseDir);
 
-  const runRoot = await mkdtemp(join(systemTmpDir, RUN_ROOT_PREFIX));
+  const runRoot = await createRunRootDir(systemTmpDir, process.pid);
   let shortSocketDir: string | null = null;
   try {
-    shortSocketDir = await createShortSocketDir(cleanupConfig.shortSocketBaseDir);
+    shortSocketDir = await createShortSocketDir(cleanupConfig.shortSocketBaseDir, process.pid);
     await writeRunMeta(runRoot, shortSocketDir, process.pid);
     process.env[ORCA_SHORT_SOCKET_DIR_ENV] = shortSocketDir;
     process.env[NODE_COMPILE_CACHE_ENV] = cleanupConfig.compileCacheDir;
