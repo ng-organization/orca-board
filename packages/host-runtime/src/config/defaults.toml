@@ -39,3 +39,14 @@ refresh_seconds = 30
 [projects.remote_aliases]
 "https://github.com/ng-technology-llc/orca-board" = "https://github.com/ng-organization/orca-board"
 
+[quota_tools.claude_code]
+tool_name = "claude-swap"
+query_command = ["cswap", "list", "--json"]
+install_command = "uv tool install claude-swap"
+
+[quota_tools.agy]
+tool_name = "agy-swap"
+query_command = ["agy-swap", "list", "--json"]
+
+# [quota_tools.codex] is reserved; no public query tool is configured by default.
+

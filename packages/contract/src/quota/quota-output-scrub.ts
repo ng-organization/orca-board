@@ -13,6 +13,7 @@ import {
   createEmailScrubTracker,
   replaceEmailLikeSubstrings,
   scanUnexpectedPropertiesForEmails,
+  scanUnknownNodeForEmails,
   scrubBooleanField,
   scrubFiniteNumberField,
   scrubNullableNumberField,
@@ -30,6 +31,10 @@ import {
   type ListQuotaOutput,
   type QuotaProviderGroup,
 } from "./quota-schemas.ts";
+import {
+  QuotaRecommendedToolSchema,
+  type QuotaRecommendedTool,
+} from "./quota-tool-schemas.ts";
 
 export { containsEmailLikeText, containsQuotaLeakText, replaceEmailLikeSubstrings };
 
@@ -50,14 +55,88 @@ const KNOWN_GROUP_KEYS = new Set([
   "dataUpdatedAt",
   "lastKnownAt",
   "retryAt",
+  "recommendedTool",
   "accounts",
 ]);
+const KNOWN_RECOMMENDED_TOOL_KEYS = new Set(["toolName", "installCommand"]);
+
+function scrubRecommendedTool(
+  value: unknown,
+  fieldPath: string,
+  tracker: EmailScrubTracker,
+): QuotaRecommendedTool | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    scanUnknownNodeForEmails(value, fieldPath, tracker);
+    return null;
+  }
+  scanUnexpectedPropertiesForEmails(value, KNOWN_RECOMMENDED_TOOL_KEYS, fieldPath, tracker);
+  const toolName = scrubNullableStringField(
+    Reflect.get(value, "toolName"),
+    `${fieldPath}.toolName`,
+    tracker,
+  );
+  const installCommand = scrubNullableStringField(
+    Reflect.get(value, "installCommand"),
+    `${fieldPath}.installCommand`,
+    tracker,
+  );
+  if (toolName === null || installCommand === null) {
+    return null;
+  }
+  const parsed = QuotaRecommendedToolSchema.safeParse({ toolName, installCommand });
+  return parsed.success ? parsed.data : null;
+}
 
 export interface QuotaEmailScrubResult {
   readonly output: ListQuotaOutput;
   readonly scrubbed: boolean;
   readonly hitCount: number;
   readonly scrubbedPaths: readonly string[];
+}
+
+function scrubOptionalGroupFields(
+  group: QuotaProviderGroup,
+  basePath: string,
+  tracker: EmailScrubTracker,
+): Partial<QuotaProviderGroup> {
+  return {
+    ...(group.stale !== undefined
+      ? { stale: scrubBooleanField(group.stale, false, `${basePath}.stale`, tracker) }
+      : {}),
+    ...(group.refreshErrorReason !== undefined
+      ? {
+          refreshErrorReason: scrubNullableReasonField(
+            group.refreshErrorReason,
+            `${basePath}.refreshErrorReason`,
+            tracker,
+          ),
+        }
+      : {}),
+    ...(group.lastKnownAt !== undefined
+      ? {
+          lastKnownAt: scrubNullableStringField(
+            group.lastKnownAt,
+            `${basePath}.lastKnownAt`,
+            tracker,
+          ),
+        }
+      : {}),
+    ...(group.retryAt !== undefined
+      ? { retryAt: scrubNullableStringField(group.retryAt, `${basePath}.retryAt`, tracker) }
+      : {}),
+    ...(group.recommendedTool !== undefined
+      ? {
+          recommendedTool: scrubRecommendedTool(
+            group.recommendedTool,
+            `${basePath}.recommendedTool`,
+            tracker,
+          ),
+        }
+      : {}),
+  };
 }
 
 function scrubProviderGroup(
@@ -86,35 +165,12 @@ function scrubProviderGroup(
       `${basePath}.unavailableReason`,
       tracker,
     ),
-    ...(group.stale !== undefined
-      ? { stale: scrubBooleanField(group.stale, false, `${basePath}.stale`, tracker) }
-      : {}),
-    ...(group.refreshErrorReason !== undefined
-      ? {
-          refreshErrorReason: scrubNullableReasonField(
-            group.refreshErrorReason,
-            `${basePath}.refreshErrorReason`,
-            tracker,
-          ),
-        }
-      : {}),
+    ...scrubOptionalGroupFields(group, basePath, tracker),
     dataUpdatedAt: scrubNullableStringField(
       group.dataUpdatedAt,
       `${basePath}.dataUpdatedAt`,
       tracker,
     ),
-    ...(group.lastKnownAt !== undefined
-      ? {
-          lastKnownAt: scrubNullableStringField(
-            group.lastKnownAt,
-            `${basePath}.lastKnownAt`,
-            tracker,
-          ),
-        }
-      : {}),
-    ...(group.retryAt !== undefined
-      ? { retryAt: scrubNullableStringField(group.retryAt, `${basePath}.retryAt`, tracker) }
-      : {}),
     accounts: group.accounts.map((account, idx) =>
       scrubAccount(account, `${basePath}.accounts[${String(idx)}]`, tracker),
     ),

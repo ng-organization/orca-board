@@ -102,6 +102,7 @@ function createQuotaServiceForRuntime(
 ): QuotaService {
   return createQuotaService({
     commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
+    quotaTools: config.quotaTools,
     quotaConfig: config.quota, accountsConfig: config.accounts, logger, ...nowOpt,
     listLocalProcesses: async () => {
       const res = await herdrClient.execOnMachine({ machineName: "m1", onLocalCore: true, argv: ["ps", "-eo", "pid=,ppid=,comm="], timeoutSeconds: 3 });

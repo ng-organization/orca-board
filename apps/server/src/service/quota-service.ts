@@ -6,6 +6,8 @@ import {
   type ListQuotaOutput,
   type QuotaProvider,
   type QuotaProviderGroup,
+  type QuotaRecommendedTool,
+  type QuotaToolsSection,
   type QuotaUnavailableReason,
 } from "@orca-board/contract";
 import type { AccountsConfigMap, QuotaSectionConfig } from "../adapters/config-schema.ts";
@@ -22,6 +24,7 @@ type ProviderQuotaCommands = Partial<Record<QuotaProvider, readonly string[] | u
 
 export interface CreateQuotaServiceOptions {
   readonly commands: ProviderQuotaCommands;
+  readonly quotaTools?: QuotaToolsSection;
   readonly quotaConfig: QuotaSectionConfig;
   readonly accountsConfig: AccountsConfigMap;
   readonly localMachineId?: string;
@@ -49,14 +52,14 @@ interface CachedQuotaSnapshot {
   readonly cachedAtMs: number;
 }
 
-function unavailableGroup(provider: QuotaProvider, reason: QuotaUnavailableReason): QuotaProviderGroup {
-  return {
-    provider,
-    status: "unavailable",
-    unavailableReason: reason,
-    dataUpdatedAt: null,
-    accounts: [],
-  };
+function resolveRecommendedTool(quotaTools: QuotaToolsSection | undefined, provider: QuotaProvider): QuotaRecommendedTool | null {
+  const entry = quotaTools?.[provider];
+  if (entry?.tool_name === undefined || entry.install_command === undefined) return null;
+  return { toolName: entry.tool_name, installCommand: entry.install_command };
+}
+
+function unavailableGroup(provider: QuotaProvider, reason: QuotaUnavailableReason, recommendedTool: QuotaRecommendedTool | null): QuotaProviderGroup {
+  return { provider, status: "unavailable", unavailableReason: reason, dataUpdatedAt: null, recommendedTool, accounts: [] };
 }
 
 function staleGroupFromPrevious(previous: QuotaProviderGroup, reason: QuotaUnavailableReason): QuotaProviderGroup {
@@ -92,6 +95,7 @@ function buildFinalOutput(params: {
 
 class QuotaServiceImpl implements QuotaService {
   private readonly commands: ProviderQuotaCommands;
+  private readonly quotaTools: QuotaToolsSection | undefined;
   private readonly quotaConfig: QuotaSectionConfig;
   private readonly accountsConfig: AccountsConfigMap;
   private readonly localMachineId: string;
@@ -109,6 +113,7 @@ class QuotaServiceImpl implements QuotaService {
 
   constructor(options: CreateQuotaServiceOptions) {
     this.commands = options.commands;
+    this.quotaTools = options.quotaTools;
     this.quotaConfig = options.quotaConfig;
     this.accountsConfig = options.accountsConfig;
     this.localMachineId = options.localMachineId ?? LOCAL_MACHINE_CODE;
@@ -140,13 +145,17 @@ class QuotaServiceImpl implements QuotaService {
     if (previous !== undefined) {
       return { group: staleGroupFromPrevious(previous, reason), runningInstances: null };
     }
-    return { group: unavailableGroup(provider, reason), runningInstances: null };
+    return {
+      group: unavailableGroup(provider, reason, resolveRecommendedTool(this.quotaTools, provider)),
+      runningInstances: null,
+    };
   }
 
   private async fetchProvider(provider: QuotaProvider): Promise<ProviderFetchOutcome> {
     const argv = this.commands[provider];
+    const recommendedTool = resolveRecommendedTool(this.quotaTools, provider);
     if (argv === undefined || argv.length === 0) {
-      return { group: unavailableGroup(provider, "not_configured"), runningInstances: null };
+      return { group: unavailableGroup(provider, "not_configured", recommendedTool), runningInstances: null };
     }
 
     const cmdResult = await runQuotaCommand({
@@ -189,11 +198,9 @@ class QuotaServiceImpl implements QuotaService {
     }
 
     const group: QuotaProviderGroup = {
-      provider,
-      status: "ok",
-      unavailableReason: null,
+      provider, status: "ok", unavailableReason: null,
       dataUpdatedAt: parsed.groupDataUpdatedAt ?? new Date(completedAtMs).toISOString(),
-      accounts: [...parsed.accounts],
+      recommendedTool, accounts: [...parsed.accounts],
     };
     return { group, runningInstances: parsed.runningInstances };
   }
@@ -230,7 +237,9 @@ class QuotaServiceImpl implements QuotaService {
       const providers =
         this.cachedSnapshot !== null
           ? this.cachedSnapshot.providers
-          : QUOTA_PROVIDERS.map((provider) => unavailableGroup(provider, "command_failed"));
+          : QUOTA_PROVIDERS.map((provider) =>
+              unavailableGroup(provider, "command_failed", resolveRecommendedTool(this.quotaTools, provider)),
+            );
       const fetchedAt =
         this.cachedSnapshot !== null
           ? this.cachedSnapshot.fetchedAt

@@ -29,6 +29,7 @@ import {
   resolveAccountShortNameByNumber,
   type AccountsConfigMap,
   type QuotaSectionConfig,
+  type QuotaToolsSection,
   type RawConfig,
 } from "./config-schema.ts";
 import {
@@ -88,11 +89,10 @@ export interface ServerConfig {
   readonly models: NonNullable<RawConfig["models"]>;
   readonly providers: NonNullable<RawConfig["providers"]>;
   readonly quota: QuotaSectionConfig;
+  readonly quotaTools: QuotaToolsSection;
   readonly accounts: AccountsConfigMap;
   readonly agents: {
-    readonly known_commands: NonNullable<
-      NonNullable<RawConfig["agents"]>["known_commands"]
-    >;
+    readonly known_commands: NonNullable<NonNullable<RawConfig["agents"]>["known_commands"]>;
     readonly slash_commands_probe_timeout_seconds: number;
   };
   readonly ownerTokenOverride: string | null;
@@ -138,26 +138,24 @@ function parseTomlDocument(
   }
 }
 
-function formatZodIssues(
+function formatConfigIssue(
   sourceLabel: string,
   tomlText: string,
-  issues: readonly z.core.$ZodIssue[],
-): ConfigIssueDetail[] {
-  return issues.map((issue) => {
-    const lookupPath =
-      issue.code === "unrecognized_keys" && issue.keys[0] !== undefined
-        ? [...issue.path, issue.keys[0]]
-        : issue.path;
-    const safePath = formatSafeConfigIssuePath(issue.path);
-    return {
-      source: sourceLabel,
-      line: findTomlPathLine(tomlText, lookupPath),
-      column: null,
-      path: safePath,
-      message: sanitizeConfigErrorText(issue.message),
-      hint: hintForRemoteAliasesPath(safePath) ?? hintForConfigZodIssue(issue, safePath),
-    };
-  });
+  issue: z.core.$ZodIssue,
+): ConfigIssueDetail {
+  const lookupPath =
+    issue.code === "unrecognized_keys" && issue.keys[0] !== undefined
+      ? [...issue.path, issue.keys[0]]
+      : issue.path;
+  const safePath = formatSafeConfigIssuePath(issue.path);
+  return {
+    source: sourceLabel,
+    line: findTomlPathLine(tomlText, lookupPath),
+    column: null,
+    path: safePath,
+    message: sanitizeConfigErrorText(issue.message),
+    hint: hintForRemoteAliasesPath(safePath) ?? hintForConfigZodIssue(issue, safePath),
+  };
 }
 
 function readOptionalEnv(
@@ -269,7 +267,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     overrideObj = parseTomlDocument(paths.configFile, overrideText);
     const partialResult = PartialOverrideConfigSchema.safeParse(overrideObj);
     if (!partialResult.success) {
-      throw new ConfigValidationError(formatZodIssues(paths.configFile, overrideText, partialResult.error.issues));
+      throw new ConfigValidationError(partialResult.error.issues.map((i) => formatConfigIssue(paths.configFile, overrideText, i)));
     }
     filePort = partialResult.data.server?.port ?? null;
   }
@@ -289,7 +287,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   const sourceLabel = overrideText !== null ? paths.configFile : "defaults.toml";
   const sourceText = overrideText ?? defaultsText;
   if (!validated.success) {
-    throw new ConfigValidationError(formatZodIssues(sourceLabel, sourceText, validated.error.issues));
+    throw new ConfigValidationError(validated.error.issues.map((i) => formatConfigIssue(sourceLabel, sourceText, i)));
   }
   validateModelRoles(validated.data.models, paths.configFile, sourceLabel, sourceText, readText);
 
@@ -308,11 +306,11 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
     models: validated.data.models ?? [],
     providers: validated.data.providers ?? {},
     quota: validated.data.quota,
+    quotaTools: validated.data.quota_tools ?? {},
     accounts: validated.data.accounts ?? {},
     agents: {
       known_commands: validated.data.agents.known_commands ?? [],
-      slash_commands_probe_timeout_seconds:
-        validated.data.agents.slash_commands_probe_timeout_seconds,
+      slash_commands_probe_timeout_seconds: validated.data.agents.slash_commands_probe_timeout_seconds,
     },
     ownerTokenOverride,
   };
