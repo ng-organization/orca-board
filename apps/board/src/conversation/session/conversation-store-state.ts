@@ -8,6 +8,8 @@ import type {
   ConversationTelemetry,
   GetConversationOutput,
   MessageDeliveryState,
+  MessageDeliveryTracking,
+  MessageDeliveryUnverifiedReason,
   OutboundMessageId,
   OwnerMessageBlock,
   QueuedConversationMessage,
@@ -21,9 +23,17 @@ export interface TrackedOutboundMessage {
   readonly imageCount: number;
   readonly sentAt: string;
   readonly deliveryState: MessageDeliveryState;
+  readonly deliveryTracking?: MessageDeliveryTracking | undefined;
+  readonly deliveryTrackingReason?: MessageDeliveryUnverifiedReason | undefined;
   readonly matchedBlockId: ConversationBlockId | null;
   readonly matchedQueueId: ConversationBlockId | null;
   readonly baselineOwnerBlockIds: readonly string[];
+}
+
+export interface RetryingOutboundMessage {
+  readonly messageId: OutboundMessageId;
+  readonly text: string;
+  readonly imageCount: number;
 }
 
 export interface RecordedDeliveryEvent {
@@ -51,6 +61,7 @@ export interface ConversationStoreSnapshot {
   readonly fallbackReason: ConversationFallbackReason | null;
   readonly fallbackTerminalId: TerminalId | null;
   readonly trackedMessages: readonly TrackedOutboundMessage[];
+  readonly retryingMessages: readonly RetryingOutboundMessage[];
   readonly deliveryByBlockId: Readonly<Record<string, MessageDeliveryState>>;
   readonly loadingOlder: boolean;
   readonly refreshingCached: boolean;
@@ -168,6 +179,10 @@ function reconcileFallbackTracked(
   let nextDelivery = deliveryByBlockId;
   const remaining: TrackedOutboundMessage[] = [];
   for (const item of items) {
+    if (item.deliveryTracking === "unverified") {
+      remaining.push(item);
+      continue;
+    }
     const isStillQueued =
       item.matchedQueueId !== null && activeQueuedIds?.has(item.matchedQueueId) === true;
     const fallbackId = isStillQueued

@@ -4,20 +4,28 @@ import {
   type ConversationEvent,
   type GetConversationOutput,
   type MessageDeliveryState,
+  type OutboundMessageId,
   type QueuedConversationMessage,
+  type SendAgentMessageOutput,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
 import {
   dropQueueBoundTracked,
-  pruneDequeuedForNewOutbound,
   pruneStaleDequeuedAfterAppend,
   reconcileQueuedAndTrackedWithBlocks,
   syncTrackedWithQueuedMessages,
 } from "./conversation-queue-view.ts";
 import {
+  INITIAL_CONVERSATION_SNAPSHOT,
+  appendRetryingMessage,
+  buildMergedOutboundSnapshot,
+  removeRetryingMessage,
+  toRecordOutboundInput,
+  type RecordOutboundMessageInput,
+} from "./conversation-store-outbound.ts";
+import {
   applyDeliveryUpdatedEvent,
-  collectBaselineOwnerBlockIds,
   computePageApplyVersions,
   mergeAppendedBlocks,
   mergePrependedBlocks,
@@ -26,16 +34,12 @@ import {
   type ConversationStoreSnapshot,
   type ConversationViewMode,
   type RecordedDeliveryEvent,
+  type RetryingOutboundMessage,
   type TrackedOutboundMessage,
 } from "./conversation-store-state.ts";
 
 export type { ConversationStoreSnapshot, ConversationViewMode, TrackedOutboundMessage };
 export type ConversationEventApplyStatus = "applied" | "ignored" | "reload_required";
-
-type RecordOutboundMessageInput = Omit<
-  TrackedOutboundMessage,
-  "matchedBlockId" | "matchedQueueId" | "baselineOwnerBlockIds"
-> & { readonly baselineOwnerBlockIds?: readonly string[] };
 
 export interface ConversationStore {
   getSnapshot(): ConversationStoreSnapshot;
@@ -46,17 +50,15 @@ export interface ConversationStore {
   prependOlderPage(page: GetConversationOutput): void;
   applyEvent(event: ConversationEvent): ConversationEventApplyStatus;
   recordOutboundMessage(msg: RecordOutboundMessageInput): void;
+  addRetryingOutboundMessage(msg: RetryingOutboundMessage): void;
+  removeRetryingOutboundMessage(messageId: OutboundMessageId): void;
+  resolveRetryingOutboundMessage(clientMessageId: OutboundMessageId, output: SendAgentMessageOutput, text: string): void;
   setLoadingOlder(loading: boolean): void;
   setError(code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null): void;
   reset(): void;
 }
 
-const INITIAL_SNAPSHOT: ConversationStoreSnapshot = {
-  mode: "loading", sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
-  conversationSeq: null, telemetry: null, blocks: [], queuedMessages: [], olderCursor: null, hasMoreOlder: false,
-  fallbackReason: null, fallbackTerminalId: null, trackedMessages: [], deliveryByBlockId: {},
-  loadingOlder: false, refreshingCached: false, errorCode: null, errorDetail: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0, telemetryVersion: 0,
-};
+const INITIAL_SNAPSHOT = INITIAL_CONVERSATION_SNAPSHOT;
 
 type LiveConversationEvent = Exclude<ConversationEvent, { readonly kind: "conversation_reset" }>;
 
@@ -116,11 +118,12 @@ class ConversationStoreImpl
     const { keepTracked, baseDelivery } = this.prepareInitialPageState(page);
     const telemetry = page.telemetry ?? null;
     const baseVersions = computePageApplyVersions(this.snapshot, page, refreshingCached);
+    const keepRetrying = this.snapshot.retryingMessages;
     if (page.mode === "empty") {
       this.setSnapshot({
         ...INITIAL_SNAPSHOT, ...baseVersions, mode: "empty", isCurrentSession: true,
         hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
-        trackedMessages: keepTracked, deliveryByBlockId: baseDelivery, refreshingCached,
+        trackedMessages: keepTracked, retryingMessages: keepRetrying, deliveryByBlockId: baseDelivery, refreshingCached,
       });
       return;
     }
@@ -130,7 +133,7 @@ class ConversationStoreImpl
         sessionId: page.sessionId, isCurrentSession: page.isCurrentSession,
         hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
         fallbackReason: page.fallbackReason, fallbackTerminalId: page.terminalId,
-        trackedMessages: keepTracked, deliveryByBlockId: baseDelivery, refreshingCached,
+        trackedMessages: keepTracked, retryingMessages: keepRetrying, deliveryByBlockId: baseDelivery, refreshingCached,
       });
       return;
     }
@@ -145,7 +148,7 @@ class ConversationStoreImpl
       sessionId: page.sessionId, isCurrentSession: page.isCurrentSession,
       hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
       blocks: page.blocks, queuedMessages: nextQueued, olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder,
-      trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId, refreshingCached,
+      trackedMessages: rec.tracked, retryingMessages: keepRetrying, deliveryByBlockId: rec.deliveryByBlockId, refreshingCached,
     });
   }
 
@@ -271,26 +274,40 @@ class ConversationStoreImpl
     return "applied";
   }
 
-  recordOutboundMessage(msg: RecordOutboundMessageInput): void {
-    if (this.snapshot.trackedMessages.some((m) => m.messageId === msg.messageId)) return;
-    const recorded = this.deliveryByMessageId.get(msg.messageId);
-    const effectiveState = recorded?.deliveryState ?? msg.deliveryState;
-    const effectiveMatchedId = recorded?.matchedBlockId ?? null;
-    const baselineOwnerBlockIds =
-      msg.baselineOwnerBlockIds ?? collectBaselineOwnerBlockIds(this.snapshot.blocks, msg.messageId, msg.sentAt, effectiveMatchedId);
-    const candidate: TrackedOutboundMessage = {
-      messageId: msg.messageId, text: msg.text, imageCount: msg.imageCount,
-      sentAt: msg.sentAt, deliveryState: effectiveState,
-      matchedBlockId: effectiveMatchedId, matchedQueueId: null, baselineOwnerBlockIds,
-    };
-    this.dequeuedTracked = pruneDequeuedForNewOutbound(this.dequeuedTracked, candidate);
-    const synced = syncTrackedWithQueuedMessages([...this.snapshot.trackedMessages, candidate], this.dequeuedTracked, this.snapshot.queuedMessages);
-    this.dequeuedTracked = synced.dequeuedTracked;
-    const rec = this.reconcileWithDequeued(synced.tracked, this.snapshot.blocks, this.snapshot.deliveryByBlockId, this.snapshot.queuedMessages, this.reloadedBlockIds);
-    this.setSnapshot({
-      ...this.snapshot, trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
-      liveContentVersion: this.snapshot.liveContentVersion + 1,
+  private mergeOutboundMessage(
+    msg: RecordOutboundMessageInput,
+    retryingMessages: readonly RetryingOutboundMessage[],
+  ): void {
+    const res = buildMergedOutboundSnapshot({
+      snapshot: this.snapshot, msg, retryingMessages,
+      recorded: this.deliveryByMessageId.get(msg.messageId),
+      dequeuedTracked: this.dequeuedTracked, reloadedBlockIds: this.reloadedBlockIds,
     });
+    this.dequeuedTracked = res.dequeuedTracked;
+    if (res.snapshot !== null) this.setSnapshot(res.snapshot);
+  }
+
+  recordOutboundMessage(msg: RecordOutboundMessageInput): void {
+    this.mergeOutboundMessage(msg, this.snapshot.retryingMessages);
+  }
+
+  addRetryingOutboundMessage(msg: RetryingOutboundMessage): void {
+    const next = appendRetryingMessage(this.snapshot, msg);
+    if (next !== null) this.setSnapshot(next);
+  }
+
+  removeRetryingOutboundMessage(messageId: OutboundMessageId): void {
+    const next = removeRetryingMessage(this.snapshot, messageId);
+    if (next !== null) this.setSnapshot(next);
+  }
+
+  resolveRetryingOutboundMessage(
+    clientMessageId: OutboundMessageId,
+    output: SendAgentMessageOutput,
+    text: string,
+  ): void {
+    const nextRetrying = this.snapshot.retryingMessages.filter((item) => item.messageId !== clientMessageId);
+    this.mergeOutboundMessage(toRecordOutboundInput(output, text), nextRetrying);
   }
 
   setLoadingOlder(loading: boolean): void {

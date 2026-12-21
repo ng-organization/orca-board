@@ -85,9 +85,9 @@ async function handleSend(server: FakeServer, agentId: string, req: Request): Pr
   if (hold !== null) await hold;
   if ((server.sendOutcomes.shift() ?? "ok") === "fail") {
     return jsonRes({
-      defined: true, status: 503, code: "TERMINAL_NOT_READY", message: "TERMINAL_NOT_READY",
-      data: { params: { agentId }, retryable: true, aiHint: "retry_with_backoff" },
-    }, 503);
+      defined: true, status: 409, code: "AGENT_STATUS_NOT_SENDABLE", message: "AGENT_STATUS_NOT_SENDABLE",
+      data: { params: { agentId, currentStatus: "waiting", waitingKind: "approval" }, retryable: false, aiHint: "wait_for_sendable_status" },
+    }, 409);
   }
   return jsonRes({ messageId: "msg:001122334455", agentId, deliveryState: "delivered", sentAt: TS, imageCount: 0 });
 }

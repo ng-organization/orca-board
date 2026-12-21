@@ -1,12 +1,16 @@
 import type {
   ConversationBlock,
   MessageDeliveryState,
+  MessageDeliveryTracking,
+  MessageDeliveryUnverifiedReason,
+  OutboundMessageId,
   QueuedConversationMessage,
 } from "@orca-board/contract";
 import {
   normalizeCompareText,
   reconcileTrackedWithBlocks,
   type ConversationStoreSnapshot,
+  type RetryingOutboundMessage,
   type TrackedOutboundMessage,
 } from "./conversation-store-state.ts";
 
@@ -19,6 +23,10 @@ export interface QueuedTrayItem {
   readonly text: string;
   readonly imageCount: number;
   readonly deliveryState: MessageDeliveryState;
+  readonly deliveryTracking?: MessageDeliveryTracking | undefined;
+  readonly deliveryTrackingReason?: MessageDeliveryUnverifiedReason | undefined;
+  readonly retrying?: boolean | undefined;
+  readonly retryMessageId?: OutboundMessageId | undefined;
 }
 
 interface QueueTrackedPairing {
@@ -212,6 +220,8 @@ function toQueuedTrayEntry(
       text,
       imageCount: paired.imageCount,
       deliveryState: "queued",
+      ...(paired.deliveryTracking !== undefined ? { deliveryTracking: paired.deliveryTracking } : {}),
+      ...(paired.deliveryTrackingReason !== undefined ? { deliveryTrackingReason: paired.deliveryTrackingReason } : {}),
     };
   }
   return {
@@ -258,6 +268,26 @@ function appendUnpairedTrackedItems(
       text: t.text,
       imageCount: t.imageCount,
       deliveryState: t.deliveryState,
+      ...(t.deliveryTracking !== undefined ? { deliveryTracking: t.deliveryTracking } : {}),
+      ...(t.deliveryTrackingReason !== undefined ? { deliveryTrackingReason: t.deliveryTrackingReason } : {}),
+    });
+  }
+}
+
+function appendRetryingItems(
+  retryingMessages: readonly RetryingOutboundMessage[],
+  items: QueuedTrayItem[],
+): void {
+  for (const r of retryingMessages) {
+    items.push({
+      key: `outbound:${r.messageId}`,
+      testId: `outbound-msg-${r.messageId}`,
+      badgeTestId: `delivery-badge-${r.messageId}`,
+      text: r.text,
+      imageCount: r.imageCount,
+      deliveryState: "queued",
+      retrying: true,
+      retryMessageId: r.messageId,
     });
   }
 }
@@ -266,7 +296,13 @@ export function selectQueuedTrayItems(
   snapshot: ConversationStoreSnapshot,
 ): readonly QueuedTrayItem[] {
   if (!snapshot.isCurrentSession || snapshot.mode === "terminal_fallback") return [];
-  if (snapshot.queuedMessages.length === 0 && snapshot.trackedMessages.length === 0) return [];
+  if (
+    snapshot.queuedMessages.length === 0 &&
+    snapshot.trackedMessages.length === 0 &&
+    snapshot.retryingMessages.length === 0
+  ) {
+    return [];
+  }
   const settledOutboundIds = collectSettledOutboundIds(snapshot.blocks);
   const pairing = pairTrackedWithQueuedMessages(snapshot.trackedMessages, snapshot.queuedMessages);
   const items: QueuedTrayItem[] = [];
@@ -274,5 +310,6 @@ export function selectQueuedTrayItems(
   appendUnpairedTrackedItems(
     snapshot.trackedMessages, pairing.trackedToQueueIndex, settledOutboundIds, items,
   );
+  appendRetryingItems(snapshot.retryingMessages, items);
   return items;
 }

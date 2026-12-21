@@ -5,7 +5,6 @@ import {
   type AgentId,
   type OutboundMessageId,
   type SendAgentMessageInput,
-  type SendAgentMessageOutput,
   type SendableAgentStatus,
   type SlashCommand,
 } from "@orca-board/contract";
@@ -26,11 +25,8 @@ import {
 import type { AgentSlashCommandsService } from "./agent-slash-commands-service.ts";
 import type { AgentRuntimeTarget, BoardService } from "./board-service.ts";
 import type { ConversationService, PreSendWatermark } from "./conversation-service.ts";
+import { OwnerSendDedupeStore, type OwnerSendResult } from "./owner-send-dedupe.ts";
 import type { StagedImageStore } from "./staged-image-store.ts";
-
-type OwnerSendResult =
-  | { readonly ok: true; readonly output: SendAgentMessageOutput }
-  | AgentActionError;
 
 interface SlashCommandCandidate {
   readonly command: string;
@@ -73,7 +69,6 @@ function isSafeToClearTypedPrefix(
   if (after === null || after.hcAddress !== hcAddress) return false;
   return after.terminal?.status?.state === "idle" && checkSendableRuntime(after, expectedStatus) === null;
 }
-
 export interface OwnerSendServiceOptions {
   readonly boardService: BoardService;
   readonly conversationService: ConversationService;
@@ -97,6 +92,7 @@ class OwnerSendServiceImpl implements OwnerSendService {
   private readonly options: OwnerSendServiceOptions;
   private readonly now: () => Date;
   private readonly remoteInspector: RemoteProcessInspector;
+  private readonly dedupeStore: OwnerSendDedupeStore;
 
   constructor(options: OwnerSendServiceOptions) {
     this.options = options;
@@ -108,6 +104,10 @@ class OwnerSendServiceImpl implements OwnerSendService {
         remoteQueue: options.remoteQueue ?? new PerMachineSerialQueue(),
         timeoutSeconds: options.remoteExecTimeoutSeconds ?? 5,
       });
+    this.dedupeStore = new OwnerSendDedupeStore({ now: this.now });
+    options.boardService.onAgentLifecycleChange((ev) => {
+      if (ev.kind === "removed") this.dedupeStore.deleteForAgent(ev.agentId);
+    });
   }
 
   private async resolveRecognizedSlashCommand(
@@ -252,7 +252,16 @@ class OwnerSendServiceImpl implements OwnerSendService {
     };
   }
 
-  async sendMessage(input: SendAgentMessageInput): Promise<OwnerSendResult> {
+  sendMessage(input: SendAgentMessageInput): Promise<OwnerSendResult> {
+    if (input.messageId !== undefined) {
+      const explicitId = input.messageId;
+      return this.dedupeStore.run(input.agentId, explicitId, () => this.executeSend(input, explicitId));
+    }
+    const generatedId = OutboundMessageIdSchema.parse(`msg:${randomBytes(12).toString("hex")}`);
+    return this.executeSend(input, generatedId);
+  }
+
+  private async executeSend(input: SendAgentMessageInput, messageId: OutboundMessageId): Promise<OwnerSendResult> {
     const runtime = this.options.boardService.getAgentRuntime(input.agentId);
     if (runtime === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
     const blocked = checkSendableRuntime(runtime, input.expectedStatus);
@@ -267,11 +276,13 @@ class OwnerSendServiceImpl implements OwnerSendService {
     if (!target.ok) return target;
     const herdrState = target.fresh.terminal?.status?.state;
     const ifStatus = herdrState === "working" ? "working" : herdrState === "idle" ? "idle" : undefined;
-    const messageId = OutboundMessageIdSchema.parse(`msg:${randomBytes(12).toString("hex")}`);
-    this.options.conversationService.registerPendingOutboundMessage({
-      agentId: input.agentId, messageId, text: input.text, stagedImagePaths: imagePaths,
-      preSendSessionId: target.watermark.sessionId, preSendByteOffset: target.watermark.byteOffset,
-    });
+    const trackDelivery = target.watermark.locateUnavailable !== true;
+    if (trackDelivery) {
+      this.options.conversationService.registerPendingOutboundMessage({
+        agentId: input.agentId, messageId, text: input.text, stagedImagePaths: imagePaths,
+        preSendSessionId: target.watermark.sessionId, preSendByteOffset: target.watermark.byteOffset,
+      });
+    }
     let sendOutcome: { readonly started: boolean | null | undefined };
     try {
       sendOutcome = await this.dispatchPayload({
@@ -279,17 +290,24 @@ class OwnerSendServiceImpl implements OwnerSendService {
         agentId: input.agentId, messageId, expectedStatus: input.expectedStatus,
       });
     } catch (err: unknown) {
-      this.options.conversationService.untrackOutboundMessage(input.agentId, messageId);
+      if (trackDelivery) this.options.conversationService.untrackOutboundMessage(input.agentId, messageId);
       return mapPutOrSendRpcError(err, target.fresh, this.options.boardService.getAgentRuntime(input.agentId), input.expectedStatus);
     }
     this.options.stagedImages.markUsed(imageIds);
     const isWorking = target.fresh.summary.status === "working" || ifStatus === "working";
     const deliveryState = isWorking || sendOutcome.started === false ? "queued" : "delivered";
-    this.options.conversationService.nudgeAfterSend(input.agentId, target.watermark.sessionId);
-    this.options.logger.operation("agent_message_sent", { agentId: input.agentId, messageId, deliveryState, imageCount: imageIds.length });
+    const deliveryTracking = trackDelivery ? ("tracked" as const) : ("unverified" as const);
+    if (trackDelivery) this.options.conversationService.nudgeAfterSend(input.agentId, target.watermark.sessionId);
+    this.options.logger.operation("agent_message_sent", {
+      agentId: input.agentId, messageId, deliveryState, deliveryTracking, imageCount: imageIds.length,
+    });
     return {
       ok: true,
-      output: { messageId, agentId: input.agentId, deliveryState, sentAt: this.now().toISOString(), imageCount: imageIds.length },
+      output: {
+        messageId, agentId: input.agentId, deliveryState, deliveryTracking,
+        ...(deliveryTracking === "unverified" ? { deliveryTrackingReason: "session_locate_unavailable" as const } : {}),
+        sentAt: this.now().toISOString(), imageCount: imageIds.length,
+      },
     };
   }
 }

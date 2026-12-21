@@ -78,7 +78,9 @@ function buildAgentHandlers(guarded: GuardedImplementer, options: ResolvedRouter
     rename: guarded.agents.rename.handler(({ input }) => dispatchAgentRename(options.boardService, input)),
     uploadImage: guarded.agents.uploadImage.handler(({ input }) => dispatchAgentUploadImage(options.agentActionService, input)),
     interrupt: guarded.agents.interrupt.handler(({ input }) => dispatchAgentInterrupt(options.agentActionService, input)),
-    sendMessage: guarded.agents.sendMessage.handler(({ input }) => dispatchOwnerSendMessage(options.ownerSendService, input)),
+    sendMessage: guarded.agents.sendMessage.handler(({ input, context }) =>
+      dispatchOwnerSendMessage(options.ownerSendService, input, context.idempotencyKeyHeader),
+    ),
     launch: guarded.agents.launch.handler(({ input }) => dispatchAgentLaunch(options.agentLaunchService, input)),
     listSlashCommands: guarded.agents.listSlashCommands.handler(({ input }) => dispatchListSlashCommands(options.agentSlashCommandsService, input)),
     listFiles: guarded.agents.listFiles.handler(({ input }) => dispatchListAgentFiles(options.agentFilesService, input)),

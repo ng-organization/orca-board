@@ -2,6 +2,7 @@ import type {
   AgentId,
   AgentSummary,
   ConversationSessionId,
+  OutboundMessageId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { Fragment, useMemo, useRef, type ReactElement } from "react";
@@ -40,6 +41,7 @@ export interface ConversationMessageListProps {
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
   readonly onQuote?: (quote: ComposerQuote) => void;
+  readonly onCancelRetry?: ((messageId: OutboundMessageId) => void) | undefined;
   readonly agent?: AgentSummary | null;
   readonly viewingPreviousSession?: boolean;
   readonly referenceNowMs?: number;
@@ -188,7 +190,11 @@ function ConversationMessageContent(
         {...(props.referenceNowMs !== undefined ? { referenceNowMs: props.referenceNowMs } : {})}
       />
       {queuedItems.map((item, idx) => (
-        <QueuedOwnerMessageView key={item.key} locale={locale} item={item} isLastOwnerMessage={idx === queuedItems.length - 1} />
+        <QueuedOwnerMessageView
+          key={item.key} locale={locale} item={item}
+          isLastOwnerMessage={idx === queuedItems.length - 1}
+          onCancelRetry={props.onCancelRetry}
+        />
       ))}
     </div>
   );

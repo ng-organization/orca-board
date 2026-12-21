@@ -12,7 +12,7 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue, RemoteMachineExecError, createRemoteFileSliceReader } from "../adapters/remote-file-slice-reader.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AgentRuntimeTarget, BoardService } from "./board-service.ts";
-import { findPersistedConversationSession, resolveTargetSessionForGet } from "./conversation-locate-resolve.ts";
+import { findPersistedConversationSession, resolvePreSendWatermark, resolveTargetSessionForGet, type ResolvedPreSendWatermark } from "./conversation-locate-resolve.ts";
 import { ConversationOutputStore, sliceUtf8TextByBytes } from "./conversation-output-store.ts";
 import {
   buildEmptyConversationOutput, buildFallbackConversationOutput, loadSessionConversationPage,
@@ -35,9 +35,7 @@ export interface ConversationServiceOptions {
   readonly homeDir?: string; readonly now?: () => Date;
 }
 
-export interface PreSendWatermark {
-  readonly sessionId: ConversationSessionId | null; readonly byteOffset: number | null; readonly liveSessionVanished: boolean; readonly remoteForegroundDead: boolean;
-}
+export type PreSendWatermark = ResolvedPreSendWatermark;
 
 interface OutboundMessageTrackParams {
   readonly agentId: AgentId; readonly messageId: OutboundMessageId; readonly text: string;
@@ -270,30 +268,14 @@ class ConversationServiceImpl implements ConversationService {
 
   async capturePreSendWatermark(agentId: AgentId): Promise<PreSendWatermark> {
     const runtime = this.options.boardService.getAgentRuntime(agentId);
-    if (runtime === null) return { sessionId: null, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false };
-    const hadPersisted = this.options.store.listConversationSessions(agentId).length > 0;
-    const located = await this.locateForRuntime(runtime, "presend");
-    if (located.kind === "temporarily_unavailable") {
-      this.options.logger.warn("conversation_presend_locate_degraded", { agentId, scope: located.scope, reason: located.reason });
-      return { sessionId: null, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false };
-    }
-    const remoteForegroundDead = located.kind !== "unreachable" && located.foregroundAlive === false;
-    if (located.kind !== "located") {
-      return { sessionId: null, byteOffset: null, liveSessionVanished: located.kind === "empty" && hadPersisted, remoteForegroundDead };
-    }
-    this.persistLocatedSession(agentId, located.session, null);
-    const tail = this.activeTails.get(agentId);
-    const tailOffset = tail !== undefined && tail.getCurrentSessionId() === located.session.sessionId ? tail.getCurrentByteOffset() : null;
-    const fileReader = this.getFileReader(runtime);
-    if (!located.session.fileExists) return { sessionId: located.session.sessionId, byteOffset: 0, liveSessionVanished: false, remoteForegroundDead };
-    if (fileReader === null) return { sessionId: located.session.sessionId, byteOffset: tailOffset, liveSessionVanished: false, remoteForegroundDead };
-    try {
-      const st = await fileReader.statFile(located.session.filePath);
-      return { sessionId: located.session.sessionId, byteOffset: st.exists ? st.sizeBytes : 0, liveSessionVanished: false, remoteForegroundDead };
-    } catch (err: unknown) {
-      if (err instanceof RemoteMachineExecError) return { sessionId: located.session.sessionId, byteOffset: tailOffset, liveSessionVanished: false, remoteForegroundDead };
-      throw err;
-    }
+    if (runtime === null) return { sessionId: null, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false, locateUnavailable: false };
+    return resolvePreSendWatermark({
+      runtime, hadPersisted: this.options.store.listConversationSessions(agentId).length > 0, logger: this.options.logger,
+      locateForRuntime: (rt) => this.locateForRuntime(rt, "presend"),
+      persistLocatedSession: (session) => { this.persistLocatedSession(agentId, session, null); },
+      getTailByteOffset: (sid) => { const tail = this.activeTails.get(agentId); return tail !== undefined && tail.getCurrentSessionId() === sid ? tail.getCurrentByteOffset() : null; },
+      getFileReader: (rt) => this.getFileReader(rt),
+    });
   }
 
   registerPendingOutboundMessage(params: OutboundMessageTrackParams): void { this.deliveryMatcher.track({ ...params, createdAtMs: this.now().getTime() }); }

@@ -1,9 +1,11 @@
 import type {
   AgentId,
+  AgentSummary,
   ConversationCursor,
   ConversationSessionId,
   ConversationSessionSummary,
   GetConversationOutput,
+  OutboundMessageId,
   SendAgentMessageOutput,
 } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
@@ -30,9 +32,14 @@ import {
   type ConversationStreamAdapter,
   type ConversationSyncReason,
 } from "./conversation-stream.ts";
+import {
+  useOutboundSendRetry,
+  type PendingRetryMessageInput,
+} from "./outbound-send-retry.ts";
 
 export interface UseConversationParams {
   readonly agentId: AgentId;
+  readonly agent?: AgentSummary | null | undefined;
   readonly apiBundle: BoardApiClientBundle;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly conversationCache?: ConversationPageCache | undefined;
@@ -59,6 +66,8 @@ export interface UseConversationResult {
   readonly selectSession: (sessionId: ConversationSessionId | null) => void;
   readonly loadOlder: (callbacks?: LoadOlderCallbacks) => void;
   readonly recordSentMessage: (output: SendAgentMessageOutput, sentText: string) => void;
+  readonly enqueueRetryingMessage: (input: PendingRetryMessageInput) => void;
+  readonly cancelRetryingMessage: (messageId: OutboundMessageId) => void;
 }
 
 const DEFAULT_PAGE_LIMIT = 50;
@@ -306,15 +315,21 @@ export function useConversation(params: UseConversationParams): UseConversationR
     agentId, viewingSessionId: sessionState.viewingSessionId, apiBundle,
     adapter: conversationStreamAdapter, store, conversationCache, authRef,
   });
+  const { enqueueRetryingMessage, cancelRetryingMessage } = useOutboundSendRetry({
+    agentId, agent: params.agent ?? null, apiBundle, store, authRef,
+  });
   const snapshot = useSyncExternalStore((listener) => store.subscribe(listener), () => store.getSnapshot());
   const loadOlder = useLoadOlderAction({ agentId, apiBundle, store, viewingSessionId: sessionState.viewingSessionId, handleApiError });
   const recordSentMessage = useCallback(
     (output: SendAgentMessageOutput, sentText: string): void => {
       store.recordOutboundMessage({
-        messageId: output.messageId, text: sentText, imageCount: output.imageCount, sentAt: output.sentAt, deliveryState: output.deliveryState,
+        messageId: output.messageId, text: sentText, imageCount: output.imageCount,
+        sentAt: output.sentAt, deliveryState: output.deliveryState,
+        ...(output.deliveryTracking !== undefined ? { deliveryTracking: output.deliveryTracking } : {}),
+        ...(output.deliveryTrackingReason !== undefined ? { deliveryTrackingReason: output.deliveryTrackingReason } : {}),
       });
     },
     [store],
   );
-  return { snapshot, ...sessionState, loadOlder, recordSentMessage };
+  return { snapshot, ...sessionState, loadOlder, recordSentMessage, enqueueRetryingMessage, cancelRetryingMessage };
 }

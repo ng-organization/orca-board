@@ -19,7 +19,7 @@ const READING_COL_PX = 1280;
 const COMPOSER_BTN_PX = 36;
 const TEXTAREA_MAX_PX = 180;
 const SEND_PATH = "/api/agents/m1:t1/messages";
-const NOT_READY_MESSAGE = "终端刚启动还没稳住，请稍后重试发送。";
+const SEND_ERROR_MESSAGE = "AI 状态已变化，当前不允许发话或传图。";
 const NEAR_COMPOSER_PX = 40;
 
 const EXPECTED_NAMES: Readonly<
@@ -204,21 +204,21 @@ async function verifyNarrowGeometryAndSendError(page: Page): Promise<void> {
 
   await page.setViewportSize(WIDE);
   await page.route((url) => decodeURIComponent(url.pathname) === SEND_PATH, (route) => route.fulfill({
-    status: 503,
+    status: 409,
     contentType: "application/json",
     body: JSON.stringify({
-      defined: true, status: 503, code: "TERMINAL_NOT_READY", message: "TERMINAL_NOT_READY",
-      data: { params: { agentId: "m1:t1" }, retryable: true, aiHint: "retry_with_backoff" },
+      defined: true, status: 409, code: "AGENT_STATUS_NOT_SENDABLE", message: "AGENT_STATUS_NOT_SENDABLE",
+      data: { params: { agentId: "m1:t1", currentStatus: "waiting", waitingKind: "approval" }, retryable: false, aiHint: "wait_for_sendable_status" },
     }),
   }));
   await page.getByTestId("composer-textarea").fill("这句会发失败");
   await page.getByTestId("composer-send-button").click();
-  await page.getByText(NOT_READY_MESSAGE).waitFor({ state: "visible" });
+  await page.getByText(SEND_ERROR_MESSAGE).waitFor({ state: "visible" });
 
-  const shown = await readInlineError(page, NOT_READY_MESSAGE);
+  const shown = await readInlineError(page, SEND_ERROR_MESSAGE);
   const triangleAt = shown.rendered.indexOf("▲");
   expect.soft(triangleAt, `报错前面有 ▲（这一行渲染出的文字：「${shown.rendered}」）`).toBeGreaterThanOrEqual(0);
-  expect.soft(triangleAt, "▲ 在报错文字前面").toBeLessThan(shown.rendered.indexOf(NOT_READY_MESSAGE));
+  expect.soft(triangleAt, "▲ 在报错文字前面").toBeLessThan(shown.rendered.indexOf(SEND_ERROR_MESSAGE));
   expect.soft(shown.textColor, "报错文字颜色等于 --color-danger-fg").toBe(shown.dangerFg);
   expect.soft(shown.backgrounds.filter((b) => b.alpha > 0 || b.image !== "none"), "报错这一行从文字到外框背景都透明（不是满红块）").toEqual([]);
   expect.soft(shown.lineCount, "报错文字一行显示").toBe(1);

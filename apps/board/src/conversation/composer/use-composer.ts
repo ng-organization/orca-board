@@ -1,10 +1,4 @@
-import {
-  isAgentStatusSendable,
-  type AgentId,
-  type AgentSummary,
-  type SendAgentMessageOutput,
-  type SendableAgentStatus,
-} from "@orca-board/contract";
+import { isAgentStatusSendable, type AgentId, type AgentSummary, type OutboundMessageId, type SendAgentMessageOutput, type SendableAgentStatus } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -14,6 +8,11 @@ import {
   type BoardApiErrorCode,
   type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
+import {
+  generateOutboundMessageId,
+  isRetryableSendError,
+  type PendingRetryMessageInput,
+} from "../session/outbound-send-retry.ts";
 import {
   createPendingImageItem,
   readImageAsDataUrl,
@@ -46,6 +45,7 @@ export interface UseComposerControllerParams {
   readonly draft?: ComposerDraft | undefined;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
   readonly onMessageSent: (output: SendAgentMessageOutput, sentText: string) => void;
+  readonly onTransientSendFailure?: ((entry: PendingRetryMessageInput) => void) | undefined;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }
@@ -67,11 +67,8 @@ export interface ComposerController {
 }
 
 interface UploadImageRequest {
-  readonly localId: string;
-  readonly agentId: AgentId;
-  readonly expectedStatus: SendableAgentStatus;
-  readonly file: File;
-  readonly isRetry: boolean;
+  readonly localId: string; readonly agentId: AgentId; readonly expectedStatus: SendableAgentStatus;
+  readonly file: File; readonly isRetry: boolean;
 }
 
 function useImageUploadMutation(params: {
@@ -114,11 +111,8 @@ function useImageUploadMutation(params: {
 }
 
 function enqueueImageBatch(params: {
-  readonly files: readonly File[];
-  readonly existingCount: number;
-  readonly agentId: AgentId;
-  readonly expectedStatus: SendableAgentStatus;
-  readonly nextSeqRef: React.RefObject<number>;
+  readonly files: readonly File[]; readonly existingCount: number; readonly agentId: AgentId;
+  readonly expectedStatus: SendableAgentStatus; readonly nextSeqRef: React.RefObject<number>;
   readonly setImages: React.Dispatch<React.SetStateAction<readonly ComposerImageItem[]>>;
   readonly mutate: (req: UploadImageRequest) => void;
   readonly onError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
@@ -191,16 +185,29 @@ function useImageUploadQueue(params: {
   };
 }
 
+function clearSubmittedDraft(
+  draft: ComposerDraft,
+  sentQuotes: readonly ComposerQuote[],
+  onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void,
+): void {
+  draft.setText("");
+  draft.uploadQueue.clearImages();
+  draft.setError(null);
+  if (sentQuotes.length > 0) onQuotesSent(sentQuotes);
+}
+
 function useSendMessageMutation(params: {
   readonly apiBundle: BoardApiClientBundle;
   readonly draft: ComposerDraft;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
   readonly onMessageSent: (output: SendAgentMessageOutput, sentText: string) => void;
+  readonly onTransientSendFailure?: ((entry: PendingRetryMessageInput) => void) | undefined;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }) {
   return useMutation({
     mutationFn: async (input: {
+      readonly messageId: OutboundMessageId;
       readonly agentId: AgentId;
       readonly expectedStatus: SendableAgentStatus;
       readonly text: string;
@@ -209,19 +216,22 @@ function useSendMessageMutation(params: {
     }) => {
       try {
         const output = await params.apiBundle.client.agents.sendMessage({
-          agentId: input.agentId, expectedStatus: input.expectedStatus, text: input.text,
+          agentId: input.agentId, expectedStatus: input.expectedStatus, text: input.text, messageId: input.messageId,
           ...(input.imageIds.length > 0 ? { imageIds: [...input.imageIds] } : {}),
         });
-        params.draft.setText("");
-        params.draft.uploadQueue.clearImages();
-        params.draft.setError(null);
-        if (input.sentQuotes.length > 0) params.onQuotesSent(input.sentQuotes);
+        clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
         params.onMessageSent(output, input.text);
       } catch (err: unknown) {
         const code = classifyApiError(err);
         if (code === "UNAUTHORIZED") params.onUnauthorized();
         else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
-        else params.draft.setError(code, extractInternalErrorDetail(err));
+        else if (isRetryableSendError(code) && params.onTransientSendFailure !== undefined) {
+          clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
+          params.onTransientSendFailure({
+            messageId: input.messageId, agentId: input.agentId, expectedStatus: input.expectedStatus,
+            text: input.text, imageIds: input.imageIds,
+          });
+        } else params.draft.setError(code, extractInternalErrorDetail(err));
       } finally {
         params.draft.setSubmitting(false);
       }
@@ -285,7 +295,8 @@ export function useComposerController(params: UseComposerControllerParams): Comp
   const draft = params.draft ?? internalDraft;
   const { text, setText, errorCode, errorDetail, setError, submitting, setSubmitting, uploadQueue } = draft;
   const sendMutation = useSendMessageMutation({
-    apiBundle, draft, onQuotesSent, onMessageSent: params.onMessageSent, onUnauthorized, onVersionMismatch,
+    apiBundle, draft, onQuotesSent, onMessageSent: params.onMessageSent,
+    onTransientSendFailure: params.onTransientSendFailure, onUnauthorized, onVersionMismatch,
   });
   const sending = submitting || sendMutation.isPending;
   const { sendableStatus, hasFailedImage, readyImageIds, canSubmit } = deriveSubmitState({
@@ -304,6 +315,7 @@ export function useComposerController(params: UseComposerControllerParams): Comp
       setError(null);
       setSubmitting(true);
       sendMutation.mutate({
+        messageId: generateOutboundMessageId(),
         agentId: agent.id, expectedStatus: sendableStatus,
         text: formatQuotedMessage(sentQuotes, text), imageIds: readyImageIds, sentQuotes,
       });

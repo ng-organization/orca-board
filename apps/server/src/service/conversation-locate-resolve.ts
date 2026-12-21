@@ -1,9 +1,19 @@
-import type { AgentId, ConversationSessionId } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, type AgentId, type ConversationSessionId } from "@orca-board/contract";
 import type { LocatedSession, SessionLocateResult } from "../adapters/conversation-types.ts";
+import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import { RemoteMachineExecError } from "../adapters/remote-file-slice-reader.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AgentRuntimeTarget } from "./board-service.ts";
 import type { ConversationErrorResult } from "./conversation-paging.ts";
+
+export interface ResolvedPreSendWatermark {
+  readonly sessionId: ConversationSessionId | null;
+  readonly byteOffset: number | null;
+  readonly liveSessionVanished: boolean;
+  readonly remoteForegroundDead: boolean;
+  readonly locateUnavailable?: boolean;
+}
 
 export type TargetSessionForGetResult =
   | { readonly kind: "error"; readonly error: ConversationErrorResult }
@@ -79,4 +89,78 @@ export async function resolveTargetSessionForGet(params: {
   if (located.kind === "empty") return { kind: "empty" };
   params.persistLocatedSession(runtime.summary.id, located.session, null);
   return { kind: "session", session: located.session, isCurrent: true };
+}
+
+type PreSendLocateAttempt =
+  | { readonly ok: true; readonly located: Exclude<SessionLocateResult, { readonly kind: "temporarily_unavailable" }> }
+  | { readonly ok: false; readonly reason: string };
+
+async function locateSafelyForPreSend(
+  runtime: AgentRuntimeTarget,
+  logger: ServerLogger,
+  locateForRuntime: (runtime: AgentRuntimeTarget) => Promise<SessionLocateResult>,
+): Promise<PreSendLocateAttempt> {
+  try {
+    const located = await locateForRuntime(runtime);
+    if (located.kind !== "temporarily_unavailable") return { ok: true, located };
+    logger.warn("conversation_presend_locate_degraded", {
+      agentId: runtime.summary.id, scope: located.scope, reason: located.reason,
+    });
+    return { ok: false, reason: located.reason };
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : "locate_failed";
+    logger.warn("conversation_presend_locate_degraded", {
+      agentId: runtime.summary.id,
+      scope: runtime.summary.machineCode === LOCAL_MACHINE_CODE ? "local" : "remote",
+      reason,
+    });
+    return { ok: false, reason };
+  }
+}
+
+async function readSessionByteOffset(
+  session: LocatedSession,
+  fileReader: FileSliceReaderPort | null,
+  tailOffset: number | null,
+): Promise<number | null> {
+  if (!session.fileExists) return 0;
+  if (fileReader === null) return tailOffset;
+  try {
+    const st = await fileReader.statFile(session.filePath);
+    return st.exists ? st.sizeBytes : 0;
+  } catch (err: unknown) {
+    if (err instanceof RemoteMachineExecError) return tailOffset;
+    throw err;
+  }
+}
+
+export async function resolvePreSendWatermark(params: {
+  readonly runtime: AgentRuntimeTarget;
+  readonly hadPersisted: boolean;
+  readonly logger: ServerLogger;
+  readonly locateForRuntime: (runtime: AgentRuntimeTarget) => Promise<SessionLocateResult>;
+  readonly persistLocatedSession: (session: LocatedSession) => void;
+  readonly getTailByteOffset: (sessionId: ConversationSessionId) => number | null;
+  readonly getFileReader: (runtime: AgentRuntimeTarget) => FileSliceReaderPort | null;
+}): Promise<ResolvedPreSendWatermark> {
+  const attempt = await locateSafelyForPreSend(params.runtime, params.logger, params.locateForRuntime);
+  if (!attempt.ok) {
+    return { sessionId: null, byteOffset: null, liveSessionVanished: false, remoteForegroundDead: false, locateUnavailable: true };
+  }
+  const { located } = attempt;
+  const remoteForegroundDead = located.kind !== "unreachable" && located.foregroundAlive === false;
+  if (located.kind !== "located") {
+    return {
+      sessionId: null, byteOffset: null,
+      liveSessionVanished: located.kind === "empty" && params.hadPersisted,
+      remoteForegroundDead, locateUnavailable: false,
+    };
+  }
+  params.persistLocatedSession(located.session);
+  const byteOffset = await readSessionByteOffset(
+    located.session,
+    params.getFileReader(params.runtime),
+    params.getTailByteOffset(located.session.sessionId),
+  );
+  return { sessionId: located.session.sessionId, byteOffset, liveSessionVanished: false, remoteForegroundDead, locateUnavailable: false };
 }
