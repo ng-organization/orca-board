@@ -52,7 +52,7 @@ function useTextareaCursorAndComposition(params: {
   readonly isDisabled: boolean;
   readonly isComposingRef: RefObject<boolean>;
   readonly pendingCursorRef: RefObject<number | null>;
-  readonly lastSelectionRef: RefObject<SelectionRange>;
+  readonly lastSelectionRef: RefObject<SelectionRange | null>;
 }): void {
   const { textareaRef, text, isDisabled, isComposingRef, pendingCursorRef, lastSelectionRef } = params;
   useEffect(() => {
@@ -96,7 +96,7 @@ interface ComposerTextareaFieldProps {
   readonly widthProbeRef: RefObject<HTMLDivElement | null>;
   readonly isComposingRef: RefObject<boolean>;
   readonly pendingCursorRef: RefObject<number | null>;
-  readonly lastSelectionRef: RefObject<SelectionRange>;
+  readonly lastSelectionRef: RefObject<SelectionRange | null>;
   readonly onSubmitMessage: () => void;
   readonly onTextChange: (nextText: string, start: number, end: number) => void;
   readonly onSelectionChange: (start: number, end: number) => void;
@@ -229,7 +229,7 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isComposingRef = useRef<boolean>(false);
   const pendingCursorRef = useRef<number | null>(null);
-  const lastSelectionRef = useRef<SelectionRange>({ start: 0, end: 0 });
+  const lastSelectionRef = useRef<SelectionRange | null>(null);
   const isDisabled = isLocked || ctrl.sending;
   const pickers = useComposerPickers({
     apiBundle, agent, isLocked, sending: ctrl.sending, text: ctrl.text, setText: ctrl.setText,
@@ -252,7 +252,7 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
       <SlashCommandPicker locale={locale} picker={pickers.slashPicker} />
       <FileMentionPicker locale={locale} picker={pickers.filePicker} projectName={props.projectName} />
       <input
-        ref={fileInputRef} type="file" className="sr-only" data-testid="composer-image-input"
+        ref={fileInputRef} type="file" tabIndex={-1} className="sr-only" data-testid="composer-image-input"
         accept={ALLOWED_IMAGE_MIME_TYPES.join(",")} multiple disabled={isDisabled}
         onChange={(event) => {
           if (event.currentTarget.files !== null && event.currentTarget.files.length > 0) ctrl.addFiles(Array.from(event.currentTarget.files));
