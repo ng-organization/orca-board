@@ -116,20 +116,39 @@ const toFlakyIssueRef = (item: z.infer<typeof IssueItemSchema>): FlakyIssueRef =
   closedAt: item.closed_at ?? null,
 });
 
+interface PagedBatch<T> {
+  readonly rawCount: number;
+  readonly items: readonly T[];
+}
+
+function resolveSameOriginNextLink(linkHeader: string | null, apiBaseOrigin: string, errorLabel: string): string | null {
+  const rawNext = parseNextLinkUrl(linkHeader);
+  if (rawNext === null) return null;
+  const parsed = new URL(rawNext, `${apiBaseOrigin}/`);
+  if (parsed.origin !== apiBaseOrigin) {
+    throw new Error(`${errorLabel}：拒绝携带令牌跳转到不同源分页地址（${parsed.origin}）`);
+  }
+  return parsed.href;
+}
+
 async function fetchPaged<T>(
   client: LedgerGitHubClient,
   initialUrl: string,
   errorLabel: string,
-  extractItems: (rawBody: string) => readonly T[],
+  extractBatch: (rawBody: string) => PagedBatch<T>,
 ): Promise<readonly T[]> {
   const results: T[] = [];
+  const apiBaseOrigin = new URL(client.apiBase).origin;
   let nextUrl: string | null = initialUrl;
   for (let page = 0; page < MAX_LIST_PAGES && nextUrl !== null; page += 1) {
     const res = await apiRequest(client, nextUrl);
     if (!res.ok) throw new Error(`${errorLabel}：HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`);
-    const items = extractItems(res.body);
-    results.push(...items);
-    nextUrl = items.length < 100 ? null : parseNextLinkUrl(res.headers.get("link"));
+    const batch = extractBatch(res.body);
+    results.push(...batch.items);
+    nextUrl = batch.rawCount < 100 ? null : resolveSameOriginNextLink(res.headers.get("link"), apiBaseOrigin, errorLabel);
+  }
+  if (nextUrl !== null) {
+    throw new Error(`${errorLabel}：分页超过上限（${String(MAX_LIST_PAGES)} 页），已中止避免静默截断`);
   }
   return results;
 }
@@ -150,7 +169,10 @@ export async function fetchWorkflowRunDetails(client: LedgerGitHubClient, runId:
 
 export function listWorkflowRunJobs(client: LedgerGitHubClient, runId: number): Promise<readonly WorkflowJobSummary[]> {
   const url = `${repoBaseUrl(client)}/actions/runs/${String(runId)}/jobs?per_page=100&page=1`;
-  return fetchPaged(client, url, `列出 run ${String(runId)} 的 job 失败`, (body) => parseJson(body, RunJobsPageSchema).jobs);
+  return fetchPaged(client, url, `列出 run ${String(runId)} 的 job 失败`, (body) => {
+    const jobs = parseJson(body, RunJobsPageSchema).jobs;
+    return { rawCount: jobs.length, items: jobs };
+  });
 }
 
 /**
@@ -190,9 +212,10 @@ export async function downloadJobLog(client: LedgerGitHubClient, jobId: number):
 
 function searchRepoIssues(client: LedgerGitHubClient, query: string): Promise<readonly FlakyIssueRef[]> {
   const url = `${client.apiBase}/search/issues?q=${encodeURIComponent(query)}&per_page=100&page=1`;
-  return fetchPaged(client, url, "搜索工单失败", (body) =>
-    parseJson(body, SearchIssuesResponseSchema).items.filter((item) => item.pull_request === undefined).map(toFlakyIssueRef),
-  );
+  return fetchPaged(client, url, "搜索工单失败", (body) => {
+    const rawItems = parseJson(body, SearchIssuesResponseSchema).items;
+    return { rawCount: rawItems.length, items: rawItems.filter((item) => item.pull_request === undefined).map(toFlakyIssueRef) };
+  });
 }
 
 export async function findLedgerIssue(client: LedgerGitHubClient, title: string): Promise<FlakyIssueRef | null> {
@@ -234,9 +257,10 @@ export async function createRepoIssue(
 
 export function listIssueComments(client: LedgerGitHubClient, issueNumber: number): Promise<readonly IssueCommentSummary[]> {
   const url = `${repoBaseUrl(client)}/issues/${String(issueNumber)}/comments?per_page=100&page=1`;
-  return fetchPaged(client, url, `读取工单 #${String(issueNumber)} 评论失败`, (body) =>
-    parseJson(body, z.array(IssueCommentSchema)).map((item) => ({ id: item.id, body: item.body ?? "" })),
-  );
+  return fetchPaged(client, url, `读取工单 #${String(issueNumber)} 评论失败`, (body) => {
+    const rawItems = parseJson(body, z.array(IssueCommentSchema));
+    return { rawCount: rawItems.length, items: rawItems.map((item) => ({ id: item.id, body: item.body ?? "" })) };
+  });
 }
 
 export async function createIssueComment(
