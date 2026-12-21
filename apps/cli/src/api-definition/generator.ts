@@ -180,6 +180,7 @@ export function formatRootHelp(
     `  device     ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_DEVICE_SUMMARY)}`,
     `  tailscale  ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_TAILSCALE_SUMMARY)}`,
     `  run        ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_RUN_SUMMARY)}`,
+    `  side       ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_SIDE_SUMMARY)}`,
     `  setup      ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_SETUP_SUMMARY)}`,
     `  doctor     ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_DOCTOR_SUMMARY)}`,
     `  upgrade    ${translator(CLI_DETAIL_I18N_KEYS.COMMAND_UPGRADE_SUMMARY)}`,

@@ -17,6 +17,10 @@ export type SideReadFileFn = (filePath: string) => Promise<string | null>;
 
 export type SideTerminalProbeState = "alive" | "stopped" | "abort";
 
+export type SideTerminalProbeFn = (
+  remainingMs: number,
+) => Promise<SideTerminalProbeState>;
+
 export interface IsSideConclusionCompleteOptions {
   readonly filePath: string;
   readonly sinceMs: number;
@@ -31,7 +35,7 @@ export type SideConclusionCheckResult =
       readonly firstLine: string;
       readonly mtimeMs: number;
     }
-  | { readonly complete: false };
+  | { readonly complete: false; readonly readErrorCode?: string };
 
 export interface WaitForSideConclusionOptions {
   readonly filePath: string;
@@ -39,7 +43,7 @@ export interface WaitForSideConclusionOptions {
   readonly marker?: string;
   readonly timeoutMs: number;
   readonly pollMs?: number;
-  readonly probeTerminal?: () => Promise<SideTerminalProbeState>;
+  readonly probeTerminal?: SideTerminalProbeFn;
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly statFile?: SideStatFileFn;
@@ -69,38 +73,41 @@ export type WaitForSideConclusionResult =
       readonly elapsedMs: number;
     }
   | {
+      readonly status: "read_failed";
+      readonly reason: "read_failed";
+      readonly filePath: string;
+      readonly marker: string;
+      readonly fsErrorCode: string;
+      readonly elapsedMs: number;
+    }
+  | {
       readonly status: "aborted";
       readonly filePath: string;
       readonly marker: string;
       readonly elapsedMs: number;
     };
 
-function isMissingFileError(err: unknown): boolean {
+function extractFsErrorCode(err: unknown): string {
   if (typeof err === "object" && err !== null && "code" in err) {
-    return err.code === "ENOENT" || err.code === "ENOTDIR";
+    const code = err.code;
+    if (typeof code === "string" && code.length > 0) return code;
   }
-  return false;
+  return "UNKNOWN";
+}
+
+function isMissingFsCode(code: string): boolean {
+  return code === "ENOENT" || code === "ENOTDIR";
 }
 
 async function defaultStatFile(
   filePath: string,
 ): Promise<SideConclusionFileStat | null> {
-  try {
-    const info = await stat(filePath);
-    return { isFile: info.isFile(), mtimeMs: info.mtimeMs };
-  } catch (err: unknown) {
-    if (isMissingFileError(err)) return null;
-    throw err;
-  }
+  const info = await stat(filePath);
+  return { isFile: info.isFile(), mtimeMs: info.mtimeMs };
 }
 
 async function defaultReadFile(filePath: string): Promise<string | null> {
-  try {
-    return await readFile(filePath, "utf8");
-  } catch (err: unknown) {
-    if (isMissingFileError(err)) return null;
-    throw err;
-  }
+  return readFile(filePath, "utf8");
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -125,50 +132,66 @@ export async function isSideConclusionComplete(
   const statFile = options.statFile ?? defaultStatFile;
   const readText = options.readFile ?? defaultReadFile;
 
-  const info = await statFile(options.filePath);
-  if (info === null || !info.isFile || info.mtimeMs < options.sinceMs) {
-    return { complete: false };
+  let info: SideConclusionFileStat | null;
+  let content: string | null;
+  try {
+    info = await statFile(options.filePath);
+    if (info === null || !info.isFile || info.mtimeMs < options.sinceMs) {
+      return { complete: false };
+    }
+    content = await readText(options.filePath);
+  } catch (err: unknown) {
+    const code = extractFsErrorCode(err);
+    return isMissingFsCode(code) ? { complete: false } : { complete: false, readErrorCode: code };
   }
 
-  const content = await readText(options.filePath);
-  if (content === null) {
-    return { complete: false };
-  }
-
+  if (content === null) return { complete: false };
   const nonEmptyLines = extractNonEmptyLines(content);
   if (nonEmptyLines[nonEmptyLines.length - 1] !== marker) {
     return { complete: false };
   }
-
   const firstLine = nonEmptyLines.length > 1 ? (nonEmptyLines[0] ?? "") : "";
   return { complete: true, firstLine, mtimeMs: info.mtimeMs };
 }
 
-function makeCompleted(
+function toCheckTerminalOutcome(
+  check: SideConclusionCheckResult,
   filePath: string,
   marker: string,
-  firstLine: string,
   elapsedMs: number,
-): WaitForSideConclusionResult {
-  return { status: "completed", filePath, marker, firstLine, elapsedMs };
+): WaitForSideConclusionResult | null {
+  if (check.complete) {
+    return { status: "completed", filePath, marker, firstLine: check.firstLine, elapsedMs };
+  }
+  if (check.readErrorCode !== undefined) {
+    return {
+      status: "read_failed",
+      reason: "read_failed",
+      filePath,
+      marker,
+      fsErrorCode: check.readErrorCode,
+      elapsedMs,
+    };
+  }
+  return null;
 }
 
 async function evaluateTerminalProbe(
-  probeTerminal: () => Promise<SideTerminalProbeState>,
+  probeTerminal: SideTerminalProbeFn,
+  remainingMs: number,
   checkFile: () => Promise<SideConclusionCheckResult>,
   filePath: string,
   marker: string,
   elapsed: () => number,
 ): Promise<WaitForSideConclusionResult | null> {
-  const state = await probeTerminal();
+  const state = await probeTerminal(remainingMs);
   if (state === "alive") return null;
   if (state === "abort") {
     return { status: "aborted", filePath, marker, elapsedMs: elapsed() };
   }
   const recheck = await checkFile();
-  if (recheck.complete) {
-    return makeCompleted(filePath, marker, recheck.firstLine, elapsed());
-  }
+  const recheckedOutcome = toCheckTerminalOutcome(recheck, filePath, marker, elapsed());
+  if (recheckedOutcome !== null) return recheckedOutcome;
   return {
     status: "stopped_incomplete",
     reason: "stopped_incomplete",
@@ -201,13 +224,14 @@ export async function waitForSideConclusion(
 
   for (;;) {
     const check = await checkFile();
-    if (check.complete) {
-      return makeCompleted(options.filePath, marker, check.firstLine, elapsed());
-    }
+    const fileOutcome = toCheckTerminalOutcome(check, options.filePath, marker, elapsed());
+    if (fileOutcome !== null) return fileOutcome;
 
-    if (options.probeTerminal !== undefined) {
+    const beforeProbeRemainingMs = deadline - now();
+    if (options.probeTerminal !== undefined && beforeProbeRemainingMs > 0) {
       const terminalOutcome = await evaluateTerminalProbe(
         options.probeTerminal,
+        beforeProbeRemainingMs,
         checkFile,
         options.filePath,
         marker,
