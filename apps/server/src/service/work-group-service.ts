@@ -67,14 +67,14 @@ class WorkGroupServiceImpl implements WorkGroupService {
     const pollOpt = options.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {};
     this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); }, onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); }, onMergedIssue: (gid) => this.reapIssueSafe(gid) };
     this.mergeWatcher = new WorkGroupMergeWatcher(this.mergeWatcherDeps);
-    this.supervisor = new WorkGroupSupervisor({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), logger: options.logger, now: this.now });
+    this.supervisor = new WorkGroupSupervisor({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.authService !== undefined ? { authService: options.authService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), logger: options.logger, now: this.now });
   }
 
   private opContext(): RosterOpContext {
     return {
       herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store,
       configVersion: this.opts.configVersion, pinnedTables: { roles: [...this.roles], aiPrograms: [...this.aiPrograms], workflow: [...this.workflow] },
-      nowIso: this.now().toISOString(),
+      logger: this.opts.logger, nowIso: this.now().toISOString(),
     };
   }
 

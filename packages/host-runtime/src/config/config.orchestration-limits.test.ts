@@ -21,6 +21,7 @@ const DEFAULT_LIMITS = {
   quotaRelaunchGapMinutes: 10,
   newGroupGraceSeconds: 180,
   supervisorIntervalSeconds: 30,
+  gcSweepGapSeconds: 300,
 } as const;
 const COMMENT = "# local orchestration override";
 const DEMO_HEADER = "[main_ahead.demo]";

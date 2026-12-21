@@ -11,14 +11,18 @@ import {
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrListResult, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { GitRunner } from "../adapters/project-resolver-git.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
+import { runGcSweep } from "./work-group-gc-sweep.ts";
 import { checkMainAheadWatches } from "./work-group-main-ahead.ts";
 import { readAllWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
+import type { WorktreeReapGate } from "./work-group-reap.ts";
+import { closeFinishedSideTerminals } from "./work-group-side-autoclose.ts";
 import {
   detectDeadOrErroredLeads,
   detectStalledLeads,
@@ -29,11 +33,13 @@ import {
   type QuotaReadOutcome,
   type QuotaScanDeps,
 } from "./work-group-supervisor-quota-scan.ts";
-import { buildMachineLookupFromViews, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import { buildMachineLookupFromViews, buildStrictMachineLookupFromViews, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface SupervisorScanDeps extends QuotaScanDeps {
   readonly boardService: Pick<BoardService, "listMachineStates">;
   readonly store: Pick<StoragePort, "ensureMachineCode">;
+  readonly authService?: AuthService;
+  readonly gcGate: WorktreeReapGate;
   readonly limits: OrchestrationLimits;
   readonly mainAheadWatches: readonly MainAheadWatchEntry[];
   readonly seenHeadByWatchId: Map<string, string>;
@@ -174,23 +180,22 @@ async function scanMainAheadNotices(deps: SupervisorScanDeps, nowIso: string): P
   }));
 }
 
-export async function runSupervisorScan(deps: SupervisorScanDeps, options: { readonly includeMainAhead: boolean }): Promise<SupervisorScanOutput> {
-  const nowDate = deps.now();
-  const nowMs = nowDate.getTime();
-  const nowIso = nowDate.toISOString();
-  const rosters = await readAllWorkGroupRosters(deps.herdrClient);
+interface ScanSnapshot {
+  readonly rosters: readonly WorkGroupRosterDoc[];
+  readonly listed: HerdrListResult;
+  readonly nowMs: number;
+  readonly nowIso: string;
+}
+
+async function collectScanNotices(
+  deps: SupervisorScanDeps, options: { readonly includeMainAhead: boolean }, snap: ScanSnapshot,
+): Promise<SupervisorScanOutput> {
+  const { rosters, listed, nowMs, nowIso } = snap;
   if (rosters.length === 0) {
-    if (!options.includeMainAhead || deps.mainAheadWatches.length === 0) {
-      return { notices: [], terminals: [], rosters: [] };
-    }
-    const mainNotices = await scanMainAheadNotices(deps, nowIso);
-    const terminals = mainNotices.length > 0 ? (await deps.herdrClient.listTerminals(true)).terminals : [];
-    return { notices: mainNotices, terminals, rosters: [] };
+    const mainNotices = options.includeMainAhead ? await scanMainAheadNotices(deps, nowIso) : [];
+    return { notices: mainNotices, terminals: mainNotices.length > 0 ? listed.terminals : [], rosters: [] };
   }
-  const [slotsDoc, listed] = await Promise.all([
-    readDocOrNull(deps.herdrClient, ORCA_SLOTS_DOC_NAME, (raw) => OrcaSlotsDocSchema.parse(raw)),
-    deps.herdrClient.listTerminals(true),
-  ]);
+  const slotsDoc = await readDocOrNull(deps.herdrClient, ORCA_SLOTS_DOC_NAME, (raw) => OrcaSlotsDocSchema.parse(raw));
   const machineCtx = buildMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso });
   const inboxes = await readGroupInboxes(deps.herdrClient, rosters);
   const quotaScan = await scanQuotaNotices({ deps, rosters, inboxes, terminals: listed.terminals, machineCtx, nowMs, nowIso });
@@ -204,6 +209,37 @@ export async function runSupervisorScan(deps: SupervisorScanDeps, options: { rea
     ...(options.includeMainAhead ? await scanMainAheadNotices(deps, nowIso) : []),
   ];
   return { notices, terminals: listed.terminals, rosters };
+}
+
+/**
+ * 巡检顺带的兜底清理：收漏掉的工作目录与已退出成员的临时目录、关写完结论的旁活终端。
+ * 用严格机器视图（不在本轮快照里的机器一律当不可达），任何一步出错只记日志，不影响本轮通知。
+ */
+async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot): Promise<void> {
+  const machineCtx = buildStrictMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: snap.listed.machines, nowIso: snap.nowIso });
+  try {
+    await runGcSweep(
+      {
+        herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, boardService: deps.boardService, store: deps.store,
+        ...(deps.authService !== undefined ? { authService: deps.authService } : {}), logger: deps.logger, nowIso: snap.nowIso,
+      },
+      { rosters: snap.rosters, terminals: snap.listed.terminals, machineCtx, worktrees: true, gate: deps.gcGate },
+    );
+    await closeFinishedSideTerminals(deps, snap.listed.terminals, machineCtx);
+  } catch (err: unknown) {
+    deps.logger.warn("supervisor_maintenance_sweep_failed", { error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+export async function runSupervisorScan(deps: SupervisorScanDeps, options: { readonly includeMainAhead: boolean }): Promise<SupervisorScanOutput> {
+  const nowDate = deps.now();
+  const rosters = await readAllWorkGroupRosters(deps.herdrClient);
+  // 先读组文档、后列终端：任何已登记的成员，其终端在这份列表里要么还在、要么确已退出。
+  const listed = await deps.herdrClient.listTerminals(true);
+  const snap: ScanSnapshot = { rosters, listed, nowMs: nowDate.getTime(), nowIso: nowDate.toISOString() };
+  const output = await collectScanNotices(deps, options, snap);
+  await runMaintenanceSweeps(deps, snap);
+  return output;
 }
 
 async function pushSingleNoticeToLiaisons(params: {

@@ -87,8 +87,8 @@ export function buildMachineLookupFromViews(params: {
  * fresh `machines` snapshot as `unreachable` (never trusting cached `connected`).
  */
 export function buildStrictMachineLookupFromViews(params: {
-  readonly boardService: BoardService;
-  readonly store: StoragePort;
+  readonly boardService: Pick<BoardService, "listMachineStates">;
+  readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly machines: readonly HerdrMachineView[];
   readonly nowIso: string;
 }): MachineLookupContext {

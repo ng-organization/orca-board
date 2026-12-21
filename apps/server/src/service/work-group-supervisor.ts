@@ -15,7 +15,9 @@ import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { GitRunner } from "../adapters/project-resolver-git.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
+import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
+import { createWorktreeReapGate } from "./work-group-gc-sweep.ts";
 import type { QuotaService } from "./quota-service.ts";
 import { QuotaRelaunchThrottle } from "./work-group-supervisor-relaunch.ts";
 import {
@@ -36,6 +38,7 @@ export interface WorkGroupSupervisorOptions {
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly accountBindings: readonly AccountBindingEntry[];
   readonly quotaService?: QuotaService;
+  readonly authService?: AuthService;
   readonly limits?: OrchestrationLimits;
   readonly mainAheadWatches?: readonly MainAheadWatchEntry[];
   readonly getLocalCoreId: () => string | null;
@@ -116,6 +119,8 @@ export class WorkGroupSupervisor {
       aiPrograms: options.aiPrograms,
       accountBindings: options.accountBindings,
       ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}),
+      ...(options.authService !== undefined ? { authService: options.authService } : {}),
+      gcGate: createWorktreeReapGate({ gapSeconds: limits.gcSweepGapSeconds, nowMs: () => now().getTime() }),
       limits,
       mainAheadWatches: options.mainAheadWatches ?? [],
       getLocalCoreId: options.getLocalCoreId,

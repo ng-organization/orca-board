@@ -80,6 +80,7 @@ async function persistCommittedMember(params: CommitContext, agentId: AgentId, t
     );
   }
   const wt = params.input.worktree;
+  const issueNumber = params.input.ticket ?? params.roster.issueNumber;
   await registerSpawnedMemberInRoster({
     herdrClient: params.deps.herdrClient,
     herdrDispatch: params.deps.herdrDispatch,
@@ -95,7 +96,8 @@ async function persistCommittedMember(params: CommitContext, agentId: AgentId, t
       stagedDir: params.staged.dirPath,
       ...(params.preChecks.degradedToSameVendor ? { degradedToSameVendor: true } : {}),
     },
-    ...(wt !== undefined ? { worktree: { machineCode: target.machineCode, branch: wt.branch, repoPath: wt.repoPath, worktreePath: wt.worktreePath, issueNumber: params.input.ticket ?? params.roster.issueNumber } } : {}),
+    ...(wt !== undefined ? { worktree: { machineCode: target.machineCode, branch: wt.branch, repoPath: wt.repoPath, worktreePath: wt.worktreePath, issueNumber } } : {}),
+    pendingCleanupDir: { machineCode: target.machineCode, dirPath: params.staged.dirPath, agentId, issueNumber },
     machineCtx: params.machineCtx,
   });
 }

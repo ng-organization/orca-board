@@ -49,6 +49,7 @@ function buildSideLabels(params: {
   readonly role: RoleEntry;
   readonly program: AiProgramEntry;
   readonly outputFile: string;
+  readonly marker: string;
   readonly degradedToSameVendor: boolean;
 }): Record<string, string> {
   const primaryAccountAlias = normalizeRoleAccountAliases(params.role.accountAlias)[0];
@@ -61,6 +62,7 @@ function buildSideLabels(params: {
     "orca.name": params.role.displayName,
     "orca.model": params.role.model,
     "orca.side.output": params.outputFile,
+    "orca.side.marker": params.marker,
     ...(primaryAccountAlias !== undefined ? { "orca.account": primaryAccountAlias } : {}),
     ...(params.degradedToSameVendor ? { "orca.vendor.degraded": "true" } : {}),
   };
@@ -214,10 +216,7 @@ async function launchSideTerminal(params: {
   const outputFile = params.input.outputFile ?? (params.target.isLocal ? join(defaultDir, "report.md") : posix.join(defaultDir, "report.md"));
   const cwd = params.input.cwd ?? defaultDir;
   const marker = params.input.marker ?? DEFAULT_SIDE_CONCLUSION_MARKER;
-  const labels = buildSideLabels({
-    role: params.role, program: params.program, outputFile,
-    degradedToSameVendor: params.vendorRes.degradedToSameVendor,
-  });
+  const labels = buildSideLabels({ role: params.role, program: params.program, outputFile, marker, degradedToSameVendor: params.vendorRes.degradedToSameVendor });
   if (needsDefaultDir) {
     await ensureSideDir(params.deps.herdrClient, params.target, defaultDir);
   }

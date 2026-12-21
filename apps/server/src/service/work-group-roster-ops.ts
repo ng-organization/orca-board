@@ -16,6 +16,7 @@ import {
   type WorkGroupDisbandWorktreeItem,
   type WorkGroupDocGroupId,
   type WorkGroupMemberRecord,
+  type WorkGroupPendingCleanupDirRecord,
   type WorkGroupPinnedTables,
   type WorkGroupRosterDoc,
   type WorkGroupWorktreeRecord,
@@ -23,8 +24,10 @@ import {
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
+import { cleanupDisbandedRosterAssets } from "./work-group-disband-cleanup.ts";
 import { DocBackendUnavailableError, casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { parseRoleLabelOrDefault } from "./work-group-inbox.ts";
 import { releaseGroupHoldersInDoc } from "./work-group-slots.ts";
@@ -46,6 +49,7 @@ export interface RosterOpContext {
   readonly store: StoragePort;
   readonly configVersion: string;
   readonly pinnedTables?: WorkGroupPinnedTables;
+  readonly logger: ServerLogger;
   readonly nowIso: string;
 }
 
@@ -137,6 +141,8 @@ export async function registerSpawnedMemberInRoster(params: {
   readonly groupId: WorkGroupDocGroupId;
   readonly member: WorkGroupMemberRecord;
   readonly worktree?: WorkGroupWorktreeRecord;
+  /** 角色临时目录：落盘就登记，进程内存清空后下一轮清扫仍能按它清理。 */
+  readonly pendingCleanupDir?: WorkGroupPendingCleanupDirRecord;
   readonly machineCtx: MachineLookupContext;
 }): Promise<boolean> {
   return casUpdateDoc({
@@ -155,7 +161,10 @@ export async function registerSpawnedMemberInRoster(params: {
         (item) => item.machineCode === wt.machineCode && item.worktreePath !== undefined && item.worktreePath === wt.worktreePath,
       );
       const worktrees = wt === undefined || hasWt ? current.worktrees : [...current.worktrees, wt];
-      return { nextDoc: { ...current, members, worktrees }, shouldWrite: true, result: true };
+      const dir = params.pendingCleanupDir;
+      const hasDir = dir !== undefined && current.pendingCleanupDirs.some((item) => item.machineCode === dir.machineCode && item.dirPath === dir.dirPath);
+      const pendingCleanupDirs = dir === undefined || hasDir ? current.pendingCleanupDirs : [...current.pendingCleanupDirs, dir];
+      return { nextDoc: { ...current, members, worktrees, pendingCleanupDirs }, shouldWrite: true, result: true };
     },
   });
 }
@@ -194,7 +203,7 @@ export async function getWorkGroupFromDocs(ctx: RosterOpContext, groupId: WorkGr
   return { workGroup: mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx), inbox: inboxDoc.value?.entries ?? [] };
 }
 
-export async function stopMemberTerminal(dispatch: HerdrDispatchPort, address: string): Promise<void> {
+export async function stopMemberTerminal(dispatch: Pick<HerdrDispatchPort, "killTerminal" | "removeTerminal">, address: string): Promise<void> {
   if (dispatch.killTerminal !== undefined) {
     try { await dispatch.killTerminal({ terminal: address }); } catch (err: unknown) {
       if (extractHerdrRpcErrorKind(err) !== "not_found") throw err;
@@ -290,6 +299,7 @@ export async function disbandWorkGroupInDocs(
   const memberRefs = merged.members.flatMap((m) => [m.terminalId, m.address]);
   await input.onCleanupGroup?.(memberRefs, machineCtx, rosterDoc.value.members);
   const worktrees = await cleanupRegisteredWorktrees(ctx, rosterDoc.value.worktrees, machineCtx, input.force === true);
+  await cleanupDisbandedRosterAssets({ herdrClient: ctx.herdrClient, logger: ctx.logger }, rosterDoc.value, machineCtx);
   const releasedHolders = await releaseGroupHoldersInDoc({ herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch }, memberRefs, machineCtx);
   await casUpdateDoc({
     herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
