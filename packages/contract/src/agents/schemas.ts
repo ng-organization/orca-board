@@ -9,7 +9,9 @@ import {
   MachineCodeSchema,
   OTHER_PROJECT_ID,
   OtherProjectIdSchema,
+  RESOLVING_PROJECT_ID,
   RemoteRepoProjectIdSchema,
+  ResolvingProjectIdSchema,
   SharedTerminalSummaryFields,
   TerminalIdSchema,
   extractLocalProjectMachineCode,
@@ -164,10 +166,25 @@ export const OTHER_PROJECT_SUMMARY = {
   name: "Other",
 } as const satisfies z.infer<typeof OtherProjectSummarySchema>;
 
+const ResolvingProjectSummarySchema = z.strictObject({
+  kind: z.literal("resolving"),
+  id: ResolvingProjectIdSchema,
+  machineCode: z.null(),
+  name: z.string().min(1).max(200),
+});
+
+export const RESOLVING_PROJECT_SUMMARY = {
+  kind: "resolving",
+  id: RESOLVING_PROJECT_ID,
+  machineCode: null,
+  name: "Identifying project…",
+} as const satisfies z.infer<typeof ResolvingProjectSummarySchema>;
+
 export const ProjectSummarySchema = z.discriminatedUnion("kind", [
   RemoteRepoProjectSummarySchema,
   LocalProjectSummarySchema,
   OtherProjectSummarySchema,
+  ResolvingProjectSummarySchema,
 ]);
 export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
 
@@ -192,6 +209,15 @@ const LocalProjectGroupSchema = z.strictObject({
 const OtherProjectGroupSchema = z.strictObject({
   kind: z.literal("other"),
   id: OtherProjectIdSchema,
+  machineCode: z.null(),
+  name: z.string().min(1).max(200),
+  agents: z.array(AgentSummarySchema),
+  terminals: z.array(PlainTerminalSummarySchema).optional(),
+});
+
+const ResolvingProjectGroupSchema = z.strictObject({
+  kind: z.literal("resolving"),
+  id: ResolvingProjectIdSchema,
   machineCode: z.null(),
   name: z.string().min(1).max(200),
   agents: z.array(AgentSummarySchema),
@@ -243,6 +269,7 @@ export const ProjectGroupSchema = z
     RemoteRepoProjectGroupSchema,
     LocalProjectGroupSchema,
     OtherProjectGroupSchema,
+    ResolvingProjectGroupSchema,
   ])
   .superRefine((group, ctx) => {
     const terminals = group.terminals ?? [];

@@ -31,7 +31,7 @@ export type BoardSelection = WorkspaceSelection;
 function findAgentEntryInProjects(projects: readonly ProjectGroup[], agentId: AgentId) {
   for (const group of projects) {
     for (const agent of group.agents) {
-      if (agent.id === agentId) return { agent, projectName: group.kind === "other" ? null : group.name };
+      if (agent.id === agentId) return { agent, projectName: group.kind === "other" || group.kind === "resolving" ? null : group.name };
     }
   }
   return { agent: null, projectName: null };

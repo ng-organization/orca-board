@@ -26,6 +26,14 @@ export function extractProjectSummary(group: ProjectGroup): ProjectSummary {
       name: group.name,
     };
   }
+  if (group.kind === "resolving") {
+    return {
+      kind: "resolving",
+      id: group.id,
+      machineCode: null,
+      name: group.name,
+    };
+  }
   return {
     kind: "local",
     id: group.id,

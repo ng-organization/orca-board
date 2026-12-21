@@ -1,6 +1,7 @@
 import {
   AgentIdSchema,
   OTHER_PROJECT_SUMMARY,
+  RESOLVING_PROJECT_SUMMARY,
   extractMachineCode,
   isOrcaWorkGroupLabel,
   isProjectCompatibleWithMachine,
@@ -39,7 +40,7 @@ function countCandidateProjects(
   const counts = new Map<string, { readonly project: ProjectSummary; count: number }>();
   for (const tid of members) {
     const own = ownProjects.get(tid);
-    if (own === undefined || own.kind === "other") continue;
+    if (own === undefined || own.kind === "other" || own.kind === "resolving") continue;
     if (remoteRepoOnly && own.kind !== "remote_repo") continue;
     const existing = counts.get(own.id);
     if (existing === undefined) {
@@ -119,6 +120,7 @@ export function resolveEffectiveProject(params: {
       terminalMachineCode,
     );
     if (groupProject !== null) return groupProject;
+    if (own.kind === "resolving") return RESOLVING_PROJECT_SUMMARY;
     const compatibleOwn =
       own.kind !== "other" ? compatibleProjectForMachine(own, terminalMachineCode) : null;
     if (compatibleOwn !== null) return compatibleOwn;
@@ -241,14 +243,20 @@ function applyResolvedProjectChange(
   const agentEntry = params.publishedByAgentId.get(agentId);
   if (agentEntry !== undefined) {
     if (projectSummaryEquals(agentEntry.project, nextProject)) return;
+    const persistedProjectFields =
+      nextProject.kind === "resolving"
+        ? {}
+        : {
+            lastProjectId: nextProject.id,
+            lastProjectKind: nextProject.kind,
+            lastProjectName: nextProject.name,
+          };
     params.store.upsertAgentRecord({
       agentId,
       terminalId,
       machineCode: agentEntry.summary.machineCode,
       provider: agentEntry.summary.provider,
-      lastProjectId: nextProject.id,
-      lastProjectKind: nextProject.kind,
-      lastProjectName: nextProject.name,
+      ...persistedProjectFields,
       updatedAt: params.nowIso,
     });
     params.publishAgent(

@@ -27,6 +27,10 @@ import {
   type PrepareTerminalResult,
   type PreparedTerminal,
 } from "./board-terminal-reconcile.ts";
+import {
+  cancelDisconnectedMachineRetriesOnBoard,
+  cancelProjectRetryIfUnusedOnBoard,
+} from "./board-project-retry-sync.ts";
 import { projectAgentTerminal } from "./board-terminal-screen.ts";
 
 export function syncPublishedReachabilityOnBoard(
@@ -140,6 +144,7 @@ export async function syncMachinesFromHerdrOnBoard(
   const diff = state.machines.sync(rawMachines, state.now().toISOString(), true);
   state.options.logger.registerRemoteMachines(diff.sanitizerEntries);
   for (const code of diff.removedCodes) removeMachineFromBoard(state, code);
+  cancelDisconnectedMachineRetriesOnBoard(state);
   const willRefresh = diff.reconnectedCodes.length > 0 || diff.renamedCodes.length > 0;
   const skip =
     deferReconnectRefresh && willRefresh
@@ -212,6 +217,7 @@ export async function applySnapshotToBoard(
     );
     state.options.logger.registerRemoteMachines(diff.sanitizerEntries);
     for (const code of diff.removedCodes) removeMachineFromBoard(state, code);
+    cancelDisconnectedMachineRetriesOnBoard(state);
   }
   const { seenAgentIds, liveAgentIds, seenMachines, preparedList } =
     await prepareSnapshotTerminalsBounded({
@@ -252,6 +258,7 @@ export async function applyFactEventToBoard(
   if (event.terminal === null) return;
   if (event.type === "removed") {
     state.statusClearTracker.cancel(event.terminal);
+    const removedTerminal = state.terminalsByAddress.get(event.terminal);
     const info = state.machines.resolveForAddress(event.terminal);
     if (info !== null) {
       const ids = buildScopedIds(info.machineCode, parseHerdrAddress(event.terminal).rawLocalId);
@@ -261,6 +268,7 @@ export async function applyFactEventToBoard(
       syncOtherProjectsOnBoard(state);
     }
     state.terminalsByAddress.delete(event.terminal);
+    cancelProjectRetryIfUnusedOnBoard(state, info?.machineCode ?? null, removedTerminal);
     return;
   }
   const updated = applyFactEventToTerminal(state.terminalsByAddress.get(event.terminal), event);

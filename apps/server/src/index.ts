@@ -75,7 +75,7 @@ export interface RunningServer {
 
 interface AssembledRuntime {
   readonly herdrScope: HerdrProcessScope; readonly tailscaleHostResolver: TailscaleHostResolver;
-  readonly githubCliAdapter: GithubCliAdapter; readonly store: StoragePort; readonly authService: AuthService;
+  readonly githubCliAdapter: GithubCliAdapter; readonly projectResolver: ProjectResolverPort; readonly store: StoragePort; readonly authService: AuthService;
   readonly ownerToken: string; readonly boardService: BoardService; readonly ciService: CiService; readonly issuesService: IssuesService; readonly quotaService: QuotaService; readonly sessionQuotaStore: SessionQuotaStore;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
@@ -177,7 +177,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     store, logger, credentialFileStore: createOwnerCredentialFileStore(config.paths.credentialsFile),
     ownerTokenOverride: config.ownerTokenOverride, getPairingBoardUrl: () => tailscaleHostResolver.getPairingBoardUrl(boundPortRef.port), ...nowOpt,
   });
-  const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver);
+  const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver, store, options?.now);
   const { boardService, workGroupService, eventBus } = createCoreBoardAndWorkGroups({
     config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService, quotaService,
     getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, logger, homeOpt, nowOpt,
@@ -191,11 +191,12 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
   const recentErrorsService = createServerRecentErrorsService(config, logger, options);
-  return { herdrScope, tailscaleHostResolver, githubCliAdapter, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, ...agentServices, workGroupService, recentErrorsService, boundPortRef };
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, projectResolver, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, ...agentServices, workGroupService, recentErrorsService, boundPortRef };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
   const tailscaleStopPromise = runtime.tailscaleHostResolver.stop(); const herdrClosePromise = runtime.herdrScope.close();
+  runtime.projectResolver.dispose?.();
   runtime.alertsService.close(); runtime.githubCliAdapter.dispose(); runtime.quotaService.dispose(); runtime.workGroupService.close();
   runtime.agentLaunchService.close(); runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
   await runtime.boardService.stop(); await Promise.all([herdrClosePromise, tailscaleStopPromise]);

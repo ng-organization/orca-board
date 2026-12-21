@@ -1,33 +1,41 @@
-import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
-import { promisify } from "node:util";
 import {
   LOCAL_MACHINE_CODE,
   OTHER_PROJECT_SUMMARY,
+  RESOLVING_PROJECT_SUMMARY,
   type MachineCode,
   type ProjectId,
   type ProjectSummary,
   type RemoteAliases,
 } from "@orca-board/contract";
-import { extractHerdrRpcErrorKind } from "./herdr-actions.ts";
 import type { HerdrClientPort } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 import {
-  COMMON_DIR_ARGS,
-  resolveGitRepositoryProject,
-  type GitCommandOutcome,
-  type GitRunner,
-  type UncachedProjectOutcome,
-} from "./project-resolver-git.ts";
-
-const execFileAsync = promisify(execFile);
+  DEFAULT_RETRY_BACKOFF_MS,
+  computeRetryDelayMs,
+  hydratePersistedProjectCache,
+  isPersistableProject,
+  projectSummaryEquals,
+  type ProjectResolutionCacheStore,
+} from "./project-resolver-diagnostics.ts";
+import type { GitCommandOutcome, UncachedProjectOutcome } from "./project-resolver-git.ts";
+import {
+  defaultResolveLocalRealpath,
+  defaultRunLocalGit,
+  probeProjectOnce,
+  type GitProbeContext,
+} from "./project-resolver-runner.ts";
 
 interface ResolveProjectInput {
   readonly machineCode: MachineCode;
   readonly hcMachineName: string | null;
   readonly cwd: string;
   readonly machineConnected: boolean;
+}
+
+interface ProjectResolvedNotification {
+  readonly machineCode: MachineCode;
+  readonly cwd: string;
+  readonly project: ProjectSummary;
 }
 
 export interface ProjectResolverPort {
@@ -39,6 +47,10 @@ export interface ProjectResolverPort {
    */
   lookupRemoteRepo(projectId: ProjectId): Promise<string | null>;
   clearCache(): void;
+  onProjectResolved?(listener: (event: ProjectResolvedNotification) => void): () => void;
+  cancelRetry?(machineCode: MachineCode, cwd: string): void;
+  cancelRetriesForMachine?(machineCode: MachineCode): void;
+  dispose?(): void;
 }
 
 export interface ProjectResolverOptions {
@@ -46,8 +58,11 @@ export interface ProjectResolverOptions {
   readonly cacheTtlMs: number;
   readonly remoteExecTimeoutSeconds: number;
   readonly remoteAliases?: RemoteAliases;
+  readonly store?: ProjectResolutionCacheStore;
   readonly logger: ServerLogger;
   readonly now?: () => number;
+  readonly random?: () => number;
+  readonly retryBackoffMs?: readonly number[];
   readonly runLocalGit?: (cwd: string, args: readonly string[]) => Promise<GitCommandOutcome>;
   readonly resolveLocalRealpath?: (cwd: string) => Promise<string>;
 }
@@ -57,193 +72,184 @@ interface CacheEntry {
   readonly expiresAtMs: number;
 }
 
-async function defaultRunLocalGit(
-  cwd: string,
-  args: readonly string[],
-): Promise<GitCommandOutcome> {
-  try {
-    const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
-      timeout: 3000,
-      maxBuffer: 256 * 1024,
-    });
-    return { ok: true, stdout: stdout.trim() };
-  } catch (err: unknown) {
-    const reason = err instanceof Error ? err.message : String(err);
-    const isGitExit =
-      err instanceof Error &&
-      "code" in err &&
-      typeof err.code === "number" &&
-      err.code > 0;
-    return { ok: false, kind: isGitExit ? "git_exit" : "transient", reason };
-  }
+interface RetryState {
+  attempt: number;
+  timer: NodeJS.Timeout | null;
+  lastInput: ResolveProjectInput;
 }
 
-async function defaultResolveLocalRealpath(cwd: string): Promise<string> {
-  try {
-    return await realpath(cwd);
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
-      return resolve(cwd);
-    }
-    throw err;
-  }
+function makeCacheKey(machineCode: MachineCode, cwd: string): string {
+  return `${machineCode}::${cwd}`;
 }
 
 class ProjectResolverImpl implements ProjectResolverPort {
   private readonly options: ProjectResolverOptions;
   private readonly now: () => number;
-  private readonly runLocalGit: (cwd: string, args: readonly string[]) => Promise<GitCommandOutcome>;
-  private readonly resolveLocalRealpath: (cwd: string) => Promise<string>;
+  private readonly random: () => number;
+  private readonly retryBackoffMs: readonly number[];
+  private readonly probeCtx: GitProbeContext;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly lastKnownProjects = new Map<string, ProjectSummary>();
   private readonly remoteReposByProjectId = new Map<ProjectId, string>();
   private readonly inflight = new Map<string, Promise<ProjectSummary>>();
+  private readonly retryStates = new Map<string, RetryState>();
+  private readonly resolvedListeners = new Set<(event: ProjectResolvedNotification) => void>();
+  private disposed = false;
 
   constructor(options: ProjectResolverOptions) {
     this.options = options;
     this.now = options.now ?? (() => Date.now());
-    this.runLocalGit = options.runLocalGit ?? defaultRunLocalGit;
-    this.resolveLocalRealpath = options.resolveLocalRealpath ?? defaultResolveLocalRealpath;
-  }
-
-  private async runRemoteGit(
-    machineCode: MachineCode,
-    hcMachineName: string,
-    cwd: string,
-    args: readonly string[],
-  ): Promise<GitCommandOutcome> {
-    try {
-      const result = await this.options.herdrClient.execOnMachine({
-        machineName: hcMachineName,
-        machineCode,
-        cwd,
-        argv: ["git", ...args],
-        timeoutSeconds: this.options.remoteExecTimeoutSeconds,
-      });
-      if (result.timed_out) {
-        return { ok: false, kind: "transient", reason: "remote_git_timeout" };
-      }
-      if (result.code === null || result.code === undefined) {
-        return { ok: false, kind: "transient", reason: "remote_git_signaled" };
-      }
-      if (result.code !== 0) {
-        return { ok: false, kind: "git_exit", reason: `remote_git_exit_${String(result.code)}` };
-      }
-      return { ok: true, stdout: result.stdout.toString("utf8").trim() };
-    } catch (err: unknown) {
-      if (extractHerdrRpcErrorKind(err) === "spawn_failed") {
-        return { ok: false, kind: "git_exit", reason: "remote_git_spawn_failed" };
-      }
-      const reason = err instanceof Error ? err.message : String(err);
-      this.options.logger.debug("remote_git_exec_failed", { machineCode, error: err });
-      return { ok: false, kind: "transient", reason };
-    }
-  }
-
-  private fallbackForUnavailable(key: string): UncachedProjectOutcome {
-    return {
-      project: this.lastKnownProjects.get(key) ?? OTHER_PROJECT_SUMMARY,
-      cacheable: false,
+    this.random = options.random ?? (() => Math.random());
+    this.retryBackoffMs = options.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS;
+    this.probeCtx = {
+      herdrClient: options.herdrClient,
+      remoteExecTimeoutSeconds: options.remoteExecTimeoutSeconds,
+      remoteAliases: options.remoteAliases,
+      logger: options.logger,
+      now: this.now,
+      runLocalGit: options.runLocalGit ?? defaultRunLocalGit,
+      resolveLocalRealpath: options.resolveLocalRealpath ?? defaultResolveLocalRealpath,
     };
-  }
-
-  private async resolveWithGitRunner(
-    machineCode: MachineCode,
-    canonicalCwd: string,
-    key: string,
-    runGit: GitRunner,
-  ): Promise<UncachedProjectOutcome> {
-    const commonDirRes = await runGit(canonicalCwd, COMMON_DIR_ARGS);
-    if (!commonDirRes.ok) {
-      if (commonDirRes.kind === "transient") {
-        return this.fallbackForUnavailable(key);
-      }
-      this.lastKnownProjects.delete(key);
-      return { project: OTHER_PROJECT_SUMMARY, cacheable: true };
-    }
-    if (commonDirRes.stdout.length === 0) {
-      this.lastKnownProjects.delete(key);
-      return { project: OTHER_PROJECT_SUMMARY, cacheable: true };
-    }
-    const outcome = await resolveGitRepositoryProject({
-      machineCode,
-      initialCommonDir: commonDirRes.stdout,
-      initialProbeCwd: canonicalCwd,
-      ...(this.options.remoteAliases !== undefined
-        ? { remoteAliases: this.options.remoteAliases }
-        : {}),
-      runGit,
-    });
-    if (!outcome.cacheable) {
-      return {
-        project: this.lastKnownProjects.get(key) ?? outcome.project,
-        cacheable: false,
-      };
-    }
-    return outcome;
-  }
-
-  private async resolveLocal(
-    input: ResolveProjectInput,
-    key: string,
-  ): Promise<UncachedProjectOutcome> {
-    let canonicalCwd: string;
-    try {
-      canonicalCwd = await this.resolveLocalRealpath(input.cwd);
-    } catch (err: unknown) {
-      this.options.logger.warn("local_realpath_failed", {
-        machineCode: input.machineCode,
-        error: err,
+    if (options.store !== undefined) {
+      hydratePersistedProjectCache({
+        store: options.store,
+        remoteAliases: options.remoteAliases,
+        lastKnownProjects: this.lastKnownProjects,
+        remoteReposByProjectId: this.remoteReposByProjectId,
       });
-      return this.fallbackForUnavailable(key);
     }
-    return this.resolveWithGitRunner(input.machineCode, canonicalCwd, key, this.runLocalGit);
   }
 
-  private resolveRemote(
-    input: ResolveProjectInput,
-    hcMachineName: string,
-    key: string,
-  ): Promise<UncachedProjectOutcome> {
-    if (!input.machineConnected) {
-      return Promise.resolve(this.fallbackForUnavailable(key));
-    }
-    return this.resolveWithGitRunner(input.machineCode, input.cwd, key, (cwd, args) =>
-      this.runRemoteGit(input.machineCode, hcMachineName, cwd, args),
+  private clearRetryState(key: string): void {
+    const existing = this.retryStates.get(key);
+    if (existing === undefined) return;
+    if (existing.timer !== null) clearTimeout(existing.timer);
+    this.retryStates.delete(key);
+  }
+
+  private runBackgroundAttempt(input: ResolveProjectInput, key: string): void {
+    void this.runAttempt(input, key, true).then(
+      () => undefined,
+      (err: unknown) => {
+        this.options.logger.warn("project_background_resolve_failed", {
+          machineCode: input.machineCode,
+          reason: err instanceof Error ? err.name : "background_resolve_error",
+        });
+      },
     );
   }
 
-  async resolveProject(input: ResolveProjectInput): Promise<ProjectSummary> {
-    const key = `${input.machineCode}::${input.cwd}`;
-    const cached = this.cache.get(key);
-    if (cached !== undefined && cached.expiresAtMs > this.now()) {
-      return cached.project;
+  private scheduleRetry(key: string, input: ResolveProjectInput): void {
+    if (this.disposed) return;
+    if (input.machineCode !== LOCAL_MACHINE_CODE && !input.machineConnected) {
+      this.clearRetryState(key);
+      return;
     }
-    const pending = this.inflight.get(key);
-    if (pending !== undefined) return pending;
+    const existing = this.retryStates.get(key);
+    if (existing?.timer !== null && existing?.timer !== undefined) {
+      clearTimeout(existing.timer);
+    }
+    const attempt = (existing?.attempt ?? 0) + 1;
+    const delayMs = computeRetryDelayMs(attempt, this.retryBackoffMs, this.random);
+    const state: RetryState = { attempt, timer: null, lastInput: input };
+    const timer = setTimeout(() => {
+      state.timer = null;
+      if (this.disposed || this.retryStates.get(key) !== state) return;
+      this.runBackgroundAttempt(state.lastInput, key);
+    }, delayMs);
+    timer.unref();
+    state.timer = timer;
+    this.retryStates.set(key, state);
+  }
 
-    const run =
-      input.machineCode === LOCAL_MACHINE_CODE || input.hcMachineName === null
-        ? this.resolveLocal(input, key)
-        : this.resolveRemote(input, input.hcMachineName, key);
-    const promise = run
-      .then((outcome) => {
-        if (outcome.project.kind === "remote_repo" && outcome.normalizedRemote !== undefined) {
-          this.remoteReposByProjectId.set(outcome.project.id, outcome.normalizedRemote);
-        }
-        if (outcome.cacheable) {
-          this.cache.set(key, {
-            project: outcome.project,
-            expiresAtMs: this.now() + this.options.cacheTtlMs,
-          });
-          if (outcome.project.kind === "other") {
-            this.lastKnownProjects.delete(key);
-          } else {
-            this.lastKnownProjects.set(key, outcome.project);
-          }
-        }
-        return outcome.project;
-      })
+  private persistDefinitiveOutcome(
+    input: ResolveProjectInput,
+    outcome: UncachedProjectOutcome,
+  ): void {
+    if (this.options.store === undefined) return;
+    if (isPersistableProject(outcome.project)) {
+      this.options.store.upsertProjectResolutionCache({
+        machineCode: input.machineCode,
+        cwd: input.cwd,
+        project: outcome.project,
+        normalizedRemote: outcome.normalizedRemote ?? null,
+        updatedAt: new Date(this.now()).toISOString(),
+      });
+      return;
+    }
+    this.options.store.deleteProjectResolutionCache(input.machineCode, input.cwd);
+  }
+
+  private notifyResolved(notification: ProjectResolvedNotification): void {
+    for (const listener of this.resolvedListeners) {
+      try {
+        listener(notification);
+      } catch (err: unknown) {
+        this.options.logger.warn("project_resolved_listener_failed", {
+          machineCode: notification.machineCode,
+          reason: err instanceof Error ? err.name : "listener_error",
+        });
+      }
+    }
+  }
+
+  private applyOutcome(
+    input: ResolveProjectInput,
+    key: string,
+    outcome: UncachedProjectOutcome,
+    isBackground: boolean,
+  ): ProjectSummary {
+    if (this.disposed) return outcome.project;
+    if (outcome.project.kind === "remote_repo" && outcome.normalizedRemote !== undefined) {
+      this.remoteReposByProjectId.set(outcome.project.id, outcome.normalizedRemote);
+    }
+    if (!outcome.cacheable) {
+      if (input.machineCode === LOCAL_MACHINE_CODE || input.machineConnected) {
+        this.scheduleRetry(key, input);
+      } else {
+        this.clearRetryState(key);
+      }
+      return outcome.project;
+    }
+    const prevLastKnown = this.lastKnownProjects.get(key);
+    const wasRetrying = this.retryStates.has(key);
+    this.clearRetryState(key);
+    this.cache.set(key, {
+      project: outcome.project,
+      expiresAtMs: this.now() + this.options.cacheTtlMs,
+    });
+    if (outcome.project.kind === "other") {
+      this.lastKnownProjects.delete(key);
+    } else {
+      this.lastKnownProjects.set(key, outcome.project);
+    }
+    this.persistDefinitiveOutcome(input, outcome);
+    if (isBackground && (wasRetrying || !projectSummaryEquals(prevLastKnown, outcome.project))) {
+      this.notifyResolved({
+        machineCode: input.machineCode,
+        cwd: input.cwd,
+        project: outcome.project,
+      });
+    }
+    return outcome.project;
+  }
+
+  private runAttempt(
+    input: ResolveProjectInput,
+    key: string,
+    isBackground: boolean,
+  ): Promise<ProjectSummary> {
+    const existing = this.inflight.get(key);
+    if (existing !== undefined) return existing;
+    const promise = probeProjectOnce({
+      ctx: this.probeCtx,
+      machineCode: input.machineCode,
+      hcMachineName: input.hcMachineName,
+      cwd: input.cwd,
+      machineConnected: input.machineConnected,
+      lastKnown: this.lastKnownProjects.get(key),
+    })
+      .then((outcome) => this.applyOutcome(input, key, outcome, isBackground))
       .finally(() => {
         this.inflight.delete(key);
       });
@@ -251,13 +257,63 @@ class ProjectResolverImpl implements ProjectResolverPort {
     return promise;
   }
 
+  async resolveProject(input: ResolveProjectInput): Promise<ProjectSummary> {
+    const key = makeCacheKey(input.machineCode, input.cwd);
+    const cached = this.cache.get(key);
+    if (cached !== undefined && cached.expiresAtMs > this.now()) {
+      return cached.project;
+    }
+    if (input.machineCode !== LOCAL_MACHINE_CODE && !input.machineConnected) {
+      this.clearRetryState(key);
+      return this.lastKnownProjects.get(key) ?? OTHER_PROJECT_SUMMARY;
+    }
+    const pendingRetry = this.retryStates.get(key);
+    if (pendingRetry !== undefined) {
+      pendingRetry.lastInput = input;
+      return this.lastKnownProjects.get(key) ?? RESOLVING_PROJECT_SUMMARY;
+    }
+    const lastKnown = this.lastKnownProjects.get(key);
+    if (lastKnown !== undefined) {
+      if (!this.disposed && !this.inflight.has(key)) {
+        this.runBackgroundAttempt(input, key);
+      }
+      return lastKnown;
+    }
+    return this.runAttempt(input, key, false);
+  }
+
   lookupRemoteRepo(projectId: ProjectId): Promise<string | null> {
     return Promise.resolve(this.remoteReposByProjectId.get(projectId) ?? null);
+  }
+
+  onProjectResolved(listener: (event: ProjectResolvedNotification) => void): () => void {
+    this.resolvedListeners.add(listener);
+    return () => {
+      this.resolvedListeners.delete(listener);
+    };
+  }
+
+  cancelRetry(machineCode: MachineCode, cwd: string): void {
+    this.clearRetryState(makeCacheKey(machineCode, cwd));
+  }
+
+  cancelRetriesForMachine(machineCode: MachineCode): void {
+    const prefix = `${machineCode}::`;
+    for (const key of [...this.retryStates.keys()]) {
+      if (key.startsWith(prefix)) this.clearRetryState(key);
+    }
   }
 
   clearCache(): void {
     this.cache.clear();
     this.lastKnownProjects.clear();
+    for (const key of [...this.retryStates.keys()]) this.clearRetryState(key);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    for (const key of [...this.retryStates.keys()]) this.clearRetryState(key);
+    this.resolvedListeners.clear();
   }
 }
 

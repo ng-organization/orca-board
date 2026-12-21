@@ -71,6 +71,7 @@ export const zhCnBoard = {
     "在 herdr-core 里启动 Claude Code 或 agy 后，会自动按项目出现在这里。",
   "board.project_title": "{name}",
   "board.project_other_name": "其他",
+  "board.project_resolving_name": "正在识别项目…",
   "board.project_toggle_aria": "展开或收起项目 {name}",
   "board.sidebar_project_filter_aria": "按项目筛选",
   "board.sidebar_project_filter_all": "全部项目",

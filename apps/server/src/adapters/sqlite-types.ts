@@ -10,11 +10,8 @@ import {
 } from "@orca-board/contract";
 import { z } from "zod";
 import type { MigrationRunResult } from "./sqlite-migrations.ts";
-import type {
-  RecordPushDeliveryReceiptInput,
-  StoredPushSubscription,
-  UpsertPushSubscriptionInput,
-} from "./sqlite-push-subscriptions.ts";
+import type { RecordPushDeliveryReceiptInput, StoredPushSubscription, UpsertPushSubscriptionInput } from "./sqlite-push-subscriptions.ts";
+import type { StoredProjectResolutionEntry, UpsertProjectResolutionEntryInput } from "./sqlite-project-cache.ts";
 
 const CREDENTIAL_ORIGINS = [
   "owner_cli_file",
@@ -192,6 +189,10 @@ export interface StoragePort {
   deletePushSubscription(deviceId: DeviceId): boolean;
   clearAllPushSubscriptions(): number;
   recordPushDeliveryReceipt(input: RecordPushDeliveryReceiptInput): StoredPushSubscription | null;
+  listProjectResolutionCache(): readonly StoredProjectResolutionEntry[];
+  upsertProjectResolutionCache(input: UpsertProjectResolutionEntryInput): void;
+  deleteProjectResolutionCache(machineCode: MachineCode, cwd: string): void;
+  deleteProjectResolutionCacheForMachine(machineCode: MachineCode): void;
   saveStagedHookAssets(record: StoredStagedHookAssets): void;
   getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null;
   listStagedHookAssets(): readonly StoredStagedHookAssets[];

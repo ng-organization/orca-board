@@ -56,6 +56,8 @@ export function resolveProjectResolver(
   herdrClient: HerdrClientPort,
   logger: ServerLogger,
   resolver?: StartServerProjectResolverOption,
+  store?: StoragePort,
+  now?: () => Date,
 ): ProjectResolverPort {
   if (resolver === undefined) {
     return createProjectResolver({
@@ -63,16 +65,19 @@ export function resolveProjectResolver(
       cacheTtlMs: config.herdr.project_cache_ttl_ms,
       remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
       remoteAliases: config.projects.remoteAliases,
+      ...(store !== undefined ? { store } : {}),
+      ...(now !== undefined ? { now: () => now().getTime() } : {}),
       logger,
     });
   }
   return {
     resolveProject: (input) => resolver.resolveProject(input),
-    lookupRemoteRepo: (projectId) =>
-      resolver.lookupRemoteRepo?.(projectId) ?? Promise.resolve(null),
-    clearCache: () => {
-      resolver.clearCache();
-    },
+    lookupRemoteRepo: (projectId) => resolver.lookupRemoteRepo?.(projectId) ?? Promise.resolve(null),
+    clearCache: () => { resolver.clearCache(); },
+    ...(resolver.onProjectResolved !== undefined ? { onProjectResolved: (l) => resolver.onProjectResolved?.(l) ?? (() => undefined) } : {}),
+    ...(resolver.cancelRetry !== undefined ? { cancelRetry: (m, c) => { resolver.cancelRetry?.(m, c); } } : {}),
+    ...(resolver.cancelRetriesForMachine !== undefined ? { cancelRetriesForMachine: (m) => { resolver.cancelRetriesForMachine?.(m); } } : {}),
+    ...(resolver.dispose !== undefined ? { dispose: () => { resolver.dispose?.(); } } : {}),
   };
 }
 

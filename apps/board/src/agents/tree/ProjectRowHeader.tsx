@@ -8,9 +8,9 @@ export function projectDisplayName(
   locale: Locale,
   project: ProjectTreeSection["project"],
 ): string {
-  return project.kind === "other"
-    ? t(locale, "board.project_other_name")
-    : project.name;
+  if (project.kind === "other") return t(locale, "board.project_other_name");
+  if (project.kind === "resolving") return t(locale, "board.project_resolving_name");
+  return project.name;
 }
 
 function ProjectWaitingBadge(props: {
