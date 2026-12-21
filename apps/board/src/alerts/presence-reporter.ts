@@ -1,0 +1,197 @@
+import {
+  ReportPresenceInputSchema,
+  type ReportPresenceInput,
+} from "@orca-board/contract";
+
+export interface PresenceReporterDeps {
+  reportPresence(input: ReportPresenceInput): Promise<unknown>;
+}
+
+export interface PresenceReporter {
+  start(): void;
+  stop(): void;
+  recordInteraction(): void;
+  handleVisibilityChange(): void;
+}
+
+type ReportOutcome =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string };
+
+interface ReporterState {
+  readonly deps: PresenceReporterDeps;
+  active: boolean;
+  lastVisibleSentAt: number | null;
+  lastInteractionAt: number | null;
+  heartbeatTimer: ReturnType<typeof setInterval> | null;
+  flushTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const INTERACTION_THROTTLE_MS = 30_000;
+const HEARTBEAT_INTERVAL_MS = 50_000;
+
+function formatFailureReason(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function isDocumentVisible(): boolean {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  return document.visibilityState !== "hidden" && !document.hidden;
+}
+
+async function runPresenceReport(
+  deps: PresenceReporterDeps,
+  input: ReportPresenceInput,
+): Promise<ReportOutcome> {
+  try {
+    await deps.reportPresence(ReportPresenceInputSchema.parse(input));
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, reason: formatFailureReason(err) };
+  }
+}
+
+function dispatchReport(
+  deps: PresenceReporterDeps,
+  input: ReportPresenceInput,
+): void {
+  runPresenceReport(deps, input).catch((err: unknown) =>
+    formatFailureReason(err),
+  );
+}
+
+function clearFlushTimer(state: ReporterState): void {
+  if (state.flushTimer !== null) {
+    clearTimeout(state.flushTimer);
+    state.flushTimer = null;
+  }
+}
+
+function clearAllTimers(state: ReporterState): void {
+  clearFlushTimer(state);
+  if (state.heartbeatTimer !== null) {
+    clearInterval(state.heartbeatTimer);
+    state.heartbeatTimer = null;
+  }
+}
+
+function buildVisiblePayload(state: ReporterState): ReportPresenceInput {
+  if (state.lastInteractionAt === null) {
+    return { visible: true };
+  }
+  return {
+    visible: true,
+    interactedAt: new Date(state.lastInteractionAt).toISOString(),
+  };
+}
+
+function ensureHeartbeat(state: ReporterState): void {
+  if (!state.active || state.heartbeatTimer !== null) {
+    return;
+  }
+  state.heartbeatTimer = setInterval(() => {
+    if (!state.active || !isDocumentVisible()) {
+      clearAllTimers(state);
+      return;
+    }
+    sendVisibleNow(state);
+  }, HEARTBEAT_INTERVAL_MS);
+}
+
+function sendVisibleNow(state: ReporterState): void {
+  clearFlushTimer(state);
+  state.lastVisibleSentAt = Date.now();
+  dispatchReport(state.deps, buildVisiblePayload(state));
+  ensureHeartbeat(state);
+}
+
+function sendHiddenNow(state: ReporterState): void {
+  clearAllTimers(state);
+  dispatchReport(state.deps, { visible: false });
+}
+
+function recordInteractionOnState(state: ReporterState): void {
+  if (!state.active || !isDocumentVisible()) {
+    return;
+  }
+  const now = Date.now();
+  state.lastInteractionAt = now;
+  if (
+    state.lastVisibleSentAt === null ||
+    now - state.lastVisibleSentAt >= INTERACTION_THROTTLE_MS
+  ) {
+    sendVisibleNow(state);
+    return;
+  }
+  if (state.flushTimer === null) {
+    const remaining = Math.max(
+      0,
+      INTERACTION_THROTTLE_MS - (now - state.lastVisibleSentAt),
+    );
+    state.flushTimer = setTimeout(() => {
+      state.flushTimer = null;
+      if (!state.active || !isDocumentVisible()) {
+        return;
+      }
+      sendVisibleNow(state);
+    }, remaining);
+  }
+}
+
+export function createPresenceReporter(
+  deps: PresenceReporterDeps,
+): PresenceReporter {
+  const state: ReporterState = {
+    deps,
+    active: false,
+    lastVisibleSentAt: null,
+    lastInteractionAt: null,
+    heartbeatTimer: null,
+    flushTimer: null,
+  };
+
+  const handleVisibilityChange = (): void => {
+    if (!state.active) return;
+    if (isDocumentVisible()) {
+      sendVisibleNow(state);
+      return;
+    }
+    sendHiddenNow(state);
+  };
+
+  const onPageHide = (): void => {
+    if (!state.active) return;
+    sendHiddenNow(state);
+  };
+
+  return {
+    start() {
+      if (state.active) return;
+      state.active = true;
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", handleVisibilityChange);
+      }
+      if (typeof window !== "undefined") {
+        window.addEventListener("pagehide", onPageHide);
+      }
+      if (isDocumentVisible()) sendVisibleNow(state);
+    },
+    stop() {
+      if (!state.active) return;
+      state.active = false;
+      clearAllTimers(state);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pagehide", onPageHide);
+      }
+    },
+    recordInteraction: () => {
+      recordInteractionOnState(state);
+    },
+    handleVisibilityChange,
+  };
+}

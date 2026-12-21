@@ -1,5 +1,6 @@
 import { CONTRACT_VERSION } from "@orca-board/contract";
 import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
+import { attachServiceWorkerPushListeners } from "../../alerts/service-worker-push.ts";
 import { formatWithTailscaleHint, isFetchNetworkError } from "../../shared/shell/host-reachability.ts";
 import {
   SHELL_CACHE_PREFIX, buildShellCacheName, classifyShellRequest,
@@ -67,15 +68,12 @@ function isRequiredShellEntryUrl(url: string): boolean {
   return pathname.endsWith(".js") || pathname.endsWith(".mjs") || pathname.endsWith(".css");
 }
 
-async function matchIntactCachedRoot(
-  cache: Cache, rootUrl: string, origin: string,
-): Promise<Response | null> {
+async function matchIntactCachedRoot(cache: Cache, rootUrl: string, origin: string): Promise<Response | null> {
   const cachedRoot = await cache.match(rootUrl);
   if (cachedRoot === undefined) return null;
   const htmlText = await cachedRoot.clone().text();
   const discovered = discoverHtmlShellAssets(htmlText, rootUrl, origin);
-  const requiredUrls = discovered.assetUrls.filter(isRequiredShellEntryUrl);
-  for (const assetUrl of requiredUrls) {
+  for (const assetUrl of discovered.assetUrls.filter(isRequiredShellEntryUrl)) {
     if ((await cache.match(assetUrl)) === undefined) return null;
   }
   return cachedRoot;
@@ -143,9 +141,7 @@ async function stageShellAssets(
   const remaining = await Promise.all(
     [...activeUrls].filter((url) => !stagedUrls.has(url)).map((url) => stageRemainingAsset(host, existingCache, url)),
   );
-  for (const item of remaining) {
-    if (item !== null) writes.push(item);
-  }
+  for (const item of remaining) if (item !== null) writes.push(item);
   return { activeUrls, writes };
 }
 
@@ -328,6 +324,7 @@ function attachGlobalServiceWorker(): void {
     const responsePromise = controller.handleFetch(event.request, (task) => { event.waitUntil(task); });
     if (responsePromise !== null) event.respondWith(responsePromise);
   });
+  attachServiceWorkerPushListeners(globalScope);
 }
 
 attachGlobalServiceWorker();
