@@ -137,7 +137,7 @@ function isGapAllowedBetweenOptions(
   fromLine: number,
   toLine: number,
 ): boolean {
-  if (toLine - fromLine > 8) return false;
+  if (toLine - fromLine > 5) return false;
   for (let idx = fromLine + 1; idx < toLine; idx += 1) {
     const plain = lines[idx]?.plain ?? "";
     if (RULE_LINE_RE.test(plain) || isDisallowedPromptLine(plain, plain.trim())) {

@@ -54,7 +54,7 @@ function formatFeedbackText(
         return formatObservedScreenMismatchError(locale, feedback.mismatchReason ?? null);
       }
       if (
-        (feedback.errorCode === "INTERNAL_ERROR" || feedback.errorCode === "UNKNOWN_ERROR") &&
+        feedback.errorCode === "INTERNAL_ERROR" &&
         feedback.errorId !== undefined &&
         feedback.errorId !== null
       ) {
