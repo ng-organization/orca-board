@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { isProcessAlive } from "../testing/host-process-inspection-test-fixture.ts";
 import {
   HEAD_SHA,
   MERGE_PR,
@@ -123,13 +124,19 @@ describe("github-merge closed PR and strategy rules", () => {
   });
 });
 
-function isPidAlive(pid: number): boolean {
+function sendSigkillQuietly(target: number): void {
   try {
-    process.kill(pid, 0);
-    return true;
+    process.kill(target, "SIGKILL");
   } catch (err: unknown) {
     const code = err instanceof Error && "code" in err ? err.code : undefined;
-    return code !== "ESRCH";
+    if (code !== "ESRCH" && code !== "EPERM") throw err;
+  }
+}
+
+function cleanupPids(pids: readonly number[]): void {
+  for (const pid of pids) {
+    sendSigkillQuietly(-pid);
+    sendSigkillQuietly(pid);
   }
 }
 
@@ -138,6 +145,7 @@ describe("github-merge timeout escalation", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-merge-timeout-")));
     const fakeGh = join(root, "gh");
     const pidFile = join(root, "child.pid");
+    let pids: number[] = [];
     try {
       const script = [
         `#!${process.execPath}`,
@@ -159,12 +167,13 @@ describe("github-merge timeout escalation", () => {
 
       expect(result).toMatchObject({ ok: false, kind: "transient_unavailable", attempts: 1 });
       expect(elapsedMs).toBeLessThan(3_000);
-      const pids = readFileSync(pidFile, "utf8").split("\n").map((line) => Number(line)).filter((pid) => Number.isInteger(pid) && pid > 0);
+      pids = readFileSync(pidFile, "utf8").split("\n").map((line) => Number(line)).filter((pid) => Number.isInteger(pid) && pid > 0);
       expect(pids).toHaveLength(2);
       for (const pid of pids) {
-        expect(isPidAlive(pid)).toBe(false);
+        expect(isProcessAlive(pid)).toBe(false);
       }
     } finally {
+      cleanupPids(pids);
       rmSync(root, { recursive: true, force: true });
     }
   });

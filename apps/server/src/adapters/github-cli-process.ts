@@ -6,6 +6,7 @@ const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
 const MAX_STDERR_BYTES = 256 * 1024;
 const SIGKILL_GRACE_MS = 300;
 const POST_KILL_SETTLE_MS = 500;
+const GROUP_DRAIN_POLL_MS = 10;
 
 export interface GhRawProcessResult {
   readonly exitCode: number | null;
@@ -15,6 +16,25 @@ export interface GhRawProcessResult {
   readonly stdoutOverflow: boolean;
   readonly disposed: boolean;
   readonly spawnErrorCode?: string;
+}
+
+export interface GhTerminationControllerDeps {
+  readonly pid: number | undefined;
+  readonly signalGroup: (pid: number | undefined, signal: NodeJS.Signals, leaderExited: boolean) => void;
+  readonly isGroupAlive: (pid: number | undefined) => boolean;
+  readonly destroyStreams: () => void;
+  readonly onSettle: (exitCode: number | null, spawnErrorCode?: string) => void;
+  readonly sigkillGraceMs?: number;
+  readonly postKillSettleMs?: number;
+  readonly groupDrainPollMs?: number;
+}
+
+export interface GhTerminationController {
+  readonly armTimeout: (timeoutMs: number, onTimeout: () => void) => void;
+  readonly escalate: () => void;
+  readonly handleExit: () => void;
+  readonly handleClose: (exitCode: number | null) => void;
+  readonly handleError: (spawnErrorCode?: string) => void;
 }
 
 interface GhRawState {
@@ -27,20 +47,157 @@ interface GhRawState {
   disposed: boolean;
 }
 
+function getErrnoCode(err: unknown): string | undefined {
+  return err instanceof Error && "code" in err && typeof err.code === "string"
+    ? err.code
+    : undefined;
+}
+
 function signalPid(targetPid: number, signal: NodeJS.Signals): boolean {
   try {
     process.kill(targetPid, signal);
     return true;
   } catch (err: unknown) {
-    const code = err instanceof Error && "code" in err ? err.code : undefined;
+    const code = getErrnoCode(err);
     if (code === "ESRCH" || code === "EPERM") return false;
     throw err;
   }
 }
 
-function terminateChildGroup(pid: number | undefined, signal: NodeJS.Signals): void {
+function isProcessGroupAlive(pid: number | undefined): boolean {
+  if (pid === undefined || pid <= 0) return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (err: unknown) {
+    const code = getErrnoCode(err);
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    throw err;
+  }
+}
+
+function signalProcessGroup(
+  pid: number | undefined,
+  signal: NodeJS.Signals,
+  leaderExited: boolean,
+): void {
   if (pid === undefined || pid <= 0) return;
-  if (!signalPid(-pid, signal)) signalPid(pid, signal);
+  if (signalPid(-pid, signal)) return;
+  if (!leaderExited) {
+    signalPid(pid, signal);
+  }
+}
+
+interface TerminationTimers {
+  timeout: NodeJS.Timeout | null;
+  sigkill: NodeJS.Timeout | null;
+  drainPoll: NodeJS.Timeout | null;
+  postKillDeadline: NodeJS.Timeout | null;
+}
+
+function clearTerminationTimers(timers: TerminationTimers): void {
+  if (timers.timeout !== null) { clearTimeout(timers.timeout); timers.timeout = null; }
+  if (timers.sigkill !== null) { clearTimeout(timers.sigkill); timers.sigkill = null; }
+  if (timers.drainPoll !== null) { clearInterval(timers.drainPoll); timers.drainPoll = null; }
+  if (timers.postKillDeadline !== null) { clearTimeout(timers.postKillDeadline); timers.postKillDeadline = null; }
+}
+
+interface TerminationRuntime {
+  settled: boolean;
+  killing: boolean;
+  leaderExited: boolean;
+  childClosed: boolean;
+  pendingExitCode: number | null;
+  readonly timers: TerminationTimers;
+}
+
+function createTerminationRuntime(): TerminationRuntime {
+  return {
+    settled: false,
+    killing: false,
+    leaderExited: false,
+    childClosed: false,
+    pendingExitCode: null,
+    timers: { timeout: null, sigkill: null, drainPoll: null, postKillDeadline: null },
+  };
+}
+
+function settleRuntime(
+  rt: TerminationRuntime,
+  deps: GhTerminationControllerDeps,
+  exitCode: number | null,
+  spawnErrorCode?: string,
+): void {
+  if (rt.settled) return;
+  rt.settled = true;
+  clearTerminationTimers(rt.timers);
+  deps.onSettle(exitCode, spawnErrorCode);
+}
+
+function trySettleClosedRuntime(
+  rt: TerminationRuntime,
+  deps: GhTerminationControllerDeps,
+): boolean {
+  if (rt.settled || !rt.childClosed) return false;
+  if (!rt.killing || !deps.isGroupAlive(deps.pid)) {
+    settleRuntime(rt, deps, rt.pendingExitCode);
+    return true;
+  }
+  return false;
+}
+
+export function createGhTerminationController(
+  deps: GhTerminationControllerDeps,
+): GhTerminationController {
+  const sigkillGraceMs = deps.sigkillGraceMs ?? SIGKILL_GRACE_MS;
+  const postKillSettleMs = deps.postKillSettleMs ?? POST_KILL_SETTLE_MS;
+  const groupDrainPollMs = deps.groupDrainPollMs ?? GROUP_DRAIN_POLL_MS;
+  const rt = createTerminationRuntime();
+  const ensureDrainPoll = (): void => {
+    if (rt.settled || rt.timers.drainPoll !== null) return;
+    rt.timers.drainPoll = setInterval(() => { trySettleClosedRuntime(rt, deps); }, groupDrainPollMs);
+  };
+  const onSigkillGraceElapsed = (): void => {
+    rt.timers.sigkill = null;
+    if (rt.settled) return;
+    deps.signalGroup(deps.pid, "SIGKILL", rt.leaderExited);
+    if (trySettleClosedRuntime(rt, deps)) return;
+    if (rt.childClosed) ensureDrainPoll();
+    rt.timers.postKillDeadline = setTimeout(() => {
+      rt.timers.postKillDeadline = null;
+      deps.destroyStreams();
+      settleRuntime(rt, deps, rt.pendingExitCode);
+    }, postKillSettleMs);
+  };
+  const escalate = (): void => {
+    if (rt.killing || rt.settled) return;
+    rt.killing = true;
+    if (rt.timers.timeout !== null) { clearTimeout(rt.timers.timeout); rt.timers.timeout = null; }
+    deps.signalGroup(deps.pid, "SIGTERM", rt.leaderExited);
+    rt.timers.sigkill = setTimeout(onSigkillGraceElapsed, sigkillGraceMs);
+  };
+  return {
+    armTimeout: (timeoutMs, onTimeout) => {
+      if (rt.settled || rt.killing) return;
+      rt.timers.timeout = setTimeout(() => {
+        rt.timers.timeout = null;
+        if (rt.settled || rt.killing) return;
+        onTimeout();
+        escalate();
+      }, Math.max(1, timeoutMs));
+      rt.timers.timeout.unref();
+    },
+    escalate,
+    handleExit: () => { rt.leaderExited = true; },
+    handleClose: (exitCode) => {
+      rt.leaderExited = true;
+      rt.childClosed = true;
+      rt.pendingExitCode = exitCode;
+      if (!trySettleClosedRuntime(rt, deps)) ensureDrainPoll();
+    },
+    handleError: (spawnErrorCode) => { settleRuntime(rt, deps, null, spawnErrorCode); },
+  };
 }
 
 function appendBounded(chunks: Buffer[], chunk: Buffer, current: number, max: number): number {
@@ -55,12 +212,13 @@ function attachCollectors(
   child: ChildProcessByStdio<null, Readable, Readable>,
   state: GhRawState,
   failOnStdoutOverflow: boolean,
+  onOverflow: () => void,
 ): void {
   child.stdout.on("data", (chunk: Buffer) => {
     if (state.stdoutOverflow) return;
     if (failOnStdoutOverflow && state.stdoutBytes + chunk.length > MAX_STDOUT_BYTES) {
       state.stdoutOverflow = true;
-      terminateChildGroup(child.pid, "SIGTERM");
+      onOverflow();
       return;
     }
     state.stdoutBytes = appendBounded(state.stdoutChunks, chunk, state.stdoutBytes, MAX_STDOUT_BYTES);
@@ -109,42 +267,33 @@ export function runGhRawProcess(params: {
       env: buildGhEnv(),
     });
     const state = createInitialState();
-    const timers: NodeJS.Timeout[] = [];
-    let settled = false;
-    let killing = false;
-    const scheduleTimer = (fn: () => void, ms: number): void => {
-      const t = setTimeout(fn, ms);
-      t.unref();
-      timers.push(t);
-    };
-    const finish = (exitCode: number | null, spawnErrorCode?: string): void => {
-      if (settled) return;
-      settled = true;
-      params.activeCancels?.delete(cancelOnDispose);
-      for (const t of timers) clearTimeout(t);
-      resolveResult(buildResult(state, exitCode, spawnErrorCode));
-    };
-    const killWithEscalation = (): void => {
-      if (killing || settled) return;
-      killing = true;
-      terminateChildGroup(child.pid, "SIGTERM");
-      scheduleTimer(() => {
-        terminateChildGroup(child.pid, "SIGKILL");
-        scheduleTimer(() => { finish(null); }, POST_KILL_SETTLE_MS);
-      }, SIGKILL_GRACE_MS);
-    };
     const cancelOnDispose = (): void => {
       state.disposed = true;
-      killWithEscalation();
+      controller.escalate();
     };
+    const controller = createGhTerminationController({
+      pid: child.pid,
+      signalGroup: signalProcessGroup,
+      isGroupAlive: isProcessGroupAlive,
+      destroyStreams: () => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      },
+      onSettle: (exitCode, spawnErrorCode) => {
+        params.activeCancels?.delete(cancelOnDispose);
+        resolveResult(buildResult(state, exitCode, spawnErrorCode));
+      },
+    });
     params.activeCancels?.add(cancelOnDispose);
-    scheduleTimer(() => {
+    controller.armTimeout(params.timeoutMs, () => {
       state.timedOut = true;
-      killWithEscalation();
-    }, Math.max(1, params.timeoutMs));
+    });
 
-    attachCollectors(child, state, params.failOnStdoutOverflow === true);
-    child.on("error", (err: NodeJS.ErrnoException) => { finish(null, err.code); });
-    child.on("close", (code) => { finish(code); });
+    attachCollectors(child, state, params.failOnStdoutOverflow === true, () => {
+      controller.escalate();
+    });
+    child.on("error", (err: NodeJS.ErrnoException) => { controller.handleError(err.code); });
+    child.on("exit", () => { controller.handleExit(); });
+    child.on("close", (code) => { controller.handleClose(code); });
   });
 }
