@@ -18,8 +18,9 @@ import {
   accountMaxUsedPct,
   aiProgramToQuotaProvider,
   findQuotaAccountByAlias,
-  isAccountQuotaExhausted,
+  isAccountQuotaUsable,
   isCompatibleBindingAdapter,
+  normalizeLeadRef,
 } from "./work-group-supervisor-quota.ts";
 
 const MS_PER_MINUTE = 60_000;
@@ -70,11 +71,13 @@ type SelectAlternateLeadAccountResult =
 interface RankedCandidate {
   readonly binding: AccountBindingEntry;
   readonly order: number;
+  readonly hasQuotaData: boolean;
   readonly liveCount: number;
   readonly usedPct: number;
 }
 
-function compareCandidates(a: RankedCandidate, b: RankedCandidate): number {
+function compareQuotaCandidates(a: RankedCandidate, b: RankedCandidate): number {
+  if (a.hasQuotaData !== b.hasQuotaData) return a.hasQuotaData ? -1 : 1;
   if (a.liveCount !== b.liveCount) return a.liveCount - b.liveCount;
   if (a.usedPct !== b.usedPct) return a.usedPct - b.usedPct;
   return a.order - b.order;
@@ -93,24 +96,30 @@ function countLiveTerminalsByAccount(terminals: readonly HerdrTerminal[]): Map<s
 }
 
 export function selectAlternateLeadAccount(input: SelectAlternateLeadAccountInput): SelectAlternateLeadAccountResult {
+  const total = input.accountBindings.length;
+  const startIdx = input.accountBindings.findIndex(
+    (entry) => entry.machineId === input.machineId && entry.accountAlias === input.currentAccountAlias,
+  );
   const provider = aiProgramToQuotaProvider(input.aiProgram);
   const liveCounts = countLiveTerminalsByAccount(input.terminals);
   const candidates: RankedCandidate[] = [];
-  for (let i = 0; i < input.accountBindings.length; i += 1) {
-    const binding = input.accountBindings[i];
+  for (let offset = 0; offset < total; offset += 1) {
+    const idx = startIdx >= 0 ? (startIdx + 1 + offset) % total : offset;
+    const binding = input.accountBindings[idx];
     if (binding === undefined || binding.machineId !== input.machineId) continue;
     if (binding.accountAlias === input.currentAccountAlias) continue;
     if (!isCompatibleBindingAdapter(binding, input.aiProgram)) continue;
     const account = findQuotaAccountByAlias(input.quotaOutput, binding.accountAlias, provider);
-    if (account !== null && isAccountQuotaExhausted(account)) continue;
+    if (!isAccountQuotaUsable(account)) continue;
     candidates.push({
       binding,
-      order: i,
+      order: offset,
+      hasQuotaData: account !== null,
       liveCount: liveCounts.get(binding.accountAlias) ?? 0,
       usedPct: accountMaxUsedPct(account),
     });
   }
-  if (input.quotaOutput !== undefined) candidates.sort(compareCandidates);
+  if (input.quotaOutput !== undefined) candidates.sort(compareQuotaCandidates);
   const chosen = candidates[0];
   if (chosen === undefined) {
     return { ok: false, reason: `No available alternate account binding for "${input.aiProgram.id}" on machine "${input.machineId}"` };
@@ -130,10 +139,7 @@ function formatInboxLines(inbox: readonly WorkGroupInboxEntry[]): string {
   const recent = inbox.slice(-INBOX_TAIL_LIMIT);
   if (recent.length === 0) return "- (empty)";
   return recent
-    .map((entry) => {
-      const links = entry.links.length > 0 ? ` [${entry.links.join(", ")}]` : "";
-      return `- #${String(entry.seq)} (${entry.kind}) from ${entry.from} (${entry.role}): ${entry.summary}${links}`;
-    })
+    .map((entry) => `- #${String(entry.seq)} (${entry.kind}) from ${entry.from} (${entry.role}): ${entry.summary}${entry.links.length > 0 ? ` [${entry.links.join(", ")}]` : ""}`)
     .join("\n");
 }
 
@@ -153,23 +159,12 @@ export function buildLeadTakeoverPrompt(input: BuildLeadTakeoverPromptInput): st
     : roster.worktrees.map((wt) => `- ${wt.branch}: ${wt.worktreePath ?? wt.repoPath ?? "(unknown path)"}`).join("\n");
   return [
     "# Lead Takeover Context",
-    `- Group: ${roster.groupId}`,
-    `- Issue: #${String(roster.issueNumber)}`,
-    `- Previous Lead: ${roster.leadTerminalId}`,
-    `- New Account: ${input.newAccountAlias}`,
-    `- Switch Reason: ${input.reason}`,
-    "",
-    "## Worktrees",
-    worktreesText,
-    "",
-    "## Members",
-    membersText,
-    "",
-    `## Recent Inbox (last ${String(INBOX_TAIL_LIMIT)})`,
-    formatInboxLines(input.inbox),
-    "",
-    "## Charter",
-    resolveTakeoverCharter(input.charterText),
+    `- Group: ${roster.groupId}`, `- Issue: #${String(roster.issueNumber)}`,
+    `- Previous Lead: ${roster.leadTerminalId}`, `- New Account: ${input.newAccountAlias}`,
+    `- Switch Reason: ${input.reason}`, "",
+    "## Worktrees", worktreesText, "", "## Members", membersText, "",
+    `## Recent Inbox (last ${String(INBOX_TAIL_LIMIT)})`, formatInboxLines(input.inbox), "",
+    "## Charter", resolveTakeoverCharter(input.charterText),
   ].join("\n");
 }
 
@@ -204,11 +199,9 @@ type RelaunchQuotaExhaustedLeadResult =
   | { readonly ok: true; readonly newTerminalAddress: string; readonly newAccountAlias: string; readonly takeoverPrompt: string }
   | { readonly ok: false; readonly code: "throttled" | "no_alternate_account" | "launch_failed"; readonly reason: string };
 
-function buildReplacementLabels(
-  oldLabels: Readonly<Record<string, string>>,
-  roster: WorkGroupRosterDoc,
-  newAccountAlias: string,
-): Record<string, string> {
+type CasLeadUpdateOutcome = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+function buildReplacementLabels(oldLabels: Readonly<Record<string, string>>, roster: WorkGroupRosterDoc, newAccountAlias: string): Record<string, string> {
   const labels: Record<string, string> = {};
   for (const key of PRESERVED_LEAD_LABEL_KEYS) {
     const value = oldLabels[key];
@@ -220,22 +213,51 @@ function buildReplacementLabels(
   return labels;
 }
 
+function matchesExpectedLead(currentLeadId: string, rosterLeadId: string, terminalAddress: string): boolean {
+  const currentNorm = normalizeLeadRef(currentLeadId);
+  return currentNorm === normalizeLeadRef(rosterLeadId) || currentNorm === normalizeLeadRef(terminalAddress);
+}
+
+async function cleanupFailedLaunch(dispatch: HerdrDispatchPort, address: string): Promise<string | null> {
+  try {
+    await stopMemberTerminal(dispatch, address);
+    return null;
+  } catch (err: unknown) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+async function failAndRollback(dispatch: HerdrDispatchPort, address: string, reason: string): Promise<RelaunchQuotaExhaustedLeadResult> {
+  const cleanupErr = await cleanupFailedLaunch(dispatch, address);
+  const fullReason = cleanupErr !== null ? `${reason} (cleanup failed: ${cleanupErr})` : reason;
+  return { ok: false, code: "launch_failed", reason: fullReason };
+}
+
 async function updateRosterLeadTerminal(params: {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly groupId: string;
+  readonly expectedLeadId: string;
+  readonly expectedTerminalAddress: string;
   readonly newLeadAddress: string;
-}): Promise<void> {
-  await casUpdateDoc<WorkGroupRosterDoc, boolean>({
-    herdrClient: params.herdrClient,
-    herdrDispatch: params.herdrDispatch,
-    docName: workGroupRosterDocName(params.groupId),
-    parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
-    mutate: (current) =>
-      current === null
-        ? { nextDoc: null, shouldWrite: false, result: false }
-        : { nextDoc: { ...current, leadTerminalId: params.newLeadAddress }, shouldWrite: true, result: true },
-  });
+}): Promise<CasLeadUpdateOutcome> {
+  try {
+    return await casUpdateDoc<WorkGroupRosterDoc, CasLeadUpdateOutcome>({
+      herdrClient: params.herdrClient,
+      herdrDispatch: params.herdrDispatch,
+      docName: workGroupRosterDocName(params.groupId),
+      parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
+      mutate: (current) => {
+        if (current === null) return { nextDoc: null, shouldWrite: false, result: { ok: false, reason: `Work group "${params.groupId}" roster no longer exists` } };
+        if (!matchesExpectedLead(current.leadTerminalId, params.expectedLeadId, params.expectedTerminalAddress)) {
+          return { nextDoc: null, shouldWrite: false, result: { ok: false, reason: `Lead terminal changed concurrently to "${current.leadTerminalId}"` } };
+        }
+        return { nextDoc: { ...current, leadTerminalId: params.newLeadAddress }, shouldWrite: true, result: { ok: true } };
+      },
+    });
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 function resolveLaunchArgv(input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, takeoverPrompt: string): readonly string[] {
@@ -243,32 +265,23 @@ function resolveLaunchArgv(input: RelaunchQuotaExhaustedLeadInput, accountAlias:
     ? input.buildLeadCommand({ roster: input.roster, leadRole: input.leadRole, aiProgram: input.aiProgram, accountAlias, takeoverPrompt })
     : (input.aiProgram.command ?? [input.aiProgram.id]);
   return wrapCommandWithAccountBinding({
-    bindings: [...input.accountBindings],
-    machineId: input.machineId,
-    accountAlias,
-    innerCommand: rawCommand[0] ?? input.aiProgram.id,
-    innerArgs: rawCommand.slice(1),
+    bindings: [...input.accountBindings], machineId: input.machineId, accountAlias,
+    innerCommand: rawCommand[0] ?? input.aiProgram.id, innerArgs: rawCommand.slice(1),
   }).argv;
 }
 
 export async function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLeadInput): Promise<RelaunchQuotaExhaustedLeadResult> {
+  const selected = selectAlternateLeadAccount({
+    currentAccountAlias: input.leadTerminal.labels["orca.account"] ?? input.leadRole.accountAlias,
+    aiProgram: input.aiProgram, machineId: input.machineId, accountBindings: input.accountBindings,
+    terminals: input.terminals, ...(input.quotaOutput !== undefined ? { quotaOutput: input.quotaOutput } : {}),
+  });
+  if (!selected.ok) return { ok: false, code: "no_alternate_account", reason: selected.reason };
   if (!input.throttle.tryAcquire(input.roster.groupId, input.nowMs)) {
     return { ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` };
   }
-  const selected = selectAlternateLeadAccount({
-    currentAccountAlias: input.leadTerminal.labels["orca.account"] ?? input.leadRole.accountAlias,
-    aiProgram: input.aiProgram,
-    machineId: input.machineId,
-    accountBindings: input.accountBindings,
-    terminals: input.terminals,
-    ...(input.quotaOutput !== undefined ? { quotaOutput: input.quotaOutput } : {}),
-  });
-  if (!selected.ok) return { ok: false, code: "no_alternate_account", reason: selected.reason };
   const takeoverPrompt = buildLeadTakeoverPrompt({
-    roster: input.roster,
-    inbox: input.inbox,
-    newAccountAlias: selected.accountAlias,
-    reason: input.reason,
+    roster: input.roster, inbox: input.inbox, newAccountAlias: selected.accountAlias, reason: input.reason,
     ...(input.charterText !== undefined ? { charterText: input.charterText } : {}),
   });
   const argv = resolveLaunchArgv(input, selected.accountAlias, takeoverPrompt);
@@ -276,19 +289,20 @@ export async function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLe
   let launched: HerdrTerminal;
   try {
     launched = await input.herdrDispatch.runTerminal({
-      argv,
-      cwd: input.leadTerminal.cwd,
-      labels: buildReplacementLabels(input.leadTerminal.labels, input.roster, selected.accountAlias),
+      argv, cwd: input.leadTerminal.cwd, labels: buildReplacementLabels(input.leadTerminal.labels, input.roster, selected.accountAlias),
     });
   } catch (err: unknown) {
     return { ok: false, code: "launch_failed", reason: err instanceof Error ? err.message : String(err) };
   }
-  await input.herdrDispatch.sendToTerminal({ terminal: launched.address, text: takeoverPrompt });
-  await updateRosterLeadTerminal({
-    herdrClient: input.herdrClient,
-    herdrDispatch: input.herdrDispatch,
-    groupId: input.roster.groupId,
-    newLeadAddress: launched.address,
+  const casOutcome = await updateRosterLeadTerminal({
+    herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch, groupId: input.roster.groupId,
+    expectedLeadId: input.roster.leadTerminalId, expectedTerminalAddress: input.leadTerminal.address, newLeadAddress: launched.address,
   });
+  if (!casOutcome.ok) return failAndRollback(input.herdrDispatch, launched.address, casOutcome.reason);
+  try {
+    await input.herdrDispatch.sendToTerminal({ terminal: launched.address, text: takeoverPrompt });
+  } catch (err: unknown) {
+    return failAndRollback(input.herdrDispatch, launched.address, err instanceof Error ? err.message : String(err));
+  }
   return { ok: true, newTerminalAddress: launched.address, newAccountAlias: selected.accountAlias, takeoverPrompt };
 }

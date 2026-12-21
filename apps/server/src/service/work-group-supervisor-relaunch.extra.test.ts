@@ -1,0 +1,230 @@
+import {
+  WorkGroupRosterDocSchema,
+  workGroupRosterDocName,
+  type AccountBindingEntry,
+  type AiProgramEntry,
+  type ListQuotaOutput,
+  type RoleEntry,
+  type WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import { expect, it } from "vitest";
+import type { HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import {
+  QuotaRelaunchThrottle,
+  buildLeadTakeoverPrompt,
+  relaunchQuotaExhaustedLead,
+  selectAlternateLeadAccount,
+} from "./work-group-supervisor-relaunch.ts";
+
+const NOW = Date.UTC(2026, 11, 20, 12, 0, 0);
+const GROUP = "wg-1029-relxt1";
+const OLD_LEAD = "t-lead";
+
+const CLAUDE_PROGRAM: AiProgramEntry = {
+  id: "claude",
+  mode: "cli",
+  defaultMachine: "m1",
+  adapter: "builtin:claude_code",
+  command: ["claude"],
+  modelVendorRules: { claude: "anthropic" },
+  statusReporting: "osc7501",
+};
+
+const LEAD_ROLE: RoleEntry = {
+  id: "lead",
+  layer: 1,
+  displayName: "负责人",
+  summary: "带组推进工单",
+  invocation: "cli",
+  aiProgram: "claude",
+  model: "claude-opus-test",
+  accountAlias: "claude-a",
+  machine: "m1",
+  canSpawnChildren: true,
+  mustDifferVendorFrom: [],
+  escalateQuestionsToParent: false,
+  toolPolicy: "worker",
+};
+
+const bind = (accountAlias: string): AccountBindingEntry => ({
+  machineId: "m1",
+  accountAlias,
+  adapter: "cswap",
+  accountRef: `ref-${accountAlias}`,
+});
+
+function makeRoster(leadTerminalId = OLD_LEAD): WorkGroupRosterDoc {
+  return {
+    groupId: GROUP,
+    projectId: "repo:abcdef0123456789",
+    issueNumber: 1029,
+    leadTerminalId,
+    configVersion: "a".repeat(64),
+    createdAt: new Date(NOW - 120_000).toISOString(),
+    worktrees: [],
+    members: [],
+  };
+}
+
+function makeTerminal(address: string, account: string): HerdrTerminal {
+  return {
+    address,
+    name: address,
+    parent: null,
+    labels: { group: GROUP, "orca.role": "lead", "orca.account": account },
+    argv: ["claude"],
+    cwd: "/work/fake-repo",
+    state: "live",
+    created_ms: NOW - 120_000,
+    title: "",
+    turn: 1,
+    reported: true,
+    status: { state: "error", msg: "quota limit reached" },
+    status_ms: NOW - 10_000,
+  };
+}
+
+function makeQuota(entries: readonly { readonly shortName: string; readonly five: number; readonly seven: number; readonly disabled?: boolean }[]): ListQuotaOutput {
+  const at = new Date(NOW).toISOString();
+  return {
+    fetchedAt: at,
+    cacheTtlSeconds: 300,
+    nextManualRefreshAt: null,
+    providers: [{
+      provider: "claude_code",
+      status: "ok",
+      unavailableReason: null,
+      dataUpdatedAt: at,
+      accounts: entries.map((entry, idx) => ({
+        accountId: String(10 + idx),
+        slotNumber: 10 + idx,
+        shortName: entry.shortName,
+        active: idx === 0,
+        disabled: entry.disabled === true,
+        planLabel: "Max",
+        fiveHour: { status: "measured", usedPct: entry.five, resetsAt: null },
+        sevenDay: { status: "measured", usedPct: entry.seven, resetsAt: null },
+        extraPools: [],
+        status: "ok",
+        unavailableReason: null,
+        dataUpdatedAt: at,
+        lastKnownAt: at,
+        retryAt: null,
+      })),
+    }],
+  };
+}
+
+async function setupHarness(rosterLeadId = OLD_LEAD): Promise<{ readonly core: FakeWorkGroupCore; readonly steps: string[]; readonly runTerminal: (params: HerdrRunParams) => Promise<HerdrTerminal> }> {
+  const core = new FakeWorkGroupCore("/work/fake-repo");
+  core.writeDocDirect(workGroupRosterDocName(GROUP), makeRoster(rosterLeadId));
+  await core.addTerminal(OLD_LEAD, { group: GROUP, "orca.role": "lead", "orca.account": "claude-a" });
+  const steps: string[] = [];
+  const runTerminal = async (params: HerdrRunParams): Promise<HerdrTerminal> => {
+    steps.push("runTerminal");
+    await core.addTerminal("t-new1", params.labels ?? {});
+    return makeTerminal("t-new1", params.labels?.["orca.account"] ?? "claude-b");
+  };
+  return { core, steps, runTerminal };
+}
+
+it("rotates circularly A -> B -> C -> A when no quota data is provided", () => {
+  const bindings = [bind("claude-a"), bind("claude-b"), bind("claude-c")];
+  const next = (current: string) =>
+    selectAlternateLeadAccount({ currentAccountAlias: current, aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: bindings, terminals: [] });
+  expect(next("claude-a")).toMatchObject({ ok: true, accountAlias: "claude-b" });
+  expect(next("claude-b")).toMatchObject({ ok: true, accountAlias: "claude-c" });
+  expect(next("claude-c")).toMatchObject({ ok: true, accountAlias: "claude-a" });
+});
+
+it("skips disabled accounts, ranks unknown quota after known accounts, and prefers lower load then usage", () => {
+  const bindings = [bind("claude-a"), bind("claude-dis"), bind("claude-unknown"), bind("claude-busy"), bind("claude-high"), bind("claude-low")];
+  const quotaOutput = makeQuota([
+    { shortName: "claude-a", five: 100, seven: 10 },
+    { shortName: "claude-dis", five: 0, seven: 0, disabled: true },
+    { shortName: "claude-busy", five: 5, seven: 5 },
+    { shortName: "claude-high", five: 70, seven: 20 },
+    { shortName: "claude-low", five: 20, seven: 15 },
+  ]);
+  const pick = selectAlternateLeadAccount({
+    currentAccountAlias: "claude-a",
+    aiProgram: CLAUDE_PROGRAM,
+    machineId: "m1",
+    accountBindings: bindings,
+    terminals: [makeTerminal("t-busy1", "claude-busy")],
+    quotaOutput,
+  });
+  expect(pick).toMatchObject({ ok: true, accountAlias: "claude-low" });
+  const onlyUnknown = selectAlternateLeadAccount({
+    currentAccountAlias: "claude-a",
+    aiProgram: CLAUDE_PROGRAM,
+    machineId: "m1",
+    accountBindings: [bind("claude-a"), bind("claude-unknown"), bind("claude-low")],
+    terminals: [],
+    quotaOutput,
+  });
+  expect(onlyUnknown).toMatchObject({ ok: true, accountAlias: "claude-low" });
+});
+
+it("checks alternate account before consuming throttle cooldown", async () => {
+  const h = await setupHarness();
+  const throttle = new QuotaRelaunchThrottle({ gapMinutes: 10 });
+  const missing = await relaunchQuotaExhaustedLead({
+    roster: makeRoster(), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
+    aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a")], terminals: [],
+    throttle, herdrClient: h.core.client, herdrDispatch: { ...h.core.dispatch, runTerminal: h.runTerminal }, reason: "quota", nowMs: NOW,
+  });
+  expect(missing).toMatchObject({ ok: false, code: "no_alternate_account" });
+  expect(throttle.lastRelaunchAt(GROUP)).toBeNull();
+});
+
+it("updates roster CAS before sendToTerminal and cleans up new terminal if CAS conflicts or send fails", async () => {
+  const conflictHarness = await setupHarness("t-other-lead");
+  const conflictOut = await relaunchQuotaExhaustedLead({
+    roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
+    aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a"), bind("claude-b")], terminals: [],
+    throttle: new QuotaRelaunchThrottle({ gapMinutes: 10 }), herdrClient: conflictHarness.core.client,
+    herdrDispatch: { ...conflictHarness.core.dispatch, runTerminal: conflictHarness.runTerminal }, reason: "quota", nowMs: NOW,
+  });
+  expect(conflictOut).toMatchObject({ ok: false, code: "launch_failed" });
+  expect([...conflictHarness.core.kills, ...conflictHarness.core.removes]).toContain("t-new1");
+  expect(conflictHarness.core.sendsTo("t-new1")).toEqual([]);
+  expect(WorkGroupRosterDocSchema.parse(conflictHarness.core.readDoc(workGroupRosterDocName(GROUP)).value).leadTerminalId).toBe("t-other-lead");
+
+  const sendFailHarness = await setupHarness(OLD_LEAD);
+  const sendFailOut = await relaunchQuotaExhaustedLead({
+    roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
+    aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a"), bind("claude-b")], terminals: [],
+    throttle: new QuotaRelaunchThrottle({ gapMinutes: 10 }), herdrClient: sendFailHarness.core.client,
+    herdrDispatch: {
+      ...sendFailHarness.core.dispatch,
+      runTerminal: sendFailHarness.runTerminal,
+      sendToTerminal: () => Promise.reject(new Error("send failed")),
+    },
+    reason: "quota", nowMs: NOW,
+  });
+  expect(sendFailOut).toMatchObject({ ok: false, code: "launch_failed", reason: "send failed" });
+  expect([...sendFailHarness.core.kills, ...sendFailHarness.core.removes]).toContain("t-new1");
+  expect(buildLeadTakeoverPrompt({ roster: makeRoster(), inbox: [], newAccountAlias: "claude-b", reason: "quota" })).toContain("claude-b");
+});
+
+it("refuses to report ok when roster doc is missing (group disbanded) and cleans up launched terminal", async () => {
+  const core = new FakeWorkGroupCore("/work/fake-repo");
+  await core.addTerminal(OLD_LEAD, { group: GROUP, "orca.role": "lead", "orca.account": "claude-a" });
+  const out = await relaunchQuotaExhaustedLead({
+    roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
+    aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a"), bind("claude-b")], terminals: [],
+    throttle: new QuotaRelaunchThrottle({ gapMinutes: 10 }), herdrClient: core.client,
+    herdrDispatch: {
+      ...core.dispatch,
+      runTerminal: async (params) => {
+        await core.addTerminal("t-new1", params.labels ?? {});
+        return makeTerminal("t-new1", "claude-b");
+      },
+    },
+    reason: "quota", nowMs: NOW,
+  });
+  expect(out).toMatchObject({ ok: false, code: "launch_failed" });
+  expect([...core.kills, ...core.removes]).toContain("t-new1");
+});
