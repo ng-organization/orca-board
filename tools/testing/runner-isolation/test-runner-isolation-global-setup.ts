@@ -34,6 +34,7 @@ import {
 } from "./test-runner-isolation-port-guard.ts";
 
 const SYSTEMCTL_PROBE_TIMEOUT_MS = 5_000;
+const ACTIVE_ISOLATION_KEY = Symbol.for("orca-board.test-runner-isolation.active-run");
 
 async function ensureIsolationDirs(dirs: IsolatedTestEnvDirs): Promise<void> {
   const dirList = [
@@ -87,6 +88,9 @@ function assertServiceManagerUnreachable(): void {
 }
 
 export default async function setupTestRunnerIsolation(project: TestProject): Promise<void> {
+  if (Reflect.get(globalThis, ACTIVE_ISOLATION_KEY) === true) {
+    return;
+  }
   const cleanupConfig = resolveTempCleanupConfig(process.env);
   const systemTmpDir = resolveInitialSystemTmpDir();
   pinTestRunnerCaches(process.env, { useSystemHome: false });
@@ -112,6 +116,7 @@ export default async function setupTestRunnerIsolation(project: TestProject): Pr
     await cleanupRunRootDir(runRoot);
     throw err;
   }
+  Reflect.set(globalThis, ACTIVE_ISOLATION_KEY, true);
   project.vitest.onClose(async () => {
     let deferredError: Error | null = null;
     try {
@@ -121,6 +126,7 @@ export default async function setupTestRunnerIsolation(project: TestProject): Pr
         ? err
         : new Error("Unit port guard check failed.", { cause: err });
     } finally {
+      Reflect.set(globalThis, ACTIVE_ISOLATION_KEY, false);
       await cleanupShortSocketDir(shortSocketDir);
       await cleanupRunRootDir(runRoot);
     }

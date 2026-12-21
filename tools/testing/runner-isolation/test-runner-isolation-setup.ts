@@ -23,6 +23,9 @@ import { installSubprocessIsolationGuard } from "./test-runner-isolation-subproc
 
 const RUN_ROOT_PREFIX = "orca-test-run-";
 const FILE_ROOT_PREFIX = "orca-test-file-";
+const TMPDIR_ENV = "TMPDIR";
+const TMP_ENV = "TMP";
+const TEMP_ENV = "TEMP";
 const CURRENT_ROOT_KEY = Symbol.for("orca-board.test-runner-isolation.current-file-root");
 const RUN_FILES_BASE_KEY = Symbol.for("orca-board.test-runner-isolation.run-files-base");
 const EXIT_HOOK_KEY = Symbol.for("orca-board.test-runner-isolation.exit-cleanup-registered");
@@ -124,8 +127,17 @@ function setupFileIsolation(): void {
   ensureFileIsolationDirs(dirs);
 
   const runParent = dirname(baseDir);
+  const isInRunRoot =
+    basename(baseDir) === "files" && basename(runParent).startsWith(RUN_ROOT_PREFIX);
+  const effectiveTmpDir = isInRunRoot ? join(runParent, "tmp") : dirs.tmpDir;
+  if (isInRunRoot) {
+    mkdirSync(effectiveTmpDir, { recursive: true, mode: 0o700 });
+    process.env[TMPDIR_ENV] = effectiveTmpDir;
+    process.env[TMP_ENV] = effectiveTmpDir;
+    process.env[TEMP_ENV] = effectiveTmpDir;
+  }
   setUnitPortViolationsDir(
-    basename(runParent).startsWith(RUN_ROOT_PREFIX)
+    isInRunRoot
       ? join(runParent, UNIT_PORT_VIOLATIONS_DIR_NAME)
       : null,
   );
@@ -136,7 +148,7 @@ function setupFileIsolation(): void {
     markerValue,
     fallbackRuntimeDir: dirs.xdgRuntimeDir,
     dbusSessionBusAddress: dirs.dbusSessionBusAddress,
-    fallbackTmpDir: dirs.tmpDir,
+    fallbackTmpDir: effectiveTmpDir,
     ...(shortSocketDir !== undefined ? { shortSocketDir } : {}),
     ...(nodeCompileCacheDir !== undefined ? { nodeCompileCacheDir } : {}),
     realRuntimeDirs,
