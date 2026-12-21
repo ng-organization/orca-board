@@ -3,7 +3,7 @@
 // （没有功能代码时 typecheck / lint 照过、vitest 必红）。约定（照此实现，测试一字不改应全绿）：
 //   new MachineLoadService(deps)
 //     deps.execOnMachine(machineName: string, argv: readonly string[], timeoutSeconds: number)
-//       → Promise<{ code?: number | null; stdout: Buffer; stderr: Buffer; timed_out: boolean; ... }>（与 HerdrExecResult 同形）
+//       → Promise<HerdrExecResult>（code、stdout / stderr 为 Buffer、timed_out 为 boolean 等；测试替身用共享夹具 fakeHcExecResult 构造）
 //       （测试替身也接受 RemoteExecParams 单对象 { machineName, argv, timeoutSeconds, ... } 的调用法）
 //     deps.nowMs: () => number          注入时钟，缓存年龄与 sampledAtMs 都按它算
 //     deps.logger?: ServerLogger
@@ -17,6 +17,7 @@ import { execFile } from "node:child_process";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
 
 const SERVICE_MODULE = ["./", "machine-load-service", ".ts"].join("");
@@ -84,7 +85,7 @@ async function createHarness(reply: (call: ExecCall) => Promise<ExecReply>): Pro
     const call = readExecCall(args);
     calls.push(call);
     const out = await reply(call);
-    return { code: out.code, signal: null, stdout: Buffer.from(out.stdout), stderr: Buffer.from(out.stderr), truncated: false, timed_out: out.timedOut, ms: 1 };
+    return fakeHcExecResult({ code: out.code, stdout: out.stdout, stderr: out.stderr, timedOut: out.timedOut });
   };
   const service: unknown = Reflect.construct(ServiceClass, [{ execOnMachine, nowMs: () => now, logger: recordingLogger(logLines) }]);
   const probeMachine: unknown = typeof service === "object" && service !== null ? Reflect.get(service, "probeMachine") : undefined;
@@ -172,7 +173,7 @@ describe("标准 3：离线、超时与错误不泄露", () => {
     expect(harness.calls).toHaveLength(0);
   });
 
-  it("标准 3 远端探测超时（timed_out: true）返回 probe_timeout", async () => {
+  it("标准 3 远端探测超时（timed_out 为 true）返回 probe_timeout", async () => {
     const harness = await createHarness(fixedReply({ code: null, stdout: "", stderr: "", timedOut: true }));
     expect((await harness.probe()).status).toBe("probe_timeout");
   });
