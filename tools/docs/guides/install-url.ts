@@ -12,6 +12,7 @@ const URL_OWNER_REPO_PATTERN = /\bOWNER\/REPO\b/iu;
 const EXAMPLE_HOST_URL_PATTERN =
   /^https?:\/\/(?:[\w-]+\.)*example\.(?:com|org|net|test|invalid)(?:[/:?#]|$)/iu;
 const INSTALL_SCRIPT_URL_SUFFIX_PATTERN = /\/install\.sh(?:\.sig)?(?:[?#].*)?$/iu;
+const PATH_TRAVERSAL_PATTERN = /(?:^|\/)\.\.(?:\/|[?#]|$)|%2e%2e/iu;
 
 function isInstallUrlCheckedDoc(filePath: string): boolean {
   return (
@@ -21,12 +22,19 @@ function isInstallUrlCheckedDoc(filePath: string): boolean {
   );
 }
 
+function stripTrailingUrlWrappers(rawUrl: string): string {
+  return rawUrl.replace(/[.,;:!?>*_~]+$/u, "");
+}
+
 function isDisallowedHttpUrl(rawUrl: string): boolean {
-  const url = rawUrl.replace(/[.,;:!?]+$/u, "");
+  if (URL_ANGLE_PLACEHOLDER_PATTERN.test(rawUrl)) {
+    return true;
+  }
+  const url = stripTrailingUrlWrappers(rawUrl);
   if (
-    URL_ANGLE_PLACEHOLDER_PATTERN.test(url) ||
     URL_OWNER_REPO_PATTERN.test(url) ||
-    EXAMPLE_HOST_URL_PATTERN.test(url)
+    EXAMPLE_HOST_URL_PATTERN.test(url) ||
+    PATH_TRAVERSAL_PATTERN.test(url)
   ) {
     return true;
   }
@@ -42,7 +50,7 @@ function findPlaceholderUrlMatch(line: string): string | null {
   for (const urlMatch of line.matchAll(HTTP_URL_PATTERN)) {
     const candidate = urlMatch[0];
     if (isDisallowedHttpUrl(candidate)) {
-      return candidate.replace(/[.,;:!?]+$/u, "");
+      return stripTrailingUrlWrappers(candidate);
     }
   }
   return null;
