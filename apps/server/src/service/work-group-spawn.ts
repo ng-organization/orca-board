@@ -95,7 +95,7 @@ async function persistCommittedMember(params: CommitContext, agentId: AgentId, t
       stagedDir: params.staged.dirPath,
       ...(params.preChecks.degradedToSameVendor ? { degradedToSameVendor: true } : {}),
     },
-    ...(wt !== undefined ? { worktree: { machineCode: target.machineCode, branch: wt.branch, repoPath: wt.repoPath, worktreePath: wt.worktreePath } } : {}),
+    ...(wt !== undefined ? { worktree: { machineCode: target.machineCode, branch: wt.branch, repoPath: wt.repoPath, worktreePath: wt.worktreePath, issueNumber: params.input.ticket ?? params.roster.issueNumber } } : {}),
     machineCtx: params.machineCtx,
   });
 }
