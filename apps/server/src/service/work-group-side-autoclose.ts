@@ -56,7 +56,7 @@ function parseEpochMs(raw: string): number | null {
 }
 
 async function runStat(deps: SideAutoCloseDeps, machine: string, flags: readonly string[], path: string): Promise<OutputStat | null> {
-  const res = await deps.herdrClient.execOnMachine(buildExecParams(machine, ["stat", ...flags, path], SHORT_GIT_TIMEOUT_SECONDS));
+  const res = await deps.herdrClient.execOnMachine(buildExecParams(machine, ["env", "LC_ALL=C", "stat", ...flags, path], SHORT_GIT_TIMEOUT_SECONDS));
   if (res.timed_out || res.code !== 0) return null;
   const [kind, size, mtime] = res.stdout.toString("utf8").trim().split("|");
   const mtimeMs = parseEpochMs(mtime ?? "");
@@ -66,7 +66,8 @@ async function runStat(deps: SideAutoCloseDeps, machine: string, flags: readonly
   return { mtimeMs, bytes };
 }
 
-/** 一次 stat 取类型、字节数和修改时间（毫秒）；不是普通文件或不存在返回 null。先试 GNU stat，再试 BSD/macOS stat。 */
+/** 固定 C locale：免得非英文主机上 `%F` 被翻译、小数点变逗号。
+ * 一次 stat 取类型、字节数和修改时间（毫秒）；不是普通文件或不存在返回 null。先试 GNU stat，再试 BSD/macOS stat。 */
 async function readOutputStat(deps: SideAutoCloseDeps, machine: string, path: string): Promise<OutputStat | null> {
   return (await runStat(deps, machine, ["-c", "%F|%s|%.3Y"], path)) ?? (await runStat(deps, machine, ["-f", "%HT|%z|%Fm"], path));
 }

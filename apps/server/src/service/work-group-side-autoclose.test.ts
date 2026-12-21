@@ -46,7 +46,7 @@ function rig(opts: { readonly stat: (argv: readonly string[]) => HerdrExecResult
 }
 
 const statOut = (mtime: string, kind = "regular file", bytes = 100) => (argv: readonly string[]): HerdrExecResult =>
-  argv[1] === "-c" ? fakeHcExecResult({ stdout: `${kind}|${String(bytes)}|${mtime}\n` }) : fakeHcExecResult({ code: 1 });
+  argv.includes("-c") ? fakeHcExecResult({ stdout: `${kind}|${String(bytes)}|${mtime}\n` }) : fakeHcExecResult({ code: 1 });
 const statSeconds = (seconds: number) => statOut(String(seconds));
 const sideTerminal = (patch: Partial<HerdrTerminal> = {}): HerdrTerminal =>
   terminal("t5", { created_ms: STARTED_MS, labels: { "orca.side": "1", "orca.side.output": OUTPUT }, ...patch });
@@ -68,11 +68,11 @@ describe("旁活写完自动关：边界", () => {
     { why: "目录", stat: statOut(String(NEWER_SECONDS), "directory"), text: "REVIEW-DONE" },
     { why: "管道文件", stat: statOut(String(NEWER_SECONDS), "fifo"), text: "REVIEW-DONE" },
     { why: "超过 1 MiB", stat: statOut(String(NEWER_SECONDS), "regular file", 1024 * 1024 + 1), text: "REVIEW-DONE" },
-    { why: "同一秒内但比启动早（亚秒）", stat: statOut(`${String(STARTED_MS / 1_000)}.000`), text: "REVIEW-DONE" },
+    { why: "同一秒内但比启动早（亚秒）", stat: statOut(`${String(STARTED_MS / 1_000)}.200`), text: "REVIEW-DONE", createdMs: STARTED_MS + 500 },
     { why: "结束标记只出现在行中", stat: statSeconds(NEWER_SECONDS), text: "see REVIEW-DONE-ish" },
-  ])("不关：$why", async ({ stat, text }) => {
+  ])("不关：$why", async ({ stat, text, createdMs }) => {
     const r = rig({ stat, text });
-    await closeFinishedSideTerminals(r.deps, [sideTerminal()], EMPTY_CTX);
+    await closeFinishedSideTerminals(r.deps, [sideTerminal(createdMs === undefined ? {} : { created_ms: createdMs })], EMPTY_CTX);
     expect(r.stops).toEqual([]);
   });
 
@@ -122,10 +122,11 @@ describe("旁活写完自动关：容错与远端", () => {
     const r = rig({ stat: statOut(`${String(STARTED_MS / 1_000)}.500`), text: "REVIEW-DONE" });
     await closeFinishedSideTerminals(r.deps, [sideTerminal({ created_ms: STARTED_MS + 100 })], EMPTY_CTX);
     expect(r.stops).toEqual(["kill:t5", "remove:t5"]);
+    expect(r.execs[0]?.argv.slice(0, 3)).toEqual(["env", "LC_ALL=C", "stat"]);
   });
 
   it("GNU stat 不认时退到 BSD stat 的写法", async () => {
-    const r = rig({ stat: (argv) => (argv[1] === "-f" ? fakeHcExecResult({ stdout: `Regular File|9|${String(NEWER_SECONDS)}.250000000\n` }) : fakeHcExecResult({ code: 1 })), text: "REVIEW-DONE" });
+    const r = rig({ stat: (argv) => (argv.includes("-f") ? fakeHcExecResult({ stdout: `Regular File|9|${String(NEWER_SECONDS)}.250000000\n` }) : fakeHcExecResult({ code: 1 })), text: "REVIEW-DONE" });
     await closeFinishedSideTerminals(r.deps, [sideTerminal()], EMPTY_CTX);
     expect(r.stops).toEqual(["kill:t5", "remove:t5"]);
   });
