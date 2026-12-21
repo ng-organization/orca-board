@@ -1,5 +1,4 @@
 import { defineTranslation } from "../src/types.ts"; import type { zhCnCli } from "../zh-CN/cli.ts";
-
 export const enCli = defineTranslation<typeof zhCnCli>()({
   "cli.help.usage_header": "Usage",
   "cli.help.commands_heading": "API commands",
