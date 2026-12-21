@@ -196,8 +196,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
   const tailscaleStopPromise = runtime.tailscaleHostResolver.stop(); const herdrClosePromise = runtime.herdrScope.close();
-  runtime.projectResolver.dispose?.();
-  runtime.alertsService.close(); runtime.githubCliAdapter.dispose(); runtime.quotaService.dispose(); runtime.workGroupService.close();
+  runtime.projectResolver.dispose?.(); runtime.alertsService.close(); runtime.githubCliAdapter.dispose(); runtime.quotaService.dispose(); runtime.workGroupService.close();
   runtime.agentLaunchService.close(); runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
   await runtime.boardService.stop(); await Promise.all([herdrClosePromise, tailscaleStopPromise]);
 }
@@ -251,8 +250,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
     const app = createHttpApp({
       authService: activeRuntime.authService, boardService: activeRuntime.boardService, defaultLocale: config.board.defaultLocale,
       ciService: activeRuntime.ciService, issuesService: activeRuntime.issuesService,
-      quotaService: activeRuntime.quotaService,
-      sessionQuotaStore: activeRuntime.sessionQuotaStore,
+      quotaService: activeRuntime.quotaService, sessionQuotaStore: activeRuntime.sessionQuotaStore,
       sessionQuotaStaleSeconds: config.quota.session_self_reported_stale_seconds,
       ...(options?.now !== undefined ? { now: options.now } : {}),
       conversationService: activeRuntime.conversationService, agentActionService: activeRuntime.agentActionService,
