@@ -6,9 +6,11 @@ import {
   type OutboundMessageId,
   type SendAgentMessageInput,
   type SendAgentMessageOutput,
+  type SendableAgentStatus,
   type SlashCommand,
 } from "@orca-board/contract";
-import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
+import { SLASH_COMMAND_TOKEN_PATTERN, type HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { inspectLocalProcess, type LocalProcessStatus } from "../adapters/process-tree.ts";
@@ -23,7 +25,7 @@ import {
 } from "./agent-action-guards.ts";
 import type { AgentSlashCommandsService } from "./agent-slash-commands-service.ts";
 import type { AgentRuntimeTarget, BoardService } from "./board-service.ts";
-import type { ConversationService } from "./conversation-service.ts";
+import type { ConversationService, PreSendWatermark } from "./conversation-service.ts";
 import type { StagedImageStore } from "./staged-image-store.ts";
 
 type OwnerSendResult =
@@ -36,7 +38,12 @@ interface SlashCommandCandidate {
   readonly rest: string;
 }
 
-const SLASH_COMMAND_CANDIDATE_RE = /^\/([A-Za-z0-9_][A-Za-z0-9_.:-]*)(?:(\s)([\s\S]*))?$/u;
+const SLASH_COMMAND_CANDIDATE_RE = new RegExp(
+  `^/(${SLASH_COMMAND_TOKEN_PATTERN})(?:([ \\t\\r\\n])([\\s\\S]*))?$`,
+  "u",
+);
+const ASCII_WHITESPACE_ONLY_RE = /^[ \t\r\n]+$/u;
+const UNSAFE_CLEANUP_RPC_KINDS = new Set(["status_mismatch", "blocked", "finished", "not_found"]);
 
 export function parseSlashCommandCandidate(payload: string): SlashCommandCandidate | null {
   const match = SLASH_COMMAND_CANDIDATE_RE.exec(payload);
@@ -44,14 +51,27 @@ export function parseSlashCommandCandidate(payload: string): SlashCommandCandida
   const command = match[1];
   if (command === undefined || command.length > SLASH_COMMAND_NAME_MAX_LENGTH) return null;
   const sep = match[2];
-  const afterSep = match[3] ?? "";
   if (sep === undefined) return { command, trailingSpace: false, rest: "" };
-  if (sep === " ") return { command, trailingSpace: true, rest: afterSep };
-  return { command, trailingSpace: false, rest: `${sep}${afterSep}` };
+  const rawRest = `${sep}${match[3] ?? ""}`;
+  if (ASCII_WHITESPACE_ONLY_RE.test(rawRest)) return { command, trailingSpace: false, rest: "" };
+  if (sep === " ") return { command, trailingSpace: true, rest: match[3] ?? "" };
+  return { command, trailingSpace: false, rest: rawRest };
 }
 
 function isRecognizedSlashCommand(commands: readonly SlashCommand[], command: string): boolean {
   return commands.some((entry) => entry.name === command || entry.aliases.includes(command));
+}
+
+function isSafeToClearTypedPrefix(
+  err: unknown,
+  after: AgentRuntimeTarget | null,
+  hcAddress: string,
+  expectedStatus: SendableAgentStatus,
+): boolean {
+  const kind = extractHerdrRpcErrorKind(err);
+  if (kind !== null && UNSAFE_CLEANUP_RPC_KINDS.has(kind)) return false;
+  if (after === null || after.hcAddress !== hcAddress) return false;
+  return after.terminal?.status?.state === "idle" && checkSendableRuntime(after, expectedStatus) === null;
 }
 
 export interface OwnerSendServiceOptions {
@@ -93,34 +113,66 @@ class OwnerSendServiceImpl implements OwnerSendService {
   private async resolveRecognizedSlashCommand(
     runtime: AgentRuntimeTarget,
     payload: string,
-  ): Promise<
-    | { readonly ok: true; readonly candidate: SlashCommandCandidate | null }
-    | { readonly ok: false; readonly reason: "lookup_failed" }
-  > {
+  ): Promise<SlashCommandCandidate | null> {
     const slashService = this.options.agentSlashCommandsService;
     if (
       slashService === undefined ||
       this.options.herdrDispatch.typeSlashCommand === undefined ||
-      runtime.summary.provider !== "claude_code"
+      runtime.summary.provider !== "claude_code" ||
+      runtime.terminal?.status?.state !== "idle"
     ) {
-      return { ok: true, candidate: null };
+      return null;
     }
     const candidate = parseSlashCommandCandidate(payload);
-    if (candidate === null) return { ok: true, candidate: null };
-    try {
-      const res = await slashService.listSlashCommands({ agentId: runtime.summary.id });
-      if (!res.ok || !res.output.supported) return { ok: true, candidate: null };
-      return {
-        ok: true,
-        candidate: isRecognizedSlashCommand(res.output.commands, candidate.command) ? candidate : null,
-      };
-    } catch (err: unknown) {
+    if (candidate === null) return null;
+    const res = await slashService
+      .listSlashCommands({ agentId: runtime.summary.id })
+      .catch((err: unknown) => ({ ok: false as const, code: "SLASH_COMMANDS_UNAVAILABLE" as const, reason: err instanceof Error ? err.message : String(err) }));
+    if (!res.ok) {
       this.options.logger.warn("agent_slash_command_lookup_failed", {
         agentId: runtime.summary.id,
         command: candidate.command,
-        error: err,
+        code: res.code,
+        ...("reason" in res ? { reason: res.reason } : {}),
       });
-      return { ok: false, reason: "lookup_failed" };
+      return null;
+    }
+    if (!res.output.supported) return null;
+    return isRecognizedSlashCommand(res.output.commands, candidate.command) ? candidate : null;
+  }
+
+  private async handleSlashArgsFailure(params: {
+    readonly err: unknown;
+    readonly agentId: AgentId;
+    readonly messageId: OutboundMessageId;
+    readonly hcAddress: string;
+    readonly slash: SlashCommandCandidate;
+    readonly expectedStatus: SendableAgentStatus;
+  }): Promise<void> {
+    const typedCount = 1 + params.slash.command.length + (params.slash.trailingSpace ? 1 : 0);
+    const clearTyped = this.options.herdrDispatch.clearTypedSlashCommand?.bind(this.options.herdrDispatch);
+    const after = this.options.boardService.getAgentRuntime(params.agentId);
+    const canClear =
+      clearTyped !== undefined &&
+      isSafeToClearTypedPrefix(params.err, after, params.hcAddress, params.expectedStatus);
+    if (!canClear) {
+      this.options.logger.warn("agent_slash_command_args_send_failed", {
+        agentId: params.agentId, messageId: params.messageId, command: params.slash.command,
+        typedCount, residueCleared: false, cleanupReason: clearTyped === undefined ? "cleanup_unavailable" : "state_not_idle_or_unsafe", error: params.err,
+      });
+      return;
+    }
+    try {
+      await clearTyped({ terminal: params.hcAddress, count: typedCount });
+      this.options.logger.warn("agent_slash_command_args_send_failed", {
+        agentId: params.agentId, messageId: params.messageId, command: params.slash.command,
+        typedCount, residueCleared: true, error: params.err,
+      });
+    } catch (cleanupError: unknown) {
+      this.options.logger.warn("agent_slash_command_args_send_failed", {
+        agentId: params.agentId, messageId: params.messageId, command: params.slash.command,
+        typedCount, residueCleared: false, cleanupReason: "backspace_failed", error: params.err, cleanupError,
+      });
     }
   }
 
@@ -131,68 +183,52 @@ class OwnerSendServiceImpl implements OwnerSendService {
     readonly ifStatus: "idle" | "working" | undefined;
     readonly agentId: AgentId;
     readonly messageId: OutboundMessageId;
+    readonly expectedStatus: SendableAgentStatus;
   }): Promise<{ readonly started: boolean | null | undefined }> {
     const ifStatusOpt = params.ifStatus !== undefined ? { ifStatus: params.ifStatus } : {};
     const typeSlash = this.options.herdrDispatch.typeSlashCommand?.bind(this.options.herdrDispatch);
-    if (params.slash === null || typeSlash === undefined) {
+    if (params.slash === null || typeSlash === undefined || params.ifStatus !== "idle") {
       const res = await this.options.herdrDispatch.sendToTerminal({
-        terminal: params.hcAddress,
-        text: params.payload,
-        ...ifStatusOpt,
+        terminal: params.hcAddress, text: params.payload, ...ifStatusOpt,
       });
       return { started: res.started };
     }
     if (params.slash.rest.length === 0) {
-      await typeSlash({
-        terminal: params.hcAddress,
-        command: params.slash.command,
-        trailingSpace: params.slash.trailingSpace,
-        submit: true,
-      });
+      await typeSlash({ terminal: params.hcAddress, command: params.slash.command, trailingSpace: false, submit: true });
       return { started: undefined };
     }
-    await typeSlash({
-      terminal: params.hcAddress,
-      command: params.slash.command,
-      trailingSpace: params.slash.trailingSpace,
-      submit: false,
-    });
+    await typeSlash({ terminal: params.hcAddress, command: params.slash.command, trailingSpace: params.slash.trailingSpace, submit: false });
     try {
       const res = await this.options.herdrDispatch.sendToTerminal({
-        terminal: params.hcAddress,
-        text: params.slash.rest,
-        ...ifStatusOpt,
+        terminal: params.hcAddress, text: params.slash.rest, ...ifStatusOpt,
       });
       return { started: res.started };
     } catch (err: unknown) {
-      this.options.logger.warn("agent_slash_command_args_send_failed", {
-        agentId: params.agentId,
-        messageId: params.messageId,
-        command: params.slash.command,
-        error: err,
+      await this.handleSlashArgsFailure({
+        err, agentId: params.agentId, messageId: params.messageId, hcAddress: params.hcAddress,
+        slash: params.slash, expectedStatus: params.expectedStatus,
       });
       throw err;
     }
   }
 
-  private async resolveAndCheckTarget(input: SendAgentMessageInput, imagePaths: readonly string[]): Promise<
-    | { readonly ok: true; readonly fresh: AgentRuntimeTarget; readonly hcAddress: string; readonly watermark: Awaited<ReturnType<ConversationService["capturePreSendWatermark"]>>; readonly payload: string; readonly slash: SlashCommandCandidate | null }
+  private async resolveAndCheckTarget(
+    input: SendAgentMessageInput,
+    runtime: AgentRuntimeTarget,
+    imagePaths: readonly string[],
+  ): Promise<
+    | { readonly ok: true; readonly fresh: AgentRuntimeTarget; readonly hcAddress: string; readonly watermark: PreSendWatermark; readonly payload: string; readonly slash: SlashCommandCandidate | null }
     | AgentActionError
   > {
-    const runtime = this.options.boardService.getAgentRuntime(input.agentId);
-    if (runtime === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
     const payload = composeMessagePayload(input.text, imagePaths);
-    const slashRes = await this.resolveRecognizedSlashCommand(runtime, payload);
-    const slashCandidate = slashRes.ok ? slashRes.candidate : null;
+    const slashCandidate = await this.resolveRecognizedSlashCommand(runtime, payload);
     const watermark = await this.options.conversationService.capturePreSendWatermark(input.agentId);
     const fresh = this.options.boardService.getAgentRuntime(input.agentId);
     if (fresh === null) return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
     const rechecked = checkSendableRuntime(fresh, input.expectedStatus);
     if (rechecked !== null) return rechecked;
     const liveBlocked = await verifyLiveAgentProcessBeforeSend({
-      runtime: fresh,
-      watermark,
-      expectedStatus: input.expectedStatus,
+      runtime: fresh, watermark, expectedStatus: input.expectedStatus,
       inspectLocal: this.options.inspectLocalProcess ?? inspectLocalProcess,
       inspectRemote: this.remoteInspector,
     });
@@ -200,9 +236,11 @@ class OwnerSendServiceImpl implements OwnerSendService {
     if (fresh.hcAddress === null) {
       return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: fresh.summary.machineCode };
     }
+    const stillMatchesIdleSlash =
+      fresh.summary.provider === runtime.summary.provider && fresh.terminal?.status?.state === "idle";
     return {
       ok: true, fresh, hcAddress: fresh.hcAddress, watermark, payload,
-      slash: fresh.summary.provider === "claude_code" ? slashCandidate : null,
+      slash: stillMatchesIdleSlash ? slashCandidate : null,
     };
   }
 
@@ -217,7 +255,7 @@ class OwnerSendServiceImpl implements OwnerSendService {
       return { ok: false, code: "IMAGE_ATTACHMENT_NOT_FOUND", imageId: resolvedImages.missingImageId };
     }
     const imagePaths = resolvedImages.records.map((r) => r.remotePath);
-    const target = await this.resolveAndCheckTarget(input, imagePaths);
+    const target = await this.resolveAndCheckTarget(input, runtime, imagePaths);
     if (!target.ok) return target;
     const herdrState = target.fresh.terminal?.status?.state;
     const ifStatus = herdrState === "working" ? "working" : herdrState === "idle" ? "idle" : undefined;
@@ -229,7 +267,8 @@ class OwnerSendServiceImpl implements OwnerSendService {
     let sendOutcome: { readonly started: boolean | null | undefined };
     try {
       sendOutcome = await this.dispatchPayload({
-        hcAddress: target.hcAddress, payload: target.payload, slash: target.slash, ifStatus, agentId: input.agentId, messageId,
+        hcAddress: target.hcAddress, payload: target.payload, slash: target.slash, ifStatus,
+        agentId: input.agentId, messageId, expectedStatus: input.expectedStatus,
       });
     } catch (err: unknown) {
       this.options.conversationService.untrackOutboundMessage(input.agentId, messageId);

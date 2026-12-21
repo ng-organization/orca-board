@@ -43,7 +43,9 @@ const SAFE_TERMINAL_KEY_ALLOWLIST: ReadonlySet<string> = new Set([
   "space",
 ]);
 
-const SLASH_COMMAND_TOKEN_RE = /^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/u;
+export const SLASH_COMMAND_TOKEN_PATTERN = "[A-Za-z0-9_][A-Za-z0-9_.:-]*";
+const SLASH_COMMAND_TOKEN_RE = new RegExp(`^${SLASH_COMMAND_TOKEN_PATTERN}$`, "u");
+const MAX_SLASH_COMMAND_CLEAR_CHARS = SLASH_COMMAND_NAME_MAX_LENGTH + 2;
 
 export class HerdrUnsafeKeyError extends Error {
   readonly key: string;
@@ -96,6 +98,13 @@ function buildSlashCommandKeys(params: HerdrSlashCommandKeysParams): string[] {
   return keys;
 }
 
+function buildBackspaceKeys(count: number): string[] {
+  if (!Number.isInteger(count) || count < 1 || count > MAX_SLASH_COMMAND_CLEAR_CHARS) {
+    throw new HerdrUnsafeKeyError(`backspace x${String(count)}`);
+  }
+  return Array.from({ length: count }, () => "backspace");
+}
+
 export interface HerdrDispatchPort {
   sendToTerminal(params: HerdrSendParams): Promise<HerdrSendResult>;
   runTerminal(params: HerdrRunParams): Promise<HerdrTerminal>;
@@ -105,6 +114,7 @@ export interface HerdrDispatchPort {
   writeFile?(params: HerdrFileWriteParams): Promise<HerdrFileWriteResult>;
   sendTerminalKeys?(params: HerdrKeysParams): Promise<HerdrKeysResult>;
   typeSlashCommand?(params: HerdrSlashCommandKeysParams): Promise<HerdrKeysResult>;
+  clearTypedSlashCommand?(params: { readonly terminal: string; readonly count: number }): Promise<HerdrKeysResult>;
 }
 
 export interface HerdrDispatchOptions {
@@ -147,7 +157,13 @@ class HerdrDispatchImpl implements HerdrDispatchPort {
     );
   }
 
-  private callTerminalKeys(terminal: string, keys: readonly string[]): Promise<HerdrKeysResult> {
+  private callValidatedKeys(terminal: string, build: () => readonly string[]): Promise<HerdrKeysResult> {
+    let keys: readonly string[];
+    try {
+      keys = build();
+    } catch (err: unknown) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    }
     return callOnDedicatedConnection(
       (label) => this.openLabeledConnection(label),
       "keys",
@@ -159,23 +175,15 @@ class HerdrDispatchImpl implements HerdrDispatchPort {
   }
 
   sendTerminalKeys(params: HerdrKeysParams): Promise<HerdrKeysResult> {
-    let safeKeys: string[];
-    try {
-      safeKeys = normalizeSafeTerminalKeys(params.keys);
-    } catch (err: unknown) {
-      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
-    }
-    return this.callTerminalKeys(params.terminal, safeKeys);
+    return this.callValidatedKeys(params.terminal, () => normalizeSafeTerminalKeys(params.keys));
   }
 
   typeSlashCommand(params: HerdrSlashCommandKeysParams): Promise<HerdrKeysResult> {
-    let keys: string[];
-    try {
-      keys = buildSlashCommandKeys(params);
-    } catch (err: unknown) {
-      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
-    }
-    return this.callTerminalKeys(params.terminal, keys);
+    return this.callValidatedKeys(params.terminal, () => buildSlashCommandKeys(params));
+  }
+
+  clearTypedSlashCommand(params: { readonly terminal: string; readonly count: number }): Promise<HerdrKeysResult> {
+    return this.callValidatedKeys(params.terminal, () => buildBackspaceKeys(params.count));
   }
 
   runTerminal(params: HerdrRunParams): Promise<HerdrTerminal> {
@@ -298,6 +306,9 @@ export function createDeniedHerdrDispatch(
       return Promise.reject(new HerdrDispatchDeniedError("terminal.keys", reason));
     },
     typeSlashCommand(): Promise<HerdrKeysResult> {
+      return Promise.reject(new HerdrDispatchDeniedError("terminal.keys", reason));
+    },
+    clearTypedSlashCommand(): Promise<HerdrKeysResult> {
       return Promise.reject(new HerdrDispatchDeniedError("terminal.keys", reason));
     },
   };
