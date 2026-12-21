@@ -64,7 +64,8 @@ export function resolveEffectiveAnomaly(
     return null;
   }
   if (agent.status !== "working") return null;
-  const lastIso = agent.lastActivityAt ?? agent.statusSince;
+  if (agent.lastActivityAt === undefined) return null;
+  const lastIso = agent.lastActivityAt;
   const lastMs = Date.parse(lastIso);
   if (!Number.isFinite(lastMs)) return null;
   const thresholdMs =

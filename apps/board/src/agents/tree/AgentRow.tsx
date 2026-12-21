@@ -48,18 +48,18 @@ function resolveAgentRowClassName(
   isWaiting: boolean,
   anomaly: AgentAnomaly | null,
 ): string {
-  const anomalyBorder =
+  const anomalyRing =
     anomaly !== null
       ? isSevereAnomaly(anomaly)
-        ? "border border-danger-border"
-        : "border border-border-waiting"
+        ? "ring-1 ring-inset ring-danger-border"
+        : "ring-1 ring-inset ring-border-waiting"
       : "";
   const surfaceClass = isSelected
-    ? mergeClassNames("agent-row-item--selected bg-bg-selected", anomalyBorder)
+    ? mergeClassNames("agent-row-item--selected bg-bg-selected", anomalyRing)
     : anomaly !== null
       ? isSevereAnomaly(anomaly)
-        ? "agent-row-item--anomaly border border-danger-border bg-danger-bg hover:bg-danger-bg"
-        : "agent-row-item--anomaly border border-border-waiting bg-status-waiting-bg hover:bg-status-waiting-bg"
+        ? "agent-row-item--anomaly bg-danger-bg ring-1 ring-inset ring-danger-border hover:bg-danger-bg"
+        : "agent-row-item--anomaly bg-status-waiting-bg ring-1 ring-inset ring-border-waiting hover:bg-status-waiting-bg"
       : isWaiting
         ? "agent-row-item--waiting bg-status-waiting-bg hover:bg-bg-hover"
         : "bg-transparent hover:bg-bg-hover";
@@ -115,6 +115,27 @@ function AgentRowPrimaryLine(props: {
   );
 }
 
+function AnomalyBadge(props: {
+  readonly locale: Locale;
+  readonly agent: AgentSummary;
+  readonly anomaly: AgentAnomaly;
+  readonly referenceNowMs: number;
+}): ReactElement {
+  const badgeClass = isSevereAnomaly(props.anomaly)
+    ? "bg-status-error-bg text-danger-fg ring-danger-border"
+    : "bg-warning-badge-bg text-status-waiting-fg ring-warning-border";
+  return (
+    <span
+      className={mergeClassNames(
+        "agent-anomaly-badge inline-flex shrink-0 items-center rounded-sm px-1 py-0 text-compact leading-none font-semibold whitespace-nowrap ring-1 ring-inset",
+        badgeClass,
+      )}
+    >
+      {formatAnomalyLabel(props.locale, props.agent, props.anomaly, props.referenceNowMs)}
+    </span>
+  );
+}
+
 function AgentRowSecondaryLine(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
@@ -122,50 +143,34 @@ function AgentRowSecondaryLine(props: {
   readonly referenceNowMs: number;
 }): ReactElement | null {
   const { locale, agent, anomaly, referenceNowMs } = props;
-  const anomalyText = anomaly !== null ? formatAnomalyLabel(locale, agent, anomaly, referenceNowMs) : null;
   const waitingText = resolveRowWaitingText(locale, agent, anomaly, referenceNowMs);
   const activityText = getRowActivityText(locale, agent);
   const isUnreported = agent.status === "unreported";
-  if (anomalyText === null && waitingText === null && activityText === null && !isUnreported) return null;
-  const anomalyBadgeClass =
-    anomaly !== null && isSevereAnomaly(anomaly)
-      ? "bg-status-error-bg text-danger-fg border-danger-border"
-      : "bg-warning-badge-bg text-status-waiting-fg border-warning-border";
+  if (anomaly === null && waitingText === null && activityText === null && !isUnreported) return null;
+  const badgeNode = anomaly !== null ? <AnomalyBadge locale={locale} agent={agent} anomaly={anomaly} referenceNowMs={referenceNowMs} /> : null;
+  const activityNode = activityText !== null ? (
+    <span
+      className={mergeClassNames("min-w-0 flex-1 truncate text-caption leading-tight", agent.status === "error" ? "text-status-error-fg" : "text-text-secondary")}
+      title={activityText}
+    >
+      {activityText}
+    </span>
+  ) : null;
+  const inlineWithActivity = badgeNode !== null && waitingText === null && activityNode !== null;
+  const showTopRow = !inlineWithActivity && (badgeNode !== null || waitingText !== null);
   return (
     <span className="flex w-full min-w-0 flex-col gap-0.5">
-      {anomalyText !== null || waitingText !== null ? (
-        <span className="flex w-full min-w-0 flex-wrap items-center gap-1">
-          {anomalyText !== null ? (
-            <span
-              className={mergeClassNames(
-                "agent-anomaly-badge inline-flex shrink-0 items-center rounded-sm border px-1 py-0.5 text-compact leading-tight font-semibold whitespace-nowrap",
-                anomalyBadgeClass,
-              )}
-            >
-              {anomalyText}
-            </span>
-          ) : null}
+      {showTopRow ? (
+        <span className="flex w-full min-w-0 flex-wrap items-center gap-1 leading-none">
+          {badgeNode}
           {waitingText !== null ? (
-            <span
-              className="min-w-0 text-caption leading-tight break-words text-text-secondary"
-              title={waitingText}
-            >
+            <span className="min-w-0 text-caption leading-tight break-words text-text-secondary" title={waitingText}>
               {waitingText}
             </span>
           ) : null}
         </span>
       ) : null}
-      {activityText !== null ? (
-        <span
-          className={mergeClassNames(
-            "w-full min-w-0 truncate text-caption leading-tight",
-            agent.status === "error" ? "text-status-error-fg" : "text-text-secondary",
-          )}
-          title={activityText}
-        >
-          {activityText}
-        </span>
-      ) : null}
+      {inlineWithActivity ? <span className="flex w-full min-w-0 items-center gap-1">{badgeNode}{activityNode}</span> : activityNode}
       {isUnreported ? (
         <span className="agent-unreported-hint w-full min-w-0 truncate text-caption leading-tight text-status-waiting-fg">
           {t(locale, "board.unreported_hint")}

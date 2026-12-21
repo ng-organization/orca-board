@@ -88,12 +88,12 @@ body:has(.board-shell--detail-open) {
 .board-shell--offline .agent-row-item--waiting:not(.agent-row-item--selected) { background-color: transparent; }
 .board-shell--offline .agent-row-item--anomaly:not(.agent-row-item--selected) {
   background-color: transparent;
-  border-color: var(--color-border-subtle);
+  box-shadow: none;
 }
 .board-shell--offline .agent-anomaly-badge {
   background-color: var(--color-bg-subtle);
   color: var(--color-text-muted);
-  border-color: var(--color-border-subtle);
+  box-shadow: none;
 }
 
 @utility conversation-view { flex: 1; width: 100%; min-width: 0; max-width: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

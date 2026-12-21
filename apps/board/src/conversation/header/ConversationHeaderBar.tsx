@@ -92,9 +92,8 @@ function SubpageSubtitleRow(props: {
 function ConversationHeaderSubtitle(props: {
   readonly locale: Locale; readonly agent: AgentSummary; readonly displayName: string;
   readonly telemetry: ConversationTelemetry | null; readonly isDisconnected: boolean;
-  readonly referenceNowMs: number | undefined; readonly stallMinutes: number;
 }): ReactElement {
-  const { locale, agent, displayName, telemetry, isDisconnected, referenceNowMs, stallMinutes } = props;
+  const { locale, agent, displayName, telemetry, isDisconnected } = props;
   const { roleLabel, hideRoleTag } = resolveTreeRowLabels(locale, agent.roleLabel, null, true, displayName);
   const role = roleLabel !== null && roleLabel.length > 0 ? roleLabel : null;
   const roleText = role !== null ? t(locale, "board.terminal_role_tag", { value: role }) : null;
@@ -140,10 +139,6 @@ function ConversationHeaderSubtitle(props: {
       ) : null}
       <span className={META_SEP_CLASS}>{separator}</span>
       <HeaderStatusGroup locale={locale} agent={agent} isDisconnected={isDisconnected} />
-      <HeaderWaitingOrAnomalyMeta
-        locale={locale} agent={agent} isDisconnected={isDisconnected}
-        referenceNowMs={referenceNowMs} stallMinutes={stallMinutes} separatorClassName={META_SEP_CLASS}
-      />
     </div>
   );
 }
@@ -215,11 +210,16 @@ function resolveHeaderChrome(props: ConversationHeaderBarProps, displayName: str
     leftControl: <MobileDrawerTrigger locale={locale} />,
     subtitle: agent !== null
       ? (
-        <ConversationHeaderSubtitle
-          locale={locale} agent={agent} displayName={displayName}
-          telemetry={props.telemetry ?? null} isDisconnected={isDisconnected}
-          referenceNowMs={props.referenceNowMs} stallMinutes={props.stallMinutes ?? DEFAULT_STALL_MINUTES}
-        />
+        <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
+          <ConversationHeaderSubtitle
+            locale={locale} agent={agent} displayName={displayName}
+            telemetry={props.telemetry ?? null} isDisconnected={isDisconnected}
+          />
+          <HeaderWaitingOrAnomalyMeta
+            locale={locale} agent={agent} isDisconnected={isDisconnected}
+            referenceNowMs={props.referenceNowMs} stallMinutes={props.stallMinutes ?? DEFAULT_STALL_MINUTES}
+          />
+        </div>
       )
       : null,
     showMenu: true,

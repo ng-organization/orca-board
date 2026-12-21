@@ -44,7 +44,7 @@ interface HeldStatus {
   activity: string | undefined;
 }
 
-const BORN_BASE_MS = Date.parse("2026-12-16T08:00:00.000Z");
+const BORN_BASE_MS = Date.now() - 120_000;
 const FAST_TOML = "[herdr]\nreconnect_initial_ms = 50\nreconnect_max_ms = 200\nmachine_poll_interval_ms = 200\n";
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 
