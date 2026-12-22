@@ -1,11 +1,6 @@
 import type {
-  AccountSelectionFailureRecord,
-  AccountSelectionRecordRead,
-  AgentId,
-  AgentSummary,
-  IssueWorkGroup,
-  IssueWorkGroupAgent,
-  ProjectGroup,
+  AccountSelectionFailureRecord, AccountSelectionRecordRead, AgentId, AgentSummary,
+  IssueWorkGroup, IssueWorkGroupAgent, ProjectGroup,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useId, useState, type ReactElement } from "react";
@@ -14,30 +9,27 @@ import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { AgentStatusBadge } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { formatCiTextValue } from "../ci/ci-labels.ts";
 import {
-  formatAccountSelectionQuotaStatus,
-  formatAccountSelectionStrategyLabel,
-  formatIssueTimestamp,
-  formatSelectionFailureCode,
-  formatSelectionFailureRole,
-  formatSkippedByReasonItems,
-  formatSkippedSampleDetail,
-  formatWorkGroupAgentStatus,
-  sliceSkippedSamples,
+  formatAccountSelectionQuotaStatus, formatAccountSelectionStrategyLabel, formatIssueTimestamp,
+  formatSelectionFailureCode, formatSelectionFailureRole, formatSkippedByReasonItems,
+  formatSkippedSampleDetail, formatWorkGroupAgentStatus, sliceSkippedSamples,
 } from "./issues-labels.ts";
 
 const WORK_GROUPS_SECTION_CLASS =
   "flex w-full max-w-full min-w-0 flex-col gap-2 border-t border-border-subtle pt-4";
-const WORK_GROUPS_HEADING_CLASS =
-  "m-0 text-caption leading-tight font-semibold text-text-muted";
+const WORK_GROUPS_HEADING_CLASS = "m-0 text-caption leading-tight font-semibold text-text-muted";
+const COL_FULL_CLASS = "flex w-full max-w-full min-w-0 flex-col";
+const COMPACT_SUBHEADING_CLASS = "text-compact leading-tight font-semibold wrap-anywhere text-text-muted";
+const SKIP_REASON_CHIP_CLASS =
+  "inline-flex max-w-full min-w-0 items-center rounded-md border border-border-subtle bg-bg-surface px-2 py-0.5 text-compact leading-compact wrap-anywhere text-text-secondary";
+const BASIS_TOGGLE_BUTTON_CLASS =
+  "inline-flex min-h-(--size-quote-btn-min) max-w-full min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border-subtle bg-bg-raised px-2 py-1 text-compact leading-tight font-medium wrap-anywhere text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent md:min-h-0";
+const AGENT_OPEN_BUTTON_CLASS =
+  "box-border flex w-full max-w-full min-w-0 cursor-pointer appearance-none flex-wrap items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-2 py-1.5 text-left text-agent leading-body text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
-function findAgentInProjects(
-  projects: readonly ProjectGroup[],
-  agentId: AgentId,
-): AgentSummary | null {
+function findAgentInProjects(projects: readonly ProjectGroup[], agentId: AgentId): AgentSummary | null {
   for (const project of projects) {
-    for (const agent of project.agents) {
-      if (agent.id === agentId) return agent;
-    }
+    const found = project.agents.find((agent) => agent.id === agentId);
+    if (found !== undefined) return found;
   }
   return null;
 }
@@ -49,21 +41,14 @@ function SkippedReasonsSummary(props: {
 }): ReactElement {
   const items = formatSkippedByReasonItems(props.locale, props.skippedByReason);
   return (
-    <div className="flex w-full max-w-full min-w-0 flex-col gap-1">
+    <div className={mergeClassNames(COL_FULL_CLASS, "gap-1")}>
       {props.showHeading ? (
-        <span className="text-compact leading-tight font-semibold wrap-anywhere text-text-muted">
-          {t(props.locale, "quota.selection_skipped_heading")}
-        </span>
+        <span className={COMPACT_SUBHEADING_CLASS}>{t(props.locale, "quota.selection_skipped_heading")}</span>
       ) : null}
       {items.length > 0 ? (
         <div className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-1">
           {items.map((item) => (
-            <span
-              key={item.reasonCode}
-              className="inline-flex max-w-full min-w-0 items-center rounded-md border border-border-subtle bg-bg-surface px-2 py-0.5 text-compact leading-compact wrap-anywhere text-text-secondary"
-            >
-              {item.text}
-            </span>
+            <span key={item.reasonCode} className={SKIP_REASON_CHIP_CLASS}>{item.text}</span>
           ))}
         </div>
       ) : (
@@ -84,18 +69,11 @@ function AccountSelectionBasisPanel(props: {
   const samples = sliceSkippedSamples(selection.skippedSample);
   const sep = t(locale, "conversation.header_meta_separator");
   return (
-    <div
-      id={id}
-      className="box-border flex w-full max-w-full min-w-0 flex-col gap-2 rounded-lg border border-border-subtle bg-bg-raised p-2"
-    >
+    <div id={id} className={mergeClassNames(COL_FULL_CLASS, "box-border gap-2 rounded-lg border border-border-subtle bg-bg-raised p-2")}>
       <div className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-compact leading-compact text-text-secondary">
-        <span className="min-w-0 wrap-anywhere">
-          {formatAccountSelectionStrategyLabel(locale, selection.strategy)}
-        </span>
+        <span className="min-w-0 wrap-anywhere">{formatAccountSelectionStrategyLabel(locale, selection.strategy)}</span>
         <span aria-hidden="true" className="text-text-muted">{sep}</span>
-        <span className="min-w-0 wrap-anywhere">
-          {formatAccountSelectionQuotaStatus(locale, selection)}
-        </span>
+        <span className="min-w-0 wrap-anywhere">{formatAccountSelectionQuotaStatus(locale, selection)}</span>
         <span aria-hidden="true" className="text-text-muted">{sep}</span>
         <span className="min-w-0 wrap-anywhere">
           {t(locale, "quota.selection_candidates_count", { count: selection.totalCandidates })}
@@ -103,15 +81,13 @@ function AccountSelectionBasisPanel(props: {
       </div>
       <SkippedReasonsSummary locale={locale} skippedByReason={selection.skippedByReason} showHeading />
       {samples.length > 0 ? (
-        <div className="flex w-full max-w-full min-w-0 flex-col gap-1">
-          <span className="text-compact leading-tight font-semibold wrap-anywhere text-text-muted">
-            {t(locale, "quota.selection_samples_heading")}
-          </span>
-          <div className="flex w-full max-w-full min-w-0 flex-col gap-1">
+        <div className={mergeClassNames(COL_FULL_CLASS, "gap-1")}>
+          <span className={COMPACT_SUBHEADING_CLASS}>{t(locale, "quota.selection_samples_heading")}</span>
+          <div className={mergeClassNames(COL_FULL_CLASS, "gap-1")}>
             {samples.map((sample, index) => (
               <div
                 key={`${sample.accountAlias}-${String(index)}`}
-                className="box-border flex w-full max-w-full min-w-0 flex-col gap-0.5 rounded-md bg-bg-surface px-2 py-1.5"
+                className={mergeClassNames(COL_FULL_CLASS, "box-border gap-0.5 rounded-md bg-bg-surface px-2 py-1.5")}
               >
                 <div className="w-full max-w-full min-w-0 font-mono text-caption leading-compact font-medium break-all wrap-anywhere text-text-primary">
                   {formatCiTextValue(locale, sample.accountAlias)}
@@ -136,7 +112,7 @@ function IssueMemberAccountSelection(props: {
   const [isExpanded, setIsExpanded] = useState(false);
   const panelId = useId();
   return (
-    <div className="box-border flex w-full max-w-full min-w-0 flex-col gap-1.5 px-2 pb-1">
+    <div className={mergeClassNames(COL_FULL_CLASS, "box-border gap-1.5 px-2 pb-1")}>
       <div className="flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-1.5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           {selection.selectedAlias !== null ? (
@@ -155,7 +131,7 @@ function IssueMemberAccountSelection(props: {
           aria-expanded={isExpanded}
           aria-controls={panelId}
           onClick={() => { setIsExpanded((prev) => !prev); }}
-          className="inline-flex min-h-(--size-quote-btn-min) max-w-full min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border-subtle bg-bg-raised px-2 py-1 text-compact leading-tight font-medium wrap-anywhere text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent md:min-h-0"
+          className={BASIS_TOGGLE_BUTTON_CLASS}
         >
           <span aria-hidden="true" className="inline-flex size-3.5 shrink-0 items-center justify-center text-text-muted">
             <span className={mergeClassNames("disclosure-chevron", isExpanded && "disclosure-chevron--open")} />
@@ -163,9 +139,7 @@ function IssueMemberAccountSelection(props: {
           <span className="min-w-0 wrap-anywhere">{t(locale, "quota.selection_basis_toggle")}</span>
         </button>
       </div>
-      {isExpanded ? (
-        <AccountSelectionBasisPanel id={panelId} locale={locale} selection={selection} />
-      ) : null}
+      {isExpanded ? <AccountSelectionBasisPanel id={panelId} locale={locale} selection={selection} /> : null}
     </div>
   );
 }
@@ -179,26 +153,24 @@ function IssueWorkGroupAgentRow(props: {
   const { locale, member, summary, onOpenAgent } = props;
   const displayName =
     summary !== null ? formatAgentDisplayName(locale, summary) : t(locale, "board.agent_exited_fallback_name");
-  const waitingKind =
-    member.status === "waiting" && summary?.status === "waiting" ? summary.waitingKind : null;
-  const statusLabel = formatWorkGroupAgentStatus(locale, member.status, summary);
+  const waitingKind = member.status === "waiting" && summary?.status === "waiting" ? summary.waitingKind : null;
   const selection = member.accountSelection ?? null;
   return (
-    <li className="flex w-full max-w-full min-w-0 flex-col gap-0.5 py-0.5">
+    <li className={mergeClassNames(COL_FULL_CLASS, "gap-0.5 py-0.5")}>
       <button
         type="button"
         aria-label={t(locale, "board.open_conversation_aria", { name: displayName })}
         onClick={() => { onOpenAgent(member.id); }}
-        className="box-border flex w-full max-w-full min-w-0 cursor-pointer appearance-none flex-wrap items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-2 py-1.5 text-left text-agent leading-body text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        className={AGENT_OPEN_BUTTON_CLASS}
       >
-        <span className="min-w-0 flex-1 font-medium wrap-anywhere">
-          {t(locale, "board.agent_name", { name: displayName })}
-        </span>
-        <AgentStatusBadge status={member.status} waitingKind={waitingKind} label={statusLabel} />
+        <span className="min-w-0 flex-1 font-medium wrap-anywhere">{t(locale, "board.agent_name", { name: displayName })}</span>
+        <AgentStatusBadge
+          status={member.status}
+          waitingKind={waitingKind}
+          label={formatWorkGroupAgentStatus(locale, member.status, summary)}
+        />
       </button>
-      {selection !== null ? (
-        <IssueMemberAccountSelection locale={locale} selection={selection} />
-      ) : null}
+      {selection !== null ? <IssueMemberAccountSelection locale={locale} selection={selection} /> : null}
     </li>
   );
 }
@@ -211,39 +183,29 @@ function IssueWorkGroupFailuresBlock(props: {
   if (failures.length === 0) return null;
   const sep = t(locale, "conversation.header_meta_separator");
   return (
-    <div className="box-border flex w-full max-w-full min-w-0 flex-col gap-1.5 rounded-lg border border-danger-border bg-danger-bg px-2 py-2">
+    <div className={mergeClassNames(COL_FULL_CLASS, "box-border gap-1.5 rounded-lg border border-danger-border bg-danger-bg px-2 py-2")}>
       <div className="text-compact leading-tight font-semibold wrap-anywhere text-danger-fg">
         {t(locale, "quota.selection_failures_heading")}
       </div>
-      <div className="flex w-full max-w-full min-w-0 flex-col gap-1.5">
+      <div className={mergeClassNames(COL_FULL_CLASS, "gap-1.5")}>
         {failures.map((failure, index) => (
-          <div
-            key={`${failure.role}-${failure.at}-${String(index)}`}
-            className="flex w-full max-w-full min-w-0 flex-col gap-1"
-          >
+          <div key={`${failure.role}-${failure.at}-${String(index)}`} className={mergeClassNames(COL_FULL_CLASS, "gap-1")}>
             <div className="flex w-full max-w-full min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-compact leading-compact">
                 <span className="font-semibold wrap-anywhere text-text-primary">
                   {formatSelectionFailureRole(locale, failure.role)}
                 </span>
                 <span aria-hidden="true" className="text-text-muted">{sep}</span>
-                <span className="wrap-anywhere text-danger-fg">
-                  {formatSelectionFailureCode(locale, failure.code)}
-                </span>
+                <span className="wrap-anywhere text-danger-fg">{formatSelectionFailureCode(locale, failure.code)}</span>
               </div>
-              <time
-                className="text-compact leading-tight wrap-anywhere text-text-muted tabular-nums"
-                dateTime={failure.at}
-              >
+              <time className="text-compact leading-tight wrap-anywhere text-text-muted tabular-nums" dateTime={failure.at}>
                 {formatIssueTimestamp(locale, failure.at)}
               </time>
             </div>
             {failure.accountSelection !== undefined ? (
               <div className="flex w-full max-w-full min-w-0 flex-wrap items-center gap-1.5">
                 <span className="text-compact leading-compact wrap-anywhere text-text-muted">
-                  {t(locale, "quota.selection_candidates_count", {
-                    count: failure.accountSelection.totalCandidates,
-                  })}
+                  {t(locale, "quota.selection_candidates_count", { count: failure.accountSelection.totalCandidates })}
                 </span>
                 <SkippedReasonsSummary
                   locale={locale}
@@ -272,12 +234,9 @@ export function IssueWorkGroupsSection(props: {
       <h3 id={headingId} className={WORK_GROUPS_HEADING_CLASS}>
         {t(props.locale, "board.issues_detail_work_groups_heading")}
       </h3>
-      <div className="flex w-full max-w-full min-w-0 flex-col gap-2">
+      <div className={mergeClassNames(COL_FULL_CLASS, "gap-2")}>
         {props.workGroups.map((group) => (
-          <div
-            key={group.name}
-            className="box-border flex w-full max-w-full min-w-0 flex-col gap-1.5 rounded-xl bg-bg-subtle px-3 py-2"
-          >
+          <div key={group.name} className={mergeClassNames(COL_FULL_CLASS, "box-border gap-1.5 rounded-xl bg-bg-subtle px-3 py-2")}>
             <div className="px-1 py-0.5 font-mono text-caption leading-tight font-semibold wrap-anywhere text-text-secondary">
               {formatCiTextValue(props.locale, group.name)}
             </div>
@@ -294,10 +253,7 @@ export function IssueWorkGroupsSection(props: {
                 ))}
               </ul>
             ) : null}
-            <IssueWorkGroupFailuresBlock
-              locale={props.locale}
-              failures={group.recentSelectionFailures ?? []}
-            />
+            <IssueWorkGroupFailuresBlock locale={props.locale} failures={group.recentSelectionFailures ?? []} />
           </div>
         ))}
       </div>
