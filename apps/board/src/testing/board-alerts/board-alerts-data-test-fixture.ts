@@ -1,5 +1,5 @@
 // #1084 验收测试共用：看板事件与 VAPID 公钥的造数据。只给通用的造法，具体的项目名、AI 名放在各测试文件里（真实中文内容）。
-import { Segment5BoardEventSchema, type Segment5BoardEvent } from "@orca-board/contract";
+import { Segment5BoardEventSchema, type Segment5BoardEvent, type WaitingKind } from "@orca-board/contract";
 
 export const SERVER_TIME = "2026-12-20T09:30:00.000Z";
 export const SERVER_MS = Date.parse(SERVER_TIME);
@@ -29,7 +29,7 @@ export interface AgentJson {
   readonly name: string;
   readonly provider: "claude_code";
   readonly status: AgentStatus;
-  readonly waitingKind: "answer" | null;
+  readonly waitingKind: WaitingKind | null;
   readonly statusSince: string;
   readonly activity: null;
   readonly turnSeq: number;
@@ -40,10 +40,10 @@ export interface AgentJson {
   readonly pinnedAt?: string;
 }
 
-export function agentJson(spec: AgentSpec, status: AgentStatus = spec.status): AgentJson {
+export function agentJson(spec: AgentSpec, status: AgentStatus = spec.status, waitingKind: WaitingKind = "answer"): AgentJson {
   return {
     id: spec.id, terminalId: spec.id, machineCode: "m1", machineLabel: null, projectId: spec.project.id,
-    name: spec.name, provider: "claude_code", status, waitingKind: status === "waiting" ? "answer" : null,
+    name: spec.name, provider: "claude_code", status, waitingKind: status === "waiting" ? waitingKind : null,
     statusSince: spec.statusSince ?? "2026-12-20T09:00:00.000Z", activity: null, turnSeq: 2, conversationSeq: 2,
     parentTerminalId: null, roleLabel: null, groupLabel: null,
     ...(spec.pinnedAt !== undefined ? { pinnedAt: spec.pinnedAt } : {}),
@@ -69,13 +69,19 @@ export function resetEventSeq(): void {
   durableSeq = 1;
 }
 
-export function agentStatusEvent(spec: AgentSpec, status: AgentStatus): Segment5BoardEvent {
+export function agentStatusEvent(spec: AgentSpec, status: AgentStatus, waitingKind?: WaitingKind): Segment5BoardEvent {
   durableSeq += 1;
   return Segment5BoardEventSchema.parse({
     kind: "agent_upserted", seq: durableSeq, serverTime: SERVER_TIME,
     project: { kind: "local", id: spec.project.id, machineCode: "m1", name: spec.project.name },
-    agent: { ...agentJson(spec, status), statusSince: SERVER_TIME },
+    agent: { ...agentJson(spec, status, waitingKind), statusSince: SERVER_TIME },
   });
+}
+
+/** 这个 AI 的终端被关掉或被收走：它从左栏消失。 */
+export function agentRemovedEvent(spec: AgentSpec): Segment5BoardEvent {
+  durableSeq += 1;
+  return Segment5BoardEventSchema.parse({ kind: "agent_removed", seq: durableSeq, serverTime: SERVER_TIME, agentId: spec.id, projectId: spec.project.id });
 }
 
 export type AlertSeverity = "waiting" | "error" | "new_reply";
@@ -84,10 +90,11 @@ export function alertTriggeredEvent(params: {
   readonly agents: readonly AgentSpec[];
   readonly severity: AlertSeverity;
   readonly questionId?: string;
+  readonly waitingKind?: WaitingKind;
   readonly unread?: { readonly waiting: number; readonly error: number; readonly newReply: number };
 }): Segment5BoardEvent {
   const unread = params.unread ?? { waiting: 1, error: 1, newReply: 1 };
-  const waitingKind = params.severity === "waiting" ? "answer" : null;
+  const waitingKind = params.severity === "waiting" ? (params.waitingKind ?? "answer") : null;
   const items = params.agents.map((spec) => ({
     agentId: spec.id, agentName: spec.name, provider: "claude_code", projectId: spec.project.id,
     projectName: spec.project.name, status: params.severity, waitingKind, questionId: params.questionId ?? null,
