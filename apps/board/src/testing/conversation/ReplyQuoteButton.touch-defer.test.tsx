@@ -23,7 +23,7 @@ const FULL_BOTTOM = SCROLLER_TOP + SCROLLER_HEIGHT;
 const DOCKED_BOTTOM = FULL_BOTTOM - BAR_HEIGHT;
 const START_SCROLL_TOP = 120;
 const LINE_HEIGHT = 22, LINE_LEFT = 16, LINE_WIDTH = 358, LAST_LINE_WIDTH = 150, MARGIN = 8;
-const DEBOUNCE_PASSED_MS = 200, ONE_FRAME_MS = 16;
+const DEBOUNCE_PASSED_MS = 200, ONE_FRAME_MS = 80;
 
 type Point = { readonly x: number; readonly y: number };
 /** 手指落点：在挂条后会被盖住的最底 57px 里；选区最后一行底边默认比手指低 10px。 */
