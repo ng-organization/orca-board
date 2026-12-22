@@ -2,7 +2,6 @@ import {
   groupAndSortProjectItems,
   type AgentId,
   type AgentSummary,
-  type AlertTriggeredEvent,
   type PlainTerminalSummary,
   type ProjectGroup,
   type ProjectId,
@@ -13,18 +12,12 @@ import {
 
 import { DEFAULT_STALL_MINUTES } from "./activity-waiting.ts";
 
-export interface PageAlertEntry {
-  readonly id: string;
-  readonly event: AlertTriggeredEvent;
-}
-
 export interface VapidRotationNotice {
   readonly rotationId: number;
   readonly vapidPublicKey: string;
 }
 
 export interface AlertEphemeralState {
-  readonly pageAlerts: readonly PageAlertEntry[];
   readonly latestVapidRotation: VapidRotationNotice | null;
   readonly pushDeliveryAlerts: readonly PushDeliveryAlertEvent[];
 }
@@ -44,7 +37,6 @@ export const EMPTY_BOARD_STORE_SNAPSHOT = {
   unhandledAgentCount: 0,
   totalTerminalCount: 0,
   questionsSyncTrigger: 0,
-  pageAlerts: [],
   latestVapidRotation: null,
   pushDeliveryAlerts: [],
   stallMinutes: DEFAULT_STALL_MINUTES,
@@ -175,8 +167,6 @@ export function isAlertEphemeralEvent(
   );
 }
 
-const MAX_PAGE_ALERTS = 5;
-
 export function applyAlertEphemeralEvent(
   state: AlertEphemeralState,
   event: Extract<
@@ -186,12 +176,7 @@ export function applyAlertEphemeralEvent(
   serial: number,
 ): AlertEphemeralState {
   if (event.kind === "alert_triggered") {
-    const nextEntry: PageAlertEntry = { id: `alert:${String(serial)}:${event.tag}`, event };
-    const rest = state.pageAlerts.filter((entry) => entry.event.tag !== event.tag);
-    return {
-      ...state,
-      pageAlerts: [nextEntry, ...rest].slice(0, MAX_PAGE_ALERTS),
-    };
+    return state;
   }
   if (event.kind === "vapid_rotated") {
     return {

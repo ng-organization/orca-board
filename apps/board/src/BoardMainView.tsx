@@ -15,6 +15,7 @@ import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
 import { projectDisplayName } from "./agents/tree/ProjectRowHeader.tsx";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
+import { resolveCurrentVisibleAgentId } from "./alerts/page-alert-summary.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import type { ConversationPageCache } from "./conversation/session/conversation-page-cache.ts";
@@ -256,11 +257,6 @@ function canOpenMobileDrawer(props: BoardMainViewProps, hasActiveIssue: boolean)
   return isSnapshotLoading(props) ? hasMainSubpage : props.selection !== null || hasMainSubpage;
 }
 
-function resolveCurrentVisibleAgentId(props: BoardMainViewProps): AgentId | null {
-  if (props.activeMainPage !== null || (props.devicesView ?? null) !== null) return null;
-  return props.selection?.kind === "agent" ? props.selection.agentId : null;
-}
-
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
   const closeDrawer = useCallback((): void => { setIsDrawerOpen(false); }, []);
@@ -269,11 +265,11 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const stageRef = useRef<HTMLDivElement>(null);
   const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef, props.isWideViewport);
   const { subpages, navHandlers, listProps, handleOpenIssueAgent, recentErrorsContextValue } = useMainListModel(props, closeDrawer, markPendingFocus);
-  const activeIssue = subpages.selectedIssue;
+  const activeIssue = props.activeMainPage === "issues" ? subpages.selectedIssue : null;
   const canRenderDrawer = canOpenMobileDrawer(props, activeIssue !== null);
   if (!canRenderDrawer && isDrawerOpen) setIsDrawerOpen(false);
   useSwipeOpenDrawer({ containerRef: stageRef, enabled: !props.isWideViewport && canRenderDrawer && !isDrawerOpen, onOpenDrawer: openDrawer });
-  const currentAgentId = resolveCurrentVisibleAgentId(props);
+  const currentAgentId = resolveCurrentVisibleAgentId({ activeMainPage: props.activeMainPage, hasDevicesView: (props.devicesView ?? null) !== null, selection: props.selection });
   const hasOtherWaiting = useMemo(() => hasWaitingAgentOtherThan(props.snapshot.projects, currentAgentId), [currentAgentId, props.snapshot.projects]);
   const drawerController = useMemo<MobileDrawerController>(
     () => ({ hasOtherWaitingAgent: hasOtherWaiting, isDisconnected: props.isDisconnected, onOpenDrawer: openDrawer }),

@@ -124,13 +124,13 @@ it("does not show local re-enable button when an unsubscribed mobile device rece
   render(
     <PageAlertStack
       locale="zh-CN"
-      pageAlerts={[]}
+      summary={null}
       pushDeliveryAlerts={[deliveryAlert]}
       showEnablePushPrompt={result.current.showEnablePushPrompt}
       showDeniedPushHint={false}
       canReenableOnThisDevice={result.current.canReenableOnThisDevice}
       onOpenAlertAgent={() => undefined}
-      onDismissPageAlert={() => undefined}
+      onDismissSummary={() => undefined}
       onDismissPushDeliveryAlert={() => undefined}
       onRequestPushPermission={result.current.requestPushPermission}
     />,
